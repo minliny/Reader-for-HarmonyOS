@@ -461,7 +461,7 @@ export class ReaderControlSelectionObservations {
   complete(ticket: ReaderControlSelectionTicket, owner: ReaderControlSelectionOwner,
     readCommit: () => ReaderControlObservedCommit): void {
     const observation = this.observation;
-    if (observation?.ticket !== ticket) return;
+    if (observation === undefined || observation.ticket !== ticket) return;
     this.observation = undefined;
     if (!readerControlSelectionOwnsReading(ticket, owner) || this.host.readingIdentity() !== observation.readingId) return;
     const commit = readCommit();

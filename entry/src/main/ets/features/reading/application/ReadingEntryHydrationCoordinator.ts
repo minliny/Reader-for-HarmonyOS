@@ -407,7 +407,8 @@ export class ReadingEntryHydrationCoordinator {
   async expandWindow(chapter: ReadingSessionChapter, lane: ReadingEntryWindowLane = 'foreground'): Promise<void> {
     const mount = this.mount;
     if (mount === undefined || chapter.documentRange === undefined) return;
-    if (this.activeWindow?.chapter === chapter) return this.activeWindow.result;
+    const active = this.activeWindow;
+    if (active !== undefined && active.chapter === chapter) return active.result;
     const request = this.host.captureWindowRequest(chapter, lane);
     const current = (): boolean => this.isMounted(mount) && request.isCurrent();
     const result = completeReadingEntryWindow(request.complete(current), chapter, current, {

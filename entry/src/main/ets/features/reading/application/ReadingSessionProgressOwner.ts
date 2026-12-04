@@ -69,7 +69,6 @@ export class ReadingSessionProgressOwner {
   private bookId: string;
   private serialize: (operation: () => Promise<void>) => Promise<void>;
   private sequence: number = 0;
-  private runningSequence: number = 0;
   private active: PresentedProgressIntent | undefined = undefined;
   private tail: PresentedProgressIntent | undefined = undefined;
   private latest: PresentedProgressIntent | undefined = undefined;
@@ -164,11 +163,12 @@ export class ReadingSessionProgressOwner {
   }
 
   async runSerial(operation: () => Promise<void>): Promise<void> {
-    const sequence = ++this.sequence;
+    this.sequence += 1;
     this.serialBoundaries += 1;
     try {
       await this.restorePendingState();
-      await this.inLane(Math.max(sequence, ++this.sequence), async (): Promise<void> => {
+      this.sequence += 1;
+      await this.serialize(async (): Promise<void> => {
         // No new ordinary intent may cross this transaction boundary. An
         // unknown earlier write must be reconciled before the transaction runs.
         await this.drain();
@@ -215,11 +215,6 @@ export class ReadingSessionProgressOwner {
     return intent.completion;
   }
 
-  /** Only an actually serialized later commit can retire an older UI intent. */
-  noteCommitted(): void {
-    if (this.latest !== undefined && this.runningSequence >= this.latest.sequence) this.latest = undefined;
-  }
-
   async awaitPersistence(): Promise<LocalReadingProgress | undefined> {
     await this.restorePendingState();
     let confirmed: LocalReadingProgress | undefined = undefined;
@@ -233,7 +228,7 @@ export class ReadingSessionProgressOwner {
 
   private startDrain(): Promise<LocalReadingProgress | undefined> {
     if (this.work !== undefined) return this.work;
-    const operation = this.inLane(this.sequence, (): Promise<LocalReadingProgress | undefined> => this.drain());
+    const operation = this.inLane((): Promise<LocalReadingProgress | undefined> => this.drain());
     this.work = operation;
     void operation.then((): void => this.finishWork(operation), (error: Error): void => this.finishWork(operation, error));
     return operation;
@@ -472,12 +467,9 @@ export class ReadingSessionProgressOwner {
       (anchor.processingVersion === undefined || progress.processingVersion === anchor.processingVersion);
   }
 
-  private async inLane<T>(sequence: number, operation: () => Promise<T>): Promise<T> {
+  private async inLane<T>(operation: () => Promise<T>): Promise<T> {
     let result: T | undefined = undefined;
-    await this.serialize(async (): Promise<void> => {
-      this.runningSequence = sequence;
-      try { result = await operation(); } finally { this.runningSequence = 0; }
-    });
+    await this.serialize(async (): Promise<void> => { result = await operation(); });
     return result as T;
   }
 }

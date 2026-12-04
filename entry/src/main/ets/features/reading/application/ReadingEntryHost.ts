@@ -737,7 +737,7 @@ export class ReadingEntryHost {
       }
       const shelf = await new BookshelfFlowGateway(this.runtime, { readingState: 'all', sourceKind: 'all' }, true).loadAll(current);
       if (!current() || (shelf !== undefined && shelf.projectionRevision !== revision)) return undefined;
-      return shelf?.books.filter(book => book.contentKind === undefined || book.contentKind === 'text').map(book =>
+      return shelf?.books.filter((book: ShelfBook): boolean => book.contentKind === undefined || book.contentKind === 'text').map((book: ShelfBook): ReadingEntrySeed =>
         ({ sourceId: book.sourceId, bookId: book.bookId, ...(book.contentKind === undefined ? {} : { contentKind: book.contentKind }) }));
     }, allowed).catch(error => { if (allowed()) { try { context.diagnostic(errorMessageOf(error)); } catch (_) { /* Best-effort diagnostic emission must not reject caller. */ } } });
   }

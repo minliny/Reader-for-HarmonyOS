@@ -1,9 +1,8 @@
 import { readingChapterLayoutMap, prepareReadingChapterLayoutMap } from './ReadingSurfaceLayoutMap';
 import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import { ReadingPositionGateway } from './ReadingPositionGateway';
-import type { LocalReadingAtomicResolution } from '../../../common/reading/LocalReadingFlowTypes';
 import { readingChapterMatchesDirectoryProof } from './ReadingChapterOpening';
-import { extendReadingParagraphWindow, readReadingDocumentWindow, materializeReadingDocument, type ReadingDocumentWindow, type ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
+import { extendReadingParagraphWindow, materializeReadingDocument, type ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
 import { BookRequestNotDispatchedError, type BookRequestPriority } from '../../../app/BookRequestScheduler';
 import { readReadingCatalog, readReadingEntrySnapshot, qualifyReadingEntryWindow, readingEntryToc, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
 import { appendReadingSelectionContext, captureRemotePositionContext, encodeRemotePositionContext, decodeRemotePositionMigration, decodeRemotePositionScope, type RemoteReadingPositionScope, type RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
@@ -20,7 +19,6 @@ import {
   type LocalReadingProgress,
   type LocalReadingProgressState,
   type LocalReadingProgressUpdate,
-  type LocalReadingResolvedLocation,
   type LocalReadingToc,
   type LocalReadingTocEntry,
 } from './LocalReadingFlowGateway';
@@ -235,12 +233,7 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
       // snapshot. Its mutation/selection guard is the admission proof; no
       // preceding whole pending-list RPC is needed for this ordinary entry.
       this.pendingSourceSwitchResolver = undefined;
-      this.retainedEntrySnapshot = snapshot;
-      if (snapshot.resumeOnly === true) this.resumeOnlyEntryScope = {
-        sourceId: this.sourceId, bookId: this.bookId, chapterIndex: snapshot.chapter.chapterIndex,
-        bodyVersion: snapshot.chapter.bodyVersion as string, processingVersion: snapshot.chapter.processingVersion as string };
-      this.configureDocuments(readingEntryToc(snapshot));
-      readingSessionDocuments(this.runtimeOwner).admit(snapshot.chapter, true);
+      this.retainEntrySnapshot(snapshot);
     }
     return snapshot;
   }
@@ -329,6 +322,10 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
   admitPreparedEntry(snapshot: ReadingEntrySnapshot): void {
     if (!snapshot.isCurrent() || snapshot.chapter.sourceId !== this.sourceId || snapshot.chapter.bookId !== this.bookId ||
       this.hasPendingSourceSwitch()) throw new Error('READING_PREPARED_ENTRY_IDENTITY_MISMATCH');
+    this.retainEntrySnapshot(snapshot);
+  }
+
+  private retainEntrySnapshot(snapshot: ReadingEntrySnapshot): void {
     this.retainedEntrySnapshot = snapshot;
     if (snapshot.resumeOnly === true) this.resumeOnlyEntryScope = {
       sourceId: this.sourceId, bookId: this.bookId, chapterIndex: snapshot.chapter.chapterIndex,
@@ -451,13 +448,6 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
     return session;
   }
 
-  async loadDocumentWindow(scope: RemoteReadingPositionScope, startScalar: number, scalarLimit: number,
-    isCurrent: () => boolean): Promise<ReadingDocumentWindow | undefined> {
-    this.assertBook(scope.bookId);
-    if (scope.sourceId !== this.sourceId || this.hasPendingSourceSwitch()) return undefined;
-    return readReadingDocumentWindow(this.runtimeOwner, scope, startScalar, scalarLimit, isCurrent);
-  }
-
   /** Preserve the admitted side while one page obtains its missing original
    * paragraph context. The resulting partial DTO never enters chapter cache. */
   async loadParagraphWindow(chapter: ReadingSessionChapter, anchorScalar: number,
@@ -480,10 +470,6 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
 
   hasPendingSourceSwitch(): boolean {
     return this.sourceSwitchTransactionId !== undefined;
-  }
-
-  supportsContentSearch(): boolean {
-    return true;
   }
 
   private configureDocuments(entries: LocalReadingTocEntry[]): void {
@@ -782,48 +768,6 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
     this.runtimeOwner.releaseReadingImage?.(fileUri, pixelMap);
   }
 
-  async resolveLocation(
-    bookId: string,
-    chapterTitle: string | undefined,
-    anchor: LocalReadingAnchor,
-    layout: LocalReadingLayout,
-    isCurrent?: () => boolean,
-  ): Promise<LocalReadingResolvedLocation> {
-    this.assertBook(bookId);
-    if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isCurrent);
-    return this.position.resolve(this.identity, chapterTitle, anchor, layout, isCurrent);
-  }
-
-  async updateProgress(bookId: string, update: LocalReadingProgressUpdate,
-    isCurrent?: () => boolean): Promise<ReadingSessionCommittedProgress> {
-    const stored = await this.commitProgress(bookId, update, isCurrent);
-    this.progressOwner.noteCommitted();
-    return stored;
-  }
-
-  async resolveAndUpdateProgress(bookId: string, chapterTitle: string | undefined, anchor: LocalReadingAnchor,
-    layout: LocalReadingLayout, isCurrent?: () => boolean): Promise<ReadingSessionCommittedProgress> {
-    const stored = await this.resolveAndUpdateProgressUnowned(bookId, chapterTitle, anchor, layout, isCurrent);
-    this.progressOwner.noteCommitted();
-    return stored;
-  }
-
-  private resolveAndUpdateProgressUnowned(bookId: string, chapterTitle: string | undefined, anchor: LocalReadingAnchor,
-    layout: LocalReadingLayout, isCurrent?: () => boolean): Promise<ReadingSessionCommittedProgress> {
-    return this.commitProgress(bookId, progressUpdate(anchor), isCurrent, { chapterTitle, anchor, layout });
-  }
-
-  private async commitProgress(bookId: string, update: LocalReadingProgressUpdate, isCurrent?: () => boolean,
-    resolution?: LocalReadingAtomicResolution): Promise<ReadingSessionCommittedProgress> {
-    this.assertBook(bookId);
-    if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isCurrent);
-    const transactionId = this.sourceSwitchTransactionId;
-    const stored = await this.position.write(this.identity, update, isCurrent, resolution, undefined, transactionId);
-    if (transactionId === undefined) return stored;
-    if (this.sourceSwitchTransactionId === transactionId) this.sourceSwitchTransactionId = undefined;
-    return { ...stored, sourceSwitchTransactionId: transactionId };
-  }
-
   /** Read the online directory's durable body coverage on explicit search.
    * Download task state is distinct from whether Core has a searchable body. */
   async readContentSearchCacheScope(bookId: string,
@@ -852,19 +796,6 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
     const reportedTotal = status.raw['readableChapterCount'];
     if (totalChapters === 0 || (reportedTotal !== undefined && reportedTotal !== totalChapters)) return undefined;
     return { cachedChapters, totalChapters };
-  }
-
-  async searchContent(
-    bookId: string,
-    keyword: string,
-    limit: number,
-    isCurrent?: () => boolean,
-  ): Promise<ReadingContentSearchResult[]> {
-    const page = await this.searchContentPage(bookId, keyword, limit, 0, isCurrent);
-    if (page.nextCursor !== undefined) {
-      void this.closeContentSearch(page.nextCursor).catch((_error: Error): void => {});
-    }
-    return page.results;
   }
 
   async searchContentPage(
