@@ -14,11 +14,11 @@ import type { BookSourceJsonSelection } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import {
-  projectOperationFacts, type CommitConfirmationKind, type OperationFacts,
+  projectOperationFacts, type CommitConfirmationKind,
 } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { SourceToggleObservationIdentity, SourceOfflineDetectAdmission } from './SourceVerificationContracts';
+import type { SourceToggleObservationIdentity } from './SourceVerificationContracts';
 import {
   observeOfflineDetectAdmission, observeSourceReadRetry, observeSourceRecoveryControl, observeSourceToggleAdmission,
   observeSourceToggleSettled, observeSourceRowLoginControl,
@@ -31,94 +31,14 @@ import {
   type SourceOrchestratorLogger,
 } from './SourceOrchestratorMutations';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import type { RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
+import type {
+  PendingImportReadback, RulesMutationSnapshot, SourceCheckCapture, SourceImportCompletion, SourceLoginError,
+  SourceManagementProjection, SourceManagementStatusKind, SourceV9CheckOptions,
+} from './SourceOrchestratorTypes';
 
-export interface SourceLoginFlowContext {
-  presentationIdentity: string | undefined;
-  isCurrentSession(session: number): boolean;
-  isCurrentCheck(capture: SourceCheckCapture): boolean;
-  validateSourceCheck(capture: SourceCheckCapture, expected?: SourceDefinitionSnapshot): Promise<SourceDefinitionSnapshot | undefined>;
-  inspectLogin(sourceId: string, current: () => boolean): Promise<SourceLoginInspection>;
-  beginLoginForm(inspection: SourceLoginInspection): void;
-  setCheckProjection(id: string, state: 'unchecked' | 'checking' | 'passed' | 'failed', levels: string[], message: string): void;
-  isOriginalBlocked(): boolean;
-  receiptConfirmation(): CommitConfirmationKind | undefined;
-  openSourceLogin(
-    sourceId: string,
-    loginUrl: string,
-    sourceName: string,
-    current: () => boolean,
-    clearReport: () => Promise<boolean>,
-  ): Promise<void>;
-  clearLoginReport(capture: SourceCheckCapture): Promise<boolean>;
-  checkSource(sourceId: string, current: () => boolean): Promise<SourceCheckOutcome>;
-  applySourceCheckOutcome(outcome: SourceCheckOutcome, capture: SourceCheckCapture, checkedAtMs: number, completedLogin: boolean): boolean;
-  publishSourceCheckFailure(capture: SourceCheckCapture, state: 'unchecked' | 'failed', message: string): Promise<void>;
-  publishStatus(kind: SourceManagementStatusKind, message: string): void;
-  deleteCheckIfMatches(id: string, capture: SourceCheckCapture): void;
-  logger: SourceOrchestratorLogger;
-}
-
-export async function runSourceLoginFlow(
-  ctx: SourceLoginFlowContext,
-  source: BookSource,
-  loginUrl: string,
-  session: number,
-  capture: SourceCheckCapture,
-): Promise<void> {
-  try {
-    const definition = await ctx.validateSourceCheck(capture);
-    if (definition === undefined) return;
-    const inspection = await ctx.inspectLogin(source.sourceId, (): boolean => ctx.isCurrentCheck(capture));
-    if (!ctx.isCurrentCheck(capture)) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
-    if (inspection.mode === 'form') {
-      ctx.beginLoginForm(inspection);
-      ctx.setCheckProjection(source.sourceId, 'checking', [], '请填写登录信息并提交');
-      return;
-    }
-    if (inspection.mode === 'none') throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
-    const effectiveLoginUrl = inspection.loginUrl ?? loginUrl;
-    if (ctx.isCurrentSession(session)) {
-      observeSourceRowLoginControl(
-        ctx.presentationIdentity,
-        source,
-        loginUrl,
-        ctx.isOriginalBlocked(),
-        ctx.receiptConfirmation(),
-      );
-    }
-    await ctx.openSourceLogin(
-      source.sourceId,
-      effectiveLoginUrl,
-      source.name,
-      (): boolean => ctx.isCurrentCheck(capture),
-      (): Promise<boolean> => ctx.clearLoginReport(capture),
-    );
-    if (await ctx.validateSourceCheck(capture, definition) === undefined) return;
-    const outcome = await ctx.checkSource(
-      source.sourceId,
-      (): boolean => ctx.isCurrentCheck(capture),
-    );
-    if (await ctx.validateSourceCheck(capture, definition) !== undefined) {
-      ctx.applySourceCheckOutcome(outcome, capture, Date.now(), true);
-    }
-  } catch (error) {
-    const code = (error as SourceLoginError | undefined)?.code;
-    const detail = errorMessageOf(error);
-    const message = code === 'CANCELLED' || detail === 'SOURCE_LOGIN_SESSION_RETIRED'
-      ? '登录 / 验证已取消'
-      : detail === 'SOURCE_LOGIN_COOKIE_CLEAR_FAILED'
-        ? '未能清除登录态，请重新打开登录页后重试'
-        : `登录 / 验证失败：${detail}`;
-    await ctx.publishSourceCheckFailure(capture, 'unchecked', message);
-    if (code !== 'CANCELLED' && detail !== 'SOURCE_LOGIN_SESSION_RETIRED' && ctx.isCurrentCheck(capture)) {
-      ctx.publishStatus('warning', message);
-    }
-    ctx.logger.warn(`Source login/challenge ended without completion: sourceId=${source.sourceId} err=${detail}`);
-  } finally {
-    ctx.deleteCheckIfMatches(source.sourceId, capture);
-  }
-}
+export type {
+  SourceImportCompletion, SourceManagementProjection, SourceManagementStatusKind, SourceV9CheckOptions,
+} from './SourceOrchestratorTypes';
 
 const DOMAIN = 0x5244;
 let sourceProjectionGeneration: number = 0;
@@ -793,36 +713,68 @@ export class SourceOrchestrator {
     if (capture === undefined) return;
     const session = this.session;
     this.setCheckProjection(id, 'checking', [], '等待登录 / 验证');
-    const ctx: SourceLoginFlowContext = {
-      presentationIdentity: this.presentationIdentity,
-      isCurrentSession: (targetSession: number): boolean => this.isCurrentSession(targetSession),
-      isCurrentCheck: (target: SourceCheckCapture): boolean => this.isCurrentSourceCheck(target),
-      validateSourceCheck: (target: SourceCheckCapture, expected?: SourceDefinitionSnapshot): Promise<SourceDefinitionSnapshot | undefined> =>
-        this.validateSourceCheck(target, expected),
-      inspectLogin: (sourceId: string, current: () => boolean): Promise<SourceLoginInspection> =>
-        this.gateway.inspectLogin(sourceId, current),
-      beginLoginForm: (inspection: SourceLoginInspection): void => {
+    const presentationIdentity = this.presentationIdentity;
+    void this.enqueueOperation(
+      (): Promise<void> => this.runSourceLogin(source, loginUrl, session, presentationIdentity, capture),
+    );
+  }
+
+  private async runSourceLogin(
+    source: BookSource,
+    loginUrl: string,
+    session: number,
+    presentationIdentity: string | undefined,
+    capture: SourceCheckCapture,
+  ): Promise<void> {
+    const current = (): boolean => this.isCurrentSourceCheck(capture);
+    try {
+      const definition = await this.validateSourceCheck(capture);
+      if (definition === undefined) return;
+      const inspection = await this.gateway.inspectLogin(source.sourceId, current);
+      if (!current()) throw new Error('SOURCE_LOGIN_SESSION_RETIRED');
+      if (inspection.mode === 'form') {
         this.loginSession.begin(inspection);
-      },
-      setCheckProjection: (sourceId: string, state: 'unchecked' | 'checking' | 'passed' | 'failed', levels: string[], message: string): void => {
-        this.setCheckProjection(sourceId, state, levels, message);
-      },
-      isOriginalBlocked: (): boolean => this.gateway.originalMutationSnapshot()?.blocked === true,
-      receiptConfirmation: (): CommitConfirmationKind | undefined => this.latestProjection.receipt?.receipt.confirmation,
-      openSourceLogin: (sourceId: string, url: string, name: string, current: () => boolean, clearReport: () => Promise<boolean>): Promise<void> =>
-        this.owner.openSourceLogin(sourceId, url, name, current, clearReport),
-      clearLoginReport: (target: SourceCheckCapture): Promise<boolean> => this.clearLoginReport(target),
-      checkSource: (sourceId: string, current: () => boolean): Promise<SourceCheckOutcome> =>
-        this.withInternalMutation(() => this.gateway.checkSource(sourceId, current, undefined, 'search', ['L1', 'L2'])),
-      applySourceCheckOutcome: (outcome: SourceCheckOutcome, target: SourceCheckCapture, checkedAtMs: number, completedLogin: boolean): boolean =>
-        this.applySourceCheckOutcome(outcome, target, checkedAtMs, completedLogin),
-      publishSourceCheckFailure: (target: SourceCheckCapture, state: 'unchecked' | 'failed', message: string): Promise<void> =>
-        this.publishSourceCheckFailure(target, state, message),
-      publishStatus: (kind: SourceManagementStatusKind, message: string): void => this.publishStatus(kind, message),
-      deleteCheckIfMatches: (sourceId: string, target: SourceCheckCapture): void => this.checkProjection.deleteCheckIfMatches(sourceId, target),
-      logger: this.mutationLogger,
-    };
-    void this.enqueueOperation((): Promise<void> => runSourceLoginFlow(ctx, source, loginUrl, session, capture));
+        this.setCheckProjection(source.sourceId, 'checking', [], '请填写登录信息并提交');
+        return;
+      }
+      if (inspection.mode === 'none') throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
+      const effectiveLoginUrl = inspection.loginUrl ?? loginUrl;
+      if (this.isCurrentSession(session)) {
+        observeSourceRowLoginControl(
+          presentationIdentity,
+          source,
+          loginUrl,
+          this.gateway.originalMutationSnapshot()?.blocked === true,
+          this.latestProjection.receipt?.receipt.confirmation,
+        );
+      }
+      await this.owner.openSourceLogin(
+        source.sourceId, effectiveLoginUrl, source.name, current,
+        (): Promise<boolean> => this.clearLoginReport(capture),
+      );
+      if (await this.validateSourceCheck(capture, definition) === undefined) return;
+      const outcome = await this.withInternalMutation(
+        () => this.gateway.checkSource(source.sourceId, current, undefined, 'search', ['L1', 'L2']),
+      );
+      if (await this.validateSourceCheck(capture, definition) !== undefined) {
+        this.applySourceCheckOutcome(outcome, capture, Date.now(), true);
+      }
+    } catch (error) {
+      const code = (error as SourceLoginError | undefined)?.code;
+      const detail = errorMessageOf(error);
+      const message = code === 'CANCELLED' || detail === 'SOURCE_LOGIN_SESSION_RETIRED'
+        ? '登录 / 验证已取消'
+        : detail === 'SOURCE_LOGIN_COOKIE_CLEAR_FAILED'
+          ? '未能清除登录态，请重新打开登录页后重试'
+          : `登录 / 验证失败：${detail}`;
+      await this.publishSourceCheckFailure(capture, 'unchecked', message);
+      if (code !== 'CANCELLED' && detail !== 'SOURCE_LOGIN_SESSION_RETIRED' && current()) {
+        this.publishStatus('warning', message);
+      }
+      this.mutationLogger.warn(`Source login/challenge ended without completion: sourceId=${source.sourceId} err=${detail}`);
+    } finally {
+      this.checkProjection.deleteCheckIfMatches(source.sourceId, capture);
+    }
   }
 
   private async clearLoginReport(capture: SourceCheckCapture): Promise<boolean> {
@@ -1169,71 +1121,4 @@ export class SourceOrchestrator {
       } catch (_) { /* Detached status subscriber is ignored. */ }
     }
   }
-}
-
-export type { RulesMutationSnapshot };
-
-export interface SourceV9CheckOptions {
-  mode: 'search' | 'explore';
-  levels: string[];
-  keyword: string;
-}
-
-export interface SourceCheckCapture {
-  sourceId: string;
-  sourceVersion?: string;
-  signature: string;
-  session: number;
-  active?: () => boolean;
-  definition?: SourceDefinitionSnapshot;
-  offlineDetect?: SourceOfflineDetectAdmission;
-}
-
-export interface SourceLoginError {
-  code?: string;
-}
-
-export interface SourceReadRetryObservation {
-  readonly phase: 'started' | 'settled';
-  readonly failedReadGeneration: number;
-  readonly startedReadGeneration: number;
-  readonly readGeneration: number;
-  readonly readFact: string;
-  readonly count: number;
-}
-
-export interface PendingImportReadback {
-  readonly identity: number;
-  readonly sourceIds: string[];
-  readonly confirmedParts: number;
-}
-
-export interface ConfirmedSourceToggle {
-  id: string;
-  confirmation: CommitConfirmationKind;
-  cleanupWarning: string;
-}
-
-export interface SourceManagementProjection {
-  action: string;
-  sourceId: string;
-  receipt?: PersistedReceiptProjection<BookSource[]>;
-  readFacts?: OperationFacts<BookSource[]>;
-  confirmedParts?: number;
-  importIdentity?: number;
-  original?: RulesMutationSnapshot;
-  explicitLoading?: boolean;
-}
-
-export type SourceManagementStatusKind = 'idle' | 'loading' | 'success' | 'warning' | 'error';
-
-export interface SourceImportCompletion {
-  importedCount: number;
-  refreshWarning?: string;
-  failureSummary?: string;
-}
-
-export interface SourceDefinitionReader {
-  readSourceDefinition(sourceId: string, admitted?: () => boolean): Promise<SourceDefinitionSnapshot | undefined>;
-  loadSources(sourceId?: string, includeReports?: boolean, current?: () => boolean): Promise<BookSource[]>;
 }

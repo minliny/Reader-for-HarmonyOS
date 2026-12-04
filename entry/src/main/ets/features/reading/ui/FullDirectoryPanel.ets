@@ -994,7 +994,6 @@ export struct FullDirectoryPanel {
   private bodyContentHeight(): number { return this.heights().body; }
   private chapterListHeight(): number { return computeChapterListHeight(this.geometrySpec()); }
   private bookmarkListHeight(): number { return computeBookmarkListHeight(this.geometrySpec()); }
-  private bookmarkBodyViewportHeight(): number { return computeBookmarkBodyViewportHeight(this.geometrySpec()); }
   private gripLeft(): number { return Math.min(this.expandedLayout ? 489 : 134, Math.max(0, this.panelWidth() - 42)); }
   private directoryRowHeight(): number { return computeDirectoryRowHeight(this.baseGeometrySpec()); }
   private bookmarkRowWidth(): number { return computeBookmarkRowWidth(this.baseGeometrySpec()); }

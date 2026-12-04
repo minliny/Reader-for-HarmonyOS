@@ -335,7 +335,7 @@ export struct ReaderControlAppearanceContent {
     if (!this.sharedInput() || offset === undefined || !Number.isFinite(offset) || offset <= 0) return;
     const target = computeAppearanceRestoreScrollTarget(
       offset, this.motionProgress, this.availableWidth, this.availableHeight, this.fullContentHeight,
-      this.themeIds().length, previousFonts, this.fontIds().slice(), previous, next,
+      READER_THEME_DEFINITIONS.length, previousFonts, this.fontIds().slice(), previous, next,
       this.fullInput(), this.importLayout,
     );
     const identity = this.minimumIdentity, key = this.minimumKey, lifecycle = this.fontController.previewLifecycle;
@@ -356,7 +356,7 @@ export struct ReaderControlAppearanceContent {
   }
 
   private frame(): ReaderControlAppearanceFrame {
-    const count = this.themeIds().length;
+    const count = READER_THEME_DEFINITIONS.length;
     const fonts = this.fontIds().length - 1;
     const minimum = this.minimumProfile();
     if (this.cachedProgress !== this.motionProgress || this.cachedWidth !== this.availableWidth ||
@@ -375,7 +375,7 @@ export struct ReaderControlAppearanceContent {
   }
 
   private endpointFrame(full: boolean): ReaderControlAppearanceFrame {
-    const count = this.themeIds().length;
+    const count = READER_THEME_DEFINITIONS.length;
     const fonts = this.fontIds().length - 1;
     const minimum = this.minimumProfile();
     if (this.endpointWidth !== this.availableWidth || this.endpointHeight !== this.fullContentHeight ||
@@ -404,8 +404,8 @@ export struct ReaderControlAppearanceContent {
   }
   private extendedThemes(): boolean {
     const minimum = this.minimumProfile();
-    return this.themeIds().length > 8 || this.fontIds().length > 9 || (minimum !== undefined &&
-      (Math.ceil(this.themeIds().length / minimum.quickThemeColumns) > 2 ||
+    return READER_THEME_DEFINITIONS.length > 8 || this.fontIds().length > 9 || (minimum !== undefined &&
+      (Math.ceil(READER_THEME_DEFINITIONS.length / minimum.quickThemeColumns) > 2 ||
         Math.ceil((this.fontIds().length - 1) / minimum.quickFontColumns) > 2 ||
         this.frame().quickContentHeight > this.availableHeight));
   }

@@ -19,7 +19,7 @@ import type {
   SourceCheckCapture,
   SourceManagementProjection,
   SourceReadRetryObservation,
-} from './SourceOrchestrator';
+} from './SourceOrchestratorTypes';
 
 let offlineDetectVerificationSequence: number = 0;
 let sourceControlVerificationSequence: number = 0;

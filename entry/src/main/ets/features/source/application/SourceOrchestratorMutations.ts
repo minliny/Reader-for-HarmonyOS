@@ -14,7 +14,7 @@ import type {
 import type {
   ConfirmedSourceToggle, PendingImportReadback, SourceImportCompletion, SourceManagementProjection,
   SourceManagementStatusKind,
-} from './SourceOrchestrator';
+} from './SourceOrchestratorTypes';
 
 /** Core confirmed group creation before the initial member assignment stopped. */
 export class SourceInitialMembershipUnconfirmed extends Error {
