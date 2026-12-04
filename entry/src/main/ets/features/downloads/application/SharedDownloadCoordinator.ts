@@ -511,7 +511,7 @@ export class SharedDownloadCoordinator {
           if (index === undefined) return;
           try {
             const progress = await execution.gateway.prefetchSelectedChapter(
-              intent.session, index, execution.current, intent.session.contentKind === 'text');
+              intent.session, index, execution.current);
             if (!execution.current() || firstError !== undefined) return;
             this.mergeProjection(intent.key, progress.entries);
             if (progress.failedChapters > 0) throw new Error(progress.firstFailure?.reason ?? '下载失败');
