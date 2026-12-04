@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { readerActionTouchRegion, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
@@ -62,22 +62,7 @@ export class SharedDownloadChapterListPaint {
   @Track selectedChapters: Map<number, string> = new Map<number, string>();
 }
 
-class DownloadChapterDataSource implements IDataSource {
-  private rows: DownloadChapterView[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number { return this.rows.length; }
-
-  getData(index: number): DownloadChapterView { return this.rows[index]; }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
-  }
-
+class DownloadChapterDataSource extends ReaderArrayDataSource<DownloadChapterView> {
   replace(next: DownloadChapterView[]): void {
     const previous = this.rows;
     if (previous === next) return;
@@ -86,14 +71,14 @@ class DownloadChapterDataSource implements IDataSource {
       (chapter: DownloadChapterView, index: number): boolean =>
         chapter.key !== previous[index]?.key || chapter.chapterId !== previous[index]?.chapterId);
     if (structureChanged) {
-      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      this.notifyReload();
       return;
     }
     const ops: KeyedListDiffOp[] = [];
     for (let index = 0; index < next.length; index += 1) {
       if (!sameDownloadChapterView(next[index], previous[index])) ops.push({ type: 'change', index });
     }
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
 }
 

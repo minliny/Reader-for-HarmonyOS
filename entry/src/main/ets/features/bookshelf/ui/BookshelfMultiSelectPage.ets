@@ -34,7 +34,7 @@ import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { bookCoverDisplayUrl, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { bookshelfBookIdentityKey, bookshelfRowRenderKey, bookshelfRowSlotKey } from './BookshelfRowReconciler';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { TOK_BORDER_W, TOK_CONTENT_RAIL_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
@@ -49,21 +49,8 @@ interface BookshelfMultiSelectRow {
   readonly signature: string;
 }
 
-class BookshelfMultiSelectRowDataSource implements IDataSource {
-  private rows: BookshelfMultiSelectRow[] = [];
-  private listeners: DataChangeListener[] = [];
+class BookshelfMultiSelectRowDataSource extends ReaderArrayDataSource<BookshelfMultiSelectRow> {
   private revisions: Map<string, number> = new Map<string, number>();
-
-  totalCount(): number { return this.rows.length; }
-  getData(index: number): BookshelfMultiSelectRow { return this.rows[index]; }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
-  }
 
   replace(bookRows: ShelfBook[][]): void {
     const previous = this.rows;
@@ -95,7 +82,7 @@ class BookshelfMultiSelectRowDataSource implements IDataSource {
     if (ops.length === 0) return;
     this.revisions = nextRevisions;
     this.rows = next;
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
 }
 

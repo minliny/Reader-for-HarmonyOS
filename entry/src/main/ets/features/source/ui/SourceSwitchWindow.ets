@@ -10,7 +10,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { READER_ACTION_MIN_TARGET, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
@@ -66,20 +66,10 @@ class SourceSwitchCandidateRow {
 
 /** V1-compatible native lazy admission. The owner supplies the full, already
  * ordered successful-result projection; ArkUI owns viewport virtualization. */
-class SourceSwitchCandidateDataSource implements IDataSource {
-  private rows: SourceSwitchCandidateRow[] = [];
+class SourceSwitchCandidateDataSource extends ReaderArrayDataSource<SourceSwitchCandidateRow> {
   private keys: string[] = [];
-  private listeners: DataChangeListener[] = [];
   private input: SourceSwitchCandidate[] | undefined = undefined;
 
-  totalCount(): number { return this.rows.length; }
-  getData(index: number): SourceSwitchCandidateRow { return this.rows[index]; }
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) this.listeners.push(listener);
-  }
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((value: DataChangeListener): boolean => value !== listener);
-  }
   publish(rows: SourceSwitchCandidate[]): void {
     if (rows === this.input) return;
     const keys = rows.map((row: SourceSwitchCandidate): string => sourceSwitchCandidateKey(row.sourceId, row.bookUrl));
@@ -97,14 +87,14 @@ class SourceSwitchCandidateDataSource implements IDataSource {
     this.keys = keys;
     this.input = rows;
     if (!prefix) {
-      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      this.notifyReload();
     } else if (rows.length > previous.length) {
       // @ObjectLink delivers metadata to the mounted same-key child. Native
       // notifications only admit structural changes; CHANGE does not reset
       // the retained child's one-way @Prop initialization.
       // The empty prefix is admitted too: a picker can mount before its
       // first successful search arrives without retaining an empty range.
-      notifyKeyedListDiff(this.listeners, [{
+      this.notifyDiff([{
         type: 'add',
         index: previous.length,
         count: rows.length - previous.length,

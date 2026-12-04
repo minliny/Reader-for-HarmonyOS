@@ -290,13 +290,17 @@ test('no ArkUI component modifier chain attaches both bindSheet and bindContentC
   }
 });
 
-test('all IDataSource implementations use onDatasetChange/notifyKeyedListDiff without legacy DataChangeListener calls', () => {
+test('all IDataSource implementations extend ReaderBaseDataSource/ReaderArrayDataSource and use batch notifications without legacy DataChangeListener calls', () => {
   const legacyListenerCall = /\.(onDataReloaded|onDataAdd|onDataChange|onDataDelete|onDataMove)\s*\(/;
   for (const file of ALL_FILES) {
     if (!file.endsWith('.ets')) continue;
     const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
     const content = fs.readFileSync(file, 'utf8');
-    if (!/\bimplements\s+IDataSource\b|\bextends\s+Reader(?:Base|Array)DataSource\b/.test(content)) continue;
+    const directImplements = /\bimplements\s+IDataSource\b/.test(content);
+    if (directImplements && rel !== 'ui/foundation/ReaderKeyedListDiffArkUI.ets') {
+      assert.fail(`${rel} directly implements IDataSource; extend ReaderBaseDataSource or ReaderArrayDataSource instead`);
+    }
+    if (!directImplements && !/\bextends\s+Reader(?:Base|Array)DataSource\b/.test(content)) continue;
     if (legacyListenerCall.test(content)) {
       const legacyMatch = legacyListenerCall.exec(content);
       const line = legacyMatch ? lineNumberAt(content, legacyMatch.index) : 1;

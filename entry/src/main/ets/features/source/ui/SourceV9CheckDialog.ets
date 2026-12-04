@@ -1,6 +1,6 @@
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import {
   ReaderTransientFeedback, READER_FEEDBACK_ACTION_LONG_MS, READER_FEEDBACK_ACTION_MS, READER_FEEDBACK_BRIEF_MS,
@@ -43,25 +43,10 @@ import { SourceV9SegmentedTrack, SourceV9TypeSeal, type SourceV9SegmentChoice } 
 
 export { SourceV9ReportSteps } from './SourceV9ReportSteps';
 
-class SourceV9CheckRowDataSource implements IDataSource {
-  private items: SourceV9CheckRowEntry[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number { return this.items.length; }
-  getData(index: number): SourceV9CheckRowEntry { return this.items[index]; }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const idx = this.listeners.indexOf(listener);
-    if (idx >= 0) this.listeners.splice(idx, 1);
-  }
-
+class SourceV9CheckRowDataSource extends ReaderArrayDataSource<SourceV9CheckRowEntry> {
   replace(next: SourceV9CheckRowEntry[]): void {
-    const prev = this.items;
-    this.items = next;
+    const prev = this.rows;
+    this.rows = next;
     if (prev.length === next.length) {
       const ops: KeyedListDiffOp[] = [];
       for (let i = 0; i < next.length; i += 1) {
@@ -69,10 +54,10 @@ class SourceV9CheckRowDataSource implements IDataSource {
           ops.push({ type: 'change', index: i });
         }
       }
-      notifyKeyedListDiff(this.listeners.slice(), ops);
+      this.notifyDiff(ops);
       return;
     }
-    notifyKeyedListDiff(this.listeners.slice(), [{ type: 'reload' }]);
+    this.notifyReload();
   }
 }
 

@@ -2,7 +2,7 @@ export type KeyedListDiffOp =
   | { readonly type: 'reload' }
   | { readonly type: 'delete'; readonly index: number; readonly count: number }
   | { readonly type: 'move'; readonly from: number; readonly to: number }
-  | { readonly type: 'add'; readonly index: number; readonly count: number; readonly keys: string[] }
+  | { readonly type: 'add'; readonly index: number; readonly count: number; readonly keys?: string[] }
   | { readonly type: 'change'; readonly index: number; readonly key?: string };
 
 function isStrictlyIncreasing(values: readonly number[]): boolean {

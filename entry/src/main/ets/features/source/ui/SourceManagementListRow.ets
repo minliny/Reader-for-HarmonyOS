@@ -29,8 +29,8 @@ import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { type BookSource } from '../../../common/SourceContracts';
 import type { SourceManagementStatusKind, SourceManagementProjection } from '../application/SourceOrchestrator';
-import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { diffKeyedList, type KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerSourceCategoryLabel } from '../../../common/ReaderSourceCategory';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
@@ -63,33 +63,9 @@ function sourceListItemSignature(source: BookSource): string {
     `${source.checkMessage ?? ''}-${source.loginState ?? 'unknown'}-${source.checkReports?.[0]?.report.traceId ?? ''}`;
 }
 
-class SourceListDataSource implements IDataSource {
-  private items: BookSource[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number {
-    return this.items.length;
-  }
-
-  getData(index: number): BookSource {
-    return this.items[index];
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const index = this.listeners.indexOf(listener);
-    if (index >= 0) {
-      this.listeners.splice(index, 1);
-    }
-  }
-
+class SourceListDataSource extends ReaderArrayDataSource<BookSource> {
   replace(items: BookSource[]): void {
-    const previous = this.items;
+    const previous = this.rows;
     const oldKeys = previous.map((source: BookSource): string => source.sourceId);
     const prevByKey = new Map<string, BookSource>();
     for (const source of previous) prevByKey.set(source.sourceId, source);
@@ -103,42 +79,35 @@ class SourceListDataSource implements IDataSource {
       }
     }
     const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
-    this.items = items;
-    notifyKeyedListDiff(this.listeners, ops);
+    this.rows = items;
+    this.notifyDiff(ops);
   }
 
   changeIndices(indices: readonly number[]): void {
-    if (this.items.length === 0 || indices.length === 0 || this.listeners.length === 0) return;
-    const operations: DataOperation[] = [];
+    if (this.rows.length === 0 || indices.length === 0 || !this.hasListeners()) return;
+    const ops: KeyedListDiffOp[] = [];
     const seen = new Set<number>();
     for (const index of indices) {
-      if (index >= 0 && index < this.items.length && !seen.has(index)) {
+      if (index >= 0 && index < this.rows.length && !seen.has(index)) {
         seen.add(index);
-        operations.push({ type: DataOperationType.CHANGE, index });
+        ops.push({ type: 'change', index });
       }
     }
-    if (operations.length === 0) return;
-    for (const listener of this.listeners) {
-      listener.onDatasetChange(operations);
-    }
+    this.notifyDiff(ops);
   }
 
   changeAll(): void {
-    if (this.items.length === 0 || this.listeners.length === 0) return;
-    const operations: DataOperation[] = [];
-    for (let index = 0; index < this.items.length; index += 1) {
-      operations.push({ type: DataOperationType.CHANGE, index });
+    if (this.rows.length === 0 || !this.hasListeners()) return;
+    const ops: KeyedListDiffOp[] = [];
+    for (let index = 0; index < this.rows.length; index += 1) {
+      ops.push({ type: 'change', index });
     }
-    for (const listener of this.listeners) {
-      listener.onDatasetChange(operations);
-    }
+    this.notifyDiff(ops);
   }
 
   change(index: number): void {
-    if (index < 0 || index >= this.items.length) return;
-    for (const listener of this.listeners) {
-      listener.onDatasetChange([{ type: DataOperationType.CHANGE, index }]);
-    }
+    if (index < 0 || index >= this.rows.length) return;
+    this.notifyDiff([{ type: 'change', index }]);
   }
 }
 

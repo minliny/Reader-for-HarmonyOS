@@ -3,7 +3,7 @@ import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { LengthMetrics } from '@kit.ArkUI';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
@@ -101,37 +101,13 @@ class SourceToolListRow {
   }
 }
 
-class SourceToolListDataSource implements IDataSource {
-  private items: SourceToolListRow[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number {
-    return this.items.length;
-  }
-
-  getData(index: number): SourceToolListRow {
-    return this.items[index];
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const index = this.listeners.indexOf(listener);
-    if (index >= 0) {
-      this.listeners.splice(index, 1);
-    }
-  }
-
+class SourceToolListDataSource extends ReaderArrayDataSource<SourceToolListRow> {
   replace(sources: BookSource[], sourceListRevision: number, selectedSourceIds: string[], actionsEnabled: boolean): void {
     const selected = new Set<string>();
     for (const sourceId of selectedSourceIds) {
       selected.add(sourceId);
     }
-    const previous = this.items;
+    const previous = this.rows;
     const oldKeys = previous.map((row: SourceToolListRow): string => row.source.sourceId);
     const prevByKey = new Map<string, SourceToolListRow>();
     for (const row of previous) prevByKey.set(row.source.sourceId, row);
@@ -150,42 +126,18 @@ class SourceToolListDataSource implements IDataSource {
       }
     }
     const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
-    this.items = next;
-    notifyKeyedListDiff(this.listeners, ops);
+    this.rows = next;
+    this.notifyDiff(ops);
   }
 }
 
-class SourceCheckResultDataSource implements IDataSource {
-  private items: SourceBatchCheckResult[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number {
-    return this.items.length;
-  }
-
-  getData(index: number): SourceBatchCheckResult {
-    return this.items[index];
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const index = this.listeners.indexOf(listener);
-    if (index >= 0) {
-      this.listeners.splice(index, 1);
-    }
-  }
-
+class SourceCheckResultDataSource extends ReaderArrayDataSource<SourceBatchCheckResult> {
   private keyOf(result: SourceBatchCheckResult): string {
     return JSON.stringify([result.sourceId, result.traceId, result.state]);
   }
 
   replace(items: SourceBatchCheckResult[]): void {
-    const previous = this.items;
+    const previous = this.rows;
     const oldKeys = previous.map((result: SourceBatchCheckResult): string => this.keyOf(result));
     const prevByKey = new Map<string, SourceBatchCheckResult>();
     for (const result of previous) prevByKey.set(this.keyOf(result), result);
@@ -198,43 +150,19 @@ class SourceCheckResultDataSource implements IDataSource {
       if (prev !== undefined && prev !== item) changedKeys.add(key);
     }
     const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
-    this.items = items.slice();
-    notifyKeyedListDiff(this.listeners, ops);
+    this.rows = items.slice();
+    this.notifyDiff(ops);
   }
 }
 
-class SourceDebugLogDataSource implements IDataSource {
-  private items: SourceDebugLog[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number {
-    return this.items.length;
-  }
-
-  getData(index: number): SourceDebugLog {
-    return this.items[index];
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) {
-      this.listeners.push(listener);
-    }
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const index = this.listeners.indexOf(listener);
-    if (index >= 0) {
-      this.listeners.splice(index, 1);
-    }
-  }
-
+class SourceDebugLogDataSource extends ReaderArrayDataSource<SourceDebugLog> {
   private keyOf(log: SourceDebugLog): string {
     return `debug-${log.sourceId ?? ''}-${log.traceId ?? ''}-${log.requestId ?? 0}-` +
       `${log.timestampMs}-${log.state}-${log.message}`;
   }
 
   replace(items: SourceDebugLog[]): void {
-    const previous = this.items;
+    const previous = this.rows;
     const oldKeys = previous.map((log: SourceDebugLog): string => this.keyOf(log));
     const prevByKey = new Map<string, SourceDebugLog>();
     for (const log of previous) prevByKey.set(this.keyOf(log), log);
@@ -247,8 +175,8 @@ class SourceDebugLogDataSource implements IDataSource {
       if (prev !== undefined && prev !== item) changedKeys.add(key);
     }
     const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
-    this.items = items.slice();
-    notifyKeyedListDiff(this.listeners, ops);
+    this.rows = items.slice();
+    this.notifyDiff(ops);
   }
 }
 

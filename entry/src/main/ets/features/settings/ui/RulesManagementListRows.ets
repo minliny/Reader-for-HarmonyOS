@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { ReaderButtonVariant } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -67,31 +67,18 @@ const EMPTY_SUBSCRIPTION_RULE: ManagedRuleSubscription = {
   update: 0,
 };
 
-export class RulesListDataSource<T> implements IDataSource {
-  private rows: T[] = [];
-  private listeners: DataChangeListener[] = [];
+export class RulesListDataSource<T> extends ReaderArrayDataSource<T> {
   private revisions: Map<string, number> = new Map<string, number>();
   private readonly keyOf: (item: T) => string;
 
   constructor(keyOf: (item: T) => string) {
+    super();
     this.keyOf = keyOf;
   }
-
-  totalCount(): number { return this.rows.length; }
-
-  getData(index: number): T { return this.rows[index]; }
 
   renderKeyFor(item: T): string {
     const key = this.keyOf(item);
     return `${key}#${this.revisions.get(key) ?? 0}`;
-  }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
   }
 
   replace(next: T[]): void {
@@ -107,7 +94,7 @@ export class RulesListDataSource<T> implements IDataSource {
         nextRevisions.set(key, this.revisions.get(key) ?? 0);
       }
       this.revisions = nextRevisions;
-      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      this.notifyReload();
       return;
     }
     const ops: KeyedListDiffOp[] = [];
@@ -119,7 +106,7 @@ export class RulesListDataSource<T> implements IDataSource {
         ops.push({ type: 'change', index, key: `${key}#${nextRev}` });
       }
     }
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
 }
 

@@ -2,7 +2,7 @@ import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabil
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { LengthMetrics } from '@kit.ArkUI';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import hilog from '@ohos.hilog';
 import inputMethod from '@ohos.inputMethod';
 import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -59,24 +59,12 @@ interface GroupRow {
   enabled: number;
 }
 
-class GroupSourceData implements IDataSource {
-  private rows: BookSource[] = [];
-  private listeners: DataChangeListener[] = [];
+class GroupSourceData extends ReaderArrayDataSource<BookSource> {
   private readonly keyOf: (source: BookSource) => string;
 
   constructor(keyOf: (source: BookSource) => string = (source: BookSource): string => source.sourceId) {
+    super();
     this.keyOf = keyOf;
-  }
-
-  totalCount(): number { return this.rows.length; }
-  getData(index: number): BookSource { return this.rows[index]; }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
   }
 
   replace(rows: BookSource[]): void {
@@ -94,13 +82,13 @@ class GroupSourceData implements IDataSource {
     }
     const operations = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.rows = rows;
-    notifyKeyedListDiff(this.listeners, operations);
+    this.notifyDiff(operations);
   }
 
   notifySelection(sourceId: string): void {
     const index = this.rows.findIndex((source: BookSource): boolean => source.sourceId === sourceId);
     if (index >= 0) {
-      for (const listener of this.listeners) listener.onDatasetChange([{ type: DataOperationType.CHANGE, index }]);
+      this.notifyDiff([{ type: 'change', index }]);
     }
   }
 }

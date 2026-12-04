@@ -5,7 +5,11 @@ export function toArkUIDataOperations(ops: readonly KeyedListDiffOp[]): DataOper
     if (op.type === 'reload') return { type: DataOperationType.RELOAD };
     if (op.type === 'delete') return { type: DataOperationType.DELETE, index: op.index, count: op.count };
     if (op.type === 'move') return { type: DataOperationType.MOVE, index: { from: op.from, to: op.to } };
-    if (op.type === 'add') return { type: DataOperationType.ADD, index: op.index, count: op.count, key: op.keys };
+    if (op.type === 'add') {
+      return op.keys !== undefined
+        ? { type: DataOperationType.ADD, index: op.index, count: op.count, key: op.keys }
+        : { type: DataOperationType.ADD, index: op.index, count: op.count };
+    }
     return op.key !== undefined
       ? { type: DataOperationType.CHANGE, index: op.index, key: op.key }
       : { type: DataOperationType.CHANGE, index: op.index };
@@ -37,6 +41,10 @@ export abstract class ReaderBaseDataSource<T> implements IDataSource {
     if (index >= 0) {
       this.listeners.splice(index, 1);
     }
+  }
+
+  protected hasListeners(): boolean {
+    return this.listeners.length > 0;
   }
 
   protected notifyDiff(ops: readonly KeyedListDiffOp[]): void {

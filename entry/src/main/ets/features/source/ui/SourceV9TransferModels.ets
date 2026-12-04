@@ -1,6 +1,6 @@
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerReadableFontScale, readerScaledControlHeight, readerScaledWidth } from '../../../ui/foundation/ReaderSurfaceResolvers';
@@ -40,22 +40,7 @@ export interface TransferSubscriptionEntry {
   readonly key: string;
 }
 
-export class ImportReviewRows implements IDataSource {
-  private rows: SourceV9ImportRow[] = [];
-  private listeners: DataChangeListener[] = [];
-
-  totalCount(): number { return this.rows.length; }
-
-  getData(index: number): SourceV9ImportRow { return this.rows[index]; }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((item: DataChangeListener): boolean => item !== listener);
-  }
-
+export class ImportReviewRows extends ReaderArrayDataSource<SourceV9ImportRow> {
   replace(rows: SourceV9ImportRow[], oldKnown: Set<string>, known: Set<string>): void {
     const before = this.rows;
     if (before === rows && oldKnown === known) return;
@@ -63,7 +48,7 @@ export class ImportReviewRows implements IDataSource {
     const reordered = rows.length !== before.length || rows.some(
       (row: SourceV9ImportRow, index: number): boolean => row.index !== before[index].index);
     if (reordered) {
-      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      this.notifyReload();
       return;
     }
     const ops: KeyedListDiffOp[] = [];
@@ -73,36 +58,25 @@ export class ImportReviewRows implements IDataSource {
         ops.push({ type: 'change', index });
       }
     }
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
 }
 
-export class TransferLazyDataSource<T> implements IDataSource {
-  private items: T[] = [];
-  private listeners: DataChangeListener[] = [];
+export class TransferLazyDataSource<T> extends ReaderArrayDataSource<T> {
   private readonly keyOf: (item: T) => string;
 
-  constructor(keyOf: (item: T) => string) { this.keyOf = keyOf; }
-
-  totalCount(): number { return this.items.length; }
-  getData(index: number): T { return this.items[index]; }
-
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (!this.listeners.includes(listener)) this.listeners.push(listener);
-  }
-
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const idx = this.listeners.indexOf(listener);
-    if (idx >= 0) this.listeners.splice(idx, 1);
+  constructor(keyOf: (item: T) => string) {
+    super();
+    this.keyOf = keyOf;
   }
 
   replace(next: T[]): void {
-    if (this.items.length === next.length &&
-      this.items.every((item: T, i: number): boolean => item === next[i] && this.keyOf(item) === this.keyOf(next[i]))) {
+    if (this.rows.length === next.length &&
+      this.rows.every((item: T, i: number): boolean => item === next[i] && this.keyOf(item) === this.keyOf(next[i]))) {
       return;
     }
-    this.items = next;
-    notifyKeyedListDiff(this.listeners.slice(), [{ type: 'reload' }]);
+    this.rows = next;
+    this.notifyReload();
   }
 }
 

@@ -11,7 +11,7 @@ import hilog from '@ohos.hilog';
 import { DEBUG } from '../../../common/BuildProfileFacade';
 import { type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey } from '../application/ReaderDirectoryNavigation';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { TYPE_READER_BOOKMARK_SHEET_CHAPTER, TYPE_READER_BOOKMARK_SHEET_EXCERPT, TYPE_READER_DIRECTORY_CURRENT_TITLE,
@@ -73,19 +73,11 @@ interface ControlDirectoryRowAdmission {
   bookmark: string;
 }
 
-class ControlDirectoryDataSource implements IDataSource {
-  private rows: ReaderControlDirectoryRow[] = [];
+class ControlDirectoryDataSource extends ReaderArrayDataSource<ReaderControlDirectoryRow> {
   private admitted: Map<string, ControlDirectoryRowAdmission> = new Map<string, ControlDirectoryRowAdmission>();
   private revision: number = 0;
-  private listeners: DataChangeListener[] = [];
-  totalCount(): number { return this.rows.length; }
-  getData(index: number): ReaderControlDirectoryRow { return this.rows[index]; }
   rowKey(row: ReaderControlDirectoryRow): string {
     return `${row.key}:${this.admitted.get(row.key)?.revision ?? 0}`;
-  }
-  registerDataChangeListener(listener: DataChangeListener): void { this.listeners.push(listener); }
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    this.listeners = this.listeners.filter((value: DataChangeListener): boolean => value !== listener);
   }
   replace(rows: ReaderControlDirectoryRow[]): void {
     const oldKeys = this.rows.map((row: ReaderControlDirectoryRow): string => row.key);
@@ -109,7 +101,7 @@ class ControlDirectoryDataSource implements IDataSource {
     const ops = diffKeyedList(oldKeys, nextKeys, changedKeys);
     this.rows = rows;
     this.admitted = admitted;
-    notifyKeyedListDiff(this.listeners, ops);
+    this.notifyDiff(ops);
   }
 }
 

@@ -1,4 +1,5 @@
 import { ReaderContinuousViewport, type ReaderContinuousImageAnchor } from './ReaderContinuousViewport';
+import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { FrameCallback } from '@kit.ArkUI';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import { LengthMetrics } from '@ohos.arkui.node';
@@ -41,54 +42,44 @@ class ContinuousLayoutFrame extends FrameCallback {
 const CONTINUOUS_TAP_SLOP = 12;
 const CONTINUOUS_TITLE_ID = 'continuous-title';
 
-class ContinuousFragmentDataSource implements IDataSource {
-  private items: ReadingSurfacePageFragment[];
-  constructor(items: ReadingSurfacePageFragment[] = []) { this.items = items; }
-  private listeners: DataChangeListener[] = [];
+class ContinuousFragmentDataSource extends ReaderArrayDataSource<ReadingSurfacePageFragment> {
+  constructor(items: ReadingSurfacePageFragment[] = []) {
+    super();
+    this.rows = items;
+  }
 
-  totalCount(): number { return this.items.length; }
-  getData(index: number): ReadingSurfacePageFragment { return this.items[index]; }
-  registerDataChangeListener(listener: DataChangeListener): void {
-    if (this.listeners.indexOf(listener) < 0) this.listeners.push(listener);
-  }
-  unregisterDataChangeListener(listener: DataChangeListener): void {
-    const index = this.listeners.indexOf(listener);
-    if (index >= 0) this.listeners.splice(index, 1);
-  }
   replace(items: ReadingSurfacePageFragment[]): void {
-    this.items = items;
-    for (const listener of this.listeners) listener.onDatasetChange([{ type: DataOperationType.RELOAD }]);
+    this.rows = items;
+    this.notifyReload();
   }
   /** Same-version growth only: preserve every existing object and native row.
    * The two notifications each describe their current data source state. */
   extend(items: ReadingSurfacePageFragment[]): boolean {
-    if (this.items.length === 0 || items.length <= this.items.length) return false;
-    const offset = items.findIndex((item: ReadingSurfacePageFragment): boolean => item.id === this.items[0].id);
-    if (offset < 0 || offset + this.items.length > items.length) return false;
-    for (let index = 0; index < this.items.length; index += 1) {
-      if (items[offset + index] !== this.items[index]) return false;
+    if (this.rows.length === 0 || items.length <= this.rows.length) return false;
+    const offset = items.findIndex((item: ReadingSurfacePageFragment): boolean => item.id === this.rows[0].id);
+    if (offset < 0 || offset + this.rows.length > items.length) return false;
+    for (let index = 0; index < this.rows.length; index += 1) {
+      if (items[offset + index] !== this.rows[index]) return false;
     }
-    const oldLength = this.items.length;
+    const oldLength = this.rows.length;
     const suffix = items.slice(offset + oldLength);
     if (suffix.length > 0) {
-      this.items = this.items.concat(suffix);
-      for (const listener of this.listeners) listener.onDatasetChange([
-        { type: DataOperationType.ADD, index: oldLength, count: suffix.length }]);
+      this.rows = this.rows.concat(suffix);
+      this.notifyDiff([{ type: 'add', index: oldLength, count: suffix.length }]);
     }
     if (offset > 0) {
-      this.items = items;
-      for (const listener of this.listeners) listener.onDatasetChange([
-        { type: DataOperationType.ADD, index: 0, count: offset }]);
+      this.rows = items;
+      this.notifyDiff([{ type: 'add', index: 0, count: offset }]);
     }
     return true;
   }
 
   update(index: number, item: ReadingSurfacePageFragment): void {
-    if (index < 0 || index >= this.items.length) {
+    if (index < 0 || index >= this.rows.length) {
       return;
     }
-    this.items[index] = item;
-    for (const listener of this.listeners) listener.onDatasetChange([{ type: DataOperationType.CHANGE, index }]);
+    this.rows[index] = item;
+    this.notifyDiff([{ type: 'change', index }]);
   }
 }
 
