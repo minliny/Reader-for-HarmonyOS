@@ -75,49 +75,33 @@ export class BookshelfFlowGateway {
   }
 
   async load(isCurrent?: () => boolean): Promise<BookshelfDataState> {
-    if (!this.bookshelf.supportsShelfPages()) {
-      const shelf = await this.bookshelf.loadBookshelf({ sortBy: 'lastReadAt', sortDirection: 'descending' }, isCurrent);
-      return this.classify(shelf, shelf.books.find((book: ShelfBook): boolean => book.currentChapterIndex !== undefined));
-    }
     if (this.filter.readingState === 'all' && this.filter.sourceKind === 'all' && (this.filter.contentKind ?? 'all') === 'all') {
-      const shelf = await this.loadPage(0, undefined, false, isCurrent);
-      // Both Core projections use lastReadAt descending and the same
-      // composite-key tie break. readingPosition proves a progress record;
-      // currentChapterIndex alone can also come from legacy catalog metadata.
-      // An earlier ambiguous row must keep the global summary path. A manga
-      // read time can outlive its catalog mapping; never skip that row merely
-      // because it has no text-shaped position or mapped chapter index. Keep a
-      // proven card in this snapshot so no late header moves a book under a tap.
+      const shelf = await this.loadFirstPage(isCurrent);
+      // A leading ambiguous legacy or manga row needs Core's global summary.
+      // Use the page itself when its first candidate proves recorded progress.
       const candidate = shelf.books.find((book: ShelfBook): boolean =>
         book.currentChapterIndex !== undefined || book.readingPosition !== undefined ||
         (book.contentKind === 'manga' && book.lastReadAt !== undefined));
-      if (candidate?.readingPosition !== undefined) {
-        return this.classify(shelf, candidate);
-      }
-      if (candidate === undefined && shelf.books.length >= shelf.total) {
-        return this.classify(shelf, undefined);
-      }
-      // A truncated prefix or ambiguous catalog-only position cannot establish
-      // the global record. Retain its summary instead of silently dropping it.
-      return this.classify(shelf, await this.bookshelf.loadContinueReading(isCurrent));
+      const proven = candidate?.readingPosition !== undefined || (candidate === undefined && shelf.books.length >= shelf.total);
+      return this.classify(shelf, proven ? candidate : await this.bookshelf.loadContinueReading(isCurrent));
     }
-    // A filtered page cannot establish the global continue-reading book.
-    // Keep both requests concurrent and publish their original stable header.
-    const results = await Promise.all([this.loadPage(0, undefined, false, isCurrent), this.bookshelf.loadContinueReading(isCurrent)]);
-    return this.classify(results[0], results[1]);
+    const [shelf, continueReading] = await Promise.all([this.loadFirstPage(isCurrent), this.bookshelf.loadContinueReading(isCurrent)]);
+    return this.classify(shelf, continueReading);
   }
 
-  async loadPage(offset: number, revision?: string, membershipOnly: boolean = false, current?: () => boolean): Promise<BookshelfState> {
+  private async loadFirstPage(current?: () => boolean): Promise<BookshelfState> {
+    const page = await this.loadPage(0, undefined, false, current);
+    if (page.changed) throw new Error('BOOKSHELF_PROJECTION_CHANGED');
+    return page;
+  }
+  private loadPage(offset: number, revision: string | undefined, membershipOnly: boolean, current?: () => boolean): Promise<BookshelfState> {
     const params = this.pageParams(offset, membershipOnly);
     if (revision !== undefined) params.projectionRevision = revision;
-    const page = await this.bookshelf.loadBookshelf(params, current, this.background);
-    if (offset === 0 && page.changed) throw new Error('BOOKSHELF_PROJECTION_CHANGED');
-    return page;
+    return this.bookshelf.loadBookshelf(params, current, this.background);
   }
   async loadAnchor(anchor: BookshelfRemovalTarget, fallbackOffset: number,
     current: () => boolean): Promise<BookshelfState | undefined> {
     if (!current()) return undefined;
-    if (!this.bookshelf.supportsShelfAnchorPages()) return this.loadPage(0, undefined, false, current);
     const params = this.pageParams(fallbackOffset, false);
     params.anchor = anchor;
     const page = await this.bookshelf.loadBookshelf(params, current);
@@ -133,10 +117,6 @@ export class BookshelfFlowGateway {
   }
 
   async loadAll(isCurrent: () => boolean, membershipOnly: boolean = false): Promise<BookshelfState | undefined> {
-    if (!this.bookshelf.supportsShelfPages()) {
-      const shelf = await this.bookshelf.loadBookshelf({ sortBy: 'lastReadAt', sortDirection: 'descending' }, isCurrent, this.background);
-      return isCurrent() ? shelf : undefined;
-    }
     for (let attempt = 0; attempt < 2 && isCurrent(); attempt += 1) {
       let snapshot: BookshelfState | undefined;
       while (isCurrent()) {
@@ -178,16 +158,11 @@ export class BookshelfFlowGateway {
   }
 
   async selectionMatches(selection: BookshelfState, current: () => boolean): Promise<boolean | undefined> {
-    if (selection.projectionRevision !== undefined) {
-      const latest = await this.loadPage(0, undefined, false, current);
-      return current() ? latest.projectionRevision === selection.projectionRevision : undefined;
-    }
-    const latest = await this.loadAll(current);
-    if (!current() || latest === undefined) return undefined;
-    const admitted = new Map<string, number>();
-    for (const book of selection.books) admitted.set(shelfKey(book), book.addedAt);
-    return latest.books.length === admitted.size &&
-      latest.books.every((book: ShelfBook): boolean => admitted.get(shelfKey(book)) === book.addedAt);
+    if (!current()) return undefined;
+    const revision = selection.projectionRevision;
+    if (revision === undefined) return false;
+    const latest = await this.loadPage(0, revision, false, current);
+    return current() ? !latest.changed && latest.projectionRevision === revision : undefined;
   }
 
   async resolveNames(books: ShelfBook[], sources: BookshelfNamedSource[][], current: () => boolean): Promise<ShelfBook[]> {

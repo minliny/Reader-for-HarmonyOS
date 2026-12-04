@@ -70,7 +70,8 @@ interface Row {
 }
 
 interface Archive extends MetadataBytes, MetadataIdentity { rows: Row[]; }
-interface Preview { packageSha256: string; bundleSha256: string; }
+interface BundleIdentity { bundleSha256: string; packageSha256?: string; }
+interface Preview extends BundleIdentity { packageSha256: string; }
 
 interface Journal extends Preview {
   schemaVersion: number;
@@ -323,7 +324,6 @@ export class LocalRecoveryGateway {
 
   private async previewArchive(path: string, work: string, passphrase: string, sha256: string,
     current: () => boolean): Promise<LocalRecoveryOutcome> {
-    await recoveryReserve(this.directory, 2 * await this.archiveSize(path));
     return this.publish(path, sha256, current, await this.open(path, work, passphrase, current));
   }
 
@@ -342,9 +342,7 @@ export class LocalRecoveryGateway {
       }
       const path = `${work}/system.readerbackup`;
       if (!await receive(path)) return { state: 'cancelled' };
-      if (await recoveryHashFile(path) !== bundleSha256) this.reject();
-      await recoveryReserve(this.directory, 2 * await this.archiveSize(path) + MAX_ORIGINAL_BYTES);
-      const archive = await this.open(path, work, passphrase, current);
+      const archive = await this.open(path, work, passphrase, current, { bundleSha256 });
       const status = await this.parentStatus(operationId, archive.packageSha256);
       if (status !== 'missing' && status !== 'committedCurrent') return { state: 'interrupted' };
       return this.accept(work, archive, bundleSha256, passphrase,
@@ -554,7 +552,7 @@ export class LocalRecoveryGateway {
       if (input.bookId !== hashBookId) throw new Error('Original staging identity changed');
       if (admit !== undefined) await admit();
       const commit = await runtime.commitLocalBookInput(input);
-      if (!(await fileIo.lstat(commit.path)).isFile() || await recoveryHashFile(commit.path) !== original.sha256)
+      if (!await this.verifiedOriginal(commit.path, original))
         throw new Error('Retained original does not match the recovery receipt');
       if (receipt['status'] === 'missing') {
         const expectation = this.object(receipt['originalExpectation']);
@@ -585,16 +583,14 @@ export class LocalRecoveryGateway {
     return receipt;
   }
 
-  private async openPending(work: string, passphrase: string, identity: Preview): Promise<Archive> {
-    const path = this.packagePath();
-    if (await recoveryHashFile(path) !== identity.bundleSha256) this.reject();
-    await recoveryReserve(this.directory, 2 * await this.archiveSize(path) + MAX_ORIGINAL_BYTES);
-    const archive = await this.open(path, work, passphrase, ALWAYS_CURRENT);
-    if (archive.packageSha256 !== identity.packageSha256) this.reject();
-    return archive;
+  private openPending(work: string, passphrase: string, identity: Preview): Promise<Archive> {
+    return this.open(this.packagePath(), work, passphrase, ALWAYS_CURRENT, identity);
   }
 
-  private async open(path: string, work: string, passphrase: string, current: () => boolean): Promise<Archive> {
+  private async open(path: string, work: string, passphrase: string, current: () => boolean,
+    identity?: BundleIdentity): Promise<Archive> {
+    if (identity !== undefined && await recoveryHashFile(path) !== identity.bundleSha256) this.reject();
+    await recoveryReserve(this.directory, 2 * await this.archiveSize(path) + (identity === undefined ? 0 : MAX_ORIGINAL_BYTES));
     const plaintext = `${work}/quarantine`;
     let completed = false;
     try {
@@ -608,6 +604,7 @@ export class LocalRecoveryGateway {
         catch (_) { return this.reject(); }
         const content = decoded['content'], packageSha256 = decoded['packageSha256'];
         if (typeof content !== 'string' || typeof packageSha256 !== 'string') this.reject();
+        if (identity?.packageSha256 !== undefined && packageSha256 !== identity.packageSha256) this.reject();
         const rows = this.decodeRows(decoded['rows'], false);
         const inspection = await this.inspectCore(content, packageSha256, resolveCoreRecoveryPassphrase(passphrase));
         const expected = inspection.rows;
@@ -751,7 +748,7 @@ export class LocalRecoveryGateway {
       typeof journal.packageSha256 === 'string' && HASH.test(journal.packageSha256) &&
       typeof journal.bundleSha256 === 'string' && HASH.test(journal.bundleSha256) &&
       typeof journal.rollbackSha256 === 'string' && HASH.test(journal.rollbackSha256) &&
-      (journal.origin === undefined || journal.origin === 'system' && isSystemRecovery(journal) &&
+      (journal.origin === undefined || journal.origin === 'system' &&
         journal.operationId === systemRecoveryOperationId(journal.bundleSha256)) &&
       (journal.rollbackRequested === undefined || journal.rollbackRequested === true) &&
       (journal.unprotected === undefined || journal.unprotected === true) &&
