@@ -255,19 +255,6 @@ export class MangaDisplayRetention {
     } finally { for (const file of selected) this.removals.delete(file.path); }
   }
 
-  /**
-   * Remove only rebuildable display derivatives that are currently idle.
-   *
-   * This is intentionally separate from the Core-owned manga eviction grant:
-   * a VM maintenance run may reclaim derived display files to recover space,
-   * while downloaded originals, manifests and reading progress remain owned by
-   * their normal authorities. Live leases, writes and reads are skipped so a
-   * maintenance request cannot invalidate an on-screen image.
-   */
-  async clearRebuildable(current: () => boolean = (): boolean => true): Promise<number> {
-    return this.clearSelected((file: MangaDisplayInventoryFile): boolean => file.owners.length > 0, current);
-  }
-
   async clearOrphans(current: () => boolean = (): boolean => true): Promise<number> {
     return this.clearSelected((file: MangaDisplayInventoryFile): boolean => file.owners.length === 0, current);
   }

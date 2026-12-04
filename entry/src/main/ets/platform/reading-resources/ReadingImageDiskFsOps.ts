@@ -255,7 +255,7 @@ export async function readMangaMetadataBytes(path: string, maximumBytes: number,
   }
 }
 
-export async function readTextAtomicMetadataBytes(path: string, isCurrent: () => boolean): Promise<Uint8Array | undefined> {
+async function readTextAtomicMetadataBytes(path: string, isCurrent: () => boolean): Promise<Uint8Array | undefined> {
   assertOperationCurrent(isCurrent);
   try {
     const stat = await fileIo.stat(path);

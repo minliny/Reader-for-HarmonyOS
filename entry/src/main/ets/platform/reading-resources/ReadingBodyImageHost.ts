@@ -3,7 +3,7 @@ import hilog from '@ohos.hilog';
 import { image } from '@kit.ImageKit';
 import util from '@ohos.util';
 import fs from '@ohos.file.fs';
-import cryptoFramework from '@ohos.security.cryptoFramework';
+import { ensureDirectory, sha256Bytes } from './ReadingImageDiskFsOps';
 import type { JsonObject } from '@reader/core-harmony';
 import { HttpExecuteHost } from '../network/HttpExecuteHost';
 import { readingImageHttpError } from './ReadingImageHttpError';
@@ -133,17 +133,6 @@ export class ReadingBodyImageHost {
     return this.mangaDisplay?.inventory() ?? [];
   }
 
-  /** Reclaim idle, rebuildable manga display derivatives for VM maintenance.
-   * Original manga files and Core manifests are owned by ReadingImageDiskCache;
-   * this method only touches the versioned display namespace. */
-  async clearRebuildableMangaDisplay(current: () => boolean = (): boolean => true): Promise<number> {
-    const publish = this.mangaDisplayPublication;
-    try {
-      await this.recoverMangaTemporaryFiles();
-      return await this.mangaDisplay?.clearRebuildable(current) ?? 0;
-    } finally { await publish?.(); }
-  }
-
   private async recoverMangaTemporaryFiles(): Promise<void> {
     const directory = this.mangaDisplayDir;
     const generation = this.resourceGeneration;
@@ -176,7 +165,7 @@ export class ReadingBodyImageHost {
     const directory = `${filesDir}/reader-manga-display-v1`;
     this.mangaDisplayDir = directory;
     this.mangaTemporaryRecoveryEnabled = true;
-    this.mangaDisplay = new MangaDisplayRetention(directory, (bytes: Uint8Array): Promise<string> => this.sha256(bytes),
+    this.mangaDisplay = new MangaDisplayRetention(directory, sha256Bytes,
       (path: string): boolean => this.displayFileReferences.has(path) || this.displayFileWrites.has(path) || this.displayTemporaryFiles.has(path));
   }
 
@@ -202,7 +191,7 @@ export class ReadingBodyImageHost {
     this.assertCurrent(current);
     if (bytes.length === 0 || bytes.length > MAX_READING_IMAGE_BYTES) throw new Error('READING_IMAGE_DECODE_BUDGET');
     if (retention === undefined) throw new Error('MANGA_DISPLAY_UNAVAILABLE');
-    const byteHash = precomputedByteHash ?? await this.sha256(bytes);
+    const byteHash = precomputedByteHash ?? await sha256Bytes(bytes);
     const key = await retention.key(chapter, byteHash, mangaPosition, mangaPreview);
     const cached = await retention.lookup(key, chapter, current, (payload: ReadingBodyImagePayload): void => {
       const path = this.pathFromFileUri(payload.fileUri);
@@ -239,7 +228,7 @@ export class ReadingBodyImageHost {
   async prepareMangaDisplay(bytes: Uint8Array, chapter: MangaStorageChapter, current: () => boolean,
     priority: 'foreground' | 'chapter' | 'background' | 'download',
     onPrepared?: (payload: ReadingBodyImagePayload, position: number) => void): Promise<void> {
-    const byteHash = await this.sha256(bytes);
+    const byteHash = await sha256Bytes(bytes);
     const header = await this.loadMangaBytes(bytes, chapter, current, 0, false, priority, byteHash);
     const width = header.intrinsicWidth, height = header.intrinsicHeight;
     try { onPrepared?.(header, 0); }
@@ -256,13 +245,6 @@ export class ReadingBodyImageHost {
   /** Configure and crash-clean the app-cache directory used for display files. */
   static setDisplayCacheDir(dir: string): void {
     ReadingBodyImageHost.instance.configureDisplayCache(dir);
-  }
-
-  async loadRequest(
-    request: JsonObject,
-    isCurrent?: () => boolean,
-  ): Promise<ReadingBodyImagePayload> {
-    return this.decodeBytes(await this.fetchRequestBytes(request, isCurrent), isCurrent);
   }
 
   /** Fetch bounded response bytes without allocating a PixelMap. */
@@ -449,7 +431,7 @@ export class ReadingBodyImageHost {
     if (bytes.length === 0 || bytes.length > MAX_READING_IMAGE_BYTES) {
       throw new Error(`reading body image must contain 1..${MAX_READING_IMAGE_BYTES} bytes`);
     }
-    const byteHash = precomputedByteHash ?? await this.sha256(bytes);
+    const byteHash = precomputedByteHash ?? await sha256Bytes(bytes);
     this.assertCurrent(current);
     return this.withDecodedPixelMap(bytes, current, async (
       pixelMap: image.PixelMap,
@@ -559,7 +541,7 @@ export class ReadingBodyImageHost {
       if (imageSource === undefined) throw new Error('reading body image format is not supported by this device');
       if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'open', resource: 'source' });
       const info = await imageSource.getImageInfo(0);
-      const metadata = mangaPosition === undefined ? undefined : await this.assertMangaImageMetadata(imageSource, info.mimeType, bytes, byteHash ?? await this.sha256(bytes), isCurrent);
+      const metadata = mangaPosition === undefined ? undefined : await this.assertMangaImageMetadata(imageSource, info.mimeType, bytes, byteHash ?? await sha256Bytes(bytes), isCurrent);
       const orientation = metadata?.orientation ?? 1;
       if (this.diagnosticObserver !== undefined) this.observeDiagnostic({ stage: 'body', event: 'metadata', orientation, format: metadata?.decodeProfile?.format, allocationClass: metadata?.decodeProfile?.allocationClass, encodedWidth: metadata?.decodeProfile?.encodedWidth, encodedHeight: metadata?.decodeProfile?.encodedHeight });
       const sourceWidth = info.size.width;
@@ -810,7 +792,7 @@ export class ReadingBodyImageHost {
     // A just-released page can still have an asynchronous unlink in flight.
     // Complete that removal before a newer page publishes the same path.
     await this.displayFileRemovals.get(finalPath);
-    await this.ensureDirectory(dir);
+    await ensureDirectory(dir);
     this.nextTemporaryFile += 1;
     const tmpPath = `${dir}/.reading-body-tmp-${hash}-${this.nextTemporaryFile}`;
     // A cold counter may reuse a stale temporary basename. Join the existing
@@ -924,7 +906,7 @@ export class ReadingBodyImageHost {
     this.displayCacheDir = directory;
     this.mangaDisplayDir = directory;
     this.mangaTemporaryRecoveryEnabled = false;
-    this.mangaDisplay = new MangaDisplayRetention(directory, (bytes: Uint8Array): Promise<string> => this.sha256(bytes),
+    this.mangaDisplay = new MangaDisplayRetention(directory, sha256Bytes,
       (path: string): boolean => this.displayFileReferences.has(path) || this.displayFileWrites.has(path) || this.displayTemporaryFiles.has(path));
     const generation = ++this.displayCacheCleanupGeneration;
     void this.cleanupDisplayCache(cacheDir, directory, generation);
@@ -936,7 +918,7 @@ export class ReadingBodyImageHost {
       return;
     }
     try {
-      await this.ensureDirectory(directory);
+      await ensureDirectory(directory);
       // Older builds materialized display files directly in cacheDir. Reclaim
       // only their exact prefixes so unrelated app-cache files remain untouched.
       for (const name of await fs.listFile(cacheDir)) {
@@ -982,19 +964,6 @@ export class ReadingBodyImageHost {
     } catch (_) { /* Best-effort image file removal; a missing or locked file is harmless. */ }
   }
 
-  private async ensureDirectory(path: string): Promise<void> {
-    if (await fs.access(path)) {
-      return;
-    }
-    try {
-      await fs.mkdir(path, true);
-    } catch (error) {
-      if (!(await fs.access(path))) {
-        throw error;
-      }
-    }
-  }
-
   private imageExtensionFor(bytes: Uint8Array): string {
     if (bytes.length > 3 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) {
       return '.png';
@@ -1013,18 +982,5 @@ export class ReadingBodyImageHost {
     if (isCurrent !== undefined && !isCurrent()) {
       throw new Error('reading body image request was cancelled');
     }
-  }
-
-  private async sha256(bytes: Uint8Array): Promise<string> {
-    const digest = cryptoFramework.createMd('SHA256');
-    await digest.update({ data: bytes });
-    const output = await digest.digest();
-    let result = '';
-    const alphabet = '0123456789abcdef';
-    for (const value of output.data) {
-      result += alphabet.charAt((value >>> 4) & 0x0F);
-      result += alphabet.charAt(value & 0x0F);
-    }
-    return result;
   }
 }

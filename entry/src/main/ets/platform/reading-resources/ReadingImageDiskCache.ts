@@ -1,4 +1,5 @@
 import { readerHostFilesDirectory } from '../../common/diagnostics/ReaderPublicFixtureScope';
+import { AsyncSerialLane } from '../../common/AsyncSerialLane';
 import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import util from '@ohos.util';
@@ -54,7 +55,6 @@ import {
 import {
   captureReadingStorageInventoryOps,
   hasUnattributedReadingStorageFilesOps,
-  readingInventoryOps,
   readingStorageBookIndexOps,
   readingStorageCleanupReceiptOps,
   readingStorageSummaryOps,
@@ -63,7 +63,6 @@ import {
 import {
   clearMangaRebuildableCacheOps,
   configurePolicyOps,
-  configureStoragePolicyOps,
   deleteMangaVersionOps,
   listMangaDownloadChaptersOps,
   listMangaDownloadVersionsOps,
@@ -85,7 +84,6 @@ import {
   readMangaBudgetOps,
   recordMangaBudgetPathOps,
   removeMangaGrantOps,
-  trimMangaDownloadDerivedOps,
   type ReadingImageMangaEvictionContext,
   type ReadingImageMangaEvictionState,
 } from './ReadingImageMangaEvictionOps';
@@ -175,14 +173,18 @@ export class ReadingImageDiskCache {
    */
   private readonly bookMutationTails = new Map<string, Promise<void>>();
   private readonly bookClearGenerations = new Map<string, number>();
-  private writeLaneA: Promise<void> = Promise.resolve();
-  private writeLaneB: Promise<void> = Promise.resolve();
+  private readonly writeLaneA: AsyncSerialLane = new AsyncSerialLane();
+  private readonly writeLaneB: AsyncSerialLane = new AsyncSerialLane();
   private nextWriteLane: number = 0;
   private nextTemporaryFile: number = 0;
   private mangaAuthority: MangaStorageAuthority | undefined;
   private mangaAuthorityReady: Promise<void> | undefined;
   private mangaExternal: MangaExternalStorage | undefined;
-  private mangaPolicyTail: Promise<void> = Promise.resolve();
+  private readonly mangaPolicyLane: AsyncSerialLane = new AsyncSerialLane();
+  private readonly inventoryCtx: ReadingImageStorageInventoryContext;
+  private readonly policyCtx: ReadingImageStoragePolicyContext;
+  private readonly evictionCtx: ReadingImageMangaEvictionContext;
+  private readonly clearCtx: ReadingImageClearOpsContext;
   private readonly mangaBusy = new Map<string, number>();
   private readonly mangaEvicting = new Map<string, MangaStorageGrant>();
   private readonly mangaClaiming = new Set<string>();
@@ -215,6 +217,87 @@ export class ReadingImageDiskCache {
   ) {
     this.context = context;
     this.freeSpaceProbe = freeSpaceProbe;
+    this.evictionCtx = {
+      filesDir: (): string => this.context.filesDir,
+      rootDirectory: (): string => this.rootDirectory(),
+      legacyRootDirectory: (): string => this.legacyRootDirectory(),
+      state: this.storageState,
+      mangaAuthority: (): MangaStorageAuthority | undefined => this.mangaAuthority,
+      mangaExternal: (): MangaExternalStorage | undefined => this.mangaExternal,
+      mangaPhysicalKey: (stat: fileIo.Stat): string => this.mangaPhysicalKey(stat),
+      mangaStorageCapacity: (): Promise<MangaStorageCapacity> => this.mangaStorageCapacity(),
+      enqueueMangaPolicy: <T>(operation: () => Promise<T>): Promise<T> => this.mangaPolicyLane.enqueue(operation),
+      enqueueBookMutation: (key: string, work: () => Promise<void>): Promise<void> => this.enqueueBookMutation(key, work),
+      hasInFlightWrite: (path: string): boolean => this.inFlightWrites.has(path),
+      hasBookMutationTail: (bookKey: string): boolean => this.bookMutationTails.has(bookKey),
+      hasMangaBusy: (key: string): boolean => this.mangaBusy.has(key),
+      hasMangaEvicting: (key: string): boolean => this.mangaEvicting.has(key),
+      getMangaEvicting: (key: string): MangaStorageGrant | undefined => this.mangaEvicting.get(key),
+      setMangaEvicting: (key: string, grant: MangaStorageGrant): void => { this.mangaEvicting.set(key, grant); },
+      deleteMangaEvicting: (key: string): void => { this.mangaEvicting.delete(key); },
+      snapshotMangaEvicting: (): Array<[string, MangaStorageGrant]> => Array.from(this.mangaEvicting.entries()),
+      hasMangaClaiming: (key: string): boolean => this.mangaClaiming.has(key),
+      addMangaClaiming: (key: string): void => { this.mangaClaiming.add(key); },
+      deleteMangaClaiming: (key: string): void => { this.mangaClaiming.delete(key); },
+      removeVerifiedDigest: (path: string): void => { this.verifiedDigests.remove(path); },
+      unlinkIfPresent: (path: string): Promise<void> => this.unlinkIfPresent(path),
+    };
+    this.inventoryCtx = {
+      filesDir: (): string => this.context.filesDir,
+      rootDirectory: (): string => this.rootDirectory(),
+      legacyRootDirectory: (): string => this.legacyRootDirectory(),
+      isClosed: (): boolean => this.storageState.closed,
+      inFlightWriteRevision: (): number => this.storageState.inFlightWriteRevision,
+      hasInFlightWrite: (path: string): boolean => this.inFlightWrites.has(path),
+      hasBookMutationTail: (bookKey: string): boolean => this.bookMutationTails.has(bookKey),
+      loadMangaStorageAuthority: (): Promise<void> => this.loadMangaStorageAuthority(),
+      mangaAuthority: (): MangaStorageAuthority | undefined => this.mangaAuthority,
+      mangaInventory: (): Promise<MangaInventoryFile[]> => mangaInventoryOps(this.evictionCtx),
+      mangaCleanablePhysicalKeys: (files: MangaInventoryFile[]): Promise<Set<string>> =>
+        mangaCleanablePhysicalKeysOps(this.evictionCtx, files),
+      mangaStorageCapacity: (): Promise<MangaStorageCapacity> => this.mangaStorageCapacity(),
+      mangaPhysicalKey: (stat: fileIo.Stat): string => this.mangaPhysicalKey(stat),
+      ordinalChapterDirectory: (id): Promise<string> => this.ordinalChapterDirectory({ ...id }),
+      legacyChapterDirectory: (id): Promise<string> => this.legacyChapterDirectory({ ...id }),
+    };
+    this.policyCtx = {
+      filesDir: (): string => this.context.filesDir,
+      state: this.storageState,
+      mangaAuthority: (): MangaStorageAuthority | undefined => this.mangaAuthority,
+      pinMangaChapter: (chapter: MangaStorageChapter): () => void => this.pinMangaChapter(chapter),
+      loadMangaStorageAuthority: (): Promise<void> => this.loadMangaStorageAuthority(),
+      enqueueMangaPolicy: <T>(operation: () => Promise<T>): Promise<T> => this.mangaPolicyLane.enqueue(operation),
+      hasMangaBusy: (key: string): boolean => this.mangaBusy.has(key),
+      hasMangaEvicting: (key: string): boolean => this.mangaEvicting.has(key),
+      setMangaEvicting: (key: string, grant: MangaStorageGrant): void => { this.mangaEvicting.set(key, grant); },
+      clearMangaEvicting: (): void => { this.mangaEvicting.clear(); },
+      hasMangaClaiming: (key: string): boolean => this.mangaClaiming.has(key),
+      addMangaClaiming: (key: string): void => { this.mangaClaiming.add(key); },
+      deleteMangaClaiming: (key: string): void => { this.mangaClaiming.delete(key); },
+      clearMangaClaiming: (): void => { this.mangaClaiming.clear(); },
+      hasBookMutationTail: (bookKey: string): boolean => this.bookMutationTails.has(bookKey),
+      mangaInventory: (): Promise<MangaInventoryFile[]> => mangaInventoryOps(this.evictionCtx),
+      readMangaBudget: () => readMangaBudgetOps(this.evictionCtx),
+      mangaStorageCapacity: (): Promise<MangaStorageCapacity> => this.mangaStorageCapacity(),
+      evictMangaCandidates: (reason, scope, enough, batched): Promise<void> =>
+        evictMangaCandidatesOps(this.evictionCtx, reason, scope, enough, batched),
+      mangaDeletionFiles: (chapter: MangaStorageChapter, files: MangaInventoryFile[]): MangaInventoryFile[] | undefined =>
+        mangaDeletionFilesOps(this.evictionCtx, chapter, files),
+      removeMangaGrant: (grant: MangaStorageGrant, isCurrent?: () => boolean): Promise<boolean> =>
+        removeMangaGrantOps(this.evictionCtx, grant, isCurrent),
+      writeAtomicBytes: (path: string, bytes: Uint8Array): Promise<void> => this.writeAtomicBytes(path, bytes),
+    };
+    this.clearCtx = {
+      rootDirectory: (): string => this.rootDirectory(),
+      legacyRootDirectory: (): string => this.legacyRootDirectory(),
+      isOpen: (): boolean => !this.storageState.closed,
+      mangaPhysicalKey: (stat: fileIo.Stat): string => this.mangaPhysicalKey(stat),
+      removeVerifiedDigest: (path: string): void => { this.verifiedDigests.remove(path); },
+      verifiedDigestKeys: (): string[] => this.verifiedDigests.keys(),
+      writeAtomicBytes: (path: string, bytes: Uint8Array, isCurrent?: () => boolean): Promise<void> =>
+        this.writeAtomicBytes(path, bytes, isCurrent),
+      unlinkIfPresent: (path: string): Promise<void> => this.unlinkIfPresent(path),
+    };
   }
 
   setMangaStorageAuthority(authority: MangaStorageAuthority): void {
@@ -227,7 +310,7 @@ export class ReadingImageDiskCache {
     const authority = this.mangaAuthority;
     if (authority === undefined) return;
     if (this.mangaAuthorityReady === undefined) {
-      this.mangaAuthorityReady = this.enqueueMangaPolicy(async (): Promise<void> => {
+      this.mangaAuthorityReady = this.mangaPolicyLane.enqueue(async (): Promise<void> => {
         const pending = await authority.pending();
         if (this.mangaAuthority !== authority || this.storageState.closed) return;
         for (const grant of pending) this.mangaEvicting.set(mangaChapterKey(grant), grant);
@@ -253,7 +336,7 @@ export class ReadingImageDiskCache {
     this.storageState.mangaStorageEpoch += 1;
     this.invalidateMangaBudgetInventory();
     try {
-      return await this.enqueueMangaPolicy(async (): Promise<T> => {
+      return await this.mangaPolicyLane.enqueue(async (): Promise<T> => {
         await Promise.all(Array.from(this.bookMutationTails.values()).map(task => task.catch((): void => {})));
         let restored = false;
         try {
@@ -294,111 +377,27 @@ export class ReadingImageDiskCache {
     };
   }
 
-  private inventoryOpsContext(): ReadingImageStorageInventoryContext {
-    return {
-      filesDir: (): string => this.context.filesDir,
-      rootDirectory: (): string => this.rootDirectory(),
-      legacyRootDirectory: (): string => this.legacyRootDirectory(),
-      isClosed: (): boolean => this.storageState.closed,
-      inFlightWriteRevision: (): number => this.storageState.inFlightWriteRevision,
-      hasInFlightWrite: (path: string): boolean => this.inFlightWrites.has(path),
-      hasBookMutationTail: (bookKey: string): boolean => this.bookMutationTails.has(bookKey),
-      loadMangaStorageAuthority: (): Promise<void> => this.loadMangaStorageAuthority(),
-      mangaAuthority: (): MangaStorageAuthority | undefined => this.mangaAuthority,
-      mangaInventory: (): Promise<MangaInventoryFile[]> => this.mangaInventory(),
-      mangaCleanablePhysicalKeys: (files: MangaInventoryFile[]): Promise<Set<string>> => this.mangaCleanablePhysicalKeys(files),
-      mangaStorageCapacity: (): Promise<MangaStorageCapacity> => this.mangaStorageCapacity(),
-      mangaPhysicalKey: (stat: fileIo.Stat): string => this.mangaPhysicalKey(stat),
-      ordinalChapterDirectory: (id): Promise<string> => this.ordinalChapterDirectory({ ...id }),
-      legacyChapterDirectory: (id): Promise<string> => this.legacyChapterDirectory({ ...id }),
-    };
-  }
-
-  private policyOpsContext(): ReadingImageStoragePolicyContext {
-    return {
-      filesDir: (): string => this.context.filesDir,
-      state: this.storageState,
-      mangaAuthority: (): MangaStorageAuthority | undefined => this.mangaAuthority,
-      pinMangaChapter: (chapter: MangaStorageChapter): () => void => this.pinMangaChapter(chapter),
-      loadMangaStorageAuthority: (): Promise<void> => this.loadMangaStorageAuthority(),
-      enqueueMangaPolicy: <T>(operation: () => Promise<T>): Promise<T> => this.enqueueMangaPolicy(operation),
-      hasMangaBusy: (key: string): boolean => this.mangaBusy.has(key),
-      hasMangaEvicting: (key: string): boolean => this.mangaEvicting.has(key),
-      setMangaEvicting: (key: string, grant: MangaStorageGrant): void => { this.mangaEvicting.set(key, grant); },
-      clearMangaEvicting: (): void => { this.mangaEvicting.clear(); },
-      hasMangaClaiming: (key: string): boolean => this.mangaClaiming.has(key),
-      addMangaClaiming: (key: string): void => { this.mangaClaiming.add(key); },
-      deleteMangaClaiming: (key: string): void => { this.mangaClaiming.delete(key); },
-      clearMangaClaiming: (): void => { this.mangaClaiming.clear(); },
-      hasBookMutationTail: (bookKey: string): boolean => this.bookMutationTails.has(bookKey),
-      mangaInventory: (): Promise<MangaInventoryFile[]> => this.mangaInventory(),
-      readMangaBudget: () => this.readMangaBudget(),
-      mangaStorageCapacity: (): Promise<MangaStorageCapacity> => this.mangaStorageCapacity(),
-      evictMangaCandidates: (reason, scope, enough, batched): Promise<void> =>
-        this.evictMangaCandidates(reason, scope, enough, batched),
-      mangaDeletionFiles: (chapter: MangaStorageChapter, files: MangaInventoryFile[]): MangaInventoryFile[] | undefined =>
-        this.mangaDeletionFiles(chapter, files),
-      removeMangaGrant: (grant: MangaStorageGrant, isCurrent?: () => boolean): Promise<boolean> =>
-        this.removeMangaGrant(grant, isCurrent),
-      writeAtomicBytes: (path: string, bytes: Uint8Array): Promise<void> => this.writeAtomicBytes(path, bytes),
-    };
-  }
-
-  private evictionOpsContext(): ReadingImageMangaEvictionContext {
-    return {
-      filesDir: (): string => this.context.filesDir,
-      rootDirectory: (): string => this.rootDirectory(),
-      legacyRootDirectory: (): string => this.legacyRootDirectory(),
-      state: this.storageState,
-      mangaAuthority: (): MangaStorageAuthority | undefined => this.mangaAuthority,
-      mangaExternal: (): MangaExternalStorage | undefined => this.mangaExternal,
-      mangaPhysicalKey: (stat: fileIo.Stat): string => this.mangaPhysicalKey(stat),
-      mangaStorageCapacity: (): Promise<MangaStorageCapacity> => this.mangaStorageCapacity(),
-      enqueueMangaPolicy: <T>(operation: () => Promise<T>): Promise<T> => this.enqueueMangaPolicy(operation),
-      enqueueBookMutation: (key: string, work: () => Promise<void>): Promise<void> => this.enqueueBookMutation(key, work),
-      hasInFlightWrite: (path: string): boolean => this.inFlightWrites.has(path),
-      hasBookMutationTail: (bookKey: string): boolean => this.bookMutationTails.has(bookKey),
-      hasMangaBusy: (key: string): boolean => this.mangaBusy.has(key),
-      hasMangaEvicting: (key: string): boolean => this.mangaEvicting.has(key),
-      getMangaEvicting: (key: string): MangaStorageGrant | undefined => this.mangaEvicting.get(key),
-      setMangaEvicting: (key: string, grant: MangaStorageGrant): void => { this.mangaEvicting.set(key, grant); },
-      deleteMangaEvicting: (key: string): void => { this.mangaEvicting.delete(key); },
-      snapshotMangaEvicting: (): Array<[string, MangaStorageGrant]> => Array.from(this.mangaEvicting.entries()),
-      hasMangaClaiming: (key: string): boolean => this.mangaClaiming.has(key),
-      addMangaClaiming: (key: string): void => { this.mangaClaiming.add(key); },
-      deleteMangaClaiming: (key: string): void => { this.mangaClaiming.delete(key); },
-      removeVerifiedDigest: (path: string): void => { this.verifiedDigests.remove(path); },
-      unlinkIfPresent: (path: string): Promise<void> => this.unlinkIfPresent(path),
-    };
-  }
-
   async reserveExternalWrite(
     chapter: MangaStorageChapter,
     bytes: number,
     priority: 'foreground' | 'background' = 'foreground',
     kind: 'original' | 'derived' = 'original',
   ): Promise<MangaWriteReservation> {
-    return reserveExternalWriteOps(this.policyOpsContext(), chapter, bytes, priority, kind);
+    return reserveExternalWriteOps(this.policyCtx, chapter, bytes, priority, kind);
   }
 
   async maintainMangaStorage(reason: MangaStorageReason = 'expiry', scope?: MangaStorageScope): Promise<void> {
-    return maintainMangaStorageOps(this.policyOpsContext(), reason, scope);
-  }
-
-  async mangaStorageUsage(): Promise<{ ordinaryBytes: number; reservedBytes: number; }> {
-    const inventory = await this.mangaInventory();
-    return { ordinaryBytes: (await computeMangaStorageBuckets(this.mangaAuthority, inventory)).ordinaryBytes,
-      reservedBytes: this.storageState.mangaReservedBytes };
+    return maintainMangaStorageOps(this.policyCtx, reason, scope);
   }
 
   async mangaStorageSummary(): Promise<{
     totalBytes: number; retainedBytes: number; automaticBytes: number;
     cleanableBytes: number; availableBytes: number;
   }> {
-    const inventory = await this.mangaInventory();
+    const inventory = await mangaInventoryOps(this.evictionCtx);
     const buckets = await computeMangaStorageBuckets(this.mangaAuthority, inventory);
     const capacity = await this.mangaStorageCapacity();
-    const cleanableBytes = await mangaCleanableBytesOps(this.evictionOpsContext(), inventory);
+    const cleanableBytes = await mangaCleanableBytesOps(this.evictionCtx, inventory);
     return {
       totalBytes: buckets.downloadBytes + buckets.ordinaryBytes,
       retainedBytes: buckets.downloadBytes,
@@ -408,20 +407,16 @@ export class ReadingImageDiskCache {
     };
   }
 
-  async configureStoragePolicy(limitMb: number, cleanupAfterDays: number): Promise<void> {
-    return configureStoragePolicyOps(this.policyOpsContext(), limitMb, cleanupAfterDays);
-  }
-
   async readPolicy(): Promise<SharedDownloadStoragePolicy> {
-    return readPolicyOps(this.policyOpsContext());
+    return readPolicyOps(this.policyCtx);
   }
 
   async configurePolicy(policy: SharedDownloadStoragePolicy): Promise<SharedDownloadStoragePolicy> {
-    return configurePolicyOps(this.policyOpsContext(), policy);
+    return configurePolicyOps(this.policyCtx, policy);
   }
 
   async captureReadingStorageInventory(): Promise<ReadingImageStorageSnapshot> {
-    return captureReadingStorageInventoryOps(this.inventoryOpsContext());
+    return captureReadingStorageInventoryOps(this.inventoryCtx);
   }
 
   isReadingStorageInventoryCurrent(snapshot: ReadingImageStorageSnapshot): boolean {
@@ -430,27 +425,23 @@ export class ReadingImageDiskCache {
 
   async readingStorageSummary(snapshot: ReadingImageStorageSnapshot,
     textPolicy: (chapter: ReadingTextStorageChapter) => ReadingTextStoragePolicy | undefined): Promise<ReadingImageStorageSummary> {
-    return readingStorageSummaryOps(this.inventoryOpsContext(), snapshot, textPolicy);
+    return readingStorageSummaryOps(this.inventoryCtx, snapshot, textPolicy);
   }
 
   async readingStorageBookIndex(snapshot: ReadingImageStorageSnapshot): Promise<Map<string, number | undefined>> {
-    return readingStorageBookIndexOps(this.inventoryOpsContext(), snapshot);
+    return readingStorageBookIndexOps(this.inventoryCtx, snapshot);
   }
 
   hasUnattributedReadingStorageFiles(snapshot: ReadingImageStorageSnapshot): boolean {
-    return hasUnattributedReadingStorageFilesOps(this.inventoryOpsContext(), snapshot);
+    return hasUnattributedReadingStorageFilesOps(this.inventoryCtx, snapshot);
   }
 
   async readingStorageCleanupReceipt(before: ReadingImageCleanupInventory): Promise<MangaStorageCleanup> {
-    return readingStorageCleanupReceiptOps(this.inventoryOpsContext(), before);
-  }
-
-  private async readingInventory(): Promise<ReadingInventoryFile[]> {
-    return readingInventoryOps(this.inventoryOpsContext());
+    return readingStorageCleanupReceiptOps(this.inventoryCtx, before);
   }
 
   async clearMangaRebuildableCache(scope?: MangaStorageScope): Promise<MangaStorageCleanup> {
-    return clearMangaRebuildableCacheOps(this.policyOpsContext(), scope);
+    return clearMangaRebuildableCacheOps(this.policyCtx, scope);
   }
 
   async mangaStorageCapacity(): Promise<MangaStorageCapacity> {
@@ -458,16 +449,8 @@ export class ReadingImageDiskCache {
   }
 
   private async mangaStorageCapacityForPath(directory: string): Promise<MangaStorageCapacity> {
-    await loadStoragePolicyOps(this.policyOpsContext());
+    await loadStoragePolicyOps(this.policyCtx);
     return computeMangaStorageCapacity(this.freeSpaceProbe, directory, this.storageState.configuredCacheLimitBytes);
-  }
-
-  async clearMangaDerivedCache(scope?: MangaStorageScope): Promise<void> {
-    await this.loadMangaStorageAuthority();
-    await this.enqueueMangaPolicy(async (): Promise<void> => {
-      if (this.storageState.mangaRestoreRequests > 0 || this.storageState.mangaRestoreBlocked || this.storageState.closed) return;
-      await trimMangaDownloadDerivedOps(this.evictionOpsContext(), 'clear', scope);
-    });
   }
 
   async listMangaDownloadChapters(
@@ -475,61 +458,31 @@ export class ReadingImageDiskCache {
     bookId: string,
     isCurrent?: () => boolean,
   ): Promise<Array<{ sourceId: string; bookId: string; chapterId: string; }>> {
-    return listMangaDownloadChaptersOps(this.policyOpsContext(), sourceId, bookId, isCurrent);
+    return listMangaDownloadChaptersOps(this.policyCtx, sourceId, bookId, isCurrent);
   }
 
   async listMangaDownloadVersions(
     chapter: { sourceId: string; bookId: string; chapterId: string; },
     isCurrent?: () => boolean,
   ): Promise<string[]> {
-    return listMangaDownloadVersionsOps(this.policyOpsContext(), chapter, isCurrent);
+    return listMangaDownloadVersionsOps(this.policyCtx, chapter, isCurrent);
   }
 
   async deleteMangaVersion(chapter: MangaStorageChapter, isCurrent?: () => boolean): Promise<boolean> {
-    return deleteMangaVersionOps(this.policyOpsContext(), chapter, isCurrent);
-  }
-
-  private enqueueMangaPolicy<T>(operation: () => Promise<T>): Promise<T> {
-    const task = this.mangaPolicyTail.catch((): void => {}).then(operation);
-    this.mangaPolicyTail = task.then((): void => {}, (): void => {});
-    return task;
-  }
-
-  private async mangaInventory(): Promise<MangaInventoryFile[]> {
-    return mangaInventoryOps(this.evictionOpsContext());
-  }
-
-  private async readMangaBudget(): Promise<{ buckets: MangaStorageBuckets; capacity: MangaStorageCapacity; revision: number }> {
-    return readMangaBudgetOps(this.evictionOpsContext());
+    return deleteMangaVersionOps(this.policyCtx, chapter, isCurrent);
   }
 
   private invalidateMangaBudgetInventory(): void {
-    invalidateMangaBudgetInventoryOps(this.evictionOpsContext());
+    invalidateMangaBudgetInventoryOps(this.evictionCtx);
   }
 
   async recordMangaDisplayPublication(files?: MangaExternalFile[]): Promise<void> {
     if (files === undefined) { this.invalidateMangaBudgetInventory(); return; }
-    for (const file of files) await recordMangaBudgetPathOps(this.evictionOpsContext(), file.path, file.owners, true);
+    for (const file of files) await recordMangaBudgetPathOps(this.evictionCtx, file.path, file.owners, true);
   }
 
   private mangaPhysicalKey(stat: fileIo.Stat): string {
     return `${readerHostFilesDirectory(this.context.filesDir)}:${stat.ino}`;
-  }
-
-  private async evictMangaCandidates(reason: MangaStorageReason, scope?: MangaStorageScope, enough?: () => Promise<boolean>, batched: boolean = false): Promise<void> {
-    return evictMangaCandidatesOps(this.evictionOpsContext(), reason, scope, enough, batched);
-  }
-
-  private async mangaCleanablePhysicalKeys(files: MangaInventoryFile[]): Promise<Set<string>> {
-    return mangaCleanablePhysicalKeysOps(this.evictionOpsContext(), files);
-  }
-
-  private mangaDeletionFiles(chapter: MangaStorageChapter, files: MangaInventoryFile[]): MangaInventoryFile[] | undefined {
-    return mangaDeletionFilesOps(this.evictionOpsContext(), chapter, files);
-  }
-
-  private async removeMangaGrant(grant: MangaStorageGrant, isCurrent?: () => boolean): Promise<boolean> {
-    return removeMangaGrantOps(this.evictionOpsContext(), grant, isCurrent);
   }
 
   /** Capture before a network request; a later clear/close cannot admit its bytes. */
@@ -985,41 +938,18 @@ export class ReadingImageDiskCache {
     this.bookClearGenerations.set(key, (this.bookClearGenerations.get(key) ?? 0) + 1);
     await this.enqueueBookMutation(key, async (): Promise<void> => {
       if (captured !== undefined) {
-        await this.clearCapturedTextFiles(sourceId, bookId, chapterIndex, captured, current);
+        await clearCapturedTextFilesOps(this.clearCtx, sourceId, bookId, chapterIndex, captured, current);
         return;
       }
       await ensureDirectory(`${this.rootDirectory()}/.clear`);
       const marker = `${await this.clearMarkerPath(sourceId, bookId)}.chapter-${chapterIndex}`;
       await this.writeAtomicBytes(marker, new util.TextEncoder().encodeInto('clear'));
-      await this.finishPendingChapterClears(sourceId, bookId);
+      await finishPendingChapterClearsOps(this.clearCtx, sourceId, bookId);
     });
   }
 
-  private clearOpsContext(): ReadingImageClearOpsContext {
-    return {
-      rootDirectory: (): string => this.rootDirectory(),
-      legacyRootDirectory: (): string => this.legacyRootDirectory(),
-      isOpen: (): boolean => !this.storageState.closed,
-      mangaPhysicalKey: (stat: fileIo.Stat): string => this.mangaPhysicalKey(stat),
-      removeVerifiedDigest: (path: string): void => { this.verifiedDigests.remove(path); },
-      verifiedDigestKeys: (): string[] => this.verifiedDigests.keys(),
-      writeAtomicBytes: (path: string, bytes: Uint8Array, isCurrent?: () => boolean): Promise<void> =>
-        this.writeAtomicBytes(path, bytes, isCurrent),
-      unlinkIfPresent: (path: string): Promise<void> => this.unlinkIfPresent(path),
-    };
-  }
-
-  private async clearCapturedTextFiles(sourceId: string, bookId: string, chapterIndex: number,
-    captured: ReadingImageCleanupFile[], current?: () => boolean): Promise<void> {
-    await clearCapturedTextFilesOps(this.clearOpsContext(), sourceId, bookId, chapterIndex, captured, current);
-  }
-
-  private async finishPendingChapterClears(sourceId: string, bookId: string): Promise<void> {
-    await finishPendingChapterClearsOps(this.clearOpsContext(), sourceId, bookId);
-  }
-
   private async finishPendingClear(sourceId: string, bookId: string): Promise<void> {
-    await finishPendingClearOps(this.clearOpsContext(), sourceId, bookId);
+    await finishPendingClearOps(this.clearCtx, sourceId, bookId);
   }
 
   private async ownsTextResource(identity: ReadingImageCacheIdentity): Promise<boolean> {
@@ -1121,7 +1051,7 @@ export class ReadingImageDiskCache {
       const inventoried = path.startsWith(`${this.rootDirectory()}/`) || path.startsWith(`${this.legacyRootDirectory()}/`);
       try { await this.performAtomicWrite(path, bytes, isCurrent); }
       catch (error) { if (inventoried) this.invalidateMangaBudgetInventory(); throw error; }
-      if (owner !== undefined) await recordMangaBudgetPathOps(this.evictionOpsContext(), path, [owner], false);
+      if (owner !== undefined) await recordMangaBudgetPathOps(this.evictionCtx, path, [owner], false);
       else if (inventoried) this.invalidateMangaBudgetInventory();
     });
     this.storageState.inFlightWriteRevision += 1;
@@ -1136,25 +1066,10 @@ export class ReadingImageDiskCache {
     }
   }
 
-  private async enqueueWrite(operation: () => Promise<void>): Promise<void> {
-    const laneA = this.nextWriteLane % 2 === 0;
+  private enqueueWrite(operation: () => Promise<void>): Promise<void> {
+    const lane = this.nextWriteLane % 2 === 0 ? this.writeLaneA : this.writeLaneB;
     this.nextWriteLane += 1;
-    const predecessor = laneA ? this.writeLaneA : this.writeLaneB;
-    let release: () => void = (): void => {};
-    const tail = new Promise<void>((resolve): void => {
-      release = resolve;
-    });
-    if (laneA) {
-      this.writeLaneA = tail;
-    } else {
-      this.writeLaneB = tail;
-    }
-    await predecessor;
-    try {
-      await operation();
-    } finally {
-      release();
-    }
+    return lane.enqueue(operation);
   }
 
   private async performAtomicWrite(path: string, bytes: Uint8Array, isCurrent?: () => boolean): Promise<void> {
@@ -1200,7 +1115,7 @@ export class ReadingImageDiskCache {
     } catch (error) {
       if (!isNotFoundError(error)) { this.invalidateMangaBudgetInventory(); throw error; }
     }
-    mangaBudgetFileRemovedOps(this.evictionOpsContext(), path);
+    mangaBudgetFileRemovedOps(this.evictionCtx, path);
   }
 
 }

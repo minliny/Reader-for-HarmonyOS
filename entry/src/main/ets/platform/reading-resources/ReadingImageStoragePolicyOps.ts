@@ -75,7 +75,7 @@ export interface ReadingImageStoragePolicyContext {
   writeAtomicBytes(path: string, bytes: Uint8Array): Promise<void>;
 }
 
-export function assertMangaPolicyCurrentOps(
+function assertMangaPolicyCurrentOps(
   ctx: ReadingImageStoragePolicyContext,
   epoch: number,
   isCurrent?: () => boolean,
@@ -117,7 +117,7 @@ async function readStoragePolicyOps(ctx: ReadingImageStoragePolicyContext): Prom
   } catch (_) { /* Damaged settings use the safe volume default, never a guessed budget. */ }
 }
 
-export async function persistStoragePolicyOps(
+async function persistStoragePolicyOps(
   ctx: ReadingImageStoragePolicyContext,
   limitMb: number | undefined,
   cleanupAfterDays: number,
@@ -136,7 +136,7 @@ export async function persistStoragePolicyOps(
   });
 }
 
-export async function configureStoragePolicyOps(
+async function configureStoragePolicyOps(
   ctx: ReadingImageStoragePolicyContext,
   limitMb: number,
   cleanupAfterDays: number,

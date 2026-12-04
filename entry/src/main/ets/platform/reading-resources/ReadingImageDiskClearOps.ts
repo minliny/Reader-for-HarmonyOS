@@ -66,7 +66,7 @@ export async function clearCapturedTextFilesOps(
   }
 }
 
-export async function clearOwnedTextDirectoryOps(
+async function clearOwnedTextDirectoryOps(
   ctx: ReadingImageClearOpsContext,
   directory: string,
   formatVersion: number,
