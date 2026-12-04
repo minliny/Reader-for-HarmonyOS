@@ -10,12 +10,19 @@ interface SyncSnapshotPatch {
   facts?: SyncPresentationFacts;
 }
 
+interface SyncPresentationLease {
+  readonly identity: string;
+  readonly emit: (snapshot: SyncSnapshot) => void;
+  readonly read: () => SyncSnapshot;
+  readonly current: () => boolean;
+}
+
 let syncProjectionGeneration: number = 0;
 /** Foreground owner. One chain retains accepted write receipts across route
  * remounts; old routes/RuntimeOwners cannot publish or dispatch new intent. */
 export class SyncOrchestrator {
   private static readonly retained: WeakMap<ReaderRuntimeOwner, SyncOrchestrator> = new WeakMap();
-  private presentationIdentity: string = 'legacy';
+  private presentation: SyncPresentationLease | undefined;
 
   /** Only the current Runtime is cached. Retired owners keep their accepted
    * tail, but cannot dispatch through a replacement Runtime. */
@@ -23,9 +30,7 @@ export class SyncOrchestrator {
     if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
     let retained = SyncOrchestrator.retained.get(owner);
     if (retained === undefined) {
-      retained = new SyncOrchestrator((): void => {},
-        (): SyncSnapshot => DEFAULT_SYNC_SNAPSHOT, owner, (): boolean => false);
-      retained.presentationIdentity = '';
+      retained = new SyncOrchestrator(owner);
       SyncOrchestrator.retained.set(owner, retained);
     }
     return retained;
@@ -34,30 +39,25 @@ export class SyncOrchestrator {
   attachPresentation(identity: string, emit: (snapshot: SyncSnapshot) => void,
     read: () => SyncSnapshot, current: () => boolean): boolean {
     if (identity.length === 0 || !this.currentOwner() || !current()) return false;
-    if (identity !== this.presentationIdentity) {
+    if (identity !== this.presentation?.identity) {
       this.session += 1;
       this.requestFacts = undefined;
     }
-    this.presentationIdentity = identity;
-    this.emit = emit; this.read = read; this.isCurrent = current;
+    this.presentation = { identity, emit, read, current };
     this.deliver(this.session);
     return true;
   }
 
   /** Presentation retirement never clears accepted work or its exact receipt. */
   detachPresentation(identity: string): void {
-    if (identity !== this.presentationIdentity) return;
-    this.session += 1; this.presentationIdentity = '';
+    if (identity !== this.presentation?.identity) return;
+    this.session += 1;
+    this.presentation = undefined;
     this.requestFacts = undefined;
-    this.emit = (): void => {}; this.read = (): SyncSnapshot => DEFAULT_SYNC_SNAPSHOT;
-    this.isCurrent = (): boolean => false;
   }
 
   private readonly gateway: SyncGateway;
   private readonly owner: ReaderRuntimeOwner;
-  private emit: (snapshot: SyncSnapshot) => void;
-  private read: () => SyncSnapshot;
-  private isCurrent: () => boolean;
   private session: number = 0;
   private operationInFlight: boolean = false;
   private operationChain: Promise<void> = Promise.resolve();
@@ -67,24 +67,18 @@ export class SyncOrchestrator {
   private requestFacts: OperationFacts<boolean> | undefined;
   private latestOperation: SyncOperationProjection | undefined;
 
-  constructor(emit: (snapshot: SyncSnapshot) => void, read: () => SyncSnapshot,
-    owner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(), isCurrent: () => boolean = (): boolean => true) {
+  private constructor(owner: ReaderRuntimeOwner) {
     this.gateway = new SyncGateway(owner);
     this.owner = owner;
-    this.emit = emit;
-    this.read = read;
-    this.isCurrent = isCurrent;
   }
-
-  ownedBy(owner: ReaderRuntimeOwner): boolean { return this.owner === owner; }
 
   /** Index physical callbacks must carry their original attachment identity. */
   isPresentationCurrent(identity: string): boolean {
-    return identity.length > 0 && identity === this.presentationIdentity && this.currentSession(this.session);
+    return identity === this.presentation?.identity && this.currentSession(this.session);
   }
 
   open(): void {
-    if (!this.currentOwner() || !this.isCurrent()) return;
+    if (!this.currentSession(this.session)) return;
     // A replacement page observes the same accepted chain. It cannot reset
     // the mutex, start a second write, or clear an unresolved receipt.
     if (this.operationInFlight) { this.deliver(this.session); return; }
@@ -99,9 +93,7 @@ export class SyncOrchestrator {
   reconcile(generation: number): void {
     if (!this.currentSession(this.session) || this.operationInFlight || generation !== this.generation()) return;
     const session = this.session;
-    this.operationInFlight = true;
-    this.operationChain = this.operationChain.then(async (): Promise<void> => {
-      if (!this.currentSession(session)) return;
+    this.queueOperation(session, async (): Promise<void> => {
       const operation = this.latestOperation;
       if (operation !== undefined && (operation.action === 'restore' || operation.action === 'resolveRestore') && !operation.completed) {
         const observation = new SyncWriteObservation();
@@ -121,8 +113,9 @@ export class SyncOrchestrator {
             this.publishReceipt(session, operation.action, observation, 'succeeded', '已核对恢复记录：未应用本机配置');
           }
         } catch (error) {
-          if (observation.write.dispatchedCount > 0) this.publishReceipt(session, operation.action, observation, 'failed', this.safeError(error as Error));
-          else this.publishReceiptWithConfirmation(session, operation, 'failed', this.safeError(error as Error));
+          const message = syncFailureMessage(error);
+          if (observation.write.dispatchedCount > 0) this.publishReceipt(session, operation.action, observation, 'failed', message);
+          else this.publishReceiptWithConfirmation(session, operation, 'failed', message);
           return;
         }
       }
@@ -136,7 +129,7 @@ export class SyncOrchestrator {
             this.publishReceipt(session, 'saveConfig', observation, 'reading', '已核对本次保存记录');
           }
         } catch (error) {
-          this.publishReceiptWithConfirmation(session, operation, 'failed', this.safeError(error as Error));
+          this.publishReceiptWithConfirmation(session, operation, 'failed', syncFailureMessage(error));
           return;
         }
       }
@@ -145,12 +138,11 @@ export class SyncOrchestrator {
           const receipt = await this.gateway.reconcileBackupReceipt(true);
           if (receipt !== undefined) this.publishBackupReceipt(session, receipt, operation.writeGeneration);
         } catch (error) {
-          this.publishReceiptWithConfirmation(session, operation, 'failed', this.safeError(error as Error)); return;
+          this.publishReceiptWithConfirmation(session, operation, 'failed', syncFailureMessage(error)); return;
         }
       }
       await this.load(session);
-    }).catch((error: Error): void => this.publishRead(session, 'failed', this.safeError(error as Error)))
-      .finally((): void => { this.operationInFlight = false; this.deliver(this.session); });
+    }, (error: Error): void => this.publishRead(session, 'failed', syncFailureMessage(error)));
     this.deliver(session);
   }
 
@@ -161,20 +153,15 @@ export class SyncOrchestrator {
     if (operation?.action !== 'backup' || !operation.uploadQualified || operation.completed ||
       operation.retentionSkipped === true || operation.operationId === undefined) return;
     const session = this.session, operationId = operation.operationId;
-    this.operationInFlight = true;
-    this.operationChain = this.operationChain.then(async (): Promise<void> => {
+    const admitted = this.captureOperation(session, operationId, generation);
+    this.queueOperation(session, async (): Promise<void> => {
+      const receipt = await this.gateway.skipBackupRetention(operationId, admitted);
       if (!this.currentSession(session)) return;
-      try {
-        const receipt = await this.gateway.skipBackupRetention(operationId, (): boolean =>
-          this.currentSession(session) && this.latestOperation?.operationId === operationId &&
-          generation === this.generation());
-        if (!this.currentSession(session)) return;
-        this.publishBackupReceipt(session, receipt, operation.writeGeneration);
-        await this.load(session);
-      } catch (error) {
-        if (this.currentSession(session)) this.publishReceiptWithConfirmation(session, operation, 'failed', this.safeError(error as Error));
-      }
-    }).finally((): void => { this.operationInFlight = false; this.deliver(this.session); });
+      this.publishBackupReceipt(session, receipt, operation.writeGeneration);
+      await this.load(session);
+    }, (error: Error): void => {
+      if (this.currentSession(session)) this.publishReceiptWithConfirmation(session, operation, 'failed', syncFailureMessage(error));
+    });
     this.deliver(session);
   }
 
@@ -183,21 +170,21 @@ export class SyncOrchestrator {
     if (!this.currentSession(this.session) || this.operationInFlight || generation !== this.generation() ||
       operation?.action !== 'saveConfig' || !operation.canContinueOriginal || operation.operationId === undefined) return;
     const session = this.session, operationId = operation.operationId;
-    this.operationInFlight = true;
-    this.operationChain = this.operationChain.then(async (): Promise<void> => {
-      if (!this.currentSession(session) || generation !== this.generation() || this.latestOperation?.operationId !== operationId) return;
-      const observation = new SyncWriteObservation(); observation.writeGeneration = operation.writeGeneration; observation.operationId = operationId;
+    const admitted = this.captureOperation(session, operationId, generation);
+    this.queueOperation(session, async (): Promise<void> => {
+      if (!admitted()) return;
+      const observation = new SyncWriteObservation();
+      observation.writeGeneration = operation.writeGeneration;
+      observation.operationId = operationId;
       try {
-        await this.gateway.continueConfigSave(operationId, observation, (): boolean => this.currentSession(session) &&
-          this.latestOperation?.operationId === operationId && generation === this.generation(), url, user, pass, backupPass, directory);
+        await this.gateway.continueConfigSave(operationId, observation, admitted, url, user, pass, backupPass, directory);
         this.publishReceipt(session, 'saveConfig', observation, 'reading', '原配置保存已核定');
-        await this.load(session);
       } catch (error) {
         // A failure/no new dispatch cannot erase any previous unknown.
-        this.publishReceiptWithConfirmation(session, operation, 'failed', this.safeError(error as Error));
-        await this.load(session);
+        this.publishReceiptWithConfirmation(session, operation, 'failed', syncFailureMessage(error));
       }
-    }).finally((): void => { this.operationInFlight = false; this.deliver(this.session); });
+      await this.load(session);
+    }, (error: Error): void => this.publishReceiptWithConfirmation(session, operation, 'failed', syncFailureMessage(error)));
     this.deliver(session);
   }
 
@@ -216,21 +203,18 @@ export class SyncOrchestrator {
     const session = this.session;
     this.requestFacts = projectOperationFacts<boolean>({ phase: 'loading', generation: ++syncProjectionGeneration, message: '正在测试 WebDAV 连接…' });
     this.deliver(session);
-    this.operationChain = this.operationChain.then(async (): Promise<void> => {
-      if (!this.currentSession(session)) return;
+    this.queueOperation(session, async (): Promise<void> => {
       const outcome = await this.gateway.testConnection(url, user, pass, directory, (): boolean => this.currentSession(session));
       if (!this.currentSession(session)) return;
       this.requestFacts = projectOperationFacts<boolean>({ phase: outcome.ok ? 'succeeded' : 'failed', value: outcome.ok ? true : undefined,
         generation: ++syncProjectionGeneration, message: outcome.ok ? undefined : outcome.error ?? 'WebDAV 连接测试未完成' });
       this.status(session, outcome.ok ? outcome.note ?? 'WebDAV 连接成功' : outcome.error ?? 'WebDAV 连接失败');
-    }).catch((error: Error): void => {
+    }, (error: Error): void => {
       if (!this.currentSession(session)) return;
       this.requestFacts = projectOperationFacts<boolean>({ phase: 'failed', generation: ++syncProjectionGeneration, message: 'WebDAV 连接测试未完成' });
-      this.status(session, this.safeError(error));
-    }).finally((): void => {
+      this.status(session, syncFailureMessage(error));
+    }, (): void => {
       if (!this.currentSession(session) && this.requestFacts?.fact === 'loading') this.requestFacts = undefined;
-      this.operationInFlight = false;
-      this.deliver(this.session);
     });
   }
 
@@ -281,8 +265,7 @@ export class SyncOrchestrator {
     const observation = new SyncWriteObservation();
     this.requestFacts = undefined;
     this.status(session, action === 'saveConfig' ? '正在保存安全配置…' : action === 'backup' ? '正在创建配置备份…' : '正在检查恢复事务…');
-    this.operationChain = this.operationChain.then(async (): Promise<void> => {
-      if (!this.currentSession(session)) return;
+    this.queueOperation(session, async (): Promise<void> => {
       // A remount cannot lend its lease to an old config head write. Once a
       // backup/restore dispatched, its accepted exact transaction can settle;
       // an interrupted config preparation retains unknown for explicit recovery.
@@ -291,7 +274,7 @@ export class SyncOrchestrator {
       let message: string;
       try { message = await run(observation, admitted); }
       catch (error) {
-        this.publishReceipt(session, action, observation, 'failed', this.safeError(error as Error));
+        this.publishReceipt(session, action, observation, 'failed', syncFailureMessage(error));
         if (action === 'saveConfig') await this.load(session);
         return;
       }
@@ -301,8 +284,23 @@ export class SyncOrchestrator {
       }
       this.publishReceipt(session, action, observation, 'reading', message);
       await this.load(session);
-    }).catch((error: Error): void => this.publishReceipt(session, action, observation, 'failed', this.safeError(error as Error)))
-      .finally((): void => { this.operationInFlight = false; this.deliver(this.session); });
+    }, (error: Error): void => this.publishReceipt(session, action, observation, 'failed', syncFailureMessage(error)));
+  }
+
+  private queueOperation(session: number, run: () => Promise<void>, failed: (error: Error) => void,
+    clearStaleRequest?: () => void): void {
+    this.operationInFlight = true;
+    this.operationChain = this.operationChain.then((): Promise<void> =>
+      this.currentSession(session) ? run() : Promise.resolve()).catch(failed).finally((): void => {
+      clearStaleRequest?.();
+      this.operationInFlight = false;
+      this.deliver(this.session);
+    });
+  }
+
+  private captureOperation(session: number, operationId: string, generation: number): () => boolean {
+    return (): boolean => this.currentSession(session) &&
+      this.latestOperation?.operationId === operationId && generation === this.generation();
   }
 
   private async load(session: number): Promise<void> {
@@ -310,7 +308,6 @@ export class SyncOrchestrator {
     try {
       // Startup owns automatic journal recovery. A page read is read-only.
       const snapshot = await this.gateway.loadSnapshot(false);
-      let current = this.source();
       // A new owner/process may see an atomic committed save even if its ACK
       // was lost. Publish only the ID actually read, never an old/matching intent.
       if (snapshot.configSaveIntent !== undefined) {
@@ -339,7 +336,7 @@ export class SyncOrchestrator {
         observation.configReceiptQualified = true; observation.completed = true;
         this.publishReceipt(session, 'saveConfig', observation, 'reading');
       }
-      current = this.source();
+      const current = this.source();
       const operation = this.latestOperation;
       const successMessage = operation?.completed === true && operation.projection.receipt.confirmation === 'confirmed' ?
         operation.action === 'saveConfig' ? '配置已写入系统安全存储' : operation.action === 'backup' ? '配置备份已上传并读回校验' : '本机配置恢复已完成，重新进入页面后读取新状态' :
@@ -350,7 +347,7 @@ export class SyncOrchestrator {
       if (this.latestOperation !== undefined) this.publishReceiptWithConfirmation(session, this.latestOperation, 'succeeded');
     } catch (error) {
       this.publishRead(session, 'failed', '安全配置读取失败，保留上次已读取内容');
-      if (this.latestOperation !== undefined) this.publishReceiptWithConfirmation(session, this.latestOperation, 'failed', this.safeError(error as Error));
+      if (this.latestOperation !== undefined) this.publishReceiptWithConfirmation(session, this.latestOperation, 'failed', syncFailureMessage(error));
     }
   }
 
@@ -392,15 +389,8 @@ export class SyncOrchestrator {
         refreshError: readback === 'failed' ? errorOrStatus : undefined,
         message: partial !== undefined || remotePartial !== undefined ? projectCommitReadback(confirmation, readback).message + '：' + (partial ?? remotePartial) : undefined, canRetry: (readback === 'failed' || !observation.retentionSkipped) && readback !== 'reading' && (confirmation !== 'undispatched'),
         generation: ++syncProjectionGeneration }) };
-    if (errorOrStatus !== undefined) {
-      if (this.lastSnapshot !== undefined) {
-        this.transientStatusMessage = '';
-        this.lastSnapshot = this.patchedSnapshot(this.lastSnapshot, { statusMessage: errorOrStatus });
-      } else {
-        this.transientStatusMessage = errorOrStatus;
-      }
-    }
-    this.deliver(session);
+    if (errorOrStatus === undefined) this.deliver(session);
+    else this.status(session, errorOrStatus);
   }
 
   private publishReceiptWithConfirmation(session: number, operation: SyncOperationProjection, readback: CommitReadbackPhase, error?: string): void {
@@ -420,20 +410,28 @@ export class SyncOrchestrator {
   }
 
   private beginOperation(allowWithoutSnapshot: boolean = false): boolean {
-    if (!this.currentSession(this.session) || this.operationInFlight ||
+    if (!this.currentSession(this.session) || this.operationLocked() ||
       (this.lastSnapshot === undefined && !(allowWithoutSnapshot && this.readFacts.fact === 'failed'))) return false;
-    const operation = this.latestOperation;
-    if (operation !== undefined && ((!operation.completed && operation.action === 'saveConfig' &&
-      operation.projection.receipt.confirmation !== 'undispatched') || operation.projection.receipt.confirmation === 'unknown' ||
-      (operation.coreApplied && !operation.completed) || (operation.action === 'backup' && !operation.completed && !operation.retentionSkipped && operation.projection.receipt.confirmation === 'confirmed'))) return false;
     this.operationInFlight = true;
     return true;
   }
 
+  private operationLocked(): boolean {
+    if (this.operationInFlight) return true;
+    const operation = this.latestOperation;
+    if (operation === undefined) return false;
+    const confirmation = operation.projection.receipt.confirmation;
+    return confirmation === 'unknown' || (!operation.completed && (operation.coreApplied ||
+      (operation.action === 'saveConfig' && confirmation !== 'undispatched') ||
+      (operation.action === 'backup' && !operation.retentionSkipped && confirmation === 'confirmed')));
+  }
+
   private generation(): number { return this.latestOperation?.projection.facts.generation ?? this.readFacts.generation; }
-  private source(): SyncSnapshot { return this.lastSnapshot ?? this.read(); }
+  private source(): SyncSnapshot { return this.lastSnapshot ?? this.presentation?.read() ?? DEFAULT_SYNC_SNAPSHOT; }
   private currentOwner(): boolean { return ReaderRuntimeOwner.isCurrent(this.owner); }
-  private currentSession(session: number): boolean { return this.currentOwner() && this.isCurrent() && session === this.session; }
+  private currentSession(session: number): boolean {
+    return this.currentOwner() && session === this.session && this.presentation?.current() === true;
+  }
   private status(session: number, message: string): void {
     if (this.lastSnapshot !== undefined) {
       this.transientStatusMessage = '';
@@ -449,22 +447,18 @@ export class SyncOrchestrator {
     const source = this.lastSnapshot === undefined && this.transientStatusMessage.length > 0 ?
       this.patchedSnapshot(baseSource, { statusMessage: this.transientStatusMessage }) : baseSource;
     const operation = this.latestOperation;
-    const noPendingOperationLock = !this.operationInFlight &&
-      operation?.projection.receipt.confirmation !== 'unknown' &&
-      !(operation?.action === 'saveConfig' && !operation.completed &&
-        operation.projection.receipt.confirmation !== 'undispatched') &&
-      !(operation?.coreApplied === true && !operation.completed) &&
-      !(operation?.action === 'backup' && !operation.completed && !operation.retentionSkipped && operation.projection.receipt.confirmation === 'confirmed');
+    const canAct = !this.operationLocked();
     const facts: SyncPresentationFacts = { read: this.readFacts, operation, request: this.requestFacts, busy: this.operationInFlight,
-      canMutate: noPendingOperationLock && this.lastSnapshot !== undefined,
-      canConfigure: noPendingOperationLock && (this.lastSnapshot !== undefined || this.readFacts.fact === 'failed') };
-    this.emit(this.patchedSnapshot(source, { facts }));
+      canMutate: canAct && this.lastSnapshot !== undefined,
+      canConfigure: canAct && (this.lastSnapshot !== undefined || this.readFacts.fact === 'failed') };
+    this.presentation?.emit(this.patchedSnapshot(source, { facts }));
   }
   private patchedSnapshot(source: SyncSnapshot, patch: SyncSnapshotPatch): SyncSnapshot {
     return {
       configSaveOperationId: source.configSaveOperationId, configSaveIntent: source.configSaveIntent,
       configSaveHeadMatchesOriginal: source.configSaveHeadMatchesOriginal, canContinueConfigSave: source.canContinueConfigSave,
       configSavePayloadAvailable: source.configSavePayloadAvailable, backupReceipt: source.backupReceipt,
+      restoreRecoveryOperationId: source.restoreRecoveryOperationId,
       webdavUrl: source.webdavUrl, webdavUser: source.webdavUser,
       webdavPath: source.webdavPath,
       history: patch.history ?? source.history, statusMessage: patch.statusMessage ?? source.statusMessage,
@@ -472,7 +466,6 @@ export class SyncOrchestrator {
       facts: patch.facts ?? source.facts,
     };
   }
-  private safeError(error: Error): string { return syncFailureMessage(error); }
   private formatNow(): string {
     const d = new Date(); const pad = (n: number): string => n < 10 ? `0${n}` : `${n}`;
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
