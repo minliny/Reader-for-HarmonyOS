@@ -9,6 +9,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
 import { MangaDirectoryEntryRow } from '../../../app/composition/MangaDirectoryEntryRowBridge';
+import { mangaDirectoryContextEntries } from '../../../ui/patterns/MangaDirectoryState';
 import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from '../../../ui/patterns/MangaDirectoryLayout';
 import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries, type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
 import { readerDirectoryScopeKey, type ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
@@ -18,7 +19,9 @@ import { readerBookmarkEmptyCopy, projectReaderBookmarkRows, readerBookmarkLoadS
   type ReaderBookIdentity, type ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import { ReaderDirectoryNavigationSurface } from './ReaderDirectoryNavigationSurface';
-import { ReaderDirectoryToolbar } from './ReaderDirectoryToolbar';
+import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
+import { LengthMetrics } from '@kit.ArkUI';
+import { readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
 import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
 import { ReaderBookmarkRow } from './ReaderBookmarkRow';
 
@@ -126,9 +129,10 @@ export struct ReaderCatalogContent {
       this.directoryEntriesRevision = this.directoryPublication.publish(entries);
       this.chapterByIndex = new Map<number, LocalReadingTocEntry>();
       for (const entry of entries) this.chapterByIndex.set(entry.index, entry);
-      const projected = projectReaderDirectoryEntries(entries, query, ascending, this.manga || this.mangaSearch);
+      if (this.manga) this.mangaFacts = mangaDirectoryPresentation(entries);
+      const projected = projectReaderDirectoryEntries(this.manga ? mangaDirectoryContextEntries(entries, this.mangaFacts) : entries,
+        query, ascending, this.manga || this.mangaSearch);
       if (this.manga) {
-        this.mangaFacts = mangaDirectoryPresentation(entries);
         const chapters = query.trim().length > 0 ? projected : mangaDirectoryVisibleEntries(projected, this.mangaFacts, this.collapsedBranches);
         const rows = mangaDirectoryEntryRows(chapters, this.mangaFacts, this.availableWidth > 0 && this.availableWidth < 360, 1, this.availableWidth, 0, query);
         this.mangaRows = new Map<number, MangaDirectoryLayoutRow>();
@@ -220,7 +224,9 @@ export struct ReaderCatalogContent {
   private chapterCurrent(entry: LocalReadingTocEntry): boolean {
     const current = this.chapterByIndex.get(entry.index);
     return this.current() && this.visibleIdentity === this.opening && current !== undefined &&
-      sameReaderDirectoryData([entry], [current]);
+      (this.manga ? current.index === entry.index && current.title === entry.title &&
+        current.navigable === entry.navigable && current.downloadState === entry.downloadState :
+        sameReaderDirectoryData([entry], [current]));
   }
 
   private mangaRow(entry: LocalReadingTocEntry): MangaDirectoryLayoutRow {
@@ -321,7 +327,7 @@ export struct ReaderCatalogContent {
       List({ space: 4, scroller: this.bookmarks }) {
         LazyForEach(this.bookmarkRows, (row: ReaderBookmarkRowModel): void => {
           ListItem() {
-            ReaderBookmarkRow({ row, availableWidth: this.availableWidth || 316,
+            ReaderBookmarkRow({ row, actionEnabled: this.current(),
               onSelectBookmark: (id: string, index: number, offset: number, scope?: RemoteReadingPositionScope): void => {
                 const current = this.bookmarksById.get(id);
                 if (!this.current() || this.visibleIdentity !== this.opening || current === undefined ||
@@ -339,21 +345,44 @@ export struct ReaderCatalogContent {
     }
   }
 
+  private toolStacked(): boolean {
+    return this.compact ? readerDirectorySheetToolbarBudget(this.availableWidth, this.tab === 'directory', 38, 94).stacked :
+      readerDirectoryToolbarBudget(this.availableWidth, this.tab === 'directory', 44, 94, 0, this.manga, false).stacked;
+  }
+
+  @Builder
+  private toolbar() {
+    Flex({ direction: this.toolStacked() ? FlexDirection.Column : FlexDirection.Row, alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(4) } }) {
+      ReaderSearchField({ editingHost: this.editingHost,
+        editingCurrent: (): boolean => this.editorAllowed(), variant: 'readerDirectory', mode: 'live',
+        compactSheet: this.compact, readingPalette: !this.manga, text: this.query,
+        placeholder: this.tab === 'bookmarks' ? '搜索书签' : '搜索章节名称', clearable: true,
+        submitEnabled: this.editorAllowed(), directoryFocusId: this.focusId(), directoryFocusAllowed: this.editorAllowed(),
+        directoryFocusCurrent: (id: string): boolean => id === this.focusId() && this.editorAllowed(),
+        onDirectoryFocusChanged: (_id: string, focused: boolean): void => this.onEditorChanged(focused),
+        onTextChange: (value: string): void => this.submit(value, true),
+        onSubmit: (): void => this.submit(this.query, true),
+      }).width(this.toolStacked() ? '100%' : undefined).flexGrow(this.toolStacked() ? 0 : 1);
+      if (this.tab === 'directory') {
+        Row({ space: 4 }) {
+          if (!this.compact && !this.manga) {
+            ReaderButton({ label: '顶部', scheme: this.scheme, actionEnabled: this.current(), controlHeight: 44,
+              actionAccessibilityLabel: '回到目录顶部', onAction: (): void => this.scrollEdge(Edge.Top) });
+            ReaderButton({ label: '底部', scheme: this.scheme, actionEnabled: this.current(), controlHeight: 44,
+              actionAccessibilityLabel: '前往目录底部', onAction: (): void => this.scrollEdge(Edge.Bottom) });
+          }
+          ReaderButton({ label: this.ascending ? '正序' : '倒序', scheme: this.scheme, actionEnabled: this.current(),
+            actionAccessibilityLabel: this.ascending ? '按章节倒序排列' : '按章节正序排列',
+            selectionSemantic: true, primary: !this.ascending, onAction: (): void => this.sort() });
+        }.flexShrink(0).justifyContent(FlexAlign.End);
+      }
+    }.width('100%');
+  }
+
   build() {
     Column({ space: 4 }) {
-      if (this.showTools) {
-        ReaderDirectoryToolbar({ editingHost: this.editingHost, variant: this.manga ? 'manga-catalog' : 'full-directory',
-          compactSheet: this.compact, actionEnabled: this.current(), availableWidthVp: this.availableWidth,
-          text: this.query, placeholder: this.tab === 'bookmarks' ? '搜索书签' : '搜索章节名称', ascending: this.ascending,
-          showChapterTools: this.tab === 'directory', showCacheTool: false,
-          directoryFocusId: this.focusId(), directoryFocusAllowed: this.editorAllowed(),
-          directoryFocusCurrent: (id: string): boolean => id === this.focusId() && this.editorAllowed(),
-          onDirectoryFocusChanged: (_id: string, focused: boolean): void => this.onEditorChanged(focused),
-          onTextChange: (value: string): void => this.submit(value, true), onSearch: (): void => this.submit(this.query),
-          onTop: (): void => this.scrollEdge(Edge.Top), onBottom: (): void => this.scrollEdge(Edge.Bottom),
-          onToggleSort: (): void => this.sort(), onLocateCurrent: (): void => this.locate(),
-          locateEnabled: this.currentChapterIndex >= 0 });
-      }
+      if (this.showTools) this.toolbar();
       if (this.tab === 'directory' && !this.catalogComplete && !this.navigationActive) {
         ReaderPageState({ loading: this.catalogBusy, variant: 'inline', padded: false,
           message: this.catalogMessage || (this.catalogBusy ? '正在加载完整目录' : '目录尚未加载完整'),

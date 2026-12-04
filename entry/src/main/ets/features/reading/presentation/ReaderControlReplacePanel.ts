@@ -3,7 +3,7 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import type { RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
 import type { ReaderControlReplaceSaveResult } from '../application/ReaderControlReplaceGateway';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
-import type { ReaderReplacePreview } from '../application/ReaderReplaceQuickGateway';
+import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
 import {
   admitReaderControlReplaceDeletion, admitReaderControlReplaceImport, admitReaderControlReplaceLoad,

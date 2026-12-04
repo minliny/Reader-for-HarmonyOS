@@ -6,23 +6,6 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import type { ReaderDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
 import type { ReaderDirectoryLoadedPage, ReaderDirectoryNavigationDataSource, ReaderDirectoryNavigationItem } from './ReaderDirectoryNavigationDataSource';
 
-export interface MangaGridProjectionVisual {
-  readonly downloadGridWidth: number;
-  readonly groupPaddingX: number;
-  readonly namedPaddingX: number;
-  readonly childPaddingLeft: number;
-  readonly gridGap: number;
-  readonly gridRunMargin: number;
-  readonly gridBorder: number;
-  readonly groupMinHeight: number;
-  readonly groupPaddingY: number;
-  readonly groupLineHeight: number;
-  readonly namedMinHeight: number;
-  readonly namedPaddingY: number;
-  readonly namedLineHeight: number;
-  readonly gridHeight: number;
-}
-
 export interface MangaGridProjectionState {
   layoutSignature: string;
   projectionRevision: number;
@@ -83,11 +66,6 @@ export function resolveMangaCellColumns(placement: MangaDirectoryNodePlacement |
   return placement?.columns ?? 1;
 }
 
-export function resolveMangaFirstGridRun(placement: MangaDirectoryNodePlacement | undefined): boolean {
-  if (placement === undefined || placement.kind === 'row') return false;
-  return placement.startIndex === 0;
-}
-
 export function resolveMangaGridIrregularIndexes(state: MangaGridProjectionState, prefix: number, tail: number): number[] {
   const irregularIndexes = Array.from(state.gridSpans.keys()).map((index: number): number => index + prefix);
   if (prefix === 1) {
@@ -107,10 +85,6 @@ export function resolveMangaCellLabelNumber(
   fallback: string,
 ): string {
   return placement?.labels[ordinal]?.numberText ?? fallback;
-}
-
-export function isMangaCellParts(placement: MangaDirectoryNodePlacement | undefined): boolean {
-  return placement?.kind === 'parts';
 }
 
 export function resolveMangaCellPartText(placement: MangaDirectoryNodePlacement | undefined, ordinal: number): string {
@@ -184,15 +158,6 @@ export function formatMangaRowAccessibility(input: MangaNodeAccessibilityInput):
     node.kind === 'disabled' ? '，暂不可读' : '，打开章节';
   return `${path ? `${path}，` : ''}${input.title}${state}${input.isCurrent ? '，正在读' : ''}` +
     `${input.statusText ? `，${input.statusText}` : ''}${input.chapter?.downloadState === 'completed' && input.downloadable ? '，已下载' : ''}`;
-}
-
-export function formatTextRowAccessibility(node: ReaderDirectoryNavigationNode, currentAncestorNodeId: string | undefined): string {
-  const depth = Math.max(1, node.depth);
-  if (node.kind === 'disabled') return `${node.title}，目标不可用`;
-  if (node.kind === 'group') {
-    return `${node.nodeId === currentAncestorNodeId ? '当前章在此组，' : ''}第${depth}级分组：${node.title}，${node.expanded ? '已展开' : '已折叠'}`;
-  }
-  return `${node.nodeId === currentAncestorNodeId ? '当前章在此标题下，' : ''}第${depth}级，打开${node.title}`;
 }
 
 export function mangaLoadedRunsOps(

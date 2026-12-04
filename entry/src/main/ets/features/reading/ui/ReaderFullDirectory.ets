@@ -96,7 +96,7 @@ export struct ReaderFullDirectory {
   private mangaCloseTimer: number = -1;
   private mangaChapter: number | undefined = undefined;
   private mounted: boolean = false;
-  private leaving: boolean = false;
+  @State private leaving: boolean = false;
   private mountIdentity: string = '';
   private width: number = 0;
   private height: number = 0;
@@ -385,6 +385,7 @@ export struct ReaderFullDirectory {
         this.origin = Number.isFinite(origin) ? origin : 0;
         this.resize();
       }
-    });
+    }).hitTestBehavior(this.leaving || !this.interactive ? HitTestMode.None : HitTestMode.Default)
+      .accessibilityLevel(this.leaving || !this.interactive ? 'no-hide-descendants' : 'auto');
   }
 }

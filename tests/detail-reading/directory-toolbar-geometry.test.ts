@@ -109,11 +109,11 @@ test('manga catalog and drawer share Core navigation and can open chapter downlo
   const catalog = read('features/reading/ui/ReaderCatalogContent.ets');
   const drawer = read('features/manga/ui/MangaReadingSurface.ets');
   const fallback = read('features/manga/ui/MangaDirectoryEntryRow.ets');
-  const tree = read('features/reading/ui/ReaderDirectoryMangaViews.ets');
+  const tree = read('features/reading/ui/ReaderDirectoryNavigationList.ets');
   assert.match(page, /onDownloadChapter: \(index: number\)[^;]*[\s\S]*?this\.loadManga\(index\)/);
   assert.match(catalog, /chapterDownloadActionsEnabled: this\.manga && this\.downloadEnabled/);
   assert.match(drawer, /chapterDownloadActionsEnabled: this\.downloadEnabled/);
   assert.match(fallback, /mangaDirectoryDownloadStatusText\(entry\.downloadState, this\.downloadable\(index\)\)/);
   assert.match(fallback, /Button\(this\.live\(index\)\?\.downloadState === 'completed' \? '已下载' : '下载'\)\s*\.height\(44\)/);
-  assert.match(tree, /if \(this\.showDownload\) \{[\s\S]*?\.constraintSize\(\{ minWidth: 44 \}\)\.height\(Math\.max\(44,/);
+  assert.match(tree, /this\.canDownloadTargetVisual\(item.node\)[\s\S]*?controlHeight: 44,[\s\S]*?this\.downloadTarget\(this\.currentPaintNode\(item.node\)\)/);
 });

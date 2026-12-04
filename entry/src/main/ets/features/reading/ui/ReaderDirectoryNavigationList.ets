@@ -15,11 +15,6 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import { LengthMetrics } from '@kit.ArkUI';
-import {
-  ReaderDirectoryMangaNumberCell,
-  ReaderDirectoryMangaRowView,
-  type ReaderMangaRowVisualProps,
-} from './ReaderDirectoryMangaViews';
 import { readerDirectoryObserveScrollCommand, readerDirectoryObserveScrollIntent, readerDirectorySaveViewportAnchor, readerDirectoryViewportAnchor,
   type ReaderDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
 import {
@@ -40,11 +35,9 @@ import {
   resetMangaGridProjectionState,
   mangaGridPlacementForNode,
   resolveMangaCellColumns,
-  resolveMangaFirstGridRun,
   resolveMangaGridIrregularIndexes,
   resolveMangaGridSpanAt,
   resolveMangaCellLabelNumber,
-  isMangaCellParts,
   resolveMangaCellPartText,
   isMangaGridRowPlacement,
   resolveMangaDisplayProjection,
@@ -65,7 +58,6 @@ import {
 /** Virtual, Core-paged display rows. Its placeholders never claim a chapter identity. */
 @Component
 export struct ReaderDirectoryNavigationList {
-
 
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
@@ -183,7 +175,6 @@ export struct ReaderDirectoryNavigationList {
 
   private mangaDragging: boolean = false;
 
-
   aboutToAppear(): void {
     this.mounted = true;
     this.gateway = this.navigationPortFactory?.() ?? new ReaderDirectoryNavigationGateway(ReaderRuntimeOwner.current());
@@ -193,7 +184,6 @@ export struct ReaderDirectoryNavigationList {
       }, 0));
     this.adoptView();
   }
-
 
   aboutToDisappear(): void {
     this.clearChapterPress();
@@ -270,7 +260,6 @@ export struct ReaderDirectoryNavigationList {
     this.observeViewport(start, end);
     if (!this.initialPositionPending) this.captureViewportAnchor();
   }
-
 
   @Builder private emptyPrefix() {}
 
@@ -376,7 +365,6 @@ export struct ReaderDirectoryNavigationList {
       startAtCatalogTop: plan.startAtCatalogTop,
     };
   }
-
 
   private schedulePosition(): void {
     const generation = this.generation;
@@ -664,10 +652,6 @@ export struct ReaderDirectoryNavigationList {
     return formatNavigationRowKey(this.mangaDisplay, item);
   }
 
-  private mangaGroupNode(node: ReaderDirectoryNavigationNode): ReaderDirectoryNavigationNode {
-    return this.currentPaintNode(node);
-  }
-
   private mangaChapter(item: ReaderDirectoryNavigationItem): LocalReadingTocEntry | undefined {
     const revision = this.rowPresentationRevision;
     const node = item.node === undefined ? undefined : this.dataSource.loadedItemById(item.node.nodeId)?.node;
@@ -810,14 +794,6 @@ export struct ReaderDirectoryNavigationList {
       MANGA_DIRECTORY_VISUAL.namedLineHeight * this.mangaFontScale() + MANGA_DIRECTORY_VISUAL.gridBorder * 2);
   }
 
-  private mangaFirstDisplayRow(item: ReaderDirectoryNavigationItem): boolean {
-    return this.mangaRowIndex(item) === 0;
-  }
-
-  private mangaFirstGridRun(item: ReaderDirectoryNavigationItem): boolean {
-    return resolveMangaFirstGridRun(this.ensureMangaPlacement(item));
-  }
-
   private publishScrollOffset(): void {
     if (this.scroller === undefined) return;
     try {
@@ -863,11 +839,6 @@ export struct ReaderDirectoryNavigationList {
     const placement = this.ensureMangaPlacement(item);
     const ordinal = this.mangaRowIndex(item);
     return placement === undefined || ordinal < 0 ? 0 : ordinal - placement.startIndex;
-  }
-
-  private mangaCellWidth(item: ReaderDirectoryNavigationItem): number {
-    const columns = resolveMangaCellColumns(this.ensureMangaPlacement(item));
-    return Math.max(1, (this.mangaContentWidth() - (columns - 1) * MANGA_DIRECTORY_VISUAL.gridGap) / columns);
   }
 
   private mangaCellTop(item: ReaderDirectoryNavigationItem): number {
@@ -948,119 +919,63 @@ export struct ReaderDirectoryNavigationList {
     }
   }
 
-  private mangaQuickContextTitle(item: ReaderDirectoryNavigationItem): string {
-    const revision = this.rowPresentationRevision;
-    if (revision < 0 || item.node === undefined || this.dataSource.currentView()?.viewId !== this.view.viewId) return '';
-    const node = this.dataSource.loadedItemById(item.node.nodeId)?.node;
-    if (node === undefined) return '';
-    const context = this.mangaContextTitle(node);
-    return context ? `${context} / ${this.mangaTitle(node)}` : this.mangaTitle(node);
+  private mangaLabel(item: ReaderDirectoryNavigationItem, grid: boolean): string {
+    const node = item.node;
+    if (node === undefined) return '…';
+    if (!grid) return this.mangaTitle(node);
+    const placement = this.ensureMangaPlacement(item);
+    const ordinal = this.mangaCellOrdinal(item);
+    const number = resolveMangaCellLabelNumber(placement, ordinal, this.mangaTitle(node));
+    const part = resolveMangaCellPartText(placement, ordinal);
+    return part.length > 0 ? `${number} · ${part}` : number;
   }
 
-  private mangaVisualProps(): ReaderMangaRowVisualProps {
-    const v = MANGA_DIRECTORY_VISUAL;
-    const night = (this.mangaScheme.length > 0 ? this.mangaScheme : this.appThemeScheme) === 'night';
-    return {
-      inkColor: this.mangaColor('ink'), mutedColor: this.mangaColor('muted'), accentColor: this.mangaColor('accent'),
-      lineColor: this.mangaColor('line'), activeColor: this.mangaColor('active'), softColor: this.mangaColor('soft'),
-      pressScheme: this.mangaPressScheme(), nightTheme: night, fontScale: this.mangaFontScale(),
-      bodyFontWeight: v.bodyFontWeight, currentFontWeight: v.currentFontWeight, groupFontWeight: v.groupFontWeight,
-      namedFontSize: v.namedFontSize, namedLineHeight: v.namedLineHeight, metaFontSize: v.metaFontSize, metaLineHeight: v.metaLineHeight,
-      groupFontSize: v.groupFontSize, groupLineHeight: v.groupLineHeight, stateFontSize: v.stateFontSize, stateLineHeight: v.stateLineHeight,
-      namedPaddingX: v.namedPaddingX, namedPaddingY: v.namedPaddingY, groupPaddingX: v.groupPaddingX, groupPaddingY: v.groupPaddingY,
-      groupMinHeight: v.groupMinHeight, namedMinHeight: v.namedMinHeight, groupGap: v.groupGap, namedGap: v.namedGap,
-      contentGap: v.contentGap, groupCountGap: v.groupCountGap, groupIconSize: v.groupIconSize, gridBorder: v.gridBorder,
-      gridRadius: v.gridRadius, gridGap: v.gridGap, gridPaddingX: v.gridPaddingX, gridMarkSize: v.gridMarkSize, gridMarkInset: v.gridMarkInset,
-      contextPaddingTop: v.contextPaddingTop, contextPaddingBottom: v.contextPaddingBottom,
-      downloadGridWidth: v.downloadGridWidth, disabledOpacity: v.disabledOpacity,
-    };
+  private mangaRowActionUsed(item: ReaderDirectoryNavigationItem): boolean {
+    return this.directoryInputCurrent() && this.mangaRowAdmitted(item) && item.node?.kind !== 'disabled' &&
+      !(item.node?.kind === 'group' && (this.mangaSearchActive || this.mangaQuickDisplay));
   }
 
   @Builder
-  private mangaNumberCell(item: ReaderDirectoryNavigationItem) {
-    ReaderDirectoryMangaNumberCell({
-      numberText: resolveMangaCellLabelNumber(this.ensureMangaPlacement(item), this.mangaCellOrdinal(item), item.node?.title ?? '…'),
-      partText: resolveMangaCellPartText(this.ensureMangaPlacement(item), this.mangaCellOrdinal(item)),
-      isParts: isMangaCellParts(this.ensureMangaPlacement(item)),
-      showQuickContext: this.mangaQuickDisplay && !this.mangaSearchActive && item.node?.kind === 'group',
-      quickContextText: this.mangaQuickContextTitle(item),
-      statusText: item.node !== undefined ? this.mangaStatusText(item.node) : '',
-      statusAccessibility: this.mangaRowAccessibility(item, true),
-      isCurrent: this.isCurrentMangaNode(item),
-      cellWidth: this.mangaCellWidth(item),
-      cellHeight: this.mangaCellHeight(),
-      leftPadding: this.mangaCellOrdinal(item) * MANGA_DIRECTORY_VISUAL.gridGap / resolveMangaCellColumns(this.ensureMangaPlacement(item)),
-      topMargin: this.mangaCellTop(item),
-      bottomMargin: this.mangaCellBottom(item),
-      firstGridRun: this.mangaFirstGridRun(item),
-      admitted: this.mangaRowAdmitted(item),
-      pressed: this.chapterPressKey === item.key,
-      reduceMotion: this.reduceMotion,
-      interactionEnabled: this.interactionEnabled,
-      showDownload: item.node?.kind === 'target' && item.node.chapterIndex !== undefined && this.chapterDownloadEnabled &&
-        this.mangaChapter(item) !== undefined && this.mangaChapter(item)?.navigable !== false &&
-        this.mangaChapter(item)?.downloadState !== 'unknown',
-      downloadCompleted: this.mangaChapter(item)?.downloadState === 'completed',
-      downloadEnabled: item.node !== undefined && this.canDownloadTargetVisual(this.currentPaintNode(item.node)),
-      downloadLabel: item.node === undefined ? '' : (this.chapterDownloadActionsEnabled ? `管理${this.mangaTitle(item.node)}下载` :
-        this.mangaChapter(item)?.downloadState === 'completed' ? '已下载' : '下载章节'),
-      visual: this.mangaVisualProps(),
-      onDownload: (): void => { if (item.node !== undefined) this.downloadTarget(this.currentPaintNode(item.node)); },
-      onTouchRow: (event: TouchEvent): void => this.observeChapterPress(event, item.key, this.interactionEnabled),
-      onSelect: (): void => this.selectMangaRow(item),
-    });
-  }
-
-  @Builder
-  private mangaRow(item: ReaderDirectoryNavigationItem) {
-    ReaderDirectoryMangaRowView({
-      isPlaceholder: item.node === undefined,
-      nodeKind: item.node?.kind ?? 'target',
-      nodeTitle: item.node === undefined ? '' : this.mangaTitle(item.node),
-      hasChildren: item.node?.hasChildren === true,
-      expanded: item.node === undefined ? false : this.mangaGroupNode(item.node).expanded === true,
-      readableDescendantCount: item.node === undefined ? -1 : (this.mangaGroupNode(item.node).readableDescendantCount ?? -1),
-      statusText: item.node === undefined ? '' : this.mangaStatusText(item.node),
-      searchActive: this.mangaSearchActive,
-      contextTitle: item.node === undefined ? '' : this.mangaContextTitle(item.node),
-      showTargetChildrenFold: item.node?.kind === 'target' && item.node.hasChildren === true && !this.mangaQuickDisplay,
-      showGroupChevron: item.node?.kind === 'group' && this.mangaGroupNode(item.node).hasChildren === true && !this.mangaQuickDisplay,
-      showDownload: item.node?.kind === 'target' && item.node.chapterIndex !== undefined && this.chapterDownloadEnabled &&
-        this.mangaChapter(item) !== undefined && this.mangaChapter(item)?.navigable !== false &&
-        this.mangaChapter(item)?.downloadState !== 'unknown',
-      downloadCompleted: this.mangaChapter(item)?.downloadState === 'completed',
-      downloadLabel: this.chapterDownloadActionsEnabled ? '管理本章下载' :
-        this.mangaChapter(item)?.downloadState === 'completed' ? '已下载' : '下载章节',
-      downloadVisualEnabled: item.node !== undefined && this.canDownloadTargetVisual(this.currentPaintNode(item.node)),
-      downloadTouchEnabled: item.node !== undefined && this.canDownloadTarget(this.currentPaintNode(item.node)),
-      downloadPressed: this.chapterPressKey === `manga-dl:${item.key}`,
-      foldPressed: this.chapterPressKey === `manga-fold:${item.key}`,
-      rowPressed: this.chapterPressKey === item.key,
-      isCurrent: item.node?.kind === 'target' && this.isCurrentMangaNode(item),
-      admitted: this.mangaRowAdmitted(item),
-      firstDisplayRow: this.mangaFirstDisplayRow(item),
-      rowPaddingLeft: this.mangaRowPaddingLeft(item),
-      groupSpacing: this.mangaGroupSpacing(item),
-      accessibilitySummary: this.mangaRowAccessibility(item, false),
-      rowEnabled: item.node?.kind !== 'disabled' && !(item.node?.kind === 'group' && this.mangaSearchActive),
-      rowPressEnabled: this.interactionEnabled && item.node?.kind !== 'disabled' &&
-        (item.node?.kind !== 'group' || !this.mangaSearchActive),
-      interactionEnabled: this.interactionEnabled,
-      reduceMotion: this.reduceMotion,
-      visual: this.mangaVisualProps(),
-      onTouchDownload: (event: TouchEvent): void => {
-        this.observeChapterPress(event, `manga-dl:${item.key}`,
-          item.node !== undefined && this.canDownloadTarget(this.currentPaintNode(item.node)));
-      },
-      onDownload: (): void => { if (item.node !== undefined) this.downloadTarget(this.currentPaintNode(item.node)); },
-      onTouchFold: (event: TouchEvent): void => {
-        this.observeChapterPress(event, `manga-fold:${item.key}`, this.interactionEnabled && !this.mangaSearchActive);
-      },
-      onToggleFold: (): void => this.toggleMangaRow(item),
-      onTouchRow: (event: TouchEvent): void => this.observeChapterPress(event, item.key, this.interactionEnabled &&
-        item.node?.kind !== 'disabled' && !(item.node?.kind === 'group' && this.mangaSearchActive)),
-      onSelect: (): void => this.selectMangaRow(item),
-    });
+  private mangaRow(item: ReaderDirectoryNavigationItem, grid: boolean = false) {
+    if (item.node === undefined) {
+      Blank().height(this.mangaCellHeight()).width('100%');
+    } else {
+      Row({ space: grid ? 2 : 6 }) {
+        if (item.node.hasChildren && !this.mangaQuickDisplay && !this.mangaSearchActive) {
+          ReaderButton({ label: item.node.expanded ? '▾' : '▸', scheme: this.mangaPressScheme(),
+            actionAccessibilityLabel: item.node.expanded ? '折叠' : '展开', actionEnabled: this.directoryInputCurrent(),
+            onAction: (): void => this.toggleMangaRow(item) });
+        }
+        Column({ space: 2 }) {
+          Text(this.mangaLabel(item, grid))
+            .fontColor(this.isCurrentMangaNode(item) ? this.mangaColor('green') : this.mangaColor('ink'))
+            .fontWeight(this.isCurrentMangaNode(item) || item.node.kind === 'group' ? FontWeight.Medium : FontWeight.Regular)
+            .maxLines(grid ? 1 : 2).textOverflow({ overflow: TextOverflow.Ellipsis });
+          if (!grid && this.mangaSearchActive && this.mangaContextTitle(item.node).length > 0) {
+            Text(this.mangaContextTitle(item.node)).fontSize(11).fontColor(this.mangaColor('muted'))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+          if (this.mangaStatusText(item.node).length > 0) {
+            Text(this.mangaStatusText(item.node)).fontSize(10).fontColor(this.mangaColor('muted'));
+          }
+        }.layoutWeight(1).alignItems(grid ? HorizontalAlign.Center : HorizontalAlign.Start)
+          .constraintSize({ minHeight: 44, minWidth: 0 })
+          .accessibilityText(this.mangaRowAccessibility(item, this.mangaSearchActive))
+          .onTouch((event: TouchEvent): void => this.observeChapterPress(event, item.key, this.mangaRowActionUsed(item)))
+          .onClick((): void => { if (this.mangaRowActionUsed(item)) this.selectMangaRow(item); });
+        if (item.node.kind === 'target' && this.canDownloadTargetVisual(item.node)) {
+          ReaderButton({ label: this.mangaChapter(item)?.downloadState === 'completed' ? '已缓存' : '下载',
+            scheme: this.mangaPressScheme(), controlHeight: 44,
+            actionAccessibilityLabel: this.chapterDownloadActionsEnabled ? '管理本章下载' : '下载本章',
+            actionEnabled: this.canDownloadTarget(item.node), onAction: (): void => {
+              if (item.node !== undefined) this.downloadTarget(this.currentPaintNode(item.node));
+            } });
+        }
+      }.width('100%').constraintSize({ minHeight: grid ? this.mangaCellHeight() : this.mangaRowMinHeight })
+        .padding({ left: grid ? 2 : this.mangaRowPaddingLeft(item), right: grid ? 2 : 8 })
+        .margin({ top: grid ? this.mangaCellTop(item) : this.mangaGroupSpacing(item), bottom: grid ? this.mangaCellBottom(item) : 0 })
+        .backgroundColor(this.chapterPressKey === item.key ? this.mangaColor('soft') : Color.Transparent);
+    }
   }
 
   private clearChapterPress(): void {
@@ -1081,15 +996,6 @@ export struct ReaderDirectoryNavigationList {
       chapter !== this.currentChapterIndex ? `reader-control-directory-chapter:${chapter}` : '';
   }
 
-  private downloadLabel(entry: LocalReadingTocEntry): string {
-    if (this.chapterDownloadActionsEnabled) return '管理本章下载';
-    return entry.downloadState === 'completed' ? '已下载' : '下载章节';
-  }
-
-  private bookmarkLabel(entry: LocalReadingTocEntry): string {
-    return (entry.bookmarks?.length ?? 0) > 0 ? '删除本章已有书签' : '添加本章章首书签';
-  }
-
   build() {
     if (this.mangaDisplay) {
       Grid(this.scroller, this.mangaGridLayoutOptions()) {
@@ -1101,8 +1007,7 @@ export struct ReaderDirectoryNavigationList {
         }
         LazyForEach(this.dataSource, (item: ReaderDirectoryNavigationItem) => {
           GridItem() {
-            if (this.isGridCellItem(item)) this.mangaNumberCell(item);
-            else this.mangaRow(item);
+            this.mangaRow(item, this.isGridCellItem(item));
           }.width('100%');
         }, (item: ReaderDirectoryNavigationItem): string => this.rowKey(item));
         if (this.nativeHeaderCount() === 1) {

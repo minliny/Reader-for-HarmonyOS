@@ -171,7 +171,7 @@ export struct LocalBookDetail {
       Text('内容简介').fontSize(17).fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
       Text(this.displayIntro() || '暂无简介').fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-        .maxLines(this.introExpanded ? 0 : 4).textOverflow({ overflow: TextOverflow.Ellipsis });
+        .maxLines(this.introExpanded ? 2147483647 : 4).textOverflow({ overflow: TextOverflow.Ellipsis });
       if (this.displayIntro().length > 70) {
         ReaderButton({ label: this.introExpanded ? '收起' : '展开', scheme: this.appThemeScheme,
           onAction: (): void => { if (this.acceptsDetailInput()) this.introExpanded = !this.introExpanded; } });
