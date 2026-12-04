@@ -58,6 +58,7 @@ export struct ReaderCatalogContent {
   inputCurrent?: () => boolean;
   editorCurrent?: () => boolean;
   onEditorChanged: (focused: boolean) => void = (_focused: boolean): void => {};
+  onOpenCacheManagement?: () => void;
   onRequireCatalog: () => void = (): void => {};
   onReturnDirectory: () => void = (): void => {};
   onRetryBookmarks: () => void = (): void => {};
@@ -349,7 +350,8 @@ export struct ReaderCatalogContent {
 
   private toolStacked(): boolean {
     return this.compact ? readerDirectorySheetToolbarBudget(this.availableWidth, this.tab === 'directory', 38, 94).stacked :
-      readerDirectoryToolbarBudget(this.availableWidth, this.tab === 'directory', 44, 94, 0, this.manga, false).stacked;
+      readerDirectoryToolbarBudget(this.availableWidth, this.tab === 'directory', 44, 94, 0,
+        this.manga, this.onOpenCacheManagement !== undefined).stacked;
   }
 
   @Builder
@@ -368,6 +370,10 @@ export struct ReaderCatalogContent {
       }).width(this.toolStacked() ? '100%' : undefined).flexGrow(this.toolStacked() ? 0 : 1);
       if (this.tab === 'directory') {
         Row({ space: 4 }) {
+          if (this.onOpenCacheManagement !== undefined) {
+            ReaderButton({ label: '缓存管理', scheme: this.scheme, actionEnabled: this.current(), controlHeight: 44,
+              onAction: (): void => { if (this.current()) this.onOpenCacheManagement?.(); } });
+          }
           if (!this.compact && !this.manga) {
             ReaderButton({ label: '顶部', scheme: this.scheme, actionEnabled: this.current(), controlHeight: 44,
               actionAccessibilityLabel: '回到目录顶部', onAction: (): void => this.scrollEdge(Edge.Top) });

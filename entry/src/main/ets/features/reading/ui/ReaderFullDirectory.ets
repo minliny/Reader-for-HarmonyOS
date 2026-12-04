@@ -334,6 +334,7 @@ export struct ReaderFullDirectory {
         inputCurrent: (): boolean => this.catalogCurrent(opening), downloadEnabled: this.manga ? this.mangaDownloadEnabled : this.sourceId !== 'local',
         bookmarkWriteEnabled: this.directoryRecovery.bookmarkWriteEnabled === true, bookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
         onRequireCatalog: this.onRetryCatalog,
+        onOpenCacheManagement: this.manga && this.mangaDownloadEnabled ? this.onOpenCacheManagement : undefined,
         onReturnDirectory: (): void => { if (this.catalogCurrent(opening)) this.tab = 'directory'; },
         onSelectChapter: this.onSelectChapter, onSelectTarget: this.onSelectNavigationTarget, onSelectBookmark: this.onSelectBookmark,
         onDownloadChapter: (index: number): void => {
