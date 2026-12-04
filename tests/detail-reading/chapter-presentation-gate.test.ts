@@ -5,7 +5,7 @@ import { ReaderChapterPresentationGate, type ReaderChapterPresentationLease }
 import { ReadingChapterWindow, type ReadingSessionChapter }
   from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { loadNextReaderTtsChapter }
-  from '../../entry/src/main/ets/features/reading/application/ReaderTtsTransportOwner.ts';
+  from '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
 import { findReusableReadingWindowChapter }
   from '../../entry/src/main/ets/features/reading/application/ReadingChapterOpening.ts';
 

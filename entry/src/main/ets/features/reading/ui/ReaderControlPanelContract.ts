@@ -3,7 +3,6 @@ import type { ReaderDirectoryDataPublication } from '../../../common/reading/Rea
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
-import type { ReaderTtsWaveformSample } from './ReaderTtsWaveformModel';
 import type { ReaderControlVerificationOrigin, ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
@@ -79,7 +78,6 @@ export interface ReaderControlLaunchSource<PlaybackReceipt> {
   readonly width: number;
   readonly height: number;
   readonly fullHeight: number;
-  readonly waveform: ReaderTtsWaveformSample;
   readonly canPrevious: boolean;
   readonly canNext: boolean;
   readonly current: () => boolean;

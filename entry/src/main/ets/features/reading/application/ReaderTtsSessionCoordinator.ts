@@ -1,3 +1,6 @@
+import { ReaderHttpTtsGateway, type ReaderHttpTtsRuntime } from '../../../platform/tts/ReaderHttpTtsGateway';
+import type { ReadingChapterWindow, ReadingSessionChapter } from './ReadingChapterWindow';
+import { readReadingWindowChapter } from './ReadingChapterOpening';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane.ts';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy.ts';
 import { errorMessageOf } from '../../../common/ErrorMessage.ts';
@@ -10,9 +13,10 @@ import {
   createReaderTtsState, isReaderTtsSupportedPlaybackRate, readerTtsChapterKey, readerTtsCoreRateForMultiplier,
   type ReaderTtsContentVersion, type ReaderTtsPauseReason, type ReaderTtsState, type ReaderTtsStopReason,
 } from './ReaderTtsState.ts';
-import type {
-  ReaderTtsCallbackResult, ReaderTtsChapterRef, ReaderTtsChapterTransition, ReaderTtsConfig, ReaderTtsQueueSnapshot, ReaderTtsSlice, ReaderTtsSlicePlan,
-} from './ReaderTtsGateway.ts';
+import {
+  ReaderTtsGateway, type ReaderTtsRuntime, type ReaderTtsChapterRef, type ReaderTtsConfig,
+  type ReaderTtsQueueSnapshot, type ReaderTtsSlice, type ReaderTtsSlicePlan,
+} from './ReaderTtsGateway';
 export type {
   HostTtsTransportState, ReaderTtsAuditionPhase, ReaderTtsAuditionReceipt, ReaderTtsChapterAdvanceInput,
   ReaderTtsChapterAdvanceRange, ReaderTtsCoordinatorGateway, ReaderTtsCoordinatorOptions,
@@ -72,31 +76,8 @@ interface ReaderTtsChapterAdvanceRange {
   charEnd: number;
 }
 
-interface ReaderTtsCoordinatorGateway {
-  getConfig(): Promise<ReaderTtsConfig | undefined>;
-  slice(chapter: ReaderTtsChapterRef, content: string, strategy?: 'paragraph-then-sentence'): Promise<ReaderTtsSlicePlan>;
-  play(plan: ReaderTtsSlicePlan, startSliceIndex: number): Promise<ReaderTtsQueueSnapshot>;
-  pause(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
-  resume(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
-  stop(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
-  previous(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
-  seek(chapter: ReaderTtsChapterRef, sliceIndex: number): Promise<ReaderTtsQueueSnapshot>;
-  skip(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot>;
-  setRate(chapter: ReaderTtsChapterRef, rate: number): Promise<ReaderTtsQueueSnapshot>;
-  chapterPlan(
-    chapter: ReaderTtsChapterRef,
-    nextChapter: ReaderTtsChapterRef | undefined,
-    drainBehavior?: 'stop-on-boundary' | 'advance-to-next',
-  ): Promise<ReaderTtsChapterTransition>;
-  reportCallback(
-    chapter: ReaderTtsChapterRef,
-    sliceIndex: number,
-    status: 'speaking' | 'done' | 'failed',
-    callbackId: string,
-    failurePolicy: 'skip' | 'stop',
-    failureLimit?: number,
-  ): Promise<ReaderTtsCallbackResult>;
-}
+type ReaderTtsCoordinatorGateway = Pick<ReaderTtsGateway, 'getConfig' | 'slice' | 'play' | 'pause' | 'resume' | 'stop' |
+  'previous' | 'seek' | 'skip' | 'setRate' | 'chapterPlan' | 'reportCallback'>;
 
 interface ReaderTtsAuditionInput {
   engine?: string;
@@ -149,16 +130,6 @@ type HostTtsTransportState = {
   interruption?: 'systemInterruption' | 'routeBackground' | 'deviceChange';
   timerDeadlineMs?: number;
 };
-
-function createHostTtsTransportState(): HostTtsTransportState {
-  return {
-    engine: 'system',
-    audioSession: 'inactive',
-    focus: 'none',
-    sessionGeneration: 0,
-    utteranceGeneration: 0,
-  };
-}
 
 let READER_TTS_COORDINATOR_SEQ = 0;
 let READER_TTS_AUDITION_OPERATION_SEQ = 0;
@@ -274,7 +245,9 @@ export class ReaderTtsSessionCoordinator {
   private readonly lane = new AsyncSerialLane();
   private readonly progressLane = new AsyncSerialLane();
   private readonly ownerToken = nextTtsCoordinatorOwnerToken();
-  private readonly transport: HostTtsTransportState = createHostTtsTransportState();
+  private engine: HostTtsTransportState['engine'] = 'system';
+  private audioActive = false;
+  private interruption: HostTtsTransportState['interruption'];
   private state: ReaderTtsState = createReaderTtsState();
   private session: SpeechSession | undefined;
   private speaking: SpeechRequest | undefined;
@@ -314,7 +287,12 @@ export class ReaderTtsSessionCoordinator {
   }
 
   getState(): ReaderTtsState { return { ...this.state }; }
-  getTransportState(): HostTtsTransportState { return { ...this.transport }; }
+  getTransportState(): HostTtsTransportState {
+    return { engine: this.engine, audioSession: this.audioActive ? 'active' : 'inactive',
+      focus: this.audioActive ? 'held' : this.interruption === undefined ? 'none' : 'interrupted',
+      sessionGeneration: this.state.sessionGeneration, utteranceGeneration: this.state.utteranceGeneration,
+      currentRequestId: this.speaking?.id, interruption: this.interruption, timerDeadlineMs: this.state.timerDeadlineMs };
+  }
   getProbedConfig(): ReaderTtsConfig | undefined { return this.probedConfig; }
 
   captureCompletedProgress(): ReaderTtsProgressCommit | undefined {
@@ -325,7 +303,7 @@ export class ReaderTtsSessionCoordinator {
   hasConfirmedUserPause(generation: number): boolean {
     return this.session !== undefined && this.state.sessionGeneration === generation && this.state.pauseReason === 'user' &&
       this.state.status === 'paused' && this.state.audioStarted === true && this.session.queue?.state === 'paused' &&
-      this.transport.audioSession === 'inactive' && this.transport.focus === 'none' && this.transport.currentRequestId === undefined;
+      !this.audioActive && this.interruption === undefined && this.speaking === undefined;
   }
 
   private publish(change: Partial<ReaderTtsState>): void {
@@ -371,7 +349,6 @@ export class ReaderTtsSessionCoordinator {
   private retireRequest(): number {
     this.clearWatchdog();
     this.speaking = undefined;
-    this.transport.currentRequestId = undefined;
     return ++this.control;
   }
 
@@ -398,8 +375,7 @@ export class ReaderTtsSessionCoordinator {
   private async release(intent?: 'pause'): Promise<void> {
     try { await this.host.deactivateAudioSession(intent); }
     finally {
-      this.transport.audioSession = 'inactive';
-      this.transport.focus = this.transport.interruption === undefined ? 'none' : 'interrupted';
+      this.audioActive = false;
     }
   }
 
@@ -432,8 +408,8 @@ export class ReaderTtsSessionCoordinator {
   probeConfigurationAvailability(admit: () => boolean): Promise<boolean> { return this.probe(false, admit); }
 
   private probe(publish: boolean, admit: () => boolean): Promise<boolean> {
-    const generation = this.transport.sessionGeneration;
-    const current = (): boolean => !this.disposed && generation === this.transport.sessionGeneration && admit();
+    const generation = this.state.sessionGeneration;
+    const current = (): boolean => !this.disposed && generation === this.state.sessionGeneration && admit();
     return this.lane.enqueue(async (): Promise<boolean> => {
       if (!current()) return false;
       if (publish && this.session === undefined) this.publish({ status: 'probing' });
@@ -444,7 +420,7 @@ export class ReaderTtsSessionCoordinator {
           this.probedConfig = config;
           if (!await this.host.selectEngine(config?.engine)) throw new Error('当前朗读引擎不可用');
           if (!current()) return false;
-          this.transport.engine = config?.engine?.startsWith('http-tts:') ? 'http' : 'system';
+          this.engine = config?.engine?.startsWith('http-tts:') ? 'http' : 'system';
         }
         const probe = await this.host.probe();
         if (!current()) return false;
@@ -474,11 +450,10 @@ export class ReaderTtsSessionCoordinator {
     this.session = session;
     this.latestProgress = undefined;
     this.desired = desiredPlaying;
-    this.transport.interruption = undefined;
-    ++this.transport.sessionGeneration;
+    this.interruption = undefined;
     this.publish({ status: 'preparing', contentVersion: input.contentVersion, chapterIndex: input.chapter.chapterIndex,
       chapterKey: readerTtsChapterKey(input.chapter.sourceId, input.chapter.bookId, input.chapter.chapterIndex),
-      sessionGeneration: this.transport.sessionGeneration, positionGeneration: 0, requestId: undefined,
+      sessionGeneration: this.state.sessionGeneration + 1, positionGeneration: 0, requestId: undefined,
       rate: input.rate ?? 1, totalSlices: 0, sliceIndex: undefined, charStart: undefined, charEnd: undefined,
       stopReason: undefined, errorMessage: undefined, audioStarted: false, consecutiveFailures: 0 });
     this.setTimer(input.timerDurationMs);
@@ -508,7 +483,7 @@ export class ReaderTtsSessionCoordinator {
           this.settleStart(false);
           return;
         }
-        this.transport.engine = session.engine?.startsWith('http-tts:') ? 'http' : 'system';
+        this.engine = session.engine?.startsWith('http-tts:') ? 'http' : 'system';
         await this.openQueue(session, input.scalarPosition);
         if (this.current(session)) {
           this.refreshMediaMetadata();
@@ -554,7 +529,7 @@ export class ReaderTtsSessionCoordinator {
     if (this.hasConfirmedUserPause(this.state.sessionGeneration) && reason === 'user') return Promise.resolve();
     const index = this.state.sliceIndex;
     const control = this.retireRequest();
-    this.transport.interruption = reason === 'user' ? undefined : reason;
+    this.interruption = reason === 'user' ? undefined : reason;
     this.projectQueue(session, reason === 'user' ? 'paused' : 'interrupted', reason);
     const stopped = this.stopHostTransportImmediately();
     const task = this.enqueue(async (): Promise<void> => {
@@ -738,7 +713,7 @@ export class ReaderTtsSessionCoordinator {
     if (session === undefined) return Promise.resolve(true);
     return this.lane.enqueue(async (): Promise<boolean> => {
       if (!this.current(session)) return false;
-      if (this.transport.audioSession === 'active') await this.host.activateAudioSession(value);
+      if (this.audioActive) await this.host.activateAudioSession(value);
       if (!this.current(session)) return false;
       session.input.allowMixing = value;
       return true;
@@ -762,7 +737,7 @@ export class ReaderTtsSessionCoordinator {
       this.session.input.person = person;
     } else {
       this.voidLogged(this.enqueue(async (): Promise<void> => {
-        if (!this.disposed && this.session === undefined && this.audition === undefined && this.transport.engine === 'system' && admit()) {
+        if (!this.disposed && this.session === undefined && this.audition === undefined && this.engine === 'system' && admit()) {
           await this.host.probe(normalized, person);
         }
       }), 'voice.prepare');
@@ -782,7 +757,6 @@ export class ReaderTtsSessionCoordinator {
       throw new Error('定时停止时长无效');
     }
     this.clearTimer();
-    this.transport.timerDeadlineMs = deadline;
     this.publish({ timerDeadlineMs: deadline });
     if (duration === undefined) return;
     const revision = this.timerRevision;
@@ -795,7 +769,6 @@ export class ReaderTtsSessionCoordinator {
     if (this.timer >= 0) clearTimeout(this.timer);
     this.timer = -1;
     ++this.timerRevision;
-    this.transport.timerDeadlineMs = undefined;
   }
 
   stop(reason: 'user' | 'timer' | 'lifecycle' | 'contentChanged' | 'screenOff' | 'systemInterruption' = 'user'): Promise<void> {
@@ -807,10 +780,9 @@ export class ReaderTtsSessionCoordinator {
     this.clearTimer();
     if (reason !== 'lifecycle') this.latestProgress = undefined;
     this.settleStart(false);
-    this.transport.interruption = undefined;
-    ++this.transport.sessionGeneration;
+    this.interruption = undefined;
     this.publish({ status: 'stopping', stopReason: reason, requestId: undefined, timerDeadlineMs: undefined,
-      sessionGeneration: this.transport.sessionGeneration });
+      sessionGeneration: this.state.sessionGeneration + 1 });
     this.resetMediaMetadata();
     this.host.publishPlaybackState('stopped');
     const task = this.enqueue(async (): Promise<void> => {
@@ -853,12 +825,12 @@ export class ReaderTtsSessionCoordinator {
     }
     const slice = session.plan?.slices[session.queue?.currentSliceIndex ?? -1];
     if (slice === undefined) throw new Error('Core 未返回当前朗读段落');
-    const request: SpeechRequest = { session: session, slice: slice, started: false,
-      id: this.ownerToken + '-s' + String(this.transport.sessionGeneration) + '-u' + String(++this.transport.utteranceGeneration) };
+    const utteranceGeneration = this.state.utteranceGeneration + 1;
+    const request: SpeechRequest = { session, slice, started: false,
+      id: this.ownerToken + '-s' + String(this.state.sessionGeneration) + '-u' + String(utteranceGeneration) };
     this.speaking = request;
-    this.transport.currentRequestId = request.id;
-    this.transport.interruption = undefined;
-    this.publish({ utteranceGeneration: this.transport.utteranceGeneration, stopReason: undefined, errorMessage: undefined });
+    this.interruption = undefined;
+    this.publish({ utteranceGeneration, stopReason: undefined, errorMessage: undefined });
     this.projectQueue(session, 'preparing');
     try {
       const trace = ReaderStartupTrace.currentTts();
@@ -868,8 +840,7 @@ export class ReaderTtsSessionCoordinator {
       trace?.markTtsCapsule('tts.host-audio.return', session.traceId);
       await activation;
       trace?.markTtsCapsule('tts.host-audio.ready', session.traceId);
-      this.transport.audioSession = 'active';
-      this.transport.focus = 'held';
+      this.audioActive = true;
       if (!this.current(session, control)) return false;
       if (!this.desired) return this.playCurrent(session, voice);
       await this.host.speak(this.speakInput(session, slice, request.id, voice));
@@ -1018,7 +989,6 @@ export class ReaderTtsSessionCoordinator {
     const aligned = next.onAdmitted?.(range) === true;
     if (!this.current(session, control)) return;
     this.speaking = undefined;
-    this.transport.currentRequestId = undefined;
     session.input.chapter = next.chapter;
     session.input.content = next.content;
     session.input.contentVersion = next.contentVersion;
@@ -1033,167 +1003,178 @@ export class ReaderTtsSessionCoordinator {
   }
 
   auditionVoice(input: ReaderTtsAuditionInput): Promise<void> {
-    if (this.disposed || !isValidTtsAuditionInput(input)) {
-      return Promise.reject(new Error('试听参数无效'));
-    }
+    if (this.disposed || !isValidTtsAuditionInput(input)) return Promise.reject(new Error('试听参数无效'));
     const previous = this.stopAudition();
     const pause = this.pause();
     let resolve: () => void = (): void => {};
     let reject: (error: Error) => void = (_error: Error): void => {};
     const completed = new Promise<void>((accept, fail): void => { resolve = accept; reject = fail; });
-    // Core Speech Kit accepts alphanumeric request IDs. One process-wide
-    // sequence identifies the native preview and its diagnostic receipt.
     const operationId = nextTtsAuditionOperationId();
-    const session: ReaderTtsAuditionSession = {
-      requestId: `ReaderTtsAudition${operationId}`,
-      operationId,
-      started: false,
-      observe: input.observe,
-      trace: input.trace,
-      restoreEngine: this.session?.engine ?? this.probedConfig?.engine,
-      timer: -1,
-      resolve,
-      reject,
-    };
-    this.audition = session;
-    traceTtsAudition(session, 'admitted');
-    session.timer = globalThis.setTimeout((): void => {
-      traceTtsAudition(session, 'timeout');
-      this.voidLogged(this.finishAudition(session, { state: 'failed', code: 'timeout' },
-        new Error('试听超时，请重试')), 'audition.timeout');
-    }, 15000) as number;
-    const current = (): boolean => this.audition === session && !this.disposed;
-    const host = this.host;
-    const prepare = this.enqueue(async (): Promise<void> => {
+    const audition: ReaderTtsAuditionSession = { requestId: 'ReaderTtsAudition' + String(operationId), operationId,
+      started: false, observe: input.observe, trace: input.trace, restoreEngine: this.session?.engine ?? this.probedConfig?.engine,
+      timer: -1, resolve, reject };
+    this.audition = audition;
+    const current = (): boolean => this.audition === audition && !this.disposed;
+    const failed = (code: ReaderTtsAuditionCode, error: Error, state: 'failed' | 'unavailable' = 'failed'): void =>
+      this.voidLogged(this.finishAudition(audition, { state, code }, error), 'audition.' + code);
+    traceTtsAudition(audition, 'admitted');
+    audition.timer = setTimeout((): void => {
+      traceTtsAudition(audition, 'timeout');
+      failed('timeout', new Error('试听超时，请重试'));
+    }, 15_000);
+    this.voidLogged(this.enqueue(async (): Promise<void> => {
       let stage: ReaderTtsAuditionCode = 'book-pause';
+      const host = this.host;
+      const engine = input.engine ?? audition.restoreEngine;
       try {
         await previous;
         await pause;
         if (!current()) return;
-        traceTtsAudition(session, 'book-paused');
+        traceTtsAudition(audition, 'book-paused');
         stage = 'engine-selection';
-        const selected = await host.selectEngine(input.engine ?? session.restoreEngine);
+        const selected = await host.selectEngine(engine);
         if (!current()) return;
         if (!selected) throw new Error('当前试听引擎不可用');
-        traceTtsAudition(session, 'engine-selected');
+        traceTtsAudition(audition, 'engine-selected');
         stage = 'voice-probe';
         const probe = await host.probe(input.language, input.person, true);
         if (!current()) return;
-        if (!probe.available && probe.unavailableCode !== undefined) {
-          this.voidLogged(this.finishAudition(session, { state: 'unavailable', code: probe.unavailableCode },
-            new Error(probe.reason ?? '当前音色不可用')), 'audition.probe');
+        if (!probe.available) {
+          failed(probe.unavailableCode ?? stage, new Error(probe.reason ?? '当前音色不可用'),
+            probe.unavailableCode === undefined ? 'failed' : 'unavailable');
           return;
         }
-        if (!probe.available) throw new Error(probe.reason ?? '当前音色不可用');
-        traceTtsAudition(session, 'voice-probed');
+        traceTtsAudition(audition, 'voice-probed');
         stage = 'audio-session';
         host.setBackgroundPlaybackEnabled?.(false);
         await host.activateAudioSession(false);
         if (!current()) return;
-        traceTtsAudition(session, 'audio-activated');
-        // Speaking is an owned transport operation. Its completion is delivered by
-        // the existing Host listener; a missing acceptance ACK must not hold
-        // the config lane and prevent cancellation/engine restoration.
+        traceTtsAudition(audition, 'audio-activated');
         stage = 'native-speak';
-        traceTtsAudition(session, 'speak-dispatched');
-        void host.speak({
-          requestId: session.requestId,
-          exactVoice: true,
-          text: '这是音色试听。愿你在阅读中，发现更广阔的世界。',
-          language: input.language,
-          person: input.person,
-          rate: input.rate ?? 1,
-          pitch: input.pitch ?? 1,
-          engine: input.engine ?? session.restoreEngine,
-        }).catch((error: Error): void => {
-          this.voidLogged(this.finishAudition(session, { state: 'failed', code: 'native-speak' }, error), 'audition.speak');
-        });
-      } catch (error) {
-        // Release after this operation returns; awaiting our own queued cleanup would deadlock.
-        this.voidLogged(this.finishAudition(session, { state: 'failed', code: stage },
-          new Error(errorMessageOf(error))), 'audition.prepare');
-      }
-    });
-    void prepare.catch((error: Error): void => {
-      this.voidLogged(this.finishAudition(session, { state: 'failed', code: 'book-pause' }, error), 'audition.prepare');
-    });
+        traceTtsAudition(audition, 'speak-dispatched');
+        // Native completion settles the preview independently of dispatch ACK.
+        void host.speak({ requestId: audition.requestId, exactVoice: true, engine,
+          text: '这是音色试听。愿你在阅读中，发现更广阔的世界。', language: input.language,
+          person: input.person, rate: input.rate ?? 1, pitch: input.pitch ?? 1 })
+          .catch((error: Error): void => failed('native-speak', error));
+      } catch (error) { failed(stage, new Error(errorMessageOf(error))); }
+    }), 'audition.prepare');
     return completed;
   }
 
   stopAudition(): Promise<void> {
-    const session = this.audition;
-    if (session === undefined) return Promise.resolve();
-    traceTtsAudition(session, 'owner-cancelled');
-    return this.finishAudition(session);
+    const audition = this.audition;
+    if (audition === undefined) return Promise.resolve();
+    traceTtsAudition(audition, 'owner-cancelled');
+    return this.finishAudition(audition);
   }
 
-  private finishAudition(
-    session: ReaderTtsAuditionSession,
-    outcome?: ReaderTtsAuditionOutcome,
-    failure?: Error,
-  ): Promise<void> {
-    if (this.audition !== session) return Promise.resolve();
+  private finishAudition(audition: ReaderTtsAuditionSession, outcome?: ReaderTtsAuditionOutcome,
+    failure?: Error): Promise<void> {
+    if (this.audition !== audition) return Promise.resolve();
     this.audition = undefined;
-    globalThis.clearTimeout(session.timer);
+    clearTimeout(audition.timer);
     const stopping = this.stopHostTransportImmediately();
-    const host = this.host;
     return this.enqueue(async (): Promise<void> => {
       let result = failure;
       let terminal = outcome;
       try {
-        const stopError = await stopping;
-        if (stopError !== undefined) throw stopError;
-        await host.deactivateAudioSession();
-        if (!await host.selectEngine(session.restoreEngine)) throw new Error('试听后恢复朗读引擎失败');
+        const error = await stopping;
+        if (error !== undefined) throw error;
+        await this.host.deactivateAudioSession();
+        if (!await this.host.selectEngine(audition.restoreEngine)) throw new Error('试听后恢复朗读引擎失败');
       } catch (error) {
         logTtsCoordinatorEvent('audition.cleanup', errorMessageOf(error));
         result ??= new Error(errorMessageOf(error));
         terminal = { state: 'failed', code: 'cleanup' };
       }
-      if (terminal !== undefined) reportTtsAudition(session, terminal.state, terminal.code);
-      if (result === undefined) session.resolve();
-      else session.reject(result);
+      if (terminal !== undefined) reportTtsAudition(audition, terminal.state, terminal.code);
+      if (result === undefined) audition.resolve();
+      else audition.reject(result);
     });
   }
 
   private handleAuditionEvent(audition: ReaderTtsAuditionSession, event: ReaderTtsHostEvent): boolean {
+    const failed = (code: ReaderTtsAuditionCode, message: string): void =>
+      this.voidLogged(this.finishAudition(audition, { state: 'failed', code }, new Error(message)), 'audition.' + code);
     if ('requestId' in event && event.requestId === audition.requestId) {
       if (event.type === 'start' && !audition.started) {
         audition.started = true;
         reportTtsAudition(audition, 'started');
-      } else if (event.type === 'error') {
-        this.voidLogged(this.finishAudition(audition, { state: 'failed', code: 'native-error' },
-          new Error(event.message)), 'audition.error');
-      } else if (event.type === 'stop') {
-        this.voidLogged(this.finishAudition(audition, { state: 'failed', code: 'native-stop' },
-          new Error('试听已停止，请重试')), 'audition.stop');
       } else if (event.type === 'complete' && event.completion === 'audio') {
         traceTtsAudition(audition, 'audio-complete-callback');
         this.voidLogged(this.finishAudition(audition, { state: 'completed' }), 'audition.complete');
-      }
+      } else if (event.type === 'error') failed('native-error', event.message);
+      else if (event.type === 'stop') failed('native-stop', '试听已停止，请重试');
       return true;
     }
     if (event.type === 'interruption') {
-      if (event.action === 'pause' || event.action === 'stop') {
-        const paused = event.action === 'pause';
-        this.voidLogged(this.finishAudition(audition,
-          { state: 'failed', code: paused ? 'audio-session-paused' : 'audio-session-stopped' },
-          new Error(paused ? '系统音频会话已暂停，请重试试听' : '系统音频会话已停止，请重试试听')), 'audition.interruption');
-      } else if (event.action === 'resume') {
-        traceTtsAudition(audition, 'audio-session-resumed');
-      }
+      if (event.action === 'pause') failed('audio-session-paused', '系统音频会话已暂停，请重试试听');
+      else if (event.action === 'stop') failed('audio-session-stopped', '系统音频会话已停止，请重试试听');
+      else if (event.action === 'resume') traceTtsAudition(audition, 'audio-session-resumed');
       return true;
     }
     if (event.type === 'deviceChange') {
-      if (event.action === 'stop') {
-        this.voidLogged(this.finishAudition(audition, { state: 'failed', code: 'output-device-stopped' },
-          new Error('音频输出设备已切换，请重试试听')), 'audition.deviceChange');
-      } else {
-        traceTtsAudition(audition, 'output-device-continue');
-      }
+      if (event.action === 'stop') failed('output-device-stopped', '音频输出设备已切换，请重试试听');
+      else traceTtsAudition(audition, 'output-device-continue');
       return true;
     }
     return false;
   }
+}
 
+interface ReaderSpeechRuntime extends ReaderTtsRuntime, ReaderHttpTtsRuntime {
+  getTtsHost(): ReaderTtsHost;
+}
+
+/** The original runtime owns all gateways and the native listener together. */
+export class ReaderTtsRuntimeBinding {
+  readonly gateway: ReaderTtsGateway;
+  readonly httpGateway: ReaderHttpTtsGateway;
+  readonly coordinator: ReaderTtsSessionCoordinator;
+
+  constructor(runtime: ReaderSpeechRuntime,
+    commit: (progress: ReaderTtsProgressCommit) => Promise<void>,
+    publish: (state: ReaderTtsState) => void,
+    advance: (chapter: ReaderTtsChapterRef) => Promise<ReaderTtsChapterAdvanceInput | undefined>,
+    options: ReaderTtsCoordinatorOptions) {
+    this.gateway = new ReaderTtsGateway(runtime);
+    this.httpGateway = new ReaderHttpTtsGateway(runtime);
+    this.coordinator = new ReaderTtsSessionCoordinator(this.gateway, runtime.getTtsHost(), commit, publish, advance, options);
+  }
+}
+
+export interface ReaderTtsChapterAdvanceLease {
+  current(): boolean;
+  select(chapterIndex: number, firstRange?: ReaderTtsChapterAdvanceRange): boolean | void;
+}
+
+export interface ReaderTtsChapterAdvanceHost {
+  capture(): ReaderTtsChapterAdvanceLease;
+  hydrateCatalogIfNeeded(): Promise<void> | undefined;
+  nextChapterIndex(): number | undefined;
+  load(chapterIndex: number, current: () => boolean): Promise<ReadingSessionChapter>;
+  admit(chapter: ReadingSessionChapter): void;
+  chapterRef(chapter: ReadingSessionChapter): ReaderTtsChapterRef;
+}
+
+/** The audio queue and its own chapter lease own fetching. The UI changes
+ * visible selection only when the speech coordinator admits the result. */
+export async function loadNextReaderTtsChapter(window: ReadingChapterWindow, host: ReaderTtsChapterAdvanceHost):
+  Promise<ReaderTtsChapterAdvanceInput | undefined> {
+  const lease = host.capture();
+  const catalog = host.hydrateCatalogIfNeeded();
+  if (catalog !== undefined) {
+    await catalog;
+    if (!lease.current()) return undefined;
+  }
+  const target = host.nextChapterIndex();
+  if (target === undefined) return undefined;
+  const current = (): boolean => lease.current();
+  const chapter = await readReadingWindowChapter(window, target, (): Promise<ReadingSessionChapter> => host.load(target, current));
+  if (!current()) return undefined;
+  host.admit(chapter);
+  window.admitNeighbour(chapter);
+  return { chapter: host.chapterRef(chapter), content: chapter.content, contentVersion: chapter.contentVersion,
+    onAdmitted: (firstRange?: ReaderTtsChapterAdvanceRange): boolean => current() && lease.select(target, firstRange) === true };
 }

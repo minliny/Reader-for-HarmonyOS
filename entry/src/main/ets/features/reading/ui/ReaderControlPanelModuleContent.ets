@@ -308,7 +308,6 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
       $$.scene.dispatch({ kind: 'launchSourceRetired', generation, actorId });
     },
     reduceMotion: $$.scene.facts().geometry.reduceMotion,
-    waveformActive: $$.scene.geometry.frame().visibility > 0 && !sourceDetached($$.launch, 'tts') && !$$.scene.facts().geometry.obscured,
     onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => $$.scene.launch.visible(kind),
     dismissTemporaryRevision: $$.scene.facts().geometry.temporary.dismissRevision,
     onTemporaryLayerChange: $$.scene.input.temporaryLayer('tts'),

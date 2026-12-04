@@ -153,9 +153,10 @@ export struct ReaderSessionCapsuleLeading {
             // PH89: Noto Sans SC digits sit above the centred line box. Match
             // their ink centre to the circle; fp keeps the correction font-scaled.
             .baselineOffset('-0.65fp')
-            .fontColor(this.effectiveOnPrimaryColor()).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            .fontColor(readerSessionCapsuleColor('onPrimary', this.themeScheme, this.onPrimaryColor))
+            .textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }.id(this.nativeIconId.length > 0 ? this.nativeIconId : undefined).width(this.countdownSize).height(this.countdownSize)
-          .backgroundColor(this.effectivePrimaryColor()).borderRadius(this.countdownSize / 2);
+          .backgroundColor(readerSessionCapsuleColor('primary', this.themeScheme, this.primaryColor)).borderRadius(this.countdownSize / 2);
       } else {
         Stack({ alignContent: Alignment.Center }) {
           Image(this.themeScheme === 'night' ? $r('app.media.reader_tts_headphones_theme_night') :
@@ -170,23 +171,12 @@ export struct ReaderSessionCapsuleLeading {
         .fontWeight(TYPE_READER_SESSION_LABEL.fontWeight)
         .fontSize(TYPE_READER_SESSION_LABEL.fontSizeFp)
         .lineHeight(readerLineHeightFp(TYPE_READER_SESSION_LABEL.lineHeightFp, TYPE_READER_SESSION_LABEL.fontSizeFp)).halfLeading(true)
-        .fontColor(this.effectiveTextColor()).textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        .fontColor(readerSessionCapsuleColor('ink', this.themeScheme, this.textColor))
+        .textAlign(TextAlign.Center).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     }
     .width(this.capsuleWidth).height(this.capsuleHeight).padding({ left: 6, right: 6 })
     .justifyContent(FlexAlign.Start).alignItems(VerticalAlign.Center)
     .hitTestBehavior(HitTestMode.None);
-  }
-
-  private effectiveTextColor(): string {
-    return readerSessionCapsuleColor('ink', this.themeScheme, this.textColor);
-  }
-
-  private effectivePrimaryColor(): string {
-    return readerSessionCapsuleColor('primary', this.themeScheme, this.primaryColor);
-  }
-
-  private effectiveOnPrimaryColor(): string {
-    return readerSessionCapsuleColor('onPrimary', this.themeScheme, this.onPrimaryColor);
   }
 }
 

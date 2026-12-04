@@ -6,7 +6,7 @@ import {
   ReaderTtsPlaybackOwner, type ReaderControlPlaybackPresentation, type ReaderTtsPlaybackCoordinator,
   type ReaderTtsStartPage,
 } from '../../entry/src/main/ets/features/reading/application/ReaderTtsPlaybackOwner.ts';
-import { loadNextReaderTtsChapter } from '../../entry/src/main/ets/features/reading/application/ReaderTtsTransportOwner.ts';
+import { loadNextReaderTtsChapter } from '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { planReaderTtsFollowPage, type ReaderTtsFollowTarget } from '../../entry/src/main/ets/features/reading/ui/ReaderTtsPageFollow.ts';
 

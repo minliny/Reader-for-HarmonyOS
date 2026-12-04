@@ -80,7 +80,7 @@ function ReaderSessionLaunchSharpSource($$: ReaderSessionLaunchSharpSourceInput)
         sourceMinimumKey: $$.source.minimum?.key ?? '',
         sourceMinimumMetricsRevision: $$.source.minimum?.metricsRevision ?? -1,
         sourceOnly: $$.source.kind === 'quickTts' ? 'quick' : 'full',
-        frozenWaveformSample: $$.source.waveform, reduceMotion: $$.reduceMotion,
+        reduceMotion: $$.reduceMotion,
         form: $$.source.kind === 'quickTts' ? 'quick' : 'full',
         interactionEnabled: false, frozenState: $$.speech.state,
       });

@@ -112,133 +112,103 @@ export class ReaderTtsPlaybackOwner {
   }
 
   toggle(): void {
-    this.toggleIntent();
-  }
-
-  private isCurrent(intent: ReaderTtsPlayIntent): boolean {
-    return intent.generation === this.generation && this.host.scopeCurrent(intent.scope);
-  }
-
-  private newIntent(): ReaderTtsPlayIntent {
+    if (!this.host.inputAllowed()) {
+      this.host.retireBlockedStarts();
+      return;
+    }
     this.cancelPending();
-    return {
-      generation: this.generation, scope: this.host.scope(),
-      presentation: this.presentation.capture(), capsuleFallback: false,
-    };
+    const intent: ReaderTtsPlayIntent = { generation: this.generation, scope: this.host.scope(),
+      presentation: this.presentation.capture(), capsuleFallback: false };
+    void this.run(intent);
   }
 
-  private toggleIntent(pending?: ReaderTtsPlayIntent): void {
-    if (pending !== undefined && !this.isCurrent(pending)) return;
-    if (!this.host.inputAllowed()) {
-      this.host.retireBlockedStarts();
-      return;
-    }
-    const intent = pending ?? this.newIntent();
-    if (!this.isCurrent(intent)) return;
-    this.host.cancelAutoPageStart();
-    const status = this.host.state().status;
-    const starting = status !== 'playing' && status !== 'preparing' && status !== 'paused' &&
-      status !== 'interrupted' && status !== 'stopping';
-    this.pendingStart = starting;
-    if (pending === undefined && starting) intent.capsuleFallback = this.presentation.beginForStart();
-    const retryAvailability = this.preparation.resolved() && this.host.state().status === 'unavailable';
-    if (!this.preparation.resolved() || retryAvailability) {
-      this.initialize(intent, retryAvailability);
-      return;
-    }
-    const coordinator = this.host.coordinator();
-    if (coordinator === undefined || this.host.state().status === 'unavailable') {
-      this.cancelPending();
-      this.presentation.fail();
-      return;
-    }
-    const availableStatus = this.host.state().status;
-    if (availableStatus === 'playing' || availableStatus === 'preparing') {
-      this.pause(coordinator, intent);
-    } else if (availableStatus === 'paused' || availableStatus === 'interrupted') {
-      this.resume(coordinator, intent);
-    } else if (availableStatus !== 'stopping') {
-      this.start(coordinator, intent);
-    }
+  private isCurrent(intent: ReaderTtsPlayIntent, speech?: ReaderTtsPlaybackCoordinator): boolean {
+    return intent.generation === this.generation && this.host.scopeCurrent(intent.scope) &&
+      (speech === undefined || this.host.coordinator() === speech);
   }
 
-  private initialize(intent: ReaderTtsPlayIntent, retry: boolean): void {
-    void this.host.initialize(this.host.scope().lifecycleToken, retry).then((available: boolean): void => {
-      if (available && this.isCurrent(intent)) this.toggleIntent(intent);
-      else if (this.isCurrent(intent)) {
-        this.cancelPending();
-        this.presentation.fail();
-      }
-    }).catch((error: Error): void => {
-      if (!this.isCurrent(intent)) return;
-      this.cancelPending();
-      this.host.logFailure('initialize', error);
-      this.presentation.fail();
-    });
-  }
-
-  private pause(coordinator: ReaderTtsPlaybackCoordinator, intent: ReaderTtsPlayIntent): void {
-    const witness = this.presentation.pauseWitness();
-    void coordinator.pause().then((): void => {
-      if (witness !== undefined && this.host.coordinator() === coordinator && this.isCurrent(intent) &&
-        coordinator.hasConfirmedUserPause(witness.speechGeneration)) witness.confirm();
-    }).catch((error: Error): void => this.host.logFailure('pause', error));
-  }
-
-  private resume(coordinator: ReaderTtsPlaybackCoordinator, intent: ReaderTtsPlayIntent): void {
-    this.host.stopAutoPage();
-    const fallback = this.presentation.beginForResume(intent.presentation);
-    if (fallback !== undefined) {
-      intent.capsuleFallback = fallback;
-      if (fallback) this.resumeIntent = intent;
-    }
-    void coordinator.resume().catch((error: Error): void => {
-      this.host.logFailure('resume', error);
-      if (this.host.coordinator() !== coordinator || !this.isCurrent(intent)) return;
-      this.clearResumePresentation();
-      this.presentation.fail();
-    });
-  }
-
-  private start(coordinator: ReaderTtsPlaybackCoordinator, intent: ReaderTtsPlayIntent): void {
-    const page = this.host.startPage();
-    if (page === undefined) {
-      this.host.retireBlockedStarts();
-      return;
-    }
-    if (page.chapter.documentRange !== undefined) {
-      void this.host.hydrateEntry(page.chapter).then((): void => {
-        if (this.isCurrent(intent)) this.toggleIntent(intent);
-      }).catch((error: Error): void => {
-        if (!this.isCurrent(intent)) return;
-        this.cancelPending();
-        this.host.logFailure('entry expansion', error);
-        this.presentation.fail();
-      });
-      return;
-    }
-    if (!this.host.inputAllowed()) {
-      this.host.retireBlockedStarts();
-      return;
-    }
-    this.host.stopAutoPage();
-    coordinator.setDesiredPlaying(this.presentation.desiredPlaying());
-    this.pendingStart = false;
-    const timing = this.presentation.timing();
-    const started = coordinator.start(this.host.startInput(page), this.presentation.desiredPlaying(), timing);
-    if (intent.capsuleFallback) {
-      void coordinator.whenStarted().then((confirmed: boolean): void => {
-        if (confirmed && this.host.coordinator() === coordinator && this.isCurrent(intent)) {
-          this.presentation.showStatic(intent.presentation);
+  private async run(intent: ReaderTtsPlayIntent): Promise<void> {
+    let stage = 'initialize';
+    let first = true;
+    try {
+      while (this.isCurrent(intent)) {
+        if (!this.host.inputAllowed()) {
+          this.host.retireBlockedStarts();
+          return;
         }
-      });
-    }
-    void started.then((): void => {
-      if (this.isCurrent(intent) && this.host.coordinator() === coordinator) this.presentation.observeStart();
-    }).catch((error: Error): void => {
+        this.host.cancelAutoPageStart();
+        const status = this.host.state().status;
+        const pause = status === 'playing' || status === 'preparing';
+        const resume = status === 'paused' || status === 'interrupted';
+        this.pendingStart = !pause && !resume && status !== 'stopping';
+        if (first && this.pendingStart) intent.capsuleFallback = this.presentation.beginForStart();
+        first = false;
+        const prepared = this.preparation.resolved();
+        if (!prepared || status === 'unavailable') {
+          stage = 'initialize';
+          if (!await this.host.initialize(intent.scope.lifecycleToken, prepared)) {
+            if (this.isCurrent(intent)) this.failStart();
+            return;
+          }
+          if (this.host.state().status === 'unavailable') {
+            if (this.isCurrent(intent)) this.failStart();
+            return;
+          }
+          continue;
+        }
+        const speech = this.host.coordinator();
+        if (speech === undefined) { this.failStart(); return; }
+        if (pause) {
+          stage = 'pause';
+          const witness = this.presentation.pauseWitness();
+          await speech.pause();
+          if (witness !== undefined && this.isCurrent(intent, speech) && speech.hasConfirmedUserPause(witness.speechGeneration)) {
+            witness.confirm();
+          }
+          return;
+        }
+        if (resume) {
+          stage = 'resume';
+          this.host.stopAutoPage();
+          if (this.presentation.beginForResume(intent.presentation) === true) this.resumeIntent = intent;
+          await speech.resume();
+          return;
+        }
+        if (!this.pendingStart) return;
+        const page = this.host.startPage();
+        if (page === undefined || !this.host.inputAllowed()) {
+          this.host.retireBlockedStarts();
+          return;
+        }
+        if (page.chapter.documentRange !== undefined) {
+          stage = 'entry expansion';
+          await this.host.hydrateEntry(page.chapter);
+          continue;
+        }
+        stage = 'start';
+        this.host.stopAutoPage();
+        const desired = this.presentation.desiredPlaying();
+        speech.setDesiredPlaying(desired);
+        this.pendingStart = false;
+        const started = speech.start(this.host.startInput(page), desired, this.presentation.timing());
+        if (intent.capsuleFallback) {
+          void speech.whenStarted().then((audible: boolean): void => {
+            if (audible && this.isCurrent(intent, speech)) this.presentation.showStatic(intent.presentation);
+          });
+        }
+        await started;
+        if (this.isCurrent(intent, speech)) this.presentation.observeStart();
+        return;
+      }
+    } catch (error) {
       if (!this.isCurrent(intent)) return;
-      this.host.logFailure('start', error);
-      this.presentation.fail();
-    });
+      this.host.logFailure(stage, error as Error);
+      if (stage !== 'pause') this.failStart();
+    }
+  }
+
+  private failStart(): void {
+    this.cancelPending();
+    this.presentation.fail();
   }
 }

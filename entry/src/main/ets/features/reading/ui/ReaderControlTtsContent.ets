@@ -35,7 +35,6 @@ import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavi
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderIslandC1PlaybackStrip } from './ReaderIslandRefinedControls';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
-import type { ReaderTtsWaveformSample } from './ReaderTtsWaveformModel';
 
 type ReaderTtsPanelField = '' | 'voice' | 'engine' | 'language' | 'session' | 'failure' | 'manage';
 
@@ -82,9 +81,7 @@ export struct ReaderControlTtsContent {
   @Prop sourceMinimumIdentity: string = '';
   @Prop sourceMinimumKey: string = '';
   @Prop sourceMinimumMetricsRevision: number = -1;
-  @Prop frozenWaveformSample: ReaderTtsWaveformSample | undefined = undefined;
   @Prop reduceMotion: boolean = false;
-  @Prop waveformActive: boolean = true;
   @Prop @Watch('updateActor') sourceDetached: boolean = false;
   @Prop sourceTransferGeneration: number = 0;
   onMorphActorRetired: (generation: number, actorId: string) => void = (_generation: number, _actorId: string): void => {};
@@ -241,9 +238,9 @@ export struct ReaderControlTtsContent {
     if (this.actorVisible) this.onMorphActorVisible(kind);
   }
 
-  private active(): boolean {
-    return this.speech.state.status === 'playing' || this.speech.state.status === 'preparing' || this.speech.state.status === 'resuming' ||
-      this.speech.state.status === 'paused' || this.speech.state.status === 'interrupted';
+  private active(state: ReaderTtsState = this.speech.state): boolean {
+    return state.status === 'playing' || state.status === 'preparing' || state.status === 'resuming' ||
+      state.status === 'paused' || state.status === 'interrupted';
   }
 
   private transportAvailable(action: 'previous' | 'toggle' | 'stop' | 'next'): boolean {
@@ -307,7 +304,7 @@ export struct ReaderControlTtsContent {
       scheme: this.appScheme, mode: 'tts', chapterTitle: this.chapterTitle,
       frosted: isReaderNativeChromeStyle(this.navigationPreferences) && isReaderRealtimeBlurEnabled(this.navigationPreferences),
       statusLabel: readerControlTtsStatusLabel(this.visualState()), playing: this.visualState().status === 'playing',
-      idle: this.visualState().totalSlices === 0,
+      idle: !this.active(this.visualState()),
       progressPercent: 100 * ((this.visualState().sliceIndex ?? 0) / Math.max(1, this.visualState().totalSlices - 1)),
       reduceMotion: this.reduceMotion, actionEnabled: this.sourceOnly === 'none' && this.interactionEnabled,
       previousAvailable: this.transportAvailable('previous'), toggleAvailable: this.transportAvailable('toggle'),
@@ -318,8 +315,6 @@ export struct ReaderControlTtsContent {
       nextId: this.sourceOnly === 'none' ? 'reader-control-tts-transport-next' : '',
       previousAccessibleLabel: '上一段', stopAccessibleLabel: '停止', nextAccessibleLabel: '下一段',
       toggleAccessibleLabel: this.speech.state.status === 'playing' ? '暂停' : this.active() ? '继续' : '播放',
-      waveformActive: this.waveformActive && !this.sourceDetached,
-      waveformFrozen: this.sourceOnly !== 'none', frozenWaveformSample: this.frozenWaveformSample,
       onPrevious: (): void => this.transport('previous'), onToggle: (): void => this.transport('toggle'),
       onStop: (): void => this.transport('stop'), onNext: (): void => this.transport('next'),
     });

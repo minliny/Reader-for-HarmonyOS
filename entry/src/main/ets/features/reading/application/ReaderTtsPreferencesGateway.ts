@@ -35,64 +35,58 @@ class ReaderTtsPreferencesGatewayState {
   savedRevision: number = 0;
 }
 
+const ttsPreferencesFile = new ReaderTtsPreferencesGatewayState();
+
 export class ReaderTtsPreferencesGateway {
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private store: preferences.Preferences | undefined = undefined;
-  private static readonly state: ReaderTtsPreferencesGatewayState = new ReaderTtsPreferencesGatewayState();
+
 
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) { this.runtimeOwner = runtimeOwner; }
 
   writeFacts(): ReaderTtsPreferenceWriteFacts {
-    return { acceptedRevision: ReaderTtsPreferencesGateway.state.acceptedRevision,
-      savedRevision: ReaderTtsPreferencesGateway.state.savedRevision,
-      pendingReconciliation: ReaderTtsPreferencesGateway.state.acceptedRevision !== ReaderTtsPreferencesGateway.state.savedRevision,
-      accepted: ReaderTtsPreferencesGateway.state.accepted === undefined ? undefined : copyReaderTtsPreferencesSnapshot(ReaderTtsPreferencesGateway.state.accepted),
-      saved: ReaderTtsPreferencesGateway.state.saved === undefined ? undefined : copyReaderTtsPreferencesSnapshot(ReaderTtsPreferencesGateway.state.saved) };
+    return { acceptedRevision: ttsPreferencesFile.acceptedRevision,
+      savedRevision: ttsPreferencesFile.savedRevision,
+      pendingReconciliation: ttsPreferencesFile.acceptedRevision !== ttsPreferencesFile.savedRevision,
+      accepted: ttsPreferencesFile.accepted === undefined ? undefined : copyReaderTtsPreferencesSnapshot(ttsPreferencesFile.accepted),
+      saved: ttsPreferencesFile.saved === undefined ? undefined : copyReaderTtsPreferencesSnapshot(ttsPreferencesFile.saved) };
   }
 
   async load(): Promise<ReaderTtsPreferencesSnapshot> {
     await ReaderThemeHost.prepareUserChange();
     // Warm re-entry consumes the accepted choice without waiting for an old
     // unreturned flush. This is current presentation, never a saved receipt.
-    if (ReaderTtsPreferencesGateway.state.accepted !== undefined)
-      return copyReaderTtsPreferencesSnapshot(ReaderTtsPreferencesGateway.state.accepted);
-    return this.withFileAccess(async (): Promise<ReaderTtsPreferencesSnapshot> => {
-      if (ReaderTtsPreferencesGateway.state.accepted !== undefined)
-        return copyReaderTtsPreferencesSnapshot(ReaderTtsPreferencesGateway.state.accepted);
+    if (ttsPreferencesFile.accepted !== undefined)
+      return copyReaderTtsPreferencesSnapshot(ttsPreferencesFile.accepted);
+    return ttsPreferencesFile.writeLane.enqueue(async (): Promise<ReaderTtsPreferencesSnapshot> => {
+      if (ttsPreferencesFile.accepted !== undefined)
+        return copyReaderTtsPreferencesSnapshot(ttsPreferencesFile.accepted);
       return this.readSnapshot(await this.ensureStore());
     });
   }
 
-  async update(snapshot: ReaderTtsPreferencesSnapshot, resetOwned: boolean = false,
+  update(snapshot: ReaderTtsPreferencesSnapshot, resetOwned: boolean = false,
     isAdmitted?: () => boolean): Promise<ReaderTtsPreferencesSnapshot> {
     const requested = normalizeReaderTtsPreferencesSnapshot(snapshot);
-    if (!resetOwned) await ReaderThemeHost.prepareUserChange();
-    return this.withFileAccess(async (): Promise<ReaderTtsPreferencesSnapshot> => {
-      const store = await this.ensureStore();
-      await store.get(READER_TTS_SNAPSHOT_KEY, '');
-      this.assertAdmitted(isAdmitted);
-      return this.writeSnapshot(store, requested);
-    });
+    return this.mutate((): ReaderTtsPreferencesSnapshot => requested, isAdmitted, resetOwned);
   }
 
-  /** Merge accepted fields against the actual full base inside this file's
-   * existing lane. An unread or failed base is never replaced by UI defaults. */
-  async patch(patch: ReaderTtsPreferencesPatch,
-    isAdmitted?: () => boolean): Promise<ReaderTtsPreferencesSnapshot> {
+  patch(patch: ReaderTtsPreferencesPatch, isAdmitted?: () => boolean): Promise<ReaderTtsPreferencesSnapshot> {
     const requested = copyReaderTtsPreferencesPatch(patch);
-    // Reset recovery can itself need this file lane, so wait outside it.
-    await ReaderThemeHost.prepareUserChange();
-    return this.withFileAccess(async (): Promise<ReaderTtsPreferencesSnapshot> => {
-      const store = await this.ensureStore();
-      const read = await this.readSnapshot(store);
-      this.assertAdmitted(isAdmitted);
-      const base = ReaderTtsPreferencesGateway.state.accepted ?? read;
-      return this.writeSnapshot(store, mergeReaderTtsPreferencesPatch(base, requested));
-    });
+    return this.mutate((base: ReaderTtsPreferencesSnapshot): ReaderTtsPreferencesSnapshot =>
+      mergeReaderTtsPreferencesPatch(ttsPreferencesFile.accepted ?? base, requested), isAdmitted);
   }
 
-  private withFileAccess<T>(operation: () => Promise<T>): Promise<T> {
-    return ReaderTtsPreferencesGateway.state.writeLane.enqueue(operation);
+  private async mutate(resolve: (base: ReaderTtsPreferencesSnapshot) => ReaderTtsPreferencesSnapshot,
+    isAdmitted?: () => boolean, resetOwned: boolean = false): Promise<ReaderTtsPreferencesSnapshot> {
+    // Reset may acquire the same native file lane.
+    if (!resetOwned) await ReaderThemeHost.prepareUserChange();
+    return ttsPreferencesFile.writeLane.enqueue(async (): Promise<ReaderTtsPreferencesSnapshot> => {
+      const store = await this.ensureStore();
+      const base = await this.readSnapshot(store);
+      this.assertAdmitted(isAdmitted);
+      return this.writeSnapshot(store, resolve(base));
+    });
   }
 
   private assertAdmitted(isAdmitted?: () => boolean): void {
@@ -109,26 +103,26 @@ export class ReaderTtsPreferencesGateway {
 
   private async writeSnapshot(store: preferences.Preferences,
     requested: ReaderTtsPreferencesSnapshot): Promise<ReaderTtsPreferencesSnapshot> {
-    if (ReaderTtsPreferencesGateway.state.acceptedRevision >= Number.MAX_SAFE_INTEGER)
+    if (ttsPreferencesFile.acceptedRevision >= Number.MAX_SAFE_INTEGER)
       throw new Error('TTS_PREFERENCE_REVISION_EXHAUSTED');
-    const revision = ++ReaderTtsPreferencesGateway.state.acceptedRevision;
-    ReaderTtsPreferencesGateway.state.accepted = copyReaderTtsPreferencesSnapshot(requested);
+    const revision = ++ttsPreferencesFile.acceptedRevision;
+    ttsPreferencesFile.accepted = copyReaderTtsPreferencesSnapshot(requested);
     // A dispatched put/flush settles independently of presentation retirement.
     await store.put(READER_TTS_SNAPSHOT_KEY, JSON.stringify(requested));
     await store.flush();
-    ReaderTtsPreferencesGateway.state.saved = copyReaderTtsPreferencesSnapshot(requested);
-    ReaderTtsPreferencesGateway.state.savedRevision = revision;
+    ttsPreferencesFile.saved = copyReaderTtsPreferencesSnapshot(requested);
+    ttsPreferencesFile.savedRevision = revision;
     return copyReaderTtsPreferencesSnapshot(requested);
   }
 
   /** A finite retry of the same accepted whole snapshot; no cached-get match
    * clears pendingReconciliation. Only its new actual flush ACK does. */
   async retryAccepted(isAdmitted?: () => boolean): Promise<ReaderTtsPreferencesSnapshot> {
-    const snapshot = ReaderTtsPreferencesGateway.state.accepted;
+    const snapshot = ttsPreferencesFile.accepted;
     if (snapshot === undefined) return this.load();
-    const revision = ReaderTtsPreferencesGateway.state.acceptedRevision;
+    const revision = ttsPreferencesFile.acceptedRevision;
     return this.update(snapshot, false, (): boolean =>
-      revision === ReaderTtsPreferencesGateway.state.acceptedRevision && isAdmitted?.() !== false);
+      revision === ttsPreferencesFile.acceptedRevision && isAdmitted?.() !== false);
   }
 
   private async ensureStore(): Promise<preferences.Preferences> {

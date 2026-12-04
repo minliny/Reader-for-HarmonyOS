@@ -29,7 +29,6 @@ export interface ReaderTtsConfigurationSnapshot {
   durable: PersistedReceiptProjection<ReaderTtsConfigurationReceipt>;
   selection: PersistedReceiptProjection<ReaderTtsConfigurationReceipt>;
   metadata: OperationFacts<ReaderHttpTtsConfig[]>;
-  activation: OperationFacts<string>;
   notice: string | undefined;
 }
 
@@ -76,13 +75,11 @@ export class ReaderTtsConfigurationHost {
   private mutationsStarted: boolean = false;
   private readonly lane = new AsyncSerialLane();
   private pendingHttp: ReaderTtsConfigurationReceipt | undefined;
-  private pendingConfig: ReaderTtsConfigurationReceipt | undefined;
   private durable: PersistedReceiptProjection<ReaderTtsConfigurationReceipt> =
     projectPersistedReceipt({ confirmation: 'undispatched', readback: 'idle' });
   private selection: PersistedReceiptProjection<ReaderTtsConfigurationReceipt> =
     projectPersistedReceipt({ confirmation: 'undispatched', readback: 'idle' });
   private metadata: OperationFacts<ReaderHttpTtsConfig[]> = projectOperationFacts({ phase: 'idle' });
-  private activation: OperationFacts<string> = projectOperationFacts({ phase: 'idle' });
   private notice: string | undefined;
 
   constructor(deps: ReaderTtsConfigurationDependencies, config?: ReaderTtsConfig, engines: ReaderHttpTtsConfig[] = []) {
@@ -94,7 +91,7 @@ export class ReaderTtsConfigurationHost {
 
   snapshot(): ReaderTtsConfigurationSnapshot {
     return { config: this.config, engines: this.engines.slice(), durable: this.durable, selection: this.selection,
-      metadata: this.metadata, activation: this.activation, notice: this.notice };
+      metadata: this.metadata, notice: this.notice };
   }
 
   retire(): void {
@@ -215,7 +212,6 @@ export class ReaderTtsConfigurationHost {
         } catch (error) {
           if (this.current(generation)) {
             this.notice = `配置已保存，但启用未完成：${this.message(error)}`;
-            this.activation = projectOperationFacts({ phase: 'failed', generation, canRetry: true, message: this.notice });
           }
         }
         this.durable = savedReceipt;
@@ -294,7 +290,6 @@ export class ReaderTtsConfigurationHost {
     return this.lane.enqueue(async (): Promise<void> => {
       this.requireCurrent(generation);
       this.notice = undefined;
-      this.activation = projectOperationFacts({ phase: 'idle', generation });
       await action(generation);
     });
   }
@@ -328,7 +323,6 @@ export class ReaderTtsConfigurationHost {
         this.publish(generation);
         throw error;
       }
-      this.pendingConfig = receipt;
       this.selection = projectPersistedReceipt({ confirmation: 'unknown', readback: 'reading', value: receipt,
         generation, canRetry: true, canCancel: false });
       // Read-back is safe after retirement, unlike an activation or rewrite.
@@ -349,7 +343,7 @@ export class ReaderTtsConfigurationHost {
   }
 
   private async assertConfigSettled(generation: number): Promise<void> {
-    if (this.pendingConfig === undefined) return;
+    if (this.selection.receipt.fact !== 'pendingReconciliation') return;
     try {
       const observed = await this.deps.config.getConfig();
       if (observed !== undefined) this.config = observed;
@@ -361,18 +355,13 @@ export class ReaderTtsConfigurationHost {
 
   private async probe(generation: number): Promise<void> {
     if (!this.current(generation)) return;
-    this.activation = projectOperationFacts({ phase: 'loading', generation });
-    this.publish(generation);
     try {
       const available = await this.deps.coordinator.probeAvailability((): boolean => this.current(generation));
       if (!this.current(generation)) return;
-      this.activation = available ? projectOperationFacts({ phase: 'succeeded', value: this.config?.engine ?? 'system', generation }) :
-        projectOperationFacts({ phase: 'idle', blockedReason: '当前引擎不可用', generation, canRetry: true });
       if (!available) this.notice = '配置已保存，当前引擎不可用，可重新选择或重试';
     } catch (error) {
       if (!this.current(generation)) return;
       this.notice = `配置已保存，但可用性检查失败：${this.message(error)}`;
-      this.activation = projectOperationFacts({ phase: 'failed', generation, canRetry: true, message: this.notice });
     }
     this.publish(generation);
   }
