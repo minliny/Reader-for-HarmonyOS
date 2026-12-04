@@ -122,6 +122,85 @@ test('zero-result auto-continuation is capped instead of looping infinitely on e
   orch.close();
 });
 
+test('retry() after empty continuation cap resumes from preserved source cursors instead of restarting page 1', async () => {
+  const pagesRequested: number[] = [];
+  const gateway = {
+    resetBookProjection() {},
+    generateSearchRequestId: (kw: string) => `req-${kw}`,
+    async loadSources() {
+      return [{
+        sourceId: 'https://cursor.example/s1',
+        sourceVersion: 'v1',
+        name: 'CursorSource',
+        baseUrl: 'https://cursor.example',
+        enabled: true,
+        category: 'novel',
+      }];
+    },
+    async loadHistory() { return { keywords: [], count: 0 }; },
+    async addHistory() {},
+    async searchLocalBooks() { return []; },
+    async searchBySource(source: { sourceId: string }, _kw: string, _guard: unknown, reqId: string, _disp: unknown, page: number) {
+      pagesRequested.push(page);
+      const hex = page.toString(16).padStart(64, '0');
+      if (page >= 4) {
+        return {
+          ok: true,
+          results: [{
+            searchRequestId: reqId,
+            sourceId: source.sourceId,
+            bookId: 'found-p4',
+            name: '第4页命中',
+            author: '作者',
+            sourceName: 'CursorSource',
+            kind: 'text',
+            tocUrl: 'https://cursor.example/toc/4',
+          }],
+          pageReceipt: {
+            state: 'end',
+            requestedPage: page,
+            sourceId: source.sourceId,
+            sourceVersion: 'v1',
+            responseFingerprint: hex,
+            candidateFingerprint: hex,
+          },
+        };
+      }
+      return {
+        ok: true,
+        results: [],
+        pageReceipt: {
+          state: 'next',
+          requestedPage: page,
+          nextPage: page + 1,
+          sourceId: source.sourceId,
+          sourceVersion: 'v1',
+          responseFingerprint: hex,
+          candidateFingerprint: hex,
+        },
+      };
+    },
+  };
+
+  const { SearchOrchestrator } = loadSearchOrchestrator(gateway);
+  let latestPresentation: Record<string, unknown> = {};
+  const orch = new SearchOrchestrator((p) => { latestPresentation = p; }, () => {}, () => true);
+  orch.open();
+  await new Promise((r) => setTimeout(r, 10));
+  orch.search('深页结果');
+  await new Promise((r) => setTimeout(r, 60));
+
+  assert.deepEqual(pagesRequested, [1, 2, 3]);
+  assert.equal(latestPresentation['kind'], 'empty');
+
+  orch.retry();
+  await new Promise((r) => setTimeout(r, 40));
+
+  assert.deepEqual(pagesRequested, [1, 2, 3, 4]);
+  assert.equal(latestPresentation['kind'], 'results');
+  orch.close();
+});
+
 test('continuation failures update failedSourceCooldown and trip/respect hostTransportFailures circuit breaker', async () => {
   const calls: Array<{ sourceId: string; page: number }> = [];
   const sources = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((idx) => ({

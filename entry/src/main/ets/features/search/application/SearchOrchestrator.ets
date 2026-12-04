@@ -557,6 +557,17 @@ export class SearchOrchestrator {
       const retryOnline = (!this.sweepAlive || run.onlineStatus !== 'running') && (run.onlineStatus !== 'done' || run.failures.size > 0 ||
         run.skippedSourceCount > 0 || run.resumePages || run.sources.some((source: SearchSource): boolean => run.progress(source).state === 'unknown') || run.sources.some((source: SearchSource): boolean => !run.completed.has(source.sourceId)));
       if (!retryLocal && !retryOnline) {
+        if (this.presentation.kind === 'empty' && run.emptyContinuationRounds >= MAX_EMPTY_CONTINUATION_ROUNDS) {
+          const now = Date.now();
+          const hasReadyCursors = run.sources.some((source: SearchSource): boolean => !run.circuitSkippedIds.has(source.sourceId) &&
+            run.completed.has(source.sourceId) && !run.failures.has(source.sourceId) &&
+            run.progress(source).state === 'ready' && !this.sourceInCooldown(source, now));
+          if (hasReadyCursors) {
+            run.emptyContinuationRounds = 0;
+            this.needMoreResults('empty');
+            return;
+          }
+        }
         // The empty surface labels this action as a new search, not failure recovery.
         if (this.presentation.kind === 'empty' || this.presentation.kind === 'error') this.search(run.keyword, run.scope);
         return;
