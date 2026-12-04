@@ -13,7 +13,7 @@ import { READER_LAYOUT_INVARIANT_PROPERTY, readerLayoutOverlayRoots, readerOwned
 import { evaluateLayoutInvariants, READER_PAGED_INPUT_SCOPE } from '../../ui/layout/LayoutInvariantEvaluator';
 import type { LayoutInvariantNode, LayoutInvariantTag, LayoutInvariantRect, LayoutInvariantResult } from '../../ui/layout/LayoutInvariantEvaluator';
 
-interface ReaderDebugNodeVisit {
+interface LayoutNodeVisit {
   node: FrameNode;
   depth: number;
   opacity: number;
@@ -30,6 +30,14 @@ interface LayoutInvariantInspectorAttributes {
 interface LayoutInvariantInspectorNode {
   $ID?: number;
   $attrs?: LayoutInvariantInspectorAttributes;
+}
+
+interface FrameScanIssue {
+  reason: string;
+  node: string;
+  depth: number;
+  firstChildIndex?: number;
+  lastChildIndex?: number;
 }
 
 interface LayoutInvariantReceipt extends LayoutInvariantResult {
@@ -74,14 +82,9 @@ export struct ReaderVmLayoutObserver {
   @Prop requiresHeader: boolean = true;
   @Prop requiresFirstContent: boolean = false;
   @Prop requiresControl: boolean = false;
-  private frameScanTruncated: boolean = false;
-  private frameScanIssue: string = '';
+  private frameScanIssue: FrameScanIssue | undefined;
   private scannedNodes: number = 0;
   private childIndexQueries: number = 0;
-  private frameScanIssueNode: string = '';
-  private frameScanIssueDepth: number = -1;
-  private frameScanIssueFirstChildIndex: number | undefined = undefined;
-  private frameScanIssueLastChildIndex: number | undefined = undefined;
   private frameScanHandle: number = -1;
   private detachTransitionRecorder: (() => void) | undefined = undefined;
   private transitionRecorder: ReaderTransitionRecorder | undefined = undefined;
@@ -177,21 +180,21 @@ export struct ReaderVmLayoutObserver {
       for (const modal of modals) this.modalCloseDurationMs = Math.max(this.modalCloseDurationMs, modal.tag.closeDurationMs ?? 0);
       this.modalRecoveryAfter = -1;
       this.modalRecoveryVerified = false;
-    } else if (this.modalWasOpen && scanned && !this.frameScanTruncated) {
+    } else if (this.modalWasOpen && scanned && this.frameScanIssue === undefined) {
       this.modalRecoveryAfter = now + this.modalCloseDurationMs + MODAL_RECOVERY_ALLOWANCE_MS;
       this.modalCloseDurationMs = 0;
     }
-    if (scanned && !this.frameScanTruncated) this.modalWasOpen = modalOpen;
+    if (scanned && this.frameScanIssue === undefined) this.modalWasOpen = modalOpen;
     const recoveryPending = this.modalRecoveryAfter >= 0 && now < this.modalRecoveryAfter;
     const recovery = this.modalRecoveryAfter >= 0 && !recoveryPending;
-    const result = evaluateLayoutInvariants({ nodes: this.invariantNodes, scanComplete: scanned && !this.frameScanTruncated,
+    const result = evaluateLayoutInvariants({ nodes: this.invariantNodes, scanComplete: scanned && this.frameScanIssue === undefined,
       safeTopVp: metrics.ready ? readerVisualSafeTop(metrics) : undefined,
       fontScale: metrics.ready ? metrics.systemFontScale : undefined,
       requiresHeader: this.requiresHeader, requiresControl: this.requiresControl,
       requiresFirstContent: this.requiresFirstContent, modalOpen, recoveryPending,
       checkRecovery: recovery || this.modalRecoveryVerified,
       mainInputEnabled: this.mainInputEnabled, requiresNativeMainInput: this.route === 'reading',
-      native: this.nativeLayoutAudit.build(metrics, this.route, this.invariantNodes, scanned && !this.frameScanTruncated,
+      native: this.nativeLayoutAudit.build(metrics, this.route, this.invariantNodes, scanned && this.frameScanIssue === undefined,
         this.appThemeScheme) });
     const receipt: LayoutInvariantReceipt = {
       schemaVersion: 2, sequence: ++layoutInvariantSequence, route: this.route, scheme: this.appThemeScheme,
@@ -200,14 +203,14 @@ export struct ReaderVmLayoutObserver {
       violationCount: result.violations.length, missingCount: result.missing.length,
       violationsTruncated: result.violations.length > 12,
       missingTruncated: result.missing.length > 12,
-      frameScanTruncated: this.frameScanTruncated,
+      frameScanTruncated: this.frameScanIssue !== undefined,
       observedRules: result.observedRules, modalOpen, recoveryPending,
       nativeAudit: result.nativeAudit, features: result.features, environment: readerJourneyEnvironment(metrics, this.appThemeScheme),
-      frameScanIssue: this.frameScanIssue.length > 0 ? this.frameScanIssue : undefined,
-      frameScanIssueNode: this.frameScanIssueNode.length > 0 ? this.frameScanIssueNode : undefined,
-      frameScanIssueDepth: this.frameScanIssueDepth >= 0 ? this.frameScanIssueDepth : undefined,
-      frameScanIssueFirstChildIndex: this.frameScanIssueFirstChildIndex,
-      frameScanIssueLastChildIndex: this.frameScanIssueLastChildIndex,
+      frameScanIssue: this.frameScanIssue?.reason,
+      frameScanIssueNode: this.frameScanIssue?.node || undefined,
+      frameScanIssueDepth: this.frameScanIssue?.depth,
+      frameScanIssueFirstChildIndex: this.frameScanIssue?.firstChildIndex,
+      frameScanIssueLastChildIndex: this.frameScanIssue?.lastChildIndex,
     };
     if (recovery && receipt.status === 'measured' && result.violations.length === 0) {
       this.modalRecoveryAfter = -1;
@@ -218,14 +221,9 @@ export struct ReaderVmLayoutObserver {
 
   private markFrameScanIncomplete(issue: string, nodeLabel: string, depth: number,
     firstChildIndex?: number, lastChildIndex?: number): void {
-    if (!this.frameScanTruncated) {
-      this.frameScanIssue = issue;
-      this.frameScanIssueNode = nodeLabel;
-      this.frameScanIssueDepth = depth;
-      this.frameScanIssueFirstChildIndex = firstChildIndex;
-      this.frameScanIssueLastChildIndex = lastChildIndex;
+    if (this.frameScanIssue === undefined) {
+      this.frameScanIssue = { reason: issue, node: nodeLabel, depth, firstChildIndex, lastChildIndex };
     }
-    this.frameScanTruncated = true;
   }
 
   private scanFrameTree(): void {
@@ -233,12 +231,7 @@ export struct ReaderVmLayoutObserver {
     this.nativeLayoutAudit.reset();
     if (!this.diagnosticsActive()) return;
     let root: FrameNode | null = null;
-    this.frameScanTruncated = false;
-    this.frameScanIssue = '';
-    this.frameScanIssueNode = '';
-    this.frameScanIssueDepth = -1;
-    this.frameScanIssueFirstChildIndex = undefined;
-    this.frameScanIssueLastChildIndex = undefined;
+    this.frameScanIssue = undefined;
     try {
       // getPageRootNode is API 24 while this project supports API 23. Start
       // from our attached overlay (API 12), then walk to the highest parent
@@ -311,7 +304,7 @@ export struct ReaderVmLayoutObserver {
   }
 
   private collectFrames(root: FrameNode, visited: Set<number>): void {
-    const queue: ReaderDebugNodeVisit[] = [{ node: root, depth: 0, opacity: 1,
+    const queue: LayoutNodeVisit[] = [{ node: root, depth: 0, opacity: 1,
       clip: undefined, invariantHeaderId: undefined }];
     let cursor = 0;
     while (cursor < queue.length) {
@@ -340,7 +333,6 @@ export struct ReaderVmLayoutObserver {
       let nodeType: string = '';
       let visible: boolean = true;
       let effectiveOpacity: number = visit.opacity;
-      let mountedDebugIds: string[] = [];
       let invariantTag: LayoutInvariantTag | undefined;
       let x: number = 0;
       let y: number = 0;
@@ -358,17 +350,6 @@ export struct ReaderVmLayoutObserver {
             this.recordInvariantNode(node, uniqueId, invariantTag, undefined, visit.clip, visit.invariantHeaderId, visit.opacity);
           }
           continue;
-        }
-        const mountedIds = node.getCustomProperty('readerLayoutDebugMountedIds');
-        if (typeof mountedIds === 'string' && mountedIds.length > 0) {
-          try {
-            const parsed: object = JSON.parse(mountedIds);
-            if (Array.isArray(parsed)) {
-              mountedDebugIds = parsed.filter((value: object): boolean => typeof value === 'string') as string[];
-            }
-          } catch (_) {
-            this.markFrameScanIncomplete('mounted-id-parse', this.debugNodeLabel(node), visit.depth);
-          }
         }
       } catch (_) {
         this.markFrameScanIncomplete('custom-property-read', this.debugNodeLabel(node), visit.depth);
@@ -511,28 +492,6 @@ export struct ReaderVmLayoutObserver {
           const issue = remainingQueries < remainingNodes ? 'child-index-query-limit' : 'child-index-limit';
           this.markFrameScanIncomplete(issue, this.debugNodeLabel(node), visit.depth, firstChildIndex, lastChildIndex);
         }
-      }
-      // ArkUI's unqualified child and sibling cursors can build lazy rows
-      // during a scan. A generated row can expose otherwise hidden mounted
-      // cards by publishing their stable IDs for attached-node lookup.
-      for (const mountedId of mountedDebugIds) {
-        if (this.scannedNodes >= FRAME_NODE_SCAN_LIMIT) {
-          this.markFrameScanIncomplete('node-limit', this.debugNodeLabel(node), visit.depth);
-          break;
-        }
-        let mounted: FrameNode | null = null;
-        try {
-          mounted = this.getUIContext().getAttachedFrameNodeById(mountedId);
-          if (mounted === null) mounted = this.getUIContext().getFrameNodeById(mountedId);
-        } catch (_) {
-          mounted = null;
-        }
-        if (mounted === null) {
-          this.markFrameScanIncomplete('mounted-id-unresolved', mountedId, visit.depth);
-          continue;
-        }
-        queue.push({ node: mounted, depth: visit.depth + 1, opacity: effectiveOpacity,
-          clip: childClip, invariantHeaderId, auditParent });
       }
     }
   }
