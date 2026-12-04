@@ -5,8 +5,8 @@ import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
 import { TYPE_READER_SESSION_COUNTDOWN, TYPE_READER_SESSION_LABEL,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
-import type { ReaderSessionCapsuleState, ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
-import { readerSessionCapsuleColor } from './ReaderSessionCapsulePaint';
+import { readerSessionCapsuleColor, readerSessionCapsuleMinimumWidth, READER_SESSION_CAPSULE_HEIGHT,
+  type ReaderSessionCapsuleState, type ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
@@ -14,18 +14,12 @@ import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../.
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 
-const AUTO_PAGE_CAPSULE_MIN_WIDTH = 96;
-const TTS_CAPSULE_MIN_WIDTH = 94;
 export const READER_SESSION_CAPSULE_TOGGLE_ID = 'reader-session-launch-toggle';
-export const READER_SESSION_CAPSULE_HEIGHT = 24;
 export const READER_SESSION_CAPSULE_RADIUS = 12;
 interface ReaderSessionCapsuleShadow { radius: number; offsetY: number; }
 export const READER_SESSION_CAPSULE_SHADOW: ReaderSessionCapsuleShadow = {
   radius: 8, offsetY: 3,
 };
-export function readerSessionCapsuleMinimumWidth(type: ReaderSessionCapsuleType): number {
-  return type === 'autoPage' ? AUTO_PAGE_CAPSULE_MIN_WIDTH : TTS_CAPSULE_MIN_WIDTH;
-}
 
 export interface ReaderSessionCapsuleMetrics {
   width: number;

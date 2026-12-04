@@ -9,7 +9,7 @@ import {
 import { ReaderPageSettlementTimeline } from '../../entry/src/main/ets/features/reading/application/ReaderPageSettlementTimeline.ts';
 import { buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch }
   from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
-import { readerSessionCapsuleColor } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionCapsulePaint.ts';
+import { readerSessionCapsuleColor } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionCapsuleModel.ts';
 import { READER_TTS_WAVEFORM_BAR_COUNT, ReaderTtsWaveformMotion }
   from '../../entry/src/main/ets/features/reading/ui/ReaderTtsWaveformModel.ts';
 import {
