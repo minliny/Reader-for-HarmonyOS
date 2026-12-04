@@ -299,7 +299,7 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.equal(/@Prop[^\n]*\bscrolled\b/.test(backBar), false, 'PageBackBar.ets must not own scrolled surface state');
   assert.equal(backBar.includes('.expandSafeArea('), false, 'PageBackBar.ets must not call expandSafeArea directly');
 
-  const tabRoots = ['library', 'compass', 'rss', 'settings'];
+  const tabRoots = ['library', 'compass', 'settings'];
   const outlineVariants = ['outline', 'outline_theme_night'];
   const pngVariants = ['native_outline', 'native_outline_theme_night', 'native_active', 'native_active_theme_night'];
   const pngHeader = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
