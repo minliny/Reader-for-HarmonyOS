@@ -6,7 +6,7 @@ import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { appendExpectedPositionVersions, decodeRemotePositionScope, encodeRemotePositionScope, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import { readCacheBookStatus, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import {
   LOCAL_SOURCE_ID,
   type LocalReadingAnchor,
@@ -148,28 +148,12 @@ export class LocalReadingFlowGateway {
   async loadDownloadProjection(bookId: string, entries: LocalReadingTocEntry[],
     isCurrent?: LocalReadingRequestGuard): Promise<LocalReadingTocEntry[]> {
     this.assertNonBlankString(bookId, 'bookId');
-    const result = await this.runtimeOwner.request('cache.book.status', {
-      sourceId: LOCAL_SOURCE_ID, bookId, includeGlobalStats: false,
-    }, this.requestOptions(isCurrent));
-    const cacheData = result.data;
-    this.assertLocalSource(cacheData, 'cache.book.status');
-    this.assertMatchingBookId(cacheData, bookId, 'cache.book.status');
-    const rawStatuses = cacheData['chapters'];
-    if (!Array.isArray(rawStatuses)) {
-      throw new Error('cache.book.status returned invalid chapters');
-    }
+    const { chapters } = await readCacheBookStatus((method, params) =>
+      this.runtimeOwner.request(method, params, this.requestOptions(isCurrent)), { sourceId: LOCAL_SOURCE_ID, bookId });
     const stateByChapter = new Map<number, LocalReadingDownloadState>();
-    for (const rawStatus of rawStatuses) {
-      const status = this.requireObject(rawStatus, 'cache.book.status chapter');
-      const chapterIndex = this.requireNonNegativeInteger(
-        status,
-        'chapterIndex',
-        'cache.book.status chapter',
-      );
-      stateByChapter.set(
-        chapterIndex,
-        this.requireDownloadState(status, 'state', 'cache.book.status chapter'),
-      );
+    for (const chapter of chapters) {
+      if (chapter.state === undefined) throw new Error('cache.book.status returned invalid chapter state');
+      stateByChapter.set(chapter.index, chapter.state);
     }
 
     const projected: LocalReadingTocEntry[] = [];
@@ -308,21 +292,13 @@ export class LocalReadingFlowGateway {
     this.assertNonBlankString(identity.bookId, 'bookId');
     this.assertNonNegativeInteger(chapterIndex, 'chapterIndex');
     if (isCurrent?.() === false) throw new Error('bookmark creation superseded');
-    const status = await this.runtimeOwner.request('cache.book.status', { sourceId: identity.sourceId, bookId: identity.bookId,
-      includeGlobalStats: false, includeChapterStates: true }, this.requestOptions(isCurrent));
+    const { chapters } = await readCacheBookStatus((method, params) =>
+      this.runtimeOwner.request(method, params, this.requestOptions(isCurrent)), identity);
     if (isCurrent?.() === false) throw new Error('bookmark creation superseded');
-    if (status.data['sourceId'] !== identity.sourceId || status.data['bookId'] !== identity.bookId ||
-      !Array.isArray(status.data['chapters'])) throw new Error('bookmark cache status identity mismatch');
-    let selected: JsonObject | undefined = undefined;
-    for (const raw of status.data['chapters']) {
-      const chapter = this.requireObject(raw, 'cache.book.status chapter');
-      if (this.requireNonNegativeInteger(chapter, 'chapterIndex', 'cache.book.status chapter') !== chapterIndex) continue;
-      if (selected !== undefined) throw new Error('duplicate bookmark cache chapter');
-      selected = chapter;
-    }
+    const selected = chapters.find(chapter => chapter.index === chapterIndex);
     if (selected === undefined) return undefined;
-    const cachedBytes = this.requireNonNegativeInteger(selected, 'cachedBytes', 'cache.book.status chapter');
-    if (cachedBytes === 0 && selected['state'] !== 'cached' && selected['state'] !== 'completed') return undefined;
+    if (selected.cachedBytes === undefined) throw new Error('cache.book.status returned invalid cachedBytes');
+    if (selected.cachedBytes === 0 && selected.state !== 'cached' && selected.state !== 'completed') return undefined;
     const result = await this.runtimeOwner.request('chapter.content', { sourceId: identity.sourceId,
       bookId: identity.bookId, chapterIndex }, this.requestOptions(isCurrent));
     if (isCurrent?.() === false) throw new Error('bookmark creation superseded');
@@ -870,20 +846,6 @@ export class LocalReadingFlowGateway {
       throw new Error(`${context} returned invalid ${key}`);
     }
     return candidate;
-  }
-
-  private requireDownloadState(
-    value: JsonObject,
-    key: string,
-    context: string,
-  ): LocalReadingDownloadState {
-    const candidate = value[key];
-    if (candidate === 'missing' || candidate === 'queued' || candidate === 'inProgress' ||
-      candidate === 'cached' || candidate === 'completed' || candidate === 'failed' ||
-      candidate === 'cancelled') {
-      return candidate;
-    }
-    throw new Error(`${context} returned invalid ${key}`);
   }
 
   private requireProgress(value: JsonObject, key: string, context: string): number {

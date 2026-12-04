@@ -1,8 +1,8 @@
-import type { JsonObject } from '@reader/core-harmony';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import { ReadingOfflineGateway, type ReadingOfflineProjectionFailureObserver,
   type ReadingOfflineProjectionFailureStage } from '../../../app/services/ReadingOfflineService';
+import { readCacheBookStatus, type CacheChapterStatus } from '../../../common/reading/RemoteReadingContract';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingSession, type RemoteReadingTocEntry } from '../../../app/services/RemoteReadingService';
 import { MangaDownloadActionsGateway } from '../../../app/services/MangaDownloadService';
@@ -11,26 +11,39 @@ import { SharedDownloadIntentPreferences } from './SharedDownloadIntentPreferenc
 import { SharedDownloadIntentWriteQueue } from './SharedDownloadIntentWriteQueue';
 import { readingOfflineFailureHint } from '../../../app/services/ReadingOfflineFailurePresentation';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
-import type {
-  SharedDownloadAcceptance,
-  SharedDownloadAction,
-  SharedDownloadExpectedChapter,
-  SharedDownloadIntent as GenericSharedDownloadIntent,
-  SharedDownloadIntentPersistence as GenericSharedDownloadIntentPersistence,
-  SharedDownloadJobStatus,
-  SharedDownloadPreservedRetention,
-  SharedDownloadTarget,
-} from './SharedDownloadIntentTypes';
-export type SharedDownloadIntent = GenericSharedDownloadIntent<RemoteReadingSession>;
-export type SharedDownloadIntentPersistence = GenericSharedDownloadIntentPersistence<RemoteReadingSession>;
-export type {
-  SharedDownloadAcceptance,
-  SharedDownloadAction,
-  SharedDownloadExpectedChapter,
-  SharedDownloadJobStatus,
-  SharedDownloadPreservedRetention,
-  SharedDownloadTarget,
-} from './SharedDownloadIntentTypes';
+
+export type SharedDownloadAction = 'download' | 'pause' | 'resume' | 'cancel' | 'delete';
+export type SharedDownloadJobStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled';
+export interface SharedDownloadExpectedChapter { chapterIndex: number; chapterId: string; }
+export interface SharedDownloadTarget {
+  book: ShelfBook;
+  chapterIndexes?: number[];
+  /** Exact current page DTO proof, including a book's very first request. */
+  expectedChapters?: SharedDownloadExpectedChapter[];
+}
+export interface SharedDownloadAcceptance { key: string; accepted: boolean; alreadyRunning: boolean; requestedChapters: number; }
+export interface SharedDownloadPreservedRetention { chapterIndex: number; chapterId: string; }
+
+export interface SharedDownloadIntent {
+  version: 1;
+  key: string;
+  book: ShelfBook;
+  session: RemoteReadingSession;
+  requestedIndexes: number[];
+  /** Explicitly saved content keeps its retention after task cancellation. */
+  retainedIndexes: number[];
+  /** Before-images retain old physical Core slots after an exact URL reindex. */
+  preservedRetentions: SharedDownloadPreservedRetention[];
+  pausedIndexes: number[];
+  status: SharedDownloadJobStatus;
+  error: string;
+  updatedAt: number;
+}
+
+export interface SharedDownloadIntentPersistence {
+  load(): Promise<SharedDownloadIntent[]>;
+  save(intents: SharedDownloadIntent[]): Promise<void>;
+}
 
 /** The target was rejected before download state or content was changed. */
 export class SharedDownloadAdmissionError extends Error {}
@@ -109,7 +122,7 @@ export class SharedDownloadCoordinator {
     if (persistence !== undefined) this.persistence = persistence;
     else {
       if (runtime.getUIAbilityContext === undefined) throw new Error('下载记录存储尚未就绪');
-      this.persistence = new SharedDownloadIntentPreferences<RemoteReadingSession>(runtime.getUIAbilityContext());
+      this.persistence = new SharedDownloadIntentPreferences(runtime.getUIAbilityContext());
     }
     this.intentWrites = new SharedDownloadIntentWriteQueue((): SharedDownloadIntent[] => this.intentSnapshot(),
       (snapshot: SharedDownloadIntent[]): Promise<void> => this.persistence.save(snapshot));
@@ -479,8 +492,6 @@ export class SharedDownloadCoordinator {
       const emptyProjection: LocalReadingTocEntry[] = [];
       let projection: LocalReadingTocEntry[] = emptyProjection;
       let projectedByIndex = new Map<number, LocalReadingTocEntry>();
-      let completedSinceRefresh = 0;
-      let refreshingTail: Promise<void> = Promise.resolve();
       const nextRunnableIndex = (): number | undefined => {
         if (!execution.current()) return undefined;
         // Accepted ranges can grow during an awaited chapter. Rebuild only
@@ -517,12 +528,6 @@ export class SharedDownloadCoordinator {
             if (progress.failedChapters > 0) throw new Error(progress.firstFailure?.reason ?? '下载失败');
             intent.updatedAt = Date.now();
             this.schedulePublish();
-            completedSinceRefresh += 1;
-            if (intent.session.contentKind === 'text' && completedSinceRefresh % 16 === 0) {
-              refreshingTail = refreshingTail
-                .then((): Promise<void> => execution.current() ? this.refresh(intent, execution.current, execution.gateway) : Promise.resolve())
-                .catch((): void => { /* Final refresh reconciles durable projection state. */ });
-            }
           } catch (error) {
             if (firstError === undefined) firstError = error as Error;
             return;
@@ -532,7 +537,6 @@ export class SharedDownloadCoordinator {
       const workers: Promise<void>[] = [];
       for (let i = 0; i < concurrency; i += 1) workers.push(runChapterWorker());
       await Promise.all(workers);
-      await refreshingTail;
       if (firstError !== undefined) throw firstError;
       if (!execution.current()) return;
       await this.refresh(intent, execution.current, execution.gateway);
@@ -662,33 +666,27 @@ export class SharedDownloadCoordinator {
     let stage: DownloadQueueControlStage = 'status-read';
     let confirmedQueueRows = 0;
     try {
-      const result = await this.runtime.request('cache.book.status', { ...intent.session.identity, includeGlobalStats: false,
-        includeChapterStates: true }, { shouldCancel: (): boolean => !this.current() });
-      this.assertCurrent();
-      stage = 'status-identity';
-      if (result.data['sourceId'] !== intent.book.sourceId || result.data['bookId'] !== intent.book.bookId ||
-        !Array.isArray(result.data['chapters'])) throw new Error('下载任务状态无法读取');
-      const rows = result.data['chapters'] as JsonObject[];
-      const selected = new Set(indexes), status = this.statusByIndex(rows);
+      const chapters = await this.loadChapterStatuses(intent, (): void => { stage = 'status-identity'; });
+      const selected = new Set(indexes), status = this.statusByIndex(chapters);
       let catalogEntries = intent.session.entries, catalog = this.catalogByIndex(intent.session);
       stage = 'chapter-identity';
       for (const index of indexes) {
         const expected = catalog.get(index);
         const actual = status.get(index);
-        if (expected === undefined || actual === undefined || actual['navigable'] === false || actual['url'] !== expected.url)
+        if (expected === undefined || actual === undefined || actual.navigable === false || actual.url !== expected.url)
           throw new Error('目录已变化，目标章节操作已停止，请重新读取目录');
       }
-      for (const value of rows) {
-        const index = value['chapterIndex'];
-        if (typeof index !== 'number' || !selected.has(index)) continue;
+      for (const value of chapters) {
+        const index = value.index;
+        if (!selected.has(index)) continue;
         if (catalogEntries !== intent.session.entries) { catalogEntries = intent.session.entries; catalog = this.catalogByIndex(intent.session); }
         const expected = catalog.get(index);
-        if (expected === undefined || value['navigable'] === false || value['url'] !== expected.url)
+        if (expected === undefined || value.navigable === false || value.url !== expected.url)
           throw new Error('目录已变化，目标章节操作已停止，请重新读取目录');
         // A first request has no queue row yet. Its URL proof is still checked
         // before the maxAttempts=0 shortcut; an index alone admits no chapter.
-        if (typeof value['maxAttempts'] !== 'number' || value['maxAttempts'] === 0) continue;
-        const state = value['state'];
+        if ((value.maxAttempts ?? 0) === 0) continue;
+        const state = value.state;
         const applicable = action === 'resume' ? state === 'paused' : action === 'pause' ?
           state === 'queued' || state === 'inProgress' || state === 'failed' :
           state === 'queued' || state === 'inProgress' || state === 'paused' || state === 'failed';
@@ -773,18 +771,29 @@ export class SharedDownloadCoordinator {
     }
   }
 
+  private statusByIndex(chapters: CacheChapterStatus[]): Map<number, CacheChapterStatus> {
+    const result = new Map<number, CacheChapterStatus>();
+    for (const chapter of chapters) result.set(chapter.index, chapter);
+    return result;
+  }
+
+  private async loadChapterStatuses(intent: SharedDownloadIntent, received?: () => void): Promise<CacheChapterStatus[]> {
+    const result = await readCacheBookStatus(async (method, params) => {
+      const response = await this.runtime.request(method, params, { shouldCancel: (): boolean => !this.current() });
+      this.assertCurrent();
+      received?.();
+      return response;
+    }, intent.book);
+    return result.chapters;
+  }
+
   private async assertChapterIdentities(intent: SharedDownloadIntent, indexes: number[]): Promise<void> {
-    const result = await this.runtime.request('cache.book.status', { ...intent.session.identity,
-      includeGlobalStats: false, includeChapterStates: true }, { shouldCancel: (): boolean => !this.current() });
-    this.assertCurrent();
-    if (result.data['sourceId'] !== intent.book.sourceId || result.data['bookId'] !== intent.book.bookId ||
-      !Array.isArray(result.data['chapters'])) throw new Error('目标章节归属无法确认，请重新读取目录');
-    const rows = result.data['chapters'] as JsonObject[];
-    const catalog = this.catalogByIndex(intent.session), status = this.statusByIndex(rows);
+    const chapters = await this.loadChapterStatuses(intent);
+    const status = this.statusByIndex(chapters);
+    const catalog = this.catalogByIndex(intent.session);
     for (const index of indexes) {
-      const expected = catalog.get(index);
-      const actual = status.get(index);
-      if (expected === undefined || actual === undefined || actual['navigable'] === false || actual['url'] !== expected.url)
+      const expected = catalog.get(index), actual = status.get(index);
+      if (expected === undefined || actual === undefined || actual.navigable === false || actual.url !== expected.url)
         throw new Error('目录已变化，目标章节操作已停止，请重新读取目录');
     }
   }
@@ -853,14 +862,6 @@ export class SharedDownloadCoordinator {
     const entries = new Map<number, RemoteReadingTocEntry>();
     // Keep Array.find's first matching row, including malformed duplicates.
     for (const entry of session.entries) if (!Number.isNaN(entry.index) && !entries.has(entry.index)) entries.set(entry.index, entry);
-    return entries;
-  }
-  private statusByIndex(rows: JsonObject[]): Map<number, JsonObject> {
-    const entries = new Map<number, JsonObject>();
-    for (const row of rows) {
-      const index = row['chapterIndex'];
-      if (typeof index === 'number' && !Number.isNaN(index) && !entries.has(index)) entries.set(index, row);
-    }
     return entries;
   }
   private union(first: number[], second: number[]): number[] { return Array.from(new Set([...first, ...second])).sort((left, right) => left - right); }

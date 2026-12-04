@@ -17,6 +17,7 @@ import {
   decodeRemoteReadingVariables,
   encodeRemoteReadingVariables,
   mergeRemoteReadingVariables,
+  readCacheBookStatus,
   READING_CATALOG_SOURCE_SWITCH_PENDING,
   remoteReadingHttpSummary,
   RemoteReadingGatewayError,
@@ -268,26 +269,19 @@ export class RemoteReadingFlowGateway {
     if (typeof seed.author !== 'string') {
       throw new RemoteReadingGatewayError('invalidInput', 'author must be a string');
     }
-    const result = await this.request('cache.book.status', {
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      includeGlobalStats: false,
-      includeChapterStates: false,
-    }, isCurrent);
-    this.assertIdentity(result.data, identity, 'cache.book.status');
+    const { raw: data, chapters } = await readCacheBookStatus((method, params) => this.request(method, params, isCurrent), identity, false);
     if (requireDirectoryProof && ['sourceVersion', 'catalogVersion', 'contextVersion'].some((field: string): boolean =>
-      typeof result.data[field] !== 'string' || (result.data[field] as string).trim().length === 0)) {
+      typeof data[field] !== 'string' || (data[field] as string).trim().length === 0)) {
       throw new RemoteReadingGatewayError('sourceVersionChanged', '目录展示缺少当前来源证明', 'cache.book.status');
     }
-    if (result.data['tocAvailable'] !== true) {
+    if (data['tocAvailable'] !== true) {
       throw new RemoteReadingGatewayError(
         'cachedSessionUnavailable',
         'REMOTE_TOC_NOT_DOWNLOADED',
         'cache.book.status',
       );
     }
-    const rawChapters = result.data['chapters'];
-    if (!Array.isArray(rawChapters) || rawChapters.length === 0) {
+    if (chapters.length === 0) {
       throw new RemoteReadingGatewayError(
         'cachedSessionUnavailable',
         'REMOTE_TOC_NOT_DOWNLOADED',
@@ -300,16 +294,16 @@ export class RemoteReadingFlowGateway {
       try { return decodeRemoteReadingVariables(value, 'cache.book.status', true); }
       catch (_) { invalidVariables = true; return []; }
     };
-    const continuationVariables = cachedVariables(result.data['continuationVariables']);
-    const cachedSourceVersion = this.optionalString(result.data, 'sourceVersion', 'cache.book.status');
+    const continuationVariables = cachedVariables(data['continuationVariables']);
+    const cachedSourceVersion = this.optionalString(data, 'sourceVersion', 'cache.book.status');
     const sourceVersion = cachedSourceVersion ?? seed.sourceVersion;
-    const snapshot = this.decodeCatalogSnapshot(result.data, 'cache.book.status');
-    for (let position = 0; position < rawChapters.length; position += 1) {
-      const raw = this.requireObject(rawChapters[position], 'cache.book.status chapter');
-      if (requireDirectoryProof && raw['proofState'] !== 'verified') {
+    const snapshot = this.decodeCatalogSnapshot(data, 'cache.book.status');
+    for (let position = 0; position < chapters.length; position += 1) {
+      const chapter = chapters[position];
+      if (requireDirectoryProof && chapter.proofState !== 'verified') {
         throw new RemoteReadingGatewayError('sourceVersionChanged', '目录展示来源尚未验证', 'cache.book.status');
       }
-      const index = this.requireChapterIndex(raw, 'chapterIndex', 'cache.book.status chapter');
+      const index = chapter.index;
       if (index !== position) {
         throw new RemoteReadingGatewayError(
           'invalidResponse',
@@ -317,22 +311,22 @@ export class RemoteReadingFlowGateway {
           'cache.book.status',
         );
       }
-      const level = raw['level'] === null || raw['level'] === undefined ? undefined : this.requireChapterIndex(raw, 'level', 'book.toc entry');
+      const level = chapter.raw['level'] == null ? undefined : this.requireChapterIndex(chapter.raw, 'level', 'book.toc entry');
       if (level !== undefined && (level < 1 || level > 32)) throw new Error('invalid directory level');
-      const displayFactsCurrent = !allowMangaCatalog || raw['proofState'] === 'verified' &&
+      const displayFactsCurrent = !allowMangaCatalog || chapter.proofState === 'verified' &&
         cachedSourceVersion !== undefined && cachedSourceVersion.trim().length > 0 &&
         snapshot.catalogVersion !== undefined && snapshot.catalogVersion.trim().length > 0 &&
         snapshot.contextVersion !== undefined && snapshot.contextVersion.trim().length > 0 &&
         (seed.sourceVersion === undefined || seed.sourceVersion === cachedSourceVersion);
       entries.push({
         ...(level === undefined || !displayFactsCurrent ? {} : { level }), index,
-        title: this.requireString(raw, 'title', 'cache.book.status chapter'),
-        ...(displayFactsCurrent ? this.decodeDirectoryDisplayMetadata(raw, 'cache.book.status') : {}),
-        url: this.requireString(raw, 'url', 'cache.book.status chapter'),
-        ...(typeof raw['navigable'] === 'boolean' ? { navigable: raw['navigable'] as boolean } : {}),
-        ...(typeof raw['proofState'] === 'string' ? { proofState: raw['proofState'] as string } : {}),
-        ...(typeof raw['resumeOnly'] === 'boolean' ? { resumeOnly: raw['resumeOnly'] as boolean } : {}),
-        variables: cachedVariables(raw['variables']),
+        title: this.requireString(chapter.raw, 'title', 'cache.book.status chapter'),
+        ...(displayFactsCurrent ? this.decodeDirectoryDisplayMetadata(chapter.raw, 'cache.book.status') : {}),
+        url: this.requireString(chapter.raw, 'url', 'cache.book.status chapter'),
+        navigable: chapter.navigable,
+        proofState: chapter.proofState,
+        resumeOnly: chapter.resumeOnly,
+        variables: cachedVariables(chapter.variables),
       });
     }
     if (!entries.some((entry): boolean => entry.navigable !== false && entry.url.trim().length > 0)) {
@@ -458,28 +452,20 @@ export class RemoteReadingFlowGateway {
     isCurrent?: () => boolean,
   ): Promise<RemoteReadingTocEntry[]> {
     const identity = createRemoteReadingIdentity(session.identity.sourceId, session.identity.bookId);
-    const result = await this.request('cache.book.status', {
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      includeGlobalStats: false,
-      includeChapterStates: false,
-    }, isCurrent);
-    this.assertIdentity(result.data, identity, 'cache.book.status');
-    if ((session.catalogVersion !== undefined && result.data['catalogVersion'] !== session.catalogVersion) ||
-      (session.contextVersion !== undefined && result.data['contextVersion'] !== session.contextVersion)) {
+    const { raw: data, chapters } = await readCacheBookStatus((method, params) => this.request(method, params, isCurrent), identity, false);
+    if ((session.catalogVersion !== undefined && data['catalogVersion'] !== session.catalogVersion) ||
+      (session.contextVersion !== undefined && data['contextVersion'] !== session.contextVersion)) {
       throw new RemoteReadingGatewayError('sourceVersionChanged', '目录投影已更新', 'cache.book.status');
     }
-    const rawChapters = result.data['chapters'];
-    if (!Array.isArray(rawChapters) || rawChapters.length !== session.entries.length) {
+    if (chapters.length !== session.entries.length) {
       throw new RemoteReadingGatewayError(
         'invalidResponse',
         'cache.book.status returned an incomplete cached TOC projection',
         'cache.book.status',
       );
     }
-    return rawChapters.map((value: unknown, position: number): RemoteReadingTocEntry => {
-      const raw = this.requireObject(value, 'cache.book.status chapter');
-      const index = this.requireChapterIndex(raw, 'chapterIndex', 'cache.book.status chapter');
+    return chapters.map((chapter, position): RemoteReadingTocEntry => {
+      const index = chapter.index;
       if (index !== position || session.entries[position].index !== index) {
         throw new RemoteReadingGatewayError(
           'invalidResponse',
@@ -487,20 +473,19 @@ export class RemoteReadingFlowGateway {
           'cache.book.status',
         );
       }
-      if (raw['url'] !== session.entries[position].url) {
+      if (chapter.url !== session.entries[position].url) {
         throw new RemoteReadingGatewayError('sourceVersionChanged', '目录章节已更新', 'cache.book.status');
       }
       return {
         index,
-        title: this.requireString(raw, 'title', 'cache.book.status chapter'),
-        ...this.decodeDirectoryDisplayMetadata(raw, 'cache.book.status'),
-        url: this.requireString(raw, 'url', 'cache.book.status chapter'),
+        title: this.requireString(chapter.raw, 'title', 'cache.book.status chapter'),
+        ...this.decodeDirectoryDisplayMetadata(chapter.raw, 'cache.book.status'),
+        url: this.requireString(chapter.raw, 'url', 'cache.book.status chapter'),
         variables: session.entries[position].variables,
-        ...(session.entries[position].level === undefined ? {} : { level: session.entries[position].level }),
-        ...(typeof raw['navigable'] === 'boolean' ? { navigable: raw['navigable'] as boolean } :
-          session.entries[position].navigable === undefined ? {} : { navigable: session.entries[position].navigable }),
-        ...(typeof raw['proofState'] === 'string' ? { proofState: raw['proofState'] as string } : {}),
-        ...(typeof raw['resumeOnly'] === 'boolean' ? { resumeOnly: raw['resumeOnly'] as boolean } : {}),
+        level: session.entries[position].level,
+        navigable: chapter.navigable ?? session.entries[position].navigable,
+        proofState: chapter.proofState,
+        resumeOnly: chapter.resumeOnly,
       };
     });
   }
@@ -693,34 +678,9 @@ export class RemoteReadingFlowGateway {
     chapterIndex: number,
     isCurrent?: () => boolean,
   ): Promise<void> {
-    const result = await this.request('cache.book.status', {
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      includeGlobalStats: false,
-    }, isCurrent);
-    this.assertIdentity(result.data, identity, 'cache.book.status');
-    const rawChapters = result.data['chapters'];
-    if (!Array.isArray(rawChapters)) {
-      throw new RemoteReadingGatewayError(
-        'invalidResponse',
-        'cache.book.status returned invalid chapters',
-        'cache.book.status',
-      );
-    }
-    for (const rawValue of rawChapters) {
-      const raw = this.requireObject(rawValue, 'cache.book.status chapter');
-      if (this.requireChapterIndex(raw, 'chapterIndex', 'cache.book.status chapter') !== chapterIndex) {
-        continue;
-      }
-      const state = this.requireString(raw, 'state', 'cache.book.status chapter');
-      const cachedBytesValue = raw['cachedBytes'];
-      const cachedBytes = typeof cachedBytesValue === 'number' && Number.isSafeInteger(cachedBytesValue) &&
-        cachedBytesValue >= 0 ? cachedBytesValue : 0;
-      if (state === 'cached' || state === 'completed' || cachedBytes > 0) {
-        return;
-      }
-      break;
-    }
+    const { chapters } = await readCacheBookStatus((method, params) => this.request(method, params, isCurrent), identity);
+    const selected = chapters.find(chapter => chapter.index === chapterIndex);
+    if (selected?.state === 'cached' || selected?.state === 'completed' || (selected?.cachedBytes ?? 0) > 0) return;
     throw new RemoteReadingGatewayError(
       'chapterNotDownloaded',
       'REMOTE_CHAPTER_NOT_DOWNLOADED',

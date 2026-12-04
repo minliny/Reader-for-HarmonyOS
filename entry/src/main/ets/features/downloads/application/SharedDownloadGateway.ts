@@ -4,7 +4,7 @@ import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { LocalReadingFlowGateway, type LocalReadingDownloadState } from '../../../app/services/LocalReadingService';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
-import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
+import { readCacheBookStatus, type CacheChapterStatus, type RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
 import { MangaSessionClient as MangaSessionGateway } from '../../../app/services/MangaSessionService';
 import {
   createDownloadBookView, downloadChapterStateLabel, projectDownloadBookAvailability,
@@ -41,25 +41,15 @@ export class SharedDownloadGateway {
    * the reader directory. */
   async loadOfflineSession(input: DownloadBookView, isCurrent: () => boolean): Promise<RemoteReadingSession> {
     this.assertCurrent(isCurrent);
-    const result = await this.reads.request('cache.book.status', {
-      sourceId: input.sourceId, bookId: input.bookId, includeGlobalStats: false, includeChapterStates: true,
-    }, { shouldCancel: (): boolean => !isCurrent() });
+    const { raw: data, chapters } = await readCacheBookStatus((method, params) =>
+      this.reads.request(method, params, { shouldCancel: (): boolean => !isCurrent() }), input);
     this.assertCurrent(isCurrent);
-    const data = result.data;
-    if (data['sourceId'] !== input.sourceId || data['bookId'] !== input.bookId || !Array.isArray(data['chapters']))
-      throw new Error('下载操作目录身份不一致');
     const variables = this.variables(data['continuationVariables']);
-    const entries = (data['chapters'] as unknown[]).map((rawValue: unknown): RemoteReadingSession['entries'][number] => {
-      const raw = this.object(rawValue);
-      const index = this.integer(raw['chapterIndex']);
-      const title = typeof raw['title'] === 'string' ? raw['title'] as string : '';
-      const url = typeof raw['url'] === 'string' ? raw['url'] as string : '';
-      return { index, title, url, variables: this.variables(raw['variables']),
-        navigable: raw['navigable'] !== false && url.trim().length > 0,
-        ...(typeof raw['level'] === 'number' && Number.isSafeInteger(raw['level']) ? { level: raw['level'] as number } : {}),
-        ...(typeof raw['proofState'] === 'string' ? { proofState: raw['proofState'] as string } : {}),
-        ...(typeof raw['resumeOnly'] === 'boolean' ? { resumeOnly: raw['resumeOnly'] as boolean } : {}) };
-    });
+    const entries = chapters.map((chapter): RemoteReadingSession['entries'][number] => ({
+      index: chapter.index, title: chapter.title ?? '', url: chapter.url ?? '', variables: this.variables(chapter.variables),
+      navigable: chapter.navigable !== false && (chapter.url ?? '').trim().length > 0,
+      level: chapter.level, proofState: chapter.proofState, resumeOnly: chapter.resumeOnly,
+    }));
     return {
       contentKind: input.contentKind === 'manga' ? 'manga' : 'text', acquisitionMode: 'offline',
       identity: { sourceId: input.sourceId, bookId: input.bookId }, detailUrl: '', tocUrl: '',
@@ -76,35 +66,24 @@ export class SharedDownloadGateway {
     this.assertCurrent(isCurrent);
     const projected = (input as DownloadBookView).shelfBook;
     const book: ShelfBook = projected === undefined ? input as ShelfBook : projected;
-    let view = createDownloadBookView(book);
+    const view = createDownloadBookView(book);
     if (view.contentKind === undefined) return view;
     const contentCurrent = this.runtime.captureReadingContentValidity?.(book.sourceId, book.bookId);
     const current = (): boolean => isCurrent() && (contentCurrent === undefined || contentCurrent());
     this.assertCurrent(current);
     try {
-      const result = await this.reads.request('cache.book.status', {
-        sourceId: book.sourceId, bookId: book.bookId, includeGlobalStats: false, includeChapterStates: true,
-      }, { shouldCancel: (): boolean => !current() });
+      const status = await readCacheBookStatus((method, params) =>
+        this.reads.request(method, params, { shouldCancel: (): boolean => !current() }), book);
       this.assertCurrent(current);
-      const data = result.data;
-      if (data['sourceId'] !== book.sourceId || data['bookId'] !== book.bookId ||
-        typeof data['tocAvailable'] !== 'boolean' || !Array.isArray(data['chapters'])) {
-        throw new Error('下载内容归属需要重新读取');
+      const tocAvailable = status.raw['tocAvailable'];
+      if (typeof tocAvailable !== 'boolean') throw new Error('下载内容归属需要重新读取');
+      // Legacy shelf rows without a media kind can use the canonical Core manifest hint.
+      if (book.sourceId !== 'local' && book.contentKind === undefined && status.chapters.some(chapter =>
+        chapter.navigable !== false && (chapter.url ?? '').trim().length > 0 && chapter.mangaManifestVersion !== undefined)) {
+        view.contentKind = 'manga';
       }
-      // Legacy shelf rows may omit the media kind. An exact book-status
-      // receipt with a chapter manifest identifies manga without rewriting
-      // the shelf DTO or treating Core's manifest version as a file receipt.
-      const hasMangaChapter = book.sourceId !== 'local' && book.contentKind === undefined &&
-        (data['chapters'] as unknown[]).some(rawValue => {
-          const row = this.object(rawValue);
-          return row['navigable'] !== false && typeof row['url'] === 'string' &&
-            (row['url'] as string).trim().length > 0 && this.manifestVersion(row) !== undefined;
-        });
-      const admittedView: DownloadBookView = hasMangaChapter ? { ...view, contentKind: 'manga' } : view;
-      let chapters = this.chapterRows(admittedView, data['chapters']);
-      view = admittedView;
-      let totalChapters: number | undefined = data['tocAvailable'] === true ?
-        chapters.filter(chapter => chapter.navigable).length : undefined;
+      let chapters = this.chapterRows(view, status.chapters);
+      let totalChapters: number | undefined = tocAvailable ? chapters.filter(chapter => chapter.navigable).length : undefined;
       if (book.sourceId === 'local') {
         const toc = await this.local.loadToc(book.bookId, current);
         this.assertCurrent(current);
@@ -196,61 +175,30 @@ export class SharedDownloadGateway {
     return message;
   }
 
-  private chapterRows(book: DownloadBookView, rawRows: unknown[]): DownloadChapterView[] {
-    const seen = new Set<number>();
-    const rows: DownloadChapterView[] = [];
-    for (const raw of rawRows) {
-      const row = this.object(raw);
-      const index = this.integer(row['chapterIndex']);
-      if (seen.has(index)) throw new Error('下载目录包含重复章节');
-      seen.add(index);
-      if (typeof row['title'] !== 'string' || typeof row['url'] !== 'string') throw new Error('下载目录条目不完整');
-      const chapterId = row['url'] as string;
-      const navigable = row['navigable'] !== false && chapterId.trim().length > 0;
-      const queueState = this.state(row['state']);
-      const cachedBytes = this.integer(row['cachedBytes']);
-      // SQLite's status query joins the actual chapter_cache body with byte
-      // metrics computed from that body by triggers. InMemory measures the
-      // actual content string. A cached state by itself is insufficient.
-      const mangaManifestVersion = this.manifestVersion(row);
-      // Core's batch status distinguishes a completed manga queue row from a
-      // body-only/cache row. This is a projection hint for the list; opening a
-      // chapter still performs the strict manifest and file check.
-      const localComplete = book.contentKind === 'novel' ? navigable && cachedBytes > 0 :
-        navigable && mangaManifestVersion !== undefined && queueState === 'completed';
-      const level = row['level'] === undefined || row['level'] === null ? undefined : this.integer(row['level']);
-      if (level !== undefined && (level < 1 || level > 32)) throw new Error('下载目录层级无效');
-      rows.push({ key: JSON.stringify([book.sourceId, book.bookId, index]), sourceId: book.sourceId,
-        bookId: book.bookId, index, title: row['title'] as string, chapterId, navigable, level,
-        localComplete, queueState, cachedBytes, mangaManifestVersion,
-        stateLabel: downloadChapterStateLabel(queueState, localComplete) });
-    }
-    return rows.sort((left, right) => left.index - right.index);
+  private chapterRows(book: DownloadBookView, statuses: CacheChapterStatus[]): DownloadChapterView[] {
+    return statuses.map((row): DownloadChapterView => {
+      const chapterId = row.url;
+      if (row.title === undefined || chapterId === undefined) throw new Error('下载目录条目不完整');
+      if (row.state === undefined || row.cachedBytes === undefined) throw new Error('下载章节状态无效');
+      const level = row.level;
+      if (row.raw['level'] != null && (level === undefined || level < 1 || level > 32)) throw new Error('下载目录层级无效');
+      const navigable = row.navigable !== false && chapterId.trim().length > 0;
+      // Core's text bytes come from the body and manga's queue state is only
+      // a hint, so the latter still passes exact manifest/file verification.
+      const localComplete = navigable && (book.contentKind === 'novel' ? row.cachedBytes > 0 :
+        row.mangaManifestVersion !== undefined && row.state === 'completed');
+      return { key: JSON.stringify([book.sourceId, book.bookId, row.index]), sourceId: book.sourceId,
+        bookId: book.bookId, index: row.index, title: row.title, chapterId, navigable, level,
+        localComplete, queueState: row.state, cachedBytes: row.cachedBytes, mangaManifestVersion: row.mangaManifestVersion,
+        stateLabel: downloadChapterStateLabel(row.state, localComplete) };
+    }).sort((left, right) => left.index - right.index);
   }
 
-  private manifestVersion(row: JsonObject): string | undefined {
-    const value = row['mangaManifestVersion'];
-    return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
-  }
-
-  private state(value: unknown): LocalReadingDownloadState {
-    if (value === 'missing' || value === 'queued' || value === 'paused' || value === 'inProgress' ||
-      value === 'cached' || value === 'completed' || value === 'failed' || value === 'cancelled') return value;
-    throw new Error('下载章节状态无效');
-  }
   private variables(value: unknown): RemoteReadingVariable[] {
     if (value === undefined || value === null) return [];
     if (typeof value !== 'object' || Array.isArray(value)) throw new Error('下载章节变量无效');
     return Object.entries(value as Record<string, unknown>).filter((entry): boolean => typeof entry[1] === 'string')
       .map(([name, variable]): RemoteReadingVariable => ({ name, value: variable as string }));
-  }
-  private object(value: unknown): JsonObject {
-    if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('下载内容记录无效');
-    return value as JsonObject;
-  }
-  private integer(value: unknown): number {
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('下载内容计数无效');
-    return value;
   }
   private assertCurrent(current: () => boolean): void {
     if (!current()) throw new Error('下载页读取已失效');

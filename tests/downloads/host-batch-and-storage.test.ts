@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
+import { readCacheBookStatus } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
 import * as projection from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadProjection.ts';
 
 class ReaderCoreRequestError extends Error {
@@ -87,9 +88,10 @@ class UnusedLocalReadingFlowGateway {
 const { SharedDownloadGateway } = new Function(
   'LocalReadingFlowGateway',
   'MangaSessionGateway',
+  'readCacheBookStatus',
   ...Object.keys(projection),
   stripped('features/downloads/application/SharedDownloadGateway.ts') + '; return { SharedDownloadGateway };',
-)(UnusedLocalReadingFlowGateway, MangaSessionGateway, ...Object.values(projection)) as {
+)(UnusedLocalReadingFlowGateway, MangaSessionGateway, readCacheBookStatus, ...Object.values(projection)) as {
   SharedDownloadGateway: new (runtime: unknown) => unknown;
 };
 

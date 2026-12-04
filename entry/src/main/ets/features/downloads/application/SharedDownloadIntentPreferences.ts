@@ -6,19 +6,19 @@ import preferences from '@ohos.data.preferences';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import type { SettingsTextCleanupJournal } from './SharedDownloadStorageTypes';
-import type { SharedDownloadIntent, SharedDownloadIntentPersistence } from './SharedDownloadIntentTypes';
+import type { SharedDownloadIntent, SharedDownloadIntentPersistence } from './SharedDownloadCoordinator';
 
 /** Platform persistence for accepted complete download ranges. Core remains
  * the durable chapter queue; this file stores only Reader's user intent. */
-export class SharedDownloadIntentPreferences<TSession = unknown> implements SharedDownloadIntentPersistence<TSession> {
+export class SharedDownloadIntentPreferences implements SharedDownloadIntentPersistence {
   private static readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
   private readonly context: common.UIAbilityContext;
   private store?: preferences.Preferences;
 
   constructor(context: common.UIAbilityContext) { this.context = context; }
 
-  load(): Promise<SharedDownloadIntent<TSession>[]> {
-    return this.serialized(async (): Promise<SharedDownloadIntent<TSession>[]> => {
+  load(): Promise<SharedDownloadIntent[]> {
+    return this.serialized(async (): Promise<SharedDownloadIntent[]> => {
       let encoded: string;
       try {
         encoded = await fileIo.readText(this.intentsPath());
@@ -28,13 +28,13 @@ export class SharedDownloadIntentPreferences<TSession = unknown> implements Shar
         encoded = await (await this.ensureStore()).get('intents_v1', '') as string;
       }
       if (encoded === '') return [];
-      const decoded = JSON.parse(encoded) as SharedDownloadIntent<TSession>[];
+      const decoded = JSON.parse(encoded) as SharedDownloadIntent[];
       if (!Array.isArray(decoded)) throw new Error('下载记录无法读取，原记录已保留');
       return decoded;
     });
   }
 
-  save(intents: SharedDownloadIntent<TSession>[]): Promise<void> {
+  save(intents: SharedDownloadIntent[]): Promise<void> {
     // Freeze before the platform await; an accepted ACK requires durable rename + fsync.
     const encoded = JSON.stringify(intents);
     return this.serialized((): Promise<void> => replaceReaderAtomicSnapshot(this.intentsPath(),

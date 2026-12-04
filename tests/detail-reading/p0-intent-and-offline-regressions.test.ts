@@ -128,6 +128,8 @@ const { MangaSourceSwitchIntents, MangaSwitchRecoveryError } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchIntents.ts');
 const { ReadingOfflineGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
+const { SharedDownloadCoordinator } =
+  await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
 hooks.deregister();
 
 function makeCheckpoint(sequence: number, chapterIndex: number) {
@@ -305,7 +307,7 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
   assert.equal(commitCalls, 2);
 });
 
-test('P0-4: ReadingOfflineGateway prefetchSelectedChapter reflects failed inline-image materialization and queries authoritative projection', async () => {
+test('P0-4: selected download keeps its confirmed text body when inline images fail and reads no whole-book projection', async () => {
   const session = {
     identity: { sourceId: 'src-text', bookId: 'book-text' },
     book: { sourceId: 'src-text', bookId: 'book-text', name: '测试书籍', author: '作者', origin: 'src-text', kind: 'text' },
@@ -393,16 +395,16 @@ test('P0-4: ReadingOfflineGateway prefetchSelectedChapter reflects failed inline
 
   const gateway = new ReadingOfflineGateway(runtime as never);
 
-  // Failure path uses authoritative cache.book.status projection
+  // Failed materialization retains the text body confirmed by the receipt.
   const failedResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true);
   assert.deepEqual(reportedOutcomes, [{ outcome: 'failed', errorCode: 'host_materialization_failed' }]);
   assert.equal(failedResult.failedChapters, 1);
   assert.equal(failedResult.completedChapters, 0);
   assert.equal(failedResult.entries[0].downloadState, 'cached');
   assert.equal(failedResult.firstFailure?.chapterIndex, 0);
-  assert.equal(bookStatusCalls, 1);
+  assert.equal(bookStatusCalls, 0);
 
-  // Success path also goes through the single authoritative cache.book.status projection
+  // Host verification and the exact Core completion receipt prove the chapter.
   imagePrefetchShouldFail = false;
   reportedOutcomes.length = 0;
   bookStatusCalls = 0;
@@ -411,5 +413,61 @@ test('P0-4: ReadingOfflineGateway prefetchSelectedChapter reflects failed inline
   assert.equal(okResult.failedChapters, 0);
   assert.equal(okResult.completedChapters, 1);
   assert.equal(okResult.entries[0].downloadState, 'completed');
-  assert.equal(bookStatusCalls, 1);
+  assert.equal(bookStatusCalls, 0);
+});
+
+
+test('accepted long-book download reconciles bounded book status reads and settles every new chapter', { timeout: 4000 }, async () => {
+  const sourceId = 'long-source', bookId = 'long-book';
+  const entries = Array.from({ length: 48 }, (_, index) => ({
+    index, title: `Chapter ${index}`, url: `https://example.test/chapters/${index}`, navigable: true, variables: [],
+  }));
+  const session = { identity: { sourceId, bookId }, contentKind: 'text', acquisitionMode: 'offline',
+    detailUrl: 'https://example.test/book', tocUrl: '', hostRequirements: [], continuationVariables: [],
+    book: { title: 'Long book', author: 'Author' }, entries };
+  const received = new Set<number>();
+  let wholeBookReads = 0;
+  const runtime = { async request(method: string, params: Record<string, unknown>) {
+    switch (method) {
+      case 'cache.book.status':
+        wholeBookReads += 1;
+        return { data: { sourceId, bookId, tocAvailable: true, chapterCount: entries.length,
+          sourceVersion: 's1', catalogVersion: 'c1', contextVersion: 'x1',
+          chapters: entries.map(entry => ({ chapterIndex: entry.index, title: entry.title, url: entry.url,
+            navigable: true, proofState: 'verified', state: received.has(entry.index) ? 'completed' : 'missing',
+            cachedBytes: received.has(entry.index) ? 512 : 0, maxAttempts: 0 })),
+        } };
+      case 'cache.book.prefetch': {
+        const range = params['chapterRange'] as [number, number];
+        return { data: { sourceId, bookId, chapterRange: range,
+          materializations: [{ chapterIndex: range[0], token: `lease-${range[0]}`, hasImages: false }] } };
+      }
+      case 'cache.chapter.materialization.report': {
+        const chapterIndex = Number(params['chapterIndex']);
+        assert.equal(params['token'], `lease-${chapterIndex}`);
+        assert.equal(params['outcome'], 'completed');
+        received.add(chapterIndex);
+        return { data: { sourceId, bookId, chapterIndex, state: 'completed', retainedCachedBody: true } };
+      }
+      default: throw new Error(`unexpected ${method}`);
+    }
+  } };
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, {
+    load: async () => [], save: async () => {},
+  });
+  try {
+    const completion = new Promise<string>(resolve => {
+      const stop = coordinator.subscribe(snapshot => {
+        const status = snapshot.jobs[0]?.status;
+        if (status === 'completed' || status === 'failed') { stop(); resolve(status); }
+      });
+    });
+    const accepted = await coordinator.submit(session as never);
+    assert.equal(accepted.requestedChapters, entries.length);
+    assert.equal(await completion, 'completed');
+    assert.equal(received.size, entries.length);
+    assert.equal(wholeBookReads, 4, 'queue admission, catalog rebind, initial projection and final projection');
+  } finally {
+    await coordinator.close();
+  }
 });

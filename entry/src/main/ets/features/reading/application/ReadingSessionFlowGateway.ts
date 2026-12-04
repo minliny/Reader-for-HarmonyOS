@@ -34,7 +34,7 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { readingSessionProgressOwner, ReadingSessionProgressOwner, type ReadingSessionProgressAccess, type ReadingSessionProgressReceipt } from './ReadingSessionProgressOwner';
 import type { image } from '@kit.ImageKit';
 import { canAppendRemoteReadingCatalog, sameRemoteSessionEvidence, preparedRemoteChapterMatches, preparedRemoteChapterPositionMatches } from './RemoteReadingEvidence';
-import { classifyRemoteReadingCommandFailure } from '../../../common/reading/RemoteReadingContract';
+import { classifyRemoteReadingCommandFailure, readCacheBookStatus, RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import type {
   ReadingContentSearchCacheScope,
   ReadingContentSearchPage,
@@ -953,24 +953,23 @@ export class ReadingSessionFlowGateway implements ReadingInitialEntryGateway {
       !isCurrent()) return undefined;
     const contentCurrent = this.runtimeOwner.captureReadingContentValidity?.(this.sourceId, bookId);
     const current = (): boolean => isCurrent() && contentCurrent?.() !== false;
-    const result = await this.runtimeOwner.request('cache.book.status', {
-      sourceId: this.sourceId, bookId, includeGlobalStats: false,
-    }, { timeoutMs: 1500, shouldCancel: (): boolean => !current() });
-    const data = result.data;
-    const chapters = data['chapters'];
-    if (!current() || data['sourceId'] !== this.sourceId || data['bookId'] !== bookId ||
-      data['tocAvailable'] !== true || !Array.isArray(chapters) || chapters.length !== data['chapterCount']) return undefined;
+    const status = await readCacheBookStatus((method, params) => this.runtimeOwner.request(method, params,
+      { timeoutMs: 1500, shouldCancel: (): boolean => !current() }), { sourceId: this.sourceId, bookId }).catch((error: Error) => {
+      if (error instanceof RemoteReadingGatewayError && error.code === 'identityMismatch') return undefined;
+      throw error;
+    });
+    if (!current() || status === undefined || status.raw['tocAvailable'] !== true ||
+      status.chapters.length !== status.raw['chapterCount']) return undefined;
     let totalChapters = 0;
     let cachedChapters = 0;
-    for (const raw of chapters) {
-      const chapter = requireObject(raw, 'cache.book.status chapter');
-      const navigable = chapter['navigable'];
-      if (typeof navigable !== 'boolean') return undefined;
-      if (!navigable) continue;
+    for (const chapter of status.chapters) {
+      if (chapter.navigable === undefined) return undefined;
+      if (!chapter.navigable) continue;
       totalChapters += 1;
-      if (requireNonNegativeIntegerValue(chapter, 'cachedBytes', 'cache.book.status chapter') > 0) cachedChapters += 1;
+      if (chapter.cachedBytes === undefined) throw new Error('cache.book.status returned invalid cachedBytes');
+      if (chapter.cachedBytes > 0) cachedChapters += 1;
     }
-    const reportedTotal = data['readableChapterCount'];
+    const reportedTotal = status.raw['readableChapterCount'];
     if (totalChapters === 0 || (reportedTotal !== undefined && reportedTotal !== totalChapters)) return undefined;
     return { cachedChapters, totalChapters };
   }

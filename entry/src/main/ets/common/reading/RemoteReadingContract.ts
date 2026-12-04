@@ -1,5 +1,6 @@
-import type { JsonObject } from '@reader/core-harmony';
+import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { catalogCurrentChapterRecoveryMessage, errorMessageOf, isNetworkEnvironmentFailure } from '../ErrorMessage.ts';
+import type { LocalReadingDownloadState } from './LocalReadingFlowTypes';
 
 export const READING_CATALOG_SOURCE_SWITCH_PENDING = '正在处理换源，请在换源完成后重试打开目录。';
 
@@ -43,6 +44,78 @@ export type RemoteReadingIdentity = {
   sourceId: string;
   bookId: string;
 };
+
+export interface CacheChapterStatus {
+  index: number;
+  state?: LocalReadingDownloadState;
+  cachedBytes?: number;
+  maxAttempts?: number;
+  title?: string;
+  url?: string;
+  navigable?: boolean;
+  level?: number;
+  proofState?: string;
+  resumeOnly?: boolean;
+  mangaManifestVersion?: string;
+  lastError?: string;
+  variables: unknown;
+  raw: JsonObject;
+}
+
+export interface CacheBookStatus {
+  chapters: CacheChapterStatus[];
+  raw: JsonObject;
+}
+
+/** Read only this book's canonical catalog and optional cache/queue metadata. */
+export async function readCacheBookStatus(
+  request: (method: 'cache.book.status', params: JsonObject) => Promise<ReaderCoreResultEvent>,
+  identity: RemoteReadingIdentity,
+  includeChapterStates: boolean = true,
+): Promise<CacheBookStatus> {
+  const command = 'cache.book.status';
+  const { data } = await request(command, {
+    sourceId: identity.sourceId, bookId: identity.bookId, includeGlobalStats: false, includeChapterStates,
+  });
+  if (data['sourceId'] !== identity.sourceId || data['bookId'] !== identity.bookId)
+    throw new RemoteReadingGatewayError('identityMismatch', `${command} returned a mismatched book identity`, command);
+  const rawChapters = data['chapters'];
+  if (!Array.isArray(rawChapters))
+    throw new RemoteReadingGatewayError('invalidResponse', `${command} returned invalid chapters`, command);
+  const seen = new Set<number>();
+  const chapters = rawChapters.map((value: unknown): CacheChapterStatus => {
+    if (value === null || typeof value !== 'object' || Array.isArray(value))
+      throw new RemoteReadingGatewayError('invalidResponse', `${command} chapter must be an object`, command);
+    const raw = value as JsonObject;
+    const index = cacheStatusNumber(raw['chapterIndex']);
+    if (index === undefined || seen.has(index))
+      throw new RemoteReadingGatewayError('invalidResponse', `${command} returned an invalid or duplicate chapterIndex`, command);
+    seen.add(index);
+    const state = raw['state'];
+    const manifest = cacheStatusString(raw['mangaManifestVersion']);
+    return {
+      index, state: state === 'missing' || state === 'queued' || state === 'paused' ||
+        state === 'inProgress' || state === 'cached' || state === 'completed' ||
+        state === 'failed' || state === 'cancelled' ? state : undefined,
+      cachedBytes: cacheStatusNumber(raw['cachedBytes']), maxAttempts: cacheStatusNumber(raw['maxAttempts']),
+      title: cacheStatusString(raw['title']), url: cacheStatusString(raw['url']),
+      navigable: typeof raw['navigable'] === 'boolean' ? raw['navigable'] : undefined,
+      level: cacheStatusNumber(raw['level']), proofState: cacheStatusString(raw['proofState']),
+      resumeOnly: typeof raw['resumeOnly'] === 'boolean' ? raw['resumeOnly'] : undefined,
+      mangaManifestVersion: manifest?.trim() ? manifest : undefined, lastError: cacheStatusString(raw['lastError']),
+      variables: raw['variables'], raw,
+    };
+  });
+  return { chapters, raw: data };
+}
+
+function cacheStatusString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function cacheStatusNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
 
 export type RemoteReadingTocDiagnostic = {
   sourceId: string;
