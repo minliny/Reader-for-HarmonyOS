@@ -79,8 +79,9 @@ export class SourceSwitchIntentStore {
       // JSON round-trip fixes optional omissions and breaks mutable page/TOC
       // references before persistence; no hashing or chapter matcher is invented.
       const fixed = JSON.parse(JSON.stringify(params)) as SourceSwitchCommitParams;
-      const intent: SourceSwitchIntent = { version: 1, operationId, sequence,
-        params: { ...fixed, operationId, sequence }, phase: 'pending' };
+      fixed.operationId = operationId;
+      fixed.sequence = sequence;
+      const intent: SourceSwitchIntent = { version: 1, operationId, sequence, params: fixed, phase: 'pending' };
       await this.write(intent);
       SourceSwitchIntentStore.cache.warmIntent = intent;
       return intent;
@@ -110,7 +111,8 @@ export class SourceSwitchIntentStore {
         receipt.operationId !== intent.operationId || receipt.sequence !== intent.sequence) {
         throw new SourceSwitchIntentRecoveryError('blocked', '换源回执与原标识不一致，已保留并停止覆盖');
       }
-      const confirmed: SourceSwitchIntent = { ...intent, phase: 'confirmed', receipt };
+      const confirmed: SourceSwitchIntent = { version: intent.version, operationId: intent.operationId,
+        sequence: intent.sequence, params: intent.params, phase: 'confirmed', receipt };
       await this.write(confirmed);
       SourceSwitchIntentStore.cache.warmIntent = confirmed;
     });

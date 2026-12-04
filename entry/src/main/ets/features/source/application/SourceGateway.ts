@@ -6,7 +6,6 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { RulesMutationOwner, type RulesMutationSnapshot, type RuleSubscriptionStep } from '../../../app/services/RulesMutationOwner';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
-import { storedSourceTransferEvidence, type StoredSourceTransferEvidence } from './SourceV9TransferState';
 import type {
   BookSource, SourceCheckOutcome, SourceDebugOutcome, SourceDefinitionSnapshot, SourceDeleteOutcome,
   SourceEditedTarget, SourceExportResult, SourceGroupCatalogData, SourceGroupMembership, SourceGroupMutateData,
@@ -20,12 +19,10 @@ import {
   prepareGroupedSourceDocument as parseGroupedSourceDocument, prepareImportCandidate as buildImportCandidate,
   prepareSubscriptionDocument as parseSubscriptionDocument, requireBookSourceObject, requireBookSourceUrl,
   type SourceParsedUrl,
-} from './SourceGatewayDocumentParser';
-import {
   admitCheckOptions, buildGroupedImportOutcome, decodeSourceDebugOutcome, decodeSourceExportResult,
   decodeSourceGroupCatalog, decodeSourceList, decodeSourceLoginInspection, decodeSourceLoginSubmission,
   optionalString, readGroupMutation, readGroupedImport, readSourceCheckResults, readSourceIds,
-} from './SourceGatewayWireDecoders';
+} from './SourceWire';
 
 export type {
   BookSource,
@@ -110,7 +107,7 @@ export class SourceGateway {
 
   async submitLogin(sourceId: string, fields: Record<string, string>, action?: string,
     responseBody?: string, current?: () => boolean): Promise<SourceLoginSubmission> {
-    const params: JsonObject = { sourceId, fields: { ...fields } };
+    const params: JsonObject = { sourceId, fields };
     if (action !== undefined && action.trim().length > 0) params['action'] = action;
     if (responseBody !== undefined) params['responseBody'] = responseBody;
     const result = await this.runtimeOwner.request('source.login.submit', params, {
@@ -508,15 +505,6 @@ export class SourceGateway {
     };
   }
 
-  async readTransferredSourceEvidence(sourceIds: string[], admitted: () => boolean):
-    Promise<Map<string, StoredSourceTransferEvidence>> {
-    const active = (): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner) && admitted();
-    if (sourceIds.length === 0 || !active()) return new Map<string, StoredSourceTransferEvidence>();
-    const result = await this.runtimeOwner.request('source.list', {}, { canDispatch: active, canContinue: active });
-    if (!active()) return new Map<string, StoredSourceTransferEvidence>();
-    return storedSourceTransferEvidence(result.data['sources'], new Set(sourceIds));
-  }
-
   /**
    * Persist an edited raw source through the existing Core import command.
    * Primary-key migration is intentionally fail-closed: deleting the old id
@@ -528,7 +516,7 @@ export class SourceGateway {
    * while local parse/identity rejection remains undispatched. The
    * read-only source.list reconciliation belongs to SourceToolsOrchestrator.
    */
-  async saveEditableSource(sourceId: string, text: string, identifyOriginal?: (operationId: string) => void): Promise<void> {
+  async saveEditableSource(sourceId: string, text: string, identifyOriginal?: (operationId: string) => void, current: () => boolean = (): boolean => true): Promise<void> {
     let value: unknown;
     try {
       value = JSON.parse(text) as unknown;
@@ -548,14 +536,14 @@ export class SourceGateway {
       expectedVersion === undefined || !/^[0-9a-f]{64}$/.test(expectedVersion)) {
       throw new Error('当前版本无法校验书源版本，草稿已保留，请更新应用后重试');
     }
-    const currentDefinition = await this.readSourceDefinition(sourceId);
+    const currentDefinition = await this.readSourceDefinition(sourceId, current);
     if (currentDefinition === undefined || currentDefinition.identity !== baseline) {
       throw new Error('书源已被修改或删除；草稿保留，请重新读取后核对');
     }
     // This early read gives an undispatched conflict. The frozen editor-open
     // SHA is also checked by Core inside the actual original write transaction.
     const document = JSON.stringify(bookSource);
-    const summary = await this.importOriginalSourceDocument(document, (): boolean => true,
+    const summary = await this.importOriginalSourceDocument(document, current,
       identifyOriginal, { sourceId, expectedVersion });
     if (summary.failedCount > 0) {
       throw new Error(`source.import failed: ${summary.failures[0].message}`);
@@ -625,7 +613,7 @@ export class SourceGateway {
   }
 
   /** Delete sources in Core, then idempotently remove their Host sessions. */
-  async deleteSources(sourceIds: string[]): Promise<SourceDeleteOutcome> {
+  async deleteSources(sourceIds: string[], current?: () => boolean): Promise<SourceDeleteOutcome> {
     if (sourceIds.length === 0) {
       throw new Error('source.delete requires at least one sourceId');
     }
@@ -634,7 +622,7 @@ export class SourceGateway {
     let cookieCleanupFailures = 0;
     if (this.supportsOriginalSourceManagement()) {
       data = await RulesMutationOwner.forRuntime(this.runtimeOwner).run('删除书源',
-        (): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner), async (request, confirmed): Promise<JsonObject> => {
+        current ?? ((): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner)), async (request, confirmed): Promise<JsonObject> => {
           const event = await request('source.delete', params);
           this.qualifyOriginalSource('source.delete', params, event.data);
           confirmed();
@@ -648,7 +636,7 @@ export class SourceGateway {
         });
       if (this.originalMutationSnapshot()?.blocked && cookieCleanupFailures === 0) cookieCleanupFailures = 1;
     } else {
-      const result = await this.runtimeOwner.request('source.delete', params, { onDispatch: (): void => this.writeEvidence?.dispatched() });
+      const result = await this.runtimeOwner.request('source.delete', params, { canDispatch: current, onDispatch: (): void => this.writeEvidence?.dispatched() });
       data = result.data;
     }
     const deleted = data['deleted'];
