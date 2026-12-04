@@ -24,7 +24,7 @@ import { readerControlDirectorySnapshot } from './ReaderControlListPositioning';
 import {
   READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, READER_CONTROL_HOME_CHAPTER_ROW_HEIGHT,
   READER_CONTROL_HOME_PROGRESS_ROW_HEIGHT, READER_CONTROL_HOME_QUICK_ACTION_HEIGHT,
-  READER_CONTROL_HOME_SECTION_GAP, READER_CONTROL_TOP_BAR_HEIGHT, readerControlHeaderRole,
+  READER_CONTROL_HOME_SECTION_GAP, READER_CONTROL_TOP_BAR_HEIGHT,
   readerControlHeaderTitle, readerControlMotionBounds,
 } from './ReaderControlMotionGeometry';
 import { readerControlIsDirectSheet } from './ReaderControlHostSession';
@@ -147,10 +147,6 @@ export class ReaderControlPanelMinimumHost {
   private minimumModule(): ReaderControlContentModule {
     const location = this.view.facts().geometry.minimum.requestLocation ?? readerControlContentLocation(this.view.semanticSession());
     return location.level === 'secondary' ? location.module : 'home';
-  }
-
-  private minimumHeaderInter(module: ReaderControlContentModule): boolean {
-    return readerControlHeaderRole(module) === 'plainInter';
   }
 
   private minimumTitle(module: ReaderControlContentModule, tab: string): string {
@@ -367,11 +363,7 @@ export class ReaderControlPanelMinimumHost {
 
   onModuleMinimumFactsChanged(identity: string, facts: ReaderControlModuleFacts): void {
     if (!this.view.mounted() || identity !== this.view.facts().geometry.minimum.identity || facts.module !== this.minimumModule()) return;
-    const defaults = this.defaultMinimumFacts();
-    this.minimumOwnerFactsSignature = readerControlModuleFactsGeometryKey(defaults);
-    this.minimumOwnerFacts = defaults;
-    this.localMinimumFacts = facts;
-    this.publishMinimumMeasurer();
+    this.publishMinimumMeasurer(facts);
   }
 
   onMinimumIdentityChanged(): void {
@@ -408,18 +400,20 @@ export class ReaderControlPanelMinimumHost {
     this.publishSelectedPlaybackProfile();
   }
 
-  publishMinimumMeasurer(): void {
+  publishMinimumMeasurer(localFacts?: ReaderControlModuleFacts): void {
     const geometry = this.view.facts().geometry;
     const identity = geometry.minimum.identity;
-    if (!this.view.mounted() || !this.minimumFontsReady || identity.length === 0) return;
+    if (!this.view.mounted() || identity.length === 0 || (!this.minimumFontsReady && localFacts === undefined)) return;
     const module = this.minimumModule();
     const defaults = this.defaultMinimumFacts();
     const ownerSignature = readerControlModuleFactsGeometryKey(defaults);
-    if (ownerSignature !== this.minimumOwnerFactsSignature || !readerControlModuleFactsDisplayEqual(defaults, this.minimumOwnerFacts)) {
-      this.localMinimumFacts = undefined;
+    if (localFacts !== undefined || ownerSignature !== this.minimumOwnerFactsSignature ||
+      !readerControlModuleFactsDisplayEqual(defaults, this.minimumOwnerFacts)) {
+      this.localMinimumFacts = localFacts;
       this.minimumOwnerFactsSignature = ownerSignature;
       this.minimumOwnerFacts = defaults;
     }
+    if (!this.minimumFontsReady) return;
     const facts = this.localMinimumFacts ?? defaults;
     const document = this.view.facts().document;
     const signature = JSON.stringify([identity, geometry.minimum.environmentKey, document.chapterTitle,
@@ -474,7 +468,7 @@ export class ReaderControlPanelMinimumHost {
     const availableWithTopBar = this.view.facts().geometry.layout.fullPanelHeight + this.view.facts().geometry.layout.fullPanelTop -
       Math.max(READER_FULL_PANEL_TOP, this.view.facts().geometry.layout.topBarTop + topBarHeight + 8);
     const location = this.view.facts().geometry.minimum.requestLocation ?? readerControlContentLocation(this.view.semanticSession());
-    const measured = measureReaderControlMinimum({ context: this.view.uiContext(), headerInter: this.minimumHeaderInter(module),
+    const measured = measureReaderControlMinimum({ context: this.view.uiContext(),
       title: this.minimumTitle(module, location.directoryTab), identity: this.view.facts().geometry.minimum.identity, metricsRevision: this.view.facts().geometry.minimum.metricsRevision,
       topBarHeightVp: topBarHeight, availableWithTopBarHeightVp: availableWithTopBar,
       moduleFacts: facts,

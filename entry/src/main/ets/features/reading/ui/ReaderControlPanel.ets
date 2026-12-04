@@ -140,83 +140,64 @@ export struct ReaderControlPanel {
   };
   private readonly minimumHost = new ReaderControlPanelMinimumHost(this.minimumView);
 
-  private readonly moduleScene = new ReaderControlPanelModuleScene(
-    (): ReaderControlPanelFacts => this.currentFacts(),
-    (): ReaderControlIntentHandler => this.onIntent,
-    {
-      location: (): ReaderControlLocation => this.motion.baseContentLocation(),
-      frame: (): ReaderControlMotionFrame => this.motion.baseLayoutFrame(),
-      expanded: (): boolean => this.minimumHost.baseLayout().isExpanded(),
-      width: (): number => this.motion.baseLayoutFrame().content.width,
-      height: (): number => this.motion.baseContentEditingHeight(),
-      progress: (): number => this.motion.baseLayoutFrame().progress,
-      endpointHeight: (full: boolean): number => this.motion.baseContentEndpointHeight(full),
-    },
-    {
-      identity: (): string => this.minimumHost.baseMinimumIdentity(),
-      key: (): string => this.minimumHost.baseMinimumKey(),
-      prepared: (): ReaderControlPreparedModuleProfile | undefined => this.minimumHost.basePreparedMinimum(),
-      factsChanged: (identity: string, facts: ReaderControlModuleFacts): void => this.minimumHost.onModuleMinimumFactsChanged(identity, facts),
-    },
-    {
-      active: (module: string): boolean => !this.motion.directSheetVisible() && this.motion.secondaryModuleInputEnabled(module),
-      editorCurrent: (module: 'search' | 'directory' | 'tts'): boolean => !this.motion.directSheetVisible() && this.motion.moduleEditorInputEnabled(module),
-      temporaryLayer: (module: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) => this.motion.moduleTemporaryLayerHandler(module),
-      editingHost: (): ReaderEditingVisibility => this.motion.editingVisibility(),
-      listSessionKey: (): string => this.listSessionKey(),
-      canStepChapter: (delta: number): boolean => this.quickHome.canStepChapter(delta),
-      requestHome: (): void => this.motion.requestPage('home', 'module-back'),
-      directoryTab: (tab: string): void => this.motion.requestDirectoryTab(tab),
-      expandReplace: (): void => this.motion.expandReplace(),
-      fontReorder: (active: boolean): void => this.motion.setAppearanceFontReorderActivity(active),
-      mounted: (): boolean => this.motion.mounted(),
-      visualEpoch: (): number => this.motion.visualState().epoch,
-    },
-    {
-      visible: (kind: ReaderSessionMorphSourceKind): void => this.motion.onLaunchSourceVisible(kind),
-      measured: (kind: ReaderSessionMorphSourceKind, left: number, top: number, width: number, height: number): void =>
-        this.motion.reportSessionMorphSource(kind, left, top, width, height),
-    },
-  );
+  private readonly moduleScene = this.createModuleScene(false);
+  private readonly directSheetModuleScene = this.createModuleScene(true);
 
-  private readonly directSheetModuleScene = new ReaderControlPanelModuleScene(
-    (): ReaderControlPanelFacts => this.currentFacts(),
-    (): ReaderControlIntentHandler => this.onIntent,
-    {
-      location: (): ReaderControlLocation => this.motion.contentLocation(),
-      frame: (): ReaderControlMotionFrame => this.motion.directSheetLayoutFrame(),
-      expanded: (): boolean => this.minimumHost.directSheetLayout().isExpanded(),
-      width: (): number => this.motion.directSheetLayoutFrame().content.width,
-      height: (): number => this.motion.directSheetContentEditingHeight(),
-      progress: (): number => 1,
-      endpointHeight: (_full: boolean): number => this.motion.directSheetContentEndpointHeight(),
-    },
-    {
-      identity: (): string => this.minimumHost.currentMinimumIdentity(),
-      key: (): string => this.minimumHost.currentMinimumKey(),
-      prepared: (): ReaderControlPreparedModuleProfile | undefined => this.minimumHost.preparedMinimum(),
-      factsChanged: (identity: string, facts: ReaderControlModuleFacts): void => this.minimumHost.onModuleMinimumFactsChanged(identity, facts),
-    },
-    {
-      active: (module: string): boolean => this.motion.directSheetVisible() && this.motion.secondaryModuleInputEnabled(module),
-      editorCurrent: (module: 'search' | 'directory' | 'tts'): boolean => this.motion.directSheetVisible() && this.motion.moduleEditorInputEnabled(module),
-      temporaryLayer: (module: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) => this.motion.moduleTemporaryLayerHandler(module),
-      editingHost: (): ReaderEditingVisibility => this.motion.editingVisibility(),
-      listSessionKey: (): string => this.listSessionKey(),
-      canStepChapter: (delta: number): boolean => this.quickHome.canStepChapter(delta),
-      requestHome: (): void => this.motion.requestPage('home', 'module-back'),
-      directoryTab: (tab: string): void => this.motion.requestDirectoryTab(tab),
-      expandReplace: (): void => this.motion.expandReplace(),
-      fontReorder: (active: boolean): void => this.motion.setAppearanceFontReorderActivity(active),
-      mounted: (): boolean => this.motion.mounted(),
-      visualEpoch: (): number => this.motion.visualState().epoch,
-    },
-    {
-      visible: (kind: ReaderSessionMorphSourceKind): void => this.motion.onLaunchSourceVisible(kind),
-      measured: (kind: ReaderSessionMorphSourceKind, left: number, top: number, width: number, height: number): void =>
-        this.motion.reportSessionMorphSource(kind, left, top, width, height),
-    },
-  );
+  private createModuleScene(direct: boolean): ReaderControlPanelModuleScene {
+    const panelFrame = (): ReaderControlMotionFrame => this.surfaceFrame(direct);
+    const activeSurface = (): boolean => this.motion.directSheetVisible() === direct;
+    return new ReaderControlPanelModuleScene(
+      (): ReaderControlPanelFacts => this.currentFacts(),
+      (): ReaderControlIntentHandler => this.onIntent,
+      {
+        location: (): ReaderControlLocation => this.surfaceLocation(direct),
+        frame: panelFrame,
+        expanded: (): boolean => this.surfaceLayout(direct).isExpanded(),
+        width: (): number => panelFrame().content.width,
+        height: (): number => direct ? this.motion.directSheetContentEditingHeight() : this.motion.baseContentEditingHeight(),
+        progress: (): number => direct ? 1 : panelFrame().progress,
+      },
+      {
+        identity: (): string => direct ? this.minimumHost.currentMinimumIdentity() : this.minimumHost.baseMinimumIdentity(),
+        key: (): string => direct ? this.minimumHost.currentMinimumKey() : this.minimumHost.baseMinimumKey(),
+        prepared: (): ReaderControlPreparedModuleProfile | undefined => direct ? this.minimumHost.preparedMinimum() :
+          this.minimumHost.basePreparedMinimum(),
+        factsChanged: (identity: string, facts: ReaderControlModuleFacts): void => this.minimumHost.onModuleMinimumFactsChanged(identity, facts),
+      },
+      {
+        active: (module: string): boolean => activeSurface() && this.motion.secondaryModuleInputEnabled(module),
+        editorCurrent: (module: 'search' | 'directory' | 'tts'): boolean => activeSurface() && this.motion.moduleEditorInputEnabled(module),
+        temporaryLayer: (module: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) =>
+          this.motion.moduleTemporaryLayerHandler(module),
+        editingHost: (): ReaderEditingVisibility => this.motion.editingVisibility(),
+        listSessionKey: (): string => this.listSessionKey(),
+        canStepChapter: (delta: number): boolean => this.quickHome.canStepChapter(delta),
+        requestHome: (): void => this.motion.requestPage('home', 'module-back'),
+        directoryTab: (tab: string): void => this.motion.requestDirectoryTab(tab),
+        expandReplace: (): void => this.motion.expandReplace(),
+        fontReorder: (active: boolean): void => this.motion.setAppearanceFontReorderActivity(active),
+        mounted: (): boolean => this.motion.mounted(),
+        visualEpoch: (): number => this.motion.visualState().epoch,
+      },
+      {
+        visible: (kind: ReaderSessionMorphSourceKind): void => this.motion.onLaunchSourceVisible(kind),
+        measured: (kind: ReaderSessionMorphSourceKind, left: number, top: number, width: number, height: number): void =>
+          this.motion.reportSessionMorphSource(kind, left, top, width, height),
+      },
+    );
+  }
+
+  private surfaceLayout(direct: boolean): ReaderControlLayoutSnapshot {
+    return direct ? this.minimumHost.directSheetLayout() : this.minimumHost.baseLayout();
+  }
+
+  private surfaceFrame(direct: boolean): ReaderControlMotionFrame {
+    return direct ? this.motion.directSheetLayoutFrame() : this.motion.baseLayoutFrame();
+  }
+
+  private surfaceLocation(direct: boolean): ReaderControlLocation {
+    return direct ? this.motion.contentLocation() : this.motion.baseContentLocation();
+  }
 
   @State private topBarPaint: ReaderControlTopBarPaint = new ReaderControlTopBarPaint();
   @State private quickHomePaint: ReaderControlQuickHomePaint = new ReaderControlQuickHomePaint();
@@ -283,35 +264,27 @@ export struct ReaderControlPanel {
     },
   });
 
-  private readonly headerScene = new ReaderControlHeaderScene({
-    layout: (): ReaderControlLayoutSnapshot => this.minimumHost.baseLayout(),
-    frame: (): ReaderControlMotionFrame => this.motion.baseLayoutFrame(),
-    location: (): ReaderControlLocation => this.motion.baseContentLocation(),
-    headerPaint: (): ReaderControlHeaderPaintProfile | undefined => this.minimumHost.baseSelectedMinimumProfile()?.headerPaint,
-    scheme: (): string => this.appScheme,
-    frostedInner: (): boolean => this.surfaceMaterial('controlPanel').frosted,
-    surfaceHeight: (): number => this.motion.basePanelHeight(), directSheetVisible: (): boolean => false,
-    directSheetClosing: (): boolean => false,
-    actionInputEnabled: (): boolean => !this.motion.directSheetVisible() && this.motion.controlActionInputEnabled(),
-  }, {
-    guard: (action: () => void): (() => void) => this.motion.controlActionHandler(action),
-    collapse: (): void => this.motion.collapseControl(),
-  });
+  private readonly headerScene = this.createHeaderScene(false);
+  private readonly directSheetHeaderScene = this.createHeaderScene(true);
 
-  private readonly directSheetHeaderScene = new ReaderControlHeaderScene({
-    layout: (): ReaderControlLayoutSnapshot => this.minimumHost.directSheetLayout(),
-    frame: (): ReaderControlMotionFrame => this.motion.directSheetLayoutFrame(),
-    location: (): ReaderControlLocation => this.motion.contentLocation(),
-    headerPaint: (): ReaderControlHeaderPaintProfile | undefined => this.minimumHost.selectedMinimumProfile()?.headerPaint,
-    scheme: (): string => this.appScheme,
-    frostedInner: (): boolean => false,
-    surfaceHeight: (): number => this.motion.directSheetHeight(), directSheetVisible: (): boolean => this.motion.directSheetVisible(),
-    directSheetClosing: (): boolean => this.motionPaint.directSheetClosing,
-    actionInputEnabled: (): boolean => this.motion.controlActionInputEnabled(),
-  }, {
-    guard: (action: () => void): (() => void) => this.motion.controlActionHandler(action),
-    collapse: (): void => this.motion.collapseControl(),
-  });
+  private createHeaderScene(direct: boolean): ReaderControlHeaderScene {
+    return new ReaderControlHeaderScene({
+      layout: (): ReaderControlLayoutSnapshot => this.surfaceLayout(direct),
+      frame: (): ReaderControlMotionFrame => this.surfaceFrame(direct),
+      location: (): ReaderControlLocation => this.surfaceLocation(direct),
+      headerPaint: (): ReaderControlHeaderPaintProfile | undefined => direct ? this.minimumHost.selectedMinimumProfile()?.headerPaint :
+        this.minimumHost.baseSelectedMinimumProfile()?.headerPaint,
+      scheme: (): string => this.appScheme,
+      frostedInner: (): boolean => !direct && this.surfaceMaterial('controlPanel').frosted,
+      surfaceHeight: (): number => direct ? this.motion.directSheetHeight() : this.motion.basePanelHeight(),
+      directSheetVisible: (): boolean => direct && this.motion.directSheetVisible(),
+      directSheetClosing: (): boolean => direct && this.motionPaint.directSheetClosing,
+      actionInputEnabled: (): boolean => (direct || !this.motion.directSheetVisible()) && this.motion.controlActionInputEnabled(),
+    }, {
+      guard: (action: () => void): (() => void) => this.motion.controlActionHandler(action),
+      collapse: (): void => this.motion.collapseControl(),
+    });
+  }
 
   @Builder
   private controlTopBarLeading() { ReaderControlTopBarBack({ owner: this.topBarOwner }); }

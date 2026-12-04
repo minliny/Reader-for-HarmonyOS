@@ -33,7 +33,6 @@ export interface ReaderControlPanelModuleGeometry {
   readonly width: () => number;
   readonly height: () => number;
   readonly progress: () => number;
-  readonly endpointHeight: (full: boolean) => number;
 }
 
 export interface ReaderControlPanelModuleMinimum {
@@ -199,7 +198,7 @@ function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    fullContentHeight: $$.scene.geometry.endpointHeight(true), quickContentHeight: $$.scene.geometry.endpointHeight(false),
+    fullContentHeight: $$.scene.geometry.frame().content.height, quickContentHeight: $$.scene.geometry.frame().content.height,
     motionProgress: $$.scene.geometry.progress(),
     availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),
@@ -279,7 +278,7 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => $$.scene.launch.visible(kind),
     dismissTemporaryRevision: $$.scene.facts().geometry.temporary.dismissRevision,
     onTemporaryLayerChange: $$.scene.input.temporaryLayer('tts'),
-    fullViewportHeight: $$.scene.geometry.endpointHeight(true),
+    fullViewportHeight: $$.scene.geometry.frame().content.height,
     motionProgress: $$.scene.geometry.progress(),
     form: $$.scene.geometry.location().form,
     expandedLayout: $$.scene.geometry.expanded(),
@@ -355,7 +354,7 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
       $$.scene.dispatch({ kind: 'launchSourceRetired', generation, actorId });
     },
     onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => $$.scene.launch.visible(kind),
-    fullViewportHeight: $$.scene.geometry.endpointHeight(true),
+    fullViewportHeight: $$.scene.geometry.frame().content.height,
     expandedLayout: $$.scene.geometry.expanded(), motionProgress: $$.scene.geometry.progress(),
     form: $$.scene.geometry.location().form,
     availableWidth: $$.scene.geometry.width(),
@@ -396,7 +395,7 @@ function ReaderControlModuleReplace($$: ReaderControlPanelModuleProps) {
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
     preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    fullContentHeight: $$.scene.geometry.endpointHeight(true), quickContentHeight: $$.scene.geometry.endpointHeight(false),
+    fullContentHeight: $$.scene.geometry.frame().content.height, quickContentHeight: $$.scene.geometry.frame().content.height,
     state: $$.scene.facts().document.replace, motionProgress: $$.scene.geometry.progress(),
     availableWidth: $$.scene.geometry.width(), availableHeight: $$.scene.geometry.height(),
     interactionEnabled: $$.scene.input.active('replace'),

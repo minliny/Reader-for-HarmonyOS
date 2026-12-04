@@ -224,7 +224,6 @@ export interface ReaderControlMeasuredProfile {
 export interface ReaderControlMinimumMeasurementInput {
   context: UIContext;
   moduleFacts: ReaderControlModuleFacts;
-  headerInter: boolean;
   title: string;
   identity: string;
   metricsRevision: number;

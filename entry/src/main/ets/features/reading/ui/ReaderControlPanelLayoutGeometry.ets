@@ -56,10 +56,7 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   baseLayoutFrame(): ReaderControlMotionFrame {
-    const launch = this.panel.facts().launch.sample;
-    if (launch !== undefined && (this.panel.facts().launch.ownsControls || this.panel.facts().launch.recovering)) {
-      return this.frame();
-    }
+    if (this.launchPresented()) return this.host.launchFrame();
     const layout = this.panel.minimum.baseLayout();
     const expansion = this.directSheetVisible() ? 0 : this.panel.paint().visualExpansionProgress;
     const island = this.host.baseContentLocation().level === 'secondary' ? 'module' : 'home';
@@ -69,12 +66,9 @@ export class ReaderControlPanelLayoutGeometry {
       layout.contentBudget, island, this.panel.facts().geometry.reduceMotion);
   }
 
-  directSheetWidth(): number {
-    return this.panel.minimum.directSheetLayout().fullPanelWidth;
-  }
+  directSheetHeight(): number { return this.sheetHeight(this.panel.minimum.directSheetLayout()); }
 
-  directSheetHeight(): number {
-    const layout = this.panel.minimum.directSheetLayout();
+  private sheetHeight(layout: ReaderControlLayoutSnapshot): number {
     const safeTop = readerVisualSafeTop(readerWindowMetrics());
     return layout.isExpanded() ? Math.max(0, layout.viewportHeight - this.directSheetBottom() - Math.max(12, safeTop)) :
       Math.min(layout.viewportHeight * .78, Math.max(0, layout.viewportHeight - safeTop));
@@ -98,8 +92,7 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   directSheetVisible(): boolean {
-    return this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet &&
-      (this.panel.paint().visualVisibilityProgress > 0 || this.panel.paint().controlPresented);
+    return this.sheetPresentation() && (this.panel.paint().visualVisibilityProgress > 0 || this.panel.paint().controlPresented);
   }
 
   directSheetLayoutFrame(): ReaderControlMotionFrame {
@@ -111,44 +104,37 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   layoutFrame(): ReaderControlMotionFrame {
-    const launch = this.panel.facts().launch.sample;
-    if (launch !== undefined && (this.panel.facts().launch.ownsControls || this.panel.facts().launch.recovering)) {
-      return this.frame();
-    }
-    if (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet) {
-      const layout = this.panel.minimum.layout();
-      const height = this.controlPanelHeight();
-      return this.motionFrameCache.sample(1, 1, layout.fullPanelWidth, height,
-        this.directSheetBottom(), this.controlQuickHeight(), 0, this.directSheetBudget(layout, height),
-        'legacy', this.panel.facts().geometry.reduceMotion);
-    }
-    if (this.host.nativeMotionActive() || !this.panel.paint().controlPresented) {
-      return this.motionFrameCache.sample(1, this.panel.paint().visualExpansionProgress,
-        this.panel.minimum.layout().fullPanelWidth, this.controlPanelHeight(), this.panel.minimum.layout().dockBottomGap,
-        this.controlQuickHeight(), this.panel.paint().motionOffsetY, this.panel.minimum.layout().contentBudget,
-        this.host.contentLocation().level === 'secondary' ? 'module' : 'home',
-        this.panel.facts().geometry.reduceMotion);
-    }
-    return this.frame();
+    const measureOpenEndpoint = this.sheetPresentation() || this.host.nativeMotionActive() || !this.panel.paint().controlPresented;
+    return this.activeFrame(measureOpenEndpoint ? 1 : this.panel.paint().visualVisibilityProgress);
   }
 
   frame(): ReaderControlMotionFrame {
-    const launch = this.panel.facts().launch.sample;
-    if (launch !== undefined && (this.panel.facts().launch.ownsControls || this.panel.facts().launch.recovering)) {
-      return this.host.launchFrame();
+    return this.activeFrame(this.panel.paint().visualVisibilityProgress);
+  }
+
+  private sheetPresentation(): boolean {
+    return this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet;
+  }
+
+  private activeFrame(visibility: number): ReaderControlMotionFrame {
+    if (this.launchPresented()) return this.host.launchFrame();
+    const layout = this.panel.minimum.layout();
+    const paint = this.panel.paint();
+    const height = this.controlPanelHeight();
+    const quickHeight = this.controlQuickHeight();
+    const reduceMotion = this.panel.facts().geometry.reduceMotion;
+    if (this.sheetPresentation()) {
+      return this.motionFrameCache.sample(visibility, 1, layout.fullPanelWidth, height,
+        this.directSheetBottom(), quickHeight, 0, this.directSheetBudget(layout, height), 'legacy', reduceMotion);
     }
-    if (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet) {
-      const layout = this.panel.minimum.layout();
-      const height = this.controlPanelHeight();
-      return this.motionFrameCache.sample(this.panel.paint().visualVisibilityProgress, 1, layout.fullPanelWidth, height,
-        this.directSheetBottom(), this.controlQuickHeight(), 0, this.directSheetBudget(layout, height),
-        'legacy', this.panel.facts().geometry.reduceMotion);
-    }
-    return this.motionFrameCache.sample(this.panel.paint().visualVisibilityProgress, this.panel.paint().visualExpansionProgress,
-      this.panel.minimum.layout().fullPanelWidth, this.controlPanelHeight(), this.panel.minimum.layout().dockBottomGap,
-      this.controlQuickHeight(), this.panel.paint().motionOffsetY, this.panel.minimum.layout().contentBudget,
-      this.host.contentLocation().level === 'secondary' ? 'module' : 'home',
-      this.panel.facts().geometry.reduceMotion);
+    const island = this.host.contentLocation().level === 'secondary' ? 'module' : 'home';
+    return this.motionFrameCache.sample(visibility, paint.visualExpansionProgress, layout.fullPanelWidth,
+      height, layout.dockBottomGap, quickHeight, paint.motionOffsetY, layout.contentBudget, island, reduceMotion);
+  }
+
+  private launchPresented(): boolean {
+    const launch = this.panel.facts().launch;
+    return launch.sample !== undefined && (launch.ownsControls || launch.recovering);
   }
 
   private directSheetBudget(layout: ReaderControlLayoutSnapshot, height: number): ReaderControlContentBudget | undefined {
@@ -174,13 +160,8 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   controlPanelHeight(): number {
-    if (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet) {
-      const layout = this.panel.minimum.layout();
-      const safeTop = readerVisualSafeTop(readerWindowMetrics());
-      return layout.isExpanded() ? Math.max(0, layout.viewportHeight - this.directSheetBottom() - Math.max(12, safeTop)) :
-        Math.min(layout.viewportHeight * .78, Math.max(0, layout.viewportHeight - safeTop));
-    }
-    return readerControlIslandHeight(this.panel.minimum.layout().fullPanelHeight);
+    const layout = this.panel.minimum.layout();
+    return this.sheetPresentation() ? this.sheetHeight(layout) : readerControlIslandHeight(layout.fullPanelHeight);
   }
 
   controlQuickHeight(): number {
@@ -198,17 +179,9 @@ export class ReaderControlPanelLayoutGeometry {
     return Math.min(Math.max(0, this.controlPanelHeight()), authored);
   }
 
-  contentEndpointHeight(_full: boolean): number { return this.frame().content.height; }
-
-  baseContentEndpointHeight(_full: boolean): number { return this.baseLayoutFrame().content.height; }
-
-  directSheetContentEndpointHeight(): number {
-    return this.directSheetLayoutFrame().content.height;
-  }
-
   dockLeft(): number {
     const layout = this.panel.minimum.layout();
-    if (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet && layout.isExpanded()) {
+    if (this.sheetPresentation() && layout.isExpanded()) {
       return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
     }
     return readerControlDockLeft(layout.viewportWidth, layout.fullPanelWidth, layout.fullPanelLeftGap,
@@ -216,8 +189,7 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   dockTop(): number {
-    const bottom = this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet ?
-      this.directSheetBottom() : this.panel.minimum.layout().dockBottomGap;
+    const bottom = this.sheetPresentation() ? this.directSheetBottom() : this.panel.minimum.layout().dockBottomGap;
     return this.panel.minimum.layout().viewportHeight - bottom - this.controlPanelHeight();
   }
 
@@ -233,27 +205,18 @@ export class ReaderControlPanelLayoutGeometry {
     return this.directSheetTop() + (this.directSheetVisible() ? this.panel.environment.editingOffset() : 0);
   }
 
-  contentEditingHeight(): number {
-    const frame = this.frame();
-    const host = new ReaderRectVp(this.host.rootScreenX() + this.dockLeft() + frame.content.x,
-      this.host.rootScreenY() + this.presentedDockTop() + frame.dock.translateY + frame.content.y,
-      frame.content.width, frame.content.height);
-    return readerKeyboardViewport(readerWindowMetrics(), host).rect.height;
-  }
-
   baseContentEditingHeight(): number {
-    const frame = this.baseLayoutFrame();
-    const host = new ReaderRectVp(this.host.rootScreenX() + this.baseDockLeft() + frame.content.x,
-      this.host.rootScreenY() + this.basePresentedDockTop() + this.panel.paint().dockTranslateY + frame.content.y,
-      frame.content.width, frame.content.height);
-    return readerKeyboardViewport(readerWindowMetrics(), host).rect.height;
+    return this.contentEditingHeight(this.baseLayoutFrame(), this.baseDockLeft(), this.basePresentedDockTop(),
+      this.panel.paint().dockTranslateY);
   }
 
   directSheetContentEditingHeight(): number {
-    const frame = this.directSheetLayoutFrame();
-    const host = new ReaderRectVp(this.host.rootScreenX() + this.directSheetLeft() + frame.content.x,
-      this.host.rootScreenY() + this.directSheetPresentedTop() + frame.content.y,
-      frame.content.width, frame.content.height);
+    return this.contentEditingHeight(this.directSheetLayoutFrame(), this.directSheetLeft(), this.directSheetPresentedTop(), 0);
+  }
+
+  private contentEditingHeight(frame: ReaderControlMotionFrame, left: number, top: number, translateY: number): number {
+    const host = new ReaderRectVp(this.host.rootScreenX() + left + frame.content.x,
+      this.host.rootScreenY() + top + translateY + frame.content.y, frame.content.width, frame.content.height);
     return readerKeyboardViewport(readerWindowMetrics(), host).rect.height;
   }
 
