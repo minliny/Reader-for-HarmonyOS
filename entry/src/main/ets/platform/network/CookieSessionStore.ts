@@ -1,5 +1,4 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import asset from '@ohos.security.asset';
 import url from '@ohos.url';
 import util from '@ohos.util';
 import type { JsonObject } from '@reader/core-harmony';
@@ -10,25 +9,24 @@ import {
   isInteractiveCookieDomainScope,
   normalizeCookieHost,
 } from './CookieSecurityPolicy';
-import { CookiePersistenceQueue } from './CookiePersistenceQueue';
+import {
+  migrateLegacyAssetStoreCookies,
+  type CookieMigrationMarkerStore,
+  type LegacyStoredCookie,
+} from './CookieLegacyAssetMigration';
 import { errorMessageOf } from '../../common/ErrorMessage';
-import { READER_PUBLIC_FIXTURE_IDS, type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
+import {
+  READER_PUBLIC_FIXTURE_IDS,
+  type ReaderPublicFixtureId,
+  type ReaderPublicFixtureScope,
+} from '../../common/diagnostics/ReaderPublicFixtureScope';
 
 const LOG_DOMAIN = 0x5244;
 const LOG_TAG = 'Reader';
-const ASSET_ALIAS = 'reader.cookie.sessions.v1';
-const ASSET_PENDING_ALIAS = 'reader.cookie.sessions.pending.v2';
-const ASSET_CHUNK_ALIAS_PREFIX = 'reader.cookie.sessions.v1#';
-// Platform hard limit: a single AssetStore SECRET value holds at most 1024
-// bytes, so the jar is striped across chunk records instead of one record.
-const ASSET_SECRET_CHUNK_BYTES = 1024;
-const FORMAT_VERSION = 1;
 const MAX_SESSION_ID_LENGTH = 2048;
 const MAX_PERSISTED_COOKIES = 4096;
-const MAX_PERSISTED_BYTES = 512 * 1024;
-const MAX_PERSISTED_CHUNKS = MAX_PERSISTED_BYTES / ASSET_SECRET_CHUNK_BYTES;
-// Session cookies never enter AssetStore, so durable quotas alone cannot
-// protect the in-memory jar from repeated unique Set-Cookie/cookie.set calls.
+// Session cookies never enter SQLite, so in-memory quotas protect the jar
+// from repeated unique Set-Cookie/cookie.set calls.
 const MAX_COOKIE_NAME_LENGTH = 256;
 const MAX_COOKIE_VALUE_LENGTH = 4096;
 const MAX_COOKIE_PATH_LENGTH = 4096;
@@ -38,36 +36,13 @@ const MAX_TOTAL_COOKIES = MAX_PERSISTED_COOKIES;
 const MAX_TOTAL_COOKIE_BYTES = 1024 * 1024;
 
 type SameSiteValue = 'Strict' | 'Lax' | 'None' | null;
+type StoredCookie = LegacyStoredCookie;
 
-type StoredCookie = {
-  sessionId: string;
-  name: string;
-  value: string;
-  domain: string;
-  path: string;
-  expiresAtMs: number | null;
-  secure: boolean;
-  httpOnly: boolean;
-  sameSite: SameSiteValue;
-  hostOnly: boolean;
-  createdAt: number;
-};
-
-type PersistedCookieEnvelope = {
-  formatVersion: number;
-  cookies: StoredCookie[];
-};
-
-type PersistedChunkHeader = {
-  formatVersion: number;
-  chunkCount: number;
-  generation?: string;
-};
-
-type CookieWriteTransaction = {
-  next: PersistedChunkHeader;
-  previous: PersistedChunkHeader | null;
-};
+export interface CookieAuxBackend {
+  request(method: string, params: JsonObject, options?: { timeoutMs?: number }): Promise<{ data: JsonObject }>;
+  hasMigrationMarker?: () => Promise<boolean>;
+  writeMigrationMarker?: () => Promise<void>;
+}
 
 export type ArkWebCookieSeed = {
   name: string;
@@ -90,18 +65,14 @@ export type ArkWebObservedCookie = {
 };
 
 /**
- * Host-owned cookie/session boundary shared by HTTP and the later ArkWeb
- * executor. Core supplies only an opaque session id; ArkUI never sees or
- * persists credential plaintext.
+ * Host-owned cookie/session boundary shared by HTTP and the ArkWeb executor.
+ * Core supplies only an opaque session id; ArkUI never sees or persists
+ * credential plaintext.
  *
- * Session cookies stay in memory. Cookies with Expires/Max-Age are stored in
- * AssetStore, encrypted by the platform and removed with the application. The
- * platform caps each SECRET at 1024 bytes. Versioned chunks and a single
- * commit record keep interrupted writes from mixing generations; a journal
- * recovers abandoned chunks. HTTP persistence may degrade, but explicit
- * credential clearing resolves only after its empty state is committed.
- * `Tag.IS_PERSISTENT` is deliberately not used: that tag means surviving an
- * uninstall and would be wrong for source credentials.
+ * Session cookies (without Expires/Max-Age) stay in memory. Persistent
+ * cookies are stored encrypted in Core `device_aux.db` via `aux.cookie.*`
+ * using a single AssetStore-backed AES-256-GCM master key, with one-time
+ * lossless migration from legacy chunked AssetStore jars.
  */
 export class CookieSessionStore {
   static readonly instance: CookieSessionStore = new CookieSessionStore();
@@ -110,16 +81,11 @@ export class CookieSessionStore {
   private readonly cookies: StoredCookie[] = [];
   private readonly cookiesBySession: Map<string, StoredCookie[]> = new Map();
   private totalCookieBytes: number = 0;
-  private loadPromise: Promise<void> | null = null;
-  private persistDebounceTimer: number = -1;
-  private readonly writes = new CookiePersistenceQueue(
-    (): Promise<void> => this.persist(),
-    (): void => hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store persistence failed'),
-  );
+  private auxBackend: CookieAuxBackend | undefined = undefined;
+  private auxMigrationPromise: Promise<void> | null = null;
+  private auxMigrationBackend: CookieAuxBackend | undefined = undefined;
+  private auxWriteQueue: Promise<void> = Promise.resolve();
   private creationSequence: number = Date.now();
-  private persistedChunkCount: number = 0;
-  private persistedGeneration: string | undefined = undefined;
-  private generationSequence: number = 0;
   private readonly sessionGenerations: Map<string, number> = new Map();
 
   static configurePublicFixture(fixture?: ReaderPublicFixtureScope): void {
@@ -134,26 +100,122 @@ export class CookieSessionStore {
     CookieSessionStore.assetScope = scope;
   }
 
+  attachAuxBackend(backend: CookieAuxBackend): void {
+    this.auxBackend = backend;
+    this.auxMigrationPromise = null;
+    this.auxMigrationBackend = undefined;
+  }
+
+  detachAuxBackend(backend?: CookieAuxBackend): void {
+    if (backend !== undefined && this.auxBackend !== backend) {
+      return;
+    }
+    this.auxBackend = undefined;
+    this.auxMigrationPromise = null;
+    this.auxMigrationBackend = undefined;
+  }
+
+  async ensureAuxReady(): Promise<void> {
+    const backend = this.auxBackend;
+    if (backend === undefined) {
+      return;
+    }
+    if (this.auxMigrationPromise !== null && this.auxMigrationBackend === backend) {
+      return this.auxMigrationPromise;
+    }
+    if (CookieSessionStore.assetScope === undefined) {
+      CookieSessionStore.assetScope = null;
+    }
+    const scope = CookieSessionStore.assetScope;
+    const markers: CookieMigrationMarkerStore = {
+      hasMarker: backend.hasMigrationMarker,
+      writeMarker: backend.writeMigrationMarker,
+    };
+    const migrationTask = this.enqueueAuxWrite(async (): Promise<void> => {
+      await migrateLegacyAssetStoreCookies(
+        scope,
+        markers,
+        (candidate: unknown): candidate is StoredCookie => this.isStoredCookie(candidate),
+        async (cookies: JsonObject[], nowMs: number): Promise<void> => {
+          if (cookies.length === 0) {
+            return;
+          }
+          await backend.request('aux.cookie.upsertBatch', { cookies, nowMs });
+        },
+      );
+      // Flush any persistent cookies created in memory prior to backend attach.
+      const preAttachPersistent: JsonObject[] = [];
+      const now = Date.now();
+      for (let index = this.cookies.length - 1; index >= 0; index -= 1) {
+        const item = this.cookies[index];
+        if (item.expiresAtMs !== null && item.expiresAtMs > now) {
+          preAttachPersistent.push(this.toAuxCookieInput(item));
+          this.removeCookieAt(index);
+        } else if (item.expiresAtMs !== null) {
+          this.removeCookieAt(index);
+        }
+      }
+      for (let start = 0; start < preAttachPersistent.length; start += MAX_PERSISTED_COOKIES) {
+        const slice = preAttachPersistent.slice(start, Math.min(preAttachPersistent.length, start + MAX_PERSISTED_COOKIES));
+        await backend.request('aux.cookie.upsertBatch', { cookies: slice, nowMs: now });
+      }
+    }).catch((error: Error): void => {
+      if (this.auxMigrationPromise === migrationTask) {
+        this.auxMigrationPromise = null;
+        this.auxMigrationBackend = undefined;
+      }
+      throw error;
+    });
+    this.auxMigrationBackend = backend;
+    this.auxMigrationPromise = migrationTask;
+    return migrationTask;
+  }
+
+  async flush(): Promise<void> {
+    await this.auxWriteQueue.catch((): void => {
+      // Flush waits for queued writes to settle; individual callers handle their own errors.
+    });
+  }
+
   sessionGeneration(sessionId: string): number {
     return this.sessionGenerations.get(this.requireSessionId(sessionId)) ?? 0;
   }
 
   async cookieHeader(sessionId: string, requestUrl: string): Promise<string> {
-    await this.ensureLoaded();
     const normalizedSessionId = this.requireSessionId(sessionId);
     const parsed = this.parseHttpUrl(requestUrl);
     const now = Date.now();
-    if (this.removeExpired(now)) void this.schedulePersist();
-    const matched = (this.cookiesBySession.get(normalizedSessionId) ?? []).filter((cookie: StoredCookie): boolean => {
-      return this.cookieMatchesUrl(cookie, parsed, now);
-    });
+    await this.ensureAuxReady();
+    this.removeExpiredInMemory(now);
+
+    const matchedMap = new Map<string, StoredCookie>();
+    const backend = this.auxBackend;
+    if (backend !== undefined) {
+      const requestPath = parsed.pathname.length === 0 ? '/' : parsed.pathname;
+      const result = await backend.request('aux.cookie.query', {
+        scope: normalizedSessionId,
+        domain: parsed.hostname.toLowerCase(),
+        includeParentDomains: true,
+        path: requestPath,
+        nowMs: now,
+      });
+      for (const cookie of this.decodeAuxCookies(result.data['cookies'])) {
+        if (this.cookieMatchesUrl(cookie, parsed, now)) {
+          matchedMap.set(this.cookieIdentityKey(cookie), cookie);
+        }
+      }
+    }
+    for (const cookie of (this.cookiesBySession.get(normalizedSessionId) ?? [])) {
+      if (this.cookieMatchesUrl(cookie, parsed, now)) {
+        matchedMap.set(this.cookieIdentityKey(cookie), cookie);
+      }
+    }
+    const matched = Array.from(matchedMap.values());
     matched.sort((left: StoredCookie, right: StoredCookie): number => {
       const pathDifference = right.path.length - left.path.length;
       return pathDifference !== 0 ? pathDifference : left.createdAt - right.createdAt;
     });
-    return matched.map((cookie: StoredCookie): string => {
-      return `${cookie.name}=${cookie.value}`;
-    }).join('; ');
+    return matched.map((cookie: StoredCookie): string => `${cookie.name}=${cookie.value}`).join('; ');
   }
 
   async storeResponseCookies(
@@ -162,14 +224,18 @@ export class CookieSessionStore {
     setCookieHeaders: string[],
     expectedGeneration?: number,
   ): Promise<JsonObject[]> {
-    await this.ensureLoaded();
     const normalizedSessionId = this.requireSessionId(sessionId);
+    await this.ensureAuxReady();
     if (expectedGeneration !== undefined && expectedGeneration !== this.sessionGeneration(normalizedSessionId)) {
       return [];
     }
     const parsedUrl = this.parseHttpUrl(requestUrl);
     const observed: JsonObject[] = [];
-    let persistentChanged = false;
+    const now = Date.now();
+    const backend = this.auxBackend;
+    const auxUpserts: JsonObject[] = [];
+    const auxDeletes: Array<{ scope: string; domain: string; path: string; name: string }> = [];
+
     for (const header of setCookieHeaders) {
       const parsed = this.parseSetCookie(normalizedSessionId, parsedUrl, header);
       if (parsed === null) {
@@ -177,7 +243,20 @@ export class CookieSessionStore {
       }
       let accepted = true;
       try {
-        persistentChanged = this.upsert(parsed) || persistentChanged;
+        if (backend !== undefined) {
+          this.removeMemoryCookieByKey(normalizedSessionId, parsed.domain, parsed.path, parsed.name);
+          if (parsed.expiresAtMs !== null && parsed.expiresAtMs <= now) {
+            auxDeletes.push({ scope: normalizedSessionId, domain: parsed.domain, path: parsed.path, name: parsed.name });
+          } else if (parsed.expiresAtMs === null) {
+            this.upsertInMemory(parsed, now);
+            auxDeletes.push({ scope: normalizedSessionId, domain: parsed.domain, path: parsed.path, name: parsed.name });
+          } else {
+            this.assertCookieShape(parsed);
+            auxUpserts.push(this.toAuxCookieInput(parsed));
+          }
+        } else {
+          this.upsertInMemory(parsed, now);
+        }
       } catch (_) {
         // Ignore over-quota response cookies, matching browser jar behavior.
         accepted = false;
@@ -186,30 +265,43 @@ export class CookieSessionStore {
         observed.push(this.toWireCookie(parsed));
       }
     }
-    if (persistentChanged) {
-      // Serialize generation commits behind the response; secure storage can
-      // recover either complete generation after an interrupted write.
-      void this.schedulePersist();
+
+    if (backend !== undefined && (auxDeletes.length > 0 || auxUpserts.length > 0)) {
+      try {
+        await this.enqueueAuxWrite(async (): Promise<void> => {
+          for (const item of auxDeletes) {
+            await backend.request('aux.cookie.delete', item);
+          }
+          for (let start = 0; start < auxUpserts.length; start += MAX_PERSISTED_COOKIES) {
+            const slice = auxUpserts.slice(start, Math.min(auxUpserts.length, start + MAX_PERSISTED_COOKIES));
+            await backend.request('aux.cookie.upsertBatch', { cookies: slice, nowMs: now });
+          }
+        });
+      } catch (error) {
+        hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store persistence failed: %{private}s', errorMessageOf(error));
+      }
     }
     return observed;
   }
 
   async getCapability(params: JsonObject): Promise<JsonObject> {
-    await this.ensureLoaded();
+    await this.ensureAuxReady();
     const requestUrl = typeof params['url'] === 'string' ? params['url'] : null;
     const domain = typeof params['domain'] === 'string' ? params['domain'] : null;
     const requestedName = typeof params['name'] === 'string' ? params['name'] : null;
     const sessionId = this.capabilitySessionId(params['sessionId'], requestUrl, domain);
     const now = Date.now();
-    await this.removeExpiredAndPersist(now);
+    this.removeExpiredInMemory(now);
+
     let parsedUrl: url.URL | null = null;
     if (requestUrl !== null) {
       parsedUrl = this.parseHttpUrl(requestUrl);
     }
     const normalizedDomain = domain === null ? null : this.normalizeDomain(domain);
-    const matched = (this.cookiesBySession.get(sessionId) ?? []).filter((cookie: StoredCookie): boolean => {
-      if (cookie.httpOnly ||
-        cookie.expiresAtMs !== null && cookie.expiresAtMs <= now) {
+
+    const matchedMap = new Map<string, StoredCookie>();
+    const matchesFilter = (cookie: StoredCookie): boolean => {
+      if (cookie.httpOnly || (cookie.expiresAtMs !== null && cookie.expiresAtMs <= now)) {
         return false;
       }
       if (requestedName !== null && cookie.name !== requestedName) {
@@ -218,15 +310,44 @@ export class CookieSessionStore {
       if (parsedUrl !== null) {
         return this.cookieMatchesUrl(cookie, parsedUrl, now);
       }
-      return normalizedDomain === null || (cookie.hostOnly ? normalizedDomain === cookie.domain :
-        this.domainMatches(normalizedDomain, cookie.domain));
-    });
+      return normalizedDomain === null ||
+        (cookie.hostOnly ? normalizedDomain === cookie.domain : this.domainMatches(normalizedDomain, cookie.domain));
+    };
+
+    const backend = this.auxBackend;
+    if (backend !== undefined) {
+      const queryParams: JsonObject = { scope: sessionId, nowMs: now };
+      if (requestedName !== null && requestedName.trim().length > 0) {
+        queryParams['name'] = requestedName.trim();
+      }
+      if (parsedUrl !== null) {
+        queryParams['domain'] = parsedUrl.hostname.toLowerCase();
+        queryParams['includeParentDomains'] = true;
+        queryParams['path'] = parsedUrl.pathname.length === 0 ? '/' : parsedUrl.pathname;
+      } else if (normalizedDomain !== null) {
+        queryParams['domain'] = normalizedDomain;
+        queryParams['includeParentDomains'] = true;
+      }
+      const result = await backend.request('aux.cookie.query', queryParams);
+      for (const cookie of this.decodeAuxCookies(result.data['cookies'])) {
+        if (matchesFilter(cookie)) {
+          matchedMap.set(this.cookieIdentityKey(cookie), cookie);
+        }
+      }
+    }
+
+    for (const cookie of (this.cookiesBySession.get(sessionId) ?? [])) {
+      if (matchesFilter(cookie)) {
+        matchedMap.set(this.cookieIdentityKey(cookie), cookie);
+      }
+    }
+    const matched = Array.from(matchedMap.values());
     matched.sort((left: StoredCookie, right: StoredCookie): number => left.createdAt - right.createdAt);
     return { cookies: matched.map((cookie: StoredCookie): JsonObject => this.toWireCookie(cookie)) };
   }
 
   async setCapability(params: JsonObject): Promise<JsonObject> {
-    await this.ensureLoaded();
+    await this.ensureAuxReady();
     const wire = params['cookie'];
     if (wire === null || typeof wire !== 'object' || Array.isArray(wire)) {
       throw new Error('cookie.set requires cookie object');
@@ -269,6 +390,7 @@ export class CookieSessionStore {
     if (name.startsWith('__Host-') && (!secure || !hostOnly || path !== '/')) {
       throw new Error('cookie.set rejects invalid __Host- cookie scope');
     }
+    const now = Date.now();
     const cookie: StoredCookie = {
       sessionId,
       name,
@@ -282,9 +404,27 @@ export class CookieSessionStore {
       hostOnly,
       createdAt: this.nextCreationSequence(),
     };
-    const persistentChanged = this.upsert(cookie);
-    if (persistentChanged) {
-      await this.schedulePersist(true);
+    this.assertCookieShape(cookie);
+
+    const backend = this.auxBackend;
+    if (backend !== undefined) {
+      this.removeMemoryCookieByKey(sessionId, domain, path, name);
+      if (expiresAtMs !== null && expiresAtMs <= now) {
+        await this.enqueueAuxWrite((): Promise<void> =>
+          backend.request('aux.cookie.delete', { scope: sessionId, domain, path, name }).then((): void => {}));
+      } else if (expiresAtMs === null) {
+        this.upsertInMemory(cookie, now);
+        await this.enqueueAuxWrite((): Promise<void> =>
+          backend.request('aux.cookie.delete', { scope: sessionId, domain, path, name }).then((): void => {}));
+      } else {
+        await this.enqueueAuxWrite((): Promise<void> =>
+          backend.request('aux.cookie.upsertBatch', {
+            cookies: [this.toAuxCookieInput(cookie)],
+            nowMs: now,
+          }).then((): void => {}));
+      }
+    } else {
+      this.upsertInMemory(cookie, now);
     }
     return { stored: true };
   }
@@ -293,7 +433,7 @@ export class CookieSessionStore {
     const normalized = this.requireSessionId(sessionId);
     // Invalidate already admitted HTTP/WebView work before the first await.
     this.sessionGenerations.set(normalized, this.sessionGeneration(normalized) + 1);
-    await this.ensureLoaded();
+    await this.ensureAuxReady();
     const bucket = this.cookiesBySession.get(normalized);
     if (bucket !== undefined && bucket.length > 0) {
       for (const removed of bucket) {
@@ -306,18 +446,41 @@ export class CookieSessionStore {
         }
       }
     }
-    // Clearing credentials has durable semantics even after an earlier load/write failure.
-    await this.schedulePersist(true);
+    const backend = this.auxBackend;
+    if (backend !== undefined) {
+      await this.enqueueAuxWrite((): Promise<void> =>
+        backend.request('aux.cookie.clear', { scope: normalized }).then((): void => {}));
+    }
   }
 
   /** Seed ArkWeb's incognito jar without exposing cookies to ArkUI. */
   async arkWebSeeds(sessionId: string, allowedDomains?: readonly string[]): Promise<ArkWebCookieSeed[]> {
-    await this.ensureLoaded();
     const normalizedSessionId = this.requireSessionId(sessionId);
+    await this.ensureAuxReady();
     const now = Date.now();
-    await this.removeExpiredAndPersist(now);
-    const seeds: ArkWebCookieSeed[] = [];
+    this.removeExpiredInMemory(now);
+
+    const merged = new Map<string, StoredCookie>();
+    const backend = this.auxBackend;
+    if (backend !== undefined) {
+      const result = await backend.request('aux.cookie.query', {
+        scope: normalizedSessionId,
+        nowMs: now,
+      });
+      for (const cookie of this.decodeAuxCookies(result.data['cookies'])) {
+        if (cookie.expiresAtMs === null || cookie.expiresAtMs > now) {
+          merged.set(this.cookieIdentityKey(cookie), cookie);
+        }
+      }
+    }
     for (const cookie of (this.cookiesBySession.get(normalizedSessionId) ?? [])) {
+      if (cookie.expiresAtMs === null || cookie.expiresAtMs > now) {
+        merged.set(this.cookieIdentityKey(cookie), cookie);
+      }
+    }
+
+    const seeds: ArkWebCookieSeed[] = [];
+    for (const cookie of merged.values()) {
       if (allowedDomains !== undefined && !allowedDomains.some((domain: string): boolean =>
         normalizeCookieHost(domain) === cookie.domain)) {
         continue;
@@ -361,12 +524,15 @@ export class CookieSessionStore {
     expectedGeneration?: number,
     observedHosts?: readonly string[],
   ): Promise<void> {
-    await this.ensureLoaded();
     const normalizedSessionId = this.requireSessionId(sessionId);
+    await this.ensureAuxReady();
     if (expectedGeneration !== undefined && expectedGeneration !== this.sessionGeneration(normalizedSessionId)) {
       return;
     }
-    let persistentChanged = false;
+    const now = Date.now();
+    const backend = this.auxBackend;
+    const auxDeletes: Array<{ scope: string; domain: string; path: string; name: string }> = [];
+
     for (let index = this.cookies.length - 1; index >= 0; index -= 1) {
       const cookie = this.cookies[index];
       if (cookie.sessionId !== normalizedSessionId || !seeds.some((seed: ArkWebCookieSeed): boolean => {
@@ -374,9 +540,15 @@ export class CookieSessionStore {
       })) {
         continue;
       }
-      persistentChanged = persistentChanged || cookie.expiresAtMs !== null;
       this.removeCookieAt(index);
     }
+    if (backend !== undefined) {
+      for (const seed of seeds) {
+        auxDeletes.push({ scope: normalizedSessionId, domain: seed.domain, path: seed.path, name: seed.name });
+      }
+    }
+
+    const auxUpserts: JsonObject[] = [];
     for (const record of observed) {
       try {
         const domain = this.normalizeDomain(record.domain);
@@ -386,7 +558,7 @@ export class CookieSessionStore {
         }
         const path = this.normalizePath(record.path);
         const sameSite = this.normalizeSameSite(record.sameSite);
-        if (sameSite === 'None' && !record.secure || !this.isSafeCookieValue(record.value)) {
+        if ((sameSite === 'None' && !record.secure) || !this.isSafeCookieValue(record.value)) {
           continue;
         }
         const cookie: StoredCookie = {
@@ -405,15 +577,139 @@ export class CookieSessionStore {
           hostOnly: observedHosts === undefined ? true : record.hostOnly,
           createdAt: this.nextCreationSequence(),
         };
-        persistentChanged = this.upsert(cookie) || persistentChanged;
+        if (backend !== undefined) {
+          this.assertCookieShape(cookie);
+          this.removeMemoryCookieByKey(normalizedSessionId, domain, path, cookie.name);
+          if (cookie.expiresAtMs !== null && cookie.expiresAtMs <= now) {
+            auxDeletes.push({ scope: normalizedSessionId, domain, path, name: cookie.name });
+          } else if (cookie.expiresAtMs === null) {
+            this.upsertInMemory(cookie, now);
+            auxDeletes.push({ scope: normalizedSessionId, domain, path, name: cookie.name });
+          } else {
+            auxUpserts.push(this.toAuxCookieInput(cookie));
+          }
+        } else {
+          this.upsertInMemory(cookie, now);
+        }
       } catch (_) {
         // Keep reconciliation fail-closed when ArkWeb returns a malformed,
         // oversized, or otherwise untrusted cookie record. One bad platform
         // row must not discard the other valid credentials from this job.
       }
     }
-    if (persistentChanged) {
-      await this.schedulePersist(true);
+
+    if (backend !== undefined && (auxDeletes.length > 0 || auxUpserts.length > 0)) {
+      await this.enqueueAuxWrite(async (): Promise<void> => {
+        const upsertedKeys = new Set<string>();
+        for (const item of auxUpserts) {
+          upsertedKeys.add(`${String(item['scope'])}|${String(item['domain'])}|${String(item['path'])}|${String(item['name'])}`);
+        }
+        for (const item of auxDeletes) {
+          const key = `${item.scope}|${item.domain}|${item.path}|${item.name}`;
+          if (!upsertedKeys.has(key)) {
+            await backend.request('aux.cookie.delete', item);
+          }
+        }
+        for (let start = 0; start < auxUpserts.length; start += MAX_PERSISTED_COOKIES) {
+          const slice = auxUpserts.slice(start, Math.min(auxUpserts.length, start + MAX_PERSISTED_COOKIES));
+          await backend.request('aux.cookie.upsertBatch', { cookies: slice, nowMs: now });
+        }
+      });
+    }
+  }
+
+  private enqueueAuxWrite(task: () => Promise<void>): Promise<void> {
+    const run = this.auxWriteQueue.catch((): void => {
+      // Earlier write failure must not stall subsequent cookie commits.
+    }).then(task);
+    this.auxWriteQueue = run.catch((): void => {
+      // Error propagates to the returned `run` promise.
+    });
+    return run;
+  }
+
+  private toAuxCookieInput(cookie: StoredCookie): JsonObject {
+    const input: JsonObject = {
+      scope: cookie.sessionId,
+      domain: cookie.domain,
+      path: cookie.path,
+      name: cookie.name,
+      value: cookie.value,
+      hostOnly: cookie.hostOnly,
+      secure: cookie.secure,
+      httpOnly: cookie.httpOnly,
+      persistent: true,
+      expiresAtMs: cookie.expiresAtMs,
+      createdAtMs: cookie.createdAt,
+      updatedAtMs: cookie.createdAt,
+    };
+    if (cookie.sameSite !== null) {
+      input['sameSite'] = cookie.sameSite;
+    }
+    return input;
+  }
+
+  private decodeAuxCookies(raw: unknown): StoredCookie[] {
+    if (!Array.isArray(raw)) {
+      return [];
+    }
+    const decoded: StoredCookie[] = [];
+    for (const item of raw) {
+      if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+        continue;
+      }
+      const row = item as Record<string, unknown>;
+      if (typeof row['scope'] !== 'string' || typeof row['domain'] !== 'string' ||
+        typeof row['path'] !== 'string' || typeof row['name'] !== 'string' ||
+        typeof row['value'] !== 'string') {
+        continue;
+      }
+      const expiresRaw = row['expiresAtMs'];
+      const expiresAtMs = typeof expiresRaw === 'number' && Number.isFinite(expiresRaw) ? expiresRaw : null;
+      const createdRaw = row['createdAtMs'];
+      const createdAt = typeof createdRaw === 'number' && Number.isFinite(createdRaw)
+        ? createdRaw
+        : this.nextCreationSequence();
+      const candidate: StoredCookie = {
+        sessionId: row['scope'],
+        name: row['name'],
+        value: row['value'],
+        domain: row['domain'],
+        path: row['path'],
+        expiresAtMs,
+        secure: row['secure'] === true,
+        httpOnly: row['httpOnly'] === true,
+        sameSite: this.normalizeSameSite(row['sameSite']),
+        hostOnly: row['hostOnly'] !== false,
+        createdAt,
+      };
+      if (this.isStoredCookie(candidate)) {
+        decoded.push(candidate);
+      }
+    }
+    return decoded;
+  }
+
+  private cookieIdentityKey(cookie: StoredCookie): string {
+    return `${cookie.domain}|${cookie.path}|${cookie.name}`;
+  }
+
+  private removeMemoryCookieByKey(sessionId: string, domain: string, path: string, name: string): void {
+    const bucket = this.cookiesBySession.get(sessionId);
+    if (bucket === undefined) {
+      return;
+    }
+    for (let i = bucket.length - 1; i >= 0; i -= 1) {
+      const candidate = bucket[i];
+      if (candidate.domain === domain && candidate.path === path && candidate.name === name) {
+        const globalIndex = this.cookies.indexOf(candidate);
+        if (globalIndex >= 0) {
+          this.removeCookieAt(globalIndex);
+        } else {
+          this.totalCookieBytes = Math.max(0, this.totalCookieBytes - this.cookieBytes(candidate));
+          this.removeCookieFromSessionBucket(candidate);
+        }
+      }
     }
   }
 
@@ -425,281 +721,6 @@ export class CookieSessionStore {
   private arkWebSeedUrl(domain: string, path: string): string {
     const host = domain.indexOf(':') !== -1 && !domain.startsWith('[') ? `[${domain}]` : domain;
     return `https://${host}${path}`;
-  }
-
-  private ensureLoaded(): Promise<void> {
-    if (this.loadPromise === null) {
-      this.loadPromise = this.loadFromAssetStore().catch((error: Error): void => {
-        this.loadPromise = null;
-        throw error;
-      });
-    }
-    return this.loadPromise;
-  }
-
-  private async loadFromAssetStore(): Promise<void> {
-    try { await this.recoverPendingWrite(); } catch (_) {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store cleanup deferred');
-    }
-    const header = await this.readRecordSecret(ASSET_ALIAS);
-    if (header === null) {
-      return;
-    }
-    const chunkHeader = this.parseChunkHeader(header);
-    let envelope: PersistedCookieEnvelope | null;
-    if (chunkHeader === null) {
-      // Legacy single-record jar written before chunked persistence.
-      envelope = this.parseEnvelope(header);
-    } else {
-      const payload = chunkHeader.chunkCount === 0 ? null :
-        await this.readChunkedPayload(chunkHeader.chunkCount, chunkHeader.generation);
-      envelope = chunkHeader.chunkCount === 0 ? { formatVersion: FORMAT_VERSION, cookies: [] } :
-        (payload === null ? null : this.parseEnvelope(payload));
-    }
-    if (envelope === null) {
-      // A damaged secure payload must not poison every later cookie
-      // operation: degrade to an empty in-memory jar and keep serving.
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store secure payload is unreadable; starting from an empty jar');
-      return;
-    }
-    const now = Date.now();
-    for (const candidate of envelope.cookies) {
-      if (this.isStoredCookie(candidate) && candidate.expiresAtMs !== null && candidate.expiresAtMs > now) {
-        try {
-          this.upsert(candidate);
-          this.creationSequence = Math.max(this.creationSequence, candidate.createdAt);
-        } catch (_) {
-          // Ignore malformed or over-quota persisted entries and continue with
-          // the remaining valid source-scoped credentials.
-        }
-      }
-    }
-    this.persistedChunkCount = chunkHeader === null ? 0 : chunkHeader.chunkCount;
-    this.persistedGeneration = chunkHeader?.generation;
-  }
-
-  private schedulePersist(required: boolean = false): Promise<void> {
-    if (required) {
-      if (this.persistDebounceTimer >= 0) {
-        clearTimeout(this.persistDebounceTimer);
-        this.persistDebounceTimer = -1;
-      }
-      return this.writes.schedule(true);
-    }
-    if (this.persistDebounceTimer < 0) {
-      this.persistDebounceTimer = setTimeout((): void => {
-        this.persistDebounceTimer = -1;
-        void this.writes.schedule(false);
-      }, 1500);
-    }
-    return Promise.resolve();
-  }
-
-  private async persist(): Promise<void> {
-    const now = Date.now();
-    const persistent = this.cookies.filter((cookie: StoredCookie): boolean => {
-      return cookie.expiresAtMs !== null && cookie.expiresAtMs > now;
-    });
-    if (persistent.length > MAX_PERSISTED_COOKIES) { throw new Error('cookie count limit exceeded'); }
-    const payload = this.utf8(JSON.stringify({ formatVersion: FORMAT_VERSION, cookies: persistent }));
-    if (payload.length > MAX_PERSISTED_BYTES) { throw new Error('cookie byte limit exceeded'); }
-    await this.recoverPendingWrite();
-    const chunks = persistent.length === 0 ? [] : this.chunkPayload(payload);
-    this.generationSequence += 1;
-    const generation = `${Date.now().toString(36)}-${this.generationSequence.toString(36)}-${Math.random().toString(36).slice(2)}`;
-    const next: PersistedChunkHeader = { formatVersion: 2, generation, chunkCount: chunks.length };
-    const oldHeader = await this.readRecordSecret(ASSET_ALIAS);
-    const previous = oldHeader === null ? null : this.parseChunkHeader(oldHeader);
-    const transaction: CookieWriteTransaction = { next, previous };
-    await this.writeRecord(ASSET_PENDING_ALIAS, this.utf8(JSON.stringify(transaction)));
-    for (let index = 0; index < chunks.length; index += 1) {
-      await this.writeRecord(this.chunkAlias(index, generation), chunks[index]);
-    }
-    // One Asset overwrite commits the generation, including a durable empty
-    // jar. Older binaries reject format 2 instead of loading old chunk aliases.
-    await this.writeRecord(ASSET_ALIAS, this.utf8(JSON.stringify(next)));
-    this.persistedChunkCount = chunks.length;
-    this.persistedGeneration = generation;
-    try { await this.recoverPendingWrite(); } catch (_) {
-      // The commit is already durable. The journal retains exact garbage
-      // ownership for retry, so cleanup failure cannot revive credentials.
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store cleanup deferred');
-    }
-  }
-
-  private async recoverPendingWrite(): Promise<void> {
-    const pending = await this.readRecordSecret(ASSET_PENDING_ALIAS);
-    if (pending === null) { return; }
-    let transaction: CookieWriteTransaction;
-    try {
-      transaction = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(pending)) as CookieWriteTransaction;
-    } catch (_) {
-      // A torn or externally-corrupted journal cannot identify safe garbage
-      // ownership. Remove only the journal marker and keep the live header/
-      // chunks intact so one bad record cannot permanently block every later
-      // cookie write or clear operation.
-      await this.removeRecord(ASSET_PENDING_ALIAS);
-      return;
-    }
-    const rawNext = transaction !== null && typeof transaction === 'object' ?
-      (transaction as Record<string, unknown>)['next'] : undefined;
-    const rawPrevious = transaction !== null && typeof transaction === 'object' ?
-      (transaction as Record<string, unknown>)['previous'] : undefined;
-    if (rawNext === null || typeof rawNext !== 'object' || Array.isArray(rawNext) ||
-      rawPrevious !== null && (rawPrevious === undefined || typeof rawPrevious !== 'object' || Array.isArray(rawPrevious))) {
-      await this.removeRecord(ASSET_PENDING_ALIAS);
-      return;
-    }
-    const next = this.parseChunkHeader(this.utf8(JSON.stringify(rawNext)));
-    if (next === null || next.generation === undefined) {
-      await this.removeRecord(ASSET_PENDING_ALIAS);
-      return;
-    }
-    const previous = rawPrevious === null ? null :
-      this.parseChunkHeader(this.utf8(JSON.stringify(rawPrevious)));
-    if (rawPrevious !== null && previous === null) {
-      await this.removeRecord(ASSET_PENDING_ALIAS);
-      return;
-    }
-    const liveBytes = await this.readRecordSecret(ASSET_ALIAS);
-    const live = liveBytes === null ? null : this.parseChunkHeader(liveBytes);
-    const garbage = live?.generation === next.generation ? previous : next;
-    if (garbage !== null && garbage?.generation !== live?.generation) {
-      for (let index = 0; index < garbage.chunkCount; index += 1) {
-        await this.removeRecord(this.chunkAlias(index, garbage.generation));
-      }
-    } else if (garbage !== null && garbage.generation === undefined && live?.generation !== undefined) {
-      for (let index = 0; index < garbage.chunkCount; index += 1) { await this.removeRecord(this.chunkAlias(index)); }
-    }
-    await this.removeRecord(ASSET_PENDING_ALIAS);
-  }
-
-  private chunkAlias(index: number, generation?: string): string {
-    return generation === undefined ? `${ASSET_CHUNK_ALIAS_PREFIX}${index}` :
-      `${ASSET_CHUNK_ALIAS_PREFIX}${generation}/${index}`;
-  }
-
-  private chunkPayload(payload: Uint8Array): Uint8Array[] {
-    const chunks: Uint8Array[] = [];
-    for (let offset = 0; offset < payload.length; offset += ASSET_SECRET_CHUNK_BYTES) {
-      chunks.push(payload.subarray(offset, Math.min(offset + ASSET_SECRET_CHUNK_BYTES, payload.length)));
-    }
-    return chunks;
-  }
-
-  private async readChunkedPayload(chunkCount: number, generation?: string): Promise<Uint8Array | null> {
-    const parts: Uint8Array[] = [];
-    let total = 0;
-    for (let index = 0; index < chunkCount; index += 1) {
-      const part = await this.readRecordSecret(this.chunkAlias(index, generation));
-      if (part === null) {
-        hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store chunk %{public}d is missing; starting from an empty jar',
-          index);
-        return null;
-      }
-      if (part.length > ASSET_SECRET_CHUNK_BYTES ||
-        total > MAX_PERSISTED_BYTES - part.length) {
-        hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store chunk payload exceeds its bounded size');
-        return null;
-      }
-      parts.push(part);
-      total += part.length;
-    }
-    const payload = new Uint8Array(total);
-    let offset = 0;
-    for (const part of parts) {
-      payload.set(part, offset);
-      offset += part.length;
-    }
-    return payload;
-  }
-
-  private async readRecordSecret(alias: string): Promise<Uint8Array | null> {
-    const query = new Map<asset.Tag, asset.Value>();
-    query.set(asset.Tag.ALIAS, this.assetAlias(alias));
-    query.set(asset.Tag.RETURN_TYPE, asset.ReturnType.ALL);
-    let records: Array<asset.AssetMap>;
-    try {
-      records = await asset.query(query);
-    } catch (error) {
-      if (this.errorCode(error) === asset.ErrorCode.NOT_FOUND) {
-        return null;
-      }
-      throw new Error('cookie store cannot read secure AssetStore');
-    }
-    if (records.length === 0) {
-      return null;
-    }
-    const secret = records[0].get(asset.Tag.SECRET);
-    if (!(secret instanceof Uint8Array)) {
-      hilog.warn(LOG_DOMAIN, LOG_TAG, 'cookie store AssetStore record has no secret payload');
-      return null;
-    }
-    return secret;
-  }
-
-  private async writeRecord(alias: string, secret: Uint8Array): Promise<void> {
-    const attributes = new Map<asset.Tag, asset.Value>();
-    attributes.set(asset.Tag.ALIAS, this.assetAlias(alias));
-    attributes.set(asset.Tag.SECRET, secret);
-    attributes.set(asset.Tag.ACCESSIBILITY, asset.Accessibility.DEVICE_POWERED_ON);
-    attributes.set(asset.Tag.CONFLICT_RESOLUTION, asset.ConflictResolution.OVERWRITE);
-    try {
-      await asset.add(attributes);
-    } catch (error) {
-      throw new Error(`cookie store cannot write secure AssetStore: ${this.errorMessage(error)}`);
-    }
-  }
-
-  private async removeRecord(alias: string): Promise<void> {
-    const query = new Map<asset.Tag, asset.Value>();
-    query.set(asset.Tag.ALIAS, this.assetAlias(alias));
-    try {
-      await asset.remove(query);
-    } catch (error) {
-      if (this.errorCode(error) !== asset.ErrorCode.NOT_FOUND) {
-        throw new Error(`cookie store cannot clear secure AssetStore: ${this.errorMessage(error)}`);
-      }
-    }
-  }
-
-  private assetAlias(alias: string): Uint8Array {
-    if (CookieSessionStore.assetScope === undefined) CookieSessionStore.assetScope = null;
-    const scope = CookieSessionStore.assetScope;
-    return this.utf8(scope === null ? alias : `reader.public-fixture.${scope}/${alias}`);
-  }
-
-  private parseChunkHeader(secret: Uint8Array): PersistedChunkHeader | null {
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(secret)) as
-        Record<string, unknown>;
-    } catch (error) {
-      return null;
-    }
-    const chunkCount = parsed['chunkCount'];
-    const version = parsed['formatVersion'];
-    const generation = parsed['generation'];
-    if (typeof chunkCount !== 'number' || !Number.isSafeInteger(chunkCount) ||
-      chunkCount < 0 || chunkCount > MAX_PERSISTED_CHUNKS) { return null; }
-    if (version === 1 && chunkCount > 0) { return { formatVersion: 1, chunkCount }; }
-    if (version === 2 && typeof generation === 'string' && /^[a-z0-9-]{8,100}$/.test(generation)) {
-      return { formatVersion: 2, chunkCount, generation };
-    }
-    return null;
-  }
-
-  private parseEnvelope(secret: Uint8Array): PersistedCookieEnvelope | null {
-    try {
-      const parsed = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(secret)) as
-        PersistedCookieEnvelope;
-      if (parsed.formatVersion !== FORMAT_VERSION || !Array.isArray(parsed.cookies)) {
-        return null;
-      }
-      return parsed;
-    } catch (error) {
-      return null;
-    }
   }
 
   /**
@@ -827,8 +848,7 @@ export class CookieSessionStore {
     this.removeCookieFromSessionBucket(removed);
   }
 
-  /** Returns true when persisted state changed. */
-  private upsert(cookie: StoredCookie): boolean {
+  private upsertInMemory(cookie: StoredCookie, now: number): boolean {
     this.assertCookieShape(cookie);
     const bucket = this.cookiesBySession.get(cookie.sessionId);
     const existing = bucket?.find((candidate: StoredCookie): boolean => {
@@ -836,7 +856,7 @@ export class CookieSessionStore {
         candidate.path === cookie.path;
     });
     const previousPersistent = existing !== undefined && existing.expiresAtMs !== null;
-    if (cookie.expiresAtMs !== null && cookie.expiresAtMs <= Date.now()) {
+    if (cookie.expiresAtMs !== null && cookie.expiresAtMs <= now) {
       if (existing !== undefined) {
         const globalIndex = this.cookies.indexOf(existing);
         if (globalIndex >= 0) {
@@ -936,21 +956,17 @@ export class CookieSessionStore {
     }
   }
 
-  private async removeExpiredAndPersist(now: number): Promise<void> {
-    if (this.removeExpired(now)) await this.schedulePersist();
-  }
-
-  private removeExpired(now: number): boolean {
-    let persistentChanged = false;
+  private removeExpiredInMemory(now: number): boolean {
+    let changed = false;
     for (let index = this.cookies.length - 1; index >= 0; index -= 1) {
       const cookie = this.cookies[index];
       if (cookie.expiresAtMs === null || cookie.expiresAtMs > now) {
         continue;
       }
-      persistentChanged = true;
+      changed = true;
       this.removeCookieAt(index);
     }
-    return persistentChanged;
+    return changed;
   }
 
   private cookieMatchesUrl(cookie: StoredCookie, parsed: url.URL, now: number): boolean {
@@ -1089,7 +1105,7 @@ export class CookieSessionStore {
     try {
       parsed = url.URL.parseURL(value);
     } catch (error) {
-      throw new Error(`cookie URL is invalid: ${this.errorMessage(error)}`);
+      throw new Error(`cookie URL is invalid: ${errorMessageOf(error)}`);
     }
     const protocol = parsed.protocol.toLowerCase();
     if ((protocol !== 'http:' && protocol !== 'https:') || parsed.hostname.length === 0) {
@@ -1107,35 +1123,25 @@ export class CookieSessionStore {
     return new util.TextEncoder('utf-8').encodeInto(value);
   }
 
-  private errorCode(error: unknown): number | null {
-    if (error !== null && typeof error === 'object') {
-      const code = (error as Record<string, unknown>)['code'];
-      return typeof code === 'number' ? code : null;
-    }
-    return null;
-  }
-
-  private errorMessage(error: unknown): string {
-    return errorMessageOf(error);
-  }
-
   private isStoredCookie(value: unknown): value is StoredCookie {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
       return false;
     }
-    const cookie = value as Partial<StoredCookie>;
-    return typeof cookie.sessionId === 'string' && cookie.sessionId.trim() === cookie.sessionId &&
-      cookie.sessionId.length > 0 && cookie.sessionId.length <= MAX_SESSION_ID_LENGTH &&
-      !/[\u0000-\u001f\u007f]/.test(cookie.sessionId) && typeof cookie.name === 'string' &&
-      this.isSafeCookieName(cookie.name) && typeof cookie.value === 'string' &&
-      this.isSafeCookieValue(cookie.value) && typeof cookie.domain === 'string' &&
-      this.isSafeCookieDomain(cookie.domain) && typeof cookie.path === 'string' &&
-      this.isSafeCookiePath(cookie.path) &&
-      (cookie.expiresAtMs === null || typeof cookie.expiresAtMs === 'number' &&
-        Number.isFinite(cookie.expiresAtMs) && cookie.expiresAtMs >= 0) &&
-      typeof cookie.secure === 'boolean' && typeof cookie.httpOnly === 'boolean' &&
-      (cookie.sameSite === null || cookie.sameSite === 'Strict' || cookie.sameSite === 'Lax' ||
-        cookie.sameSite === 'None') && typeof cookie.hostOnly === 'boolean' &&
-      typeof cookie.createdAt === 'number' && Number.isFinite(cookie.createdAt);
+    const cookie = value as Record<string, unknown>;
+    return typeof cookie['sessionId'] === 'string' &&
+      cookie['sessionId'].trim() === cookie['sessionId'] &&
+      cookie['sessionId'].length > 0 && cookie['sessionId'].length <= MAX_SESSION_ID_LENGTH &&
+      !/[\u0000-\u001f\u007f]/.test(cookie['sessionId']) &&
+      typeof cookie['name'] === 'string' && this.isSafeCookieName(cookie['name']) &&
+      typeof cookie['value'] === 'string' && this.isSafeCookieValue(cookie['value']) &&
+      typeof cookie['domain'] === 'string' && this.isSafeCookieDomain(cookie['domain']) &&
+      typeof cookie['path'] === 'string' && this.isSafeCookiePath(cookie['path']) &&
+      (cookie['expiresAtMs'] === null || (typeof cookie['expiresAtMs'] === 'number' &&
+        Number.isFinite(cookie['expiresAtMs']) && cookie['expiresAtMs'] >= 0)) &&
+      typeof cookie['secure'] === 'boolean' && typeof cookie['httpOnly'] === 'boolean' &&
+      (cookie['sameSite'] === null || cookie['sameSite'] === 'Strict' ||
+        cookie['sameSite'] === 'Lax' || cookie['sameSite'] === 'None') &&
+      typeof cookie['hostOnly'] === 'boolean' &&
+      typeof cookie['createdAt'] === 'number' && Number.isFinite(cookie['createdAt']);
   }
 }

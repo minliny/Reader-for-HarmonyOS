@@ -74,6 +74,7 @@ export interface ReadingImageMangaEvictionContext {
   deleteMangaClaiming(key: string): void;
   removeVerifiedDigest(path: string): void;
   unlinkIfPresent(path: string): Promise<void>;
+  deleteAuxCachePaths?: (absPaths: string[]) => Promise<void>;
 }
 
 export function invalidateMangaBudgetInventoryOps(ctx: ReadingImageMangaEvictionContext): void {
@@ -514,11 +515,16 @@ export async function removeMangaGrantOps(
         if (storage === undefined ||
           !(await removeMangaInventoryFilesOps(ctx, external, (): Promise<boolean> => storage.remove(grant, external)))) return;
       }
+      const removedPaths: string[] = [];
       for (const file of matching) if (!file.external && !file.path.endsWith('/manga-identity.json')) {
         ctx.removeVerifiedDigest(file.path); await ctx.unlinkIfPresent(file.path);
+        removedPaths.push(file.path);
       }
       for (const file of matching) if (!file.external && file.path.endsWith('/manga-identity.json')) {
         await ctx.unlinkIfPresent(file.path);
+      }
+      if (removedPaths.length > 0 && ctx.deleteAuxCachePaths !== undefined) {
+        await ctx.deleteAuxCachePaths(removedPaths);
       }
       removed = true;
     });
