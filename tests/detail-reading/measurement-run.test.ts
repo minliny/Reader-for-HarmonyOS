@@ -7,9 +7,6 @@ import type { ReadingSessionChapter, ReadingSessionImage } from '../../entry/src
 import {
   ReaderMeasurementRun, type ReaderMeasurementWindowRecovery,
 } from '../../entry/src/main/ets/features/reading/application/ReaderMeasurementRun.ts';
-import {
-  planForwardMeasuredImage, planReverseMeasuredImage,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderMeasuredPagePipeline.ts';
 import { ReaderPhysicalPaginationOwner } from '../../entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts';
 
 function fixture() {
@@ -180,17 +177,17 @@ test('forward image defers decode on a full page and reverse capacity is read on
     source: 'img', baseUrl: undefined, startScalar: 10, endScalar: 11, state: 'pending',
     pixelMap: undefined, fileUri: '', intrinsicWidth: 0, intrinsicHeight: 0, revision: 'pending',
   };
-  assert.equal(planForwardMeasuredImage(unknown, packed, geometry).result, 'page-ready');
+  assert.equal(packed.planForwardMeasuredImage(unknown, geometry).result, 'page-ready');
   assert.deepEqual(reads, ['capacity 10', 'line', 'gap']);
   reads.length = 0;
   packed.resetPage();
-  assert.equal(planForwardMeasuredImage(unknown, packed, geometry).result, 'waiting');
+  assert.equal(packed.planForwardMeasuredImage(unknown, geometry).result, 'waiting');
   assert.deepEqual(reads, ['capacity 10', 'line', 'gap']);
   reads.length = 0;
-  assert.equal(planReverseMeasuredImage(unknown, 9, packed, geometry).result, 'waiting');
+  assert.equal(packed.planReverseMeasuredImage(unknown, 9, geometry).result, 'waiting');
   const ready: ReadingSessionImage = { ...unknown, state: 'ready', intrinsicWidth: 20, intrinsicHeight: 10 };
-  assert.equal(planReverseMeasuredImage(ready, 10, packed, geometry).result, 'outside-page');
+  assert.equal(packed.planReverseMeasuredImage(ready, 10, geometry).result, 'outside-page');
   assert.deepEqual(reads, []);
-  assert.deepEqual(planReverseMeasuredImage(ready, 11, packed, geometry), { result: 'admitted', height: 5 });
+  assert.deepEqual(packed.planReverseMeasuredImage(ready, 11, geometry), { result: 'admitted', height: 5 });
   assert.deepEqual(reads, ['capacity 10', 'scaled', 'gap']);
 });

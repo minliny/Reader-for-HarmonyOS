@@ -21,10 +21,8 @@ import {
   readerNativeParagraphLineExtents,
 } from './ReaderNativeParagraph';
 import { ReaderNativeTextMeasurement, READER_CHAPTER_TITLE_FONT_SIZE_FP, type ReaderNativeTextStyle } from './ReaderNativeTextMeasurement';
-import { admitForwardMeasuredLines, advanceMeasuredReadingBatch, selectReverseMeasuredLines,
-  type ReaderMeasuredBatchResult, type ReaderMeasuredParagraphResult } from './ReaderMeasuredPagePipeline';
 import { ReaderParagraphLayoutOwner } from './ReaderParagraphLayoutOwner';
-import type { ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
+import type { ReaderMeasuredBatchResult, ReaderMeasuredParagraphResult, ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
 import { ReadingSurfacePageFragment } from './ReadingSurface';
 
 // These limits bound allocation. One original paragraph stays whole so native
@@ -219,7 +217,7 @@ export class ReaderReadingMeasurementNative {
     knownEnd: () => number | undefined,
     consume: (paragraph: MeasurementParagraph, index: number, end: number | undefined) => ReaderMeasuredParagraphResult,
     prepareNext: () => boolean): ReaderMeasuredBatchResult {
-    return advanceMeasuredReadingBatch(this.paragraphs.batch, page, {
+    return page.advanceMeasuredReadingBatch(this.paragraphs.batch, {
       paragraphStart: (paragraph: MeasurementParagraph): number => paragraph.chapterStartScalar,
       knownEnd,
       consumeParagraph: consume,
@@ -379,7 +377,7 @@ export class ReaderReadingMeasurementNative {
     const lines = this.measuredLines(paragraph, extents, host.bodyCapacity, host.enumeratePredecessor);
     let nativeRecipe: ReaderNativeParagraphRecipe | undefined;
     let transferred: boolean = false;
-    return admitForwardMeasuredLines(lines, page, {
+    return page.admitForwardMeasuredLines(lines, {
       knownEnd: host.knownEnd,
       isParagraphStart: paragraph.isParagraphStart,
       capacity: (): number => host.bodyCapacity(),
@@ -428,7 +426,7 @@ export class ReaderReadingMeasurementNative {
     this.measureParagraph(paragraph);
     const extents = readerNativeParagraphLineExtents(paragraph.controller.getLayoutManager());
     const lines = this.measuredReverseLines(paragraph, host.endScalar, extents);
-    const result = selectReverseMeasuredLines(lines, page,
+    const result = page.selectReverseMeasuredLines(lines,
       (firstLine: number, lastLine: number): number => this.surface.context().px2vp(
         extents.height(firstLine, lastLine)),
       (startScalar: number): number => host.capacityAt(startScalar),
