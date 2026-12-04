@@ -11,6 +11,7 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderDirectoryNavigationGateway, type ReaderDirectoryNavigationPort, type ReaderDirectoryNavigationPortFactory, readerDirectoryScopeKey, isReaderDirectoryViewStale, type ReaderDirectoryNavigationNode,
   type ReaderDirectoryNavigationReady, type ReaderDirectoryNavigationPage } from '../application/ReaderDirectoryNavigation';
+import type { MangaDirectoryNodePlacement } from '../../../ui/patterns/MangaDirectoryLayout';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
@@ -829,7 +830,7 @@ export struct ReaderDirectoryNavigationList {
     return this.mangaCatalogNarrow !== undefined ? this.mangaCatalogNarrow : width > 0 && width <= MANGA_DIRECTORY_VISUAL.narrowWidth;
   }
 
-  private ensureMangaPlacement(item: ReaderDirectoryNavigationItem) {
+  private ensureMangaPlacement(item: ReaderDirectoryNavigationItem): MangaDirectoryNodePlacement | undefined {
     if (item.node === undefined || this.dataSource.currentView()?.viewId !== this.view.viewId) return undefined;
     this.prepareMangaGridProjection();
     return mangaGridPlacementForNode(this.mangaGrid, item.node.nodeId);

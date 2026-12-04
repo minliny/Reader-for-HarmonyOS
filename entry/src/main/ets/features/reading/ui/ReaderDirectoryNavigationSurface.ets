@@ -12,7 +12,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderDirectoryNavigationGateway, type ReaderDirectoryNavigationPort, type ReaderDirectoryNavigationPortFactory,
   readerDirectoryScopeKey, backfillRetainedReaderDirectoryNavigation, isReaderDirectoryViewStale,
   readerDirectoryNoteMissingNavigation, type ReaderDirectoryBackfillResult, type ReaderDirectoryNavigationNode,
-  type ReaderDirectoryNavigationReady } from '../application/ReaderDirectoryNavigation';
+  type ReaderDirectoryNavigationQuery, type ReaderDirectoryNavigationReady } from '../application/ReaderDirectoryNavigation';
 import { openReaderDirectoryNavigation, readerDirectoryToggleCollapsed } from '../presentation/ReaderDirectoryNavigationSession';
 import { ReaderDirectoryLocalPreparation } from '../application/ReaderDirectoryBackfill';
 import { readerDirectoryObserveScrollIntent, readerDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
@@ -235,7 +235,7 @@ export struct ReaderDirectoryNavigationSurface {
     const startAtCatalogTop = this.mangaFullCatalog && !this.locate && this.consumedFilter !== filter;
     const locate = this.locate || this.mangaQuickDisplay && this.view === undefined && this.currentChapterIndex >= 0 && query.trim() === '';
     const anchor = locate || startAtCatalogTop ? undefined : readerDirectoryViewportAnchor(this.scope());
-    const inputs = { sourceId, bookId, query, descending: !this.ascending,
+    const inputs: ReaderDirectoryNavigationQuery = { sourceId, bookId, query, descending: !this.ascending,
       chapterIndex: this.currentChapterIndex < 0 ? undefined : this.currentChapterIndex,
       anchorNodeId: anchor?.nodeId, limit: DIRECTORY_PAGE_SIZE, locateCurrent: locate,
       collapsedNodeIds: this.mangaDisplay && this.mangaQuickDisplay && query.trim().length === 0 ? [] : undefined };
