@@ -49,6 +49,7 @@ import {
   EMPTY_DISCOVER_PRESENTATION,
   type DiscoverPresentation,
 } from '../application/DiscoverOrchestrator';
+import { DiscoverBookDataSource, type DiscoverBookRowEntry } from './DiscoverBookDataSource';
 
 
 @Component
@@ -82,6 +83,11 @@ export struct DiscoverPage {
   @State private failedCoverGeneration: number = -1;
   @State private headerScrolled: boolean = false;
   private readonly discoverScroller: Scroller = new Scroller();
+  private readonly bookDataSource: DiscoverBookDataSource = new DiscoverBookDataSource();
+  private cachedBooksRef: DiscoverBook[] | undefined = undefined;
+  private cachedBookByKey: Map<string, DiscoverBook> = new Map<string, DiscoverBook>();
+  private cachedFailedUrlsRef: string[] | undefined = undefined;
+  private cachedFailedUrlSet: Set<string> = new Set<string>();
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -164,25 +170,50 @@ export struct DiscoverPage {
 
   @Builder
   private discoverContent() {
-    Scroll(this.discoverScroller) {
-      Column({ space: 7 }) {
-        this.operationFeedback();
-        this.currentSourceCard();
-        if (this.presentation.kinds.length > 0) {
-          this.categoryChips();
-          this.filterRow();
-        }
-        this.rankingHeader();
-        this.resultList();
+    List({ space: 0, scroller: this.discoverScroller }) {
+      if (this.presentation.books.length > 0 && this.recovery().canRetry) {
+        ListItem() { Column() { this.operationFeedback(); }.width('100%').margin({ bottom: 7 }); }
       }
-      .width('100%')
-      .constraintSize({ maxWidth: this.contentFrame().width })
-      .padding({ top: this.pageGeometry().content.startInset, bottom: this.pageGeometry().content.endInset });
+      ListItem() { Column() { this.currentSourceCard(); }.width('100%').margin({ bottom: 7 }); }
+      if (this.presentation.kinds.length > 0) {
+        ListItem() { Column() { this.categoryChips(); }.width('100%').margin({ bottom: 7 }); }
+        ListItem() { Column() { this.filterRow(); }.width('100%').margin({ bottom: 7 }); }
+      }
+      ListItem() { Column() { this.rankingHeader(); }.width('100%').margin({ bottom: 7 }); }
+      if (this.presentation.books.length === 0) {
+        ListItem() {
+          Column() {
+            ReaderPageState({ title: this.presentation.loading ? '正在读取发现内容' : this.recovery().canRetry ? '内容读取失败' : '暂无发现内容',
+              message: this.presentation.loading ? '请稍候' : this.presentation.statusMessage,
+              loading: this.presentation.loading, actionLabel: this.recovery().canRetry ? '重试' : '',
+              onAction: (): void => this.onRetryRead(this.recovery().generation) });
+            this.paginationRow();
+          }.width('100%')
+            .borderRadius(8)
+            .clip(true);
+        }
+      } else {
+        LazyForEach(this.syncedBookDataSource(), (entry: DiscoverBookRowEntry): void => {
+          ListItem() { this.resultRowResolved(entry); }
+        }, (entry: DiscoverBookRowEntry): string => entry.key);
+        ListItem() {
+          Column() { this.paginationRow(); }
+            .width('100%')
+            .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
+            .border({
+              width: { left: TOK_BORDER_W, right: TOK_BORDER_W, bottom: TOK_BORDER_W },
+              color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme),
+            })
+            .borderRadius({ bottomLeft: 8, bottomRight: 8 })
+            .clip(true);
+        }
+      }
     }
     .height('100%')
     .width('100%')
-    .align(Alignment.Top)
     .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
+    .contentStartOffset(this.pageGeometry().content.startInset)
+    .contentEndOffset(this.pageGeometry().content.endInset)
     .scrollBar(BarState.Off)
     .onDidScroll((_dx: number, _dy: number): void => {
       try {
@@ -359,28 +390,6 @@ export struct DiscoverPage {
   }
 
   @Builder
-  private resultList() {
-    Column({ space: 0 }) {
-      if (this.presentation.books.length === 0) {
-        ReaderPageState({ title: this.presentation.loading ? '正在读取发现内容' : this.recovery().canRetry ? '内容读取失败' : '暂无发现内容',
-          message: this.presentation.loading ? '请稍候' : this.presentation.statusMessage,
-          loading: this.presentation.loading, actionLabel: this.recovery().canRetry ? '重试' : '',
-          onAction: (): void => this.onRetryRead(this.recovery().generation) });
-      } else {
-        ForEach(this.presentation.books, (book: DiscoverBook) => {
-          this.resultRow(book);
-        }, (book: DiscoverBook): string => JSON.stringify([book.sourceId, book.bookId]));
-      }
-      this.paginationRow();
-    }
-    .width('100%')
-    .backgroundColor(this.presentation.books.length > 0 ? readerAppColor('TOK_CARD_BG', this.appThemeScheme) : Color.Transparent)
-    .border({ width: this.presentation.books.length > 0 ? TOK_BORDER_W : 0, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) })
-    .borderRadius(8)
-    .clip(true);
-  }
-
-  @Builder
   private paginationRow() {
     Row({ space: TOK_SPACE_SM }) {
       this.pageAction(true);
@@ -415,14 +424,36 @@ export struct DiscoverPage {
     return previous ? this.presentation.hasPrevious : this.presentation.hasNext;
   }
 
-  private currentBook(snapshot: DiscoverBook): DiscoverBook {
-    return this.presentation.books.find((book: DiscoverBook): boolean =>
-      book.sourceId === snapshot.sourceId && book.bookId === snapshot.bookId) ?? snapshot;
+  private ensureIndexes(): void {
+    const books = this.presentation.books;
+    if (this.cachedBooksRef !== books) {
+      this.cachedBooksRef = books;
+      const map = new Map<string, DiscoverBook>();
+      for (const item of books) {
+        map.set(`${item.sourceId}\u0000${item.bookId}`, item);
+      }
+      this.cachedBookByKey = map;
+    }
+    const failed = this.failedCoverUrls;
+    if (this.cachedFailedUrlsRef !== failed) {
+      this.cachedFailedUrlsRef = failed;
+      this.cachedFailedUrlSet = new Set<string>(failed);
+    }
   }
 
-  private coverUrl(book: DiscoverBook): string {
-    const url = this.currentBook(book).coverUrl.trim();
-    return this.failedCoverUrls.includes(url) ? '' : url;
+  private syncedBookDataSource(): DiscoverBookDataSource {
+    this.ensureIndexes();
+    this.bookDataSource.sync(
+      this.presentation.books,
+      this.cachedFailedUrlSet,
+      this.presentation.operation?.generation ?? 0,
+    );
+    return this.bookDataSource;
+  }
+
+  private lookupCurrentBook(snapshot: DiscoverBook): DiscoverBook | undefined {
+    this.ensureIndexes();
+    return this.cachedBookByKey.get(`${snapshot.sourceId}\u0000${snapshot.bookId}`);
   }
 
   private coverErrorHandler(url: string, generation: number): () => void {
@@ -440,37 +471,32 @@ export struct DiscoverPage {
   }
 
   @Builder
-  private resultRow(book: DiscoverBook) {
-    this.resultRowResolved(this.currentBook(book));
-  }
-
-  @Builder
-  private resultRowResolved(resolved: DiscoverBook) {
+  private resultRowResolved(entry: DiscoverBookRowEntry) {
     Row({ space: TOK_SPACE_SM }) {
       Stack({ alignContent: Alignment.Center }) {
-        if (this.coverUrl(resolved).length > 0) {
-          Image(this.coverUrl(resolved))
+        if (entry.coverUrl.length > 0) {
+          Image(entry.coverUrl)
             .width(52)
             .height(74)
             .objectFit(ImageFit.Cover)
             .borderRadius(4)
-            .onError(this.coverErrorHandler(this.coverUrl(resolved), this.presentation.operation?.generation ?? 0));
+            .onError(this.coverErrorHandler(entry.coverUrl, this.presentation.operation?.generation ?? 0));
         } else {
-          NoCoverCover({ coverWidth: 52, coverHeight: 74, glyph: resolved.name,
-            kindLabel: readerSourceCategoryLabel(resolved.category), cornerRadius: 4 });
+          NoCoverCover({ coverWidth: 52, coverHeight: 74, glyph: entry.book.name,
+            kindLabel: readerSourceCategoryLabel(entry.book.category), cornerRadius: 4 });
         }
       }
       .width(52)
       .height(74)
       .backgroundColor(readerAppColor(
-        this.coverUrl(resolved).length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
+        entry.coverUrl.length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
         this.appThemeScheme,
       ))
       .borderRadius(4)
       .clip(true)
 
       Column({ space: TOK_SPACE_ROW_BLOCK }) {
-        Text(resolved.name)
+        Text(entry.book.name)
           .width('100%')
           .fontFamily(TYPE_DISCOVER_RANK_TITLE.fontFamily)
           .fontWeight(TYPE_DISCOVER_RANK_TITLE.fontWeight)
@@ -479,8 +505,8 @@ export struct DiscoverPage {
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
-        if (resolved.author !== '') {
-          Text(resolved.author)
+        if (entry.book.author !== '') {
+          Text(entry.book.author)
             .width('100%')
             .fontFamily(TYPE_DISCOVER_AUTHOR.fontFamily)
             .fontWeight(TYPE_DISCOVER_AUTHOR.fontWeight)
@@ -490,8 +516,8 @@ export struct DiscoverPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-        if (resolved.intro !== '') {
-          Text(resolved.intro)
+        if (entry.book.intro !== '') {
+          Text(entry.book.intro)
             .width('100%')
             .fontFamily(TYPE_DISCOVER_INTRO.fontFamily)
             .fontWeight(TYPE_DISCOVER_INTRO.fontWeight)
@@ -509,11 +535,16 @@ export struct DiscoverPage {
     .constraintSize({ minHeight: 98 })
     .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: TOK_SPACE_SM, bottom: TOK_SPACE_SM })
     .alignItems(VerticalAlign.Top)
-    .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) })
+    .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
+    .border({
+      width: { left: TOK_BORDER_W, right: TOK_BORDER_W, top: TOK_BORDER_W },
+      color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme),
+    })
+    .borderRadius({ topLeft: entry.isFirst ? 8 : 0, topRight: entry.isFirst ? 8 : 0 })
+    .clip(entry.isFirst)
     .onClick((): void => {
       if (!this.mounted) return;
-      const current = this.presentation.books.find((row: DiscoverBook): boolean =>
-        row.sourceId === resolved.sourceId && row.bookId === resolved.bookId);
+      const current = this.lookupCurrentBook(entry.book);
       if (current !== undefined) this.onOpenBook(current);
     });
   }

@@ -12,7 +12,6 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
 import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { READER_ACTION_MIN_TARGET, ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ShelfBookListDetails } from './ShelfBookListDetails';
@@ -186,7 +185,6 @@ export struct BookshelfMultiSelectPage {
       geometry: this.geometry,
       headerMeasurementKey: this.measurementKey,
       footerMeasurementKey: this.footerMeasurementKey,
-      auditFooterDock: false,
       content: (): void => { this.selectionList(); },
       header: (): void => { this.selectionTopBar(); },
       onHeaderHeightChange: (height: number, presentedKey: number): void => {
@@ -446,14 +444,9 @@ export struct BookshelfMultiSelectPage {
 
   @Builder
   private removeBar() {
-    ReaderBottomActionDock({
-      scheme: this.appThemeScheme,
-      mode: 'floatingActionBar',
-      topRadius: 24,
-      paddingTop: 12,
-      paddingBottom: this.bottomInset(),
-      content: (): void => { this.removeDockContent(); },
-    });
+    Column() {
+      this.removeDockContent();
+    }.width('100%').padding({ top: 2 });
   }
 
   @Builder
@@ -564,6 +557,7 @@ export struct BookshelfMultiSelectPage {
     input.headerInsetRight = readerInteractiveSafeRight(input.metrics);
     input.footerInsetLeft = input.headerInsetLeft;
     input.footerInsetRight = input.headerInsetRight;
+    input.footerSafeBottom = this.bottomInset();
     applyReaderPageChromeFooter(input, 'floatingActionBar', this.removeBarClearance(), 20);
     input.contentMaxWidth = TOK_CONTENT_RAIL_W_TABLET;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
@@ -575,7 +569,7 @@ export struct BookshelfMultiSelectPage {
 
   private removeBarClearance(): number {
     return this.measurements.readForGeneration('selection:footer', this.footerMeasurementKey,
-      12 + this.removeActionHeight() + this.bottomInset() + 1);
+      16 + this.removeActionHeight());
   }
 
   private removeLabelHeight(): number { return Math.ceil((TYPE_SHELF_SELECTION_REMOVE.lineHeightFp as number) * this.fontScale()); }

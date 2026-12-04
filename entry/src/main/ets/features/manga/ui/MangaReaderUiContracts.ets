@@ -2,7 +2,7 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import type { PullDirection } from '../vendor/pulltorefresh/PullToRefresh';
 import type { ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import type {
-  ReaderSurfaceMaterialDecision,
+  ReaderCustomSurfacePaint,
   ReaderSurfaceMaterialRole,
 } from '../../../app/HarmonyCapabilityPolicy';
 import type { MangaManifest } from '../application/MangaContract';
@@ -95,7 +95,7 @@ export interface MangaDirectorySheetControls {
   panelCloseFocusId(opening: number): string;
   panelInputCurrent(opening: number): boolean;
   closePanel(restoreFocus?: boolean): Promise<boolean>;
-  surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderSurfaceMaterialDecision;
+  surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderCustomSurfacePaint;
   panelHeight(): number;
   readonly panelOffset: number;
   readonly panelOpacity: number;

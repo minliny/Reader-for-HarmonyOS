@@ -706,7 +706,7 @@ export struct SourceManagementPage {
   }
 
   private footerMode(): ReaderFooterMode {
-    return this.batchMode ? 'floatingActionBar' : 'solid';
+    return 'floatingActionBar';
   }
 
   build() {
@@ -715,7 +715,6 @@ export struct SourceManagementPage {
       geometry: this.geometry,
       headerMeasurementKey: this.measurementKey,
       footerMeasurementKey: this.footerMeasurementKey,
-      auditFooterDock: false,
       content: (): void => { this.pageContent(); },
       header: (): void => { this.backBar(); },
       footer: (): void => { this.pageFooter(); },
@@ -763,12 +762,10 @@ export struct SourceManagementPage {
     }
       .id('reader-source-footer')
       .width('100%')
-      .padding(this.batchMode ? 0 : { left: this.contentFrame().left, right: this.contentFrame().right })
-      .backgroundColor(this.batchMode ? Color.Transparent : readerAppColor('TOK_PAPER', this.appThemeScheme))
-      .border(this.batchMode ? undefined : { width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+      .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
       .accessibilityLevel(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? 'no-hide-descendants' : 'auto')
       .hitTestBehavior(!this.inputEnabled || this.groupOpen || this.moreMenuOpen ? HitTestMode.None : HitTestMode.Default)
-      .responseRegion(readerLayoutCarrierResponseRegion());
+      .responseRegion(readerLayoutCarrierResponseRegion(true));
   }
 
   @Builder
@@ -880,7 +877,8 @@ export struct SourceManagementPage {
     const headerInputs = JSON.stringify([this.viewportWidth > 0 ? this.viewportWidth : metrics.windowRect.width, metrics.systemFontScale,
       metrics.densityPixels, readerInteractiveSafeLeft(metrics), readerInteractiveSafeRight(metrics),
       this.embeddedWide ? this.originX : undefined, this.batchMode]);
-    const footerInputs = JSON.stringify([headerInputs, this.list.footerFallbackHeight(), this.batchMode]);
+    const footerInputs = JSON.stringify([headerInputs, this.list.footerFallbackHeight(),
+      this.list.actionBottomInset(), this.batchMode]);
     if (headerInputs !== this.headerInputs) {
       this.headerInputs = headerInputs;
       this.measurementKey += 1;
@@ -926,11 +924,12 @@ export struct SourceManagementPage {
       measuredHeaderHeight: input.headerHeight,
     });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
+    input.footerSafeBottom = this.list.actionBottomInset();
     const footerHeight = this.measurements.readForGeneration('source:footer', this.footerMeasurementKey, this.list.footerFallbackHeight());
     input.contentMaxWidth = readerStandardPageSpec('sourceManagement').maxWidth;
     input.contentHorizontalPadding = 16;
     input.contentHorizontalSafeArea = 'interactive';
-    applyReaderPageChromeFooter(input, this.footerMode(), footerHeight, 0);
+    applyReaderPageChromeFooter(input, this.footerMode(), footerHeight, 12);
     this.geometry = resolveReaderPageGeometry(input);
     this.observeVerificationGeometry();
   }

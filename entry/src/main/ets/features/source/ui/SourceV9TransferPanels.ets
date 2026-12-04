@@ -1,5 +1,4 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
 import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -11,13 +10,6 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { TOK_BORDER_W, TOK_RADIUS_LG, TOK_RADIUS_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
-import {
-  defaultNavigationPreferences,
-  READER_NO_SHADOW,
-  ReaderImmersiveMaterialModifier,
-  readerSurfaceMaterialDecision,
-} from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFrostedBarMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { sourceV9DisplayUrl } from '../presentation/SourceManagementV9';
 import type {
   SourceV9ImportResult,
@@ -42,7 +34,6 @@ import {
   type TransferSubscriptionEntry,
 } from './SourceV9TransferModels';
 
-const TRANSFER_FOOTER_TOP: number = 8;
 const GROUP_STRATEGIES: SourceV9SegmentChoice[] = [
   { id: 'preserve', label: '保留原分组' },
   { id: 'fill', label: '补全未分组' },
@@ -406,9 +397,6 @@ export struct SourceV9ImportResultPanel {
 
 @Component
 export struct SourceV9ImportFooterBar {
-  @StorageProp('readerNavigationAppearancePreferences')
-  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
   @Prop scheme: string = 'day';
   @Prop fontScale: number = 1;
   @Prop importStep: 1 | 2 | 3 = 1;
@@ -428,10 +416,6 @@ export struct SourceV9ImportFooterBar {
   onImportSelected: () => void = (): void => {};
   onReset: () => void = (): void => {};
   onBack: () => void = (): void => {};
-
-  private footerMaterial(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('chromeBar', this.appearancePreferences, this.scheme, this.systemScheme);
-  }
 
   build() {
     this.footerBar();
@@ -501,13 +485,7 @@ export struct SourceV9ImportFooterBar {
       }
     }
     .width('100%')
-    .padding({ left: this.frameLeft, right: this.frameRight, top: TRANSFER_FOOTER_TOP })
-    .backgroundColor(this.footerMaterial().native || this.footerMaterial().frosted ?
-      Color.Transparent : readerAppColor('TOK_PAPER', this.scheme))
-    .backgroundEffect(this.footerMaterial().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
-    .border({ width: { top: 1 }, color: readerAppColor('TOK_LINE', this.scheme) })
-    .shadow(READER_NO_SHADOW)
-    .attributeModifier(new ReaderImmersiveMaterialModifier(this.footerMaterial(), undefined, false));
+    .padding({ left: this.frameLeft, right: this.frameRight });
   }
 }
 

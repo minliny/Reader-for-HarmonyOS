@@ -15,9 +15,8 @@ import {
 import { PopupSurfaceSpec, READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial,
   readerFrostedSurfaceElevation, readerSurfaceElevation, resolvePopupSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
-import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, ReaderModalScrimModifier, readerNativeSurfaceOutline,
-  readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences, readerCustomSurfacePaint, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { readerReadableFontScale, readerScaledBarHeight, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 
@@ -43,7 +42,6 @@ const PHONE_RADIUS = 12;
 @Component
 export struct SettingsSelectOverlay {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
@@ -102,8 +100,8 @@ export struct SettingsSelectOverlay {
     if (!entering && this.mounted && !this.visible && identity === this.selectionId) this.onClosed(identity);
   }
 
-  private panelMaterial(role: 'modalSheet' | 'popoverMenu'): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision(role, this.appearancePreferences, this.appThemeScheme, this.systemScheme);
+  private panelMaterial(role: 'modalSheet' | 'popoverMenu'): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint(role, this.appearancePreferences);
   }
 
   build() {
@@ -113,7 +111,7 @@ export struct SettingsSelectOverlay {
           if (this.visible) {
             Stack().width('100%').height('100%')
               .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.appThemeScheme,
-                Color.Transparent, this.panelMaterial('modalSheet').native, false))
+                Color.Transparent, false, false))
               .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
                 [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
               .hitTestBehavior(HitTestMode.Default)
@@ -262,24 +260,20 @@ export struct SettingsSelectOverlay {
         .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? 'reader-settings-select-options' : '');
       }
       .width('100%').height('100%').scrollBar(BarState.Auto)
-      .backgroundColor(this.panelMaterial('popoverMenu').native || this.panelMaterial('popoverMenu').frosted ? Color.Transparent :
+      .backgroundColor(this.panelMaterial('popoverMenu').frosted ? Color.Transparent :
         readerAppColor(this.tabletSpec().surfaceBackgroundRole, this.appThemeScheme))
       .backgroundEffect(this.panelMaterial('popoverMenu').frosted ?
         readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
-      .border(this.panelMaterial('popoverMenu').native ? { width: 0, color: Color.Transparent } :
-        { width: this.tabletSpec().borderWidth, color: readerAppColor(this.tabletSpec().surfaceBorderRole, this.appThemeScheme) })
+      .border({ width: this.tabletSpec().borderWidth, color: readerAppColor(this.tabletSpec().surfaceBorderRole, this.appThemeScheme) })
       .borderRadius(this.tabletSpec().borderRadius)
-      .clip(true)
-      .attributeModifier(new ReaderImmersiveMaterialModifier(this.panelMaterial('popoverMenu'),
-        readerNativeSurfaceOutline(this.appThemeScheme, this.tabletSpec().borderRadius)));
+      .clip(true);
     }
     .width(this.tabletFrame().width).height(this.tabletFrame().height)
     .id(typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? `reader-settings-select-tablet:${this.field}` : '')
     .borderRadius(this.tabletSpec().borderRadius)
-    .shadow(this.panelMaterial('popoverMenu').native ? READER_NO_SHADOW :
-      this.panelMaterial('popoverMenu').frosted ?
-        readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
-        readerSurfaceElevation('popover', this.appThemeScheme))
+    .shadow(this.panelMaterial('popoverMenu').frosted ?
+      readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
+      readerSurfaceElevation('popover', this.appThemeScheme))
     .clip(false)
     .position({
       x: this.tabletFrame().left - this.hostGeometry.left,
@@ -325,7 +319,7 @@ export struct SettingsSelectOverlay {
   private tabletFrame(): ReaderRectVp {
     const spec = this.tabletSpec();
     const natural = readerOverlayListHeight(0, readerSettingsTabletOptionHeight(this.fontScale()), this.options.length,
-      spec.dividerHeight, 0, 0, this.panelMaterial('popoverMenu').native ? 0 : spec.borderWidth, 0);
+      spec.dividerHeight, 0, 0, spec.borderWidth, 0);
     return readerOverlayPanel(this.viewport(), spec.width, natural, 'anchor-end', this.anchorGeometry, spec.anchorOverlap);
   }
 

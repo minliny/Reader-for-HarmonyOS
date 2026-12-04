@@ -47,7 +47,6 @@ export class SyncHostConfigurationGateway {
       theme = { version: canonical.version, appMode: canonical.appMode,
         reader: { id: canonical.reader.id, scheme: canonical.reader.scheme },
         defaultDayReaderId: canonical.defaultDayReaderId, defaultNightReaderId: canonical.defaultNightReaderId };
-      if (migrated.fallbackReason.length > 0) AppStorage.setOrCreate('readerThemeRestoreFallback', migrated.fallbackReason);
     }
     const reader = theme?.['reader'] as JsonObject;
     if (value['version'] !== 1 || (value['bookshelfViewMode'] !== 'list' && value['bookshelfViewMode'] !== 'cover') ||

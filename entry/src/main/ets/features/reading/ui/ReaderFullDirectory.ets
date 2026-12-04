@@ -18,7 +18,7 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
@@ -81,7 +81,6 @@ let fullDirectoryBackGeneration = 0;
 export struct ReaderFullDirectory {
   @Prop reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageProp('readerWindowChromeUnderlayColor') private chromeUnderlayColor: string =
@@ -411,7 +410,7 @@ export struct ReaderFullDirectory {
     }.width(this.panelWidth()).height(this.panelViewportHeight())
       .position({ x: this.panelLeft(), y: this.panelTop() })
       .attributeModifier(new ReaderPanelFrame('reader', this.appThemeScheme, false, undefined,
-        readerSurfaceMaterialDecision('controlPanel', this.navigationPreferences, this.appThemeScheme, this.systemScheme))).clip(true)
+        readerCustomSurfacePaint('controlPanel', this.navigationPreferences))).clip(true)
       .visibility(this.directoryRulesVisible ? Visibility.Visible : Visibility.None)
       .enabled(this.directoryRulesVisible)
       .accessibilityLevel(this.directoryRulesVisible && this.interactive ? 'auto' : 'no-hide-descendants')

@@ -1,4 +1,3 @@
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -11,8 +10,7 @@ import { TYPE_APP_INHERITED_BODY, readerLineHeightFp } from '../../../ui/foundat
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { CategorySection } from './CategorySection';
 
 const DEVELOPER_UNLOCK_TAPS: number = 5;
@@ -269,8 +267,6 @@ export struct SettingsDeveloperPage {
 export struct SettingsResetDialogLayer {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
-  @StorageProp('readerNavigationAppearancePreferences')
-  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop ticket: number = 0;
   @Prop identity: string = '';
 
@@ -282,20 +278,13 @@ export struct SettingsResetDialogLayer {
   onTransitionEnd: (entering: boolean, ticket: number) => void = (_entering: boolean, _ticket: number): void => {};
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack().width('100%').height('100%')
-        .attributeModifier(new ReaderModalScrimModifier(this.navigationPreferences, this.appThemeScheme,
-          readerAppColor('app.scrim.warmModal', this.appThemeScheme)))
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .accessibilityLevel('no')
-        .onClick((): void => this.onClose(this.ticket));
-      ReaderDialogViewport({
-        content: (widthVp: number, _heightVp: number): void => {
-          this.dialogSurface(widthVp);
-        },
-      });
-    }.width('100%').height('100%')
+    ReaderDialogHost({
+      scrimRole: 'warmModal',
+      onDismiss: (): void => this.onClose(this.ticket),
+      content: (widthVp: number, _heightVp: number): void => {
+        this.dialogSurface(widthVp);
+      },
+    })
       .onAppear((): void => this.onAppearDialog(this.ticket, this.identity))
       .onDisAppear((): void => this.onDisappearDialog(this.ticket))
       .transition(this.appReduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) :

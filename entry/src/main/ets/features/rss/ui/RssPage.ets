@@ -28,6 +28,7 @@ import {
   type RssItem,
   type RssSubscription,
 } from '../application/RssTypes';
+import { RssArticleListDataSource, type RssArticleListRow } from './RssListDataSources';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
   readerFloatingBarBottomInset,
@@ -122,6 +123,8 @@ export struct RssPage {
   private pillMounted: boolean = false;
   private readonly rssScroller: Scroller = new Scroller();
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
+  private readonly unreadDataSource: RssArticleListDataSource = new RssArticleListDataSource();
+  private readonly archivedDataSource: RssArticleListDataSource = new RssArticleListDataSource();
 
   aboutToAppear(): void {
     this.pillMounted = true;
@@ -460,44 +463,60 @@ export struct RssPage {
 
   @Builder
   private articleModeContent() {
-    Scroll(this.rssScroller) {
-      Column({ space: TOK_SPACE_XS }) {
-        this.readFeedback();
-        if (this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length > 0) {
-          this.articleList((): RssSubscription[] => RssPresentationProjection.subscriptions(this.presentation),
-            (): RssItem[] => this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all));
-        }
-        if (this.visibleArchivedFavorites().length > 0) {
-          this.archivedArticleList((): RssFavorite[] => this.visibleArchivedFavorites());
-        } else if (!this.feedBusy() && this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length === 0) {
+    List({ space: 0, scroller: this.rssScroller }) {
+      if (readerRecoveryView(undefined, this.readFacts).visible) {
+        ListItem() { Column() { this.readFeedback(); }.width('100%').margin({ bottom: TOK_SPACE_XS }); }
+      }
+      if (this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length > 0) {
+        LazyForEach(this.syncedArticleDataSource(
+          RssPresentationProjection.subscriptions(this.presentation),
+          this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all),
+        ), (row: RssArticleListRow): void => {
+          ListItem() { this.articleListItem(row, false); }
+        }, (row: RssArticleListRow): string => row.key);
+      }
+      if (this.visibleArchivedFavorites().length > 0) {
+        LazyForEach(this.syncedArchivedDataSource(this.visibleArchivedFavorites()), (row: RssArticleListRow): void => {
+          ListItem() { this.articleListItem(row, true); }
+        }, (row: RssArticleListRow): string => row.key);
+      } else if (!this.feedBusy() && this.visibleItems(this.activeMode === 'favorites' ? this.feedItems.favorites : this.feedItems.all).length === 0) {
+        ListItem() {
           this.emptyFeedResults(this.query.trim().length > 0 ? '没有匹配的文章' :
             this.activeMode === 'favorites' ? '暂无收藏' : '暂无文章');
         }
-      }.width(this.contentFrame().width)
-        .padding({ top: this.pageGeometry().content.startInset, bottom: this.pageGeometry().content.endInset });
-    }.width('100%').height('100%').align(Alignment.Top)
-      .padding({ left: this.contentFrame().left, right: this.contentFrame().right }).scrollBar(BarState.Off)
+      }
+    }.width('100%').height('100%')
+      .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
+      .contentStartOffset(this.pageGeometry().content.startInset)
+      .contentEndOffset(this.pageGeometry().content.endInset)
+      .scrollBar(BarState.Off)
       .onDidScroll((_dx: number, _dy: number): void => this.updateRssScroll());
   }
 
   @Builder
   private feedScroll(subscriptions: () => RssSubscription[], recentUnread: () => RssItem[], refreshing: boolean) {
-    Scroll(this.rssScroller) {
-      Column({ space: TOK_SPACE_XS }) {
-        this.readFeedback();
-        if (refreshing) {
-          this.refreshingRow();
-        }
-        this.subscriptionSection(subscriptions);
-        this.recentUnreadSection(subscriptions, recentUnread);
+    List({ space: 0, scroller: this.rssScroller }) {
+      if (readerRecoveryView(undefined, this.readFacts).visible) {
+        ListItem() { Column() { this.readFeedback(); }.width('100%').margin({ bottom: TOK_SPACE_XS }); }
       }
-      .width(this.contentFrame().width)
-      .padding({ top: this.pageGeometry().content.startInset, bottom: this.pageGeometry().content.endInset });
+      if (refreshing) {
+        ListItem() { Column() { this.refreshingRow(); }.width('100%').margin({ bottom: TOK_SPACE_XS }); }
+      }
+      ListItem() { Column() { this.subscriptionSection(subscriptions); }.width('100%').margin({ bottom: TOK_SPACE_XS }); }
+      ListItem() { Column() { this.recentUnreadHeader(); }.width('100%').margin({ bottom: 6 }); }
+      if (this.visibleItems(recentUnread()).length > 0) {
+        LazyForEach(this.syncedArticleDataSource(subscriptions(), this.visibleItems(recentUnread())), (row: RssArticleListRow): void => {
+          ListItem() { this.articleListItem(row, false); }
+        }, (row: RssArticleListRow): string => row.key);
+      } else if (!this.feedBusy()) {
+        ListItem() { this.emptyFeedResults(this.query.trim().length > 0 ? '没有匹配的未读文章' : '暂无未读文章'); }
+      }
     }
     .width('100%')
     .height('100%')
-    .align(Alignment.Top)
     .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
+    .contentStartOffset(this.pageGeometry().content.startInset)
+    .contentEndOffset(this.pageGeometry().content.endInset)
     .scrollBar(BarState.Off)
     .onDidScroll((_dx: number, _dy: number): void => this.updateRssScroll());
   }
@@ -688,47 +707,76 @@ export struct RssPage {
     .onClick((): void => this.onSelectSubscription(sub().subscriptionId));
   }
 
-  @Builder
-  private recentUnreadSection(subscriptions: () => RssSubscription[], recentUnread: () => RssItem[]) {
-    Column({ space: 6 }) {
-      this.recentUnreadHeader();
-      if (this.visibleItems(recentUnread()).length > 0) {
-        this.articleList(subscriptions, (): RssItem[] => this.visibleItems(recentUnread()));
-      } else if (!this.feedBusy()) {
-        this.emptyFeedResults(this.query.trim().length > 0 ? '没有匹配的未读文章' : '暂无未读文章');
-      }
+  private syncedArticleDataSource(subscriptions: RssSubscription[], items: RssItem[]): RssArticleListDataSource {
+    const titleById = new Map<string, string>();
+    for (const sub of subscriptions) {
+      titleById.set(sub.subscriptionId, sub.title);
     }
-    .width(this.contentFrame().width);
+    const lastIndex = items.length - 1;
+    const rows: RssArticleListRow[] = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      const key = `rss-item-${item.subscriptionId.length}:${item.subscriptionId}-${item.guid.length}:${item.guid}`;
+      const subtitle = this.itemSubtitleFromMap(titleById, item);
+      const description = item.description ?? '';
+      const showUnreadMarker = !item.read;
+      const isFirst = index === 0;
+      const isLast = index === lastIndex;
+      const signature = `${key}\u0000${item.title}\u0000${subtitle}\u0000${description}\u0000${showUnreadMarker ? 1 : 0}\u0000${isFirst ? 1 : 0}\u0000${isLast ? 1 : 0}`;
+      rows.push({
+        key,
+        title: item.title,
+        subtitle,
+        description,
+        showUnreadMarker,
+        isFirst,
+        isLast,
+        subscriptionId: item.subscriptionId,
+        guid: item.guid,
+        signature,
+      });
+    }
+    this.unreadDataSource.sync(rows);
+    return this.unreadDataSource;
+  }
+
+  private syncedArchivedDataSource(favorites: RssFavorite[]): RssArticleListDataSource {
+    const lastIndex = favorites.length - 1;
+    const rows: RssArticleListRow[] = [];
+    for (let index = 0; index < favorites.length; index += 1) {
+      const favorite = favorites[index];
+      const key = JSON.stringify([favorite.subscriptionId, favorite.guid]);
+      const description = favorite.summary ?? '';
+      const isFirst = index === 0;
+      const isLast = index === lastIndex;
+      const signature = `${key}\u0000${favorite.title}\u0000${favorite.subscriptionTitle}\u0000${description}\u0000${isFirst ? 1 : 0}\u0000${isLast ? 1 : 0}`;
+      rows.push({
+        key,
+        title: favorite.title,
+        subtitle: favorite.subscriptionTitle,
+        description,
+        showUnreadMarker: false,
+        isFirst,
+        isLast,
+        subscriptionId: favorite.subscriptionId,
+        guid: favorite.guid,
+        signature,
+      });
+    }
+    this.archivedDataSource.sync(rows);
+    return this.archivedDataSource;
   }
 
   @Builder
-  private articleList(subscriptions: () => RssSubscription[], recentUnread: () => RssItem[]) {
-      Column() {
-        ForEach(recentUnread(), (item: RssItem, index: number): void => {
-          this.recentUnreadItem(subscriptions, (): RssItem => item, (): number => index);
-        }, (item: RssItem): string =>
-          `rss-item-${item.subscriptionId.length}:${item.subscriptionId}-${item.guid.length}:${item.guid}`);
-      }
-      .width('100%')
-      .backgroundColor(readerAppColor('TOK_CARD_BG_HI', this.appThemeScheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('app.border.contentCard', this.appThemeScheme) })
-      .borderRadius(14)
-      .clip(true);
-  }
-
-  @Builder
-  private archivedArticleList(favorites: () => RssFavorite[]) {
+  private articleListItem(row: RssArticleListRow, hasTopGapWhenFirst: boolean) {
     Column() {
-      ForEach(favorites(), (favorite: RssFavorite, index: number): void => {
-        this.articleRow((): string => favorite.title, (): string => favorite.subscriptionTitle,
-          (): string => favorite.summary ?? '', (): boolean => false, (): number => index,
-          (): void => this.onSelectItem(favorite.subscriptionId, favorite.guid));
-      }, (favorite: RssFavorite): string => JSON.stringify([favorite.subscriptionId, favorite.guid]));
-    }.width('100%')
-      .backgroundColor(readerAppColor('TOK_CARD_BG_HI', this.appThemeScheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('app.border.contentCard', this.appThemeScheme) })
-      .borderRadius(14)
-      .clip(true);
+      this.articleCardRow(row);
+    }
+      .width('100%')
+      .margin({
+        top: hasTopGapWhenFirst && row.isFirst ? TOK_SPACE_XS : 0,
+        bottom: row.isLast ? TOK_SPACE_XS : 0,
+      });
   }
 
   @Builder
@@ -752,24 +800,16 @@ export struct RssPage {
   }
 
   @Builder
-  private recentUnreadItem(subscriptions: () => RssSubscription[], item: () => RssItem, index: () => number) {
-    this.articleRow((): string => item().title, (): string => this.itemSubtitle(subscriptions(), item()),
-      (): string => item().description ?? '', (): boolean => !item().read, index,
-      (): void => this.onSelectItem(item().subscriptionId, item().guid));
-  }
-
-  @Builder
-  private articleRow(title: () => string, subtitle: () => string, description: () => string,
-    showUnreadMarker: () => boolean, index: () => number, open: () => void) {
+  private articleCardRow(row: RssArticleListRow) {
     Row({ space: TOK_SPACE_XS }) {
       Text('')
         .width(7)
         .height(7)
         .borderRadius(3.5)
-        .backgroundColor(showUnreadMarker() ? readerAppColor('app.action.fill', this.appThemeScheme) : Color.Transparent);
+        .backgroundColor(row.showUnreadMarker ? readerAppColor('app.action.fill', this.appThemeScheme) : Color.Transparent);
 
       Column({ space: 3 }) {
-        Text(title())
+        Text(row.title)
           .width('100%')
           .fontFamily(TYPE_RSS_ENTRY_TITLE.fontFamily)
           .fontWeight(TYPE_RSS_ENTRY_TITLE.fontWeight)
@@ -778,8 +818,8 @@ export struct RssPage {
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis });
-        if (subtitle() !== '') {
-          Text(subtitle())
+        if (row.subtitle !== '') {
+          Text(row.subtitle)
             .width('100%')
             .fontFamily(TYPE_RSS_META.fontFamily)
             .fontWeight(TYPE_RSS_META.fontWeight)
@@ -788,8 +828,8 @@ export struct RssPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-        if (description().trim().length > 0) {
-          Text(description())
+        if (row.description.trim().length > 0) {
+          Text(row.description)
             .width('100%')
             .fontFamily(TYPE_RSS_ENTRY_DESCRIPTION.fontFamily)
             .fontWeight(TYPE_RSS_ENTRY_DESCRIPTION.fontWeight)
@@ -810,8 +850,24 @@ export struct RssPage {
     .width('100%')
     .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: TOK_SPACE_CONTROL_INLINE, bottom: TOK_SPACE_CONTROL_INLINE })
     .alignItems(VerticalAlign.Top)
-    .border({ width: { top: index() > 0 ? TOK_BORDER_W : 0 }, color: readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme) })
-    .onClick((): void => open());
+    .backgroundColor(readerAppColor('TOK_CARD_BG_HI', this.appThemeScheme))
+    .border({
+      width: { left: TOK_BORDER_W, right: TOK_BORDER_W, top: TOK_BORDER_W, bottom: row.isLast ? TOK_BORDER_W : 0 },
+      color: {
+        left: readerAppColor('app.border.contentCard', this.appThemeScheme),
+        right: readerAppColor('app.border.contentCard', this.appThemeScheme),
+        bottom: readerAppColor('app.border.contentCard', this.appThemeScheme),
+        top: row.isFirst ? readerAppColor('app.border.contentCard', this.appThemeScheme) : readerAppColor('TOK_ROW_DIVIDER', this.appThemeScheme),
+      },
+    })
+    .borderRadius({
+      topLeft: row.isFirst ? 14 : 0,
+      topRight: row.isFirst ? 14 : 0,
+      bottomLeft: row.isLast ? 14 : 0,
+      bottomRight: row.isLast ? 14 : 0,
+    })
+    .clip(row.isFirst || row.isLast)
+    .onClick((): void => this.onSelectItem(row.subscriptionId, row.guid));
   }
 
   private onMainTab(key: string): void {
@@ -1119,12 +1175,11 @@ export struct RssPage {
   }
 
   /** Source title is a page projection resolved by subscriptionId, not part of the Core item DTO. */
-  private itemSubtitle(subscriptions: RssSubscription[], item: RssItem): string {
+  private itemSubtitleFromMap(titleById: ReadonlyMap<string, string>, item: RssItem): string {
     const parts: string[] = [];
-    const source = subscriptions.find((sub: RssSubscription): boolean =>
-      sub.subscriptionId === item.subscriptionId);
-    if (source !== undefined) {
-      parts.push(source.title);
+    const title = titleById.get(item.subscriptionId);
+    if (title !== undefined) {
+      parts.push(title);
     }
     if (item.pubDate !== undefined && item.pubDate !== '') {
       parts.push(item.pubDate);

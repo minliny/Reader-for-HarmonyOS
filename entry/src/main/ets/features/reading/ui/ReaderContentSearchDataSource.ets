@@ -1,4 +1,6 @@
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
+import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 
 export type ReaderContentSearchDataChange = 'same' | 'append' | 'replace';
 
@@ -26,9 +28,19 @@ export class ReaderContentSearchDataSource implements IDataSource {
     if (query === this.query && rows === this.rows && rows.length >= this.publishedCount) {
       const start = this.publishedCount;
       this.publishedCount = rows.length;
-      for (let index = start; index < rows.length; index += 1) this.keys.push(readerContentSearchResultKey(rows[index]));
-      for (const listener of this.listeners) {
-        for (let index = start; index < rows.length; index += 1) listener.onDataAdd(index);
+      const addedKeys: string[] = [];
+      for (let index = start; index < rows.length; index += 1) {
+        const key = readerContentSearchResultKey(rows[index]);
+        this.keys.push(key);
+        addedKeys.push(key);
+      }
+      if (addedKeys.length > 0) {
+        notifyKeyedListDiff(this.listeners, [{
+          type: 'add',
+          index: start,
+          count: addedKeys.length,
+          keys: addedKeys,
+        }]);
       }
       return rows.length > start ? 'append' : 'same';
     }
@@ -41,17 +53,24 @@ export class ReaderContentSearchDataSource implements IDataSource {
     this.keys = keys;
     this.publishedCount = rows.length;
     if (!prefix) {
-      for (const listener of this.listeners) listener.onDataReloaded();
+      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
       return 'replace';
     }
     // Stable-prefix pagination preserves the native anchor. Reloading the
     // entire LazyForEach would defeat maintainVisibleContentPosition.
-    for (const listener of this.listeners) {
-      for (let index = 0; index < previous.length; index += 1) {
-        if (previous[index] !== rows[index]) listener.onDataChange(index);
-      }
-      for (let index = previous.length; index < rows.length; index += 1) listener.onDataAdd(index);
+    const ops: KeyedListDiffOp[] = [];
+    for (let index = 0; index < previous.length; index += 1) {
+      if (previous[index] !== rows[index]) ops.push({ type: 'change', index });
     }
+    if (rows.length > previous.length) {
+      ops.push({
+        type: 'add',
+        index: previous.length,
+        count: rows.length - previous.length,
+        keys: keys.slice(previous.length),
+      });
+    }
+    notifyKeyedListDiff(this.listeners, ops);
     return rows.length > previous.length ? 'append' : 'same';
   }
 }

@@ -1,4 +1,3 @@
-import { type ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
 import { TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
@@ -14,8 +13,7 @@ import {
   readerDialogCardTransition,
   readerDialogScrimTransition,
 } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import type { RuleSubscriptionPreviewState } from '../application/RulesManagementOrchestrator';
 import {
   describeSubscriptionChangeKind,
@@ -47,8 +45,6 @@ const EMPTY_PREVIEW_STATE: RuleSubscriptionPreviewState = {
 export struct RulesManagementSubscriptionPreviewSheet {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageLink('readerReduceMotion') private appReduceMotion: boolean = false;
-  @StorageProp('readerNavigationAppearancePreferences')
-  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
 
   @Prop previewState: RuleSubscriptionPreviewState = EMPTY_PREVIEW_STATE;
   @Prop selectedPreviewIds: string[] = [];
@@ -80,25 +76,17 @@ export struct RulesManagementSubscriptionPreviewSheet {
   }
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack().width('100%').height('100%')
-        .attributeModifier(new ReaderModalScrimModifier(this.navigationPreferences, this.appThemeScheme,
-          readerAppColor('app.scrim.modal', this.appThemeScheme)))
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .accessibilityLevel('no')
-        .onClick((): void => {
-          if (this.isInputAllowed() && !this.busy) this.onDismiss();
-        })
-        .transition(readerDialogScrimTransition(this.appReduceMotion));
-      ReaderDialogViewport({
-        host: this.dialogHost(),
-        content: (widthVp: number, _heightVp: number): void => {
-          this.subscriptionPreviewDialog(widthVp);
-        },
-      });
-    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default)
-      .transition(readerDialogScrimTransition(this.appReduceMotion));
+    ReaderDialogHost({
+      scrimRole: 'modal',
+      host: this.dialogHost(),
+      scrimTransition: readerDialogScrimTransition(this.appReduceMotion),
+      onDismiss: (): void => {
+        if (this.isInputAllowed() && !this.busy) this.onDismiss();
+      },
+      content: (widthVp: number, _heightVp: number): void => {
+        this.subscriptionPreviewDialog(widthVp);
+      },
+    }).transition(readerDialogScrimTransition(this.appReduceMotion));
   }
 
   @Builder

@@ -6,7 +6,7 @@ import { READER_SHEET_CLOSE_MS } from '../../../ui/foundation/ProductMotionTimin
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
-import { ReaderDialogViewport } from '../../../ui/surfaces/ReaderDialogViewport';
+import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerPageSafeLeft, readerPageSafeRight } from '../../../ui/layout/ReaderPageGeometry';
@@ -15,7 +15,7 @@ import { ReaderOverlayChromeLease, ReaderWindowCoordinator, ReaderWindowChromeSt
 import { ReaderInsetsVp, ReaderRectVp, readerStableInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { DownloadBookView, DownloadChapterView } from '../presentation/SharedDownloadProjection';
 import { canCleanDownloadStorage } from '../presentation/SharedDownloadProjection';
-import { ReaderModalScrimModifier, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { resolveDialogSpec, resolveDrawerSpec, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -141,8 +141,7 @@ export class SharedDownloadSheetsOwner implements SharedDownloadSheetHost {
   isOperationsSheet(): boolean { return this.view.modal.sheet() === 'book-actions' || this.view.modal.sheet() === 'chapter-actions'; }
 
   operationsSheetUsesNativeMaterial(): boolean {
-    return this.isOperationsSheet() &&
-      readerSurfaceMaterialDecision('modalSheet', this.view.input.appearancePreferences(), this.view.frame.scheme(), this.view.input.systemScheme()).native;
+    return false;
   }
 
   sheetScrimColor(): string {
@@ -952,20 +951,17 @@ interface DownloadConfirmationOverlayInput {
 
 @Builder
 function DownloadConfirmationOverlay(owner: SharedDownloadSheetsOwner, input: DownloadConfirmationOverlayInput) {
-  Stack({ alignContent: Alignment.TopStart }) {
-    Stack().width('100%').height('100%')
-      .attributeModifier(new ReaderModalScrimModifier(owner.view.input.appearancePreferences(), owner.view.frame.scheme(),
-        downloadVisualColor('scrim', owner.view.frame.scheme())))
-      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-      .accessibilityLevel('no')
-      .transition(TransitionEffect.OPACITY.animation(owner.view.input.reduceMotion() ?
-        readerMotionReducedFadeParam() : motionAnimateParam('app.sheet.scrim')));
-    ReaderDialogViewport({ host: owner.confirmationHost(), edgeGapY: DOWNLOAD_VISUAL.dialogOuterSide,
-      content: (width: number, height: number): void =>
-        owner.view.sheetSlots.confirmationSurface(input.opening, width, height),
-    });
-  }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default);
+  ReaderDialogHost({
+    scheme: owner.view.frame.scheme(),
+    scrimColor: downloadVisualColor('scrim', owner.view.frame.scheme()),
+    dismissible: false,
+    host: owner.confirmationHost(),
+    edgeGapY: DOWNLOAD_VISUAL.dialogOuterSide,
+    scrimTransition: TransitionEffect.OPACITY.animation(owner.view.input.reduceMotion() ?
+      readerMotionReducedFadeParam() : motionAnimateParam('app.sheet.scrim')),
+    content: (width: number, height: number): void =>
+      owner.view.sheetSlots.confirmationSurface(input.opening, width, height),
+  });
 }
 
 interface DownloadConfirmationSurfaceInput {

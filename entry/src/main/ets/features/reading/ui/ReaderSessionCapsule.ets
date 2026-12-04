@@ -10,8 +10,8 @@ import { readerSessionCapsuleColor } from './ReaderSessionCapsulePaint';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
-import { applyReaderImmersiveMaterial, defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 
 const AUTO_PAGE_CAPSULE_MIN_WIDTH = 96;
@@ -94,10 +94,10 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
   private readonly shadow: string;
   private readonly density: number;
   private readonly pressed: boolean;
-  private readonly material: ReaderSurfaceMaterialDecision | undefined;
+  private readonly material: ReaderCustomSurfacePaint | undefined;
 
   constructor(scheme: string, surface: string, border: string, shadow: string, density: number = 1, pressed: boolean = false,
-    material?: ReaderSurfaceMaterialDecision) {
+    material?: ReaderCustomSurfacePaint) {
     this.scheme = scheme;
     this.surface = surface;
     this.border = border;
@@ -108,14 +108,6 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    if (this.material?.native === true) {
-      instance.backgroundEffect(undefined).backgroundColor(Color.Transparent)
-        .border({ width: 0, color: Color.Transparent }).borderRadius(READER_SESSION_CAPSULE_RADIUS)
-        .shadow(undefined).clip(false);
-      applyReaderImmersiveMaterial(instance, this.material);
-      return;
-    }
-    applyReaderImmersiveMaterial(instance, undefined);
     if (this.material?.frosted === true) {
       instance.backgroundColor(Color.Transparent).backgroundEffect(readerFrostedBarMaterial(this.scheme))
         .border({ width: 1, color: readerSessionCapsuleColor('border', this.scheme, this.border) })
@@ -241,7 +233,6 @@ export function readerSessionCapsuleAccessibility(
 @Component
 export struct ReaderSessionCapsule {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Prop type: ReaderSessionCapsuleType = 'autoPage';
@@ -271,8 +262,8 @@ export struct ReaderSessionCapsule {
 
   aboutToDisappear(): void { this.pressPointer = -1; }
 
-  private capsuleMaterial(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('sessionCapsule', this.navigationPreferences, this.themeScheme, this.systemScheme);
+  private capsuleMaterial(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('sessionCapsule', this.navigationPreferences);
   }
 
   build() {

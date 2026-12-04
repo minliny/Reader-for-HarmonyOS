@@ -1,4 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
+import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { ReaderButtonVariant } from '../../../ui/controls/ReaderControlSpecs';
@@ -93,15 +95,15 @@ export class RulesListDataSource<T> implements IDataSource {
     this.rows = next;
     const structureChanged = next.length !== previous.length || next.some(
       (row: T, index: number): boolean => this.keyOf(row) !== this.keyOf(previous[index]));
-    for (const listener of this.listeners) {
-      if (structureChanged) {
-        listener.onDataReloaded();
-        continue;
-      }
-      for (let index = 0; index < next.length; index += 1) {
-        if (next[index] !== previous[index]) listener.onDataChange(index);
-      }
+    if (structureChanged) {
+      notifyKeyedListDiff(this.listeners, [{ type: 'reload' }]);
+      return;
     }
+    const ops: KeyedListDiffOp[] = [];
+    for (let index = 0; index < next.length; index += 1) {
+      if (next[index] !== previous[index]) ops.push({ type: 'change', index });
+    }
+    notifyKeyedListDiff(this.listeners, ops);
   }
 }
 

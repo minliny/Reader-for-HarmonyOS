@@ -9,7 +9,7 @@ import { resolveReadingDetailShelfAction, type ReadingDetailShelfAction } from '
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderTransientFeedback, READER_FEEDBACK_BRIEF_MS } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { defaultNavigationPreferences, readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { bookContentKindLabel, bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
@@ -32,7 +32,7 @@ import { readerCanShareOriginal, readerOriginalBookExtension, type ReaderShareRe
 import { readerDocumentSaveMessage, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
 import { bookIntroText } from '../../../app/library/BookIntroText';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferences, type ReaderSurfaceMaterialDecision, type ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderCustomSurfacePaint, type ReaderNavigationPreferences, type ReaderSurfaceMaterialRole } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import {
   readerVisualSafeLeft,
@@ -80,7 +80,6 @@ import {
 export struct LocalBookDetail {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerAppForeground') @Watch('onShareForegroundChanged') private appForeground: boolean = true;
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
   @StorageProp('readerNavigationAppearancePreferences') @Watch('invalidateFrame') private navigationAppearance: ReaderNavigationPreferences =
@@ -759,8 +758,8 @@ export struct LocalBookDetail {
     });
   }
 
-  private surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision(role, this.navigationAppearance, this.appThemeScheme, this.systemScheme);
+  private surfaceMaterial(role: ReaderSurfaceMaterialRole): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint(role, this.navigationAppearance);
   }
 
   @Builder
@@ -873,7 +872,7 @@ export struct LocalBookDetail {
       wideDetail: this.wideDetail(),
       detailKindConfirmed: this.detailKindConfirmed(),
       mangaFontsReady: this.mangaFontsReady,
-      nativeFloatingDock: this.surfaceMaterial('floatingDock').native,
+      nativeFloatingDock: false,
       dockPadding: this.dockPadding(),
       dockGap: this.dockGap(),
       dockSecondaryWidth: this.dockSecondaryWidth(),

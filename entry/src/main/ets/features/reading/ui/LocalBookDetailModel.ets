@@ -24,6 +24,7 @@ import { resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPage
 import {
   ReaderPageGeometry,
   ReaderPageGeometryInput,
+  applyReaderPageChromeFooter,
   resolveReaderPageGeometry,
 } from '../../../ui/layout/ReaderPageGeometry';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
@@ -316,13 +317,16 @@ export function computeDetailPageGeometry(params: DetailGeometryComputeInput): R
   const dock = computeDetailDockFrame(params.isManga, resolveReaderPageGeometry(input).content.frame,
     params.liveWidth, params.safeLeft, params.safeRight, params.mangaSpec);
   const restingDockHeight = params.restingDockHeight(dock.width);
-  input.footerBottom = readerStableInteractiveSafeBottom(params.metrics) + (params.isManga ? params.mangaSpec.detailDockBottom : DETAIL_DOCK_BOTTOM_GAP);
-  input.footerHeight = restingDockHeight > 0 ?
+  input.footerSafeBottom = readerStableInteractiveSafeBottom(params.metrics) +
+    (params.isManga ? params.mangaSpec.detailDockBottom : DETAIL_DOCK_BOTTOM_GAP);
+  const footerHeight = restingDockHeight > 0 ?
     params.measurements.readForGeneration('detail:dock', params.footerMeasurementKey, restingDockHeight) : 0;
   input.footerInsetLeft = dock.left;
   input.footerInsetRight = dock.right;
-  input.contentEndInset = params.wideDetail ? readerStableInteractiveSafeBottom(params.metrics) + 16 :
-    input.footerBottom + input.footerHeight + params.dockContentGap;
+  applyReaderPageChromeFooter(input, 'floating', footerHeight, params.dockContentGap);
+  if (params.wideDetail) {
+    input.contentEndInset = readerStableInteractiveSafeBottom(params.metrics) + 16;
+  }
   const geometry = resolveReaderPageGeometry(input);
   if (params.isManga) {
     const expansion = params.mangaSpec.contentPaddingX - params.mangaSpec.headerInsetX;

@@ -1,12 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
-import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { sourceV9DisplayUrl } from '../presentation/SourceManagementV9';
 import type { SourceV9Change, SourceV9ChangeKind } from '../application/SourceV9TransferState';
 import { SourceV9CircleCheck, SourceV9SegmentedTrack, type SourceV9SegmentChoice } from './SourceV9Chrome';
@@ -437,29 +435,6 @@ export struct SourceV9ReportDialogModal {
       onAction: (_action: string): void => { this.onClose(); },
       body: (): void => { this.reportBody(); },
     });
-  }
-}
-
-@Component
-export struct SourceV9TransferModalScrim {
-  @StorageProp('readerNavigationAppearancePreferences')
-  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @Prop scheme: string = 'day';
-  onDismiss: () => void = (): void => {};
-
-  build() {
-    Stack()
-      .width('100%')
-      .height('100%')
-      .attributeModifier(new ReaderModalScrimModifier(
-        this.appearancePreferences,
-        this.scheme,
-        readerAppColor('app.scrim.warmModal', this.scheme),
-      ))
-      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-      .accessibilityLevel('no')
-      .onClick((): void => { this.onDismiss(); });
   }
 }
 

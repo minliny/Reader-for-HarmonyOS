@@ -128,7 +128,7 @@ import type {
   ReadingSurfacePageFragment,
 } from './ReadingStageModelsFacade';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import type { ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
 import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../application/LocalReadingFlowTypes';
 import type { ReaderAppearanceFontSlot, ReaderAppearanceSnapshot, ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 import type { ReaderDirectoryTargetProof } from '../application/ReaderDirectoryTargetProof';
@@ -170,7 +170,7 @@ export interface ReadingExperienceSceneExtras {
   readonly textSelectionActivity: () => ReaderTextSelectionActivity;
   readonly controlFrameInput: () => ReaderNativeControlFrameInput;
   readonly controlPanelIntent: () => ReaderControlIntentHandler;
-  readonly sessionLaunchMaterial: () => ReaderSurfaceMaterialDecision;
+  readonly sessionLaunchMaterial: () => ReaderCustomSurfacePaint;
   readonly loadingChapterTitle: () => string;
   readonly quoteCardAction: () => ReaderQuoteCardAction;
   readonly onControlInputBoundaryChanged: () => void;
@@ -989,7 +989,7 @@ export function buildMountAndMountedSceneAdapters(
       bookTurnSurfaceId: extras.bookTurnComponentId,
       controlFrame: (): ReaderNativeControlFrameInput => extras.controlFrameInput(),
       controlIntent: (): ReaderControlIntentHandler => extras.controlPanelIntent(),
-      sessionLaunchMaterial: (): ReaderSurfaceMaterialDecision => extras.sessionLaunchMaterial(),
+      sessionLaunchMaterial: (): ReaderCustomSurfacePaint => extras.sessionLaunchMaterial(),
       preferenceModule: (): string => host.readerPreferenceModule(),
       loadingTitle: (): string => extras.loadingChapterTitle(),
       scheme: (): string => host.readerAppScheme(),

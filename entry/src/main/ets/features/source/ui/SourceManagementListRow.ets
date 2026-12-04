@@ -4,7 +4,7 @@ import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPol
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerLayoutCarrierResponseRegion } from '../../../ui/layout/ReaderPageNativeAttributes';
 import { readerHarmonyApi24 } from '../../../app/HarmonyCapabilityProbe';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
@@ -37,7 +37,6 @@ import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVeri
 import { ReaderSourceTextMetrics, type SourceTextLayoutLabel } from '../presentation/ReaderSourceTextMetrics';
 import { sourceVerificationOfflineDetectIdentity, sourceVerificationOpening, sourceVerificationRowActions, sourceVerificationReservedTypographyRow, sourceVerificationStatus, sourceVerificationToggleAnchor, SourceVerificationAnchors, type SourceProjectionObservation, type SourceProjectionState, type SourceProjectionTrigger, type SourceRecoveryVerificationFacts, type SourceScrollObservation, type SourceVerificationOpening, type SourceToggleReadyObservation, type SourceV9ListReturnView } from './SourceManagementVerification';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { readerSurfaceMaterialDecision } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingBarBottomInset } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
@@ -766,8 +765,7 @@ export class SourceManagementListOwner {
   }
 
   footerFallbackHeight(): number {
-    const actionHeight = this.footerActionHeight();
-    return actionHeight + TOK_SPACE_SM + this.actionBottomInset(actionHeight);
+    return this.footerActionHeight() + 16;
   }
 
   footerControlHeight(): number {
@@ -822,15 +820,6 @@ export class SourceManagementListOwner {
     }
     const controlHeight = this.footerControlHeight();
     return this.footerStacked() ? controlHeight * 2 + TOK_SPACE_CONTROL_INLINE : controlHeight;
-  }
-
-  batchDockMaterial(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision(
-      'chromeBar',
-      this.host.presentation.appearancePreferences(),
-      this.host.presentation.appThemeScheme(),
-      this.host.presentation.systemScheme(),
-    );
   }
 
   layoutBudget(source?: BookSource): SourceManagementLayout {

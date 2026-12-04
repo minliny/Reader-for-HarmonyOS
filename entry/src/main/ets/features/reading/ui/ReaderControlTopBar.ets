@@ -1,5 +1,5 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import type { ReaderSurfaceMaterialDecision } from '../../../app/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint } from '../../../app/HarmonyCapabilityPolicy';
 import { ReaderReadingTopBar } from '../../../ui/chrome/ReaderReadingTopBar';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
@@ -33,7 +33,7 @@ export interface ReaderControlTopBarView {
   readonly buildLeading: () => void;
   readonly buildTrailing: () => void;
   readonly uiContext: () => UIContext;
-  readonly popupMaterial: () => ReaderSurfaceMaterialDecision;
+  readonly popupMaterial: () => ReaderCustomSurfacePaint;
   readonly directSheetVisible: () => boolean;
   readonly shortHomeContentInput: () => boolean;
   readonly currentOwnerScope: () => string;
@@ -77,7 +77,7 @@ export class ReaderControlTopBarOwner {
   topBarPresented(): boolean { return this.view.topBarPresented(); }
   topBarAnimating(): boolean { return this.view.topBarAnimating(); }
   topBarBlurEnabled(): boolean { return this.view.topBarBlurEnabled(); }
-  popupMaterial(): ReaderSurfaceMaterialDecision { return this.view.popupMaterial(); }
+  popupMaterial(): ReaderCustomSurfacePaint { return this.view.popupMaterial(); }
   effectiveScheme(): 'day' | 'night' { return this.scheme() === 'night' ? 'night' : 'day'; }
   menuVisible(): boolean {
     const paint = this.view.paint();
