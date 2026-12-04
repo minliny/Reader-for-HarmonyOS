@@ -94,7 +94,7 @@ export struct WebDavConfigurationForm {
   private async load(revision: number): Promise<void> {
     this.loading = true;
     try {
-      const config = await this.gateway.libraryBackupConfiguration();
+      const config = await this.gateway.library.libraryBackupConfiguration();
       if (this.current(revision)) {
         this.url = config.url;
         this.user = config.user;

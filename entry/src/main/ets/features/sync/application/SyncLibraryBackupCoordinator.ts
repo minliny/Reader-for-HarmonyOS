@@ -1,6 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import fileIo from '@ohos.file.fs';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import type { LocalRecoveryClient, WebDavMetadataCapture } from '../../../app/services/LocalRecoveryService';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import {
   compressToZip,
@@ -35,7 +36,7 @@ import {
 import {
   type StoredWebDavConfig,
   type StoredWebDavState,
-  WebDavConfiguration,
+  type WebDavConfiguration,
 } from './WebDavConfiguration';
 import {
   buildWebDavAuthorization,
@@ -49,9 +50,7 @@ import {
   type SyncLibraryBackupConfiguration,
   type SyncLibraryBackupResult,
   type SyncLibraryProvider,
-  type SyncLibraryRecoveryAdapter,
   type SyncLibrarySweepStatus,
-  type SyncMetadataCapture,
   type WebDavInspectLocalOriginalEntry,
   type WebDavMetaDocument,
 } from './SyncWebDavCodec';
@@ -154,12 +153,12 @@ export class SyncLibraryBackupCoordinator {
     }
   }
 
-  backupLibrary(recovery: SyncLibraryRecoveryAdapter, includeOriginals: boolean,
+  backupLibrary(recovery: LocalRecoveryClient, includeOriginals: boolean,
     current: () => boolean): Promise<SyncLibraryBackupResult> {
     return this.runCapture(recovery, includeOriginals, current);
   }
 
-  async runAutoLibraryBackup(trigger: 'foreground' | 'background', recovery: SyncLibraryRecoveryAdapter,
+  async runAutoLibraryBackup(trigger: 'foreground' | 'background', recovery: LocalRecoveryClient,
     current: () => boolean): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
     if (!current() || !this.isOwner()) return 'skipped';
     let auto: WebDavAutoBackupState;
@@ -178,7 +177,7 @@ export class SyncLibraryBackupCoordinator {
     return result.state === 'cancelled' ? 'skipped' : 'failed';
   }
 
-  private runCapture(recovery: SyncLibraryRecoveryAdapter, includeOriginals: boolean, current: () => boolean,
+  private runCapture(recovery: LocalRecoveryClient, includeOriginals: boolean, current: () => boolean,
     auto?: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
     return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
       const root = this.libraryDirectory(provider.identity);
@@ -242,7 +241,7 @@ export class SyncLibraryBackupCoordinator {
   }
 
   async previewLibraryBackup(
-    recovery: SyncLibraryRecoveryAdapter,
+    recovery: LocalRecoveryClient,
     current: () => boolean,
     row?: SyncLibraryArchiveRow,
   ): Promise<SyncLibraryBackupResult> {
@@ -335,12 +334,12 @@ export class SyncLibraryBackupCoordinator {
     });
   }
 
-  cancelLibraryPreview(recovery: SyncLibraryRecoveryAdapter): void {
+  cancelLibraryPreview(recovery: LocalRecoveryClient): void {
     this.libraryPreview = undefined;
     recovery.clearPreview();
   }
 
-  async restoreLibraryBackup(recovery: SyncLibraryRecoveryAdapter, current: () => boolean): Promise<SyncLibraryBackupResult> {
+  async restoreLibraryBackup(recovery: LocalRecoveryClient, current: () => boolean): Promise<SyncLibraryBackupResult> {
     const preview = this.libraryPreview;
     if (preview === undefined) return { state: 'cancelled' };
     return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
@@ -367,7 +366,7 @@ export class SyncLibraryBackupCoordinator {
     provider: SyncLibraryProvider,
     workDir: string,
     createdAt: number,
-    captured: SyncMetadataCapture,
+    captured: WebDavMetadataCapture,
     includeOriginals: boolean,
     includedBooks: string[],
   ): Promise<SyncLibraryBackupResult> {

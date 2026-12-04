@@ -86,7 +86,7 @@ export default class EntryAbility extends UIAbility {
     // Fixture starts always take the ordinary Index route and cannot arm
     // independent privileged startup diagnostics or accept an external file.
     const parameters = this.publicFixture === undefined ? want.parameters : undefined;
-    ReaderUIVerificationProbe.configure(DEBUG === true && BUILD_MODE_NAME === 'debug', this.publicFixture?.id);
+    ReaderUIVerificationProbe.configure(DEBUG === true && BUILD_MODE_NAME === 'debug');
     if (DEBUG && BUILD_MODE_NAME === 'debug' && (this.publicFixture !== undefined || want.parameters?.readerLayoutInvariants === true)) {
       AppStorage.setOrCreate<boolean>('readerLayoutInvariantAutomation', true);
     }

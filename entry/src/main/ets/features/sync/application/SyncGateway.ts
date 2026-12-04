@@ -9,7 +9,6 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { buildResponse } from '../../../platform/network/HttpExecuteCodec';
 import { HttpExecuteHost } from '../../../platform/network/HttpExecuteHost';
 import { LocalRecoveryClient as LocalRecoveryGateway } from '../../../app/services/LocalRecoveryService';
-import type { WebDavAutoBackupFrequency } from './WebDavAutoBackupPolicy';
 import {
   type StoredWebDavConfig,
   type StoredWebDavState,
@@ -45,11 +44,6 @@ import {
   type SyncBackupReceipt,
   type SyncBackupResult,
   type SyncHistoryEntry,
-  type SyncLibraryArchiveRow,
-  type SyncLibraryBackupConfiguration,
-  type SyncLibraryBackupResult,
-  type SyncLibraryRecoveryAdapter,
-  type SyncLibrarySweepStatus,
   type SyncRestoreConflict,
   type SyncRestoreResult,
   type SyncSaveResult,
@@ -63,11 +57,6 @@ export {
   type SyncBackupReceipt,
   type SyncBackupResult,
   type SyncHistoryEntry,
-  type SyncLibraryArchiveRow,
-  type SyncLibraryBackupConfiguration,
-  type SyncLibraryBackupResult,
-  type SyncLibraryBackupState,
-  type SyncLibrarySweepStatus,
   type SyncRestoreConflict,
   type SyncRestoreResult,
   type SyncSaveResult,
@@ -87,7 +76,7 @@ export class SyncGateway {
   private readonly hostConfiguration: SyncHostConfigurationGateway = new SyncHostConfigurationGateway();
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly credentials: WebDavConfiguration;
-  private readonly libraryCoordinator: SyncLibraryBackupCoordinator;
+  readonly library: SyncLibraryBackupCoordinator;
   private pendingRestoreTransactionId: string = '';
   private pendingRestoreConfig: StoredWebDavState | undefined = undefined;
   private static readonly restoreRecoveries: WeakMap<ReaderRuntimeOwner, Promise<boolean>> = new WeakMap();
@@ -98,67 +87,12 @@ export class SyncGateway {
   ) {
     this.runtimeOwner = runtimeOwner;
     this.credentials = credentials;
-    this.libraryCoordinator = new SyncLibraryBackupCoordinator(runtimeOwner, credentials);
+    this.library = new SyncLibraryBackupCoordinator(runtimeOwner, credentials);
   }
 
-  /** Explicit foreground book-library backup alongside historical settings backups. */
-  async libraryBackupConfiguration(): Promise<SyncLibraryBackupConfiguration> {
-    return this.libraryCoordinator.libraryBackupConfiguration();
-  }
-
-  async setLibraryAutoBackupFrequency(frequency: WebDavAutoBackupFrequency): Promise<boolean> {
-    return this.libraryCoordinator.setLibraryAutoBackupFrequency(frequency);
-  }
-
-  async setLibraryIncludeOriginals(enabled: boolean): Promise<boolean> {
-    return this.libraryCoordinator.setLibraryIncludeOriginals(enabled);
-  }
-
-  async sweepLibraryPayloads(expectedIdentity: string, current: () => boolean): Promise<SyncLibrarySweepStatus> {
-    return this.libraryCoordinator.sweepLibraryPayloads(expectedIdentity, current);
-  }
-
-  private adaptRecovery(recovery: LocalRecoveryGateway): SyncLibraryRecoveryAdapter {
-    return {
-      captureForWebDav: (password: string, includeOriginals: boolean, current: () => boolean) =>
-        recovery.captureForWebDav(password, includeOriginals, current),
-      stageWebDavBackup: (
-        password: string,
-        content: string,
-        packageSha256: string,
-        availableOriginals: Map<string, string>,
-        current: () => boolean,
-      ) => recovery.stageWebDavBackup(password, content, packageSha256, availableOriginals, current),
-      clearPreview: (): void => recovery.clearPreview(),
-      applyPackage: (password: string, beforeWrite: () => Promise<void>) =>
-        recovery.applyPackage(password, beforeWrite),
-    };
-  }
-
-  async backupLibrary(recovery: LocalRecoveryGateway, includeOriginals: boolean, current: () => boolean): Promise<SyncLibraryBackupResult> {
-    return this.libraryCoordinator.backupLibrary(this.adaptRecovery(recovery), includeOriginals, current);
-  }
-
-  async runAutoLibraryBackup(trigger: 'foreground' | 'background',
+  runAutoLibraryBackup(trigger: 'foreground' | 'background',
     current: () => boolean): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
-    return this.libraryCoordinator.runAutoLibraryBackup(
-      trigger,
-      this.adaptRecovery(new LocalRecoveryGateway(this.runtimeOwner)),
-      current,
-    );
-  }
-
-  async previewLibraryBackup(recovery: LocalRecoveryGateway, current: () => boolean,
-    row?: SyncLibraryArchiveRow): Promise<SyncLibraryBackupResult> {
-    return this.libraryCoordinator.previewLibraryBackup(this.adaptRecovery(recovery), current, row);
-  }
-
-  async listLibraryArchives(current: () => boolean): Promise<SyncLibraryBackupResult> {
-    return this.libraryCoordinator.listLibraryArchives(current);
-  }
-
-  async removeLibraryArchive(row: SyncLibraryArchiveRow, current: () => boolean): Promise<SyncLibraryBackupResult> {
-    return this.libraryCoordinator.removeLibraryArchive(row, current);
+    return this.library.runAutoLibraryBackup(trigger, new LocalRecoveryGateway(this.runtimeOwner), current);
   }
 
   async resumeLibraryConfiguration(operationId: string, current: () => boolean, urlValue?: string,
@@ -168,14 +102,6 @@ export class SyncGateway {
         urlValue, user, password, backupPassword, directory, allowInsecureTls);
       return true;
     } catch (_) { return false; }
-  }
-
-  cancelLibraryPreview(recovery: LocalRecoveryGateway): void {
-    this.libraryCoordinator.cancelLibraryPreview(this.adaptRecovery(recovery));
-  }
-
-  async restoreLibraryBackup(recovery: LocalRecoveryGateway, current: () => boolean): Promise<SyncLibraryBackupResult> {
-    return this.libraryCoordinator.restoreLibraryBackup(this.adaptRecovery(recovery), current);
   }
 
   /** Runs before presenting the app and before any new sync. The durable
@@ -449,7 +375,7 @@ export class SyncGateway {
       actual.operationId = transactionId;
       await this.credentials.saveBackupJournal({ version: 1, operationId: transactionId, phase: 'prepared', configSaveOperationId: storedState.saveOperationId });
       this.assertAdmission(admitted);
-      const started = await this.startTransaction('backup', config, true, admitted, transactionId);
+      const started = await this.startTransaction('backup', config, admitted, transactionId);
       assertWebDavTransactionIdentity(transactionId, started.transactionId, '创建 WebDAV 备份');
       const completed = await this.driveTransaction(started, actual, admitted, config);
       if (completed.status !== 'completed' || completed.phase !== 'backupCompleted') {
@@ -565,7 +491,7 @@ export class SyncGateway {
       const configState = await this.credentials.loadSerializedState();
       const config = validateStoredWebDavConfig(configState.config);
       this.assertAdmission(admitted);
-      const started = await this.startTransaction('restore', config, true, admitted);
+      const started = await this.startTransaction('restore', config, admitted);
       transactionId = started.transactionId;
       const outcome = await this.driveTransaction(started, observation, admitted, config);
       if (outcome.status === 'conflict') {
@@ -648,39 +574,23 @@ export class SyncGateway {
     this.pendingRestoreConfig = undefined;
   }
 
-  private async startTransaction(
-    operation: string,
-    config: StoredWebDavConfig,
-    includeEncryption: boolean,
-    admitted?: () => boolean,
-    publisherOperationId?: string,
-  ): Promise<CoreWebDavTransaction> {
+  private async startTransaction(operation: 'backup' | 'restore', config: StoredWebDavConfig,
+    admitted?: () => boolean, publisherOperationId?: string): Promise<CoreWebDavTransaction> {
     this.assertOwner();
-    if (operation !== 'connectionTest') await ReaderThemeHost.prepareUserChange();
+    await ReaderThemeHost.prepareUserChange();
     this.assertOwner();
-    if (operation !== 'connectionTest') await this.requireRestoreSettled();
-    // The backup caller has already admitted old receipts and flushed its own
-    // prepared identity. Do not treat that same new intent as an old recovery.
+    await this.requireRestoreSettled();
     await this.credentials.requireConfigSettled();
-    if (operation !== 'connectionTest' && publisherOperationId === undefined) await this.requireBackupSettled();
+    // Backup already admitted old receipts and flushed its new prepared identity.
+    if (publisherOperationId === undefined) await this.requireBackupSettled();
     const params: JsonObject = {
-      operation,
-      baseUrl: config.url,
-      directory: config.directory,
-      maxBackups: 5,
+      operation, baseUrl: config.url, directory: config.directory, maxBackups: 5,
+      hostConfig: this.hostConfiguration.encode(await this.hostConfiguration.capture()),
+      systemScheme: ReaderThemeHost.observedSystemScheme(), encryptionKey: config.backupPassword,
     };
     if (publisherOperationId !== undefined) params['operationId'] = publisherOperationId;
-    if (operation === 'backup' || operation === 'restore') {
-      params['hostConfig'] = this.hostConfiguration.encode(await this.hostConfiguration.capture());
-      params['systemScheme'] = ReaderThemeHost.observedSystemScheme();
-    }
     const authorization = buildWebDavAuthorization(config);
-    if (authorization !== undefined) {
-      params['auth'] = authorization;
-    }
-    if (includeEncryption) {
-      params['encryptionKey'] = config.backupPassword;
-    }
+    if (authorization !== undefined) params['auth'] = authorization;
     this.assertAdmission(admitted);
     const event = await this.runtimeOwner.request('sync.webdav.transaction.start', params, { timeoutMs: 30000 });
     return decodeWebDavTransaction(event.data, this.hostConfiguration);

@@ -90,7 +90,7 @@ export struct ReaderWebDavLibraryPanel {
     this.backupPasswordMissing = false;
     this.includeOriginalsSaving = false;
     this.archives = undefined;
-    this.gateway.cancelLibraryPreview(this.recovery);
+    this.gateway.library.cancelLibraryPreview(this.recovery);
     this.publishBusy();
   }
 
@@ -133,7 +133,7 @@ export struct ReaderWebDavLibraryPanel {
     if (!this.canAct()) return;
     this.sheet = undefined;
     const revision = this.revision;
-    const ok = await this.gateway.setLibraryAutoBackupFrequency(frequency);
+    const ok = await this.gateway.library.setLibraryAutoBackupFrequency(frequency);
     if (!this.current(revision)) return;
     if (ok) {
       this.autoBackupFrequency = frequency;
@@ -147,7 +147,7 @@ export struct ReaderWebDavLibraryPanel {
     const revision = this.revision;
     this.includeOriginalsSaving = true;
     try {
-      const ok = await this.gateway.setLibraryIncludeOriginals(enabled);
+      const ok = await this.gateway.library.setLibraryIncludeOriginals(enabled);
       if (!this.current(revision)) return;
       if (ok) {
         this.includeOriginals = enabled;
@@ -176,7 +176,7 @@ export struct ReaderWebDavLibraryPanel {
     this.loading = true;
     this.loadError = false;
     try {
-      const state = await this.gateway.libraryBackupConfiguration();
+      const state = await this.gateway.library.libraryBackupConfiguration();
       if (!this.current(revision)) return;
       this.url = state.url;
       this.autoBackupFrequency = state.autoBackupFrequency;
@@ -210,7 +210,7 @@ export struct ReaderWebDavLibraryPanel {
     const current = (): boolean => this.mounted && this.openingGeneration === opening && this.isInputAllowed() &&
       this.providerIdentity === provider && !this.editing && !this.loadError && this.pendingConfigId.length === 0;
     if (!current()) return;
-    const status = await this.gateway.sweepLibraryPayloads(provider, current);
+    const status = await this.gateway.library.sweepLibraryPayloads(provider, current);
     if (current()) this.localCleanupPending = status !== 'done';
   }
 
@@ -225,16 +225,16 @@ export struct ReaderWebDavLibraryPanel {
     let outcome: SyncLibraryBackupResult = { state: 'failed' };
     try {
       if (action === 'export') {
-        outcome = await this.gateway.backupLibrary(this.recovery, this.includeOriginals, current);
-      } else if (action === 'list') outcome = await this.gateway.listLibraryArchives(current);
+        outcome = await this.gateway.library.backupLibrary(this.recovery, this.includeOriginals, current);
+      } else if (action === 'list') outcome = await this.gateway.library.listLibraryArchives(current);
       else if (action === 'inspect') {
-        outcome = await this.gateway.previewLibraryBackup(this.recovery, current, row);
+        outcome = await this.gateway.library.previewLibraryBackup(this.recovery, current, row);
         if (this.current(revision) && outcome.state === 'preview') {
           this.previewTimeLabel = row !== undefined ? formatBackupDisplayTime(row.fileName) : '';
         }
       }
-      else if (action === 'remove' && row !== undefined) outcome = await this.gateway.removeLibraryArchive(row, current);
-      else if (action === 'apply') outcome = await this.gateway.restoreLibraryBackup(this.recovery, current);
+      else if (action === 'remove' && row !== undefined) outcome = await this.gateway.library.removeLibraryArchive(row, current);
+      else if (action === 'apply') outcome = await this.gateway.library.restoreLibraryBackup(this.recovery, current);
     } catch (_) { /* Outcome stays failed for the current owner. */ }
     if (!this.current(revision)) return;
     this.active = undefined;
@@ -257,7 +257,7 @@ export struct ReaderWebDavLibraryPanel {
     if (action === 'export' || removal) {
       if (!this.editing) await this.readConfiguration(revision);
       if (removal) {
-        const refreshed = await this.gateway.listLibraryArchives(current);
+        const refreshed = await this.gateway.library.listLibraryArchives(current);
         if (this.current(revision) && refreshed.archives !== undefined) this.archives = refreshed.archives;
       } else if (action === 'export' && outcome.state === 'exported' && this.current(revision)) this.archives = undefined;
     }
@@ -298,7 +298,7 @@ export struct ReaderWebDavLibraryPanel {
 
   private cancelPreview(): void {
     if (!this.canAct() || this.preview === undefined) return;
-    this.gateway.cancelLibraryPreview(this.recovery);
+    this.gateway.library.cancelLibraryPreview(this.recovery);
     this.preview = undefined;
   }
 

@@ -158,49 +158,11 @@ export type SyncLibraryBackupState = SyncRecoveryOutcomeState | 'notConfigured' 
   'listed' | 'retirementPending' | 'retirementCompleted' | 'retirementAbandoned' | 'retirementPaused' |
   'deletionUnavailable' | 'cleanupFailed' | 'replacementUnverified' | 'replacementMissingOriginals';
 
-export interface SyncCapturedBook {
-  sha256: string;
-  byteLength: number;
-  sourceFormat: string;
-  path: string;
-}
-
-export interface SyncMetadataCapture {
-  kind: 'captured';
-  packageSha256: string;
-  content: string;
-  books: SyncCapturedBook[];
-  libraryId?: string;
-  createdAt?: number;
-}
-
 export interface SyncLibraryBackupResult {
   state: SyncLibraryBackupState;
   included?: number;
   missing?: number;
   archives?: SyncLibraryArchiveRow[];
-}
-
-export type SyncLibraryCaptureOutcome = SyncMetadataCapture | SyncLibraryBackupResult;
-
-export interface SyncLibraryRecoveryAdapter {
-  captureForWebDav: (
-    password: string,
-    includeOriginals: boolean,
-    current: () => boolean,
-  ) => Promise<SyncLibraryCaptureOutcome>;
-  stageWebDavBackup: (
-    password: string,
-    content: string,
-    packageSha256: string,
-    availableOriginals: Map<string, string>,
-    current: () => boolean,
-  ) => Promise<SyncLibraryBackupResult>;
-  clearPreview: () => void;
-  applyPackage: (
-    password: string,
-    beforeWrite: () => Promise<void>,
-  ) => Promise<SyncLibraryBackupResult>;
 }
 
 export interface SyncLibraryArchiveRow extends WebDavArchiveRow {
@@ -324,86 +286,55 @@ export function decodeWebDavBackupReceipt(data: JsonObject, journal: WebDavBacku
   };
 }
 
-export function decodeWebDavTransaction(
-  data: JsonObject,
-  hostConfiguration: SyncHostConfigurationGateway,
-): CoreWebDavTransaction {
-  const transactionId = data['transactionId'];
+function boundedText(value: unknown, max: number, name: string, trim: boolean = true): string {
+  if (typeof value !== 'string' || value.length > max || /[\u0000-\u001f\u007f]/.test(value) ||
+    (trim && (value.length === 0 || value !== value.trim()))) throw new Error(`${name}无效`);
+  return value;
+}
+
+function optionalNonnegativeInteger(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error(`${name}无效`);
+  return value;
+}
+
+export function decodeWebDavTransaction(data: JsonObject, hostConfiguration: SyncHostConfigurationGateway): CoreWebDavTransaction {
   const status = data['status'];
-  const phase = data['phase'];
-  if (typeof transactionId !== 'string' || transactionId.length === 0 || transactionId.length > 128 ||
-    transactionId.trim() !== transactionId || /[\u0000-\u001f\u007f]/.test(transactionId) ||
-    typeof status !== 'string' || !['hostRequired', 'conflict', 'applyRequired', 'completed'].includes(status) ||
-    typeof phase !== 'string' || phase.length === 0 || phase.length > 256 ||
-    phase.trim() !== phase || /[\u0000-\u001f\u007f]/.test(phase)) {
+  if (typeof status !== 'string' || !['hostRequired', 'conflict', 'applyRequired', 'completed'].includes(status)) {
     throw new Error('WebDAV 同步结果格式无效');
   }
-  const requestsValue = data['requests'];
+  const transactionId = boundedText(data['transactionId'], 128, 'WebDAV 事务身份');
+  const phase = boundedText(data['phase'], 256, 'WebDAV 同步阶段');
+  const network = data['requests'];
   const requests: JsonObject[] = [];
-  if (requestsValue !== undefined) {
-    if (!Array.isArray(requestsValue)) {
-      throw new Error('WebDAV 同步请求列表格式无效');
-    }
-    if (requestsValue.length > MAX_TRANSACTION_REQUESTS) {
+  if (network !== undefined) {
+    if (!Array.isArray(network)) throw new Error('WebDAV 同步请求列表格式无效');
+    if (network.length > MAX_TRANSACTION_REQUESTS) {
       throw new Error(`WebDAV 同步请求数超过 ${MAX_TRANSACTION_REQUESTS} 项限制`);
     }
-    for (let index = 0; index < requestsValue.length; index += 1) {
-      requests.push(requireSyncJsonObject(requestsValue[index], `WebDAV 网络请求[${index}]`));
+    for (let index = 0; index < network.length; index += 1) {
+      requests.push(requireSyncJsonObject(network[index], `WebDAV 网络请求[${index}]`));
     }
   }
-  const transaction: CoreWebDavTransaction = { transactionId, status, phase, requests };
-  const migrationReason = data['themeMigrationReason'];
-  if (migrationReason !== undefined) {
-    if (typeof migrationReason !== 'string' || migrationReason.length > 256 || /[\u0000-\u001f\u007f]/.test(migrationReason)) {
-      throw new Error('主题迁移信息格式无效');
-    }
-  }
-  if (data['storageApply'] !== undefined) {
-    transaction.storageApply = requireSyncJsonObject(data['storageApply'], 'WebDAV 存储数据');
-  }
-  if (data['hostConfig'] !== undefined) {
+  const host = data['hostConfig'];
+  let hostConfig: JsonObject | undefined;
+  if (host !== undefined) {
     if (status !== 'applyRequired' && !(status === 'completed' && phase === 'restoreReceiptPresent')) {
       throw new Error('未经手动确认不能应用本机配置');
     }
-    transaction.hostConfig = requireSyncJsonObject(data['hostConfig'], 'WebDAV 本机配置');
-    hostConfiguration.decode(transaction.hostConfig);
+    hostConfig = requireSyncJsonObject(host, 'WebDAV 本机配置');
+    hostConfiguration.decode(hostConfig);
   }
-  if (data['conflict'] !== undefined) {
-    transaction.conflict = requireSyncJsonObject(data['conflict'], 'WebDAV 冲突信息');
-  }
-  const backupId = data['backupId'];
-  if (backupId !== undefined) {
-    if (typeof backupId !== 'string' || backupId.length === 0 ||
-      backupId.length > 256 || backupId.trim() !== backupId ||
-      /[\u0000-\u001f\u007f]/.test(backupId)) {
-      throw new Error('WebDAV 备份标识无效');
-    }
-    transaction.backupId = backupId;
-  }
-  const remotePath = data['remotePath'];
-  if (remotePath !== undefined) {
-    if (typeof remotePath !== 'string' || remotePath.length === 0 ||
-      remotePath.length > 4096 || remotePath.trim() !== remotePath ||
-      /[\u0000-\u001f\u007f]/.test(remotePath)) {
-      throw new Error('WebDAV 远端路径无效');
-    }
-    transaction.remotePath = remotePath;
-  }
-  if (data['contentBytes'] !== undefined) {
-    if (typeof data['contentBytes'] !== 'number' || !Number.isSafeInteger(data['contentBytes']) ||
-      data['contentBytes'] < 0) {
-      throw new Error('WebDAV 备份大小无效');
-    }
-    transaction.contentBytes = data['contentBytes'] as number;
-  }
-  if (data['deletedCount'] !== undefined) {
-    if (typeof data['deletedCount'] !== 'number' || !Number.isSafeInteger(data['deletedCount']) ||
-      data['deletedCount'] < 0) {
-      throw new Error('WebDAV 删除数量无效');
-    }
-    transaction.deletedCount = data['deletedCount'] as number;
-  }
-  return transaction;
+  if (data['themeMigrationReason'] !== undefined) boundedText(data['themeMigrationReason'], 256, '主题迁移信息格式', false);
+  return {
+    transactionId, status, phase, requests, hostConfig,
+    storageApply: data['storageApply'] === undefined ? undefined : requireSyncJsonObject(data['storageApply'], 'WebDAV 存储数据'),
+    conflict: data['conflict'] === undefined ? undefined : requireSyncJsonObject(data['conflict'], 'WebDAV 冲突信息'),
+    backupId: data['backupId'] === undefined ? undefined : boundedText(data['backupId'], 256, 'WebDAV 备份标识'),
+    remotePath: data['remotePath'] === undefined ? undefined : boundedText(data['remotePath'], 4096, 'WebDAV 远端路径'),
+    contentBytes: optionalNonnegativeInteger(data['contentBytes'], 'WebDAV 备份大小'),
+    deletedCount: optionalNonnegativeInteger(data['deletedCount'], 'WebDAV 删除数量'),
+  };
 }
 
 export function decodeWebDavConflict(transaction: CoreWebDavTransaction): SyncRestoreConflict {

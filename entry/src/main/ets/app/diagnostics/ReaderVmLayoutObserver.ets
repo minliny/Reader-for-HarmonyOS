@@ -1,11 +1,9 @@
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
-import { ReaderUIVerificationProbe } from './ReaderUIVerificationProbe';
 import { ReaderTransitionRecorder } from './ReaderTransitionRecorder';
 import { ReaderNativeLayoutAudit, type ReaderNativeLayoutParent } from './ReaderNativeLayoutAudit';
 import { readerJourneyEnvironment, type ReaderJourneyEnvironment } from './ReaderJourneyEnvironment';
 import { observeReaderTransitions } from '../../ui/foundation/ReaderTransitionSignals';
 import { readerVisualSafeTop } from '../../ui/foundation/ReaderWindowMetrics';
-import type { ReaderWindowMetricsSnapshot } from '../../ui/foundation/ReaderWindowMetrics';
 import { ExpandMode, FrameNode } from '@ohos.arkui.node';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
@@ -15,50 +13,11 @@ import { READER_LAYOUT_INVARIANT_PROPERTY, readerLayoutOverlayRoots, readerOwned
 import { evaluateLayoutInvariants, READER_PAGED_INPUT_SCOPE } from '../../ui/layout/LayoutInvariantEvaluator';
 import type { LayoutInvariantNode, LayoutInvariantTag, LayoutInvariantRect, LayoutInvariantResult } from '../../ui/layout/LayoutInvariantEvaluator';
 
-interface ReaderDeveloperWindowReport {
-  metrics: ReaderWindowMetricsSnapshot;
-  vpPixels: number | null;
-  fpPixels: number | null;
-  followsSystemFontScale: boolean | null;
-  maxFontScale: number | null;
-  canvasWidthVp: number | null;
-  canvasHeightVp: number | null;
-  frameTreeReady: boolean;
-  frameScanTruncated: boolean;
-  frameScanIssue: string | null;
-  frameScanIssueNode: string | null;
-  frameScanIssueDepth: number | null;
-  scannedFrameNodes: number;
-  uniqueFrameNodes: number;
-  repeatedFrameNodes: number;
-  collectedFrameNodes: number;
-  excludedBackgroundBranches: number;
-  excludedTransparentBranches: number;
-  measuredOpaqueHeaders: number;
-  mountedIdHints: number;
-  resolvedMountedIds: number;
-  unresolvedMountedIds: number;
-}
-
-interface ReaderVerificationWindowSample {
-  windowId: string;
-  orientation: string;
-  report: ReaderDeveloperWindowReport;
-  publicFixtureScope?: string;
-}
-
-interface ReaderDebugRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 interface ReaderDebugNodeVisit {
   node: FrameNode;
   depth: number;
   opacity: number;
-  clip: ReaderDebugRect | undefined;
+  clip: LayoutInvariantRect | undefined;
   invariantHeaderId: string | undefined;
   auditParent?: ReaderNativeLayoutParent;
 }
@@ -115,26 +74,15 @@ export struct ReaderVmLayoutObserver {
   @Prop requiresHeader: boolean = true;
   @Prop requiresFirstContent: boolean = false;
   @Prop requiresControl: boolean = false;
-  private frameCount: number = 0;
   private frameScanTruncated: boolean = false;
   private frameScanIssue: string = '';
-  private readonly opaqueHeaders: Set<string> = new Set();
   private scannedNodes: number = 0;
   private childIndexQueries: number = 0;
   private frameScanIssueNode: string = '';
   private frameScanIssueDepth: number = -1;
   private frameScanIssueFirstChildIndex: number | undefined = undefined;
   private frameScanIssueLastChildIndex: number | undefined = undefined;
-  private excludedBackgroundBranches: number = 0;
-  private excludedTransparentBranches: number = 0;
-  private uniqueNodes: number = 0;
-  private repeatedNodes: number = 0;
-  private mountedIdHints: number = 0;
-  private resolvedMountedIds: number = 0;
-  private unresolvedMountedIds: number = 0;
   private frameScanHandle: number = -1;
-  private lastWindowSample: string = '';
-  private detachToastWindowReporter: (() => void) | undefined = undefined;
   private detachTransitionRecorder: (() => void) | undefined = undefined;
   private transitionRecorder: ReaderTransitionRecorder | undefined = undefined;
   private invariantNodes: LayoutInvariantNode[] = [];
@@ -155,8 +103,6 @@ export struct ReaderVmLayoutObserver {
   aboutToDisappear(): void {
     this.mounted = false;
     this.retireTransitionRecorder();
-    this.detachToastWindowReporter?.();
-    this.detachToastWindowReporter = undefined;
     if (this.frameScanHandle >= 0) {
       clearInterval(this.frameScanHandle);
       this.frameScanHandle = -1;
@@ -196,8 +142,6 @@ export struct ReaderVmLayoutObserver {
   }
 
   private onDeveloperModeChanged(): void {
-    this.detachToastWindowReporter?.();
-    this.detachToastWindowReporter = undefined;
     if (this.frameScanHandle >= 0) {
       clearInterval(this.frameScanHandle);
       this.frameScanHandle = -1;
@@ -212,21 +156,7 @@ export struct ReaderVmLayoutObserver {
       }
       this.scheduleInvariantScan();
       this.frameScanHandle = setInterval((): void => this.scheduleInvariantScan(), 500);
-    } else {
-      this.retireTransitionRecorder();
-      this.scanFrameTree();
-    }
-    if (this.developerModeEnabled && this.appForeground) {
-      this.detachToastWindowReporter = ReaderUIVerificationProbe.attachSourceImportToastWindowReporter(
-        (windowId: number, windowRevision: number): boolean => {
-          const metrics = ReaderWindowCoordinator.metrics();
-          if (!this.appForeground || !this.developerModeEnabled || this.getUIContext().getWindowId() !== windowId ||
-            ReaderWindowCoordinator.diagnosticWindowId() !== windowId || !metrics.ready ||
-            metrics.revision !== windowRevision) return false;
-          this.reportWindowSample();
-          return true;
-        });
-    }
+    } else this.retireTransitionRecorder();
   }
 
   private retireTransitionRecorder(): void {
@@ -286,59 +216,6 @@ export struct ReaderVmLayoutObserver {
     hilog.info(0x5244, 'Reader', 'READER_LAYOUT_INVARIANTS %{public}s', JSON.stringify(receipt));
   }
 
-  private reportWindowSample(): void {
-    const metrics = ReaderWindowCoordinator.metrics();
-    const context = this.getUIContext();
-    let vpPixels: number | null = null;
-    let fpPixels: number | null = null;
-    let followsSystemFontScale: boolean | null = null;
-    let maxFontScale: number | null = null;
-    try {
-      vpPixels = context.vp2px(1);
-      fpPixels = context.fp2px(1);
-      followsSystemFontScale = context.isFollowingSystemFontScale();
-      maxFontScale = context.getMaxFontScale();
-    } catch (_) {
-      // Unavailable properties stay null in the receipt.
-    }
-    const report: ReaderDeveloperWindowReport = {
-      metrics, vpPixels, fpPixels, followsSystemFontScale, maxFontScale,
-      canvasWidthVp: null,
-      canvasHeightVp: null,
-      frameTreeReady: this.frameCount > 0,
-      frameScanTruncated: this.frameScanTruncated,
-      frameScanIssue: this.frameScanIssue.length > 0 ? this.frameScanIssue : null,
-      frameScanIssueNode: this.frameScanIssueNode.length > 0 ? this.frameScanIssueNode : null,
-      frameScanIssueDepth: this.frameScanIssueDepth >= 0 ? this.frameScanIssueDepth : null,
-      scannedFrameNodes: this.scannedNodes,
-      uniqueFrameNodes: this.uniqueNodes,
-      repeatedFrameNodes: this.repeatedNodes,
-      collectedFrameNodes: this.frameCount,
-      excludedBackgroundBranches: this.excludedBackgroundBranches,
-      excludedTransparentBranches: this.excludedTransparentBranches,
-      measuredOpaqueHeaders: this.opaqueHeaders.size,
-      mountedIdHints: this.mountedIdHints,
-      resolvedMountedIds: this.resolvedMountedIds,
-      unresolvedMountedIds: this.unresolvedMountedIds,
-    };
-    if (ReaderUIVerificationProbe.enabled()) {
-      const windowId = ReaderWindowCoordinator.diagnosticWindowId();
-      if (windowId !== null && metrics.ready) {
-        const sample: ReaderVerificationWindowSample = {
-          windowId: windowId.toString(), orientation: metrics.windowRect.width > metrics.windowRect.height ?
-            'landscape' : 'portrait',
-          report: report,
-          publicFixtureScope: ReaderUIVerificationProbe.publicFixtureScope(),
-        };
-        ReaderUIVerificationProbe.emit('window-stable', 'probe', sample);
-      }
-    }
-    const payload = JSON.stringify(report);
-    if (payload === this.lastWindowSample) return;
-    this.lastWindowSample = payload;
-    hilog.info(0x5244, 'Reader', 'READER_DEVELOPER_LAYOUT %{public}s', payload);
-  }
-
   private markFrameScanIncomplete(issue: string, nodeLabel: string, depth: number,
     firstChildIndex?: number, lastChildIndex?: number): void {
     if (!this.frameScanTruncated) {
@@ -352,20 +229,9 @@ export struct ReaderVmLayoutObserver {
   }
 
   private scanFrameTree(): void {
-    this.opaqueHeaders.clear();
     this.invariantNodes = [];
     this.nativeLayoutAudit.reset();
-    if (!this.diagnosticsActive()) {
-      this.lastWindowSample = '';
-      this.frameCount = 0;
-      this.frameScanTruncated = false;
-      this.frameScanIssue = '';
-      this.frameScanIssueNode = '';
-      this.frameScanIssueDepth = -1;
-      this.frameScanIssueFirstChildIndex = undefined;
-      this.frameScanIssueLastChildIndex = undefined;
-      return;
-    }
+    if (!this.diagnosticsActive()) return;
     let root: FrameNode | null = null;
     this.frameScanTruncated = false;
     this.frameScanIssue = '';
@@ -373,13 +239,6 @@ export struct ReaderVmLayoutObserver {
     this.frameScanIssueDepth = -1;
     this.frameScanIssueFirstChildIndex = undefined;
     this.frameScanIssueLastChildIndex = undefined;
-    this.excludedBackgroundBranches = 0;
-    this.excludedTransparentBranches = 0;
-    this.uniqueNodes = 0;
-    this.repeatedNodes = 0;
-    this.mountedIdHints = 0;
-    this.resolvedMountedIds = 0;
-    this.unresolvedMountedIds = 0;
     try {
       // getPageRootNode is API 24 while this project supports API 23. Start
       // from our attached overlay (API 12), then walk to the highest parent
@@ -399,20 +258,15 @@ export struct ReaderVmLayoutObserver {
         }
       }
     } catch (_) {
-      this.frameCount = 0;
       this.markFrameScanIncomplete('overlay-attach-read', 'reader-vm-layout-observer', 0);
       this.reportInvariants(false);
-      if (this.developerModeEnabled) this.reportWindowSample();
       return;
     }
     if (root === null) {
-      this.frameCount = 0;
       this.markFrameScanIncomplete('overlay-anchor-unresolved', 'reader-vm-layout-observer', 0);
       this.reportInvariants(false);
-      if (this.developerModeEnabled) this.reportWindowSample();
       return;
     }
-    this.frameCount = 0;
     this.scannedNodes = 0;
     this.childIndexQueries = 0;
     const visited: Set<number> = new Set<number>();
@@ -434,7 +288,6 @@ export struct ReaderVmLayoutObserver {
       } catch (_) { this.markFrameScanIncomplete('native-surface-read', id, 0); }
     }
     this.reportInvariants(true);
-    if (this.developerModeEnabled) this.reportWindowSample();
   }
 
   private collectMountedOverlay(panel: FrameNode, visited: Set<number>): void {
@@ -471,10 +324,7 @@ export struct ReaderVmLayoutObserver {
       // generated/virtual subtrees. Count and ignore repeats before spending
       // the node budget so one branch cannot starve later mounted cards.
       if (uniqueId > 0) {
-        if (visited.has(uniqueId)) {
-          this.repeatedNodes += 1;
-          continue;
-        }
+        if (visited.has(uniqueId)) continue;
         visited.add(uniqueId);
       }
       if (this.scannedNodes >= FRAME_NODE_SCAN_LIMIT) {
@@ -486,12 +336,10 @@ export struct ReaderVmLayoutObserver {
         continue;
       }
       this.scannedNodes += 1;
-      this.uniqueNodes += 1;
       let nodeId: string = '';
       let nodeType: string = '';
       let visible: boolean = true;
       let effectiveOpacity: number = visit.opacity;
-      let opaqueHeader: string = '';
       let mountedDebugIds: string[] = [];
       let invariantTag: LayoutInvariantTag | undefined;
       let x: number = 0;
@@ -509,11 +357,8 @@ export struct ReaderVmLayoutObserver {
           if (invariantTag?.role === 'main-input') {
             this.recordInvariantNode(node, uniqueId, invariantTag, undefined, visit.clip, visit.invariantHeaderId, visit.opacity);
           }
-          this.excludedBackgroundBranches += 1;
           continue;
         }
-        const headerKey = node.getCustomProperty('readerLayoutDebugOpaqueHeader');
-        if (typeof headerKey === 'string') opaqueHeader = headerKey;
         const mountedIds = node.getCustomProperty('readerLayoutDebugMountedIds');
         if (typeof mountedIds === 'string' && mountedIds.length > 0) {
           try {
@@ -565,7 +410,7 @@ export struct ReaderVmLayoutObserver {
         width = 0;
         height = 0;
       }
-      const bounds: ReaderDebugRect | undefined =
+      const bounds: LayoutInvariantRect | undefined =
         Number.isFinite(x) && Number.isFinite(y) && width > 0 && height > 0 ? { x, y, width, height } : undefined;
       const isHeader = invariantTag?.role === 'fixed-header' || invariantTag?.role === 'floating-header';
       const invariantHeaderId = isHeader ? `${invariantTag?.id}:${uniqueId}` : visit.invariantHeaderId;
@@ -585,7 +430,6 @@ export struct ReaderVmLayoutObserver {
         invariantBounds, visit.clip, visit.auditParent, firstChildIndex < 0);
       const suppressInput = visit.auditParent?.suppressInput === true || audit.enabled === false || audit.hitTest === 'none';
       if (effectiveOpacity === 0 && suppressInput && invariantTag?.role !== 'modal-overlay' && invariantTag?.role !== 'key-control') {
-        this.excludedTransparentBranches += 1;
         continue;
       }
       // A clipped scroll carrier can retain every generated row in the mounted
@@ -598,12 +442,6 @@ export struct ReaderVmLayoutObserver {
       }
       if (invariantTag !== undefined) {
         this.recordInvariantNode(node, uniqueId, invariantTag, invariantBounds, visit.clip, visit.invariantHeaderId, effectiveOpacity);
-      }
-      if (bounds !== undefined && effectiveOpacity > 0) {
-        if (opaqueHeader.length > 0 && effectiveOpacity === 1) {
-          this.opaqueHeaders.add(opaqueHeader);
-        }
-        this.frameCount += 1;
       }
       let childClip = visit.clip;
       let scrollClip = visit.auditParent?.scrollClip === true;
@@ -664,10 +502,7 @@ export struct ReaderVmLayoutObserver {
           consecutiveMisses = 0;
           let childUniqueId = 0;
           try { childUniqueId = child.getUniqueId(); } catch (_) { childUniqueId = 0; }
-          if (childUniqueId > 0 && childIds.has(childUniqueId)) {
-            this.repeatedNodes += 1;
-            continue;
-          }
+          if (childUniqueId > 0 && childIds.has(childUniqueId)) continue;
           if (childUniqueId > 0) childIds.add(childUniqueId);
           queue.push({ node: child, depth: visit.depth + 1, opacity: effectiveOpacity,
             clip: childClip, invariantHeaderId, auditParent });
@@ -685,7 +520,6 @@ export struct ReaderVmLayoutObserver {
           this.markFrameScanIncomplete('node-limit', this.debugNodeLabel(node), visit.depth);
           break;
         }
-        this.mountedIdHints += 1;
         let mounted: FrameNode | null = null;
         try {
           mounted = this.getUIContext().getAttachedFrameNodeById(mountedId);
@@ -694,11 +528,9 @@ export struct ReaderVmLayoutObserver {
           mounted = null;
         }
         if (mounted === null) {
-          this.unresolvedMountedIds += 1;
           this.markFrameScanIncomplete('mounted-id-unresolved', mountedId, visit.depth);
           continue;
         }
-        this.resolvedMountedIds += 1;
         queue.push({ node: mounted, depth: visit.depth + 1, opacity: effectiveOpacity,
           clip: childClip, invariantHeaderId, auditParent });
       }
@@ -706,7 +538,7 @@ export struct ReaderVmLayoutObserver {
   }
 
   private recordInvariantNode(node: FrameNode, nativeId: number, tag: LayoutInvariantTag,
-    bounds: LayoutInvariantRect | undefined, clip: ReaderDebugRect | undefined, headerId: string | undefined,
+    bounds: LayoutInvariantRect | undefined, clip: LayoutInvariantRect | undefined, headerId: string | undefined,
     opacity: number): void {
     let enabled: boolean | undefined;
     let intercepts: boolean | undefined = tag.intercepts;
@@ -729,8 +561,7 @@ export struct ReaderVmLayoutObserver {
     }
     let clipped = false;
     if (bounds !== undefined && clip !== undefined) {
-      const frame: ReaderDebugRect = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
-      const effective = this.intersectBounds(frame, clip);
+      const effective = this.intersectBounds(bounds, clip);
       clipped = bounds.width - effective.width > 1 || bounds.height - effective.height > 1;
     }
     const reportTag: LayoutInvariantTag = { id: `${tag.id}:${nativeId}`, role: tag.role, scope: tag.scope,
@@ -757,7 +588,7 @@ export struct ReaderVmLayoutObserver {
     return '<anonymous>';
   }
 
-  private intersectBounds(a: ReaderDebugRect, b: ReaderDebugRect): ReaderDebugRect {
+  private intersectBounds(a: LayoutInvariantRect, b: LayoutInvariantRect): LayoutInvariantRect {
     const x = Math.max(a.x, b.x);
     const y = Math.max(a.y, b.y);
     return { x, y, width: Math.min(a.x + a.width, b.x + b.width) - x,
