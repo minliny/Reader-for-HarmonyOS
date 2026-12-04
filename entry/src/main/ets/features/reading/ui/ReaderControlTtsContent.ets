@@ -60,10 +60,7 @@ const EMPTY_PANEL: TtsPanelFacts = {
 
 let nextTtsPanelId = 0;
 type TimerPreset = number | 'chapterEnd';
-const PLAYBACK_INTENTS = {
-  previous: 'ttsPrevious', toggle: 'ttsToggle', stop: 'ttsStop', next: 'ttsNext',
-} as const;
-type PlaybackAction = keyof typeof PLAYBACK_INTENTS;
+type PlaybackAction = 'previous' | 'toggle' | 'stop' | 'next';
 type ToggleIntent = 'ttsFollowHighlightChange' | 'ttsPauseOnInterruptionChange' |
   'ttsBackgroundPlaybackChange' | 'ttsKeepScreenOnChange';
 
@@ -224,7 +221,8 @@ export struct ReaderControlTtsContent {
   private transport(action: PlaybackAction): void {
     if (!this.canControl() || !this.transportAvailable(action)) return;
     if (action === 'toggle') this.updateActor();
-    this.dispatch({ kind: PLAYBACK_INTENTS[action] });
+    this.dispatch({ kind: action === 'toggle' ? 'ttsToggle' : action === 'stop' ? 'ttsStop' :
+      action === 'previous' ? 'ttsPrevious' : 'ttsNext' });
   }
 
   private sliderCommit(mode: SliderChangeMode): boolean {
@@ -398,7 +396,7 @@ export struct ReaderControlTtsContent {
   }
 
   private languages(): string[] {
-    return Array.from(new Set(this.speech.voiceOptions.map((voice: ReaderTtsVoiceOption): string => voice.language)));
+    return Array.from(new Set<string>(this.speech.voiceOptions.map((voice: ReaderTtsVoiceOption): string => voice.language)));
   }
 
   private chooseLanguage(language: string): void {
