@@ -9,7 +9,7 @@ import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { READER_LAUNCH_PROXY, READER_LAUNCH_SHARP } from '../../../ui/layout/TransitionInvariantEvaluator';
 import { READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS } from './ReaderSessionLaunchController';
 import type { ReaderSessionLaunchController, ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
-import type { ReaderControlCapsuleVerification } from './ReaderControlCapsuleVerification';
+import type { ReaderControlCapsuleVerification } from './ReaderControlVerificationMotion';
 import {
   READER_SESSION_LAUNCH_CONTROL_RELEASE_MS,
   READER_SESSION_LAUNCH_DURATION_MS,

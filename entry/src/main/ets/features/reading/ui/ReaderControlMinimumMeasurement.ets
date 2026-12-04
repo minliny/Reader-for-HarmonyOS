@@ -1,17 +1,35 @@
 import type { ReaderControlLocation } from './ReaderControlSessionState';
 import { type ReaderControlLayoutSnapshot, type ReaderControlCandidateWidths, type ReaderControlCandidateMinimum, type ReaderControlModuleMinimum, type ReaderControlModuleMeasurer, type ReaderControlContentModule } from './ReaderLayoutGeometry';
-import { readerControlHeaderPaintProfile, readerControlHeaderRole, readerControlHeaderTitle, readerControlHeaderActionLabel,
-  type ReaderControlHeaderPaintProfile } from './ReaderControlHeaderGeometry';
-import { measureReaderDirectoryMinimum, type ReaderDirectoryMinimumFacts, type ReaderDirectoryMinimumProfile } from './ReaderControlDirectoryMinimum';
-import { measureReaderSearchMinimum, type ReaderSearchMinimumFacts, type ReaderSearchMinimumProfile } from './ReaderControlSearchMinimum';
-import { measureReaderTtsMinimum, type ReaderTtsMinimumFacts, type ReaderTtsMinimumProfile } from './ReaderControlTtsMinimum';
-import { measureReaderControlAutoPageMinimum, type ReaderControlAutoPageMinimumFacts, type ReaderControlAutoPageMinimumProfile } from './ReaderControlAutoPageMinimum';
-import { measureReaderControlAppearanceMinimum, type ReaderControlAppearanceMinimumInput, type ReaderControlAppearanceFontMinimumInput } from './ReaderControlAppearanceMinimum';
-import type { ReaderControlAppearanceMinimumProfile } from './ReaderControlAppearanceGeometry';
-import { measureReaderControlSettingsMinimum, type ReaderControlSettingsMinimumFacts } from './ReaderControlSettingsMinimum';
-import { sampleReaderControlSettings, type ReaderControlSettingsMinimumProfile } from './ReaderControlSettingsGeometry';
-import { measureReaderControlReplaceMinimum, type ReaderControlReplaceMinimumFacts } from './ReaderControlReplaceMinimum';
-import { sampleReaderControlReplace, type ReaderControlReplaceMinimumProfile } from './ReaderControlReplaceGeometry';
+import {
+  readerControlHeaderPaintProfile, readerControlHeaderRole, readerControlHeaderTitle,
+  readerControlHeaderActionLabel, type ReaderControlHeaderPaintProfile,
+  READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
+  readerControlBrightnessMinRailHeight, READER_CONTROL_HOME_SHORT_ACTION_HEIGHT,
+  READER_CONTROL_HOME_SECTION_GAP,
+} from './ReaderControlMotionGeometry';
+import {
+  measureReaderDirectoryMinimum, type ReaderDirectoryMinimumFacts, type ReaderDirectoryMinimumProfile,
+  measureReaderSearchMinimum, type ReaderSearchMinimumFacts, type ReaderSearchMinimumProfile,
+  measureReaderControlReplaceMinimum, type ReaderControlReplaceMinimumFacts,
+} from './ReaderControlDirectoryMinimum';
+import {
+  measureReaderTtsMinimum, type ReaderTtsMinimumFacts, type ReaderTtsMinimumProfile,
+  measureReaderControlAutoPageMinimum, type ReaderControlAutoPageMinimumFacts,
+  type ReaderControlAutoPageMinimumProfile, type ReaderControlPlaybackProfileData,
+  type ReaderControlPlaybackProfileReader,
+} from './ReaderControlTtsMinimum';
+import {
+  measureReaderControlAppearanceMinimum, type ReaderControlAppearanceMinimumInput,
+  type ReaderControlAppearanceFontMinimumInput, measureReaderControlSettingsMinimum,
+  type ReaderControlSettingsMinimumFacts,
+} from './ReaderControlAppearanceMinimum';
+import {
+  type ReaderControlAppearanceMinimumProfile, sampleReaderControlSettings,
+  type ReaderControlSettingsMinimumProfile,
+} from './ReaderControlAppearanceGeometry';
+import {
+  sampleReaderControlReplace, type ReaderControlReplaceMinimumProfile,
+} from './ReaderControlDirectoryGeometry';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { measureReaderControlText } from './ReaderControlTextMeasurement';
 import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_UI, TYPE_READER_CONTROL_COLLAPSE_TTS,
@@ -20,11 +38,7 @@ import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_UI, TY
   TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL,
   TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL } from '../../../ui/foundation/ReaderTypography';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
-  readerControlBrightnessMinRailHeight,
-  READER_CONTROL_HOME_SHORT_ACTION_HEIGHT, READER_CONTROL_HOME_SECTION_GAP } from './ReaderControlGeometry';
 
-import type { ReaderControlPlaybackProfileData, ReaderControlPlaybackProfileReader } from './ReaderControlPlaybackProfile';
 
 export interface ReaderControlHomeFormProfile {
   chapterTitleHeight: number;

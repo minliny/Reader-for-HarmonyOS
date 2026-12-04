@@ -11,11 +11,11 @@ import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_TTS, T
 } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import {
-  readerControlHeaderActionLabel, readerControlHeaderGrabRegions, readerControlHeaderLayout, readerControlHeaderRole,
-  readerControlHeaderTargetFrame, readerControlHeaderTitle, type ReaderControlHeaderLayout,
-  type ReaderControlHeaderPaintProfile, type ReaderControlHeaderRole,
-} from './ReaderControlHeaderGeometry';
-import type { ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
+  readerControlHeaderActionLabel, readerControlHeaderGrabRegions, readerControlHeaderLayout,
+  readerControlHeaderRole, readerControlHeaderTargetFrame, readerControlHeaderTitle,
+  type ReaderControlHeaderLayout, type ReaderControlHeaderPaintProfile, type ReaderControlHeaderRole,
+  type ReaderControlMotionFrame,
+} from './ReaderControlMotionGeometry';
 import type { ReaderControlLocation } from './ReaderControlSessionState';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 

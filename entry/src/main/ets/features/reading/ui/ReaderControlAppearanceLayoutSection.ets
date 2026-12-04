@@ -25,14 +25,10 @@ import {
   type ReaderAppearanceStepDirection,
 } from '../application/ReaderAppearanceState';
 import {
-  ReaderAppearanceTextMaximum,
-  readerAppearanceMetricLabelText,
-  readerAppearanceMetricStepNativeId,
-  readerAppearanceMetricValueNativeId,
-  readerAppearanceMetricValueText,
-  readerAppearanceSelectLabel,
+  ReaderAppearanceTextMaximum, readerAppearanceMetricLabelText, readerAppearanceMetricStepNativeId,
+  readerAppearanceMetricValueNativeId, readerAppearanceMetricValueText, readerAppearanceSelectLabel,
   readerAppearanceSelectOptions,
-} from './ReaderControlAppearanceHelpers';
+} from './ReaderControlAppearanceMotionLogic';
 
 @Component
 export struct ReaderControlAppearanceLayoutSection {

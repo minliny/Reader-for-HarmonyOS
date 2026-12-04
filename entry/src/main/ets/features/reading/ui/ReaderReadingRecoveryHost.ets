@@ -21,7 +21,7 @@ import { remoteReadingFailureKindOf, type RemoteReadingFailureKind } from '../ap
 import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
-import { READER_CONTROL_TOP_BAR_HEIGHT } from './ReaderControlGeometry';
+import { READER_CONTROL_TOP_BAR_HEIGHT } from './ReaderControlMotionGeometry';
 import { READER_CONTROL_SAFE_TOP_GAP, resolveReaderControlLayout, type ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderSourceSwitchRecoveryTarget } from './ReaderReadingFailureSurface';
 

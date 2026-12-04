@@ -19,11 +19,9 @@ import type { ReaderControlForm } from './ReaderControlSessionState';
 import { readerControlPlaybackSourceKind } from './ReaderControlPlaybackGeometry';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import {
-  readerControlAutoPageStripProgress,
-  readerControlAutoPageStripStatus,
-  readerControlAutoPageTimerShortLabel,
-  readerControlAutoPageTimerValue,
-} from './ReaderControlAutoPageHelpers';
+  readerControlAutoPageStripProgress, readerControlAutoPageStripStatus,
+  readerControlAutoPageTimerShortLabel, readerControlAutoPageTimerValue,
+} from './ReaderControlTtsFormatting';
 
 @Component
 export struct ReaderControlAutoPageIslandSection {

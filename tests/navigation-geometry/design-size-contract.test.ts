@@ -10,14 +10,13 @@ import {
   DIRECTORY_SHEET_TOOL_SIZE,
   DIRECTORY_SHEET_TOOLBAR_CHROME_Y,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
-import { sampleReaderControlBookmark } from '../../entry/src/main/ets/features/reading/ui/ReaderControlBookmarkGeometry.ts';
-import { resolveReaderControlDirectoryGeometry } from '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryGeometry.ts';
 import {
-  READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
-  READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
-  READER_CONTROL_REGULAR_DOCK_HEIGHT,
-  ReaderControlGeometry,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlGeometry.ts';
+  sampleReaderControlBookmark, resolveReaderControlDirectoryGeometry,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryGeometry.ts';
+import {
+  READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
+  READER_CONTROL_REGULAR_DOCK_HEIGHT, ReaderControlGeometry,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
 import {
   resolveSourceManagementLayout,
   SOURCE_FOOTER_ACTION_HEIGHT,

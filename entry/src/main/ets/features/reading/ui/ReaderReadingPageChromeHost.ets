@@ -14,7 +14,7 @@ import {
 } from '../presentation/ReaderPageChromeModel';
 import type { PreparedReaderPageTurn, ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
 import type { ReaderBookmarkInteractionHost } from './ReaderBookmarkInteractionHost';
-import { READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN } from './ReaderControlGeometry';
+import { READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN } from './ReaderControlMotionGeometry';
 import { ReaderFacingChapterPreview, type ReaderFacingChapter } from './ReaderFacingChapterPreview';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';

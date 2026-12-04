@@ -1,6 +1,20 @@
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { readerControlActor, readerControlPaidResponses, readerControlLerp, readerControlUnit, type ReaderControlActorFrame } from './ReaderControlActorGeometry';
-import { readerControlSettingsMinimumFacts, readerControlSettingsGroupLabel, readerControlSettingsOptionLabel, measureReaderControlSettingsMinimum } from './ReaderControlSettingsMinimum';
+import {
+  readerControlSettingsMinimumFacts, readerControlSettingsGroupLabel, readerControlSettingsOptionLabel,
+  measureReaderControlSettingsMinimum,
+} from './ReaderControlAppearanceMinimum';
+import {
+  sampleReaderControlMotionPresentation, ReaderControlMotionClipCache,
+  readerControlMotionSourceFullyVisible, type ReaderControlMotionPresentation,
+  type ReaderControlMotionClipRect,
+} from './ReaderControlMotionGeometry';
+import {
+  readerControlSettingsLabel, readerControlSettingsBar, readerControlSettingsChoice,
+  readerControlSettingsScreenTitle, readerControlSettingsAddedGroup, readerControlSettingsAddedChild,
+  sampleReaderControlSettings, type ReaderControlSettingsFrame, type ReaderControlSettingsGroup,
+  type ReaderControlSettingsAddedGroup, type ReaderControlSettingsMinimumProfile,
+} from './ReaderControlAppearanceGeometry';
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
 import { TYPE_READER_PANEL_LABEL, TYPE_APP_ROW_DETAIL, TYPE_READER_SETTINGS_SEGMENT_LABEL_FULL, TYPE_READER_SETTINGS_SEGMENT_LABEL_QUICK, TYPE_READER_SETTINGS_RETAINED_ADDED_GROUP_LABEL, TYPE_READER_SETTINGS_RETAINED_JUSTIFY_TOGGLE_ROW_LABEL, TYPE_READER_SETTINGS_RETAINED_SCREEN_GROUP_LABEL, TYPE_READER_SETTINGS_RETAINED_SEGMENT_ROW_VALUE, TYPE_READER_SETTINGS_RETAINED_TOGGLE_ROW_LABEL,
   readerLineHeightFp,
@@ -10,19 +24,13 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { PathShape, RectShape } from '@ohos.arkui.shape';
-import { sampleReaderControlMotionPresentation, ReaderControlMotionClipCache, readerControlMotionSourceFullyVisible,
-  type ReaderControlMotionPresentation, type ReaderControlMotionClipRect } from './ReaderControlMotionPresentation';
-import { createReaderControlMorphScroll,
-  readerControlMorphScrollTranslation, readerControlMorphScrollExtent,
-  readerControlMorphScrollPath,
-  type ReaderControlMorphScrollPath, type ReaderControlMorphScrollState } from './ReaderControlMorphScroll';
 import {
-  observeReaderControlFullScrollOffset,
-  resolveReaderControlNativeScrollY,
-  resolveReaderControlSharedScrollTranslation,
-  syncReaderControlMorphScrollState,
-  type ReaderControlMorphScrollBridgeState,
-} from './ReaderControlMorphScrollBridge';
+  createReaderControlMorphScroll, readerControlMorphScrollTranslation, readerControlMorphScrollExtent,
+  readerControlMorphScrollPath, type ReaderControlMorphScrollPath, type ReaderControlMorphScrollState,
+  observeReaderControlFullScrollOffset, resolveReaderControlNativeScrollY,
+  resolveReaderControlSharedScrollTranslation, syncReaderControlMorphScrollState,
+  type ReaderControlMorphScrollViewport,
+} from './ReaderControlMorphScroll';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
@@ -36,16 +44,59 @@ import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurface
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderIslandSwitchRow } from './ReaderIslandControlStyle';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
-import { ReaderControlSettingsOptionModifier } from './ReaderControlSettingsOptionModifier';
 import { createDefaultReaderSettingsSnapshot, isReaderPageTurnStyleAvailable,
   isReaderScreenDirectionAvailable, isReaderScreenTimeoutAvailable, isReaderSettingsToggleAvailable,
   readerPageTurnStyle, type ReaderPageTurnStyle, type ReaderScreenDirection,
   type ReaderScreenTimeout, type ReaderSettingsSnapshot, type ReaderSettingsToggleKey,
   type ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
 
-import { readerControlSettingsLabel, readerControlSettingsBar, readerControlSettingsChoice, readerControlSettingsScreenTitle, readerControlSettingsAddedGroup, readerControlSettingsAddedChild, sampleReaderControlSettings, type ReaderControlSettingsFrame, type ReaderControlSettingsGroup, type ReaderControlSettingsAddedGroup, type ReaderControlSettingsMinimumProfile } from './ReaderControlSettingsGeometry';
 
 import { readerControlExtentFits, type ReaderControlCandidateWidths, type ReaderControlModuleMinimum, type ReaderControlModuleMeasurer } from './ReaderLayoutGeometry';
+
+/** Keep one native option frame and its original action closure. ArkUI diffs
+ * the actor geometry/paint here; its child Text consumes only label color.
+ * This object belongs to one mounted Settings option, not to a global cache. */
+class ReaderControlSettingsOptionModifier implements AttributeModifier<CommonAttribute> {
+  private actor: ReaderControlActorFrame = { x: 0, y: 0, width: 0, height: 0, opacity: 1 };
+  private opacity: number = 1;
+  private blur: number = 0;
+  private appScheme: string = 'day';
+  private active: boolean = false;
+  private enabled: boolean = false;
+  private accessibility: string = '';
+  private action: () => void;
+  private response: Rectangle = { x: 0, y: 0, width: 0, height: 0 };
+
+  constructor(action: () => void) { this.action = action; }
+
+  update(actor: ReaderControlActorFrame, paint: ReaderControlMotionPresentation,
+    active: boolean, enabled: boolean, accessibility: string, appScheme: string = 'day', response?: Rectangle): ReaderControlSettingsOptionModifier {
+    this.actor = actor;
+    this.response = response ?? { x: 0, y: 0, width: actor.width, height: actor.height };
+    this.appScheme = appScheme;
+    this.opacity = paint.contentOpacity;
+    this.blur = paint.contentBlur;
+    this.active = active;
+    this.enabled = enabled;
+    this.accessibility = accessibility;
+    return this;
+  }
+
+  labelColor(): ResourceColor {
+    return readerAppColor(this.active ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme);
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    instance.opacity(this.opacity).blur(this.blur)
+      .width(this.actor.width).height(this.actor.height)
+      .position({ x: this.actor.x, y: this.actor.y })
+      .backgroundColor(this.active ? readerAppColor('TOK_READ_ELEVATED', this.appScheme) : Color.Transparent)
+      .border({ width: 0.5, color: readerAppColor('TOK_LINE', this.appScheme) })
+      .borderRadius(6)
+      .responseRegion(this.response)
+      .enabled(this.enabled).accessibilityText(this.accessibility).onClick(this.action);
+  }
+}
 
 const SETTINGS_DIRECTION_OPTIONS: string[] = ['system', 'portrait', 'landscape'];
 const SETTINGS_PAGE_OPTIONS: string[] = ['cover', 'slide', 'simulation', 'scroll', 'none'];
@@ -224,29 +275,26 @@ export struct ReaderControlSettingsContent {
     this.minimumLastProgress = p;
     this.syncMorphScroll();
   }
-  private morphScrollState(): ReaderControlMorphScrollBridgeState {
+  private morphScrollState(): ReaderControlMorphScrollViewport {
     return {
       scrollMotion: this.scrollMotion,
       minimumScrollPath: this.minimumScrollPath,
       minimumQuickScrollOffset: this.minimumQuickScrollOffset,
     };
   }
-  private applyMorphScrollState(state: ReaderControlMorphScrollBridgeState): void {
+  private applyMorphScrollState(state: ReaderControlMorphScrollViewport): void {
     this.scrollMotion = state.scrollMotion;
     this.minimumScrollPath = state.minimumScrollPath;
     this.minimumQuickScrollOffset = state.minimumQuickScrollOffset;
   }
   private syncMorphScroll(): void {
     const state = this.morphScrollState();
-    syncReaderControlMorphScrollState(state, {
-      offset: this.scroller.currentOffset()?.yOffset,
-      progress: this.p(),
-      motionProgress: this.motionProgress,
-      inputEnabled: this.currentInputEnabled(),
-      quickPresentation: this.quickMinimumScrollPresentation(),
-      scrollToY: (yOffset: number): void => this.scroller.scrollTo({ xOffset: 0, yOffset, animation: false }),
-      onFullDidScroll: (): void => this.onFullDidScroll(),
-    });
+    const handoff = syncReaderControlMorphScrollState(state, this.scroller.currentOffset()?.yOffset, this.p(),
+      this.motionProgress, this.currentInputEnabled(), this.quickMinimumScrollPresentation());
+    if (handoff !== undefined) {
+      this.scroller.scrollTo({ xOffset: 0, yOffset: handoff.targetOffset, animation: false });
+      if (handoff.readBackFullScroll) this.onFullDidScroll();
+    }
     this.applyMorphScrollState(state);
   }
   private onFullDidScroll(): void {

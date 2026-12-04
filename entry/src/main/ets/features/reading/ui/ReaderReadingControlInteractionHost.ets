@@ -17,11 +17,13 @@ import type {
 import type { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
-import { readerControlHostClosing, readerControlHostInputEnabled, readerControlHostPage,
-  readerControlHostVisible, setReaderControlHostPage, type ReaderControlHostTiming } from './ReaderControlHostSession';
+import {
+  readerControlHostClosing, readerControlHostInputEnabled, readerControlHostPage,
+  readerControlHostVisible, setReaderControlHostPage, type ReaderControlHostTiming,
+  type ReaderControlPage,
+} from './ReaderControlHostSession';
 import type { ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
-import { readerControlMotionMs } from './ReaderControlMotionPolicy';
-import type { ReaderControlPage } from './ReaderControlRouting';
+import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
 import { ReaderControlNavigation, type ReaderControlNavigationIntent,
   type ReaderControlNavigationScope } from './ReaderControlPresentationCoordinator';
 import { dismissReaderControlSession, openReaderControlSession, readerControlContentLocation,
@@ -266,11 +268,11 @@ export class ReaderReadingControlInteractionHost {
   controlTiming(): ReaderControlHostTiming {
     const reduced = this.scene.reducedMotion();
     return {
-      showDurationMs: readerControlMotionMs(READER_CONTROL_OPEN_MS, reduced),
-      dismissDurationMs: readerControlMotionMs(READER_CONTROL_DISMISS_MS, reduced),
-      morphDurationMs: readerControlMotionMs(READER_CONTROL_EXPAND_MS, reduced),
-      layerDurationMs: readerControlMotionMs(READER_CONTROL_LAYER_SWITCH_MS, reduced),
-      navigateDurationMs: readerControlMotionMs(READER_CONTROL_MODULE_SWITCH_MS, reduced),
+      showDurationMs: readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, reduced),
+      dismissDurationMs: readerMotionValueDurationMs(READER_CONTROL_DISMISS_MS, reduced),
+      morphDurationMs: readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, reduced),
+      layerDurationMs: readerMotionValueDurationMs(READER_CONTROL_LAYER_SWITCH_MS, reduced),
+      navigateDurationMs: readerMotionValueDurationMs(READER_CONTROL_MODULE_SWITCH_MS, reduced),
       directSheetDurationMs: reduced ? READER_REDUCED_FADE_MS : READER_SHEET_OPEN_MS,
       directSheetCloseDurationMs: reduced ? READER_REDUCED_FADE_MS : READER_SHEET_CLOSE_MS,
       fixedIsland: true,

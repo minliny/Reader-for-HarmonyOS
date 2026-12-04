@@ -1,19 +1,15 @@
 import { readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderRectVp, readerVisualSafeBottom, readerVisualSafeRight, readerVisualSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
-import { ReaderControlGeometry } from './ReaderControlGeometry';
-import { ReaderControlMotionFrameCache, type ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
-import type { ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
-import type { ReaderControlMotionMinimum, ReaderControlPanelMotionPaint } from './ReaderControlPanelRuntimeTypes';
+import {
+  ReaderControlGeometry, ReaderControlMotionFrameCache, type ReaderControlMotionFrame,
+} from './ReaderControlMotionGeometry';
+import type { ReaderControlPanelRuntimeEnvironment } from './ReaderControlPanelRuntimeHost';
 import { readerControlDockLeft } from '../../../common/reading/ReaderControlPlacement';
 import type { ReaderControlLocation } from './ReaderControlSessionState';
 import { readerControlIslandHeight, type ReaderControlContentBudget, type ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 
 export interface ReaderControlLayoutGeometryHost {
-  readonly facts: () => ReaderControlPanelFacts;
-  readonly paint: () => ReaderControlPanelMotionPaint;
-  readonly minimum: () => ReaderControlMotionMinimum;
-  readonly editingOffset: () => number;
   readonly contentLocation: () => ReaderControlLocation;
   readonly baseContentLocation: () => ReaderControlLocation;
   readonly nativeMotionActive: () => boolean;
@@ -23,6 +19,7 @@ export interface ReaderControlLayoutGeometryHost {
 }
 
 export class ReaderControlPanelLayoutGeometry {
+  private readonly panel: ReaderControlPanelRuntimeEnvironment;
   private readonly host: ReaderControlLayoutGeometryHost;
   private directBudgetSource: ReaderControlContentBudget | undefined = undefined;
   private directBudget: ReaderControlContentBudget | undefined = undefined;
@@ -35,24 +32,26 @@ export class ReaderControlPanelLayoutGeometry {
   private quickGeometryMode: boolean | undefined = undefined;
   private quickGeometry: ReaderControlGeometry | undefined = undefined;
 
-  constructor(host: ReaderControlLayoutGeometryHost) {
+  constructor(panel: ReaderControlPanelRuntimeEnvironment,
+    host: ReaderControlLayoutGeometryHost) {
+    this.panel = panel;
     this.host = host;
   }
 
   isExpanded(): boolean {
-    return this.host.minimum().layout().isExpanded();
+    return this.panel.minimum.layout().isExpanded();
   }
 
   basePanelHeight(): number {
-    const layout = this.host.minimum().baseLayout();
-    if (this.host.facts().geometry.fixedIsland) return readerControlIslandHeight(layout.fullPanelHeight);
+    const layout = this.panel.minimum.baseLayout();
+    if (this.panel.facts().geometry.fixedIsland) return readerControlIslandHeight(layout.fullPanelHeight);
     if (layout.quickPanelHeight !== undefined) return layout.fullPanelHeight;
     return Math.min(Math.max(0, layout.fullPanelHeight), layout.isExpanded() ? 852 : 736);
   }
 
   baseQuickHeight(): number {
-    if (this.host.facts().geometry.fixedIsland) return this.basePanelHeight();
-    const layout = this.host.minimum().baseLayout();
+    if (this.panel.facts().geometry.fixedIsland) return this.basePanelHeight();
+    const layout = this.panel.minimum.baseLayout();
     const currentQuickHeight = layout.quickPanelHeight;
     if (currentQuickHeight !== undefined) return currentQuickHeight;
     const expanded = layout.isExpanded();
@@ -64,118 +63,118 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   baseDockLeft(): number {
-    const layout = this.host.minimum().baseLayout();
+    const layout = this.panel.minimum.baseLayout();
     return readerControlDockLeft(layout.viewportWidth, layout.fullPanelWidth, layout.fullPanelLeftGap,
-      layout.fullPanelRightGap, this.host.paint().dockAlignment);
+      layout.fullPanelRightGap, this.panel.paint().dockAlignment);
   }
 
   baseDockTop(): number {
-    const layout = this.host.minimum().baseLayout();
+    const layout = this.panel.minimum.baseLayout();
     return layout.viewportHeight - layout.dockBottomGap - this.basePanelHeight();
   }
 
   baseLayoutFrame(): ReaderControlMotionFrame {
-    const launch = this.host.facts().launch.sample;
-    if (launch !== undefined && (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering)) {
+    const launch = this.panel.facts().launch.sample;
+    if (launch !== undefined && (this.panel.facts().launch.ownsControls || this.panel.facts().launch.recovering)) {
       return this.frame();
     }
-    const layout = this.host.minimum().baseLayout();
-    const expansion = this.directSheetVisible() ? 0 : this.host.paint().visualExpansionProgress;
-    const island = this.host.facts().geometry.fixedIsland ?
+    const layout = this.panel.minimum.baseLayout();
+    const expansion = this.directSheetVisible() ? 0 : this.panel.paint().visualExpansionProgress;
+    const island = this.panel.facts().geometry.fixedIsland ?
       (this.host.baseContentLocation().level === 'secondary' ? 'module' : 'home') : 'legacy';
     return this.baseMotionFrameCache.sample(1, expansion, layout.fullPanelWidth, this.basePanelHeight(),
       layout.dockBottomGap, this.baseQuickHeight(),
-      this.directSheetVisible() ? 0 : this.host.paint().motionOffsetY,
-      layout.contentBudget, island, this.host.facts().geometry.reduceMotion);
+      this.directSheetVisible() ? 0 : this.panel.paint().motionOffsetY,
+      layout.contentBudget, island, this.panel.facts().geometry.reduceMotion);
   }
 
   directSheetWidth(): number {
-    return this.host.minimum().directSheetLayout().fullPanelWidth;
+    return this.panel.minimum.directSheetLayout().fullPanelWidth;
   }
 
   directSheetHeight(): number {
-    const layout = this.host.minimum().directSheetLayout();
+    const layout = this.panel.minimum.directSheetLayout();
     const safeTop = readerVisualSafeTop(readerWindowMetrics());
     return layout.isExpanded() ? Math.max(0, layout.viewportHeight - this.directSheetBottom() - Math.max(12, safeTop)) :
       Math.min(layout.viewportHeight * .78, Math.max(0, layout.viewportHeight - safeTop));
   }
 
   directSheetLeft(): number {
-    const layout = this.host.minimum().directSheetLayout();
+    const layout = this.panel.minimum.directSheetLayout();
     if (layout.isExpanded()) {
       return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
     }
     return readerControlDockLeft(layout.viewportWidth, layout.fullPanelWidth, layout.fullPanelLeftGap,
-      layout.fullPanelRightGap, this.host.paint().dockAlignment);
+      layout.fullPanelRightGap, this.panel.paint().dockAlignment);
   }
 
   directSheetTop(): number {
-    return this.host.minimum().directSheetLayout().viewportHeight - this.directSheetBottom() - this.directSheetHeight();
+    return this.panel.minimum.directSheetLayout().viewportHeight - this.directSheetBottom() - this.directSheetHeight();
   }
 
   directSheetBottom(): number {
-    return this.host.minimum().directSheetLayout().isExpanded() ? Math.max(12, readerVisualSafeBottom(readerWindowMetrics())) : 0;
+    return this.panel.minimum.directSheetLayout().isExpanded() ? Math.max(12, readerVisualSafeBottom(readerWindowMetrics())) : 0;
   }
 
   directSheetVisible(): boolean {
-    return this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet &&
-      (this.host.paint().visualVisibilityProgress > 0 || this.host.paint().controlPresented);
+    return this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet &&
+      (this.panel.paint().visualVisibilityProgress > 0 || this.panel.paint().controlPresented);
   }
 
   directSheetTranslation(): number {
-    if (!this.directSheetVisible() || this.host.facts().geometry.reduceMotion) return 0;
-    const layout = this.host.minimum().layout();
-    return (1 - this.host.paint().visualExpansionProgress) * (layout.isExpanded() ? layout.viewportWidth - this.dockLeft() :
+    if (!this.directSheetVisible() || this.panel.facts().geometry.reduceMotion) return 0;
+    const layout = this.panel.minimum.layout();
+    return (1 - this.panel.paint().visualExpansionProgress) * (layout.isExpanded() ? layout.viewportWidth - this.dockLeft() :
       this.controlPanelHeight() + this.directSheetBottom());
   }
 
   directSheetLayoutFrame(): ReaderControlMotionFrame {
-    const layout = this.host.minimum().directSheetLayout();
+    const layout = this.panel.minimum.directSheetLayout();
     const height = this.directSheetHeight();
     return this.directSheetMotionFrameCache.sample(1, 1, layout.fullPanelWidth, height,
       this.directSheetBottom(), this.baseQuickHeight(), 0, this.directSheetBudget(layout, height),
-      'legacy', this.host.facts().geometry.reduceMotion);
+      'legacy', this.panel.facts().geometry.reduceMotion);
   }
 
   layoutFrame(): ReaderControlMotionFrame {
-    const launch = this.host.facts().launch.sample;
-    if (launch !== undefined && (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering)) {
+    const launch = this.panel.facts().launch.sample;
+    if (launch !== undefined && (this.panel.facts().launch.ownsControls || this.panel.facts().launch.recovering)) {
       return this.frame();
     }
-    if (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet) {
-      const layout = this.host.minimum().layout();
+    if (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet) {
+      const layout = this.panel.minimum.layout();
       const height = this.controlPanelHeight();
       return this.motionFrameCache.sample(1, 1, layout.fullPanelWidth, height,
         this.directSheetBottom(), this.controlQuickHeight(), 0, this.directSheetBudget(layout, height),
-        'legacy', this.host.facts().geometry.reduceMotion);
+        'legacy', this.panel.facts().geometry.reduceMotion);
     }
-    if (this.host.nativeMotionActive() || !this.host.paint().controlPresented) {
-      return this.motionFrameCache.sample(1, this.host.paint().visualExpansionProgress,
-        this.host.minimum().layout().fullPanelWidth, this.controlPanelHeight(), this.host.minimum().layout().dockBottomGap,
-        this.controlQuickHeight(), this.host.paint().motionOffsetY, this.host.minimum().layout().contentBudget,
-        this.host.facts().geometry.fixedIsland ? (this.host.contentLocation().level === 'secondary' ? 'module' : 'home') : 'legacy',
-        this.host.facts().geometry.reduceMotion);
+    if (this.host.nativeMotionActive() || !this.panel.paint().controlPresented) {
+      return this.motionFrameCache.sample(1, this.panel.paint().visualExpansionProgress,
+        this.panel.minimum.layout().fullPanelWidth, this.controlPanelHeight(), this.panel.minimum.layout().dockBottomGap,
+        this.controlQuickHeight(), this.panel.paint().motionOffsetY, this.panel.minimum.layout().contentBudget,
+        this.panel.facts().geometry.fixedIsland ? (this.host.contentLocation().level === 'secondary' ? 'module' : 'home') : 'legacy',
+        this.panel.facts().geometry.reduceMotion);
     }
     return this.frame();
   }
 
   frame(): ReaderControlMotionFrame {
-    const launch = this.host.facts().launch.sample;
-    if (launch !== undefined && (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering)) {
+    const launch = this.panel.facts().launch.sample;
+    if (launch !== undefined && (this.panel.facts().launch.ownsControls || this.panel.facts().launch.recovering)) {
       return this.host.launchFrame();
     }
-    if (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet) {
-      const layout = this.host.minimum().layout();
+    if (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet) {
+      const layout = this.panel.minimum.layout();
       const height = this.controlPanelHeight();
-      return this.motionFrameCache.sample(this.host.paint().visualVisibilityProgress, 1, layout.fullPanelWidth, height,
+      return this.motionFrameCache.sample(this.panel.paint().visualVisibilityProgress, 1, layout.fullPanelWidth, height,
         this.directSheetBottom(), this.controlQuickHeight(), 0, this.directSheetBudget(layout, height),
-        'legacy', this.host.facts().geometry.reduceMotion);
+        'legacy', this.panel.facts().geometry.reduceMotion);
     }
-    return this.motionFrameCache.sample(this.host.paint().visualVisibilityProgress, this.host.paint().visualExpansionProgress,
-      this.host.minimum().layout().fullPanelWidth, this.controlPanelHeight(), this.host.minimum().layout().dockBottomGap,
-      this.controlQuickHeight(), this.host.paint().motionOffsetY, this.host.minimum().layout().contentBudget,
-      this.host.facts().geometry.fixedIsland ? (this.host.contentLocation().level === 'secondary' ? 'module' : 'home') : 'legacy',
-      this.host.facts().geometry.reduceMotion);
+    return this.motionFrameCache.sample(this.panel.paint().visualVisibilityProgress, this.panel.paint().visualExpansionProgress,
+      this.panel.minimum.layout().fullPanelWidth, this.controlPanelHeight(), this.panel.minimum.layout().dockBottomGap,
+      this.controlQuickHeight(), this.panel.paint().motionOffsetY, this.panel.minimum.layout().contentBudget,
+      this.panel.facts().geometry.fixedIsland ? (this.host.contentLocation().level === 'secondary' ? 'module' : 'home') : 'legacy',
+      this.panel.facts().geometry.reduceMotion);
   }
 
   private directSheetBudget(layout: ReaderControlLayoutSnapshot, height: number): ReaderControlContentBudget | undefined {
@@ -201,20 +200,20 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   controlPanelHeight(): number {
-    if (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet) {
-      const layout = this.host.minimum().layout();
+    if (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet) {
+      const layout = this.panel.minimum.layout();
       const safeTop = readerVisualSafeTop(readerWindowMetrics());
       return layout.isExpanded() ? Math.max(0, layout.viewportHeight - this.directSheetBottom() - Math.max(12, safeTop)) :
         Math.min(layout.viewportHeight * .78, Math.max(0, layout.viewportHeight - safeTop));
     }
-    if (this.host.facts().geometry.fixedIsland) return readerControlIslandHeight(this.host.minimum().layout().fullPanelHeight);
-    if (this.host.minimum().layout().quickPanelHeight !== undefined) return this.host.minimum().layout().fullPanelHeight;
-    return Math.min(Math.max(0, this.host.minimum().layout().fullPanelHeight), this.isExpanded() ? 852 : 736);
+    if (this.panel.facts().geometry.fixedIsland) return readerControlIslandHeight(this.panel.minimum.layout().fullPanelHeight);
+    if (this.panel.minimum.layout().quickPanelHeight !== undefined) return this.panel.minimum.layout().fullPanelHeight;
+    return Math.min(Math.max(0, this.panel.minimum.layout().fullPanelHeight), this.isExpanded() ? 852 : 736);
   }
 
   controlQuickHeight(): number {
-    if (this.host.facts().geometry.fixedIsland && !this.host.paint().visualDirectSheet) return this.controlPanelHeight();
-    const currentQuickHeight = this.host.minimum().layout().quickPanelHeight;
+    if (this.panel.facts().geometry.fixedIsland && !this.panel.paint().visualDirectSheet) return this.controlPanelHeight();
+    const currentQuickHeight = this.panel.minimum.layout().quickPanelHeight;
     if (currentQuickHeight !== undefined) return currentQuickHeight;
     // Both device layouts retain the full 190vp Quick content above the
     // navigation row. Only a genuinely short window limits that endpoint.
@@ -228,17 +227,17 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   contentEndpointHeight(full: boolean): number {
-    if (full && this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet) return this.frame().content.height;
-    if (this.host.facts().geometry.fixedIsland) return this.frame().content.height;
+    if (full && this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet) return this.frame().content.height;
+    if (this.panel.facts().geometry.fixedIsland) return this.frame().content.height;
     const cache = full ? this.fullEndpointCache : this.quickEndpointCache;
-    return cache.sample(1, full ? 1 : 0, this.host.minimum().layout().fullPanelWidth,
-      this.controlPanelHeight(), this.host.minimum().layout().dockBottomGap, this.controlQuickHeight(), 0,
-      this.host.minimum().layout().contentBudget).content.height;
+    return cache.sample(1, full ? 1 : 0, this.panel.minimum.layout().fullPanelWidth,
+      this.controlPanelHeight(), this.panel.minimum.layout().dockBottomGap, this.controlQuickHeight(), 0,
+      this.panel.minimum.layout().contentBudget).content.height;
   }
 
   baseContentEndpointHeight(full: boolean): number {
-    if (this.host.facts().geometry.fixedIsland) return this.baseLayoutFrame().content.height;
-    const layout = this.host.minimum().baseLayout();
+    if (this.panel.facts().geometry.fixedIsland) return this.baseLayoutFrame().content.height;
+    const layout = this.panel.minimum.baseLayout();
     const cache = full ? this.fullEndpointCache : this.quickEndpointCache;
     return cache.sample(1, full ? 1 : 0, layout.fullPanelWidth,
       this.basePanelHeight(), layout.dockBottomGap, this.baseQuickHeight(), 0, layout.contentBudget).content.height;
@@ -249,30 +248,30 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   dockLeft(): number {
-    const layout = this.host.minimum().layout();
-    if (this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet && layout.isExpanded()) {
+    const layout = this.panel.minimum.layout();
+    if (this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet && layout.isExpanded()) {
       return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
     }
     return readerControlDockLeft(layout.viewportWidth, layout.fullPanelWidth, layout.fullPanelLeftGap,
-      layout.fullPanelRightGap, this.host.paint().dockAlignment);
+      layout.fullPanelRightGap, this.panel.paint().dockAlignment);
   }
 
   dockTop(): number {
-    const bottom = this.host.facts().geometry.directSheet && this.host.paint().visualDirectSheet ?
-      this.directSheetBottom() : this.host.minimum().layout().dockBottomGap;
-    return this.host.minimum().layout().viewportHeight - bottom - this.controlPanelHeight();
+    const bottom = this.panel.facts().geometry.directSheet && this.panel.paint().visualDirectSheet ?
+      this.directSheetBottom() : this.panel.minimum.layout().dockBottomGap;
+    return this.panel.minimum.layout().viewportHeight - bottom - this.controlPanelHeight();
   }
 
   presentedDockTop(): number {
-    return this.dockTop() + this.host.editingOffset();
+    return this.dockTop() + this.panel.environment.editingOffset();
   }
 
   basePresentedDockTop(): number {
-    return this.baseDockTop() + (this.directSheetVisible() ? 0 : this.host.editingOffset());
+    return this.baseDockTop() + (this.directSheetVisible() ? 0 : this.panel.environment.editingOffset());
   }
 
   directSheetPresentedTop(): number {
-    return this.directSheetTop() + (this.directSheetVisible() ? this.host.editingOffset() : 0);
+    return this.directSheetTop() + (this.directSheetVisible() ? this.panel.environment.editingOffset() : 0);
   }
 
   contentEditingHeight(): number {
@@ -286,7 +285,7 @@ export class ReaderControlPanelLayoutGeometry {
   baseContentEditingHeight(): number {
     const frame = this.baseLayoutFrame();
     const host = new ReaderRectVp(this.host.rootScreenX() + this.baseDockLeft() + frame.content.x,
-      this.host.rootScreenY() + this.basePresentedDockTop() + this.host.paint().dockTranslateY + frame.content.y,
+      this.host.rootScreenY() + this.basePresentedDockTop() + this.panel.paint().dockTranslateY + frame.content.y,
       frame.content.width, frame.content.height);
     return readerKeyboardViewport(readerWindowMetrics(), host).rect.height;
   }
@@ -304,8 +303,8 @@ export class ReaderControlPanelLayoutGeometry {
     const frame = direct ? this.directSheetLayoutFrame() : this.baseLayoutFrame();
     const left = direct ? this.directSheetLeft() : this.baseDockLeft();
     const top = direct ? this.directSheetPresentedTop() : this.basePresentedDockTop();
-    const translateY = direct ? this.host.paint().directSheetTranslateY + this.host.paint().dockTranslateY : frame.dock.translateY;
-    const layout = direct ? this.host.minimum().directSheetLayout() : this.host.minimum().baseLayout();
+    const translateY = direct ? this.panel.paint().directSheetTranslateY + this.panel.paint().dockTranslateY : frame.dock.translateY;
+    const layout = direct ? this.panel.minimum.directSheetLayout() : this.panel.minimum.baseLayout();
     const shell = new ReaderRectVp(this.host.rootScreenX() + left + frame.shell.x,
       this.host.rootScreenY() + top + translateY + frame.shell.y,
       frame.shell.width, frame.shell.height);
@@ -321,11 +320,11 @@ export class ReaderControlPanelLayoutGeometry {
   computeEditingOffset(delta: number): number {
     const direct = this.directSheetVisible();
     const frame = direct ? this.directSheetLayoutFrame() : this.baseLayoutFrame();
-    const layout = direct ? this.host.minimum().directSheetLayout() : this.host.minimum().baseLayout();
+    const layout = direct ? this.panel.minimum.directSheetLayout() : this.panel.minimum.baseLayout();
     const dockTop = direct ? this.directSheetTop() : this.baseDockTop();
     const limit = Math.max(0, this.host.rootScreenY() + dockTop + frame.shell.y -
       readerKeyboardViewport(readerWindowMetrics(), new ReaderRectVp(this.host.rootScreenX(), this.host.rootScreenY(),
         layout.viewportWidth, layout.viewportHeight)).rect.top);
-    return Math.min(0, Math.max(-limit, this.host.editingOffset() - delta));
+    return Math.min(0, Math.max(-limit, this.panel.environment.editingOffset() - delta));
   }
 }

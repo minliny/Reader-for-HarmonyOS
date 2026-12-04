@@ -11,17 +11,9 @@ import {
   TYPE_READER_PANEL_CAPTION,
 } from '../../../ui/foundation/ReaderTypography';
 import {
-  readerAppColor,
-  readerThemeDefinition,
-  type ReaderThemeScheme,
+  READER_THEME_DEFINITIONS, readerAppColor, type ReaderThemeDefinition, type ReaderThemeScheme,
 } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import {
-  READER_CONTROL_APPEARANCE_THEMES,
-  readerControlAppearanceThemeLabel,
-  readerControlAppearanceThemeScheme,
-  readerControlAppearanceThemeSwatch,
-} from './ReaderControlAppearanceStyle';
 import {
   readerControlAppearanceThemeActionLabel,
   readerControlAppearanceThemeSummary,
@@ -48,13 +40,10 @@ import {
 import { readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import {
-  readerAppearanceMetricLabelText,
-  readerAppearanceMetricStepNativeId,
-  readerAppearanceMetricValueNativeId,
-  readerAppearanceMetricValueText,
-  readerAppearanceSelectOptions,
+  readerAppearanceMetricLabelText, readerAppearanceMetricStepNativeId,
+  readerAppearanceMetricValueNativeId, readerAppearanceMetricValueText, readerAppearanceSelectOptions,
   type ReaderControlAppearancePoint,
-} from './ReaderControlAppearanceHelpers';
+} from './ReaderControlAppearanceMotionLogic';
 
 @Component
 export struct ReaderControlAppearanceMoreSheet {
@@ -366,19 +355,17 @@ export struct ReaderControlAppearanceMoreSheet {
   private islandThemeRow(scheme: ReaderThemeScheme) {
     Row({ space: 5 }) {
       ForEach(
-        READER_CONTROL_APPEARANCE_THEMES.filter(
-          (theme: ReaderAppearanceTheme): boolean => readerControlAppearanceThemeScheme(theme) === scheme,
-        ),
-        (theme: ReaderAppearanceTheme) => {
+        READER_THEME_DEFINITIONS.filter((theme: ReaderThemeDefinition): boolean => theme.scheme === scheme),
+        (theme: ReaderThemeDefinition) => {
           this.islandTheme(theme);
         },
-        (theme: ReaderAppearanceTheme): string => theme,
+        (theme: ReaderThemeDefinition): string => theme.id,
       );
     }.width('100%');
   }
 
   @Builder
-  private islandTheme(theme: ReaderAppearanceTheme) {
+  private islandTheme(theme: ReaderThemeDefinition) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Column({ space: 3 }) {
         Row() {
@@ -386,15 +373,15 @@ export struct ReaderControlAppearanceMoreSheet {
             .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
             .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
             .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
-            .fontColor(readerThemeDefinition(theme).ink);
+            .fontColor(theme.ink);
         }
         .width('100%')
         .height(24)
         .justifyContent(FlexAlign.Center)
-        .backgroundColor(readerControlAppearanceThemeSwatch(theme))
+        .backgroundColor(theme.swatch)
         .borderRadius(6)
         .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) });
-        Text(readerControlAppearanceThemeLabel(theme))
+        Text(theme.displayName)
           .fontFamily(TYPE_READER_PANEL_CAPTION.fontFamily)
           .fontWeight(TYPE_READER_PANEL_CAPTION.fontWeight)
           .fontSize(TYPE_READER_PANEL_CAPTION.fontSizeFp)
@@ -403,7 +390,7 @@ export struct ReaderControlAppearanceMoreSheet {
           .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
       }.width('100%').padding(3).accessibilityLevel('no-hide-descendants');
     }
-    .id(`reader-control-theme-${theme}`)
+    .id(`reader-control-theme-${theme.id}`)
     .layoutWeight(1)
     .constraintSize({ minHeight: 48 })
     .padding(0)
@@ -411,15 +398,15 @@ export struct ReaderControlAppearanceMoreSheet {
     .attributeModifier(new ReaderIslandControlFrame(
       this.appThemeScheme,
       this.inputEnabled,
-      this.displaySnapshot.activeTheme === theme ? 'marked' : 'normal',
+      this.displaySnapshot.activeTheme === theme.id ? 'marked' : 'normal',
       8,
       this.inputEnabled,
       false,
       this.isFrostedInner(),
     ))
-    .accessibilityText(`切换到${readerControlAppearanceThemeLabel(theme)}主题`)
-    .accessibilitySelected(this.displaySnapshot.activeTheme === theme)
-    .onClick((): void => { if (this.inputEnabled) this.onThemeChange(theme); });
+    .accessibilityText(`切换到${theme.displayName}主题`)
+    .accessibilitySelected(this.displaySnapshot.activeTheme === theme.id)
+    .onClick((): void => { if (this.inputEnabled) this.onThemeChange(theme.id); });
   }
 
   @Builder

@@ -135,8 +135,10 @@ import type { ReaderAutoPagePauseReason, ReaderAutoPageState, ReaderAutoPageStat
 import { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import {
   type ReaderControlCapsuleSpeechFacts, ReaderControlCapsuleVerification,
-} from './ReaderControlCapsuleVerification';
-import { type ReaderControlHostTiming, readerControlHostVisible } from './ReaderControlHostSession';
+} from './ReaderControlVerificationMotion';
+import {
+  type ReaderControlHostTiming, readerControlHostVisible, type ReaderControlPage,
+} from './ReaderControlHostSession';
 import type { ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
 import type { ReaderDeferredControlMinimum } from './ReaderControlMinimumState';
 import type { ReaderControlIntentHandler, ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
@@ -144,7 +146,6 @@ import {
   type ReaderControlFontOrderFacts, ReaderControlNavigation, type ReaderControlNavigationIntent,
   type ReaderControlNavigationScope,
 } from './ReaderControlPresentationCoordinator';
-import type { ReaderControlPage } from './ReaderControlRouting';
 import {
   readerControlContentLocation, type ReaderControlLocation, type ReaderControlSessionState,
   type ReaderControlTemporaryInputKind,

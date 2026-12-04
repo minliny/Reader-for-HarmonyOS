@@ -4,10 +4,21 @@ import { readerControlAppearanceThemeSummary, readerControlAppearanceThemeAction
 import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerFontFamilyReady, registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import {
+  READER_THEME_DEFINITIONS, readerAppColor, readerThemeDefinition, type ReaderThemeDefinition,
+} from '../../../ui/foundation/ReaderThemeRegistry';
 import { PathShape } from '@ohos.arkui.shape';
-import { sampleReaderControlMotionPresentation, ReaderControlMotionPathCache,
-  type ReaderControlMotionPresentation } from './ReaderControlMotionPresentation';
+import {
+  sampleReaderControlMotionPresentation, ReaderControlMotionPathCache,
+  type ReaderControlMotionPresentation,
+} from './ReaderControlMotionGeometry';
+import {
+  applyReaderAppearanceSelect, computeAppearanceLayoutMetrics, nextReaderAppearanceSelectFocusId,
+  readerAppearanceSelectDisplayValue, readerAppearanceSelectOptions, ReaderFontMotionFrameCallback,
+  type ReaderControlAppearanceLayoutMetrics, type ReaderControlAppearancePoint, buildAppearanceClipRects,
+  buildAppearanceMinimumInput, computeAppearanceRestoreScrollTarget, computeAppearanceSelectAnchor,
+  runAppearanceSelectMotionTrace, ReaderControlAppearanceFontController,
+} from './ReaderControlAppearanceMotionLogic';
 import { createReaderControlMorphScroll, advanceReaderControlMorphScroll, observeReaderControlMorphScroll,
   readerControlMorphScrollTranslation, readerControlMorphScrollExtent, readerControlMorphScrollAllowsNative,
   readerControlMorphScrollPath, sampleReaderControlMorphScrollPath,
@@ -15,10 +26,6 @@ import { createReaderControlMorphScroll, advanceReaderControlMorphScroll, observ
 import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
 import type { ReaderControlCandidateWidths, ReaderControlModuleMeasurer,
   ReaderControlModuleMinimum } from './ReaderLayoutGeometry';
-import {
-  READER_CONTROL_APPEARANCE_THEMES,
-  readerControlAppearanceThemeScheme,
-} from './ReaderControlAppearanceStyle';
 import {
   createDefaultReaderAppearanceSnapshot, normalizeReaderAppearanceFontOrder,
   type ReaderAppearanceAlignment, type ReaderAppearanceFont,
@@ -35,24 +42,6 @@ import {
   type ReaderControlAppearanceImportLayout,
   type ReaderControlAppearanceMinimumProfile,
 } from './ReaderControlAppearanceGeometry';
-import {
-  applyReaderAppearanceSelect,
-  computeAppearanceLayoutMetrics,
-  nextReaderAppearanceSelectFocusId,
-  readerAppearanceSelectDisplayValue,
-  readerAppearanceSelectOptions,
-  ReaderFontMotionFrameCallback,
-  type ReaderControlAppearanceLayoutMetrics,
-  type ReaderControlAppearancePoint,
-} from './ReaderControlAppearanceHelpers';
-import {
-  buildAppearanceClipRects,
-  buildAppearanceMinimumInput,
-  computeAppearanceRestoreScrollTarget,
-  computeAppearanceSelectAnchor,
-  runAppearanceSelectMotionTrace,
-} from './ReaderControlAppearanceMotionLogic';
-import { ReaderControlAppearanceFontController } from './ReaderControlAppearanceFontDragController';
 import { ReaderControlAppearanceMoreSheet } from './ReaderControlAppearanceMoreSheet';
 import {
   ReaderControlAppearanceFontCell,
@@ -685,10 +674,10 @@ export struct ReaderControlAppearanceContent {
               fullInputReady: this.fullInput(),
               themeSummary: readerControlAppearanceThemeSummary(this.displaySnapshot()),
             });
-            ForEach(this.themeIds(), (theme: ReaderAppearanceTheme, index: number) => {
+            ForEach(READER_THEME_DEFINITIONS, (theme: ReaderThemeDefinition, index: number) => {
               ReaderControlAppearanceThemeShell({
-                theme: theme,
-                active: this.displaySnapshot().activeTheme === theme,
+                theme: theme.id,
+                active: this.displaySnapshot().activeTheme === theme.id,
                 shellWidth: this.frame().themeShells[index].width,
                 shellHeight: this.frame().themeShells[index].height,
                 shellOpacity: this.frame().themeShells[index].opacity,
@@ -697,8 +686,8 @@ export struct ReaderControlAppearanceContent {
                 themeLabelHeight: this.minimumProfile()?.themeLabelHeight ?? 13,
               }).position(this.actorPosition(this.frame().themeShells[index]));
               ReaderControlAppearanceThemeSwatch({
-                theme: theme,
-                active: this.displaySnapshot().activeTheme === theme,
+                theme: theme.id,
+                active: this.displaySnapshot().activeTheme === theme.id,
                 swatchHeight: this.frame().themeSwatches[index].height,
                 shellWidth: this.frame().themeShells[index].width,
                 shellHeight: this.frame().themeShells[index].height,
@@ -710,7 +699,7 @@ export struct ReaderControlAppearanceContent {
                 swatchClipShape: this.sharedClip('theme', index),
                 onSelectTheme: this.onThemeChange,
               }).position(this.actorPosition(this.frame().themeSwatches[index], true));
-            }, (theme: ReaderAppearanceTheme): string => `control-appearance-theme-${theme}`);
+            }, (theme: ReaderThemeDefinition): string => `control-appearance-theme-${theme.id}`);
             ReaderControlAppearanceThemeActionButton({
               label: readerControlAppearanceThemeActionLabel(this.displaySnapshot(), true),
               actionHeight: this.minimumProfile()?.themeActionHeight ?? 28,
@@ -863,7 +852,7 @@ export struct ReaderControlAppearanceContent {
   private requestDefaultTheme(day: boolean): void {
     if (!this.fullInput()) return;
     const scheme = day ? 'day' : 'night';
-    if (readerControlAppearanceThemeScheme(this.displaySnapshot().activeTheme) !== scheme) {
+    if (readerThemeDefinition(this.displaySnapshot().activeTheme).scheme !== scheme) {
       this.transientFeedback.show(() => this.getUIContext(), { message: day ? '请先选择日间阅读主题' : '请先选择夜间阅读主题' }, (): boolean => this.feedbackMounted && this.fullInput());
       return;
     }
@@ -973,9 +962,5 @@ export struct ReaderControlAppearanceContent {
       this.onIndentRequest,
       this.onChineseConversionChange,
     );
-  }
-
-  private themeIds(): ReaderAppearanceTheme[] {
-    return READER_CONTROL_APPEARANCE_THEMES;
   }
 }

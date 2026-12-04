@@ -19,7 +19,7 @@ import type { ReaderControlModuleFacts, ReaderControlPreparedModuleProfile } fro
 import type { ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
 import { defaultReaderControlIntent, type ReaderControlIntent, type ReaderControlIntentHandler,
   type ReaderControlIntentResult, type ReaderControlLaunchSnapshot, type ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
-import type { ReaderControlPlaybackProfileReader } from './ReaderControlPlaybackProfile';
+import type { ReaderControlPlaybackProfileReader } from './ReaderControlTtsMinimum';
 import { ReaderControlReplaceContent } from './ReaderControlReplaceContent';
 import { ReaderControlSearchContent } from './ReaderControlSearchContent';
 import type { ReaderControlLocation, ReaderControlTemporaryInputKind } from './ReaderControlSessionState';

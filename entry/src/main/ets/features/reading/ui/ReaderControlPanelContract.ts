@@ -25,8 +25,8 @@ import type { ReaderControlReplaceState } from '../presentation/ReaderControlRep
 import type { ReaderReplaceRule, ReaderControlReplaceDraft } from '../application/ReaderReplaceQuickState';
 import type { ReaderControlLayoutSnapshot, ReaderControlContentMeasurer } from './ReaderLayoutGeometry';
 import type { ReaderControlFontOrderPresentation } from './ReaderControlPresentationCoordinator';
-import type { ReaderControlPage } from './ReaderControlRouting';
-import type { ReaderControlBackdropRect } from './ReaderControlBackdropTouch';
+import type { ReaderControlPage } from './ReaderControlHostSession';
+import type { ReaderControlBackdropRect } from './ReaderControlMotionGeometry';
 
 export interface ReaderControlGeometrySnapshot<Receipt, Theme> {
   readonly directSheet: boolean;

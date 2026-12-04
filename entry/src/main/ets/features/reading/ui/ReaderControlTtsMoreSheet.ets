@@ -23,17 +23,13 @@ import {
 } from './ReaderControlTtsMinimum';
 import { ReaderIslandCapsuleStepper } from './ReaderIslandRefinedControls';
 import {
-  ttsTimerPresetIsSelected,
-  ttsTimerStepAvailable,
+  ttsTimerPresetIsSelected, ttsTimerStepAvailable, type ReaderControlTtsField,
+  type ReaderControlTtsToggle,
 } from './ReaderControlTtsFormatting';
 import {
   ReaderControlTtsAudioToggleRow,
   ReaderControlTtsConfigurationRow,
 } from './ReaderControlTtsIslandPanel';
-import type {
-  ReaderControlTtsField,
-  ReaderControlTtsToggle,
-} from './ReaderControlTtsModifiers';
 
 @Component
 export struct ReaderControlTtsMoreSheet {

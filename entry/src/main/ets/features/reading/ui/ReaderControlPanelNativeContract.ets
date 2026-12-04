@@ -1,7 +1,9 @@
 import type { ReaderControlMeasuredProfileReader, ReaderControlModuleFacts, ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
-import type { ReaderControlPlaybackLaunchProfile, ReaderControlPlaybackProfileReceipt } from './ReaderControlPlaybackProfile';
+import type {
+  ReaderControlPlaybackLaunchProfile, ReaderControlPlaybackProfileReceipt,
+} from './ReaderControlTtsMinimum';
 import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
-import type { ReaderControlThemeStyle } from './ReaderControlThemeStyle';
+import type { ReaderControlThemeStyle } from './ReaderControlGeometryHost';
 import {
   ReaderControlFactDelivery, defaultReaderControlIntent,
   type ReaderControlGeometrySnapshot as GeometrySnapshot, type ReaderControlLaunchSnapshot as LaunchSnapshot,

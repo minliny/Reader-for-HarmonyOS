@@ -31,19 +31,10 @@ import {
   type ReaderTtsMinimumFacts,
 } from './ReaderControlTtsMinimum';
 import {
-  ttsControlText,
-  ttsFieldLabel,
-  ttsFieldValueText,
-  ttsHasActiveQueue,
-  ttsIsActivelySpeaking,
-  ttsStripProgress,
-  ttsToggleLabel,
-  ttsTransportAvailable,
+  ttsControlText, ttsFieldLabel, ttsFieldValueText, ttsHasActiveQueue, ttsIsActivelySpeaking,
+  ttsStripProgress, ttsToggleLabel, ttsTransportAvailable, type ReaderControlTtsField,
+  type ReaderControlTtsToggle,
 } from './ReaderControlTtsFormatting';
-import type {
-  ReaderControlTtsField,
-  ReaderControlTtsToggle,
-} from './ReaderControlTtsModifiers';
 
 @Component
 export struct ReaderControlTtsConfigurationRow {

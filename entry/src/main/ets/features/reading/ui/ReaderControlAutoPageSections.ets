@@ -41,10 +41,9 @@ import {
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import { readerControlLerp, type ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import {
-  readerControlAutoPageTimerValue,
-  readerControlAutoPageTransportResponse,
+  readerControlAutoPageTimerValue, readerControlAutoPageTransportResponse,
   type ReaderAutoPageIslandTransport,
-} from './ReaderControlAutoPageHelpers';
+} from './ReaderControlTtsFormatting';
 import {
   sampleReaderControlAutoPage,
   type ReaderControlAutoPageFrame,
