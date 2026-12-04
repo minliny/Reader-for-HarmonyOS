@@ -136,10 +136,6 @@ test('critical test automation IDs remain preserved across refactored controls',
   assert.ok(searchPanel.includes('ReaderOptionGroup('));
   assert.ok(searchPanel.includes('this.systemFontScale()'));
 
-  const rssPage = readEts('entry/src/main/ets/features/rss/ui/RssPage.ets');
-  assert.ok(rssPage.includes('ReaderOptionGroup('));
-  assert.ok(rssPage.includes('RSS_CO_LOCATED_HEADER_HEIGHT'));
-
   const optionGroup = readEts('entry/src/main/ets/ui/controls/ReaderOptionGroup.ets');
   assert.ok(optionGroup.includes('top: GROOVE_INSET_VP'));
   assert.ok(optionGroup.includes('new ReaderPressFeedback('));

@@ -25,10 +25,6 @@ import {
 const ALL_STANDARD_VARIANTS: ReaderStandardPageVariant[] = [
   'management',
   'settings',
-  'rssManagement',
-  'rssEditor',
-  'rssFeed',
-  'rssDetail',
   'tools',
   'sync',
   'sourceManagement',

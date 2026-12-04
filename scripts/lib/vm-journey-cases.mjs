@@ -565,10 +565,7 @@ export const journeys = {
   async J7(ui) {
     await coldShelf(ui);
     await ui.tap('切换到发现', tab('discover'), {
-      route: 'discover', all: [text('发现'), tab('rss')],
-    });
-    await ui.tap('切换到 RSS', tab('rss'), {
-      route: 'rss', all: [text('RSS'), tab('settings')],
+      route: 'discover', all: [text('发现'), tab('settings')],
     });
     await ui.tap('切换到设置', tab('settings'), {
       ...settingsHome, requiredRules: ['R12', 'R13'], screenCapture: true,

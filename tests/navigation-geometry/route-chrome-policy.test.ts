@@ -21,11 +21,6 @@ const ALL_ROUTES: readonly ReaderRoute[] = [
   'bookshelfManagement',
   'bookshelfMultiSelect',
   'bookshelfSettings',
-  'rss',
-  'rssSubscriptionManagement',
-  'rssSourceFeed',
-  'rssEntryDetail',
-  'rssSubscriptionEditor',
   'settings',
   'rulesManagement',
   'source',
@@ -38,7 +33,7 @@ function prefs(chromeStyle: 'native' | 'classic'): ReaderNavigationPreferences {
   return { override: chromeStyle === 'native' ? 'systemNative' : 'unset', renderMode: 'performance' };
 }
 
-test('resolveReaderRouteChromePolicy assigns single safe-top owner on primary, secondary, and RSS subroutes under nativeEdge', () => {
+test('resolveReaderRouteChromePolicy assigns single safe-top owner on primary and secondary routes under nativeEdge', () => {
   const safeTop = 38;
   for (const route of [
     'bookshelf',
@@ -50,11 +45,6 @@ test('resolveReaderRouteChromePolicy assigns single safe-top owner on primary, s
     'rulesManagement',
     'sync',
     'discover',
-    'rss',
-    'rssSubscriptionManagement',
-    'rssSubscriptionEditor',
-    'rssSourceFeed',
-    'rssEntryDetail',
   ] as const) {
     const decision = resolveReaderRouteChromePolicy({
       route,
@@ -73,32 +63,6 @@ test('resolveReaderRouteChromePolicy assigns single safe-top owner on primary, s
     assert.equal(decision.headerTopSafeInset, safeTop);
     assert.equal(decision.nestedStackExtendsEdges, true);
     assert.equal(decision.messageSafeTop, APP_HEADER_BAR_HEIGHT);
-  }
-});
-
-test('all RSS subroutes honor classic override without double safe-top or double header padding', () => {
-  const safeTop = 42;
-  for (const route of [
-    'rssSubscriptionManagement',
-    'rssSubscriptionEditor',
-    'rssSourceFeed',
-    'rssEntryDetail',
-  ] as const) {
-    const decision = resolveReaderRouteChromePolicy({
-      route,
-      navigationAppearance: prefs('classic'),
-      statusBarTopInset: safeTop,
-      expandedLayout: false,
-      embeddedWide: false,
-      bookPresent: false,
-      mangaOwnsEdges: false,
-      readerSessionActive: false,
-      directoryReturnTarget: 'detail',
-    });
-    assert.equal(decision.ownsEdgeTop, false, `${route} classic must not own edge top`);
-    assert.equal(decision.indexTopSafeInset, safeTop, `${route} classic uses Index safe top`);
-    assert.equal(decision.headerMode, 'floatingPill');
-    assert.equal(decision.headerTopSafeInset, 0, `${route} classic header must not re-consume topSafeInset`);
   }
 });
 

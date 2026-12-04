@@ -9,8 +9,7 @@ import { APP_OVERLAY_BACK_ORDER } from './AppOverlayLayerOrder.ts';
 
 export type ReaderRoute = 'bookshelf' | 'discover' | 'detail' | 'reading' | 'directory' | 'search' |
   'bookshelfManagement' | 'bookshelfMultiSelect' | 'bookshelfSettings' |
-  'rss' | 'rssSubscriptionManagement' | 'rssSourceFeed' | 'rssEntryDetail' |
-  'rssSubscriptionEditor' | 'settings' | 'rulesManagement' | 'source' | 'sourceTools' | 'sync' | 'downloads';
+  'settings' | 'rulesManagement' | 'source' | 'sourceTools' | 'sync' | 'downloads';
 
 export type DirectoryReturnTarget = 'detail' | 'readerControl';
 export type RulesManagementReturnTarget = 'settings' | 'reader';
@@ -435,7 +434,7 @@ export interface ReaderNavigationSnapshot {
 
 export type ReaderBackTarget = 'bookshelf' | 'leaveSelection' | 'bookshelfSettingsOrigin' | 'generalSettingsHome' |
   'settings' | 'searchMode' | 'sourceManagement' | 'sourceOrigin' | 'downloadsOrigin' | 'rulesOrigin' |
-  'directoryOrigin' | 'readerExit' | 'detailExit' | 'rss' | 'rssFeed' | 'rssEntry' | 'rssSubscriptionList';
+  'directoryOrigin' | 'readerExit' | 'detailExit';
 
 export interface ReaderBackPorts {
   wideSettings?: boolean;
@@ -457,8 +456,7 @@ export function readerBackTarget(route: ReaderRoute, section: SettingsSection): 
   switch (route) {
     case 'bookshelf': return undefined;
     case 'discover':
-    case 'bookshelfManagement':
-    case 'rss': return 'bookshelf';
+    case 'bookshelfManagement': return 'bookshelf';
     case 'bookshelfMultiSelect': return 'leaveSelection';
     case 'bookshelfSettings': return 'bookshelfSettingsOrigin';
     case 'settings': return section === 'home' ? 'bookshelf' : 'generalSettingsHome';
@@ -471,10 +469,6 @@ export function readerBackTarget(route: ReaderRoute, section: SettingsSection): 
     case 'directory': return 'directoryOrigin';
     case 'reading': return 'readerExit';
     case 'detail': return 'detailExit';
-    case 'rssSubscriptionManagement': return 'rss';
-    case 'rssSourceFeed': return 'rssFeed';
-    case 'rssEntryDetail': return 'rssEntry';
-    case 'rssSubscriptionEditor': return 'rssSubscriptionList';
   }
 }
 
@@ -507,7 +501,7 @@ export function retainedReaderRoute(route: ReaderRoute, directoryTarget: Directo
 }
 
 function isMainTabRoute(route: ReaderRoute): boolean {
-  return route === 'bookshelf' || route === 'settings' || route === 'discover' || route === 'rss';
+  return route === 'bookshelf' || route === 'settings' || route === 'discover';
 }
 
 /** Owns destination and presentation generation. The caller still decides

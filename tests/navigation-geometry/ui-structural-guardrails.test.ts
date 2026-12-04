@@ -540,14 +540,10 @@ test('keyed list diff ArkUI adapter snapshots listeners and forwards CHANGE rend
   assert.match(searchSurface, /\.backgroundEffect\(this\.headerBackgroundEffect\(\)\)/);
 });
 
-test('unbounded download/RSS/discover lists use LazyForEach and hot-path modifiers are memoized on fine-grained fontScale', () => {
+test('unbounded download/discover lists use LazyForEach and hot-path modifiers are memoized on fine-grained fontScale', () => {
   const downloadList = fs.readFileSync(path.join(ETS_ROOT, 'features/downloads/ui/SharedDownloadBookList.ets'), 'utf8');
   assert.match(downloadList, /\bLazyForEach\s*\(/);
   assert.equal(/ForEach\s*\(\s*owner\.visibleBooks\s*\(\)/.test(downloadList), false);
-
-  const rssPage = fs.readFileSync(path.join(ETS_ROOT, 'features/rss/ui/RssPage.ets'), 'utf8');
-  assert.match(rssPage, /\bLazyForEach\s*\(/);
-  assert.equal(/ForEach\s*\(\s*recentUnread\s*\(\)/.test(rssPage), false);
 
   const discoverPage = fs.readFileSync(path.join(ETS_ROOT, 'features/discover/ui/DiscoverPage.ets'), 'utf8');
   assert.match(discoverPage, /\bLazyForEach\s*\(/);

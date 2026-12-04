@@ -132,7 +132,7 @@ export struct ReaderLabeledIconAction {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerUiConfigurationRevision') private uiConfigurationRevision: number = 0;
   @Prop scheme: string = 'day';
-  @Prop specId: ReaderLabeledIconActionSpecId = 'rss-feed';
+  @Prop specId: ReaderLabeledIconActionSpecId = 'detail-directory';
   @Prop label: string = '';
   @Prop surfaceColor: string | undefined = undefined;
   @Prop fillWidth: boolean = false;

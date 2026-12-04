@@ -16,8 +16,8 @@ import {
   TYPE_SEARCH_BOOK_PANEL_INPUT,
   TYPE_SEARCH_DIRECTORY_INPUT,
   TYPE_SEARCH_DIRECTORY_SHEET_INPUT,
+  TYPE_SEARCH_PASSIVE_HINT,
   TYPE_SEARCH_READER_QUICK_INPUT,
-  TYPE_SEARCH_RSS_HINT,
   TYPE_SEARCH_SOURCE_GROUP_INPUT,
   TYPE_SEARCH_SOURCE_INPUT,
 } from '../foundation/ReaderTypography';
@@ -37,8 +37,7 @@ export type ReaderSearchFieldVariant =
   | 'pageForm'
   | 'sourceManagement'
   | 'sourceGroup'
-  | 'readerDirectory'
-  | 'rss';
+  | 'readerDirectory';
 
 export type ReaderSearchFieldMode = 'submit' | 'live' | 'passive';
 
@@ -707,10 +706,10 @@ export struct ReaderSearchField {
       this.magnifier();
       Text(this.placeholder)
         .layoutWeight(1)
-        .fontFamily(TYPE_SEARCH_RSS_HINT.fontFamily)
-        .fontWeight(TYPE_SEARCH_RSS_HINT.fontWeight)
-        .fontSize(TYPE_SEARCH_RSS_HINT.fontSizeFp)
-        .lineHeight(readerLineHeightFp(TYPE_SEARCH_RSS_HINT.lineHeightFp, TYPE_SEARCH_RSS_HINT.fontSizeFp)).halfLeading(true)
+        .fontFamily(TYPE_SEARCH_PASSIVE_HINT.fontFamily)
+        .fontWeight(TYPE_SEARCH_PASSIVE_HINT.fontWeight)
+        .fontSize(TYPE_SEARCH_PASSIVE_HINT.fontSizeFp)
+        .lineHeight(readerLineHeightFp(TYPE_SEARCH_PASSIVE_HINT.lineHeightFp, TYPE_SEARCH_PASSIVE_HINT.fontSizeFp)).halfLeading(true)
         .minFontScale(1).maxFontScale(this.directoryFontScale())
         .fontColor(this.placeholderColor())
         .maxLines(1)
@@ -734,7 +733,6 @@ export struct ReaderSearchField {
   }
 
   private textStyle(): ReaderTextStyle {
-    if (this.variant === 'rss') return TYPE_SEARCH_RSS_HINT;
     if (this.variant === 'sourceGroup') return TYPE_SEARCH_SOURCE_GROUP_INPUT;
     if (this.variant === 'sourceManagement' || this.variant === 'pageForm') {
       return TYPE_SEARCH_SOURCE_INPUT;
@@ -872,7 +870,6 @@ export struct ReaderSearchField {
     if (this.isBookField()) return '清空搜索内容';
     if (this.variant === 'sourceManagement') return '清空书源搜索';
     if (this.variant === 'sourceGroup') return '清空分组搜索';
-    if (this.variant === 'rss') return '清空订阅搜索';
     if (this.variant === 'pageForm') return '清空搜索内容';
     return '清空章节搜索';
   }

@@ -1,7 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { notifyKeyedListDiff } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
-import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { ReaderButtonVariant } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -408,7 +407,7 @@ export struct RulesSubscriptionRow {
           .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
           .fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
         Text(`${rulesSubscriptionTypeLabel(this.rule.type)} · ${formatSubscriptionUpdateTime(this.rule.update)} · 排序 ${this.rule.customOrder}` +
-          `${this.rule.type === 1 && !isReaderProductSurfaceEnabled('rss') ? ' · 当前版本暂未开放 RSS' : ''}`)
+          `${this.rule.type === 1 ? ' · 当前版本暂未开放 RSS' : ''}`)
           .width('100%').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily).fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
           .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
@@ -433,10 +432,10 @@ export struct RulesSubscriptionRow {
         RulesSmallActionButton({
           label: '拉取',
           variant: 'tonal',
-          actionEnabled: this.existsInSnapshot && (this.rule.type !== 1 || isReaderProductSurfaceEnabled('rss')) &&
+          actionEnabled: this.existsInSnapshot && this.rule.type !== 1 &&
             this.mutationAllowed,
           onAction: (): void => {
-            if (this.existsInSnapshot && (this.rule.type !== 1 || isReaderProductSurfaceEnabled('rss')) &&
+            if (this.existsInSnapshot && this.rule.type !== 1 &&
               this.canDispatchMutation()) {
               this.onRefresh(this.rule.id);
             }

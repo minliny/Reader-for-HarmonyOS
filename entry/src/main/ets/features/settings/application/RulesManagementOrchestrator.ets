@@ -1,11 +1,9 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { RulesMutationSnapshot } from './RulesMutationOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import { RssGateway } from '../../../app/services/RssService';
 import { SourceGateway } from '../../../app/services/SourceService';
 import {
   RulesManagementGateway,
@@ -97,7 +95,6 @@ export class RulesManagementOrchestrator {
   private presentationIdentity: string | undefined;
   private readonly gateway: RulesManagementGateway;
   private readonly sourceGateway: SourceGateway;
-  private readonly rssGateway: RssGateway;
   private readonly owner: ReaderRuntimeOwner;
   private emit: (snapshot: RulesManagementSnapshot) => void;
   private isCurrent: () => boolean;
@@ -119,7 +116,6 @@ export class RulesManagementOrchestrator {
     this.owner = owner;
     this.gateway = new RulesManagementGateway(owner);
     this.sourceGateway = new SourceGateway(owner);
-    this.rssGateway = new RssGateway(owner);
     this.emit = emit;
     this.isCurrent = isCurrent;
     this.inputCurrent = isCurrent;
@@ -252,7 +248,7 @@ export class RulesManagementOrchestrator {
 
   saveRuleSubscription(draft: RuleSubscriptionDraft, presentationIdentity?: string): void {
     if (!this.admitPresentation(presentationIdentity)) return;
-    if (draft.type === 1 && !isReaderProductSurfaceEnabled('rss')) {
+    if (draft.type === 1) {
       const existing = draft.id === undefined ? undefined :
         this.snapshot.subscriptions.find((sub: ManagedRuleSubscription): boolean => sub.id === draft.id);
       if (existing === undefined || existing.type !== 1) {
@@ -273,7 +269,7 @@ export class RulesManagementOrchestrator {
   /** Download one stored RuleSub: source subscriptions preview diffs for confirmation; replace routes via bundle. */
   refreshRuleSubscription(subscription: ManagedRuleSubscription, presentationIdentity?: string): void {
     if (!this.admitPresentation(presentationIdentity)) return;
-    if (subscription.type === 1 && !isReaderProductSurfaceEnabled('rss')) {
+    if (subscription.type === 1) {
       this.publish({ feedback: this.makeFeedback('当前版本暂未开放 RSS 订阅', 'error') });
       return;
     }
@@ -430,7 +426,6 @@ export class RulesManagementOrchestrator {
     // its ACK and the already fixed subscription plan keep their owner lease.
     this.gateway.observeWrites(evidence, (): boolean => this.writeAdmissionCurrent(session, evidence));
     this.sourceGateway.observeWrites(evidence);
-    this.rssGateway.observeWrites(evidence);
     this.receiptLabel = label;
     let status: string;
     try {
@@ -457,7 +452,6 @@ export class RulesManagementOrchestrator {
     } finally {
       this.gateway.observeWrites(undefined);
       this.sourceGateway.observeWrites(undefined);
-      this.rssGateway.observeWrites(undefined);
     }
     if (targetKind !== undefined) {
       this.publishIfCurrent(session, {

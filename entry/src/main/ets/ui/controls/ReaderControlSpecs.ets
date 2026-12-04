@@ -11,8 +11,8 @@ import {
   TYPE_RULES_MANAGEMENT_ACTION, TYPE_RULES_COMPACT_ACTION,
   TYPE_APP_COMPACT_PRIMARY_ACTION,
   TYPE_FORM_BODY_INPUT, TYPE_FORM_LABEL_ACTION, TYPE_FORM_COMPACT_ACTION, TYPE_FORM_URL_INPUT,
-  TYPE_APP_PRIMARY_ACTION, TYPE_APP_SECONDARY_ACTION, TYPE_APP_SMALL_LABEL, TYPE_RSS_STATE_ACTION, TYPE_RSS_LINK_ACTION,
-  TYPE_SHELF_MANAGEMENT_BUTTON, TYPE_SHELF_MANAGEMENT_SMALL_ACTION, TYPE_SHELF_MANAGEMENT_ROW_ACTION, TYPE_RSS_BOTTOM_ACTION, TYPE_SOURCE_TOOLS_CODE_INPUT,
+  TYPE_APP_PRIMARY_ACTION, TYPE_APP_SECONDARY_ACTION, TYPE_APP_SMALL_LABEL,
+  TYPE_SHELF_MANAGEMENT_BUTTON, TYPE_SHELF_MANAGEMENT_SMALL_ACTION, TYPE_SHELF_MANAGEMENT_ROW_ACTION, TYPE_SOURCE_TOOLS_CODE_INPUT,
 } from '../foundation/ReaderTypography';
 
 export type ReaderIconButtonSpecId = 'toolbar-standard' | 'toolbar-wide' | 'navigation-back' | 'toolbar-compact' |
@@ -64,7 +64,7 @@ export function resolveReaderIconButtonSpec(id: ReaderIconButtonSpecId): ReaderI
   throw new Error('Unknown ReaderIconButton specification');
 }
 
-export type ReaderButtonSpecId = 'source-tools-action' | 'source-tools-compact' | 'source-action' | 'source-compact' | 'rules-action' | 'rules-compact' | 'sync-action' | 'form-action' | 'form-busy-action' | 'form-document-action' | 'search-primary' | 'search-secondary' | 'discover-page' | 'rss-mode-tab' | 'rss-state' | 'rss-source-link' | 'shelf-action' | 'shelf-small' | 'shelf-row-edit' | 'shelf-row-select' | 'rss-detail-bottom' | 'rss-filter' | 'sync-config-test' | 'sync-config-save' | 'source-management-retry' | 'source-management-category' | 'source-management-status-compact' | 'source-management-status-wide' | 'source-management-detect' | 'source-management-login' | 'source-management-manage' | 'search-field-wide' | 'search-history-keyword' | 'search-filter-option' | 'search-retry-progress' | 'search-error-retry' | 'search-error-source' | 'discover-category' | 'sync-empty-backup';
+export type ReaderButtonSpecId = 'source-tools-action' | 'source-tools-compact' | 'source-action' | 'source-compact' | 'rules-action' | 'rules-compact' | 'sync-action' | 'form-action' | 'form-busy-action' | 'form-document-action' | 'search-primary' | 'search-secondary' | 'discover-page' | 'shelf-action' | 'shelf-small' | 'shelf-row-edit' | 'shelf-row-select' | 'sync-config-test' | 'sync-config-save' | 'source-management-retry' | 'source-management-category' | 'source-management-status-compact' | 'source-management-status-wide' | 'source-management-detect' | 'source-management-login' | 'source-management-manage' | 'search-field-wide' | 'search-history-keyword' | 'search-filter-option' | 'search-retry-progress' | 'search-error-retry' | 'search-error-source' | 'discover-category' | 'sync-empty-backup';
 export type ReaderButtonLayout = 'intrinsic' | 'equal' | 'full';
 export type ReaderButtonVariant = 'primary' | 'tonal' | 'reader-tonal' | 'subtle' | 'danger' |
   'reader-island' | 'reader-island-selected';
@@ -232,21 +232,6 @@ DISCOVER_PAGE.radius = 999; DISCOVER_PAGE.horizontalPadding = 12; DISCOVER_PAGE.
 DISCOVER_PAGE.hasBorder = false; DISCOVER_PAGE.disabledOpacity = 1; DISCOVER_PAGE.busyOpacity = 0.6;
 DISCOVER_PAGE.primarySurface = 'app.action.fill'; DISCOVER_PAGE.secondarySurface = 'app.discover.categorySurface';
 DISCOVER_PAGE.secondaryText = 'TOK_MUTED';
-const RSS_MODE: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_MODE.text = TYPE_APP_COMPACT_PRIMARY_ACTION; RSS_MODE.height = undefined; RSS_MODE.minHeight = 44; RSS_MODE.verticalPadding = 8; RSS_MODE.radius = 999;
-RSS_MODE.horizontalPadding = 10; RSS_MODE.stacked = true; RSS_MODE.maxLines = 0;
-RSS_MODE.hasBorder = false; RSS_MODE.disabledOpacity = 1; RSS_MODE.responseOffset = undefined;
-RSS_MODE.primarySurface = 'app.action.fill'; RSS_MODE.secondarySurface = 'app.feed.actionSoft';
-RSS_MODE.secondaryText = 'app.text.feedTab';
-const RSS_STATE: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_STATE.centerText = false; RSS_STATE.text = TYPE_RSS_STATE_ACTION; RSS_STATE.height = undefined; RSS_STATE.minHeight = 44; RSS_STATE.verticalPadding = 8; RSS_STATE.radius = 999;
-RSS_STATE.stacked = true; RSS_STATE.maxLines = 0; RSS_STATE.fixedWidth = 0; RSS_STATE.horizontalPadding = 12;
-RSS_STATE.hasBorder = false; RSS_STATE.disabledOpacity = 1; RSS_STATE.responseOffset = undefined;
-RSS_STATE.primarySurface = 'app.action.fill'; RSS_STATE.secondarySurface = 'TOK_PRIMARY_SOFT';
-const RSS_SOURCE_LINK: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_SOURCE_LINK.text = TYPE_RSS_LINK_ACTION; RSS_SOURCE_LINK.height = undefined; RSS_SOURCE_LINK.minHeight = 44; RSS_SOURCE_LINK.verticalPadding = 8; RSS_SOURCE_LINK.radius = 999;
-RSS_SOURCE_LINK.horizontalPadding = 9; RSS_SOURCE_LINK.hasBorder = false; RSS_SOURCE_LINK.disabledOpacity = 1;
-RSS_SOURCE_LINK.secondarySurface = 'TOK_PRIMARY_SOFT'; RSS_SOURCE_LINK.responseOffset = undefined;
 
 const SHELF_ACTION: ReaderButtonSpec = copyReaderButtonSpec();
 SHELF_ACTION.text = TYPE_SHELF_MANAGEMENT_BUTTON; SHELF_ACTION.height = undefined; SHELF_ACTION.minHeight = 44; SHELF_ACTION.verticalPadding = 12; SHELF_ACTION.hasBorder = false;
@@ -262,16 +247,6 @@ const SHELF_ROW_SELECT: ReaderButtonSpec = copyReaderButtonSpec();
 SHELF_ROW_SELECT.text = TYPE_SHELF_MANAGEMENT_ROW_ACTION; SHELF_ROW_SELECT.height = undefined; SHELF_ROW_SELECT.minWidth = 44; SHELF_ROW_SELECT.minHeight = 44;
 SHELF_ROW_SELECT.centerText = false; SHELF_ROW_SELECT.allPadding = 8;
 SHELF_ROW_SELECT.hasBorder = false; SHELF_ROW_SELECT.disabledOpacity = 1;
-const RSS_DETAIL_BOTTOM: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_DETAIL_BOTTOM.text = TYPE_RSS_BOTTOM_ACTION; RSS_DETAIL_BOTTOM.height = undefined; RSS_DETAIL_BOTTOM.minHeight = 44; RSS_DETAIL_BOTTOM.minWidth = 44; RSS_DETAIL_BOTTOM.verticalPadding = 12; RSS_DETAIL_BOTTOM.radius = 999;
-RSS_DETAIL_BOTTOM.disabledOpacity = 0.38; RSS_DETAIL_BOTTOM.primaryDisabledOpacity = 1; RSS_DETAIL_BOTTOM.primaryHasBorder = false;
-RSS_DETAIL_BOTTOM.secondarySurface = 'TOK_CARD_BG_HI'; RSS_DETAIL_BOTTOM.secondaryBorder = 'app.border.contentCard';
-const RSS_FILTER: ReaderButtonSpec = copyReaderButtonSpec();
-RSS_FILTER.text = TYPE_APP_COMPACT_PRIMARY_ACTION; RSS_FILTER.height = undefined; RSS_FILTER.minHeight = 44; RSS_FILTER.verticalPadding = 8; RSS_FILTER.radius = 999;
-RSS_FILTER.horizontalPadding = 10; RSS_FILTER.stacked = true; RSS_FILTER.maxLines = 0;
-RSS_FILTER.hasBorder = false; RSS_FILTER.disabledOpacity = 1;
-RSS_FILTER.primarySurface = 'app.action.fill'; RSS_FILTER.secondarySurface = 'app.feed.actionSoft';
-RSS_FILTER.secondaryText = 'app.text.feedTab'; RSS_FILTER.outerMargin = { right: 6, bottom: 6 };
 const SYNC_CONFIG_TEST: ReaderButtonSpec = copyReaderButtonSpec();
 SYNC_CONFIG_TEST.text = TYPE_APP_COMPACT_PRIMARY_ACTION; SYNC_CONFIG_TEST.height = undefined; SYNC_CONFIG_TEST.minHeight = 44; SYNC_CONFIG_TEST.minWidth = 44; SYNC_CONFIG_TEST.verticalPadding = 12; SYNC_CONFIG_TEST.stacked = true;
 SYNC_CONFIG_TEST.radius = 8; SYNC_CONFIG_TEST.disabledOpacity = 1; SYNC_CONFIG_TEST.centerText = false;
@@ -391,9 +366,8 @@ const BUTTONS: Record<ReaderButtonSpecId, ReaderButtonSpec> = {
   'rules-action': RULES_ACTION, 'rules-compact': RULES_COMPACT, 'sync-action': SYNC_ACTION,
   'form-action': FORM_ACTION, 'form-busy-action': FORM_BUSY_ACTION, 'form-document-action': FORM_DOCUMENT_ACTION,
   'search-primary': SEARCH_PRIMARY, 'search-secondary': SEARCH_SECONDARY, 'discover-page': DISCOVER_PAGE,
-  'rss-mode-tab': RSS_MODE, 'rss-state': RSS_STATE, 'rss-source-link': RSS_SOURCE_LINK,
-  'shelf-action': SHELF_ACTION, 'shelf-small': SHELF_SMALL, 'shelf-row-edit': SHELF_ROW_EDIT, 'shelf-row-select': SHELF_ROW_SELECT, 'rss-detail-bottom': RSS_DETAIL_BOTTOM,
-  'rss-filter': RSS_FILTER, 'sync-config-test': SYNC_CONFIG_TEST, 'sync-config-save': SYNC_CONFIG_SAVE,
+  'shelf-action': SHELF_ACTION, 'shelf-small': SHELF_SMALL, 'shelf-row-edit': SHELF_ROW_EDIT, 'shelf-row-select': SHELF_ROW_SELECT,
+  'sync-config-test': SYNC_CONFIG_TEST, 'sync-config-save': SYNC_CONFIG_SAVE,
   'source-management-retry': SOURCE_MANAGEMENT_RETRY, 'source-management-category': SOURCE_MANAGEMENT_CATEGORY,
   'source-management-status-compact': SOURCE_MANAGEMENT_STATUS, 'source-management-status-wide': SOURCE_MANAGEMENT_STATUS_WIDE, 'source-management-detect': SOURCE_MANAGEMENT_DETECT,
   'source-management-login': SOURCE_MANAGEMENT_LOGIN, 'source-management-manage': SOURCE_MANAGEMENT_MANAGE,

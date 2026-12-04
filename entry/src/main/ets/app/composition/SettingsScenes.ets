@@ -9,7 +9,7 @@ import type { SettingsCacheCleanupSnapshot } from '../../features/settings/appli
 import { SettingsPresentation, type SettingsRoute } from '../../features/settings/presentation/SettingsPresentation';
 import type { ReaderAppThemeMode } from '../../ui/foundation/ReaderAppColors';
 
-export type SettingsDestination = 'source' | 'rulesManagement' | 'sync' | 'bookshelfSettings' | 'downloads' | 'rss' | 'discover';
+export type SettingsDestination = 'source' | 'rulesManagement' | 'sync' | 'bookshelfSettings' | 'downloads' | 'discover';
 
 export function settingsDestinationAllowedInSection(section: SettingsSection, destination: SettingsDestination): boolean {
   return section === 'home' || (section === 'general' && destination === 'downloads');
@@ -141,7 +141,6 @@ export struct SettingsScenes {
       onOpenSync: (): void => this.open(identity, 'sync'),
       onOpenBookshelfSettings: (): void => this.open(identity, 'bookshelfSettings'),
       onOpenDownloads: (): void => this.open(identity, 'downloads'),
-      onRssRequested: (): void => this.open(identity, 'rss'),
       onDiscoverRequested: (): void => this.open(identity, 'discover'),
       onToggle: (key: GeneralSettingsKey, value: boolean): void => {
         if (this.inputIsCurrent(identity)) this.presentation.toggle(identity, key, value);

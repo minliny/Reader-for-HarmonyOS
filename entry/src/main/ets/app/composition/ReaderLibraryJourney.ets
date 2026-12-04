@@ -71,7 +71,6 @@ export interface ReaderLibraryJourneyPorts {
   refreshMembership: () => void;
   refreshShelf: () => void;
   readbackOnBookshelf: () => void;
-  clearRssSelection: () => void;
   showDiscover: () => void;
   bookshelfInputAllowed: () => boolean;
   back: () => void;
@@ -369,7 +368,6 @@ export class ReaderLibraryJourney {
       this.ports.search().close();
       this.ports.advance();
       this.ports.reading().leaveDetail(this.ports.runtime());
-      this.ports.clearRssSelection();
       this.ports.acquisition().endSearch();
     }, motion);
     if (next === undefined) return;

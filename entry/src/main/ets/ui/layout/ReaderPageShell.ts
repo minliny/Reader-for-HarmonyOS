@@ -6,7 +6,7 @@ import { readerFloatingBarBottomInset, readerFloatingTabContentInset } from './R
 // Pure page policy stays in TypeScript; ArkUI consumers import native modifiers from the ETS boundary.
 
 export type ReaderFooterSurface = 'solid' | 'transparent';
-export type ReaderStandardPageVariant = 'management' | 'settings' | 'rssManagement' | 'rssEditor' | 'rssFeed' | 'rssDetail' | 'tools' | 'sync' | 'sourceManagement' | 'settingsHome' | 'settingsGeneral';
+export type ReaderStandardPageVariant = 'management' | 'settings' | 'tools' | 'sync' | 'sourceManagement' | 'settingsHome' | 'settingsGeneral';
 
 export class ReaderStandardPageSpec {
   space: number;
@@ -20,16 +20,12 @@ export class ReaderStandardPageSpec {
 export function readerStandardPageSpec(variant: ReaderStandardPageVariant): ReaderStandardPageSpec {
   switch (variant) {
     case 'settings': return new ReaderStandardPageSpec(0, TOK_CONTENT_MAX_W_TABLET, 16);
-    case 'rssManagement': return new ReaderStandardPageSpec(0, TOK_CONTENT_MAX_W_TABLET, 24);
-    case 'rssFeed': return new ReaderStandardPageSpec(8, TOK_CONTENT_MAX_W_TABLET, 24);
-    case 'rssDetail': return new ReaderStandardPageSpec(12, TOK_CONTENT_MAX_W_TABLET, 8);
     case 'sync': return new ReaderStandardPageSpec(16, TOK_CONTENT_MAX_W_TABLET, 18);
     case 'sourceManagement': return new ReaderStandardPageSpec(8, TOK_CONTENT_MAX_W_TABLET, 12);
     case 'settingsHome':
     case 'settingsGeneral': return new ReaderStandardPageSpec(12, TOK_CONTENT_MAX_W_TABLET, 12);
     case 'management':
-    case 'tools':
-    case 'rssEditor': return new ReaderStandardPageSpec(16, TOK_CONTENT_MAX_W_TABLET, 16);
+    case 'tools': return new ReaderStandardPageSpec(16, TOK_CONTENT_MAX_W_TABLET, 16);
     default: throw new Error('Unknown Reader standard page variant');
   }
 }
@@ -59,12 +55,11 @@ export function readerStandardPageContentFrame(variant: ReaderStandardPageVarian
     new SurfaceWidthSpec(readerStandardPageSpec(variant).maxWidth, TOK_SCREEN_INSET, TOK_SCREEN_INSET));
 }
 
-export function readerStandardPageFooterBottom(variant: ReaderStandardPageVariant, metrics: ReaderWindowMetricsSnapshot): number {
-  return variant === 'rssDetail' ? Math.max(0, readerFloatingBarBottomInset(metrics, 8) - 8) : 0;
+export function readerStandardPageFooterBottom(_variant: ReaderStandardPageVariant, _metrics: ReaderWindowMetricsSnapshot): number {
+  return 0;
 }
 
 export function readerStandardPageContentEndInset(variant: ReaderStandardPageVariant, metrics: ReaderWindowMetricsSnapshot, footerHeight: number = 0): number {
   if (variant === 'settingsHome') return readerFloatingTabContentInset(metrics, footerHeight);
-  if (variant === 'rssDetail') return Math.max(62, footerHeight) + readerStandardPageFooterBottom(variant, metrics);
   return readerFloatingBarBottomInset(metrics, readerStandardPageSpec(variant).minimumBottom);
 }

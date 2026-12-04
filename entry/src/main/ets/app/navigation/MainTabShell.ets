@@ -20,10 +20,10 @@ import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
 
-export type MainTabHeaderKind = 'standard' | 'home' | 'floating' | 'mangaDirectory' | 'selection' | 'search' | 'rss' | 'directoryTools' | 'download' | 'reader';
+export type MainTabHeaderKind = 'standard' | 'home' | 'floating' | 'mangaDirectory' | 'selection' | 'search' | 'directoryTools' | 'download' | 'reader';
 
 
-// MainTabShell —— 主页面(书架/发现/RSS/设置)公共骨架 (FIGMA_NATIVE_UI_ARCHITECTURE_PLAN §七)。
+// MainTabShell —— 主页面(书架/发现/设置)公共骨架 (FIGMA_NATIVE_UI_ARCHITECTURE_PLAN §七)。
 // 根背景、固定顶栏与叠层由 ReaderPageScaffold 持有；本壳仅组合主导航和页面槽。
 // 顶栏总高度通过共享回调传回滚动内容，导航透明宿主不拦截空白。
 // 完成 Tablet 版式的页面可启用共享左侧导航轨道。状态栏 padding
@@ -118,7 +118,7 @@ export struct MainTabShell {
     const transparent = this.headerKind === 'floating' || this.headerKind === 'mangaDirectory' ||
       this.headerKind === 'reader';
     const nativeStyle = isReaderNativeChromeStyle(this.navigationPreferences);
-    if (nativeStyle && this.headerVisible && (this.activeTab === 'discover' || this.activeTab === 'rss')) {
+    if (nativeStyle && this.headerVisible && this.activeTab === 'discover') {
       return resolveReaderPageChromeFrameStyle({
         appThemeScheme: this.appThemeScheme,
         navigationPreferences: this.navigationPreferences,

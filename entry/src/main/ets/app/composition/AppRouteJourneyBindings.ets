@@ -60,7 +60,6 @@ import {
 } from '../../features/reading/application/RemoteReadingFlowGateway';
 import { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
 import { MangaSourceSwitchPresentation } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
-import { RssJourneyPresentation } from '../../features/rss/presentation/RssJourneyPresentation';
 import { SettingsPresentation } from '../../features/settings/presentation/SettingsPresentation';
 import type { SettingsDestination } from './SettingsScenes';
 import { ReaderLibraryAcquisitionBinding } from './ReaderLibraryAcquisitionBinding';
@@ -115,7 +114,6 @@ import {
   buildDetailShelfScope,
   buildDownloadNavigationPorts,
   buildLibraryJourneyPorts,
-  buildRssJourneyNavigation,
   buildSettingsNavigationPorts,
   buildShelfCatalogPorts,
   buildShelfMutationScope,
@@ -141,7 +139,7 @@ import {
 
 const DOMAIN = 0x5244;
 
-let rssIndexInstance: number = 0;
+let appIndexInstance: number = 0;
 
 export interface AppRouteJourneyPorts {
   readonly route: () => ReaderRoute;
@@ -205,9 +203,8 @@ export class AppRouteJourneyBindings {
   readonly sourceJourney: SourceJourneyPresentation;
   readonly sourceNavigation: ReaderSourceJourney;
   readonly downloadNavigation: ReaderDownloadJourney;
-  readonly rssInstanceIdentity: number;
+  readonly instanceIdentity: number;
   readonly syncPresentation: SyncPresentation;
-  readonly rssJourney: RssJourneyPresentation;
   private readonly readingExitActions: ReaderExitActions;
   private readonly navigationOwner: ReaderNavigation;
   private readonly routeCoordinator: AppRouteCoordinator;
@@ -287,9 +284,8 @@ export class AppRouteJourneyBindings {
     this.sourceJourney = new SourceJourneyPresentation();
     this.sourceNavigation = new ReaderSourceJourney(this.navigationOwner, buildSourceNavigationPorts(libHost));
     this.downloadNavigation = new ReaderDownloadJourney(this.navigationOwner, buildDownloadNavigationPorts(libHost));
-    this.rssInstanceIdentity = ++rssIndexInstance;
+    this.instanceIdentity = ++appIndexInstance;
     this.syncPresentation = new SyncPresentation();
-    this.rssJourney = new RssJourneyPresentation(buildRssJourneyNavigation(libHost));
     this.readingExitActions = new ReaderExitActions(this.navigationOwner, buildReadingExitActionPorts(readHost));
   }
 
@@ -336,7 +332,7 @@ export class AppRouteJourneyBindings {
       route: (): ReaderRoute => this.route,
       navigationGeneration: (): number => this.navigationGeneration,
       mounting: (): number => this.detailShelfAdmissionMount,
-      rssInstanceIdentity: (): number => this.rssInstanceIdentity,
+      instanceIdentity: (): number => this.instanceIdentity,
       mountedOwner: (): ReaderRuntimeOwner | undefined => this.mountedRuntimeOwner,
       currentReadingRuntime: (): ReaderRuntimeOwner | undefined => this.currentReadingRuntime(),
       isCurrentRuntime: (owner: ReaderRuntimeOwner | undefined): boolean => this.isCurrentRuntime(owner),
@@ -379,7 +375,6 @@ export class AppRouteJourneyBindings {
       sourceNavigation: (): ReaderSourceJourney => this.sourceNavigation,
       downloadPresentation: (): SharedDownloadPresentation => this.downloadPresentation,
       downloadNavigation: (): ReaderDownloadJourney => this.downloadNavigation,
-      rssJourney: (): RssJourneyPresentation => this.rssJourney,
       jsonImportPresentation: (): JsonImportPresentation => this.jsonImportPresentation,
       sourceSwitchPresentation: (): SourceSwitchPresentation => this.sourceSwitchPresentation,
       mangaSourceSwitch: (): MangaSourceSwitchPresentation => this.mangaSourceSwitch,
@@ -628,7 +623,6 @@ export class AppRouteJourneyBindings {
     this.shelfRead.retire();
     this.shelfMutations.detach();
     this.detailShelf.detach();
-    this.rssJourney.retire();
     this.readingEntry.clearExitRequest();
     // The library binding already retires this root's preparation scope.
     this.readingEntry.retire(false);
@@ -789,7 +783,7 @@ export class AppRouteJourneyBindings {
   }
 
   openDiscover(returningFromDetail: boolean = false, motion?: 'tab'): void {
-    this.routeCoordinator.openExtension(this.rssInstanceIdentity, 'discover', returningFromDetail ? 'pop' : motion,
+    this.routeCoordinator.openExtension(this.instanceIdentity, 'discover', returningFromDetail ? 'pop' : motion,
       buildExtensionOpeningPorts(this.readingPortHost(),
         (owner: ReaderRuntimeOwner, identity: string, current: () => boolean): void =>
           this.discoverPresentation.open(owner, identity, current, returningFromDetail)));
@@ -836,7 +830,7 @@ export class AppRouteJourneyBindings {
   }
 
   private openSync(): void {
-    this.routeCoordinator.openExtension(this.rssInstanceIdentity, 'sync', undefined,
+    this.routeCoordinator.openExtension(this.instanceIdentity, 'sync', undefined,
       buildExtensionOpeningPorts(this.readingPortHost(),
         (owner: ReaderRuntimeOwner, identity: string, current: () => boolean): void =>
           this.syncPresentation.open(owner, identity, current)));
@@ -1066,7 +1060,7 @@ export class AppRouteJourneyBindings {
   private bookshelfProjectionScene(): BookshelfProjectionScene | undefined {
     const owner = this.libraryAcquisition.currentOwner();
     if (owner === undefined || this.shelfReceiptRetired) return undefined;
-    return { owner, instance: this.rssInstanceIdentity, mounting: this.detailShelfAdmissionMount,
+    return { owner, instance: this.instanceIdentity, mounting: this.detailShelfAdmissionMount,
       navigation: this.navigationGeneration, route: this.route };
   }
 
@@ -1093,7 +1087,6 @@ export class AppRouteJourneyBindings {
     this.settingsPresentation.retire();
     this.sourceJourney.retire();
     this.retireSourceSwitchPresentation();
-    this.rssJourney.retire();
     this.readingEntry.retire();
     this.shelfCatalog.retire();
     this.shelfMutations.retireSelection();

@@ -9,7 +9,6 @@ export struct DiscoverSurface {
   @Prop headerTopSafeInset: number = 0;
   @Prop identity: string = '';
   onBack: () => void = (): void => {};
-  onRss: () => void = (): void => {};
   onSettings: () => void = (): void => {};
   onOpenBook: (book: DiscoverBook) => void = (_book: DiscoverBook): void => {};
 
@@ -19,7 +18,6 @@ export struct DiscoverSurface {
       presentation: this.presentation.snapshot,
       expandedLayout: this.expandedLayout,
       onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); },
-      onRssRequested: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onRss(); },
       onSettingsRequested: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onSettings(); },
       onRetryRead: (expected: number): void => this.presentation.operations(this.identity)?.retryRead(expected),
       onRefresh: (): void => this.presentation.operations(this.identity)?.refresh(),

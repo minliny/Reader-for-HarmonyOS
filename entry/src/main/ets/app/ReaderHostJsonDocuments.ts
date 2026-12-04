@@ -173,10 +173,6 @@ export class ReaderHostJsonDocuments {
     return this.selectBoundedJsonDocument('Reader 规则包 JSON');
   }
 
-  async selectRssSourceJson(): Promise<BookSourceJsonSelection | undefined> {
-    return this.selectBoundedJsonDocument('RSS 源 JSON');
-  }
-
   async loadOnlineJsonDocument(onlineUrl: string): Promise<JsonImportDocument> {
     if (this.fixtureDirectory !== undefined && this.publicSearchHttpFixture === 'vm-journeys') {
       const text = this.publicSearchHttpIsCurrent?.() === true ? readerVmJourneyImportDocument(onlineUrl.trim()) : undefined;
@@ -229,10 +225,6 @@ export class ReaderHostJsonDocuments {
 
   async saveRuleBundleJson(text: string, suggestedFileName: string): Promise<string | undefined> {
     return this.saveBoundedJsonDocument(text, suggestedFileName, 'Reader 规则包 JSON', 'Rule-bundle');
-  }
-
-  async saveRssSourceJson(text: string, suggestedFileName: string): Promise<string | undefined> {
-    return this.saveBoundedJsonDocument(text, suggestedFileName, 'RSS 源 JSON', 'RSS-source');
   }
 
   private async selectBoundedJsonDocument(label: string, suffixes: string = '.json'): Promise<BookSourceJsonSelection | undefined> {

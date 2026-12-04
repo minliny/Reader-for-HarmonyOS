@@ -68,7 +68,6 @@ export struct DiscoverPage {
   @Prop @Watch('onGeometryInputsChanged') expandedLayout: boolean;
   @Prop headerTopSafeInset: number = 0;
   onBack: () => void = (): void => {};
-  onRssRequested: () => void = (): void => {};
   onSettingsRequested: () => void = (): void => {};
   onRetryRead: (generation: number) => void = (_generation: number): void => {};
   onRefresh: () => void = (): void => {};
@@ -553,8 +552,6 @@ export struct DiscoverPage {
   private onMainTab(key: string): void {
     if (key === 'bookshelf') {
       this.onBack();
-    } else if (key === 'rss') {
-      this.onRssRequested();
     } else if (key === 'settings') {
       this.onSettingsRequested();
     }

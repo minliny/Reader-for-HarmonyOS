@@ -135,7 +135,6 @@ export struct SettingsMainShellHost {
   onBack: () => void = (): void => {};
   onOpenSourceManagement: () => void = (): void => {};
   onOpenSync: () => void = (): void => {};
-  onRssRequested: () => void = (): void => {};
   onDiscoverRequested: () => void = (): void => {};
   onPaneWidthChange: (width: number) => void = (_width: number): void => {};
   onDispatchRecovery: (identity: string) => void = (_identity: string): void => {};
@@ -300,7 +299,6 @@ export struct SettingsMainShellHost {
       onBack: this.onBack,
       onOpenSourceManagement: this.onOpenSourceManagement,
       onOpenSync: this.onOpenSync,
-      onRssRequested: this.onRssRequested,
       onDiscoverRequested: this.onDiscoverRequested,
       showOverlay: this.shellState.routeCurrent && this.shellState.selectionField !== '',
       boundedOverlayVisible: this.shellState.boundedOverlayVisible,

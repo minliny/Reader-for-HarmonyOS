@@ -190,5 +190,5 @@ export function settingsSelectOptions(key: SettingsSelectField): string[] {
   if (key === 'controlAlignment') {
     return ['左', '居中', '右'];
   }
-  return ['书架', '发现', 'RSS', '设置'];
+  return ['书架', '发现', '设置'];
 }

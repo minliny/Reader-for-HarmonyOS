@@ -385,10 +385,6 @@ export class ReaderHostRegistry {
     return this.jsonDocuments.selectRuleBundleJson();
   }
 
-  selectRssSourceJson(): Promise<BookSourceJsonSelection | undefined> {
-    return this.jsonDocuments.selectRssSourceJson();
-  }
-
   /** Acquire a portable JSON document from an HTTP(S) URL through Host I/O. */
   loadOnlineJsonDocument(onlineUrl: string): Promise<JsonImportDocument> {
     return this.jsonDocuments.loadOnlineJsonDocument(onlineUrl);
@@ -406,10 +402,6 @@ export class ReaderHostRegistry {
   /** Save a byte-exact Core rule bundle through the system document picker. */
   saveRuleBundleJson(text: string, suggestedFileName: string): Promise<string | undefined> {
     return this.jsonDocuments.saveRuleBundleJson(text, suggestedFileName);
-  }
-
-  saveRssSourceJson(text: string, suggestedFileName: string): Promise<string | undefined> {
-    return this.jsonDocuments.saveRssSourceJson(text, suggestedFileName);
   }
 
   /**

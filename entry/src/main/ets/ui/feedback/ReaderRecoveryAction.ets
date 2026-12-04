@@ -8,7 +8,7 @@ export struct ReaderRecoveryAction {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerAppForeground') private appForeground: boolean = true;
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
-  @Prop variant: 'compact' | 'rssManagement' | 'notice' | 'text' | 'readingState' = 'compact';
+  @Prop variant: 'compact' | 'notice' | 'text' | 'readingState' = 'compact';
   @Prop label: string = '刷新列表';
   @Prop generation: number = 0;
   @Prop actionEnabled: boolean = true;

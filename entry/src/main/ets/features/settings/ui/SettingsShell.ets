@@ -29,7 +29,6 @@ export struct SettingsShell {
   onBack: () => void = (): void => {};
   onOpenSourceManagement: () => void = (): void => {};
   onOpenSync: () => void = (): void => {};
-  onRssRequested: () => void = (): void => {};
   onDiscoverRequested: () => void = (): void => {};
   onOverlayOriginChange: (x: number, y: number, width: number, height: number) => void =
     (_x: number, _y: number, _width: number, _height: number): void => {};
@@ -130,8 +129,6 @@ export struct SettingsShell {
       this.onBack();
     } else if (key === 'discover') {
       this.onDiscoverRequested();
-    } else if (key === 'rss') {
-      this.onRssRequested();
     }
     // 'settings' is this page; MainTabBar suppresses the current tab.
   }

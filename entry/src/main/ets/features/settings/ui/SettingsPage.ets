@@ -177,7 +177,6 @@ export struct SettingsPage {
   onOpenBookshelfSettings: () => void = (): void => {};
   onOpenDownloads: () => void = (): void => {};
   onOpenSync: () => void = (): void => {};
-  onRssRequested: () => void = (): void => {};
   onDiscoverRequested: () => void = (): void => {};
   onClearCache: () => Promise<void> = (): Promise<void> => Promise.resolve();
   onRestoreDefaults: () => Promise<CommitReadbackSummary | undefined> =
@@ -413,7 +412,6 @@ export struct SettingsPage {
         onBack: this.onBack,
         onOpenSourceManagement: this.onOpenSourceManagement,
         onOpenSync: this.onOpenSync,
-        onRssRequested: this.onRssRequested,
         onDiscoverRequested: this.onDiscoverRequested,
         onPaneWidthChange: (width: number): void => { this.paneWidth = width; },
         onDispatchRecovery: (identity: string): void => this.dispatchRecoveryAction(identity),

@@ -57,7 +57,6 @@ function loadGatewayModule() {
 }
 
 function loadOrchestratorModule(opts: {
-  rssEnabled?: boolean;
   gatewayInstance?: Record<string, unknown>;
 } = {}) {
   const hilog = { warn() {}, info() {}, error() {}, debug() {} };
@@ -75,29 +74,22 @@ function loadOrchestratorModule(opts: {
   class StubSourceGateway {
     observeWrites() {}
   }
-  class StubRssGateway {
-    observeWrites() {}
-  }
   return new Function(
     'hilog',
-    'isReaderProductSurfaceEnabled',
     'ReaderRuntimeOwner',
     'ReaderWriteEvidence',
     'projectOperationFacts',
     'projectPersistedReceipt',
-    'RssGateway',
     'SourceGateway',
     'RulesManagementGateway',
     stripped('features/settings/application/RulesManagementOrchestrator.ets') +
       '; return { RulesManagementOrchestrator };',
   )(
     hilog,
-    () => opts.rssEnabled ?? false,
     StubRuntimeOwner,
     ReaderWriteEvidence,
     projectOperationFacts,
     projectPersistedReceipt,
-    StubRssGateway,
     StubSourceGateway,
     StubRulesManagementGateway,
   ) as {
@@ -208,7 +200,7 @@ test('RulesManagementOrchestrator clears confirmed stale receipts on re-open and
     },
   };
 
-  const { RulesManagementOrchestrator } = loadOrchestratorModule({ rssEnabled: false, gatewayInstance });
+  const { RulesManagementOrchestrator } = loadOrchestratorModule({ gatewayInstance });
   const owner = {
     supportsCoreCapability: () => true,
     async loadOnlineJsonDocument() { return { text: '[]' }; },
@@ -318,7 +310,7 @@ test('RulesManagementOrchestrator skips receipt on undispatched failure and relo
     },
   };
 
-  const { RulesManagementOrchestrator } = loadOrchestratorModule({ rssEnabled: false, gatewayInstance });
+  const { RulesManagementOrchestrator } = loadOrchestratorModule({ gatewayInstance });
   const owner = { supportsCoreCapability: () => true, async loadOnlineJsonDocument() { return { text: '[]' }; } };
   const orch = new RulesManagementOrchestrator(snap => snapshots.push(snap), () => true, owner);
 

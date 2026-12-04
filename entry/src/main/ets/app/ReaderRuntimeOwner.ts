@@ -874,26 +874,12 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.host.saveRuleBundleJson(text, suggestedFileName);
   }
 
-  async selectRssSourceJson(): Promise<BookSourceJsonSelection | undefined> {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host is no longer available after teardown');
-    }
-    return this.host.selectRssSourceJson();
-  }
-
   /** Acquire a portable JSON document from an HTTP(S) URL through Host I/O. */
   async loadOnlineJsonDocument(onlineUrl: string): Promise<BookSourceJsonSelection> {
     if (this.state === 'closing' || this.state === 'closed') {
       throw new Error('Reader Host is no longer available after teardown');
     }
     return this.host.loadOnlineJsonDocument(onlineUrl);
-  }
-
-  async saveRssSourceJson(text: string, suggestedFileName: string): Promise<string | undefined> {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host is no longer available after teardown');
-    }
-    return this.host.saveRssSourceJson(text, suggestedFileName);
   }
 
   async commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit> {

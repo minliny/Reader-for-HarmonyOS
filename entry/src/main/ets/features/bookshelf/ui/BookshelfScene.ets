@@ -11,7 +11,7 @@ import { BookshelfStatusContent } from './BookshelfStatusContent';
 import type { BookshelfDetailReturnFocus } from '../presentation/BookshelfViewState';
 
 export type BookshelfSceneDestination =
-  'search' | 'discover' | 'rss' | 'settings' | 'bookshelfSettings' | 'bookshelfManagement' | 'downloads';
+  'search' | 'discover' | 'settings' | 'bookshelfSettings' | 'bookshelfManagement' | 'downloads';
 
 export interface BookshelfScenePorts {
   isCurrent: (navigation: number) => boolean;
@@ -96,7 +96,6 @@ export struct BookshelfScene {
           this.ports?.measureContinueCard(rect, presentedNavigation, bookKey);
         },
         reduceMotion: this.reduceMotion,
-        onRssRequested: (presentedNavigation?: number): void => this.open('rss', presentedNavigation ?? navigation),
         onSettingsRequested: (presentedNavigation?: number): void => this.open('settings', presentedNavigation ?? navigation),
         onDiscoverRequested: (presentedNavigation?: number): void => this.open('discover', presentedNavigation ?? navigation),
         onBookSelected: (book: ShelfBook, presentedNavigation?: number): void => {
@@ -203,7 +202,7 @@ export struct BookshelfScene {
         if (this.isInteractive(navigation)) this.catalog.manual(this.read.snapshot.books);
       },
       onMainTab: (key: string, navigation?: number): void => {
-        if (key === 'discover' || key === 'rss' || key === 'settings') this.open(key, navigation);
+        if (key === 'discover' || key === 'settings') this.open(key, navigation);
       },
       onCurrentTabTap: (navigation?: number): void => {
         if (this.isInteractive(navigation) && this.tapBottomScrollTop) this.read.scrollTopToken += 1;

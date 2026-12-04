@@ -418,7 +418,7 @@ export struct SettingsGeneralSection {
       this.ttsPrivacyRow();
       if (isReaderProductSurfaceEnabled('unimplementedSettings')) {
         this.selectRow('语言', 'language', this.model.languageValue, ['简体中文', '繁體中文', 'English', '日本語', '한국어']);
-        this.selectRow('启动时打开', 'startup', this.model.startupValue, ['书架', '发现', 'RSS', '设置']);
+        this.selectRow('启动时打开', 'startup', this.model.startupValue, ['书架', '发现', '设置']);
         this.switchRow('崩溃日志', 'crashLog', this.model.crashLogValue, this.model.crashLogCanToggle, '', true);
       }
     }

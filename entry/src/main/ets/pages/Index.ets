@@ -29,7 +29,6 @@ import { ReaderReadingEntryActions } from '../app/composition/ReaderReadingEntry
 import { ReadingEntryPresentation } from '../features/reading/presentation/ReadingEntryPresentation';
 import { ReadingCommitPresentation } from '../features/reading/presentation/ReadingCommitPresentation';
 import { MangaSourceSwitchPresentation } from '../features/manga/presentation/MangaSourceSwitchPresentation';
-import { RssJourneyPresentation } from '../features/rss/presentation/RssJourneyPresentation';
 import { SettingsPresentation, type SettingsRoute } from '../features/settings/presentation/SettingsPresentation';
 import { settingsDestinationAllowedInSection, type SettingsDestination } from '../app/composition/SettingsScenes';
 import type { SettingsPane } from '../features/settings/presentation/SettingsNavigationItems';
@@ -141,11 +140,6 @@ struct Index {
   @State private discoverOpeningGeneration: number = 0;
   @State private rulesOpeningGeneration: number = 0;
   @State private syncOpeningGeneration: number = 0;
-  @State private rssOpeningGeneration: number = 0;
-  @State private rssManagementOpeningGeneration: number = 0;
-  @State private rssEditorOpeningGeneration: number = 0;
-  @State private rssSourceFeedOpeningGeneration: number = 0;
-  @State private rssEntryDetailOpeningGeneration: number = 0;
   private publishNavigation(snapshot: ReaderNavigationSnapshot): void {
     const restoringDirectory = this.route === 'reading' && snapshot.route === 'directory' &&
       snapshot.directoryReturnTarget === 'detail';
@@ -185,11 +179,6 @@ struct Index {
       else if (to === 'discover') this.discoverOpeningGeneration = snapshot.generation;
       else if (to === 'rulesManagement') this.rulesOpeningGeneration = snapshot.generation;
       else if (to === 'sync') this.syncOpeningGeneration = snapshot.generation;
-      else if (to === 'rss') this.rssOpeningGeneration = snapshot.generation;
-      else if (to === 'rssSubscriptionManagement') this.rssManagementOpeningGeneration = snapshot.generation;
-      else if (to === 'rssSubscriptionEditor') this.rssEditorOpeningGeneration = snapshot.generation;
-      else if (to === 'rssSourceFeed') this.rssSourceFeedOpeningGeneration = snapshot.generation;
-      else if (to === 'rssEntryDetail') this.rssEntryDetailOpeningGeneration = snapshot.generation;
       if (fromReader && !toReader) {
         // Advance native policy with the same navigation decision, before the normal page mounts.
         ReaderWindowCoordinator.requestAppChrome();
@@ -305,7 +294,6 @@ struct Index {
   @State private librarySearch: LibrarySearchPresentation = this.journeys.librarySearch;
 
   @State private syncPresentation: SyncPresentation = this.journeys.syncPresentation;
-  @State private rssJourney: RssJourneyPresentation = this.journeys.rssJourney;
 
   aboutToAppear(): void {
     this.journeys.mount((): void => {
@@ -362,7 +350,6 @@ struct Index {
     else if (key === 'bookshelf' && this.route === 'settings') this.journeys.libraryJourney.returnToBookshelf();
     else if (key === 'settings' && this.route === 'bookshelf') this.journeys.settingsNavigation.openSettings();
     else if (key === 'discover') this.journeys.openDiscover();
-    else if (key === 'rss') this.rssJourney.openRss();
   }
 
   private retapPrimaryBottomTab(key: string): void {
@@ -680,7 +667,6 @@ struct Index {
     if (!this.wideSettingsInputAllowed()) return;
     if (tab === 'bookshelf') this.journeys.libraryJourney.returnToBookshelf(undefined, 'tab');
     else if (tab === 'discover') this.journeys.openDiscover(false, 'tab');
-    else if (tab === 'rss') this.rssJourney.openRss('tab');
   }
 
   @Builder
@@ -689,7 +675,7 @@ struct Index {
       paint: route, embeddedWide, paneSection, headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
       scope: this.secondaryScope(), coordinator: this.routeCoordinator,
       presentations: {
-        selection: this.shelfMutations, groups: this.shelfGroupPresentation, shelfManagement: this.shelfManagement, rss: this.rssJourney, discover: this.discoverPresentation,
+        selection: this.shelfMutations, groups: this.shelfGroupPresentation, shelfManagement: this.shelfManagement, discover: this.discoverPresentation,
         settings: this.settingsPresentation, downloads: this.downloadPresentation, rules: this.rulesPresentation,
         source: this.journeys.sourceJourney, sync: this.syncPresentation, json: this.jsonImportPresentation,
       },
@@ -737,13 +723,10 @@ struct Index {
   private secondaryScope(): AppSecondaryScope {
     return {
       route: this.route, generation: this.navigationGeneration, mounting: this.detailShelfAdmissionMount,
-      instance: this.journeys.rssInstanceIdentity, owner: this.journeys.runtime(), foreground: this.searchAppForeground,
+      instance: this.journeys.instanceIdentity, owner: this.journeys.runtime(), foreground: this.searchAppForeground,
       covered: this.arkWebCapturesInput, section: this.settingsSection, sourceOpening: this.sourceOpeningGeneration,
       sourceToolsOpening: this.sourceToolsOpeningGeneration, discoverOpening: this.discoverOpeningGeneration,
       rulesOpening: this.rulesOpeningGeneration, syncOpening: this.syncOpeningGeneration,
-      rssOpening: this.rssOpeningGeneration, rssManagementOpening: this.rssManagementOpeningGeneration,
-      rssEditorOpening: this.rssEditorOpeningGeneration, rssSourceFeedOpening: this.rssSourceFeedOpeningGeneration,
-      rssEntryDetailOpening: this.rssEntryDetailOpeningGeneration,
       expandedLayout: this.expandedLayout(), reduceMotion: this.appReduceMotion,
       footerHeight: this.primaryTabFooterHeight, settingsScrollTop: this.settingsHomeScrollTopRequest,
     };

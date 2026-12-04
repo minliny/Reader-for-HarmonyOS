@@ -5,7 +5,6 @@ import { rulesManagementImportFocus, RulesManagementSurface } from '../features/
 import { SharedDownloadScene } from '../features/downloads/ui/SharedDownloadScene';
 import { SourceJourneySurface } from '../features/source/ui/SourceJourneySurface';
 import { ReaderWideSettingsShell } from '../features/settings/ui/ReaderWideSettingsShell';
-import { RssJourneySurface } from '../features/rss/ui/RssJourneySurface';
 import { DiscoverSurface } from '../features/discover/ui/DiscoverSurface';
 import { BookshelfMultiSelectPage } from '../features/bookshelf/ui/BookshelfMultiSelectPage';
 import { BookshelfManagementSurface } from '../features/bookshelf/ui/BookshelfManagementSurface';
@@ -20,7 +19,6 @@ import type { ArkWebInteractiveBounds } from '../ui/platform/ArkWebExecutionHost
 import type { SettingsPane } from '../features/settings/presentation/SettingsNavigationItems';
 import type { SettingsPresentation, SettingsRoute } from '../features/settings/presentation/SettingsPresentation';
 import type { RulesManagementPresentation } from '../features/settings/presentation/RulesManagementPresentation';
-import type { RssJourneyPresentation, RssRoute } from '../features/rss/presentation/RssJourneyPresentation';
 import type { DiscoverBook } from '../features/discover/application/DiscoverGateway';
 import type { DiscoverScenePresentation } from '../features/discover/presentation/DiscoverScenePresentation';
 import type { SyncPresentation } from '../features/sync/presentation/SyncPresentation';
@@ -45,11 +43,6 @@ export interface AppSecondaryScope {
   readonly discoverOpening: number;
   readonly rulesOpening: number;
   readonly syncOpening: number;
-  readonly rssOpening: number;
-  readonly rssManagementOpening: number;
-  readonly rssEditorOpening: number;
-  readonly rssSourceFeedOpening: number;
-  readonly rssEntryDetailOpening: number;
   readonly expandedLayout: boolean;
   readonly reduceMotion: boolean;
   readonly footerHeight: number;
@@ -60,7 +53,6 @@ export interface AppSecondaryPresentations {
   readonly selection: BookshelfMutationPresentation;
   readonly groups: BookshelfGroupPresentation;
   readonly shelfManagement: BookshelfManagementPresentation;
-  readonly rss: RssJourneyPresentation;
   readonly discover: DiscoverScenePresentation;
   readonly settings: SettingsPresentation;
   readonly downloads: SharedDownloadPresentation;
@@ -148,14 +140,6 @@ export function AppWideSettingsRoute($$: AppWideSettingsRouteInput) {
   });
 }
 
-function rssRouteOpening(scope: AppSecondaryScope, paint: ReaderRoute): number {
-  if (paint === 'rssSubscriptionManagement') return scope.rssManagementOpening;
-  if (paint === 'rssSubscriptionEditor') return scope.rssEditorOpening;
-  if (paint === 'rssSourceFeed') return scope.rssSourceFeedOpening;
-  if (paint === 'rssEntryDetail') return scope.rssEntryDetailOpening;
-  return scope.rssOpening;
-}
-
 /** Paint the selected route using its owning presentation and its original opening key. */
 @Builder
 export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
@@ -205,23 +189,12 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
     }, (identity: number): string => identity.toString());
   } else if ($$.paint === 'bookshelfManagement') {
     BookshelfManagementSurface({ presentation: $$.presentations.shelfManagement, headerTopSafeInset: $$.headerTopSafeInset, onBack: $$.actions.showBookshelf });
-  } else if (isReaderProductSurfaceEnabled('rss') && ($$.paint === 'rss' || $$.paint === 'rssSubscriptionManagement' ||
-    $$.paint === 'rssSubscriptionEditor' || $$.paint === 'rssSourceFeed' || $$.paint === 'rssEntryDetail')) {
-    RssJourneySurface({ presentation: $$.presentations.rss, route: $$.paint as RssRoute,
-      generation: rssRouteOpening($$.scope, $$.paint), owner: $$.scope.owner,
-      mounting: $$.scope.mounting,
-      identity: $$.paint === 'rssSubscriptionEditor' ? $$.presentations.rss.rssEditorPresentationIdentity :
-        $$.presentations.rss.rssPresentationIdentity,
-      expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset, onBookshelf: $$.actions.showBookshelf,
-      onSettings: $$.actions.showSettings, onDiscover: $$.actions.showDiscover })
-      .enabled($$.presentations.json.opening === undefined)
-      .accessibilityLevel($$.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
   } else if (isReaderProductSurfaceEnabled('discover') && $$.paint === 'discover') {
     DiscoverSurface({
       presentation: $$.presentations.discover,
       identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.discoverOpening, 'discover'),
       expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset, onBack: $$.actions.showBookshelf,
-      onRss: (): void => $$.presentations.rss.openRss(), onSettings: $$.actions.showSettings,
+      onSettings: $$.actions.showSettings,
       onOpenBook: (book: DiscoverBook): void => $$.actions.openDiscoverBook($$.actions.current().generation, book),
     });
   } else if ($$.paint === 'downloads') {

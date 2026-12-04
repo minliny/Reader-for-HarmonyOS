@@ -146,7 +146,7 @@ export const TYPE_SEARCH_MANGA_DIRECTORY_INPUT = new ReaderTextStyle(
   MANGA_DIRECTORY_VISUAL.searchLineHeight, undefined, 'system', 'appBaseline');
 export const TYPE_SEARCH_READER_QUICK_INPUT = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 13, 18, undefined, 'system', 'figmaNode');
-export const TYPE_SEARCH_RSS_HINT = new ReaderTextStyle(
+export const TYPE_SEARCH_PASSIVE_HINT = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 14, 20, undefined, 'system', 'figmaNode');
 
 // Approved 2026-10-28 static search hierarchy. These App metadata roles use
@@ -466,40 +466,8 @@ export const TYPE_DISCOVER_AUTHOR = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 11, 15.56, undefined, 'system', 'appBaseline');
 export const TYPE_DISCOVER_INTRO = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 17.4, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_SOURCE_TITLE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 13, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_META = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 10, undefined, undefined, 'system', 'figmaNode');
-export const TYPE_RSS_LINK_ACTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 11, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_ARTICLE_TITLE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 20, 26, undefined, 'system', 'appBaseline');
 export const TYPE_APP_SMALL_ACTION = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 11, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_ARTICLE_BODY = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 15, 26, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_BOTTOM_ACTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 13, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_HOME_TITLE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 29, 41, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_REFRESH_STATUS = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 12, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_SECTION_HEADING = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 15, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_UNREAD_COUNT = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 16, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_ENTRY_TITLE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 13, 16.25, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_ENTRY_DESCRIPTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 11, 15.95, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_STATE_TITLE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 17, 21.25, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_STATE_BODY = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 18.6, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_ERROR_REASON = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 11, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_RSS_STATE_ACTION = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 13, undefined, undefined, 'system', 'appBaseline');
 export const TYPE_FORM_STATUS = TYPE_SOURCE_TOOLS_STATUS;
 export const TYPE_FORM_HINT = TYPE_SOURCE_TOOLS_HINT;
 export const TYPE_FORM_SECTION_HEADING = TYPE_RULES_MANAGEMENT_HEADING;
@@ -664,7 +632,8 @@ export const TYPE_READER_DIRECTORY_RULE_HEADING = new ReaderInheritedTextStyle(
 export const TYPE_READER_DIRECTORY_BOOK_TITLE = TYPE_SHELF_MANAGEMENT_HEADING;
 export const TYPE_READER_DIRECTORY_CHAPTER = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, undefined, undefined, 'system', 'appBaseline');
-export const TYPE_READER_DIRECTORY_SOURCE_ACTION = TYPE_RSS_REFRESH_STATUS;
+export const TYPE_READER_DIRECTORY_SOURCE_ACTION = new ReaderTextStyle(
+  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 12, undefined, undefined, 'system', 'appBaseline');
 export const TYPE_READER_DIRECTORY_OFFLINE_ACTION = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 13, undefined, undefined, 'system', 'appBaseline');
 

@@ -40,12 +40,7 @@ function isStandardChromeRoute(route: ReaderRoute, expandedLayout: boolean): boo
     route === 'sourceTools' ||
     route === 'rulesManagement' ||
     route === 'sync' ||
-    route === 'discover' ||
-    route === 'rss' ||
-    route === 'rssSubscriptionManagement' ||
-    route === 'rssSubscriptionEditor' ||
-    route === 'rssSourceFeed' ||
-    route === 'rssEntryDetail';
+    route === 'discover';
 }
 
 /**

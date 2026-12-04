@@ -20,7 +20,6 @@ import type { RemoteReadingSession } from '../../features/reading/application/Re
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
 import type { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
-import type { RssJourneyNavigation, RssJourneyPresentation, RssRoute } from '../../features/rss/presentation/RssJourneyPresentation';
 import type { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';
 import type { RulesManagementPresentation } from '../../features/settings/presentation/RulesManagementPresentation';
 import type { SettingsPresentation } from '../../features/settings/presentation/SettingsPresentation';
@@ -53,7 +52,7 @@ export interface AppRouteLibraryPortHost {
   readonly route: () => ReaderRoute;
   readonly navigationGeneration: () => number;
   readonly mounting: () => number;
-  readonly rssInstanceIdentity: () => number;
+  readonly instanceIdentity: () => number;
   readonly mountedOwner: () => ReaderRuntimeOwner | undefined;
   readonly currentReadingRuntime: () => ReaderRuntimeOwner | undefined;
   readonly isCurrentRuntime: (owner: ReaderRuntimeOwner | undefined) => boolean;
@@ -93,7 +92,6 @@ export interface AppRouteLibraryPortHost {
   readonly sourceNavigation: () => ReaderSourceJourney;
   readonly downloadPresentation: () => SharedDownloadPresentation;
   readonly downloadNavigation: () => ReaderDownloadJourney;
-  readonly rssJourney: () => RssJourneyPresentation;
   readonly jsonImportPresentation: () => JsonImportPresentation;
   readonly sourceSwitchPresentation: () => SourceSwitchPresentation;
   readonly mangaSourceSwitch: () => MangaSourceSwitchPresentation;
@@ -157,7 +155,7 @@ export function buildShelfMutationScope(host: AppRouteLibraryPortHost): Bookshel
     route: (): string => host.route(),
     generation: (): number => host.navigationGeneration(),
     mounting: (): number => host.mounting(),
-    instance: (): number => host.rssInstanceIdentity(),
+    instance: (): number => host.instanceIdentity(),
     retired: (): boolean => host.retired(),
     filter: (): BookshelfFilter => host.shelfRead().filter(),
     pickerInputAllowed: (): boolean => host.foreground() && !host.webCapturesInput(),
@@ -228,33 +226,11 @@ export function buildDetailShelfScope(host: AppRouteLibraryPortHost): BookshelfD
   };
 }
 
-export function buildRssJourneyNavigation(host: AppRouteLibraryPortHost): RssJourneyNavigation {
-  return {
-    route: (): string => host.route(),
-    generation: (): number => host.navigationGeneration(),
-    mounting: (): number => host.mounting(),
-    instance: (): number => host.rssInstanceIdentity(),
-    owner: (): ReaderRuntimeOwner | undefined => host.mountedOwner(),
-    retired: (): boolean => host.retired(),
-    isCurrentOwner: (owner: ReaderRuntimeOwner | undefined): boolean => host.isCurrentRuntime(owner),
-    advance: (): number => host.advanceNavigation(),
-    show: (route: RssRoute, motion?: 'tab'): void => host.navigateTo(route, motion),
-    endReading: (): void => { host.readingEntry().endReading(host.mountedOwner()); },
-    importVisible: (): boolean => host.jsonImportPresentation().opening !== undefined,
-    openImport: (context: 'rssMerge' | 'rssReplace'): void =>
-      host.jsonImportPresentation().openRss(host.rssJourney(), context, host.rssJourney().rssPresentationIdentity),
-    confirm: (options: ReaderNativeAlertOptions, current: () => boolean): void => {
-      host.showIndexAlert('confirmation-cancelable', options, current);
-    },
-    scheme: (): string => host.scheme(),
-  };
-}
-
 export function buildLibraryJourneyPorts(host: AppRouteLibraryPortHost): ReaderLibraryJourneyPorts {
   return {
     scope: (): ReaderLibraryScope => ({
       owner: host.mountedOwner(),
-      instance: host.rssInstanceIdentity(),
+      instance: host.instanceIdentity(),
       mounting: host.mounting(),
       retired: host.retired(),
       inputAllowed: host.foreground() && !host.webCapturesInput(),
@@ -281,7 +257,6 @@ export function buildLibraryJourneyPorts(host: AppRouteLibraryPortHost): ReaderL
     refreshMembership: (): void => host.refreshSearchShelfMembership(),
     refreshShelf: (): void => host.refreshBookshelf(),
     readbackOnBookshelf: (): void => host.detailShelf().readbackOnBookshelf(),
-    clearRssSelection: (): void => host.rssJourney().clearSelection(),
     showDiscover: (): void => host.openDiscover(true),
     feedback: (message: string, current: () => boolean): void => {
       host.transientFeedback.show(() => host.ui(), { message, duration: READER_FEEDBACK_EXTENDED_MS },
@@ -296,7 +271,7 @@ export function buildSettingsNavigationPorts(host: AppRouteLibraryPortHost): Rea
   return {
     scope: (): ReaderSettingsJourneyScope => ({
       owner: host.mountedOwner(),
-      instance: host.rssInstanceIdentity(),
+      instance: host.instanceIdentity(),
       mounting: host.mounting(),
       retired: host.retired(),
       inputAllowed: host.rulesManagementInputAllowed(),
@@ -316,7 +291,7 @@ export function buildSourceNavigationPorts(host: AppRouteLibraryPortHost): Reade
   return {
     scope: (): ReaderSourceJourneyScope => ({
       owner: host.mountedOwner(),
-      instance: host.rssInstanceIdentity(),
+      instance: host.instanceIdentity(),
       mounting: host.mounting(),
       retired: host.retired(),
       inputAllowed: host.foreground() && !host.webCapturesInput(),
@@ -337,7 +312,7 @@ export function buildSourceNavigationPorts(host: AppRouteLibraryPortHost): Reade
 export function buildDownloadNavigationPorts(host: AppRouteLibraryPortHost): ReaderDownloadJourneyPorts {
   return {
     scope: (): ReaderDownloadJourneyScope => ({
-      instance: host.rssInstanceIdentity(),
+      instance: host.instanceIdentity(),
       mounting: host.mounting(),
       inputAllowed: host.foreground() && !host.webCapturesInput(),
     }),
@@ -382,7 +357,6 @@ export function buildBookshelfScenePorts(
       switch (destination) {
         case 'search': host.libraryJourney().openSearch('empty-shelf'); break;
         case 'discover': host.openDiscover(); break;
-        case 'rss': host.rssJourney().openRss(); break;
         case 'settings': host.settingsNavigation().openSettings(); break;
         case 'bookshelfSettings': host.settingsNavigation().openBookshelfSettings(); break;
         case 'bookshelfManagement': host.libraryJourney().openBookshelfManagement(); break;
@@ -452,10 +426,6 @@ export function dispatchAppBackDestination(host: AppRouteLibraryPortHost, target
     case 'directoryOrigin': host.closeDirectory(); break;
     case 'readerExit': host.requestReadingExit(); break;
     case 'detailExit': host.handleDetailBack(); break;
-    case 'rss': host.rssJourney().returnToRss(); break;
-    case 'rssFeed': host.rssJourney().returnFromRssSourceFeed(); break;
-    case 'rssEntry': host.rssJourney().returnFromRssEntryDetail(); break;
-    case 'rssSubscriptionList': host.rssJourney().returnToRssSubscriptionManagement(); break;
   }
 }
 
@@ -466,7 +436,6 @@ export function openAppSettingsDestination(host: AppRouteLibraryPortHost, destin
     case 'sync': host.openSync(); break;
     case 'bookshelfSettings': host.settingsNavigation().openBookshelfSettings(); break;
     case 'downloads': host.downloadNavigation().open(); break;
-    case 'rss': host.rssJourney().openRss(); break;
     case 'discover': host.openDiscover(); break;
   }
 }

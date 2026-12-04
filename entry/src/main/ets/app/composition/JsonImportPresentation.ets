@@ -1,8 +1,7 @@
-import type { RssJourneyPresentation } from '../../features/rss/presentation/RssJourneyPresentation';
 import type { RulesManagementPresentation } from '../../features/settings/presentation/RulesManagementPresentation';
 import type { SourceJourneyPresentation } from '../../features/source/presentation/SourceJourneyPresentation';
 
-export type JsonImportContext = 'bookSource' | 'ruleBundle' | 'rssMerge' | 'rssReplace';
+export type JsonImportContext = 'bookSource' | 'ruleBundle';
 
 export interface JsonImportFocusTargets {
   readonly preferred: string;
@@ -42,11 +41,6 @@ export class JsonImportPresentation {
       (url?: string): void => presentation.operations(identity)?.importBundle(url, identity), focusTargets);
   }
 
-  openRss(journey: RssJourneyPresentation, context: 'rssMerge' | 'rssReplace', identity: string): void {
-    this.open(context, (): boolean => journey.isImportCurrent(identity),
-      (url?: string): void => journey.importRssSources(context === 'rssReplace', url, identity));
-  }
-
   private open(context: JsonImportContext, current: () => boolean, dispatch: (url?: string) => void,
     focusTargets?: JsonImportFocusTargets): void {
     if (!current() || (this.opening?.context === context && this.current?.() === true)) return;
@@ -62,12 +56,6 @@ export class JsonImportPresentation {
       case 'ruleBundle':
         this.opening = { id, context, title: '导入规则包', description: '',
           focusTargets };
-        break;
-      case 'rssMerge':
-        this.opening = { id, context, title: '导入 RSS 源', description: '合并导入会保留现有订阅源。' };
-        break;
-      case 'rssReplace':
-        this.opening = { id, context, title: '导入 RSS 源', description: '覆盖导入会替换当前订阅源与阅读状态。' };
         break;
     }
   }

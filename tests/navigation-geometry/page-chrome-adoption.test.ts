@@ -139,11 +139,6 @@ test('all ReaderStandardPage hosts map to routes covered by ReaderRouteChromePol
     ['features/settings/ui/SettingsShell.ets', 'settings'],
     ['features/settings/ui/SettingsLicensesPage.ets', 'settings'],
     ['features/settings/ui/ReaderMessagePreviewPage.ets', 'settings'],
-    ['features/rss/ui/RssSourceFeedPage.ets', 'rssSourceFeed'],
-    ['features/rss/ui/RssEntryDetailPage.ets', 'rssEntryDetail'],
-    ['features/rss/ui/RssSubscriptionManagementPage.ets', 'rssSubscriptionManagement'],
-    ['features/rss/ui/RssSubscriptionEditorPage.ets', 'rssSubscriptionEditor'],
-    ['app/navigation/MainTabShell.ets', 'rss'],
   ]);
 
   for (const [rel, route] of routeByStandardPageFile.entries()) {
@@ -251,7 +246,7 @@ test('ReaderStandardPage receives headerTopSafeInset from Index chromePolicy ins
       );
     }
   }
-  assert.ok(standardPageCallCount >= 18, `Expected at least 18 ReaderStandardPage call sites, found ${standardPageCallCount}`);
+  assert.ok(standardPageCallCount >= 14, `Expected at least 14 ReaderStandardPage call sites, found ${standardPageCallCount}`);
 });
 
 test('PageBackBar callers never pass topSafeInset or scrolled, and Source/Download pages consume Index headerTopSafeInset', () => {

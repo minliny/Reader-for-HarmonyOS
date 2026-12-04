@@ -12,7 +12,6 @@ export type ReaderProductProfile = 'l0' | 'extended';
 
 export type ReaderProductSurface =
   'discover' |
-  'rss' |
   'sync' |
   'wideNavigationRail' |
   'unimplementedSettings';
@@ -30,7 +29,7 @@ export function isReaderProductSurfaceEnabled(surface: ReaderProductSurface): bo
   if (READER_PRODUCT_PROFILE !== 'extended' && !readerVmJourneyFixtureActive()) {
     return false;
   }
-  return surface === 'discover' || surface === 'rss' || surface === 'sync' ||
+  return surface === 'discover' || surface === 'sync' ||
     surface === 'unimplementedSettings';
 }
 
@@ -46,9 +45,6 @@ export function isReaderMainTabEnabled(key: string): boolean {
   }
   if (key === 'discover') {
     return isReaderProductSurfaceEnabled('discover');
-  }
-  if (key === 'rss') {
-    return isReaderProductSurfaceEnabled('rss');
   }
   return false;
 }

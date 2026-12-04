@@ -474,12 +474,12 @@ test('R13 catches cross-zIndex painted veil occlusion and non-dock control occlu
   assert.deepEqual(elevatedOverlayButton.violations, []);
 });
 
-test('ReaderNativeLayoutAudit expectDock uses real ReaderRoute names (source and rssEntryDetail)', () => {
+test('ReaderNativeLayoutAudit expectDock uses real ReaderRoute names (source)', () => {
   const auditPath = fileURLToPath(new URL('../../entry/src/main/ets/app/diagnostics/ReaderNativeLayoutAudit.ets', import.meta.url));
   const source = fs.readFileSync(auditPath, 'utf8');
   assert.equal(source.includes("route === 'sourceManagement'"), false);
   assert.match(source, /route === 'source'/);
   assert.match(source, /reader-source-content/);
-  assert.match(source, /route === 'rssEntryDetail'/);
+  assert.equal(source.includes("route === 'rssEntryDetail'"), false);
   assert.match(source, /paintedCover:\s*leaf\s*&&/);
 });

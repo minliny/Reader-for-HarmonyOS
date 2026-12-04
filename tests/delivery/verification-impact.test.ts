@@ -11,7 +11,6 @@ const featureImpact: [string, string[], string[]][] = [
   ['manga', ['detail-reading', 'downloads', 'manga', 'navigation-geometry', 'source-switch'], ['J6']],
   ['reading', ['bookshelf', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'settings-sync-rss', 'source-switch'],
     ['J2', 'J4', 'J6', 'J8', 'J9', 'J10', 'J11', 'J12', 'J14']],
-  ['rss', ['navigation-geometry', 'settings-sync-rss'], ['J7', 'J8']],
   ['search', ['bookshelf', 'contracts', 'detail-reading', 'navigation-geometry', 'search', 'source-switch'], ['J2', 'J3', 'J6', 'J8']],
   ['settings', ['navigation-geometry', 'settings-sync-rss'], ['J7', 'J8', 'J11', 'J12', 'J14']],
   ['source', ['bookshelf', 'contracts', 'search', 'source-management', 'source-switch'], ['J2', 'J6', 'J7', 'J12', 'J13']],

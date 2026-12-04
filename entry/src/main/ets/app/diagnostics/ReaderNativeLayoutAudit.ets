@@ -591,9 +591,8 @@ export class ReaderNativeLayoutAudit {
       sourceContent !== undefined && sourceContent.opacity >= .1 && hasArea(sourceContent.bounds);
     const expectDock = route === 'detail' ||
       route === 'bookshelfMultiSelect' ||
-      route === 'rssEntryDetail' ||
       sourceManagementVisible ||
-      (compactViewport && (route === 'bookshelf' || route === 'discover' || route === 'rss' || route === 'settings'));
+      (compactViewport && (route === 'bookshelf' || route === 'discover' || route === 'settings'));
     return { viewport, safeViewport, nodes: this.nodes, complete, dockBounds, expectDock,
       readingPaletteChecks, readingPaletteSource: paper === undefined ? appScheme : `${appScheme}/${paper.id}`,
       readingPaperEvidenceMissing: visibleTextReader && paper === undefined,

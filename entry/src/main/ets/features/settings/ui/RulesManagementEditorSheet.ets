@@ -1,4 +1,3 @@
-import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import type { ReaderFormFieldSpecId } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
@@ -32,12 +31,6 @@ import type {
 const SUBSCRIPTION_L0_CHOICES: ReaderOptionChoice[] = [
   { id: '0', label: '书源' },
   { id: '2', label: '替换规则' },
-];
-
-const SUBSCRIPTION_EXTENDED_CHOICES: ReaderOptionChoice[] = [
-  { id: '0', label: '书源' },
-  { id: '1', label: 'RSS' },
-  { id: '2', label: '替换' },
 ];
 
 export interface RulesEditorReplaceFormState {
@@ -472,15 +465,14 @@ export struct RulesManagementEditorSheet {
         variant: 'groove',
         radiusKind: 'rect',
         surfaceContext: 'card',
-        choices: isReaderProductSurfaceEnabled('rss') ? SUBSCRIPTION_EXTENDED_CHOICES : SUBSCRIPTION_L0_CHOICES,
+        choices: SUBSCRIPTION_L0_CHOICES,
         selectedId: `${this.subType}`,
         actionEnabled: this.nonMutationEnabled &&
-          !(this.subId >= 0 && this.subType === 1 && !isReaderProductSurfaceEnabled('rss')),
+          !(this.subId >= 0 && this.subType === 1),
         onSelect: (id: string): void => {
           if (!this.isActionAllowed(false) || !this.draftIsCurrent(draftKey)) return;
           this.editorError = '';
           if (id === '0') this.subType = 0;
-          else if (id === '1' && isReaderProductSurfaceEnabled('rss')) this.subType = 1;
           else if (id === '2') this.subType = 2;
         },
       });

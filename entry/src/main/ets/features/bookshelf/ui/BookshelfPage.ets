@@ -102,7 +102,6 @@ export struct BookshelfPage {
     if (key.length === 0) this.shelfPressKey = '';
     else readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.shelfPressKey = key; });
   });
-  onRssRequested: (navigation?: number) => void = (): void => {};
   onSettingsRequested: (navigation?: number) => void = (): void => {};
   onDiscoverRequested: (navigation?: number) => void = (): void => {};
   onBookSelected: (book: ShelfBook, navigation?: number) => void = (_book: ShelfBook): void => {};
