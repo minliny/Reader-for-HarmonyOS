@@ -1,4 +1,4 @@
-import { ReaderDialogViewport } from '../../ui/surfaces/ReaderDialogViewport';
+import { ReaderDialogHost } from '../../ui/surfaces/ReaderDialogHost';
 import { ReaderEditingVisibility } from '../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderButton } from '../../ui/controls/ReaderButton';
@@ -14,13 +14,9 @@ import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { registerReaderFonts } from '../../ui/foundation/ReaderFonts';
 import { TOK_SPACE_XS } from '../../ui/foundation/ReaderTokens';
 import { ReaderDialogSurface, DialogActionView } from '../../ui/surfaces/ReaderDialogSurface';
-import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderNavigationPreferences } from '../HarmonyCapabilityPolicy';
 import { readerImportCardTransition, readerImportOverlayTransition } from '../../ui/surfaces/ReaderImportDialogStyle';
 import { MESSAGE_BODY, MESSAGE_META } from '../../ui/foundation/ReaderMessageStyle';
 import { FrameCallback } from '@kit.ArkUI';
-import { readerAppScrimmedStatusChrome } from '../ReaderOverlayChromeHelper';
-import { ReaderOverlayChromeLease, ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
 import type { JsonImportFocusReturn } from './JsonImportPresentation';
 
 class JsonImportFocusFrame extends FrameCallback {
@@ -50,8 +46,6 @@ export struct JsonImportDialog {
   private readonly draftPaste: ReaderClipboardDraftPaste = new ReaderClipboardDraftPaste();
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
   @StorageProp('readerAppForeground') @Watch('retireClipboardPaste') private foreground: boolean = true;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
 
@@ -69,28 +63,15 @@ export struct JsonImportDialog {
   @State private urlInputRevision: number = 0;
   private mounted: boolean = false;
   private focusRevision: number = 0;
-  private chromeLease: ReaderOverlayChromeLease | undefined = undefined;
 
   aboutToAppear(): void {
     this.mounted = true;
     this.focusRevision += 1;
     registerReaderFonts(this.getUIContext().getFont());
-    const nextLease = ReaderWindowCoordinator.acquireAppOverlayChrome(this.chromeClaimToken(),
-      readerAppScrimmedStatusChrome(this.appThemeScheme, readerAppColor('app.scrim.modal', this.appThemeScheme)), {
-        owner: 'json-import',
-        mountId: this.focusScopeKey(),
-        accepts: (): boolean => this.mounted,
-      });
-    const previousLease = this.chromeLease;
-    this.chromeLease = nextLease;
-    previousLease?.release();
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
-    const lease = this.chromeLease;
-    this.chromeLease = undefined;
-    lease?.release();
     this.focusRevision += 1;
     this.urlInputRevision += 1;
     this.retireClipboardPaste();
@@ -142,28 +123,24 @@ export struct JsonImportDialog {
   }
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Stack().width('100%').height('100%')
-        .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.appThemeScheme,
-          readerAppColor('app.scrim.modal', this.appThemeScheme)))
-        .accessibilityLevel('no')
-        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-        .onClick((): void => this.dismissIfCurrent());
-      ReaderDialogViewport({ scroller: this.editingScroller, nativeId: this.editingScroll.id,
-        onScrollAppeared: (): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.editingScroller),
-        onScrollDisappeared: (): void => this.editingScroll.unmount(),
-        onScrollChanged: (): void => this.editingHost.refresh(),
-        content: (widthVp: number, _heightVp: number): void => { this.formCard(widthVp); },
-      });
-    }
-    .width('100%')
-    .height('100%')
-    .id(this.focusScopeKey()).focusable(true).focusScopeId(this.focusScopeKey(), true, false)
-    .onAppear((): void => this.requestInitialFocus())
-    .onDisAppear(this.restoreFocusAction())
-    .transition(readerImportOverlayTransition(this.reduceMotion))
-    .zIndex(200);
+    ReaderDialogHost({
+      scrimRole: 'modal',
+      scroller: this.editingScroller,
+      viewportNativeId: this.editingScroll.id,
+      overlayChromeToken: this.chromeClaimToken(),
+      overlayChromeOwner: 'json-import',
+      overlayChromeMountId: this.focusScopeKey(),
+      overlayChromeAccepts: (): boolean => this.mounted,
+      onDismiss: (): void => this.dismissIfCurrent(),
+      onScrollAppeared: (): void => this.editingScroll.mount(this.getUIContext(), this.editingHost, this.editingScroller),
+      onScrollDisappeared: (): void => this.editingScroll.unmount(),
+      onScrollChanged: (): void => this.editingHost.refresh(),
+      content: (widthVp: number, _heightVp: number): void => { this.formCard(widthVp); },
+    })
+      .id(this.focusScopeKey()).focusable(true).focusScopeId(this.focusScopeKey(), true, false)
+      .onAppear((): void => this.requestInitialFocus())
+      .onDisAppear(this.restoreFocusAction())
+      .transition(readerImportOverlayTransition(this.reduceMotion));
   }
 
   @Builder

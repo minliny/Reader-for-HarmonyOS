@@ -2,9 +2,9 @@ import { ReaderBottomNavigation } from './ReaderBottomNavigation';
 import { readerMainTabIconResource } from './ReaderMainTabs';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRaisedSurface } from '../../ui/surfaces/ReaderRaisedSurface';
-import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../ui/surfaces/ReaderSurfaceSpecs';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision }
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences }
   from '../HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
 import { registerReaderShelfFonts } from '../../ui/foundation/ReaderFonts';
@@ -34,7 +34,6 @@ export struct MainTabBar {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
 
   @StorageProp('readerWindowMetricsRevision') readerWindowMetricsRevision: number = 0;
   @Prop current: string = 'bookshelf';
@@ -67,7 +66,7 @@ export struct MainTabBar {
   @Builder
   private verticalRailFrame() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (!this.material().native && !this.material().frosted) {
+      if (!this.material().frosted) {
         ReaderRaisedSurface({ surfaceWidth: this.railSurfaceWidth, surfaceHeight: this.railSurfaceHeight,
           cornerRadius: TOK_RADIUS_PILL, scheme: this.appThemeScheme });
       }
@@ -78,16 +77,14 @@ export struct MainTabBar {
     }
     .width(MAIN_TAB_RAIL_WIDTH)
     .height(mainTabRailHeight(MAIN_TABS.length, this.navigationFontScale()))
-    .padding(MAIN_TAB_RAIL_PADDING + (this.material().native ? TOK_BORDER_W : 0))
+    .padding(MAIN_TAB_RAIL_PADDING)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(this.material().native || this.material().frosted ?
+    .backgroundColor(this.material().frosted ?
       Color.Transparent : readerAppColor('app.navigation.floatingSurface', this.appThemeScheme))
     .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined)
-    .border(this.material().native ? { width: 0, color: Color.Transparent } :
-      { width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.appThemeScheme) })
+    .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.appThemeScheme) })
     .borderRadius(this.railRadius())
-    .attributeModifier(new ReaderImmersiveMaterialModifier(this.material()))
     .clip(true)
     .onAreaChange((_old: Area, area: Area): void => this.recordRaisedSurface(true, area))
     .hitTestBehavior(HitTestMode.Transparent);
@@ -96,8 +93,8 @@ export struct MainTabBar {
       .clip(false).hitTestBehavior(HitTestMode.Transparent);
   }
 
-  private material(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('navigationBar', this.navigationPreferences, this.appThemeScheme, this.systemScheme);
+  private material(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('navigationBar', this.navigationPreferences);
   }
 
   private recordRaisedSurface(vertical: boolean, area: Area): void {

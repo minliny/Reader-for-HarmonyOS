@@ -44,6 +44,7 @@ export interface ReaderNativeLayoutParent {
   bounds?: LayoutInvariantRect;
   scrollClip: boolean;
   suppressInput: boolean;
+  insideDock: boolean;
 }
 
 interface ReaderNativeSurfaceSpec {
@@ -328,6 +329,7 @@ export class ReaderNativeLayoutAudit {
     const rotationEnvelope = type === 'Image' && nativeBooleanProperty(node, READER_LAYOUT_ROTATION_ENVELOPE);
     const textSlice = type === 'Text' ? readerNativeTextSliceAudit.project(nativeId, parent?.key ?? '', bounds, parent?.bounds) : undefined;
     const paintBounds = textSlice?.bounds ?? (rotationEnvelope ? parent?.bounds : bounds);
+    const dock = type === 'Column' && nativeBooleanProperty(node, READER_LAYOUT_FOOTER);
     const observation: LayoutInvariantNativeNode = { key, id: id.length > 0 ? id : `${type}:${key}`,
       stableId: id.length > 0 ? id : undefined, type,
       parentKey: parent?.key ?? '', parentType: parent?.type ?? '', bounds: paintBounds,
@@ -340,9 +342,12 @@ export class ReaderNativeLayoutAudit {
         nativeBooleanProperty(node, READER_LAYOUT_CLOSE_CONTROL)),
       paintedLeaf: leaf && (PAINT_LEAF_TYPES.includes(type) || mayPaint(attrs?.backgroundColor) ||
         linearGradientMayPaint(attrs?.linearGradient)),
+      paintedCover: !interactive && behavior === 'none' && opacity >= 0.5 &&
+        (mayPaint(attrs?.backgroundColor) || linearGradientMayPaint(attrs?.linearGradient)),
       surfaceHint,
       nativePopupBounds: surfaceHint?.nativePopupBubble === true ? nativePopupBubbleBounds(context, node, bounds) : undefined,
-      dock: type === 'Column' && nativeBooleanProperty(node, READER_LAYOUT_FOOTER),
+      dock,
+      insideDock: dock || parent?.insideDock === true,
       nativeMaterialPaint: nativeBooleanProperty(node, READER_LAYOUT_NATIVE_MATERIAL) ?
         inspectReaderNativeMaterialPaint(attrs) : undefined,
       readingPaperTheme: id === 'reader-reading-stage' ? nativeReadingPaper(node) : undefined,
@@ -580,7 +585,12 @@ export class ReaderNativeLayoutAudit {
     const paper = READER_THEME_DEFINITIONS.find((theme: ReaderThemeDefinition): boolean => theme.id === themeId);
     const readingPaletteChecks = evaluateReaderIslandContrast(readerIslandContrastPalette(appScheme),
       paper === undefined ? [] : [paper]);
-    return { viewport, safeViewport, nodes: this.nodes, complete, dockBounds, expectDock: route === 'detail',
+    const compactViewport = metrics.windowRect.width > 0 && metrics.windowRect.width < 600;
+    const expectDock = route === 'detail' ||
+      route === 'bookshelfMultiSelect' ||
+      route === 'sourceManagement' ||
+      (compactViewport && (route === 'bookshelf' || route === 'discover' || route === 'rss' || route === 'settings'));
+    return { viewport, safeViewport, nodes: this.nodes, complete, dockBounds, expectDock,
       readingPaletteChecks, readingPaletteSource: paper === undefined ? appScheme : `${appScheme}/${paper.id}`,
       readingPaperEvidenceMissing: visibleTextReader && paper === undefined,
       surfaces: this.surfaces(safeViewport, viewport), density: this.density(viewport), features: this.features() };

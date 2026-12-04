@@ -1,6 +1,5 @@
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 
 /**
  * Shared styled wrapper for ArkUI SecurityComponent PasteButton so all URL/JSON
@@ -10,7 +9,7 @@ import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 @Component
 export struct ReaderPasteButton {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop actionEnabled: boolean = true;
   @Prop controlId: string = '';
   @Prop scheme: string = '';
@@ -21,7 +20,7 @@ export struct ReaderPasteButton {
   }
 
   private fontScale(): number {
-    return readerReadableFontScale(this.readerWindowMetricsRevision < 0 ? 1 : readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
 
   private buttonHeight(): number {

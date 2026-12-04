@@ -39,6 +39,9 @@ export class ReaderFooterFrameModifier implements AttributeModifier<CommonAttrib
   private readonly style: ReaderFooterFrameStyle;
   constructor(style: ReaderFooterFrameStyle) { this.style = style; }
   applyNormalAttribute(instance: CommonAttribute): void {
-    instance.clip(this.style.clip).backgroundColor(this.style.backgroundColor);
+    instance.clip(this.style.clip)
+      .backgroundColor(this.style.backgroundColor)
+      .border(this.style.solid && this.style.topBorderColor.length > 0 ?
+        { width: { top: 1 }, color: this.style.topBorderColor } : undefined);
   }
 }

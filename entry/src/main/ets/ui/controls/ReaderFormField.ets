@@ -3,7 +3,6 @@ import { readerActionTouchRegion } from './ReaderActionAccessibility';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerLineHeightFp } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderEditingVisibility } from '../layout/ReaderEditingVisibility';
 import { ReaderEditableTarget, ReaderEditableInputModifier, ReaderEditableAreaModifier } from '../layout/ReaderEditableTarget';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
@@ -76,6 +75,7 @@ class ReaderContentSearchNaturalFrame implements AttributeModifier<TextInputAttr
 @Component
 export struct ReaderFormField {
   @StorageProp('readerWindowMetricsRevision') @Watch('editingGeometryChanged') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop scheme: string = 'day';
   @Prop specId: ReaderFormFieldSpecId = 'rules-input';
   @Prop text: string = '';
@@ -169,8 +169,7 @@ export struct ReaderFormField {
     }
   }
   private fontScale(): number {
-    if (this.readerWindowMetricsRevision < 0) return 1;
-    return readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
   private editChanged(editing: boolean): void {
     this.editingTarget.edit(editing);

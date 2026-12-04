@@ -1,4 +1,4 @@
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { isReaderNativeChromeStyle, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
 import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
 import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
@@ -14,8 +14,8 @@ import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport, type ReaderBottomSheetViewport } from '../layout/ReaderOverlayGeometry';
 import { readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation, resolveSheetSpec,
   type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
-import { applyReaderSheetMaterial, defaultNavigationPreferences, READER_NO_SHADOW, ReaderModalScrimModifier,
-  readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
+import { applyReaderSheetMaterial, defaultNavigationPreferences, readerCustomSurfacePaint,
+  ReaderModalScrimModifier, readerNativeHostMaterial } from './ReaderSurfaceMaterial';
 import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
 
 /** The cover owns native modal isolation and system Back. The scrim and
@@ -104,8 +104,8 @@ export struct ReaderBottomSheet {
   }
 
   private nativeSheetMaterial(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('modalSheet', this.appearancePreferences, this.scheme,
-      this.systemScheme, 'nativeHost');
+    return readerNativeHostMaterial('modalSheet', this.appearancePreferences, this.scheme,
+      this.systemScheme);
   }
 
   private chromeClaimLease: ReaderOverlayChromeLease | undefined = undefined;
@@ -113,7 +113,7 @@ export struct ReaderBottomSheet {
   private chromeClaimToken(): string { return `bottom-sheet:${this.layoutModalId}`; }
 
   private claimChrome(): void {
-    const useNative = this.usesNativeSheet() ? this.nativeSheetMaterial().native : this.frameMaterial().native;
+    const useNative = this.usesNativeSheet() ? this.nativeSheetMaterial().native : false;
     const scrimColor = resolveReaderModalScrimColor(this.appearancePreferences, this.scheme,
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, useNative, true, false);
     const nextLease = acquireAppOverlayChrome(this.chromeClaimToken(),
@@ -374,7 +374,7 @@ export struct ReaderBottomSheet {
       if (this.frameVisible) {
         Stack().width('100%').height('100%')
           .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.scheme,
-            readerAppColor(this.spec().hostMaskRole, this.scheme), this.frameMaterial().native))
+            readerAppColor(this.spec().hostMaskRole, this.scheme), false))
           .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
             [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
           .accessibilityLevel('no')
@@ -451,7 +451,7 @@ export struct ReaderBottomSheet {
           { width: { top: this.spec().hostBorderWidth }, color: readerAppColor(this.spec().hostBorderRole, this.scheme) })
         .clip(true);
     }.id(this.transitionNativeId()).width(Math.min(this.surfaceWidth, this.spec().maxWidth, this.frameViewport().width))
-      .renderGroup(!(this.frameMaterial().native || this.frameMaterial().frosted) && (!this.opened || !this.visible))
+      .renderGroup(!this.frameMaterial().frosted && (!this.opened || !this.visible))
       .constraintSize({ maxHeight: this.maxSurfaceCapHeight() })
       .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
       .shadow(this.frameShadow())
@@ -498,8 +498,8 @@ export struct ReaderBottomSheet {
 
   private spec(): SheetSurfaceSpec { return resolveSheetSpec(this.specId); }
 
-  private frameMaterial(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('modalSheet', this.appearancePreferences, this.scheme, this.systemScheme);
+  private frameMaterial(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('modalSheet', this.appearancePreferences);
   }
 
   private sheetViewport(): ReaderBottomSheetViewport {
@@ -536,9 +536,6 @@ export struct ReaderBottomSheet {
 
   private frameShadow(): ShadowOptions {
     this.metricsRevision;
-    if (this.frameMaterial().native) {
-      return READER_NO_SHADOW;
-    }
     if (this.frameMaterial().frosted) {
       return readerFloatingHudShadow(this.scheme, 'bottom', true);
     }

@@ -1,8 +1,9 @@
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { diffKeyedList } from '../foundation/ReaderKeyedListDiff';
+import { notifyKeyedListDiff } from '../foundation/ReaderKeyedListDiffArkUI';
 import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier, readerNativeSurfaceOutline,
-  readerSurfaceMaterialDecision } from '../surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
 import { FrameCallback } from '@kit.ArkUI';
 import type { AnimatorResult } from '@ohos.animator';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
@@ -86,10 +87,23 @@ class ReaderSelectOptionDataSource implements IDataSource {
         item.key === next[i].key && item.showDivider === next[i].showDivider)) {
       return;
     }
-    this.items = next;
-    for (const listener of this.listeners.slice()) {
-      listener.onDataReloaded();
+    const prevByKey = new Map<string, boolean>();
+    const oldKeys: string[] = [];
+    for (const item of this.items) {
+      prevByKey.set(item.key, item.showDivider);
+      oldKeys.push(item.key);
     }
+    const newKeys: string[] = [];
+    const changedKeys = new Set<string>();
+    for (const item of next) {
+      newKeys.push(item.key);
+      if (prevByKey.get(item.key) !== undefined && prevByKey.get(item.key) !== item.showDivider) {
+        changedKeys.add(item.key);
+      }
+    }
+    const ops = diffKeyedList(oldKeys, newKeys, changedKeys);
+    this.items = next;
+    notifyKeyedListDiff(this.listeners.slice(), ops);
   }
 }
 
@@ -100,7 +114,6 @@ export function readerSelectPanelRadius(variant: ReaderSelectVariant): number {
 @Component
 export struct ReaderSelectPanel {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageProp('readerWindowMetricsRevision') @Watch('onGeometryChanged') private readerWindowMetricsRevision: number = 0;
@@ -393,11 +406,11 @@ export struct ReaderSelectPanel {
   @Builder
   private emptyMenuHeader() {}
 
-  private panelMaterial(): ReaderSurfaceMaterialDecision {
+  private panelMaterial(): ReaderCustomSurfacePaint {
     if (this.hostOwnsNativeMaterial) {
-      return { native: true, frosted: false, style: 'thick', interactive: false, performanceMode: false };
+      return { role: 'popoverMenu', frosted: false, performanceMode: false };
     }
-    return readerSurfaceMaterialDecision('popoverMenu', this.appearancePreferences, this.appThemeScheme, this.systemScheme);
+    return readerCustomSurfacePaint('popoverMenu', this.appearancePreferences);
   }
 
   private panelLayoutHint(): LayoutInvariantSurfaceHint | undefined {
@@ -432,15 +445,13 @@ export struct ReaderSelectPanel {
       .width('100%')
       .height('100%')
       .padding(this.variant === 'appearanceLibrary' ? 3 : 0)
-      .backgroundColor(this.panelMaterial().native || this.panelMaterial().frosted ?
+      .backgroundColor(this.hostOwnsNativeMaterial || this.panelMaterial().frosted ?
         Color.Transparent : this.panelBackgroundColor())
-      .backgroundEffect(this.panelMaterial().frosted ?
+      .backgroundEffect(!this.hostOwnsNativeMaterial && this.panelMaterial().frosted ?
         readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
-      .border(this.panelMaterial().native ? { width: 0, color: Color.Transparent } :
+      .border(this.hostOwnsNativeMaterial ? { width: 0, color: Color.Transparent } :
         { width: TOK_BORDER_W, color: this.panelBorderColor() })
       .borderRadius(this.panelRadius())
-      .attributeModifier(this.hostOwnsNativeMaterial ? undefined :
-        new ReaderImmersiveMaterialModifier(this.panelMaterial(), readerNativeSurfaceOutline(this.appThemeScheme, this.panelRadius())))
       .clip(true);
     }
     .id(this.layoutOverlay?.id(this.nativeAnchorId) ?? this.nativeAnchorId)
@@ -451,7 +462,7 @@ export struct ReaderSelectPanel {
     .borderRadius(this.panelRadius())
     .opacity(this.panelOpacity)
     .scale({ x: 1, y: this.panelScaleY, centerY: 0 })
-    .shadow(this.panelMaterial().native ? READER_NO_SHADOW :
+    .shadow(this.hostOwnsNativeMaterial ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 } :
       this.panelMaterial().frosted ? readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
         this.panelShadow())
     .clip(false)
@@ -853,7 +864,7 @@ export struct ReaderSelectPanel {
       if (this.fillsMeasuredSourceGroupHeight(maximum - this.menuHeaderHeight)) return maximum;
       const appearance = this.variant === 'appearanceLibrary';
       const padding = appearance ? 3 : 0;
-      const border = this.panelMaterial().native ? 0 : TOK_BORDER_W;
+      const border = this.hostOwnsNativeMaterial ? 0 : TOK_BORDER_W;
       const headerDivider = this.menuHeaderHeight > 0 ? TOK_BORDER_W : 0;
       let height = readerOverlayListHeight(this.menuHeaderHeight, 0, 0, 0, padding, padding, border,
         this.menuFooterHeight + headerDivider);

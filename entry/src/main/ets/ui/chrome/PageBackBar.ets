@@ -27,12 +27,11 @@ import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } 
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT, DOWNLOAD_HEADER_HEIGHT,
   DOWNLOAD_HEADER_ACTION_WIDTH, DOWNLOAD_HEADER_ACTION_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import {
   defaultNavigationPreferences,
   READER_NO_SHADOW,
-  ReaderImmersiveMaterialModifier,
-  readerSurfaceMaterialDecision,
+  readerCustomSurfacePaint,
 } from '../surfaces/ReaderSurfaceMaterial';
 
 const DOWNLOAD_HEADER_SLOT_WIDTH = 80;
@@ -44,7 +43,6 @@ const DOWNLOAD_HEADER_RADIUS = 18;
 @Component
 export struct PageBackBar {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationAppearance: ReaderNavigationPreferences = defaultNavigationPreferences();
 
@@ -229,13 +227,12 @@ export struct PageBackBar {
         (this.surfaceMaterial()?.frosted === true ?
           readerFrostedBarMaterial(this.appThemeScheme) : undefined))
       .border(this.nativeChrome() ? { width: 0, color: Color.Transparent } :
-        { width: this.surfaceMaterial()?.native || !this.framed() ? 0 :
+        { width: !this.framed() ? 0 :
           this.variant === 'mangaDirectory' ? visual.borderWidth : 1,
-          color: this.surfaceMaterial()?.native ? Color.Transparent : this.veil() ?
+          color: this.veil() ?
             readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
       .borderRadius(this.panelRadius())
-      .clip(this.panelRadius() > 0 || (this.variant === 'download' && this.elevation === 'fixed' && !this.veil() && this.surface === 'solid'))
-      .attributeModifier(new ReaderImmersiveMaterialModifier(this.surfaceMaterial()));
+      .clip(this.panelRadius() > 0 || (this.variant === 'download' && this.elevation === 'fixed' && !this.veil() && this.surface === 'solid'));
     }
     .width('100%')
     .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
@@ -246,7 +243,6 @@ export struct PageBackBar {
       maxWidth: this.effectiveFloating() ? 580 : undefined })
     .borderRadius(this.panelRadius())
     .shadow(this.nativeChrome() ? READER_NO_SHADOW :
-      this.surfaceMaterial()?.native ? undefined :
       this.surfaceMaterial()?.frosted === true ?
         (this.raised() || (this.effectiveFloating() && this.elevation === 'floating') ?
           readerFrostedSurfaceElevation(this.raised() ? 'raised' : 'floating', this.appThemeScheme) : READER_NO_SHADOW) :
@@ -309,9 +305,9 @@ export struct PageBackBar {
     return this.effectiveFloating() || (!this.nativeChrome() && this.variant === 'standard' && this.material === 'veil');
   }
 
-  private surfaceMaterial(): ReaderSurfaceMaterialDecision | undefined {
+  private surfaceMaterial(): ReaderCustomSurfacePaint | undefined {
     return this.veil() ?
-      readerSurfaceMaterialDecision('chromeBar', this.navigationAppearance, this.appThemeScheme, this.systemScheme) : undefined;
+      readerCustomSurfacePaint('chromeBar', this.navigationAppearance) : undefined;
   }
 
   private panelBackground(): ResourceColor {
@@ -319,7 +315,7 @@ export struct PageBackBar {
       return Color.Transparent;
     }
     if (this.veil()) {
-      return this.surfaceMaterial()?.native !== true && this.surfaceMaterial()?.frosted !== true ?
+      return this.surfaceMaterial()?.frosted !== true ?
         readerAppColor('app.navigation.floatingSurface', this.appThemeScheme) : Color.Transparent;
     }
     return this.surface === 'solid' ? readerAppColor('TOK_PAPER', this.appThemeScheme) : Color.Transparent;

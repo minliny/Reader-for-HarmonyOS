@@ -409,11 +409,6 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.beginTopSafeAreaPolicyChange(policy.hideStatusBar);
     ReaderWindowCoordinator.beginBottomSafeAreaPolicyChange(policy.hideNavigationBar);
     const revision = ReaderWindowCoordinator.nextWindowPolicyRevision();
-    AppStorage.setOrCreate<string>('readerWindowOrientation', policy.orientation);
-    AppStorage.setOrCreate<boolean>('readerWindowKeepScreenOn', policy.keepScreenOn);
-    AppStorage.setOrCreate<boolean>('readerWindowHideStatusBar', policy.hideStatusBar);
-    AppStorage.setOrCreate<boolean>('readerWindowHideNavigationBar', policy.hideNavigationBar);
-    AppStorage.setOrCreate<boolean>('readerWindowExtendIntoCutout', policy.extendIntoCutout);
     return ReaderWindowCoordinator.enqueueWindowPolicy(revision,
       (win: window.Window): Promise<boolean> => ReaderWindowCoordinator.applyWindowPolicy(win, revision,
         ReaderWindowCoordinator.orientationValue(policy.orientation), policy.keepScreenOn,
@@ -433,11 +428,6 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.beginTopSafeAreaPolicyChange(false);
     ReaderWindowCoordinator.beginBottomSafeAreaPolicyChange(false);
     const revision = ReaderWindowCoordinator.nextWindowPolicyRevision();
-    AppStorage.setOrCreate<string>('readerWindowOrientation', 'app');
-    AppStorage.setOrCreate<boolean>('readerWindowKeepScreenOn', ReaderWindowCoordinator.appKeepScreenOn);
-    AppStorage.setOrCreate<boolean>('readerWindowHideStatusBar', false);
-    AppStorage.setOrCreate<boolean>('readerWindowHideNavigationBar', false);
-    AppStorage.setOrCreate<boolean>('readerWindowExtendIntoCutout', false);
     return ReaderWindowCoordinator.enqueueWindowPolicy(revision,
       (win: window.Window): Promise<boolean> => ReaderWindowCoordinator.applyWindowPolicy(win, revision,
         ReaderWindowCoordinator.appOrientation, ReaderWindowCoordinator.appKeepScreenOn, false, false));
@@ -858,6 +848,9 @@ export class ReaderWindowCoordinator {
       stableTop.interactive, stableTop.visual, foldable, foldStatus, foldCreaseRects,
     );
     AppStorage.setOrCreate<number>('readerWindowMetricsRevision', revision);
+    if (!previous.ready || previous.systemFontScale !== systemFontScale) {
+      AppStorage.setOrCreate<number>('readerSystemFontScale', systemFontScale);
+    }
   }
 
   private static windowDisplay(displayId?: number): display.Display {
@@ -1080,9 +1073,7 @@ export class ReaderWindowCoordinator {
       ReaderWindowCoordinator.desiredChrome = request;
       ReaderWindowCoordinator.desiredChromeRevision += 1;
     }
-    AppStorage.setOrCreate<string>('readerWindowChromeOwner', request.owner);
     AppStorage.setOrCreate<string>('readerWindowChromeUnderlayColor', request.style.underlayColor);
-    AppStorage.setOrCreate<string>('readerWindowChromeTone', request.style.tone);
     AppStorage.setOrCreate<string>('readerWindowChromeThemeId', request.owner === 'app' ? '' : request.style.paperThemeId);
     void ReaderWindowCoordinator.flushChrome();
   }

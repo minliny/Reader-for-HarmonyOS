@@ -154,7 +154,7 @@ export struct ReaderStandardPage {
       fallbackNativeHeight: APP_HEADER_BAR_HEIGHT,
     });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
-    input.footerBottom = readerStandardPageFooterBottom(this.variant, metrics);
+    input.footerSafeBottom = readerStandardPageFooterBottom(this.variant, metrics);
     applyReaderPageChromeFooter(input, this.footerMode, this.footerHeight(), 0);
     input.contentLeadingRail = this.contentLeadingRail;
     if (this.footerMode !== 'solid') {

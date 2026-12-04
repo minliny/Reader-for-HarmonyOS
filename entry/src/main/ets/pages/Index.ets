@@ -153,6 +153,7 @@ struct Index {
     if (snapshot.generation !== this.navigationGeneration || snapshot.route !== this.route) {
       this.journeys.bookRemovalConfirmation.dismiss();
       this.jsonImportPresentation.dismiss();
+      if (this.shelfGroupPresentation.identity.length > 0) this.shelfGroupPresentation.retire();
     }
     if (this.route === 'bookshelf' && snapshot.route !== 'bookshelf' && this.journeys.bookshelfModalVisible()) {
       if (this.shelfMutations.snapshot.importPresentation !== undefined) this.shelfMutations.closeImport();
@@ -409,7 +410,7 @@ struct Index {
           route: this.appRouteLane(), routeMotion: this.searchAppForeground ? this.visibleRouteMotion : 'none',
           surfaceId: 'reader-app-route-stack',
           wideSettingsLayout: this.expandedLayout(), settingsPresentationRoot: this.settingsViewportPlan().settingsRoot,
-          extendsToWindowEdges: true,
+          extendsToWindowEdges: this.chromePolicy(this.appRouteLane()).nestedStackExtendsEdges,
           viewportWidth: this.routeViewportWidth(), reduceMotion: this.appReduceMotion,
           readerDetailActive: this.presentedReaderDetail() !== undefined,
           readerDetailScene: this.readerDetailScene,
@@ -609,10 +610,14 @@ struct Index {
         groups: this.shelfGroupPresentation, imports: this.shelfMutations, json: this.jsonImportPresentation,
         expandedLayout: this.expandedLayout(),
         groupInput: (): boolean => this.searchAppForeground && !this.arkWebCapturesInput &&
-          (this.route === 'bookshelf' || this.route === 'bookshelfMultiSelect' || this.route === 'detail' || this.route === 'reading'),
+          (this.route === 'bookshelf' || this.route === 'bookshelfMultiSelect' || this.route === 'detail' || this.route === 'reading') &&
+          !this.journeys.bookRemovalConfirmation.isOpen() && this.jsonImportPresentation.opening === undefined &&
+          this.shelfMutations.snapshot.importPresentation === undefined &&
+          !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible,
         canRestoreImportFocus: (): boolean => this.journeys.isInteractiveBookshelfPresentation(
           this.navigationGeneration, this.journeys.runtime(), this.detailShelfAdmissionMount) &&
           !this.journeys.bookRemovalConfirmation.isOpen() && this.jsonImportPresentation.opening === undefined &&
+          this.shelfGroupPresentation.identity.length === 0 &&
           !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible,
         canUseJson: (): boolean => this.journeys.canUseJsonImport(),
         canRestoreJsonFocus: (opening: JsonImportOpening): boolean => this.journeys.canUseJsonImport() &&

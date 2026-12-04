@@ -4,8 +4,8 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { TOK_BORDER_W, TOK_RADIUS_XL } from '../foundation/ReaderTokens';
 import type { ReaderRaisedShape } from '../layout/ReaderRaisedShape';
-import type { ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
-import { applyReaderImmersiveMaterial, isReaderFrostedInnerSurfaceActive, READER_NO_SHADOW, readerNativeSurfaceOutline } from './ReaderSurfaceMaterial';
+import type { ReaderCustomSurfacePaint } from '../../common/HarmonyCapabilityPolicy';
+import { isReaderFrostedInnerSurfaceActive, READER_NO_SHADOW } from './ReaderSurfaceMaterial';
 import { readerIslandCardPaint, readerReadingPanelPaint } from './ReaderReadingPanelPaint';
 
 export type ReaderPanelFrameId = 'reader' | 'reader-menu' | 'reader-card' | 'reader-full-card' | 'reader-soft-control' | 'floating-action-dock' |
@@ -17,10 +17,7 @@ export type ReaderOuterShadowFrameId = 'manga-dock' | 'floating-action-dock' | '
 
 /** Resolve the outer container shadow so clipped frosted/solid inner nodes never host drop shadows. */
 export function readerPanelOuterShadow(id: ReaderOuterShadowFrameId, scheme: string,
-  material: ReaderSurfaceMaterialDecision | undefined, side: boolean = false): ShadowOptions {
-  if (material?.native === true) {
-    return READER_NO_SHADOW;
-  }
+  material: ReaderCustomSurfacePaint | undefined, side: boolean = false): ShadowOptions {
   if (material?.frosted === true) {
     if (id === 'manga-dock') {
       return readerFrostedSurfaceElevation('sheet', scheme);
@@ -71,10 +68,10 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
   private readonly scheme: string;
   private readonly side: boolean;
   private readonly raisedShape: ReaderRaisedShape | undefined;
-  private readonly material: ReaderSurfaceMaterialDecision | undefined;
+  private readonly material: ReaderCustomSurfacePaint | undefined;
   private readonly frostedInner: boolean;
   constructor(id: ReaderPanelFrameId, scheme: string, side: boolean = false, raisedShape?: ReaderRaisedShape,
-    material?: ReaderSurfaceMaterialDecision, frostedInner: boolean = isReaderFrostedInnerSurfaceActive()) {
+    material?: ReaderCustomSurfacePaint, frostedInner: boolean = isReaderFrostedInnerSurfaceActive()) {
     this.id = id;
     this.scheme = scheme;
     this.side = side;
@@ -89,29 +86,23 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
         const borderColor = readerAppColor('app.navigation.floatingBorder', this.scheme);
         const radius = this.raisedShape?.radius ?? TOK_RADIUS_XL;
         this.applyMaterialPaint(instance, readerAppColor('app.surface.dock', this.scheme),
-          { width: TOK_BORDER_W, color: borderColor }, readerNativeSurfaceOutline(this.scheme, radius));
+          { width: TOK_BORDER_W, color: borderColor });
         instance.borderRadius(radius).clip(true);
         return;
       }
       case 'reader': {
-        const native = this.material?.native === true;
-        const frosted = !native && this.material?.frosted === true;
-        const paint = readerReadingPanelPaint(this.scheme, native || frosted);
-        if (!native) applyReaderImmersiveMaterial(instance, this.material, true, true);
+        const frosted = this.material?.frosted === true;
+        const paint = readerReadingPanelPaint(this.scheme, frosted);
         instance.backgroundColor(paint.surface ?? Color.Transparent)
           .backgroundEffect(frosted ? readerFrostedPanelMaterial(this.scheme) : undefined)
           .borderRadius(TOK_RADIUS_XL);
-        if (native) applyReaderImmersiveMaterial(instance, this.material, paint.nativeShadow, true);
-        // Native material controls border and shadow on its node. The independent
-        // outline keeps the shell edge across native/fallback policy switches.
         instance.outline({ width: paint.outlineWidth, color: paint.outline, radius: TOK_RADIUS_XL });
         return;
       }
       case 'reader-menu':
         if (this.material !== undefined) {
           this.applyMaterialPaint(instance, readerAppColor('TOK_READ_SURFACE', this.scheme),
-            { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) },
-            readerNativeSurfaceOutline(this.scheme, 12));
+            { width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) });
           instance.borderRadius(12).clip(true);
           return;
         }
@@ -164,19 +155,12 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
     }
   }
 
-  private applyMaterialPaint(instance: CommonAttribute, background: ResourceColor, border: BorderOptions | undefined,
-    outline: OutlineOptions): void {
-    if (this.material?.native) {
-      instance.backgroundEffect(undefined).backgroundColor(Color.Transparent);
-      applyReaderImmersiveMaterial(instance, this.material, true, true);
-      instance.outline(outline);
-    } else if (this.material?.frosted) {
-      applyReaderImmersiveMaterial(instance, this.material, true, true);
+  private applyMaterialPaint(instance: CommonAttribute, background: ResourceColor, border: BorderOptions | undefined): void {
+    if (this.material?.frosted) {
       instance.backgroundColor(Color.Transparent)
         .backgroundEffect(readerFrostedPanelMaterial(this.scheme))
         .border(border).shadow(READER_NO_SHADOW).outline(undefined);
     } else {
-      applyReaderImmersiveMaterial(instance, this.material, true, true);
       instance.backgroundEffect(undefined)
         .backgroundColor(background).border(border).shadow(READER_NO_SHADOW).outline(undefined);
     }
@@ -188,14 +172,12 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
     if (this.id === 'manga-directory-sheet') {
       const radius = this.side ? 0 : DIRECTORY_CHROME_VISUAL.quickSheetRadius;
       const corners: OutlineRadiuses = { topLeft: radius, topRight: radius, bottomLeft: 0, bottomRight: 0 };
-      this.applyMaterialPaint(instance, surface, this.side ? { width: { left: 1 }, color: line } : undefined,
-        readerNativeSurfaceOutline(this.scheme, corners, this.side ? 'left' : 'top'));
+      this.applyMaterialPaint(instance, surface, this.side ? { width: { left: 1 }, color: line } : undefined);
       instance.borderRadius(corners).clip(true);
       return;
     }
     if (this.id === 'manga-dock') {
-      this.applyMaterialPaint(instance, surface, { width: TOK_BORDER_W, color: line },
-        readerNativeSurfaceOutline(this.scheme, 24));
+      this.applyMaterialPaint(instance, surface, { width: TOK_BORDER_W, color: line });
       instance.borderRadius(24).clip(true);
       return;
     }

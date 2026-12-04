@@ -1,4 +1,4 @@
-import { readerAppColor, readerThemeDefinition } from './ReaderThemeRegistry';
+import { readerAppColor } from './ReaderThemeRegistry';
 // ============================================================================
 // ReaderTokens — 共享设计令牌。墨纸青松 2.0 的日夜颜色由主题注册表发布。
 // 分类: App / Reader / Navigation / Settings / Surface / Text / Border / Spacing /
@@ -121,8 +121,6 @@ export const TOK_SPACE_SM = 12;
 export const TOK_SPACE_MD = 16;
 // Figma: space/lg
 export const TOK_SPACE_LG = 24;
-// Figma: space/xl
-export const TOK_SPACE_XL = 48;
 // Figma: space/card/padding
 export const TOK_SPACE_CARD_PADDING = 14;
 // Figma: space/control/inline
@@ -133,8 +131,6 @@ export const TOK_SPACE_ROW_BLOCK = 4;
 // ----------------------------------------------------------------------------
 // Radius — 圆角刻度 (runtime/radius/*)
 // ----------------------------------------------------------------------------
-// Figma: runtime/radius/sm
-export const TOK_RADIUS_SM = 6;
 // Figma: runtime/radius/md
 export const TOK_RADIUS_MD = 8;
 // Figma: runtime/radius/lg
@@ -175,10 +171,6 @@ export const TOK_DANGER = readerAppColor('TOK_DANGER', 'day');
 // Figma: reading ink  阅读控制层浮层文字 (dark surface 上次级文字)。
 // 与正文 TOK_READ_BODY_INK (#2B241D) 区分: 浮层较浅。
 export const TOK_READ_INK = readerAppColor('TOK_READ_INK', 'day');
-// Figma: reading/palette/ink/day (Paper mode)  阅读正文 ink。
-// 页面级正文 #2B241D 收敛至此 (ReadingSurface 章节/正文、ReadingExperience 测量树、
-// CandidateRow 非当前行书名)。
-export const TOK_READ_BODY_INK = readerThemeDefinition('paper').ink;
 // Figma: reading muted  阅读次级文字
 export const TOK_READ_MUTED = readerAppColor('TOK_READ_MUTED', 'day');
 // Figma: 目录未读章节标题 (make `unread` state, #8a7d6e)
@@ -197,12 +189,6 @@ export const TOK_READ_DISABLED_BG = readerAppColor('TOK_READ_DISABLED_BG', 'day'
 export const TOK_READ_SURFACE = readerAppColor('TOK_READ_SURFACE', 'day');
 // Figma: reading elevated  阅读浮起
 export const TOK_READ_ELEVATED = readerAppColor('TOK_READ_ELEVATED', 'day');
-// Figma: reading/immersive/meta (`Reader/ImmersiveInfo`, node 654:693).
-// Page chrome is intentionally independent from the user-selected body ink.
-export const TOK_READ_IMMERSIVE_META = readerThemeDefinition('paper').chromeMeta;
-// Figma night-mode semantic counterpart. Kept independent so page chrome can
-// follow the paper scheme without inheriting the configurable body font role.
-export const TOK_READ_IMMERSIVE_META_NIGHT = readerThemeDefinition('paperNight').chromeMeta;
 
 // ----------------------------------------------------------------------------
 // Source Switch — 换源浮窗专用 (SourceSwitchWindow 共享组件此前内联, 现抽取)

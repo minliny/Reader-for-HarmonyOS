@@ -1,0 +1,126 @@
+import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
+import { readerAppColor } from '../foundation/ReaderAppColors';
+import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
+import { ReaderDialogViewport } from './ReaderDialogViewport';
+import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
+import { defaultNavigationPreferences, ReaderModalScrimModifier } from './ReaderSurfaceMaterial';
+
+/**
+ * Shared full-window / pane-bounded dialog host. Co-owns the backdrop scrim,
+ * ReaderDialogViewport, optional extra overlay layer, and optional overlay
+ * chrome lease lifecycle so callers never detach scrim from card framing.
+ */
+@Component
+export struct ReaderDialogHost {
+  @StorageProp('readerAppScheme') @Watch('syncOverlayChrome') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
+    defaultNavigationPreferences();
+  @Prop @Watch('syncOverlayChrome') scheme: string = '';
+  @Prop @Watch('syncOverlayChrome') scrimRole: 'modal' | 'warmModal' = 'modal';
+  @Prop @Watch('syncOverlayChrome') scrimColor: string = '';
+  @Prop dismissible: boolean = true;
+  @Prop hitTest: HitTestMode = HitTestMode.Default;
+  @Prop host: ReaderRectVp | undefined = undefined;
+  @Prop edgeGapY: number = 12;
+  @Prop viewportNativeId: string = '';
+  @Prop transitionSubject: string = 'dialog';
+  scroller: Scroller = new Scroller();
+  scrimTransition: TransitionEffect | undefined = undefined;
+  cardTransition: TransitionEffect | undefined = undefined;
+  @Prop @Watch('syncOverlayChrome') overlayChromeToken: string = '';
+  @Prop overlayChromeOwner: string = '';
+  @Prop overlayChromeRouteGeneration: number | undefined = undefined;
+  @Prop overlayChromeMountId: string = '';
+  overlayChromeAccepts: (() => boolean) | undefined = undefined;
+  onDismiss: () => void = (): void => {};
+  onScrollAppeared: () => void = (): void => {};
+  onScrollDisappeared: () => void = (): void => {};
+  onScrollChanged: () => void = (): void => {};
+  @BuilderParam content: (widthVp: number, heightVp: number) => void = this.emptyContent;
+  @BuilderParam extraOverlay: () => void = this.emptyOverlay;
+
+  private mounted: boolean = false;
+  private chromeLease: ReaderOverlayChromeLease | undefined = undefined;
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.syncOverlayChrome();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.releaseOverlayChrome();
+  }
+
+  private resolvedScheme(): string {
+    return this.scheme.length > 0 ? this.scheme : this.appThemeScheme;
+  }
+
+  private resolvedScrimColor(): string {
+    if (this.scrimColor.length > 0) {
+      return this.scrimColor;
+    }
+    return readerAppColor(this.scrimRole === 'warmModal' ? 'app.scrim.warmModal' : 'app.scrim.modal',
+      this.resolvedScheme());
+  }
+
+  private releaseOverlayChrome(): void {
+    const lease = this.chromeLease;
+    this.chromeLease = undefined;
+    lease?.release();
+  }
+
+  private syncOverlayChrome(): void {
+    if (!this.mounted || this.overlayChromeToken.length === 0) {
+      this.releaseOverlayChrome();
+      return;
+    }
+    const scheme = this.resolvedScheme();
+    const color = this.resolvedScrimColor();
+    const nextLease = acquireAppOverlayChrome(
+      this.overlayChromeToken,
+      readerUiScrimmedStatusChrome(scheme, color),
+      {
+        owner: this.overlayChromeOwner.length > 0 ? this.overlayChromeOwner : 'dialog',
+        routeGeneration: this.overlayChromeRouteGeneration,
+        mountId: this.overlayChromeMountId.length > 0 ? this.overlayChromeMountId : this.overlayChromeToken,
+        accepts: this.overlayChromeAccepts ?? ((): boolean => this.mounted),
+      },
+    );
+    const previousLease = this.chromeLease;
+    this.chromeLease = nextLease;
+    previousLease?.release();
+  }
+
+  @Builder
+  private emptyContent(_widthVp: number, _heightVp: number) {}
+
+  @Builder
+  private emptyOverlay() {}
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Stack().width('100%').height('100%')
+        .attributeModifier(new ReaderModalScrimModifier(this.appearancePreferences, this.resolvedScheme(),
+          this.resolvedScrimColor()))
+        .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
+          [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
+        .accessibilityLevel('no')
+        .transition(this.scrimTransition ?? TransitionEffect.IDENTITY)
+        .onClick((): void => { if (this.dismissible) this.onDismiss(); });
+      ReaderDialogViewport({
+        host: this.host,
+        edgeGapY: this.edgeGapY,
+        scroller: this.scroller,
+        nativeId: this.viewportNativeId,
+        transitionSubject: this.transitionSubject,
+        onScrollAppeared: (): void => this.onScrollAppeared(),
+        onScrollDisappeared: (): void => this.onScrollDisappeared(),
+        onScrollChanged: (): void => this.onScrollChanged(),
+        content: (widthVp: number, heightVp: number): void => { this.content(widthVp, heightVp); },
+      }).transition(this.cardTransition ?? TransitionEffect.IDENTITY);
+      this.extraOverlay();
+    }.width('100%').height('100%').hitTestBehavior(this.hitTest);
+  }
+}

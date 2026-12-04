@@ -8,7 +8,6 @@ import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_BORDER_W, TOK_SPACE_XS } from '../foundation/ReaderTokens';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_SEGMENT_LABEL } from '../foundation/ReaderTypography';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 
 /** Shared action presentation. Admission and business work stay at the owner;
  * ArkUI owns pointer release/cancel and pressed state. A retained intent must
@@ -166,7 +165,7 @@ class ReaderButtonSelectionModifier implements AttributeModifier<CommonAttribute
 }
 @Component
 export struct ReaderButton {
-  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop scheme: string = 'day';
   @Prop specId: ReaderButtonSpecId = 'source-action';
@@ -193,10 +192,64 @@ export struct ReaderButton {
   onAction: () => void = (): void => {};
   onFocused: () => void = (): void => {};
   private mounted: boolean = false;
+  private cachedLabelModifierKey: string = '';
+  private cachedLabelModifier: ReaderButtonLabelModifier | undefined = undefined;
+  private cachedFrameModifierKey: string = '';
+  private cachedFrameModifier: ReaderButtonFrameModifier | undefined = undefined;
+  private cachedTextModifierKey: string = '';
+  private cachedTextModifier: ReaderButtonTextModifier | undefined = undefined;
+  private cachedMatrixPressKey: string = '';
+  private cachedMatrixPressModifier: ReaderPressFeedback | undefined = undefined;
+  private cachedSelectionKey: string = '';
+  private cachedSelectionModifier: ReaderButtonSelectionModifier | undefined = undefined;
   aboutToAppear(): void { this.mounted = true; }
   aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
   @Builder
   private emptyLeading() {}
+  private labelModifier(fontScale: number): ReaderButtonLabelModifier {
+    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.scheme}:${fontScale}`;
+    if (this.cachedLabelModifier === undefined || this.cachedLabelModifierKey !== key) {
+      this.cachedLabelModifierKey = key;
+      this.cachedLabelModifier = new ReaderButtonLabelModifier(this.specId, this.primary, this.scheme, fontScale);
+    }
+    return this.cachedLabelModifier;
+  }
+  private frameModifier(fontScale: number): ReaderButtonFrameModifier {
+    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.actionEnabled ? 1 : 0}:${this.layout}:${this.scheme}:${this.isBusy ? 1 : 0}:${this.availableWidth}:${fontScale}:${this.selectionSemantic ? 1 : 0}`;
+    if (this.cachedFrameModifier === undefined || this.cachedFrameModifierKey !== key) {
+      this.cachedFrameModifierKey = key;
+      this.cachedFrameModifier = new ReaderButtonFrameModifier(this.specId, this.primary, this.actionEnabled, this.layout,
+        this.scheme, this.isBusy, this.availableWidth, fontScale, this.selectionSemantic);
+    }
+    return this.cachedFrameModifier;
+  }
+  private textModifier(layout: ReaderButtonLayout, fontScale: number, pressed: boolean): ReaderButtonTextModifier {
+    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.actionEnabled ? 1 : 0}:${layout}:${this.scheme}:${this.isBusy ? 1 : 0}:${this.availableWidth}:${fontScale}:${pressed ? 1 : 0}`;
+    if (this.cachedTextModifier === undefined || this.cachedTextModifierKey !== key) {
+      this.cachedTextModifierKey = key;
+      this.cachedTextModifier = new ReaderButtonTextModifier(this.specId, this.primary, this.actionEnabled, layout,
+        this.scheme, this.isBusy, this.availableWidth, fontScale, pressed);
+    }
+    return this.cachedTextModifier;
+  }
+  private matrixPressModifier(pressed: boolean): ReaderPressFeedback {
+    const surface = this.matrixPaint().surface;
+    const key = `${surface}:${this.scheme}:${this.actionEnabled ? 1 : 0}:${pressed ? 1 : 0}`;
+    if (this.cachedMatrixPressModifier === undefined || this.cachedMatrixPressKey !== key) {
+      this.cachedMatrixPressKey = key;
+      this.cachedMatrixPressModifier = new ReaderPressFeedback(readerAppColor(surface, this.scheme),
+        this.scheme, 999, 999, this.actionEnabled, pressed);
+    }
+    return this.cachedMatrixPressModifier;
+  }
+  private selectionModifier(): ReaderButtonSelectionModifier {
+    const key = `${this.selectionSemantic ? 1 : 0}:${this.primary ? 1 : 0}`;
+    if (this.cachedSelectionModifier === undefined || this.cachedSelectionKey !== key) {
+      this.cachedSelectionKey = key;
+      this.cachedSelectionModifier = new ReaderButtonSelectionModifier(this.selectionSemantic, this.primary);
+    }
+    return this.cachedSelectionModifier;
+  }
   build() {
     if (this.variant !== undefined || this.specId === 'form-action') {
       this.matrixButton();
@@ -209,9 +262,8 @@ export struct ReaderButton {
           .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
           .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
-          .attributeModifier(new ReaderButtonTextModifier(this.specId, this.primary, this.actionEnabled,
-            this.specId === 'search-history-keyword' ? this.layout : 'intrinsic',
-            this.scheme, this.isBusy, this.availableWidth, this.fontScale(), this.pressPointer >= 0))
+          .attributeModifier(this.textModifier(this.specId === 'search-history-keyword' ? this.layout : 'intrinsic',
+            this.fontScale(), this.pressPointer >= 0))
           .accessibilityLevel('no')
           .hitTestBehavior(HitTestMode.None);
       }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
@@ -225,7 +277,7 @@ export struct ReaderButton {
         .id(this.focusId)
         .onFocus((): void => { if (this.mounted) this.onFocused(); })
         .accessibilityRole(AccessibilityRoleType.BUTTON)
-        .attributeModifier(new ReaderButtonSelectionModifier(this.selectionSemantic, this.primary))
+        .attributeModifier(this.selectionModifier())
         .accessibilityText(this.actionAccessibilityLabel.length > 0 ? this.actionAccessibilityLabel : this.label)
         .onTouch((event: TouchEvent): void => this.observePress(event))
         .onClick((): void => this.commit());
@@ -233,10 +285,10 @@ export struct ReaderButton {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Stack({ alignContent: Alignment.Center }) {
           if (resolveReaderButtonSpec(this.specId).leadingSlot) {
-            Row({ space: 5 }) { this.leading(); Text(this.label, this.textLayoutOptions).attributeModifier(new ReaderButtonLabelModifier(this.specId, this.primary, this.scheme, this.fontScale())); }
+            Row({ space: 5 }) { this.leading(); Text(this.label, this.textLayoutOptions).attributeModifier(this.labelModifier(this.fontScale())); }
               .width('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Center);
           } else {
-            Text(this.label, this.textLayoutOptions).attributeModifier(new ReaderButtonLabelModifier(this.specId, this.primary, this.scheme, this.fontScale()));
+            Text(this.label, this.textLayoutOptions).attributeModifier(this.labelModifier(this.fontScale()));
           }
         }.opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
@@ -244,7 +296,7 @@ export struct ReaderButton {
       }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
-        .attributeModifier(new ReaderButtonFrameModifier(this.specId, this.primary, this.actionEnabled, this.layout, this.scheme, this.isBusy, this.availableWidth, this.fontScale(), this.selectionSemantic))
+        .attributeModifier(this.frameModifier(this.fontScale()))
         .animation(null)
         .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
         .animation(readerPressAnimation(this.reduceMotion))
@@ -258,12 +310,12 @@ export struct ReaderButton {
         Text(this.label, this.textLayoutOptions)
           .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
-          .attributeModifier(new ReaderButtonLabelModifier(this.specId, this.primary, this.scheme, this.fontScale()))
+          .attributeModifier(this.labelModifier(this.fontScale()))
           .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
       }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
         .accessibilityRole(AccessibilityRoleType.BUTTON)
-        .attributeModifier(new ReaderButtonFrameModifier(this.specId, this.primary, this.actionEnabled, this.layout, this.scheme, this.isBusy, this.availableWidth, this.fontScale(), this.selectionSemantic))
+        .attributeModifier(this.frameModifier(this.fontScale()))
         .animation(null)
         .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
         .animation(readerPressAnimation(this.reduceMotion))
@@ -298,9 +350,7 @@ export struct ReaderButton {
         .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
         .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.matrixOpacity()))
         .animation(readerPressAnimation(this.reduceMotion))
-        .attributeModifier(new ReaderPressFeedback(
-          readerAppColor(this.matrixPaint().surface, this.scheme),
-          this.scheme, 999, 999, this.actionEnabled, this.pressPointer >= 0))
+        .attributeModifier(this.matrixPressModifier(this.pressPointer >= 0))
         .border(this.matrixBorder())
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
     }.padding(0).backgroundColor(Color.Transparent).borderRadius(0)
@@ -319,7 +369,7 @@ export struct ReaderButton {
       .defaultFocus(this.preferDefaultFocus)
       .onFocus((): void => { if (this.mounted) this.onFocused(); })
       .accessibilityRole(AccessibilityRoleType.BUTTON)
-      .attributeModifier(new ReaderButtonSelectionModifier(this.selectionSemantic, this.primary))
+      .attributeModifier(this.selectionModifier())
       .accessibilityText(this.actionAccessibilityLabel.length > 0 ? this.actionAccessibilityLabel : this.label)
       .onTouch((event: TouchEvent): void => this.observePress(event))
       .onClick((): void => this.commit());
@@ -363,8 +413,7 @@ export struct ReaderButton {
   }
 
   private fontScale(): number {
-    if (this.readerWindowMetricsRevision < 0) return 1;
-    return readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
   private observePress(event: TouchEvent): void {
     this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && this.actionEnabled);

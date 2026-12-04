@@ -5,7 +5,7 @@ import { isReaderRealtimeBlurEnabled, type ReaderNavigationAppearance, type Read
   type ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
-import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerSurfaceMaterialDecision } from '../../ui/surfaces/ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerNativeHostMaterial } from '../../ui/surfaces/ReaderSurfaceMaterial';
 
 const NATIVE_FLOATING_SHADOW_BLEED_X: number = 28;
 const NATIVE_FLOATING_SHADOW_BLEED_TOP: number = 12;
@@ -112,7 +112,7 @@ export struct ReaderSystemNavigationBar {
 
   private railMaterial(): ReaderSurfaceMaterialDecision | undefined {
     return this.appearance === 'immersive' ?
-      readerSurfaceMaterialDecision('navigationBar', this.navigationAppearance, this.scheme, this.systemScheme, 'nativeHost') :
+      readerNativeHostMaterial('navigationBar', this.navigationAppearance, this.scheme, this.systemScheme) :
       undefined;
   }
 

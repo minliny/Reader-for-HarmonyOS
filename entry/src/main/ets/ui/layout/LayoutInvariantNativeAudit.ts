@@ -93,6 +93,8 @@ export interface LayoutInvariantNativeNode {
   nativePopupBounds?: LayoutInvariantRect;
   inputAdmissionSuppressed?: boolean;
   dock?: boolean;
+  insideDock?: boolean;
+  paintedCover?: boolean;
   nativeMaterialPaint?: ReaderNativeMaterialPaint;
   readingPaperTheme?: string;
 }
@@ -431,9 +433,15 @@ function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | u
 
 function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInvariantNativeResult): void {
   const siblings = new Map<string, LayoutInvariantNativeNode[]>();
+  const paintedCovers: LayoutInvariantNativeNode[] = [];
+  const crossLayerTargets: LayoutInvariantNativeNode[] = [];
   let mountedTextEvidenceMissing = false;
   for (const node of sample.nodes) {
     if (isGhost(node)) add(result.violations, 'R13', node.id, 'zero-opacity node still accepts hit tests');
+    if (node.paintedCover === true && node.opacity >= .1 && !node.interactive && node.hitTest === 'none' &&
+      validRect(node.bounds) && (sample.viewport === undefined || overlaps(sample.viewport, node.bounds as LayoutInvariantRect, 0))) {
+      paintedCovers.push(node);
+    }
     if (node.opacity < .1 || (!isVisualLeaf(node) && !node.interactive)) continue;
     const rect = node.bounds;
     if (rect === undefined || !validRect(rect)) { result.missing.push(`R13:native-bounds:${node.id}`); continue; }
@@ -442,6 +450,7 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
     if (node.type === 'Text') result.nativeAudit.textCount += 1;
     if (isImage(node)) result.nativeAudit.imageCount += 1;
     if (node.interactive) result.nativeAudit.interactiveCount += 1;
+    if (!node.scrollClip && (node.interactive || node.type === 'Text')) crossLayerTargets.push(node);
     const evidence = node.mountedText;
     if (evidence !== undefined) {
       const mountedText = result.nativeAudit.mountedText ?? [];
@@ -500,6 +509,25 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
     }
     others.push(node);
     siblings.set(node.parentKey, others);
+  }
+  for (const target of crossLayerTargets) {
+    const rect = target.bounds as LayoutInvariantRect;
+    for (const cover of paintedCovers) {
+      if (cover.key === target.key || cover.parentKey !== target.parentKey || cover.parentKey.length === 0) continue;
+      if ((cover.zIndex ?? 0) <= (target.zIndex ?? 0)) continue;
+      if (cover.bounds !== undefined && overlaps(cover.bounds, rect, 4)) {
+        add(result.violations, 'R13', target.id, `occluded by higher-zIndex painted cover ${cover.id}`);
+      }
+    }
+    if (target.interactive && target.enabled !== false && target.hitTest !== 'none' &&
+      target.insideDock !== true && (target.zIndex ?? 0) < 20) {
+      for (const dock of sample.dockBounds) {
+        if (validRect(dock) && overlaps(dock, rect, 6)) {
+          add(result.violations, 'R13', target.id, 'interactive control occluded by footer dock');
+          break;
+        }
+      }
+    }
   }
   if (sample.complete && sample.viewport !== undefined && validRect(sample.viewport) &&
     result.nativeAudit.textCount + result.nativeAudit.imageCount + result.nativeAudit.interactiveCount > 0) {

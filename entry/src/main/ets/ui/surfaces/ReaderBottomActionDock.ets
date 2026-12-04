@@ -1,9 +1,8 @@
-import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import type { ReaderFooterMode } from '../layout/ReaderPageChromeFrame';
 import { readerFrostedBarMaterial, readerFrostedPanelMaterial, readerFrostedSheetBorder, readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterialModifier,
-  readerSurfaceMaterialDecision } from './ReaderSurfaceMaterial';
+import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from './ReaderSurfaceMaterial';
 
 /**
  * Shared secondary-page bottom action dock.
@@ -13,7 +12,6 @@ import { defaultNavigationPreferences, READER_NO_SHADOW, ReaderImmersiveMaterial
 @Component
 export struct ReaderBottomActionDock {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageLink('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Prop scheme: string = '';
@@ -41,9 +39,8 @@ export struct ReaderBottomActionDock {
     return this.useDockMaterial && this.mode !== 'solid';
   }
 
-  private material(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('floatingDock', this.appearancePreferences,
-      this.effectiveScheme(), this.systemScheme);
+  private material(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('floatingDock', this.appearancePreferences);
   }
 
   build() {
@@ -62,7 +59,7 @@ export struct ReaderBottomActionDock {
       .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
       .backgroundColor(this.mode === 'solid'
         ? readerAppColor('TOK_PAPER', this.effectiveScheme())
-        : (this.usesMaterialBacking() && (this.material().native || this.material().frosted)
+        : (this.usesMaterialBacking() && this.material().frosted
           ? Color.Transparent
           : readerAppColor('app.surface.dock', this.effectiveScheme())))
       .backgroundEffect(this.usesMaterialBacking() && this.material().frosted
@@ -75,12 +72,11 @@ export struct ReaderBottomActionDock {
         : (this.usesMaterialBacking() && this.material().frosted
           ? { width: { top: 1 }, color: readerFrostedSheetBorder(this.effectiveScheme()) }
           : { width: { top: 1 }, color: readerAppColor('app.border.control', this.effectiveScheme()) }))
-      .clip(this.effectiveRadius() > 0)
-      .attributeModifier(this.usesMaterialBacking() ? new ReaderImmersiveMaterialModifier(this.material()) : undefined);
+      .clip(this.effectiveRadius() > 0);
     }
     .width('100%')
     .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
-    .shadow(this.mode !== 'solid' && this.dockElevated && !(this.usesMaterialBacking() && this.material().native) ?
+    .shadow(this.mode !== 'solid' && this.dockElevated ?
       (this.usesMaterialBacking() && this.material().frosted ? readerFrostedSurfaceElevation('sheet', this.effectiveScheme()) :
         readerSurfaceElevation('sheet', this.effectiveScheme())) : READER_NO_SHADOW)
     .clip(false)

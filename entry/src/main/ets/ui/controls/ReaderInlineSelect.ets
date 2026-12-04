@@ -4,7 +4,7 @@ import { ReaderInsetsVp, ReaderRectVp } from '../foundation/ReaderWindowMetrics'
 import { readerOverlayChoiceRowHeight, readerOverlayListHeight, readerOverlayPanel, readerOverlayViewport }
   from '../layout/ReaderOverlayGeometry';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
-import { applyReaderPopupMaterial, defaultNavigationPreferences, READER_NO_SHADOW, readerSurfaceMaterialDecision }
+import { applyReaderPopupMaterial, defaultNavigationPreferences, READER_NO_SHADOW, readerNativeHostMaterial }
   from '../surfaces/ReaderSurfaceMaterial';
 import { readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderSelect, type ReaderSelectVariant } from './ReaderSelect';
@@ -74,8 +74,8 @@ export struct ReaderInlineSelect {
   }
 
   private popupMaterialDecision(): ReaderSurfaceMaterialDecision {
-    return readerSurfaceMaterialDecision('popoverMenu', this.appearancePreferences, this.appThemeScheme,
-      this.systemScheme, 'nativeHost');
+    return readerNativeHostMaterial('popoverMenu', this.appearancePreferences, this.appThemeScheme,
+      this.systemScheme);
   }
 
   private popupRadius(): number {

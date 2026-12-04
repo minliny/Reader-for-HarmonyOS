@@ -50,7 +50,9 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
   const edgeToEdge = options.edgeToEdgeNativeTop ?? (nativeChrome && !embeddedWide);
   const safeArea: ReaderSafeAreaPolicy = options.safeAreaOverride ?? (edgeToEdge ? 'systemVertical' : 'none');
   const footerBackground = options.footerBackground ?? options.backgroundColor;
-  const footerSolid = isReaderSolidFooterMode(options.footerMode);
+  const footerMode: ReaderFooterMode = options.footerMode ?? 'floating';
+  const footerSolid = isReaderSolidFooterMode(footerMode);
+  const footerTopBorderColor = readerAppColor('TOK_LINE', options.appThemeScheme);
   const topSafeInset = edgeToEdge ? Math.max(0, options.topSafeInset ?? 0) : 0;
   const alignment: ReaderFrameAlignment = options.alignment ?? 'topStart';
 
@@ -65,6 +67,8 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
         headerTopSafeInset: topSafeInset,
         footerBackground,
         footerSolid,
+        footerMode,
+        footerTopBorderColor,
       });
     }
     const blur = isReaderRealtimeBlurEnabled(options.navigationPreferences);
@@ -83,6 +87,8 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
       headerTopSafeInset: topSafeInset,
       footerBackground,
       footerSolid,
+      footerMode,
+      footerTopBorderColor,
     });
   }
 
@@ -95,6 +101,8 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
     headerTopSafeInset: 0,
     footerBackground,
     footerSolid,
+    footerMode,
+    footerTopBorderColor,
   });
 }
 

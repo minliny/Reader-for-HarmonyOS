@@ -1,6 +1,6 @@
 import type {
+  ReaderCustomSurfacePaint,
   ReaderNavigationPreferences,
-  ReaderSurfaceMaterialDecision,
   ReaderSurfaceMaterialRole,
 } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
@@ -15,7 +15,7 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT, ReaderLayoutOver
 import { readerBeginTransition, readerTransitionsEnabled } from '../foundation/ReaderTransitionSignals';
 import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantNativeAudit';
 import type { ReaderTransitionAxis } from '../layout/TransitionInvariantEvaluator';
-import { applyReaderImmersiveMaterial, defaultNavigationPreferences, isReaderFrostedInnerSurfaceActive, readerNativeSurfaceOutline, readerSurfaceMaterialDecision,
+import { defaultNavigationPreferences, isReaderFrostedInnerSurfaceActive, readerCustomSurfacePaint,
   READER_NO_SHADOW } from './ReaderSurfaceMaterial';
 
 export type ReaderBoundedSurfaceId = 'source-switch-window' | 'source-switch-drawer' | 'reader-action-sheet' | 'tts-config-manager' | 'tts-config-picker' | SheetSpecId | 'local-import-selection' | 'local-import-progress' | 'local-import-result-content' | 'reader-replace-editor';
@@ -33,10 +33,10 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
   private readonly placement: 'bottom' | 'side';
   private readonly maxHeight: number;
   private readonly insets: ReaderInsetsVp;
-  private readonly material: ReaderSurfaceMaterialDecision | undefined;
+  private readonly material: ReaderCustomSurfacePaint | undefined;
   constructor(id: ReaderBoundedSurfaceId, width: number | string, height: number, scheme: string,
     placement: 'bottom' | 'side' = 'bottom', maxHeight: number = 0,
-    insets: ReaderInsetsVp = new ReaderInsetsVp(0, 0, 0, 0), material?: ReaderSurfaceMaterialDecision) {
+    insets: ReaderInsetsVp = new ReaderInsetsVp(0, 0, 0, 0), material?: ReaderCustomSurfacePaint) {
     this.id = id; this.width = width; this.height = height; this.scheme = scheme;
     this.placement = placement; this.maxHeight = maxHeight; this.insets = insets;
     this.material = material;
@@ -51,8 +51,7 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
         { topLeft: spec.cornerRadius, topRight: spec.cornerRadius };
       instance.width(this.width).height(height).constraintSize({ maxWidth: '100%', maxHeight });
       this.applyMaterialFrame(instance, readerFrostedPanelMaterial(this.scheme),
-        { width: side ? { left: 1 } : { top: 1 }, color: readerAppColor(spec.lineRole, this.scheme) },
-        readerNativeSurfaceOutline(this.scheme, corners, side ? 'left' : 'top'));
+        { width: side ? { left: 1 } : { top: 1 }, color: readerAppColor(spec.lineRole, this.scheme) });
       instance.borderRadius(corners).clip(true);
       return;
     }
@@ -68,21 +67,19 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
         .constraintSize({ maxWidth: '100%', minHeight: side ? 0 : minimumHeight, maxHeight })
         .padding({ left: this.insets.left, right: this.insets.right, top: paddingTop, bottom: paddingBottom });
       this.applyMaterialFrame(instance, readerFrostedPanelMaterial(this.scheme),
-        side ? { width: { left: 1 }, color: readerAppColor(spec.lineRole, this.scheme) } : undefined,
-        readerNativeSurfaceOutline(this.scheme, corners, side ? 'left' : 'top'));
+        side ? { width: { left: 1 }, color: readerAppColor(spec.lineRole, this.scheme) } : undefined);
       instance.borderRadius(corners)
         .hitTestBehavior(HitTestMode.Default).clip(true);
       return;
     }
     if (this.id === 'download-sheet') {
       const spec = resolveSheetSpec('download-sheet');
-      const frosted = this.material?.native !== true && this.material?.frosted === true;
+      const frosted = this.material?.frosted === true;
       const corners: OutlineRadiuses = { topLeft: spec.borderRadius, topRight: spec.borderRadius };
       instance.width(this.width).constraintSize({ maxWidth: spec.maxWidth, maxHeight });
       this.applyMaterialFrame(instance, readerFrostedSheetMaterial(this.scheme),
         { width: { top: spec.hostBorderWidth },
           color: frosted ? readerFrostedSheetBorder(this.scheme) : readerAppColor(spec.hostBorderRole, this.scheme) },
-        readerNativeSurfaceOutline(this.scheme, corners, 'top'),
         readerAppColor(spec.hostBackgroundRole, this.scheme));
       instance.borderRadius(corners).hitTestBehavior(HitTestMode.Default).clip(true);
       return;
@@ -91,8 +88,7 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
       const spec = resolvePopupSpec(this.id);
       instance.width(this.width).height(height).constraintSize({ maxWidth: '100%', maxHeight });
       this.applyMaterialFrame(instance, readerFrostedPanelMaterial(this.scheme, READER_GLASS_BLUR_VP),
-        { width: spec.borderWidth, color: readerAppColor(spec.surfaceBorderRole, this.scheme) },
-        readerNativeSurfaceOutline(this.scheme, spec.borderRadius));
+        { width: spec.borderWidth, color: readerAppColor(spec.surfaceBorderRole, this.scheme) });
       instance.borderRadius(spec.borderRadius).clip(true);
       return;
     }
@@ -125,28 +121,23 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
       this.id === 'tts-config-picker' ? readerFrostedPanelMaterial(this.scheme, READER_GLASS_BLUR_VP) :
         readerFrostedPanelMaterial(this.scheme),
       { width: spec.borderWidth, color: readerAppColor(spec.surfaceBorderRole, this.scheme) },
-      readerNativeSurfaceOutline(this.scheme, radius),
       readerAppColor(spec.surfaceBackgroundRole, this.scheme));
     instance.borderRadius(radius).clip(true);
   }
 
   private applyMaterialFrame(instance: CommonAttribute, background: BackgroundEffectOptions,
-    border: BorderOptions | undefined, outline: OutlineOptions, solidBackground?: string): void {
-    const native = this.material?.native === true;
-    const frosted = !native && this.material?.frosted === true;
-    instance.backgroundColor(native || frosted ? Color.Transparent : (solidBackground ?? readerAppColor('TOK_SURFACE_SOLID', this.scheme)))
+    border: BorderOptions | undefined, solidBackground?: string): void {
+    const frosted = this.material?.frosted === true;
+    instance.backgroundColor(frosted ? Color.Transparent : (solidBackground ?? readerAppColor('TOK_SURFACE_SOLID', this.scheme)))
       .backgroundEffect(frosted ? background : undefined)
-      .border(native ? { width: 0, color: Color.Transparent } : border)
+      .border(border)
       .shadow(READER_NO_SHADOW);
-    applyReaderImmersiveMaterial(instance, this.material);
-    instance.outline(native ? outline : undefined);
   }
 }
 
 @Component
 export struct ReaderBoundedSurface {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @Prop specId: ReaderBoundedSurfaceId = 'source-switch-window';
@@ -238,10 +229,9 @@ export struct ReaderBoundedSurface {
     return undefined;
   }
 
-  private surfaceMaterial(): ReaderSurfaceMaterialDecision | undefined {
+  private surfaceMaterial(): ReaderCustomSurfacePaint | undefined {
     const role = this.materialRole();
-    return role === undefined ? undefined :
-      readerSurfaceMaterialDecision(role, this.appearancePreferences, this.effectiveScheme(), this.systemScheme);
+    return role === undefined ? undefined : readerCustomSurfacePaint(role, this.appearancePreferences);
   }
 
   private outerShadow(): ShadowOptions | undefined {
@@ -250,9 +240,6 @@ export struct ReaderBoundedSurface {
       return undefined;
     }
     const material = this.surfaceMaterial();
-    if (material?.native === true) {
-      return READER_NO_SHADOW;
-    }
     const scheme = this.effectiveScheme();
     if (material?.frosted === true) {
       return readerFrostedSurfaceElevation(

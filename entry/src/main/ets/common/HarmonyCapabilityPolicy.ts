@@ -15,6 +15,23 @@ export interface ReaderSurfaceMaterialDecision {
   readonly performanceMode: boolean;
 }
 
+export interface ReaderCustomSurfacePaint {
+  readonly role: ReaderSurfaceMaterialRole;
+  readonly frosted: boolean;
+  readonly performanceMode: boolean;
+}
+
+export function resolveReaderCustomSurfacePaint(
+  role: ReaderSurfaceMaterialRole,
+  preferences: ReaderNavigationPreferences,
+): ReaderCustomSurfacePaint {
+  return {
+    role,
+    frosted: isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences),
+    performanceMode: preferences.renderMode === 'performance',
+  };
+}
+
 export interface ReaderNavigationPreferences {
   override: ReaderNavigationOverride;
   renderMode: ReaderRenderMode;

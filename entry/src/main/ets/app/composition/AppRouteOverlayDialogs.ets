@@ -43,6 +43,7 @@ export interface AppRouteOverlayDialogHost {
   readonly bookRemovalConfirmation: BookRemovalDialogPresentation;
   readonly readingEntry: ReadingEntryPresentation;
   readonly refreshBookshelf: () => void;
+  readonly groupBlocked?: () => boolean;
 }
 
 export function showAppIndexAlert(
@@ -130,16 +131,18 @@ export async function openAppCurrentDetailGroup(
   const owner = host.mountedOwner();
   const book = host.readingEntry.book;
   if (owner === undefined || book === undefined || !host.readingEntry.inBookshelf ||
+    host.groupBlocked?.() === true ||
     !(host.detailContentIsForeground() && host.isCurrentRuntime(owner) && host.detailShelf.isCurrent(identity))) return;
   const mounting = host.mounting();
   const navigation = host.navigationGeneration();
   const current = (): boolean => host.route() === 'detail' && host.mountedOwner() === owner &&
     host.isCurrentRuntime(owner) && host.mounting() === mounting && host.navigationGeneration() === navigation &&
     host.detailShelf.isCurrent(identity) && host.readingEntry.inBookshelf &&
+    host.groupBlocked?.() !== true &&
     host.readingEntry.book?.sourceId === book.sourceId && host.readingEntry.book?.bookId === book.bookId;
   try {
     const shelfBook = await host.bookshelfHost.loadShelfBook(book.sourceId, book.bookId);
-    if (!current() || !host.detailContentIsForeground() || shelfBook === undefined ||
+    if (!current() || !host.detailContentIsForeground() || host.groupBlocked?.() === true || shelfBook === undefined ||
       shelfBook.sourceId !== book.sourceId || shelfBook.bookId !== book.bookId) return;
     host.shelfGroupPresentation.open(owner, shelfBook, identity, current, (): void => {
       host.shelfRead.invalidate();
@@ -161,17 +164,18 @@ export async function openAppCurrentReaderGroup(
   const book = host.readingEntry.book;
   const identity = host.currentReaderPresentationIdentity();
   if (owner === undefined || book === undefined || !host.readingEntry.sessionActive ||
-    !host.readingEntry.inBookshelf || !host.readerContentInputCurrent(identity)) return;
+    !host.readingEntry.inBookshelf || host.groupBlocked?.() === true || !host.readerContentInputCurrent(identity)) return;
   const mounting = host.mounting();
   const navigation = host.navigationGeneration();
   const current = (): boolean => host.route() === 'reading' && host.readingEntry.sessionActive &&
     host.currentReadingRuntime() === owner && host.mounting() === mounting &&
     host.navigationGeneration() === navigation && host.currentReaderPresentationIdentity() === identity &&
-    host.readingEntry.inBookshelf && host.readingEntry.book?.sourceId === book.sourceId &&
+    host.readingEntry.inBookshelf && host.groupBlocked?.() !== true &&
+    host.readingEntry.book?.sourceId === book.sourceId &&
     host.readingEntry.book?.bookId === book.bookId;
   try {
     const shelfBook = await host.bookshelfHost.loadShelfBook(book.sourceId, book.bookId);
-    if (!current() || !host.readerContentInputCurrent(identity) || shelfBook === undefined ||
+    if (!current() || !host.readerContentInputCurrent(identity) || host.groupBlocked?.() === true || shelfBook === undefined ||
       shelfBook.sourceId !== book.sourceId || shelfBook.bookId !== book.bookId) return;
     host.shelfGroupPresentation.open(owner, shelfBook, identity, current, (): void => {
       host.shelfRead.invalidate();

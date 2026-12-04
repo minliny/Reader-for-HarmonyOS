@@ -1,6 +1,5 @@
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerLineHeightFp, TYPE_FILE_IMPORT_ACTION, TYPE_FILE_IMPORT_CANCEL,
   TYPE_READER_TTS_CONFIG_MANAGER_FOOTER_CANCEL, TYPE_READER_TTS_CONFIG_MANAGER_FOOTER_SAVE,
   TYPE_READER_REPLACE_RETAINED_EDITOR_ACTIONS_CANCEL, TYPE_READER_REPLACE_RETAINED_EDITOR_ACTIONS_SAVE } from '../foundation/ReaderTypography';
@@ -54,7 +53,7 @@ class ReaderBoundedTtsPrimaryPaint implements AttributeModifier<CommonAttribute>
 @Component
 export struct ReaderBoundedSurfaceActions {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop specId: ReaderBoundedActionSpecId = 'tts-manager';
   @Prop primaryLabel: string = '保存';
   @Prop primaryEnabled: boolean = true;
@@ -94,8 +93,7 @@ export struct ReaderBoundedSurfaceActions {
   }
 
   private fontScale(): number {
-    if (this.readerWindowMetricsRevision < 0) return 1;
-    return readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
 
   private actionEnabled(id: ReaderBoundedActionId): boolean { return id === 'primary' ? this.primaryEnabled : this.cancelEnabled; }

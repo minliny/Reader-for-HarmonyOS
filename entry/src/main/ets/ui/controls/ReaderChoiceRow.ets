@@ -11,7 +11,6 @@ import {
 import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerOverlayChoiceRowHeight } from '../layout/ReaderOverlayGeometry';
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderActionAccessibility } from './ReaderActionAccessibility';
 
 type ReaderChoiceSpecId = 'settings-phone' | 'settings-tablet' | 'appearance-library' |
@@ -225,7 +224,7 @@ class ReaderChoiceLabelModifier implements AttributeModifier<TextAttribute> {
  * Caller owns choice identity/commit; the finite spec owns the whole row. */
 @Component
 export struct ReaderChoiceRow {
-  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop specId: ReaderChoiceSpecId = 'default-option';
   @Prop optionId: string = '';
   @Prop groupId: string = '';
@@ -383,8 +382,7 @@ export struct ReaderChoiceRow {
     return this.rowHeight() + (this.showDivider ? this.spec().dividerHeight : 0);
   }
   private fontScale(): number {
-    if (this.readerWindowMetricsRevision < 0) return 1;
-    return readerReadableFontScale(readerWindowMetrics().systemFontScale);
+    return readerReadableFontScale(this.systemFontScale);
   }
   private textColor(): ResourceColor { return readerAppColor(this.selected ? this.spec().selectedTextRole : this.spec().textRole, this.scheme); }
   private rowBackground(): ResourceColor {
