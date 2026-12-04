@@ -59,11 +59,6 @@ export interface ReaderTtsConfigurationDependencies {
   log(message: string): void;
 }
 
-interface PendingHttpWrite {
-  receipt: ReaderTtsConfigurationReceipt;
-  config: ReaderHttpTtsConfig;
-}
-
 /**
  * Configuration owner, separate from speech/queue state. Mutations share one
  * durable lane; newer intents/retired owners cannot dispatch later stages or
@@ -80,7 +75,7 @@ export class ReaderTtsConfigurationHost {
   private retired: boolean = false;
   private mutationsStarted: boolean = false;
   private readonly lane = new AsyncSerialLane();
-  private pendingHttp: PendingHttpWrite | undefined;
+  private pendingHttp: ReaderTtsConfigurationReceipt | undefined;
   private pendingConfig: ReaderTtsConfigurationReceipt | undefined;
   private durable: PersistedReceiptProjection<ReaderTtsConfigurationReceipt> =
     projectPersistedReceipt({ confirmation: 'undispatched', readback: 'idle' });
@@ -175,7 +170,7 @@ export class ReaderTtsConfigurationHost {
 
   save(draft: ReaderTtsConfigurationDraft): Promise<void> {
     return this.enqueue(async (generation: number): Promise<void> => {
-      if (this.pendingHttp?.config.id === draft.id) {
+      if (this.pendingHttp?.id === draft.id) {
         await this.reconcileHttp(this.pendingHttp, generation);
         throw new Error('上次保存回执未确认，已核对配置；请勿重复保存，可关闭后查看配置列表');
       }
@@ -203,37 +198,14 @@ export class ReaderTtsConfigurationHost {
         id: draft.id, name: draft.name, url: draft.url, lastUpdateTime: draft.lastUpdateTime,
         readerProfile: JSON.stringify(profile),
       };
-      let saved: ReaderHttpTtsConfig;
-      let dispatched = false;
-      try {
-        saved = await this.deps.http.put(merged, (): void => { dispatched = true; });
-      } catch (error) {
-        if (!dispatched) {
-          if (createdRef !== undefined) await this.removeCredential(createdRef);
-          this.durable = projectPersistedReceipt({ confirmation: 'undispatched', readback: 'failed',
-            value: receipt, generation, canRetry: true, message: this.message(error) });
-          this.publish(generation);
-          throw error;
-        }
-        this.pendingHttp = { receipt, config: merged };
-        // A missing reply cannot justify deleting the secret, even if an
-        // immediate read has not yet observed a still-running Core write.
-        this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'reading',
-          value: receipt, generation, canRetry: true, canCancel: false });
-        await this.reconcileHttp(this.pendingHttp, generation);
-        throw new Error(`保存回执未确认，需核对配置，密钥已保留：${this.message(error)}`);
-      }
+      const saved = await this.writeHttp(receipt, generation,
+        (dispatch: () => void): Promise<ReaderHttpTtsConfig> => this.deps.http.put(merged, dispatch),
+        async (): Promise<void> => {
+          this.pendingHttp = receipt;
+          await this.reconcileHttp(receipt, generation);
+        }, createdRef);
       this.engines = this.engines.filter((item: ReaderHttpTtsConfig): boolean => item.id !== saved.id).concat([saved]);
-      this.metadataKnown = true;
-      this.durable = projectPersistedReceipt({ confirmation: 'confirmed', readback: 'reading', value: receipt, generation });
-      // Successful writes may settle after retirement; they may not dispatch
-      // cleanup/metadata/activation from that retired UI owner.
-      if (!this.current(generation)) return;
-      const refreshed = await this.readList(generation, receipt);
-      if (!this.current(generation)) return;
-      if (refreshed && oldRef !== undefined && oldRef !== profile.credentialRef && !this.usesCredential(oldRef)) {
-        await this.removeCredential(oldRef);
-      }
+      await this.refreshHttpReceipt(receipt, generation, oldRef !== profile.credentialRef ? oldRef : undefined);
       if (!this.current(generation)) return;
       if ((this.config?.engine ?? 'system') !== `http-tts:${saved.id}`) {
         // HTTP write receipt survives the independent engine-config/probe path.
@@ -254,7 +226,7 @@ export class ReaderTtsConfigurationHost {
 
   delete(id: number): Promise<void> {
     return this.enqueue(async (generation: number): Promise<void> => {
-      if (this.pendingHttp?.config.id === id) {
+      if (this.pendingHttp?.id === id) {
         await this.reconcileHttp(this.pendingHttp, generation);
         throw new Error('该配置有未确认的保存，请先核对，不能继续删除');
       }
@@ -265,40 +237,54 @@ export class ReaderTtsConfigurationHost {
       }
       this.requireCurrent(generation);
       const receipt: ReaderTtsConfigurationReceipt = { kind: 'http-delete', id };
-      let dispatched = false;
-      try {
-        await this.deps.http.delete(id, (): void => { dispatched = true; });
-      } catch (error) {
-        if (!dispatched) {
-          this.durable = projectPersistedReceipt({ confirmation: 'undispatched', readback: 'failed',
-            value: receipt, generation, canRetry: true, message: this.message(error) });
-          this.publish(generation);
-          throw error;
-        }
-        this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle',
-          value: receipt, generation, canRetry: true, canCancel: false, message: '删除回执未确认，请刷新列表核对' });
-        // Never remove a credential after an unacknowledged deletion.
-        await this.refreshMetadata();
-        this.publish(generation);
-        throw new Error(`删除回执未确认，请核对配置：${this.message(error)}`);
-      }
+      await this.writeHttp(receipt, generation,
+        (dispatch: () => void): Promise<ReaderHttpTtsDeleteResult> => this.deps.http.delete(id, dispatch),
+        (): Promise<void> => this.refreshMetadata());
       this.engines = this.engines.filter((item: ReaderHttpTtsConfig): boolean => item.id !== id);
-      this.metadataKnown = true;
-      this.durable = projectPersistedReceipt({ confirmation: 'confirmed', readback: 'reading', value: receipt, generation });
-      if (!this.current(generation)) return;
-      const refreshed = await this.readList(generation, receipt);
-      if (!this.current(generation)) return;
-      if (refreshed && existing?.readerProfile !== undefined) {
-        try {
-          const alias = readerOnlineTtsProfile(existing.readerProfile).credentialRef;
-          if (alias !== undefined && !this.usesCredential(alias)) await this.removeCredential(alias);
-        } catch (error) {
-          this.deps.log(`TTS deleted credential cleanup deferred: ${this.message(error)}`);
-        }
+      let alias: string | undefined;
+      if (existing !== undefined) {
+        try { alias = readerOnlineTtsProfile(existing.readerProfile).credentialRef; }
+        catch (error) { this.deps.log('TTS deleted credential cleanup deferred: ' + this.message(error)); }
       }
+      await this.refreshHttpReceipt(receipt, generation, alias);
       await this.probe(generation);
       this.publish(generation);
     });
+  }
+
+  /** Native preferences aliases cannot be rolled back after an unknown Core write. */
+  private async writeHttp<T>(receipt: ReaderTtsConfigurationReceipt, generation: number,
+    run: (dispatch: () => void) => Promise<T>, reconcile: () => Promise<void>, createdAlias?: string): Promise<T> {
+    this.requireCurrent(generation);
+    let dispatched = false;
+    try { return await run((): void => { dispatched = true; }); }
+    catch (error) {
+      const message = this.message(error);
+      if (!dispatched) {
+        if (createdAlias !== undefined) await this.removeCredential(createdAlias);
+        this.durable = projectPersistedReceipt({ confirmation: 'undispatched', readback: 'failed',
+          value: receipt, generation, canRetry: true, message });
+      } else {
+        this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'reading',
+          value: receipt, generation, canRetry: true, canCancel: false, message });
+        await reconcile();
+      }
+      this.publish(generation);
+      if (!dispatched) throw error;
+      throw new Error((receipt.kind === 'http-delete' ? '删除回执未确认，请核对配置：' :
+        '保存回执未确认，需核对配置，密钥已保留：') + message);
+    }
+  }
+
+  private async refreshHttpReceipt(receipt: ReaderTtsConfigurationReceipt, generation: number,
+    retiredAlias?: string): Promise<void> {
+    this.metadataKnown = true;
+    this.durable = projectPersistedReceipt({ confirmation: 'confirmed', readback: 'reading', value: receipt, generation });
+    if (!this.current(generation)) return;
+    const refreshed = await this.readList(generation, receipt);
+    if (this.current(generation) && refreshed && retiredAlias !== undefined && !this.usesCredential(retiredAlias)) {
+      await this.removeCredential(retiredAlias);
+    }
   }
 
   private enqueue(action: (generation: number) => Promise<void>): Promise<void> {
@@ -391,17 +377,19 @@ export class ReaderTtsConfigurationHost {
     this.publish(generation);
   }
 
-  private async reconcileHttp(pending: PendingHttpWrite, generation: number): Promise<void> {
+  private async reconcileHttp(receipt: ReaderTtsConfigurationReceipt, generation: number): Promise<void> {
+    const id = receipt.id;
+    if (id === undefined) return;
     try {
-      const observed = await this.deps.http.get(pending.config.id);
+      const observed = await this.deps.http.get(id);
       if (observed !== undefined) {
         this.engines = this.engines.filter((item: ReaderHttpTtsConfig): boolean => item.id !== observed.id).concat([observed]);
         this.metadataKnown = true;
       }
       this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'succeeded',
-        value: pending.receipt, generation, canRetry: true, canCancel: false, message: '已核对当前配置，原写入回执仍未确认' });
+        value: receipt, generation, canRetry: true, canCancel: false, message: '已核对当前配置，原写入回执仍未确认' });
     } catch (error) {
-      this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'failed', value: pending.receipt,
+      this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'failed', value: receipt,
         generation, refreshError: this.message(error), canRetry: true, canCancel: false });
     }
     this.publish(generation);

@@ -9,8 +9,6 @@ import { readerPageTurnStyle, type ReaderPageTurnStyle, type ReaderScreenDirecti
   type ReaderSettingsToggleKey, type ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
-import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
-import type { ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import { ReaderControlAppearanceContent, type ReaderControlFontOrderPresentation } from './ReaderControlAppearanceContent';
 import { ReaderControlAutoPageContent } from './ReaderControlAutoPageContent';
@@ -297,7 +295,6 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
   ReaderControlTtsContent({
     fixedIsland: $$.scene.facts().geometry.fixedIsland,
     moreSheetMode: $$.moreSheetMode ?? false,
-    fontScale: $$.scene.facts().geometry.fontScale,
     chapterTitle: $$.scene.facts().document.chapterTitle,
     onOpenMore: (): void => { $$.scene.input.openMore?.('tts'); },
     minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
@@ -306,7 +303,6 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined,
       profileReader?: ReaderControlPlaybackProfileReader): void => $$.scene.minimum.bind('tts', identity, measurer, profileReader),
     sourceDetached: sourceDetached($$.launch, 'tts'),
-    sourceHandoffPending: $$.launch.recovering,
     sourceTransferGeneration: $$.launch.generation,
     onMorphActorRetired: (generation: number, actorId: string): void => {
       $$.scene.dispatch({ kind: 'launchSourceRetired', generation, actorId });
@@ -316,58 +312,13 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => $$.scene.launch.visible(kind),
     dismissTemporaryRevision: $$.scene.facts().geometry.temporary.dismissRevision,
     onTemporaryLayerChange: $$.scene.input.temporaryLayer('tts'),
-    fullViewportHeight: $$.scene.geometry.endpointHeight(true),
     motionProgress: $$.scene.geometry.progress(),
     form: $$.scene.geometry.location().form,
-    expandedLayout: $$.scene.geometry.expanded(),
-    availableWidth: $$.scene.geometry.width(),
-    availableHeight: $$.scene.geometry.height(),
     interactionEnabled: $$.scene.input.active('tts'),
     inputCurrent: (): boolean => $$.scene.input.active('tts'),
     editorInputCurrent: (): boolean => $$.scene.input.editorCurrent('tts'),
-    state: $$.scene.facts().playback.speech.state,
-    timerMode: $$.scene.facts().playback.speech.timerMode,
-    timerMinutes: $$.scene.facts().playback.speech.timerMinutes,
-    timerSeconds: $$.scene.facts().playback.speech.timerSeconds,
-    followHighlight: $$.scene.facts().playback.speech.followHighlight,
-    pauseOnInterruption: $$.scene.facts().playback.speech.pauseOnInterruption,
-    allowMixing: $$.scene.facts().playback.speech.allowMixing,
-    backgroundPlayback: $$.scene.facts().playback.speech.backgroundPlayback,
-    keepScreenOn: $$.scene.facts().playback.speech.keepScreenOn,
-    failurePolicy: $$.scene.facts().playback.speech.failurePolicy,
-    engine: $$.scene.facts().playback.speech.engine,
-    httpEngines: $$.scene.facts().playback.speech.httpEngines,
-    configurationRecovery: $$.scene.facts().playback.speech.configurationRecovery,
-    configurationLoading: $$.scene.facts().playback.speech.configurationLoading,
-    configurationLoadFailed: $$.scene.facts().playback.speech.configurationLoadFailed,
-    voiceOptions: $$.scene.facts().playback.speech.voiceOptions,
-    language: $$.scene.facts().playback.speech.language,
-    person: $$.scene.facts().playback.speech.person,
-    onToggle: (): void => { $$.scene.dispatch({ kind: 'ttsToggle' }); },
-    onStop: (): void => { $$.scene.dispatch({ kind: 'ttsStop' }); },
-    onPrevious: (): void => { $$.scene.dispatch({ kind: 'ttsPrevious' }); },
-    onNext: (): void => { $$.scene.dispatch({ kind: 'ttsNext' }); },
-    onSeek: (sliceIndex: number): void => { $$.scene.dispatch({ kind: 'ttsSeek', sliceIndex }); },
-    onRateChange: (rate: number, onDeclined?: () => void): void => { $$.scene.dispatch({ kind: 'ttsRateChange', rate, onDeclined }); },
-    onTimerChange: (minutes: number, seconds: number, mode?: ReaderTtsTimerMode): void => {
-      $$.scene.dispatch({ kind: 'ttsTimerChange', minutes, seconds, mode });
-    },
-    onFollowHighlightChange: (enabled: boolean): void => { $$.scene.dispatch({ kind: 'ttsFollowHighlightChange', enabled }); },
-    onPauseOnInterruptionChange: (enabled: boolean): void => {
-      $$.scene.dispatch({ kind: 'ttsPauseOnInterruptionChange', enabled });
-    },
-    onAllowMixingChange: (enabled: boolean): void => { $$.scene.dispatch({ kind: 'ttsAllowMixingChange', enabled }); },
-    onBackgroundPlaybackChange: (enabled: boolean): void => { $$.scene.dispatch({ kind: 'ttsBackgroundPlaybackChange', enabled }); },
-    onKeepScreenOnChange: (enabled: boolean): void => { $$.scene.dispatch({ kind: 'ttsKeepScreenOnChange', enabled }); },
-    onFailurePolicyChange: (policy: 'skip' | 'stop'): void => { $$.scene.dispatch({ kind: 'ttsFailurePolicyChange', policy }); },
-    onVoiceChange: (language: string, person: number): void => { $$.scene.dispatch({ kind: 'ttsVoiceChange', language, person }); },
-    onVoiceAudition: (language: string, person: number): Promise<void> =>
-      ($$.scene.dispatch({ kind: 'ttsVoiceAudition', language, person }) as Promise<void>),
-    onAuditionStop: (): void => { $$.scene.dispatch({ kind: 'ttsAuditionStop' }); },
-    onEngineChange: (engine: string): Promise<void> => ($$.scene.dispatch({ kind: 'ttsEngineChange', engine }) as Promise<void>),
-    onHttpEnginePut: (config: ReaderTtsConfigurationDraft): Promise<void> =>
-      ($$.scene.dispatch({ kind: 'ttsHttpEnginePut', config }) as Promise<void>),
-    onHttpEngineDelete: (id: number): Promise<void> => ($$.scene.dispatch({ kind: 'ttsHttpEngineDelete', id }) as Promise<void>),
+    speech: $$.scene.facts().playback.speech,
+    dispatch: (intent: ReaderControlIntent): ReaderControlIntentResult => $$.scene.dispatch(intent),
     onMorphActorMeasured: (kind: ReaderSessionMorphSourceKind, left: number, top: number,
       width: number, height: number): void => $$.scene.launch.measured(kind, left, top, width, height),
   });

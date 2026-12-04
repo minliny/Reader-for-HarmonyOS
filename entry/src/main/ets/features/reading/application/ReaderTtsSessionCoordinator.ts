@@ -665,10 +665,12 @@ export class ReaderTtsSessionCoordinator {
         session.input.rate = rate;
         this.publish({ rate: rate });
       }
-    }, async (): Promise<void> => {
+    }, async (control: number): Promise<void> => {
       this.updateQueue(session, await this.gateway.setRate(session.input.chapter, readerTtsCoreRateForMultiplier(previous)));
-      session.input.rate = previous;
-      this.publish({ rate: previous });
+      if (this.current(session, control)) {
+        session.input.rate = previous;
+        this.publish({ rate: previous });
+      }
     });
   }
 
@@ -695,7 +697,7 @@ export class ReaderTtsSessionCoordinator {
   }
 
   private replaceCurrent(session: SpeechSession, errorPrefix: string, apply: (control: number) => Promise<void>,
-    rollback: () => Promise<void>, dispatchesSpeech: boolean = false): Promise<boolean> {
+    rollback: (control: number) => Promise<void>, dispatchesSpeech: boolean = false): Promise<boolean> {
     const index = this.state.sliceIndex;
     const paused = this.paused();
     const reason = this.state.pauseReason;
@@ -716,7 +718,7 @@ export class ReaderTtsSessionCoordinator {
       } catch (error) {
         if (!this.current(session, control)) return false;
         try {
-          await rollback();
+          await rollback(control);
           if (this.current(session, control) && !paused) {
             const stopError = await this.stopHostTransportImmediately();
             if (stopError !== undefined) throw stopError;
