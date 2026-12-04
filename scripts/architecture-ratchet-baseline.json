@@ -25,7 +25,7 @@
       ]
     },
     "mutableStaticFiles": {
-      "count": 52,
+      "count": 53,
       "files": [
         "app/ReaderAppearancePreferences.ts",
         "app/ReaderContinuationState.ts",
@@ -63,6 +63,7 @@
         "features/reading/application/ReadingOfflineHost.ts",
         "features/reading/application/ReadingPrefetchHost.ts",
         "features/reading/application/ReadingProgressIntentFile.ts",
+        "features/reading/application/ReadingRecordGateway.ts",
         "features/settings/application/LocalConfigurationReset.ts",
         "features/settings/application/RulesManagementOrchestrator.ets",
         "features/settings/application/RulesMutationIntentStore.ts",
@@ -134,7 +135,7 @@
       "count": 0,
       "cycles": []
     },
-    "observedMaxProdFileLines": 1499,
+    "observedMaxProdFileLines": 1510,
     "observedMaxImportsPerFile": 73
   }
 }
