@@ -34,7 +34,6 @@ import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
 import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerActivity';
 import { readerControlVerificationColdStartPage, readerDisableOptionalEntryMemory, readerRebuildableCacheClearEnabled, readerMangaOfflineProbeScope, readerMangaReadingProbeScope, readerMangaProbeSelectionMode, readerStartupStorageFailurePreview } from '../app/ReaderControlVerificationLaunch';
 import { ReaderEventLoopProbe, ReaderEventLoopSample, readerEventLoopProbeEnabled } from '../app/ReaderEventLoopProbe';
-import { probeReaderAtomicSnapshot, type ReaderAtomicSnapshotSample } from '../app/ReaderAtomicSnapshotProbe';
 import { probeReaderAssetInventory, type ReaderAssetInventorySample } from '../app/ReaderAssetInventoryProbe';
 import { probeReaderCoreCopy, readerCoreCopyOnlyEnabled, type ReaderCoreCopyProbeSample } from '../app/diagnostics/ReaderCoreCopyProbe';
 import { ReaderMangaPlatformDiagnostic } from '../app/ReaderMangaPlatformDiagnostic';
@@ -338,15 +337,6 @@ export default class EntryAbility extends UIAbility {
         want.parameters?.['readerContinuationPayload'] !== undefined) {
         ReaderContinuationState.stageFromWant(want.parameters);
       }
-    }
-    // This diagnostic is an explicit cold debug Want only. Normal starts and
-    // warm external files perform no synthetic filesystem work.
-    if (DEBUG === true && BUILD_MODE_NAME === 'debug' && parameters?.readerAtomicSnapshotProbe === true) {
-      void this.recoveryReady.then((): Promise<void> => probeReaderAtomicSnapshot(DEBUG, BUILD_MODE_NAME,
-        true, this.context.filesDir, (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner),
-        readerMotionNowMs, (sample: ReaderAtomicSnapshotSample): void => {
-          hilog.info(DOMAIN, 'Reader', 'READER_ATOMIC_SNAPSHOT %{public}s', JSON.stringify(sample));
-        })).catch((): void => {});
     }
     if (DEBUG === true && BUILD_MODE_NAME === 'debug' && parameters?.readerAssetInventoryProbe === true) {
       void this.recoveryReady.then((): Promise<void> => probeReaderAssetInventory(DEBUG, BUILD_MODE_NAME,
