@@ -59,6 +59,7 @@ export class DownloadCore {
   private readonly inFlight: Map<string, Original> = new Map();
   private readonly lanes: Map<string, Promise<void>> = new Map();
   private readonly completedPrefetch: Map<string, Receipt> = new Map();
+  private readonly materialized: Map<string, Set<string>> = new Map();
 
   constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
 
@@ -81,7 +82,20 @@ export class DownloadCore {
     const scope: OperationScope = { sourceId, bookId, action,
       chapterIndex: typeof chapterIndex === 'number' ? chapterIndex : undefined };
     const key = this.receiptKey(scope);
-    const work = (this.lanes.get(key) ?? Promise.resolve()).then(() => this.execute(scope, method, params, options));
+    const work = (this.lanes.get(key) ?? Promise.resolve()).then(async (): Promise<ReaderCoreResultEvent> => {
+      const event = await this.execute(scope, method, params, options);
+      const state = event.data['state'];
+      const token = params['token'];
+      const prefetchScope: OperationScope = { sourceId, bookId, action: 'prefetch' };
+      if (action === 'report' && typeof token === 'string' && this.completedPrefetch.has(this.receiptKey(prefetchScope)) &&
+        (state === 'completed' || state === 'failed' || state === 'paused' || state === 'cancelled')) {
+        const book = downloadKey(sourceId, bookId);
+        const tokens = this.materialized.get(book) ?? new Set<string>();
+        tokens.add(token);
+        this.materialized.set(book, tokens);
+      }
+      return event;
+    });
     const tail = work.then((): void => {}, (): void => {});
     this.lanes.set(key, tail);
     void tail.then((): void => { if (this.lanes.get(key) === tail) this.lanes.delete(key); });
@@ -134,6 +148,7 @@ export class DownloadCore {
   }
 
   async recoverTextPrefetch(book: DownloadIdentity, materialize: (data: JsonObject) => Promise<void>): Promise<void> {
+    if (await this.finishWithdrawnPrefetch(book)) return;
     const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
     const head = (await this.query(scope)).head;
     if (head === undefined) return;
@@ -162,6 +177,21 @@ export class DownloadCore {
     await this.confirm(scope, prior);
     this.inFlight.delete(this.receiptKey(scope));
     this.completedPrefetch.delete(this.receiptKey(scope));
+    this.materialized.delete(downloadKey(book.sourceId, book.bookId));
+  }
+
+  async finishWithdrawnPrefetch(book: DownloadIdentity): Promise<boolean> {
+    const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
+    const receipt = this.completedPrefetch.get(this.receiptKey(scope));
+    const leases = receipt?.data?.['materializations'];
+    const tokens = this.materialized.get(downloadKey(book.sourceId, book.bookId));
+    if (!Array.isArray(leases) || leases.some(value => {
+      const lease = record(value);
+      const token = lease?.['token'];
+      return lease?.['materializationCompleted'] !== true && (typeof token !== 'string' || tokens?.has(token) !== true);
+    })) return false;
+    await this.finishTextPrefetch(book);
+    return true;
   }
 
   async finishTextPrefetch(book: DownloadIdentity): Promise<void> {
@@ -172,6 +202,7 @@ export class DownloadCore {
     await this.confirm(scope, prior);
     this.completedPrefetch.delete(key);
     this.inFlight.delete(key);
+    this.materialized.delete(downloadKey(book.sourceId, book.bookId));
   }
 
   private async reconcile(original: Original, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> {

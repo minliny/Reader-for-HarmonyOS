@@ -54,6 +54,8 @@ interface Work {
   busy?: Promise<void>;
   stopped: boolean;
   controlling: boolean;
+  activeIndex?: number;
+  withdraw?: Set<number>;
 }
 
 export interface SharedDownloadCoordinatorSnapshot { books: ShelfBook[]; jobs: SharedDownloadJob[]; restoring: boolean; error: string; }
@@ -242,23 +244,23 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       const destination = target.chapterIndexes ?? (action === 'resume' ? item?.job.requestedIndexes : undefined);
       const selected = this.selected(session, destination);
       if (action !== 'delete' && selected.length === 0) throw new SharedDownloadAdmissionError('没有可操作的章节');
+      const selectedSet = new Set(selected);
+      const queueAction: DownloadControl = action === 'delete' ? 'cancel' : action;
+      let withdrawing = false;
       if (item !== undefined) {
         this.verifySameSelection(item.session, session, selected);
         item.controlling = true;
+        if (queueAction !== 'resume') {
+          item.withdraw = selectedSet;
+          withdrawing = item.activeIndex !== undefined && selectedSet.has(item.activeIndex);
+        }
       }
       try {
+        if (withdrawing) await this.controlSelected(book, session, selectedSet, queueAction);
         if (item?.busy !== undefined) await item.busy;
         this.assertCurrent();
-        const queueAction: DownloadControl = action === 'delete' ? 'cancel' : action;
-        const status = await this.core.status(book, (): boolean => this.current());
-        const selectedSet = new Set(selected);
-        for (const chapter of status.chapters) {
-          if (!selectedSet.has(chapter.index) || chapter.state === 'missing' || chapter.state === 'completed' ||
-            chapter.state === 'cached') continue;
-          const currentEntry = session.entries.find(row => row.index === chapter.index);
-          if (currentEntry?.url !== chapter.url) throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
-          await this.core.control(book, chapter.index, queueAction);
-        }
+        await this.controlSelected(book, session, selectedSet, queueAction);
+        if (withdrawing && session.contentKind !== 'manga') await this.recover(book, (): boolean => this.current());
         if (item !== undefined) {
           item.remaining = item.remaining.filter(index => !selectedSet.has(index));
           if (action === 'pause') item.job.pausedIndexes = this.merge(item.job.pausedIndexes, selected);
@@ -293,10 +295,25 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         }
         return undefined;
       } finally {
-        if (item !== undefined) item.controlling = false;
+        if (item !== undefined) {
+          item.controlling = false;
+          item.withdraw = undefined;
+        }
         this.drain();
       }
     });
+  }
+
+  private async controlSelected(book: ShelfBook, session: RemoteReadingSession,
+    selected: Set<number>, action: DownloadControl): Promise<void> {
+    const status = await this.core.status(book, (): boolean => this.current());
+    const catalog = new Map(session.entries.map(row => [row.index, row.url]));
+    for (const chapter of status.chapters) {
+      if (!selected.has(chapter.index) || chapter.state === 'missing' || chapter.state === 'completed' || chapter.state === 'cached' ||
+        (action === 'pause' && chapter.state === 'paused') || (action === 'cancel' && chapter.state === 'cancelled')) continue;
+      if (catalog.get(chapter.index) !== chapter.url) throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
+      await this.core.control(book, chapter.index, action);
+    }
   }
 
   async close(): Promise<void> {
@@ -332,8 +349,11 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (text) await this.recover(item.job.book, current);
       while (item.remaining.length > 0 && current() && !item.controlling) {
         const index = item.remaining[0];
-        const result = await this.offline.prefetchSelectedChapter(session, index, current);
+        item.activeIndex = index;
+        const ownsChapter = (): boolean => current() && item.withdraw?.has(index) !== true;
+        const result = await this.offline.prefetchSelectedChapter(session, index, ownsChapter);
         if (text) await this.core.finishTextPrefetch(item.job.book);
+        if (!ownsChapter()) break;
         if (result.failedChapters > 0) throw new Error(result.firstFailure?.reason ?? '下载失败');
         if (result.completedChapters !== 1) {
           // Some Core paths return no new lease when a chapter is already
@@ -343,6 +363,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
             throw new Error('章节尚未完整保存，请继续下载');
         }
         item.remaining.shift();
+        item.activeIndex = undefined;
         item.completed.add(index);
         item.job.completedChapters = item.completed.size;
         this.publish(item);
@@ -351,9 +372,12 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item.job.status = item.remaining.length > 0 ? 'queued' : item.job.pausedIndexes.length > 0 ? 'paused' : 'completed';
       item.job.error = '';
     } catch (error) {
-      item.stopped = true;
-      item.job.status = 'failed';
-      item.job.error = readingOfflineFailureHint(error as Error) || '下载未完成，请重试';
+      const withdrawn = item.activeIndex !== undefined && item.withdraw?.has(item.activeIndex) === true;
+      item.stopped = !withdrawn;
+      item.job.status = withdrawn ? 'queued' : 'failed';
+      item.job.error = withdrawn ? '' : readingOfflineFailureHint(error as Error) || '下载未完成，请重试';
+    } finally {
+      item.activeIndex = undefined;
     }
     this.publish(item);
   }

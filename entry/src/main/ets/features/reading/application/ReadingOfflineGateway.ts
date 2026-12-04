@@ -1023,7 +1023,8 @@ export class ReadingOfflineGateway {
           { timeoutMs: 30000 },
         );
         const state = result.data['state'];
-        const retired = acceptRetiredLease && (state === 'paused' || state === 'cancelled');
+        const retired = (acceptRetiredLease || (this.downloadRequest !== undefined && materialization.manga === undefined)) &&
+          (state === 'paused' || state === 'cancelled');
         if (result.data['sourceId'] !== session.identity.sourceId ||
           result.data['bookId'] !== session.identity.bookId ||
           result.data['chapterIndex'] !== materialization.chapterIndex ||
