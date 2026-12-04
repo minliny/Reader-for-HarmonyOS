@@ -1086,7 +1086,7 @@ export class SearchOrchestrator {
       const progress = run.progress(source), requestedPage = progress.page;
       const attempt = observeAttempt === undefined ? undefined :
         this.onlineAttempt(run, source, work, session, requestedPage, previousFailures);
-      if (attempt !== undefined) observeAttempt(attempt);
+      if (attempt !== undefined) observeAttempt?.(attempt);
       const sourceOrdinal = sourceOrdinals?.get(source.sourceId);
       // Only a validated Core next receipt advances ready progress beyond page one.
       const continuationObs: SearchContinuationPageObservation | undefined = !markCompleted &&
