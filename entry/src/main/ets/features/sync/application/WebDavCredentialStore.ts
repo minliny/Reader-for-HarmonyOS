@@ -359,6 +359,7 @@ export class WebDavCredentialStore {
     key: string,
     raw: preferences.ValueType,
     validate: (value: T) => void,
+    isCurrent?: () => boolean,
   ): Promise<T | undefined> {
     if (raw === '') return undefined;
     try {
@@ -369,6 +370,9 @@ export class WebDavCredentialStore {
       validate(value);
       return value;
     } catch (error) {
+      if (isCurrent !== undefined && !isCurrent()) {
+        throw new Error('本机配置所属窗口已变化，请重试');
+      }
       const detail = this.errorMessage(error);
       hilog.warn(0x5244, 'Reader', 'WebDavCredentialStore quarantined corrupt %{public}s: %{public}s', key, detail);
       this.logLoadFailure('corrupt_journal_' + key, detail);
@@ -384,13 +388,19 @@ export class WebDavCredentialStore {
   }
 
   loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
+    const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<WebDavRestoreJournal | undefined> => {
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
+      const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       return await this.quarantineLocalJournal<WebDavRestoreJournal>(
         store,
         LOCAL_RESTORE_JOURNAL_KEY,
-        await store.get(LOCAL_RESTORE_JOURNAL_KEY, ''),
+        raw,
         (value: WebDavRestoreJournal): void => { this.validateRestoreJournal(value); },
+        (): boolean => generation === this.contextGeneration,
       );
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
@@ -400,7 +410,9 @@ export class WebDavCredentialStore {
   loadBackupJournal(): Promise<WebDavBackupJournal | undefined> {
     const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<WebDavBackupJournal | undefined> => {
+      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
+      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
       if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       return await this.quarantineLocalJournal<WebDavBackupJournal>(
@@ -408,6 +420,7 @@ export class WebDavCredentialStore {
         LOCAL_BACKUP_JOURNAL_KEY,
         raw,
         (value: WebDavBackupJournal): void => { this.validateBackupJournal(value); },
+        (): boolean => generation === this.contextGeneration,
       );
     });
     this.localModeWriteTail = next.then((): void => {}, (): void => {});
@@ -418,7 +431,9 @@ export class WebDavCredentialStore {
     this.validateBackupJournal(value);
     const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
+      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
+      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const prior = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
       if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       if (prior !== '') {
@@ -438,7 +453,9 @@ export class WebDavCredentialStore {
   clearBackupJournal(operationId: string): Promise<void> {
     const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
+      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
+      if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
       if (generation !== this.contextGeneration) throw new Error('备份记录所属窗口已变化');
       if (raw === '') return;
@@ -460,9 +477,13 @@ export class WebDavCredentialStore {
 
   saveRestoreJournal(value: WebDavRestoreJournal): Promise<void> {
     this.validateRestoreJournal(value);
+    const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const prior = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const encoded = JSON.stringify(value);
       if (prior !== '' && prior !== encoded) throw new Error('上一次恢复尚未完成');
       try { await store.put(LOCAL_RESTORE_JOURNAL_KEY, encoded); await store.flush(); }
@@ -473,9 +494,13 @@ export class WebDavCredentialStore {
   }
 
   clearRestoreJournal(operationId: string): Promise<void> {
+    const generation = this.contextGeneration;
     const next = this.localModeWriteTail.then(async (): Promise<void> => {
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const store = await this.ensureLocalPreferences();
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       const raw = await store.get(LOCAL_RESTORE_JOURNAL_KEY, '');
+      if (generation !== this.contextGeneration) throw new Error('恢复记录所属窗口已变化');
       if (raw === '') return;
       if (typeof raw !== 'string') throw new Error('恢复记录无效');
       const prior = JSON.parse(raw) as WebDavRestoreJournal;
