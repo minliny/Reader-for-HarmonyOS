@@ -10,72 +10,77 @@ export interface MangaBookPosition {
 export type MangaPositionOutcome = 'unknown' | 'loading' | 'confirmed-none' | 'confirmed-position' | 'retryable-failure';
 
 /** Session display facts only. Core owns the durable location and manifest. */
+class MangaBookPresentationStore {
+  owner: object | undefined = undefined;
+  readonly tokens: Map<string, { epoch: number; revision: number }> = new Map();
+  readonly positions: Map<string, MangaBookPosition> = new Map();
+  readonly outcomes: Map<string, MangaPositionOutcome> = new Map();
+  revision: number = 0;
+}
+
 export class MangaBookPresentation {
-  private static owner: object | undefined = undefined;
-  private static tokens: Map<string, { epoch: number; revision: number }> = new Map();
-  private static positions: Map<string, MangaBookPosition> = new Map<string, MangaBookPosition>();
-  private static outcomes: Map<string, MangaPositionOutcome> = new Map<string, MangaPositionOutcome>();
+  private static readonly store: MangaBookPresentationStore = new MangaBookPresentationStore();
   /** Platform owners publish this into readerMangaPresentationRevision. */
-  static revision: number = 0;
+  static get revision(): number { return MangaBookPresentation.store.revision; }
 
   private static key(sourceId: string, bookId: string): string {
     return `${sourceId.length}:${sourceId}${bookId.length}:${bookId}`;
   }
 
   static useOwner(owner: object): void {
-    if (this.owner === owner) return;
-    this.owner = owner; this.positions.clear(); this.tokens.clear(); this.outcomes.clear(); this.revision += 1;
+    if (this.store.owner === owner) return;
+    this.store.owner = owner; this.store.positions.clear(); this.store.tokens.clear(); this.store.outcomes.clear(); this.store.revision += 1;
   }
 
   /** Retain the bounded admitted shelf window and current reader/detail. This
    * is a display projection, not a second cache or an eviction engine. */
   static retainIdentities(identities: { sourceId: string; bookId: string }[]): void {
     const keys = new Set(identities.map(identity => this.key(identity.sourceId, identity.bookId)));
-    for (const key of this.positions.keys()) {
-      if (!keys.has(key)) { this.positions.delete(key); this.tokens.delete(key); this.revision += 1; }
+    for (const key of this.store.positions.keys()) {
+      if (!keys.has(key)) { this.store.positions.delete(key); this.store.tokens.delete(key); this.store.revision += 1; }
     }
-    for (const key of this.tokens.keys()) if (!keys.has(key)) this.tokens.delete(key);
-    for (const key of this.outcomes.keys()) {
-      if (!keys.has(key)) { this.outcomes.delete(key); this.revision += 1; }
+    for (const key of this.store.tokens.keys()) if (!keys.has(key)) this.store.tokens.delete(key);
+    for (const key of this.store.outcomes.keys()) {
+      if (!keys.has(key)) { this.store.outcomes.delete(key); this.store.revision += 1; }
     }
   }
 
   static outcome(sourceId: string, bookId: string): MangaPositionOutcome {
-    return this.outcomes.get(this.key(sourceId, bookId)) ?? 'unknown';
+    return this.store.outcomes.get(this.key(sourceId, bookId)) ?? 'unknown';
   }
 
   static beginHydration(sourceId: string, bookId: string): void {
-    const key = this.key(sourceId, bookId), previous = this.outcomes.get(key);
+    const key = this.key(sourceId, bookId), previous = this.store.outcomes.get(key);
     if (previous === 'confirmed-position' || previous === 'confirmed-none' || previous === 'loading') return;
-    this.outcomes.set(key, 'loading'); this.revision += 1;
+    this.store.outcomes.set(key, 'loading'); this.store.revision += 1;
   }
 
   static hydrationFailed(sourceId: string, bookId: string): void {
-    const key = this.key(sourceId, bookId), previous = this.outcomes.get(key);
+    const key = this.key(sourceId, bookId), previous = this.store.outcomes.get(key);
     if (previous === 'confirmed-position' || previous === 'confirmed-none' || previous === 'retryable-failure') return;
-    this.outcomes.set(key, 'retryable-failure'); this.revision += 1;
+    this.store.outcomes.set(key, 'retryable-failure'); this.store.revision += 1;
   }
 
   private static acceptToken(key: string, token: { epoch: number; revision: number } | undefined): boolean {
     if (token === undefined) return true;
     if (!Number.isSafeInteger(token.epoch) || !Number.isSafeInteger(token.revision)) return false;
-    const previous = this.tokens.get(key);
+    const previous = this.store.tokens.get(key);
     if (previous !== undefined && (previous.epoch > token.epoch ||
       (previous.epoch === token.epoch && previous.revision > token.revision))) return false;
-    this.tokens.set(key, { epoch: token.epoch, revision: token.revision });
+    this.store.tokens.set(key, { epoch: token.epoch, revision: token.revision });
     return true;
   }
 
   private static put(key: string, position: MangaBookPosition): void {
-    const previous = this.positions.get(key);
+    const previous = this.store.positions.get(key);
     if (previous !== undefined && previous.chapterIndex === position.chapterIndex &&
       previous.chapterTitle === position.chapterTitle && previous.pageOrdinal === position.pageOrdinal &&
       previous.totalPages === position.totalPages) return;
-    this.positions.set(key, position); this.outcomes.set(key, 'confirmed-position'); this.revision += 1;
+    this.store.positions.set(key, position); this.store.outcomes.set(key, 'confirmed-position'); this.store.revision += 1;
   }
 
   static get(sourceId: string, bookId: string): MangaBookPosition | undefined {
-    return this.positions.get(this.key(sourceId, bookId));
+    return this.store.positions.get(this.key(sourceId, bookId));
   }
 
   static admitEntry(sourceId: string, bookId: string, entry: MangaPreparedEntry | null): boolean {
@@ -112,7 +117,7 @@ export class MangaBookPresentation {
       !Number.isSafeInteger(location.pageOrdinalFallback) || location.pageOrdinalFallback < 0 ||
       !Number.isSafeInteger(totalPages) || totalPages <= location.pageOrdinalFallback ||
       currentPage === undefined || currentPage.pageId !== location.pageId || currentPage.ordinal !== location.pageOrdinalFallback) return false;
-    const key = this.key(sourceId, bookId), token = this.tokens.get(key);
+    const key = this.key(sourceId, bookId), token = this.store.tokens.get(key);
     if (token !== undefined && !this.acceptToken(key, { epoch: token.epoch, revision: location.progressRevision })) return false;
     this.put(key, { chapterIndex: chapter.chapterIndex,
       chapterTitle: chapter.chapterTitle, pageOrdinal: location.pageOrdinalFallback, totalPages });
@@ -137,9 +142,9 @@ export class MangaBookPresentation {
   }
 
   static clear(sourceId: string, bookId: string): void {
-    const key = this.key(sourceId, bookId), changed = this.positions.delete(key);
-    if (changed || this.outcomes.get(key) !== 'confirmed-none') {
-      this.outcomes.set(key, 'confirmed-none'); this.revision += 1;
+    const key = this.key(sourceId, bookId), changed = this.store.positions.delete(key);
+    if (changed || this.store.outcomes.get(key) !== 'confirmed-none') {
+      this.store.outcomes.set(key, 'confirmed-none'); this.store.revision += 1;
     }
   }
 

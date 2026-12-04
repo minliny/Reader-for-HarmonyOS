@@ -21,30 +21,33 @@ interface ReaderUIVerificationEvent {
   payload: Object;
 }
 
+class ReaderUIVerificationProbeState {
+  debugBuild: boolean = false;
+  instanceId: string = '';
+  eventSeq: number = 0;
+  semanticSeq: number = 0;
+  localId: number = 0;
+  publicFixture: ReaderPublicFixtureId | undefined = undefined;
+  toastWindowReporter: ReaderVerificationWindowReporter | undefined = undefined;
+  stopToastWindowPulse: (() => void) | undefined = undefined;
+}
+
 /** Observes the regular app in a developer-enabled debug build. */
 export class ReaderUIVerificationProbe {
-  private static debugBuild: boolean = false;
-  private static instanceId: string = '';
-  private static eventSeq: number = 0;
-  private static semanticSeq: number = 0;
-  private static localId: number = 0;
-  private static publicFixture: ReaderPublicFixtureId | undefined = undefined;
-
-  private static toastWindowReporter: ReaderVerificationWindowReporter | undefined = undefined;
-  private static stopToastWindowPulse: (() => void) | undefined = undefined;
+  private static readonly state: ReaderUIVerificationProbeState = new ReaderUIVerificationProbeState();
 
   static configure(debugBuild: boolean, publicFixture?: ReaderPublicFixtureId): void {
-    ReaderUIVerificationProbe.stopToastWindowPulse?.();
-    ReaderUIVerificationProbe.debugBuild = debugBuild;
-    ReaderUIVerificationProbe.publicFixture = debugBuild ? publicFixture : undefined;
+    ReaderUIVerificationProbe.state.stopToastWindowPulse?.();
+    ReaderUIVerificationProbe.state.debugBuild = debugBuild;
+    ReaderUIVerificationProbe.state.publicFixture = debugBuild ? publicFixture : undefined;
   }
 
   static publicFixtureScope(): ReaderPublicFixtureId | undefined {
-    return ReaderUIVerificationProbe.publicFixture;
+    return ReaderUIVerificationProbe.state.publicFixture;
   }
 
   static enabled(): boolean {
-    return ReaderUIVerificationProbe.debugBuild &&
+    return ReaderUIVerificationProbe.state.debugBuild &&
       AppStorage.get<boolean>('readerDeveloperMode') === true &&
       AppStorage.get<boolean>('readerAppForeground') === true;
   }
@@ -52,17 +55,17 @@ export class ReaderUIVerificationProbe {
   /** The regular layout overlay owns the window report and its attachment lifetime. */
   static attachSourceImportToastWindowReporter(report: ReaderVerificationWindowReporter): (() => void) | undefined {
     if (ReaderUIVerificationProbe.sourceImportToastPublishedAt(SOURCE_IMPORT_TOAST_MS) === undefined) return undefined;
-    ReaderUIVerificationProbe.stopToastWindowPulse?.();
-    ReaderUIVerificationProbe.toastWindowReporter = report;
+    ReaderUIVerificationProbe.state.stopToastWindowPulse?.();
+    ReaderUIVerificationProbe.state.toastWindowReporter = report;
     return (): void => {
-      if (ReaderUIVerificationProbe.toastWindowReporter !== report) return;
-      ReaderUIVerificationProbe.stopToastWindowPulse?.();
-      ReaderUIVerificationProbe.toastWindowReporter = undefined;
+      if (ReaderUIVerificationProbe.state.toastWindowReporter !== report) return;
+      ReaderUIVerificationProbe.state.stopToastWindowPulse?.();
+      ReaderUIVerificationProbe.state.toastWindowReporter = undefined;
     };
   }
 
   static sourceImportToastPublishedAt(durationMs: number): number | undefined {
-    if (!ReaderUIVerificationProbe.enabled() || ReaderUIVerificationProbe.publicFixture !== SOURCE_IMPORT_TOAST_FIXTURE ||
+    if (!ReaderUIVerificationProbe.enabled() || ReaderUIVerificationProbe.state.publicFixture !== SOURCE_IMPORT_TOAST_FIXTURE ||
       durationMs !== SOURCE_IMPORT_TOAST_MS) return undefined;
     try {
       return systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, false);
@@ -74,25 +77,25 @@ export class ReaderUIVerificationProbe {
   /** Extra real window checkpoints, bounded by the original toast lifetime. */
   static sampleSourceImportToastWindow(publishedAt: number, durationMs: number, windowId: number, windowRevision: number,
     isCurrent: () => boolean): (() => void) | undefined {
-    const report = ReaderUIVerificationProbe.toastWindowReporter;
+    const report = ReaderUIVerificationProbe.state.toastWindowReporter;
     const now = ReaderUIVerificationProbe.sourceImportToastPublishedAt(durationMs);
     if (report === undefined || now === undefined || !Number.isFinite(publishedAt) || publishedAt > now ||
       publishedAt < 0 || now - publishedAt >= durationMs || !Number.isSafeInteger(windowId) || windowId <= 0 ||
       !Number.isSafeInteger(windowRevision) || windowRevision < 0) return undefined;
-    ReaderUIVerificationProbe.stopToastWindowPulse?.();
+    ReaderUIVerificationProbe.state.stopToastWindowPulse?.();
     let timer = -1;
     let samples = 0;
     const stop = (): void => {
       if (timer >= 0) clearTimeout(timer);
       timer = -1;
-      if (ReaderUIVerificationProbe.stopToastWindowPulse === stop) ReaderUIVerificationProbe.stopToastWindowPulse = undefined;
+      if (ReaderUIVerificationProbe.state.stopToastWindowPulse === stop) ReaderUIVerificationProbe.state.stopToastWindowPulse = undefined;
     };
-    ReaderUIVerificationProbe.stopToastWindowPulse = stop;
+    ReaderUIVerificationProbe.state.stopToastWindowPulse = stop;
     const tick = (): void => {
       timer = -1;
       try {
         const at = ReaderUIVerificationProbe.sourceImportToastPublishedAt(durationMs);
-        if (ReaderUIVerificationProbe.stopToastWindowPulse !== stop || ReaderUIVerificationProbe.toastWindowReporter !== report ||
+        if (ReaderUIVerificationProbe.state.stopToastWindowPulse !== stop || ReaderUIVerificationProbe.state.toastWindowReporter !== report ||
           at === undefined || at < publishedAt || at - publishedAt >= durationMs ||
           AppStorage.get<number>('readerWindowMetricsRevision') !== windowRevision || !isCurrent()) {
           stop();
@@ -115,21 +118,21 @@ export class ReaderUIVerificationProbe {
   }
 
   static nextIdentity(prefix: string): string {
-    return prefix + '-' + (++ReaderUIVerificationProbe.localId).toString();
+    return prefix + '-' + (++ReaderUIVerificationProbe.state.localId).toString();
   }
 
   static emit(kind: string, channel: ReaderUIVerificationChannel, payload: Object): void {
     if (!ReaderUIVerificationProbe.enabled()) return;
     try {
-      if (ReaderUIVerificationProbe.instanceId.length === 0) {
-        ReaderUIVerificationProbe.instanceId = util.generateRandomUUID();
+      if (ReaderUIVerificationProbe.state.instanceId.length === 0) {
+        ReaderUIVerificationProbe.state.instanceId = util.generateRandomUUID();
       }
-      const eventSeq = ++ReaderUIVerificationProbe.eventSeq;
-      if (kind !== 'window-stable') ReaderUIVerificationProbe.semanticSeq = eventSeq;
+      const eventSeq = ++ReaderUIVerificationProbe.state.eventSeq;
+      if (kind !== 'window-stable') ReaderUIVerificationProbe.state.semanticSeq = eventSeq;
       const event: ReaderUIVerificationEvent = {
-        instanceId: ReaderUIVerificationProbe.instanceId,
+        instanceId: ReaderUIVerificationProbe.state.instanceId,
         eventSeq: eventSeq,
-        semanticSeq: ReaderUIVerificationProbe.semanticSeq,
+        semanticSeq: ReaderUIVerificationProbe.state.semanticSeq,
         deviceMonoMs: systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, false),
         windowRevision: AppStorage.get<number>('readerWindowMetricsRevision') ?? 0,
         kind: kind,
@@ -142,7 +145,7 @@ export class ReaderUIVerificationProbe {
       const chunkSize = 450;
       const count = Math.ceil(record.length / chunkSize);
       for (let index = 0; index < count; index++) {
-        const marker = ReaderUIVerificationProbe.instanceId + '/' + eventSeq.toString() + '/' +
+        const marker = ReaderUIVerificationProbe.state.instanceId + '/' + eventSeq.toString() + '/' +
           index.toString() + '/' + count.toString() + ' ';
         const chunk = record.slice(index * chunkSize, (index + 1) * chunkSize);
         hilog.info(0x5244, 'ReaderUIContract', 'RUI1 %{public}s%{public}s', marker, chunk);

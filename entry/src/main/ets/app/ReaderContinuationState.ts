@@ -49,33 +49,37 @@ export function parseReaderContinuationPayload(raw: unknown): ReaderContinuation
   };
 }
 
+class ReaderContinuationStore {
+  active: ReaderContinuationPayload | undefined = undefined;
+  incoming: ReaderContinuationPayload | undefined = undefined;
+  readonly listeners: Set<() => void> = new Set();
+}
+
 /** Pure continuation state owner bridging active reading context and EntryAbility.onContinue. */
 export class ReaderContinuationState {
-  private static active: ReaderContinuationPayload | undefined = undefined;
-  private static incoming: ReaderContinuationPayload | undefined = undefined;
-  private static listeners: Set<() => void> = new Set();
+  private static readonly store: ReaderContinuationStore = new ReaderContinuationStore();
 
   static setActive(payload: ReaderContinuationPayload | undefined): void {
-    ReaderContinuationState.active = payload;
+    ReaderContinuationState.store.active = payload;
   }
 
   static clear(): void {
-    ReaderContinuationState.active = undefined;
-    ReaderContinuationState.incoming = undefined;
+    ReaderContinuationState.store.active = undefined;
+    ReaderContinuationState.store.incoming = undefined;
   }
 
   static writeToWantParam(wantParam: Record<string, Object>): boolean {
-    if (ReaderContinuationState.active === undefined) return false;
-    wantParam[CONTINUATION_PARAM_KEY] = serializeReaderContinuationPayload(ReaderContinuationState.active);
+    if (ReaderContinuationState.store.active === undefined) return false;
+    wantParam[CONTINUATION_PARAM_KEY] = serializeReaderContinuationPayload(ReaderContinuationState.store.active);
     return true;
   }
 
   static stageFromWant(parameters?: Record<string, Object> | undefined): boolean {
     const payload = parseReaderContinuationPayload(parameters?.[CONTINUATION_PARAM_KEY]);
     if (payload === undefined) return false;
-    ReaderContinuationState.incoming = payload;
-    for (const listener of Array.from(ReaderContinuationState.listeners)) {
-      if (!ReaderContinuationState.listeners.has(listener)) continue;
+    ReaderContinuationState.store.incoming = payload;
+    for (const listener of Array.from(ReaderContinuationState.store.listeners)) {
+      if (!ReaderContinuationState.store.listeners.has(listener)) continue;
       try {
         listener();
       } catch (_) { /* Continuation observer failures stay isolated. */ }
@@ -84,19 +88,19 @@ export class ReaderContinuationState {
   }
 
   static peekIncoming(): ReaderContinuationPayload | undefined {
-    return ReaderContinuationState.incoming;
+    return ReaderContinuationState.store.incoming;
   }
 
   static consumeIncoming(): ReaderContinuationPayload | undefined {
-    const payload = ReaderContinuationState.incoming;
-    ReaderContinuationState.incoming = undefined;
+    const payload = ReaderContinuationState.store.incoming;
+    ReaderContinuationState.store.incoming = undefined;
     return payload;
   }
 
   static subscribeIncoming(listener: () => void): () => void {
-    ReaderContinuationState.listeners.add(listener);
+    ReaderContinuationState.store.listeners.add(listener);
     return (): void => {
-      ReaderContinuationState.listeners.delete(listener);
+      ReaderContinuationState.store.listeners.delete(listener);
     };
   }
 }

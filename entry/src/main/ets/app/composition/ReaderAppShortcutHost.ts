@@ -15,17 +15,21 @@ export function parseReaderShortcutAction(
   return undefined;
 }
 
+class ReaderAppShortcutState {
+  pendingAction: ReaderShortcutAction | undefined = undefined;
+  readonly listeners: Set<() => void> = new Set();
+}
+
 /** Transient launcher shortcut queue; UI/composition consumes and acknowledges the latest pending action. */
 export class ReaderAppShortcutHost {
-  private static pendingAction: ReaderShortcutAction | undefined = undefined;
-  private static listeners: Set<() => void> = new Set();
+  private static readonly state: ReaderAppShortcutState = new ReaderAppShortcutState();
 
   static receive(want: Want | undefined): void {
     const action = parseReaderShortcutAction(want?.parameters);
     if (action === undefined) return;
-    ReaderAppShortcutHost.pendingAction = action;
-    for (const listener of Array.from(ReaderAppShortcutHost.listeners)) {
-      if (!ReaderAppShortcutHost.listeners.has(listener)) continue;
+    ReaderAppShortcutHost.state.pendingAction = action;
+    for (const listener of Array.from(ReaderAppShortcutHost.state.listeners)) {
+      if (!ReaderAppShortcutHost.state.listeners.has(listener)) continue;
       try {
         listener();
       } catch (_) { /* Shortcut observer failures stay isolated. */ }
@@ -33,23 +37,23 @@ export class ReaderAppShortcutHost {
   }
 
   static peek(): ReaderShortcutAction | undefined {
-    return ReaderAppShortcutHost.pendingAction;
+    return ReaderAppShortcutHost.state.pendingAction;
   }
 
   static consume(): ReaderShortcutAction | undefined {
-    const action = ReaderAppShortcutHost.pendingAction;
-    ReaderAppShortcutHost.pendingAction = undefined;
+    const action = ReaderAppShortcutHost.state.pendingAction;
+    ReaderAppShortcutHost.state.pendingAction = undefined;
     return action;
   }
 
   static subscribe(listener: () => void): () => void {
-    ReaderAppShortcutHost.listeners.add(listener);
+    ReaderAppShortcutHost.state.listeners.add(listener);
     return (): void => {
-      ReaderAppShortcutHost.listeners.delete(listener);
+      ReaderAppShortcutHost.state.listeners.delete(listener);
     };
   }
 
   static clear(): void {
-    ReaderAppShortcutHost.pendingAction = undefined;
+    ReaderAppShortcutHost.state.pendingAction = undefined;
   }
 }

@@ -1,4 +1,5 @@
 import { readerHostFilesDirectory } from '../common/diagnostics/ReaderPublicFixtureScope';
+import { AsyncSerialLane } from '../common/AsyncSerialLane';
 import { loadReaderFontChecked } from '../ui/platform/ReaderFontLoadHost';
 import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
@@ -13,12 +14,16 @@ import {
   normalizeReaderCustomFontDescriptor,
 } from '../features/reading/application/ReaderAppearanceState';
 
+class ReaderCustomFontHostState {
+  readonly fileLane: AsyncSerialLane = new AsyncSerialLane();
+  importSequence: number = 0;
+}
+
 /** App-private, validated custom-font import boundary. */
 export class ReaderCustomFontHost {
   private static readonly MaximumFontBytes = 32 * 1024 * 1024;
   private static readonly HashChunkBytes = 1024 * 1024;
-  private static fileTail: Promise<void> = Promise.resolve();
-  private static importSequence: number = 0;
+  private static readonly state: ReaderCustomFontHostState = new ReaderCustomFontHostState();
   private readonly context: common.UIAbilityContext;
 
   constructor(context: common.UIAbilityContext) {
@@ -46,8 +51,8 @@ export class ReaderCustomFontHost {
     const selectedSize = (await fileIo.stat(selectedUri)).size;
     this.requireFontSize(selectedSize);
     await this.ensureDirectory(this.fontDirectory());
-    ReaderCustomFontHost.importSequence += 1;
-    const temporaryPath = `${this.fontDirectory()}/.${Date.now()}-${ReaderCustomFontHost.importSequence}.font`;
+    ReaderCustomFontHost.state.importSequence += 1;
+    const temporaryPath = `${this.fontDirectory()}/.${Date.now()}-${ReaderCustomFontHost.state.importSequence}.font`;
     try {
       await this.stageBoundedFont(selectedUri, temporaryPath, selectedSize);
       await this.validateFontFile(temporaryPath);
@@ -94,13 +99,8 @@ export class ReaderCustomFontHost {
     });
   }
 
-  private async withFontFiles<T>(operation: () => Promise<T>): Promise<T> {
-    const prior = ReaderCustomFontHost.fileTail;
-    let release: (() => void) | undefined;
-    ReaderCustomFontHost.fileTail = new Promise<void>((resolve: () => void): void => { release = resolve; });
-    await prior;
-    try { return await operation(); }
-    finally { release?.(); }
+  private withFontFiles<T>(operation: () => Promise<T>): Promise<T> {
+    return ReaderCustomFontHost.state.fileLane.enqueue(operation);
   }
 
   async registerPersisted(_font: Font | undefined, descriptor: ReaderCustomFontDescriptor | undefined): Promise<boolean> {

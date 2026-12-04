@@ -58,16 +58,20 @@ const MAX_ATTEMPTS = 10;
 const MIN_ATTEMPT_GAP_MS = 20;
 const TAG = 'ReaderAppearancePixel';
 
+class AppearancePixelProbeState {
+  active: AppearancePixelRun | undefined = undefined;
+  reading: boolean = false;
+}
+
 /** Records narrow, window-local pixel strips only after an explicit debug opt-in. */
 export class ReaderAppearancePixelProbe {
-  private static active: AppearancePixelRun | undefined = undefined;
-  private static reading: boolean = false;
+  private static readonly state: AppearancePixelProbeState = new AppearancePixelProbeState();
 
-  static armed(): boolean { return ReaderAppearancePixelProbe.active !== undefined; }
+  static armed(): boolean { return ReaderAppearancePixelProbe.state.active !== undefined; }
 
   static arm(win: window.Window, stageGeneration: number, cacheDir: string,
     current: () => boolean): (() => void) | undefined {
-    if (ReaderAppearancePixelProbe.active !== undefined || ReaderAppearancePixelProbe.reading || !current()) return undefined;
+    if (ReaderAppearancePixelProbe.state.active !== undefined || ReaderAppearancePixelProbe.state.reading || !current()) return undefined;
     const props = win.getWindowProperties();
     if (!Number.isSafeInteger(props.id) || props.isPrivacyMode !== false ||
       props.windowRect.width <= 0 || props.windowRect.height <= 0) return undefined;
@@ -76,19 +80,19 @@ export class ReaderAppearancePixelProbe {
       stageGeneration: stageGeneration, cacheDir: cacheDir, current: current, timer: -1, closingTimer: -1,
       sealing: false, readingId: '', selectorId: '', generation: -1,
     };
-    ReaderAppearancePixelProbe.active = run;
+    ReaderAppearancePixelProbe.state.active = run;
     run.timer = setTimeout((): void => ReaderAppearancePixelProbe.retire(run, 'expired'), ARM_MS);
     hilog.info(0x5244, TAG, 'armed id=%{public}s window=%{public}d stage=%{public}d', run.id, run.windowId, stageGeneration);
     const id = run.id;
     return (): void => {
-      const active = ReaderAppearancePixelProbe.active;
+      const active = ReaderAppearancePixelProbe.state.active;
       if (active?.id === id) ReaderAppearancePixelProbe.retire(active, 'window-retired');
     };
   }
 
   static begin(windowId: number | undefined, readingId: string, selectorId: string, generation: number,
     opening: boolean, current: () => boolean): ((at: number, anchor?: ReaderAppearancePixelAnchor) => void) | undefined {
-    const run = ReaderAppearancePixelProbe.active;
+    const run = ReaderAppearancePixelProbe.state.active;
     if (run === undefined || windowId !== run.windowId || !ReaderAppearancePixelProbe.valid(run) || run.sealing || !current()) return undefined;
     if (opening) {
       if (run.open !== undefined) return undefined;
@@ -110,7 +114,7 @@ export class ReaderAppearancePixelProbe {
   }
 
   private static valid(run: AppearancePixelRun): boolean {
-    return ReaderAppearancePixelProbe.active === run && run.current();
+    return ReaderAppearancePixelProbe.state.active === run && run.current();
   }
 
   private static sameCapturableWindow(run: AppearancePixelRun): boolean {
@@ -120,10 +124,10 @@ export class ReaderAppearancePixelProbe {
   }
 
   private static retire(run: AppearancePixelRun, reason: string): void {
-    if (ReaderAppearancePixelProbe.active !== run) return;
+    if (ReaderAppearancePixelProbe.state.active !== run) return;
     clearTimeout(run.timer);
     clearTimeout(run.closingTimer);
-    ReaderAppearancePixelProbe.active = undefined;
+    ReaderAppearancePixelProbe.state.active = undefined;
     if (run.open !== undefined) run.open.samples.length = 0;
     if (run.close !== undefined) run.close.samples.length = 0;
     hilog.info(0x5244, TAG, 'finished id=%{public}s reason=%{public}s', run.id, reason);
@@ -145,12 +149,12 @@ export class ReaderAppearancePixelProbe {
       if (prior === undefined || observed.height > prior.height) run.anchor = observed;
     } else if (phase.opening) return;
     const anchor = run.anchor;
-    if (anchor === undefined || ReaderAppearancePixelProbe.reading || phase.attempts >= MAX_ATTEMPTS ||
+    if (anchor === undefined || ReaderAppearancePixelProbe.state.reading || phase.attempts >= MAX_ATTEMPTS ||
       relativeMs - phase.lastAttemptAtMs < MIN_ATTEMPT_GAP_MS) return;
     const region: image.Region = { x: anchor.x, y: anchor.y, size: { width: anchor.width, height: anchor.height } };
     phase.attempts += 1;
     phase.lastAttemptAtMs = relativeMs;
-    ReaderAppearancePixelProbe.reading = true;
+    ReaderAppearancePixelProbe.state.reading = true;
     void ReaderAppearancePixelProbe.readStrip(run, phase, callbackTimeNs, region);
   }
 
@@ -190,7 +194,7 @@ export class ReaderAppearancePixelProbe {
       phase.failures += 1;
     } finally {
       try { await snapshot?.release(); } catch (_) { /* Snapshot release is probe-frame teardown; the sample outcome is already recorded. */ }
-      ReaderAppearancePixelProbe.reading = false;
+      ReaderAppearancePixelProbe.state.reading = false;
     }
   }
 

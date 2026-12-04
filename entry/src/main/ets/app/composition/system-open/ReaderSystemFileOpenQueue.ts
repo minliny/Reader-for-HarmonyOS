@@ -12,9 +12,13 @@ export interface ReaderSystemFileOpenResult extends ReaderSystemFileOpenOutcome 
 
 interface PendingSystemFileOpen { id: number; uri: string; }
 
+class SystemFileOpenSequence {
+  next: number = 0;
+}
+
 /** A transient delivery queue, not a second bookshelf or durable import store. */
 export class ReaderSystemFileOpenQueue {
-  private static sequence: number = 0;
+  private static readonly sequence: SystemFileOpenSequence = new SystemFileOpenSequence();
   private pending: PendingSystemFileOpen[] = [];
   private result: ReaderSystemFileOpenResult | undefined = undefined;
   private listener: (() => void) | undefined = undefined;
@@ -31,7 +35,7 @@ export class ReaderSystemFileOpenQueue {
     if (this.pending.some((item: PendingSystemFileOpen): boolean => item.uri === uri)) return 'duplicate';
     // Includes the active item and a completed result waiting for a mounted UI.
     if (this.pending.length >= 10) return 'full';
-    this.pending.push({ id: ++ReaderSystemFileOpenQueue.sequence, uri });
+    this.pending.push({ id: ++ReaderSystemFileOpenQueue.sequence.next, uri });
     void this.drain();
     return 'accepted';
   }

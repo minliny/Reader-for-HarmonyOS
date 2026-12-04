@@ -24,27 +24,13 @@
       ]
     },
     "mutableStaticFiles": {
-      "count": 22,
+      "count": 8,
       "files": [
-        "app/ReaderAppearancePreferences.ts",
-        "app/ReaderContinuationState.ts",
-        "app/ReaderControlPlacementPreferences.ts",
-        "app/ReaderCustomFontHost.ts",
-        "app/ReaderNavigationAppearancePreferences.ts",
         "app/ReaderRuntimeOwner.ts",
-        "app/ReaderSmartGesturePreferences.ts",
         "app/ReaderStartupContentOwner.ts",
-        "app/ReaderThemeHost.ts",
-        "app/ReaderTtsPrivacyPreferences.ts",
-        "app/ReaderWindowCoordinator.ts",
-        "app/composition/ReaderAppShortcutHost.ts",
         "app/composition/ReaderLibraryAcquisitionBinding.ts",
         "app/composition/system-open/ReaderSystemFileOpenHost.ts",
-        "app/composition/system-open/ReaderSystemFileOpenQueue.ts",
-        "app/diagnostics/ReaderAppearancePixelProbe.ets",
-        "app/diagnostics/ReaderUIVerificationProbe.ts",
         "app/navigation/ReaderSystemFileOpenNavigationHost.ts",
-        "common/MangaBookPresentation.ts",
         "common/ReaderStartupTrace.ts",
         "entryability/EntryAbility.ets",
         "platform/interaction/HarmonySmartGestureHost.ets"

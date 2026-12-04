@@ -2,6 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
 import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
+import { AsyncSerialLane } from '../common/AsyncSerialLane';
 import {
   normalizeReaderNavigationPreferences, type ReaderNavigationPreferenceChange, type ReaderNavigationPreferences,
   type ReaderNavigationPreferencesSnapshot,
@@ -18,44 +19,48 @@ interface ReaderNavigationPreferenceWrite {
   snapshot?: ReaderNavigationPreferences;
 }
 
+class ReaderNavigationAppearanceState {
+  context: common.UIAbilityContext | undefined = undefined;
+  store: preferences.Preferences | undefined = undefined;
+  readonly pendingWrites: Map<string, ReaderNavigationPreferenceWrite> = new Map();
+  publishedDirectory: string | undefined = undefined;
+  generation: number = 0;
+  readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
+}
+
 /** Local visual preferences have their own domain and are never part of the
  * reading-theme snapshot, Core state or portable Host configuration. */
 export class ReaderNavigationAppearancePreferences {
-  private static context: common.UIAbilityContext | undefined;
-  private static store: preferences.Preferences | undefined;
-  private static pendingWrites: Map<string, ReaderNavigationPreferenceWrite> = new Map();
-  private static publishedDirectory: string | undefined;
-  private static generation: number = 0;
-  private static tail: Promise<void> = Promise.resolve();
+  private static readonly state: ReaderNavigationAppearanceState = new ReaderNavigationAppearanceState();
 
   static attach(context: common.UIAbilityContext): void {
-    const generation = ++this.generation;
-    this.context = context;
-    this.store = undefined;
-    AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, this.pendingWrites.has(context.filesDir));
-    if (this.publishedDirectory !== context.filesDir) this.publish(normalizeReaderNavigationPreferences(undefined));
+    const generation = ++ReaderNavigationAppearancePreferences.state.generation;
+    ReaderNavigationAppearancePreferences.state.context = context;
+    ReaderNavigationAppearancePreferences.state.store = undefined;
+    AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, ReaderNavigationAppearancePreferences.state.pendingWrites.has(context.filesDir));
+    if (ReaderNavigationAppearancePreferences.state.publishedDirectory !== context.filesDir) this.publish(normalizeReaderNavigationPreferences(undefined));
     void this.reload(generation).catch((): void => {});
   }
 
   static detach(): void {
-    this.generation += 1;
-    this.context = undefined;
-    this.store = undefined;
+    ReaderNavigationAppearancePreferences.state.generation += 1;
+    ReaderNavigationAppearancePreferences.state.context = undefined;
+    ReaderNavigationAppearancePreferences.state.store = undefined;
   }
 
   static async save(change: ReaderNavigationPreferenceChange): Promise<void> {
-    const generation = this.generation;
+    const generation = ReaderNavigationAppearancePreferences.state.generation;
     return this.serialized(async (): Promise<void> => {
       this.current(generation);
-      const directory = this.context!.filesDir;
-      if (this.pendingWrites.has(directory)) return;
-      this.pendingWrites.set(directory, { change: { ...change } });
+      const directory = ReaderNavigationAppearancePreferences.state.context!.filesDir;
+      if (ReaderNavigationAppearancePreferences.state.pendingWrites.has(directory)) return;
+      ReaderNavigationAppearancePreferences.state.pendingWrites.set(directory, { change: { ...change } });
       await this.apply(generation);
     });
   }
 
   static async retry(): Promise<void> {
-    const generation = this.generation;
+    const generation = ReaderNavigationAppearancePreferences.state.generation;
     return this.serialized(async (): Promise<void> => {
       this.current(generation);
       await this.apply(generation);
@@ -63,16 +68,16 @@ export class ReaderNavigationAppearancePreferences {
   }
 
   static resetDefaults(ownerCurrent: () => boolean): Promise<void> {
-    const generation = this.generation;
+    const generation = ReaderNavigationAppearancePreferences.state.generation;
     return this.serialized(async (): Promise<void> => {
       this.current(generation);
-      const directory = this.context!.filesDir;
+      const directory = ReaderNavigationAppearancePreferences.state.context!.filesDir;
       const store = await this.open(generation);
       if (!ownerCurrent()) throw new Error('NAVIGATION_PREFERENCES_RETIRED');
       const defaults = normalizeReaderNavigationPreferences(undefined);
       await store.put(SNAPSHOT_KEY, JSON.stringify(defaults));
       await store.flush();
-      this.pendingWrites.delete(directory);
+      ReaderNavigationAppearancePreferences.state.pendingWrites.delete(directory);
       this.current(generation);
       if (!ownerCurrent()) throw new Error('NAVIGATION_PREFERENCES_RETIRED');
       this.publish(defaults);
@@ -81,8 +86,8 @@ export class ReaderNavigationAppearancePreferences {
   }
 
   private static async apply(generation: number): Promise<void> {
-    const directory = this.context!.filesDir;
-    const pending = this.pendingWrites.get(directory);
+    const directory = ReaderNavigationAppearancePreferences.state.context!.filesDir;
+    const pending = ReaderNavigationAppearancePreferences.state.pendingWrites.get(directory);
     if (pending === undefined) return;
     let storePutDispatched = false;
     try {
@@ -99,15 +104,15 @@ export class ReaderNavigationAppearancePreferences {
       storePutDispatched = true;
       await store.put(SNAPSHOT_KEY, JSON.stringify(next));
       await store.flush();
-      this.pendingWrites.delete(directory);
+      ReaderNavigationAppearancePreferences.state.pendingWrites.delete(directory);
       this.current(generation);
       this.publish(next);
       AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, false);
     } catch (error) {
       if (!storePutDispatched) {
-        this.pendingWrites.delete(directory);
+        ReaderNavigationAppearancePreferences.state.pendingWrites.delete(directory);
       }
-      if (generation === this.generation) AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, storePutDispatched);
+      if (generation === ReaderNavigationAppearancePreferences.state.generation) AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, storePutDispatched);
       throw error;
     }
   }
@@ -115,7 +120,7 @@ export class ReaderNavigationAppearancePreferences {
   private static reload(generation: number): Promise<void> {
     return this.serialized(async (): Promise<void> => {
       this.current(generation);
-      const pending = this.pendingWrites.has(this.context!.filesDir);
+      const pending = ReaderNavigationAppearancePreferences.state.pendingWrites.has(ReaderNavigationAppearancePreferences.state.context!.filesDir);
       AppStorage.setOrCreate<boolean>(NAVIGATION_APPEARANCE_SAVE_PENDING_KEY, pending);
       if (pending) return; // The SDK cache may contain the original, unconfirmed put.
       const store = await this.open(generation);
@@ -136,26 +141,24 @@ export class ReaderNavigationAppearancePreferences {
 
   private static async open(generation: number): Promise<preferences.Preferences> {
     this.current(generation);
-    if (this.store !== undefined) return this.store;
-    const context = this.context!;
+    if (ReaderNavigationAppearancePreferences.state.store !== undefined) return ReaderNavigationAppearancePreferences.state.store;
+    const context = ReaderNavigationAppearancePreferences.state.context!;
     const store = await preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, PREFERENCES_NAME));
     this.current(generation);
-    this.store = store;
+    ReaderNavigationAppearancePreferences.state.store = store;
     return store;
   }
 
   private static current(generation: number): void {
-    if (generation !== this.generation || this.context === undefined) throw new Error('NAVIGATION_PREFERENCES_RETIRED');
+    if (generation !== ReaderNavigationAppearancePreferences.state.generation || ReaderNavigationAppearancePreferences.state.context === undefined) throw new Error('NAVIGATION_PREFERENCES_RETIRED');
   }
 
   private static publish(value: ReaderNavigationPreferences): void {
-    this.publishedDirectory = this.context?.filesDir;
+    ReaderNavigationAppearancePreferences.state.publishedDirectory = ReaderNavigationAppearancePreferences.state.context?.filesDir;
     AppStorage.setOrCreate<ReaderNavigationPreferences>(NAVIGATION_APPEARANCE_STORAGE_KEY, value);
   }
 
   private static serialized(operation: () => Promise<void>): Promise<void> {
-    const result = this.tail.then(operation);
-    this.tail = result.then((): void => {}, (): void => {});
-    return result;
+    return ReaderNavigationAppearancePreferences.state.ioLane.enqueue(operation);
   }
 }
