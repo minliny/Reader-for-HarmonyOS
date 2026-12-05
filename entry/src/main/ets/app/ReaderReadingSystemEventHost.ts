@@ -70,14 +70,14 @@ export class ReaderReadingSystemEventHost {
   setScreenLockHandler(handler: (locked: boolean) => void): void {
     if (this.disposed) return;
     this.screenLockHandler = handler;
-    void this.ensureScreenOffSubscription().then((): void => { void this.readScreenLock(); });
+    void this.ensureScreenOffSubscription().then((): void => { this.readScreenLock(); });
   }
 
-  private async readScreenLock(): Promise<void> {
+  private readScreenLock(): void {
     if (this.disposed || this.screenLockHandler === undefined) return;
     const revision = ++this.screenStateRevision;
     try {
-      const locked = await screenLock.isScreenLocked();
+      const locked = screenLock.isLocked();
       if (!this.disposed && revision === this.screenStateRevision) this.screenLockHandler?.(locked);
     } catch (_) { /* Screen events continue to provide lock state if the query is unavailable. */ }
   }
@@ -91,7 +91,7 @@ export class ReaderReadingSystemEventHost {
     } else if (event === support.COMMON_EVENT_SCREEN_UNLOCKED) {
       this.screenLockHandler?.(false);
     } else if (event === support.COMMON_EVENT_SCREEN_ON) {
-      void this.readScreenLock();
+      this.readScreenLock();
     }
   }
 

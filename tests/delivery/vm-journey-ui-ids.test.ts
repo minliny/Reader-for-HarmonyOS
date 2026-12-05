@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+const ETS_ROOT = path.join(ROOT, 'entry/src/main/ets');
+const CASES_PATH = path.join(ROOT, 'scripts/lib/vm-journey-cases.mjs');
+
+// Batch 4 (features/reading/) IDs that are not yet bound in ETS UI components.
+// Keep this allowlist explicit and shrink it as Batch 4 lands.
+const TODO_BATCH4_ALLOWLIST = new Set<string>([
+  'reader-control-module-directory',
+  'reader-control-module-autoPage',
+  'reader-auto-speed-slider',
+  'reader-auto-speed-current',
+  'reader-detail-primary-action',
+  'reader-detail-shelf-action:加入书架',
+  'reader-detail-shelf-action:移除书架',
+  'reader-detail-share-book',
+  'reader-detail-share-copy',
+  'reader-detail-share-file',
+]);
+
+const VERIFIED_DYNAMIC_PREFIXES: readonly string[] = [
+  'reader-control-entry-',
+  'reader-control-appearance-metric-step-',
+  'reader-control-appearance-metric-value-',
+  'reader-main-tab-',
+  'reader-source-batch-row:',
+  'reader-source-v9-import-origin-',
+];
+
+const VERIFIED_SYMBOL_BINDINGS = new Map<string, string>([
+  ['reader-session-launch-leading-icon', 'READER_LAUNCH_LEADING_ICON'],
+]);
+
+function collectTsEtsFiles(dir: string, out: string[] = []): string[] {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      collectTsEtsFiles(full, out);
+    } else if (entry.name.endsWith('.ts') || entry.name.endsWith('.ets')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function extractFixedJourneyIds(casesSource: string): string[] {
+  const ids = new Set<string>();
+  for (const m of casesSource.matchAll(/\bid\(\s*'([^']+)'\s*\)/g)) ids.add(m[1]);
+  for (const m of casesSource.matchAll(/\bid:\s*'([^']+)'/g)) ids.add(m[1]);
+  for (const m of casesSource.matchAll(/\bentry\(\s*'([^']+)'\s*\)/g)) ids.add(`reader-control-entry-${m[1]}`);
+  for (const m of casesSource.matchAll(/\bmoduleId\(\s*'([^']+)'\s*\)/g)) ids.add(`reader-control-module-${m[1]}`);
+  for (const m of casesSource.matchAll(/\benabled\(\s*'([^']+)'\s*\)/g)) ids.add(m[1]);
+  for (const m of casesSource.matchAll(/\btab\(\s*'([^']+)'\s*\)/g)) ids.add(`reader-main-tab-${m[1]}`);
+  for (const m of casesSource.matchAll(/\bstageMode\(\s*'([^']+)'\s*\)/g)) ids.add(`reader-reading-interaction-host-${m[1]}`);
+  for (const m of casesSource.matchAll(/\btransport\(\s*'([^']+)'\s*,\s*'([^']+)'/g)) {
+    ids.add(`reader-control-${m[1]}-transport-${m[2]}`);
+  }
+  return [...ids].sort();
+}
+
+function isUiBindingSource(filePath: string): boolean {
+  const rel = path.relative(ETS_ROOT, filePath).split(path.sep).join('/');
+  return !rel.startsWith('app/diagnostics/') &&
+    rel !== 'features/reading/ui/ReaderControlVerificationMotion.ets' &&
+    rel !== 'features/reading/ui/ReaderControlVerificationSession.ts' &&
+    rel !== 'ui/foundation/ReaderTransitionSignals.ets' &&
+    rel !== 'pages/AppReadingRouteSurface.ets';
+}
+
+function loadUiBindingContext(): {
+  uiText: string;
+  bookshelfScene: string;
+  optionGroup: string;
+} {
+  const uiText = collectTsEtsFiles(ETS_ROOT)
+    .filter(isUiBindingSource)
+    .map(file => fs.readFileSync(file, 'utf8'))
+    .join('\n');
+  const bookshelfScene = fs.readFileSync(path.join(ETS_ROOT, 'features/bookshelf/ui/BookshelfScene.ets'), 'utf8');
+  const optionGroup = fs.readFileSync(path.join(ETS_ROOT, 'ui/controls/ReaderOptionGroup.ets'), 'utf8');
+  return { uiText, bookshelfScene, optionGroup };
+}
+
+function hasUiIdBinding(
+  id: string,
+  ctx: { uiText: string; bookshelfScene: string; optionGroup: string },
+): boolean {
+  // ReaderOptionGroup builds `${this.idPrefix}-${choice.id}`, so callers must omit any trailing '-'.
+  if (id === 'reader-bookshelf-view-cover' || id === 'reader-bookshelf-view-list') {
+    const choice = id.slice('reader-bookshelf-view-'.length);
+    return new RegExp(`id:\\s*'${escapeRegExp(choice)}'`).test(ctx.bookshelfScene) &&
+      /idPrefix:\s*'reader-bookshelf-view'/.test(ctx.bookshelfScene) &&
+      ctx.optionGroup.includes('`${this.idPrefix}-${choice.id}`');
+  }
+  if (id === 'reader-bookshelf-filter-source-all' || id === 'reader-bookshelf-filter-source-local') {
+    const choice = id.slice('reader-bookshelf-filter-source-'.length);
+    return new RegExp(`id:\\s*'${escapeRegExp(choice)}'`).test(ctx.bookshelfScene) &&
+      /idPrefix:\s*`reader-bookshelf-filter-\$\{axis\}`/.test(ctx.bookshelfScene) &&
+      ctx.optionGroup.includes('`${this.idPrefix}-${choice.id}`');
+  }
+
+  if (new RegExp(`['"\`]${escapeRegExp(id)}['"\`]`).test(ctx.uiText)) {
+    return true;
+  }
+  const symbol = VERIFIED_SYMBOL_BINDINGS.get(id);
+  if (symbol !== undefined && new RegExp(`\\b${escapeRegExp(symbol)}\\b`).test(ctx.uiText)) {
+    return true;
+  }
+  return VERIFIED_DYNAMIC_PREFIXES.some(prefix => id.startsWith(prefix) && ctx.uiText.includes(prefix));
+}
+
+test('VM journey fixed UI IDs resolve to real ETS UI bindings (excluding Batch 4 allowlist)', () => {
+  const casesSource = fs.readFileSync(CASES_PATH, 'utf8');
+  const fixedIds = extractFixedJourneyIds(casesSource);
+  assert.ok(fixedIds.length > 0, 'Expected fixed UI IDs in vm-journey-cases.mjs');
+
+  const ctx = loadUiBindingContext();
+  const missing = fixedIds.filter(id => !TODO_BATCH4_ALLOWLIST.has(id) && !hasUiIdBinding(id, ctx));
+  assert.deepEqual(
+    missing,
+    [],
+    `Unbound VM journey UI IDs in entry/src/main/ets: ${missing.join(', ')}`,
+  );
+});
+
+test('TODO_BATCH4_ALLOWLIST contains only currently unbound IDs', () => {
+  const ctx = loadUiBindingContext();
+  const resolved = [...TODO_BATCH4_ALLOWLIST].filter(id => hasUiIdBinding(id, ctx));
+  assert.deepEqual(
+    resolved,
+    [],
+    `Remove resolved IDs from TODO_BATCH4_ALLOWLIST: ${resolved.join(', ')}`,
+  );
+});

@@ -123,7 +123,7 @@ export struct ReaderInlineSelect {
 
   @Builder
   private selectPanel(identity: string, hostOwnsNativeMaterial: boolean) {
-      ReaderSelectPanel({ hosting: 'popup', hostBottomVp: this.popupViewportHeight(),
+      ReaderSelectPanel({ hostBottomVp: this.popupViewportHeight(),
         hostOwnsNativeMaterial,
         value: this.value, options: this.options, selectedIndex: this.selectedIndex,
         variant: this.variant, controlWidth: this.controlWidth, reduceMotion: this.reduceMotion,
@@ -148,7 +148,7 @@ export struct ReaderInlineSelect {
         onToggle: (): void => this.toggle(),
       });
     }
-    .width(this.variant === 'default' ? 'auto' : this.controlWidth > 0 ? this.controlWidth : 'auto')
+    .width('auto')
     .constraintSize({ minHeight: 44 })
     .opacity(this.actionEnabled ? 1 : 0.4)
     .onAreaChange((_old: Area, area: Area): void => {

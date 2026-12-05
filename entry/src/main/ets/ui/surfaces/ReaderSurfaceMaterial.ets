@@ -82,21 +82,6 @@ export const READER_NO_SHADOW: ShadowOptions = {
 
 const materialCache: Map<string, uiMaterial.ImmersiveMaterial> = new Map<string, uiMaterial.ImmersiveMaterial>();
 
-function mapImmersiveStyle(style: ReaderImmersiveStyleName): uiMaterial.ImmersiveStyle {
-  switch (style) {
-    case 'ultraThin':
-      return uiMaterial.ImmersiveStyle.ULTRA_THIN;
-    case 'thin':
-      return uiMaterial.ImmersiveStyle.THIN;
-    case 'regular':
-      return uiMaterial.ImmersiveStyle.REGULAR;
-    case 'thick':
-      return uiMaterial.ImmersiveStyle.THICK;
-    case 'ultraThick':
-      return uiMaterial.ImmersiveStyle.ULTRA_THICK;
-  }
-}
-
 export function readerCustomSurfacePaint(
   role: ReaderSurfaceMaterialRole,
   preferences: ReaderNavigationPreferences,
@@ -153,17 +138,38 @@ function readerImmersiveMaterial(
   if (decision === undefined || !decision.native) {
     return undefined;
   }
-  const key = `${decision.style}:${applyShadow ? '1' : '0'}:${decision.interactive ? '1' : '0'}`;
-  let cached = materialCache.get(key);
-  if (cached === undefined) {
-    cached = new uiMaterial.ImmersiveMaterial({
-      style: mapImmersiveStyle(decision.style),
-      applyShadow,
-      interactive: decision.interactive,
-    });
-    materialCache.set(key, cached);
+  if (deviceInfo.apiAvailable('26.0.0')) {
+    const key = `${decision.style}:${applyShadow ? '1' : '0'}:${decision.interactive ? '1' : '0'}`;
+    let cached = materialCache.get(key);
+    if (cached === undefined) {
+      let immersiveStyle: uiMaterial.ImmersiveStyle;
+      switch (decision.style) {
+        case 'ultraThin':
+          immersiveStyle = uiMaterial.ImmersiveStyle.ULTRA_THIN;
+          break;
+        case 'thin':
+          immersiveStyle = uiMaterial.ImmersiveStyle.THIN;
+          break;
+        case 'regular':
+          immersiveStyle = uiMaterial.ImmersiveStyle.REGULAR;
+          break;
+        case 'thick':
+          immersiveStyle = uiMaterial.ImmersiveStyle.THICK;
+          break;
+        case 'ultraThick':
+          immersiveStyle = uiMaterial.ImmersiveStyle.ULTRA_THICK;
+          break;
+      }
+      cached = new uiMaterial.ImmersiveMaterial({
+        style: immersiveStyle,
+        applyShadow,
+        interactive: decision.interactive,
+      });
+      materialCache.set(key, cached);
+    }
+    return cached;
   }
-  return cached;
+  return undefined;
 }
 
 /** A fallback clears retained system material on API 26. Older SDKs have no dispatch entry. */

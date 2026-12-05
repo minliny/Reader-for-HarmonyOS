@@ -21,7 +21,6 @@ const contractEntries = [
   ['ReaderHeaderMetrics', 'entry/src/main/ets/ui/foundation/ReaderHeaderMetrics.ts'],
   ['ProductMotionTiming', 'entry/src/main/ets/ui/foundation/ProductMotionTiming.ts'],
   ['MotionTimeline', 'entry/src/main/ets/ui/foundation/MotionTimeline.ts'],
-  ['MotionPointTrack', 'entry/src/main/ets/ui/foundation/MotionPointTrack.ts'],
   ['ReaderCoreGatewayTypes', 'entry/src/main/ets/app/ReaderCoreGatewayTypes.ts'],
   ['ReaderWindowMetrics', 'entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts'],
   ['ReaderFontFamilies', 'entry/src/main/ets/ui/foundation/ReaderFontFamilies.ts'],

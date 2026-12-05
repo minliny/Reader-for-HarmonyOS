@@ -46,15 +46,6 @@ export class ReaderWindowPolicyOwner {
   accepts(): boolean { try { return this.current(); } catch (_error) { return false; } }
 }
 
-class ReaderWindowKeyboardOverride {
-  readonly owner: ReaderWindowPolicyOwner;
-  readonly win: window.Window;
-  readonly installEpoch: number;
-  constructor(owner: ReaderWindowPolicyOwner, win: window.Window, installEpoch: number) {
-    this.owner = owner; this.win = win; this.installEpoch = installEpoch;
-  }
-}
-
 /** Semantic reader-owned window behavior; raw Harmony enums stay in this host. */
 export class ReaderWindowPolicy {
   orientation: ReaderWindowOrientationPolicy;
@@ -192,8 +183,6 @@ class ReaderWindowCoordinatorState {
   desiredReaderWindowOwner: ReaderWindowPolicyOwner | undefined = undefined;
   // Capture lazily: install() precedes loadContent(), when UIContext may not exist.
   appKeyboardAvoidMode: KeyboardAvoidMode | undefined = undefined;
-  // Exactly one temporary TTS manager override, bound to its reader/window.
-  keyboardOverride: ReaderWindowKeyboardOverride | undefined = undefined;
   appliedPolicyRevision: number = -1;
   // A known unsupported step settles the policy without a complete native ACK.
   limitedPolicyRevision: number = -1;
@@ -222,13 +211,6 @@ export class ReaderWindowCoordinator {
       (desired: ReaderWindowChromeDesiredState<ReaderWindowChromeStyle>): void => {
         ReaderWindowCoordinator.requestChrome(new ReaderWindowChromeRequest(desired.owner, desired.style));
       });
-  static diagnosticWindowId(): number | null {
-    try {
-      return ReaderWindowCoordinator.state.mainWindow?.getWindowProperties().id ?? null;
-    } catch (_) {
-      return null;
-    }
-  }
 
   static async install(win: window.Window, configuration?: Configuration, appOrientation?: window.Orientation): Promise<boolean> {
     ReaderWindowCoordinator.detach();
@@ -303,7 +285,6 @@ export class ReaderWindowCoordinator {
       catch (_error) { /* A destroyed window has no surviving keyboard policy. */ }
     }
     ReaderWindowCoordinator.state.appKeyboardAvoidMode = undefined;
-    ReaderWindowCoordinator.state.keyboardOverride = undefined;
     ReaderWindowCoordinator.state.desiredReaderWindowOwner = undefined;
     if (win !== undefined && ReaderWindowCoordinator.state.windowSizeListener !== undefined) {
       try { win.off('windowSizeChange', ReaderWindowCoordinator.state.windowSizeListener); } catch (_error) { /* Teardown ignores detached window listener. */ }
@@ -451,26 +432,6 @@ export class ReaderWindowCoordinator {
     void restore.catch((_error: Error): void => {});
   }
 
-  /** TTS manager keeps its existing RESIZE behavior without restoring a stale
-   * native snapshot over a different reader. Closing the reader makes this
-   * override inactive; revealing the same retained owner admits it again. */
-  static acquireReaderKeyboardResize(): (() => void) | undefined {
-    const win = ReaderWindowCoordinator.state.mainWindow, owner = ReaderWindowCoordinator.state.desiredReaderWindowOwner;
-    if (win === undefined || owner === undefined || !owner.accepts() ||
-      ReaderWindowCoordinator.state.desiredWindowPolicyOwner !== 'reader') return undefined;
-    const request = new ReaderWindowKeyboardOverride(owner, win, ReaderWindowCoordinator.state.installEpoch);
-    ReaderWindowCoordinator.state.keyboardOverride = request;
-    ReaderWindowCoordinator.applyKeyboardAvoidance(win);
-    return (): void => {
-      if (ReaderWindowCoordinator.state.keyboardOverride !== request) return;
-      ReaderWindowCoordinator.state.keyboardOverride = undefined;
-      if (win !== ReaderWindowCoordinator.state.mainWindow || request.installEpoch !== ReaderWindowCoordinator.state.installEpoch ||
-        ReaderWindowCoordinator.state.desiredWindowPolicyOwner !== 'reader' ||
-        ReaderWindowCoordinator.state.desiredReaderWindowOwner !== owner || !owner.accepts()) return;
-      ReaderWindowCoordinator.applyKeyboardAvoidance(win);
-    };
-  }
-
   private static applyKeyboardAvoidance(win: window.Window): void {
     if (win !== ReaderWindowCoordinator.state.mainWindow) return;
     const reader = ReaderWindowCoordinator.state.desiredWindowPolicyOwner === 'reader';
@@ -478,10 +439,7 @@ export class ReaderWindowCoordinator {
     if (!reader && ReaderWindowCoordinator.state.appKeyboardAvoidMode === undefined) return;
     const context = win.getUIContext();
     ReaderWindowCoordinator.state.appKeyboardAvoidMode ??= context.getKeyboardAvoidMode();
-    const owner = ReaderWindowCoordinator.state.desiredReaderWindowOwner, temporary = ReaderWindowCoordinator.state.keyboardOverride;
-    const resize = reader && owner !== undefined && owner.accepts() && temporary !== undefined && temporary.owner === owner &&
-      temporary.win === win && temporary.installEpoch === ReaderWindowCoordinator.state.installEpoch;
-    const mode = resize ? KeyboardAvoidMode.RESIZE : reader &&
+    const mode = reader &&
       ReaderWindowCoordinator.state.desiredReaderWindowPolicy.keyboardAvoidance === 'local' ? KeyboardAvoidMode.NONE :
       ReaderWindowCoordinator.state.appKeyboardAvoidMode;
     if (context.getKeyboardAvoidMode() !== mode) context.setKeyboardAvoidMode(mode);

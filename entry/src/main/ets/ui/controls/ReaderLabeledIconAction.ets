@@ -1,4 +1,4 @@
-import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
+import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { ReaderLabeledIconActionSpecId, resolveReaderLabeledIconActionSpec } from './ReaderLabeledIconActionSpecs';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerAppColor } from '../foundation/ReaderAppColors';
@@ -22,10 +22,6 @@ class ReaderLabeledIconLabelModifier implements AttributeModifier<TextAttribute>
     if (text.fontFamily !== undefined) instance.fontFamily(text.fontFamily);
     if (text.fontWeight !== undefined) instance.fontWeight(text.fontWeight);
     instance.fontSize(text.fontSizeFp);
-    if (this.id === 'source-management-add') {
-      instance.minFontScale(1);
-      instance.maxFontScale(readerReadableFontScale(this.scale));
-    }
     instance.lineHeight(`${text.lineHeightFp ?? Math.round(text.fontSizeFp * 1.5)}fp`);
     instance.halfLeading(true);
     if (text.letterSpacingFp !== undefined) instance.letterSpacing(text.letterSpacingFp);
@@ -54,8 +50,6 @@ class ReaderLabeledIconRowModifier implements AttributeModifier<RowAttribute> {
     const spec = resolveReaderLabeledIconActionSpec(this.id);
     if (spec.naturalHeight) {
       instance.constraintSize({ minHeight: spec.rowHeight ?? 44 });
-    } else if (this.id === 'source-management-add') {
-      instance.height(readerScaledControlHeight(spec.rowHeight ?? 44, spec.text.lineHeightFp ?? 20, this.scale));
     } else if (spec.rowHeight !== undefined) instance.height(spec.rowHeight);
     instance.alignItems(VerticalAlign.Center);
     if (spec.rowWidth !== undefined) instance.width(spec.naturalHeight && typeof spec.rowWidth === 'number' ? spec.rowWidth * this.scale : spec.rowWidth);
@@ -110,8 +104,7 @@ class ReaderLabeledIconHitModifier implements AttributeModifier<ButtonAttribute>
   applyNormalAttribute(instance: ButtonAttribute): void {
     const spec = resolveReaderLabeledIconActionSpec(this.id);
     if (spec.naturalHeight) instance.constraintSize({ minHeight: 44 });
-    else instance.height(this.id === 'source-management-add' ?
-      readerScaledControlHeight(spec.rowHeight ?? 44, spec.text.lineHeightFp ?? 20, this.scale) : 44);
+    else instance.height(44);
     if (typeof spec.rowWidth === 'number') instance.width(spec.naturalHeight ? spec.rowWidth * this.scale : spec.rowWidth);
     if (spec.equalLayout && !spec.naturalHeight && !this.fillWidth) instance.layoutWeight(1);
     if (spec.surfaceOnHit) this.feedback().applyNormalAttribute(instance);
@@ -132,7 +125,7 @@ export struct ReaderLabeledIconAction {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerUiConfigurationRevision') private uiConfigurationRevision: number = 0;
   @Prop scheme: string = 'day';
-  @Prop specId: ReaderLabeledIconActionSpecId = 'detail-directory';
+  @Prop specId: ReaderLabeledIconActionSpecId = 'discover-apply';
   @Prop label: string = '';
   @Prop surfaceColor: string | undefined = undefined;
   @Prop fillWidth: boolean = false;

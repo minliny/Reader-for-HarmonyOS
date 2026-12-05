@@ -1,7 +1,6 @@
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { readerActionTouchRegion } from './ReaderActionAccessibility';
 import { ReaderIconButtonSpecId, resolveReaderIconButtonSpec } from './ReaderControlSpecs';
 
 type ReaderIconSelectionState = 'none' | 'active' | 'selected';
@@ -33,27 +32,7 @@ export struct ReaderIconButton {
   aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
 
   build() {
-    if (this.specId === 'form-primary-icon') {
-      this.formPrimaryButton();
-    } else {
-      this.iconStack();
-    }
-  }
-
-  @Builder
-  private formPrimaryButton() {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      this.iconPaint();
-    }.width(this.formPrimaryBoxSize()).height(this.formPrimaryBoxSize()).padding(0)
-      .backgroundColor(Color.Transparent).borderRadius(this.restingRadius())
-      .accessibilityRole(AccessibilityRoleType.BUTTON)
-      .accessibilityText(this.accessibilityLabel).accessibilitySelected(false)
-      .enabled(this.canAct())
-      .id(this.focusId)
-      .onFocus((): void => { if (this.mounted) this.onFocused(); })
-      .responseRegion(readerActionTouchRegion(this.formPrimaryBoxSize(), this.formPrimaryBoxSize()))
-      .onTouch((event: TouchEvent): void => this.observePress(event))
-      .onClick(this.actionHandler());
+    this.iconStack();
   }
 
   @Builder
@@ -125,17 +104,13 @@ export struct ReaderIconButton {
 
   private paintBoxSize(): number {
     const spec = resolveReaderIconButtonSpec(this.specId);
-    return this.specId === 'form-primary-icon' ? this.formPrimaryBoxSize() : spec.paintSize ?? spec.boxSize;
-  }
-  private formPrimaryBoxSize(): number {
-    return Math.max(resolveReaderIconButtonSpec(this.specId).boxSize, this.minimumTargetSize);
+    return spec.paintSize ?? spec.boxSize;
   }
   private effectiveScheme(): string { return this.scheme === 'day' || this.scheme === 'night' ? this.scheme : this.appThemeScheme; }
   private frameSurface(): ResourceColor {
     const spec = resolveReaderIconButtonSpec(this.specId);
     const fill = this.actionEnabled && this.selectionState !== 'none' ? spec.activeFill ?? spec.restingFill : spec.restingFill;
     if (fill !== undefined) return readerAppColor(fill, this.effectiveScheme());
-    if (this.specId === 'form-primary-icon') return readerAppColor('TOK_PRIMARY_DARK', this.effectiveScheme());
     if (this.specId !== 'reader-chapter-step') return Color.Transparent;
     return readerAppColor(this.actionEnabled ? 'TOK_READ_ELEVATED' : 'TOK_READ_DISABLED_BG', this.effectiveScheme());
   }

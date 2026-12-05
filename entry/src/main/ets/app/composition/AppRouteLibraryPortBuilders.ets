@@ -31,8 +31,8 @@ import type { ReaderSettingsJourney, ReaderSettingsJourneyPorts, ReaderSettingsJ
 import type { ReaderSourceJourney, ReaderSourceJourneyPorts, ReaderSourceJourneyScope } from './ReaderSourceJourney';
 import type { JsonImportPresentation } from './JsonImportPresentation';
 
-export class ReaderNavigationBackfillFrame extends FrameCallback {
-  private action: () => void;
+export class AppRouteFrameCallback extends FrameCallback {
+  private readonly action: () => void;
   constructor(action: () => void) { super(); this.action = action; }
   onFrame(_time: number): void { this.action(); }
   onIdle(_remaining: number): void {}

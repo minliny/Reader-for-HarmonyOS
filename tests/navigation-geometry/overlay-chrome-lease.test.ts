@@ -50,11 +50,11 @@ test('ReaderOverlayChromeStack enforces structured lease ids and stale-release i
 });
 
 test('ReaderOverlayChromeHelper and ReaderWindowCoordinator keep transparentSystemBars and requestAppChrome lease protection', () => {
-  const helper = fs.readFileSync(`${ETS_ROOT}/app/ReaderOverlayChromeHelper.ets`, 'utf8');
+  const helper = fs.readFileSync(`${ETS_ROOT}/ui/surfaces/ReaderOverlayChromeHelper.ets`, 'utf8');
   assert.match(
     helper,
-    /new ReaderWindowChromeStyle\([^)]*,\s*true\)/,
-    'readerAppScrimmedStatusChrome must enable transparentSystemBars = true consistently',
+    /transparentSystemBars:\s*true/,
+    'readerUiScrimmedStatusChrome must enable transparentSystemBars = true consistently',
   );
 
   const coordinator = fs.readFileSync(`${ETS_ROOT}/app/ReaderWindowCoordinator.ts`, 'utf8');

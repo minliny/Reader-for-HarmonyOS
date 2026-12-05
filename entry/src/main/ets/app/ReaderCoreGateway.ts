@@ -80,10 +80,6 @@ export class ReaderCoreGateway {
     return this.runtimeOwner.supportsCoreCapability?.('bookshelf.anchorPage.v1') === true;
   }
 
-  supportsShelfPages(): boolean {
-    return this.runtimeOwner.supportsCoreCapability?.('bookshelf.pageProjection.v1') === true;
-  }
-
   async loadContinueReading(isCurrent?: () => boolean): Promise<ShelfBook | undefined> {
     const state = await this.loadBookshelf({
       hasReadingProgress: true,
@@ -184,36 +180,6 @@ export class ReaderCoreGateway {
       await this.runtimeOwner.releaseLocalBookAsset(bookId);
     }
     return removed;
-  }
-
-  async removeBooks(targets: BookshelfRemoveTarget[], observation?: BookshelfRemovalObservation<BookshelfRemoveBatchReceipt>): Promise<BookshelfRemoveBatchReceipt> {
-    if (targets.length === 0) {
-      throw new Error('bookshelf.removeBatch requires at least one target');
-    }
-    const encoded: JsonObject[] = [];
-    for (const target of targets) {
-      this.assertNonBlankString(target.sourceId, 'sourceId');
-      this.assertNonBlankString(target.bookId, 'bookId');
-      encoded.push({ sourceId: target.sourceId, bookId: target.bookId });
-    }
-    observation?.dispatched();
-    let result: ReaderCoreResultEvent;
-    try {
-      result = await this.runtimeOwner.request('bookshelf.removeBatch', { targets: encoded });
-    } catch (error) {
-      if (isReaderCoreTransactionPendingError(error)) observation?.rejectedBeforeExecution();
-      throw error;
-    }
-    const receipt = this.qualifyBookBatchRemoval(targets, result.data);
-    observation?.confirmed(receipt);
-    const released = new Set<string>();
-    for (const target of targets) {
-      if (target.sourceId === 'local') {
-        released.add(target.bookId);
-      }
-    }
-    await this.releaseLocalBookAssets(Array.from(released));
-    return receipt;
   }
 
   /** The original Core ACK decoders are shared by legacy calls and exact

@@ -9,7 +9,7 @@ import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/B
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookAcquisitionChange, RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
 import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';
-import { readerPageInitialHeaderHeight } from '../../../ui/foundation/ReaderHeaderSpecs';
+import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
 import type { RemoteReadingEntryInput } from '../../reading/application/ReadingEntryHost';
@@ -54,7 +54,7 @@ export class LibrarySearchPresentation {
   readonly host: SearchHost;
   mode: LibrarySearchMode = 'idle';
   identity: number = 0;
-  headerBottom: number = readerPageInitialHeaderHeight('bookshelf');
+  headerBottom: number = APP_FLOATING_HEADER_BAR_HEIGHT + APP_FLOATING_HEADER_TOP_GAP;
   animateOnAppear: boolean = false;
   publicationRevision: number = 0;
   private shelfMore: ShelfMore | undefined;

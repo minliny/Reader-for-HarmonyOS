@@ -135,6 +135,9 @@ export class ReaderHostLocalBookAssets {
       }
       return [{ state: 'ready', input }];
     }
+    if (typeof canIUse === 'function' && !canIUse('SystemCapability.FileManagement.UserFileService')) {
+      throw new Error('Local book picker is unavailable');
+    }
     const options = new picker.DocumentSelectOptions();
     options.fileSuffixFilters = [
       READER_LOCAL_BOOK_PICKER_FILTER,

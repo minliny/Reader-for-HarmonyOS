@@ -1,5 +1,5 @@
 import { readerActionTouchRegion } from './ReaderActionAccessibility';
-import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
+import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { FrameCallback } from '@kit.ArkUI';
 import inputMethod from '@ohos.inputMethod';
@@ -16,30 +16,21 @@ import {
   TYPE_SEARCH_BOOK_PANEL_INPUT,
   TYPE_SEARCH_DIRECTORY_INPUT,
   TYPE_SEARCH_DIRECTORY_SHEET_INPUT,
-  TYPE_SEARCH_PASSIVE_HINT,
-  TYPE_SEARCH_READER_QUICK_INPUT,
-  TYPE_SEARCH_SOURCE_GROUP_INPUT,
-  TYPE_SEARCH_SOURCE_INPUT,
 } from '../foundation/ReaderTypography';
 import {
   TOK_BORDER_W,
 } from '../foundation/ReaderTokens';
 import { readerCompactSearchHeight, readerSearchControlHeight, readerSearchControlVisualHeight,
   SEARCH_BOOK_PANEL_ICON_SIZE, SEARCH_CAPSULE_HEIGHT, SEARCH_CAPSULE_HORIZONTAL_INSET, SEARCH_CAPSULE_ICON_GAP,
-  SEARCH_CONTROL_CLEAR_ICON_SIZE, SEARCH_CONTROL_CLEAR_SLOT,
-  SEARCH_CONTROL_COMPACT_CLEAR_END_INSET, SEARCH_CONTROL_COMPACT_CLEAR_SLOT,
+  SEARCH_CONTROL_CLEAR_ICON_SIZE, SEARCH_CONTROL_COMPACT_CLEAR_END_INSET, SEARCH_CONTROL_COMPACT_CLEAR_SLOT,
   SEARCH_CONTROL_MIN_TARGET, SEARCH_SHEET_CLEAR_ICON_SIZE, SEARCH_SHEET_CLEAR_SLOT,
   SEARCH_SHEET_FIELD_HEIGHT } from '../foundation/ReaderSearchControlGeometry';
-import { SOURCE_GROUP_SELECT_ARROW_TARGET, SOURCE_GROUP_SELECT_TEXT_INSET } from '../foundation/ReaderSelectGeometry';
 
 export type ReaderSearchFieldVariant =
   | 'bookPanel'
-  | 'pageForm'
-  | 'sourceManagement'
-  | 'sourceGroup'
   | 'readerDirectory';
 
-export type ReaderSearchFieldMode = 'submit' | 'live' | 'passive';
+export type ReaderSearchFieldMode = 'submit' | 'live';
 
 export type ReaderSearchEditorEvent = 'focus' | 'edit' | 'selection' | 'unmounted' | 'clear';
 
@@ -83,9 +74,6 @@ class ReaderSearchInputTarget implements AttributeModifier<TextInputAttribute> {
     instance.responseRegion(readerActionTouchRegion('100%', this.height));
     instance.minFontScale(1);
     instance.maxFontScale(this.fontScale);
-    // The system picker can return focus to the source query without a user tap.
-    // Only an explicit editing action may show the keyboard for this field.
-    if (this.variant === 'sourceManagement' || this.variant === 'sourceGroup') instance.enableKeyboardOnFocus(false);
     if (this.variant === 'readerDirectory') {
       if (this.focusId.length > 0) {
         instance.id(this.focusId);
@@ -111,7 +99,6 @@ export struct ReaderSearchField {
   @StorageProp('readerWindowMetricsRevision') @Watch('editingGeometryChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
 
-  @Prop sourceV9Chrome: boolean = false;
   @Prop surfaceRole: '' | 'card' = '';
   @Prop variant: ReaderSearchFieldVariant = 'bookPanel';
   @Prop mode: ReaderSearchFieldMode = 'submit';
@@ -172,7 +159,7 @@ export struct ReaderSearchField {
     if (this.observeBookEditor !== undefined) this.observedBookLength = this.text.length;
     this.bindEditingTarget();
     const generation = ++this.focusGeneration;
-    if (!this.focusOnAppear || !this.isBookField() || this.mode === 'passive') return;
+    if (!this.focusOnAppear || !this.isBookField()) return;
     this.getUIContext().postFrameCallback(new ReaderSearchFocusFrame((): void => {
       if (!this.mounted || generation !== this.focusGeneration) return;
       // FocusController and TextInput own native keyboard/selection behavior.
@@ -213,7 +200,7 @@ export struct ReaderSearchField {
     const id = this.editingNativeId();
     this.editingTarget.mount(this.getUIContext(), this.editingHost,
       this.isBookField() ? this.bookInputController : this.directoryInputController,
-      (): boolean => this.mounted && this.mode !== 'passive' && id === this.editingNativeId() &&
+      (): boolean => this.mounted && id === this.editingNativeId() &&
         (this.variant !== 'readerDirectory' || this.directoryFocusId.length === 0 || this.directoryFocusAllowed) &&
         (this.editingCurrent?.() ?? true), (): number => this.inputHeight(), id);
   }
@@ -222,7 +209,7 @@ export struct ReaderSearchField {
 
 
   private directoryFocusEnabled(id: string): boolean {
-    return this.mounted && this.variant === 'readerDirectory' && this.mode !== 'passive' &&
+    return this.mounted && this.variant === 'readerDirectory' &&
       this.directoryFocusAllowed && id.length > 0 && id === this.directoryFocusId && this.directoryFocusCurrent(id);
   }
 
@@ -378,25 +365,6 @@ export struct ReaderSearchField {
     }));
   }
 
-  private requestSourceManagementEditing(): void {
-    if (!this.mounted || (this.variant !== 'sourceManagement' && this.variant !== 'sourceGroup') || !this.directoryKeyboardOnFocus ||
-      this.editingCurrent?.() === false) return;
-    const generation = this.focusGeneration;
-    this.getUIContext().postFrameCallback(new ReaderSearchFocusFrame((): void => {
-      if (!this.mounted || generation !== this.focusGeneration || (this.variant !== 'sourceManagement' && this.variant !== 'sourceGroup') ||
-        !this.directoryKeyboardOnFocus || this.editingCurrent?.() === false) return;
-      try {
-        // Native focus precedes this frame. Request the IME once so a field
-        // that was already focused before the tap cannot leave the keyboard hidden.
-        void inputMethod.getController().showTextInput().catch((error: Error): void => {
-          if (DEBUG) hilog.warn(0x5244, 'Reader', 'Source search keyboard: %{private}s', error.message);
-        });
-      } catch (error) {
-        if (DEBUG) hilog.warn(0x5244, 'Reader', 'Source search keyboard: %{private}s', (error as Error).message);
-      }
-    }));
-  }
-
   private queueDirectoryFocus(explicitEditing: boolean = false): void {
     const id = this.directoryFocusId, revision = this.directoryFocusRevision;
     if (!this.directoryFocusEnabled(id) || !this.directoryInputLoaded || this.directoryLayoutId !== id ||
@@ -441,7 +409,7 @@ export struct ReaderSearchField {
   }
 
   private bookEditorObservationCurrent(): boolean {
-    return this.observeBookEditor !== undefined && this.mounted && this.mode !== 'passive' &&
+    return this.observeBookEditor !== undefined && this.mounted &&
       (this.editingCurrent?.() ?? true);
   }
 
@@ -460,13 +428,13 @@ export struct ReaderSearchField {
 
   private revealBookInputCaret(): void {
     if (!this.mounted || !this.bookInputFocused || !this.isBookField() ||
-      this.mode === 'passive' || this.bookInputScrollPending) return;
+      this.bookInputScrollPending) return;
     this.bookInputScrollPending = true;
     const generation = ++this.bookInputScrollGeneration;
     this.getUIContext().postFrameCallback(new ReaderSearchFocusFrame((): void => {
       if (generation !== this.bookInputScrollGeneration) return;
       this.bookInputScrollPending = false;
-      if (!this.mounted || !this.bookInputFocused || !this.isBookField() || this.mode === 'passive') return;
+      if (!this.mounted || !this.bookInputFocused || !this.isBookField()) return;
       try {
         // Read after native editing/layout has settled. The controller index
         // includes the current IME preview; do not clamp it to committed text
@@ -494,11 +462,11 @@ export struct ReaderSearchField {
   }
 
   private changeText(value: string): void {
-    if (this.mounted && this.mode !== 'passive') this.onTextChange(value);
+    if (this.mounted) this.onTextChange(value);
   }
 
   private focusBookInput(): void {
-    if (!this.mounted || !this.isBookField() || this.mode === 'passive') return;
+    if (!this.mounted || !this.isBookField()) return;
     const generation = this.focusGeneration;
     this.getUIContext().postFrameCallback(new ReaderSearchFocusFrame((): void => {
       if (this.mounted && generation === this.focusGeneration && this.editingCurrent?.() !== false) {
@@ -518,9 +486,7 @@ export struct ReaderSearchField {
   }
 
   build() {
-    if (this.mode === 'passive') {
-      this.passiveField();
-    } else if (this.isBookField()) {
+    if (this.isBookField()) {
       this.fixedLineHeightField();
     } else {
       this.autoLineHeightField();
@@ -608,13 +574,10 @@ export struct ReaderSearchField {
   @Builder
   private autoLineHeightField(inputFocusId: string = this.directoryFocusId ?? '') {
     Row() {
-      if (this.variant !== 'sourceGroup') {
-        this.magnifier();
-      }
+      this.magnifier();
       TextInput({ placeholder: this.placeholder, text: this.text, controller: this.directoryInputController })
         .onClick((): void => {
-          if (this.variant === 'sourceManagement' || this.variant === 'sourceGroup') this.requestSourceManagementEditing();
-          else if (this.variant === 'readerDirectory') this.requestDirectoryEditing(inputFocusId);
+          if (this.variant === 'readerDirectory') this.requestDirectoryEditing(inputFocusId);
         })
         .onKeyPreIme((event: KeyEvent): boolean => this.onDirectoryInputKey(inputFocusId, event))
         .layoutWeight(1)
@@ -655,8 +618,8 @@ export struct ReaderSearchField {
     }
     .width('100%')
     .height(this.fieldHeight())
-    .padding({ left: this.horizontalPadding(), right: this.variant === 'sourceGroup' ? SOURCE_GROUP_SELECT_ARROW_TARGET :
-      (this.autoClearButtonVisible() ? SEARCH_CONTROL_COMPACT_CLEAR_END_INSET : this.horizontalPadding()) })
+    .padding({ left: this.horizontalPadding(),
+      right: this.autoClearButtonVisible() ? SEARCH_CONTROL_COMPACT_CLEAR_END_INSET : this.horizontalPadding() })
     .nativeFieldBackground()
     .border({ width: this.fieldBorderWidth(), color: this.fieldBorderColor() })
     .borderRadius(this.cornerRadius())
@@ -682,8 +645,7 @@ export struct ReaderSearchField {
         this.clearSlotWidth() / 2, this.clearSlotWidth() / 2, this.editingCurrent?.() !== false))
       .responseRegion({
         // The adjacent group chevron keeps its whole 44vp target.
-        x: this.clearSlotWidth() - SEARCH_CONTROL_MIN_TARGET +
-          (this.variant === 'sourceGroup' ? 0 : SEARCH_CONTROL_COMPACT_CLEAR_END_INSET),
+        x: this.clearSlotWidth() - SEARCH_CONTROL_MIN_TARGET + SEARCH_CONTROL_COMPACT_CLEAR_END_INSET,
         y: (this.clearSlotWidth() - SEARCH_CONTROL_MIN_TARGET) / 2,
         width: SEARCH_CONTROL_MIN_TARGET, height: SEARCH_CONTROL_MIN_TARGET,
       })
@@ -700,47 +662,15 @@ export struct ReaderSearchField {
       });
   }
 
-  @Builder
-  private passiveField() {
-    Row() {
-      this.magnifier();
-      Text(this.placeholder)
-        .layoutWeight(1)
-        .fontFamily(TYPE_SEARCH_PASSIVE_HINT.fontFamily)
-        .fontWeight(TYPE_SEARCH_PASSIVE_HINT.fontWeight)
-        .fontSize(TYPE_SEARCH_PASSIVE_HINT.fontSizeFp)
-        .lineHeight(readerLineHeightFp(TYPE_SEARCH_PASSIVE_HINT.lineHeightFp, TYPE_SEARCH_PASSIVE_HINT.fontSizeFp)).halfLeading(true)
-        .minFontScale(1).maxFontScale(this.directoryFontScale())
-        .fontColor(this.placeholderColor())
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis });
-    }
-    .width('100%')
-    .height(this.fieldHeight())
-    .padding({ left: this.horizontalPadding(), right: this.horizontalPadding() })
-    .nativeFieldBackground()
-    .border({ width: this.fieldBorderWidth(), color: this.fieldBorderColor() })
-    .borderRadius(this.cornerRadius())
-    .alignItems(VerticalAlign.Center)
-    .accessibilityText(this.resolvedAccessibilityLabel());
-  }
-
   private submit(): void {
-    if (!this.mounted || this.mode === 'passive' || !this.submitEnabled) {
+    if (!this.mounted || !this.submitEnabled) {
       return;
     }
     this.onSubmit();
   }
 
   private textStyle(): ReaderTextStyle {
-    if (this.variant === 'sourceGroup') return TYPE_SEARCH_SOURCE_GROUP_INPUT;
-    if (this.variant === 'sourceManagement' || this.variant === 'pageForm') {
-      return TYPE_SEARCH_SOURCE_INPUT;
-    }
-    if (this.variant === 'readerDirectory') {
-      return this.compactSheet ? TYPE_SEARCH_DIRECTORY_SHEET_INPUT : TYPE_SEARCH_DIRECTORY_INPUT;
-    }
-    return TYPE_SEARCH_READER_QUICK_INPUT;
+    return this.compactSheet ? TYPE_SEARCH_DIRECTORY_SHEET_INPUT : TYPE_SEARCH_DIRECTORY_INPUT;
   }
 
   private searchIcon(): Resource {
@@ -757,14 +687,7 @@ export struct ReaderSearchField {
 
   private fieldHeight(): number {
     if (this.variant === 'bookPanel') return readerSearchControlHeight(this.bookFontScale());
-    if (this.variant === 'sourceGroup') return this.sourceV9Chrome ?
-      Math.max(40, this.naturalFieldHeightVp) : Math.max(SEARCH_CONTROL_MIN_TARGET, this.naturalFieldHeightVp);
-    if (this.variant === 'sourceManagement' && !this.sourceV9Chrome) {
-      return readerScaledControlHeight(44, TYPE_SEARCH_SOURCE_INPUT.lineHeightFp ??
-        TYPE_SEARCH_SOURCE_INPUT.fontSizeFp * 1.5, this.directoryFontScale());
-    }
-    const baseHeight = this.variant === 'readerDirectory' && this.compactSheet ? SEARCH_SHEET_FIELD_HEIGHT :
-      this.formChrome() ? 40 : SEARCH_CAPSULE_HEIGHT;
+    const baseHeight = this.compactSheet ? SEARCH_SHEET_FIELD_HEIGHT : SEARCH_CAPSULE_HEIGHT;
     return Math.max(readerCompactSearchHeight(baseHeight,
       this.inputLineHeight(), this.directoryFontScale()),
       Number.isFinite(this.naturalFieldHeightVp) ? this.naturalFieldHeightVp : 0);
@@ -772,7 +695,6 @@ export struct ReaderSearchField {
 
   private inputHeight(): number {
     if (this.isBookField()) return readerSearchControlVisualHeight(this.bookFontScale());
-    if (this.variant === 'sourceGroup') return this.fieldHeight();
     if (this.variant === 'readerDirectory') {
       return Number.isFinite(this.naturalInputHeightVp) && this.naturalInputHeightVp > 0 ?
         this.naturalInputHeightVp : this.fieldHeight() - this.fieldBorderWidth() * 2;
@@ -790,55 +712,45 @@ export struct ReaderSearchField {
   }
 
   private clearSlotWidth(): number {
-    if (this.variant === 'sourceGroup') return SEARCH_CONTROL_CLEAR_SLOT;
-    return this.variant === 'readerDirectory' && this.compactSheet ? SEARCH_SHEET_CLEAR_SLOT : SEARCH_CONTROL_COMPACT_CLEAR_SLOT;
+    return this.compactSheet ? SEARCH_SHEET_CLEAR_SLOT : SEARCH_CONTROL_COMPACT_CLEAR_SLOT;
   }
 
   private clearIconSize(): number {
-    return this.variant === 'readerDirectory' && this.compactSheet ? SEARCH_SHEET_CLEAR_ICON_SIZE : SEARCH_CONTROL_CLEAR_ICON_SIZE;
-  }
-
-  private formChrome(): boolean {
-    return this.sourceV9Chrome || this.variant === 'pageForm';
+    return this.compactSheet ? SEARCH_SHEET_CLEAR_ICON_SIZE : SEARCH_CONTROL_CLEAR_ICON_SIZE;
   }
 
   private iconSize(): number {
     if (this.variant === 'bookPanel') return SEARCH_BOOK_PANEL_ICON_SIZE;
-    if (this.variant === 'readerDirectory' && this.compactSheet) return 13;
+    if (this.compactSheet) return 13;
     if (this.readingPalette) return 14;
-    return this.formChrome() || this.variant === 'sourceManagement' ? 16 : 15;
+    return 15;
   }
 
   private iconGap(): number {
-    if (this.variant === 'sourceGroup') return 0;
     if (this.readingPalette) return 6;
-    return this.formChrome() || this.variant === 'sourceManagement' ? 8 : SEARCH_CAPSULE_ICON_GAP;
+    return SEARCH_CAPSULE_ICON_GAP;
   }
 
   private horizontalPadding(): number {
-    if (this.variant === 'sourceGroup') return SOURCE_GROUP_SELECT_TEXT_INSET;
     return this.readingPalette ? 10 : SEARCH_CAPSULE_HORIZONTAL_INSET;
   }
 
   private fieldBackgroundColor(): string {
-    if (this.variant === 'sourceGroup') return 'transparent';
     if (this.surfaceRole === 'card') return readerAppColor('TOK_CARD_BG', this.effectiveScheme());
-    return readerAppColor(this.readingPalette ? 'app.surface.readerInput' :
-      this.formChrome() ? 'app.sourceUi.field' : 'TOK_SURFACE_FIELD', this.effectiveScheme());
+    return readerAppColor(this.readingPalette ? 'app.surface.readerInput' : 'TOK_SURFACE_FIELD', this.effectiveScheme());
   }
 
   private fieldBorderWidth(): number {
-    return this.variant === 'sourceGroup' ? 0 : TOK_BORDER_W;
+    return TOK_BORDER_W;
   }
 
   private fieldBorderColor(): string {
     if (this.surfaceRole === 'card') return readerAppColor('app.border.control', this.effectiveScheme());
-    return readerAppColor(this.readingPalette ? 'app.border.readerConfig' :
-      this.formChrome() ? 'TOK_LINE_STRONG' : 'TOK_LINE', this.effectiveScheme());
+    return readerAppColor(this.readingPalette ? 'app.border.readerConfig' : 'TOK_LINE', this.effectiveScheme());
   }
 
   private cornerRadius(): number {
-    return this.formChrome() ? 10 : this.fieldHeight() / 2;
+    return this.fieldHeight() / 2;
   }
 
   private effectiveScheme(): string {
@@ -862,15 +774,12 @@ export struct ReaderSearchField {
   }
 
   private autoClearButtonVisible(): boolean {
-    return this.mode !== 'passive' && this.text.length > 0;
+    return this.text.length > 0;
   }
 
   private resolvedClearAccessibilityLabel(): string {
     if (this.clearAccessibilityLabel.length > 0) return this.clearAccessibilityLabel;
     if (this.isBookField()) return '清空搜索内容';
-    if (this.variant === 'sourceManagement') return '清空书源搜索';
-    if (this.variant === 'sourceGroup') return '清空分组搜索';
-    if (this.variant === 'pageForm') return '清空搜索内容';
     return '清空章节搜索';
   }
 
