@@ -531,5 +531,37 @@ export const svgControlForegroundRecipes = [
     semanticRole: `reader selected auto page module ${scheme} on primary control surface`,
   })),
 ].map(recipe => ({ ...recipe, originType: 'theme-palette-derived' }));
+// These art families have no production consumer after the reader and library consolidations.
+// Keep the source recipes above for design provenance, and omit their generated app assets.
+const retiredSvgFamilies = new Set([
+  'book_detail_directory', 'bookshelf_filter', 'bookshelf_filter_active',
+  'bookshelf_grid', 'bookshelf_grid_outline', 'bookshelf_list',
+  'bookshelf_list_active', 'bookshelf_more', 'bookshelf_search',
+  'download_visual_check', 'download_visual_chevron', 'download_visual_empty',
+  'download_visual_filter', 'download_visual_sort_asc', 'download_visual_sort_desc',
+  'download_visual_trash_disabled', 'import_doc', 'import_info',
+  'import_select_system', 'import_success', 'import_summary',
+  'manga_directory_chevron_down_accent', 'manga_directory_sort_ascending', 'manga_directory_sort_descending',
+  'manga_sheet_check', 'manga_sheet_chevron_down', 'manga_sheet_chevron_right',
+  'manga_sheet_close', 'manga_sheet_horizontal', 'manga_sheet_horizontal_active',
+  'manga_sheet_locate', 'manga_sheet_moon', 'manga_sheet_moon_active',
+  'manga_sheet_sun', 'manga_sheet_sun_active', 'manga_sheet_vertical',
+  'manga_sheet_vertical_active', 'reader_auto_full_chevron_left', 'reader_auto_full_chevron_right',
+  'reader_auto_full_play', 'reader_chevron_down_primary', 'reader_control_header_chevron',
+  'reader_control_replace_add', 'reader_control_replace_delete', 'reader_control_replace_edit',
+  'reader_control_replace_export', 'reader_control_replace_import', 'reader_danger_trash',
+  'reader_directory_back', 'reader_directory_bottom', 'reader_directory_search',
+  'reader_directory_sort_ascending', 'reader_directory_sort_descending', 'reader_directory_top',
+  'reader_flip_cover', 'reader_flip_curl', 'reader_flip_none',
+  'reader_flip_scroll', 'reader_flip_slide', 'reader_image_unavailable',
+  'reader_tts_clock', 'reader_tts_make_engine_check', 'reader_tts_make_minus',
+  'reader_tts_make_pause', 'reader_tts_make_play', 'reader_tts_make_plus',
+  'reader_tts_make_stop', 'reader_tts_rate', 'reader_tts_system_engine',
+  'reader_tts_timer_cycle', 'search_empty', 'search_error',
+  'source_add', 'source_v9_cloud', 'source_v9_question',
+  'source_v9_upload', 'source_v9_wave', 'sync_scope_chevron',
+]);
+
 export const svgAssetRecipes = [...icons, ...exactExports, ...makeExports, ...makeSourceExports, ...appearanceMakeExports, ...adaptedExports, ...paperPrimitives, ...readerThemeSources, ...sourceManagementIcons, ...readerControlIcons, ...themeVariants, ...svgRadixSheetRecipes, ...svgDownloadLucideRecipes, ...svgMessageLucideRecipes, ...svgActionForegroundRecipes, ...svgControlForegroundRecipes, ...svgTtsSelectedCRecipes]
+  .filter(recipe => !retiredSvgFamilies.has(recipe.file.replace(/_theme_night$/, '')))
   .sort((left, right) => left.file.localeCompare(right.file));
