@@ -18,7 +18,7 @@ const options = registerHooks({ resolve(specifier, context, next) {
   if (specifier !== '@ohos.util') return next(specifier, context);
   return { url: 'data:text/javascript,export default {generateRandomUUID(){return "12345678-1234-4234-8123-123456789abc"}}', shortCircuit: true };
 } });
-const { RulesMutationOwner } = await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
+const { RulesManagementGateway, RulesMutationOwner } = await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
 options.deregister();
 
 function runtime(results: (method: string, params: JsonObject) => ReaderCoreResultEvent) {
@@ -92,4 +92,22 @@ test('a new runtime reads the latest Core receipt as history without claiming an
   assert.equal(state.original, undefined);
   assert.deepEqual(state.historical, { operationId: original['operationId'], method: 'dict-rule.put', applied: true });
   assert.equal(calls.length, 2);
+});
+
+test('saveDictRule rejects empty name or empty urlRule before dispatching mutation', async () => {
+  let requests = 0;
+  const port = {
+    supportsCoreCapability: () => true,
+    async request() {
+      requests += 1;
+      throw new Error('should not dispatch');
+    },
+  } as unknown as ReaderRuntimeRequestPort;
+  registerRuntimeRequestPort(() => port, (candidate) => candidate === port);
+  const gateway = new RulesManagementGateway(port as unknown as ReadingGatewayRuntime);
+  await assert.rejects(gateway.saveDictRule({ name: 'Dict', urlRule: '   ', showRule: '', enabled: true, sortNumber: 0 }),
+    /请填写词典名称和查询地址规则/);
+  await assert.rejects(gateway.saveDictRule({ name: '  ', urlRule: 'https://example.test', showRule: '', enabled: true, sortNumber: 0 }),
+    /请填写词典名称和查询地址规则/);
+  assert.equal(requests, 0);
 });

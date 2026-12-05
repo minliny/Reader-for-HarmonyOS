@@ -16,11 +16,10 @@ export interface SettingsSnapshot {
   autoCheckUpdate: boolean;
   tapBottomScrollTop: boolean;
   reduceMotion: boolean;
-  crashLog: boolean;
   developerMode: boolean;
   wideNavigationRail: boolean;
 }
-export type GeneralSettingsKey = 'autoCheckUpdate' | 'tapBottomScrollTop' | 'reduceMotion' | 'crashLog' |
+export type GeneralSettingsKey = 'autoCheckUpdate' | 'tapBottomScrollTop' | 'reduceMotion' |
   'developerMode' | 'wideNavigationRail';
 export interface SettingsOperationProjection {
   action: string;
@@ -29,13 +28,12 @@ export interface SettingsOperationProjection {
   canRetryAccepted?: boolean;
 }
 export function createDefaultSettingsSnapshot(): SettingsSnapshot {
-  return { autoCheckUpdate: true, tapBottomScrollTop: true, reduceMotion: false, crashLog: true, developerMode: false, wideNavigationRail: false };
+  return { autoCheckUpdate: true, tapBottomScrollTop: true, reduceMotion: false, developerMode: false, wideNavigationRail: false };
 }
 export function settingsAfterToggle(source: SettingsSnapshot, key: GeneralSettingsKey, value: boolean): SettingsSnapshot {
   return { autoCheckUpdate: key === 'autoCheckUpdate' ? value : source.autoCheckUpdate,
     tapBottomScrollTop: key === 'tapBottomScrollTop' ? value : source.tapBottomScrollTop,
     reduceMotion: key === 'reduceMotion' ? value : source.reduceMotion,
-    crashLog: key === 'crashLog' ? value : source.crashLog,
     developerMode: key === 'developerMode' ? value : source.developerMode,
     wideNavigationRail: key === 'wideNavigationRail' ? value : source.wideNavigationRail };
 }
@@ -48,65 +46,64 @@ class SettingsWriteState {
 
 /** The existing scoped Host preferences store is authoritative for platform choices. */
 export class SettingsGateway {
-  private static readonly lane: AsyncSerialLane = new AsyncSerialLane();
-  private static readonly listeners: Set<(snapshot: SettingsSnapshot) => void> = new Set();
-  private static readonly state: SettingsWriteState = new SettingsWriteState();
+  private readonly lane: AsyncSerialLane = new AsyncSerialLane();
+  private readonly listeners: Set<(snapshot: SettingsSnapshot) => void> = new Set();
+  private readonly state: SettingsWriteState = new SettingsWriteState();
   private readonly context: common.UIAbilityContext;
   constructor(context: common.UIAbilityContext) { this.context = context; }
-  current(): SettingsSnapshot | undefined { return SettingsGateway.state.accepted; }
-  pending(): boolean { return SettingsGateway.state.revision !== SettingsGateway.state.saved; }
+  current(): SettingsSnapshot | undefined { return this.state.accepted; }
+  pending(): boolean { return this.state.revision !== this.state.saved; }
   subscribe(listener: (snapshot: SettingsSnapshot) => void): () => void {
-    SettingsGateway.listeners.add(listener);
-    return (): void => { SettingsGateway.listeners.delete(listener); };
+    this.listeners.add(listener);
+    return (): void => { this.listeners.delete(listener); };
   }
   async load(current: () => boolean = (): boolean => true): Promise<SettingsSnapshot> {
     await ReaderThemeHost.prepareUserChange();
-    return SettingsGateway.lane.enqueue(async (): Promise<SettingsSnapshot> => {
+    return this.lane.enqueue(async (): Promise<SettingsSnapshot> => {
       this.admit(current);
       const accepted = this.current();
       if (this.pending() && accepted !== undefined) return accepted;
       const snapshot = await this.read(await this.store());
       this.admit(current);
-      SettingsGateway.state.accepted = snapshot;
+      this.state.accepted = snapshot;
       this.publish(snapshot);
       return snapshot;
     });
   }
   async set(key: GeneralSettingsKey, value: boolean, current: () => boolean, evidence: ReaderWriteEvidence): Promise<SettingsSnapshot> {
     await ReaderThemeHost.prepareUserChange();
-    return SettingsGateway.lane.enqueue(async (): Promise<SettingsSnapshot> => {
+    return this.lane.enqueue(async (): Promise<SettingsSnapshot> => {
       const store = await this.store();
       const previous = this.current() ?? await this.read(store);
       return this.save(store, settingsAfterToggle(previous, key, value), current, evidence);
     });
   }
   reset(current: () => boolean): Promise<SettingsSnapshot> {
-    return SettingsGateway.lane.enqueue(async (): Promise<SettingsSnapshot> =>
+    return this.lane.enqueue(async (): Promise<SettingsSnapshot> =>
       this.save(await this.store(), createDefaultSettingsSnapshot(), current));
   }
   async retry(current: () => boolean, evidence: ReaderWriteEvidence): Promise<SettingsSnapshot> {
     const accepted = this.current();
-    const revision = SettingsGateway.state.revision;
+    const revision = this.state.revision;
     if (!this.pending() || accepted === undefined) throw new Error('没有待确认的设置');
     await ReaderThemeHost.prepareUserChange();
-    return SettingsGateway.lane.enqueue(async (): Promise<SettingsSnapshot> =>
-      this.save(await this.store(), accepted, (): boolean => current() && revision === SettingsGateway.state.revision, evidence));
+    return this.lane.enqueue(async (): Promise<SettingsSnapshot> =>
+      this.save(await this.store(), accepted, (): boolean => current() && revision === this.state.revision, evidence));
   }
   private async save(store: preferences.Preferences, snapshot: SettingsSnapshot, current: () => boolean,
     evidence?: ReaderWriteEvidence): Promise<SettingsSnapshot> {
     this.admit(current);
-    if (SettingsGateway.state.revision >= Number.MAX_SAFE_INTEGER) throw new Error('设置版本已耗尽');
-    const revision = ++SettingsGateway.state.revision;
-    SettingsGateway.state.accepted = snapshot;
+    if (this.state.revision >= Number.MAX_SAFE_INTEGER) throw new Error('设置版本已耗尽');
+    const revision = ++this.state.revision;
+    this.state.accepted = snapshot;
     evidence?.dispatched();
     await store.put('autoCheckUpdate', snapshot.autoCheckUpdate);
     await store.put('tapBottomScrollTop', snapshot.tapBottomScrollTop);
     await store.put('reduceMotion', snapshot.reduceMotion);
-    await store.put('crashLog', snapshot.crashLog);
     await store.put('developerMode', snapshot.developerMode);
     await store.put('wideNavigationRail', snapshot.wideNavigationRail);
     await store.flush();
-    SettingsGateway.state.saved = revision;
+    this.state.saved = revision;
     evidence?.confirmed();
     this.publish(snapshot);
     return snapshot;
@@ -114,7 +111,7 @@ export class SettingsGateway {
   private async read(store: preferences.Preferences): Promise<SettingsSnapshot> {
     return { autoCheckUpdate: await this.readBoolean(store, 'autoCheckUpdate', true),
       tapBottomScrollTop: await this.readBoolean(store, 'tapBottomScrollTop', true),
-      reduceMotion: await this.readBoolean(store, 'reduceMotion', false), crashLog: await this.readBoolean(store, 'crashLog', true),
+      reduceMotion: await this.readBoolean(store, 'reduceMotion', false),
       developerMode: await this.readBoolean(store, 'developerMode', false),
       wideNavigationRail: await this.readBoolean(store, 'wideNavigationRail', false) };
   }
@@ -124,7 +121,7 @@ export class SettingsGateway {
     return value;
   }
   private publish(snapshot: SettingsSnapshot): void {
-    for (const listener of SettingsGateway.listeners) {
+    for (const listener of this.listeners) {
       try { listener(snapshot); } catch (_) { /* Listener failure does not change a flush result. */ }
     }
   }
@@ -149,7 +146,12 @@ export interface SettingsCacheCleanupSnapshot {
 }
 class CleanupOutcome extends Error {
   readonly confirmation: CommitConfirmationKind;
-  constructor(message: string, confirmation: CommitConfirmationKind) { super(message); this.confirmation = confirmation; }
+  readonly canContinueOriginal: boolean;
+  constructor(message: string, confirmation: CommitConfirmationKind, canContinueOriginal: boolean = false) {
+    super(message);
+    this.confirmation = confirmation;
+    this.canContinueOriginal = canContinueOriginal;
+  }
 }
 
 /** Reuses the Runtime storage owner and reads back any old cleanup receipt. */
@@ -170,55 +172,87 @@ export class SettingsCacheCleanup {
     this.owner = owner;
     this.legacy = new CacheClearOperationIntentStore(owner);
   }
-  run(clear: boolean, current: () => boolean, changed: (snapshot: SettingsCacheCleanupSnapshot) => void): Promise<SettingsCacheCleanupSnapshot> {
+  run(clear: boolean, current: () => boolean, changed: (snapshot: SettingsCacheCleanupSnapshot) => void,
+    continuing: boolean = false): Promise<SettingsCacheCleanupSnapshot> {
     if (this.active !== undefined) return this.active;
-    if (!current() || clear && this.snapshot.confirmation === 'unknown') return Promise.resolve(this.snapshot);
+    if (!current() || (clear && this.snapshot.confirmation === 'unknown')) return Promise.resolve(this.snapshot);
+    if (continuing && !this.snapshot.canContinueOriginal) return Promise.resolve(this.snapshot);
     const previous = this.snapshot;
     const generation = previous.operation.generation + 1;
-    this.snapshot = { busy: true, confirmation: previous.confirmation,
+    this.snapshot = { busy: true, confirmation: previous.confirmation, canContinueOriginal: previous.canContinueOriginal,
       operation: projectOperationFacts({ phase: clear ? 'loading' : 'refreshing', generation,
-        value: previous.operation.value, message: clear ? '正在清理文字缓存' : '正在核对原清理操作' }) };
+        value: previous.operation.value, message: clear ? '正在清理文字缓存' : continuing ? '正在继续原清理操作' : '正在核对原清理操作' }) };
     changed(this.snapshot);
-    this.active = this.perform(clear, current, previous, generation).finally((): void => { this.active = undefined; });
+    this.active = this.perform(clear, current, previous, generation, continuing).finally((): void => { this.active = undefined; });
     return this.active;
   }
   private async perform(clear: boolean, current: () => boolean, previous: SettingsCacheCleanupSnapshot,
-    generation: number): Promise<SettingsCacheCleanupSnapshot> {
+    generation: number, continuing: boolean): Promise<SettingsCacheCleanupSnapshot> {
     const evidence = new ReaderWriteEvidence();
     try {
-      const report = clear ? await this.clear(current, evidence) : await this.check(current);
-      if (report === undefined) { this.snapshot = previous; return this.snapshot; }
+      const outcome = clear ? await this.clear(current, evidence) : await this.check(current, continuing, evidence, previous);
+      if (outcome === 'idle') {
+        this.snapshot = { busy: false, operation: projectOperationFacts({ phase: 'idle', generation, value: previous.operation.value }) };
+        return this.snapshot;
+      }
+      if (outcome === undefined) { this.snapshot = previous; return this.snapshot; }
       BookCoverFailureCache.clear();
-      this.snapshot = { busy: false, confirmation: 'confirmed', operation: projectOperationFacts({ phase: 'succeeded',
-        generation, value: report, message: this.resultMessage(report) }) };
+      this.snapshot = { busy: false, confirmation: 'confirmed', canContinueOriginal: false, operation: projectOperationFacts({
+        phase: 'succeeded', generation, value: outcome, message: this.resultMessage(outcome) }) };
     } catch (error) {
-      const confirmation = error instanceof CleanupOutcome ? error.confirmation : clear ? evidence.confirmation() : previous.confirmation ?? 'unknown';
+      let confirmation: CommitConfirmationKind;
+      let canContinueOriginal: boolean;
+      if (error instanceof CleanupOutcome) {
+        confirmation = error.confirmation;
+        canContinueOriginal = error.canContinueOriginal;
+      } else if (clear || (continuing && previous.confirmation === 'undispatched')) {
+        confirmation = evidence.confirmation();
+        canContinueOriginal = confirmation === 'undispatched' || confirmation === 'unknown';
+      } else if (continuing && previous.confirmation === 'unknown') {
+        const entry = await this.owner.readSettingsTextCleanup().catch((): undefined => undefined);
+        confirmation = entry === undefined ? 'undispatched' : 'unknown';
+        canContinueOriginal = true;
+      } else {
+        confirmation = previous.confirmation ?? 'unknown';
+        canContinueOriginal = previous.canContinueOriginal ?? (confirmation === 'undispatched' || confirmation === 'unknown');
+      }
       const message = error instanceof Error ? error.message : '清理结果暂不可用';
-      this.snapshot = { busy: false, confirmation, operation: projectOperationFacts({
+      this.snapshot = { busy: false, confirmation, canContinueOriginal, operation: projectOperationFacts({
         phase: confirmation === 'unknown' ? 'pendingReconciliation' : confirmation === 'confirmed' ? 'refreshFailed' : 'failed',
         generation, value: previous.operation.value, message, canRetry: true }) };
     }
     return this.snapshot;
   }
   private async clear(current: () => boolean, evidence: ReaderWriteEvidence): Promise<SettingsCacheClearReport> {
-    if (await this.legacy.pending() !== undefined) throw new CleanupOutcome('历史清理结果尚待核对', 'unknown');
+    if (await this.legacy.pending() !== undefined) throw new CleanupOutcome('历史清理结果尚待核对', 'unknown', false);
     const previous = await this.owner.readSettingsTextCleanup();
-    if (previous?.phase === 'pending') throw new CleanupOutcome('原清理结果尚待核对', 'unknown');
-    if (previous !== undefined && previous.phase !== 'confirmed') throw new CleanupOutcome('正文清理结果仍待保存', 'confirmed');
+    if (previous?.phase === 'pending') throw new CleanupOutcome('原清理结果尚待核对', 'unknown', true);
+    if (previous !== undefined && previous.phase !== 'confirmed') throw new CleanupOutcome('正文清理结果仍待保存', 'confirmed', false);
     const result = await this.owner.clearTextRebuildableCache(evidence, current);
     return { scope: 'text', removedContentBytes: result.removedContentBytes, deletedBytes: result.deletedBytes,
       deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };
   }
-  private async check(current: () => boolean): Promise<SettingsCacheClearReport | undefined> {
+  private async check(current: () => boolean, continuing: boolean, evidence: ReaderWriteEvidence,
+    previous: SettingsCacheCleanupSnapshot): Promise<SettingsCacheClearReport | 'idle' | undefined> {
     if (await this.legacy.pending() !== undefined) {
       const receipt = await this.legacy.reconcile({ sourceId: 'cache', bookId: 'global-text' },
         (data: JsonObject): SettingsCacheClearReport => this.legacyReport(data), current);
       return receipt === undefined ? undefined : this.legacyReport(receipt.data);
     }
     const entry = await this.owner.readSettingsTextCleanup();
-    if (entry === undefined) return undefined;
+    if (continuing) {
+      if (entry?.phase === 'pending') {
+        const result = await this.owner.reconcileSettingsTextCleanup(current, true);
+        return result === undefined ? undefined : { scope: 'text', removedContentBytes: result.removedContentBytes,
+          deletedBytes: result.deletedBytes, deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };
+      }
+      if (previous.confirmation === 'undispatched') return this.clear(current, evidence);
+      if (entry === undefined) return 'idle';
+    }
+    if (previous.confirmation === 'undispatched' && (entry === undefined || entry.phase === 'confirmed')) return 'idle';
+    if (entry === undefined) return previous.operation.fact === 'idle' ? undefined : 'idle';
     if (entry.version !== 2 || entry.scope !== 'text' || entry.phase === 'pending')
-      throw new CleanupOutcome('原清理暂无可核对结果', 'unknown');
+      throw new CleanupOutcome('原清理暂无可核对结果', 'unknown', true);
     const result = entry.phase === 'confirmed' ? entry.result : await this.owner.reconcileSettingsTextCleanup(current);
     return result === undefined ? undefined : { scope: 'text', removedContentBytes: result.removedContentBytes,
       deletedBytes: result.deletedBytes, deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };

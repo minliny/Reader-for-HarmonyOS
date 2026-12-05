@@ -192,9 +192,9 @@ export class ReaderRuntimeDownloadsBridge {
     return this.getDownloadStorageGateway().readSettingsTextCleanup();
   }
 
-  reconcileSettingsTextCleanup(current: () => boolean): Promise<SharedDownloadCleanupResult | undefined> {
+  reconcileSettingsTextCleanup(current: () => boolean, continuePending?: boolean): Promise<SharedDownloadCleanupResult | undefined> {
     if (!this.ports.isCurrentReady()) throw new Error('READER_RUNTIME_NOT_READY');
-    return this.getDownloadStorageGateway().reconcileSettingsTextCleanup(current);
+    return this.getDownloadStorageGateway().reconcileSettingsTextCleanup(current, continuePending);
   }
 
   async configureDownloadStorage(limitMb: number, cleanupAfterDays: number): Promise<SharedDownloadStoragePolicyResult> {

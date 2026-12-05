@@ -3,19 +3,53 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+const testFiles = new Map<string, string>();
+(globalThis as Record<string, unknown>).__READER_DOWNLOAD_TEST_FS__ = testFiles;
+
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     const module = specifier === '@ohos.util' ?
-      'export default { generateRandomUUID: () => "12345678-1234-4234-8123-123456789abc" };' :
+      `export default {
+        generateRandomUUID: () => "12345678-1234-4234-8123-123456789abc",
+        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+      };` :
+      specifier === '@ohos.file.fs' ?
+      `const files = globalThis.__READER_DOWNLOAD_TEST_FS__;
+      export default {
+        OpenMode: { READ_ONLY: 0, READ_WRITE: 2 },
+        async readText(p) {
+          if (files.has(p)) return files.get(p);
+          const e = new Error('ENOENT'); e.code = 13900002; throw e;
+        },
+        async open() { return { fd: 1 }; },
+        async fsync() {},
+        async close() {},
+        AtomicFile: class {
+          constructor(p) { this.p = p; this.b = ''; }
+          startWrite() {
+            const self = this;
+            return { bytesWritten: 0, on() {}, end(raw, _enc, cb) {
+              self.b = String(raw);
+              this.bytesWritten = new globalThis.TextEncoder().encode(self.b).byteLength;
+              cb();
+            } };
+          }
+          finishWrite() { files.set(this.p, this.b); }
+          failWrite() {}
+        },
+      };` :
       specifier === '@kit.PerformanceAnalysisKit' ? 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };' :
       specifier.startsWith('@ohos.') || specifier.startsWith('@kit.') ? 'export default {};' : undefined;
     return module === undefined ? nextResolve(specifier, context) :
       { url: `data:text/javascript,${encodeURIComponent(module)}`, shortCircuit: true };
   },
 });
-const { DownloadCore } = await import('../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
-const { SharedDownloadCoordinator } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
+const { DownloadBookView, DownloadChapter, DownloadCore } = await import('../../entry/src/main/ets/features/downloads/application/DownloadCore.ts');
+const { SharedDownloadAdmissionError, SharedDownloadCoordinator } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
 const { SharedDownloadStorageGateway } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
+const {
+  resolveSharedDownloadActionCapabilities, sortDownloadBookViews,
+} = await import('../../entry/src/main/ets/features/downloads/presentation/SharedDownloadActionPolicy.ts');
 hooks.deregister();
 
 type Payload = Record<string, unknown>;
@@ -334,6 +368,136 @@ test('pause fences the active chapter through Core before draining, then settles
     assert.equal(coordinator.job(book.sourceId, book.bookId)?.completedChapters, 0);
   } finally {
     release();
+    await coordinator.close();
+  }
+});
+
+test('cold-start resume rejects undownloaded books and action policy gates controls and sorting', async () => {
+  const coldBook = new DownloadBookView({ ...book, title: 'Alpha', lastReadAt: 100, addedAt: 10 });
+  coldBook.ready = true;
+  coldBook.chapters = [new DownloadChapter(0, 'Ch 0', 'https://example.test/0', true, 'missing', false)];
+  const capsCold = resolveSharedDownloadActionCapabilities([coldBook], []);
+  assert.deepEqual(capsCold, { canDownload: true, canPause: false, canResume: false, canCancel: false, canDelete: false });
+
+  const pausedBook = new DownloadBookView({ ...book, bookId: 'paused-book', title: 'Beta', lastReadAt: 300, addedAt: 5 });
+  pausedBook.ready = true;
+  pausedBook.chapters = [new DownloadChapter(0, 'Ch 0', 'https://example.test/0', true, 'paused', false)];
+  const capsPaused = resolveSharedDownloadActionCapabilities([pausedBook], []);
+  assert.equal(capsPaused.canResume, true);
+  assert.equal(capsPaused.canCancel, true);
+  assert.equal(capsPaused.canPause, false);
+
+  const sorted = sortDownloadBookViews([coldBook, pausedBook], false);
+  assert.deepEqual(sorted.map(row => row.book.title), ['Beta', 'Alpha']);
+  assert.deepEqual(sortDownloadBookViews(sorted, true).map(row => row.book.title), ['Alpha', 'Beta']);
+
+  const runtime = {
+    async request(method: string) {
+      if (method === query) return { data: { head: null, receipt: null, canResumeOriginal: false } };
+      if (method === 'cache.book.status') {
+        return { data: { sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true, chapters: [
+          { chapterIndex: 0, title: 'Ch 0', url: 'https://example.test/0', navigable: true, state: 'missing', cachedBytes: 0 },
+        ] } };
+      }
+      if (method === 'cache.book.detail') {
+        return { data: { sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true,
+          book: { title: book.title, author: book.author },
+          chapters: [{ chapterIndex: 0, title: 'Ch 0', url: 'https://example.test/0', navigable: true }] } };
+      }
+      throw new Error(`unexpected request ${method}`);
+    },
+  };
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  try {
+    await assert.rejects(coordinator.operate('resume', { book }), (err: unknown) =>
+      err instanceof SharedDownloadAdmissionError && err.message === '没有可继续的下载任务');
+  } finally {
+    await coordinator.close();
+  }
+});
+
+test('delete removes completed job from work and text jobs use text content-validity fence', async () => {
+  testFiles.clear();
+  const validityCalls: string[] = [];
+  const events = new Map<string, { action: string; binding: Payload; data: Payload; phase: string }>();
+  let clearReceipt: { binding: Payload; phase: string; result: Payload } | undefined;
+  let chapterState = 'missing';
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: '/tmp/dl-test' }),
+    clearOfflineBookImages: async () => {},
+    captureReadingContentValidity() {
+      validityCalls.push('text');
+      return () => true;
+    },
+    captureMangaImageContentValidity() {
+      validityCalls.push('manga');
+      return () => true;
+    },
+    async request(method: string, params: Payload) {
+      if (method === 'cache.clear.operation.query') {
+        return { data: {
+          head: clearReceipt?.binding ?? null,
+          receipt: params.operationId !== undefined && clearReceipt?.binding.operationId === params.operationId ? clearReceipt : null,
+        } };
+      }
+      if (method === 'cache.clear.operation.settle') {
+        assert.ok(clearReceipt);
+        clearReceipt.phase = 'settled';
+        return { data: { binding: clearReceipt.binding, phase: 'settled', result: clearReceipt.result } };
+      }
+      if (method === 'cache.clear') {
+        const result = { scope: 'book', cacheEntriesRemoved: 0, chapterEntriesRemoved: 1, queueEntriesRemoved: 0, removedContentBytes: 12 };
+        clearReceipt = { binding: { operationId: params.operationId, sequence: params.sequence, payloadFingerprint: fingerprint }, phase: 'committed', result };
+        chapterState = 'missing';
+        return { data: result };
+      }
+      const key = String(params.chapterIndex ?? 'book');
+      const prior = events.get(key);
+      if (method === query) return { data: { head: prior?.binding ?? null, canResumeOriginal: false,
+        receipt: prior?.binding.operationId === params.operationId ? prior ?? null : null } };
+      if (method === settle) {
+        assert.ok(prior);
+        prior.phase = 'settled';
+        return { data: prior };
+      }
+      if (method === 'cache.book.status') {
+        return { data: { sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true, chapters: [
+          { chapterIndex: 0, title: 'Ch 0', url: 'https://example.test/0', navigable: true, state: chapterState, cachedBytes: chapterState === 'completed' ? 12 : 0 },
+        ] } };
+      }
+      let data: Payload = {};
+      let action = '';
+      if (method === 'cache.book.prefetch') {
+        action = 'prefetch';
+        data = { sourceId: book.sourceId, bookId: book.bookId, chapterRange: [0, 1],
+          materializations: [{ chapterIndex: 0, token: 'lease-0', hasImages: false }] };
+      } else if (method === 'cache.chapter.materialization.report') {
+        action = 'report';
+        chapterState = 'completed';
+        data = { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: 0, state: 'completed', retainedCachedBody: true };
+      } else throw new Error(`unexpected request ${method}`);
+      events.set(key, { action, binding: { operationId: params.operationId, sequence: params.sequence,
+        payloadFingerprint: fingerprint }, data, phase: 'committed' });
+      return { data };
+    },
+  };
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  try {
+    const done = new Promise<void>(resolve => {
+      const unbind = coordinator.subscribe(snapshot => {
+        if (snapshot.jobs[0]?.status === 'completed') { unbind(); resolve(); }
+      });
+    });
+    await coordinator.submit({
+      identity: { sourceId: book.sourceId, bookId: book.bookId }, contentKind: 'text', acquisitionMode: 'offline',
+      detailUrl: book.bookId, tocUrl: '', book, continuationVariables: [], hostRequirements: [],
+      entries: [{ index: 0, title: 'Ch 0', url: 'https://example.test/0', navigable: true }],
+    });
+    await done;
+    assert.equal(validityCalls[0], 'text');
+    await coordinator.operate('delete', { book });
+    assert.equal(coordinator.job(book.sourceId, book.bookId), undefined);
+  } finally {
     await coordinator.close();
   }
 });

@@ -173,3 +173,101 @@ test('returning to the retained query keeps the grouped order and yields the sel
     .map(row => row.key), view.shownKeys);
   host.close();
 });
+
+test('empty exhausted retry resets cursors and refreshSources rebuilds cursors with latest sources', async () => {
+  let activeSources = coreSources.slice(0, 1);
+  let calls = 0;
+  const queriedSources: string[] = [];
+  const core: SearchCore = {
+    supportsCoreCapability: name => name === 'book.search.page-receipt.v1',
+    request: async (method, params) => {
+      if (method === 'source.list') return { data: { sources: activeSources } } as never;
+      if (method === 'bookshelf.list') return { data: { books: [] } } as never;
+      if (method === 'search.history.list') return { data: { keywords: [], count: 0 } } as never;
+      if (method === 'search.history.add') return { data: {} } as never;
+      if (method === 'book.search') {
+        calls += 1;
+        queriedSources.push(String(params.sourceId));
+        const page = Number(params.page);
+        const hex = page.toString(16).padStart(64, '0');
+        const source = params.sourceId === alternate.sourceId ? alternate : primary;
+        const receipt = { sourceId: source.sourceId, sourceVersion: source.sourceVersion,
+          query: params.keyword, requestedPage: page, requestFingerprint: hex, responseFingerprint: hex, candidateFingerprint: hex,
+          state: 'end' };
+        return { data: { ...source, books: calls >= 2 && params.sourceId === alternate.sourceId ? alternate.books : [], pageReceipt: receipt } } as never;
+      }
+      throw new Error(`unexpected RPC ${method}`);
+    },
+  };
+  const host = new SearchHost(() => core, () => true, () => {});
+  host.open();
+  host.search('Fixture novel');
+  await waitFor(() => host.presentation().kind === 'empty' && !host.observeWriteLease().active);
+  assert.deepEqual(queriedSources, [primary.sourceId]);
+  // Exhausted empty retry should reset cursors and re-query page 1.
+  host.retry();
+  await waitFor(() => calls === 2 && !host.observeWriteLease().active);
+  assert.deepEqual(queriedSources, [primary.sourceId, primary.sourceId]);
+  // Returning from source management with a newly added source marks sourcesStale and rebuilds cursors on retry.
+  activeSources = coreSources.slice();
+  host.refreshSources();
+  await waitFor(() => host.sources().length === 2);
+  host.retry();
+  await waitFor(() => host.presentation().kind === 'results' && !host.observeWriteLease().active);
+  assert.ok(queriedSources.slice(2).includes(alternate.sourceId));
+  host.close();
+});
+
+test('retry queries only failed or skipped sources when results exist and releases retrying if changed throws', async () => {
+  let failPrimary = true;
+  const queried: string[] = [];
+  const core = fixtureCore(params => {
+    queried.push(String(params.sourceId));
+    if (params.sourceId === primary.sourceId && failPrimary) throw new Error('primary failed');
+    return params.sourceId === primary.sourceId ? primary : alternate;
+  });
+  const host = new SearchHost(() => core, () => true, () => {});
+  host.open();
+  host.search('Fixture novel');
+  await waitFor(() => host.presentation().kind === 'results' && !host.observeWriteLease().active);
+  assert.equal(host.presentation().failedSourceCount, 1);
+  queried.length = 0;
+  failPrimary = false;
+  host.retry();
+  await waitFor(() => !host.observeWriteLease().active);
+  assert.deepEqual(queried, [primary.sourceId]);
+  assert.equal(host.presentation().failedSourceCount, 0);
+  // Retrying again when results exist and no source failed/skipped performs zero online queries.
+  queried.length = 0;
+  host.retry();
+  await waitFor(() => !host.observeWriteLease().active);
+  assert.deepEqual(queried, []);
+  host.close();
+
+  // Verify local-failed + online-running retry settles pending/retrying even if observer throws in readLocal.
+  let throwOnChanged = false;
+  let localAttempts = 0;
+  const online = Promise.withResolvers<Reply>();
+  const guardedCore = fixtureCore(() => online.promise, coreSources.slice(0, 1), false, async () => {
+    localAttempts += 1;
+    if (localAttempts === 1) throw new Error('local down');
+    await setImmediate();
+    throwOnChanged = true;
+    return { books: [] };
+  });
+  const guardedHost = new SearchHost(() => guardedCore, () => true, () => {
+    if (throwOnChanged) {
+      throwOnChanged = false;
+      throw new Error('listener error');
+    }
+  });
+  guardedHost.open();
+  guardedHost.search('Fixture novel');
+  await waitFor(() => guardedHost.presentation().localFailed);
+  guardedHost.retry();
+  await waitFor(() => localAttempts === 2);
+  online.resolve(primary);
+  await waitFor(() => !guardedHost.observeWriteLease().active);
+  assert.equal(guardedHost.presentation().retrying, false);
+  guardedHost.close();
+});

@@ -49,19 +49,22 @@ export struct RulesManagementSurface {
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop identity: string = '';
+  onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
+    (_handler: (() => boolean) | undefined, _identity: string, _blocks?: () => boolean): void => {};
   onBack: () => void = (): void => {};
   onImport: () => void = (): void => {};
   build() {
     RulesManagementPage({ snapshot: this.presentation.snapshot, identity: this.identity, embeddedWide: this.embeddedWide,
       headerTopSafeInset: this.headerTopSafeInset, inputEnabled: this.inputEnabled,
-      actions: (): RulesManagementPresentation | undefined => this.presentation.inputOperations(this.identity), onBack: this.onBack, onImport: this.onImport });
+      actions: (): RulesManagementPresentation | undefined => this.presentation.inputOperations(this.identity),
+      onTemporaryBackBridge: this.onTemporaryBackBridge, onBack: this.onBack, onImport: this.onImport });
   }
 }
 
 @Component
 export struct RulesManagementPage {
   @Prop @Watch('onSnapshot') snapshot: RulesManagementSnapshot;
-  @Prop identity: string = '';
+  @Prop @Watch('identityChanged') identity: string = '';
   @Prop embeddedWide: boolean = false;
   @Prop inputEnabled: boolean = true;
   @Prop headerTopSafeInset: number = 0;
@@ -70,6 +73,7 @@ export struct RulesManagementPage {
   @State private query: string = '';
   @State private rowCount: number = 0;
   @State private editor: boolean = false;
+  @State private submitting: boolean = false;
   @State private draftTicket: number = 0;
   @State private draftError: string = '';
   @State private name: string = '';
@@ -92,6 +96,7 @@ export struct RulesManagementPage {
   @State private originX: number = -1;
   @State private originY: number = -1;
   private mounted: boolean = false;
+  private registeredBridgeIdentity: string = '';
   private original: RuleRow | undefined;
   private previewPlan: string = '';
   private readonly rows: ReaderArrayDataSource<RuleRow> = new ReaderArrayDataSource<RuleRow>();
@@ -101,14 +106,40 @@ export struct RulesManagementPage {
   private readonly editing: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly editorScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
   actions: () => RulesManagementPresentation | undefined = (): RulesManagementPresentation | undefined => undefined;
+  onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
+    (_handler: (() => boolean) | undefined, _identity: string, _blocks?: () => boolean): void => {};
   onBack: () => void = (): void => {};
   onImport: () => void = (): void => {};
 
-  aboutToAppear(): void { this.mounted = true; this.onSnapshot(); }
-  aboutToDisappear(): void { this.mounted = false; this.alerts.retire(); }
+  aboutToAppear(): void { this.mounted = true; this.registerBackBridge(); this.onSnapshot(); }
+  aboutToDisappear(): void { this.unregisterBackBridge(); this.mounted = false; this.alerts.retire(); }
+  private identityChanged(): void { if (this.mounted) this.registerBackBridge(); }
+  private registerBackBridge(): void {
+    const next = this.identity;
+    if (this.registeredBridgeIdentity === next) return;
+    this.unregisterBackBridge();
+    if (next.length === 0) return;
+    this.registeredBridgeIdentity = next;
+    this.onTemporaryBackBridge((): boolean => this.consumeTemporaryBack(), next,
+      (): boolean => this.editor || this.snapshot.preview !== undefined || this.snapshot.busy || this.submitting);
+  }
+  private unregisterBackBridge(): void {
+    if (this.registeredBridgeIdentity.length === 0) return;
+    this.onTemporaryBackBridge(undefined, this.registeredBridgeIdentity);
+    this.registeredBridgeIdentity = '';
+  }
+  private consumeTemporaryBack(): boolean {
+    if (!this.current()) return false;
+    if (this.snapshot.busy || this.submitting) return true;
+    if (this.editor || this.snapshot.preview !== undefined) {
+      this.closeDialog();
+      return true;
+    }
+    return false;
+  }
   private current(writing: boolean = false): boolean {
     return this.mounted && this.inputEnabled && this.actions() !== undefined &&
-      (!writing || !this.snapshot.busy && this.snapshot.mutation?.blocked !== true);
+      (!writing || !this.snapshot.busy && !this.submitting && this.snapshot.mutation?.blocked !== true);
   }
   private onSnapshot(): void {
     if (!this.mounted) return;
@@ -167,7 +198,7 @@ export struct RulesManagementPage {
     PageBackBar({ title: '规则与订阅', floating: true, centered: true, elevation: 'floating', showBack: !this.embeddedWide,
       balancedCenteredSlots: !this.embeddedWide, paneOriginX: this.embeddedWide ? this.originX : -1,
       paneWidthVp: this.embeddedWide ? this.widthVp : -1, backFocusId: rulesManagementImportFocus(this.identity).fallback,
-      trailingWidthVp: 56, onBack: (): void => { if (this.current()) this.onBack(); },
+      trailingWidthVp: 56, onBack: (): void => { if (this.current() && !this.consumeTemporaryBack()) this.onBack(); },
       trailing: (): void => {
         ReaderButton({ scheme: this.scheme, variant: 'primary', visualSize: 'small', label: '新增',
           actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
@@ -219,16 +250,61 @@ export struct RulesManagementPage {
   }
   @Builder private ruleRow(row: RuleRow) {
     ReaderFormRow({ label: row.name, secondaryText: row.detail, disclosure: true,
-      actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
-      onAction: (): void => this.openEditor(row) }) {
+      actionEnabled: !this.snapshot.busy && !this.submitting && this.snapshot.mutation?.blocked !== true,
+      onLabelAction: (): void => this.openEditor(row) }) {
       Row({ space: 4 }) {
+        ReaderToggle({
+          value: this.rowEnabled(row),
+          accessibilityLabel: row.sub !== undefined ? `${row.name} 自动更新` : `${row.name} 启用`,
+          inputIdentity: `rules-row:${this.identity}:${row.key}`,
+          actionEnabled: !this.snapshot.busy && !this.submitting && this.snapshot.mutation?.blocked !== true,
+          onToggle: (next: boolean): void => this.toggleRow(row, next),
+        });
         if (row.sub !== undefined && row.sub.type !== 1) {
           ReaderButton({ scheme: this.scheme, label: '更新', visualSize: 'small',
+            actionEnabled: !this.snapshot.busy && !this.submitting && this.snapshot.mutation?.blocked !== true,
             onAction: (): void => this.refreshSubscription(row) });
         }
-        ReaderButton({ scheme: this.scheme, label: '删除', visualSize: 'small', onAction: (): void => this.confirmDelete(row) });
+        ReaderButton({ scheme: this.scheme, label: '删除', visualSize: 'small',
+          actionEnabled: !this.snapshot.busy && !this.submitting && this.snapshot.mutation?.blocked !== true,
+          onAction: (): void => this.confirmDelete(row) });
       };
     };
+  }
+  private rowEnabled(row: RuleRow): boolean {
+    if (row.replace !== undefined) return row.replace.isEnabled;
+    if (row.txt !== undefined) return row.txt.enable;
+    if (row.dict !== undefined) return row.dict.enabled;
+    if (row.sub !== undefined) return row.sub.autoUpdate;
+    return false;
+  }
+  private toggleRow(row: RuleRow, next: boolean): void {
+    const actions = this.actions();
+    if (!this.current(true) || actions === undefined) return;
+    if (row.replace !== undefined) {
+      const rule = row.replace;
+      void actions.saveReplaceRule({
+        id: rule.id, name: rule.name, group: rule.group, pattern: rule.pattern, replacement: rule.replacement,
+        scope: rule.scope, excludeScope: rule.excludeScope, scopeTitle: rule.scopeTitle, scopeSource: rule.scopeSource,
+        scopeContent: rule.scopeContent, timeoutMillisecond: rule.timeoutMillisecond, isEnabled: next,
+        isRegex: rule.isRegex, order: rule.order,
+      }, this.identity);
+    } else if (row.txt !== undefined) {
+      const rule = row.txt;
+      void actions.saveTxtTocRule({
+        id: rule.id, name: rule.name, rule: rule.rule, example: rule.example, enable: next, serialNumber: rule.serialNumber,
+      }, this.identity);
+    } else if (row.dict !== undefined) {
+      const rule = row.dict;
+      void actions.saveDictRule({
+        name: rule.name, urlRule: rule.urlRule, showRule: rule.showRule, enabled: next, sortNumber: rule.sortNumber,
+      }, this.identity);
+    } else if (row.sub !== undefined) {
+      const sub = row.sub;
+      void actions.saveRuleSubscription({
+        id: sub.id, name: sub.name, url: sub.url, type: sub.type, autoUpdate: next, customOrder: sub.customOrder, update: sub.update,
+      }, this.identity);
+    }
   }
   private refreshSubscription(row: RuleRow): void {
     const sub = row.sub;
@@ -277,7 +353,7 @@ export struct RulesManagementPage {
     this.editor = true;
   }
   private closeDialog(): void {
-    if (!this.current() || this.snapshot.busy) return;
+    if (!this.current() || this.snapshot.busy || this.submitting) return;
     if (this.editor) { this.editor = false; this.draftTicket += 1; }
     else this.actions()?.dismissSubscriptionPreview(this.identity);
   }
@@ -287,10 +363,10 @@ export struct RulesManagementPage {
   }
   @Builder private editorDialog(width: number) {
     ReaderDialogSurface({ specId: 'json-import', containerWidthVp: width, title: this.original === undefined ? '新增规则' : '编辑规则',
-      showCloseButton: true, onClose: (): void => this.closeDialog(),
-      actions: [new DialogActionView('cancel', '取消', 'default', true, true),
-        new DialogActionView('save', '保存', 'primary', !this.snapshot.busy && this.snapshot.mutation?.blocked !== true)],
-      onAction: (id: string): void => { if (id === 'save') this.submit(); else this.closeDialog(); },
+      showCloseButton: true, closeEnabled: !this.snapshot.busy && !this.submitting, onClose: (): void => this.closeDialog(),
+      actions: [new DialogActionView('cancel', '取消', 'default', !this.snapshot.busy && !this.submitting, true),
+        new DialogActionView('save', '保存', 'primary', !this.snapshot.busy && !this.submitting && this.snapshot.mutation?.blocked !== true)],
+      onAction: (id: string): void => { if (id === 'save') void this.submit(); else this.closeDialog(); },
       body: (): void => { this.editorFields(); } });
   }
   @Builder private editorFields() {
@@ -338,33 +414,45 @@ export struct RulesManagementPage {
         onToggle: (next: boolean): void => { if (this.current(true)) changed(next); } });
     };
   }
-  private submit(): void {
+  private async submit(): Promise<void> {
     const actions = this.actions();
-    if (actions === undefined || !this.current(true)) return;
+    if (actions === undefined || this.submitting || !this.current(true)) return;
     const name = this.name.trim();
     const order = parseRulesIntegerDraft(this.order);
     const timeout = parseRulesIntegerDraft(this.timeout);
     if (!name || order === undefined || (this.tab === 'replace' && (timeout === undefined || timeout <= 0)) ||
-      (this.tab !== 'dict' && !this.detail.trim())) { this.draftError = '请核对名称、规则内容和整数设置'; return; }
-    if (this.tab === 'replace') {
-      const draft: ReplaceRuleDraft = { id: this.original?.replace?.id, name, pattern: this.detail, replacement: this.output,
-        isRegex: this.regex, isEnabled: this.draftEnabled, order, timeoutMillisecond: timeout, group: this.group.trim() || undefined,
-        scope: this.scope.trim() || undefined, excludeScope: this.exclude.trim() || undefined, scopeTitle: this.titleScope,
-        scopeSource: this.sourceScope, scopeContent: this.chapterScope };
-      actions.saveReplaceRule(draft, this.identity);
-    } else if (this.tab === 'txt') {
-      const draft: TxtTocRuleDraft = { id: this.original?.txt?.id, name, rule: this.detail, example: this.output, serialNumber: order, enable: this.draftEnabled };
-      actions.saveTxtTocRule(draft, this.identity);
-    } else if (this.tab === 'dict') {
-      const draft: DictRuleDraft = { name, urlRule: this.detail, showRule: this.output, enabled: this.draftEnabled, sortNumber: order };
-      actions.saveDictRule(draft, this.identity);
-    } else {
-      const draft: RuleSubscriptionDraft = { id: this.original?.sub?.id, name, url: this.detail, type: this.subType,
-        customOrder: order, autoUpdate: this.draftEnabled, update: this.original?.sub?.update };
-      actions.saveRuleSubscription(draft, this.identity);
+      !this.detail.trim()) { this.draftError = '请核对名称、规则内容和整数设置'; return; }
+    this.draftError = '';
+    this.submitting = true;
+    let failure: string | undefined;
+    try {
+      if (this.tab === 'replace') {
+        const draft: ReplaceRuleDraft = { id: this.original?.replace?.id, name, pattern: this.detail, replacement: this.output,
+          isRegex: this.regex, isEnabled: this.draftEnabled, order, timeoutMillisecond: timeout, group: this.group.trim() || undefined,
+          scope: this.scope.trim() || undefined, excludeScope: this.exclude.trim() || undefined, scopeTitle: this.titleScope,
+          scopeSource: this.sourceScope, scopeContent: this.chapterScope };
+        failure = await actions.saveReplaceRule(draft, this.identity);
+      } else if (this.tab === 'txt') {
+        const draft: TxtTocRuleDraft = { id: this.original?.txt?.id, name, rule: this.detail, example: this.output, serialNumber: order, enable: this.draftEnabled };
+        failure = await actions.saveTxtTocRule(draft, this.identity);
+      } else if (this.tab === 'dict') {
+        const draft: DictRuleDraft = { name, urlRule: this.detail, showRule: this.output, enabled: this.draftEnabled, sortNumber: order };
+        failure = await actions.saveDictRule(draft, this.identity);
+      } else {
+        const draft: RuleSubscriptionDraft = { id: this.original?.sub?.id, name, url: this.detail, type: this.subType,
+          customOrder: order, autoUpdate: this.draftEnabled, update: this.original?.sub?.update };
+        failure = await actions.saveRuleSubscription(draft, this.identity);
+      }
+    } finally {
+      this.submitting = false;
     }
-    this.editor = false;
-    this.draftTicket += 1;
+    if (!this.mounted) return;
+    if (failure === undefined) {
+      this.editor = false;
+      this.draftTicket += 1;
+    } else {
+      this.draftError = failure;
+    }
   }
   @Builder private previewDialog(width: number, preview: RuleSourceSubscriptionPreview) {
     ReaderDialogSurface({ specId: 'rules-subscription-preview', containerWidthVp: width, title: '确认书源订阅更新',

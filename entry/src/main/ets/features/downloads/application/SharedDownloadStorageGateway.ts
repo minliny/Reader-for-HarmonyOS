@@ -3,7 +3,7 @@ import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
-import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
 import type {
   ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingImageStorageFacts, ReadingTextStorageChapter,
@@ -166,12 +166,14 @@ export class SharedDownloadStorageGateway {
     return Array.from(books.values());
   }
 
-  async confirmExplicitDeletion(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void> {
-    const chapters = await this.completedQueue();
-    const target = chapterIndexes === undefined ? undefined : new Set(chapterIndexes);
-    this.legacy = Promise.resolve(chapters.filter(chapter => chapter.sourceId !== sourceId || chapter.bookId !== bookId ||
-      (target !== undefined && !target.has(chapter.chapterIndex))));
-    this.revision += 1;
+  confirmExplicitDeletion(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void> {
+    return this.serial(async (): Promise<void> => {
+      const chapters = await this.completedQueue();
+      const target = chapterIndexes === undefined ? undefined : new Set(chapterIndexes);
+      this.legacy = Promise.resolve(chapters.filter(chapter => chapter.sourceId !== sourceId || chapter.bookId !== bookId ||
+        (target !== undefined && !target.has(chapter.chapterIndex))));
+      this.revision += 1;
+    });
   }
 
   private completedQueue(): Promise<ReadingTextStorageChapter[]> {
@@ -196,9 +198,10 @@ export class SharedDownloadStorageGateway {
         after = page[page.length - 1];
       }
     };
-    this.legacy = work();
-    void this.legacy.catch((): void => { this.legacy = undefined; });
-    return this.legacy;
+    const pending = work();
+    this.legacy = pending;
+    void pending.catch((): void => { if (this.legacy === pending) this.legacy = undefined; });
+    return pending;
   }
 
   summary(): Promise<DownloadStorageSummary> {
@@ -300,78 +303,96 @@ export class SharedDownloadStorageGateway {
     return this.serial(async (): Promise<SharedDownloadCleanupResult> => {
       const prior = await this.readSettingsTextCleanup();
       if (prior !== undefined && prior.phase !== 'confirmed') throw new Error('TEXT_CACHE_CLEANUP_RECONCILIATION_REQUIRED');
-      const policy = await this.readPolicy();
-      const accumulated: ReadingImageCleanupFile[] = [];
-      const held = new Map<string, ReadingTextStorageChapter>();
-      let removed = 0;
-      let failure: string | undefined;
-      for (;;) {
-        const owned = this.runtime.captureDownloadStorageValidity?.();
-        const view = await this.storageView((): boolean => current() && owned?.() !== false);
-        if (!view.current()) {
-          if (held.size === 0) throw new Error('TEXT_CACHE_CLEANUP_NOT_DISPATCHED');
-          failure = CLEANUP_PARTIAL;
-          break;
-        }
-        view.bindings.protectedChapters = this.unique(view.bindings.protectedChapters.concat(Array.from(held.values())));
-        await this.writeSettings({ version: 2, scope: 'text', phase: 'pending' });
-        let data: JsonObject;
-        try { data = await this.cleanupCore(view, 'clear', policy.expiryDays, policy.capacityBytes, evidence); }
-        catch (error) {
-          if (evidence.confirmation() === 'unknown') throw new Error('TEXT_CACHE_CLEANUP_UNCONFIRMED');
-          if (held.size === 0) { await this.writeSettings(prior); throw error; }
-          failure = CLEANUP_PARTIAL;
-          break;
-        }
-        evidence.confirmed();
-        removed = this.sum(removed, data['removedContentBytes']);
-        const chapters = this.chapters(data['removedChapters']).filter(chapter => !held.has(this.key(chapter)));
-        const keys = new Set(chapters.map(chapter => this.key(chapter)));
-        const files = view.inventory.files.filter(file => file.textOwner !== undefined && keys.has(this.key(file.textOwner)));
-        accumulated.push(...files);
-        chapters.forEach(chapter => held.set(this.key(chapter), chapter));
-        const blocked = typeof data['cleanupError'] === 'string' || (data['hasMore'] === true && chapters.length === 0);
-        const checkpoint: SettingsTextCleanupJournal = { version: 2, scope: 'text', phase: 'core_confirmed',
-          removedContentBytes: removed, beforeTextFiles: accumulated.slice(), pendingHostChapters: chapters,
-          cleanupError: blocked || data['hasMore'] === true ? CLEANUP_PARTIAL : undefined };
-        this.acknowledged = checkpoint;
-        await this.writeSettings(checkpoint);
-        this.acknowledged = undefined;
-        const processed = await this.finishSettingsFiles(checkpoint);
-        failure = processed.cleanupError;
-        if (blocked || data['hasMore'] !== true || !current()) break;
-      }
-      return this.confirmSettings(await this.receipt(accumulated, removed, failure));
+      return this.runSettingsTextCleanup(evidence, current, prior);
     });
   }
 
-  reconcileSettingsTextCleanup(current: () => boolean): Promise<SharedDownloadCleanupResult | undefined> {
+  reconcileSettingsTextCleanup(current: () => boolean, continuePending: boolean = false): Promise<SharedDownloadCleanupResult | undefined> {
     return this.serial(async (): Promise<SharedDownloadCleanupResult | undefined> => {
       if (!current()) return undefined;
       let journal = await this.readSettingsTextCleanup();
       if (journal === undefined || !current()) return undefined;
       if (journal.phase === 'confirmed') return journal.result;
-      if (journal.phase === 'pending') throw new Error('TEXT_CACHE_CLEANUP_UNCONFIRMED');
+      if (journal.phase === 'pending') {
+        if (!continuePending) throw new Error('TEXT_CACHE_CLEANUP_UNCONFIRMED');
+        return this.runSettingsTextCleanup(new ReaderWriteEvidence(), current, undefined);
+      }
       if (journal === this.acknowledged) { await this.writeSettings(journal); this.acknowledged = undefined; }
-      if (journal.phase === 'core_confirmed') journal = await this.finishSettingsFiles(journal);
+      if (journal.phase === 'core_confirmed') journal = (await this.finishSettingsFiles(journal)).journal;
       if (journal.beforeTextFiles === undefined) throw new Error('TEXT_CACHE_CLEANUP_JOURNAL_INVALID');
       return this.confirmSettings(await this.receipt(journal.beforeTextFiles, this.bytes(journal.removedContentBytes), journal.cleanupError));
     });
   }
 
-  private async finishSettingsFiles(journal: SettingsTextCleanupJournal): Promise<SettingsTextCleanupJournal> {
+  private async runSettingsTextCleanup(evidence: ReaderWriteEvidence, current: () => boolean,
+    prior: SettingsTextCleanupJournal | undefined): Promise<SharedDownloadCleanupResult> {
+    const policy = await this.readPolicy();
+    const accumulated: ReadingImageCleanupFile[] = [];
+    const held = new Map<string, ReadingTextStorageChapter>();
+    let removed = 0;
+    let hostFailure: string | undefined;
+    let partial = false;
+    for (;;) {
+      const owned = this.runtime.captureDownloadStorageValidity?.();
+      const view = await this.storageView((): boolean => current() && owned?.() !== false);
+      if (!view.current()) {
+        if (held.size === 0) throw new Error('TEXT_CACHE_CLEANUP_NOT_DISPATCHED');
+        partial = true;
+        break;
+      }
+      view.bindings.protectedChapters = this.unique(view.bindings.protectedChapters.concat(Array.from(held.values())));
+      await this.writeSettings({ version: 2, scope: 'text', phase: 'pending' });
+      let data: JsonObject;
+      try { data = await this.cleanupCore(view, 'clear', policy.expiryDays, policy.capacityBytes, evidence); }
+      catch (error) {
+        if (evidence.confirmation() === 'unknown') throw new Error('TEXT_CACHE_CLEANUP_UNCONFIRMED');
+        if (held.size === 0) { await this.writeSettings(prior); throw error; }
+        partial = true;
+        break;
+      }
+      evidence.confirmed();
+      removed = this.sum(removed, data['removedContentBytes']);
+      const chapters = this.chapters(data['removedChapters']).filter(chapter => !held.has(this.key(chapter)));
+      const keys = new Set(chapters.map(chapter => this.key(chapter)));
+      const files = view.inventory.files.filter(file => file.textOwner !== undefined && keys.has(this.key(file.textOwner)));
+      accumulated.push(...files);
+      chapters.forEach(chapter => held.set(this.key(chapter), chapter));
+      const hasMore = data['hasMore'] === true;
+      const blocked = typeof data['cleanupError'] === 'string' || (hasMore && chapters.length === 0);
+      if (blocked) partial = true;
+      const checkpoint: SettingsTextCleanupJournal = { version: 2, scope: 'text', phase: 'core_confirmed',
+        removedContentBytes: removed, beforeTextFiles: accumulated.slice(), pendingHostChapters: chapters,
+        cleanupError: hostFailure ?? (blocked || hasMore ? CLEANUP_PARTIAL : undefined) };
+      this.acknowledged = checkpoint;
+      await this.writeSettings(checkpoint);
+      this.acknowledged = undefined;
+      const finished = await this.finishSettingsFiles(checkpoint);
+      if (finished.hostFailed) hostFailure = CLEANUP_PARTIAL;
+      if (blocked || !hasMore || !current()) {
+        if (hasMore && !blocked && !current()) partial = true;
+        break;
+      }
+    }
+    return this.confirmSettings(await this.receipt(accumulated, removed, hostFailure ?? (partial ? CLEANUP_PARTIAL : undefined)));
+  }
+
+  private async finishSettingsFiles(journal: SettingsTextCleanupJournal): Promise<{ journal: SettingsTextCleanupJournal; hostFailed: boolean }> {
     if (journal.beforeTextFiles === undefined || journal.pendingHostChapters === undefined) throw new Error('TEXT_CACHE_CLEANUP_JOURNAL_INVALID');
+    let hostFailed = false;
     let error = journal.cleanupError;
     const view = await this.storageView(this.runtime.captureDownloadStorageValidity?.());
     const hold = new Set(view.bindings.protectedChapters.concat(view.bindings.retainedChapters).map(chapter => this.key(chapter)));
     for (const chapter of journal.pendingHostChapters) {
-      if (hold.has(this.key(chapter)) || !await this.releaseFiles(journal.beforeTextFiles, chapter, view.current)) error = CLEANUP_PARTIAL;
+      if (hold.has(this.key(chapter)) || !await this.releaseFiles(journal.beforeTextFiles, chapter, view.current)) {
+        hostFailed = true;
+        error = CLEANUP_PARTIAL;
+      }
     }
     journal.phase = 'host_completed';
     journal.pendingHostChapters = undefined;
     journal.cleanupError = error;
     await this.writeSettings(journal);
-    return journal;
+    return { journal, hostFailed };
   }
 
   private async confirmSettings(result: SharedDownloadCleanupResult): Promise<SharedDownloadCleanupResult> {

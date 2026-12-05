@@ -64,6 +64,8 @@ export class SharedDownloadPresentation {
   private reloadRevision: number = 0;
   private readRevision: number = 0;
   private readingFocus?: SharedDownloadReadingFocus;
+  private readonly bookRefreshInFlight: Map<string, boolean> = new Map();
+  private readonly bookRefreshQueued: Map<string, ShelfBook> = new Map();
 
   isCurrent(identity: string): boolean { return identity.length > 0 && this.opening?.identity === identity && this.opening.current(); }
 
@@ -84,12 +86,15 @@ export class SharedDownloadPresentation {
     this.unbind = owner.getDownloadCoordinator().subscribe((snapshot: SharedDownloadCoordinatorSnapshot): void => {
       if (!this.isCurrent(identity)) return;
       this.updateRecovery(snapshot.error);
-      const changed = snapshot.jobs.filter(job => this.paint.jobs.find(old => old.key === job.key)?.status !== job.status);
+      const previous = new Map(this.paint.jobs.map(job => [job.key, job]));
+      const changed = snapshot.jobs.filter(job => {
+        const old = previous.get(job.key);
+        return old?.status !== job.status || old?.completedChapters !== job.completedChapters;
+      });
       this.paint = { rows: this.paint.rows, jobs: snapshot.jobs, loading: this.paint.loading,
         error: this.paint.error, storage: this.paint.storage, policy: this.paint.policy, storageBusy: this.paint.storageBusy };
       for (const job of changed) {
-        if (job.status !== 'queued' && job.status !== 'downloading')
-          void this.refreshBook(identity, job.book);
+        void this.scheduleBookRefresh(identity, job.key, job.book);
       }
     });
     void this.reload(identity, readingBook);
@@ -101,6 +106,8 @@ export class SharedDownloadPresentation {
     this.unbind = undefined;
     this.opening = undefined;
     this.identity = '';
+    this.bookRefreshInFlight.clear();
+    this.bookRefreshQueued.clear();
   }
 
   dispose(): void {
@@ -183,6 +190,24 @@ export class SharedDownloadPresentation {
       if (current()) this.setRows(this.paint.rows, false, '');
     } catch (error) {
       if (current()) this.setRows(this.paint.rows, false, readingOfflineFailureHint(error as Error) || '下载列表暂时无法读取');
+    }
+  }
+
+  private async scheduleBookRefresh(identity: string, key: string, book: ShelfBook): Promise<void> {
+    if (this.bookRefreshInFlight.get(key) === true) {
+      this.bookRefreshQueued.set(key, book);
+      return;
+    }
+    this.bookRefreshInFlight.set(key, true);
+    try {
+      await this.refreshBook(identity, book);
+    } finally {
+      this.bookRefreshInFlight.delete(key);
+      const queued = this.bookRefreshQueued.get(key);
+      this.bookRefreshQueued.delete(key);
+      if (queued !== undefined && this.isCurrent(identity)) {
+        void this.scheduleBookRefresh(identity, key, queued);
+      }
     }
   }
 

@@ -56,6 +56,9 @@ export struct ReaderLibrarySearchSurface {
   @Prop continueCardRect: ReaderSurfaceRect | undefined = undefined;
   @State private draft: string = '';
   @State private historyCount: number = 0;
+  @State private historyState: SearchReadState = 'loading';
+  @State private sourceState: SearchReadState = 'loading';
+  @State private searchRunning: boolean = false;
   @State private measurement: number = 0;
   @State private scopeKey: string = '';
   private mounted = false;
@@ -104,8 +107,15 @@ export struct ReaderLibrarySearchSurface {
     return this.eligible() && consumeReaderControlKeyboardBack(ReaderWindowCoordinator.metrics(), this.keyboardHost());
   }
 
+  private syncHostState(): void {
+    this.historyState = this.presentation.host.historyState;
+    this.sourceState = this.presentation.host.sourceState;
+    this.searchRunning = this.presentation.host.presentation().running;
+  }
+
   private scopeChanged(): void {
     if (!this.mounted) return;
+    this.syncHostState();
     const key = JSON.stringify([this.identity, this.navigationGeneration, this.mounting, this.mode]);
     if (this.scopeKey === key) return;
     this.scopeKey = key;
@@ -123,6 +133,7 @@ export struct ReaderLibrarySearchSurface {
 
   private refreshHistory(): void {
     if (!this.mounted) return;
+    this.syncHostState();
     const history = this.presentation.host.history;
     this.historyRows.replaceRows(history);
     this.historyCount = history.length;
@@ -243,7 +254,7 @@ export struct ReaderLibrarySearchSurface {
           if (this.mode === 'results' && this.eligible()) this.onInputRequested(this.identity, this.navigationGeneration, this.mounting);
         });
       }, (key: string): string => key);
-      ReaderButton({ specId: 'search-primary', label: this.mode === 'results' && this.presentation.host.presentation().running ? '停止' : '搜索',
+      ReaderButton({ specId: 'search-primary', label: this.mode === 'results' && this.searchRunning ? '停止' : '搜索',
         focusId: 'reader-bookshelf-search-submit', primary: true,
         actionEnabled: this.interactive && this.draft.trim().length > 0,
         onAction: (): void => this.submit(this.draft, 'button') });
@@ -254,15 +265,15 @@ export struct ReaderLibrarySearchSurface {
   @Builder
   private history() {
     Column() {
-      if (this.presentation.host.sourceState === 'failed') {
+      if (this.sourceState === 'failed') {
         ReaderPageState({ variant: 'inline', title: '暂时无法读取书源', actionLabel: '重试',
           actionFocusId: 'reader-search-source-recovery-primary', secondaryActionLabel: '管理书源',
           onAction: (): void => { if (this.eligible()) this.presentation.host.retry(); },
           onSecondaryAction: (): void => { if (this.eligible()) this.onManageSources(); } });
       }
-      if (this.presentation.host.historyState === 'loading' && this.historyCount === 0) {
+      if (this.historyState === 'loading' && this.historyCount === 0) {
         ReaderPageState({ variant: 'inline', loading: true, loadingProgressId: 'reader-search-history-loading', message: '读取搜索历史' });
-      } else if (this.presentation.host.historyState === 'failed') {
+      } else if (this.historyState === 'failed') {
         ReaderPageState({ variant: 'inline', title: '搜索历史暂不可用', actionLabel: '重试',
           onAction: (): void => { if (this.eligible()) this.presentation.host.retryHistory(); } });
       } else if (this.historyCount === 0) {
@@ -276,18 +287,18 @@ export struct ReaderLibrarySearchSurface {
             onAction: (): void => { if (this.eligible()) this.presentation.host.clearHistory(); } });
         }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false) });
         List() {
-          LazyForEach(this.historyRows, (word: string): void => {
+          LazyForEach(this.historyRows, (word: string, index: number): void => {
             ListItem() {
               Row({ space: 12 }) {
                 ReaderButton({ specId: 'search-history-keyword', label: word,
-                  focusId: `reader-search-history-item-${this.presentation.host.history.indexOf(word)}`,
+                  focusId: `reader-search-history-item-${index}`,
                   onAction: (): void => this.submit(word, 'history') }).layoutWeight(1);
                 ReaderButton({ specId: 'search-secondary', label: '删除', actionAccessibilityLabel: `删除搜索历史 ${word}`,
-                  focusId: `reader-search-history-delete-${this.presentation.host.history.indexOf(word)}`,
+                  focusId: `reader-search-history-delete-${index}`,
                   onAction: (): void => { if (this.eligible()) void this.presentation.host.deleteHistory(word); } });
               }.width('100%');
             }
-          }, (word: string): string => word);
+          }, (word: string, index: number): string => `${index}:${word}`);
         }.width('100%').layoutWeight(1).padding({ left: this.horizontal(true), right: this.horizontal(false) });
       }
     }.width('100%').layoutWeight(1).id('reader-search-history-viewport');
