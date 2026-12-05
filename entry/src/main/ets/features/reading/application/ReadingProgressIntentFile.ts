@@ -1,7 +1,7 @@
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReadingProgressJournalStorage } from './ReadingProgressJournal';
 
 /** Production IO only; the journal/CAS owner is independently testable. */
@@ -19,6 +19,13 @@ export class ReadingProgressIntentFile implements ReadingProgressJournalStorage 
       this.assertCurrent();
       try { const raw = await fileIo.readText(this.path); this.assertCurrent(); return raw; }
       catch (error) { if ((error as BusinessError).code === 13900002) return ''; throw error; }
+    });
+  }
+  async quarantine(): Promise<void> {
+    await this.serial(async (): Promise<void> => {
+      this.assertCurrent();
+      await quarantineCorruptSnapshotFile(this.path, this.parent);
+      this.assertCurrent();
     });
   }
   async write(raw: string): Promise<void> {

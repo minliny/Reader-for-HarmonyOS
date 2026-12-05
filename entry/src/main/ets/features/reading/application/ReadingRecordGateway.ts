@@ -42,7 +42,7 @@ type ReadingRecordRecoveryState = {
 };
 type ReadingRecordOutbox = { version: number; active?: ReadingRecordIntent; tail: ReadingRecordIntent[] };
 type LegacySlot = { acceptanceId: string; bookName: string; elapsedMillis: number; readAt: number };
-type LegacyJournal = LegacySlot & { phase?: string; deviceId?: string; sequence?: number; operationId?: string };
+type LegacyJournal = LegacySlot & { phase?: string; deviceId?: string; sequence?: number; operationId?: string; receipt?: unknown };
 
 const PREFS_NAME = 'reader_read_record_host_v1';
 const DEVICE_ID_KEY = 'device-id';
@@ -69,6 +69,7 @@ export class ReadingRecordGateway {
   private readonly outboxLane: AsyncSerialLane = new AsyncSerialLane();
   private outboxLoaded: boolean = false;
   private legacyPendingNeedsClear: boolean = false;
+  private legacyPending: ReadingRecordIntent[] = [];
   private legacyJournalNeedsClear: boolean = false;
   private outboxActive: ReadingRecordIntent | undefined;
   private outboxTail: ReadingRecordIntent[] = [];
@@ -194,7 +195,7 @@ export class ReadingRecordGateway {
         if (this.outboxActive?.acceptanceId === intent.acceptanceId) this.outboxActive = undefined;
         this.lastConfirmedReadAt = Math.max(this.lastConfirmedReadAt, intent.readAt);
         this.admitInbox();
-        if (this.outboxActive === undefined) this.legacyJournalNeedsClear = true;
+
       });
     }
   }
@@ -227,16 +228,8 @@ export class ReadingRecordGateway {
       stage = 'receipt.read';
       const head = await this.readHead();
       stage = 'receipt.check';
-      if (intent.sequence === undefined || intent.deviceId === undefined || intent.operationId !== `${intent.deviceId}/${intent.sequence}`) {
-        const watermark = head?.sequence ?? 0;
-        if (!Number.isSafeInteger(watermark) || watermark >= Number.MAX_SAFE_INTEGER) {
-          throw new ReadingRecordRecoveryError('blocked', '阅读时长流水号已达到上限，不能重置或继续累计。');
-        }
-        const sequence = watermark + 1;
-        const deviceId = await this.deviceId();
-        intent.sequence = sequence;
-        intent.deviceId = deviceId;
-        intent.operationId = `${deviceId}/${sequence}`;
+      if (intent.sequence === undefined || !intent.deviceId || intent.operationId !== `${intent.deviceId}/${intent.sequence}`) {
+        throw new ReadingRecordRecoveryError('blocked', '阅读时长流水身份尚未持久化，不能累计。');
       }
       if (head !== undefined && head.sequence > intent.sequence) {
         throw new ReadingRecordRecoveryError('blocked', '当前流水已越过这段待核对时长，最新回执无法证明它是否已累计。请继续阅读并保留记录，不能按总时长推断或重写。');
@@ -274,6 +267,12 @@ export class ReadingRecordGateway {
         if (!this.outboxLoaded) await this.loadOutboxAndMigrate(store);
         this.assertCurrent();
         mutation();
+        while (this.legacyPending.length && this.outboxTail.length + (this.outboxActive ? 1 : 0) < OUTBOX_LIMIT) {
+          const next = this.legacyPending.shift()!;
+          if (this.outboxActive === undefined) this.outboxActive = next;
+          else this.outboxTail.push(next);
+          this.legacyPendingNeedsClear = true;
+        }
         this.dirty = true;
         const snapshot: ReadingRecordOutbox = { version: 2, active: this.outboxActive, tail: this.outboxTail };
         stage = 'outbox.encode';
@@ -287,16 +286,15 @@ export class ReadingRecordGateway {
           await store.put(OUTBOX_KEY, encoded);
           stage = 'outbox.flush';
           await store.flush();
-          // Clear legacy keys only after delta-outbox-v2 flush succeeds.
           if (this.legacyPendingNeedsClear) {
-            await store.put(LEGACY_PENDING_KEY, '');
-            this.legacyPendingNeedsClear = false;
+            await store.put(LEGACY_PENDING_KEY, this.legacyPending.length ? JSON.stringify(this.legacyPending) : '');
           }
-          if (this.legacyJournalNeedsClear) {
-            await store.put(LEGACY_JOURNAL_KEY, '');
+          if (this.legacyJournalNeedsClear) await store.put(LEGACY_JOURNAL_KEY, '');
+          if (this.legacyPendingNeedsClear || this.legacyJournalNeedsClear) {
+            await store.flush();
+            this.legacyPendingNeedsClear = false;
             this.legacyJournalNeedsClear = false;
           }
-          await store.flush();
         });
         this.dirty = false;
       } catch (error) {
@@ -319,73 +317,80 @@ export class ReadingRecordGateway {
       if (parsed.active !== undefined) restored.push(this.decodeIntent(parsed.active));
       for (const item of parsed.tail) restored.push(this.decodeIntent(item));
     }
-    await this.migrateLegacyJournal(store, restored);
-    await this.migrateLegacyPending(store, restored);
+    if (new Set(restored.map((item) => item.acceptanceId)).size !== restored.length) {
+      throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存标识重复，原记录已保留。');
+    }
     this.mergeRetiredMemory(restored);
+    const confirmed = await this.migrateLegacyJournal(store, restored);
+    await this.migrateLegacyPending(store, restored, confirmed);
     this.outboxActive = restored.shift();
     this.outboxTail = restored;
     while (this.outboxTail.length + (this.outboxActive === undefined ? 0 : 1) > OUTBOX_LIMIT) {
-      const extra = this.outboxTail.pop()!;
-      const prev = this.inbox.get(extra.bookName);
-      this.inbox.set(extra.bookName, prev === undefined ? extra : this.mergeElapsed(prev, extra));
+      this.legacyPending.unshift(this.outboxTail.pop()!);
+      this.legacyPendingNeedsClear = true;
     }
     this.outboxLoaded = true;
     ReadingRecordGateway.shared.retiredMemory = [];
   }
 
-  private async migrateLegacyJournal(store: preferences.Preferences, restored: ReadingRecordIntent[]): Promise<void> {
+  private async migrateLegacyJournal(store: preferences.Preferences, restored: ReadingRecordIntent[]): Promise<string | undefined> {
     const raw = await store.get(LEGACY_JOURNAL_KEY, '');
     this.assertCurrent();
-    if (typeof raw !== 'string' || raw.length === 0) {
+    if (raw === '') { this.legacyJournalNeedsClear = true; return undefined; }
+    if (typeof raw !== 'string') throw new ReadingRecordRecoveryError('blocked', '旧阅读时长记录格式无效，已保留原件。');
+    const journal = JSON.parse(raw) as LegacyJournal;
+    const intent = this.decodeIntent(journal as ReadingRecordIntent);
+    if ((journal.phase !== 'pending' && journal.phase !== 'confirmed') || intent.sequence === undefined) {
+      throw new ReadingRecordRecoveryError('blocked', '旧阅读时长流水身份无效，已保留原件。');
+    }
+    const index = restored.findIndex((item) => item.acceptanceId === intent.acceptanceId);
+    const prior = restored[index];
+    if (prior !== undefined && (prior.bookName !== intent.bookName || prior.elapsedMillis !== intent.elapsedMillis ||
+      prior.readAt !== intent.readAt || (prior.sequence !== undefined && prior.operationId !== intent.operationId))) {
+      throw new ReadingRecordRecoveryError('blocked', '旧阅读时长记录冲突，已保留原件。');
+    }
+    if (journal.phase === 'confirmed') {
+      this.checkReceipt(this.decodeReceipt(journal.receipt), intent);
+      if (index >= 0) restored.splice(index, 1);
       this.legacyJournalNeedsClear = true;
-      return;
+      return intent.acceptanceId;
     }
+    if (index >= 0) restored.splice(index, 1);
+    restored.unshift(intent);
     this.legacyJournalNeedsClear = true;
-    try {
-      const journal = JSON.parse(raw) as LegacyJournal;
-      if (!this.validSlot(journal) || typeof journal.deviceId !== 'string' ||
-        !Number.isSafeInteger(journal.sequence) || journal.sequence! <= 0 ||
-        journal.operationId !== `${journal.deviceId}/${journal.sequence}`) return;
-      let target = restored.find((item) => item.acceptanceId === journal.acceptanceId);
-      if (target === undefined) {
-        target = new ReadingRecordIntent(journal.acceptanceId, journal.bookName, journal.elapsedMillis, journal.readAt);
-        restored.unshift(target);
-      }
-      if (target.sequence === undefined) {
-        target.deviceId = journal.deviceId;
-        target.sequence = journal.sequence;
-        target.operationId = journal.operationId;
-      }
-    } catch (_parseErr) {
-      hilog.warn(0x5244, 'Reader', 'ReadingRecordGateway ignored corrupt delta-journal-v1 payload during migration');
-    }
+    return undefined;
   }
 
-  private async migrateLegacyPending(store: preferences.Preferences, restored: ReadingRecordIntent[]): Promise<void> {
+  private async migrateLegacyPending(store: preferences.Preferences, restored: ReadingRecordIntent[], confirmed?: string): Promise<void> {
     const raw = await store.get(LEGACY_PENDING_KEY, '');
     this.assertCurrent();
-    if (typeof raw !== 'string' || raw.length === 0) return;
-    this.legacyPendingNeedsClear = true;
-    try {
-      const parsed = JSON.parse(raw) as unknown;
-      if (!Array.isArray(parsed)) {
-        hilog.warn(0x5244, 'Reader', 'ReadingRecordGateway ignored non-array delta-pending-v1 payload');
-        return;
+    if (raw === '') return;
+    const values = typeof raw === 'string' ? JSON.parse(raw) as LegacySlot[] : undefined;
+    if (!Array.isArray(values)) throw new ReadingRecordRecoveryError('blocked', '旧阅读时长队列格式无效，已保留原件。');
+    const known = new Map<string, ReadingRecordIntent>();
+    for (const item of restored) known.set(item.acceptanceId, item);
+    const pending: ReadingRecordIntent[] = [];
+    for (const slot of values) {
+      if (!slot || !this.validSlot(slot)) throw new ReadingRecordRecoveryError('blocked', '旧阅读时长条目格式无效，已保留原件。');
+      if (slot.acceptanceId === confirmed) continue;
+      const prev = known.get(slot.acceptanceId);
+      if (prev !== undefined) {
+        if (prev.bookName !== slot.bookName || prev.elapsedMillis !== slot.elapsedMillis || prev.readAt !== slot.readAt) {
+          throw new ReadingRecordRecoveryError('blocked', '旧阅读时长条目冲突，已保留原件。');
+        }
+        continue;
       }
-      const seen = new Set<string>(restored.map((item) => item.acceptanceId));
-      for (const entry of parsed) {
-        const slot = entry as LegacySlot;
-        if (slot === null || typeof slot !== 'object' || !this.validSlot(slot) || seen.has(slot.acceptanceId)) continue;
-        seen.add(slot.acceptanceId);
-        restored.push(new ReadingRecordIntent(slot.acceptanceId, slot.bookName, slot.elapsedMillis, slot.readAt));
-      }
-    } catch (_parseErr) {
-      hilog.warn(0x5244, 'Reader', 'ReadingRecordGateway ignored corrupt delta-pending-v1 payload');
+      const intent = this.decodeIntent(slot as ReadingRecordIntent);
+      known.set(intent.acceptanceId, intent);
+      pending.push(intent);
     }
+    this.legacyPending = pending;
+    this.legacyPendingNeedsClear = true;
   }
 
   private mergeRetiredMemory(restored: ReadingRecordIntent[]): void {
     for (const intent of ReadingRecordGateway.shared.retiredMemory) {
+      this.decodeIntent(intent);
       const prev = restored.find((item) => item.acceptanceId === intent.acceptanceId);
       if (prev === undefined) restored.push(intent);
       else if (prev.bookName === intent.bookName && prev.sequence === undefined && intent.sequence === undefined &&
@@ -393,6 +398,9 @@ export class ReadingRecordGateway {
         restored[restored.indexOf(prev)] = intent;
       } else if (prev.bookName === intent.bookName && prev.elapsedMillis === intent.elapsedMillis &&
         prev.readAt === intent.readAt && intent.sequence !== undefined) {
+        if (prev.sequence !== undefined && prev.operationId !== intent.operationId) {
+          throw new ReadingRecordRecoveryError('blocked', '交接的阅读时长流水身份冲突，已保留原件。');
+        }
         prev.operationId = intent.operationId; prev.sequence = intent.sequence; prev.deviceId = intent.deviceId;
       } else if (prev.bookName !== intent.bookName || prev.elapsedMillis !== intent.elapsedMillis || prev.readAt !== intent.readAt) {
         throw new ReadingRecordRecoveryError('blocked', '阅读时长内存与持久暂存内容冲突，原记录已保留。');
@@ -430,6 +438,11 @@ export class ReadingRecordGateway {
   private decodeIntent(raw: ReadingRecordIntent): ReadingRecordIntent {
     if (typeof raw !== 'object' || raw === null || !this.validSlot(raw)) {
       throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存格式无效，原记录已保留。');
+    }
+    if ((raw.sequence !== undefined || raw.deviceId !== undefined || raw.operationId !== undefined) &&
+      (!Number.isSafeInteger(raw.sequence) || raw.sequence! <= 0 || typeof raw.deviceId !== 'string' ||
+      !raw.deviceId || raw.deviceId.length > 128 || raw.operationId !== `${raw.deviceId}/${raw.sequence}`)) {
+      throw new ReadingRecordRecoveryError('blocked', '阅读时长流水信息不完整，已保留原件。');
     }
     const intent = new ReadingRecordIntent(raw.acceptanceId, raw.bookName, raw.elapsedMillis, raw.readAt);
     intent.operationId = raw.operationId; intent.sequence = raw.sequence; intent.deviceId = raw.deviceId;

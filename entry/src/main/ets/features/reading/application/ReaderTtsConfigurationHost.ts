@@ -21,6 +21,9 @@ export interface ReaderTtsConfigurationReceipt {
   kind: 'http-put' | 'http-delete' | 'engine' | 'rate';
   id?: number;
   engine?: string;
+  rate?: number;
+  ratePercent?: number;
+  expectedEngine?: ReaderHttpTtsConfig;
 }
 
 export interface ReaderTtsConfigurationSnapshot {
@@ -107,7 +110,14 @@ export class ReaderTtsConfigurationHost {
     this.publish(this.generation);
   }
 
-  refreshMetadata(): Promise<void> { return this.readList(this.generation); }
+  refreshMetadata(): Promise<void> {
+    const generation = this.generation;
+    return this.lane.enqueue(async (): Promise<void> => {
+      if (!this.current(generation)) return;
+      await this.readList(generation);
+      if (this.current(generation)) await this.reconcileSelection(generation);
+    });
+  }
 
   /** Re-read Core state and clear pending reconciliation locks once readback succeeds. */
   reconcilePending(): Promise<void> {
@@ -120,28 +130,37 @@ export class ReaderTtsConfigurationHost {
           failure = error;
         }
       }
-      if (this.selection.receipt.fact === 'pendingReconciliation') {
-        const value = this.selection.value ?? { kind: 'engine', engine: this.config?.engine ?? 'system' };
-        try {
-          await this.readConfig();
-          this.selection = projectPersistedReceipt({
-            confirmation: 'confirmed', readback: 'succeeded', value, generation,
-          });
-          if (this.pendingHttp === undefined && this.durable.receipt.fact === 'pendingReconciliation') {
-            this.durable = this.selection;
-          }
-          this.publish(generation);
-        } catch (error) {
-          this.selection = projectPersistedReceipt({
-            confirmation: 'unknown', readback: 'failed', value, generation,
-            refreshError: this.message(error), canRetry: true, canCancel: false,
-          });
-          this.publish(generation);
-          if (failure === undefined) failure = error;
-        }
-      }
+      try { await this.reconcileSelection(generation); }
+      catch (error) { if (failure === undefined) failure = error; }
       if (failure !== undefined) throw failure as Error;
     });
+  }
+
+  private async reconcileSelection(generation: number): Promise<void> {
+    if (this.selection.receipt.fact !== 'pendingReconciliation') return;
+    const value = this.selection.value;
+    if (value === undefined) return;
+    try {
+      const observed = await this.deps.config.getConfig();
+      if (!this.current(generation)) return;
+      this.config = observed;
+      const matches = observed !== undefined && (value.kind === 'rate' ?
+        observed.rate === value.rate && observed.ratePercent === value.ratePercent : observed.engine === value.engine);
+      this.selection = projectPersistedReceipt({ confirmation: matches ? 'confirmed' : 'unknown',
+        readback: 'succeeded', value, generation, canRetry: !matches });
+      if (this.pendingHttp === undefined && this.durable.receipt.fact === 'pendingReconciliation') this.durable = this.selection;
+    } catch (error) {
+      this.selection = projectPersistedReceipt({ confirmation: 'unknown', readback: 'failed', value, generation,
+        refreshError: this.message(error), canRetry: true, canCancel: false });
+      throw error;
+    } finally { this.publish(generation); }
+  }
+
+  private httpMatches(receipt: ReaderTtsConfigurationReceipt, observed?: ReaderHttpTtsConfig): boolean {
+    if (receipt.kind === 'http-delete') return observed === undefined;
+    const expected = receipt.expectedEngine;
+    return expected !== undefined && observed !== undefined && expected.id === observed.id && expected.name === observed.name &&
+      expected.url === observed.url && expected.lastUpdateTime === observed.lastUpdateTime && expected.readerProfile === observed.readerProfile;
   }
 
   private async readList(generation: number, receipt?: ReaderTtsConfigurationReceipt, retiredAlias?: string): Promise<void> {
@@ -165,10 +184,11 @@ export class ReaderTtsConfigurationHost {
         });
       } else if (this.pendingHttp !== undefined) {
         const pending = this.pendingHttp;
-        this.pendingHttp = undefined;
-        const persisted = engines.some((item: ReaderHttpTtsConfig): boolean => item.id === pending.id);
+        const observed = engines.find((item: ReaderHttpTtsConfig): boolean => item.id === pending.id);
+        const persisted = this.httpMatches(pending, observed);
+        if (persisted) this.pendingHttp = undefined;
         this.durable = projectPersistedReceipt({
-          confirmation: persisted ? 'confirmed' : 'undispatched', readback: 'succeeded', value: pending, generation,
+          confirmation: persisted ? 'confirmed' : 'unknown', readback: 'succeeded', value: pending, generation,
         });
       }
       this.publish(generation);
@@ -203,7 +223,7 @@ export class ReaderTtsConfigurationHost {
       this.requireCurrent(generation);
       const prior = this.config ?? this.deps.fallbackConfig();
       await this.writeConfig({ engine: prior.engine ?? 'system', rate, ratePercent,
-        pitch: prior.pitch, followSys: prior.followSys }, { kind: 'rate' }, generation);
+        pitch: prior.pitch, followSys: prior.followSys }, { kind: 'rate', rate, ratePercent }, generation);
     });
   }
 
@@ -237,6 +257,7 @@ export class ReaderTtsConfigurationHost {
         id: draft.id, name: draft.name, url: draft.url, lastUpdateTime: draft.lastUpdateTime,
         readerProfile: JSON.stringify(profile),
       };
+      receipt.expectedEngine = merged;
       const saved = await this.writeHttp(receipt, generation,
         (dispatch: () => void): Promise<ReaderHttpTtsConfig> => this.deps.http.put(merged, dispatch),
         async (): Promise<void> => {
@@ -277,7 +298,7 @@ export class ReaderTtsConfigurationHost {
       const receipt: ReaderTtsConfigurationReceipt = { kind: 'http-delete', id };
       await this.writeHttp(receipt, generation,
         (dispatch: () => void): Promise<ReaderHttpTtsDeleteResult> => this.deps.http.delete(id, dispatch),
-        (): Promise<void> => this.refreshMetadata());
+        async (): Promise<void> => { this.pendingHttp = receipt; await this.reconcileHttp(receipt, generation); });
       this.replaceEngine(id);
       let alias: string | undefined;
       if (existing !== undefined) {
@@ -419,9 +440,10 @@ export class ReaderTtsConfigurationHost {
         this.replaceEngine(id);
       }
       if (settle) {
-        if (this.pendingHttp === receipt) this.pendingHttp = undefined;
+        const matches = this.httpMatches(receipt, observed);
+        if (matches && this.pendingHttp === receipt) this.pendingHttp = undefined;
         this.durable = projectPersistedReceipt({
-          confirmation: observed !== undefined ? 'confirmed' : 'undispatched',
+          confirmation: matches ? 'confirmed' : 'unknown',
           readback: 'succeeded', value: receipt, generation,
         });
       } else {

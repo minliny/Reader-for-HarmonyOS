@@ -140,9 +140,10 @@ test('ReadingProgressJournal self-heals corrupt JSON while preserving genuine re
   const journal = new ReadingProgressJournal({
     async read() { return diskRaw; },
     async write(raw: string) { diskRaw = raw; writes.push(raw); },
+    async quarantine() { writes.push(diskRaw); diskRaw = ''; },
   });
   assert.deepEqual(await journal.all(), []);
-  assert.deepEqual(writes, ['']);
+  assert.deepEqual(writes, ['{corrupt-json']);
 
   const brokenIo = new ReadingProgressJournal({
     async read() { throw new Error('EACCES'); },

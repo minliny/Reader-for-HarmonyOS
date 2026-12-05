@@ -1,4 +1,4 @@
-import { MangaChapterPreparationCoordinator } from '../../../app/services/MangaChapterPreparationCoordinator';
+import { MangaChapterPreparationCoordinator } from '../../../app/services/MangaSessionService';
 import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingRecoveredOperation } from './ReadingOperationIntents';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -534,7 +534,7 @@ export class ReadingOfflineGateway {
       if (this.runtime.prefetchReadingImage === undefined || this.runtime.markOfflineImageChapterComplete === undefined ||
         this.runtime.isOfflineImageChapterComplete === undefined || lease.manga === undefined) throw new Error('MANGA_OFFLINE_HOST_REQUIRED');
       const data = lease.manga;
-      await MangaChapterPreparationCoordinator.forRuntime(this.commands).prepareDownload(data, data.manifest.pages.length,
+      await MangaChapterPreparationCoordinator.forRuntime(this.runtime).prepareDownload(data, data.manifest.pages.length,
         (): boolean => isCurrent?.() !== false);
       this.assertCurrent(isCurrent);
     } catch (error) {

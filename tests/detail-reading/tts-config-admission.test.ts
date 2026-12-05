@@ -307,7 +307,7 @@ test('ReaderTtsConfigurationHost.reconcilePending settles lost HTTP and config A
       },
       get: async () => saved,
       list: async () => (saved ? [saved] : []),
-      delete: async () => ({ deleted: true, id: 41 }),
+      delete: async (_id, dispatch) => { dispatch?.(); saved = undefined; throw new Error('lost delete ACK'); },
     },
     config: {
       putConfig: async (update, dispatched) => {
@@ -338,6 +338,11 @@ test('ReaderTtsConfigurationHost.reconcilePending settles lost HTTP and config A
   assert.equal(config.snapshot().selection.receipt.fact, 'pendingReconciliation');
   await assert.rejects(config.changeEngine('http-tts:41'), /上次引擎或语速保存回执未确认/);
 
+  const intendedRate = currentConfig;
+  currentConfig = { ...probeConfig };
+  await config.refreshMetadata();
+  assert.notEqual(config.snapshot().selection.receipt.fact, 'confirmedCurrent');
+  currentConfig = intendedRate;
   await config.reconcilePending();
   assert.equal(config.snapshot().selection.receipt.fact, 'confirmedCurrent');
 
@@ -346,4 +351,9 @@ test('ReaderTtsConfigurationHost.reconcilePending settles lost HTTP and config A
   await config.persistRate(1.5, 150);
   await config.save(draft);
   assert.equal(config.snapshot().config?.ratePercent, 150);
+  await assert.rejects(config.delete(41), /删除回执未确认/);
+  assert.equal(config.snapshot().durable.receipt.fact, 'pendingReconciliation');
+  await config.refreshMetadata();
+  assert.equal(config.snapshot().durable.receipt.fact, 'confirmedCurrent');
+  assert.equal(config.snapshot().engines.length, 0);
 });
