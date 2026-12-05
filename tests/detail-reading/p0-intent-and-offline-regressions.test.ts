@@ -5,6 +5,8 @@ import { test } from 'node:test';
 type MockFsState = {
   files: Map<string, string>;
   atomicFailCount: number;
+  renameFailure?: boolean;
+  syncFailure?: boolean;
   renames: Array<{ from: string; to: string }>;
 };
 
@@ -77,6 +79,7 @@ const portModules = new Map<string, string>([
         return state.files.get(path);
       },
       async rename(from, to) {
+        if (state.renameFailure) throw Object.assign(new Error('EACCES'), { code: 13900013 });
         state.renames.push({ from, to });
         const existing = state.files.get(from);
         if (existing !== undefined) {
@@ -85,7 +88,7 @@ const portModules = new Map<string, string>([
         }
       },
       async open() { return { fd: 1 }; },
-      async fsync() {},
+      async fsync() { if (state.syncFailure) throw new Error('fsync failed'); },
       async close() {},
     };
   `],
@@ -135,6 +138,8 @@ const { ReadingPrefetchHost } =
 const { registerRuntimeOwnerAccessors } = await import('../../entry/src/main/ets/app/ReaderRuntimeIdentity.ts');
 const { ReaderDirectoryOperations } =
   await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
+const { replaceReaderAtomicSnapshot, quarantineCorruptSnapshotFile } =
+  await import('../../entry/src/main/ets/app/ReaderAtomicSnapshotFile.ts');
 hooks.deregister();
 
 function makeCheckpoint(sequence: number, chapterIndex: number) {
@@ -501,4 +506,49 @@ test('reader prefetch settles retired window work before publishing the latest e
   assert.equal(publication.length, 1);
   assert.equal(publication[0][0].downloadState, undefined);
   assert.equal(publication[0][7].downloadState, 'completed');
+});
+
+test('cold progress recovery isolates duplicated and malformed books and preserves their original evidence', async () => {
+  const good = makeCheckpoint(4, 2);
+  const duplicate = { ...makeCheckpoint(3, 3), bookId: 'duplicate' };
+  const malformed = { ...makeCheckpoint(0, 4), bookId: 'invalid' };
+  let raw = JSON.stringify({ version: 1, records: [duplicate, good, malformed, duplicate] });
+  const storage = { async read() { return raw; }, async write(next: string) { raw = next; } };
+  const journal = new ReadingProgressJournal(storage);
+  assert.deepEqual(await journal.all(), [good]);
+  await journal.clear(good.sourceId, good.bookId, 4);
+  assert.deepEqual(await new ReadingProgressJournal(storage).all(), []);
+  assert.deepEqual(JSON.parse(raw).quarantined, [duplicate, malformed, duplicate]);
+});
+
+test('an unarchivable corrupt snapshot remains byte-for-byte available', async () => {
+  const path = '/test/corrupt';
+  fsMock.files.set(path, '{invalid');
+  fsMock.renameFailure = true;
+  try {
+    await assert.rejects(() => quarantineCorruptSnapshotFile(path, '/test', ''), /EACCES/);
+    assert.equal(fsMock.files.get(path), '{invalid');
+  } finally { fsMock.renameFailure = false; }
+});
+
+test('post-rename sync failure reports a visible write with unconfirmed durability', async () => {
+  fsMock.syncFailure = true;
+  try {
+    await assert.rejects(() => replaceReaderAtomicSnapshot('/test/written', '/test', 'new'),
+      (error: Error) => error.name === 'ReaderSnapshotDurabilityError');
+    assert.equal(fsMock.files.get('/test/written'), 'new');
+  } finally { fsMock.syncFailure = false; }
+});
+
+test('source-switch progress dispatch fences body preparation through the Core transactionId', async () => {
+  const { beginRequest, finishRequest, createReadingMutationFenceRegistry } = await import(
+    '../../entry/src/main/ets/features/reading/application/ReadingMutationFences.ts');
+  const contents: boolean[] = [];
+  const registry = createReadingMutationFenceRegistry((_scope, content) => contents.push(content));
+  for (const extra of [{}, { transactionId: 'switch-1' }]) {
+    const params = { sourceId: 'one', bookId: 'book', ...extra };
+    assert.equal(beginRequest(registry, 'reading.progress.update', params), true);
+    finishRequest(registry, 'reading.progress.update', params);
+  }
+  assert.deepEqual(contents, [false, false, true, true]);
 });

@@ -4,7 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { RulesMutationOwner } from '../../../app/services/RulesMutationOwner';
+import { RulesMutationOwner } from '../../../app/services/RulesManagementService';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';

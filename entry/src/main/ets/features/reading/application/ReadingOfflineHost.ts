@@ -168,7 +168,7 @@ export class ReadingOfflineHost {
     if (binding.session.contentKind !== 'manga' || !this.admitted(binding)) return undefined;
     // The directory admits submissions and clear confirmation before entering this control path.
     if (action === 'downloadChapter' || action === 'downloadBook' || action === 'clearCache') return undefined;
-    if (action === 'updateChapter' || action === 'releaseRetention') {
+    if (action === 'updateChapter' || action === 'releaseRetention' || action === 'deleteDownloads') {
       if (this.mangaActionActive) return undefined;
       const gateway = this.dependencies.mangaActions;
       if (gateway === undefined) throw new Error('MANGA_DOWNLOAD_ACTIONS_HOST_REQUIRED');
@@ -179,10 +179,12 @@ export class ReadingOfflineHost {
       try {
         await this.prepareMangaMutation(binding, chapterIndex);
         if (!current()) return undefined;
-        if (action === 'releaseRetention') {
-          await gateway.releaseRetention(binding.session, chapterIndex, current);
+        if (action !== 'updateChapter') {
+          const outcome = action === 'deleteDownloads' ? await gateway.deleteDownloads(binding.session, chapterIndex, current) : undefined;
+          if (action === 'releaseRetention') await gateway.releaseRetention(binding.session, chapterIndex, current);
           const entries = await this.dependencies.gateway.loadProjection(binding.session, current);
           if (current()) this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
+          return outcome;
         }
       } finally { this.mangaActionActive = false; }
       if (action === 'updateChapter' && chapterIndex !== undefined && current()) void this.write('chapter', binding, chapterIndex);
@@ -192,7 +194,7 @@ export class ReadingOfflineHost {
       const entry = chapterIndex === undefined ? undefined : binding.session.entries.find(row => row.index === chapterIndex);
       if (chapterIndex !== undefined && (entry === undefined || entry.navigable === false || !entry.url.trim()))
         throw new Error('目录已变化，目标章节操作已停止，请重新读取目录');
-      await coordinator.operate(action === 'deleteDownloads' ? 'delete' : action, {
+      await coordinator.operate(action, {
         book: { ...binding.session.book, ...binding.session.identity, contentKind: binding.session.contentKind, addedAt: Date.now() },
         chapterIndexes: chapterIndex === undefined ? undefined : [chapterIndex],
         expectedChapters: entry === undefined ? undefined : [{ chapterIndex: entry.index, chapterId: entry.url }],

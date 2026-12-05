@@ -15,6 +15,7 @@ import {
   READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET,
   READER_CONTROL_MOTION_NAVIGATION_LEFT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
+  ReaderControlGeometryHost,
   ReaderControlMotionFrameCache,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import {
@@ -354,4 +355,17 @@ test('readerControlAutoPageTimerEditable keeps autoPage timer controls stopped-o
   assert.equal(readerControlAutoPageTimerEditable('running', true), false);
   assert.equal(readerControlAutoPageTimerEditable('paused', true), false);
   assert.equal(readerControlAutoPageTimerEditable('stopped', false), false);
+});
+
+test('fallback panel layout reuses the published frame until viewport or safe metrics change', () => {
+  let width = 390;
+  const geometry = new ReaderControlGeometryHost({
+    width: () => width, height: () => 844, expanded: () => false, controlInputEnabled: () => true,
+    motionSession: () => createReaderControlSessionState(),
+  }, { publishTemporaryDismiss() {}, publishTemporaryLayer() {}, publishTemporaryRetire() {} }, { dismissFromBackdrop() {} });
+  const initial = geometry.layout(7);
+  assert.equal(geometry.layout(7), initial);
+  width = 820;
+  assert.notEqual(geometry.layout(7).viewportWidth, initial.viewportWidth);
+  assert.notEqual(geometry.layout(8), initial);
 });

@@ -294,7 +294,7 @@ export function updateMutation(
   starting: boolean,
 ): void {
   const catalog = method === 'book.toc' || method === 'book.detail';
-  const content = method !== 'reading.progress.update' || params['sourceSwitchTransactionId'] !== undefined;
+  const content = method !== 'reading.progress.update' || params['transactionId'] !== undefined;
   const imageContent = affectsMangaImages(method, content);
   const scopes = mutationScopes(method, params);
   const change = starting ? 1 : -1;

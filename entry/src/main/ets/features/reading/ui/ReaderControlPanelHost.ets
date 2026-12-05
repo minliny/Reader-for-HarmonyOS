@@ -148,6 +148,10 @@ export class ReaderControlPanelFrame implements ReaderControlPanelFacts {
   }
 }
 
+interface ReaderPanelFrameProps { frame: ReaderControlMotionFrame; }
+interface ReaderPanelSurfaceProps extends ReaderPanelFrameProps { direct: boolean; }
+interface ReaderContentFillProps extends ReaderPanelFrameProps { full: boolean; }
+
 export interface ReaderControlPanelRuntimeEnvironment {
   readonly facts: () => ReaderControlPanelFacts;
   readonly paint: () => ReaderControlPanelMotionPaint;
@@ -175,6 +179,7 @@ export interface ReaderControlPanelRuntimeEnvironment {
 
 @Observed
 export class ReaderControlPanelMotionPaint {
+  @Track visualSession: ReaderControlSessionState = createReaderControlSessionState();
   @Track dockAlignment: ReaderControlAlignment = 'center';
   @Track visualExpansionProgress: number = 0;
   @Track visualVisibilityProgress: number = 0;
@@ -217,7 +222,6 @@ export class ReaderControlPanelRuntimeHost {
   private unbindHoldingHand: (() => void) | undefined = undefined;
   private placementTimer: number = -1;
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
-  private visualSession: ReaderControlSessionState = createReaderControlSessionState();
   private temporaryInputScope: string = '';
   private temporaryInputKind: ReaderControlTemporaryInputKind = '';
   private endInlineEditing: (() => void | Promise<void>) | undefined = undefined;
@@ -310,8 +314,8 @@ export class ReaderControlPanelRuntimeHost {
 
   mounted(): boolean { return this.runtimeMounted; }
   mountGeneration(): number { return this.runtimeLifecycle; }
-  inputTicket(): number { return this.visualSession.epoch; }
-  visualState(): ReaderControlSessionState { return this.visualSession; }
+  inputTicket(): number { return this.host.paint().visualSession.epoch; }
+  visualState(): ReaderControlSessionState { return this.host.paint().visualSession; }
   editingVisibility(): ReaderEditingVisibility { return this.editingHost; }
   nativeGeometry(): ReaderControlGeometry { return this.geo; }
 
@@ -319,7 +323,7 @@ export class ReaderControlPanelRuntimeHost {
     this.runtimeMounted = true;
     this.runtimeLifecycle += 1;
     this.geo = new ReaderControlGeometry(this.host.facts().geometry.layout.isExpanded());
-    this.visualSession = copyReaderControlSessionState(this.host.linkedSession());
+    this.host.paint().visualSession = copyReaderControlSessionState(this.host.linkedSession());
     this.host.admitInitialBookmark();
     this.mountEditingHost();
     this.onControlSessionChanged();
@@ -327,6 +331,7 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   unmount(): void {
+    this.retireTemporaryInput();
     this.runtimeMounted = false;
     this.cancelNativeMotion();
     this.unbindHoldingGrip();
@@ -355,13 +360,13 @@ export class ReaderControlPanelRuntimeHost {
   onControlSessionChanged(): void {
     if (!this.runtimeMounted) return;
     const linked = this.host.linkedSession();
-    if (readerControlSessionStateEquals(this.visualSession, linked)) return;
+    if (readerControlSessionStateEquals(this.host.paint().visualSession, linked)) return;
     this.applySessionTransition(copyReaderControlSessionState(linked));
   }
 
   private applySessionTransition(next: ReaderControlSessionState): void {
     this.rememberVisibleContentLocation(next);
-    this.visualSession = next;
+    this.host.paint().visualSession = next;
     const transition = next.transition;
     const visual = sampleReaderControlSession(next);
     const targetVisibility = transition?.to.visibilityProgress ?? visual.visibilityProgress;
@@ -517,7 +522,7 @@ export class ReaderControlPanelRuntimeHost {
         epoch: session.epoch,
         closeRevision: session.closeRevision + (session.transition?.kind === 'dismiss' ? 1 : 0),
       };
-      this.visualSession = settled;
+      this.host.paint().visualSession = settled;
       this.host.paint().visualTransitionKind = '';
       this.host.paint().directSheetClosing = false;
       this.host.paint().controlPresented = settled.location.level !== 'hidden' || this.launchActive();
@@ -834,12 +839,12 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   contentLocation(): ReaderControlLocation {
-    const loc = readerControlContentLocation(this.visualSession);
+    const loc = readerControlContentLocation(this.host.paint().visualSession);
     return loc.level === 'hidden' ? this.host.paint().lastVisibleContentLocation : loc;
   }
 
   baseContentLocation(): ReaderControlLocation {
-    const loc = readerControlContentLocation(this.visualSession);
+    const loc = readerControlContentLocation(this.host.paint().visualSession);
     if (loc.level === 'hidden') return this.host.paint().lastBaseContentLocation;
     const isDirect = this.host.facts().geometry.directSheet && loc.level === 'secondary' &&
       readerControlIsDirectSheet(loc.module);
@@ -872,8 +877,9 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   requestPage(page: ReaderControlPage, origin?: string): void {
-    const next = setReaderControlHostPage(this.visualSession, page, this.hostTiming());
-    if (readerControlSessionStateEquals(this.visualSession, next)) return;
+    if (page === 'home') this.retireTemporaryInput();
+    const next = setReaderControlHostPage(this.host.paint().visualSession, page, this.hostTiming());
+    if (readerControlSessionStateEquals(this.host.paint().visualSession, next)) return;
     if (this.host.hasIntent()) {
       this.host.intent({ kind: 'pageChange', page, origin });
       return;
@@ -907,8 +913,8 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   requestDirectoryTab(tab: string): void {
-    const next = setReaderControlDirectoryTab(this.visualSession, tab === 'bookmarks' ? 'bookmarks' : 'directory');
-    if (readerControlSessionStateEquals(this.visualSession, next)) return;
+    const next = setReaderControlDirectoryTab(this.host.paint().visualSession, tab === 'bookmarks' ? 'bookmarks' : 'directory');
+    if (readerControlSessionStateEquals(this.host.paint().visualSession, next)) return;
     this.host.publishSession(next);
     this.applySessionTransition(next);
   }
@@ -933,7 +939,7 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   controlActionScope(): string {
-    return `${this.host.facts().geometry.openRevision}:${this.runtimeLifecycle}:${this.visualSession.epoch}`;
+    return `${this.host.facts().geometry.openRevision}:${this.runtimeLifecycle}:${this.host.paint().visualSession.epoch}`;
   }
 
   currentMoreMenuOwnerScope(): string {
@@ -1023,6 +1029,8 @@ export struct ReaderControlPanel {
   private lastRetireRevision: number = 0;
 
   @State private motionPaint: ReaderControlPanelMotionPaint = new ReaderControlPanelMotionPaint();
+  private moreEditorOpen: boolean = false;
+  @State private moreEditorDismissRevision: number = 0;
   @State private moreSheetMode: ReaderControlMoreSheetMode = '';
   @State private editingOffsetY: number = 0;
   @StorageLink('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
@@ -1175,7 +1183,7 @@ export struct ReaderControlPanel {
         expanded: (): boolean => this.currentFacts().geometry.layout.isExpanded(),
         width: (): number => isMoreSheet ? Math.max(260, Math.min(360, this.currentFacts().geometry.layout.fullPanelWidth)) : panelFrame().content.width,
         height: (): number => isMoreSheet
-          ? Math.max(260, Math.min(540, this.currentFacts().geometry.layout.viewportHeight * 0.72))
+          ? this.moreContentHeight()
           : (direct ? this.motion.directSheetContentEditingHeight() : this.motion.baseContentEditingHeight()),
         progress: (): number => isMoreSheet || direct ? 1 : panelFrame().progress,
       },
@@ -1183,7 +1191,11 @@ export struct ReaderControlPanel {
         active: (module: string): boolean => activeSurface() && (isMoreSheet ? this.motion.contentInputEnabled() : this.motion.secondaryModuleInputEnabled(module)),
         editorCurrent: (module: 'search' | 'directory' | 'tts'): boolean => activeSurface() && this.motion.moduleEditorInputEnabled(module),
         temporaryLayer: (module: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) =>
-          this.motion.moduleTemporaryLayerHandler(module),
+          isMoreSheet ? (active: boolean): void => {
+            if (this.moreSheetMode !== module) return;
+            this.moreEditorOpen = active;
+            this.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'modal' });
+          } : this.motion.moduleTemporaryLayerHandler(module),
         editingHost: (): ReaderEditingVisibility => this.motion.editingVisibility(),
         listSessionKey: (): string => this.listSessionKey(),
         canStepChapter: (delta: number): boolean => this.quickHome.canStepChapter(delta),
@@ -1211,6 +1223,7 @@ export struct ReaderControlPanel {
     const mode = openReaderControlMoreSheet(this.controlSession, module);
     const resolved: ReaderControlMoreSheetMode = mode !== '' ? mode : module;
     if (this.moreSheetMode === resolved) return;
+    this.moreEditorOpen = false;
     this.moreSheetMode = resolved;
     this.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'modal' });
     if (resolved === 'tts') this.onIntent({ kind: 'ttsConfigurationOpen' });
@@ -1218,6 +1231,7 @@ export struct ReaderControlPanel {
 
   private closeMoreSheet(): void {
     if (this.moreSheetMode === '') return;
+    this.moreEditorOpen = false;
     this.moreSheetMode = '';
     this.onIntent({ kind: 'temporaryLayerChange', active: false, layer: '' });
   }
@@ -1258,7 +1272,7 @@ export struct ReaderControlPanel {
   }
 
   aboutToDisappear(): void {
-    this.moreSheetMode = '';
+    this.closeMoreSheet();
     this.motion.unmount();
   }
 
@@ -1268,9 +1282,14 @@ export struct ReaderControlPanel {
     this.deliveredFrame = next;
     if (next.geometry.temporary.dismissRevision !== this.lastDismissRevision ||
       next.geometry.temporary.retireRevision !== this.lastRetireRevision) {
+      const retired = next.geometry.temporary.retireRevision !== this.lastRetireRevision;
       this.lastDismissRevision = next.geometry.temporary.dismissRevision;
       this.lastRetireRevision = next.geometry.temporary.retireRevision;
-      if (this.moreSheetMode !== '') this.closeMoreSheet();
+      if (this.moreSheetMode !== '') {
+        if (!retired && this.moreEditorOpen) this.moreEditorDismissRevision += 1;
+        else this.closeMoreSheet();
+      }
+      if (retired) this.motion.retireTemporaryInput();
     }
     if (previous === undefined || previous === next) return;
     this.factDelivery.deliver(previous, next, (event: ReaderControlFactWatch): void => {
@@ -1409,88 +1428,77 @@ export struct ReaderControlPanel {
         scene: this.moreSheetScene,
         launch: this.panelFrame.launch,
         moreSheetMode: true,
+        editorDismissRevision: this.moreEditorDismissRevision,
       });
     }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 16 })
   }
 
-  @Builder
-  private MoreDetailsSheet() {
-    Stack({ alignContent: Alignment.Bottom }) {
-      Stack()
-        .width('100%')
-        .height('100%')
-        .backgroundColor(readerAppColor('app.scrim.warmModal', this.appScheme))
-        .onClick((): void => { this.closeMoreSheet(); })
-      Column() {
-        ReaderBoundedSurface({
-          specId: 'bookshelf-book-action',
-          scheme: this.appScheme === 'night' ? 'night' : 'day',
-          header: (): void => {
-            ReaderBoundedSurfaceHeader({
-              specId: 'bookshelf-book-action',
-              title: this.moreSheetMode === 'autoPage' ? '自动翻页设置' : '朗读设置',
-              scheme: this.appScheme === 'night' ? 'night' : 'day',
-              showCloseButton: true,
-              onClose: (): void => { this.closeMoreSheet(); },
-            });
-          },
-          actions: (): void => { this.MoreDetailsModuleContent(); },
-        });
-      }
-        .width(Math.min(this.currentFacts().geometry.layout.viewportWidth - 24, 380))
-        .margin({ bottom: Math.max(16, this.currentFacts().geometry.layout.dockBottomGap) })
-        .onTouch((event: TouchEvent): void => event.stopPropagation())
-    }
-      .width('100%')
-      .height('100%')
-      .id(this.moreSheetMode === 'autoPage' ? 'reader-control-auto-page-more-sheet' : 'reader-control-tts-more-sheet')
-      .zIndex(5)
+  private moreContentHeight(): number {
+    return Math.max(1, Math.min(540, this.currentFacts().geometry.layout.fullPanelHeight - 84));
   }
 
   @Builder
-  private PanelSurface(frame: ReaderControlMotionFrame, direct: boolean) {
+  private MoreDetailsSheet() {
+    ReaderBottomSheet({
+      visible: this.moreSheetMode !== '', specId: 'bookshelf-book-action', scheme: this.appScheme,
+      reduceMotion: this.currentFacts().geometry.reduceMotion,
+      nativeId: this.moreSheetMode === 'autoPage' ? 'reader-control-auto-page-more-sheet' : 'reader-control-tts-more-sheet',
+      surfaceWidth: Math.min(this.currentFacts().geometry.layout.viewportWidth - 24, 380),
+      maxSurfaceHeight: this.moreContentHeight() + 64, fillSurfaceHeight: true, hasHeader: true, scrollable: false,
+      header: (): void => {
+        ReaderBoundedSurfaceHeader({ specId: 'bookshelf-book-action', scheme: this.appScheme === 'night' ? 'night' : 'day',
+          title: this.moreSheetMode === 'autoPage' ? '自动翻页设置' : '朗读设置', showCloseButton: true,
+          onClose: (): void => this.closeMoreSheet() });
+      },
+      content: (): void => { this.MoreDetailsModuleContent(); },
+      onRequestClose: (): void => this.closeMoreSheet(),
+    }).zIndex(5)
+  }
+
+  @Builder
+  private PanelSurface($$: ReaderPanelSurfaceProps) {
     Stack() {
       Stack().width('100%').height('100%').borderRadius(TOK_RADIUS_XL)
         .backgroundColor(this.surfaceMaterial('controlPanel').frosted ? Color.Transparent :
-          readerAppColor(direct ? 'app.surface.sheetBacking' : 'TOK_READ_SURFACE', this.appScheme))
+          readerAppColor($$.direct ? 'app.surface.sheetBacking' : 'TOK_READ_SURFACE', this.appScheme))
         .backgroundEffect(this.surfaceMaterial('controlPanel').frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined)
         .border({ width: 1, color: readerAppColor('app.border.sheetHighlight', this.appScheme) }).clip(true)
-    }.id(direct ? 'reader-control-direct-sheet-shell' : 'reader-control-motion-shell')
-      .width(frame.shell.width).height(frame.shell.height).position({ x: 0, y: frame.shell.y })
-      .borderRadius(TOK_RADIUS_XL).opacity(direct ? 1 : frame.shell.opacity)
+    }.id($$.direct ? 'reader-control-direct-sheet-shell' : 'reader-control-motion-shell')
+      .width($$.frame.shell.width).height($$.frame.shell.height).position({ x: 0, y: $$.frame.shell.y })
+      .borderRadius(TOK_RADIUS_XL).opacity($$.direct ? 1 : $$.frame.shell.opacity)
       .outline({ width: 1, color: readerAppColor('app.border.sheetOutline', this.appScheme), radius: TOK_RADIUS_XL })
       .shadow(readerFloatingHudShadow(this.appScheme, 'bottom', this.surfaceMaterial('controlPanel').frosted))
       .clip(false).hitTestBehavior(HitTestMode.None)
   }
 
   @Builder
-  private PanelHeader(frame: ReaderControlMotionFrame, direct: boolean) {
+  private PanelHeader($$: ReaderPanelSurfaceProps) {
     Stack({ alignContent: Alignment.TopStart }) {
-      ReaderControlHeaderChrome({ scene: direct ? this.directSheetHeaderScene : this.headerScene })
-    }.width(frame.header.width).height(frame.header.height).position({ x: frame.header.x, y: frame.header.y })
-      .opacity(direct && this.motion.contentLocation().module === 'replace' ? 1 : frame.header.opacity).zIndex(2)
-      .enabled(direct ? this.directSheetActive() : this.dockActive())
-      .hitTestBehavior((direct ? this.directSheetActive() : this.dockActive()) &&
+      ReaderControlHeaderChrome({ scene: $$.direct ? this.directSheetHeaderScene : this.headerScene })
+    }.width($$.frame.header.width).height($$.frame.header.height).position({ x: $$.frame.header.x, y: $$.frame.header.y })
+      .opacity($$.direct && this.motion.contentLocation().module === 'replace' ? 1 : $$.frame.header.opacity).zIndex(2)
+      .enabled($$.direct ? this.directSheetActive() : this.dockActive())
+      .hitTestBehavior(($$.direct ? this.directSheetActive() : this.dockActive()) &&
         this.currentFacts().geometry.temporary.layer === '' ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel(this.currentFacts().geometry.temporary.layer === '' ? 'auto' : 'no-hide-descendants')
-    if (direct || !this.motion.directSheetVisible()) {
-      ReaderControlHeaderAction({ scene: direct ? this.directSheetHeaderScene : this.headerScene })
+    if ($$.direct || !this.motion.directSheetVisible()) {
+      ReaderControlHeaderAction({ scene: $$.direct ? this.directSheetHeaderScene : this.headerScene })
     }
   }
 
   @Builder
-  private Grip(frame: ReaderControlMotionFrame) {
+  private Grip($$: ReaderPanelFrameProps) {
     Row().width(36).height(4).borderRadius(2).backgroundColor(readerAppColor('TOK_READ_HANDLE', this.appScheme))
-      .position({ x: (this.currentFacts().geometry.layout.fullPanelWidth - 36) / 2, y: frame.shell.y + 11 })
+      .position({ x: (this.currentFacts().geometry.layout.fullPanelWidth - 36) / 2, y: $$.frame.shell.y + 11 })
       .id('reader-control-island-grabber').zIndex(3).hitTestBehavior(HitTestMode.None).accessibilityLevel('no')
   }
 
   @Builder
-  private PanelContent(frame: ReaderControlMotionFrame, direct: boolean) {
+  private PanelContent($$: ReaderPanelSurfaceProps) {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (direct) {
+      if ($$.direct) {
         this.directSheetControlContent()
       } else {
         Stack({ alignContent: Alignment.TopStart }) { this.controlContent() }
@@ -1500,58 +1508,58 @@ export struct ReaderControlPanel {
           })
           .opacity(this.motion.directSheetVisible() ? 1 : this.motionPaint.moduleMotionOpacity)
       }
-    }.width(frame.content.width).height(frame.content.height)
-      .position({ x: frame.content.x, y: frame.content.y }).borderRadius(8 + 4 * frame.progress).clip(true)
-      .id(direct ? 'reader-control-direct-sheet-content-clip' : 'reader-control-motion-content-clip')
-      .opacity(direct ? 1 : frame.content.opacity)
-      .enabled((direct ? this.directSheetActive() : this.dockActive()) && this.motion.contentInputEnabled())
-      .hitTestBehavior((direct ? this.directSheetActive() : this.dockActive()) ? HitTestMode.Default : HitTestMode.None)
+    }.width($$.frame.content.width).height($$.frame.content.height)
+      .position({ x: $$.frame.content.x, y: $$.frame.content.y }).borderRadius(8 + 4 * $$.frame.progress).clip(true)
+      .id($$.direct ? 'reader-control-direct-sheet-content-clip' : 'reader-control-motion-content-clip')
+      .opacity($$.direct ? 1 : $$.frame.content.opacity)
+      .enabled(($$.direct ? this.directSheetActive() : this.dockActive()) && this.motion.contentInputEnabled())
+      .hitTestBehavior(($$.direct ? this.directSheetActive() : this.dockActive()) ? HitTestMode.Default : HitTestMode.None)
   }
 
   @Builder
-  private ContentFill(frame: ReaderControlMotionFrame, full: boolean) {
-    Stack().id(full ? 'reader-control-full-content-surface' : 'reader-control-quick-content-surface')
-      .width(full ? frame.contentSurface.width : frame.content.width)
-      .height(full ? frame.contentSurface.height : frame.content.height)
-      .position({ x: full ? frame.contentSurface.x : frame.content.x, y: full ? frame.contentSurface.y : frame.content.y })
+  private ContentFill($$: ReaderContentFillProps) {
+    Stack().id($$.full ? 'reader-control-full-content-surface' : 'reader-control-quick-content-surface')
+      .width($$.full ? $$.frame.contentSurface.width : $$.frame.content.width)
+      .height($$.full ? $$.frame.contentSurface.height : $$.frame.content.height)
+      .position({ x: $$.full ? $$.frame.contentSurface.x : $$.frame.content.x, y: $$.full ? $$.frame.contentSurface.y : $$.frame.content.y })
       .attributeModifier(new ReaderPanelFrame(
-        full ? 'reader-full-fill' : 'reader-quick-fill',
+        $$.full ? 'reader-full-fill' : 'reader-quick-fill',
         this.appScheme,
         false,
         undefined,
         undefined,
         this.surfaceMaterial('controlPanel').frosted,
       ))
-      .opacity(full ? frame.contentSurface.opacity : frame.content.opacity)
+      .opacity($$.full ? $$.frame.contentSurface.opacity : $$.frame.content.opacity)
       .enabled(false).hitTestBehavior(HitTestMode.None)
   }
 
   @Builder
-  private Dock(frame: ReaderControlMotionFrame) {
+  private Dock($$: ReaderPanelFrameProps) {
     Stack({ alignContent: Alignment.TopStart }) {
-      this.PanelSurface(frame, false)
+      this.PanelSurface({ frame: $$.frame, direct: false })
       if (this.motion.baseContentLocation().level === 'secondary') {
-        if (frame.progress < 0.5 && readerControlHasQuickContentSurface(this.motion.baseContentLocation().module)) {
-          this.ContentFill(frame, false)
+        if ($$.frame.progress < 0.5 && readerControlHasQuickContentSurface(this.motion.baseContentLocation().module)) {
+          this.ContentFill({ frame: $$.frame, full: false })
         } else if (readerControlHasFullContentSurface(this.motion.baseContentLocation().module)) {
-          this.ContentFill(frame, true)
+          this.ContentFill({ frame: $$.frame, full: true })
         }
       }
-      this.PanelContent(frame, false)
-      this.PanelHeader(frame, false)
+      this.PanelContent({ frame: $$.frame, direct: false })
+      this.PanelHeader({ frame: $$.frame, direct: false })
       Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
-        .width(frame.brightness.width).height(frame.brightness.height).position({ x: frame.brightness.x, y: frame.brightness.y })
-        .opacity(frame.brightness.opacity).enabled(this.dockActive() && frame.brightness.opacity > 0)
+        .width($$.frame.brightness.width).height($$.frame.brightness.height).position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
+        .opacity($$.frame.brightness.opacity).enabled(this.dockActive() && $$.frame.brightness.opacity > 0)
         .hitTestBehavior(this.dockActive() && this.currentFacts().geometry.temporary.layer === '' &&
-          frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
+          $$.frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
       Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar() }
-        .width(frame.navigation.width).height(frame.navigation.height).position({ x: frame.navigation.x, y: frame.navigation.y })
-        .opacity(frame.navigation.opacity).enabled(this.dockActive() && frame.navigation.height > 0)
-        .accessibilityLevel(!this.topBarOwner.menuVisible() && !this.motion.hasCurrentModalInput() && frame.navigation.opacity > 0
+        .width($$.frame.navigation.width).height($$.frame.navigation.height).position({ x: $$.frame.navigation.x, y: $$.frame.navigation.y })
+        .opacity($$.frame.navigation.opacity).enabled(this.dockActive() && $$.frame.navigation.height > 0)
+        .accessibilityLevel(!this.topBarOwner.menuVisible() && !this.motion.hasCurrentModalInput() && $$.frame.navigation.opacity > 0
           ? 'auto' : 'no-hide-descendants')
-        .hitTestBehavior(this.motion.navigationInputEnabled(true) && frame.navigation.opacity > 0
+        .hitTestBehavior(this.motion.navigationInputEnabled(true) && $$.frame.navigation.opacity > 0
           ? HitTestMode.Default : HitTestMode.None)
-      this.Grip(frame)
+      this.Grip({ frame: $$.frame })
     }.width(this.currentFacts().geometry.layout.fullPanelWidth).height(this.motion.basePanelHeight())
       .id('reader-control-motion-dock')
       .renderGroup(!this.surfaceMaterial('controlPanel').frosted && this.motionPaint.visibilityAnimating)
@@ -1576,11 +1584,11 @@ export struct ReaderControlPanel {
   }
 
   @Builder
-  private DirectSheet(frame: ReaderControlMotionFrame) {
+  private DirectSheet($$: ReaderPanelFrameProps) {
     Stack({ alignContent: Alignment.TopStart }) {
-      this.PanelSurface(frame, true)
-      this.PanelContent(frame, true)
-      this.PanelHeader(frame, true)
+      this.PanelSurface({ frame: $$.frame, direct: true })
+      this.PanelContent({ frame: $$.frame, direct: true })
+      this.PanelHeader({ frame: $$.frame, direct: true })
     }.width(this.currentFacts().geometry.layout.fullPanelWidth).height(this.motion.directSheetHeight())
       .id('reader-control-direct-sheet-host')
       .renderGroup(!this.surfaceMaterial('controlPanel').frosted && this.motionPaint.visibilityAnimating)
@@ -1623,10 +1631,10 @@ export struct ReaderControlPanel {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.motionPaint.controlActorsRetained || this.motionPaint.controlPresented || this.currentFacts().launch.sample !== undefined) {
         ReaderControlTopBar({ owner: this.topBarOwner })
-        this.Dock(this.motion.baseLayoutFrame())
+        this.Dock({ frame: this.motion.baseLayoutFrame() })
         if (this.motion.directSheetVisible()) {
           this.SheetScrim()
-          this.DirectSheet(this.motion.directSheetLayoutFrame())
+          this.DirectSheet({ frame: this.motion.directSheetLayoutFrame() })
         }
         if (this.moreSheetMode !== '') {
           this.MoreDetailsSheet()

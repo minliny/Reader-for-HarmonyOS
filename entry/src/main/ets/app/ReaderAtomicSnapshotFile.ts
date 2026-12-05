@@ -39,8 +39,10 @@ export async function replaceReaderAtomicSnapshot(path: string, parent: string, 
       try { await fileIo.fsync(base.fd); } finally { await fileIo.close(base); }
       const directory = await fileIo.open(parent, fileIo.OpenMode.READ_ONLY);
       try { await fileIo.fsync(directory.fd); } finally { await fileIo.close(directory); }
-    } catch (_) {
-      // finishWrite() has already atomically committed the rename; do not report post-commit sync errors as uncommitted.
+    } catch (cause) {
+      const error = new Error('Atomic snapshot is published but file or directory sync failed: ' + (cause as Error).message);
+      error.name = 'ReaderSnapshotDurabilityError';
+      throw error;
     }
   } catch (error) {
     if (!finishing) { try { writer.failWrite(); } catch (_) { /* Abort is best-effort; the original write error is rethrown below. */ } }
@@ -48,22 +50,17 @@ export async function replaceReaderAtomicSnapshot(path: string, parent: string, 
   }
 }
 
-/** Quarantines a corrupt snapshot by renaming it aside, falling back to an
- * atomic empty-snapshot replacement only on non-ENOENT rename errors. */
+/** Quarantines a corrupt snapshot by renaming it aside. A failure leaves its original bytes available. */
 export async function quarantineCorruptSnapshotFile(
   path: string,
-  parent: string,
-  fallbackContent?: string,
+  _parent: string,
+  _fallbackContent?: string,
 ): Promise<void> {
   try {
     await fileIo.rename(path, `${path}.corrupt-${Date.now()}`);
     return;
   } catch (renameError) {
     if ((renameError as { code?: number })?.code === 13900002) return;
-    if (fallbackContent !== undefined) {
-      await replaceReaderAtomicSnapshot(path, parent, fallbackContent);
-      return;
-    }
     throw renameError as Error;
   }
 }

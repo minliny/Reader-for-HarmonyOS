@@ -1,8 +1,7 @@
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { RulesMutationOwner, type RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
-import { RulesManagementGateway } from '../../../app/services/RulesManagementService';
+import { RulesManagementGateway, RulesMutationOwner, type RulesMutationSnapshot } from '../../../app/services/RulesManagementService';
 
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 export type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';

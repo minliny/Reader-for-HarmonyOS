@@ -821,7 +821,10 @@ function readerNativeControlFrame(
     recovering: activeLaunch?.ownership === 'handoffPending',
   };
   const selectionPending = input.chapterSelectionPending();
-  const retainBookmarks = controlVisible && selectionPending && previous !== undefined;
+  const owner = input.bookmarkIdentity();
+  const previousBook = previous?.document.bookmarks.book;
+  const retainBookmarks = controlVisible && selectionPending && previous !== undefined &&
+    owner?.sourceId === previousBook?.sourceId && owner?.bookId === previousBook?.bookId;
   const document: ReaderControlDocumentSnapshot = {
     bookTitle: input.route().bookTitle,
     chapterTitle: input.chrome().chapterTitle,
@@ -840,7 +843,7 @@ function readerNativeControlFrame(
       loadFailed: input.chrome().controlBookmarkLoadFailed,
       message: input.bookmarkMessage(),
       recovery: input.bookmarkRecovery(),
-      book: previous === undefined ? input.bookmarkIdentity() : previous.document.bookmarks.book,
+      book: owner,
       pageStatus: retainBookmarks
         ? previous.document.bookmarks.pageStatus
         : controlVisible

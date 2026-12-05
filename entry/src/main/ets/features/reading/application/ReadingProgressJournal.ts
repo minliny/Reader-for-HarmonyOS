@@ -19,12 +19,16 @@ export interface ReadingProgressCheckpoint {
 export interface ReadingProgressJournalStorage {
   read(): Promise<string>;
   write(raw: string): Promise<void>;
+  quarantine?(): Promise<void>;
 }
+
+interface ReadingProgressJournalDocument { version: number; records: ReadingProgressCheckpoint[]; quarantined?: ReadingProgressCheckpoint[]; }
 
 /** One finite checkpoint per book, sharing the platform AtomicFile adapter.
  * This stores position/CAS facts only, never a page, body, image or callback. */
 export class ReadingProgressJournal {
   private readonly storage: ReadingProgressJournalStorage;
+  private quarantined: ReadingProgressCheckpoint[] = [];
   private records: ReadingProgressCheckpoint[] | undefined;
   private lane: Promise<void> = Promise.resolve();
   constructor(storage: ReadingProgressJournalStorage) { this.storage = storage; }
@@ -45,7 +49,7 @@ export class ReadingProgressJournal {
       const old = records.find(value => this.sameBook(value, captured));
       if (old !== undefined && old.sequence > captured.sequence) return;
       const nextRecords = [...records.filter(value => !this.sameBook(value, captured)), captured];
-      await this.storage.write(JSON.stringify({ version: 1, records: nextRecords }));
+      await this.save(nextRecords);
       this.records = nextRecords;
     });
   }
@@ -56,7 +60,7 @@ export class ReadingProgressJournal {
       const old = records.find(value => value.sourceId === sourceId && value.bookId === bookId);
       if (old === undefined || old.sequence > sequence) return;
       const nextRecords = records.filter(value => value !== old);
-      await this.storage.write(JSON.stringify({ version: 1, records: nextRecords }));
+      await this.save(nextRecords);
       this.records = nextRecords;
     });
   }
@@ -64,41 +68,67 @@ export class ReadingProgressJournal {
     if (this.records !== undefined) return;
     const raw = await this.storage.read();
     if (raw === '') { this.records = []; return; }
-    let value: { version: number; records: ReadingProgressCheckpoint[] };
+    let value: ReadingProgressJournalDocument;
     try {
-      value = JSON.parse(raw) as { version: number; records: ReadingProgressCheckpoint[] };
-      if (value.version !== 1 || !Array.isArray(value.records)) throw new Error('READING_PROGRESS_JOURNAL_INVALID');
-      const keys = new Set<string>();
-      for (const record of value.records) {
-        const key = JSON.stringify([record.sourceId, record.bookId]);
-        if (typeof record.sourceId !== 'string' || record.sourceId.length === 0 ||
-          typeof record.bookId !== 'string' || record.bookId.length === 0 || keys.has(key) ||
-          !Number.isSafeInteger(record.sequence) || record.sequence < 1 || (!record.active && !record.tail))
-          throw new Error('READING_PROGRESS_JOURNAL_INVALID');
-        keys.add(key);
-        for (const intent of [record.active, record.tail]) {
-          if (intent === undefined) continue;
-          const anchor = intent.anchor;
-          if (!Number.isSafeInteger(intent.sequence) || intent.sequence < 1 || intent.sequence > record.sequence ||
-            typeof intent.writeDispatched !== 'boolean' || !anchor ||
-            !Number.isSafeInteger(anchor.chapterIndex) || anchor.chapterIndex < 0 ||
-            !Number.isSafeInteger(anchor.chapterOffset) || anchor.chapterOffset < 0 ||
-            !Number.isFinite(anchor.chapterProgress) || anchor.chapterProgress < 0 || anchor.chapterProgress > 1 ||
-            !intent.layout || !Number.isFinite(intent.layout.viewportWidth) || intent.layout.viewportWidth <= 0 ||
-            !Number.isFinite(intent.layout.viewportHeight) || intent.layout.viewportHeight <= 0 ||
-            (intent.baseline !== undefined && !intent.baseline.progressRevision) ||
-            (intent.writeDispatched && intent.baseline === undefined) ||
-            (intent.transactionId !== undefined && (typeof intent.transactionId !== 'string' || !intent.transactionId)))
-            throw new Error('READING_PROGRESS_JOURNAL_INVALID');
-        }
-      }
-    } catch (_) {
+      value = JSON.parse(raw) as ReadingProgressJournalDocument;
+      if (value?.version !== 1 || !Array.isArray(value.records) ||
+        (value.quarantined !== undefined && !Array.isArray(value.quarantined))) throw new Error('READING_PROGRESS_JOURNAL_INVALID');
+    } catch (error) {
+      if (!this.storage.quarantine) throw error;
+      await this.storage.quarantine();
       this.records = [];
-      await this.storage.write('').catch((): void => {});
       return;
     }
-    this.records = value.records;
+
+    const counts = new Map<string, number>();
+    for (const record of value.records) {
+      const key = this.bookKey(record);
+      if (key !== undefined) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const admitted: ReadingProgressCheckpoint[] = [];
+    const rejected: ReadingProgressCheckpoint[] = [];
+    for (const record of value.records) {
+      const key = this.bookKey(record);
+      if (key !== undefined && counts.get(key) === 1 && this.validCheckpoint(record)) admitted.push(record);
+      else rejected.push(record);
+    }
+    const quarantined = (value.quarantined ?? []).concat(rejected);
+    if (rejected.length > 0) await this.save(admitted, quarantined);
+    this.quarantined = quarantined;
+    this.records = admitted;
   }
+
+  private bookKey(record: ReadingProgressCheckpoint): string | undefined {
+    if (!record || typeof record.sourceId !== 'string' || !record.sourceId ||
+      typeof record.bookId !== 'string' || !record.bookId) return undefined;
+    return JSON.stringify([record.sourceId, record.bookId]);
+  }
+
+  private validCheckpoint(record: ReadingProgressCheckpoint): boolean {
+    if (!Number.isSafeInteger(record.sequence) || record.sequence < 1 || (!record.active && !record.tail)) return false;
+    for (const intent of [record.active, record.tail]) {
+      if (intent === undefined) continue;
+      if (!intent) return false;
+      const anchor = intent.anchor;
+      if (!Number.isSafeInteger(intent.sequence) || intent.sequence < 1 || intent.sequence > record.sequence ||
+        typeof intent.writeDispatched !== 'boolean' || !anchor ||
+        !Number.isSafeInteger(anchor.chapterIndex) || anchor.chapterIndex < 0 ||
+        !Number.isSafeInteger(anchor.chapterOffset) || anchor.chapterOffset < 0 ||
+        !Number.isFinite(anchor.chapterProgress) || anchor.chapterProgress < 0 || anchor.chapterProgress > 1 ||
+        !intent.layout || !Number.isFinite(intent.layout.viewportWidth) || intent.layout.viewportWidth <= 0 ||
+        !Number.isFinite(intent.layout.viewportHeight) || intent.layout.viewportHeight <= 0 ||
+        (intent.baseline !== undefined && !intent.baseline.progressRevision) ||
+        (intent.writeDispatched && intent.baseline === undefined) ||
+        (intent.transactionId !== undefined && (typeof intent.transactionId !== 'string' || !intent.transactionId)))
+        return false;
+    }
+    return true;
+  }
+
+  private save(records: ReadingProgressCheckpoint[], quarantined = this.quarantined): Promise<void> {
+    return this.storage.write(JSON.stringify({ version: 1, records, quarantined: quarantined.length ? quarantined : undefined }));
+  }
+
   private sameBook(a: ReadingProgressCheckpoint, b: ReadingProgressCheckpoint): boolean {
     return a.sourceId === b.sourceId && a.bookId === b.bookId;
   }

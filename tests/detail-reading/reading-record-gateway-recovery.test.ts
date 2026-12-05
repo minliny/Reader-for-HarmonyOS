@@ -370,3 +370,52 @@ test('ReaderReadingRecordHost transfers elapsed millis cleanly across retired ga
     { operationId: 'dev-host/1', sequence: 1, bookName: '宿主切换测试书籍', elapsedMillis: 7500 },
   ]);
 });
+
+test('historical confirmed duration never accumulates again when Core has advanced', async () => {
+  prefData.clear(); flushInterceptor = undefined;
+  const first = {acceptanceId: 'old', bookName: 'old book', elapsedMillis: 5, readAt: 1, deviceId: 'device', sequence: 1, operationId: 'device/1'};
+  const receipt = {...first, author: '', record: {deviceId: 'device', bookName: 'old book', readTime: 5, lastRead: 1}};
+  prefData.set('delta-journal-v1', JSON.stringify({...first, phase:'confirmed', receipt}));
+  prefData.set('delta-pending-v1',JSON.stringify([first]));
+  prefData.set('device-id','device');
+  const core = createFakeCoreRuntime({ initialHead:{deviceId:'device',sequence:2,operationId:'device/2', elapsedMillis:8,readAt:2,bookName:'other book',totalMillis:13} });
+  currentOwnerRef = core.owner;
+  const g = new ReadingRecordGateway(core.owner as never);
+  await g.recover();
+  assert.equal(g.recoveryState().lastError,'');
+  assert.deepEqual(core.committed,[]);
+  assert.equal(emptyOutbox().active, undefined);
+  g.stopBackground();
+});
+
+test('overflow legacy durations keep a durable untransferred suffix through first dispatch', async () => {
+  prefData.clear(); flushInterceptor = undefined;
+  const facts = Array.from({length:131},(_,i)=>({acceptanceId:'id-'+i,bookName:'book-'+i,elapsedMillis:1,readAt:i}));
+  prefData.set('delta-pending-v1',JSON.stringify(facts));
+  prefData.set('device-id','device');
+  let remainder: string | undefined;
+  const core = createFakeCoreRuntime({onAccumulate:() => {
+    if (remainder === undefined) remainder=String(prefData.get('delta-pending-v1'));
+    return 'ok';
+  }});
+  currentOwnerRef=core.owner;
+  const g = new ReadingRecordGateway(core.owner as never);
+  await g.recover();
+  assert.deepEqual(core.committed.map(r=>r.bookName),facts.map(r=>r.bookName));
+  assert.ok(remainder && JSON.parse(remainder).some((r:{acceptanceId:string})=>r.acceptanceId==='id-130'));
+  g.stopBackground();
+});
+
+for (const bad of ['duplicate','incomplete'] as const) {
+  test('invalid v2 '+bad+' is retained and never issued a fresh sequence', async () => {
+    prefData.clear(); flushInterceptor = undefined;
+    const a={acceptanceId:'one',bookName:'old',elapsedMillis:2,readAt:8};
+    const raw=JSON.stringify({version:2,active:bad==='duplicate'?a:{...a,sequence:1},tail:bad==='duplicate'?[a]:[]});
+    prefData.set('delta-outbox-v2',raw);
+    const core=createFakeCoreRuntime(); currentOwnerRef=core.owner;
+    const g=new ReadingRecordGateway(core.owner as never);
+    await g.recover(); g.stopBackground();
+    assert.equal(core.getAccumulateCalls(),0);
+    assert.equal(prefData.get('delta-outbox-v2'),raw);
+  });
+}
