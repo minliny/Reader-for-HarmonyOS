@@ -73,9 +73,9 @@ struct SyncPage {
   @Prop @Watch('onSnapshotChanged') snapshot: SyncSnapshot = DEFAULT_SYNC_SNAPSHOT;
   operations: () => SyncOrchestrator | undefined = (): SyncOrchestrator | undefined => undefined;
   onBack: () => void = (): void => {};
-  @State private urlDraft: string | undefined;
-  @State private userDraft: string | undefined;
-  @State private pathDraft: string | undefined;
+  @State private urlDraft: string | undefined = undefined;
+  @State private userDraft: string | undefined = undefined;
+  @State private pathDraft: string | undefined = undefined;
   @State private webdavPass: string = '';
   @State private backupPass: string = '';
   @State private viewportWidth: number = 0;

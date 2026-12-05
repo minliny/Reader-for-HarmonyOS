@@ -55,7 +55,7 @@ export struct ReaderWebDavLibraryPanel {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
-  @State private config: SyncLibraryBackupConfiguration | undefined;
+  @State private config: SyncLibraryBackupConfiguration | undefined = undefined;
   @State private archives: SyncLibraryArchiveRow[] = [];
   @State private loading: boolean = true;
   @State private readOnly: boolean = false;
@@ -64,8 +64,8 @@ export struct ReaderWebDavLibraryPanel {
   @State private sheet: LibrarySheet = 'archives';
   @State @Watch('reportBusy') private sheetVisible: boolean = false;
   @State @Watch('reportBusy') private editing: boolean = false;
-  @State @Watch('reportBusy') private action: LibraryAction | 'configure' | 'preferences' | undefined;
-  @State @Watch('reportBusy') private preview: SyncLibraryBackupResult | undefined;
+  @State @Watch('reportBusy') private action: LibraryAction | 'configure' | 'preferences' | undefined = undefined;
+  @State @Watch('reportBusy') private preview: SyncLibraryBackupResult | undefined = undefined;
   @State private previewTime: string = '';
   private mounted: boolean = false;
   private confirmation: boolean = false;
