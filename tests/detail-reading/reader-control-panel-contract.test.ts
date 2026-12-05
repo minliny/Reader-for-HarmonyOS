@@ -22,6 +22,7 @@ import {
   ReaderControlFactDelivery,
   advanceReaderControlSession,
   backReaderControlPanel,
+  readerMoreDismissTarget,
   createReaderControlSessionState,
   defaultReaderControlIntent,
   dismissReaderControlSession,
@@ -214,6 +215,33 @@ test('moreSheetMode opens only on matching playback island and pops before the i
   const popIsland = backReaderControlPanel(closeMore.state, timing, closeMore.moreSheetMode);
   assert.equal(popIsland.consumed, true);
   assert.equal(popIsland.state.transition?.toLocation.level, 'home');
+});
+
+test('Back dismisses a nested More editor before its sheet and retirement clears both', () => {
+  const session = enterReaderControlModule(openReaderControlSession(createReaderControlSessionState(), 0), 'tts', 0);
+  const mode = openReaderControlMoreSheet(session, 'tts');
+  assert.equal(readerMoreDismissTarget(mode, true, false), 'editor');
+  assert.equal(readerMoreDismissTarget(mode, false, false), 'sheet');
+  assert.equal(readerMoreDismissTarget(mode, true, true), 'sheet');
+  assert.equal(readerMoreDismissTarget('', true, false), 'none');
+});
+
+test('retiring a visible control input releases the back gate and reports the dismissal to the mounted panel', () => {
+  const session = openReaderControlSession(createReaderControlSessionState(), 0);
+  const events: string[] = [];
+  const geometry = new ReaderControlGeometryHost({
+    width: () => 400, height: () => 820, expanded: () => false, controlInputEnabled: () => true,
+    motionSession: () => session,
+  }, {
+    publishTemporaryDismiss: value => events.push('dismiss:' + value),
+    publishTemporaryRetire: value => events.push('retire:' + value),
+    publishTemporaryLayer: layer => events.push('layer:' + layer),
+  }, { dismissFromBackdrop: () => assert.fail('unexpected backdrop event') });
+  geometry.onTemporaryLayerChanged(true);
+  assert.equal(geometry.consumeTemporaryBack(), true);
+  geometry.dismissTemporaryLayers();
+  assert.equal(geometry.consumeTemporaryBack(), false);
+  assert.deepEqual(events, ['layer:modal', 'dismiss:1', 'retire:1', 'dismiss:2', 'layer:']);
 });
 
 test('control delivery advances the launch witness and layout without mutating previous facts', () => {

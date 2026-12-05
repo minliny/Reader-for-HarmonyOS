@@ -74,6 +74,7 @@ import {
   readerControlNativeMotionMode,
   readerControlSessionStateEquals,
   readerControlTargetLocation,
+  readerMoreDismissTarget,
   sampleReaderControlSession,
   setReaderControlDirectoryTab,
   setReaderControlHostPage,
@@ -1285,10 +1286,9 @@ export struct ReaderControlPanel {
       const retired = next.geometry.temporary.retireRevision !== this.lastRetireRevision;
       this.lastDismissRevision = next.geometry.temporary.dismissRevision;
       this.lastRetireRevision = next.geometry.temporary.retireRevision;
-      if (this.moreSheetMode !== '') {
-        if (!retired && this.moreEditorOpen) this.moreEditorDismissRevision += 1;
-        else this.closeMoreSheet();
-      }
+      const target = readerMoreDismissTarget(this.moreSheetMode, this.moreEditorOpen, retired);
+      if (target === 'editor') this.moreEditorDismissRevision += 1;
+      if (target === 'sheet') this.closeMoreSheet();
       if (retired) this.motion.retireTemporaryInput();
     }
     if (previous === undefined || previous === next) return;

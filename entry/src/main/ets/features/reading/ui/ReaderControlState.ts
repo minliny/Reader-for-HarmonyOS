@@ -1149,6 +1149,12 @@ export function openReaderControlMoreSheet(
   return content.level === 'secondary' && content.module === target ? target : '';
 }
 
+export function readerMoreDismissTarget(mode: ReaderControlMoreSheetMode, editorOpen: boolean,
+  retired: boolean): 'none' | 'editor' | 'sheet' {
+  if (mode === '') return 'none';
+  return editorOpen && !retired ? 'editor' : 'sheet';
+}
+
 /** Close the secondary More detail sheet first on Back before popping the island. */
 export function backReaderControlPanel(
   session: ReaderControlSessionState,
