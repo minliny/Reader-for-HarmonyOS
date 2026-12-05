@@ -9,6 +9,16 @@ export interface SharedDownloadActionCapabilities {
   readonly canDelete: boolean;
 }
 
+export function downloadDeleteIdentity(books: DownloadBookView[], selection?: DownloadChapter[]): string {
+  return JSON.stringify(books.map(book => ({
+    sourceId: book.book.sourceId, bookId: book.book.bookId, sourceVersion: book.book.sourceVersion,
+    addedAt: book.book.addedAt, wholeBook: selection === undefined,
+    chapters: (selection ?? book.chapters).map(chapter => ({
+      index: chapter.index, url: chapter.chapterId, version: chapter.manifestVersion,
+    })),
+  })));
+}
+
 export function compareDownloadBookViews(left: DownloadBookView, right: DownloadBookView, sortTitle: boolean): number {
   if (sortTitle) return left.book.title.localeCompare(right.book.title);
   return (right.book.lastReadAt ?? 0) - (left.book.lastReadAt ?? 0) ||

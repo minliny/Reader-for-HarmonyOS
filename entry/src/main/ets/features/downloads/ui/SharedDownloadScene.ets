@@ -13,7 +13,7 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { DownloadBookView, DownloadChapter } from '../application/DownloadCore';
 import type { SharedDownloadAction, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import {
-  isSharedDownloadActionAllowed, resolveSharedDownloadActionCapabilities, sortDownloadBookViews,
+  downloadDeleteIdentity, isSharedDownloadActionAllowed, resolveSharedDownloadActionCapabilities, sortDownloadBookViews,
   type SharedDownloadActionCapabilities,
 } from '../presentation/SharedDownloadActionPolicy';
 import {
@@ -58,6 +58,7 @@ export struct SharedDownloadScene {
   @State private selecting: boolean = false;
   @State private selectedBooks: string[] = [];
   private identity: string = '';
+  private deleteIdentity: string = '';
   private mounted: boolean = false;
   private readonly books: ReaderArrayDataSource<DownloadBookView> = new ReaderArrayDataSource();
   private readonly chapters: ReaderArrayDataSource<DownloadChapter> = new ReaderArrayDataSource();
@@ -408,7 +409,10 @@ export struct SharedDownloadScene {
       onRequestCleanup: (): void => { this.sheet = 'cleanup'; },
       onPerformAction: (action: SharedDownloadAction): void => this.perform(action),
       onRequestDelete: (): void => {
-        if (this.actionCapabilities().canDelete) this.sheet = 'delete';
+        if (!this.actionCapabilities().canDelete) return;
+        const books = this.targetBooks();
+        this.deleteIdentity = downloadDeleteIdentity(books, books.length === 1 ? this.targetChapters(books[0]) : undefined);
+        this.sheet = 'delete';
       },
       onChangeRangeFirst: (value: string): void => { this.rangeFirst = value; },
       onChangeRangeLast: (value: string): void => { this.rangeLast = value; },
@@ -427,7 +431,16 @@ export struct SharedDownloadScene {
     if (this.sheet === 'cleanup') {
       this.sheet = '';
       void this.presentation.storageAction(this.identity, undefined, this.onFeedback);
-    } else this.perform('delete');
+    } else if (this.sheet === 'delete') {
+      const books = this.targetBooks(), frozen = this.deleteIdentity;
+      this.deleteIdentity = '';
+      if (frozen !== downloadDeleteIdentity(books, books.length === 1 ? this.targetChapters(books[0]) : undefined)) {
+        this.sheet = '';
+        this.onFeedback('书籍或章节已变化，请重新选择要删除的内容');
+        return;
+      }
+      this.perform('delete');
+    }
   }
 
   @Builder

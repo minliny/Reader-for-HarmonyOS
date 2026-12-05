@@ -304,7 +304,7 @@ export class DownloadCore {
         const navigable = row.navigable !== false && url.length > 0;
         return new DownloadChapter(row.index, row.title ?? '', url, navigable, row.state ?? 'missing',
           navigable && !manga && row.state === 'completed' && (row.cachedBytes ?? 0) > 0,
-          navigable && !manga && (row.cachedBytes ?? 0) > 0);
+          navigable && !manga && (row.cachedBytes ?? 0) > 0, row.mangaManifestVersion);
       });
       if (manga) {
         const client = new MangaSessionClient(this.runtime);
@@ -340,9 +340,10 @@ export class DownloadChapter {
   readonly state: LocalReadingDownloadState;
   saved: boolean;
   private readonly cachedText: boolean;
+  readonly manifestVersion?: string;
 
   constructor(index: number, title: string, chapterId: string, navigable: boolean, state: LocalReadingDownloadState,
-    saved: boolean, cachedText: boolean = false) {
+    saved: boolean, cachedText: boolean = false, manifestVersion?: string) {
     this.index = index;
     this.title = title;
     this.chapterId = chapterId;
@@ -350,6 +351,7 @@ export class DownloadChapter {
     this.state = state;
     this.saved = saved;
     this.cachedText = cachedText;
+    this.manifestVersion = manifestVersion;
   }
 
   readable(): boolean { return this.saved || this.cachedText; }
