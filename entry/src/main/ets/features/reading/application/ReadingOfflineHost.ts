@@ -5,7 +5,7 @@ import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
-import type { ReadingDownloadCoordinatorPort, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingDownloadCoordinatorPort, ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { mergeReadingDownloadStates } from './RemoteReadingEvidence';
 import { MangaDownloadActionsGateway, type MangaDownloadAction, type MangaDownloadActionId,
   type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../../app/services/MangaDownloadService';
@@ -44,6 +44,11 @@ export interface ReadingOfflineBinding {
   emitOperation?: (operation: ReadingOfflineOperation) => void;
   onProgress?: (progress: ReadingOfflineBookProgress, finished: boolean) => void;
   failed?: (error: Error) => void;
+}
+
+export interface ReadingMangaDownloadMenu {
+  actions: MangaDownloadAction[];
+  expectedChapters?: ReadingDownloadExpectedChapter[];
 }
 
 export interface ReadingOfflineDependencies {
@@ -97,14 +102,14 @@ export class ReadingOfflineHost {
 
   /** The queue and exact physical projection jointly admit download actions.
    * A remembered Completed receipt alone cannot certify retained bytes. */
-  async loadMangaActions(chapterIndex: number | undefined, binding: ReadingOfflineBinding): Promise<MangaDownloadAction[]> {
-    if (binding.session.contentKind !== 'manga' || !this.admitted(binding)) return [];
+  async loadMangaActions(chapterIndex: number | undefined, binding: ReadingOfflineBinding): Promise<ReadingMangaDownloadMenu | undefined> {
+    if (binding.session.contentKind !== 'manga' || !this.admitted(binding)) return undefined;
     const gateway = this.dependencies.mangaActions;
     if (gateway === undefined) throw new Error('MANGA_DOWNLOAD_ACTIONS_HOST_REQUIRED');
     const current = (): boolean => this.admitted(binding);
     const snapshot = await gateway.snapshot(binding.session, current);
     const projection = await this.dependencies.gateway.loadProjection(binding.session, current);
-    if (!current()) return [];
+    if (!current()) return undefined;
     this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), projection)));
     const byIndex: Map<number, LocalReadingTocEntry> = new Map();
     for (const entry of projection) byIndex.set(entry.index, entry);
@@ -114,12 +119,23 @@ export class ReadingOfflineHost {
         if (chapter.state === 'completed' && (state === undefined || state === 'unknown')) {
           throw new Error('漫画下载状态需要重新读取，请重试');
         }
-        return { chapterIndex: chapter.chapterIndex, chapter: chapter.chapter,
+        return { chapterIndex: chapter.chapterIndex, chapter: chapter.chapter, manifestVersion: chapter.manifestVersion,
           state: state === undefined || state === 'unknown' ? chapter.state : state,
           attempts: chapter.attempts, maxAttempts: chapter.maxAttempts };
       }), retentions: snapshot.retentions, downloadChapters: snapshot.downloadChapters,
     };
-    return gateway.actions(presentation, chapterIndex, this.busy());
+    const actions = gateway.actions(presentation, chapterIndex, this.busy());
+    const catalog = new Map(snapshot.chapters.map(row => [row.chapterIndex, row]));
+    const expectedChapters: ReadingDownloadExpectedChapter[] = [];
+    for (const entry of binding.session.entries) {
+      if ((chapterIndex !== undefined && chapterIndex !== entry.index) || entry.navigable === false || !entry.url.trim()) continue;
+      const row = catalog.get(entry.index);
+      if (row?.chapter.chapterId !== entry.url) {
+        return { actions: actions.filter(action => action.id !== 'releaseRetention' && action.id !== 'deleteDownloads') };
+      }
+      expectedChapters.push({ chapterIndex: entry.index, chapterId: entry.url, manifestVersion: row.manifestVersion ?? null });
+    }
+    return { actions, expectedChapters };
   }
 
   /** SourceSwitch post-commit cleanup of one captured old identity. Its Core
@@ -164,7 +180,7 @@ export class ReadingOfflineHost {
 
   /** Manual queue controls act on the same process-owned download as the Download page. */
   async operateManga(action: MangaDownloadActionId, chapterIndex: number | undefined,
-    binding: ReadingOfflineBinding): Promise<MangaDownloadDeleteOutcome | undefined> {
+    binding: ReadingOfflineBinding, expectedChapters?: ReadingDownloadExpectedChapter[]): Promise<MangaDownloadDeleteOutcome | undefined> {
     if (binding.session.contentKind !== 'manga' || !this.admitted(binding)) return undefined;
     // The directory admits submissions and clear confirmation before entering this control path.
     if (action === 'downloadChapter' || action === 'downloadBook' || action === 'clearCache') return undefined;
@@ -172,6 +188,7 @@ export class ReadingOfflineHost {
       if (this.mangaActionActive) return undefined;
       const gateway = this.dependencies.mangaActions;
       if (gateway === undefined) throw new Error('MANGA_DOWNLOAD_ACTIONS_HOST_REQUIRED');
+      if (action !== 'updateChapter' && expectedChapters === undefined) throw new Error('漫画下载状态需要重新读取，请重试');
       if (action === 'updateChapter' && (chapterIndex === undefined || !binding.session.entries.some(entry =>
         entry.index === chapterIndex && entry.navigable !== false && entry.url.trim().length > 0))) return undefined;
       this.mangaActionActive = true;
@@ -180,8 +197,9 @@ export class ReadingOfflineHost {
         await this.prepareMangaMutation(binding, chapterIndex);
         if (!current()) return undefined;
         if (action !== 'updateChapter') {
-          const outcome = action === 'deleteDownloads' ? await gateway.deleteDownloads(binding.session, chapterIndex, current) : undefined;
-          if (action === 'releaseRetention') await gateway.releaseRetention(binding.session, chapterIndex, current);
+          const outcome = action === 'deleteDownloads' ? await gateway.deleteSelectedDownloads(binding.session,
+            chapterIndex === undefined ? undefined : [chapterIndex], expectedChapters, current) : undefined;
+          if (action === 'releaseRetention') await gateway.releaseRetention(binding.session, chapterIndex, current, expectedChapters);
           const entries = await this.dependencies.gateway.loadProjection(binding.session, current);
           if (current()) this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
           return outcome;
