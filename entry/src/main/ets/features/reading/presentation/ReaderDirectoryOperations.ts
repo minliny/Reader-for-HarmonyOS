@@ -1,7 +1,7 @@
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { ReaderDirectoryChapterStartBookmarkRequest, ReaderPageBookmarkToggleRequest } from './ReaderDirectoryMarkerState';
 import { ReaderDirectoryHost, type ReaderDirectoryBinding, type ReaderDirectoryOperation } from '../application/ReaderDirectoryHost';
 import { ReadingOfflineHost, type ReadingOfflineBinding, type ReadingOfflineOperation } from '../application/ReadingOfflineHost';
@@ -48,12 +48,21 @@ export interface ReaderDirectoryPorts {
   diagnostic(kind: ReaderDirectoryDiagnostic, error: Error): void;
 }
 
+interface ReaderMangaMenuSelection {
+  readonly session: RemoteReadingSession;
+  readonly presentation: string;
+  readonly chapterIndex?: number;
+  readonly expectedChapters: ReadingDownloadExpectedChapter[];
+}
+
 /** Delivers the directory's projections and intents to their existing Runtime owners.
  * A retired scene rejects delivery while accepted writes keep their original identity. */
 export class ReaderDirectoryOperations {
   private readonly ports: ReaderDirectoryPorts;
   private offlineOperation: ReadingOfflineOperation | undefined;
   private mangaActionActive: boolean = false;
+  private mangaMenuRevision: number = 0;
+  private mangaMenuSelection: ReaderMangaMenuSelection | undefined;
 
   constructor(ports: ReaderDirectoryPorts) { this.ports = ports; }
 
@@ -97,13 +106,22 @@ export class ReaderDirectoryOperations {
     }
   }
 
-  loadMangaActions(chapter?: number): Promise<MangaDownloadAction[]> {
-    const { owner, session } = this.ports.scene();
-    if (owner === undefined || session?.contentKind !== 'manga') return Promise.resolve([]);
+  async loadMangaActions(chapter?: number): Promise<MangaDownloadAction[]> {
+    const scene = this.ports.scene();
+    const { owner, session } = scene;
+    const revision = ++this.mangaMenuRevision;
+    this.mangaMenuSelection = undefined;
+    if (owner === undefined || session?.contentKind !== 'manga') return [];
     const binding = this.offlineBinding(owner, session);
-    if (!binding.current()) return Promise.resolve([]);
-    const host = this.offlineHost(owner);
-    return host?.loadMangaActions(chapter, binding) ?? Promise.resolve([]);
+    if (!binding.current()) return [];
+    const presentation = this.presentationId(scene);
+    const menu = await this.offlineHost(owner)?.loadMangaActions(chapter, binding);
+    if (menu === undefined || revision !== this.mangaMenuRevision || !binding.current() ||
+      presentation !== this.presentationId(this.ports.scene())) return [];
+    if (menu.expectedChapters !== undefined) {
+      this.mangaMenuSelection = { session, presentation, chapterIndex: chapter, expectedChapters: menu.expectedChapters };
+    }
+    return menu.actions;
   }
 
   async performMangaAction(action: MangaDownloadActionId, chapter?: number): Promise<void> {
@@ -115,6 +133,17 @@ export class ReaderDirectoryOperations {
     if (action === 'downloadChapter') { if (chapter !== undefined) this.downloadChapter(chapter); return; }
     if (action === 'downloadBook') { this.downloadBook(); return; }
     if (action === 'clearCache') { this.requestClearOffline(); return; }
+    let expectedChapters: ReadingDownloadExpectedChapter[] | undefined;
+    if (action === 'deleteDownloads' || action === 'releaseRetention') {
+      const menu = this.mangaMenuSelection;
+      if (menu === undefined || menu.session !== session || menu.chapterIndex !== chapter ||
+        menu.presentation !== this.presentationId(scene)) {
+        this.ports.feedback('漫画下载状态需要重新读取，请重试');
+        return;
+      }
+      expectedChapters = menu.expectedChapters;
+      this.mangaMenuSelection = undefined;
+    }
     if (action === 'deleteDownloads' && scene.reading) {
       if (!this.ports.canExitReader()) { this.ports.feedback('请先退出漫画阅读后再删除下载'); return; }
       const chapterUrl = session.entries.find(entry => entry.index === chapter)?.url;
@@ -125,11 +154,11 @@ export class ReaderDirectoryOperations {
           current.identity.sourceId !== session.identity.sourceId || current.identity.bookId !== session.identity.bookId ||
           current.sourceVersion !== session.sourceVersion || current.catalogVersion !== session.catalogVersion ||
           (chapter !== undefined && current.entries.find(entry => entry.index === chapter)?.url !== chapterUrl)) return;
-        void this.performMangaAction('deleteDownloads', chapter);
+        void this.operateManga(owner, 'deleteDownloads', chapter, this.offlineBinding(owner, current), expectedChapters);
       });
       return;
     }
-    await this.operateManga(owner, action, chapter, binding);
+    await this.operateManga(owner, action, chapter, binding, expectedChapters);
   }
 
   requestClearOffline(): void {
@@ -147,12 +176,12 @@ export class ReaderDirectoryOperations {
   }
 
   private async operateManga(owner: ReadingGatewayRuntime, action: MangaDownloadActionId, chapter: number | undefined,
-    binding: ReadingOfflineBinding): Promise<void> {
+    binding: ReadingOfflineBinding, expectedChapters?: ReadingDownloadExpectedChapter[]): Promise<void> {
     const host = this.offlineHost(owner);
     if (host === undefined || this.mangaActionActive || !binding.current()) return;
     this.mangaActionActive = true;
     try {
-      const outcome = await host.operateManga(action, chapter, binding);
+      const outcome = await host.operateManga(action, chapter, binding, expectedChapters);
       if (!binding.current()) return;
       if (action === 'releaseRetention') this.ports.feedback('已解除永久保留，现有阅读缓存仍可使用');
       else if (action === 'pause') this.ports.feedback('下载已暂停，已获取的内容保留');
