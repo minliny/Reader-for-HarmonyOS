@@ -27,7 +27,8 @@ import {
 import type { ReaderControlForm } from './ReaderControlSessionState';
 import { readerControlPlaybackSourceKind, type ReaderControlPlaybackMeasuredRect } from './ReaderControlPlaybackGeometry';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
-import type { ReaderControlIntent, ReaderControlIntentHandler, ReaderControlPlaybackSnapshot } from './ReaderControlPanelNativeContract';
+import type { ReaderControlIntent, ReaderControlIntentHandler } from './ReaderControlPanelNativeContract';
+import type { ReaderControlSpeechSnapshot } from './ReaderControlPanelContract';
 import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderIslandC1PlaybackStrip } from './ReaderIslandRefinedControls';
@@ -49,8 +50,7 @@ function readerTtsLanguageLabel(language: string): string {
   return language;
 }
 
-type TtsPanelFacts = ReaderControlPlaybackSnapshot['speech'];
-const EMPTY_PANEL: TtsPanelFacts = {
+const EMPTY_PANEL: ReaderControlSpeechSnapshot = {
   state: createReaderTtsState(), timerMode: 'duration', timerMinutes: READER_TTS_TIMER_DEFAULT_MINUTES, timerSeconds: 0,
   followHighlight: true, pauseOnInterruption: true, allowMixing: false, backgroundPlayback: true, keepScreenOn: false,
   failurePolicy: 'stop', engine: 'system', httpEngines: [], voiceOptions: [], language: 'zh-CN', person: 0,
@@ -94,7 +94,7 @@ export struct ReaderControlTtsContent {
   @Prop @Watch('updateActor') form: ReaderControlForm = 'quick';
   @Prop @Watch('adoptMinimum') minimumIdentity: string = '';
   @Prop @Watch('adoptMinimum') minimumKey: string = '';
-  @Prop @Watch('stateChanged') speech: TtsPanelFacts = EMPTY_PANEL;
+  @Prop @Watch('stateChanged') speech: ReaderControlSpeechSnapshot = EMPTY_PANEL;
   @Prop frozenState: ReaderTtsState | undefined = undefined;
   @Prop @Watch('closeEditor') dismissTemporaryRevision: number = 0;
   onTemporaryLayerChange: (active: boolean) => void = (_active: boolean): void => {};
@@ -111,15 +111,15 @@ export struct ReaderControlTtsContent {
   private actorVisible = false;
   private paintProfile: ReaderControlPreparedModuleProfile | undefined;
   private rateIntent = 0;
-  @State private message = '';
-  @State private preview = '';
-  @State private draftId = -1;
-  @State private name = '';
-  @State private url = '';
-  @State private apiKey = '';
-  @State private voice = '';
+  @State private message: string = '';
+  @State private preview: string = '';
+  @State private draftId: number = -1;
+  @State private name: string = '';
+  @State private url: string = '';
+  @State private apiKey: string = '';
+  @State private voice: string = '';
   @State private format: ReaderTtsAudioFormat = 'mp3';
-  @State private clearKey = false;
+  @State private clearKey: boolean = false;
   private operation = 0;
   private previewIntent = 0;
   private editorOrigin: ReaderTtsPanelField = '';

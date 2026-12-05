@@ -23,7 +23,7 @@ import { ReaderTtsPlaybackOwner, type ReaderControlPlaybackPresentation, type Re
 import { ReaderTtsPreferenceHost, type ReaderTtsPreferenceAdmission } from '../application/ReaderTtsPreferenceHost';
 import { ReaderTtsPreferencesGateway } from '../application/ReaderTtsPreferencesGateway';
 import {
-  createDefaultReaderTtsPreferencesSnapshot, mergeReaderTtsPreferencesPatch,
+  copyReaderTtsPreferencesSnapshot, createDefaultReaderTtsPreferencesSnapshot, mergeReaderTtsPreferencesPatch,
   type ReaderTtsPreferencesPatch, type ReaderTtsPreferencesSnapshot, type ReaderTtsVoiceOption,
 } from '../../../common/tts/ReaderTtsPreferencesState';
 import {
@@ -33,7 +33,7 @@ import {
 } from '../application/ReaderTtsSessionCoordinator';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import {
-  createReaderTtsState, readerTtsCoreRateForMultiplier, readerTtsRatePercentForMultiplier,
+  createReaderTtsState, readerTtsCoreRateForMultiplier, readerTtsRatePercentForMultiplier, readerTtsStateWithError,
   READER_TTS_RATE_MAX, READER_TTS_RATE_MIN, READER_TTS_RATE_STEP_SCALE, READER_TTS_TIMER_DEFAULT_MINUTES,
   READER_TTS_TIMER_MAX_MINUTES, READER_TTS_TIMER_MAX_SECONDS, READER_TTS_TIMER_MIN,
   type ReaderTtsState, type ReaderTtsTimerMode,
@@ -415,10 +415,10 @@ export class ReaderReadingSpeechHost {
   private admitTtsPreferences(input: ReaderTtsPreferenceAdmission, current: () => boolean): void {
     const acceptsVoice = !this.ttsPreferences.voiceChangePending();
     const acceptsMixing = !this.ttsPreferences.mixingChangePending();
-    const next: ReaderTtsPreferencesSnapshot = { ...input.preferences,
-      language: acceptsVoice ? input.language : this.preferences.language,
-      person: acceptsVoice ? input.person : this.preferences.person,
-      allowMixing: acceptsMixing ? input.preferences.allowMixing : this.preferences.allowMixing };
+    const next = copyReaderTtsPreferencesSnapshot(input.preferences);
+    next.language = acceptsVoice ? input.language : this.preferences.language;
+    next.person = acceptsVoice ? input.person : this.preferences.person;
+    if (!acceptsMixing) next.allowMixing = this.preferences.allowMixing;
     this.ttsVoiceOptions = input.voices;
     this.applyPreferences(next, true);
     if (acceptsMixing) this.runSpeech('audio-session', async (speech: ReaderTtsSessionCoordinator): Promise<void> => {
@@ -815,7 +815,7 @@ export class ReaderReadingSpeechHost {
 
   logTtsFailure(operation: string, error: Error): void {
     hilog.error(0x5244, 'Reader', '%{private}s', `Reader TTS ${operation} failed: ${error.message}`);
-    this.ttsState = { ...this.ttsState, errorMessage: error.message || ('TTS ' + operation + ' failed') };
+    this.ttsState = readerTtsStateWithError(this.ttsState, error.message || ('TTS ' + operation + ' failed'));
     this.publishPresentation();
   }
 

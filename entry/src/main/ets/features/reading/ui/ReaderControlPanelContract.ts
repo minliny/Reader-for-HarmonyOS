@@ -153,6 +153,27 @@ export interface ReaderControlPreferencesSnapshot {
   readonly pageTurnSimulationAvailable: boolean;
 }
 
+export interface ReaderControlSpeechSnapshot {
+  readonly state: ReaderTtsState;
+  readonly timerMode: ReaderTtsTimerMode;
+  readonly timerMinutes: number;
+  readonly timerSeconds: number;
+  readonly followHighlight: boolean;
+  readonly pauseOnInterruption: boolean;
+  readonly allowMixing: boolean;
+  readonly backgroundPlayback: boolean;
+  readonly keepScreenOn: boolean;
+  readonly failurePolicy: 'skip' | 'stop';
+  readonly engine: string;
+  readonly httpEngines: ReaderHttpTtsConfig[];
+  readonly configurationRecovery: ReaderRecoveryView;
+  readonly configurationLoading: boolean;
+  readonly configurationLoadFailed: boolean;
+  readonly voiceOptions: ReaderTtsVoiceOption[];
+  readonly language: string;
+  readonly person: number;
+}
+
 export interface ReaderControlPlaybackSnapshot {
   readonly automatic: {
     readonly status: ReaderAutoPageStatus;
@@ -162,26 +183,7 @@ export interface ReaderControlPlaybackSnapshot {
     readonly timerSummary: string;
     readonly followHighlight: boolean;
   };
-  readonly speech: {
-    readonly state: ReaderTtsState;
-    readonly timerMode: ReaderTtsTimerMode;
-    readonly timerMinutes: number;
-    readonly timerSeconds: number;
-    readonly followHighlight: boolean;
-    readonly pauseOnInterruption: boolean;
-    readonly allowMixing: boolean;
-    readonly backgroundPlayback: boolean;
-    readonly keepScreenOn: boolean;
-    readonly failurePolicy: 'skip' | 'stop';
-    readonly engine: string;
-    readonly httpEngines: ReaderHttpTtsConfig[];
-    readonly configurationRecovery: ReaderRecoveryView;
-    readonly configurationLoading: boolean;
-    readonly configurationLoadFailed: boolean;
-    readonly voiceOptions: ReaderTtsVoiceOption[];
-    readonly language: string;
-    readonly person: number;
-  };
+  readonly speech: ReaderControlSpeechSnapshot;
 }
 
 export interface ReaderControlPanelFacts<Receipt, Theme, LaunchProfile, SearchPublication> {

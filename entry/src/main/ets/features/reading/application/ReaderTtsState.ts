@@ -76,6 +76,10 @@ export function createReaderTtsState(available: boolean = false): ReaderTtsState
   };
 }
 
+export function readerTtsStateWithError(state: ReaderTtsState, errorMessage: string): ReaderTtsState {
+  return { ...state, errorMessage };
+}
+
 /** Core queue APIs still take a coarse rate. The durable percentage keeps
  * the product's five-point rate precision across a restart. */
 export function readerTtsCoreRateForMultiplier(rate: number): number {
