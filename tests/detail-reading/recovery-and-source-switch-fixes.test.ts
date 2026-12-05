@@ -35,7 +35,7 @@ const { mangaUserError } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSession.ts');
 const { MangaSourceSwitchGateway, MangaSwitchChapterSelectionRequired } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
-const { ReadingProgressJournal } =
+const { ReadingProgressJournal, ReadingProgressJournalCorruptError } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingProgressJournal.ts');
 const { ReaderDirectoryHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryHost.ts');
@@ -134,7 +134,7 @@ test('MangaSourceSwitchGateway allows unread manga (previous.location === null) 
   assert.equal(proposal.expectedFrom.revision, 0);
 });
 
-test('ReadingProgressJournal self-heals corrupt JSON while preserving genuine read IO failures', async () => {
+test('ReadingProgressJournal quarantines corrupt JSON and surfaces blocked recovery while preserving genuine read IO failures', async () => {
   let diskRaw = '{corrupt-json';
   const writes: string[] = [];
   const journal = new ReadingProgressJournal({
@@ -142,8 +142,10 @@ test('ReadingProgressJournal self-heals corrupt JSON while preserving genuine re
     async write(raw: string) { diskRaw = raw; writes.push(raw); },
     async quarantine() { writes.push(diskRaw); diskRaw = ''; },
   });
-  assert.deepEqual(await journal.all(), []);
+  await assert.rejects(() => journal.all(), (err: unknown) => err instanceof ReadingProgressJournalCorruptError);
+  await assert.rejects(() => journal.all(), (err: unknown) => err instanceof ReadingProgressJournalCorruptError);
   assert.deepEqual(writes, ['{corrupt-json']);
+  assert.equal(diskRaw, '');
 
   const brokenIo = new ReadingProgressJournal({
     async read() { throw new Error('EACCES'); },

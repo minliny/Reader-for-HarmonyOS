@@ -7,7 +7,15 @@ export interface ReadingProgressCheckpointIntent {
   layout: LocalReadingLayout;
   baseline?: LocalReadingProgressState;
   writeDispatched: boolean;
+  readonly phase?: 'prepared' | 'dispatched';
   transactionId?: string;
+}
+
+export class ReadingProgressJournalCorruptError extends Error {
+  constructor(message = 'READING_PROGRESS_JOURNAL_CORRUPT') {
+    super(message);
+    this.name = 'ReadingProgressJournalCorruptError';
+  }
 }
 export interface ReadingProgressCheckpoint {
   sourceId: string;
@@ -30,6 +38,7 @@ export class ReadingProgressJournal {
   private readonly storage: ReadingProgressJournalStorage;
   private quarantined: ReadingProgressCheckpoint[] = [];
   private records: ReadingProgressCheckpoint[] | undefined;
+  private corruptBlocked: boolean = false;
   private lane: Promise<void> = Promise.resolve();
   constructor(storage: ReadingProgressJournalStorage) { this.storage = storage; }
 
@@ -65,6 +74,7 @@ export class ReadingProgressJournal {
     });
   }
   private async load(): Promise<void> {
+    if (this.corruptBlocked) throw new ReadingProgressJournalCorruptError();
     if (this.records !== undefined) return;
     const raw = await this.storage.read();
     if (raw === '') { this.records = []; return; }
@@ -76,8 +86,8 @@ export class ReadingProgressJournal {
     } catch (error) {
       if (!this.storage.quarantine) throw error;
       await this.storage.quarantine();
-      this.records = [];
-      return;
+      this.corruptBlocked = true;
+      throw new ReadingProgressJournalCorruptError();
     }
 
     const counts = new Map<string, number>();
@@ -118,6 +128,9 @@ export class ReadingProgressJournal {
         !intent.layout || !Number.isFinite(intent.layout.viewportWidth) || intent.layout.viewportWidth <= 0 ||
         !Number.isFinite(intent.layout.viewportHeight) || intent.layout.viewportHeight <= 0 ||
         (intent.baseline !== undefined && !intent.baseline.progressRevision) ||
+        (intent.phase !== undefined && intent.phase !== 'prepared' && intent.phase !== 'dispatched') ||
+        (intent.phase === 'dispatched' && !intent.writeDispatched) ||
+        (intent.phase === 'prepared' && intent.writeDispatched) ||
         (intent.writeDispatched && intent.baseline === undefined) ||
         (intent.transactionId !== undefined && (typeof intent.transactionId !== 'string' || !intent.transactionId)))
         return false;

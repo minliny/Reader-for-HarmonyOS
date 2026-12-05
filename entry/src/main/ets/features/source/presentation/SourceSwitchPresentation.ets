@@ -357,7 +357,7 @@ export class SourceSwitchPresentation {
       refreshShelf = results.some(row => (row.fact === 'confirmed' || row.fact === 'cleanupPending') &&
         !this.mangaRecoveryItems.some(previous => previous.operationId === row.operationId && previous.fact === 'cleanupPending'));
       if (cleanedKnownRecord || results.some(row => row.fact === 'confirmed')) this.mangaRecoveryCompleted = true;
-      this.mangaRecoveryItems = results.filter(row => row.fact !== 'confirmed');
+      this.mangaRecoveryItems = results.filter(row => row.fact !== 'confirmed' && row.fact !== 'rejected');
       this.mangaRecoveryReadFailed = false;
       this.publishMangaRecovery();
     } catch (error) {

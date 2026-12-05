@@ -80,6 +80,8 @@ export class ReaderPageChromeAndContinuousController {
   private continuousChapter: ReadingSessionChapter | undefined = undefined;
   private continuousChangedFragmentIndex: number = -1;
   private continuousTitleRecipe: ReaderNativeParagraphRecipe | undefined = undefined;
+  private continuousUserInteractionActive: boolean = false;
+  private continuousBoundaryTurnPending: boolean = false;
   private activeClockLifecycle: number = 0;
   private transitionToken: number = 0;
 
@@ -481,6 +483,7 @@ export class ReaderPageChromeAndContinuousController {
       this.continuousAnchorRevision += 1;
     }
     this.continuousChangedFragmentIndex = -1;
+    this.continuousBoundaryTurnPending = false;
     this.ctx.renderState.pageTurn.continuousRenderRevision += 1;
   }
 
@@ -553,14 +556,18 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   onContinuousScrollStopped(): void {
+    this.continuousUserInteractionActive = false;
+    this.continuousBoundaryTurnPending = false;
     const session = this.ctx.controllers.chapterSession;
     const pagination = this.ctx.controllers.pagination;
     const viewport = this.ctx.controllers.viewportAndPrefs;
     const lifecycle = session.lifecycleGeneration();
+    const selection = this.ctx.route.chapterSelectionToken();
+    const direction = this.ctx.controllers.pageTurn.inFlightDirection();
     const active = (): boolean => session.mounted() && session.ready() &&
       lifecycle === session.lifecycleGeneration() && this.ctx.route.isReaderIdentityCurrent() &&
       this.continuousActive() && this.continuousChapter === pagination.currentChapterMaybe() &&
-      this.continuousSelection === this.ctx.route.chapterSelectionToken();
+      this.continuousSelection === selection;
     void this.ctx.shared.exitProgress.commitContinuous({
       active,
       identity: () => ({ sourceId: this.ctx.route.sourceId(), bookId: this.ctx.route.bookId() }),
@@ -568,7 +575,6 @@ export class ReaderPageChromeAndContinuousController {
         const chapter = pagination.currentChapterMaybe();
         const map = pagination.currentMaterializedContext()?.layoutMap;
         if (chapter === undefined || map === undefined) return undefined;
-        const selection = this.ctx.route.chapterSelectionToken();
         return {
           chapter,
           scalarCount: map.scalarCount(),
@@ -590,7 +596,14 @@ export class ReaderPageChromeAndContinuousController {
       },
       publish: (stored): void => session.recordCommittedProgress(stored),
       completed: (): void => this.ctx.controllers.playbackAndControl.autoPageCoordinator.pageCommitted(),
-      settled: (): void => { this.ctx.controllers.pageTurn.drain(); },
+      settled: (): void => {
+        if (session.mounted() && lifecycle === session.lifecycleGeneration() &&
+          this.ctx.route.isReaderIdentityCurrent() && selection === this.ctx.route.chapterSelectionToken() &&
+          direction !== undefined) {
+          this.ctx.controllers.pageTurn.completeRapid(direction);
+        }
+        this.ctx.controllers.pageTurn.drain();
+      },
       failed: (error: Error): void => hilog.warn(0x5244, 'Reader',
         'Continuous scroll progress warning: %{public}s', errorMessageOf(error)),
     });
@@ -608,18 +621,49 @@ export class ReaderPageChromeAndContinuousController {
     this.continuousBoundary(direction, true);
   }
 
-  private continuousBoundary(direction: ReaderPageTurnDirection, _drag: boolean): void {
+  private isContinuousScrollerAtStart(): boolean {
+    const scroller = this.continuousScroller;
+    if (scroller === undefined) return false;
+    try {
+      return (scroller.currentOffset()?.yOffset ?? 0) <= 0.5;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private isContinuousScrollerAtEnd(): boolean {
+    const scroller = this.continuousScroller;
+    if (scroller === undefined) return false;
+    try {
+      return scroller.isAtEnd();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private continuousBoundary(direction: ReaderPageTurnDirection, drag: boolean): void {
+    if (!this.continuousActive() || this.continuousBoundaryTurnPending) return;
+    if (drag && !this.continuousUserInteractionActive) return;
+    if (direction === 'previous' ? !this.isContinuousScrollerAtStart() : !this.isContinuousScrollerAtEnd()) return;
     const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
     const range = chapter?.documentRange;
     if (chapter !== undefined && range !== undefined && (direction === 'next' ? range.endScalar < range.totalScalars : range.startScalar > 0)) {
+      this.continuousUserInteractionActive = false;
       this.ctx.controllers.chapterSession.expandEntryWindow(chapter);
       return;
     }
+    if (chapter !== undefined &&
+      this.ctx.shared.chapterWindow.adjacentChapterIndex(chapter.chapterIndex, direction === 'next' ? 1 : -1) === undefined) {
+      return;
+    }
+    this.continuousUserInteractionActive = false;
+    this.continuousBoundaryTurnPending = true;
     if (direction === 'next') this.ctx.controllers.chapterSession.nextChapter();
     else this.ctx.controllers.chapterSession.previousChapter();
   }
 
   onContinuousManualInteraction(): void {
+    this.continuousUserInteractionActive = true;
     this.ctx.controllers.playbackAndControl.invalidateSpeechFollow();
     this.ctx.controllers.playbackAndControl.observePrefetchActivity(true, true);
     this.ctx.controllers.viewportAndPrefs.rearmScreenAwake();
@@ -641,6 +685,7 @@ export class ReaderPageChromeAndContinuousController {
     const height = Math.max(1, this.ctx.controllers.viewportAndPrefs.viewportHeight());
     const delta = height * viewportFraction * (direction === 'next' ? 1 : -1);
     try {
+      this.continuousProgrammaticScroll?.();
       scroller.scrollBy(0, delta);
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Continuous scroll warning: %{public}s', errorMessageOf(error as Error));
@@ -708,6 +753,8 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   resetContinuousState(): void {
+    this.continuousUserInteractionActive = false;
+    this.continuousBoundaryTurnPending = false;
     this.continuousProjection.clear();
     this.continuousChapter = undefined;
     this.continuousSelection = -1;
@@ -718,6 +765,7 @@ export class ReaderPageChromeAndContinuousController {
     this.continuousAnchorSampler = undefined;
     this.continuousVisibleScalarValue = 0;
     this.continuousChangedFragmentIndex = -1;
+    this.continuousBoundaryTurnPending = false;
     this.ctx.renderState.pageTurn.continuousRenderRevision += 1;
   }
 }

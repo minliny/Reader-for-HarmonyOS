@@ -115,7 +115,7 @@ export class ReaderTtsConfigurationHost {
     return this.lane.enqueue(async (): Promise<void> => {
       if (!this.current(generation)) return;
       await this.readList(generation);
-      if (this.current(generation)) await this.reconcileSelection(generation);
+      if (this.current(generation)) await this.reconcileSelection(generation, false);
     });
   }
 
@@ -130,13 +130,13 @@ export class ReaderTtsConfigurationHost {
           failure = error;
         }
       }
-      try { await this.reconcileSelection(generation); }
+      try { await this.reconcileSelection(generation, true); }
       catch (error) { if (failure === undefined) failure = error; }
       if (failure !== undefined) throw failure as Error;
     });
   }
 
-  private async reconcileSelection(generation: number): Promise<void> {
+  private async reconcileSelection(generation: number, settleMismatch: boolean = false): Promise<void> {
     if (this.selection.receipt.fact !== 'pendingReconciliation') return;
     const value = this.selection.value;
     if (value === undefined) return;
@@ -146,8 +146,17 @@ export class ReaderTtsConfigurationHost {
       this.config = observed;
       const matches = observed !== undefined && (value.kind === 'rate' ?
         observed.rate === value.rate && observed.ratePercent === value.ratePercent : observed.engine === value.engine);
-      this.selection = projectPersistedReceipt({ confirmation: matches ? 'confirmed' : 'unknown',
-        readback: 'succeeded', value, generation, canRetry: !matches });
+      if (matches) {
+        this.selection = projectPersistedReceipt({ confirmation: 'confirmed',
+          readback: 'succeeded', value, generation, canRetry: false });
+      } else if (settleMismatch) {
+        this.selection = projectPersistedReceipt({ confirmation: 'undispatched',
+          readback: 'succeeded', value, generation, canRetry: true,
+          message: '已核对当前配置，原引擎或语速写入未生效，可重试' });
+      } else {
+        this.selection = projectPersistedReceipt({ confirmation: 'unknown',
+          readback: 'succeeded', value, generation, canRetry: true });
+      }
       if (this.pendingHttp === undefined && this.durable.receipt.fact === 'pendingReconciliation') this.durable = this.selection;
     } catch (error) {
       this.selection = projectPersistedReceipt({ confirmation: 'unknown', readback: 'failed', value, generation,
@@ -441,11 +450,19 @@ export class ReaderTtsConfigurationHost {
       }
       if (settle) {
         const matches = this.httpMatches(receipt, observed);
-        if (matches && this.pendingHttp === receipt) this.pendingHttp = undefined;
-        this.durable = projectPersistedReceipt({
-          confirmation: matches ? 'confirmed' : 'unknown',
-          readback: 'succeeded', value: receipt, generation,
-        });
+        if (this.pendingHttp === receipt) this.pendingHttp = undefined;
+        if (matches) {
+          this.durable = projectPersistedReceipt({
+            confirmation: 'confirmed',
+            readback: 'succeeded', value: receipt, generation,
+          });
+        } else {
+          this.durable = projectPersistedReceipt({
+            confirmation: 'undispatched',
+            readback: 'succeeded', value: receipt, generation, canRetry: true,
+            message: '已核对当前配置，原写入未生效，可重试',
+          });
+        }
       } else {
         this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'succeeded',
           value: receipt, generation, canRetry: true, canCancel: false, message: '已核对当前配置，原写入回执仍未确认' });

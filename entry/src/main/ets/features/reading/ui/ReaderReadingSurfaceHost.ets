@@ -167,10 +167,15 @@ export function ReaderContinuousReadingPaint($$: ReaderMountedReadingSceneInput)
     },
     layout: $$.actors.viewport.layoutSnapshot(),
     appearance: $$.actors.viewport.appearanceSnapshot(),
+    interactionEnabled: !$$.pageTurn.textSelectionActive && $$.session.phase !== 'failed' &&
+      $$.view.sourceSwitchFailure().length === 0 && !$$.actors.pageChrome.shouldShowChapterLoading() &&
+      !$$.actors.playback.shouldShowSourceSwitchPreparation() && $$.actors.playback.isReaderPageInteractionEnabled(),
     ttsHighlightStart: $$.session.ttsFollowHighlight
       ? $$.actors.pageChrome.continuousTtsHighlight($$.session.ttsState.utteranceGeneration)?.start : undefined,
     ttsHighlightEnd: $$.session.ttsFollowHighlight
       ? $$.actors.pageChrome.continuousTtsHighlight($$.session.ttsState.utteranceGeneration)?.end : undefined,
+    autoPageHighlightStart: $$.actors.playback.autoPageHighlightFragment()?.startScalar,
+    autoPageHighlightEnd: $$.actors.playback.autoPageHighlightFragment()?.endScalar,
     longPressSelectText: $$.view.textSelectionAllowed(),
     selectionInputCurrent: (): boolean => $$.view.textSelectionAllowed(),
     quoteCardAction: $$.view.quoteCard,
@@ -213,8 +218,8 @@ export function ReaderPagedReadingPaint($$: ReaderMountedReadingSceneInput) {
     bookmarkRibbon: $$.actors.turn.bookmarkRibbonFrame($$.renderRevision),
     bookmarkRibbonHidden: $$.actors.turn.bookmarkPullMounted(),
     bookmarkPullActive: $$.actors.turn.bookmarkPullMounted(),
-    ttsHighlightStart: $$.actors.playback.ttsFollowActive() ? $$.session.ttsState.charStart : undefined,
-    ttsHighlightEnd: $$.actors.playback.ttsFollowActive() ? $$.session.ttsState.charEnd : undefined,
+    ttsHighlightStart: $$.session.ttsFollowHighlight && $$.actors.playback.ttsFollowActive() ? $$.session.ttsState.charStart : undefined,
+    ttsHighlightEnd: $$.session.ttsFollowHighlight && $$.actors.playback.ttsFollowActive() ? $$.session.ttsState.charEnd : undefined,
     autoPageHighlightStart: $$.actors.playback.autoPageHighlightFragment()?.startScalar,
     autoPageHighlightEnd: $$.actors.playback.autoPageHighlightFragment()?.endScalar,
     longPressSelectText: $$.view.textSelectionAllowed(),

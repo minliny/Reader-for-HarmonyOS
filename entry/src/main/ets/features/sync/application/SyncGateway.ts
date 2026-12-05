@@ -356,6 +356,12 @@ export class SyncGateway {
     observation.configReceiptQualified = true; observation.completed = true;
   }
 
+  async abandonConfigSave(operationId: string, admitted?: () => boolean): Promise<void> {
+    this.assertAdmission(admitted);
+    await this.credentials.abandonConfigIntent(operationId,
+      (): boolean => this.isOwner() && (admitted === undefined || admitted()));
+  }
+
   async testConnection(
     urlValue: string,
     userValue: string,
@@ -689,15 +695,22 @@ export class SyncGateway {
           const request = current.requests[index];
           const method = request['method'];
           if (typeof method === 'string' && method.toUpperCase() === 'DELETE') {
-            // A matching filename does not establish ownership. Preserve the
-            // verified publication and let the user finish through retention.skip.
-            const receipt = await this.reconcileBackupReceipt(false);
-            this.assertAdmission(admitted);
-            if (receipt?.operationId === current.transactionId && receipt.uploadQualified && observation !== undefined) {
-              observation.uploadQualified = true;
-              if (observation.write.dispatchedCount > 0) observation.write.confirmed();
+            if (activeConfig === undefined) {
+              const state = await this.credentials.loadSerializedState();
+              this.assertAdmission(admitted);
+              activeConfig = validateStoredWebDavConfig(state.config);
             }
-            throw new Error(WEBDAV_RETENTION_UNOWNED);
+            if (!this.isOwnedRetentionDelete(current, request, activeConfig)) {
+              // A matching filename does not establish ownership. Preserve the
+              // verified publication and let the user finish through retention.skip.
+              const receipt = await this.reconcileBackupReceipt(false);
+              this.assertAdmission(admitted);
+              if (receipt?.operationId === current.transactionId && receipt.uploadQualified && observation !== undefined) {
+                observation.uploadQualified = true;
+                if (observation.write.dispatchedCount > 0) observation.write.confirmed();
+              }
+              throw new Error(WEBDAV_RETENTION_UNOWNED);
+            }
           }
           const mutable = typeof method === 'string' && !['GET', 'HEAD', 'OPTIONS', 'PROPFIND'].includes(method.toUpperCase());
           const uploads = current.phase === 'backupUpload' && method === 'PUT';
@@ -841,10 +854,42 @@ export class SyncGateway {
       backupPassword: existing?.backupPassword ?? 'connection-test-only',
       directory: requireWebDavDirectory(directoryValue),
     };
-    if (allowInsecureTls ?? existing?.allowInsecureTls === true) {
+    if (allowInsecureTls === true ||
+      (allowInsecureTls === undefined && existing?.url === normalizedUrl && existing.allowInsecureTls === true)) {
       config.allowInsecureTls = true;
     }
     requireWebDavCredentialPair(config);
     return config;
+  }
+
+  private isOwnedRetentionDelete(transaction: CoreWebDavTransaction, request: JsonObject,
+    config: StoredWebDavConfig): boolean {
+    if (transaction.phase !== 'backupRetentionDelete') return false;
+    const rawTarget = request['url'];
+    if (typeof rawTarget !== 'string' || rawTarget.length === 0) return false;
+    let target: url.URL;
+    let collection: url.URL;
+    try {
+      const dir = config.directory === '/' ? '' : config.directory.replace(/\/+$/, '');
+      collection = url.URL.parseURL(`${config.url}${dir}/`);
+      target = url.URL.parseURL(rawTarget);
+    } catch (_) {
+      return false;
+    }
+    if (target.protocol !== collection.protocol || target.host !== collection.host ||
+      !target.pathname.startsWith(collection.pathname) || target.search.length > 0 || target.hash.length > 0) {
+      return false;
+    }
+    const fileName = target.pathname.slice(collection.pathname.length);
+    if (!/^reader-storage-[A-Za-z0-9._-]+\.reader-backup\.json$/.test(fileName)) return false;
+    if (transaction.backupId !== undefined && fileName === `${transaction.backupId}.reader-backup.json`) return false;
+    if (transaction.remotePath !== undefined) {
+      try {
+        if (url.URL.parseURL(transaction.remotePath, collection.toString()).pathname === target.pathname) return false;
+      } catch (_) {
+        return false;
+      }
+    }
+    return true;
   }
 }

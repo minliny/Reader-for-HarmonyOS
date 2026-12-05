@@ -73,7 +73,7 @@ export class ReaderHostLocalBookAssets {
   private static readonly PendingLocalImportFinalizeMaxTokenBytes = 256 * 1024;
   private static readonly PendingLocalImportFinalizeMaxFileBytes = 2 * 1024 * 1024;
 
-  private readonly context: common.UIAbilityContext;
+  private context: common.UIAbilityContext;
   private readonly fixtureDirectory: string | undefined;
   private readonly publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined;
   private readonly publicSearchHttpIsCurrent: (() => boolean) | undefined;
@@ -101,6 +101,10 @@ export class ReaderHostLocalBookAssets {
       (): Promise<boolean> => this.recoverAbandonedStages(),
     );
     void this.stageRecovery.catch((): void => {});
+  }
+
+  attachAbilityContext(context: common.UIAbilityContext): void {
+    this.context = context;
   }
 
   private static stageRecoveryFor(directory: string, recover: () => Promise<boolean>): Promise<void> {

@@ -148,7 +148,7 @@ export async function readBoundedUtf8Document(uri: string, limitBytes: number): 
  * Schema validation and persistence remain owned by feature gateways and Core.
  */
 export class ReaderHostJsonDocuments {
-  private readonly context: common.UIAbilityContext;
+  private context: common.UIAbilityContext;
   private readonly fixtureDirectory: string | undefined;
   private readonly publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined;
   private readonly publicSearchHttpIsCurrent: (() => boolean) | undefined;
@@ -163,6 +163,10 @@ export class ReaderHostJsonDocuments {
     this.fixtureDirectory = fixtureDirectory;
     this.publicSearchHttpFixture = publicSearchHttpFixture;
     this.publicSearchHttpIsCurrent = publicSearchHttpIsCurrent;
+  }
+
+  attachAbilityContext(context: common.UIAbilityContext): void {
+    this.context = context;
   }
 
   async selectBookSourceJson(): Promise<BookSourceJsonSelection | undefined> {

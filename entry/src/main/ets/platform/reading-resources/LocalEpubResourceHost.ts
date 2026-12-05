@@ -12,8 +12,12 @@ const ENTRY_TOKEN_LIMIT = 8192;
 interface LocalImageLocator { hash: string; entry: string; }
 
 export class LocalEpubResourceHost {
-  private readonly context: common.UIAbilityContext;
+  private context: common.UIAbilityContext;
   constructor(context: common.UIAbilityContext) { this.context = context; }
+
+  attachAbilityContext(context: common.UIAbilityContext): void {
+    this.context = context;
+  }
 
   async load(value: string, admitted?: () => boolean): Promise<ReadingBodyImagePayload> {
     assertOperationCurrent(admitted);

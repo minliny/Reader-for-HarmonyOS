@@ -185,7 +185,7 @@ export class SourceSwitchIntentStore {
       return value;
     } catch (error) {
       await this.quarantineCorrupt(error instanceof Error ? error.message : 'malformed_json');
-      return undefined;
+      throw new SourceSwitchIntentRecoveryError('blocked', '换源待核对记录已损坏并隔离，请核对书架后再试');
     }
   }
 

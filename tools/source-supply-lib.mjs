@@ -98,6 +98,18 @@ export function ruleFingerprint(source) {
 
 // -- static admission checks -------------------------------------------------
 
+export function redactSensitiveText(value) {
+  if (typeof value !== 'string' || value.length === 0) {
+    return value;
+  }
+  return value
+    .replace(new RegExp(JWT_PATTERN.source.replace(/^\(\?:\^\|\[\^A-Za-z0-9_-\]\)/, '').replace(/\(\?:\$\|\[\^A-Za-z0-9_-\]\)$/, ''), 'g'), '<redacted-jwt>')
+    .replace(new RegExp(UUID_PATTERN.source, 'gi'), '<redacted-uuid>')
+    .replace(new RegExp(SECRET_PARAM_PATTERN.source, 'gi'), (m) => `${m.slice(0, m.indexOf('=') + 1)}<redacted>`)
+    .replace(/(["']?(?:cookie|authorization|proxy-authorization|set-cookie|token|access[_-]?token|refresh[_-]?token|api[_-]?key|apikey|auth[_-]?code|secret|password|passwd|session|sid|signature|sign)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/gi,
+      '$1<redacted>');
+}
+
 // Walks every string in the source outside distribution metadata and reports
 // paths where an insecure HTTP URL literal appears.  The URI scheme is
 // case-insensitive (RFC 3986), so the admission gate must not only match the
@@ -108,7 +120,7 @@ export function collectInsecureUrlFindings(source) {
   const walk = (value, path) => {
     if (typeof value === 'string') {
       if (/http:\/\//i.test(value)) {
-        findings.push({ path, excerpt: value.slice(0, 160) });
+        findings.push({ path, excerpt: redactSensitiveText(value.slice(0, 160)) });
       }
       return;
     }
@@ -182,10 +194,10 @@ export function collectSecretFindings(source) {
     if (typeof value === 'string') {
       collectSerializedHeaderSecrets(value, path, findings);
       if (UUID_PATTERN.test(value)) {
-        findings.push({ path, kind: 'fixed-uuid', excerpt: value.slice(0, 160) });
+        findings.push({ path, kind: 'fixed-uuid', excerpt: '<redacted-uuid>' });
       }
       if (JWT_PATTERN.test(value)) {
-        findings.push({ path, kind: 'fixed-jwt', excerpt: 'jwt' });
+        findings.push({ path, kind: 'fixed-jwt', excerpt: '<redacted-jwt>' });
       }
       SECRET_PARAM_PATTERN.reset?.();
       let match;
@@ -193,7 +205,7 @@ export function collectSecretFindings(source) {
       while ((match = pattern.exec(value)) !== null) {
         const candidate = match[2];
         if (candidate.length >= 6 && !isRuntimeTemplate(candidate)) {
-          findings.push({ path, kind: `fixed-param:${match[1]}`, excerpt: match[0] });
+          findings.push({ path, kind: `fixed-param:${match[1]}`, excerpt: `${match[1]}=<redacted>` });
         }
       }
       return;
@@ -237,7 +249,7 @@ export function collectPaywallFindings(source) {
       }
       if (/(这是[^'"]*付费|付费章节|请购买|订阅本章|VIP章节)/.test(value) ||
         /\|\|\s*['"][^'"]*[一-鿿]/.test(value) && /@js|<js>/.test(value)) {
-        findings.push({ path: `${section}.${key}`, excerpt: value.slice(0, 160) });
+        findings.push({ path: `${section}.${key}`, excerpt: redactSensitiveText(value.slice(0, 160)) });
       }
     }
   }
@@ -316,7 +328,7 @@ export function runCliTestSource({ cliPath, cwd, sourceFile, keyword, timeoutSec
   });
   const durationMs = Date.now() - startedAt;
   if (run.error !== undefined) {
-    return { ok: false, hang: false, durationMs, error: String(run.error) };
+    return { ok: false, hang: false, durationMs, error: redactSensitiveText(String(run.error)) };
   }
   if (run.signal !== null) {
     return { ok: false, hang: true, durationMs, error: `terminated by ${run.signal}` };
@@ -325,7 +337,7 @@ export function runCliTestSource({ cliPath, cwd, sourceFile, keyword, timeoutSec
   try {
     report = JSON.parse(run.stdout);
   } catch (_) {
-    return { ok: false, hang: false, durationMs, error: `invalid JSON stdout: ${run.stdout.slice(-400)} ${run.stderr.slice(-400)}` };
+    return { ok: false, hang: false, durationMs, error: `invalid JSON stdout: ${redactSensitiveText(run.stdout.slice(-400))} ${redactSensitiveText(run.stderr.slice(-400))}` };
   }
   const levels = report?.levels ?? {};
   const failed = ['L1-import', 'L2-search', 'L3-detail', 'L4-toc', 'L5-content']
@@ -340,11 +352,12 @@ export function analyzeRecording(recording) {
   for (const step of steps) {
     (byLevel[step.level] ??= []).push(step);
   }
-  const bookUrl = recording?.chain?.book_url ??
+  const rawBookUrl = recording?.chain?.book_url ??
     byLevel['L3-detail']?.[0]?.url ?? null;
+  const bookUrl = rawBookUrl === null ? null : redactSensitiveText(rawBookUrl);
   const insecureRedirectHops = steps
     .filter(step => typeof step.final_url === 'string' && step.final_url.startsWith('http://'))
-    .map(step => step.final_url);
+    .map(step => redactSensitiveText(step.final_url));
   const tocBody = byLevel['L4-toc']?.[0]?.response_body ?? '';
   const chapterCount = countChapterCandidates(tocBody);
   const contentBody = byLevel['L5-content']?.[0]?.response_body ?? '';
@@ -356,7 +369,7 @@ export function analyzeRecording(recording) {
     contentChars,
     replacementRatio: contentBody.length > 0 ? replacementChars / contentBody.length : 0,
     insecureRedirectHops,
-    stepUrls: steps.map(step => step.url),
+    stepUrls: steps.map(step => redactSensitiveText(step.url)),
   };
 }
 

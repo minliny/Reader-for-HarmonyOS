@@ -200,7 +200,7 @@ export class MangaSourceSwitchGateway {
 
 interface MangaOriginalRequest { version: number; operationId: string; sequence?: number; phase?: 'prepared' | 'dispatching'; params: MangaSwitchCommitParams; }
 export interface MangaSwitchRecoveryItem {
-  operationId: string; fact: 'unknown' | 'unsupported' | 'confirmed' | 'cleanupPending';
+  operationId: string; fact: 'unknown' | 'unsupported' | 'confirmed' | 'cleanupPending' | 'rejected';
 }
 export class MangaSwitchRecoveryError extends Error {
   readonly confirmed: boolean;
@@ -242,8 +242,7 @@ export class MangaSwitchOperations {
         await this.gateway.commitSaved(params, operation, current, (): void => { dispatched = true; });
       } catch (error) {
         if (!dispatched || error instanceof BookRequestNotDispatchedError || isReaderCoreTransactionPendingError(error) ||
-          (error instanceof ReaderCoreRequestError && (error.event.error.code === 'INVALID_PARAMS' ||
-            (error.event.error.details?.['nonExecution'] === true && error.event.error.details?.['domain'] === 'mangaSourceSwitch')))) {
+          this.isDeterministicNonExecutionRejection(error)) {
           await this.save(records);
           throw new BookRequestNotDispatchedError('MANGA_SWITCH_REJECTED');
         }
@@ -291,14 +290,20 @@ export class MangaSwitchOperations {
     try {
       await this.runtime.start();
       if (!this.runtime.supportsCoreCapability(MANGA_SWITCH_RECEIPT_CAPABILITY)) return { operationId, fact: 'unsupported' };
-      await this.settle(original, remaining, replay);
-      return { operationId, fact: 'confirmed' };
+      const fact = await this.settle(original, remaining, replay);
+      return { operationId, fact };
     } catch (error) {
       return { operationId, fact: error instanceof MangaSwitchRecoveryError && error.confirmed ? 'cleanupPending' : 'unknown' };
     }
   }
 
-  private async settle(original: MangaOriginalRequest, remaining: MangaOriginalRequest[], replay: boolean = false): Promise<void> {
+  private isDeterministicNonExecutionRejection(error: unknown): boolean {
+    return error instanceof ReaderCoreRequestError && (error.event.error.code === 'INVALID_PARAMS' ||
+      (error.event.error.details?.['nonExecution'] === true && error.event.error.details?.['domain'] === 'mangaSourceSwitch'));
+  }
+
+  private async settle(original: MangaOriginalRequest, remaining: MangaOriginalRequest[],
+    replay: boolean = false): Promise<'confirmed' | 'rejected'> {
     if (original.sequence === undefined) throw new MangaSwitchRecoveryError('此漫画换源记录缺少 Core 回执标识，原记录已保留');
     const binding: MangaSwitchOperationId = { operationId: original.operationId, sequence: original.sequence };
     const current = (): boolean => this.current();
@@ -306,12 +311,21 @@ export class MangaSwitchOperations {
     if (receipt === undefined && replay && await this.gateway.readHead(current) === binding.sequence - 1) {
       original.phase = 'dispatching';
       await this.save(remaining.concat(original));
-      await this.gateway.commitSaved(original.params, binding, current);
+      try {
+        await this.gateway.commitSaved(original.params, binding, current);
+      } catch (error) {
+        if (this.isDeterministicNonExecutionRejection(error)) {
+          await this.save(remaining);
+          return 'rejected';
+        }
+        throw error;
+      }
       receipt = await this.gateway.readReceipt(original.params, binding, current);
     }
     if (receipt === undefined) throw new MangaSwitchRecoveryError('漫画换源结果尚未确认，原请求已保留');
     try { await this.save(remaining); }
     catch (_) { throw new MangaSwitchRecoveryError('漫画换源已保存，原请求尚未清理', true); }
+    return 'confirmed';
   }
 
   private admit(records: MangaOriginalRequest[], from: RemoteReadingIdentity, target: RemoteReadingIdentity): void {

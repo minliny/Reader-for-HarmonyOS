@@ -76,7 +76,13 @@ const shim = new Map([
         const method = descriptor.method;
         const url = new URL(descriptor.url);
         const key = url.pathname;
-        if (method === 'PROPFIND') return { status: 207, bytes: new TextEncoder().encode(JSON.stringify([...globalThis.__webdavDedup.remoteFiles.keys()].filter(p => p.startsWith(key) && !p.slice(key.length).includes('/')).map(href=>({href})))), headers: {}, finalUrl: descriptor.url };
+        if (method === 'PROPFIND') return { status: 207, bytes: new TextEncoder().encode(JSON.stringify([...globalThis.__webdavDedup.remoteFiles.keys()].filter(p => p.startsWith(key) && !p.slice(key.length).includes('/')).map(href=>({href, contentLength: globalThis.__webdavDedup.remoteFiles.get(href)?.length})))), headers: {}, finalUrl: descriptor.url };
+        if (method === 'HEAD') {
+          const bytes = globalThis.__webdavDedup.remoteFiles.get(key);
+          return bytes === undefined
+            ? { status: 404, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url }
+            : { status: 200, bytes: new Uint8Array(0), headers: { 'content-length': String(bytes.length) }, finalUrl: descriptor.url };
+        }
         if (method === 'MKCOL') return { status: 201, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
         if (method === 'GET') {
           globalThis.__webdavDedup.getRequests.push(key);
@@ -160,9 +166,12 @@ test('WebDavLibraryBackup keeps immutable originals across interrupted upload an
       'a different password must be rejected by the saved local seal before reading old remote chunks');
     const firstBytes = new Map(remoteFiles);
     assert.ok(firstBytes.has(`${versionDir}/${first}.json`));
+    getRequests.length = 0;
     putRequests.length = 0;
     assert.equal(await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'first', workDir), first);
     assert.deepEqual(putRequests, []);
+    assert.ok(!getRequests.some(path => path.includes('/part-')),
+      'chunk dedup must verify via PROPFIND/HEAD without GETting part-*.bin chunks');
 
     (globalThis as Record<string, unknown>).__webdavCutAt = '/part-001.bin';
     await assert.rejects(() => backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'second', workDir));

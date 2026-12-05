@@ -16,6 +16,7 @@ export const DEFAULT_WEBDAV_DIRECTORY: string = '/ReaderBackup/ReaderHarmony';
 export const MAX_TRANSACTION_STEPS: number = 12;
 export const MAX_TRANSACTION_REQUESTS: number = 100;
 export const MAX_WEBDAV_DIRECTORY_LENGTH: number = 4096;
+export const MAX_WEBDAV_BACKUP_PASSWORD_BYTES: number = 1024;
 export const WEBDAV_AUTH_FAILED: string = 'WebDAV 认证失败或已过期，请更新账号与密码';
 export const WEBDAV_READBACK_FAILED: string = '上传结果尚待核对，请核对本次备份';
 export const WEBDAV_RETENTION_UNOWNED: string = '旧备份归属未核实，已保留远端历史';
@@ -413,6 +414,10 @@ export function validateStoredWebDavConfig(config: StoredWebDavConfig | null): S
   requireWebDavCredentialPair(config);
   if (config.backupPassword.length === 0) {
     throw new Error('安全配置中没有备份加密密码');
+  }
+  const passwordBytes = new util.TextEncoder('utf-8').encodeInto(config.backupPassword).length;
+  if (passwordBytes > MAX_WEBDAV_BACKUP_PASSWORD_BYTES) {
+    throw new Error(`备份加密密码 UTF-8 长度不能超过 ${MAX_WEBDAV_BACKUP_PASSWORD_BYTES} 字节`);
   }
   return config;
 }

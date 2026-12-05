@@ -388,3 +388,92 @@ test('NetworkRoutePolicy refreshes stale proxy cache on PAC toggle, admits PAC-o
   const typeErr = NetworkEnvironmentError.fromPlatform('route', 'bad type', 'getPacFileUrl', new TypeError('bad'));
   assert.equal(typeErr.retryable, false);
 });
+
+test('RCP singleHopRcp enforces streaming response byte limits via tracing.httpEventsHandler and cancels overflow', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  (HttpExecuteHost as unknown as { resetRcpSession?: () => void }).resetRcpSession?.();
+
+  // 1. Streaming chunks under maxBytes reassemble cleanly even when response.body is undefined per RCP spec.
+  state.rcpFetchImpl = async (_session, req) => {
+    const handler = (req as {
+      configuration?: {
+        tracing?: {
+          httpEventsHandler?: {
+            onStatusCodeReceive?: (status: number) => void;
+            onHeaderReceive?: (headers: Record<string, string>) => void;
+            onDataReceive?: (buf: ArrayBuffer) => number;
+          };
+        };
+      };
+    }).configuration?.tracing?.httpEventsHandler;
+    assert.ok(handler?.onHeaderReceive && handler?.onDataReceive);
+    handler.onStatusCodeReceive?.(200);
+    handler.onHeaderReceive({ 'content-type': 'text/plain', 'content-length': '11' });
+    handler.onDataReceive(Uint8Array.from(Buffer.from('hello')).buffer);
+    handler.onDataReceive(Uint8Array.from(Buffer.from(' world')).buffer);
+    return { statusCode: 200, headers: { 'content-type': 'text/plain' }, body: undefined };
+  };
+  const streamed = await HttpExecuteHost.instance.execute({ url: 'https://stream.example/ok', method: 'GET' });
+  assert.equal(streamed['body'], 'hello world');
+
+  // 2. Streaming chunk exceeding maxBytes triggers session.cancel and fails without allocating unbounded body.
+  let cancelledOnChunk = false;
+  state.rcpFetchImpl = async (session, req) => {
+    const origCancel = session.cancel;
+    session.cancel = (target) => {
+      cancelledOnChunk = true;
+      origCancel.call(session, target);
+    };
+    const handler = (req as {
+      configuration?: {
+        tracing?: {
+          httpEventsHandler?: {
+            onStatusCodeReceive?: (status: number) => void;
+            onHeaderReceive?: (headers: Record<string, string>) => void;
+            onDataReceive?: (buf: ArrayBuffer) => number;
+          };
+        };
+      };
+    }).configuration?.tracing?.httpEventsHandler;
+    handler?.onStatusCodeReceive?.(200);
+    handler?.onHeaderReceive?.({ 'content-type': 'application/octet-stream' });
+    const halfPlusOne = new ArrayBuffer(32 * 1024 * 1024 + 1);
+    handler?.onDataReceive?.(halfPlusOne);
+    handler?.onDataReceive?.(halfPlusOne);
+    throw new Error('request canceled');
+  };
+  await assert.rejects(
+    () => HttpExecuteHost.instance.execute({ url: 'https://stream.example/too-big', method: 'GET' }),
+    /exceeds 67108864 byte limit/,
+  );
+  assert.equal(cancelledOnChunk, true);
+
+  // 3. Declared Content-Length exceeding maxBytes triggers session.cancel in onHeaderReceive.
+  let cancelledOnHeader = false;
+  state.rcpFetchImpl = async (session, req) => {
+    const origCancel = session.cancel;
+    session.cancel = (target) => {
+      cancelledOnHeader = true;
+      origCancel.call(session, target);
+    };
+    const handler = (req as {
+      configuration?: {
+        tracing?: {
+          httpEventsHandler?: {
+            onStatusCodeReceive?: (status: number) => void;
+            onHeaderReceive?: (headers: Record<string, string>) => void;
+          };
+        };
+      };
+    }).configuration?.tracing?.httpEventsHandler;
+    handler?.onStatusCodeReceive?.(200);
+    handler?.onHeaderReceive?.({ 'content-length': '67108865' });
+    throw new Error('request canceled');
+  };
+  await assert.rejects(
+    () => HttpExecuteHost.instance.execute({ url: 'https://stream.example/header-too-big', method: 'GET' }),
+    /exceeds 67108864 byte limit/,
+  );
+  assert.equal(cancelledOnHeader, true);
+});

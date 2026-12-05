@@ -1139,6 +1139,7 @@ export class ReaderPageTurnController {
       canTurnPage: (): boolean => this.canTurnPage(),
       continuous: (): boolean => this.ctx.controllers.pageChromeAndContinuous.continuousActive(),
       requiresPreparedPage: (): boolean =>
+        !this.usesNoAnimationPageTurnRuntime() &&
         readerPageTransitionUsesPreparedPages(this.ctx.controllers.viewportAndPrefs.settingsSnapshot()),
       prepared: (direction: ReaderPageTurnDirection): boolean => this.prepared(direction) !== undefined,
       prepare: (direction: ReaderPageTurnDirection): void => this.enqueuePreparation(direction),
@@ -1150,6 +1151,23 @@ export class ReaderPageTurnController {
       perform: (direction: ReaderPageTurnDirection): ReaderPageTurnOutcome => this.perform(direction, origin),
       recordStarted: (): void => {},
     };
+  }
+
+  inFlightDirection(): ReaderPageTurnDirection | undefined {
+    return this.coordinator.inFlightDirection;
+  }
+
+  completeRapid(direction?: ReaderPageTurnDirection): void {
+    this.coordinator.completeRapid(direction);
+  }
+
+  completeDirectTurn(direction?: ReaderPageTurnDirection): void {
+    const activeDir = direction ?? this.coordinator.inFlightDirection;
+    if (activeDir !== undefined) {
+      this.coordinator.completeRapid(activeDir);
+    }
+    this.ctx.controllers.playbackAndControl.autoPageCoordinator.pageCommitted();
+    this.drain();
   }
 
   request(direction: ReaderPageTurnDirection, origin: ReaderPageTurnOrigin = 'manual'): ReaderPageTurnOutcome {
@@ -2116,7 +2134,9 @@ export class ReaderPageTurnController {
   }
 
   private bookmarkGestureHint(armed: boolean): string {
-    return (armed ? '松手' : '下拉') + (this.bookmarkPreviewStatus === 'bookmarked' ? '移出书签' : '夹入书签');
+    const initial = this.activeBookmarkGesture?.initialStatus ?? this.bookmarkCurrentStatus();
+    const remove = initial === 'bookmarked';
+    return (armed ? '松手' : '下拉') + (remove ? '移出书签' : '夹入书签');
   }
 
   bookmarkUnavailableCurrent(_renderRevision: number): boolean {

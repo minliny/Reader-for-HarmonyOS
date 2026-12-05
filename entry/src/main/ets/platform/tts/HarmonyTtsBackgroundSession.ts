@@ -18,7 +18,7 @@ export interface ReaderTtsBackgroundCapability {
 /** The native task ID is owned here. Request/ACK/retirement and revocation are
  * separate facts; a failed stop never becomes a successful release. */
 export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBridge {
-  private readonly context: common.UIAbilityContext;
+  private context: common.UIAbilityContext;
   private static readonly retiring: Set<HarmonyTtsBackgroundSession> = new Set<HarmonyTtsBackgroundSession>();
   private operationTail: Promise<void> = Promise.resolve();
   private active: boolean = false;
@@ -26,6 +26,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
   private generation: number = 0;
   private taskId: number | undefined = undefined;
   private unverifiedTask: boolean = false;
+  private lastBeforeTaskIds: number[] | undefined = undefined;
   private phase: ReaderTtsBackgroundCapabilityPhase = 'idle';
   private reason: string = '';
   private observing: boolean = false;
@@ -52,6 +53,7 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
   };
 
   constructor(context: common.UIAbilityContext) { this.context = context; }
+  attachAbilityContext(context: common.UIAbilityContext): void { this.context = context; }
   setRevocationListener(listener: (() => void) | undefined): void { if (!this.closed) this.revoked = listener; }
   capability(): ReaderTtsBackgroundCapability { return { phase: this.phase, taskId: this.taskId, reason: this.reason }; }
 
@@ -79,12 +81,15 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
       if (!canIUse('SystemCapability.ResourceSchedule.BackgroundTaskManager.ContinuousTask')) {
         this.phase = 'unavailable'; this.reason = 'continuous-task-unavailable'; return;
       }
+      let before: number[] | undefined = undefined;
+      let startAttempted = false;
       try {
         if (!this.observing) {
           backgroundTaskManager.on('continuousTaskCancel', this.onCancelled);
           this.observing = true;
         }
         this.phase = 'requesting'; this.reason = ''; this.pendingCancelled = []; this.pendingCancelOverflow = false;
+        this.lastBeforeTaskIds = undefined;
         const agent = await wantAgent.getWantAgent({
           wants: [{ bundleName: this.context.abilityInfo.bundleName, abilityName: this.context.abilityInfo.name }],
           actionType: wantAgent.OperationType.START_ABILITY, requestCode: TTS_BACKGROUND_REQUEST_CODE,
@@ -97,15 +102,16 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
         }
         // The normal SDK ACK provides its ID. A before/after native readback
         // can identify a missing-ID ACK without stopping somebody else's task.
-        let before: number[] | undefined = undefined;
         try { before = (await backgroundTaskManager.getAllContinuousTasks(this.context)).map((item): number => item.continuousTaskId); }
         catch (_) { /* The ID-bearing start ACK remains authoritative. */ }
+        this.lastBeforeTaskIds = before;
         if (this.closed || generation !== this.generation) return;
         if (!canIUse('SystemCapability.ResourceSchedule.BackgroundTaskManager.Core') ||
           !canIUse('SystemCapability.ResourceSchedule.BackgroundTaskManager.ContinuousTask')) {
           this.phase = 'unavailable'; this.reason = 'continuous-task-unavailable-before-dispatch'; return;
         }
         // Once dispatched, a rejected/lost ACK cannot prove that no native task exists.
+        startAttempted = true;
         this.unverifiedTask = true;
         const receipt = await backgroundTaskManager.startBackgroundRunning(this.context, ['audioPlayback'], agent);
         let id = receipt.continuousTaskId;
@@ -148,6 +154,9 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
         if (this.closed || generation !== this.generation) { await this.stopOwnedTask(); return; }
         this.phase = 'admitted'; this.active = true; admitted = true;
       } catch (error) {
+        if (this.unverifiedTask && startAttempted) {
+          await this.reconcileFailedStartCensus(before);
+        }
         if (this.unverifiedTask) { this.phase = 'unverified'; this.reason = (error as Error).message; }
         else if (this.phase !== 'release-failed') {
           this.phase = 'denied'; this.reason = (error as Error).message;
@@ -172,7 +181,12 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
   async close(): Promise<void> {
     if (!this.closed) { this.closed = true; this.generation += 1; this.active = false; this.revoked = undefined; }
     HarmonyTtsBackgroundSession.retiring.add(this);
-    const task = this.operationTail.then(async (): Promise<void> => this.stopOwnedTask());
+    const task = this.operationTail.then(async (): Promise<void> => {
+      if (this.unverifiedTask) {
+        await this.reconcileFailedStartCensus(this.lastBeforeTaskIds);
+      }
+      await this.stopOwnedTask();
+    });
     this.operationTail = task.catch((): void => {});
     let failure: Error | undefined = undefined;
     try { await task; } catch (error) { failure = error as Error; }
@@ -195,6 +209,36 @@ export class HarmonyTtsBackgroundSession implements ReaderTtsBackgroundSessionBr
     }
     if (failure !== undefined) throw failure;
     HarmonyTtsBackgroundSession.retiring.delete(this);
+  }
+
+  private async reconcileFailedStartCensus(before: number[] | undefined): Promise<void> {
+    if (!this.unverifiedTask) return;
+    if (!canIUse('SystemCapability.ResourceSchedule.BackgroundTaskManager.Core') ||
+      !canIUse('SystemCapability.ResourceSchedule.BackgroundTaskManager.ContinuousTask')) {
+      return;
+    }
+    try {
+      const current = await backgroundTaskManager.getAllContinuousTasks(this.context);
+      const owned = current.filter((item): boolean =>
+        item.abilityName === this.context.abilityInfo.name && !item.isFromWebView &&
+        item.backgroundModes.indexOf('audioPlayback') >= 0);
+      if (before === undefined) {
+        if (owned.length === 0) {
+          this.unverifiedTask = false;
+        }
+        return;
+      }
+      const candidates = owned.filter((item): boolean => before.indexOf(item.continuousTaskId) < 0);
+      if (candidates.length === 0) {
+        this.unverifiedTask = false;
+      } else if (candidates.length === 1) {
+        this.taskId = candidates[0].continuousTaskId;
+        this.unverifiedTask = false;
+        await this.stopOwnedTask();
+      }
+    } catch (_) {
+      // Census failed; keep unverifiedTask = true so close() can retry census.
+    }
   }
 
   private async stopOwnedTask(): Promise<void> {

@@ -264,3 +264,32 @@ test('RemoteReadingContract classifies SOURCE_DISABLED/EMPTY categories and skip
     true,
   );
 });
+
+test('classifyRemoteReadingCommandFailure preserves non-fallback failure categories and PROCESSING_CONTEXT_STALE recoveryHint', () => {
+  for (const cat of [
+    'LOCAL_BOOK_UNMATERIALIZED',
+    'SOURCE_UNAVAILABLE',
+    'SOURCE_AUTH_REQUIRED',
+    'SOURCE_PAYWALL',
+    'SOURCE_SWITCH_PENDING',
+  ] as const) {
+    const classified = classifyRemoteReadingCommandFailure('chapter.content', {
+      event: { requestId: 1, error: { code: 'INVALID_PARAMS', message: cat, details: { category: cat } } },
+    });
+    assert.equal(classified.category, cat);
+    assert.equal(isRemoteReadingCacheFallbackEligible(classified), false);
+  }
+  const stale = classifyRemoteReadingCommandFailure('chapter.content', {
+    event: {
+      requestId: 2,
+      error: {
+        code: 'INVALID_PARAMS',
+        message: 'stale',
+        details: { reason: 'PROCESSING_CONTEXT_STALE', recovery: 'reimport_original_with_position_migration' },
+      },
+    },
+  });
+  assert.equal(stale.code, 'positionContextStale');
+  assert.equal(stale.diagnostic?.recoveryHint, 'reimport_original_with_position_migration');
+  assert.match(stale.message, /重新导入本地原书/);
+});

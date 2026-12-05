@@ -75,6 +75,7 @@ export struct ReaderControlSettingsContent {
       ReaderToggle({
         value: option.key === 'justifyText' ? this.justifyText : this.snapshot[option.key],
         accessibilityLabel: option.label,
+        inputIdentity: `reader-control-settings:${option.key}`,
         actionEnabled: this.actionable() && (option.key === 'justifyText' || isReaderSettingsToggleAvailable(option.key)),
         onToggle: (value: boolean): void => {
           if (!this.actionable()) return;

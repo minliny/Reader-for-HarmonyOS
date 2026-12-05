@@ -50,6 +50,10 @@ export async function replaceReaderAtomicSnapshot(path: string, parent: string, 
   }
 }
 
+export function isReaderSnapshotDurabilityError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'ReaderSnapshotDurabilityError';
+}
+
 /** Quarantines a corrupt snapshot by renaming it aside. A failure leaves its original bytes available. */
 export async function quarantineCorruptSnapshotFile(
   path: string,

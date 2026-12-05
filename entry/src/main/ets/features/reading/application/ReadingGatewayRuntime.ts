@@ -124,6 +124,7 @@ export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {
   /** Called after retention release; false means the exact content is still protected. */
   deleteMangaDownload?(chapter: { sourceId: string; bookId: string; chapterId: string; },
     manifestVersion: string, isCurrent?: () => boolean): Promise<boolean>;
+  invalidateMangaStorageClassifications?(scope?: { sourceId: string; bookId: string; chapterId?: string; }): void;
 
   /** Releases one acquired display lease when its caller retires or closes. */
   releaseReadingImage?(fileUri: string, pixelMap?: image.PixelMap): void;

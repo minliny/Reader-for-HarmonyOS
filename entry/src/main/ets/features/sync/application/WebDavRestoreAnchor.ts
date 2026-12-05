@@ -52,6 +52,13 @@ async function update(store: RestoreAnchorStore, value: string | undefined, onFl
   }
 }
 
+export class WebDavRestoreAnchorCorruptError extends Error {
+  constructor(message: string = 'WebDAV 恢复记录已损坏并隔离，请核对后再试') {
+    super(message);
+    this.name = 'WebDavRestoreAnchorCorruptError';
+  }
+}
+
 export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, onCorrupt?: (detail: string) => void,
   onFlushError?: () => void): Promise<WebDavRestoreAnchor | undefined> {
   const raw = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
@@ -61,7 +68,7 @@ export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, on
       RESTORE_ANCHOR_PREFERENCES_KEY, detail);
     onCorrupt?.(detail);
     await update(store, undefined, onFlushError);
-    return undefined;
+    throw new WebDavRestoreAnchorCorruptError();
   }
 }
 
@@ -109,7 +116,7 @@ export async function readLegacyFileRestoreAnchor(filesDir: string): Promise<Web
   try { return decode(raw); } catch (error) {
     hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt file anchor: %{public}s', errorMessageOf(error));
     await fileIo.rename(path, `${path}.corrupt.${Date.now()}`);
-    return undefined;
+    throw new WebDavRestoreAnchorCorruptError();
   }
 }
 

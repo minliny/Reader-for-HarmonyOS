@@ -38,6 +38,7 @@ class PresentedProgressIntent {
   admitted: () => boolean;
   access: ReadingSessionProgressAccess;
   baseline: LocalReadingProgressState | undefined = undefined;
+  phase: 'queued' | 'prepared' | 'dispatched' = 'queued';
   writeDispatched: boolean = false;
   background: boolean = false;
   restored: boolean = false;
@@ -98,8 +99,11 @@ export class ReadingSessionProgressOwner {
       const revived = (saved: ReadingProgressCheckpointIntent): PresentedProgressIntent => {
         const intent = new PresentedProgressIntent(saved.sequence, saved.title, saved.anchor, saved.layout,
           valid, access(saved.transactionId), (): boolean => true);
-        intent.baseline = saved.baseline; intent.writeDispatched = saved.writeDispatched;
-        intent.state = saved.writeDispatched ? 'failed' : 'pending';
+        const phase: 'prepared' | 'dispatched' = saved.phase ?? (saved.writeDispatched ? 'dispatched' : 'prepared');
+        intent.baseline = saved.baseline;
+        intent.phase = phase;
+        intent.writeDispatched = phase === 'dispatched';
+        intent.state = intent.writeDispatched ? 'failed' : 'pending';
         intent.background = true; intent.restored = true; return intent;
       };
       // A new mounted producer may have queued its target while local IO was
@@ -146,8 +150,9 @@ export class ReadingSessionProgressOwner {
 
   private checkpointIntent(intent: PresentedProgressIntent | undefined): ReadingProgressCheckpointIntent | undefined {
     if (intent === undefined) return undefined;
+    const phase: 'prepared' | 'dispatched' = intent.writeDispatched || intent.phase === 'dispatched' ? 'dispatched' : 'prepared';
     return { sequence: intent.sequence, title: intent.title, anchor: { ...intent.anchor }, layout: { ...intent.layout },
-      baseline: intent.baseline, writeDispatched: intent.writeDispatched, transactionId: intent.access.transactionId };
+      baseline: intent.baseline, writeDispatched: phase === 'dispatched', phase, transactionId: intent.access.transactionId };
   }
 
   private async checkpoint(): Promise<void> {
@@ -321,15 +326,17 @@ export class ReadingSessionProgressOwner {
       } catch (error) {
         intent.state = 'failed';
         intent.reject(error as Error);
-        if (intent.background && this.tail !== undefined && intent.access.requireWriteReceipt !== true &&
+        if (this.tail !== undefined && intent.access.requireWriteReceipt !== true &&
           error instanceof Error && error.message === 'READING_PRESENTED_PROGRESS_RETRY_CONFLICT') {
           // Core has advanced the original CAS generation: an old delayed
           // command can no longer win. A new displayed target may use that
           // new row; the old unknown receipt has no authority over its UI.
+          if (this.latest === intent) this.latest = undefined;
           this.active = undefined;
+          await this.checkpoint();
           continue;
         }
-        if (intent.background && !intent.writeDispatched && error instanceof Error &&
+        if ((intent.background || this.tail !== undefined) && !intent.writeDispatched && error instanceof Error &&
           error.message === 'READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT') {
           // A proven-unsent stale CAS target cannot delay a new session or
           // content transaction. Keep the newer authoritative Core position.
@@ -385,8 +392,12 @@ export class ReadingSessionProgressOwner {
     const hasCas = this.runtime.supportsCoreCapability?.('reading.progress.compareAndSet.v1') === true;
     if (intent.restored && !intent.writeDispatched && intent.baseline === undefined)
       throw new Error('READING_PRESENTED_PROGRESS_RECOVERY_BASELINE_MISSING');
-    if (intent.restored && !intent.writeDispatched && current.progressRevision !== intent.baseline?.progressRevision)
+    if (intent.restored && !intent.writeDispatched && current.progressRevision !== intent.baseline?.progressRevision) {
+      if (current.kind === 'restored' && this.matchesConfirmedReadback(current.progress, intent.anchor)) {
+        return { ...current.progress, progressRevision: current.progress.progressRevision ?? current.progressRevision };
+      }
       throw new Error('READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
+    }
     if (retained !== undefined && !hasCas) throw new Error('READING_RETAINED_PROGRESS_CAS_REQUIRED');
     if (hasCas && (current.progressRevision === undefined || current.progressRevision.length === 0)) {
       throw new Error('READING_PRESENTED_PROGRESS_REVISION_MISSING');
@@ -395,8 +406,10 @@ export class ReadingSessionProgressOwner {
       // An anchor alone is not an operation generation. Without CAS a read
       // cannot exclude an old submitted command writing after a later target.
       if (!hasCas) throw new Error('READING_PRESENTED_PROGRESS_CAS_REQUIRED');
-      if (current.kind === 'restored' && this.matchesTarget(current.progress, intent.anchor) &&
-        current.progressRevision !== intent.baseline?.progressRevision) return current.progress;
+      if (current.kind === 'restored' && this.matchesConfirmedReadback(current.progress, intent.anchor) &&
+        current.progressRevision !== intent.baseline?.progressRevision) {
+        return { ...current.progress, progressRevision: current.progress.progressRevision ?? current.progressRevision };
+      }
       if (intent.baseline === undefined || current.progressRevision !== intent.baseline.progressRevision) {
         throw new Error('READING_PRESENTED_PROGRESS_RETRY_CONFLICT');
       }
@@ -406,27 +419,45 @@ export class ReadingSessionProgressOwner {
         { kind: 'missing', progressRevision: current.progressRevision };
     }
     intent.recoveryValidated = true;
-    const priorWriteUnknown = intent.writeDispatched;
-    intent.writeDispatched = true;
-    // The original baseline/transaction tuple is durably retained before Core
-    // can accept it. Observer timeout, unmount and cold launch reuse it.
-    await this.checkpoint();
+    const priorWriteUnknown = intent.writeDispatched || intent.phase === 'dispatched';
+    if (!priorWriteUnknown) {
+      intent.phase = 'prepared';
+      intent.writeDispatched = false;
+      // The original baseline/transaction tuple is durably retained before Core
+      // can accept it. Observer timeout, unmount and cold launch reuse it.
+      await this.checkpoint();
+    }
+    let dispatchEntered = false;
     let stored: LocalReadingProgress;
     try {
       stored = await intent.access.write(intent.title, intent.anchor, intent.layout,
         exactReplay ? (): boolean => true : intent.valid,
         hasCas ? intent.baseline?.progressRevision : undefined, {
-          canDispatch: (): boolean => exactReplay || (intent.valid() && intent.admitted() && this.latest === intent),
-          onDispatch: (): void => { intent.writeDispatched = true; },
+          canDispatch: (): boolean => exactReplay ||
+            (priorWriteUnknown ? intent.valid() : (intent.valid() && intent.admitted() && this.latest === intent)),
+          onDispatch: (): void => {
+            dispatchEntered = true;
+            intent.phase = 'dispatched';
+            intent.writeDispatched = true;
+            void this.checkpoint().catch((): void => {});
+          },
         });
     } catch (error) {
-      // Core rejected this CAS before changing either position or history. A
+      // Core rejected before changing either position or history. A
       // fresh attempt can read a new baseline, or yield to the newer tail.
       // A rejected retry must not erase an earlier request's unknown result.
-      if (!priorWriteUnknown && (this.isNotDispatched(error) || (hasCas && this.isProgressCasRejected(error)))) {
+      const provenNonExecution = (this.isNotDispatched(error) && !dispatchEntered) ||
+        (hasCas && this.isProgressCasRejected(error)) ||
+        this.isTransactionPendingNonExecution(error);
+      if (!priorWriteUnknown && provenNonExecution) {
+        intent.phase = 'prepared';
         intent.writeDispatched = false;
         if (!intent.background && !intent.restored) intent.baseline = undefined;
         else intent.restored = true;
+        await this.checkpoint();
+      } else {
+        intent.phase = 'dispatched';
+        intent.writeDispatched = true;
         await this.checkpoint();
       }
       throw error;
@@ -458,6 +489,38 @@ export class ReadingSessionProgressOwner {
     const event = failure.event;
     return event?.type === 'error' && event.error?.code === 'INVALID_PARAMS' &&
       ['READING_PROGRESS_CHANGED', 'POSITION_CONTEXT_STALE', 'DIRECTORY_TARGET_STALE'].includes(event.error.details?.['reason'] as string);
+  }
+
+  private isTransactionPendingNonExecution(error: unknown): boolean {
+    if (error === null || typeof error !== 'object') return false;
+    let failure = error as ProgressWriteFailure & { nonExecution?: boolean };
+    if (failure.nonExecution === true) return true;
+    if (failure.name === 'RemoteReadingGatewayError' && failure.command === 'reading.progress.update') {
+      if (failure.causeValue === null || typeof failure.causeValue !== 'object') return false;
+      failure = failure.causeValue as ProgressWriteFailure & { nonExecution?: boolean };
+      if (failure.nonExecution === true) return true;
+    }
+    const event = failure.event;
+    if (event?.type !== 'error' || event.error?.details === undefined) return false;
+    const details = event.error.details as Record<string, unknown>;
+    if (details['nonExecution'] === true) return true;
+    return event.error.code === 'TRANSACTION_PENDING' &&
+      (details['transactionKind'] === 'storageApply' ||
+        details['transactionKind'] === 'persistenceMutation' ||
+        details['transactionKind'] === 'hostOperationDrain') &&
+      Number.isSafeInteger(details['pendingHostOperationCount']) &&
+      (details['pendingHostOperationCount'] as number) >= 0 &&
+      Number.isSafeInteger(details['retryAfterMillis']) &&
+      (details['retryAfterMillis'] as number) >= 0;
+  }
+
+  private matchesConfirmedReadback(progress: LocalReadingProgress, anchor: LocalReadingAnchor): boolean {
+    return progress.bookId === this.bookId &&
+      progress.chapterIndex === anchor.chapterIndex &&
+      progress.chapterOffset === anchor.chapterOffset &&
+      progress.chapterProgress === anchor.chapterProgress &&
+      progress.bodyVersion === anchor.bodyVersion &&
+      progress.processingVersion === anchor.processingVersion;
   }
 
   private matchesTarget(progress: LocalReadingProgress, anchor: LocalReadingAnchor): boolean {

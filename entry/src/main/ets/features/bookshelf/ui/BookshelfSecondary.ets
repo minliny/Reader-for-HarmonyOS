@@ -257,6 +257,7 @@ export struct BookshelfSettingsPage {
       BookshelfModeControls({ navigation, allowed: (generation: number): boolean => this.inputAllowed(generation) });
       ReaderFormRow({ label: '自动检查书架更新', kind: 'standard', actionEnabled: !this.updating() }) {
         ReaderToggle({ specId: 'bookshelf-update-toggle', value: this.autoCheckUpdate, actionEnabled: !this.updating(),
+          inputIdentity: `bookshelf-auto-update:${navigation}`,
           accessibilityLabel: '自动检查书架更新', onToggle: (value: boolean): void => {
             if (this.inputAllowed(navigation) && !this.updating()) this.onAutoCheckUpdate(value);
           } });

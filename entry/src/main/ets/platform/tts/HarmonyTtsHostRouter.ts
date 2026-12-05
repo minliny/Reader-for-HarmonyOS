@@ -1,3 +1,4 @@
+import type common from '@ohos.app.ability.common';
 import {
   type ReaderTtsHost,
   type ReaderTtsHostEvent,
@@ -23,6 +24,7 @@ export interface ReaderTtsSystemHost extends ReaderTtsClosableHost {
 }
 
 export interface ReaderTtsBackgroundSessionBridge {
+  attachAbilityContext?(context: common.UIAbilityContext): void;
   activate(): Promise<boolean>;
   deactivate(): Promise<void>;
   isActive(): boolean;
@@ -83,6 +85,11 @@ export class HarmonyTtsHostRouter implements ReaderTtsHost {
         this.listener?.(event);
       }
     });
+  }
+
+  attachAbilityContext(context: common.UIAbilityContext): void {
+    this.mediaSession.attachAbilityContext?.(context);
+    this.backgroundSession?.attachAbilityContext?.(context);
   }
 
   setEventListener(listener: ((event: ReaderTtsHostEvent) => void) | undefined, owner: string): void {

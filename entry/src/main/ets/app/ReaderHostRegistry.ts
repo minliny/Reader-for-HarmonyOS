@@ -99,6 +99,8 @@ export class ReaderHostRegistry {
 
   attachAbilityContext(context: common.UIAbilityContext): void {
     this.context = context;
+    this.jsonDocuments.attachAbilityContext(context);
+    this.localBooks.attachAbilityContext(context);
   }
 
   getContext(): common.UIAbilityContext {

@@ -120,7 +120,10 @@ struct SyncPage {
       onBusyChange: (busy: boolean): void => { this.localRecoveryBusy = busy; } });
     Column({ space: TOK_SPACE_MD }) {
       CategorySection({ title: 'WebDAV 配置' }) {
-        this.field('服务器地址', this.effectiveWebdavUrl(), false, (value: string): void => { this.urlDraft = value; });
+        this.field('服务器地址', this.effectiveWebdavUrl(), false, (value: string): void => {
+          if (value.trim() !== this.effectiveWebdavUrl().trim()) this.allowInsecureTlsDraft = false;
+          this.urlDraft = value;
+        });
         this.field('账号', this.effectiveWebdavUser(), false, (value: string): void => { this.userDraft = value; });
         this.field('密码', this.webdavPass, true, (value: string): void => { this.webdavPass = value; });
         this.field('备份加密密码', this.backupPass, true, (value: string): void => { this.backupPass = value; });
@@ -128,6 +131,7 @@ struct SyncPage {
         ReaderFormRow({ label: '信任自签证书', actionEnabled: this.canEdit(),
           onLabelAction: (): void => { if (this.canEdit()) this.allowInsecureTlsDraft = !this.effectiveAllowInsecureTls(); } }) {
           ReaderToggle({ value: this.effectiveAllowInsecureTls(), specId: 'standard-toggle', accessibilityLabel: '信任自签证书',
+            inputIdentity: `sync-config-tls:${this.appliedSnapshotIdentity || 'default'}`,
             actionEnabled: this.canEdit(), onToggle: (value: boolean): void => { if (this.canEdit()) this.allowInsecureTlsDraft = value; } });
         }
         Row({ space: TOK_SPACE_SM }) {
@@ -256,6 +260,19 @@ struct SyncPage {
             this.operations()?.skipBackupRetention(generation);
           }
         } });
+      if (this.continuation() === 'config' && this.snapshot.configSaveHeadMatchesOriginal !== true &&
+        this.snapshot.configSavePayloadAvailable !== true) {
+        Row() {
+          ReaderButton({ scheme: this.appThemeScheme, label: '放弃原保存', variant: 'subtle',
+            layout: 'full', actionEnabled: this.recoveryCurrent(identity),
+            onAction: (): void => {
+              const generation = this.snapshot.facts?.operation?.projection.facts.generation;
+              if (generation !== undefined && this.recoveryCurrent(identity)) {
+                this.operations()?.abandonConfigSave(generation);
+              }
+            } });
+        }.padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD, bottom: TOK_SPACE_SM }).width('100%');
+      }
     }, (identity: string): string => identity);
   }
 

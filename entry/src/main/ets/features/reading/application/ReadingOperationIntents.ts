@@ -6,7 +6,7 @@ import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
 import type { ReaderOperationRuntimePort, ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
-import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { isReaderSnapshotDurabilityError, quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 
 export interface ReadingOperationContext { sourceId: string; bookId: string; title?: string; author?: string; requestedCount?: number; confirmedBefore?: number; ownerAction?: 'createChapterStart' | 'createPosition' | 'delete' | 'clear' | 'retiredSourceCleanup' | 'settingsTextClear'; }
@@ -69,18 +69,29 @@ class ReadingDomainIntent {
       const fixed = JSON.parse(JSON.stringify(params)) as JsonObject;
       const intent: ReadingOperationIntent = { version: 1, method,
         params: { ...fixed, operationId, sequence }, context: { ...context }, phase: 'pending' };
-      this.lane.warm = intent;
+      let published = false;
       let submitted = false;
       try {
         // An AtomicFile/base+parent fsync ACK is required before Core admission.
-        await this.write(intent); this.assertCurrent();
+        try {
+          await this.write(intent);
+          published = true;
+          this.lane.warm = intent;
+        } catch (writeError) {
+          if (isReaderSnapshotDurabilityError(writeError)) {
+            published = true;
+            this.lane.warm = intent;
+          }
+          throw writeError;
+        }
+        this.assertCurrent();
         if (!current()) throw new Error('READING_OPERATION_RETIRED_BEFORE_DISPATCH');
         submitted = true;
         return await this.dispatch(intent, qualify, evidence, false, current);
       } catch (error) {
         // Real local-before-RPC evidence permits cleanup. A later no-execution
         // error during continuation never proves the original call absent.
-        if (!submitted) await this.abortKnownNotDispatched(intent);
+        if (published && !submitted) await this.abortKnownNotDispatched(intent);
         throw error as Error;
       }
     });
@@ -106,18 +117,7 @@ class ReadingDomainIntent {
         await this.clear(intent);
         return { kind: 'notDispatched', intent };
       }
-      let receipt: ReadingQualifiedReceipt | undefined;
-      try {
-        receipt = await this.queryKnownIntent(intent);
-      } catch (error) {
-        if (intent.phase === 'confirmed' && error instanceof ReadingOperationPendingError &&
-          error.message === '已确认操作的记录缺失，请核对后重试') {
-          hilog.warn(0x5244, 'Reader', 'Clearing confirmed orphan reading intent with missing Core receipt: domain=%{public}s', this.domain);
-          await this.clear(intent);
-          return { kind: 'notDispatched', intent };
-        }
-        throw error as Error;
-      }
+      const receipt = await this.queryKnownIntent(intent);
       if (receipt === undefined) throw new ReadingOperationPendingError('原操作结果尚未确认；可核对，或明确继续同一原操作', intent);
       qualify(receipt.data, intent);
       await this.finishQualified(intent, receipt.binding, receipt.phase, receipt.data);
@@ -135,7 +135,14 @@ class ReadingDomainIntent {
       if (!this.same(intent, expected)) {
         throw new ReadingOperationPendingError('原操作身份已变化，不能清除', intent, true);
       }
-      await this.replace('');
+      try {
+        await this.replace('');
+      } catch (error) {
+        if (isReaderSnapshotDurabilityError(error)) {
+          this.lane.warm = undefined;
+        }
+        throw error as Error;
+      }
       this.assertCurrent();
       this.lane.warm = undefined;
       hilog.warn(0x5244, 'Reader', 'Discarded blocked reading intent on explicit user request: domain=%{public}s', this.domain);
@@ -248,7 +255,15 @@ class ReadingDomainIntent {
   private async finish(intent: ReadingOperationIntent, binding: ReadingOperationBinding,
     phase: 'committed' | 'settled', data: JsonObject): Promise<void> {
     this.assertCurrent(); const confirmed: ReadingOperationIntent = { ...intent, phase: 'confirmed', binding, result: data };
-    this.lane.warm = confirmed; await this.write(confirmed);
+    try {
+      await this.write(confirmed);
+      this.lane.warm = confirmed;
+    } catch (error) {
+      if (isReaderSnapshotDurabilityError(error)) {
+        this.lane.warm = confirmed;
+      }
+      throw error as Error;
+    }
     if (phase !== 'settled') {
       this.assertCurrent();
       try {
@@ -266,7 +281,16 @@ class ReadingDomainIntent {
   }
   private async abortKnownNotDispatched(intent: ReadingOperationIntent): Promise<void> {
     this.assertCurrent(); const aborted: ReadingOperationIntent = { ...intent, phase: 'notDispatched' };
-    this.lane.warm = aborted; await this.write(aborted); await this.clear(aborted);
+    try {
+      await this.write(aborted);
+      this.lane.warm = aborted;
+    } catch (error) {
+      if (isReaderSnapshotDurabilityError(error)) {
+        this.lane.warm = aborted;
+      }
+      throw error as Error;
+    }
+    await this.clear(aborted);
   }
   private async load(): Promise<ReadingOperationIntent | undefined> {
     this.assertCurrent(); let raw: string;
@@ -299,11 +323,11 @@ class ReadingDomainIntent {
       }
       if (invalidReason !== undefined) {
         await this.quarantineCorrupt(invalidReason);
-        disk = undefined;
+        throw new ReadingOperationPendingError('原操作记录已损坏并隔离，请核对后再试', undefined, true);
       }
     }
     const warm = this.lane.warm;
-    if (warm !== undefined && disk !== undefined && !this.same(warm, disk)) throw new ReadingOperationPendingError('原操作暖态与持久标识冲突，已停止覆盖', warm, true);
+    if (warm !== undefined && disk !== undefined && (!this.same(warm, disk) || warm.phase !== disk.phase)) throw new ReadingOperationPendingError('原操作暖态与持久标识冲突，已停止覆盖', warm, true);
     this.lane.warm = warm ?? disk; return this.lane.warm;
   }
 
@@ -321,7 +345,15 @@ class ReadingDomainIntent {
   private async clear(intent: ReadingOperationIntent): Promise<void> {
     this.assertCurrent();
     if (this.lane.warm === undefined || !this.same(this.lane.warm, intent)) throw new ReadingOperationPendingError('旧状态不能清除当前操作', intent, true);
-    await this.replace(''); this.assertCurrent();
+    try {
+      await this.replace('');
+    } catch (error) {
+      if (isReaderSnapshotDurabilityError(error)) {
+        this.lane.warm = undefined;
+      }
+      throw error as Error;
+    }
+    this.assertCurrent();
     if (this.lane.warm === undefined || !this.same(this.lane.warm, intent)) throw new ReadingOperationPendingError('清理结果不能清除当前操作', intent, true);
     this.lane.warm = undefined;
   }

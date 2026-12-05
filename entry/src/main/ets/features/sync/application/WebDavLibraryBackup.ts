@@ -256,10 +256,45 @@ export class WebDavLibraryBackup {
       if (!match) continue;
       const existing = await this.tryReadBookManifest(bookSha256, originalBytes, match[1]);
       if (!existing || !await this.matchesBookPassword(existing, backupPassword, workDir)) continue;
+      const chunkListing = await this.listResponse(this.subCollectionPath(`${versions}/${match[1]}`));
+      if (chunkListing['status'] !== 207) continue;
+      const chunkEntries = new Map<string, number | undefined>();
+      const chunkBase = checkedUrl(`${this.collection}/${versions}/${match[1]}/`);
+      for (const item of await this.parseListing(chunkListing)) {
+        const entryObj = object(item);
+        const itemHref = entryObj['href'];
+        if (typeof itemHref !== 'string') continue;
+        const parsedEntry = checkedUrl(itemHref, chunkBase.toString());
+        if (parsedEntry.protocol !== chunkBase.protocol || parsedEntry.host !== chunkBase.host ||
+          !parsedEntry.pathname.startsWith(chunkBase.pathname)) continue;
+        const partName = parsedEntry.pathname.slice(chunkBase.pathname.length);
+        if (!partName || partName.includes('/')) continue;
+        const len = entryObj['contentLength'];
+        chunkEntries.set(partName, typeof len === 'number' && Number.isSafeInteger(len) && len >= 0 ? len : undefined);
+      }
       let complete = true;
       for (const chunk of existing.chunks) {
-        const part = await this.getBinary(`${versions}/${match[1]}/${partFileName(chunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
-        if (part === undefined || part.bytes.length !== chunk.bytes || await recoveryDigest(part.bytes) !== chunk.sha256) {
+        const name = partFileName(chunk.index);
+        if (!chunkEntries.has(name)) {
+          complete = false;
+          break;
+        }
+        let remoteSize = chunkEntries.get(name);
+        if (remoteSize === undefined) {
+          const head = await this.request({
+            url: `${this.collection}/${versions}/${match[1]}/${name}`,
+            method: 'HEAD',
+          }, MAX_BOOK_MANIFEST_BYTES);
+          if (head.status !== 200) {
+            complete = false;
+            break;
+          }
+          const rawLen = head.headers['content-length'] ?? head.headers['Content-Length'];
+          if (typeof rawLen === 'string' && /^\d+$/.test(rawLen.trim())) {
+            remoteSize = Number(rawLen.trim());
+          }
+        }
+        if (remoteSize !== undefined && remoteSize !== chunk.bytes) {
           complete = false;
           break;
         }

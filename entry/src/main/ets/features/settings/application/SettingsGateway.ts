@@ -209,8 +209,12 @@ export class SettingsCacheCleanup {
         confirmation = evidence.confirmation();
         canContinueOriginal = confirmation === 'undispatched' || confirmation === 'unknown';
       } else if (continuing && previous.confirmation === 'unknown') {
-        const entry = await this.owner.readSettingsTextCleanup().catch((): undefined => undefined);
-        confirmation = entry === undefined ? 'undispatched' : 'unknown';
+        try {
+          const entry = await this.owner.readSettingsTextCleanup();
+          confirmation = entry === undefined ? 'undispatched' : 'unknown';
+        } catch (_) {
+          confirmation = 'unknown';
+        }
         canContinueOriginal = true;
       } else {
         confirmation = previous.confirmation ?? 'unknown';

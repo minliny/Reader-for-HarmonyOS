@@ -19,6 +19,9 @@ const KEY_INCLUDE_ORIGINALS = 'include_originals';
 const KEY_LAST_ATTEMPT_AT = 'last_attempt_at';
 const KEY_LAST_SUCCESS_AT = 'last_success_at';
 const KEY_LAST_PACKAGE_SHA256 = 'last_package_sha256';
+const KEY_LAST_PROVIDER_IDENTITY = 'last_provider_identity';
+const KEY_LAST_BUSINESS_DIGEST = 'last_business_digest';
+const KEY_LAST_INCLUDE_ORIGINALS = 'last_include_originals';
 
 function finiteTimestamp(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
@@ -31,7 +34,14 @@ export async function readWebDavAutoBackupState(context: common.Context): Promis
   const lastSuccessAt = finiteTimestamp(await store.get(KEY_LAST_SUCCESS_AT, 0));
   const rawSha = await store.get(KEY_LAST_PACKAGE_SHA256, '');
   const lastPackageSha256 = typeof rawSha === 'string' && /^[0-9a-f]{64}$/.test(rawSha) ? rawSha : '';
-  return { frequency, lastAttemptAt, lastSuccessAt, lastPackageSha256 };
+  const rawProvider = await store.get(KEY_LAST_PROVIDER_IDENTITY, '');
+  const lastProviderIdentity = typeof rawProvider === 'string' && rawProvider.length > 0 ? rawProvider : undefined;
+  const rawBusiness = await store.get(KEY_LAST_BUSINESS_DIGEST, '');
+  const lastBusinessDigest = typeof rawBusiness === 'string' && /^[0-9a-f]{64}$/.test(rawBusiness) ? rawBusiness : undefined;
+  const rawOriginals = await store.get(KEY_LAST_INCLUDE_ORIGINALS, '');
+  const lastIncludeOriginals = typeof rawOriginals === 'boolean' ? rawOriginals : undefined;
+  return { frequency, lastAttemptAt, lastSuccessAt, lastPackageSha256,
+    lastProviderIdentity, lastBusinessDigest, lastIncludeOriginals };
 }
 
 export async function setWebDavAutoBackupFrequency(
@@ -72,6 +82,9 @@ export async function recordWebDavAutoBackupSuccess(
   context: common.Context,
   atMs: number,
   packageSha256: string,
+  providerIdentity?: string,
+  businessDigest?: string,
+  includeOriginals?: boolean,
 ): Promise<void> {
   const store = await openAutoBackupPreferences(context);
   const ts = Math.max(0, Math.floor(atMs));
@@ -79,6 +92,15 @@ export async function recordWebDavAutoBackupSuccess(
   await store.put(KEY_LAST_SUCCESS_AT, ts);
   if (/^[0-9a-f]{64}$/.test(packageSha256)) {
     await store.put(KEY_LAST_PACKAGE_SHA256, packageSha256);
+  }
+  if (typeof providerIdentity === 'string' && providerIdentity.length > 0) {
+    await store.put(KEY_LAST_PROVIDER_IDENTITY, providerIdentity);
+  }
+  if (typeof businessDigest === 'string' && /^[0-9a-f]{64}$/.test(businessDigest)) {
+    await store.put(KEY_LAST_BUSINESS_DIGEST, businessDigest);
+  }
+  if (typeof includeOriginals === 'boolean') {
+    await store.put(KEY_LAST_INCLUDE_ORIGINALS, includeOriginals);
   }
   await store.flush();
 }

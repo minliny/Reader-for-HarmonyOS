@@ -39,6 +39,7 @@ export type ReaderTtsPublishedPlaybackState =
   'preparing' | 'playing' | 'paused' | 'completed' | 'stopped' | 'error';
 
 export interface ReaderTtsMediaSessionBridge {
+  attachAbilityContext?(context: common.UIAbilityContext): void;
   setEventListener(listener: ((event: ReaderTtsHostEvent) => void) | undefined): void;
   activate(): Promise<void>;
   deactivate(): Promise<void>;
@@ -50,7 +51,7 @@ export interface ReaderTtsMediaSessionBridge {
 
 /** Host-only AVSession bridge for lock-screen, headset, and background controls. */
 export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
-  private readonly context: common.UIAbilityContext;
+  private context: common.UIAbilityContext;
   private listener: ((event: ReaderTtsHostEvent) => void) | undefined = undefined;
   private session: avSession.AVSession | undefined = undefined;
   private operationTail: Promise<void> = Promise.resolve();
@@ -69,6 +70,10 @@ export class HarmonyTtsMediaSession implements ReaderTtsMediaSessionBridge {
   private static readonly releaseLane: AsyncSerialLane = new AsyncSerialLane();
 
   constructor(context: common.UIAbilityContext) {
+    this.context = context;
+  }
+
+  attachAbilityContext(context: common.UIAbilityContext): void {
     this.context = context;
   }
 

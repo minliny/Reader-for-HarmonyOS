@@ -6,8 +6,8 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReaderControlReplaceGatewayError, ReaderReplacePreview, ReaderReplaceQuickGatewayError } from './ReaderReplaceContracts';
 import { copyReaderReplaceRule, orderedReaderControlReplaceRules, type ReaderReplaceRule,
   type ReaderControlReplaceDraft } from './ReaderReplaceQuickState';
-import { readerControlReplaceAssertSchemaV1OnlyReplacements, readerControlReplaceIsNativeDocument,
-  readerControlReplaceNativeImportRequest } from './ReaderControlReplaceImport';
+import { readerControlReplaceAssertNativeOnlyReplacements, readerControlReplaceAssertSchemaV1OnlyReplacements,
+  readerControlReplaceIsNativeDocument, readerControlReplaceNativeImportRequest } from './ReaderControlReplaceImport';
 
 export { ReaderControlReplaceGatewayError } from './ReaderReplaceContracts';
 
@@ -154,6 +154,11 @@ export class ReaderControlReplaceGateway {
     let expectedCount: number | undefined;
     let params: JsonObject;
     if (native) {
+      let nativeCount: number;
+      try { nativeCount = readerControlReplaceAssertNativeOnlyReplacements(value); }
+      catch (error) { throw new ReaderControlReplaceGatewayError(errorMessageOf(error)); }
+      if (nativeCount === 0) return 0;
+      expectedCount = nativeCount;
       // Core accepts native arrays, single rows and legacy field aliases.
       params = readerControlReplaceNativeImportRequest(json);
     } else {

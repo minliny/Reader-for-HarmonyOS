@@ -903,12 +903,55 @@ export class HttpExecuteHost {
         effectiveHeaders as rcp.RequestHeaders,
         payload,
       );
+      const maxResponseBytes = deadline.responseMaxBytes ?? deadline.binarySink?.maxBytes ?? MAX_RESPONSE_BYTES;
+      const receivedChunks: Uint8Array[] = [];
+      let receivedBytes = 0;
+      let streamedBody = false;
+      let observedStatusCode: number | undefined = undefined;
+      let byteLimitError: Error | undefined = undefined;
       const connectMs = Math.max(1, Math.min(deadline.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS, remaining));
       const transferMs = Math.max(1, Math.min(DEFAULT_READ_TIMEOUT_MS, remaining));
+      const activeReq = rcpRequest;
       const config: rcp.Configuration = {
         transfer: {
           autoRedirect: false,
           timeout: { connectMs, transferMs },
+        },
+        tracing: {
+          httpEventsHandler: {
+            onStatusCodeReceive: (statusCode: number): void => {
+              observedStatusCode = statusCode;
+            },
+            onHeaderReceive: (headers: rcp.ResponseHeaders): void => {
+              if (byteLimitError !== undefined || method.wireMethod === 'HEAD') return;
+              if (observedStatusCode !== undefined && (observedStatusCode === 204 || observedStatusCode === 205 ||
+                observedStatusCode === 304 || isRedirectStatus(observedStatusCode))) {
+                return;
+              }
+              const declaredLength = headerValue(flattenHeaders(headers as Object), 'content-length');
+              if (declaredLength !== null && /^\d+$/.test(declaredLength.trim()) &&
+                Number(declaredLength.trim()) > maxResponseBytes) {
+                byteLimitError = new Error(`http.execute: declared response exceeds ${maxResponseBytes} byte limit`);
+                receivedChunks.length = 0;
+                session.cancel(activeReq);
+              }
+            },
+            onDataReceive: (incomingData: ArrayBuffer): number => {
+              streamedBody = true;
+              if (byteLimitError !== undefined) return incomingData.byteLength;
+              const byteLength = incomingData.byteLength;
+              if (byteLength === 0) return 0;
+              if (receivedBytes + byteLength > maxResponseBytes) {
+                byteLimitError = new Error(`http.execute: response exceeds ${maxResponseBytes} byte limit`);
+                receivedChunks.length = 0;
+                session.cancel(activeReq);
+                return byteLength;
+              }
+              receivedChunks.push(new Uint8Array(incomingData.slice(0)));
+              receivedBytes += byteLength;
+              return byteLength;
+            },
+          },
         },
         proxy: 'no-proxy',
       };
@@ -923,7 +966,6 @@ export class HttpExecuteHost {
         };
       }
       rcpRequest.configuration = config;
-      const activeReq = rcpRequest;
       deadline.activeRcpCancel = (): void => {
         session.cancel(activeReq);
       };
@@ -932,6 +974,7 @@ export class HttpExecuteHost {
       try {
         response = await session.fetch(rcpRequest);
       } catch (error) {
+        if (byteLimitError !== undefined) throw byteLimitError;
         if (deadline.cancelled) throw error;
         const platformCode = this.platformErrorCode(error);
         this.reportPlatformError(platformCode);
@@ -945,11 +988,23 @@ export class HttpExecuteHost {
         }
         throw new SourceHttpTransportError(errorMessageOf(error), platformCode, retireSession ? true : undefined);
       }
+      if (byteLimitError !== undefined) throw byteLimitError;
+      let rawBody: unknown = response.body;
+      if (streamedBody) {
+        const assembled = new Uint8Array(receivedBytes);
+        let offset = 0;
+        for (const chunk of receivedChunks) {
+          assembled.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        receivedChunks.length = 0;
+        rawBody = assembled.buffer;
+      }
       stage = 'response.headers';
       return this.finalizeHopResponse(
         response.statusCode,
         response.headers as Object,
-        response.body,
+        rawBody,
         method,
         deadline,
         target.route,

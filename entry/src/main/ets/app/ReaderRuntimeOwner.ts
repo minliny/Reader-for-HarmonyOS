@@ -280,6 +280,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       if (disableOptionalEntryMemory) ReaderRuntimeOwner.instance.releaseOptionalReadingEntryMemory();
     } else {
       current.host.attachAbilityContext(context);
+      current.ttsHost.attachAbilityContext(context);
+      current.images.attachAbilityContext(context);
       current.mangaProbes.network?.release('ability-reinstalled');
     }
     ReaderRuntimeOwner.instance.abilityLeases += 1;
@@ -775,6 +777,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   deleteMangaDownload(chapter: { sourceId: string; bookId: string; chapterId: string; },
     manifestVersion: string, isCurrent?: () => boolean): Promise<boolean> {
     return this.images.deleteMangaDownload(chapter, manifestVersion, isCurrent);
+  }
+
+  invalidateMangaStorageClassifications(scope?: { sourceId: string; bookId: string; chapterId?: string; }): void {
+    this.images.invalidateMangaClassifications(scope);
   }
 
   releaseReadingImage(fileUri: string, pixelMap?: image.PixelMap): void {

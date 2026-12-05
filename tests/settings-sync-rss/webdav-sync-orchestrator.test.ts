@@ -22,25 +22,34 @@ const shim = new Map([
   export default { URL: HarmonyURL };`],
   ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}'],
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }'],
-  ['../../../app/ReaderThemeHost', 'export class ReaderThemeHost {}'],
+  ['../../../app/ReaderThemeHost', `export class ReaderThemeHost {
+    static async prepareUserChange() {}
+    static observedSystemScheme() { return 'day'; }
+  }`],
   ['../../../app/services/LocalRecoveryService', 'export class LocalRecoveryClient {}'],
-  ['../../../platform/network/HttpExecuteCodec', 'export function buildResponse() { return {}; }'],
+  ['../../../platform/network/HttpExecuteCodec', 'export function buildResponse(r) { return r; }'],
   ['../../../platform/network/HttpExecuteHost', `export class HttpExecuteHost {
     static instance = {
-      async executeWebDav(_url, _req, _limit, _cancel, allowInsecureTls) {
-        globalThis.__syncTest.tlsCalls.push({ method: 'executeWebDav', allowInsecureTls });
+      async executeWebDav(baseUrl, req, _limit, _cancel, allowInsecureTls) {
+        globalThis.__syncTest.tlsCalls.push({ method: 'executeWebDav', allowInsecureTls, url: req?.url, httpMethod: req?.method, baseUrl });
+        if (globalThis.__syncTest.onHttp) return globalThis.__syncTest.onHttp(req);
         return { status: 207, bytes: new Uint8Array(0), headers: {}, finalUrl: '' };
       },
     };
   }`],
-  ['./SyncHostConfiguration', 'export class SyncHostConfigurationGateway {}'],
+  ['./SyncHostConfiguration', `export class SyncHostConfigurationGateway {
+    async capture() { return {}; }
+    encode(v) { return v; }
+  }`],
   ['./SyncLibraryBackupCoordinator', `export class SyncLibraryBackupCoordinator {
     static isOperationActive() { return false; }
   }`],
   ['./WebDavConfiguration', `export class WebDavConfiguration {
     static instance = new WebDavConfiguration();
     async loadRestoreJournal() { return undefined; }
-    async loadBackupJournal() { return undefined; }
+    async loadBackupJournal() { return globalThis.__syncTest.backupJournal?.(); }
+    async saveBackupJournal(j) { globalThis.__syncTest.setBackupJournal?.(j); }
+    async clearBackupJournal() { globalThis.__syncTest.setBackupJournal?.(undefined); }
     async requireConfigSettled() {}
     async loadConfigIntent() { return globalThis.__syncTest.configIntent(); }
     async loadSerializedState() { return globalThis.__syncTest.serializedState(); }
@@ -196,4 +205,102 @@ test('SyncOrchestrator clears stale saveConfig recovery across panels, preserves
   assert.equal(savedCalls.at(-1)?.allowInsecureTls, true);
 
   orch.detachPresentation('sync-1');
+});
+
+test('SyncGateway resets allowInsecureTls when URL changes and gates retention DELETE by exact ownership', async () => {
+  tlsCalls.length = 0;
+  let storedBackupJournal: unknown = undefined;
+  let txStep = 0;
+  let deleteTarget = 'https://dav.invalid/ReaderBackup/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json';
+  const httpDeleteCalls: string[] = [];
+  (globalThis as Record<string, unknown>).__syncTest.backupJournal = () => storedBackupJournal;
+  (globalThis as Record<string, unknown>).__syncTest.setBackupJournal = (j: unknown) => { storedBackupJournal = j; };
+  (globalThis as Record<string, unknown>).__syncTest.onHttp = (req: { method?: string; url?: string }) => {
+    if (req.method === 'DELETE') httpDeleteCalls.push(String(req.url));
+    return { status: 204, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
+  };
+
+  mockStateResult = () => ({
+    config: {
+      url: 'https://dav.invalid', user: 'u', password: 'p', backupPassword: 'bp',
+      directory: '/ReaderBackup', allowInsecureTls: true,
+    },
+    saveOperationId: 'op-sync-del',
+    savePayloadHash: 'e'.repeat(64),
+  });
+
+  const owner = {
+    __current: true,
+    request: async (method: string, params: { operationId?: string; transactionId?: string }) => {
+      if (method === 'sync.webdav.directory.list.plan') {
+        return { data: { request: { method: 'PROPFIND', url: 'https://new-dav.invalid/ReaderBackup/' } } };
+      }
+      if (method === 'sync.webdav.transaction.start') {
+        txStep = 0;
+        return {
+          data: {
+            transactionId: params.operationId,
+            status: 'hostRequired',
+            phase: 'backupRetentionDelete',
+            backupId: 'reader-storage-1700000009999-ffffffffffff',
+            remotePath: '/ReaderBackup/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
+            requests: [{ method: 'DELETE', url: deleteTarget }],
+          },
+        };
+      }
+      if (method === 'sync.webdav.transaction.advance') {
+        txStep += 1;
+        return {
+          data: {
+            transactionId: params.transactionId,
+            status: 'completed',
+            phase: 'backupCompleted',
+            contentBytes: 10,
+            remotePath: '/ReaderBackup/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
+          },
+        };
+      }
+      if (method === 'sync.webdav.transaction.abort') return { data: {} };
+      if (method === 'sync.webdav.backup.receipt.query') {
+        return {
+          data: {
+            transactionId: params.transactionId,
+            receiptState: 'uploadAcknowledged',
+            uploadQualified: true,
+            retentionCompleted: false,
+            retentionSkipped: false,
+            undispatched: false,
+            durable: true,
+          },
+        };
+      }
+      return { data: {} };
+    },
+  };
+  const gateway = new SyncGateway(owner as never);
+
+  // 1. Changing URL without explicit allowInsecureTls must NOT inherit allowInsecureTls from another URL.
+  await gateway.testConnection('https://new-dav.invalid', 'u', 'p', '/ReaderBackup', () => true, undefined);
+  assert.equal(tlsCalls.at(-1)?.allowInsecureTls, false);
+
+  // 2. Owned backupRetentionDelete DELETE succeeds for older backup in configured collection.
+  const okOutcome = await gateway.triggerBackup();
+  assert.equal(okOutcome.ok, true);
+  assert.deepEqual(httpDeleteCalls, [deleteTarget]);
+
+  // 3. Unowned DELETE targets (different directory / path traversal / just-uploaded backupId) are rejected with WEBDAV_RETENTION_UNOWNED.
+  httpDeleteCalls.length = 0;
+  for (const badTarget of [
+    'https://other.invalid/ReaderBackup/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json',
+    'https://dav.invalid/OtherDir/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json',
+    'https://dav.invalid/ReaderBackup/sub/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json',
+    'https://dav.invalid/ReaderBackup/evil.txt',
+    'https://dav.invalid/ReaderBackup/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
+  ]) {
+    deleteTarget = badTarget;
+    const rejected = await gateway.triggerBackup();
+    assert.equal(rejected.ok, false);
+    assert.match(String(rejected.error), /旧备份归属未核实/);
+  }
+  assert.deepEqual(httpDeleteCalls, []);
 });

@@ -469,6 +469,7 @@ export struct RulesManagementPage {
       ReaderFormRow({ label: change.name, secondaryText: this.changeLabel(change.kind) }) {
         if (change.kind === 'added' || change.kind === 'update') {
           ReaderToggle({ value: this.selected.includes(change.sourceId), accessibilityLabel: change.name,
+            inputIdentity: `rules-preview:${this.identity}:${preview.planId}:${change.sourceId}`,
             onToggle: (value: boolean): void => this.selectSource(change.sourceId, value) });
         }
       };

@@ -243,6 +243,24 @@ export struct ReaderWebDavLibraryPanel {
     }
   }
 
+  private async abandonPendingConfig(): Promise<void> {
+    const pending = this.config?.pendingConfigId;
+    if (!this.canAct() || pending === undefined) return;
+    const opening = this.opening;
+    this.action = 'configure';
+    try {
+      await this.gateway.abandonConfigSave(pending, () => this.admitted(opening));
+      if (!this.admitted(opening)) return;
+      await this.load(opening);
+      this.onConfigurationChanged();
+      this.notice('已放弃未确认的 WebDAV 配置保存');
+    } catch (_) {
+      if (this.admitted(opening)) this.notice('原配置记录尚未清除，请重试');
+    } finally {
+      if (this.current(opening)) this.action = undefined;
+    }
+  }
+
   private saved(): void {
     this.refresh();
     this.onConfigurationChanged();
@@ -362,6 +380,7 @@ export struct ReaderWebDavLibraryPanel {
     ReaderFormRow({ label: '包含本地原书', actionEnabled: this.canAct(),
       onLabelAction: (): void => { void this.setAutoBackup(this.config?.includeOriginals !== true); } }) {
       ReaderToggle({ value: this.config?.includeOriginals === true, specId: 'standard-toggle',
+        inputIdentity: `webdav-include-originals:${this.opening}`,
         accessibilityLabel: '包含本地原书', actionEnabled: this.canAct(),
         onToggle: (value: boolean): void => { void this.setAutoBackup(value); } });
     }
@@ -389,9 +408,15 @@ export struct ReaderWebDavLibraryPanel {
     } else if (this.config.pendingConfigId !== undefined) {
       ReaderRecoveryNotice({ tag: '配置保存待核对',
         actionLabel: this.config.configNeedsOriginal === true ? '重填原配置' : '续办原配置',
+        secondaryActionLabel: this.config.configNeedsOriginal === true ? '放弃原保存' : '',
+        secondaryActionEnabled: this.config.configNeedsOriginal === true,
         view: { visible: true, canRetry: true, generation: this.opening,
-          message: this.config.configNeedsOriginal === true ? '请输入原 HTTPS 地址、目录、账号和密码。' : '将从已保存配置继续。' },
-        onReconcile: (opening: number): void => { if (this.admitted(opening)) void this.resume(); } });
+          message: this.config.configNeedsOriginal === true ?
+            '请输入原 HTTPS 地址、目录、账号和密码，或放弃本次未保存的变更。' : '将从已保存配置继续。' },
+        onReconcile: (opening: number): void => { if (this.admitted(opening)) void this.resume(); },
+        onSecondaryAction: (opening: number): void => {
+          if (this.admitted(opening) && this.config?.configNeedsOriginal === true) void this.abandonPendingConfig();
+        } });
     } else if (this.preview !== undefined) {
       ReaderFormRow({ label: this.previewTime, showTopDivider: false,
         secondaryText: `包含原书 ${this.preview.included ?? 0} 本，缺少原书 ${this.preview.missing ?? 0} 本` });

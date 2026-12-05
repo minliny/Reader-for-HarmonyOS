@@ -1,8 +1,9 @@
 import type { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import { LocalRecoveryGateway } from '../features/bookshelf/application/LocalRecoveryGateway';
 import {
-  copySystemMigrationPayload, finishSystemMigration, quarantineCorruptSystemMigrationManifest,
-  readSystemMigrationManifest, systemMigrationPendingDirectory, systemMigrationPendingPayload,
+  copySystemMigrationPayload, finishSystemMigration, hasQuarantinedSystemMigrationManifest,
+  quarantineCorruptSystemMigrationManifest, readSystemMigrationManifest,
+  systemMigrationPendingDirectory, systemMigrationPendingPayload,
 } from './ReaderSystemMigrationFiles';
 import type { ReaderSystemMigrationManifest } from './ReaderSystemMigrationPolicy';
 
@@ -11,7 +12,9 @@ export type ReaderSystemMigrationStartupResult = 'none' | 'restored' | 'interrup
 // Keep new replacements blocked even when an earlier startup recovery fails.
 export async function readerSystemMigrationNeedsRecovery(applicationFilesDir: string): Promise<boolean> {
   try {
-    return await readSystemMigrationManifest(systemMigrationPendingDirectory(applicationFilesDir)) !== undefined;
+    const directory = systemMigrationPendingDirectory(applicationFilesDir);
+    if (await hasQuarantinedSystemMigrationManifest(directory)) return true;
+    return await readSystemMigrationManifest(directory) !== undefined;
   } catch (_) {
     return true;
   }
@@ -23,13 +26,14 @@ export async function resumeReaderSystemMigration(applicationFilesDir: string, o
   const directory = systemMigrationPendingDirectory(applicationFilesDir);
   let manifest: ReaderSystemMigrationManifest | undefined;
   try {
+    if (await hasQuarantinedSystemMigrationManifest(directory)) return 'interrupted';
     manifest = await readSystemMigrationManifest(directory);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof SyntaxError || message.includes('SYSTEM_MIGRATION_MANIFEST') ||
       message.includes('SYSTEM_MIGRATION_DIRECTORY') || message.includes('JSON')) {
-      await quarantineCorruptSystemMigrationManifest(directory);
-      return 'none';
+      try { await quarantineCorruptSystemMigrationManifest(directory); } catch (_) { /* Keep interrupted state even if rename fails. */ }
+      return 'interrupted';
     }
     return 'interrupted';
   }

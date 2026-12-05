@@ -1,4 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderTtsPreferencesPatch, ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
@@ -95,6 +96,7 @@ export class ReaderPlaybackAndControlController {
   private ttsConfigHostValue: ReaderTtsConfigurationHost | undefined = undefined;
   private readonly ttsPreparation: ReaderTtsPreparation = new ReaderTtsPreparation();
   private ttsPreferences: ReaderTtsPreferenceHost | undefined = undefined;
+  private ttsPrivacyUnsubscribe: (() => void) | undefined = undefined;
   private ttsStartGeneration: number = 0;
 
   private autoPageGeneration: number = 0;
@@ -457,9 +459,19 @@ export class ReaderPlaybackAndControlController {
   }
 
   autoPageHighlightFragment(): ReaderAutoPageHighlightRange | undefined {
+    if (!this.automaticConfiguration().followHighlight) return undefined;
     const auto = this.automaticState();
+    if (auto.status !== 'running') return undefined;
+    if (this.ctx.controllers.pageChromeAndContinuous.continuousActive()) {
+      const projection = this.ctx.controllers.pageChromeAndContinuous.continuousProjection;
+      const fragments = projection.fragments;
+      if (fragments.length === 0) return undefined;
+      const visibleIdx = Math.max(0, Math.min(fragments.length - 1, projection.visibleStart));
+      const frag = fragments[visibleIdx];
+      return { startScalar: frag.startScalar, endScalar: frag.endScalar };
+    }
     const fragments = this.ctx.renderState.pageTurn.visibleFragments;
-    if (auto.status !== 'running' || fragments.length === 0) return undefined;
+    if (fragments.length === 0) return undefined;
     const first = fragments[0];
     return { startScalar: first.startScalar, endScalar: first.endScalar };
   }
@@ -554,6 +566,7 @@ export class ReaderPlaybackAndControlController {
         }),
       {
         waitForLaunchMotion: (): Promise<void> => this.ctx.controllers.auxiliarySession.waitForLaunchMotion(),
+        hideMediaTitle: (): boolean => ReaderTtsPrivacyPreferences.isHidden(),
         onMediaRate: (rate: number): void => {
           if (active()) this.setTtsRate(rate);
         },
@@ -566,6 +579,12 @@ export class ReaderPlaybackAndControlController {
         },
       },
     );
+    this.ttsPrivacyUnsubscribe?.();
+    this.ttsPrivacyUnsubscribe = ReaderTtsPrivacyPreferences.subscribe((): void => {
+      if (this.ctx.controllers.chapterSession.mounted()) {
+        this.ttsBinding?.coordinator.refreshMediaMetadata();
+      }
+    });
     return this.ttsBinding.coordinator;
   }
 
@@ -1238,6 +1257,8 @@ export class ReaderPlaybackAndControlController {
     }
     this.ttsConfigHostValue?.retire();
     this.ttsConfigHostValue = undefined;
+    this.ttsPrivacyUnsubscribe?.();
+    this.ttsPrivacyUnsubscribe = undefined;
     void this.ttsBinding?.coordinator.dispose().catch((error: Error): void => {
       hilog.warn(0x5244, 'Reader', 'TTS dispose warning: %{public}s', errorMessageOf(error));
     });

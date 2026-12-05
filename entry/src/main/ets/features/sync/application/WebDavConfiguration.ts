@@ -59,7 +59,7 @@ export interface WebDavConfigIntent {
 }
 
 interface WebDavConfigHead { version: 1; operationId: string; payloadHash: string; }
-interface HeadShape { version?: number; cleared?: boolean; operationId?: string; payloadHash?: string; }
+interface HeadShape { version?: number; cleared?: boolean; operationId?: string; payloadHash?: string; previousOperationId?: string; }
 interface ConfigBinding { operationId: string; payloadHash: string; }
 interface FormatRead<T> { value: T; corrupt: boolean; }
 
@@ -78,6 +78,13 @@ export interface StoredWebDavState {
  * with the application; it deliberately does not use the uninstall-persistent
  * tag.
  */
+export class WebDavJournalCorruptError extends Error {
+  constructor(message: string = 'WebDAV 同步记录已损坏并隔离，请核对后再试') {
+    super(message);
+    this.name = 'WebDavJournalCorruptError';
+  }
+}
+
 export class WebDavConfiguration {
   static readonly instance: WebDavConfiguration = new WebDavConfiguration();
 
@@ -328,7 +335,7 @@ export class WebDavConfiguration {
     } catch (error) {
       this.logLoadFailure('corrupt_journal_' + LOCAL_BACKUP_JOURNAL_KEY, errorMessageOf(error));
       await this.writeBackupJournal(store);
-      return undefined;
+      throw new WebDavJournalCorruptError('WebDAV 备份记录已损坏并隔离，请核对后再试');
     }
   }
 
@@ -509,6 +516,30 @@ export class WebDavConfiguration {
     });
   }
 
+  /** Abandon an uncommitted original configuration intent when its staged payload is lost or no longer desired. */
+  abandonConfigIntent(operationId: string, admitted?: () => boolean): Promise<void> {
+    this.validateSaveOperationId(operationId);
+    const path = this.intentPath(), generation = this.contextGeneration;
+    const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
+    return this.configLane.enqueue(async (): Promise<void> => {
+      this.assertAdmission(current);
+      const intent = await this.readConfigIntent(path);
+      if (intent === undefined || intent.operationId !== operationId) throw new Error('WebDAV original configuration identity unavailable');
+      const head = (await this.tolerateFormat<WebDavConfigHead | null | undefined>(
+        () => this.readConfigHead(path), undefined, 'abandon_corrupt_head')).value;
+      if (head?.operationId === intent.operationId) {
+        throw new Error('WebDAV original configuration already committed; reconcile instead');
+      }
+      this.assertAdmission(current);
+      await this.credentials.remove(this.configRecordAlias(intent.operationId));
+      this.assertAdmission(current);
+      await this.writeSnapshot(path, '');
+      if (this.warmPath === path && this.warmIntent?.operationId === intent.operationId) {
+        this.warmIntent = undefined;
+      }
+    });
+  }
+
   canContinueConfigIntent(operationId: string): Promise<boolean> {
     const path = this.intentPath(), generation = this.contextGeneration;
     return this.configLane.enqueue(async (): Promise<boolean> => {
@@ -551,9 +582,8 @@ export class WebDavConfiguration {
         if (!this.isRecoverableFormatError(error)) throw error;
         this.logLoadFailure('corrupt_config_intent', errorMessageOf(error));
         if (this.warmPath === path) this.warmIntent = undefined;
-        try { await fileIo.rename(path, `${path}.corrupt.${Date.now()}`); } catch (_) {
-          await this.writeSnapshot(path, '');
-        }
+        await fileIo.rename(path, `${path}.corrupt.${Date.now()}`);
+        throw new WebDavJournalCorruptError('WebDAV 配置待确认记录已损坏并隔离，请核对后再试');
       }
     }
     const warm = this.warmPath === path ? this.warmIntent : undefined;
@@ -721,12 +751,44 @@ export class WebDavConfiguration {
         () => this.readConfigHead(path), undefined, 'clear_corrupt_head');
       const head = result.value;
       this.assertAdmission(current);
-      if (result.corrupt || head !== null) {
+      if (head === null) {
+        const previousId = await this.readClearingPreviousOperationId(path);
+        if (previousId !== undefined) {
+          await this.credentials.remove(this.configRecordAlias(previousId), evidence);
+          const finalized: HeadShape = { version: 1, cleared: true };
+          await this.writeSnapshot(this.headPath(path), JSON.stringify(finalized), evidence);
+        }
+        return;
+      }
+      if (head !== undefined) {
+        const clearing: HeadShape = { version: 1, cleared: true, previousOperationId: head.operationId };
+        await this.writeSnapshot(this.headPath(path), JSON.stringify(clearing), evidence);
+        await this.credentials.remove(this.configRecordAlias(head.operationId), evidence);
+        const finalized: HeadShape = { version: 1, cleared: true };
+        await this.writeSnapshot(this.headPath(path), JSON.stringify(finalized), evidence);
+        return;
+      }
+      if (result.corrupt) {
         const cleared: HeadShape = { version: 1, cleared: true };
         await this.writeSnapshot(this.headPath(path), JSON.stringify(cleared), evidence);
       }
-      await this.credentials.remove(head ? this.configRecordAlias(head.operationId) : ASSET_ALIAS, evidence);
+      await this.credentials.remove(ASSET_ALIAS, evidence);
     });
+  }
+
+  private async readClearingPreviousOperationId(intentPath: string): Promise<string | undefined> {
+    const raw = await this.readFile(this.headPath(intentPath), 'WebDAV current configuration head cannot be read');
+    if (raw === undefined || raw.length > 256) return undefined;
+    try {
+      const record = this.decodeFile<HeadShape>(raw, 'WebDAV current configuration head invalid');
+      if (record?.version === 1 && record.cleared === true && typeof record.previousOperationId === 'string') {
+        this.validateSaveOperationId(record.previousOperationId);
+        return record.previousOperationId;
+      }
+    } catch (_) {
+      return undefined;
+    }
+    return undefined;
   }
 
   private persist(config: StoredWebDavConfig, evidence: ReaderWriteEvidence | undefined, operationId: string,

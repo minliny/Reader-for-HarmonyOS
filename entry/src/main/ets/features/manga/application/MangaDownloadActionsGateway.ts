@@ -153,7 +153,12 @@ export class MangaDownloadActionsGateway {
         if (current?.() === false) throw new Error('CANCELLED');
         const removed = await this.runtime.deleteMangaDownload?.(entry.chapter, version, current);
         if (current?.() === false || typeof removed !== 'boolean') throw new Error(INVALID);
-        if (removed) removedVersions++; else protectedVersions++;
+        if (removed) {
+          removedVersions++;
+          this.runtime.invalidateMangaStorageClassifications?.(entry.chapter);
+        } else {
+          protectedVersions++;
+        }
       }
     }
     return { removedVersions, protectedVersions };
@@ -162,6 +167,7 @@ export class MangaDownloadActionsGateway {
   private async release(chapter: MangaChapterIdentity, current?: () => boolean): Promise<void> {
     const outcome = await this.request('manga.retention.set', { chapter: chapter as unknown as JsonObject, retain: false }, current);
     if (outcome['retention'] !== null) throw new Error(INVALID);
+    this.runtime.invalidateMangaStorageClassifications?.(chapter);
   }
   private removalTargets(snapshot: MangaDownloadSnapshot, session: RemoteReadingSession, indexes?: number[],
     expected?: ReadingDownloadExpectedChapter[]): MangaChapterIdentity[] {

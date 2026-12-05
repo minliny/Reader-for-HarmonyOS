@@ -316,6 +316,7 @@ export struct ReaderControlAutoPageContent {
           ReaderToggle({
             value: this.followHighlight,
             actionEnabled: this.actionable(),
+            inputIdentity: 'reader-auto-page:followHighlight',
             accessibilityLabel: '翻页时高亮',
             onToggle: (enabled: boolean): void => { if (this.actionable()) this.onFollowHighlightChange(enabled); },
           });

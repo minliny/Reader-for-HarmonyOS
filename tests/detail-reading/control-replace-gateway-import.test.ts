@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readerControlReplaceAssertSchemaV1OnlyReplacements, readerControlReplaceIsNativeDocument,
-  readerControlReplaceNativeImportRequest } from '../../entry/src/main/ets/features/reading/application/ReaderControlReplaceImport.ts';
+import { readerControlReplaceAssertNativeOnlyReplacements, readerControlReplaceAssertSchemaV1OnlyReplacements,
+  readerControlReplaceIsNativeDocument, readerControlReplaceNativeImportRequest } from '../../entry/src/main/ets/features/reading/application/ReaderControlReplaceImport.ts';
 
 test('native Legado arrays and single rows use rule-bundle.import auto dispatch', () => {
   const array = [{ name: 'zero width', pattern: '[\\u200B]', replacement: '', isRegex: true }];
@@ -25,4 +25,19 @@ test('schemaVersion 1 remains the replace-only protection boundary', () => {
   assert.throws(() => readerControlReplaceAssertSchemaV1OnlyReplacements({
     ...replaceOnly, dictRules: [{ name: 'dict' }],
   }), /只接受替换规则/);
+});
+
+test('native pre-write validation rejects dictRules, txtTocRules, ruleSubscriptions, and non-replace fields', () => {
+  assert.equal(readerControlReplaceAssertNativeOnlyReplacements([
+    { name: 'zero width', pattern: '[\\u200B]', replacement: '', isRegex: true },
+  ]), 1);
+  assert.throws(() => readerControlReplaceAssertNativeOnlyReplacements({
+    dictRules: [{ name: 'dict', urlRule: 'https://example.test' }],
+  }), /只接受替换规则/);
+  assert.throws(() => readerControlReplaceAssertNativeOnlyReplacements([
+    { name: 'toc', rule: '//div', enable: true },
+  ]), /非法字段/);
+  assert.throws(() => readerControlReplaceAssertNativeOnlyReplacements({
+    name: 'empty pattern', pattern: '', replacement: '',
+  }), /pattern/);
 });

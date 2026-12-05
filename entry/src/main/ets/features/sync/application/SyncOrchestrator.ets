@@ -190,6 +190,30 @@ export class SyncOrchestrator {
     this.deliver(session);
   }
 
+  abandonConfigSave(generation: number): void {
+    const operation = this.latestOperation;
+    if (!this.currentSession(this.session) || this.operationInFlight || generation !== this.generation() ||
+      operation?.action !== 'saveConfig' || !operation.canContinueOriginal || operation.operationId === undefined) return;
+    const session = this.session, operationId = operation.operationId;
+    const admitted = this.captureOperation(session, operationId, generation);
+    this.queueOperation(session, async (): Promise<void> => {
+      if (!admitted()) return;
+      try {
+        await this.gateway.abandonConfigSave(operationId, admitted);
+        if (this.currentSession(session)) {
+          this.latestOperation = undefined;
+          this.status(session, '已放弃未确认的 WebDAV 配置保存');
+        }
+      } catch (error) {
+        if (this.currentSession(session)) {
+          this.publishReceiptWithConfirmation(session, operation, 'failed', syncFailureMessage(error));
+        }
+      }
+      await this.load(session);
+    }, (error: Error): void => this.publishReceiptWithConfirmation(session, operation, 'failed', syncFailureMessage(error)));
+    this.deliver(session);
+  }
+
   saveConfig(url: string, user: string, pass: string, backupPass: string, directory: string,
     allowInsecureTls?: boolean): void {
     this.enqueue('saveConfig', async (observation: SyncWriteObservation, admitted: () => boolean): Promise<string> => {

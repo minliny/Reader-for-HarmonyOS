@@ -243,6 +243,19 @@ export class ReadingImageDiskCache {
     this.externalInventoryDirty = true;
     if (clearClasses) this.cachedClasses.clear();
   }
+  invalidateMangaClassifications(scope?: MangaStorageScope & { chapterId?: string }): void {
+    if (scope === undefined) {
+      this.cachedClasses.clear();
+      return;
+    }
+    for (const key of Array.from(this.cachedClasses.keys())) {
+      const parsed = JSON.parse(key) as [string, string, string, string];
+      if (parsed[0] === scope.sourceId && parsed[1] === scope.bookId &&
+        (scope.chapterId === undefined || parsed[2] === scope.chapterId)) {
+        this.cachedClasses.delete(key);
+      }
+    }
+  }
   close(): void { this.closed = true; this.revision++; this.invalidateLedger(true); }
   setMangaStorageAuthority(authority: MangaStorageAuthority): void {
     this.authority = authority;
@@ -337,12 +350,18 @@ export class ReadingImageDiskCache {
   private async json<T>(path: string, current: () => boolean, text: boolean = false): Promise<T | undefined> {
     const bytes = await readBounded(path, text ? 64 * MIB : 2 * MIB, current, text ? 'text-manifest' : true);
     if (bytes === undefined) return undefined;
-    try { return JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes)) as T; }
-    catch (_) { return undefined; }
+    try {
+      const parsed = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes)) as unknown;
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+      return parsed as T;
+    } catch (_) {
+      return undefined;
+    }
   }
   private async manifest(path: string, current: () => boolean, text: boolean): Promise<Manifest | undefined> {
     const row = await this.json<Manifest>(path, current, text);
-    return row !== undefined && (row.formatVersion === 1 || row.formatVersion === 2) && typeof row.sourceId === 'string' &&
+    return row !== undefined && typeof row === 'object' && row !== null && !Array.isArray(row) &&
+      (row.formatVersion === 1 || row.formatVersion === 2) && typeof row.sourceId === 'string' &&
       typeof row.bookId === 'string' && typeof row.contentVersion === 'string' && Number.isSafeInteger(row.chapterIndex) &&
       row.chapterIndex >= 0 && Array.isArray(row.resourceHashes) && row.resourceHashes.every(hash => SHA.test(hash)) ? row : undefined;
   }
@@ -559,7 +578,9 @@ export class ReadingImageDiskCache {
       if (!await this.unlink(files, current)) throw new Error('DOWNLOAD_STORAGE_INVENTORY_CHANGED');
       await this.write(index < 0 ? `${marker}.legacy-revoked` : `${dir}/${name}.revoked`, Uint8Array.of(1), current);
       await unlinkIfPresent(`${dir}/${name}`);
+      this.cachedInventory?.delete(`${dir}/${name}`);
     }
+    if (names.length > 0) this.invalidateLedger(false);
   }
   private async names(dir: string): Promise<string[]> {
     return (await statIfPresent(dir))?.isDirectory() === true ? fileIo.listFile(dir) : [];
@@ -606,7 +627,8 @@ export class ReadingImageDiskCache {
       let corrupt = false;
       if (entries.includes('manga-identity.json')) {
         const owner = await this.json<MangaStorageChapter>(marker, current);
-        if (owner !== undefined && typeof owner.chapterId === 'string' && typeof owner.contentVersion === 'string' &&
+        if (owner !== undefined && typeof owner === 'object' && owner !== null && !Array.isArray(owner) &&
+          typeof owner.chapterId === 'string' && typeof owner.contentVersion === 'string' &&
           dir === `${this.root}/images-v2/${await sha256Text(pair(owner))}/.manga/${await sha256Text(owner.chapterId)}/${await sha256Text(owner.contentVersion)}`)
           owners.push(owner);
         else corrupt = true;
@@ -832,7 +854,7 @@ export class ReadingImageDiskCache {
     await this.readPending();
     return this.grants.enqueue(async (): Promise<MangaStorageCleanup> => {
       if (!this.mangaUsable() || this.authority === undefined) return { deletedBytes: 0, deletedFiles: 0 };
-      this.invalidateLedger(false);
+      this.invalidateLedger(true);
       const files = (await this.getInventory(true)).filter(file => scope === undefined
         ? file.external || file.owners.length > 0 || file.path.includes('/.manga/')
         : file.owners.some(owner => sameBook(owner, scope)));

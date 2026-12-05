@@ -35,6 +35,7 @@ interface MetadataIdentity {
 
 interface MetadataBytes {
   packageSha256: string;
+  businessSha256?: string;
   content: string;
 }
 
@@ -107,6 +108,13 @@ function isSystemRecovery(journal: Journal): boolean {
   return journal.origin === 'system' || journal.operationId === systemRecoveryOperationId(journal.bundleSha256);
 }
 
+export class LocalRecoveryJournalCorruptError extends Error {
+  constructor(message: string = '本地恢复记录已损坏并隔离，请核对后再试') {
+    super(message);
+    this.name = 'LocalRecoveryJournalCorruptError';
+  }
+}
+
 export class LocalRecoveryGateway {
   private static readonly active = new Set<string>();
   private preview: Preview | undefined;
@@ -169,8 +177,8 @@ export class LocalRecoveryGateway {
             byteLength: original.byteLength, sourceFormat: original.sourceFormat });
         }
       }
-      return { kind: 'captured', packageSha256: archive.packageSha256, content: archive.content,
-        libraryId: archive.libraryId, createdAt: archive.createdAt, books: Array.from(books.values()) };
+      return { kind: 'captured', packageSha256: archive.packageSha256, businessSha256: archive.businessSha256,
+        content: archive.content, libraryId: archive.libraryId, createdAt: archive.createdAt, books: Array.from(books.values()) };
     });
   }
 
@@ -302,7 +310,7 @@ export class LocalRecoveryGateway {
 
   unlockCandidatePackage(passphrase: string, current: () => boolean): Promise<LocalRecoveryOutcome> {
     return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
-      if (await this.pending()) return { state: 'interrupted' };
+      if (await this.pending() || await this.hasQuarantinedJournal()) return { state: 'interrupted' };
       const expected = this.candidateSha256;
       const candidate = this.candidatePath();
       if (expected === undefined || !await fileIo.access(candidate)) this.reject();
@@ -354,7 +362,7 @@ export class LocalRecoveryGateway {
   applyPackage(passphrase: string, admit?: Admission): Promise<LocalRecoveryOutcome> {
     const preview = this.preview;
     return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
-      if (await this.pending()) return { state: 'interrupted' };
+      if (await this.pending() || await this.hasQuarantinedJournal()) return { state: 'interrupted' };
       if (preview === undefined) return { state: 'rejected' };
       const archive = await this.openPending(work, passphrase, preview);
       return this.accept(work, archive, preview.bundleSha256, passphrase, async (): Promise<void> => {
@@ -657,12 +665,18 @@ export class LocalRecoveryGateway {
       const captured = await this.exportPort.capture(passphrase);
       if (!HASH.test(captured.packageSha256) || typeof captured.content !== 'string') this.reject();
       return { content: captured.content, packageSha256: captured.packageSha256,
+        businessSha256: typeof captured.businessSha256 === 'string' && HASH.test(captured.businessSha256) ? captured.businessSha256 : undefined,
         rows: this.decodeRows(captured.localOriginals, true) };
     }
     const exported = await this.request('library.package.export', { password: passphrase });
     const content = exported['content'], packageSha256 = exported['packageSha256'];
+    const businessSha256 = exported['businessSha256'];
     if (typeof content !== 'string' || typeof packageSha256 !== 'string') return this.reject();
-    return this.inspectCore(content, packageSha256, passphrase, includeLibraryId);
+    const inspected = await this.inspectCore(content, packageSha256, passphrase, includeLibraryId);
+    if (typeof businessSha256 === 'string' && HASH.test(businessSha256)) {
+      inspected.businessSha256 = businessSha256;
+    }
+    return inspected;
   }
 
   private decodeRows(raw: unknown, fromCore: boolean): Row[] {
@@ -716,6 +730,7 @@ export class LocalRecoveryGateway {
       return await action(work);
     } catch (error) {
       if (error instanceof LocalRecoveryFileError) return { state: error.reason };
+      if (error instanceof LocalRecoveryJournalCorruptError) return { state: 'interrupted' };
       return { state: await this.pending().catch(() => true) ? 'interrupted' : 'failed' };
     } finally {
       if (work !== undefined) await this.removeWorkIfPresent(work).catch(() => {});
@@ -733,8 +748,23 @@ export class LocalRecoveryGateway {
     return code === 13900002 || code === 'ENOENT';
   }
 
+  private async hasQuarantinedJournal(): Promise<boolean> {
+    try {
+      for (const entry of await fileIo.listFile(this.directory)) {
+        if (entry.startsWith('restore.json.corrupt-')) return true;
+      }
+      return false;
+    } catch (error) {
+      if (this.isMissingFile(error)) return false;
+      throw error;
+    }
+  }
+
   private async readJournal(): Promise<Journal | undefined> {
-    if (!await this.pending()) return undefined;
+    if (!await this.pending()) {
+      if (await this.hasQuarantinedJournal()) throw new LocalRecoveryJournalCorruptError();
+      return undefined;
+    }
     const path = this.journalPath();
     if ((await fileIo.stat(path)).size <= 2048) {
       const raw = await fileIo.readText(path);
@@ -745,7 +775,7 @@ export class LocalRecoveryGateway {
     }
     hilog.warn(LOG_DOMAIN, 'Reader', 'Quarantining invalid local recovery journal');
     await quarantineCorruptSnapshotFile(path, this.directory);
-    return undefined;
+    throw new LocalRecoveryJournalCorruptError();
   }
 
   private validJournal(journal: Journal): boolean {
@@ -777,7 +807,7 @@ export class LocalRecoveryGateway {
   }
 
   private async clearUnaccepted(): Promise<void> {
-    if (await this.pending()) return;
+    if (await this.pending() || await this.hasQuarantinedJournal()) return;
     // The journal's absence must survive a crash before removing its archive.
     await this.syncDirectory();
     await this.unlink(this.candidatePath());

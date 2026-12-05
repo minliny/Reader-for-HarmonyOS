@@ -407,6 +407,8 @@ export class ReaderChapterSessionController {
     this.exitRegistrationCleanup = this.ctx.route.registerExit();
     this.ctx.controllers.pageChromeAndContinuous.startClock();
     this.ctx.controllers.viewportAndPrefs.syncViewportOnMount();
+    this.ctx.controllers.viewportAndPrefs.resetConversionLoad();
+    void this.ctx.controllers.viewportAndPrefs.loadChineseConversionMode(this.lifecycleToken);
     this.ctx.controllers.auxiliarySession.prepareOnMount();
     this.syncReadingRecordClock();
 
@@ -423,7 +425,7 @@ export class ReaderChapterSessionController {
   }
 
   unmountSession(): void {
-    this.retireReadingSession();
+    this.retireReadingSession(false);
     this.mountedState = false;
     this.readyState = false;
     this.lifecycleToken += 1;
@@ -434,6 +436,8 @@ export class ReaderChapterSessionController {
     this.ctx.controllers.pageChromeAndContinuous.stopClock();
     this.ctx.controllers.pageTurn.dispose();
     this.ctx.controllers.pagination.dispose();
+    this.closeGateway();
+    this.ctx.controllers.viewportAndPrefs.resetConversionLoad();
     this.ctx.controllers.viewportAndPrefs.dispose();
     this.ctx.controllers.auxiliarySession.dispose();
     this.ctx.shared.chapterWindow.clear();
@@ -441,7 +445,7 @@ export class ReaderChapterSessionController {
 
   onIdentityChanged(): void {
     if (!this.mountedState) return;
-    this.retireReadingSession();
+    this.retireReadingSession(false);
     this.lifecycleToken += 1;
     this.ctx.route.advanceChapterSelectionToken();
     this.exitingState = false;
@@ -452,6 +456,7 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.overlay.readerRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
     this.ctx.controllers.pageTurn.invalidate(false);
     this.ctx.controllers.pagination.reset();
+    this.closeGateway();
     this.ctx.controllers.pageChromeAndContinuous.resetContinuousState();
     this.ctx.shared.chapterWindow.clear();
     this.readyState = false;
@@ -460,6 +465,8 @@ export class ReaderChapterSessionController {
     this.ctx.controllers.viewportAndPrefs.releaseWindowPolicyOwnership();
     this.ctx.controllers.viewportAndPrefs.retireSystemEvents();
     this.ctx.controllers.viewportAndPrefs.syncViewportOnMount();
+    this.ctx.controllers.viewportAndPrefs.resetConversionLoad();
+    void this.ctx.controllers.viewportAndPrefs.loadChineseConversionMode(this.lifecycleToken);
     this.exitRegistrationCleanup?.();
     this.exitRegistrationCleanup = this.ctx.route.registerExit();
     this.hydration.beginMount(this.lifecycleToken, ++this.startupTraceId);
@@ -474,12 +481,14 @@ export class ReaderChapterSessionController {
     else this.ctx.shared.readingRecordHost.retire();
   }
 
-  private retireReadingSession(): void {
+  private retireReadingSession(closeGatewayNow: boolean = true): void {
     this.ctx.shared.readingRecordHost.retire();
     const speech = this.ctx.controllers.playbackAndControl.captureExitSpeech();
     this.handoffReadingPosition(speech?.capture());
     this.ctx.shared.progressProducers.retireContinuous();
-    this.closeGateway();
+    if (closeGatewayNow) {
+      this.closeGateway();
+    }
     this.ctx.controllers.playbackAndControl.dispose();
     this.ctx.shared.exitProgress.resetProgress();
     this.ctx.shared.exitProgress.invalidateWrite();
@@ -1106,6 +1115,8 @@ export class ReaderChapterSessionController {
     this.ctx.controllers.playbackAndControl.observePrefetchActivity();
     if (this.ctx.controllers.pageChromeAndContinuous.continuousActive()) {
       this.ctx.controllers.playbackAndControl.autoPageCoordinator.pageCommitted();
+    } else if (this.ctx.controllers.pageTurn.usesNoAnimationPageTurnRuntime()) {
+      this.ctx.controllers.pageTurn.completeDirectTurn();
     }
     this.ctx.controllers.pageTurn.recoverIfIdle();
   }

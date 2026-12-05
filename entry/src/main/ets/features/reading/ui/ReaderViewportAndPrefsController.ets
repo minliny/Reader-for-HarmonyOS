@@ -915,6 +915,8 @@ export class ReaderViewportAndPrefsController {
 
   // ---- Chinese Conversion & Replace Mutation Reload ----
 
+  private chineseConversionSeq: number = 0;
+
   resetConversionLoad(): void {
     this.conversionLoaded = false;
   }
@@ -924,7 +926,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   dispatchChineseConversionAction(mode: ReaderChineseConversionMode, _identity?: string): void {
-    const opId = `${this.chineseConversionIdentity()}:${Date.now()}`;
+    const opId = `${this.chineseConversionIdentity()}:${Date.now()}:${++this.chineseConversionSeq}`;
     this.ctx.renderState.chrome.chineseConversionOperationId = opId;
     this.changeChineseConversionMode(mode, opId);
   }
@@ -956,13 +958,19 @@ export class ReaderViewportAndPrefsController {
       this.ctx.renderState.chrome.chineseConversionOperationId === operationId)
       .then((updated: ReaderChineseConversionMode): void => {
         if (!this.ctx.controllers.chapterSession.mounted() ||
-          lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration()) {
+          lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration() ||
+          this.ctx.renderState.chrome.chineseConversionOperationId !== operationId) {
           return;
         }
         this.ctx.renderState.chrome.chineseConversionMode = updated;
         this.ctx.controllers.chapterSession.reloadCurrentChapter('conversion');
       })
       .catch((error: Error): void => {
+        if (!this.ctx.controllers.chapterSession.mounted() ||
+          lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration() ||
+          this.ctx.renderState.chrome.chineseConversionOperationId !== operationId) {
+          return;
+        }
         hilog.warn(0x5244, 'Reader', 'Chinese conversion save failed: %{public}s', errorMessageOf(error));
       });
   }

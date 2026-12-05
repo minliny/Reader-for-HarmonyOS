@@ -272,3 +272,363 @@ test('Window 3 (same-book newer Core position): stale unsent checkpoint discards
   assert.equal(newerCoreState.progress.chapterIndex, 9);
   assert.equal(await journal.read('src-1', 'book-w3'), undefined);
 });
+
+test('Variant (a): unknown active intent retries cleanly when a newer tail updates this.latest', async () => {
+  const storage = createMemoryStorage();
+  const journal = new ReadingProgressJournal(storage);
+  const fake = createFakeRuntime(journal);
+  const owner = new ReadingSessionProgressOwner(fake.runtime, 'src-1', 'book-va', fake.serialize);
+
+  let coreState: LocalReadingProgressState = {
+    kind: 'restored',
+    progressRevision: 'rev-1',
+    progress: { bookId: 'book-va', chapterIndex: 1, chapterOffset: 0, chapterProgress: 0, updatedAt: 100 },
+  };
+  const firstDispatched = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
+  const writes: Array<{ chapter: number; expected?: string }> = [];
+  let attempt = 0;
+
+  const access: ReadingSessionProgressAccess = {
+    async read(): Promise<LocalReadingProgressState> { return coreState; },
+    async write(_t, anchor, _l, _cur, expected, dispatch): Promise<LocalReadingProgress> {
+      attempt += 1;
+      assert.equal(dispatch?.canDispatch?.(), true);
+      dispatch?.onDispatch?.();
+      writes.push({ chapter: anchor.chapterIndex, expected });
+      if (attempt === 1) {
+        firstDispatched.resolve();
+        await releaseFirst.promise;
+        throw new Error('Reader-Core request timed out: 1');
+      }
+      const committed: LocalReadingProgress = {
+        bookId: 'book-va',
+        chapterIndex: anchor.chapterIndex,
+        chapterOffset: anchor.chapterOffset,
+        chapterProgress: anchor.chapterProgress,
+        progressRevision: `rev-${attempt}`,
+        updatedAt: 200 + attempt,
+      };
+      coreState = { kind: 'restored', progressRevision: committed.progressRevision, progress: committed };
+      return committed;
+    },
+  };
+
+  const p1 = owner.persistPresented('Ch 2', { chapterIndex: 2, chapterOffset: 10, chapterProgress: 0.2 },
+    { viewportWidth: 360, viewportHeight: 780 }, access);
+  await firstDispatched.promise;
+  // Newer target updates this.latest while active write is in-flight.
+  const p2 = owner.persistPresented('Ch 3', { chapterIndex: 3, chapterOffset: 20, chapterProgress: 0.3 },
+    { viewportWidth: 360, viewportHeight: 780 }, access);
+  releaseFirst.resolve();
+
+  await assert.rejects(p1, /timed out/);
+  const final = await p2;
+  assert.equal(final.chapterIndex, 3);
+  assert.deepEqual(writes, [
+    { chapter: 2, expected: 'rev-1' },
+    { chapter: 2, expected: 'rev-1' },
+    { chapter: 3, expected: 'rev-2' },
+  ]);
+  assert.equal(await journal.read('src-1', 'book-va'), undefined);
+});
+
+test('Variant (b): foreground CAS conflict on unknown active releases active and drains newer tail', async () => {
+  const storage = createMemoryStorage();
+  const journal = new ReadingProgressJournal(storage);
+  const fake = createFakeRuntime(journal);
+  const owner = new ReadingSessionProgressOwner(fake.runtime, 'src-1', 'book-vb', fake.serialize);
+
+  let coreState: LocalReadingProgressState = {
+    kind: 'restored',
+    progressRevision: 'rev-1',
+    progress: { bookId: 'book-vb', chapterIndex: 1, chapterOffset: 0, chapterProgress: 0, updatedAt: 100 },
+  };
+  const firstDispatched = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
+  let attempt = 0;
+
+  const access: ReadingSessionProgressAccess = {
+    async read(): Promise<LocalReadingProgressState> { return coreState; },
+    async write(_t, anchor, _l, _cur, expected, dispatch): Promise<LocalReadingProgress> {
+      attempt += 1;
+      dispatch?.onDispatch?.();
+      if (attempt === 1) {
+        firstDispatched.resolve();
+        await releaseFirst.promise;
+        // Another writer committed rev-2 with a different position while write #1 timed out.
+        coreState = {
+          kind: 'restored',
+          progressRevision: 'rev-2',
+          progress: { bookId: 'book-vb', chapterIndex: 8, chapterOffset: 50, chapterProgress: 0.8, updatedAt: 250 },
+        };
+        throw new Error('Reader-Core request timed out: 1');
+      }
+      assert.equal(anchor.chapterIndex, 4);
+      assert.equal(expected, 'rev-2');
+      const committed: LocalReadingProgress = {
+        bookId: 'book-vb',
+        chapterIndex: anchor.chapterIndex,
+        chapterOffset: anchor.chapterOffset,
+        chapterProgress: anchor.chapterProgress,
+        progressRevision: 'rev-3',
+        updatedAt: 300,
+      };
+      coreState = { kind: 'restored', progressRevision: 'rev-3', progress: committed };
+      return committed;
+    },
+  };
+
+  const p1 = owner.persistPresented('Ch 2', { chapterIndex: 2, chapterOffset: 10, chapterProgress: 0.2 },
+    { viewportWidth: 360, viewportHeight: 780 }, access);
+  await firstDispatched.promise;
+  const p2 = owner.persistPresented('Ch 4', { chapterIndex: 4, chapterOffset: 30, chapterProgress: 0.4 },
+    { viewportWidth: 360, viewportHeight: 780 }, access);
+  releaseFirst.resolve();
+
+  await assert.rejects(p1, /timed out/);
+  const final = await p2;
+  assert.equal(final.chapterIndex, 4);
+  assert.equal(final.progressRevision, 'rev-3');
+  assert.equal(await journal.read('src-1', 'book-vb'), undefined);
+});
+
+test('Variant (c): pre-dispatch checkpoint failure does not poison dispatched state; timeout without onDispatch marks dispatched', async () => {
+  let blockDisk = true;
+  let disk = '';
+  const storage: ReadingProgressJournalStorage = {
+    async read(): Promise<string> { return disk; },
+    async write(raw: string): Promise<void> {
+      if (blockDisk && raw.includes('"chapterIndex":2')) {
+        throw new Error('ENOSPC');
+      }
+      disk = raw;
+    },
+  };
+  const journal = new ReadingProgressJournal(storage);
+  const fake = createFakeRuntime(journal);
+  const owner = new ReadingSessionProgressOwner(fake.runtime, 'src-1', 'book-vc', fake.serialize);
+
+  let coreState: LocalReadingProgressState = {
+    kind: 'restored',
+    progressRevision: 'rev-1',
+    progress: { bookId: 'book-vc', chapterIndex: 1, chapterOffset: 0, chapterProgress: 0, updatedAt: 100 },
+  };
+  const access: ReadingSessionProgressAccess = {
+    async read(): Promise<LocalReadingProgressState> { return coreState; },
+    async write(): Promise<LocalReadingProgress> {
+      throw new Error('must not be called when pre-dispatch checkpoint fails');
+    },
+  };
+
+  await assert.rejects(
+    () => owner.persistPresented('Ch 2', { chapterIndex: 2, chapterOffset: 10, chapterProgress: 0.2 },
+      { viewportWidth: 360, viewportHeight: 780 }, access),
+    /ENOSPC/,
+  );
+  assert.equal(disk, '');
+
+  // Crash after prepared checkpoint with unchanged Core revision dispatches once under original CAS.
+  const preparedDisk = JSON.stringify({
+    version: 1,
+    records: [{
+      sourceId: 'src-1',
+      bookId: 'book-vc-prep',
+      sequence: 1,
+      active: {
+        sequence: 1,
+        anchor: { chapterIndex: 2, chapterOffset: 10, chapterProgress: 0.2 },
+        layout: { viewportWidth: 360, viewportHeight: 780 },
+        baseline: {
+          kind: 'restored',
+          progressRevision: 'rev-1',
+          progress: { bookId: 'book-vc-prep', chapterIndex: 1, chapterOffset: 0, chapterProgress: 0, updatedAt: 100 },
+        },
+        writeDispatched: false,
+        phase: 'prepared',
+      },
+    }],
+  });
+  const prepStorage = createMemoryStorage(preparedDisk);
+  const prepJournal = new ReadingProgressJournal(prepStorage);
+  const prepFake = createFakeRuntime(prepJournal);
+  const prepOwner = new ReadingSessionProgressOwner(prepFake.runtime, 'src-1', 'book-vc-prep', prepFake.serialize);
+  let prepWrites = 0;
+  let prepState: LocalReadingProgressState = {
+    kind: 'restored',
+    progressRevision: 'rev-1',
+    progress: { bookId: 'book-vc-prep', chapterIndex: 1, chapterOffset: 0, chapterProgress: 0, updatedAt: 100 },
+  };
+  const prepAccess: ReadingSessionProgressAccess = {
+    async read(): Promise<LocalReadingProgressState> { return prepState; },
+    async write(_t, anchor, _l, _c, expected): Promise<LocalReadingProgress> {
+      prepWrites += 1;
+      assert.equal(expected, 'rev-1');
+      const committed: LocalReadingProgress = { bookId: 'book-vc-prep', ...anchor, progressRevision: 'rev-2', updatedAt: 200 };
+      prepState = { kind: 'restored', progressRevision: 'rev-2', progress: committed };
+      return committed;
+    },
+  };
+  await prepOwner.restore(() => prepAccess);
+  const prepRecovered = await prepOwner.awaitPersistence();
+  assert.equal(prepWrites, 1);
+  assert.equal(prepRecovered?.chapterIndex, 2);
+
+  // Now test timeout without onDispatch: must mark phase='dispatched' / writeDispatched=true.
+  const storage2 = createMemoryStorage();
+  const journal2 = new ReadingProgressJournal(storage2);
+  const fake2 = createFakeRuntime(journal2);
+  const owner2 = new ReadingSessionProgressOwner(fake2.runtime, 'src-1', 'book-vc2', fake2.serialize);
+  let writes2 = 0;
+  const accessNoOnDispatch: ReadingSessionProgressAccess = {
+    async read(): Promise<LocalReadingProgressState> { return coreState; },
+    async write(_t, anchor): Promise<LocalReadingProgress> {
+      writes2 += 1;
+      coreState = {
+        kind: 'restored',
+        progressRevision: 'rev-2',
+        progress: { bookId: 'book-vc2', ...anchor, updatedAt: 200, progressRevision: 'rev-2' },
+      };
+      throw new Error('transport drop without onDispatch');
+    },
+  };
+  await assert.rejects(
+    () => owner2.persistPresented('Ch 2', { chapterIndex: 2, chapterOffset: 10, chapterProgress: 0.2 },
+      { viewportWidth: 360, viewportHeight: 780 }, accessNoOnDispatch),
+    /transport drop/,
+  );
+  const persisted = await journal2.read('src-1', 'book-vc2');
+  assert.equal(persisted?.active?.writeDispatched, true);
+  assert.equal(persisted?.active?.phase, 'dispatched');
+
+  const coldOwner2 = new ReadingSessionProgressOwner(createFakeRuntime(new ReadingProgressJournal(storage2)).runtime,
+    'src-1', 'book-vc2', fake2.serialize);
+  await coldOwner2.restore(() => accessNoOnDispatch);
+  const recovered = await coldOwner2.awaitPersistence();
+  assert.equal(writes2, 1);
+  assert.equal(recovered?.chapterIndex, 2);
+});
+
+test('Variant (d): matchesConfirmedReadback rejects foreign write with same chapterIndex/chapterOffset but different chapterProgress', async (t) => {
+  const scheduled: Array<ReturnType<typeof setTimeout>> = [];
+  const origSetTimeout = globalThis.setTimeout;
+  t.after(() => {
+    globalThis.setTimeout = origSetTimeout;
+    for (const id of scheduled) clearTimeout(id);
+  });
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    const id = origSetTimeout(fn, ms, ...args);
+    if (typeof (id as unknown as { unref?: () => void }).unref === 'function') {
+      (id as unknown as { unref: () => void }).unref();
+    }
+    scheduled.push(id);
+    return id;
+  }) as typeof setTimeout;
+  const preSeeded = JSON.stringify({
+    version: 1,
+    records: [{
+      sourceId: 'src-1',
+      bookId: 'book-vd',
+      sequence: 2,
+      active: {
+        sequence: 2,
+        anchor: { chapterIndex: 4, chapterOffset: 17, chapterProgress: 0.25 },
+        layout: { viewportWidth: 360, viewportHeight: 780 },
+        baseline: {
+          kind: 'restored',
+          progressRevision: 'rev-1',
+          progress: { bookId: 'book-vd', chapterIndex: 1, chapterOffset: 0, chapterProgress: 0, updatedAt: 100 },
+        },
+        writeDispatched: true,
+        phase: 'dispatched',
+      },
+    }],
+  });
+  const storage = createMemoryStorage(preSeeded);
+  const journal = new ReadingProgressJournal(storage);
+  const fake = createFakeRuntime(journal);
+  const owner = new ReadingSessionProgressOwner(fake.runtime, 'src-1', 'book-vd', fake.serialize);
+
+  const foreignCoreState: LocalReadingProgressState = {
+    kind: 'restored',
+    progressRevision: 'rev-2',
+    progress: {
+      bookId: 'book-vd',
+      chapterIndex: 4,
+      chapterOffset: 17,
+      chapterProgress: 0.75,
+      updatedAt: 200,
+    },
+  };
+  let writeCalls = 0;
+  const access: ReadingSessionProgressAccess = {
+    async read(): Promise<LocalReadingProgressState> { return foreignCoreState; },
+    async write(): Promise<LocalReadingProgress> {
+      writeCalls += 1;
+      throw new Error('must not write on retry conflict');
+    },
+  };
+  await owner.restore(() => access);
+  await assert.rejects(() => owner.awaitPersistence(), /READING_PRESENTED_PROGRESS_RETRY_CONFLICT/);
+  assert.equal(writeCalls, 0);
+});
+
+test('Variant (e): legacy v1 journal without phase upgrades and drains cleanly on cold restart', async () => {
+  const legacyV1 = JSON.stringify({
+    version: 1,
+    records: [{
+      sourceId: 'src-1',
+      bookId: 'book-ve',
+      sequence: 3,
+      active: {
+        sequence: 2,
+        anchor: { chapterIndex: 2, chapterOffset: 50, chapterProgress: 0.5 },
+        layout: { viewportWidth: 360, viewportHeight: 780 },
+        baseline: {
+          kind: 'restored',
+          progressRevision: 'rev-1',
+          progress: { bookId: 'book-ve', chapterIndex: 1, chapterOffset: 0, chapterProgress: 0, updatedAt: 100 },
+        },
+        writeDispatched: true,
+      },
+      tail: {
+        sequence: 3,
+        anchor: { chapterIndex: 3, chapterOffset: 90, chapterProgress: 0.9 },
+        layout: { viewportWidth: 360, viewportHeight: 780 },
+        writeDispatched: false,
+      },
+    }],
+  });
+  const storage = createMemoryStorage(legacyV1);
+  const journal = new ReadingProgressJournal(storage);
+  const fake = createFakeRuntime(journal);
+  const owner = new ReadingSessionProgressOwner(fake.runtime, 'src-1', 'book-ve', fake.serialize);
+
+  let coreState: LocalReadingProgressState = {
+    kind: 'restored',
+    progressRevision: 'rev-2',
+    progress: { bookId: 'book-ve', chapterIndex: 2, chapterOffset: 50, chapterProgress: 0.5, updatedAt: 200 },
+  };
+  const writes: number[] = [];
+  const access: ReadingSessionProgressAccess = {
+    async read(): Promise<LocalReadingProgressState> { return coreState; },
+    async write(_t, anchor, _l, _cur, expected): Promise<LocalReadingProgress> {
+      writes.push(anchor.chapterIndex);
+      assert.equal(expected, 'rev-2');
+      const committed: LocalReadingProgress = {
+        bookId: 'book-ve',
+        ...anchor,
+        progressRevision: 'rev-3',
+        updatedAt: 300,
+      };
+      coreState = { kind: 'restored', progressRevision: 'rev-3', progress: committed };
+      return committed;
+    },
+  };
+
+  await owner.restore(() => access);
+  const final = await owner.awaitPersistence();
+  assert.deepEqual(writes, [3]);
+  assert.equal(final?.chapterIndex, 3);
+  assert.equal(await journal.read('src-1', 'book-ve'), undefined);
+});

@@ -35,7 +35,7 @@ interface ReaderRuntimeImagePorts {
 /** Owns the serialized image work, storage grants, and native display leases. */
 export class ReaderRuntimeImageResources {
   readonly storage: ReadingImageDiskCache;
-  private readonly context: common.UIAbilityContext;
+  private context: common.UIAbilityContext;
   private readonly localEpubResourceHost: LocalEpubResourceHost;
   private readonly ports: ReaderRuntimeImagePorts;
   private readonly probe: ReaderMangaProbeRegistry;
@@ -61,6 +61,11 @@ export class ReaderRuntimeImageResources {
     this.storage = new ReadingImageDiskCache(context);
     ReadingBodyImageHost.instance.configureDisplayCache(readerHostCacheDirectory(context.cacheDir));
     this.bindMangaStorage();
+  }
+
+  attachAbilityContext(context: common.UIAbilityContext): void {
+    this.context = context;
+    this.localEpubResourceHost.attachAbilityContext(context);
   }
 
   async waitForIdle(): Promise<void> {
@@ -573,6 +578,10 @@ export class ReaderRuntimeImageResources {
   async deleteMangaDownload(chapter: { sourceId: string; bookId: string; chapterId: string; },
     manifestVersion: string, isCurrent?: () => boolean): Promise<boolean> {
     return this.storage.deleteMangaVersion({ ...chapter, contentVersion: manifestVersion }, isCurrent);
+  }
+
+  invalidateMangaClassifications(scope?: { sourceId: string; bookId: string; chapterId?: string; }): void {
+    this.storage.invalidateMangaClassifications(scope);
   }
 
   private async resolveReadingImageRequest(

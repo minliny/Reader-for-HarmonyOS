@@ -12,6 +12,9 @@ export interface WebDavAutoBackupState {
   lastAttemptAt: number;
   lastSuccessAt: number;
   lastPackageSha256: string;
+  lastProviderIdentity?: string;
+  lastBusinessDigest?: string;
+  lastIncludeOriginals?: boolean;
 }
 
 export function normalizeWebDavAutoBackupFrequency(raw: unknown): WebDavAutoBackupFrequency {

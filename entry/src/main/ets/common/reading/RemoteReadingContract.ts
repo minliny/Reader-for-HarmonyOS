@@ -131,6 +131,7 @@ export type RemoteReadingTocDiagnostic = {
   httpStatus?: number;
   requestId?: number;
   chapterPublicationFailure?: 'SOURCE_SWITCH_POSITION_PROTECTION' | 'SQLITE_WRITE_FAILURE' | 'OTHER_STORAGE_FAILURE';
+  recoveryHint?: string;
 };
 
 /**
@@ -389,8 +390,14 @@ export function classifyRemoteReadingCommandFailure(
   }
   if (details?.['requiresPositionMigration'] === true || details?.['reason'] === 'POSITION_CONTEXT_STALE' ||
     details?.['reason'] === 'PROCESSING_CONTEXT_STALE') {
+    const hint = typeof details?.['recovery'] === 'string' ? details['recovery'] : undefined;
+    if (hint !== undefined) {
+      diagnostic.recoveryHint = hint;
+    }
     const recovery = details?.['reason'] === 'PROCESSING_CONTEXT_STALE' ?
-      '当前正文处理结果与原阅读位置暂时无法核对，原位置已保留。可在阅读设置中检查简繁转换和正文替换后重试，或切换书源。' :
+      (hint === 'reimport_original_with_position_migration' ?
+        '当前正文处理结果与原阅读位置暂时无法核对，原位置已保留。请重新导入本地原书以迁移位置，或检查简繁转换和正文替换后重试。' :
+        '当前正文处理结果与原阅读位置暂时无法核对，原位置已保留。可在阅读设置中检查简繁转换和正文替换后重试，或切换书源。') :
       '正文版本与原阅读位置暂时无法核对，已保留原位置。请重新打开章节，或从目录选择其他章节。';
     return new RemoteReadingGatewayError('positionContextStale', recovery, command, undefined, diagnostic, error);
   }
@@ -428,6 +435,16 @@ export function classifyRemoteReadingCommandFailure(
   }
   if (category === 'SOURCE_RULE_FAILED' || category === 'SOURCE_RESPONSE_FORMAT') {
     return new RemoteReadingGatewayError('invalidResponse', message, command, undefined,
+      diagnostic, error, category);
+  }
+  if (category === 'SOURCE_SWITCH_PENDING') {
+    return new RemoteReadingGatewayError('sourceSwitchPending', message, command, undefined,
+      diagnostic, error, 'SOURCE_SWITCH_PENDING');
+  }
+  if (category === 'LOCAL_BOOK_UNMATERIALIZED' || category === 'SOURCE_UNAVAILABLE' ||
+    category === 'SOURCE_AUTH_REQUIRED' || category === 'SOURCE_PAYWALL' ||
+    category === 'IDENTITY_MISMATCH' || category === 'POSITION_CONTEXT_STALE') {
+    return new RemoteReadingGatewayError('commandFailed', message, command, undefined,
       diagnostic, error, category);
   }
   if (message.indexOf('usePlatformCookieJar is not supported') >= 0) {

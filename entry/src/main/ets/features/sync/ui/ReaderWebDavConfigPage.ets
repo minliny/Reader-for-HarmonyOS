@@ -165,7 +165,10 @@ export struct WebDavConfigurationForm {
       if (this.loading) {
         ReaderPageState({ variant: 'inline', loading: true, padded: true, title: '正在读取安全配置…' });
       } else {
-        this.field('服务器地址', this.url, false, (value: string): void => { this.url = value; });
+        this.field('服务器地址', this.url, false, (value: string): void => {
+          if (value.trim() !== this.url.trim()) this.allowInsecureTls = false;
+          this.url = value;
+        });
         this.field('账号', this.user, false, (value: string): void => { this.user = value; });
         this.field('密码', this.password, true, (value: string): void => { this.password = value; });
         this.field('备份密码', this.backupPassword, true, (value: string): void => { this.backupPassword = value; });
@@ -173,6 +176,7 @@ export struct WebDavConfigurationForm {
         ReaderFormRow({ label: '信任自签证书', actionEnabled: this.ready(),
           onLabelAction: (): void => { if (this.ready()) this.allowInsecureTls = !this.allowInsecureTls; } }) {
           ReaderToggle({ value: this.allowInsecureTls, specId: 'standard-toggle', accessibilityLabel: '信任自签证书',
+            inputIdentity: `webdav-config-tls:${this.revision}`,
             actionEnabled: this.ready(), onToggle: (value: boolean): void => { if (this.ready()) this.allowInsecureTls = value; } });
         }
         Row({ space: TOK_SPACE_SM }) {

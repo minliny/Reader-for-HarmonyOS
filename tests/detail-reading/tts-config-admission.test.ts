@@ -357,3 +357,61 @@ test('ReaderTtsConfigurationHost.reconcilePending settles lost HTTP and config A
   assert.equal(config.snapshot().durable.receipt.fact, 'confirmedCurrent');
   assert.equal(config.snapshot().engines.length, 0);
 });
+
+test('reconcilePending settles authoritative selection and HTTP mismatches so writes are not deadlocked', async () => {
+  let dropConfigAck = true;
+  let dropPutAck = true;
+  let currentConfig = { engine: 'system', rate: 1, ratePercent: 100, pitch: 0, followSys: false };
+  const rows = new Map<number, { id: number; name: string; url: string; lastUpdateTime: number; readerProfile: string }>();
+
+  const config = new ReaderTtsConfigurationHost({
+    http: {
+      list: async () => [...rows.values()],
+      get: async (id: number) => rows.get(id),
+      put: async (draft, onDispatch) => {
+        onDispatch();
+        if (dropPutAck) throw new Error('lost http put ack');
+        rows.set(draft.id, draft);
+        return draft;
+      },
+      delete: async () => ({ id: 0, deleted: false }),
+    },
+    config: {
+      putConfig: async (update, onDispatch) => {
+        onDispatch();
+        if (dropConfigAck) throw new Error('lost config ack');
+        currentConfig = { ...currentConfig, ...update };
+        return currentConfig;
+      },
+      getConfig: async () => currentConfig,
+    },
+    coordinator: { stop: async () => {}, probeAvailability: async () => true },
+    credentials: { create: async () => 'tts-alias', remove: async () => {} },
+    isCurrent: () => true,
+    fallbackConfig: () => currentConfig,
+    publish() {},
+    log() {},
+  }, currentConfig, []);
+
+  // 1. Selection mismatch: Core still has engine:'system', rate:1; reconcilePending() unlocks persistRate/changeEngine.
+  await assert.rejects(config.persistRate(1.5, 150), /保存回执未确认/);
+  await config.refreshMetadata();
+  assert.equal(config.snapshot().selection.receipt.fact, 'pendingReconciliation');
+  await config.reconcilePending();
+  assert.notEqual(config.snapshot().selection.receipt.fact, 'pendingReconciliation');
+
+  dropConfigAck = false;
+  await config.persistRate(1.5, 150);
+  assert.equal(config.snapshot().config?.ratePercent, 150);
+
+  // 2. HTTP mismatch: Core does not have id 55; reconcilePending() clears pendingHttp so save(55) can retry.
+  const draft = { id: 55, name: 'HTTP', url: 'https://speech.example.test/api', lastUpdateTime: 7, voice: 'reader' };
+  await assert.rejects(config.save(draft), /保存回执未确认/);
+  assert.equal(config.snapshot().durable.receipt.fact, 'pendingReconciliation');
+  await config.reconcilePending();
+  assert.notEqual(config.snapshot().durable.receipt.fact, 'pendingReconciliation');
+
+  dropPutAck = false;
+  await config.save(draft);
+  assert.equal(config.snapshot().engines.length, 1);
+});

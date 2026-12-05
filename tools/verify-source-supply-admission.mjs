@@ -19,6 +19,7 @@ import {
   collectInsecureUrlFindings,
   collectPaywallFindings,
   collectSecretFindings,
+  redactSensitiveText,
   runCliTestSource,
   validateBundledMetadata,
 } from './source-supply-lib.mjs';
@@ -290,7 +291,12 @@ function preserveRecordings(scratchDir, builtinId, evidenceRoot) {
     const target = join(targetRoot, entry);
     mkdirSync(target, { recursive: true });
     for (const file of files) {
-      writeFileSync(join(target, file), readFileSync(join(recordDir, file)));
+      const srcPath = join(recordDir, file);
+      if (file.endsWith('.json')) {
+        writeFileSync(join(target, file), redactSensitiveText(readFileSync(srcPath, 'utf8')), 'utf8');
+      } else {
+        writeFileSync(join(target, file), readFileSync(srcPath));
+      }
     }
   }
 }

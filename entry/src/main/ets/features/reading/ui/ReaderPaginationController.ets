@@ -504,6 +504,12 @@ export class ReaderPaginationController {
       const next = this.localPages[this.localPageIndex];
       this.publishPageRenderState(next, this.currentChapterValue, this.ctx.route.chapterSelectionToken());
       this.ctx.controllers.chapterSession.commitCurrentProgress(this.currentChapterValue, next.startScalar);
+      if (!this.ctx.renderState.pageTurn.pageTurnSettlementActive &&
+        this.ctx.controllers.pageTurn.usesNoAnimationPageTurnRuntime()) {
+        void Promise.resolve().then((): void => {
+          this.ctx.controllers.pageTurn.completeDirectTurn('next');
+        });
+      }
       return true;
     }
     return false;
@@ -515,6 +521,12 @@ export class ReaderPaginationController {
       const prev = this.localPages[this.localPageIndex];
       this.publishPageRenderState(prev, this.currentChapterValue, this.ctx.route.chapterSelectionToken());
       this.ctx.controllers.chapterSession.commitCurrentProgress(this.currentChapterValue, prev.startScalar);
+      if (!this.ctx.renderState.pageTurn.pageTurnSettlementActive &&
+        this.ctx.controllers.pageTurn.usesNoAnimationPageTurnRuntime()) {
+        void Promise.resolve().then((): void => {
+          this.ctx.controllers.pageTurn.completeDirectTurn('previous');
+        });
+      }
       return true;
     }
     return false;
@@ -1040,6 +1052,9 @@ export class ReaderPaginationController {
     }
     this.restoreMaterializedChapterContext(context, page, selectionToken);
     this.ctx.controllers.chapterSession.commitCurrentProgress(chapter, page.startScalar);
+    if (this.ctx.controllers.pageTurn.usesNoAnimationPageTurnRuntime()) {
+      this.ctx.controllers.pageTurn.completeDirectTurn('previous');
+    }
   }
 
   private finishEmptyReverseMeasurement(): void {

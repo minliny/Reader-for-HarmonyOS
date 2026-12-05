@@ -49,7 +49,8 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
   private readonly audioCallbacks: HarmonyTtsAudioSessionCallbacks;
   private readonly events: HarmonyTtsEventChannel = new HarmonyTtsEventChannel();
   private player: media.AVPlayer | undefined = undefined;
-  private networkGeneration: number = 0;
+  private speakNetworkGeneration: number = 0;
+  private prefetchGeneration: number = 0;
   private configId: number | undefined = undefined;
   private currentRequestId: string | undefined = undefined;
   private audioBytes: Uint8Array | undefined = undefined;
@@ -74,7 +75,7 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
   }
 
   async selectEngine(engine?: string): Promise<boolean> {
-    this.cancelActiveRequest('Reader HttpTTS engine selection changed');
+    this.cancelAllRequests('Reader HttpTTS engine selection changed');
     if (engine === undefined || !engine.startsWith(HTTP_TTS_ENGINE_PREFIX)) return false;
     const idText = engine.slice(HTTP_TTS_ENGINE_PREFIX.length);
     const id = Number(idText);
@@ -127,7 +128,7 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     const candidate = this.prefetchedAudio;
     this.prefetchedAudio = undefined;
     const usePrefetch = candidate !== undefined && candidate.key === this.prefetchKey(request, configId);
-    if (!usePrefetch) this.cancelActiveRequest('Reader HttpTTS audio request superseded');
+    if (!usePrefetch) this.cancelAllRequests('Reader HttpTTS audio request superseded');
     const ratePercent = Math.max(50, Math.min(200, Math.round(request.rate * 20) * 5));
     const descriptor = await this.gateway.buildRequest(configId, request.text, ratePercent);
     if (this.closed || generation !== this.speakGeneration) return;
@@ -145,15 +146,21 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
           bytes = await candidate.audio;
         } catch (_) {
           if (this.closed || generation !== this.speakGeneration) return;
-          this.cancelActiveRequest('Reader HttpTTS audio prefetch failed');
-          bytes = await this.fetchAudio(descriptor, configId);
+          this.cancelSpeakRequest();
+          const speakNetGen = this.speakNetworkGeneration;
+          bytes = await this.fetchAudio(descriptor, configId,
+            (): boolean => this.closed || generation !== this.speakGeneration || speakNetGen !== this.speakNetworkGeneration);
         }
       } else {
-        this.cancelActiveRequest('Reader HttpTTS audio descriptor changed');
-        bytes = await this.fetchAudio(descriptor, configId);
+        this.cancelSpeakRequest();
+        const speakNetGen = this.speakNetworkGeneration;
+        bytes = await this.fetchAudio(descriptor, configId,
+          (): boolean => this.closed || generation !== this.speakGeneration || speakNetGen !== this.speakNetworkGeneration);
       }
     } else {
-      bytes = await this.fetchAudio(descriptor, configId);
+      const speakNetGen = this.speakNetworkGeneration;
+      bytes = await this.fetchAudio(descriptor, configId,
+        (): boolean => this.closed || generation !== this.speakGeneration || speakNetGen !== this.speakNetworkGeneration);
     }
     if (this.closed || generation !== this.speakGeneration) return;
     await this.releasePlayer();
@@ -200,7 +207,7 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
 
   async stop(): Promise<void> {
     this.speakGeneration += 1;
-    this.cancelActiveRequest('Reader HttpTTS audio request stopped');
+    this.cancelAllRequests('Reader HttpTTS audio request stopped');
     this.currentRequestId = undefined;
     this.startReported = false;
     await this.releasePlayer(true);
@@ -214,15 +221,16 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     if (this.closed || configId === undefined || request.text.trim().length === 0) return;
     const key = this.prefetchKey(request, configId);
     if (this.prefetchedAudio?.key === key) return;
-    this.cancelActiveRequest('Reader HttpTTS prefetch replaced');
-    const admittedGeneration = this.networkGeneration;
+    this.cancelPrefetchRequest();
+    const admittedGeneration = this.prefetchGeneration;
     const ratePercent = Math.max(50, Math.min(200, Math.round(request.rate * 20) * 5));
     const descriptor = this.gateway.buildRequest(configId, request.text, ratePercent);
     const audio = descriptor.then((resolved: ReaderHttpTtsRequestDescriptor): Promise<Uint8Array> => {
-      if (this.closed || admittedGeneration !== this.networkGeneration) {
+      if (this.closed || admittedGeneration !== this.prefetchGeneration) {
         throw new Error('Reader HttpTTS prefetch cancelled');
       }
-      return this.fetchAudio(resolved, configId);
+      return this.fetchAudio(resolved, configId,
+        (): boolean => this.closed || admittedGeneration !== this.prefetchGeneration);
     });
     // A speculative network failure must not become an unhandled rejection;
     // speak() retries the request through the normal path if this promise fails.
@@ -238,7 +246,7 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     this.audioListeners?.close();
     if (alreadyClosed) return;
     this.speakGeneration += 1;
-    this.cancelActiveRequest('Reader HttpTTS audio request closed');
+    this.cancelAllRequests('Reader HttpTTS audio request closed');
     this.events.clear();
     this.currentRequestId = undefined;
     await this.releasePlayer();
@@ -280,7 +288,7 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
       // Release remains mandatory even when the state changed concurrently.
       stopFailed = true;
     }
-    if (!await this.retirePlayer(player) && reportStopFailure && stopFailed) {
+    if (!await this.retirePlayer(player) && reportStopFailure) {
       if (this.player === undefined && this.speakGeneration === generation) {
         HarmonyHttpTtsHost.retiringPlayers.delete(player);
         this.player = player;
@@ -309,8 +317,11 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     return release;
   }
 
-  private async fetchAudio(descriptor: ReaderHttpTtsRequestDescriptor, configId: number): Promise<Uint8Array> {
-    const admittedGeneration = this.networkGeneration;
+  private async fetchAudio(
+    descriptor: ReaderHttpTtsRequestDescriptor,
+    configId: number,
+    isCancelled: () => boolean,
+  ): Promise<Uint8Array> {
     this.assertSafeDescriptorHeaders(descriptor.headers);
     const resolvedRequest = await this.resolveRequest(descriptor, configId);
     const headers = resolvedRequest.headers;
@@ -337,8 +348,8 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
       // same boundary also covers custom credential headers (for example
       // X-API-Key), which the generic sensitive-header list cannot identify.
       sameOriginRedirectsOnly: descriptor.playback?.credentialRef !== undefined,
-    }, HTTP_TTS_MAX_AUDIO_BYTES, undefined, (): boolean => this.closed || admittedGeneration !== this.networkGeneration);
-    if (this.closed || admittedGeneration !== this.networkGeneration) {
+    }, HTTP_TTS_MAX_AUDIO_BYTES, undefined, isCancelled);
+    if (isCancelled()) {
       throw new Error('Reader HttpTTS audio request cancelled');
     }
     const status = response['status'];
@@ -508,12 +519,21 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     return wav;
   }
 
-  private cancelActiveRequest(_message: string): void {
-    // HttpExecuteHost polls this generation and destroys its active platform
-    // request. The shared transport owns DNS pinning, redirect-by-redirect
-    // target validation and cross-origin sensitive-header removal.
-    this.networkGeneration += 1;
+  private cancelSpeakRequest(): void {
+    this.speakNetworkGeneration += 1;
+  }
+
+  private cancelPrefetchRequest(): void {
+    this.prefetchGeneration += 1;
     this.prefetchedAudio = undefined;
+  }
+
+  private cancelAllRequests(_message: string): void {
+    // HttpExecuteHost polls these generations and destroys its active platform
+    // requests. The shared transport owns DNS pinning, redirect-by-redirect
+    // target validation and cross-origin sensitive-header removal.
+    this.cancelSpeakRequest();
+    this.cancelPrefetchRequest();
   }
 
   private prefetchKey(request: ReaderTtsHostSpeakRequest, configId: number): string {
