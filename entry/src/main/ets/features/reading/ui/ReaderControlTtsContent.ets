@@ -105,6 +105,7 @@ export struct ReaderControlTtsContent {
   @Prop sourceTransferGeneration: number = 0;
   onMorphActorRetired: (generation: number, actorId: string) => void = (_generation: number, _actorId: string): void => {};
   onMorphActorVisible: (kind: ReaderSessionMorphSourceKind) => void = (_kind: ReaderSessionMorphSourceKind): void => {};
+  @Prop contentHeight: number | undefined = undefined;
   @Prop moreSheetMode: boolean = false;
   @Prop chapterTitle: string = '';
   onOpenMore: () => void = (): void => {};
@@ -830,7 +831,7 @@ export struct ReaderControlTtsContent {
           .hitTestBehavior(this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.field !== '' || this.sourceDetached ? 'no-hide-descendants' : 'auto');
       }.id(this.moreSheetMode ? 'reader-control-module-tts-details' : 'reader-control-module-tts')
-        .width('100%').height('100%')
+        .width('100%').height(this.contentHeight ?? '100%')
         .bindContentCover(this.field !== '', this.config, {
           modalTransition: ModalTransition.NONE,
           backgroundColor: Color.Transparent,

@@ -1009,6 +1009,11 @@ export class ReaderControlGeometryHost {
   private readonly scene: ReaderControlGeometryScene;
   private readonly publication: ReaderControlGeometryPublication;
   private readonly effects: ReaderControlGeometryEffects;
+  private fallback?: ReaderControlLayoutSnapshot;
+  private fallbackWidth: number = -1;
+  private fallbackHeight: number = -1;
+  private fallbackExpanded: boolean = false;
+  private fallbackRevision: number = -1;
   private themeScheme: string = 'day';
   private themeSnapshot: ReaderControlThemeStyle = buildReaderControlThemeStyle('day');
   private structure: string = '';
@@ -1044,7 +1049,7 @@ export class ReaderControlGeometryHost {
     this.backdropGeometryReady = false;
   }
 
-  layout(_windowMetricsRevision: number): ReaderControlLayoutSnapshot {
+  layout(windowMetricsRevision: number): ReaderControlLayoutSnapshot {
     const metrics = readerWindowMetrics();
     const width = this.scene.width();
     const height = this.scene.height();
@@ -1053,7 +1058,13 @@ export class ReaderControlGeometryHost {
     if (this.scene.resolveLayout !== undefined) {
       return this.scene.resolveLayout(width, height, expanded, metrics, directSheet);
     }
-    return buildFallbackControlLayout(width, height, expanded, metrics);
+    if (this.fallback === undefined || width !== this.fallbackWidth || height !== this.fallbackHeight ||
+      expanded !== this.fallbackExpanded || windowMetricsRevision !== this.fallbackRevision) {
+      this.fallback = buildFallbackControlLayout(width, height, expanded, metrics);
+      this.fallbackWidth = width; this.fallbackHeight = height;
+      this.fallbackExpanded = expanded; this.fallbackRevision = windowMetricsRevision;
+    }
+    return this.fallback;
   }
 
   panelTheme(scheme: string): ReaderControlThemeStyle {

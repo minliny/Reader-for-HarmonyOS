@@ -127,6 +127,7 @@ export class ReaderControlPanelModuleScene {
 export interface ReaderControlPanelModuleProps {
   readonly scene: ReaderControlPanelModuleScene;
   readonly moreSheetMode?: boolean;
+  readonly editorDismissRevision?: number;
 }
 
 export interface ReaderControlPlaybackModuleProps extends ReaderControlPanelModuleProps {
@@ -146,7 +147,7 @@ export function ReaderControlPanelModuleContent($$: ReaderControlPlaybackModuleP
   } else if ($$.scene.geometry.location().module === 'settings') {
     ReaderControlModuleSettings({ scene: $$.scene });
   } else if ($$.scene.geometry.location().module === 'tts') {
-    ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode });
+    ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode, editorDismissRevision: $$.editorDismissRevision });
   } else if ($$.scene.geometry.location().module === 'autoPage') {
     ReaderControlModuleAutoPage({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode });
   } else if ($$.scene.geometry.location().module === 'replace') {
@@ -284,7 +285,8 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     },
     reduceMotion: $$.scene.facts().geometry.reduceMotion,
     onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => $$.scene.launch.visible(kind),
-    dismissTemporaryRevision: $$.scene.facts().geometry.temporary.dismissRevision,
+    dismissTemporaryRevision: $$.editorDismissRevision ?? $$.scene.facts().geometry.temporary.dismissRevision,
+    contentHeight: $$.moreSheetMode ? $$.scene.geometry.height() : undefined,
     onTemporaryLayerChange: $$.scene.input.temporaryLayer('tts'),
     motionProgress: $$.scene.geometry.progress(),
     form: $$.scene.geometry.location().form,
