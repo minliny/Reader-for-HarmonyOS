@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
@@ -15,6 +18,10 @@ const wire = JSON.parse(readFileSync(new URL('./fixtures/rules-core-wire.json', 
 const original = wire.commands[1].params;
 const delta = original['mutation'] as JsonObject;
 const options = registerHooks({ resolve(specifier, context, next) {
+  if (specifier === '@ohos.file.fs') return { url: 'data:text/javascript,' + encodeURIComponent(
+    "import {readFile} from 'node:fs/promises';export default {async readText(p){try{return await readFile(p,'utf8')}catch(e){if(e.code==='ENOENT')e.code=13900002;throw e}}}"), shortCircuit:true };
+  if (specifier === '../../../app/ReaderAtomicSnapshotFile') return { url: 'data:text/javascript,' + encodeURIComponent(
+    "import {writeFile,rename} from 'node:fs/promises';export async function replaceReaderAtomicSnapshot(p,dir,text){await writeFile(p+'.staged',text); await rename(p+'.staged',p)}"), shortCircuit:true };
   if (specifier !== '@ohos.util') return next(specifier, context);
   return { url: 'data:text/javascript,export default {generateRandomUUID(){return "12345678-1234-4234-8123-123456789abc"}}', shortCircuit: true };
 } });
@@ -110,4 +117,44 @@ test('saveDictRule rejects empty name or empty urlRule before dispatching mutati
   await assert.rejects(gateway.saveDictRule({ name: '  ', urlRule: 'https://example.test', showRule: '', enabled: true, sortNumber: 0 }),
     /请填写词典名称和查询地址规则/);
   assert.equal(requests, 0);
+});
+
+test('an exact source deletion survives cold restart until the named cookie cleanup succeeds', async () => {
+  const fixture = JSON.parse(readFileSync(new URL('./fixtures/source-delete-cookie-wire.json', import.meta.url), 'utf8')) as CoreWireFixture;
+  const dir = await mkdtemp(join(tmpdir(), 'reader-source-cookie-'));
+  const ids = ((fixture.commands[2].params.mutation as JsonObject).params as JsonObject).sourceIds as string[];
+  const requests: string[] = [];
+  let applied = false;
+  const boot = () => {
+    const port = { getUIAbilityContext: () => ({ filesDir: dir }), supportsCoreCapability: () => true,
+      async request(method: string, params: JsonObject, options?: BookRequestOptions) {
+        requests.push(method);
+        if (method === 'rules.mutation.apply') {
+          assert.deepEqual(params, fixture.commands[2].params);
+          applied = true; options?.onDispatch?.(); throw new Error('process lost after SQLite ACK');
+        }
+        if (params.operationId === undefined) return applied ? { ...fixture.events[3], data: { head: fixture.events[3].data.head, receipt: null } } : fixture.events[1];
+        if (params.expected === undefined && applied) return fixture.events[3];
+        assert.deepEqual(params, fixture.commands[3].params);
+        return fixture.events[3];
+      } };
+    registerRuntimeRequestPort(() => port as never, candidate => candidate === port);
+    return RulesMutationOwner.forRuntime(port as never);
+  };
+  const cleaned: string[] = [];
+  try {
+    const first = boot();
+    await assert.rejects(first.run('delete', () => true, async (request, confirm) => { await request('source.delete', {sourceIds: ids}); confirm(); }, undefined, async () => true));
+    const recovery = boot();
+    const retry = (owner: typeof recovery, succeeds: boolean) => owner.recoverOriginal(() => true, (_m, _p, data) => {
+      assert.equal(data.deleted, 1);
+    }, false, 'source-management', async (_method, params) => { if (succeeds) cleaned.push(...params.sourceIds as string[]); return succeeds; });
+    const pending = await retry(recovery, false);
+    assert.equal(pending.blocked, true);
+    assert.equal((await retry(boot(), true)).blocked, false);
+    assert.deepEqual(cleaned, ids);
+    await retry(boot(), true);
+    assert.deepEqual(cleaned, ids);
+    assert.equal(requests.filter(m => m === 'rules.mutation.apply').length, 1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

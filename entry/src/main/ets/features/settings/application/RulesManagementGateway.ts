@@ -1,4 +1,7 @@
 import util from '@ohos.util';
+import fileIo from '@ohos.file.fs';
+import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
@@ -23,6 +26,7 @@ interface RulesJourney {
   metadataConfirmed: boolean;
 }
 interface OriginalRuleWrite { operationId: string; sequence: number; delta: RuleDelta; journey?: RulesJourney; }
+interface DeletedSourceCookies { operationId: string; sequence: number; sourceIds: string[]; }
 interface RuleReceipt { applied: boolean; data: JsonObject; }
 export interface RulesMutationSnapshot {
   generation: number;
@@ -83,23 +87,74 @@ export class RulesMutationOwner {
   }
   private readonly runtime: ReadingGatewayRuntime;
   private pending: OriginalRuleWrite | undefined;
+  private cookieLoad?: Promise<void>;
   private state: RulesMutationSnapshot = { generation: 0, busy: false, confirmation: 'undispatched',
     label: '', method: '', message: '', blocked: false, canRetryOriginal: false, writeStage: 'intent' };
   private constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
   snapshot(): RulesMutationSnapshot { return JSON.parse(JSON.stringify(this.state)) as RulesMutationSnapshot; }
 
+  /** Only the original delete identity and ordered source IDs cross a process restart.
+   * All rules share one Core sequence, so the next rules write waits for this cleanup. */
+  async hasPendingCookieCleanup(): Promise<boolean> {
+    if (this.cookieLoad === undefined) {
+      this.cookieLoad = this.loadDeletedSources().catch((error: Error): void => {
+        this.cookieLoad = undefined;
+        throw error;
+      });
+    }
+    await this.cookieLoad;
+    return this.pending?.delta.method === 'source.delete';
+  }
+
+  private cookieDirectory(): string | undefined {
+    const dir = this.runtime.getUIAbilityContext?.().filesDir;
+    return dir === undefined ? undefined : readerHostFilesDirectory(dir);
+  }
+
+  private async loadDeletedSources(): Promise<void> {
+    const dir = this.cookieDirectory();
+    if (dir === undefined) return;
+    let raw: string;
+    try { raw = await fileIo.readText(dir + '/reader-source-cookie-cleanup-v1.json'); }
+    catch (error) { if ((error as {code?: number}).code === 13900002) return; throw error; }
+    if (!raw) return;
+    const proof = JSON.parse(raw) as DeletedSourceCookies;
+    if (!proof || !Number.isSafeInteger(proof.sequence) || proof.sequence < 1 || typeof proof.operationId !== 'string' ||
+      !proof.operationId.endsWith('/' + proof.sequence) || !Array.isArray(proof.sourceIds) || proof.sourceIds.length === 0 ||
+      !proof.sourceIds.every((id: string): boolean => typeof id === 'string' && id.trim().length > 0))
+      throw new Error('待清理登录会话的原凭据无效，已保留');
+    const original: OriginalRuleWrite = { operationId: proof.operationId, sequence: proof.sequence,
+      delta: { method: 'source.delete', params: { sourceIds: proof.sourceIds } } };
+    this.pending = original;
+    this.state = { generation: this.state.generation + 1, busy: false, confirmation: 'unknown', label: '删除书源',
+      method: original.delta.method, operationId: original.operationId, sequence: original.sequence, original: original.delta,
+      blocked: true, canRetryOriginal: false, writeStage: 'cleanup', message: '正在核对原书源登录会话' };
+  }
+
+  private async writeDeletedSources(original: OriginalRuleWrite, clear: boolean): Promise<void> {
+    if (original.delta.method !== 'source.delete') return;
+    const dir = this.cookieDirectory();
+    if (dir === undefined) throw new Error('书源登录会话清理存储不可用');
+    const proof: DeletedSourceCookies = { operationId: original.operationId, sequence: original.sequence,
+      sourceIds: original.delta.params['sourceIds'] as string[] };
+    await replaceReaderAtomicSnapshot(dir + '/reader-source-cookie-cleanup-v1.json', dir, clear ? '' : JSON.stringify(proof));
+  }
+
   async run<T>(label: string, admitted: () => boolean,
     work: (request: (method: string, params: JsonObject) => Promise<ReaderCoreResultEvent>, confirmed: () => void) => Promise<T>,
     evidence?: ReaderWriteEvidence, cleanup?: () => Promise<boolean>, onDispatch?: () => void): Promise<T> {
+    await this.hasPendingCookieCleanup();
     const current = this.begin(label, admitted);
     let received = false;
     try {
       const value = await work(async (method: string, params: JsonObject): Promise<ReaderCoreResultEvent> => {
         if (this.pending !== undefined) throw new Error('一项规则操作只能提交一次');
         const original = await this.prepare(method, params, current);
+        await this.writeDeletedSources(original, false);
         const event = await this.apply(original, current, evidence, onDispatch);
         const receipt = this.receipt(event.data, original);
         if (!receipt.applied) {
+          await this.writeDeletedSources(original, true);
           this.finish('undispatched', rejectionMessage(receipt.data));
           evidence?.rejectedBeforeExecution();
           throw new RulesMutationError(this.state.message, false);
@@ -114,6 +169,7 @@ export class RulesMutationOwner {
       });
       if (!received || this.state.confirmation !== 'confirmed') throw new Error('规则回执尚未核实');
       if (cleanup !== undefined && !await this.cleanup(cleanup)) return value;
+      if (this.pending !== undefined) await this.writeDeletedSources(this.pending, true);
       this.finish('confirmed');
       return value;
     } catch (error) {
@@ -125,6 +181,7 @@ export class RulesMutationOwner {
     admitted: () => boolean, qualify: RuleQualifier, evidence?: ReaderWriteEvidence,
     rejected?: (step: RuleSubscriptionStep, data: JsonObject) => void, identify?: (id: string) => void,
     prepare?: () => Promise<void>): Promise<RulesMutationSnapshot> {
+    await this.hasPendingCookieCleanup();
     const current = this.begin(kind === 3 ? '书源文档导入' : '订阅更新', admitted);
     try {
       const expected = kind === 0 || kind === 3 ? 'source.import' : kind === 1 ? 'rss-source.import' : 'rule-bundle.import';
@@ -151,6 +208,7 @@ export class RulesMutationOwner {
     family?: RuleFamily, cleanup?: (method: string, params: JsonObject) => Promise<boolean>,
     expectedOperationId?: string, originalAdmission?: (method: string, params: JsonObject) => boolean,
     inspectOnly: boolean = false): Promise<RulesMutationSnapshot> {
+    await this.hasPendingCookieCleanup();
     const current = this.admission(admitted);
     if (this.state.busy || !current()) throw new RulesMutationError('规则核对当前不可用', this.state.blocked);
     const original = this.pending;
@@ -188,13 +246,20 @@ export class RulesMutationOwner {
           return this.snapshot();
         }
         if (receipt.applied && cleanup !== undefined && this.needsCleanup(delta) &&
-          (!mayRetry || !await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params)))) {
+          ((!mayRetry && (delta.method !== 'source.delete' || inspectOnly)) || !await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params)))) {
           this.state.writeStage = 'cleanup';
           this.state.message = '书源修改已确认，请继续清理登录会话';
           this.state.busy = false;
           return this.snapshot();
         }
-        if (!inspectOnly) this.finish(this.state.confirmation, receipt.applied ? '' : rejectionMessage(receipt.data));
+        if (!inspectOnly) {
+          if (delta.method === 'source.delete' && receipt.applied && cleanup === undefined) {
+            this.state.blocked = true;
+            return this.snapshot();
+          }
+          await this.writeDeletedSources(original, true);
+          this.finish(this.state.confirmation, receipt.applied ? '' : rejectionMessage(receipt.data));
+        }
       }
     } catch (error) {
       throw this.fail(error);
@@ -362,8 +427,10 @@ export class RulesMutationOwner {
     this.state.canRetryOriginal = false;
   }
   private fail(error: unknown): RulesMutationError {
-    if (this.state.confirmation === 'undispatched' || error instanceof BookRequestNotDispatchedError && !this.state.blocked)
+    if (this.state.confirmation === 'undispatched' || error instanceof BookRequestNotDispatchedError && !this.state.blocked) {
+      if (this.pending?.delta.method === 'source.delete') this.cookieLoad = undefined;
       this.pending = undefined;
+    }
     this.state.message = errorMessage(error);
     return new RulesMutationError(this.state.message, this.state.confirmation === 'unknown');
   }

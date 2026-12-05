@@ -1,0 +1,123 @@
+{
+  "commands": [
+    {
+      "protocolVersion": 1,
+      "requestId": 1,
+      "method": "source.import",
+      "params": {
+        "sourceId": "https://cleanup-fixture.example/",
+        "bookSource": {
+          "bookSourceName": "Cleanup fixture",
+          "bookSourceUrl": "https://cleanup-fixture.example/"
+        }
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 2,
+      "method": "rules.mutation.query",
+      "params": {}
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 3,
+      "method": "rules.mutation.apply",
+      "params": {
+        "operationId": "12345678-1234-4234-8123-123456789abc/1",
+        "sequence": 1,
+        "mutation": {
+          "method": "source.delete",
+          "params": {
+            "sourceIds": [
+              "https://cleanup-fixture.example/"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "protocolVersion": 1,
+      "requestId": 4,
+      "method": "rules.mutation.query",
+      "params": {
+        "operationId": "12345678-1234-4234-8123-123456789abc/1",
+        "expected": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "sequence": 1,
+          "mutation": {
+            "method": "source.delete",
+            "params": {
+              "sourceIds": [
+                "https://cleanup-fixture.example/"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 1,
+      "data": {
+        "imported": true,
+        "name": "Cleanup fixture",
+        "sourceId": "https://cleanup-fixture.example/"
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 2,
+      "data": {
+        "head": null,
+        "receipt": null
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 3,
+      "data": {
+        "ackFingerprint": "7a853062ff9975bfb9ae8ee7b9f529000fccf0dc1ea99b883fd2928c07642e03",
+        "binding": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "payloadFingerprint": "97a1939602abd59314c457147d3b109c0b5331791b16226b1bef5661d13486f8",
+          "sequence": 1
+        },
+        "data": {
+          "deleted": 1
+        },
+        "method": "source.delete",
+        "outcome": "applied"
+      }
+    },
+    {
+      "type": "result",
+      "protocolVersion": 1,
+      "requestId": 4,
+      "data": {
+        "head": {
+          "operationId": "12345678-1234-4234-8123-123456789abc/1",
+          "payloadFingerprint": "97a1939602abd59314c457147d3b109c0b5331791b16226b1bef5661d13486f8",
+          "sequence": 1
+        },
+        "receipt": {
+          "ackFingerprint": "7a853062ff9975bfb9ae8ee7b9f529000fccf0dc1ea99b883fd2928c07642e03",
+          "binding": {
+            "operationId": "12345678-1234-4234-8123-123456789abc/1",
+            "payloadFingerprint": "97a1939602abd59314c457147d3b109c0b5331791b16226b1bef5661d13486f8",
+            "sequence": 1
+          },
+          "data": {
+            "deleted": 1
+          },
+          "method": "source.delete",
+          "outcome": "applied"
+        }
+      }
+    }
+  ]
+}

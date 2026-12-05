@@ -107,6 +107,7 @@ export class SourceGateway {
 
   async submitLogin(sourceId: string, fields: Record<string, string>, action?: string,
     responseBody?: string, current?: () => boolean): Promise<SourceLoginSubmission> {
+    await this.recoverDeletedSourceCookies(current ?? ((): boolean => ReaderRuntimeOwner.isCurrent(this.runtimeOwner)));
     const params: JsonObject = { sourceId, fields };
     if (action !== undefined && action.trim().length > 0) params['action'] = action;
     if (responseBody !== undefined) params['responseBody'] = responseBody;
@@ -205,6 +206,14 @@ export class SourceGateway {
 
   originalMutationSnapshot(): RulesMutationSnapshot | undefined {
     return this.supportsOriginalSourceImport() ? RulesMutationOwner.forRuntime(this.runtimeOwner).snapshot() : undefined;
+  }
+
+  async recoverDeletedSourceCookies(current: () => boolean): Promise<void> {
+    if (!this.supportsOriginalSourceManagement()) return;
+    const owner = RulesMutationOwner.forRuntime(this.runtimeOwner);
+    if (!await owner.hasPendingCookieCleanup()) return;
+    const status = await this.recoverOriginalSource(current);
+    if (status?.blocked) throw new Error(status.message);
   }
 
   async recoverOriginalSource(current: () => boolean, retryOriginal: boolean = false,
