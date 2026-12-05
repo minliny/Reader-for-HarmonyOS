@@ -8,7 +8,7 @@ import { TYPE_READER_SESSION_COUNTDOWN, TYPE_READER_SESSION_LABEL,
 import { readerSessionCapsuleColor, readerSessionCapsuleMinimumWidth, READER_SESSION_CAPSULE_HEIGHT,
   type ReaderSessionCapsuleState, type ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 import type { UIContext } from '@ohos.arkui.UIContext';
-import { measureReaderControlText } from './ReaderControlTextMeasurement';
+import { measureReaderControlText } from './ReaderControlLayout';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';

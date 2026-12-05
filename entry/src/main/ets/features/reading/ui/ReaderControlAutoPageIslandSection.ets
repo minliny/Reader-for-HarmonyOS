@@ -15,8 +15,8 @@ import {
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
-import type { ReaderControlForm } from './ReaderControlSessionState';
-import { readerControlPlaybackSourceKind } from './ReaderControlPlaybackGeometry';
+import { readerControlPlaybackSourceKind } from './ReaderControlLayout';
+import type { ReaderControlForm } from './ReaderControlState';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import {
   readerControlAutoPageStripProgress, readerControlAutoPageStripStatus,
@@ -53,6 +53,7 @@ export struct ReaderControlAutoPageIslandSection {
   @Prop timerEditReady: boolean = false;
   @Prop actorIdValue: string = '';
   @Prop speedSliderId: string = '';
+  @Prop speedReadoutId: string = '';
 
   scroller: Scroller = new Scroller();
 
@@ -118,7 +119,7 @@ export struct ReaderControlAutoPageIslandSection {
         scheme: this.appScheme,
         frosted: this.isFrostedInner(),
         label: '翻页间隔',
-        readout: `${this.effectiveSpeed}秒`,
+        readout: `${this.effectiveSpeed} 秒`,
         readoutWidth: 44,
         value: this.effectiveSpeed,
         min: READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
@@ -126,6 +127,7 @@ export struct ReaderControlAutoPageIslandSection {
         step: 1,
         enabledInput: this.sharedInputReady,
         sliderId: this.speedSliderId,
+        readoutId: this.speedReadoutId,
         accessibleLabel: '自动翻页间隔',
         onSliderChange: (value: number, mode: SliderChangeMode): void => this.onSpeedSliderChange(value, mode),
       });
@@ -162,7 +164,7 @@ export struct ReaderControlAutoPageIslandSection {
           this.islandRows();
         }.width('100%').height('100%').justifyContent(FlexAlign.Start);
       }
-    }.id('reader-control-module-autoPage-island').width(this.availableWidth).height(this.availableHeight)
+    }.id('reader-control-module-autoPage').width(this.availableWidth).height(this.availableHeight)
       .hitTestBehavior(this.inputReady ? HitTestMode.Default : HitTestMode.None).clip(true);
   }
 

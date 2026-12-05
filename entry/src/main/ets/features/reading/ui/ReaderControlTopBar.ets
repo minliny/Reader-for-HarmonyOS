@@ -9,9 +9,13 @@ import { TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/Reader
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import {
   type ReaderControlBackdropRect, READER_CONTROL_HOME_SHORT_ACTION_HEIGHT, type ReaderControlMotionFrame,
-} from './ReaderControlMotionGeometry';
-import type { ReaderControlIntent, ReaderControlIntentResult, ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
-import type { ReaderControlSessionState } from './ReaderControlSessionState';
+} from './ReaderControlLayout';
+import type {
+  ReaderControlIntent,
+  ReaderControlIntentResult,
+  ReaderControlPanelFacts,
+  ReaderControlSessionState,
+} from './ReaderControlState';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 
 /** The mounted panel owns the @State reference. Only facts that affect native

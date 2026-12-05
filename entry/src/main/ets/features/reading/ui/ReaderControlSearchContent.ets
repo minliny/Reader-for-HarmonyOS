@@ -1,30 +1,36 @@
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
+import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import {
-  ReaderContentSearchPublication, type ReaderQuickSearchResultsState, type ReaderQuickSearchState,
+  ReaderContentSearchPublication,
+  type ReaderQuickSearchResultsState,
+  type ReaderQuickSearchState,
 } from '../presentation/ReaderContentSearchPublication';
 import { splitReaderSearchSnippet, type ReaderSearchSnippetParts } from '../presentation/ReaderSearchHighlight';
 import { ReaderContentSearchDataSource, readerContentSearchResultKey } from './ReaderContentSearchDataSource';
-import {
-  readerControlSearchResultTitle, readerControlSearchStatusText, readerControlSearchMinimumFacts,
-} from './ReaderControlDirectoryMinimum';
-import type { ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
-import type { ReaderControlModuleFacts, ReaderControlPreparedModuleProfile } from './ReaderControlMinimumMeasurement';
+import type { ReaderControlTemporaryInputKind } from './ReaderControlState';
 
 const SEARCH_ROW_HEIGHT = 68;
 let nextSearchField = 0;
 
+function searchResultTitle(row: ReadingContentSearchResult): string {
+  const title = row.chapterTitle.trim();
+  return title.length > 0 ? title : `第 ${row.chapterIndex + 1} 章`;
+}
+
+function searchStatusText(state: ReaderQuickSearchState, onlineBook: boolean): string {
+  if (state.kind === 'loading') return onlineBook ? '正在搜索已缓存章节…' : '正在搜索正文…';
+  if (state.kind === 'error') return state.message.length > 0 ? state.message : '搜索失败，请重试';
+  if (state.kind === 'empty') return onlineBook ? '已缓存章节中未找到匹配内容' : '未找到匹配内容';
+  return onlineBook ? '输入关键词搜索已缓存正文' : '输入关键词搜索正文内容';
+}
+
 @Component
 export struct ReaderControlSearchContent {
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
-  @Prop minimumKey: string = '';
-  @Prop @Watch('publishMinimum') minimumIdentity: string = '';
-  @Prop preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
-  @Prop preparedMinimumRequired: boolean = false;
   @Prop motionProgress: number = 0;
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
@@ -32,14 +38,13 @@ export struct ReaderControlSearchContent {
   @Prop quickContentHeight: number = 190;
   @Prop @Watch('inputChanged') interactionEnabled: boolean = true;
   @Prop @Watch('dismissEditor') dismissTemporaryRevision: number = 0;
-  @Prop @Watch('publishMinimum') query: string = '';
-  @Prop @Watch('publishMinimum') onlineBook: boolean = false;
+  @Prop query: string = '';
+  @Prop onlineBook: boolean = false;
   @Prop @Watch('observePublication') searchRevision: number = 0;
   editingHost?: ReaderEditingVisibility;
   inputCurrent?: () => boolean;
   editorInputCurrent?: () => boolean;
   searchPublication: ReaderContentSearchPublication = new ReaderContentSearchPublication();
-  onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts) => void = (_identity: string, _facts: ReaderControlModuleFacts): void => {};
   onTemporaryLayerChange: (active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void =
     (_active: boolean, _kind?: ReaderControlTemporaryInputKind, _endEditing?: () => void | Promise<void>): void => {};
   onBack: () => void = (): void => {};
@@ -47,12 +52,10 @@ export struct ReaderControlSearchContent {
   onSearch: () => void = (): void => {};
   onLoadMore: () => void = (): void => {};
   onNeedMore: () => void = (): void => {};
-  onResultListPublished?: (scope: number, count: number) => void;
   onSelectResult: (row: ReadingContentSearchResult, scope: number, ordinal: number) => void =
     (_row: ReadingContentSearchResult, _scope: number, _ordinal: number): void => {};
   @State private resultScope: number = 0;
   private visit: number = 0;
-  private boundIdentity: string = '';
   private mounted: boolean = false;
   private editing: boolean = false;
   private listMounted: boolean = false;
@@ -73,8 +76,8 @@ export struct ReaderControlSearchContent {
   aboutToDisappear(): void {
     this.dismissEditor();
     this.recordAnchor();
+    this.listMounted = false;
     this.searchPublication.detachResultScroll(this.visit);
-    this.boundIdentity = '';
     this.mounted = false;
   }
 
@@ -86,13 +89,11 @@ export struct ReaderControlSearchContent {
   }
 
   private actionable(): boolean {
-    return this.mounted && this.interactionEnabled && (this.inputCurrent?.() ?? true) &&
-      (!this.preparedMinimumRequired || this.preparedMinimum?.ownerCurrent?.() === true);
+    return this.mounted && this.interactionEnabled && (this.inputCurrent?.() ?? true);
   }
 
   private editorCurrent(): boolean {
-    return this.mounted && (this.editorInputCurrent?.() ?? this.actionable()) &&
-      (!this.preparedMinimumRequired || this.preparedMinimum?.ownerCurrent?.() === true);
+    return this.mounted && (this.editorInputCurrent?.() ?? this.actionable());
   }
 
   private inputChanged(): void {
@@ -129,29 +130,26 @@ export struct ReaderControlSearchContent {
       this.source.publish(state.keyword, state.results);
       if (resetScroll && this.listMounted) {
         const anchor = Math.floor(this.searchPublication.resultScrollAnchor(this.visit, scope));
-        this.scroller.scrollToIndex(anchor, false);
+        try {
+          this.scroller.scrollToIndex(anchor, false);
+        } catch (_error) {
+          // Guard against List scroller detachment during rapid scope reset.
+        }
       }
-      this.onResultListPublished?.(scope, state.results.length);
     } else {
       this.retainedFailure = false;
       this.source.publish('', []);
     }
-    this.publishMinimum();
-  }
-
-  private publishMinimum(): void {
-    if (!this.mounted) return;
-    const identity = this.minimumIdentity;
-    this.boundIdentity = identity;
-    if (identity.length === 0) return;
-    const facts = readerControlSearchMinimumFacts({ query: this.query, state: this.state(),
-      onlineBook: this.onlineBook, resultScope: this.resultScope, retainedLoadMoreFailure: this.retainedFailure });
-    this.onMinimumFactsChanged(identity, { module: 'search', search: facts });
   }
 
   private recordAnchor(): void {
-    const offset = this.scroller.currentOffset()?.yOffset ?? 0;
-    this.searchPublication.rememberResultScroll(this.visit, this.resultScope, offset / SEARCH_ROW_HEIGHT);
+    if (!this.listMounted) return;
+    try {
+      const offset = this.scroller.currentOffset()?.yOffset ?? 0;
+      this.searchPublication.rememberResultScroll(this.visit, this.resultScope, offset / SEARCH_ROW_HEIGHT);
+    } catch (_error) {
+      // List may tear down before onScrollStop / aboutToDisappear completes.
+    }
   }
 
   private canSubmit(): boolean {
@@ -198,17 +196,18 @@ export struct ReaderControlSearchContent {
     ListItem() {
       Button({ type: ButtonType.Normal, stateEffect: true }) {
         Column({ space: 4 }) {
-          Text(readerControlSearchResultTitle(row)).fontSize(15).fontWeight(FontWeight.Medium).maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+          Text(searchResultTitle(row)).fontSize(15).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
           Text() {
-            Span(this.snippet(row).prefix)
+            Span(this.snippet(row).prefix).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
             Span(this.snippet(row).match).fontWeight(FontWeight.Bold).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-            Span(this.snippet(row).suffix)
+            Span(this.snippet(row).suffix).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
           }.fontSize(13).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
       }.id(`reader-control-search-result:${scope}:${index}`).width('100%').height(SEARCH_ROW_HEIGHT)
         .backgroundColor(Color.Transparent).padding({ left: 8, right: 8 })
-        .accessibilityText(`${readerControlSearchResultTitle(row)}，搜索结果`).enabled(this.actionable())
+        .accessibilityText(`${searchResultTitle(row)}，搜索结果`).enabled(this.actionable())
         .onClick((): void => this.select(row, index, scope))
     }
   }
@@ -217,7 +216,10 @@ export struct ReaderControlSearchContent {
   private SearchBar() {
     Row({ space: 6 }) {
       if (this.motionProgress === 0) {
-        Button('返回').enabled(this.actionable()).onClick((): void => { if (this.actionable()) this.onBack(); })
+        Button('返回').enabled(this.actionable())
+          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+          .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+          .onClick((): void => { if (this.actionable()) this.onBack(); })
       }
       ReaderFormField({
         editingHost: this.editingHost, specId: 'reader-content-search', scheme: this.appScheme,
@@ -230,9 +232,13 @@ export struct ReaderControlSearchContent {
       }).layoutWeight(1).id('reader-control-search-field')
       if (this.query.length > 0) {
         Button('×').accessibilityText('清空正文搜索').enabled(this.editorCurrent())
+          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+          .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
           .onClick((): void => { if (this.editorCurrent()) this.onQueryChange(''); })
       }
       Button('搜索').id('reader-control-search-submit').accessibilityText('搜索正文')
+        .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+        .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
         .enabled(this.canSubmit()).onClick((): void => this.submit())
     }.width('100%')
   }
@@ -252,14 +258,17 @@ export struct ReaderControlSearchContent {
           .onScrollStop((): void => this.recordAnchor())
         if (this.retainedFailure) {
           Row({ space: 8 }) {
-            Text(this.results()?.paginationRetired === true ? '需重新搜索才能加载更多' : '后续结果加载失败').layoutWeight(1)
+            Text(this.results()?.paginationRetired === true ? '需重新搜索才能加载更多' : '后续结果加载失败')
+              .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).layoutWeight(1)
             Button(this.results()?.continuationRetryable === true ? '重试' : '重新搜索')
+              .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+              .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
               .enabled(this.actionable() && this.results()?.loadingMore !== true)
               .onClick((): void => this.actOnContinuation(this.resultScope, true))
           }.width('100%')
         }
       } else {
-        Text(readerControlSearchStatusText(this.state(), this.onlineBook)).fontSize(14)
+        Text(searchStatusText(this.state(), this.onlineBook)).fontSize(14)
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
       }
       if (this.results()?.cacheScope !== undefined) {

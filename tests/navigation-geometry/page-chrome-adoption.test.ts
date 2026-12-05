@@ -386,7 +386,7 @@ test('Batch B: UI Text lineHeight uses explicit units (fp/vp) and Text.maxLines 
 });
 
 test('Batch C: structural ArkTS hygiene, dead backdrop removal, and remaining Safe-Top threading', () => {
-  const controlPanel = readEts('features/reading/ui/ReaderControlPanel.ets');
+  const controlPanel = readEts('features/reading/ui/ReaderControlPanelHost.ets');
   assert.equal(/\bpanelFrame!/.test(controlPanel), false, 'ReaderControlPanel must not use definite assignment assertion !');
 
   const controlDirectoryHost = readEts('features/reading/ui/ReaderControlDirectoryHost.ets');
@@ -442,7 +442,7 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
 
 
   for (const [rel, retiredHex] of [
-    ['features/reading/ui/ReaderControlPanel.ets', ['#FF222824', '#FFF7F4EE', '#2EFFFFFF', '#E6FFFFFF', '#24FFFFFF', '#161E2421']],
+    ['features/reading/ui/ReaderControlPanelHost.ets', ['#FF222824', '#FFF7F4EE', '#2EFFFFFF', '#E6FFFFFF', '#24FFFFFF', '#161E2421']],
     ['features/source/ui/SourceJourneySurface.ets', ['#3FA374', '#247551', '#98BA52', '#7C9C35', '#E0655B', '#C24136', '#E09F46', '#C97A22']],
   ] as const) {
     const src = readEts(rel);

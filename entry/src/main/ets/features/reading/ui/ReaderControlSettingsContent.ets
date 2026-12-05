@@ -6,8 +6,7 @@ import {
   type ReaderPageTurnStyle, type ReaderScreenDirection, type ReaderScreenTimeout, type ReaderSettingsSnapshot,
   type ReaderSettingsToggleKey, type ReaderWidePageLayout,
 } from '../../../common/reading/ReaderSettingsState';
-import { readerControlSettingsMinimumFacts, readerControlSettingsOptionLabel,
-  type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
+import { readerControlSettingsOptionLabel } from './ReaderControlTtsFormatting';
 
 const DIRECTIONS: ReaderScreenDirection[] = ['system', 'portrait', 'landscape'];
 const TRANSITIONS: ReaderPageTurnStyle[] = ['cover', 'slide', 'simulation', 'scroll', 'none'];
@@ -34,15 +33,12 @@ export struct ReaderControlSettingsContent {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop availableHeight: number = 190;
   @Prop interactionEnabled: boolean = true;
-  @Prop @Watch('bindMinimum') minimumIdentity: string = '';
   @Prop snapshot: ReaderSettingsSnapshot = createDefaultReaderSettingsSnapshot();
   @Prop widePageLayoutAvailable: boolean = false;
   @Prop widePageLayout: ReaderWidePageLayout = 'spread';
   @Prop pageTurnSimulationAvailable: boolean = true;
   @Prop justifyText: boolean = true;
   inputCurrent?: () => boolean;
-  onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts) => void =
-    (_identity: string, _facts: ReaderControlModuleFacts): void => {};
   onScreenDirectionChange: (direction: ReaderScreenDirection) => void = (_direction: ReaderScreenDirection): void => {};
   onPageTurnStyleChange: (style: ReaderPageTurnStyle) => void = (_style: ReaderPageTurnStyle): void => {};
   onScreenTimeoutChange: (timeout: ReaderScreenTimeout) => void = (_timeout: ReaderScreenTimeout): void => {};
@@ -50,13 +46,6 @@ export struct ReaderControlSettingsContent {
     (_key: ReaderSettingsToggleKey, _value: boolean): void => {};
   onWidePageLayoutChange: (value: ReaderWidePageLayout) => void = (_value: ReaderWidePageLayout): void => {};
   onJustifyTextChange: (value: boolean) => void = (_value: boolean): void => {};
-  aboutToAppear(): void { this.bindMinimum(); }
-
-  private bindMinimum(): void {
-    if (this.minimumIdentity.length > 0) {
-      this.onMinimumFactsChanged(this.minimumIdentity, { module: 'settings', settings: readerControlSettingsMinimumFacts() });
-    }
-  }
 
   private actionable(): boolean { return this.interactionEnabled && (this.inputCurrent?.() ?? true); }
 
@@ -82,7 +71,7 @@ export struct ReaderControlSettingsContent {
   @Builder
   private Switch(option: SettingsSwitch) {
     Row({ space: 8 }) {
-      Text(option.label).fontSize(14).layoutWeight(1)
+      Text(option.label).fontSize(14).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).layoutWeight(1)
       ReaderToggle({
         value: option.key === 'justifyText' ? this.justifyText : this.snapshot[option.key],
         accessibilityLabel: option.label,

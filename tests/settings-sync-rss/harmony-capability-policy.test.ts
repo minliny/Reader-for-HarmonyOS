@@ -322,13 +322,13 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
 
   const bottomSheet = readFileSync(join(etsRoot, 'ui/surfaces/ReaderBottomSheet.ets'), 'utf8');
   assert.match(bottomSheet, /\.renderGroup\([^;]*frosted/);
-  const controlPanel = readFileSync(join(etsRoot, 'features/reading/ui/ReaderControlPanel.ets'), 'utf8');
+  const controlPanel = readFileSync(join(etsRoot, 'features/reading/ui/ReaderControlPanelHost.ets'), 'utf8');
   assert.match(controlPanel, /\.renderGroup\([^;]*frosted/);
   const controlTopBar = readFileSync(join(etsRoot, 'features/reading/ui/ReaderControlTopBar.ets'), 'utf8');
   assert.match(controlTopBar, /\.renderGroup\([^;]*frosted/);
 
   for (const rel of [
-    'features/reading/ui/ReaderControlPanel.ets',
+    'features/reading/ui/ReaderControlPanelHost.ets',
     'features/reading/ui/ReaderSessionCapsule.ets',
     'ui/surfaces/ReaderBottomSheet.ets',
     'ui/surfaces/ReaderBoundedSurface.ets',

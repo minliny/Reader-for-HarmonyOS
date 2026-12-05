@@ -535,7 +535,12 @@ export struct ReaderDirectoryNavigationSurface {
   private onPrefixReveal(): void {
     if (!this.mounted || this.view === undefined || this.prefixRevealRevision <= 0) return;
     this.initialPositionPending = false;
-    this.scroller?.scrollEdge(Edge.Top);
+    if (!this.layoutReady) return;
+    try {
+      this.scroller?.scrollEdge(Edge.Top);
+    } catch (_error) {
+      // Scroller may be detached while prefix reveal updates.
+    }
   }
 
   private observeDirectoryViewport(area: Area): void {

@@ -1,5 +1,4 @@
 import { PathShape } from '@ohos.arkui.shape';
-import { ReaderControlMotionPathCache, readerControlMotionClipPath } from './ReaderControlMotionGeometry';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
@@ -12,7 +11,7 @@ import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferen
 import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import { ReaderControlAutoPageContent } from './ReaderControlAutoPageContent';
-import type { ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
+import type { ReaderControlLaunchSource } from './ReaderControlState';
 import { ReaderControlTtsContent } from './ReaderControlTtsContent';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
@@ -59,10 +58,6 @@ function ReaderSessionLaunchSharpSource($$: ReaderSessionLaunchSharpSourceInput)
     if ($$.source.kind === 'quickAutoPage' || $$.source.kind === 'fullAutoPagePlayback') {
       ReaderControlAutoPageContent({
         fixedIsland: true,
-        sourceMinimum: $$.source.minimum,
-        sourceMinimumIdentity: $$.source.minimum?.identity ?? '',
-        sourceMinimumKey: $$.source.minimum?.key ?? '',
-        sourceMinimumMetricsRevision: $$.source.minimum?.metricsRevision ?? -1,
         sourceOnly: $$.source.kind === 'quickAutoPage' ? 'quick' : 'full',
         form: $$.source.kind === 'quickAutoPage' ? 'quick' : 'full',
         motionProgress: $$.source.motionProgress, availableWidth: $$.source.width,
@@ -75,10 +70,6 @@ function ReaderSessionLaunchSharpSource($$: ReaderSessionLaunchSharpSourceInput)
     } else {
       ReaderControlTtsContent({
         fixedIsland: true,
-        sourceMinimum: $$.source.minimum,
-        sourceMinimumIdentity: $$.source.minimum?.identity ?? '',
-        sourceMinimumKey: $$.source.minimum?.key ?? '',
-        sourceMinimumMetricsRevision: $$.source.minimum?.metricsRevision ?? -1,
         sourceOnly: $$.source.kind === 'quickTts' ? 'quick' : 'full',
         reduceMotion: $$.reduceMotion,
         form: $$.source.kind === 'quickTts' ? 'quick' : 'full',
@@ -129,8 +120,8 @@ export struct ReaderSessionLaunchStage {
   private cachedCapsuleFrameKey: string = '';
   private cachedCapsuleFrameModifier: ReaderSessionCapsuleFrame | undefined = undefined;
 
-  private sourceClipCache: ReaderControlMotionPathCache<PathShape> = new ReaderControlMotionPathCache<PathShape>(
-    (path: string): PathShape => new PathShape().commands(path));
+  private cachedSourceClipKey: string = '';
+  private cachedSourceClipShape: PathShape = new PathShape().commands('M 0 0 H 0 V 0 H 0 Z');
 
   private capsuleFrameModifier(): ReaderSessionCapsuleFrame {
     const pressed = this.interactionEnabled && this.sample.pauseOpacity > 0 && this.pressPointer >= 0;
@@ -157,11 +148,16 @@ export struct ReaderSessionLaunchStage {
   private sourceClip(): PathShape {
     const s = this.sample;
     const density = this.getUIContext().vp2px(1);
-    return this.sourceClipCache.sample('source', [s.proxyWidth, s.proxyHeight, s.sourceClipLeft,
-      s.sourceClipTop, s.sourceClipRightInset, s.sourceClipBottomInset, density], (): string =>
-      readerControlMotionClipPath([{ x: s.sourceClipLeft, y: s.sourceClipTop,
-        width: Math.max(0, s.proxyWidth - s.sourceClipLeft - s.sourceClipRightInset),
-        height: Math.max(0, s.proxyHeight - s.sourceClipTop - s.sourceClipBottomInset) }], density));
+    const left = Math.round(s.sourceClipLeft * density * 100) / 100;
+    const top = Math.round(s.sourceClipTop * density * 100) / 100;
+    const width = Math.max(0, Math.round(Math.max(0, s.proxyWidth - s.sourceClipLeft - s.sourceClipRightInset) * density * 100) / 100);
+    const height = Math.max(0, Math.round(Math.max(0, s.proxyHeight - s.sourceClipTop - s.sourceClipBottomInset) * density * 100) / 100);
+    const key = `${left}:${top}:${width}:${height}`;
+    if (key !== this.cachedSourceClipKey) {
+      this.cachedSourceClipKey = key;
+      this.cachedSourceClipShape = new PathShape().commands(`M ${left} ${top} h ${width} v ${height} h ${-width} Z`);
+    }
+    return this.cachedSourceClipShape;
   }
 
   private sourceClipInsets(): ReaderLaunchSourceClip | undefined {

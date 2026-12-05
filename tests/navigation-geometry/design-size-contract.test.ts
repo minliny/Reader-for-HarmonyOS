@@ -13,7 +13,7 @@ import {
 import {
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT, ReaderControlGeometry,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import { readerStandardPageContentFrame } from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
 import { ReaderWindowMetricsSnapshot } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { SOURCE_SWITCH_VISUAL } from '../../entry/src/main/ets/ui/patterns/SourceSwitchVisual.ts';

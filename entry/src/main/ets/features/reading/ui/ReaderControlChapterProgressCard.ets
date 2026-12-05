@@ -12,7 +12,7 @@ import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
   READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_STEP,
-} from './ReaderControlMotionGeometry';
+} from './ReaderControlLayout';
 
 /** The existing Home card surface. The panel provides measured extents, owns
  * press/preview state, and binds actions to the current control session. */

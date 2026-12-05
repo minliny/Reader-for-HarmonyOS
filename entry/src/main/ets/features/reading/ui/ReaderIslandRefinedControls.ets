@@ -248,6 +248,7 @@ export struct ReaderIslandTealSliderRow {
   @Prop step: number = 1;
   @Prop enabledInput: boolean = true;
   @Prop sliderId: string = '';
+  @Prop readoutId: string = '';
   @Prop accessibleLabel: string = '';
   onSliderChange: (value: number, mode: SliderChangeMode) => void = (_value: number, _mode: SliderChangeMode): void => {};
 
@@ -308,6 +309,7 @@ export struct ReaderIslandTealSliderRow {
         .onChange((value: number, mode: SliderChangeMode): void => this.onSliderChange(value, mode));
 
       Text(this.readout)
+        .id(this.readoutId)
         .width(this.readoutWidth)
         .textAlign(TextAlign.End)
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
@@ -422,85 +424,5 @@ export struct ReaderIslandTimerMoreRow {
         readerAppColor('TOK_READ_STRIP', this.scheme))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
       .alignItems(VerticalAlign.Center);
-  }
-}
-
-/**
- * Unified 32vp pill stepper: `A- | 18px | A+` or `− | 1.8 | +`.
- */
-@Component
-export struct ReaderIslandCapsuleStepper {
-  @Prop scheme: string = 'day';
-  @Prop valueLabel: string = '';
-  @Prop minusLabel: string = '−';
-  @Prop plusLabel: string = '+';
-  @Prop minusAvailable: boolean = true;
-  @Prop plusAvailable: boolean = true;
-  @Prop enabledInput: boolean = true;
-  @Prop reduceMotion: boolean = false;
-  @Prop minusId: string = '';
-  @Prop valueId: string = '';
-  @Prop plusId: string = '';
-  @Prop minusAccessibleLabel: string = '减少';
-  @Prop plusAccessibleLabel: string = '增加';
-  onMinus: () => void = (): void => {};
-  onPlus: () => void = (): void => {};
-
-  @State private pressedKey: string = '';
-  private pressedPointer: number = -1;
-
-  aboutToDisappear(): void {
-    this.pressedKey = '';
-    this.pressedPointer = -1;
-  }
-
-  private observeTouch(event: TouchEvent, key: string, ready: boolean): void {
-    if (this.pressedKey.length > 0 && this.pressedKey !== key) return;
-    const next = readerPressPointer(event, this.pressedPointer, ready);
-    if (next === this.pressedPointer) return;
-    this.pressedPointer = next;
-    this.pressedKey = next < 0 ? '' : key;
-  }
-
-  @Builder
-  private step(plus: boolean) {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Stack({ alignContent: Alignment.Center }) {
-        Text(plus ? this.plusLabel : this.minusLabel).fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-          .fontWeight(FontWeight.Medium).fontSize(12).lineHeight('16fp')
-          .fontColor(readerAppColor(this.available(plus) ? 'TOK_READ_INK' : 'TOK_READ_UNREAD', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-      }.width(32).height(32).scale(readerPressScale(this.pressedKey === (plus ? 'plus' : 'minus'), this.reduceMotion))
-        .opacity((this.available(plus) ? 1 : 0.4) * readerPressOpacity(this.pressedKey === (plus ? 'plus' : 'minus'), this.reduceMotion));
-    }.id(plus ? this.plusId : this.minusId).width(32).height(32).padding(0).backgroundColor(Color.Transparent)
-      .responseRegion({ x: -6, y: -6, width: 44, height: 44 }).enabled(this.enabledInput && this.available(plus))
-      .accessibilityText(plus ? this.plusAccessibleLabel : this.minusAccessibleLabel)
-      .onTouch((event: TouchEvent): void => this.observeTouch(event, plus ? 'plus' : 'minus', this.enabledInput && this.available(plus)))
-      .onClick((): void => {
-        if (!this.enabledInput || !this.available(plus)) return;
-        if (plus) this.onPlus(); else this.onMinus();
-      });
-  }
-
-  private available(plus: boolean): boolean { return plus ? this.plusAvailable : this.minusAvailable; }
-
-  @Builder
-  private separator() {
-    Row().width(0.5).height(16).backgroundColor(readerAppColor('TOK_LINE', this.scheme)).accessibilityLevel('no');
-  }
-
-  build() {
-    Row({ space: 0 }) {
-      this.step(false);
-      this.separator();
-      Text(this.valueLabel).id(this.valueId).constraintSize({ minWidth: 48 }).padding({ left: 6, right: 6 })
-        .textAlign(TextAlign.Center).fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontWeight(FontWeight.Bold)
-        .fontSize(11.5).lineHeight('16fp').fontFeature('"tnum" 1').fontColor(readerAppColor('TOK_READ_INK', this.scheme))
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-      this.separator();
-      this.step(true);
-    }.height(32).borderRadius(16).backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.scheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-      .alignItems(VerticalAlign.Center).clip(true);
   }
 }
