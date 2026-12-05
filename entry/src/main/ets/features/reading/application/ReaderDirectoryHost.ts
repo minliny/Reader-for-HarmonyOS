@@ -3,8 +3,8 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { CommitReadbackPhase } from '../../../app/ReaderOperationFacts';
-import { LocalReadingFlowGateway, type LocalReadingTocEntry,
-  type LocalReadingPositionBookmarkInput } from './LocalReadingFlowGateway';
+import type { LocalReadingPositionBookmarkInput, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import { ReadingBookmarkGateway } from './ReadingBookmarkGateway';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import { loadReaderControlBookmarkProjection } from '../presentation/ReaderControlBookmarkLoad';
 
@@ -46,7 +46,7 @@ export interface ReaderDirectoryBinding {
 }
 
 export interface ReaderDirectoryDependencies {
-  gateway: LocalReadingFlowGateway;
+  gateway: ReadingBookmarkGateway;
   ownsRuntime: () => boolean;
   deliveryFailed?: (error: Error) => void;
 }
@@ -69,7 +69,7 @@ export class ReaderDirectoryHost {
       if (intents !== undefined) host.dependencies.gateway.installBookmarkAuthority(intents);
       return host;
     }
-    host = new ReaderDirectoryHost({ gateway: new LocalReadingFlowGateway(runtime, intents), ownsRuntime, deliveryFailed });
+    host = new ReaderDirectoryHost({ gateway: new ReadingBookmarkGateway(runtime, intents), ownsRuntime, deliveryFailed });
     ReaderDirectoryHost.retainedHosts.set(runtime, host);
     return host;
   }

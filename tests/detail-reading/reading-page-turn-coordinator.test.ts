@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { LocalReadingProgress } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
+import type { LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { ReaderPreparedPageSettlement } from '../../entry/src/main/ets/features/reading/application/ReaderPreparedPageSettlement.ts';
 import {
   ReadingPageTurnCoordinator, type ReaderPageTurnNativeEvidence, type ReaderPreparedNeighbourIdentity,

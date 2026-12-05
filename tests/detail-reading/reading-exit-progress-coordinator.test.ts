@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BookRequestNotDispatchedError } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
-import { ReadingExitProgressCoordinator, type ReadingContinuousProgressHost, type ReadingExitHost,
+import { ReadingExitProgressCoordinator, ReaderProgressProducerHost,
+  type ReadingContinuousProgressHost, type ReadingExitHost,
   type ReadingExitProgressGateway, type ReadingExitProgressSample,
-  type ReadingVisibleProgressHost } from '../../entry/src/main/ets/features/reading/application/ReadingExitProgressCoordinator.ts';
+  type ReadingVisibleProgressHost, type ReaderProgressProducerGateway } from '../../entry/src/main/ets/features/reading/application/ReadingProgressCoordinator.ts';
 import { createCoreReadingLayout } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
-import { ReaderProgressProducerHost, type ReaderProgressProducerGateway } from '../../entry/src/main/ets/features/reading/application/ReaderProgressProducerHost.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
-import type { LocalReadingAnchor, LocalReadingProgress } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
+import type { LocalReadingAnchor, LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 
 const identity = { sourceId: 'source', bookId: 'book' };
 const chapter: ReadingSessionChapter = { ...identity, chapterIndex: 4, chapterTitle: 'Four', chapterUrl: undefined,

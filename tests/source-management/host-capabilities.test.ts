@@ -21,7 +21,7 @@ test('Legado source action intents route through the transient feedback host sea
   assert.match(hostRegistry, /router\.register\('source\.action'/);
   assert.match(hostRegistry, /publishReaderTransientFeedbackFromHost/);
   assert.match(hostRegistry, /publishReaderSourceActionFromHost/);
-  const readingEntryHost = readFileSync(new URL('../../entry/src/main/ets/features/reading/application/ReadingEntryHost.ts', import.meta.url), 'utf8');
+  const readingEntryHost = readFileSync(new URL('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts', import.meta.url), 'utf8');
   assert.match(readingEntryHost, /handleSourceAction/);
   assert.match(readingEntryHost, /refreshInBackground/);
   const discover = readFileSync(new URL('../../entry/src/main/ets/features/discover/application/DiscoverOrchestrator.ets', import.meta.url), 'utf8');

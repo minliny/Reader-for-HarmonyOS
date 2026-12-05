@@ -10,7 +10,7 @@ import type {
 } from '../../features/search/presentation/LibrarySearchPresentation';
 import type { SearchHost, SearchWriteLease } from '../../features/search/application/SearchHost';
 import type { SearchBook } from '../../features/search/application/SearchGateway';
-import type { RemoteReadingEntryInput } from '../../features/reading/application/ReadingEntryHost';
+import type { RemoteReadingEntryInput } from '../../common/reading/ReadingFlowTypes';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { ReaderLibraryAcquisitionBinding } from './ReaderLibraryAcquisitionBinding';
 import type { ReaderReadingEntryActions } from './ReaderReadingEntryActions';

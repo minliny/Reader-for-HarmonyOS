@@ -181,6 +181,58 @@ export async function reconcileStoredReadingProgress(gateway: StoredReadingProgr
   return result.kind === 'verified' && result.progress?.bookId === bookId ? result.progress : undefined;
 }
 
+export interface StoredProgressMatchTarget {
+  readonly chapterIndex: number;
+  readonly chapterOffset: number;
+  readonly bodyVersion?: string;
+  readonly processingVersion?: string;
+}
+
+export interface StoredProgressMatchOrigin extends StoredProgressMatchTarget {
+  readonly updatedAt: number;
+  readonly locationRevision?: string;
+}
+
+export interface StoredProgressReconciliationMatch {
+  readonly kind: 'obsolete' | 'unavailable' | 'target' | 'origin' | 'foreign';
+  readonly stored?: LocalReadingProgress;
+}
+
+function matchesStoredProgressAnchor(
+  stored: LocalReadingProgress,
+  anchor: StoredProgressMatchTarget,
+  strictVersions: boolean,
+): boolean {
+  if (stored.chapterIndex !== anchor.chapterIndex || stored.chapterOffset !== anchor.chapterOffset) return false;
+  if (strictVersions) {
+    return stored.bodyVersion === anchor.bodyVersion && stored.processingVersion === anchor.processingVersion;
+  }
+  return (anchor.bodyVersion === undefined || stored.bodyVersion === anchor.bodyVersion) &&
+    (anchor.processingVersion === undefined || stored.processingVersion === anchor.processingVersion);
+}
+
+/** Reconcile an interrupted write against target, origin, or foreign durable state. */
+export async function reconcileStoredProgressMatch(
+  gateway: StoredReadingProgressGateway,
+  bookId: string,
+  target: StoredProgressMatchTarget,
+  origin: StoredProgressMatchOrigin | undefined,
+  isCurrent: () => boolean,
+  strictVersions: boolean = true,
+): Promise<StoredProgressReconciliationMatch> {
+  const stored = await reconcileStoredReadingProgress(gateway, bookId, isCurrent);
+  if (!isCurrent()) return { kind: 'obsolete' };
+  if (stored === undefined) return { kind: 'unavailable' };
+  if (matchesStoredProgressAnchor(stored, target, strictVersions)) return { kind: 'target', stored };
+  const originMatches = origin !== undefined &&
+    stored.chapterIndex === origin.chapterIndex &&
+    stored.chapterOffset === origin.chapterOffset &&
+    stored.updatedAt === origin.updatedAt &&
+    stored.locationRevision === origin.locationRevision &&
+    (!strictVersions || matchesStoredProgressAnchor(stored, origin, true));
+  return { kind: originMatches ? 'origin' : 'foreign', stored };
+}
+
 function displayCanShowStored(anchor: ReaderControlSelectionDisplayAnchor | undefined,
   progress: ReaderControlSelectionStoredProgress): boolean {
   if (anchor === undefined || anchor.chapterIndex !== progress.chapterIndex) return false;

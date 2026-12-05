@@ -1,7 +1,7 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { RemoteReadingSession } from '../application/RemoteReadingFlowGateway';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingEntryPresentation } from './ReadingEntryPresentation';
 import { sameRemoteSessionEvidence } from '../application/RemoteReadingEvidence';
 import { ReadingPrefetchHost, type ReadingPrefetchActivity, type ReadingPrefetchLease } from '../application/ReadingPrefetchHost';

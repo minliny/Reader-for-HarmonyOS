@@ -2,18 +2,37 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
+const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop });';
+
 const portModules = new Map<string, string>([
+  ['@kit.ArkData', 'export const uniformTypeDescriptor = { getUniformDataTypeByFilenameExtension: () => "" };'],
   ['@kit.ImageKit', 'export const image = {};'],
   ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
   ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
-  ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}'],
+  ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}\nexport function isReaderCoreTransactionPendingError() { return false; }'],
+  ['@kit.ArkTS', `export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`],
+  ['@ohos.util', `export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`],
 ]);
 
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith('/SourceService') || specifier.endsWith('/SourceService.ts')) {
+      return { url: `data:text/javascript,${encodeURIComponent('export class SourceGateway {}')}`, shortCircuit: true };
+    }
+    if (specifier.endsWith('/BookshelfFlowService') || specifier.endsWith('/BookshelfFlowService.ts')) {
+      return { url: `data:text/javascript,${encodeURIComponent('export class BookshelfFlowGateway {}')}`, shortCircuit: true };
+    }
+    if (specifier.endsWith('/ReaderRuntimeOwner') || specifier.endsWith('/ReaderRuntimeOwner.ts')) {
+      return { url: `data:text/javascript,${encodeURIComponent('export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }')}`, shortCircuit: true };
+    }
     const port = portModules.get(specifier);
-    return port === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
+    if (port !== undefined) {
+      return { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
+    }
+    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) {
+      return { url: `data:text/javascript,${encodeURIComponent(`${noopProxy} export default noop;`)}`, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
   },
 });
 
@@ -28,7 +47,7 @@ const { RemoteReadingSourceError } =
 const { readReadingEntrySnapshot } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts');
 const { loadInitialReading } =
-  await import('../../entry/src/main/ets/features/reading/application/ReadingInitialChapter.ts');
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
 const { BookAcquisitionCoordinator } =
   await import('../../entry/src/main/ets/features/reading/application/BookAcquisitionCoordinator.ts');
 hooks.deregister();
@@ -88,52 +107,62 @@ test('readReadingEntrySnapshot unwraps CACHE_DERIVED_CORRUPT and ReadingInitialC
   const events: string[] = [];
   const toc = { bookId: 'book', entries: [{ index: 0, title: '第一章', downloadState: 'cached' as const }] };
   await loadInitialReading(12, {
-    selectionToken: () => 4,
-    isSelectionActive: (l, s) => l === 12 && s === 4,
-    ensureSession: async () => {},
-    hasFailed: () => false,
-    startTrace: () => {},
-    trace: () => {},
-    loadAppearance: async () => {},
-    loadSettings: async () => {},
-    bookId: () => 'book',
-    isLocal: () => true,
-    sourceSwitchRequested: () => false,
-    hasPendingSourceSwitch: () => false,
-    remoteSession: () => undefined,
-    paragraphBoundaryMode: () => 'lineSeparated',
-    preparedEntry: () => undefined,
-    discardPreparedEntry: () => {},
-    retirePreparedSession: () => {},
-    waitForContentIdle: async () => {},
-    clearChapterWindow: () => {},
-    loadToc: async () => { events.push('toc'); return toc; },
-    admitFullToc: () => {},
-    admitSnapshotToc: () => true,
-    configureChapterWindow: () => {},
-    readableToc: () => toc.entries,
-    selection: () => ({ chapterIndex: undefined, bookmark: undefined }),
-    positionContext: () => undefined,
-    requireKnownChapter: (i) => i ?? 0,
-    restoreProgress: () => {},
-    openInitialChapter: async () => { events.push('open'); },
-    fail: (error) => assert.fail(`should not fail: ${error.message}`),
-    activeGateway: () => ({
+    selection: {
+      token: () => 4,
+      isActive: (l, s) => l === 12 && s === 4,
+      hasFailed: () => false,
+      target: () => ({ chapterIndex: undefined, bookmark: undefined }),
+      positionContext: () => undefined,
+    },
+    session: {
+      bookId: () => 'book',
+      isLocal: () => true,
+      sourceSwitchRequested: () => false,
       hasPendingSourceSwitch: () => false,
-      pendingPresentedProgress: () => pending,
-      awaitPresentedProgressPersistence: async () => {
-        const snapshot = pending?.progress;
-        pending = undefined;
-        events.push('settled');
-        return snapshot;
-      },
-      async loadProgress() { return { kind: 'missing' as const }; },
-      async loadEntrySnapshot() {
-        calls += 1;
-        if (calls === 1) return undefined;
-        throw new RemoteReadingGatewayError('cacheDerivedCorrupt', 'retry derived corrupt', 'chapter.content');
-      },
-    }),
+      remoteSession: () => undefined,
+      activeGateway: () => ({
+        hasPendingSourceSwitch: () => false,
+        pendingPresentedProgress: () => pending,
+        awaitPresentedProgressPersistence: async () => {
+          const snapshot = pending?.progress;
+          pending = undefined;
+          events.push('settled');
+          return snapshot;
+        },
+        async loadProgress() { return { kind: 'missing' as const }; },
+        async loadEntrySnapshot() {
+          calls += 1;
+          if (calls === 1) return undefined;
+          throw new RemoteReadingGatewayError('cacheDerivedCorrupt', 'retry derived corrupt', 'chapter.content');
+        },
+      }),
+      ensureSession: async () => {},
+      retirePreparedSession: () => {},
+      waitForContentIdle: async () => {},
+    },
+    layout: {
+      loadAppearance: async () => {},
+      loadSettings: async () => {},
+      paragraphBoundaryMode: () => 'lineSeparated',
+      startTrace: () => {},
+      trace: () => {},
+    },
+    catalog: {
+      preparedEntry: () => undefined,
+      discardPreparedEntry: () => {},
+      clearChapterWindow: () => {},
+      loadToc: async () => { events.push('toc'); return toc; },
+      admitFullToc: () => {},
+      admitSnapshotToc: () => true,
+      configureChapterWindow: () => {},
+      readableToc: () => toc.entries,
+      requireKnownChapter: (i) => i ?? 0,
+    },
+    opening: {
+      restoreProgress: () => {},
+      openInitialChapter: async () => { events.push('open'); },
+      fail: (error) => assert.fail(`should not fail: ${error.message}`),
+    },
   });
   assert.deepEqual(events, ['settled', 'toc', 'open']);
 });

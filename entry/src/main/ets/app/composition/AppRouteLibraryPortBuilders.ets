@@ -7,7 +7,7 @@ import type { BookshelfHost } from '../../features/bookshelf/application/Bookshe
 import type { BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
 import type { BookshelfDetailScenePorts, BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
 import type { SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
-import type { RemoteReadingSession } from '../../features/reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
 import type { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';

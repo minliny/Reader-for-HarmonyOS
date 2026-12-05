@@ -1,7 +1,7 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { bookshelfSourceDisplayName } from '../../../common/BookshelfSourceNameProjection';
-import type { RemoteReadingEntryInput } from '../application/ReadingEntryHost';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../application/RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { RemoteReadingEntryInput } from '../application/ReadingEntryLifecycle';
 
 /** Preserve the complete shallow session envelope while projecting the
  * committed shelf metadata. No acquisition or progress fact is reconstructed. */

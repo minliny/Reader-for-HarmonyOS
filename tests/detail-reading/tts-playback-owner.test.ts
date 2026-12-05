@@ -6,7 +6,10 @@ import {
   ReaderTtsPlaybackOwner, type ReaderControlPlaybackPresentation, type ReaderTtsPlaybackCoordinator,
   type ReaderTtsStartPage,
 } from '../../entry/src/main/ets/features/reading/application/ReaderTtsPlaybackOwner.ts';
-import { loadNextReaderTtsChapter } from '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
+import {
+  ReaderTtsSessionCoordinator, loadNextReaderTtsChapter, type ReaderTtsCoordinatorGateway,
+} from '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
+import type { ReaderTtsHost, ReaderTtsHostEvent } from '../../entry/src/main/ets/platform/contracts/ReaderTtsHostContract.ts';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { planReaderTtsFollowPage, type ReaderTtsFollowTarget } from '../../entry/src/main/ets/features/reading/ui/ReaderTtsPageFollow.ts';
 
@@ -235,4 +238,58 @@ test('paged speech follow reads a prepared neighbour only after the current inde
   assert.equal(planReaderTtsFollowPage(target, 0, firstPage, undefined, neighbor).action, 'turn');
   assert.deepEqual(read, ['next']);
   assert.equal(planReaderTtsFollowPage({ ...target, allowBackward: true }, 0, firstPage, undefined, neighbor).action, 'position');
+});
+
+test('ReaderTtsSessionCoordinator.move transitions to error and releases audio lease if queue move rejects', async () => {
+  const deactivated: string[] = [];
+  let onEvent: ((event: ReaderTtsHostEvent) => void) | undefined;
+  const ch = { sourceId: 'source', bookId: 'book', chapterIndex: 0 };
+  const plan = {
+    chapter: ch,
+    contentVersion: 'v1',
+    slices: [
+      { index: 0, charStart: 0, charEnd: 5, text: 'First' },
+      { index: 1, charStart: 5, charEnd: 10, text: 'Second' },
+    ],
+  };
+  const queue = (index: number, state: 'playing' | 'paused' = 'playing') => ({
+    chapter: ch, contentVersion: 'v1', state, currentSliceIndex: index, totalSlices: 2,
+  });
+  const gateway: ReaderTtsCoordinatorGateway = {
+    getConfig: async () => ({ engine: 'system', rate: 10, ratePercent: 100, pitch: 0, followSys: false }),
+    slice: async () => plan,
+    play: async (_plan, startIndex) => queue(startIndex ?? 0, 'playing'),
+    pause: async () => queue(0, 'paused'),
+    resume: async () => queue(0, 'playing'),
+    stop: async () => queue(0, 'paused'),
+    previous: async () => { throw new Error('previous rejected'); },
+    seek: async () => { throw new Error('seek rejected'); },
+    skip: async () => { throw new Error('skip failed'); },
+    setRate: async () => queue(0, 'playing'),
+    chapterPlan: async () => plan,
+    reportCallback: async () => queue(0, 'playing'),
+  };
+  const host: ReaderTtsHost = {
+    setEventListener(listener) { onEvent = listener; },
+    clearEventListener() { onEvent = undefined; },
+    selectEngine: async () => true,
+    isAvailable: async () => true,
+    probe: async () => ({ available: true }),
+    activateAudioSession: async () => { deactivated.push('activate'); },
+    deactivateAudioSession: async () => { deactivated.push('deactivate'); },
+    speak: async (req) => { onEvent?.({ type: 'start', requestId: req.requestId }); },
+    stop: async () => {},
+    publishPlaybackState() {},
+  };
+  const coordinator = new ReaderTtsSessionCoordinator(gateway, host);
+  await coordinator.start({ chapter: ch, content: 'FirstSecond', contentVersion: 'v1', scalarPosition: 0 }, true);
+  assert.equal(coordinator.getTransportState().audioSession, 'active');
+  await assert.rejects(coordinator.next(), /skip failed/);
+  const state = coordinator.getState();
+  assert.equal(state.status, 'error');
+  assert.equal(state.stopReason, 'utteranceFailed');
+  assert.match(state.errorMessage ?? '', /skip failed/);
+  assert.equal(coordinator.getTransportState().audioSession, 'inactive');
+  assert.equal(coordinator.getTransportState().focus, 'none');
+  assert.ok(deactivated.includes('deactivate'));
 });

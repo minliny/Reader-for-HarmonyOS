@@ -12,7 +12,8 @@ export type {
 } from '../../common/reading/ReadingFlowTypes';
 export {
   RemoteReadingFlowGateway as RemoteReadingSessionClient,
+  ReadingSessionGateway,
   type RemoteReadingAtomicResolution,
   type RemoteReadingLayout,
   type RemoteReadingResolvedLocation,
-} from '../../features/reading/application/RemoteReadingFlowGateway';
+} from '../../features/reading/application/ReadingSessionGateway';

@@ -1,6 +1,5 @@
 import { ReaderHttpTtsGateway, type ReaderHttpTtsRuntime } from '../../../platform/tts/ReaderHttpTtsGateway';
-import type { ReadingChapterWindow, ReadingSessionChapter } from './ReadingChapterWindow';
-import { readReadingWindowChapter } from './ReadingChapterOpening';
+import { readReadingWindowChapter, type ReadingChapterWindow, type ReadingSessionChapter } from './ReadingChapterWindow';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane.ts';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy.ts';
 import { errorMessageOf } from '../../../common/ErrorMessage.ts';
@@ -591,22 +590,27 @@ export class ReaderTtsSessionCoordinator {
       charStart: undefined, charEnd: undefined, status: paused ? this.state.status : 'preparing' });
     const stopped = this.stopHostTransportImmediately();
     return this.enqueue(async (): Promise<void> => {
-      const error = await stopped;
-      if (error !== undefined) throw error;
-      if (!this.current(session, control)) return;
-      const snapshot = session.queue;
-      const chapter = session.input.chapter;
-      if (action !== 'seek' && snapshot?.currentSliceIndex === cursor &&
-        (snapshot.state === 'paused' || snapshot.state === 'playing')) {
-        this.updateQueue(session, action === 'next' ? await this.gateway.skip(chapter) : await this.gateway.previous(chapter));
-      } else if (target < count || snapshot?.state !== 'completed') {
-        await this.prepareCursor(session, Math.min(target, count - 1), paused, control, true);
-        if (target >= count && this.current(session, control)) this.updateQueue(session, await this.gateway.skip(chapter));
+      try {
+        const error = await stopped;
+        if (error !== undefined) throw error;
+        if (!this.current(session, control)) return;
+        const snapshot = session.queue;
+        const chapter = session.input.chapter;
+        if (action !== 'seek' && snapshot?.currentSliceIndex === cursor &&
+          (snapshot.state === 'paused' || snapshot.state === 'playing')) {
+          this.updateQueue(session, action === 'next' ? await this.gateway.skip(chapter) : await this.gateway.previous(chapter));
+        } else if (target < count || snapshot?.state !== 'completed') {
+          await this.prepareCursor(session, Math.min(target, count - 1), paused, control, true);
+          if (target >= count && this.current(session, control)) this.updateQueue(session, await this.gateway.skip(chapter));
+        }
+        if (!this.current(session, control)) return;
+        if (session.queue?.state === 'completed') await this.advance(session, control);
+        else if (paused) this.projectQueue(session, reason === 'user' ? 'paused' : 'interrupted', reason);
+        else await this.playCurrent(session);
+      } catch (error) {
+        if (this.current(session, control)) await this.fail(session, 'utteranceFailed', errorMessageOf(error));
+        throw error;
       }
-      if (!this.current(session, control)) return;
-      if (session.queue?.state === 'completed') await this.advance(session, control);
-      else if (paused) this.projectQueue(session, reason === 'user' ? 'paused' : 'interrupted', reason);
-      else await this.playCurrent(session);
     });
   }
 

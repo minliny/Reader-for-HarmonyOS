@@ -1,13 +1,30 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import {
-  loadInitialReading, restartPreparedReadingEntry, type InitialReadingOpenRequest,
-  type ReadingInitialChapterHost,
-} from '../../entry/src/main/ets/features/reading/application/ReadingInitialChapter.ts';
-import type { LocalReadingProgressState, LocalReadingToc } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
+import type { InitialReadingOpenRequest, ReadingInitialChapterPorts } from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
+
+const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop });';
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith('/SourceService') || specifier.endsWith('/SourceService.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class SourceGateway {}')}`, shortCircuit: true };
+    if (specifier.endsWith('/BookshelfFlowService') || specifier.endsWith('/BookshelfFlowService.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class BookshelfFlowGateway {}')}`, shortCircuit: true };
+    if (specifier.endsWith('/ReaderRuntimeOwner') || specifier.endsWith('/ReaderRuntimeOwner.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }')}`, shortCircuit: true };
+    if (specifier === '@reader/core-harmony') return { url: `data:text/javascript,${encodeURIComponent('export class ReaderCoreRequestError extends Error {}\nexport function isReaderCoreTransactionPendingError() { return false; }')}`, shortCircuit: true };
+    if (specifier === '@kit.PerformanceAnalysisKit') return { url: `data:text/javascript,${encodeURIComponent('export const hilog = { info() {}, warn() {}, error() {}, debug() {} };')}`, shortCircuit: true };
+    if (specifier === '@kit.ArkData') return { url: `data:text/javascript,${encodeURIComponent('export const uniformTypeDescriptor = { getUniformDataTypeByFilenameExtension: () => "" };')}`, shortCircuit: true };
+    if (specifier === '@kit.ImageKit') return { url: `data:text/javascript,${encodeURIComponent('export const image = {};')}`, shortCircuit: true };
+    if (specifier === '@kit.ArkTS') return { url: `data:text/javascript,${encodeURIComponent(`export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`)}`, shortCircuit: true };
+    if (specifier === '@ohos.util') return { url: `data:text/javascript,${encodeURIComponent(`export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`)}`, shortCircuit: true };
+    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) return { url: `data:text/javascript,${encodeURIComponent(`${noopProxy} export default noop;`)}`, shortCircuit: true };
+    return nextResolve(specifier, context);
+  },
+});
+const { loadInitialReading, restartPreparedReadingEntry } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+hooks.deregister();
+import type { LocalReadingProgressState, LocalReadingToc } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { ReadingEntrySnapshot } from '../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts';
-import type { ReadingInitialEntryGateway } from '../../entry/src/main/ets/features/reading/application/ReadingSessionFlowGateway.ts';
+import type { ReadingInitialEntryGateway } from '../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts';
 import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
 import { remoteReadingFailureKindOf } from '../../entry/src/main/ets/features/reading/application/RemoteContentAdmission.ts';
 import {
@@ -43,21 +60,92 @@ function gateway(overrides: Partial<ReadingInitialEntryGateway> = {}): ReadingIn
   return { loadProgress: async () => missing, hasPendingSourceSwitch: () => false, ...overrides };
 }
 
-function host(ports: Partial<ReadingInitialChapterHost> = {}): ReadingInitialChapterHost {
-  const session = gateway();
+interface TestInitialChapterOverrides {
+  selectionToken?: ReadingInitialChapterPorts['selection']['token'];
+  isSelectionActive?: ReadingInitialChapterPorts['selection']['isActive'];
+  hasFailed?: ReadingInitialChapterPorts['selection']['hasFailed'];
+  selection?: ReadingInitialChapterPorts['selection']['target'];
+  positionContext?: ReadingInitialChapterPorts['selection']['positionContext'];
+  bookId?: ReadingInitialChapterPorts['session']['bookId'];
+  isLocal?: ReadingInitialChapterPorts['session']['isLocal'];
+  sourceSwitchRequested?: ReadingInitialChapterPorts['session']['sourceSwitchRequested'];
+  hasPendingSourceSwitch?: ReadingInitialChapterPorts['session']['hasPendingSourceSwitch'];
+  remoteSession?: ReadingInitialChapterPorts['session']['remoteSession'];
+  activeGateway?: ReadingInitialChapterPorts['session']['activeGateway'];
+  ensureSession?: ReadingInitialChapterPorts['session']['ensureSession'];
+  retirePreparedSession?: ReadingInitialChapterPorts['session']['retirePreparedSession'];
+  waitForContentIdle?: ReadingInitialChapterPorts['session']['waitForContentIdle'];
+  rematerializeLocalBook?: ReadingInitialChapterPorts['session']['rematerializeLocalBook'];
+  loadAppearance?: ReadingInitialChapterPorts['layout']['loadAppearance'];
+  loadSettings?: ReadingInitialChapterPorts['layout']['loadSettings'];
+  paragraphBoundaryMode?: ReadingInitialChapterPorts['layout']['paragraphBoundaryMode'];
+  startTrace?: ReadingInitialChapterPorts['layout']['startTrace'];
+  trace?: ReadingInitialChapterPorts['layout']['trace'];
+  preparedEntry?: ReadingInitialChapterPorts['catalog']['preparedEntry'];
+  discardPreparedEntry?: ReadingInitialChapterPorts['catalog']['discardPreparedEntry'];
+  clearChapterWindow?: ReadingInitialChapterPorts['catalog']['clearChapterWindow'];
+  loadToc?: ReadingInitialChapterPorts['catalog']['loadToc'];
+  admitFullToc?: ReadingInitialChapterPorts['catalog']['admitFullToc'];
+  admitSnapshotToc?: ReadingInitialChapterPorts['catalog']['admitSnapshotToc'];
+  configureChapterWindow?: ReadingInitialChapterPorts['catalog']['configureChapterWindow'];
+  readableToc?: ReadingInitialChapterPorts['catalog']['readableToc'];
+  requireKnownChapter?: ReadingInitialChapterPorts['catalog']['requireKnownChapter'];
+  restoreProgress?: ReadingInitialChapterPorts['opening']['restoreProgress'];
+  openInitialChapter?: ReadingInitialChapterPorts['opening']['openInitialChapter'];
+  fail?: ReadingInitialChapterPorts['opening']['fail'];
+  contentGeneration?: () => number;
+}
+
+function host(ports: TestInitialChapterOverrides = {}): ReadingInitialChapterPorts {
+  const defaultSession = gateway({
+    captureEntryContentValidity: ports.contentGeneration === undefined ? undefined : () => {
+      const baseline = ports.contentGeneration!();
+      return () => ports.contentGeneration!() === baseline;
+    },
+  });
   return {
-    selectionToken: () => 4, isSelectionActive: (lifecycle, selection) => lifecycle === 12 && selection === 4,
-    ensureSession: async () => {}, hasFailed: () => false, startTrace: () => {}, trace: () => {},
-    loadAppearance: async () => {}, loadSettings: async () => {},
-    activeGateway: () => session, bookId: () => 'book', isLocal: () => true, sourceSwitchRequested: () => false,
-    hasPendingSourceSwitch: () => false, remoteSession: () => undefined, paragraphBoundaryMode: () => 'lineSeparated',
-    preparedEntry: () => undefined, discardPreparedEntry: () => {}, retirePreparedSession: () => {},
-    waitForContentIdle: async () => {}, clearChapterWindow: () => {},
-    loadToc: async () => toc, admitFullToc: () => {}, admitSnapshotToc: () => true,
-    configureChapterWindow: () => {}, readableToc: () => toc.entries,
-    selection: () => ({ chapterIndex: undefined, bookmark: undefined }), positionContext: () => undefined,
-    requireKnownChapter: index => index ?? 5, restoreProgress: () => {}, openInitialChapter: async () => {},
-    fail: error => assert.fail(error.message), ...ports,
+    selection: {
+      token: ports.selectionToken ?? (() => 4),
+      isActive: ports.isSelectionActive ?? ((lifecycle, selection) => lifecycle === 12 && selection === 4),
+      hasFailed: ports.hasFailed ?? (() => false),
+      target: ports.selection ?? (() => ({ chapterIndex: undefined, bookmark: undefined })),
+      positionContext: ports.positionContext ?? (() => undefined),
+    },
+    session: {
+      bookId: ports.bookId ?? (() => 'book'),
+      isLocal: ports.isLocal ?? (() => true),
+      sourceSwitchRequested: ports.sourceSwitchRequested ?? (() => false),
+      hasPendingSourceSwitch: ports.hasPendingSourceSwitch ?? (() => false),
+      remoteSession: ports.remoteSession ?? (() => undefined),
+      activeGateway: ports.activeGateway ?? (() => defaultSession),
+      ensureSession: ports.ensureSession ?? (async () => {}),
+      retirePreparedSession: ports.retirePreparedSession ?? (() => {}),
+      waitForContentIdle: ports.waitForContentIdle ?? (async () => {}),
+      rematerializeLocalBook: ports.rematerializeLocalBook,
+    },
+    layout: {
+      loadAppearance: ports.loadAppearance ?? (async () => {}),
+      loadSettings: ports.loadSettings ?? (async () => {}),
+      paragraphBoundaryMode: ports.paragraphBoundaryMode ?? (() => 'lineSeparated'),
+      startTrace: ports.startTrace ?? (() => {}),
+      trace: ports.trace ?? (() => {}),
+    },
+    catalog: {
+      preparedEntry: ports.preparedEntry ?? (() => undefined),
+      discardPreparedEntry: ports.discardPreparedEntry ?? (() => {}),
+      clearChapterWindow: ports.clearChapterWindow ?? (() => {}),
+      loadToc: ports.loadToc ?? (async () => toc),
+      admitFullToc: ports.admitFullToc ?? (() => {}),
+      admitSnapshotToc: ports.admitSnapshotToc ?? (() => true),
+      configureChapterWindow: ports.configureChapterWindow ?? (() => {}),
+      readableToc: ports.readableToc ?? (() => toc.entries),
+      requireKnownChapter: ports.requireKnownChapter ?? (index => index ?? 5),
+    },
+    opening: {
+      restoreProgress: ports.restoreProgress ?? (() => {}),
+      openInitialChapter: ports.openInitialChapter ?? (async () => {}),
+      fail: ports.fail ?? (error => assert.fail(error.message)),
+    },
   };
 }
 

@@ -20,7 +20,7 @@ import {
 import { READER_PAGE_CHROME_FOOTER_HEIGHT, readerPageChromeBottomInset } from './ReaderPageChromeLayout.ts';
 
 export { READER_EXPANDED_MIN_WIDTH, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
-export { createReaderWindowMetricsLayoutKey } from '../application/ReadingMeasurementCoordinator.ts';
+export { createReaderWindowMetricsLayoutKey } from '../application/ReadingMeasurementPipeline.ts';
 
 export interface ReaderReadingLayoutMetrics {
   widthClass: ReaderWidthClass;

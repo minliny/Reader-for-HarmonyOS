@@ -8,9 +8,8 @@ import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionServi
 import { MangaSourceSwitchIntents as MangaSwitchOperations, type MangaSwitchRecoveryItem } from '../../../app/services/MangaSourceSwitchIntents';
 import type { MangaSwitchProposal } from '../../manga/application/MangaSourceSwitchGateway';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import { ReadingSessionFlowGateway } from '../../../app/services/ReadingSessionService';
-import { RemoteReadingSessionClient as RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingProgressState,
-  type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
+import { ReadingPositionGateway, type LocalReadingProgressState } from '../../../app/services/ReadingSessionService';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../app/services/RemoteReadingService';
 import { remoteReadingFailureKindOf } from '../../../app/services/RemoteContentAdmission';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
@@ -406,9 +405,9 @@ export class SourceSwitchHost {
       this.gateway.assertAcquiredBook(candidate, toc.readingSession, context.query);
       this.targetSession = toc.readingSession;
       const identity = this.identity();
-      const progressLane = new ReadingSessionFlowGateway(identity.sourceId, identity.bookId, { kind: 'remote' }, this.runtime);
+      const progressLane = new ReadingPositionGateway(this.runtime);
       let outcome: SourceSwitchCommitOutcome | undefined;
-      await progressLane.runProgressCommitSerial(async (): Promise<void> => {
+      await progressLane.runSerial(async (): Promise<void> => {
         if (!admitted()) throw new Error('source switch aborted');
         const anchor = await this.loadAnchor(generation, restored);
         if (!admitted()) throw new Error('source switch aborted');
@@ -682,7 +681,7 @@ export class SourceSwitchHost {
     if (context === undefined) throw new Error('source switch aborted');
     const current = (): boolean => this.admitted(generation), identity = this.identity();
     try {
-      const progress = await new RemoteReadingFlowGateway(this.runtime).loadProgress(identity, current);
+      const progress = await new ReadingPositionGateway(this.runtime).read(identity, current);
       if (!current()) throw new Error('source switch aborted');
       return this.resolveAnchor(progress, restored);
     } catch (error) {
@@ -696,7 +695,7 @@ export class SourceSwitchHost {
     }
   }
 
-  private resolveAnchor(progress: RemoteReadingProgressState, restored?: ShelfBook): SourceSwitchAnchor {
+  private resolveAnchor(progress: LocalReadingProgressState, restored?: ShelfBook): SourceSwitchAnchor {
     const context = this.context;
     if (context === undefined) throw new Error('source switch aborted');
     for (const book of [restored, context.shelfBook]) {

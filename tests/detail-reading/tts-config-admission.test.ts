@@ -253,3 +253,97 @@ test('HTTP speech keeps the credential and reads back when a durable save loses 
   await assert.rejects(config.save(draft), /请勿重复保存/);
   assert.deepEqual({ rowWrites, rowReads, removed }, { rowWrites: 1, rowReads: 2, removed: [] });
 });
+
+test('ReaderTtsPreparation clears failed metadata and unresolved initialization so initialize retries cleanly', async () => {
+  const host = new ReaderTtsPreparation();
+  const { calls, probe } = probeFixture();
+  let current = true;
+  let metaCalls = 0;
+  let probeAttempt = 0;
+  const intent: ReaderTtsPreparationIntent = {
+    probe: {
+      ...probe,
+      probeAvailability: async (): Promise<boolean> => {
+        probeAttempt += 1;
+        calls.push(`probe:${probeAttempt}`);
+        if (probeAttempt === 1) {
+          current = false;
+          return true;
+        }
+        return true;
+      },
+    },
+    isCurrent: (): boolean => current,
+    loadMetadata: async (): Promise<void> => {
+      metaCalls += 1;
+      if (metaCalls === 1) throw new Error('metadata network timeout');
+    },
+    admitConfig: (): void => { calls.push('admit'); },
+    reportFailure: (): void => { calls.push('report'); },
+  };
+  // First attempt: metadata rejects (handled) and probe returns with isCurrent=false (availability unresolved).
+  assert.equal(await host.initialize(false, () => true, () => intent), false);
+  assert.equal(host.resolved(), false);
+  // Second attempt (even retry=false) clears dead initialization and metadata, and succeeds.
+  current = true;
+  assert.equal(await host.initialize(false, () => true, () => intent), true);
+  assert.equal(host.resolved(), true);
+  assert.equal(metaCalls, 2);
+  assert.deepEqual(calls, ['probe:1', 'probe:2', 'read', 'admit', 0.75]);
+});
+
+test('ReaderTtsConfigurationHost.reconcilePending settles lost HTTP and config ACKs from Core readback and unlocks writes', async () => {
+  let saved: ReaderHttpTtsConfig | undefined;
+  let currentConfig: ReaderTtsConfig = { ...probeConfig };
+  let dropPutAck = true;
+  let dropConfigAck = true;
+  const config = new ReaderTtsConfigurationHost({
+    http: {
+      put: async (row, dispatched) => {
+        dispatched?.();
+        saved = row;
+        if (dropPutAck) throw new Error('lost http put ack');
+        return row;
+      },
+      get: async () => saved,
+      list: async () => (saved ? [saved] : []),
+      delete: async () => ({ deleted: true, id: 41 }),
+    },
+    config: {
+      putConfig: async (update, dispatched) => {
+        dispatched?.();
+        currentConfig = { ...currentConfig, ...update };
+        if (dropConfigAck) throw new Error('lost config ack');
+        return currentConfig;
+      },
+      getConfig: async () => currentConfig,
+    },
+    coordinator: { stop: async () => {}, probeAvailability: async () => true },
+    credentials: { create: async () => 'tts-alias', remove: async () => {} },
+    isCurrent: () => true,
+    fallbackConfig: () => probeConfig,
+    publish() {},
+    log() {},
+  });
+  const draft = { id: 41, name: 'HTTP', url: 'https://speech.example.test/api', lastUpdateTime: 7, voice: 'reader' };
+  await assert.rejects(config.save(draft), /保存回执未确认/);
+  assert.equal(config.snapshot().durable.receipt.fact, 'pendingReconciliation');
+  await assert.rejects(config.save(draft), /请勿重复保存/);
+
+  await config.reconcilePending();
+  assert.equal(config.snapshot().durable.receipt.fact, 'confirmedCurrent');
+
+  // Now simulate config.putConfig dropping its ACK, locking changeEngine/persistRate until reconciled.
+  await assert.rejects(config.persistRate(1.25, 125), /引擎或语速保存回执未确认/);
+  assert.equal(config.snapshot().selection.receipt.fact, 'pendingReconciliation');
+  await assert.rejects(config.changeEngine('http-tts:41'), /上次引擎或语速保存回执未确认/);
+
+  await config.reconcilePending();
+  assert.equal(config.snapshot().selection.receipt.fact, 'confirmedCurrent');
+
+  dropPutAck = false;
+  dropConfigAck = false;
+  await config.persistRate(1.5, 150);
+  await config.save(draft);
+  assert.equal(config.snapshot().config?.ratePercent, 150);
+});

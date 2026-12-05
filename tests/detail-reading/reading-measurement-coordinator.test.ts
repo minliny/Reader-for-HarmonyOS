@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   createReaderWindowMetricsLayoutKey,
+  ReaderMeasurementRun,
   ReadingMeasurementCoordinator,
   readingGestureInset,
   type ReadingMeasurementContent,
   type ReadingMeasurementStartHost,
   type ReadingWindowLayoutFields,
   type ReadingWindowReflowHost,
-} from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementCoordinator.ts';
-import { ReaderMeasurementRun } from '../../entry/src/main/ets/features/reading/application/ReaderMeasurementRun.ts';
+} from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementPipeline.ts';
 import { ParagraphRange } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
 import { ReadingPaginationPrefix } from '../../entry/src/main/ets/features/reading/application/ReadingPaginationIndex.ts';
 import { ReadingSurfaceLayoutMap } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';

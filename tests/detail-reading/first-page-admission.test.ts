@@ -1,11 +1,34 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { test } from 'node:test';
-import { completeReaderFirstPage, persistReaderMeasuredProgress, ReaderOrdinaryFirstPagePersistence,
-  type ReaderFirstPageMeasurementLease, type ReaderFirstPagePlan, type ReaderMeasuredProgressGateway,
-  type ReaderOrdinaryFirstPageReceipt } from '../../entry/src/main/ets/features/reading/application/ReaderFirstPageAdmission.ts';
+import type {
+  ReaderFirstPageMeasurementLease, ReaderFirstPagePlan, ReaderMeasuredProgressGateway,
+  ReaderOrdinaryFirstPageReceipt,
+} from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
 import { CoreReadingAnchor, createCoreReadingLayout } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
-import { ReaderProgressProducerHost, type ReaderProgressProducerIntent } from '../../entry/src/main/ets/features/reading/application/ReaderProgressProducerHost.ts';
-import type { ReadingSessionCommittedProgress } from '../../entry/src/main/ets/features/reading/application/ReadingSessionFlowGateway.ts';
+import { ReaderProgressProducerHost, type ReaderProgressProducerIntent } from '../../entry/src/main/ets/features/reading/application/ReadingProgressCoordinator.ts';
+import type { ReadingSessionCommittedProgress } from '../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts';
+
+const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop });';
+const hooks = registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith('/SourceService') || specifier.endsWith('/SourceService.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class SourceGateway {}')}`, shortCircuit: true };
+    if (specifier.endsWith('/BookshelfFlowService') || specifier.endsWith('/BookshelfFlowService.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class BookshelfFlowGateway {}')}`, shortCircuit: true };
+    if (specifier.endsWith('/ReaderRuntimeOwner') || specifier.endsWith('/ReaderRuntimeOwner.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }')}`, shortCircuit: true };
+    if (specifier === '@reader/core-harmony') return { url: `data:text/javascript,${encodeURIComponent('export class ReaderCoreRequestError extends Error {}\nexport function isReaderCoreTransactionPendingError() { return false; }')}`, shortCircuit: true };
+    if (specifier === '@kit.PerformanceAnalysisKit') return { url: `data:text/javascript,${encodeURIComponent('export const hilog = { info() {}, warn() {}, error() {}, debug() {} };')}`, shortCircuit: true };
+    if (specifier === '@kit.ArkData') return { url: `data:text/javascript,${encodeURIComponent('export const uniformTypeDescriptor = { getUniformDataTypeByFilenameExtension: () => "" };')}`, shortCircuit: true };
+    if (specifier === '@kit.ImageKit') return { url: `data:text/javascript,${encodeURIComponent('export const image = {};')}`, shortCircuit: true };
+    if (specifier === '@kit.ArkTS') return { url: `data:text/javascript,${encodeURIComponent(`export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`)}`, shortCircuit: true };
+    if (specifier === '@ohos.util') return { url: `data:text/javascript,${encodeURIComponent(`export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`)}`, shortCircuit: true };
+    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) return { url: `data:text/javascript,${encodeURIComponent(`${noopProxy} export default noop;`)}`, shortCircuit: true };
+    return nextResolve(specifier, context);
+  },
+});
+const {
+  completeReaderFirstPage, persistReaderMeasuredProgress, ReaderOrdinaryFirstPagePersistence,
+} = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+hooks.deregister();
 
 const anchor = new CoreReadingAnchor(7, 25, 0.25, 'body', 'processing');
 const layout = createCoreReadingLayout(400, 800, 1.5, 36);

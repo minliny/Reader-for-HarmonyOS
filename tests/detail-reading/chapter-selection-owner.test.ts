@@ -7,7 +7,7 @@ import type { ReaderControlDeferredCatalogSelection } from
   '../../entry/src/main/ets/features/reading/presentation/ReaderControlSelectionRouting.ts';
 import type { ReaderControlSelectionDisplayAnchor, ReaderControlSelectionCommit, ReaderControlSelectionTicket } from
   '../../entry/src/main/ets/features/reading/application/ReaderControlSelectionTransaction.ts';
-import type { LocalReadingProgressState } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
+import type { LocalReadingProgressState } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import type { RemoteReadingPositionContext } from '../../entry/src/main/ets/common/reading/RemoteReadingPositionMigration.ts';
 

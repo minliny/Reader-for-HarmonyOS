@@ -53,10 +53,8 @@ import {
   type ReadingEntryPorts,
   type ReadingShelfPreparationScene,
 } from '../../features/reading/presentation/ReadingEntryPresentation';
-import {
-  RemoteChapterCacheRefreshError,
-  type RemoteReadingSession,
-} from '../../features/reading/application/RemoteReadingFlowGateway';
+import { RemoteChapterCacheRefreshError } from '../../common/reading/RemoteReadingErrors';
+import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
 import { SettingsPresentation } from '../../features/settings/presentation/SettingsPresentation';
 import type { SettingsDestination } from './SettingsScenes';

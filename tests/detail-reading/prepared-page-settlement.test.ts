@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   ReaderPreparedPageSettlement, type ReaderPageTurnProgressTarget,
 } from '../../entry/src/main/ets/features/reading/application/ReaderPreparedPageSettlement.ts';
-import type { LocalReadingProgress } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
+import type { LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 
 function deferred<T>() {
   let complete!: (value: T) => void;

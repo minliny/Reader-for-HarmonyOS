@@ -1,5 +1,5 @@
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
-import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
+import type { ReadingSessionGateway as ReadingSessionFlowGateway } from '../application/ReadingSessionGateway';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingPaginationKey, ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
 import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';

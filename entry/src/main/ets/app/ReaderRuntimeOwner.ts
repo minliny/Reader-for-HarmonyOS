@@ -63,7 +63,7 @@ import type {
 import { ReadingRecordGateway } from '../features/reading/application/ReadingRecordGateway';
 import { ReadingProgressJournal } from '../features/reading/application/ReadingProgressJournal';
 import { ReadingProgressIntentFile } from '../features/reading/application/ReadingProgressIntentFile';
-import { recoverReadingProgress } from '../features/reading/application/ReadingSessionFlowGateway';
+import { recoverReadingProgress } from '../features/reading/application/ReadingSessionGateway';
 import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';

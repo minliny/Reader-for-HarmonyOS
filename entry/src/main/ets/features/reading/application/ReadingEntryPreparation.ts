@@ -1,8 +1,12 @@
-import { readerRuleMutationEffects } from '../../../app/ReaderRuleMutationEffects';
+import {
+  closeMutationFenceRegistry, createReadingMutationFenceRegistry, captureFence, waitForContentIdle,
+  beginRequest as beginFenceRequest, finishRequest as finishFenceRequest, stateForScope,
+  type PreparationMutationScope, type ReadingMutationFenceRegistry,
+} from './ReadingMutationFences';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { LocalReadingProgressState, LocalReadingToc } from '../../../common/reading/LocalReadingFlowTypes';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from './RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { qualifyOrExtendReadingEntryWindow, readReadingEntrySnapshot, readingEntryToc, type ReadingEntryNavigation } from './ReadingEntrySnapshot';
 import { readingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
@@ -15,7 +19,7 @@ export interface ReadingEntrySeed {
   remoteBookSeed?: RemoteReadingBookSeed;
 }
 
-export interface ReadingEntrySnapshot {
+export interface PreparedReadingEntrySnapshot {
   sourceId: string;
   bookId: string;
   /** The mount reads this session hint while it constructs the actual foreground gateway. */
@@ -31,6 +35,9 @@ export interface ReadingEntrySnapshot {
   /** Remains valid after take/pause, but never across a storage or rule mutation. */
   isCurrent: () => boolean;
 }
+
+/** Backward-compatible alias until UI callers switch to PreparedReadingEntrySnapshot. */
+export type ReadingEntrySnapshot = PreparedReadingEntrySnapshot;
 
 interface ReadingPreparedSessionHint {
   remoteSession(): RemoteReadingSession | undefined;
@@ -78,31 +85,13 @@ interface VisibleBookPreparation {
   attempted: boolean;
   active: boolean;
   retainedBytes: number;
-  snapshot?: ReadingEntrySnapshot;
+  snapshot?: PreparedReadingEntrySnapshot;
 }
 
 const VISIBLE_BOOK_LIMIT = 6;
 const PREPARATION_CONCURRENCY = 2;
 const PREPARATION_ITEM_BYTES = 1024 * 1024;
 const PREPARATION_RETAINED_BYTES = 4 * 1024 * 1024;
-
-type PreparationMutationScope = { kind: 'global' } | { kind: 'source'; sourceId: string } |
-  { kind: 'book'; sourceId: string; bookId: string };
-type PreparationFence = 'entry' | 'content' | 'mangaImages';
-
-class PreparationMutationState {
-  sourceId: string;
-  bookId: string;
-  revision: number = 0;
-  contentRevision: number = 0;
-  imageContentRevision: number = 0;
-  mutations: number = 0;
-  contentMutations: number = 0;
-  imageContentMutations: number = 0;
-  catalogMutations: number = 0;
-
-  constructor(sourceId: string = '', bookId: string = '') { this.sourceId = sourceId; this.bookId = bookId; }
-}
 
 /** Optional work owned by the actual shelf viewport, never a navigation gate.
  * There is no age/LRU policy: callers supply the complete visible book window.
@@ -114,10 +103,7 @@ export class ReadingEntryPreparation {
   /** The actual viewport's identities also prioritize durable work when RAM retention is disabled. */
   private visibleSeeds: ReadingEntrySeed[] = [];
   private visibleSeedsRevision: number = 0;
-  private readonly globalState: PreparationMutationState = new PreparationMutationState();
-  private readonly sourceStates: Map<string, PreparationMutationState> = new Map();
-  private readonly bookStates: Map<string, PreparationMutationState> = new Map();
-  private readonly contentIdleWaiters: Set<() => void> = new Set();
+  private readonly fences: ReadingMutationFenceRegistry;
   private pauseRevision: number = 0;
   private paused: boolean = false;
   private active: number = 0;
@@ -132,7 +118,13 @@ export class ReadingEntryPreparation {
   private persistedSeeds: ReadingEntrySeed[] | undefined;
 
   constructor(runtime: ReadingGatewayRuntime, optionalMemoryEnabled: boolean = true) {
-    this.runtime = runtime; this.optionalMemoryEnabled = optionalMemoryEnabled;
+    this.runtime = runtime;
+    this.optionalMemoryEnabled = optionalMemoryEnabled;
+    this.fences = createReadingMutationFenceRegistry(
+      (scope: PreparationMutationScope, content: boolean, method: string): void =>
+        this.invalidateScope(scope, content, method),
+      (): void => this.drain(),
+    );
   }
 
   /** Persistent Core derivatives, independent of the six visible hot entries.
@@ -323,7 +315,7 @@ export class ReadingEntryPreparation {
     this.visible.clear();
   }
 
-  take(sourceId: string, bookId: string): ReadingEntrySnapshot | undefined {
+  take(sourceId: string, bookId: string): PreparedReadingEntrySnapshot | undefined {
     if (!this.optionalMemoryEnabled) return undefined;
     const key = this.key(sourceId, bookId);
     const entry = this.visible.get(key);
@@ -335,30 +327,18 @@ export class ReadingEntryPreparation {
 
   /** A shared content/position fence, independent of viewport/cache ownership. */
   captureValidity(sourceId: string, bookId: string): () => boolean {
-    return this.captureFence(sourceId, bookId, 'entry');
+    return captureFence(this.fences, sourceId, bookId, 'entry');
   }
 
   /** Pending displayed-position writes must survive their own ordinary save. */
   captureContentValidity(sourceId: string, bookId: string): () => boolean {
-    return this.captureFence(sourceId, bookId, 'content');
+    return captureFence(this.fences, sourceId, bookId, 'content');
   }
 
   /** Immutable manga pixels survive catalog metadata acquisition. Destructive
    * content mutations still revoke their original epoch, including failures. */
   captureMangaImageContentValidity(sourceId: string, bookId: string): () => boolean {
-    return this.captureFence(sourceId, bookId, 'mangaImages');
-  }
-
-  private captureFence(sourceId: string, bookId: string, fence: PreparationFence): () => boolean {
-    const states = this.statesFor(sourceId, bookId);
-    const revision = (state: PreparationMutationState): number => fence === 'mangaImages' ? state.imageContentRevision :
-      fence === 'content' ? state.contentRevision : state.revision;
-    const idle = (state: PreparationMutationState): boolean => fence === 'mangaImages' ? state.imageContentMutations === 0 :
-      state.catalogMutations === 0 && (fence === 'content' ? state.contentMutations : state.mutations) === 0;
-    const revisions = states.map(revision);
-    const admitted = !this.closed && states.every(idle);
-    return (): boolean => admitted && !this.closed && states.every((state: PreparationMutationState, index: number): boolean =>
-      revision(state) === revisions[index] && idle(state));
+    return captureFence(this.fences, sourceId, bookId, 'mangaImages');
   }
 
   /** A global cleanup receipt expires only matching cached preparation; it
@@ -376,206 +356,30 @@ export class ReadingEntryPreparation {
 
   /** Await an in-flight mutation before retrying a foreground chapter read. */
   waitForContentIdle(sourceId: string, bookId: string): Promise<void> {
-    if (this.contentIdle(sourceId, bookId)) return Promise.resolve();
-    return new Promise<void>((resolve): void => {
-      const settled = (): void => {
-        if (!this.closed && !this.contentIdle(sourceId, bookId)) return;
-        this.contentIdleWaiters.delete(settled);
-        resolve();
-      };
-      this.contentIdleWaiters.add(settled);
-      settled();
-    });
-  }
-
-  private contentIdle(sourceId: string, bookId: string): boolean {
-    return this.closed || this.statesFor(sourceId, bookId).every((state: PreparationMutationState): boolean =>
-      state.contentMutations === 0 && state.catalogMutations === 0);
-  }
-
-  private settleContentIdleWaiters(): void {
-    for (const settled of this.contentIdleWaiters) settled();
+    return waitForContentIdle(this.fences, sourceId, bookId);
   }
 
   /** Both sides of a mutation fence uncertain failures as well as successful writes. */
   beginRequest(method: string, params: JsonObject = {}): boolean {
-    const effect = readerRuleMutationEffects(method, params);
-    if (effect.method !== 'book.toc' && effect.method !== 'book.detail' &&
-      !this.affectsSnapshot(effect.method, effect.params)) return false;
-    this.updateMutation(effect.method, effect.params, true);
-    return true;
+    return beginFenceRequest(this.fences, method, params);
   }
 
   finishRequest(method: string, params: JsonObject = {}): void {
-    const effect = readerRuleMutationEffects(method, params);
-    this.updateMutation(effect.method, effect.params, false);
-  }
-
-  private updateMutation(method: string, params: JsonObject, starting: boolean): void {
-    const catalog = method === 'book.toc' || method === 'book.detail';
-    const content = method !== 'reading.progress.update' || params['sourceSwitchTransactionId'] !== undefined;
-    const imageContent = this.affectsMangaImages(method, content);
-    const scopes = this.mutationScopes(method, params);
-    const change = starting ? 1 : -1;
-    for (const scope of scopes) {
-      const state = this.stateForScope(scope);
-      if (!starting) this.invalidate(scope, content, method, imageContent);
-      if (catalog) state.catalogMutations = Math.max(0, state.catalogMutations + change);
-      else state.mutations = Math.max(0, state.mutations + change);
-      if (content) state.contentMutations = Math.max(0, state.contentMutations + change);
-      if (imageContent) state.imageContentMutations = Math.max(0, state.imageContentMutations + change);
-      if (starting) this.invalidate(scope, content, method, imageContent);
-    }
-    if (starting) return;
-    this.discardRetiredStates(method, scopes, content);
-    this.settleContentIdleWaiters();
-    this.drain();
+    finishFenceRequest(this.fences, method, params);
   }
 
   close(): void {
     this.closed = true;
-    this.settleContentIdleWaiters();
     this.persistedPending = undefined;
-    this.globalState.revision += 1;
-    this.sourceStates.clear();
-    this.bookStates.clear();
+    closeMutationFenceRegistry(this.fences);
     this.visible.clear();
     this.visibleSeeds = [];
     this.persistedSeeds = undefined;
     this.persistedTargets.clear();
   }
 
-  private affectsSnapshot(method: string, params: JsonObject): boolean {
-    return (method === 'source.supply' && (params['operation'] === 'apply' || params['operation'] === 'withdraw')) || method === 'reading.progress.update' || method.startsWith('import.') ||
-      method === 'local_book.import' || method === 'local_book.reimport' || method === 'local_book.remove' ||
-      method === 'local_book.delete' || method === 'bookshelf.remove' || method === 'bookshelf.removeBatch' ||
-      method === 'bookshelf.add' || method === 'source.import' || method === 'source.update' || method === 'source.delete' ||
-      method === 'manga.sourceSwitch.commit' || (method.startsWith('source.switch.') && method !== 'source.switch.pending.list') ||
-      method === 'cache.clear' || (method === 'chapter.content' && (params['forceRefresh'] === true || params['upgradeCachedContent'] === true)) ||
-      method === 'reader.chinese-conversion.put' || method === 'replace.persist' || method === 'replace.undo' ||
-      method === 'replace-rule.create' || method === 'replace-rule.update' || method === 'replace-rule.delete' ||
-      method === 'dict-rule.put' || method === 'dict-rule.delete' || method === 'rule-bundle.import' ||
-      method === 'runtime.storage.apply' || method === 'runtime.storage.restore';
-  }
-
-  private affectsMangaImages(method: string, content: boolean): boolean {
-    // Detail/TOC install metadata; shelf admission records ownership and its
-    // verified first-image receipt without replacing an immutable manifest.
-    // Keep remove, rules, switches, refresh, clear and restore destructive.
-    return content && method !== 'book.detail' && method !== 'book.toc' && method !== 'bookshelf.add';
-  }
-
-  private statesFor(sourceId: string, bookId: string): PreparationMutationState[] {
-    return [this.globalState, this.stateForScope({ kind: 'source', sourceId }),
-      this.stateForScope({ kind: 'book', sourceId, bookId })];
-  }
-
-  private stateForScope(scope: PreparationMutationScope): PreparationMutationState {
-    if (scope.kind === 'global') return this.globalState;
-    const states = scope.kind === 'source' ? this.sourceStates : this.bookStates;
-    const key = scope.kind === 'source' ? scope.sourceId : this.key(scope.sourceId, scope.bookId);
-    let state = states.get(key);
-    if (state === undefined) {
-      state = new PreparationMutationState(scope.sourceId, scope.kind === 'book' ? scope.bookId : '');
-      states.set(key, state);
-    }
-    return state;
-  }
-
-  private discardRetiredStates(method: string, scopes: PreparationMutationScope[], content: boolean): void {
-    // Epochs retain no chapters/resources. Remove deleted identities and reset
-    // the registry after a completed global fence, without losing another
-    // request's still-active mutation count. Old closures already mismatch.
-    const idle = (state: PreparationMutationState): boolean => state.mutations === 0 && state.catalogMutations === 0;
-    if (content && scopes.some((scope: PreparationMutationScope): boolean => scope.kind === 'global') && idle(this.globalState) &&
-      Array.from(this.sourceStates.values()).every(idle) && Array.from(this.bookStates.values()).every(idle)) {
-      this.sourceStates.clear();
-      this.bookStates.clear();
-      return;
-    }
-    if (method === 'source.delete') {
-      for (const scope of scopes) {
-        if (scope.kind !== 'source') continue;
-        const source = this.sourceStates.get(scope.sourceId);
-        if (source !== undefined && idle(source)) this.sourceStates.delete(scope.sourceId);
-        for (const [key, state] of this.bookStates) {
-          if (state.sourceId === scope.sourceId && idle(state)) this.bookStates.delete(key);
-        }
-      }
-    } else if (method === 'bookshelf.remove' || method === 'bookshelf.removeBatch' ||
-      method === 'local_book.remove' || method === 'local_book.delete') {
-      for (const scope of scopes) {
-        if (scope.kind !== 'book') continue;
-        const key = this.key(scope.sourceId, scope.bookId);
-        const state = this.bookStates.get(key);
-        if (state !== undefined && idle(state)) this.bookStates.delete(key);
-      }
-    }
-  }
-
-  private mutationScopes(method: string, params: JsonObject): PreparationMutationScope[] {
-    if (method === 'source.update' || method === 'source.supply') return this.sourceScope(params['sourceId']);
-    if (method === 'source.delete') {
-      const ids = params['sourceIds'];
-      if (!Array.isArray(ids) || ids.length === 0 || !ids.every((id): boolean => typeof id === 'string' && id.trim().length > 0))
-        return [{ kind: 'global' }];
-      return Array.from(new Set(ids as string[])).map((sourceId: string): PreparationMutationScope => ({ kind: 'source', sourceId }));
-    }
-    if (method === 'bookshelf.removeBatch') {
-      const targets = params['targets'];
-      if (!Array.isArray(targets) || targets.length === 0) return [{ kind: 'global' }];
-      const scopes: PreparationMutationScope[] = [];
-      const keys: Set<string> = new Set();
-      for (const target of targets) {
-        const scope = this.bookScope(preparationObject(target));
-        if (scope.kind !== 'book') return [{ kind: 'global' }];
-        const key = this.key(scope.sourceId, scope.bookId);
-        if (!keys.has(key)) { keys.add(key); scopes.push(scope); }
-      }
-      return scopes;
-    }
-    if (method === 'manga.sourceSwitch.commit') {
-      const from = this.bookScope({ sourceId: params['fromSourceId'], bookId: params['fromBookId'] });
-      const receipt = preparationObject(params['firstImage']);
-      const target = this.bookScope(preparationObject(receipt['chapter']));
-      if (from.kind !== 'book' || target.kind !== 'book') return [{ kind: 'global' }];
-      return from.sourceId === target.sourceId && from.bookId === target.bookId ? [from] : [from, target];
-    }
-    if (method === 'source.switch.commit') {
-      const from = this.bookScope(preparationObject(params['from']));
-      const target = this.bookScope(preparationObject(params['target']));
-      if (from.kind !== 'book' || target.kind !== 'book') return [{ kind: 'global' }];
-      return from.sourceId === target.sourceId && from.bookId === target.bookId ? [from] : [from, target];
-    }
-    if (method === 'cache.clear') return params['scope'] === 'book' || params['scope'] === 'chapter' ?
-      [this.bookScope(params)] : [{ kind: 'global' }];
-    if (method === 'book.detail' || method === 'book.toc') {
-      const book = preparationObject(params['book']);
-      return [this.bookScope({ sourceId: params['sourceId'], bookId: params['bookId'] ?? book['bookId'] ?? params['bookUrl'] })];
-    }
-    if (method === 'reading.progress.update' || method === 'bookshelf.add' || method === 'bookshelf.remove' ||
-      method === 'chapter.content') return [this.bookScope(params)];
-    if (method.startsWith('local_book.')) return [this.bookScope({ sourceId: 'local', bookId: params['bookId'] })];
-    // Rule edits can change their former scope, imports can replace several
-    // identities, and rollback carries only an opaque transaction token. No
-    // narrower impact set is proven by these request envelopes.
-    return [{ kind: 'global' }];
-  }
-
-  private sourceScope(sourceId: unknown): PreparationMutationScope[] {
-    return typeof sourceId === 'string' && sourceId.trim().length > 0 ? [{ kind: 'source', sourceId }] : [{ kind: 'global' }];
-  }
-
-  private bookScope(params: JsonObject): PreparationMutationScope {
-    const sourceId = params['sourceId'];
-    const bookId = params['bookId'];
-    if (typeof sourceId !== 'string' || sourceId.trim().length === 0) return { kind: 'global' };
-    if (typeof bookId !== 'string' || bookId.trim().length === 0) return { kind: 'source', sourceId };
-    return { kind: 'book', sourceId, bookId };
-  }
-
   private invalidateImagePresentation(sourceId: string, bookId: string): void {
-    const state = this.stateForScope({ kind: 'book', sourceId, bookId });
+    const state = stateForScope(this.fences, { kind: 'book', sourceId, bookId });
     state.revision += 1;
     const entry = this.visible.get(this.key(sourceId, bookId));
     if (entry !== undefined) {
@@ -585,7 +389,7 @@ export class ReadingEntryPreparation {
     }
   }
 
-  private invalidate(scope: PreparationMutationScope, content: boolean, method: string, imageContent: boolean): void {
+  private invalidateScope(scope: PreparationMutationScope, content: boolean, method: string): void {
     this.persistedCompletedRevision = '';
     this.persistedMutationRevision += 1;
     if (scope.kind === 'global') this.persistedTargets.clear();
@@ -596,10 +400,6 @@ export class ReadingEntryPreparation {
     // Ordinary progress changes a book's target chapter, not shelf membership.
     // Other writes can change membership even before its page revision arrives.
     if (method !== 'reading.progress.update' || content) this.persistedSeeds = undefined;
-    const state = this.stateForScope(scope);
-    state.revision += 1;
-    if (content) state.contentRevision += 1;
-    if (imageContent) state.imageContentRevision += 1;
     for (const entry of this.visible.values()) {
       if (scope.kind !== 'global' && (scope.sourceId !== entry.seed.sourceId ||
         (scope.kind === 'book' && scope.bookId !== entry.seed.bookId))) continue;
@@ -629,7 +429,7 @@ export class ReadingEntryPreparation {
       const pauseRevision = this.pauseRevision;
       const current = (): boolean => !this.paused && this.pauseRevision === pauseRevision &&
         this.visible.get(key) === entry && validity();
-      void this.prepare(entry.seed, current, validity).then((snapshot: ReadingEntrySnapshot | undefined): void => {
+      void this.prepare(entry.seed, current, validity).then((snapshot: PreparedReadingEntrySnapshot | undefined): void => {
         if (snapshot !== undefined && current()) {
           const bytes = preparationSnapshotBytes(snapshot);
           if (bytes <= PREPARATION_ITEM_BYTES && bytes + this.retainedBytes() <= PREPARATION_RETAINED_BYTES) {
@@ -651,7 +451,7 @@ export class ReadingEntryPreparation {
   }
 
   private async prepare(seed: ReadingEntrySeed, current: () => boolean,
-    valid: () => boolean): Promise<ReadingEntrySnapshot | undefined> {
+    valid: () => boolean): Promise<PreparedReadingEntrySnapshot | undefined> {
     const coordinator = this.runtime.bookAcquisitions?.();
     const background: ReadingGatewayRuntime = {
       allowSourceContentCorrection: false,
@@ -678,10 +478,6 @@ export class ReadingEntryPreparation {
   private key(sourceId: string, bookId: string): string { return JSON.stringify([sourceId, bookId]); }
 }
 
-function preparationObject(value: unknown): JsonObject {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : {};
-}
-
 function preparationTextBytes(value: string | undefined): number { return value === undefined ? 0 : value.length * 2; }
 
 /** Retained UTF-16 payload plus DTO/reference allowances, not a VM heap claim.
@@ -703,7 +499,7 @@ function preparationMetadataBytes(toc: LocalReadingToc, progress: LocalReadingPr
   return bytes;
 }
 
-function preparationSnapshotBytes(snapshot: ReadingEntrySnapshot): number {
+function preparationSnapshotBytes(snapshot: PreparedReadingEntrySnapshot): number {
   const chapter = snapshot.chapter;
   let bytes = preparationMetadataBytes(snapshot.toc, snapshot.progress) + 512 +
     preparationTextBytes(chapter.sourceId) + preparationTextBytes(chapter.bookId) +

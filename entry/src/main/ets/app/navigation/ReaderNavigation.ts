@@ -1,7 +1,7 @@
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { SharedDownloadOpeningIntent, SharedDownloadReturnState } from '../../features/downloads/presentation/SharedDownloadUiContract';
-import type { RemoteReadingBookSeed } from '../../features/reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed } from '../../common/reading/ReadingFlowTypes';
 import type { SettingsPane } from '../../features/settings/presentation/SettingsNavigationItems.ts';
 import { isReaderProductSurfaceEnabled } from '../ReaderProductScope.ts';
 import { APP_OVERLAY_BACK_ORDER } from './AppOverlayLayerOrder.ts';

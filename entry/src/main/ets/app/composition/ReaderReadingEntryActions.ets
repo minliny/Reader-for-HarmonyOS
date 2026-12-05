@@ -8,8 +8,7 @@ import type { SharedDownloadOpeningIntent } from '../../features/downloads/prese
 import type { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';
 import type { SourceSwitchPresentation } from '../../features/source/presentation/SourceSwitchPresentation';
 import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
-import type { RemoteReadingEntryInput } from '../../features/reading/application/ReadingEntryHost';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../features/reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed, RemoteReadingEntryInput, RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import { readingEntryInputForSearchContext, readingEntryInputForShelfSnapshot } from '../../features/reading/presentation/ReadingEntryDto';
 import type { PreparedReaderOpening, ReadingEntryPorts, ReadingEntryPresentation, ReadingShelfEntryIntent,
   RemoteDetailOpening } from '../../features/reading/presentation/ReadingEntryPresentation';
