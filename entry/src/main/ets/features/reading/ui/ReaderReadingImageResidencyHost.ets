@@ -1,22 +1,21 @@
 import type { MeasurementParagraph } from './ReaderReadingMeasurementNative';
-import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
+import { ReadingSurfacePageFragment, type PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { hasKnownReadingImageGeometry, type ReadingChapterWindow, type ReadingSessionChapter,
   type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import { ReaderReadingImageResources, sameReaderReadingImageResource, sameReadingImageChapter,
   type ReaderReadingImageAllocator } from '../application/ReaderReadingImageResources';
-import type { PreparedReaderPageTurn } from '../presentation/ReaderPagePresentationModels';
+import type { PreparedReaderPageTurn, ReaderControlSelectionCandidate, ReaderControlSelectionDisplay } from '../presentation/ReaderPagePresentationModels';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import type { ReaderPageTurnPresentation } from './ReaderPageTurnNativeHost';
-import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
+import type { ReaderPageTurnSettlementHost } from './ReaderPageTurnRuntimeHost';
 import type {
   ReaderReadingMountHostPort as ReaderReadingMountHost,
   ReaderReadingSurfaceHostPort as ReaderReadingSurfaceHost,
 } from './ReaderReadingHostContracts';
 import type { ReaderReadingRecoveryHost } from './ReaderReadingRecoveryHost';
-import { ReadingSurfacePageFragment } from './ReadingSurface';
 
 export interface ReaderReadingImageResidencyOwners {
   readonly measured: ReaderMeasuredPagePublication;
@@ -77,12 +76,12 @@ export class ReaderReadingImageResidencyHost {
 
   retainNativeParagraphResources(): void {
     const owners = this.owners;
-    const turn = owners.turn.pageTurn;
-    const selection = owners.directory.selection;
     const keys = new Set<string>();
     const fragments = this.view.visibleFragments().concat(owners.surface.continuousProjection.fragments,
-      turn.neighbour('previous')?.page.fragments ?? [], turn.neighbour('next')?.page.fragments ?? [],
-      this.view.readyPage()?.fragments ?? [], selection.origin?.page.fragments ?? [], selection.candidate?.page.fragments ?? []);
+      this.view.readyPage()?.fragments ?? []);
+    for (const prepared of this.retainedPages()) {
+      if (prepared !== undefined) fragments.push(...prepared.page.fragments);
+    }
     for (const fragment of fragments) {
       if (fragment.nativeParagraph !== undefined) keys.add(fragment.nativeParagraph.key);
       if (fragment.nativeTitle !== undefined) keys.add(fragment.nativeTitle.key);
@@ -157,11 +156,16 @@ export class ReaderReadingImageResidencyHost {
 
   private imageOwnerCandidates(chapter: ReadingSessionChapter): (ReadingSessionChapter | undefined)[] {
     const owners = this.owners;
+    return [owners.measured.chapter, owners.measured.adjacentMeasurementContext?.chapter,
+      ...this.retainedPages().map((prepared): ReadingSessionChapter | undefined => prepared?.context.chapter),
+      owners.window.get(chapter.chapterIndex)];
+  }
+
+  private retainedPages(): (PreparedReaderPageTurn | ReaderControlSelectionDisplay | ReaderControlSelectionCandidate | undefined)[] {
+    const owners = this.owners;
     const turn = owners.turn.pageTurn;
     const selection = owners.directory.selection;
-    return [owners.measured.chapter, owners.measured.adjacentMeasurementContext?.chapter,
-      turn.neighbour('previous')?.context.chapter, turn.neighbour('next')?.context.chapter,
-      selection.origin?.context.chapter, selection.candidate?.context.chapter, owners.window.get(chapter.chapterIndex)];
+    return [turn.neighbour('previous'), turn.neighbour('next'), selection.origin, selection.candidate];
   }
 
   private resolveGeometryImagePixels(chapter: ReadingSessionChapter, image: ReadingSessionImage): void {
@@ -205,6 +209,14 @@ export class ReaderReadingImageResidencyHost {
     return changed;
   }
 
+  private replacePagePixels(page: PhysicalReadingPage | undefined, image: ReadingSessionImage,
+    sharedFragmentsChanged: boolean = false): boolean {
+    if (page === undefined) return false;
+    const changed = this.replaceFragmentPixels(page.fragments, image);
+    if (changed || sharedFragmentsChanged) page.fragments = page.fragments.slice();
+    return changed;
+  }
+
   private publishGeometryImagePixels(chapter: ReadingSessionChapter,
     chapterOwners: ReadingSessionChapter[], image: ReadingSessionImage): boolean {
     const owners = this.owners;
@@ -218,17 +230,8 @@ export class ReaderReadingImageResidencyHost {
     let changed = false;
     if (current) {
       const visibleChanged = this.replaceFragmentPixels(this.view.visibleFragments(), image);
-      changed = visibleChanged || changed;
-      const page = measured.page;
-      if (page !== undefined) {
-        const pageChanged = this.replaceFragmentPixels(page.fragments, image);
-        if (visibleChanged || pageChanged) page.fragments = page.fragments.slice();
-        changed = pageChanged || changed;
-      }
-      const readyPage = this.view.readyPage();
-      if (readyPage !== undefined && this.replaceFragmentPixels(readyPage.fragments, image)) {
-        readyPage.fragments = readyPage.fragments.slice();
-      }
+      changed = this.replacePagePixels(measured.page, image, visibleChanged) || visibleChanged;
+      this.replacePagePixels(this.view.readyPage(), image);
       if (this.replaceFragmentPixels(surface.continuousProjection.fragments, image)) {
         surface.continuousProjection.republishFragments();
         // Publish all unchanged-geometry rows before ArkUI coalesces revision delivery.
@@ -238,13 +241,9 @@ export class ReaderReadingImageResidencyHost {
       }
       if (changed) this.view.publishVisibleFragments(this.view.visibleFragments().slice());
     }
-    const turn = owners.turn.pageTurn;
-    const selection = owners.directory.selection;
-    for (const prepared of [turn.neighbour('previous'), turn.neighbour('next'), selection.origin, selection.candidate]) {
-      if (prepared !== undefined && sameReadingImageChapter(prepared.context.chapter, chapter) &&
-        this.replaceFragmentPixels(prepared.page.fragments, image)) {
-        prepared.page.fragments = prepared.page.fragments.slice();
-        changed = true;
+    for (const prepared of this.retainedPages()) {
+      if (prepared !== undefined && sameReadingImageChapter(prepared.context.chapter, chapter)) {
+        changed = this.replacePagePixels(prepared.page, image) || changed;
       }
     }
     if (sameReadingImageChapter(measured.adjacentMeasurementContext?.chapter ?? measured.chapter, chapter)) {

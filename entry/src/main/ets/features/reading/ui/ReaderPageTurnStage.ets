@@ -1,7 +1,7 @@
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { FrameCallback } from '@kit.ArkUI';
+import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import {
   createDefaultReaderAppearanceSnapshot,
@@ -24,13 +24,6 @@ import {
 import { ReaderPageChromeSnapshot, type ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
 import type { ReaderBookmarkRibbonFrame, ReaderPageBookmarkMode, ReaderPageBookmarkSnapshot } from '../presentation/ReaderPageBookmarkModel';
 import type { BookTurnTexturePage } from './BookTurnTextureCapture';
-
-class ReaderPageTurnFrameCallback extends FrameCallback {
-  private callback: () => void;
-  constructor(callback: () => void) { super(); this.callback = callback; }
-  onFrame(_time: number): void { this.callback(); }
-  onIdle(_remaining: number): void {}
-}
 
 // A cover page casts contact occlusion onto the newly revealed paper directly
 // to the right of its trailing edge. These semantic lighting values are kept
@@ -61,14 +54,7 @@ export class ReaderPageTurnRenderPage implements BookTurnTexturePage {
   facingChapter: ReaderFacingChapter | undefined;
   chapterIndex: number;
   bottomJustifyGap: number;
-  chromeTopStartText: string;
-  chromeTopEndText: string;
-  chromeBatteryPercent: number;
-  chromeBottomStartText: string;
-  chromeBottomEndText: string;
-  chromeSessionVisible: boolean;
-  chromeSessionWidth: number;
-  chromeSessionHeight: number;
+  readonly chrome: ReaderPageChromeSnapshot;
 
   constructor(
     identity: string,
@@ -95,14 +81,7 @@ export class ReaderPageTurnRenderPage implements BookTurnTexturePage {
     this.facingChapter = facingChapter;
     this.chapterIndex = chapterIndex;
     this.bottomJustifyGap = bottomJustifyGap;
-    this.chromeTopStartText = chrome.topStartText;
-    this.chromeTopEndText = chrome.topEndText;
-    this.chromeBatteryPercent = chrome.batteryPercent;
-    this.chromeBottomStartText = chrome.bottomStartText;
-    this.chromeBottomEndText = chrome.bottomEndText;
-    this.chromeSessionVisible = chrome.sessionVisible;
-    this.chromeSessionWidth = chrome.sessionWidth;
-    this.chromeSessionHeight = chrome.sessionHeight;
+    this.chrome = chrome;
   }
 }
 
@@ -140,8 +119,7 @@ struct ReaderPageTurnSurface {
   @Prop slotIdentity: string = '';
   @Prop chapterTitle: string = '';
   @Prop showChapterTitle: boolean = false;
-  @Prop pageFragments: ReadingSurfacePageFragment[] = [];
-  pageFragmentsProvider: () => ReadingSurfacePageFragment[] = (): ReadingSurfacePageFragment[] => this.pageFragments;
+  pageFragmentsProvider: () => ReadingSurfacePageFragment[] = (): ReadingSurfacePageFragment[] => [];
   @Prop layout: ReaderReadingLayoutSnapshot = createDefaultReaderReadingLayout();
   @Prop appearance: ReaderAppearanceSnapshot = createDefaultReaderAppearanceSnapshot();
   @Prop facingChapter: ReaderFacingChapter | undefined = undefined;
@@ -165,15 +143,8 @@ struct ReaderPageTurnSurface {
   selectionInputCurrent: (() => boolean) | undefined = undefined;
   quoteCardAction: ReaderQuoteCardAction | undefined = undefined;
   onSelectionActivity: ((owner: string, active: boolean) => void) | undefined = undefined;
-  @Prop chromeTopStartText: string = '';
-  @Prop chromeTopEndText: string = '';
-  @Prop chromeBatteryPercent: number = -1;
+  @Prop pageChrome: ReaderPageChromeSnapshot = new ReaderPageChromeSnapshot();
   @Prop chromeTopTranslateY: number = 0;
-  @Prop chromeBottomStartText: string = '';
-  @Prop chromeBottomEndText: string = '';
-  @Prop chromeSessionVisible: boolean = false;
-  @Prop chromeSessionWidth: number = 0;
-  @Prop chromeSessionHeight: number = 0;
   /** This exact revision reached the resident slot; not a paint/display fence. */
   onContentReady: (revision: number) => void = (_revision: number): void => {};
   /** Scheduling acknowledgement only; never evidence of physical scanout. */
@@ -203,7 +174,7 @@ struct ReaderPageTurnSurface {
     const slotIdentity = this.slotIdentity;
     this.onContentReady(revision);
     // Keep content admission separate from the following scheduling callback.
-    this.getUIContext().postFrameCallback(new ReaderPageTurnFrameCallback((): void => {
+    this.getUIContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
       if (!this.mounted || lifecycle !== this.lifecycle || frameGeneration !== this.frameGeneration ||
         revision !== this.renderRevision || pageIdentity !== this.pageIdentity || slotIdentity !== this.slotIdentity) return;
       this.onPresented(revision);
@@ -241,15 +212,8 @@ struct ReaderPageTurnSurface {
           selectionInputCurrent: (): boolean => this.selectionInputCurrent?.() !== false,
           quoteCardAction: this.quoteCardAction,
           onSelectionActivity: this.onSelectionActivity,
-          chromeTopStartText: this.chromeTopStartText,
-          chromeTopEndText: this.chromeTopEndText,
-          chromeBatteryPercent: this.chromeBatteryPercent,
+          pageChrome: this.pageChrome,
           chromeTopTranslateY: this.chromeTopTranslateY,
-          chromeBottomStartText: this.chromeBottomStartText,
-          chromeBottomEndText: this.chromeBottomEndText,
-          chromeSessionVisible: this.chromeSessionVisible,
-          chromeSessionWidth: this.chromeSessionWidth,
-          chromeSessionHeight: this.chromeSessionHeight,
         });
       }
       .width('100%')
@@ -385,15 +349,8 @@ export struct ReaderPageTurnStage {
       chapterTitle: this.slotPage(slot).chapterTitle,
       showChapterTitle: this.slotPage(slot).showChapterTitle,
       bottomJustifyGap: this.slotPage(slot).bottomJustifyGap,
-      chromeTopStartText: this.slotPage(slot).chromeTopStartText,
-      chromeTopEndText: this.slotPage(slot).chromeTopEndText,
-      chromeBatteryPercent: this.slotPage(slot).chromeBatteryPercent,
+      pageChrome: this.slotPage(slot).chrome,
       chromeTopTranslateY: this.topInfoMovesWithPage ? 0 : -this.translateY,
-      chromeBottomStartText: this.slotPage(slot).chromeBottomStartText,
-      chromeBottomEndText: this.slotPage(slot).chromeBottomEndText,
-      chromeSessionVisible: this.slotPage(slot).chromeSessionVisible,
-      chromeSessionWidth: this.slotPage(slot).chromeSessionWidth,
-      chromeSessionHeight: this.slotPage(slot).chromeSessionHeight,
       pageFragmentsProvider: (): ReadingSurfacePageFragment[] => this.slotPage(slot).fragments,
       layout: this.layout,
       appearance: this.slotPage(slot).appearance ?? this.appearance,
@@ -514,7 +471,7 @@ export struct ReaderPageTurnStage {
       return this.pageTurnStyle === 'cover' && this.turnDirection === 'previous' ? 0 : this.offsetX;
     }
     if (this.pageTurnStyle === 'cover' && this.turnDirection === 'next') return 0;
-    return this.turnDirection === 'previous' ? this.previousPageX() : this.nextPageX();
+    return this.offsetX + (this.turnDirection === 'previous' ? -this.viewportWidth : this.viewportWidth);
   }
 
   private slotLayer(slot: ReaderPageTurnSlot): number {
@@ -531,22 +488,6 @@ export struct ReaderPageTurnStage {
   private hasLiveTurnWidth(): boolean {
     return (this.pageTurnStyle === 'slide' || this.pageTurnStyle === 'cover') &&
       Number.isFinite(this.viewportWidth) && this.viewportWidth > 0;
-  }
-
-  private currentSlotIdentity(): string {
-    return this.currentPageSlot === 'b' ? READER_PAGE_TURN_SLOT_B : READER_PAGE_TURN_SLOT_A;
-  }
-
-  private adjacentSlotIdentity(): string {
-    return this.currentPageSlot === 'b' ? READER_PAGE_TURN_SLOT_A : READER_PAGE_TURN_SLOT_B;
-  }
-
-  private previousPageX(): number {
-    return this.offsetX - this.viewportWidth;
-  }
-
-  private nextPageX(): number {
-    return this.viewportWidth + this.offsetX;
   }
 
   private turnProgress(): number {

@@ -482,116 +482,71 @@ export struct ReaderPageInteractionLayer {
   }
 
   private finishRawPointer(event: TouchEvent, pointer: TouchObject): void {
-    // UP can contain the only threshold-crossing sample. Admission, direction
-    // and the last visible posture must consume it before tap/settle dispatch.
+    // The UP sample may itself cross the turn or bookmark threshold.
     this.updateRawPointer(event, pointer, false, true);
     if (this.activePointerId < 0) return;
-    const localX = this.pageLocalX(event, pointer);
-    const localY = this.pageLocalY(event, pointer);
-    const viewportWidth = this.pointerStageWidth;
+    const x = this.pageLocalX(event, pointer);
+    const y = this.pageLocalY(event, pointer);
+    const time = this.eventTimeMs(event);
+    this.updateVelocity(x, y, time);
+
+    if (!this.pointerRejected && this.gestureState.phase === 'tracking') {
+      const intent = this.rawTapIntent(pointer, x, this.pointerStageWidth, time);
+      if (this.tapOnlyPointer) {
+        this.finishDeferredPointer(intent);
+      } else {
+        this.gestureState = abandonReaderPageGestureTracking(this.gestureState);
+        this.onGestureStateChange(this.gestureState);
+        this.resetRawPointer();
+        if (intent !== undefined) this.handleRawTap(intent);
+      }
+      return;
+    }
+
+    if (this.tapOnlyPointer && this.gestureState.phase !== 'dragging') {
+      this.finishDeferredPointer(undefined);
+      return;
+    }
+    const release = finishReaderPagePan(
+      this.gestureState, x - this.gestureState.startLocalX, y - this.gestureState.startLocalY,
+      this.velocityX, x, y, this.velocityY, time,
+      pointer.x - this.pointerInputStartX, pointer.y - this.pointerInputStartY,
+    );
     if (this.tapOnlyPointer) {
-      const eventTimeMs = this.eventTimeMs(event);
-      const offsetX = localX - this.gestureState.startLocalX;
-      const offsetY = localY - this.gestureState.startLocalY;
-      this.updateVelocity(localX, localY, eventTimeMs);
-      let intent: ReaderPageTapIntent | undefined = undefined;
-      if (this.gestureState.phase === 'tracking') {
-        intent = this.rawTapIntent(pointer, localX, viewportWidth, eventTimeMs);
-      } else if (this.gestureState.phase === 'dragging') {
-        intent = finishReaderPagePan(
-          this.gestureState,
-          offsetX,
-          offsetY,
-          this.velocityX,
-          localX,
-          localY,
-          this.velocityY,
-          eventTimeMs,
-          pointer.x - this.pointerInputStartX,
-          pointer.y - this.pointerInputStartY,
-        ).direction;
-        if (intent === undefined) this.reportActiveDrop('rollback');
-      }
-      this.gestureState = createReaderPageGestureState();
-      if (intent !== undefined && intent !== 'control') {
-        this.reportManualInteraction();
-      }
-      this.resolveDeferredSegment(intent);
-      this.resetRawPointer();
+      if (release.direction === undefined) this.reportActiveDrop('rollback');
+      this.finishDeferredPointer(release.direction);
       return;
     }
     if (this.pointerRejected) {
-      const eventTimeMs = this.eventTimeMs(event);
-      const offsetX = localX - this.gestureState.startLocalX;
-      const offsetY = localY - this.gestureState.startLocalY;
-      this.updateVelocity(localX, localY, eventTimeMs);
-      const decision = finishReaderPagePan(
-        this.gestureState,
-        offsetX,
-        offsetY,
-        this.velocityX,
-        localX,
-        localY,
-        this.velocityY,
-        eventTimeMs,
-        pointer.x - this.pointerInputStartX,
-        pointer.y - this.pointerInputStartY,
-      );
-      if (decision.direction === undefined) this.reportActiveDrop('rollback');
+      // A late texture must present no drag but can still accept a turn.
+      if (release.direction === undefined) this.reportActiveDrop('rollback');
       this.gestureState = createReaderPageGestureState();
       this.onGestureStateChange(this.gestureState);
       this.resetRawPointer();
-      if (decision.direction !== undefined) {
-        // A page whose texture was not ready remains presentation-silent, but
-        // the final relative position still produces one observable preparing
-        // intent instead of silently dropping the complete pointer segment.
+      if (release.direction !== undefined) {
         this.reportManualInteraction();
-        this.onTurn(decision.direction);
+        this.onTurn(release.direction);
       }
       return;
     }
-    const offsetX = localX - this.gestureState.startLocalX;
-    const offsetY = localY - this.gestureState.startLocalY;
-    const eventTimeMs = this.eventTimeMs(event);
-    this.updateVelocity(localX, localY, eventTimeMs);
-    this.lastLocalX = localX;
-    this.lastLocalY = localY;
-    if (this.gestureState.phase === 'tracking') {
-      const intent = this.rawTapIntent(pointer, localX, viewportWidth, eventTimeMs);
-      this.gestureState = abandonReaderPageGestureTracking(this.gestureState);
-      this.onGestureStateChange(this.gestureState);
-      this.resetRawPointer();
-      if (intent !== undefined) this.handleRawTap(intent);
-      return;
-    }
-    let decision = finishReaderPagePan(
-      this.gestureState,
-      offsetX,
-      offsetY,
-      this.velocityX,
-      localX,
-      localY,
-      this.velocityY,
-      eventTimeMs,
-      pointer.x - this.pointerInputStartX,
-      pointer.y - this.pointerInputStartY,
-    );
-    decision = this.onGestureDecision(decision);
+
+    const decision = this.onGestureDecision(release);
+    const bookmark = decision.state.owner === 'bookmark';
     if (decision.direction === undefined && !decision.bookmarkChanged) this.reportActiveDrop('rollback');
     this.gestureState = decision.state;
     this.onGestureStateChange(this.gestureState);
-    if (decision.state.owner === 'bookmark') {
-      this.onBookmarkStateChange(decision.state);
-    }
+    if (bookmark) this.onBookmarkStateChange(decision.state);
     this.ownPointer(event);
     this.resetRawPointer();
-    if (decision.state.owner === 'bookmark') {
-      this.onBookmarkRelease(decision.bookmarkChanged);
-      return;
-    }
-    if (decision.direction !== undefined) {
-      this.onTurn(decision.direction);
-    }
+    if (bookmark) this.onBookmarkRelease(decision.bookmarkChanged);
+    else if (decision.direction !== undefined) this.onTurn(decision.direction);
+  }
+
+  private finishDeferredPointer(intent: ReaderPageTapIntent | undefined): void {
+    this.gestureState = createReaderPageGestureState();
+    if (intent !== undefined && intent !== 'control') this.reportManualInteraction();
+    this.resolveDeferredSegment(intent);
+    this.resetRawPointer();
   }
 
   private cancelPan(): void {
@@ -656,54 +611,35 @@ export struct ReaderPageInteractionLayer {
     this.onTurn(intent);
   }
 
-  private eventViewportWidth(event: TouchEvent): number {
-    const targetWidth = event.target.area.width;
-    if (typeof targetWidth === 'number') {
-      return Number.isFinite(targetWidth) && targetWidth > 0 ? targetWidth : this.viewportWidth;
-    }
-    if (typeof targetWidth === 'string') {
-      const normalized = targetWidth.trim();
-      const parsed = normalized.indexOf('%') < 0 ? Number.parseFloat(normalized) : Number.NaN;
-      if (Number.isFinite(parsed) && parsed > 0) {
-        return parsed;
-      }
-    }
-    return this.viewportWidth;
-  }
-
-  private eventViewportHeight(event: TouchEvent): number {
-    const targetHeight = event.target.area.height;
-    if (typeof targetHeight === 'number') {
-      return Number.isFinite(targetHeight) && targetHeight > 0 ? targetHeight : this.viewportHeight;
-    }
-    if (typeof targetHeight === 'string') {
-      const normalized = targetHeight.trim();
-      const parsed = normalized.indexOf('%') < 0 ? Number.parseFloat(normalized) : Number.NaN;
+  private targetExtent(value: Length, fallback: number): number {
+    if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : fallback;
+    if (typeof value === 'string' && !value.includes('%')) {
+      const parsed = Number.parseFloat(value);
       if (Number.isFinite(parsed) && parsed > 0) return parsed;
     }
-    return this.viewportHeight;
+    return fallback;
   }
 
   private pageViewportWidth(event: TouchEvent): number {
     return Number.isFinite(this.viewportWidth) && this.viewportWidth > 0 ?
-      this.viewportWidth : this.eventViewportWidth(event);
+      this.viewportWidth : this.targetExtent(event.target.area.width, this.viewportWidth);
   }
 
   private pageViewportHeight(event: TouchEvent): number {
     return Number.isFinite(this.viewportHeight) && this.viewportHeight > 0 ?
-      this.viewportHeight : this.eventViewportHeight(event);
+      this.viewportHeight : this.targetExtent(event.target.area.height, this.viewportHeight);
   }
 
   private pageLocalX(event: TouchEvent, pointer: TouchObject): number {
     return readerPagePointerLocalCoordinate(pointer.x,
-      this.pointerGeometryFrozen ? this.pointerTargetWidth : this.eventViewportWidth(event),
+      this.pointerGeometryFrozen ? this.pointerTargetWidth : this.targetExtent(event.target.area.width, this.viewportWidth),
       this.pointerGeometryFrozen ? this.pointerStageWidth : this.pageViewportWidth(event),
     );
   }
 
   private pageLocalY(event: TouchEvent, pointer: TouchObject): number {
     return readerPagePointerLocalCoordinate(pointer.y,
-      this.pointerGeometryFrozen ? this.pointerTargetHeight : this.eventViewportHeight(event),
+      this.pointerGeometryFrozen ? this.pointerTargetHeight : this.targetExtent(event.target.area.height, this.viewportHeight),
       this.pointerGeometryFrozen ? this.pointerStageHeight : this.pageViewportHeight(event),
     );
   }
@@ -718,8 +654,8 @@ export struct ReaderPageInteractionLayer {
   }
 
   private freezePointerGeometry(event: TouchEvent, pointer: TouchObject): void {
-    this.pointerTargetWidth = this.eventViewportWidth(event);
-    this.pointerTargetHeight = this.eventViewportHeight(event);
+    this.pointerTargetWidth = this.targetExtent(event.target.area.width, this.viewportWidth);
+    this.pointerTargetHeight = this.targetExtent(event.target.area.height, this.viewportHeight);
     this.pointerStageWidth = this.pageViewportWidth(event);
     this.pointerStageHeight = this.pageViewportHeight(event);
     this.pointerTargetX = this.eventTargetPosition(event.target.area.globalPosition?.x);
@@ -737,8 +673,8 @@ export struct ReaderPageInteractionLayer {
 
   private pointerGeometryMatches(event: TouchEvent): boolean {
     return this.pointerGeometryPropsMatch() &&
-      readerPagePointerGeometryValueMatches(this.pointerTargetWidth, this.eventViewportWidth(event)) &&
-      readerPagePointerGeometryValueMatches(this.pointerTargetHeight, this.eventViewportHeight(event)) &&
+      readerPagePointerGeometryValueMatches(this.pointerTargetWidth, this.targetExtent(event.target.area.width, this.viewportWidth)) &&
+      readerPagePointerGeometryValueMatches(this.pointerTargetHeight, this.targetExtent(event.target.area.height, this.viewportHeight)) &&
       readerPagePointerGeometryValueMatches(this.pointerTargetX,
         this.eventTargetPosition(event.target.area.globalPosition?.x)) &&
       readerPagePointerGeometryValueMatches(this.pointerTargetY,
@@ -826,7 +762,7 @@ export struct ReaderPageInteractionLayer {
   }
 
   private systemOwnsPointer(event: TouchEvent, pointer: TouchObject): boolean {
-    return readerPageSystemOwnsPointer(pointer.x, this.eventViewportWidth(event),
+    return readerPageSystemOwnsPointer(pointer.x, this.targetExtent(event.target.area.width, this.viewportWidth),
       this.finiteInset(this.systemGestureLeftInset), this.finiteInset(this.systemGestureRightInset));
   }
 

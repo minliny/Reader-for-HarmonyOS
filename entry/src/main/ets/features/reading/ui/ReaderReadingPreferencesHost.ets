@@ -117,8 +117,11 @@ export class ReaderReadingPreferencesHost {
   private hasLoadedAppearance: boolean = false;
   private hasLoadedReaderSettings: boolean = false;
   private windowPolicyOwner: ReaderWindowPolicyOwner | undefined = undefined;
-  private screenAwakeLease: ReaderScreenAwakeLease | undefined = undefined;
+  private screenAwakeTimeout: ReaderScreenTimeout = 'system';
+  private screenAwakeForeground: boolean = true;
   private screenAwakeKeepScreenOn: boolean = false;
+  private screenAwakeTimer: number = -1;
+  private screenAwakeGeneration: number = 0;
   private readingSystemEventHost: ReaderReadingSystemEventHost | undefined = undefined;
 
   constructor(runtime: ReaderRuntimeOwner, transientFeedback: ReaderTransientFeedback,
@@ -168,9 +171,7 @@ export class ReaderReadingPreferencesHost {
   }
 
   attachSystemEvents(): void {
-    this.screenAwakeKeepScreenOn = false;
-    this.screenAwakeLease = new ReaderScreenAwakeLease((keepScreenOn: boolean): void =>
-      this.onScreenAwakeKeepScreenOnChanged(keepScreenOn));
+    this.retireSystemEvents();
     this.readingSystemEventHost = new ReaderReadingSystemEventHost();
   }
 
@@ -178,12 +179,31 @@ export class ReaderReadingPreferencesHost {
     this.readingSystemEventHost?.setScreenLockHandler(onLock);
   }
 
-  rearmScreenAwake(): void { this.screenAwakeLease?.rearm(); }
-  setScreenAwakeForeground(foreground: boolean): void { this.screenAwakeLease?.setForeground(foreground); }
+  rearmScreenAwake(): void {
+    if (this.readingSystemEventHost === undefined) return;
+    this.clearScreenAwakeTimer();
+    const awake = this.screenAwakeForeground && this.screenAwakeTimeout !== 'system';
+    this.publishScreenAwake(awake);
+    if (!awake || this.screenAwakeTimeout === 'alwaysOn') return;
+    const minutes = this.screenAwakeTimeout === 'oneMinute' ? 1 : this.screenAwakeTimeout === 'fiveMinutes' ? 5 : 10;
+    const generation = this.screenAwakeGeneration;
+    this.screenAwakeTimer = setTimeout((): void => {
+      if (generation !== this.screenAwakeGeneration) return;
+      this.screenAwakeTimer = -1;
+      this.publishScreenAwake(false);
+    }, minutes * 60 * 1000);
+  }
+
+  setScreenAwakeForeground(foreground: boolean): void {
+    if (this.screenAwakeForeground === foreground) return;
+    this.screenAwakeForeground = foreground;
+    this.rearmScreenAwake();
+  }
 
   retireSystemEvents(): void {
-    this.screenAwakeLease?.dispose();
-    this.screenAwakeLease = undefined;
+    this.clearScreenAwakeTimer();
+    this.screenAwakeTimeout = 'system';
+    this.screenAwakeForeground = true;
     this.screenAwakeKeepScreenOn = false;
     this.readingSystemEventHost?.dispose();
     this.readingSystemEventHost = undefined;
@@ -195,9 +215,14 @@ export class ReaderReadingPreferencesHost {
     this.windowPolicyOwner = undefined;
   }
 
-  applyLoadedSystemPreferences(): void {
-    this.configureReaderScreenAwakeLease(this.view.settings());
-    this.applyReaderSystemEventPolicy(this.view.settings());
+  applyLoadedSystemPreferences(snapshot: ReaderSettingsSnapshot = this.view.settings()): void {
+    if (this.readingSystemEventHost === undefined) return;
+    this.screenAwakeTimeout = snapshot.screenTimeout;
+    this.screenAwakeForeground = this.window.foreground();
+    this.rearmScreenAwake();
+    this.syncVolumeKeyPolicy(snapshot);
+    this.readingSystemEventHost.setScreenOffHandler(snapshot.stopTtsOnScreenOff ?
+      (): void => this.window.stopTtsOnScreenOff() : undefined);
   }
 
   retireAppearanceSaveRecovery(): void {
@@ -345,35 +370,31 @@ export class ReaderReadingPreferencesHost {
   }
 
   async loadReaderSettingsSnapshot(lifecycleToken: number): Promise<void> {
+    const generation = this.readerSettingsMutationGeneration;
+    let snapshot = this.view.settings();
     if (this.hasLoadedReaderSettings) {
-      this.configureReaderScreenAwakeLease(this.view.settings());
-      this.applyReaderSystemEventPolicy(this.view.settings());
-      this.applyInitialReaderWindowPolicy(this.view.settings(), lifecycleToken, this.readerSettingsMutationGeneration);
-      this.retryPendingReaderSettings(this.captureReaderSettingsAdmission(lifecycleToken, this.readerSettingsMutationGeneration));
+      this.applyLoadedSystemPreferences(snapshot);
+      this.applyInitialReaderSettings(snapshot, lifecycleToken, generation);
       return;
     }
-    const mutationGeneration = this.readerSettingsMutationGeneration;
-    let loadedSnapshot = this.view.settings();
+    const current = (): boolean => this.lifetime.sessionActive(lifecycleToken) &&
+      generation === this.readerSettingsMutationGeneration;
     try {
-      loadedSnapshot = await this.readerSettingsGateway.load();
-      if (!this.lifetime.sessionActive(lifecycleToken) ||
-        mutationGeneration !== this.readerSettingsMutationGeneration) {
-        return;
-      }
+      snapshot = await this.readerSettingsGateway.load();
+      if (!current()) return;
       this.lifetime.trace('settings-read', lifecycleToken);
-      this.publishLoadedReaderSettings(loadedSnapshot);
-      this.applyInitialReaderWindowPolicy(loadedSnapshot, lifecycleToken, mutationGeneration);
-      this.retryPendingReaderSettings(this.captureReaderSettingsAdmission(lifecycleToken, mutationGeneration));
-    } catch (_error) {
-      // Keep locally-rendered behavior coherent with a failed Host request:
-      // supported page-turn state survives, window-backed fields fail closed.
-      if (!this.lifetime.sessionActive(lifecycleToken) || mutationGeneration !== this.readerSettingsMutationGeneration) return;
-      this.view.publishSettings(safeReaderWindowSettingsFallback(loadedSnapshot));
-      this.hasLoadedReaderSettings = true;
-      this.configureReaderScreenAwakeLease(this.view.settings());
-      this.applyReaderSystemEventPolicy(this.view.settings());
+      this.publishLoadedReaderSettings(snapshot);
+      this.applyInitialReaderSettings(snapshot, lifecycleToken, generation);
+    } catch (_) {
+      if (!current()) return;
+      this.publishLoadedReaderSettings(safeReaderWindowSettingsFallback(snapshot));
       void this.applyReaderWindowPolicy(this.view.settings()).catch((): void => {});
     }
+  }
+
+  private applyInitialReaderSettings(snapshot: ReaderSettingsSnapshot, lifecycleToken: number, generation: number): void {
+    this.applyInitialReaderWindowPolicy(snapshot, lifecycleToken, generation);
+    this.retryPendingReaderSettings(this.captureReaderSettingsAdmission(lifecycleToken, generation));
   }
 
   private applyInitialReaderWindowPolicy(snapshot: ReaderSettingsSnapshot,
@@ -385,9 +406,7 @@ export class ReaderReadingPreferencesHost {
         this.lifetime.trace('settings-window', lifecycleToken);
     }).catch((_error: Error): void => {
       if (!this.lifetime.sessionActive(lifecycleToken) || mutationGeneration !== this.readerSettingsMutationGeneration) return;
-      this.view.publishSettings(safeReaderWindowSettingsFallback(snapshot));
-      this.configureReaderScreenAwakeLease(this.view.settings());
-      this.applyReaderSystemEventPolicy(this.view.settings());
+      this.publishLoadedReaderSettings(safeReaderWindowSettingsFallback(snapshot));
       this.page.reflowWindow();
       void this.applyReaderWindowPolicy(this.view.settings()).catch((): void => {});
     });
@@ -422,9 +441,7 @@ export class ReaderReadingPreferencesHost {
   }
 
   private commitReaderSessionSettings(snapshot: ReaderSettingsSnapshot): void {
-    this.readerSettingsMutationGeneration = this.readerSettingsMutationGeneration >= Number.MAX_SAFE_INTEGER ?
-      1 : this.readerSettingsMutationGeneration + 1;
-    const generation = this.readerSettingsMutationGeneration;
+    const generation = this.advanceSettingsMutation();
     const lifecycleToken = this.lifetime.scope().lifecycleToken;
     this.publishLoadedReaderSettings(snapshot);
     this.page.renderChanged();
@@ -440,9 +457,7 @@ export class ReaderReadingPreferencesHost {
       this.page.deferWindowSettings(snapshot);
       return;
     }
-    this.readerSettingsMutationGeneration = this.readerSettingsMutationGeneration >= Number.MAX_SAFE_INTEGER ?
-      1 : this.readerSettingsMutationGeneration + 1;
-    const generation = this.readerSettingsMutationGeneration;
+    const generation = this.advanceSettingsMutation();
     const lifecycleToken = this.lifetime.scope().lifecycleToken;
     const current = this.captureReaderSettingsAdmission(lifecycleToken, generation);
     const previous = this.view.settings();
@@ -461,16 +476,14 @@ export class ReaderReadingPreferencesHost {
         this.page.resumePendingAutoPageTurn();
       },
       restorePreviousSettings: (): void => {
-        this.view.publishSettings(previous);
-        this.configureReaderScreenAwakeLease(previous);
-        this.applyReaderSystemEventPolicy(previous);
+        this.publishLoadedReaderSettings(previous);
         // Without a Window geometry callback, this restores the old body budget.
         this.refreshReaderWindowLayout(bodyLayoutChanged, previous, snapshot);
       },
       save: (settings: ReaderSettingsSnapshot): Promise<void> => this.persistReaderSettingsSnapshot(settings, current),
       notifySavePending: (error: Error): void => this.notifyReaderSettingsSavePending(error, current),
       notifyPolicyRestored: (error: Error): void =>
-        this.showReaderSettingsFailure('窗口设置未能应用，已恢复当前窗口设置', error),
+        this.showPreferencesFailure('窗口设置未能应用，已恢复当前窗口设置', 'Reader window settings', error),
       finishPolicyRequest: (): void => {
         // Another preference can retire the settings admission while this
         // native request is pending. Only a newer window request owns the lock.
@@ -485,8 +498,7 @@ export class ReaderReadingPreferencesHost {
   private publishLoadedReaderSettings(snapshot: ReaderSettingsSnapshot): void {
     this.view.publishSettings(snapshot);
     this.hasLoadedReaderSettings = true;
-    this.configureReaderScreenAwakeLease(snapshot);
-    this.applyReaderSystemEventPolicy(snapshot);
+    this.applyLoadedSystemPreferences(snapshot);
   }
 
   private refreshReaderWindowLayout(bodyLayoutChanged: boolean, before: ReaderSettingsSnapshot,
@@ -496,14 +508,21 @@ export class ReaderReadingPreferencesHost {
     if (before.hideStatusBar !== requested.hideStatusBar) this.page.renderChanged();
   }
 
-  private showReaderSettingsFailure(message: string, error: Error): void {
-    try { hilog.warn(0x5244, 'Reader', '%{private}s', `Reader settings operation: ${error.message}`); } catch (_) { /* Logging must never block the settings failure feedback below. */ }
+  private showPreferencesFailure(message: string, operation: string, error: Error): void {
+    try { hilog.warn(0x5244, 'Reader', '%{private}s', `${operation}: ${error.message}`); }
+    catch (_) { /* Logging must not block the recovery notice. */ }
     try {
       this.transientFeedback.show(() => this.window.uiContext(), { message },
         (): boolean => this.currentFeedbackOwner());
     } catch (_) {
       // A retired notice/diagnostic cannot change accepted settings or policy.
     }
+  }
+
+  private advanceSettingsMutation(): number {
+    this.readerSettingsMutationGeneration = this.readerSettingsMutationGeneration >= Number.MAX_SAFE_INTEGER ?
+      1 : this.readerSettingsMutationGeneration + 1;
+    return this.readerSettingsMutationGeneration;
   }
 
   private captureReaderSettingsAdmission(lifecycle: number, generation: number): () => boolean {
@@ -553,27 +572,20 @@ export class ReaderReadingPreferencesHost {
       this.windowPolicyOwner);
   }
 
-  private configureReaderScreenAwakeLease(snapshot: ReaderSettingsSnapshot): void {
-    this.screenAwakeLease?.configure(snapshot.screenTimeout, this.window.foreground());
-    this.screenAwakeKeepScreenOn = this.screenAwakeLease?.currentKeepScreenOn() ?? false;
+  private clearScreenAwakeTimer(): void {
+    this.screenAwakeGeneration += 1;
+    if (this.screenAwakeTimer >= 0) clearTimeout(this.screenAwakeTimer);
+    this.screenAwakeTimer = -1;
   }
 
-  private onScreenAwakeKeepScreenOnChanged(keepScreenOn: boolean): void {
+  private publishScreenAwake(keepScreenOn: boolean): void {
+    if (this.screenAwakeKeepScreenOn === keepScreenOn) return;
     this.screenAwakeKeepScreenOn = keepScreenOn;
-    if (!this.lifetime.mounted()) {
-      return;
-    }
     void this.applyReaderWindowPolicy(this.view.settings(), this.window.controlsPresented())
       .catch((_error: Error): void => {
         // A later foreground/settings application retries the same semantic
         // lease state through the serialized Window coordinator.
       });
-  }
-
-  private applyReaderSystemEventPolicy(snapshot: ReaderSettingsSnapshot): void {
-    this.syncVolumeKeyPolicy(snapshot);
-    this.readingSystemEventHost?.setScreenOffHandler(snapshot.stopTtsOnScreenOff ?
-      (): void => this.window.stopTtsOnScreenOff() : undefined);
   }
 
   syncVolumeKeyPolicy(snapshot: ReaderSettingsSnapshot = this.view.settings()): void {
@@ -633,13 +645,11 @@ export class ReaderReadingPreferencesHost {
       // probe; an in-flight failed stream never changes renderer mid-gesture.
       this.page.resetBookTurnFailure();
     }
-    this.readerSettingsMutationGeneration = this.readerSettingsMutationGeneration >= Number.MAX_SAFE_INTEGER ?
-      1 : this.readerSettingsMutationGeneration + 1;
+    const mutationGeneration = this.advanceSettingsMutation();
     this.view.publishSettings(snapshot);
     this.hasLoadedReaderSettings = true;
     if (navigationChanged) this.page.publishNavigationModeChange(snapshot.navigationMode);
     if (changed && readerPageTransitionUsesPreparedPages(snapshot)) this.page.preparePageTurnIfReady();
-    const mutationGeneration = this.readerSettingsMutationGeneration;
     const lifecycleToken = this.lifetime.scope().lifecycleToken;
     const admission = this.captureReaderSettingsAdmission(lifecycleToken, mutationGeneration);
     const current = (): boolean => admission() && changeGeneration === this.pageStyleChangeGeneration;
@@ -667,12 +677,11 @@ export class ReaderReadingPreferencesHost {
 
   changeAppearanceFont(font: ReaderAppearanceFont): void {
     if (font === 'custom') {
-      const lifecycle = this.lifetime.scope().lifecycleToken;
-      const generation = ++this.appearanceGeneration;
+      const current = this.beginAppearanceMutation(this.lifetime.scope().lifecycleToken);
       const snapshot = this.appearanceGateway.current();
       void this.appearanceGateway.registerCustomFont(this.window.uiContext().getFont(), snapshot)
         .then((registered: boolean): void => {
-          if (!this.lifetime.sessionActive(lifecycle) || generation !== this.appearanceGeneration) return;
+          if (!current()) return;
           if (!registered || snapshot.customFont === undefined) {
             this.showAppearanceFailure('字体文件不可用，请重新导入', new Error('CUSTOM_FONT_UNAVAILABLE'));
             return;
@@ -680,9 +689,7 @@ export class ReaderReadingPreferencesHost {
           this.commitAppearanceChange((current: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
             setReaderAppearanceFont(current, 'custom'));
         }).catch((error: Error): void => {
-          if (this.lifetime.sessionActive(lifecycle) && generation === this.appearanceGeneration) {
-            this.showAppearanceFailure('字体加载失败，请重新导入', error);
-          }
+          if (current()) this.showAppearanceFailure('字体加载失败，请重新导入', error);
         });
       return;
     }
@@ -691,25 +698,20 @@ export class ReaderReadingPreferencesHost {
 
   importReaderCustomFont(): void {
     const lifecycleToken = this.lifetime.scope().lifecycleToken;
-    const generation = this.appearanceGeneration >= Number.MAX_SAFE_INTEGER ?
-      1 : this.appearanceGeneration + 1;
-    this.appearanceGeneration = generation;
-    void this.appearanceGateway.importCustomFont(this.window.uiContext().getFont(), (): boolean =>
-      this.lifetime.sessionActive(lifecycleToken) && generation === this.appearanceGeneration)
+    const current = this.beginAppearanceMutation(lifecycleToken);
+    void this.appearanceGateway.importCustomFont(this.window.uiContext().getFont(), current)
       .then(async (commit: ReaderAppearanceCommit | undefined): Promise<void> => {
         if (commit === undefined) return;
         this.observeAppearanceSave(commit.saved, lifecycleToken);
         const snapshot = this.appearanceGateway.current();
         await prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot));
-        if (this.lifetime.sessionActive(lifecycleToken) && generation === this.appearanceGeneration) {
+        if (current()) {
           const latest = this.appearanceGateway.current();
           if (sameReaderAppearanceFont(snapshot, latest)) this.view.admitAppearance(latest);
         }
       })
       .catch((error: Error): void => {
-        if (this.lifetime.sessionActive(lifecycleToken) && generation === this.appearanceGeneration) {
-          this.showAppearanceFailure('字体导入失败，请选择有效的 TTF 或 OTF 字体文件', error);
-        }
+        if (current()) this.showAppearanceFailure('字体导入失败，请选择有效的 TTF 或 OTF 字体文件', error);
       });
   }
 
@@ -740,19 +742,24 @@ export class ReaderReadingPreferencesHost {
   private commitAppearanceMutation(
     commitChange: (current: () => boolean) => Promise<ReaderAppearanceCommit | undefined>,
   ): Promise<ReaderAppearanceSnapshot | undefined> {
-    this.appearanceGeneration = this.appearanceGeneration >= Number.MAX_SAFE_INTEGER ?
-      1 : this.appearanceGeneration + 1;
-    const generation = this.appearanceGeneration;
     const lifecycleToken = this.lifetime.scope().lifecycleToken;
+    const current = this.beginAppearanceMutation(lifecycleToken);
     return commitReadingAppearance(this.appearanceGateway, commitChange, {
       sessionCurrent: (): boolean => this.lifetime.sessionActive(lifecycleToken),
-      mutationCurrent: (): boolean => this.lifetime.sessionActive(lifecycleToken) && generation === this.appearanceGeneration,
+      mutationCurrent: current,
       prepareFont: (snapshot: ReaderAppearanceSnapshot): Promise<void> =>
         prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot)),
       admit: (snapshot: ReaderAppearanceSnapshot): void => this.view.admitAppearance(snapshot),
       observeSave: (saved: Promise<void>): void => this.observeAppearanceSave(saved, lifecycleToken),
       mutationFailed: (error: Error): void => this.showAppearanceFailure('外观设置暂时无法修改，请重试', error),
     });
+  }
+
+  private beginAppearanceMutation(lifecycleToken: number): () => boolean {
+    this.appearanceGeneration = this.appearanceGeneration >= Number.MAX_SAFE_INTEGER ?
+      1 : this.appearanceGeneration + 1;
+    const generation = this.appearanceGeneration;
+    return (): boolean => this.lifetime.sessionActive(lifecycleToken) && generation === this.appearanceGeneration;
   }
 
   private observeAppearanceSave(saved: Promise<void>, lifecycleToken: number): void {
@@ -764,122 +771,11 @@ export class ReaderReadingPreferencesHost {
   }
 
   private showAppearanceFailure(message: string, error: Error): void {
-    hilog.warn(0x5244, 'Reader', '%{private}s', `ReadingExperience appearance failed: ${error.message}`);
-    try {
-      this.transientFeedback.show(() => this.window.uiContext(), { message },
-        (): boolean => this.currentFeedbackOwner());
-    } catch (_) {
-      // A missing presentation context must not discard accepted settings.
-    }
+    this.showPreferencesFailure(message, 'ReadingExperience appearance', error);
   }
 
   private currentFeedbackOwner(): boolean {
     return this.lifetime.sessionActive(this.lifetime.scope().lifecycleToken) &&
       this.window.foreground() && this.window.chromeActive();
   }
-}
-
-/**
- * Session-local keep-screen-on lease.
- *
- * Finite choices never mutate the device's global screen timeout. They hold
- * the Reader window awake for the selected interval after each interaction,
- * then release it back to the system policy.
- */
-class ReaderScreenAwakeLease {
-  private readonly onKeepScreenOnChanged: (keepScreenOn: boolean) => void;
-  private timeout: ReaderScreenTimeout = 'system';
-  private foreground: boolean = true;
-  private keepScreenOn: boolean = false;
-  private timer: number = -1;
-  private generation: number = 0;
-  private disposed: boolean = false;
-
-  constructor(onKeepScreenOnChanged: (keepScreenOn: boolean) => void) {
-    this.onKeepScreenOnChanged = onKeepScreenOnChanged;
-  }
-
-  configure(timeout: ReaderScreenTimeout, foreground: boolean): void {
-    if (this.disposed) {
-      return;
-    }
-    this.timeout = timeout;
-    this.foreground = foreground;
-    this.rearm();
-  }
-
-  setForeground(foreground: boolean): void {
-    if (this.disposed || this.foreground === foreground) {
-      return;
-    }
-    this.foreground = foreground;
-    this.rearm();
-  }
-
-  rearm(): void {
-    if (this.disposed) {
-      return;
-    }
-    this.invalidateTimer();
-    if (!this.foreground || this.timeout === 'system') {
-      this.publish(false);
-      return;
-    }
-    this.publish(true);
-    const durationMs = readerScreenAwakeLeaseDurationMs(this.timeout);
-    if (durationMs <= 0) {
-      return;
-    }
-    const generation = this.generation;
-    this.timer = setTimeout((): void => {
-      this.timer = -1;
-      if (this.disposed || generation !== this.generation || !this.foreground ||
-        readerScreenAwakeLeaseDurationMs(this.timeout) <= 0) {
-        return;
-      }
-      this.publish(false);
-    }, durationMs);
-  }
-
-  currentKeepScreenOn(): boolean {
-    return this.keepScreenOn;
-  }
-
-  dispose(): void {
-    if (this.disposed) {
-      return;
-    }
-    this.invalidateTimer();
-    this.keepScreenOn = false;
-    this.disposed = true;
-  }
-
-  private invalidateTimer(): void {
-    this.generation = this.generation >= Number.MAX_SAFE_INTEGER ? 1 : this.generation + 1;
-    if (this.timer >= 0) {
-      clearTimeout(this.timer);
-      this.timer = -1;
-    }
-  }
-
-  private publish(keepScreenOn: boolean): void {
-    if (this.keepScreenOn === keepScreenOn) {
-      return;
-    }
-    this.keepScreenOn = keepScreenOn;
-    this.onKeepScreenOnChanged(keepScreenOn);
-  }
-}
-
-function readerScreenAwakeLeaseDurationMs(timeout: ReaderScreenTimeout): number {
-  if (timeout === 'oneMinute') {
-    return 60 * 1000;
-  }
-  if (timeout === 'fiveMinutes') {
-    return 5 * 60 * 1000;
-  }
-  if (timeout === 'tenMinutes') {
-    return 10 * 60 * 1000;
-  }
-  return 0;
 }

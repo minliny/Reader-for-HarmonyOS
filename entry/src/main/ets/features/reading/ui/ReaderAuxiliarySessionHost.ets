@@ -200,8 +200,7 @@ export interface ReaderAuxiliaryCapsulePorts {
  * Only a current transaction can drive an ArkUI frame or restore controls. */
 export class ReaderAuxiliarySessionHost {
   private readonly controller: ReaderSessionLaunchController = new ReaderSessionLaunchController(READER_SESSION_LAUNCH_CURVES);
-  private sessionLaunchFramePending: boolean = false;
-  private pendingSessionLaunchGeneration: number = 0;
+  private pendingSessionLaunchGeneration: number | undefined = undefined;
   private sessionLaunchExitGeneration: number = 0;
   private sessionLaunchExitAnimator: AnimatorResult | undefined = undefined;
   private sessionLaunchDeadlineTimer: number = -1;
@@ -211,7 +210,7 @@ export class ReaderAuxiliarySessionHost {
   private readonly view: ReaderAuxiliarySessionView;
   private readonly control: ReaderAuxiliarySessionControlSurface;
   private readonly environment: ReaderAuxiliarySessionEnvironment;
-  private readonly capsule: ReaderAuxiliaryCapsulePorts | undefined;
+  private readonly capsule: ReaderAuxiliaryCapsulePorts;
   private readonly capsuleMeasurements: ReadingAuxiliaryCapsuleMeasurements = new ReadingAuxiliaryCapsuleMeasurements();
   private readonly morphMeasurements: ReaderSessionMorphMeasurements = new ReaderSessionMorphMeasurements();
   private layoutKey: string = '';
@@ -230,7 +229,7 @@ export class ReaderAuxiliarySessionHost {
 
   constructor(verification: ReaderControlCapsuleVerification, view: ReaderAuxiliarySessionView,
     control: ReaderAuxiliarySessionControlSurface, environment: ReaderAuxiliarySessionEnvironment,
-    capsule?: ReaderAuxiliaryCapsulePorts) {
+    capsule: ReaderAuxiliaryCapsulePorts) {
     this.verification = verification;
     this.view = view;
     this.control = control;
@@ -252,11 +251,6 @@ export class ReaderAuxiliarySessionHost {
   get sourceAutoStatus(): ReaderAutoPageStatus { return this.flightAutoStatus; }
   get sourceControl(): ReaderControlSessionState { return this.flightControlState; }
 
-  private capsulePorts(): ReaderAuxiliaryCapsulePorts {
-    if (this.capsule === undefined) throw new Error('READING_CAPSULE_PORTS_NOT_CONNECTED');
-    return this.capsule;
-  }
-
   shouldShowSessionCapsule(): boolean {
     return this.view.read() !== undefined || this.sessionCapsuleSnapshot() !== undefined;
   }
@@ -274,10 +268,10 @@ export class ReaderAuxiliarySessionHost {
     const launch = this.view.read();
     if (launch === undefined) return 'paused';
     if (launch.businessStatus === 'preparing') return 'preparing';
-    const activity = this.capsulePorts().activity;
+    const activity = this.capsule.activity;
     if (launch.geometry.type === 'autoPage') return activity.automatic().status === 'running' ? 'playing' : 'paused';
-    return activity.speech().status === 'playing' ? 'playing' :
-      activity.speech().status === 'preparing' || activity.speech().status === 'resuming' ? 'preparing' : 'paused';
+    const status = activity.speech().status;
+    return status === 'playing' ? 'playing' : status === 'preparing' || status === 'resuming' ? 'preparing' : 'paused';
   }
 
   sessionCapsuleCountdown(): number {
@@ -285,31 +279,31 @@ export class ReaderAuxiliarySessionHost {
   }
 
   sessionCapsuleSnapshot(): ReaderSessionCapsuleSnapshot | undefined {
-    const freeze = this.capsulePorts().presentation.freeze();
-    if (freeze.frozen) return freeze.snapshot;
-    return this.liveSessionCapsuleSnapshot();
+    const freeze = this.capsule.presentation.freeze();
+    return freeze.frozen ? freeze.snapshot : this.liveSessionCapsuleSnapshot();
   }
 
   liveSessionCapsuleSnapshot(ignoreClosingControl: boolean = false): ReaderSessionCapsuleSnapshot | undefined {
-    const ports = this.capsulePorts();
+    const ports = this.capsule;
+    const phase = ports.presentation.phase();
+    const auto = ports.activity.automatic();
     return deriveReaderSessionCapsule({
       mounted: this.environment.mounted(),
       exitRequested: this.environment.exiting(),
       // The visible page remains mounted while a hidden neighbour is measured.
-      pageReady: ports.presentation.phase() === 'ready' ||
-        (ports.presentation.phase() !== 'failed' && ports.presentation.hasPaintedBody()),
+      pageReady: phase === 'ready' || (phase !== 'failed' && ports.presentation.hasPaintedBody()),
       controlObscured: ports.presentation.obscured(),
       interactionBlocked: ports.presentation.blocked(),
       controlVisible: !ignoreClosingControl && ports.control.visible() &&
         !ports.control.closingForCapsule() && !ports.control.shellExitArmed(),
-      autoPageStatus: ports.activity.automatic().status,
-      autoPageRemainingSeconds: ports.activity.automatic().remainingSeconds,
+      autoPageStatus: auto.status,
+      autoPageRemainingSeconds: auto.remainingSeconds,
       ttsStatus: ports.activity.speech().status,
     });
   }
 
   toggleSessionCapsule(): void {
-    const activity = this.capsulePorts().activity;
+    const activity = this.capsule.activity;
     if (!activity.inputCurrent() || !activity.pageTurnIdle()) return;
     const launch = this.view.read();
     if (launch !== undefined) {
@@ -322,8 +316,8 @@ export class ReaderAuxiliarySessionHost {
         if (desired && activity.automatic().status === 'paused') activity.toggleAutoPage();
         else if (!desired && activity.automatic().status === 'running') activity.pauseAutoPage();
       } else {
-        if (desired && (activity.speech().status === 'paused' || activity.speech().status === 'interrupted')) activity.toggleSpeech();
-        else if (!desired && activity.speech().status === 'playing') activity.toggleSpeech();
+        const status = activity.speech().status;
+        if (desired ? status === 'paused' || status === 'interrupted' : status === 'playing') activity.toggleSpeech();
       }
       return;
     }
@@ -333,7 +327,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   private currentCapsuleMeasurement(type: ReaderSessionCapsuleType): ReadingCapsuleMeasurement | undefined {
-    const receipt = this.capsulePorts().presentation.measurement();
+    const receipt = this.capsule.presentation.measurement();
     return receipt?.kind === type && receipt.identity === this.sessionCapsuleMeasurementIdentity(type) ? receipt : undefined;
   }
 
@@ -341,14 +335,14 @@ export class ReaderAuxiliarySessionHost {
     const type = this.sessionCapsuleType();
     const receipt = this.currentCapsuleMeasurement(type);
     const minimum = this.sessionCapsuleMetrics(type).width;
-    return receipt !== undefined && receipt.width > 0 ? Math.max(receipt.width, minimum) : minimum;
+    return Math.max(receipt?.width ?? 0, minimum);
   }
 
   activeSessionCapsuleHeight(): number {
     const type = this.sessionCapsuleType();
     const minimum = this.sessionCapsuleMetrics(type).targetHeight;
     const receipt = this.currentCapsuleMeasurement(type);
-    return receipt !== undefined && receipt.height > 0 ? Math.max(receipt.height, minimum) : minimum;
+    return Math.max(receipt?.height ?? 0, minimum);
   }
 
   sessionCapsuleMetrics(type: ReaderSessionCapsuleType = 'autoPage'): ReaderSessionCapsuleMetrics {
@@ -357,23 +351,27 @@ export class ReaderAuxiliarySessionHost {
   }
 
   sessionCapsuleLayout(): ReaderPageChromeLayoutSnapshot {
-    return resolveReaderPageChromeLayout(this.capsulePorts().layout.readingLayout(), new ReaderPageChromeMeasurements(
-      0, 0, 0, 0, 0, 0, 0, 0, true, this.activeSessionCapsuleWidth(), this.activeSessionCapsuleHeight()));
+    return this.capsuleLayout(this.activeSessionCapsuleWidth(), this.activeSessionCapsuleHeight());
+  }
+
+  private capsuleLayout(width: number, height: number): ReaderPageChromeLayoutSnapshot {
+    return resolveReaderPageChromeLayout(this.capsule.layout.readingLayout(), new ReaderPageChromeMeasurements(
+      0, 0, 0, 0, 0, 0, 0, 0, true, width, height));
   }
 
   sessionCapsuleMeasurementIdentity(type: ReaderSessionCapsuleType): string {
-    const ports = this.capsulePorts();
+    const ports = this.capsule;
     const generation = type === 'tts' ? ports.activity.speech().sessionGeneration : ports.activity.automatic().generation;
     return JSON.stringify([type, generation, this.sessionLaunchLayoutKey(), ports.layout.appearanceGeneration()]);
   }
 
   private capsuleMeasurementCurrent(identity: string, type: ReaderSessionCapsuleType): boolean {
-    return this.capsulePorts().presentation.active() && this.view.read() === undefined &&
+    return this.capsule.presentation.active() && this.view.read() === undefined &&
       this.sessionCapsuleSnapshot()?.type === type && identity === this.sessionCapsuleMeasurementIdentity(type);
   }
 
   onSessionCapsuleMeasured(identity: string, type: ReaderSessionCapsuleType, width: number, height: number): void {
-    const view = this.capsulePorts().presentation;
+    const view = this.capsule.presentation;
     this.publishCapsuleMeasurement(this.capsuleMeasurements.observe(type, identity, width, height,
       (key: string, kind: ReaderSessionCapsuleType): boolean => this.capsuleMeasurementCurrent(key, kind),
       (): boolean => view.pageChromeFrozen(), (): ReadingCapsuleMeasurement | undefined => view.measurement()));
@@ -382,20 +380,20 @@ export class ReaderAuxiliarySessionHost {
   flushCapsuleMeasurement(): void {
     this.publishCapsuleMeasurement(this.capsuleMeasurements.flush(
       (key: string, kind: ReaderSessionCapsuleType): boolean => this.capsuleMeasurementCurrent(key, kind),
-      (): ReadingCapsuleMeasurement | undefined => this.capsulePorts().presentation.measurement()));
+      (): ReadingCapsuleMeasurement | undefined => this.capsule.presentation.measurement()));
   }
 
   retirePendingCapsuleMeasurement(): void { this.capsuleMeasurements.retirePending(); }
 
   private publishCapsuleMeasurement(receipt: ReadingCapsuleMeasurement | undefined): void {
     if (receipt === undefined) return;
-    this.capsulePorts().presentation.publishMeasurement(receipt);
+    this.capsule.presentation.publishMeasurement(receipt);
     this.view.renderChanged();
   }
 
   sessionLaunchLayoutKey(): string {
     this.environment.viewportRevision();
-    const layout = this.capsulePorts().layout;
+    const layout = this.capsule.layout;
     const route = layout.route();
     const sizeAndPalette = layout.identity();
     return `${route.lifecycle}|${route.sourceId}|${route.bookId}|${sizeAndPalette.width}|${sizeAndPalette.height}|` +
@@ -403,7 +401,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   private sessionLaunchMeasurementKey(): string {
-    const control = this.capsulePorts().control;
+    const control = this.capsule.control;
     const layout = control.layout(this.environment.viewportRevision());
     const launchLayout = this.sessionLaunchLayoutKey();
     const revisions = control.revisions();
@@ -429,7 +427,7 @@ export class ReaderAuxiliarySessionHost {
     if (launch?.ownership === 'handoffPending') return false;
     if (launch !== undefined) this.finish();
 
-    const ports = this.capsulePorts();
+    const ports = this.capsule;
     if (!this.environment.ready() || !ports.control.visible() || ports.presentation.obscured()) return false;
     ports.control.cancelNavigation();
     const kind = readerSessionMorphSourceKindForPage(ports.control.currentPage());
@@ -443,9 +441,8 @@ export class ReaderAuxiliarySessionHost {
     }
     const capsule = this.sessionCapsuleMetrics(type);
     const receipt = this.currentCapsuleMeasurement(type);
-    const width = receipt !== undefined && receipt.width > 0 ? Math.max(receipt.width, capsule.width) : capsule.width;
-    const target = resolveReaderPageChromeLayout(ports.layout.readingLayout(), new ReaderPageChromeMeasurements(
-      0, 0, 0, 0, 0, 0, 0, 0, true, width, capsule.targetHeight));
+    const width = Math.max(receipt?.width ?? 0, capsule.width);
+    const target = this.capsuleLayout(width, capsule.targetHeight);
     const geometry = buildReaderSessionLaunchGeometry({
       source, fixedIsland: true, targetLeft: target.sessionX,
       targetTop: target.sessionY + (capsule.targetHeight - capsule.paintHeight) / 2,
@@ -461,15 +458,10 @@ export class ReaderAuxiliarySessionHost {
       paletteRevision: ports.layout.paletteRevision(), fontRevision: ports.layout.appearanceGeneration(),
       sourceRevision: source.revision, sourceActorId: source.actorId,
     };
-    if (ports.chrome.continuous()) {
-      const chrome = ports.chrome.continuousChrome(ports.chrome.continuousProgressText());
-      this.flightChrome = new ReaderPageChromeSnapshot(chrome.topStartText, chrome.topEndText,
-        chrome.bottomStartText, chrome.bottomEndText, true, width, capsule.targetHeight, chrome.batteryPercent);
-    } else {
-      const page = ports.chrome.currentTurnPage();
-      this.flightChrome = new ReaderPageChromeSnapshot(page.chromeTopStartText, page.chromeTopEndText,
-        page.chromeBottomStartText, page.chromeBottomEndText, true, width, capsule.targetHeight, page.chromeBatteryPercent);
-    }
+    const chrome = ports.chrome.continuous() ? ports.chrome.continuousChrome(ports.chrome.continuousProgressText()) :
+      ports.chrome.currentTurnPage().chrome;
+    this.flightChrome = new ReaderPageChromeSnapshot(chrome.topStartText, chrome.topEndText,
+      chrome.bottomStartText, chrome.bottomEndText, true, width, capsule.targetHeight, chrome.batteryPercent);
     this.flightSpeechState = ports.activity.speech();
     this.flightAutoStatus = ports.activity.automatic().status;
     this.flightControlState = copyReaderControlSessionState(ports.control.visualSession());
@@ -512,13 +504,12 @@ export class ReaderAuxiliarySessionHost {
   }
 
   sessionChromeForPresentation(continuousProgressText: string): ReaderPageChromeSnapshot {
-    const ports = this.capsulePorts();
-    if (ports.chrome.continuous() && !ports.presentation.pageChromeFrozen()) {
-      return ports.chrome.continuousChrome(continuousProgressText);
-    }
+    const ports = this.capsule;
+    if (ports.presentation.pageChromeFrozen()) return this.flightChrome;
+    if (ports.chrome.continuous()) return ports.chrome.continuousChrome(continuousProgressText);
     const page = ports.chrome.presentedAnchor();
     const anchor = `${page.chapterIndex}|${page.pageStart}|${page.clockText}|${page.renderRevision}`;
-    if (anchor !== this.flightChromeAnchor && !ports.presentation.pageChromeFrozen()) {
+    if (anchor !== this.flightChromeAnchor) {
       this.flightChromeAnchor = anchor;
       this.flightChrome = ports.chrome.presentedPageChrome();
     }
@@ -540,7 +531,7 @@ export class ReaderAuxiliarySessionHost {
   rememberStaticSessionCapsuleOrigin(type: ReaderSessionCapsuleType, controls: ReaderControlSessionState): void {
     const location = readerControlContentLocation(controls);
     if (location.level !== 'secondary' || location.module !== type) return;
-    this.staticOrigin = { route: this.capsulePorts().layout.route(), location };
+    this.staticOrigin = { route: this.capsule.layout.route(), location };
   }
 
   clearStaticCapsuleOrigin(type?: ReaderSessionCapsuleType): void {
@@ -551,7 +542,7 @@ export class ReaderAuxiliarySessionHost {
     const origin = this.staticOrigin;
     this.staticOrigin = undefined;
     if (origin === undefined) return undefined;
-    const route = this.capsulePorts().layout.route();
+    const route = this.capsule.layout.route();
     return origin.route.lifecycle === route.lifecycle && origin.route.sourceId === route.sourceId &&
       origin.route.bookId === route.bookId &&
       this.liveSessionCapsuleSnapshot()?.type === origin.location.module ? origin.location : undefined;
@@ -571,7 +562,7 @@ export class ReaderAuxiliarySessionHost {
       restored.transition.kind = 'open';
       restored.transition.intent = 'forward';
     }
-    this.capsulePorts().control.publishRestoredSession(restored);
+    this.capsule.control.publishRestoredSession(restored);
   }
 
   layoutCurrent(): boolean { return this.layoutKey === this.control.layoutKey(); }
@@ -761,7 +752,7 @@ export class ReaderAuxiliarySessionHost {
     this.flightSourceSample = undefined;
     this.minimumProfile = undefined;
     this.preparedControlSource = undefined;
-    this.sessionLaunchFramePending = false;
+    this.pendingSessionLaunchGeneration = undefined;
     this.cancelNativeLaunch();
     this.view.setStageOpacity(1);
     this.view.clearFooterExit();
@@ -817,15 +808,14 @@ export class ReaderAuxiliarySessionHost {
 
   private scheduleFrame(generation: number): void {
     const active = this.view.read();
-    if ((this.sessionLaunchFramePending && this.pendingSessionLaunchGeneration === generation) ||
+    if (this.pendingSessionLaunchGeneration === generation ||
       !this.controller.isCurrent(generation) || (active?.sourceTransfer === 'presenting' && active.sample.finished)) return;
-    this.sessionLaunchFramePending = true;
     this.pendingSessionLaunchGeneration = generation;
     const queuedMs = this.verification.queuedFrameTime(generation);
     this.environment.uiContext().postFrameCallback(new ReaderUIFrameCallback((frameTimeNs: number): void => {
       const enteredMs = queuedMs === undefined ? undefined : readerMotionNowMs();
       if (this.pendingSessionLaunchGeneration !== generation) return;
-      this.sessionLaunchFramePending = false;
+      this.pendingSessionLaunchGeneration = undefined;
       if (!this.environment.ready() || !this.controller.isCurrent(generation)) return;
       if (!this.layoutCurrent()) {
         this.cancel('sourceChanged'); return;
@@ -921,7 +911,7 @@ export class ReaderAuxiliarySessionHost {
       if (!stillActive()) return;
       let done = false;
       const complete = (): void => {
-        if (done) return;
+        if (done || token !== this.nativeLaunchToken) return;
         done = true;
         this.clearNativeLaunchTimer();
         if (stillActive()) onPhaseDone();

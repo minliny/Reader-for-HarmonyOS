@@ -104,20 +104,26 @@ export function prepareReaderNativeParagraph(context: UIContext,
   const existing = readerNativeParagraphResource(recipe.key);
   const position = existing?.prepareWholePosition(context, recipe);
   if (existing !== undefined && position !== undefined) return { resource: existing, position, owned: false };
-  const measurement = new ReaderNativeTextMeasurement();
-  const controller = new TextController();
-  let resource: ReaderNativeParagraphResource | undefined;
+  const resource = new ReaderNativeParagraphResource(nativeParagraphWindow(context, recipe, 0),
+    new ReadingSurfaceLayoutMap(recipe.text));
   try {
-    measurement.measure(context, recipe.text, controller, recipe.style);
-    const window = new ReaderNativeTextWindow(context, measurement.take(controller), controller,
-      context.vp2px(recipe.style.widthVp));
-    resource = new ReaderNativeParagraphResource(window, new ReadingSurfaceLayoutMap(recipe.text));
     const prepared = resource.prepareWholePosition(context, recipe);
     if (prepared === undefined) throw new Error('NATIVE_PARAGRAPH_INITIAL_GEOMETRY_UNAVAILABLE');
     return { resource, position: prepared, owned: true };
   } catch (error) {
-    resource?.release();
+    resource.release();
     throw error as Error;
+  }
+}
+
+function nativeParagraphWindow(context: UIContext, recipe: ReaderNativeParagraphRecipe,
+  firstLine: number, lastLine?: number): ReaderNativeTextWindow {
+  const measurement = new ReaderNativeTextMeasurement();
+  const controller = new TextController();
+  try {
+    measurement.measure(context, recipe.text, controller, recipe.style);
+    return new ReaderNativeTextWindow(context, measurement.take(controller), controller,
+      context.vp2px(recipe.style.widthVp), firstLine, lastLine);
   } finally { measurement.clear(); }
 }
 
@@ -151,45 +157,35 @@ export class ReaderNativeParagraphResources {
 export class ReaderNativeParagraphController extends NodeController {
   private window: ReaderNativeTextWindow | undefined;
   private resource: ReaderNativeParagraphResource | undefined;
-  private owned: boolean = false;
 
   prepare(context: UIContext, recipe: ReaderNativeParagraphRecipe, gapVp: number,
     resource?: ReaderNativeParagraphResource): void {
     this.close();
-    let lastLine = recipe.lastLine;
-    const transferred = resource?.claim(recipe.wholeParagraph === true, context, recipe);
-    if (transferred !== undefined) {
-      this.resource = resource;
-      this.window = transferred;
-      if (recipe.wholeParagraph === true) lastLine = transferred.lineCount() - 1;
-    } else {
-      // Retained plain presentations and a simultaneous offscreen snapshot
-      // require an independent parent. The same native paragraph engine and
-      // unmodified source are used, never physical-row string reconstruction.
-      const measurement = new ReaderNativeTextMeasurement();
-      const controller = new TextController();
-      try {
-        measurement.measure(context, recipe.text, controller, recipe.style);
-        if (recipe.wholeParagraph === true) lastLine = controller.getLayoutManager().getLineCount() - 1;
-        this.window = new ReaderNativeTextWindow(context, measurement.take(controller), controller,
-          context.vp2px(recipe.style.widthVp), recipe.firstLine, lastLine);
-        this.owned = true;
-      } finally { measurement.clear(); }
+    const whole = recipe.wholeParagraph === true;
+    let window = resource?.claim(whole, context, recipe);
+    if (window === undefined) {
+      // A simultaneous offscreen snapshot needs its own native parent.
+      window = nativeParagraphWindow(context, recipe, recipe.firstLine, whole ? undefined : recipe.lastLine);
+      resource = new ReaderNativeParagraphResource(window);
+      resource.claim();
+      resource.release();
     }
+    this.resource = resource;
+    this.window = window;
+    const lastLine = whole ? window.lineCount() - 1 : recipe.lastLine;
     try {
-      this.window.configure(recipe.firstLine, lastLine, 0);
-      const baseHeight = this.window.clipHeightVp();
+      window.configure(recipe.firstLine, lastLine, 0);
+      const baseHeight = window.clipHeightVp();
       const gaps = lastLine - recipe.firstLine;
       if (gapVp > 0 && gaps > 0) {
-        this.window.configure(recipe.firstLine, lastLine, gapVp);
+        window.configure(recipe.firstLine, lastLine, gapVp);
         const capacity = baseHeight + gaps * gapVp;
-        const excess = this.window.clipHeightVp() - capacity;
+        const excess = window.clipHeightVp() - capacity;
         if (excess > 0.01) {
-          this.window.configure(recipe.firstLine, lastLine, Math.max(0, gapVp - excess / gaps));
+          window.configure(recipe.firstLine, lastLine, Math.max(0, gapVp - excess / gaps));
           // Fallback font ink is not a linear function of between-line space.
           // Never let optional bottom alignment crop the admitted last glyph.
-          if (this.window.clipHeightVp() > capacity + 0.01)
-            this.window.configure(recipe.firstLine, lastLine, 0);
+          if (window.clipHeightVp() > capacity + 0.01) window.configure(recipe.firstLine, lastLine, 0);
         }
       }
     }
@@ -213,15 +209,13 @@ export class ReaderNativeParagraphController extends NodeController {
   lineStartForY(yVp: number): number { return this.window?.lineStartForY(yVp) ?? 0; }
 
   close(): void {
-    const window = this.window, resource = this.resource, owned = this.owned;
+    const window = this.window, resource = this.resource;
     this.window = undefined;
     this.resource = undefined;
-    this.owned = false;
     window?.selection(false, '#00000000', (_range: TextRange): void => {});
     // Rebind null before a formerly mounted root can be claimed elsewhere.
     this.rebuild();
-    if (owned) window?.close();
-    else resource?.unmount();
+    resource?.unmount();
   }
 }
 

@@ -1,115 +1,48 @@
-import type { MeasurementParagraph } from './ReaderReadingMeasurementNative';
 import { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
+import { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import {
-  type ReaderAuxiliaryCapsuleActivity, type ReaderAuxiliaryCapsuleChrome,
-  type ReaderAuxiliaryCapsuleChromeAnchor, type ReaderAuxiliaryCapsuleControl,
-  type ReaderAuxiliaryCapsuleControlRevisions, type ReaderAuxiliaryCapsuleFreeze,
-  type ReaderAuxiliaryCapsuleLayout, type ReaderAuxiliaryCapsuleLayoutIdentity,
-  type ReaderAuxiliaryCapsulePorts, type ReaderAuxiliaryCapsulePresentation,
-  type ReaderAuxiliaryCapsuleRoute, type ReaderAuxiliarySessionControlSurface,
-  type ReaderAuxiliarySessionEnvironment, ReaderAuxiliarySessionHost, type ReaderAuxiliarySessionView,
-} from './ReaderAuxiliarySessionHost';
-import {
-  type ReaderBookmarkChrome, type ReaderBookmarkGestureFinish, ReaderBookmarkInteractionHost,
-  type ReaderBookmarkInteractionPorts, type ReaderBookmarkPointer, type ReaderBookmarkProjectionUpdate,
-  type ReaderBookmarkRenderProjection, type ReaderBookmarkScope, type ReaderBookmarkViewport,
+  type ReaderBookmarkGestureFinish, ReaderBookmarkInteractionHost, type ReaderBookmarkInteractionPorts,
+  type ReaderBookmarkViewport,
 } from './ReaderBookmarkInteractionHost';
 import {
   type ReaderControlDirectoryLifecycle, ReaderControlDirectorySession, type ReaderNativeControlActions,
   type ReaderNativeControlActors, type ReaderNativeControlFrameInput, type ReaderNativeControlFrameRoute,
   readerNativeControlIntent,
 } from './ReaderControlDirectoryHost';
+import { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
+import { ReaderControlGeometryHost } from './ReaderControlGeometryHost';
 import {
-  type ReaderControlDirectoryActionsPort, type ReaderControlDirectoryBookmarkPort,
-  type ReaderControlDirectoryDataPort, type ReaderControlDirectoryDisplayPort,
-  ReaderControlDirectoryOperationsHost, type ReaderControlDirectoryScopePort,
-} from './ReaderControlDirectoryOperationsHost';
+  type ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost, type ReaderPageTurnDeferredEffects,
+} from './ReaderPageTurnRuntimeHost';
 import {
-  type ReaderControlGeometryEffects, ReaderControlGeometryHost, type ReaderControlGeometryPublication,
-  type ReaderControlGeometryScene, type ReaderControlPlaybackSourceMinimum,
-} from './ReaderControlGeometryHost';
-import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
-import { ReaderPageTurnInputHost } from './ReaderPageTurnInputHost';
-import { type ReaderPageTurnPreparationHost, ReaderPageTurnRuntimeHost } from './ReaderPageTurnRuntimeHost';
-import { type ReaderPageTurnDeferredEffects, ReaderPageTurnSettlementHost } from './ReaderPageTurnSettlementHost';
-import {
-  type ReaderAcquiredChapter, type ReaderChapterAcquisitionEntry, type ReaderChapterAcquisitionPages,
-  type ReaderChapterAcquisitionPresentation, type ReaderChapterAcquisitionRecovery,
-  type ReaderChapterAcquisitionScope, type ReaderChapterAcquisitionSession,
-  type ReaderChapterMaterializedSample, type ReaderChapterRangeAcquisition,
-  type ReaderChapterSelectionRetirement, ReaderReadingChapterAcquisitionHost,
+  type ReaderChapterAcquisitionScope, ReaderReadingChapterAcquisitionHost,
 } from './ReaderReadingChapterAcquisitionHost';
-import {
-  ReaderReadingChapterPresentationHost, type ReaderReadingChapterPresentationLifetime,
-  type ReaderReadingChapterPresentationReady, type ReaderReadingChapterPresentationScope,
-  type ReaderReadingChapterPresentationSpeech, type ReaderReadingChapterPresentationView,
-} from './ReaderReadingChapterPresentationHost';
-import {
-  type ReaderReadingContentLifetime, ReaderReadingContentMutationHost, type ReaderReadingContentPosition,
-  type ReaderReadingContentProjection, type ReaderReadingContentScope, type ReaderReadingConversionView,
-} from './ReaderReadingContentMutationHost';
+import { ReaderReadingContentMutationHost } from './ReaderReadingContentMutationHost';
 import { ReaderReadingControlInteractionHost } from './ReaderReadingControlInteractionHost';
 import { ReaderReadingNavigationHost } from './ReaderReadingNavigationHost';
 import { ReaderReadingViewportHost } from './ReaderReadingViewportHost';
+import { ReaderReadingImageResidencyHost } from './ReaderReadingImageResidencyHost';
+import { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
 import {
-  ReaderReadingImageResidencyHost, type ReaderReadingImageResidencyOwners,
-  type ReaderReadingImageResidencyView, type ReaderReadingImageScope,
-} from './ReaderReadingImageResidencyHost';
-import {
-  type ReaderMeasuredFirstPage, type ReaderMeasuredPageAdmissionFacts,
-  type ReaderMeasuredPageAdmissionFlow, type ReaderMeasuredPageAdmissionNative,
-  type ReaderMeasuredPageAdmissionView, type ReaderMeasuredPageVisibility,
-  ReaderReadingMeasurementAdmissionHost,
-} from './ReaderReadingMeasurementAdmissionHost';
-import {
-  admitReaderRestoredAnchor, readerMountedEntryCatalog, readerMountedEntryPresentation,
-  type ReaderMountedEntryScene, ReaderReadingMountHost, type ReaderReadingMountRoute,
-  type ReaderReadingMountRoutes, type ReaderReadingNativeMountActors, type ReaderReadingNativeMountView,
+  ReaderReadingMountHost, type ReaderReadingMountRoute, type ReaderReadingMountRoutes,
 } from './ReaderReadingMountHost';
+import { ReaderReadingPresentationHost } from './ReaderReadingPageChromeHost';
+import { ReaderReadingPlaybackFlowHost } from './ReaderReadingPlaybackFlowHost';
+import { ReaderReadingPreferencesHost } from './ReaderReadingPreferencesHost';
+import { ReaderReadingProgressHost } from './ReaderReadingProgressHost';
+import { ReaderReadingRecoveryHost, type ReaderReadingRecoveryScope } from './ReaderReadingRecoveryHost';
+import { ReaderReadingSpeechHost, type ReaderReadingSpeechPresentation } from './ReaderReadingSpeechHost';
 import {
-  type ReaderContinuousChromeCatalogWitness, type ReaderPageChromeDocument, type ReaderPageChromeEffects,
-  type ReaderPageChromeView, ReaderReadingPageChromeHost, type ReaderRetainedChapterFrame,
-} from './ReaderReadingPageChromeHost';
-import {
-  type ReaderPlaybackCapsule, type ReaderPlaybackLifecycleEffects, type ReaderPlaybackPage,
-  type ReaderPlaybackPrefetch, type ReaderPlaybackScene, ReaderReadingPlaybackFlowHost,
-} from './ReaderReadingPlaybackFlowHost';
-import {
-  type ReaderReadingPreferenceScope, ReaderReadingPreferencesHost, type ReaderReadingPreferencesLifetime,
-  type ReaderReadingPreferencesPage, type ReaderReadingPreferencesView,
-  type ReaderReadingPreferencesWindow,
-} from './ReaderReadingPreferencesHost';
-import {
-  type ReaderReadingBackControls, type ReaderReadingExitEffects, ReaderReadingProgressHost,
-  type ReaderReadingProgressOwners, type ReaderReadingProgressView,
-} from './ReaderReadingProgressHost';
-import {
-  readerNativeReadingRecovery, type ReaderNativeRecoveryActors, type ReaderNativeRecoveryView,
-  type ReaderReadingDirectoryRecovery, ReaderReadingRecoveryHost, type ReaderReadingRecoveryScope,
-  type ReaderReadingSourceRecovery,
-} from './ReaderReadingRecoveryHost';
-import {
-  type ReaderReadingSpeechAdvanceSelection, type ReaderReadingSpeechChapter,
-  type ReaderReadingSpeechControls, ReaderReadingSpeechHost, type ReaderReadingSpeechPresentation,
-  type ReaderReadingSpeechProgress, type ReaderReadingSpeechSession, type ReaderReadingSpeechView,
-} from './ReaderReadingSpeechHost';
-import {
-  type ReaderContinuousSurfaceEffects, type ReaderContinuousSurfaceView, ReaderMountedReadingScene,
-  type ReaderMountedReadingSceneActors, type ReaderMountedReadingSceneView,
-  type ReaderReadingInputDeviceActors, ReaderReadingInputDevices, type ReaderReadingInputDeviceView,
-  type ReaderReadingStageActors, ReaderReadingSurfaceHost,
-  ReadingChromeRenderSnapshot, type ReadingChromeRenderUpdate, ReadingOverlayRenderSnapshot,
-  type ReadingOverlayRenderUpdate, ReadingPageTurnRenderSnapshot, type ReadingPageTurnRenderUpdate,
-  ReadingSessionRenderSnapshot, type ReadingSessionRenderUpdate,
+  ReaderMountedReadingScene, ReaderReadingInputDevices, ReaderReadingSurfaceHost, ReadingChromeRenderSnapshot,
+  type ReadingChromeRenderUpdate, ReadingOverlayRenderSnapshot, type ReadingOverlayRenderUpdate,
+  ReadingPageTurnRenderSnapshot, type ReadingPageTurnRenderUpdate, ReadingSessionRenderSnapshot,
+  type ReadingSessionRenderUpdate,
 } from './ReaderReadingSurfaceHost';
 import {
   type ReaderSourceSwitchReadingScene, ReadingSourceSwitchOverlayHost,
 } from './ReadingSourceSwitchOverlayHost';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
-import {
-  type ReaderChapterSelectionScope, ReaderDeferredChapterSelection,
-} from '../presentation/ReaderChapterSelectionOwner';
 import { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
 import {
   ReaderControlReplacePanel, type ReaderControlReplaceSession,
@@ -118,45 +51,27 @@ import type { ReaderControlReplaceState } from '../presentation/ReaderControlRep
 import type {
   ReaderDirectoryChapterStartBookmarkRequest, ReaderPageBookmarkToggleRequest,
 } from '../presentation/ReaderDirectoryMarkerState';
-import { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
-import {
-  PreparedReaderPageTurn, ReaderControlSelectionDisplay, ReaderMaterializedChapterContext,
-  ReaderRetainedPresentation,
-} from '../presentation/ReaderPagePresentationModels';
+import { ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
 import {
   EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery,
 } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderExitRequest } from '../presentation/ReadingEntryPresentation';
 import { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
 import type {
-  ReaderAutoPageFullConfiguration,
-  ReaderAutoPagePauseReason,
-  ReaderAutoPageState,
-  ReaderAutoPageStatus,
+  ReaderAutoPageFullConfiguration, ReaderAutoPagePauseReason, ReaderAutoPageState,
 } from './ReaderAutoPageState';
 import { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import {
   type ReaderControlCapsuleSpeechFacts, ReaderControlCapsuleVerification,
 } from './ReaderControlVerificationMotion';
-import {
-  type ReaderControlHostTiming, readerControlHostVisible, type ReaderControlPage,
-} from './ReaderControlHostSession';
-import type { ReaderControlPresentationReceipt } from './ReaderControlMinimumMeasurement';
-import type { ReaderDeferredControlMinimum } from './ReaderControlMinimumState';
-import type { ReaderControlIntentHandler, ReaderControlLaunchSource } from './ReaderControlPanelNativeContract';
-import {
-  type ReaderControlFontOrderFacts, ReaderControlNavigation, type ReaderControlNavigationIntent,
-  type ReaderControlNavigationScope,
-} from './ReaderControlPresentationCoordinator';
-import {
-  readerControlContentLocation, type ReaderControlLocation, type ReaderControlSessionState,
-  type ReaderControlTemporaryInputKind,
-} from './ReaderControlSessionState';
+import { readerControlHostVisible, type ReaderControlPage } from './ReaderControlHostSession';
+import type { ReaderControlIntentHandler } from './ReaderControlPanelNativeContract';
+import { type ReaderControlNavigationScope } from './ReaderControlPresentationCoordinator';
+import { readerControlContentLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
 import { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
-import { ReaderControlLayoutSnapshot, ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
+import { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import {
-  type ReaderFirstPageSurfacePublication, ReaderMeasuredPagePublication, type ReaderMeasureEffects,
-  type ReaderMeasureImages, type ReaderMeasureView, type ReaderReversePagePorts,
+  type ReaderFirstPageSurfacePublication, ReaderMeasuredPagePublication,
 } from './ReaderMeasuredPagePublication';
 import {
   completeReaderPageGestureSettlement, createReaderPageGestureState, type ReaderPageGestureDecision,
@@ -168,8 +83,7 @@ import {
   type ReaderSessionCapsuleSnapshot, type ReaderSessionCapsuleType, readerTtsSessionBlocksAutoPageStart,
 } from './ReaderSessionCapsuleModel';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
-import type { ReaderTtsFollowLease, ReaderTtsFollowScope, ReaderTtsFollowTarget } from './ReaderTtsPageFollow';
-import { ReadingSurfacePageFragment } from './ReadingSurface';
+import type { ReaderTtsFollowLease } from './ReaderTtsPageFollow';
 import { window } from '@kit.ArkUI';
 import { settings } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -177,35 +91,31 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { publishReadingPresentationPhase, type ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
-import { CoreReadingAnchor, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
+import { type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
 import { ReadingCommit } from '../application/ReadingCommit';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import { ReaderProgressProducerHost, type ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
+import { ReaderProgressProducerHost } from '../application/ReaderProgressProducerHost';
 import { ReadingExitProgressCoordinator, type ReadingProgressIdentity } from '../application/ReadingExitProgressCoordinator';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
-import { ReadingAuxiliaryFlowBridge, type ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
+import { ReadingAuxiliaryFlowBridge } from '../application/ReadingAuxiliaryFlowBridge';
 import { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
 import type { ReaderQuoteCardAction, ReaderQuoteCardCopy } from '../application/ReaderShareActions';
-import { type ReadingWindowLayoutInput } from '../application/ReadingMeasurementCoordinator';
-import { type ReadingEntryNavigation } from '../application/ReadingEntrySnapshot';
 import { createRequestedRemoteReadingPositionContext,
   type RemoteReadingPositionContext, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
-import { type LocalReadingDownloadState, type LocalReadingAnchor, type LocalReadingContentMetrics, type LocalReadingLayout,
-  type LocalReadingProgress, type LocalReadingProgressState, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReadingSessionCommittedProgress } from '../application/ReadingSessionContracts';
+import {
+  type LocalReadingProgress, type LocalReadingTocEntry,
+} from '../../../common/reading/LocalReadingFlowTypes';
 import { ReaderControlReplaceGateway } from '../application/ReaderControlReplaceGateway';
 import { ReaderReplaceQuickGatewayError as ReaderControlReplaceGatewayError } from '../application/ReaderReplaceContracts';
 import { ReadingRecordGateway } from '../application/ReadingRecordGateway';
 import { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
 import { type RemoteReadingSession, type RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
-import type { ReadingEntrySnapshot } from '../application/ReadingEntryPreparation';
 import { type RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { type ReaderControlSelectionStoredProgress, type ReaderControlSelectionTicket } from '../application/ReaderControlSelectionTransaction';
 import { RulesMutationOwner } from '../../../app/services/RulesMutationOwner';
 import { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { type ReadingPaginationKey } from '../application/ReadingPaginationIndex';
@@ -213,47 +123,23 @@ import {
   ReadingChapterWindow, hasKnownReadingImageGeometry, type ReadingSessionChapter,
   type ReadingSessionImage,
 } from '../application/ReadingChapterWindow';
-import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import { lastVisibleReadingScalar } from '../application/ReadingChapterOpening';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
-  type ReaderControlPlaybackPresentation, type ReaderTtsPauseWitness,
-  type ReaderTtsPlaybackScope, type ReaderTtsStartPage,
+  type ReaderControlPlaybackPresentation, type ReaderTtsPauseWitness, type ReaderTtsStartPage,
 } from '../application/ReaderTtsPlaybackOwner';
-import type { ReaderTtsCapsuleTiming } from '../../../common/ReaderStartupTrace';
 import { type ReaderTtsState } from '../application/ReaderTtsState';
-import { type ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
+import { type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
+import { type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 import {
-  type ReaderAppearanceFontSlot, type ReaderAppearanceSnapshot, type ReaderAppearanceTheme,
-} from '../application/ReaderAppearanceState';
-import { type ReaderNavigationMode, type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
-import {
-  buildAuxiliarySessionPorts,
-  buildContentAndSurfacePorts,
-  buildDirectoryAndFirstPagePorts,
-  buildReadingAcquisitionPorts,
-  buildReadingMeasurementPorts,
-  buildReadingPreferencePorts,
-  buildReadingProgressPorts,
-  buildSpeechPorts,
-  type ReadingExperiencePortHost,
-} from './LocalReadingExperiencePorts';
-import {
-  buildBookmarkInteractionPorts,
-  buildChapterPresentationAdapters,
-  buildControlGeometryAdapters,
-  buildControlInteractionAdapters,
-  buildImageAdapters,
-  buildInputDeviceAdapters,
-  buildMountAndMountedSceneAdapters,
-  buildMountedEntryScene,
-  buildPageChromeAdapters,
-  buildPlaybackAdapters,
-  buildRecoveryAdapters,
-  type ReadingExperienceSceneExtras,
-} from './LocalReadingExperienceScenes';
+  buildBookmarkInteractionPorts, buildContentAndSurfacePorts, buildControlGeometryAdapters, buildControlInteractionAdapters,
+  buildMountAndMountedSceneAdapters, buildMountedEntryScene, createAuxiliarySession, createChapterAcquisition,
+  createDirectoryOperations, createFirstPageAdmission, createImageResidency,
+  createInputDevices, createMeasuredPage, createReadingPlayback, createReadingPreferences,
+  createReadingProgress, createReadingRecovery, createSpeech, type ReaderReadingSessionInput,
+} from './ReaderReadingSessionComposition';
 export { ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
 export { readerEntryPresentation } from '../presentation/ReaderRetainedPresentationHost';
 
@@ -305,26 +191,8 @@ interface ReaderControlCapsulePauseFacts {
 
 const LOCAL_READING_SOURCE_ID = 'local';
 const READER_BOOK_TURN_COMPONENT_ID = 'reader-book-turn-surface';
-/** Contract ceiling for one prepared page texture before RGB8 upload. */
 /** Stable empty input for the mounted-but-hidden Reader Control shell. */
 const EMPTY_CONTROL_DIRECTORY_ENTRIES: LocalReadingTocEntry[] = [];
-/** Engineering ceiling only; it has no visual meaning or design authority. */
-// Keep one lazy row close to one phone viewport. This bounds the error of the
-// scalar-to-height interpolation used to restore an intra-row reading anchor.
-/**
- * The hidden-layout deadline stops at the first Core persistence boundary.
- * Keep a separate, non-visual upper bound for an initial page that still has
- * no visible body while its chapter read, location resolution, or first
- * progress write is pending. A timeout is recoverable within the reader.
- */
-/**
- * consumeMeasuredBatch cancels the layout deadline before completeFirstPage
- * resolves the location anchor (an online-source RPC that can suspend
- * indefinitely). Without a watchdog a suspended anchor leaves
- * measurementCompleting stuck true, canTurnPage false forever, and every
- * tap/drag silently dropped. Normal completion is well under 1s.
- */
-/** Persist real foreground reading time in bounded atomic deltas. */
 /** One visible search page; Core returns an explicit hasMore bit for the rest. */
 const READER_CONTENT_SEARCH_PAGE_SIZE = 50;
 
@@ -530,7 +398,7 @@ export struct ReadingExperience {
   private readonly readingRecordHost: ReaderReadingRecordHost = new ReaderReadingRecordHost(
     this.readingRecordGateway, (): string => this.bookTitle.trim().length > 0 ? this.bookTitle.trim() : this.bookId,
     (error: Error): void => hilog.error(0x5244, 'Reader', '%{private}s', `Reading duration: ${this.errorMessage(error)}`));
-  private readonly portHost: ReadingExperiencePortHost = {
+  private readonly portHost: ReaderReadingSessionInput = {
     sourceId: (): string => this.sourceId,
     bookId: (): string => this.bookId,
     bookKind: (): string | undefined => this.bookKind,
@@ -601,7 +469,7 @@ export struct ReadingExperience {
     mountHost: (): ReaderReadingMountHost => this.mountHost,
     turnRuntime: (): ReaderPageTurnRuntimeHost => this.turnRuntime,
     measuredPage: (): ReaderMeasuredPagePublication => this.measuredPage,
-    pageChrome: (): ReaderReadingPageChromeHost => this.pageChrome,
+    pageChrome: (): ReaderReadingPresentationHost => this.pageChrome,
     surface: (): ReaderReadingSurfaceHost => this.surface,
     preferences: (): ReaderReadingPreferencesHost => this.preferences,
     controlDirectory: (): ReaderControlDirectorySession => this.controlDirectory,
@@ -613,7 +481,6 @@ export struct ReadingExperience {
     replacePanel: (): ReaderControlReplacePanel => this.replacePanel,
     quickSearchPublication: (): ReaderContentSearchPublication => this.quickSearchPublication,
     acquisition: (): ReaderReadingChapterAcquisitionHost => this.acquisition,
-    chapterPresentation: (): ReaderReadingChapterPresentationHost => this.chapterPresentation,
     firstPageAdmission: (): ReaderReadingMeasurementAdmissionHost => this.firstPageAdmission,
     firstPageSurfacePublication: (): ReaderFirstPageSurfacePublication => this.firstPageSurfacePublication,
     readingProgress: (): ReaderReadingProgressHost => this.readingProgress,
@@ -632,10 +499,7 @@ export struct ReadingExperience {
     exitProgress: (): ReadingExitProgressCoordinator => this.exitProgress,
     progressProducers: (): ReaderProgressProducerHost => this.progressProducers,
     chapterWindow: (): ReadingChapterWindow => this.chapterWindow,
-  };
-  private readonly sceneExtras: ReadingExperienceSceneExtras = {
     bookTurnComponentId: READER_BOOK_TURN_COMPONENT_ID,
-    bookAuthor: (): string => this.bookAuthor,
     sourceName: (): string => this.sourceName,
     readingPrefetchListening: (): boolean => this.onReadingPrefetchActivity !== undefined,
     readingPrefetchScreenLocked: (): boolean => this.readingPrefetchScreenLocked,
@@ -698,16 +562,12 @@ export struct ReadingExperience {
     onReaderPageGestureDecision: (decision: ReaderPageGestureDecision): ReaderPageGestureDecision =>
       this.onReaderPageGestureDecision(decision),
   };
-  private readonly playbackAdapters = buildPlaybackAdapters(this.portHost, this.sceneExtras);
-  private readonly playback: ReaderReadingPlaybackFlowHost = new ReaderReadingPlaybackFlowHost(this.transientFeedback, this.auxiliaryFlows,
-    this.playbackAdapters.scene, this.playbackAdapters.page, this.playbackAdapters.capsule,
-    this.playbackAdapters.prefetch, this.playbackAdapters.lifetime);
+  private readonly playback: ReaderReadingPlaybackFlowHost =
+    createReadingPlayback(this.portHost, this.transientFeedback, this.auxiliaryFlows);
 
   // One presentation transaction and immutable sample own every launch actor.
-  private readonly auxiliarySessionPorts = buildAuxiliarySessionPorts(this.portHost);
-  private readonly auxiliarySession: ReaderAuxiliarySessionHost = new ReaderAuxiliarySessionHost(this.capsuleVerification,
-    this.auxiliarySessionPorts.view, this.auxiliarySessionPorts.control,
-    this.auxiliarySessionPorts.environment, this.auxiliarySessionPorts.capsule);
+  private readonly auxiliarySession: ReaderAuxiliarySessionHost =
+    createAuxiliarySession(this.capsuleVerification, this.portHost);
 
   entryPresentationProvider: () => ReaderRetainedPresentation | undefined = (): ReaderRetainedPresentation | undefined => undefined;
   private readonly replacePanel: ReaderControlReplacePanel = new ReaderControlReplacePanel(
@@ -729,10 +589,8 @@ export struct ReadingExperience {
       persistPosition: (): Promise<() => boolean> => this.contentMutation.persistBeforeContentMutation(),
       reloadContent: (lifecycle: number, book: string): void => this.contentMutation.reloadCurrentPageAfterReplacePersist(lifecycle, book),
     }, (error: Error): boolean => error instanceof ReaderControlReplaceGatewayError && error.writeUncertain);
-  private readonly preferencePorts = buildReadingPreferencePorts(this.portHost);
-  private readonly preferences: ReaderReadingPreferencesHost = new ReaderReadingPreferencesHost(this.replaceRuntime,
-    this.transientFeedback, this.preferencePorts.lifetime, this.preferencePorts.view,
-    this.preferencePorts.window, this.preferencePorts.page);
+  private readonly preferences: ReaderReadingPreferencesHost =
+    createReadingPreferences(this.replaceRuntime, this.transientFeedback, this.portHost);
   private readonly controlDirectoryLifecycle: ReaderControlDirectoryLifecycle = {
     publish: (session: ReaderControlSessionState): void => this.publishChromeState({ controlSession: session }),
     preferences: (): ReaderReadingPreferencesHost => this.preferences,
@@ -756,21 +614,16 @@ export struct ReadingExperience {
     new ReaderControlDirectorySession(this.chromeState.controlSession, this.controlDirectoryLifecycle);
 
   private readingPrefetchScreenLocked: boolean = false;
-  private readonly measurementPorts = buildReadingMeasurementPorts(this.portHost);
-  private readonly measuredPage: ReaderMeasuredPagePublication = new ReaderMeasuredPagePublication(
-    this.measurementPorts.view, this.measurementPorts.effects,
-    this.measurementPorts.images, this.measurementPorts.reverse);
+  private readonly measuredPage: ReaderMeasuredPagePublication =
+    createMeasuredPage(this.portHost);
 
   private readingSessionScope(): ReaderChapterAcquisitionScope {
     return { sourceId: this.sourceId, bookId: this.bookId, lifecycleToken: this.mountHost.lifecycleToken,
       selectionToken: this.chapterSelectionToken };
   }
 
-  private readonly acquisitionPorts = buildReadingAcquisitionPorts(this.portHost);
-  private readonly acquisition: ReaderReadingChapterAcquisitionHost = new ReaderReadingChapterAcquisitionHost(this.transientFeedback,
-    this.interactiveChapterPreparation, this.acquisitionPorts.session, this.acquisitionPorts.entry,
-    this.acquisitionPorts.presentation, this.acquisitionPorts.pages,
-    this.acquisitionPorts.recovery, this.acquisitionPorts.retirement);
+  private readonly acquisition: ReaderReadingChapterAcquisitionHost =
+    createChapterAcquisition(this.transientFeedback, this.interactiveChapterPreparation, this.portHost);
 
   private readonly contentSurfacePorts = buildContentAndSurfacePorts(this.portHost);
   private readonly contentMutation: ReaderReadingContentMutationHost = new ReaderReadingContentMutationHost(this.replaceRuntime,
@@ -791,17 +644,14 @@ export struct ReadingExperience {
       this.resolveSourceSwitchTransactionId(sourceId, bookId),
     onRemoteSessionReady: (session: RemoteReadingSession): void => this.onRemoteSessionReady(session),
   };
-  private readonly entryScene: ReaderMountedEntryScene = buildMountedEntryScene(this.portHost, this.sceneExtras);
 
   private readonly mountHost: ReaderReadingMountHost = new ReaderReadingMountHost(this.chapterWindow, this.transientFeedback,
-    this.exitProgress, this.mountRoutes, readerMountedEntryPresentation(this.entryScene), readerMountedEntryCatalog(this.entryScene),
+    this.exitProgress, this.mountRoutes, buildMountedEntryScene(this.portHost),
     this.interactiveChapterPreparation);
-  private readonly recoveryAdapters = buildRecoveryAdapters(this.portHost, this.sceneExtras);
-  private readonly recovery: ReaderReadingRecoveryHost = readerNativeReadingRecovery(
-    this.recoveryAdapters.actors, this.recoveryAdapters.view,
-    this.recoveryAdapters.directoryRecovery, this.recoveryAdapters.sourceRecovery);
+  private readonly recovery: ReaderReadingRecoveryHost =
+    createReadingRecovery(this.portHost);
 
-  private readonly controlGeometryAdapters = buildControlGeometryAdapters(this.portHost, this.sceneExtras);
+  private readonly controlGeometryAdapters = buildControlGeometryAdapters(this.portHost);
   private readonly firstPageSurfacePublication: ReaderFirstPageSurfacePublication = this.controlGeometryAdapters.firstPageSurface;
   private controlScope(): ReaderControlNavigationScope {
     return { sourceId: this.sourceId, bookId: this.bookId, lifecycleToken: this.mountHost.lifecycleToken,
@@ -810,7 +660,7 @@ export struct ReadingExperience {
 
   private readonly controlGeometry: ReaderControlGeometryHost = new ReaderControlGeometryHost(
     this.controlGeometryAdapters.scene, this.controlGeometryAdapters.publication, this.controlGeometryAdapters.effects);
-  private readonly controlInteractionAdapters = buildControlInteractionAdapters(this.portHost, this.sceneExtras);
+  private readonly controlInteractionAdapters = buildControlInteractionAdapters(this.portHost);
   private readonly controlInteraction: ReaderReadingControlInteractionHost = new ReaderReadingControlInteractionHost(
     this.controlInteractionAdapters.actors, this.controlInteractionAdapters.scene,
     this.controlInteractionAdapters.view, this.controlInteractionAdapters.effects);
@@ -889,7 +739,7 @@ export struct ReadingExperience {
       autoPage: (): ReaderAutoPageCoordinator => this.playback.auto,
       bookmark: (): ReaderBookmarkInteractionHost => this.readerBookmark,
       observeChapterTransition: (chapter: number): void =>
-        this.chapterPresentation.observeChapterTransition(this.sourceId === LOCAL_READING_SOURCE_ID ? 'local' : 'cache', chapter),
+        this.pageChrome.observeChapterTransition(this.sourceId === LOCAL_READING_SOURCE_ID ? 'local' : 'cache', chapter),
       resumeAutomaticTurn: (): void => this.playback.auto.resumePendingTurn(),
       resumeSpeechFollow: (): void => this.playback.resumeTtsFollow(),
       invalidateSpeechFollow: (): void => this.playback.invalidateTtsFollow(),
@@ -931,18 +781,13 @@ export struct ReadingExperience {
   /** Bumped per directory chapter selection so stale loads cannot win. */
   private chapterSelectionToken: number = 0;
   /** Prevents a late startup load from replacing a newer in-session choice. */
-  private readonly directoryFirstPagePorts = buildDirectoryAndFirstPagePorts(this.portHost);
-  private readonly directoryOps: ReaderControlDirectoryOperationsHost = new ReaderControlDirectoryOperationsHost(
-    this.directoryFirstPagePorts.directoryData, this.directoryFirstPagePorts.directoryScope,
-    this.directoryFirstPagePorts.directoryBookmarks, this.directoryFirstPagePorts.directoryActions,
-    this.directoryFirstPagePorts.directoryDisplay, this.transientFeedback);
-  private readonly firstPageAdmission: ReaderReadingMeasurementAdmissionHost = new ReaderReadingMeasurementAdmissionHost(
-    this.mountHost, this.directoryFirstPagePorts.firstPageNative, this.directoryFirstPagePorts.firstPageView,
-    this.directoryFirstPagePorts.firstPageFlow, this.directoryOps.selection, this.progressProducers);
+  private readonly directoryOps: ReaderControlDirectoryOperationsHost =
+    createDirectoryOperations(this.portHost, this.transientFeedback);
+  private readonly firstPageAdmission: ReaderReadingMeasurementAdmissionHost = createFirstPageAdmission(this.portHost);
   /** Prevents a late Settings load from replacing a newer in-session choice. */
   /** The selection token that owns `chapter` and its layout map. */
   /** The selection token that owns the currently mounted hidden measurement tree. */
-  private readonly bookmarkPorts: ReaderBookmarkInteractionPorts = buildBookmarkInteractionPorts(this.portHost, this.sceneExtras);
+  private readonly bookmarkPorts: ReaderBookmarkInteractionPorts = buildBookmarkInteractionPorts(this.portHost);
   private readonly readerBookmark: ReaderBookmarkInteractionHost =
     new ReaderBookmarkInteractionHost(this.bookmarkPorts, this.transientFeedback);
 
@@ -986,13 +831,8 @@ export struct ReadingExperience {
       (): Promise<ReaderQuoteCardCopy | undefined> => exportReaderQuoteCard(this.getUIContext(), text, title, author, appearance, current),
       current);
   };
-  /** Layout facts admitted for the last window-metrics revision. */
-
-  private readonly speechPorts = buildSpeechPorts(this.portHost);
-  private readonly speech: ReaderReadingSpeechHost = new ReaderReadingSpeechHost(this.transientFeedback,
-    this.speechPorts.speechSession, this.speechPorts.speechView,
-    this.speechPorts.speechProgress, this.speechPorts.speechChapter,
-    this.speechPorts.speechControls);
+  private readonly speech: ReaderReadingSpeechHost =
+    createSpeech(this.portHost, this.transientFeedback);
 
   private publishSpeechPresentation(presentation: ReaderReadingSpeechPresentation): void {
     this.publishSessionStatus({
@@ -1011,30 +851,19 @@ export struct ReadingExperience {
     });
   }
 
-  private readonly readingProgressPorts = buildReadingProgressPorts(this.portHost);
-  private readonly readingProgress: ReaderReadingProgressHost = new ReaderReadingProgressHost(
-    this.readingProgressPorts.readingProgressOwners, this.readingProgressPorts.readingProgressView,
-    this.readingProgressPorts.readingExitEffects, this.readingProgressPorts.readingBackControls);
+  private readonly readingProgress: ReaderReadingProgressHost =
+    createReadingProgress(this.portHost);
 
-  private readonly pageChromeAdapters = buildPageChromeAdapters(this.portHost);
-  private readonly pageChrome: ReaderReadingPageChromeHost = new ReaderReadingPageChromeHost(
-    this.pageChromeAdapters.document, this.pageChromeAdapters.view, this.pageChromeAdapters.effects);
-
-  private readonly chapterPresentationAdapters = buildChapterPresentationAdapters(this.portHost, this.sceneExtras);
-  private readonly chapterPresentation: ReaderReadingChapterPresentationHost = new ReaderReadingChapterPresentationHost(
-    this.chapterWindow, this.chapterPresentationAdapters.lifetime, this.chapterPresentationAdapters.view,
-    this.chapterPresentationAdapters.speech, this.chapterPresentationAdapters.ready);
+  private readonly pageChrome: ReaderReadingPresentationHost = new ReaderReadingPresentationHost(this.portHost);
 
   private readonly readingViewport: ReaderReadingViewportHost =
     new ReaderReadingViewportHost(this.portHost);
 
-  private readonly imageAdapters = buildImageAdapters(this.portHost);
   private readonly imageResidency: ReaderReadingImageResidencyHost =
-    new ReaderReadingImageResidencyHost(this.imageAdapters.owners, this.imageAdapters.view);
+    createImageResidency(this.portHost);
 
-  private readonly inputDeviceAdapters = buildInputDeviceAdapters(this.portHost, this.sceneExtras);
   private readonly inputDevices: ReaderReadingInputDevices =
-    new ReaderReadingInputDevices(this.inputDeviceAdapters.actors, this.inputDeviceAdapters.view);
+    createInputDevices(this.portHost);
 
   private readonly navigation: ReaderReadingNavigationHost = new ReaderReadingNavigationHost(
     this.chapterWindow, this.measuredPage, this.mountHost, this.readingViewport, this.imageResidency,
@@ -1045,7 +874,7 @@ export struct ReadingExperience {
     this.navigation.requestedBookmarkAnchorChanged(this.requestedBookmarkAnchor);
   }
 
-  private readonly sceneAdapters = buildMountAndMountedSceneAdapters(this.portHost, this.sceneExtras);
+  private readonly sceneAdapters = buildMountAndMountedSceneAdapters(this.portHost);
 
   aboutToAppear(): void {
     this.mountHost.mountNative(this.sceneAdapters.nativeMountActors, this.sceneAdapters.nativeMountView);
@@ -1079,7 +908,7 @@ export struct ReadingExperience {
     currentReadablePosition: (): number => this.navigation.readableChapterPosition(this.presentedControlChapterIndex()),
     currentChapter: (): number => this.presentedControlChapterIndex(),
     chapterSelectionPending: (): boolean => this.directoryOps.selection.ticket !== undefined ||
-      (this.measuredPage.chapter === undefined && this.chapterPresentation.retainedChapterFrame() !== undefined),
+      (this.measuredPage.chapter === undefined && this.pageChrome.retainedChapterFrame() !== undefined),
     controlInputEnabled: (): boolean => this.controlInteraction.isControlInputEnabled(),
     controlObscured: (): boolean => this.controlObscured,
     chapterStartBookmarkEnabled: (): boolean => this.chapterStartBookmarkCreationEnabled,
@@ -1215,7 +1044,7 @@ export struct ReadingExperience {
 
   private presentedControlChapterIndex(): number {
     return this.measuredPage.chapter?.chapterIndex ??
-      this.chapterPresentation.retainedChapterFrame()?.context.chapter.chapterIndex ?? -1;
+      this.pageChrome.retainedChapterFrame()?.context.chapter.chapterIndex ?? -1;
   }
 
   private captureControlPlaybackPresentation(): ReaderControlPlaybackPresentation {

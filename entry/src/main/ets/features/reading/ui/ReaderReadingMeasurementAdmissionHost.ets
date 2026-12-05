@@ -1,11 +1,11 @@
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderReadingMountHostPort } from './ReaderReadingHostContracts';
+import type { ReaderMeasuredPagePublication } from './ReaderMeasuredPagePublication';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { LocalReadingAnchor, LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import { CoreReadingAnchor, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
-import type { ReadingMeasurementCoordinator } from '../application/ReadingMeasurementCoordinator';
 import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from '../application/ReaderProgressProducerHost';
 import type { ReaderNavigationMode } from '../../../common/reading/ReaderSettingsState';
 import { persistReaderMeasuredProgress, type ReaderFirstPagePlan } from '../application/ReaderFirstPageAdmission';
@@ -14,23 +14,9 @@ import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlo
 import type { ReaderChapterSelectionOwner } from '../presentation/ReaderChapterSelectionOwner';
 import {
   ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay, type ReaderControlSelectionOrigin,
-  type ReaderMaterializedChapterContext,
 } from '../presentation/ReaderPagePresentationModels';
 
 type ReaderReadingMountHost = ReaderReadingMountHostPort<ReadingSessionFlowGateway>;
-
-export interface ReaderMeasuredPageAdmissionFacts {
-  readonly layout: CoreReadingLayout;
-  readonly chapter: ReadingSessionChapter;
-  readonly scalarCount: number;
-}
-
-export interface ReaderMeasuredPageVisibility {
-  readonly page: PhysicalReadingPage | undefined;
-  readonly visibleSelection: number;
-  readonly chapter: ReadingSessionChapter | undefined;
-  readonly preparationOrigin: ReadingSessionChapter | undefined;
-}
 
 export interface ReaderMeasuredFirstPage {
   readonly page: PhysicalReadingPage;
@@ -40,23 +26,10 @@ export interface ReaderMeasuredFirstPage {
   readonly lifecycleToken: number;
 }
 
-export interface ReaderMeasuredPageAdmissionNative {
-  readonly measurementCoordinator: ReadingMeasurementCoordinator;
-  readonly isMeasurementCurrent: (generation: number, selection: number, lifecycle: number) => boolean;
-  readonly layoutSignature: () => string;
-  readonly captureMeasuredPage: () => ReaderMeasuredPageAdmissionFacts;
-  readonly captureMaterializedChapter: () => ReaderMaterializedChapterContext;
-  readonly currentPage: () => ReaderMeasuredPageVisibility;
-  readonly hasVisibleBody: () => boolean;
-  readonly publishPhysicalPage: (page: PhysicalReadingPage, chapterIndex: number, lifecycle: number, selection: number) => void;
-  readonly setMeasuredPosition: (offset: number, progress: number) => void;
-  readonly finishMeasurement: () => void;
-  readonly releaseCompleting: () => void;
-  readonly resumeDeferredMeasurement: (lifecycle: number) => void;
-}
-
 export interface ReaderMeasuredPageAdmissionView {
   readonly bookId: () => string;
+  readonly coreLayout: () => CoreReadingLayout;
+  readonly publishPhysicalPage: (page: PhysicalReadingPage, chapterIndex: number, lifecycle: number, selection: number) => void;
   readonly selectionToken: () => number;
   readonly isReaderIdentityCurrent: () => boolean;
   readonly sourceSwitchRequested: () => boolean;
@@ -92,7 +65,7 @@ export interface ReaderMeasuredPageAdmissionFlow {
  * canonical receipt before publishing the native page. */
 export class ReaderReadingMeasurementAdmissionHost {
   private readonly mount: ReaderReadingMountHost;
-  private readonly native: ReaderMeasuredPageAdmissionNative;
+  private readonly measured: ReaderMeasuredPagePublication;
   private readonly view: ReaderMeasuredPageAdmissionView;
   private readonly flow: ReaderMeasuredPageAdmissionFlow;
   private readonly chapterSelection: ReaderChapterSelectionOwner<ReaderControlSelectionDisplay,
@@ -103,12 +76,12 @@ export class ReaderReadingMeasurementAdmissionHost {
   private ordinaryChapter: number = -1;
   private ordinaryLayout: string = '';
 
-  constructor(mount: ReaderReadingMountHost, native: ReaderMeasuredPageAdmissionNative,
+  constructor(mount: ReaderReadingMountHost, measured: ReaderMeasuredPagePublication,
     view: ReaderMeasuredPageAdmissionView, flow: ReaderMeasuredPageAdmissionFlow,
     chapterSelection: ReaderChapterSelectionOwner<ReaderControlSelectionDisplay, ReaderControlSelectionOrigin,
       ReaderControlSelectionCandidate>, progress: ReaderProgressProducerHost) {
     this.mount = mount;
-    this.native = native;
+    this.measured = measured;
     this.view = view;
     this.flow = flow;
     this.chapterSelection = chapterSelection;
@@ -119,7 +92,7 @@ export class ReaderReadingMeasurementAdmissionHost {
     this.ordinarySelection = selection;
     this.ordinaryLifecycle = lifecycle;
     this.ordinaryChapter = chapterIndex;
-    this.ordinaryLayout = this.native.layoutSignature();
+    this.ordinaryLayout = this.measured.layoutSignature();
   }
 
   retireOrdinaryMeasurement(): void { this.ordinarySelection = -1; }
@@ -133,12 +106,12 @@ export class ReaderReadingMeasurementAdmissionHost {
   private isOrdinaryPageMeasurement(chapter: ReadingSessionChapter, selection: number, lifecycle: number): boolean {
     return this.view.navigationMode() === 'paged' && this.ordinarySelection === selection &&
       this.ordinaryLifecycle === lifecycle && this.ordinaryChapter === chapter.chapterIndex &&
-      this.ordinaryLayout === this.native.layoutSignature() && this.canPresentOrdinaryPage(chapter);
+      this.ordinaryLayout === this.measured.layoutSignature() && this.canPresentOrdinaryPage(chapter);
   }
 
   completeFirstPage(page: PhysicalReadingPage, generation: number, selection: number, lifecycle: number): Promise<void> {
-    const current = (): boolean => this.native.isMeasurementCurrent(generation, selection, lifecycle);
-    const layoutSignature = (): string => this.native.layoutSignature();
+    const current = (): boolean => this.measured.isMeasurementCurrent(generation, selection, lifecycle);
+    const layoutSignature = (): string => this.measured.layoutSignature();
     return this.mount.hydration.completeFirstPage(lifecycle, {
       isCurrent: current,
       liveLayoutSignature: layoutSignature,
@@ -148,15 +121,16 @@ export class ReaderReadingMeasurementAdmissionHost {
         this.chapterSelection.ticket?.selectionToken === selection && this.chapterSelection.candidate !== undefined,
       fail: (error: Error): void => this.view.fail(error, lifecycle),
     }, (measuredLayout: string): ReaderFirstPagePlan => {
-      const facts = this.native.captureMeasuredPage();
-      const chapter = facts.chapter;
+      const layout = this.view.coreLayout();
+      const chapter = this.measured.requireChapter();
+      const scalarCount = this.measured.requireChapterLayoutMap().scalarCount();
       const directoryProof = this.flow.directoryProof(chapter, selection);
       const first: ReaderMeasuredFirstPage = {
-        page, chapter, progress: facts.scalarCount === 0 ? 0 : page.startScalar / facts.scalarCount,
+        page, chapter, progress: scalarCount === 0 ? 0 : page.startScalar / scalarCount,
         selectionToken: selection, lifecycleToken: lifecycle,
       };
       const route = this.mount.hydration.firstPageRoute(
-        this.native.currentPage().page !== undefined || this.native.hasVisibleBody(),
+        this.measured.page !== undefined || this.measured.hasVisibleBody(),
         this.chapterSelection.ticket !== undefined,
         this.view.sourceSwitchRequested(),
         (): boolean => this.mount.gateway?.hasPendingSourceSwitch?.() === true,
@@ -165,17 +139,17 @@ export class ReaderReadingMeasurementAdmissionHost {
       this.retireOrdinaryMeasurement();
       if (directoryProof === undefined && route !== 'durable') {
         return { kind: 'ordinary', present: (): Promise<void> =>
-          this.presentOrdinaryMeasuredFirstPage(first, facts.layout, measuredLayout, route === 'ordinaryTurn') };
+          this.presentOrdinaryMeasuredFirstPage(first, layout, measuredLayout, route === 'ordinaryTurn') };
       }
       return {
         kind: 'durable',
         persist: (isAdmitted: () => boolean): Promise<ReadingSessionCommittedProgress> => {
           this.chapterSelection.captureCandidate(selection, (): ReaderControlSelectionCandidate =>
-            new ReaderControlSelectionCandidate(this.native.captureMaterializedChapter(), page,
+            new ReaderControlSelectionCandidate(this.measured.captureMaterializedChapterContext(), page,
               this.view.navigationMode() === 'continuous', measuredLayout));
           this.flow.admitRetainedSpeechCommit();
           return persistReaderMeasuredProgress(() => this.mount.activeGateway(), this.view.bookId(), chapter.chapterTitle,
-            this.anchor(first, directoryProof), facts.layout, isAdmitted);
+            this.anchor(first, directoryProof), layout, isAdmitted);
         },
         matchesAnchor: (stored: ReadingSessionCommittedProgress): boolean =>
           stored.bookId === chapter.bookId && stored.chapterIndex === chapter.chapterIndex && stored.chapterOffset === page.startScalar,
@@ -189,9 +163,9 @@ export class ReaderReadingMeasurementAdmissionHost {
     layout: CoreReadingLayout, layoutSignature: string, ordinaryTurn: boolean): Promise<void> {
     const lifecycle = first.lifecycleToken;
     this.publishMeasuredFirstPage(first.page, first.chapter, first.selectionToken);
-    this.native.setMeasuredPosition(first.page.startScalar, first.progress);
-    this.native.finishMeasurement();
-    this.native.releaseCompleting();
+    this.setPresentedPosition(first);
+    this.measured.physicalPagination.index.finishMeasurement();
+    this.measured.measurementCompleting = false;
     this.retireFirstPageDeadlines();
     this.view.publishReadyPhase();
     this.mount.hydration.trace(lifecycle, 'input-ready');
@@ -209,7 +183,7 @@ export class ReaderReadingMeasurementAdmissionHost {
         this.flow.completeRapidTurn();
         this.flow.notifyAutomaticPageCommit();
         this.flow.drainRapidTurn();
-        this.native.resumeDeferredMeasurement(lifecycle);
+        this.measured.resumeDeferredMeasurement(lifecycle);
       });
     }
     return persistence;
@@ -225,16 +199,16 @@ export class ReaderReadingMeasurementAdmissionHost {
     proof: ReaderDirectoryTargetProof | undefined): void {
     const lifecycle = first.lifecycleToken;
     this.mount.hydration.trace(lifecycle, 'first-persist');
-    this.native.setMeasuredPosition(first.page.startScalar, first.progress);
-    this.native.publishPhysicalPage(first.page, first.chapter.chapterIndex, lifecycle, first.selectionToken);
+    this.setPresentedPosition(first);
+    this.view.publishPhysicalPage(first.page, first.chapter.chapterIndex, lifecycle, first.selectionToken);
     this.view.publishTitleVisibility(first.page.startScalar);
     this.view.publishReadyPhase();
     this.flow.beginReadingRecord(lifecycle);
     this.flow.finishPageTurnPerf('committed');
-    this.native.releaseCompleting();
+    this.measured.measurementCompleting = false;
     this.retireFirstPageDeadlines();
     this.view.publishTitle(first.chapter.chapterTitle);
-    this.native.finishMeasurement();
+    this.measured.physicalPagination.index.finishMeasurement();
     // The provider's revision must change to replace its initial empty page.
     this.view.refreshPageProvider();
     this.mount.hydration.trace(lifecycle, 'presentation-submit');
@@ -246,12 +220,17 @@ export class ReaderReadingMeasurementAdmissionHost {
   }
 
   publishMeasuredFirstPage(page: PhysicalReadingPage, chapter: ReadingSessionChapter, selection: number): void {
-    this.native.publishPhysicalPage(page, chapter.chapterIndex, this.mount.lifecycleToken, selection);
+    this.view.publishPhysicalPage(page, chapter.chapterIndex, this.mount.lifecycleToken, selection);
     this.view.publishTitleVisibility(page.startScalar);
     this.view.publishTitle(chapter.chapterTitle);
     this.view.refreshPageProvider();
     // This is a model submission. The native frame's receipt is separate.
     this.mount.hydration.trace(this.mount.lifecycleToken, 'presentation-submit');
+  }
+
+  private setPresentedPosition(first: ReaderMeasuredFirstPage): void {
+    this.measured.desiredChapterOffset = first.page.startScalar;
+    this.measured.desiredChapterProgress = first.progress;
   }
 
   private anchor(first: ReaderMeasuredFirstPage, proof?: ReaderDirectoryTargetProof): CoreReadingAnchor {
@@ -272,11 +251,11 @@ export class ReaderReadingMeasurementAdmissionHost {
       presentedTurn, {
         traceIfReaderCurrent: (): boolean => this.readerIsMounted(lifecycle),
         isPresentationCurrent: current,
-        layoutIsCurrent: (): boolean => layoutSignature === this.native.layoutSignature(),
+        layoutIsCurrent: (): boolean => layoutSignature === this.measured.layoutSignature(),
         requestRemeasurement: (): void => {
           if (!this.view.canRemeasurePresentedPage()) return;
-          this.native.measurementCoordinator.deferMeasurement(true);
-          this.native.resumeDeferredMeasurement(lifecycle);
+          this.measured.measurementCoordinator.deferMeasurement(true);
+          this.measured.resumeDeferredMeasurement(lifecycle);
         },
         ready: (): void => this.finishFirstPageProgressReady(first),
         failed: (error: Error): void => {
@@ -292,16 +271,13 @@ export class ReaderReadingMeasurementAdmissionHost {
     this.flow.completeRapidTurn();
     this.flow.drainRapidTurn();
     this.flow.notifyAutomaticPageCommit();
-    this.native.resumeDeferredMeasurement(first.lifecycleToken);
+    this.measured.resumeDeferredMeasurement(first.lifecycleToken);
   }
 
   isOrdinaryFirstPagePresentationCurrent(page: PhysicalReadingPage, chapter: ReadingSessionChapter,
     selection: number, lifecycle: number): boolean {
-    if (!this.readerIsMounted(lifecycle)) return false;
-    const visible = this.native.currentPage();
-    return visible.page === page && visible.visibleSelection === selection &&
-      this.view.selectionToken() === selection &&
-      (visible.chapter === chapter || visible.preparationOrigin === chapter);
+    return this.readerIsMounted(lifecycle) && this.view.selectionToken() === selection &&
+      this.measured.ownsPublishedPage(page, chapter, selection);
   }
 
   async awaitOrdinaryFirstPagePersistence(): Promise<void> {
@@ -309,8 +285,7 @@ export class ReaderReadingMeasurementAdmissionHost {
     // original intent and cannot overwrite a newer position.
     const lifecycle = this.mount.lifecycleToken;
     const selection = this.view.selectionToken();
-    const current = this.native.currentPage();
-    const page = current.page, chapter = current.chapter;
+    const page = this.measured.page, chapter = this.measured.chapter;
     const stored = await this.mount.gateway?.awaitPresentedProgressPersistence();
     if (stored !== undefined && page !== undefined && chapter !== undefined &&
       stored.chapterIndex === chapter.chapterIndex && stored.chapterOffset === page.startScalar &&
@@ -332,17 +307,17 @@ export class ReaderReadingMeasurementAdmissionHost {
 
   private resumeSupersededAppearanceMeasurement(selection: number, lifecycle: number, measuredLayout: string,
     current: () => boolean, layoutSignature: () => string): boolean {
-    return this.native.measurementCoordinator.restoreAfterAppearanceChange(measuredLayout, {
+    return this.measured.measurementCoordinator.restoreAfterAppearanceChange(measuredLayout, {
       isSelectionActive: (): boolean => this.mount.isSelectionActive(lifecycle, selection),
       layoutSignature,
       isMeasurementCurrent: current,
       resume: (): void => {
         this.mount.hydration.cancelCompletionDeadline();
         this.mount.hydration.resetCompletionRetries();
-        this.native.releaseCompleting();
+        this.measured.measurementCompleting = false;
         this.view.publishReadyPhase();
-        this.native.measurementCoordinator.deferMeasurement(true);
-        this.native.resumeDeferredMeasurement(lifecycle);
+        this.measured.measurementCoordinator.deferMeasurement(true);
+        this.measured.resumeDeferredMeasurement(lifecycle);
       },
     });
   }

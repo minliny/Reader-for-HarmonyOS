@@ -22,114 +22,43 @@ import {
 } from './ReaderNativeParagraph';
 import { ReaderNativeTextMeasurement, READER_CHAPTER_TITLE_FONT_SIZE_FP, type ReaderNativeTextStyle } from './ReaderNativeTextMeasurement';
 import type { ReaderMeasuredBatchResult, ReaderMeasuredParagraphResult, ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
-import { ReadingSurfacePageFragment } from './ReadingSurface';
+import { ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 
 // These limits bound allocation. One original paragraph stays whole so native
 // shaping retains its bidi and grapheme context across an interior anchor.
 const MAX_MEASUREMENT_BATCH_PARAGRAPHS = 8;
 const MAX_MEASUREMENT_BATCH_UTF16 = 12 * 1024;
 
-class ArkUILineMetric implements ReadingSurfaceLineMetric {
-  startIndex: number;
-  endIndex: number;
-  height: number;
-  topHeight: number;
-  width: number;
-  baseline: number;
-
-  constructor(
-    metric: LineMetrics,
-    heightVp: number,
-    topHeightVp: number,
-    widthVp: number,
-    baselineVp: number,
-  ) {
-    this.startIndex = metric.startIndex;
-    this.endIndex = metric.endIndex;
-    this.height = heightVp;
-    this.topHeight = topHeightVp;
-    this.width = widthVp;
-    this.baseline = baselineVp;
-  }
+/** Shaping uses the complete original paragraph even for an interior resume target. */
+export interface MeasurementParagraph {
+  nativeMeasured: boolean;
+  readonly id: string;
+  readonly rangeIndex: number;
+  readonly text: string;
+  readonly chapterStartScalar: number;
+  readonly layoutMap: ReadingSurfaceLayoutMap;
+  readonly controller: TextController;
+  readonly requestedStartScalar: number;
 }
 
-/**
- * A bounded paragraph submitted to the native Text measurement owner.
- * It is discarded after the line metrics have been copied into first-page
- * fragments, keeping real long chapters bounded by the batch limits below.
- */
-export class MeasurementParagraph {
-  nativeMeasured: boolean = false;
-  id: string;
-  rangeIndex: number;
-  text: string;
-  chapterStartScalar: number;
-  layoutMap: ReadingSurfaceLayoutMap;
-  controller: TextController;
-  isParagraphStart: boolean;
-  /** Absolute resume target; shaping always receives the complete paragraph. */
-  requestedStartScalar: number;
-
-  constructor(
-    id: string,
-    rangeIndex: number,
-    text: string,
-    chapterStartScalar: number,
-    layoutMap: ReadingSurfaceLayoutMap,
-    controller: TextController,
-    isParagraphStart: boolean,
-    requestedStartScalar: number,
-  ) {
-    this.id = id;
-    this.rangeIndex = rangeIndex;
-    this.text = text;
-    this.chapterStartScalar = chapterStartScalar;
-    this.layoutMap = layoutMap;
-    this.controller = controller;
-    this.isParagraphStart = isParagraphStart;
-    this.requestedStartScalar = requestedStartScalar;
-  }
-}
-
-export class ReaderReadingMeasurementSurface {
+export interface ReaderReadingMeasurementSurface {
   readonly context: () => UIContext;
   readonly appearance: () => ReaderAppearanceSnapshot;
   readonly layout: () => ReaderReadingLayoutSnapshot;
-
-  constructor(context: () => UIContext, appearance: () => ReaderAppearanceSnapshot, layout: () => ReaderReadingLayoutSnapshot) {
-    this.context = context;
-    this.appearance = appearance;
-    this.layout = layout;
-  }
 }
 
-export class ReaderForwardParagraphMeasurement {
+export interface ReaderForwardParagraphMeasurement {
   readonly knownEnd: number | undefined;
-  readonly chapterIndex: () => number;
+  readonly chapterIndex: number;
   readonly bodyCapacity: () => number;
-  readonly enumeratePredecessor: () => boolean;
-  readonly continuous: () => boolean;
-
-  constructor(knownEnd: number | undefined, chapterIndex: () => number, bodyCapacity: () => number,
-    enumeratePredecessor: () => boolean, continuous: () => boolean) {
-    this.knownEnd = knownEnd;
-    this.chapterIndex = chapterIndex;
-    this.bodyCapacity = bodyCapacity;
-    this.enumeratePredecessor = enumeratePredecessor;
-    this.continuous = continuous;
-  }
+  readonly enumeratePredecessor: boolean;
+  readonly continuous: boolean;
 }
 
-export class ReaderReverseParagraphMeasurement {
+export interface ReaderReverseParagraphMeasurement {
   readonly chapterIndex: number;
   readonly endScalar: number;
   readonly capacityAt: (start: number) => number;
-
-  constructor(chapterIndex: number, endScalar: number, capacityAt: (start: number) => number) {
-    this.chapterIndex = chapterIndex;
-    this.endScalar = endScalar;
-    this.capacityAt = capacityAt;
-  }
 }
 
 function nativeBodyPunctuationOverflow(): boolean {
@@ -163,7 +92,6 @@ export class ReaderReadingMeasurementNative {
   private readonly run: ReaderMeasurementRun;
   private cachedBaseStyleKey: string = '';
   private cachedBaseStyle: ReaderNativeTextStyle | undefined = undefined;
-  private cachedDefaultIndentVp: number = 0;
 
   constructor(surface: ReaderReadingMeasurementSurface, resources: ReaderNativeParagraphResources, run: ReaderMeasurementRun) {
     this.surface = surface;
@@ -246,8 +174,11 @@ export class ReaderReadingMeasurementNative {
   private measurementParagraph(content: string, range: ParagraphRange, index: number,
     requestedStart: number, id: string): MeasurementParagraph {
     const text = content.substring(range.startUtf16, range.endUtf16);
-    return new MeasurementParagraph(id, index, text, range.startScalar, new ReadingSurfaceLayoutMap(text),
-      new TextController(), true, requestedStart);
+    return {
+      id, rangeIndex: index, text, chapterStartScalar: range.startScalar,
+      layoutMap: new ReadingSurfaceLayoutMap(text), controller: new TextController(),
+      nativeMeasured: false, requestedStartScalar: requestedStart,
+    };
   }
 
   advanceBatch(page: ReaderPhysicalPaginationOwner<ReadingSurfacePageFragment>,
@@ -286,7 +217,7 @@ export class ReaderReadingMeasurementNative {
 
   readUnicode(): ReaderUnicodeMeasurement {
     const manager = this.unicodeProbe.getLayoutManager();
-    return { count: manager.getLineCount(), readLine: (): ArkUILineMetric => this.lineMetric(manager.getLineMetrics(0)) };
+    return { count: manager.getLineCount(), readLine: (): ReadingSurfaceLineMetric => this.lineMetric(manager.getLineMetrics(0)) };
   }
 
   measureTitle(required: () => boolean, title: () => string): void {
@@ -327,8 +258,7 @@ export class ReaderReadingMeasurementNative {
   private measureParagraph(paragraph: MeasurementParagraph): void {
     if (paragraph.nativeMeasured) return;
     const text = this.paragraphText(paragraph);
-    this.nodes.measure(this.surface.context(), text, paragraph.controller,
-      this.bodyStyle(paragraph.isParagraphStart, text));
+    this.nodes.measure(this.surface.context(), text, paragraph.controller, this.bodyStyle(text));
     // A transferred node is still a measured paragraph.
     paragraph.nativeMeasured = true;
   }
@@ -340,16 +270,19 @@ export class ReaderReadingMeasurementNative {
   }
 
   private transferParagraph(paragraph: MeasurementParagraph, key: string, start: number, end?: number): void {
-    const window = new ReaderNativeTextWindow(this.surface.context(), this.nodes.take(paragraph.controller),
-      paragraph.controller, this.surface.context().vp2px(this.surface.layout().bodyWidth()), start, end);
+    const context = this.surface.context();
+    const window = new ReaderNativeTextWindow(context, this.nodes.take(paragraph.controller),
+      paragraph.controller, context.vp2px(this.surface.layout().bodyWidth()), start, end);
     this.resources.set(key, window, paragraph.layoutMap);
   }
 
-  private lineMetric(metric: LineMetrics): ArkUILineMetric {
+  private lineMetric(metric: LineMetrics): ReadingSurfaceLineMetric {
     const context = this.surface.context();
     // Native text reports px, while the page's admitted capacity is in vp.
-    return new ArkUILineMetric(metric, context.px2vp(metric.height), context.px2vp(metric.topHeight),
-      context.px2vp(metric.width), context.px2vp(metric.baseline));
+    return {
+      startIndex: metric.startIndex, endIndex: metric.endIndex, height: context.px2vp(metric.height),
+      topHeight: context.px2vp(metric.topHeight), width: context.px2vp(metric.width), baseline: context.px2vp(metric.baseline),
+    };
   }
 
   private titleStyle(): ReaderNativeTextStyle {
@@ -363,7 +296,7 @@ export class ReaderReadingMeasurementNative {
     };
   }
 
-  private bodyStyle(paragraphStart?: boolean, paragraphText?: string): ReaderNativeTextStyle {
+  private bodyStyle(paragraphText?: string): ReaderNativeTextStyle {
     const appearance = this.surface.appearance();
     const widthVp = this.surface.layout().bodyWidth();
     const cacheKey = `${widthVp}|${appearance.font}|${appearance.customFont?.familyName ?? ''}|` +
@@ -381,21 +314,11 @@ export class ReaderReadingMeasurementNative {
       };
       this.cachedBaseStyleKey = cacheKey;
       this.cachedBaseStyle = base;
-      this.cachedDefaultIndentVp = this.surface.context().px2vp(this.surface.context().fp2px(
-        readerAppearanceParagraphOpticalIndent(appearance.fontSize, appearance.indent)));
     }
-    if (paragraphStart === undefined) {
-      return {
-        widthVp: base.widthVp, fontFamily: base.fontFamily, fontSize: base.fontSize, fontWeight: base.fontWeight,
-        lineHeight: base.lineHeight, letterSpacing: base.letterSpacing, color: base.color,
-        alignment: base.alignment, breakAll: base.breakAll, bookBody: base.bookBody,
-        punctuationOverflow: base.punctuationOverflow,
-      };
-    }
-    const indentVp = !paragraphStart ? 0 :
-      paragraphText === undefined ? this.cachedDefaultIndentVp :
-      this.surface.context().px2vp(this.surface.context().fp2px(
-        readerAppearanceParagraphOpticalIndent(appearance.fontSize, appearance.indent, paragraphText)));
+    if (paragraphText === undefined) return base;
+    const context = this.surface.context();
+    const indentVp = context.px2vp(context.fp2px(
+      readerAppearanceParagraphOpticalIndent(appearance.fontSize, appearance.indent, paragraphText)));
     return {
       widthVp: base.widthVp, fontFamily: base.fontFamily, fontSize: base.fontSize, fontWeight: base.fontWeight,
       lineHeight: base.lineHeight, letterSpacing: base.letterSpacing, color: base.color,
@@ -413,45 +336,22 @@ export class ReaderReadingMeasurementNative {
     const extents = readerNativeParagraphLineExtents(paragraph.controller.getLayoutManager(), this.paragraphText(paragraph));
     const lines = this.measuredLines(paragraph, extents, host.bodyCapacity, host.enumeratePredecessor);
     let nativeRecipe: ReaderNativeParagraphRecipe | undefined;
-    let transferred: boolean = false;
     return page.admitForwardMeasuredLines(lines, {
       knownEnd: host.knownEnd,
-      isParagraphStart: paragraph.isParagraphStart,
-      capacity: (): number => host.bodyCapacity(),
+      isParagraphStart: true,
+      capacity: host.bodyCapacity,
       paragraphSpacing: (): number => this.surface.appearance().paragraphSpacing,
       spanHeight: (firstLine: number, lastLine: number): number => this.surface.context().px2vp(
         extents.height(firstLine, lastLine)),
       appendLine: (line: MeasuredReadingLine, admittedLineHeight: number, isParagraphStart: boolean, firstNativeLine: boolean): void => {
         if (nativeRecipe === undefined) {
-          nativeRecipe = { key: readerNativeParagraphKey(), text: paragraph.text,
-            startScalar: paragraph.chapterStartScalar, firstLine: line.lineIndex, lastLine: line.lineIndex,
-            style: this.bodyStyle(paragraph.isParagraphStart, this.paragraphText(paragraph)) };
-          if (!transferred) {
-            this.transferParagraph(paragraph, nativeRecipe.key,
-              host.continuous() ? 0 : line.lineIndex,
-              host.continuous() ? undefined : lines[lines.length - 1].lineIndex);
-            transferred = true;
-          }
+          nativeRecipe = this.recipe(paragraph, line.lineIndex, line.lineIndex);
+          this.transferParagraph(paragraph, nativeRecipe.key, host.continuous ? 0 : line.lineIndex,
+            host.continuous ? undefined : lines[lines.length - 1].lineIndex);
         }
         nativeRecipe.lastLine = line.lineIndex;
-        // ReadingSurface uses this id as its ArkUI ForEach identity. A
-        // paragraph starts at zero in every chapter, so the local paragraph
-        // id alone would let a new chapter reuse an old visible Text child.
-        // Bind the fragment to the Core-returned chapter identity; this is
-        // presentation identity only and never changes the scalar anchor.
-        const fragment = new ReadingSurfacePageFragment(
-          `chapter-${host.chapterIndex()}:${paragraph.id}:${line.startScalar}-${line.endScalar}`,
-          this.presentationLineText(paragraph.text.substring(line.startUtf16, line.endUtf16)),
-          isParagraphStart,
-          line.startScalar,
-          line.endScalar,
-          undefined,
-          0,
-          undefined,
-          admittedLineHeight,
-        );
-        fragment.nativeParagraph = nativeRecipe;
-        fragment.nativeParagraphFirst = firstNativeLine;
+        const fragment = this.fragment(host.chapterIndex, paragraph.id, nativeRecipe, line, admittedLineHeight,
+          isParagraphStart, firstNativeLine);
         page.appendFragment(fragment, line.startScalar, line.endScalar,
           admittedLineHeight, isParagraphStart, this.surface.appearance().paragraphSpacing);
       },
@@ -466,26 +366,19 @@ export class ReaderReadingMeasurementNative {
     const result = page.selectReverseMeasuredLines(lines,
       (firstLine: number, lastLine: number): number => this.surface.context().px2vp(
         extents.height(firstLine, lastLine)),
-      (startScalar: number): number => host.capacityAt(startScalar),
+      host.capacityAt,
       (): number => this.surface.appearance().paragraphSpacing);
     const selected = result.lines;
     const height = result.height;
     if (selected.length > 0) {
-      const recipe: ReaderNativeParagraphRecipe = {
-        key: readerNativeParagraphKey(), text: paragraph.text, startScalar: paragraph.chapterStartScalar,
-        firstLine: selected[0].lineIndex, lastLine: selected[selected.length - 1].lineIndex,
-        style: this.bodyStyle(true, this.paragraphText(paragraph)),
-      };
+      const recipe = this.recipe(paragraph, selected[0].lineIndex, selected[selected.length - 1].lineIndex);
       const fragments: ReadingSurfacePageFragment[] = [];
       let previousHeight = 0;
       for (const line of selected) {
         const currentHeight = this.surface.context().px2vp(extents.height(recipe.firstLine, line.lineIndex));
-        const fragment = new ReadingSurfacePageFragment(
-          `chapter-${host.chapterIndex}:${paragraph.id}:${line.startScalar}-${line.endScalar}`,
-          this.presentationLineText(paragraph.text.substring(line.startUtf16, line.endUtf16)), line.lineIndex === 0,
-          line.startScalar, line.endScalar, undefined, 0, undefined, currentHeight - previousHeight);
-        fragment.nativeParagraph = recipe; fragment.nativeParagraphFirst = fragments.length === 0;
-        fragments.push(fragment); previousHeight = currentHeight;
+        fragments.push(this.fragment(host.chapterIndex, paragraph.id, recipe, line, currentHeight - previousHeight,
+          line.lineIndex === 0, fragments.length === 0));
+        previousHeight = currentHeight;
       }
       this.transferParagraph(paragraph, recipe.key, recipe.firstLine, recipe.lastLine);
       page.prependFragments(fragments, selected[0].startScalar,
@@ -494,8 +387,27 @@ export class ReaderReadingMeasurementNative {
     return result.full;
   }
 
+  private recipe(paragraph: MeasurementParagraph, firstLine: number, lastLine: number): ReaderNativeParagraphRecipe {
+    return {
+      key: readerNativeParagraphKey(), text: paragraph.text, startScalar: paragraph.chapterStartScalar,
+      firstLine, lastLine, style: this.bodyStyle(this.paragraphText(paragraph)),
+    };
+  }
+
+  private fragment(chapter: number, paragraphId: string, recipe: ReaderNativeParagraphRecipe, line: MeasuredReadingLine,
+    height: number, paragraphStart: boolean, firstNativeLine: boolean): ReadingSurfacePageFragment {
+    // Chapter identity prevents a reused row from retaining the previous chapter's native Text.
+    const fragment = new ReadingSurfacePageFragment(
+      `chapter-${chapter}:${paragraphId}:${line.startScalar}-${line.endScalar}`,
+      recipe.text.substring(line.startUtf16, line.endUtf16).replace(/(?:\r\n|[\r\n])$/, ''),
+      paragraphStart, line.startScalar, line.endScalar, undefined, 0, undefined, height);
+    fragment.nativeParagraph = recipe;
+    fragment.nativeParagraphFirst = firstNativeLine;
+    return fragment;
+  }
+
   private measuredLines(paragraph: MeasurementParagraph, extents: ReaderNativeLineExtents, bodyCapacity: () => number,
-    enumeratePredecessor: () => boolean): MeasuredReadingLine[] {
+    enumeratePredecessor: boolean): MeasuredReadingLine[] {
     const manager = paragraph.controller.getLayoutManager();
     const lineCount = manager.getLineCount();
     if (lineCount <= 0) {
@@ -504,13 +416,13 @@ export class ReaderReadingMeasurementNative {
     const measurementText = this.paragraphText(paragraph);
     const measurementMap = measurementText === paragraph.text ? paragraph.layoutMap :
       new ReadingSurfaceLayoutMap(measurementText);
-    const requestedLocal = Math.max(0, (paragraph.requestedStartScalar ?? paragraph.chapterStartScalar) - paragraph.chapterStartScalar);
+    const requestedLocal = Math.max(0, paragraph.requestedStartScalar - paragraph.chapterStartScalar);
     const requestedUtf16 = measurementMap.utf16ForScalar(requestedLocal);
     return collectForwardMeasuredLines(measurementMap, paragraph.chapterStartScalar, lineCount, requestedUtf16, {
       lineEndUtf16: (index: number): number => manager.getLineMetrics(index).endIndex,
-      readLine: (index: number): ArkUILineMetric => this.lineMetric(manager.getLineMetrics(index)),
+      readLine: (index: number): ReadingSurfaceLineMetric => this.lineMetric(manager.getLineMetrics(index)),
       // The predecessor's background catalog pass deliberately enumerates all pages.
-      exceedsCapacity: (first: number, last: number): boolean => !enumeratePredecessor() &&
+      exceedsCapacity: (first: number, last: number): boolean => !enumeratePredecessor &&
         this.surface.context().px2vp(extents.height(first, last)) > bodyCapacity(),
       reportOverlap: (index: number, metric: ReadingSurfaceLineMetric, previousEnd: number): void => {
         hilog.error(0x5244, 'Reader',
@@ -533,21 +445,11 @@ export class ReaderReadingMeasurementNative {
       Math.min(map.scalarCount(), endScalar - paragraph.chapterStartScalar)));
     return collectReverseMeasuredLines(map, paragraph.chapterStartScalar, manager.getLineCount(), endUtf16, {
       lineEndUtf16: (index: number): number => manager.getLineMetrics(index).endIndex,
-      readLine: (index: number): ArkUILineMetric => this.lineMetric(manager.getLineMetrics(index)),
+      readLine: (index: number): ReadingSurfaceLineMetric => this.lineMetric(manager.getLineMetrics(index)),
       exceedsCapacity: (first: number, last: number): boolean =>
         this.surface.context().px2vp(extents.height(first, last)) >
         this.surface.layout().bodyHeightAfterTitle(0),
     });
-  }
-
-  private presentationLineText(text: string): string {
-    if (text.endsWith('\r\n')) {
-      return text.substring(0, text.length - 2);
-    }
-    if (text.endsWith('\n') || text.endsWith('\r')) {
-      return text.substring(0, text.length - 1);
-    }
-    return text;
   }
 
 }
