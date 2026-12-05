@@ -209,12 +209,15 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
 
   let headSequence = 0;
   let commitCalls = 0;
+  let lastDispatch: Record<string, unknown> = {};
   const runtime = {
+    async start() { return true; },
     getUIAbilityContext: () => ({ filesDir: '/sandbox/manga-p0' }),
     supportsCoreCapability: (cap: string) => cap === 'manga.sourceSwitch.receipt.v1',
     async request(method: string, params: Record<string, unknown>, options?: { onDispatch?: () => void }) {
       if (method === 'manga.sourceSwitch.operation.query.v1') {
         const expected = params['expected'] as Record<string, unknown> | undefined;
+        if (expected !== undefined && (expected['sequence'] as number) > headSequence) return { data: { head: null, receipt: null } };
         if (expected !== undefined) {
           const opId = params['operationId'] as string;
           const firstImage = expected['firstImage'] as Record<string, unknown>;
@@ -257,6 +260,7 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
         return { data: { head: headSequence === 0 ? null : { operationId: 'prev', sequence: headSequence, payloadFingerprint: '0'.repeat(64) }, receipt: null } };
       }
       if (method === 'manga.sourceSwitch.commit.v2') {
+        lastDispatch = structuredClone(params);
         commitCalls += 1;
         options?.onDispatch?.();
         headSequence = params['sequence'] as number;
@@ -311,6 +315,19 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
   await intents.commit(makeMangaProposal('book-1', 'target-1') as never, () => true);
   await intents.commit(makeMangaProposal('book-2', 'target-2') as never, () => true);
   assert.equal(commitCalls, 2);
+  const [file] = [...fsMock.files.keys()].filter(key => key.endsWith('reader-manga-source-switch-intent-v1.json'));
+  const { operationId: discardedId, sequence: discardedSequence, ...payload } = lastDispatch;
+  const original = { version: 1, operationId: 'original/3', sequence: 3, phase: 'prepared', params: payload };
+  fsMock.files.set(file, JSON.stringify([original]));
+  const restarted = new MangaSourceSwitchIntents(runtime as never);
+  assert.equal((await restarted.inspectMangaRecovery())[0].fact, 'unknown');
+  assert.equal(commitCalls, 2);
+  assert.equal((await restarted.retryMangaRecovery(original.operationId))?.fact, 'confirmed');
+  assert.deepEqual(lastDispatch, { ...payload, operationId: 'original/3', sequence: 3 });
+  assert.equal(commitCalls, 3);
+  assert.equal(await restarted.retryMangaRecovery(original.operationId), undefined);
+  await restarted.commit(makeMangaProposal('unrelated', 'other') as never, () => true);
+  assert.equal(commitCalls, 4);
 });
 
 test('P0-4: selected download keeps its confirmed text body when inline images fail and reads no whole-book projection', async () => {

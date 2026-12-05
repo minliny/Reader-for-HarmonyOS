@@ -211,10 +211,11 @@ export class SourceSwitchPresentation {
 
   lease(host: SourceSwitchHost, read: () => SourceSwitchScene, deliver: (effect: SourceSwitchEffect) => void): SourceSwitchLease {
     const bound = read();
+    const sourceId = bound.book?.sourceId, bookId = bound.book?.bookId;
     const current = (identity: RemoteReadingIdentity): boolean => {
       const scene = read();
       return this.activeHost === host && this.isCurrentScene(bound, scene) && bound.navigation === scene.navigation &&
-        scene.book?.sourceId === identity.sourceId && scene.book?.bookId === identity.bookId;
+        sourceId === identity.sourceId && bookId === identity.bookId && scene.book?.sourceId === identity.sourceId && scene.book?.bookId === identity.bookId;
     };
     return { isCurrent: current,
       changed: (snapshot: SourceSwitchSnapshot): void => {
