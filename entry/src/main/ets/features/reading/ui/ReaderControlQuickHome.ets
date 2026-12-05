@@ -4,6 +4,7 @@ import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderControlDocumentSnapshot, ReaderControlIntentHandler } from './ReaderControlPanelNativeContract';
 import type { ReaderControlLocation, ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
 import {

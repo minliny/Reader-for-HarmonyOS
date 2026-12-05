@@ -153,9 +153,9 @@ export struct ReaderControlAppearanceContent {
 
   @Builder
   private Choice(label: string, selected: boolean, available: boolean, action: () => void, id: string = '') {
-    Button(label).fontSize(13).fontWeight(selected ? FontWeight.Bold : FontWeight.Medium)
+    Button(label).id(id).fontSize(13).fontWeight(selected ? FontWeight.Bold : FontWeight.Medium)
       .fontColor(readerAppColor(selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-      .textAlign(TextAlign.Center).padding({ left: 9, right: 9 }).constraintSize({ minHeight: 36 })
+      .padding({ left: 9, right: 9 }).constraintSize({ minHeight: 36 })
       .borderRadius(8).backgroundColor(selected ? readerAppColor('TOK_READ_ELEVATED', this.appScheme) : Color.Transparent)
       .focusable(true).accessibilitySelected(selected).enabled(this.actionable() && available)
       .opacity(available ? 1 : .45)

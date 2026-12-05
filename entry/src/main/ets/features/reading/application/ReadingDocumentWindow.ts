@@ -304,7 +304,7 @@ export async function materializeReadingDocument(
   if (blocks !== undefined && !Array.isArray(blocks)) throw new Error('chapter content returned invalid reading blocks');
   if (blocks === undefined && content.indexOf('\uFFFC') >= 0)
     throw new Error('chapter image markers are missing Core block metadata');
-  const imageBlocks = blocks === undefined ? [] : await validateBlocks(content, blocks, scalarStart, isCurrent);
+  const imageBlocks = Array.isArray(blocks) ? await validateBlocks(content, blocks, scalarStart, isCurrent) : [];
   assertProjectionCurrent(isCurrent);
   if (imageBlocks.length === 0)
     return { content, images: [], contentVersion: admittedContentVersion ?? deriveReadingContentVersion(content) };

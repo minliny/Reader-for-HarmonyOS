@@ -1,5 +1,5 @@
 import {
-  readerControlActor, readerControlLerp, readerControlUnit,
+  readerControlActor, readerControlLerp, readerControlUnit, sampleReaderControlActor,
   type ReaderControlActorFrame,
 } from './ReaderControlActorGeometry.ts';
 import type { ReaderControlForm } from './ReaderControlSessionState.ts';

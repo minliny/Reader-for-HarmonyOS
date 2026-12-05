@@ -66,7 +66,7 @@ export struct ReaderControlSettingsContent {
       .id(id)
       .fontSize(13).fontColor(readerAppColor(selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appThemeScheme))
       .fontWeight(selected ? FontWeight.Bold : FontWeight.Medium)
-      .textAlign(TextAlign.Center).padding({ left: 8, right: 8 }).constraintSize({ minHeight: 36 })
+      .padding({ left: 8, right: 8 }).constraintSize({ minHeight: 36 })
       .borderRadius(8).backgroundColor(selected ? readerAppColor('TOK_READ_ELEVATED', this.appThemeScheme) : Color.Transparent)
       .focusable(true).accessibilitySelected(selected).enabled(this.actionable() && available)
       .opacity(available ? 1 : .45)
