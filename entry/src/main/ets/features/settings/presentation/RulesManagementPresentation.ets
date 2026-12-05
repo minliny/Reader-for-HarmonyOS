@@ -132,11 +132,12 @@ export class RulesManagementPresentation {
   }
   private async reload(opening: RulesOpening, current: () => boolean): Promise<void> {
     const gateway = opening.gateway;
-    const [replaceRules, txtTocRules, dictRules, subscriptions] = await Promise.all([
+    const loaded = await Promise.all([
       gateway.listReplaceRules(current), gateway.listTxtTocRules(current), gateway.listDictRules(current), gateway.listRuleSubscriptions(current),
     ]);
     if (!current()) return;
-    this.snapshot = { replaceRules, txtTocRules, dictRules, subscriptions, busy: true, failed: false, message: this.snapshot.message };
+    this.snapshot = { replaceRules: loaded[0], txtTocRules: loaded[1], dictRules: loaded[2],
+      subscriptions: loaded[3], busy: true, failed: false, message: this.snapshot.message };
   }
   private current(opening: RulesOpening | undefined, identity: string): boolean {
     return identity.length > 0 && opening !== undefined && this.opening === opening && opening.identity === identity &&

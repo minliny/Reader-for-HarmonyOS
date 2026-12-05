@@ -242,7 +242,17 @@ export struct MangaReadingSurface {
   }
   private regions(revision: number): number[] {
     const geometry = this.geometry(revision);
-    return geometry === undefined ? [] : Array.from({ length: Math.ceil(geometry.height / geometry.tileHeight) }, (_item, index): number => index);
+    const regions: number[] = [];
+    if (geometry === undefined) return regions;
+    const count = Math.ceil(geometry.height / geometry.tileHeight);
+    for (let index = 0; index < count; index += 1) regions.push(index);
+    return regions;
+  }
+
+  private firstActiveTile(): number {
+    let first = Number.POSITIVE_INFINITY;
+    this.activeTiles.forEach((index: number): void => { first = Math.min(index, first); });
+    return first;
   }
 
   private observeRegion(first: number, last: number): void {
@@ -289,7 +299,7 @@ export struct MangaReadingSurface {
     if (!this.current() || epoch !== this.viewportEpoch || chapter === undefined || controller?.displayedOrdinal !== page ||
       controller.tile(page, region)?.image?.fileUri !== uri) return;
     this.paintedRegions.set(region, uri);
-    if (this.painted === undefined || region === Math.min(...this.activeTiles)) this.updateAnchor(region);
+    if (this.painted === undefined || region === this.firstActiveTile()) this.updateAnchor(region);
     const candidate = this.adjacent;
     if (candidate !== undefined && candidate.candidate === controller) {
       if (region === this.landingRegion(controller) && !candidate.closing) void this.confirmAdjacent(candidate);
@@ -374,7 +384,7 @@ export struct MangaReadingSurface {
     } catch (error) {
       await candidate.close('candidate');
       await gateway.abortMaterialization(token);
-      throw error;
+      throw error as Error;
     }
   }
 
@@ -492,7 +502,7 @@ export struct MangaReadingSurface {
       .onScrollIndex((first: number, last: number): void => { if (epoch === this.viewportEpoch) this.observeRegion(first, last); })
       .onScrollStop((): void => {
         if (epoch === this.viewportEpoch) {
-          this.updateAnchor(Math.min(...this.activeTiles));
+          this.updateAnchor(this.firstActiveTile());
           if (this.canAct() && !this.busy && this.adjacent === undefined) void this.saveVisible(false);
         }
       })

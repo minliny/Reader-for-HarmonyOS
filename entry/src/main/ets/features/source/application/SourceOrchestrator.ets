@@ -76,8 +76,10 @@ export class SourceOrchestrator {
   private prewarmRead: Promise<BookSource[]> | undefined;
   private prewarmRevision: number = -1;
   private scheduledRefresh: number = -1;
+  private readonly owner: ReaderRuntimeOwner;
 
-  constructor(private readonly owner: ReaderRuntimeOwner) {
+  constructor(owner: ReaderRuntimeOwner) {
+    this.owner = owner;
     this.gateway = new SourceGateway(owner);
     this.rules = new RulesManagementGateway(owner);
   }
@@ -255,7 +257,7 @@ export class SourceOrchestrator {
         const state = this.gateway.originalMutationSnapshot();
         if (plan !== undefined && state?.blocked === true && state.operationId !== undefined &&
           state.method === 'source.import.grouped') this.pendingImport = { plan, id: state.operationId };
-        throw error;
+        throw error as Error;
       }
     }, true);
   }

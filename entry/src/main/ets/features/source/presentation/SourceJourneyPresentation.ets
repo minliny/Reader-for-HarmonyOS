@@ -1,11 +1,12 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { errorMessageOf } from '../../../common/ErrorMessage';
+import type { BookSource } from '../../../common/SourceContracts';
 import {
   EMPTY_SOURCE_MANAGEMENT, SourceOrchestrator, type SourceManagementSnapshot,
 } from '../application/SourceOrchestrator';
 
 export interface SourceJourneySnapshot {
-  readonly sources: SourceManagementSnapshot['sources'];
+  readonly sources: BookSource[];
   readonly tools: SourceManagementSnapshot;
   readonly management: SourceManagementSnapshot;
   readonly searchActionLabel: string;

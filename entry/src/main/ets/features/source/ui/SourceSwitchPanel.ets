@@ -277,8 +277,10 @@ export struct SourceSwitchPanel {
                 .enabled(this.isCurrent(scopeId) && source.isCurrent !== true)
                 .backgroundColor(this.pressed === sourceSwitchCandidateKey(source.sourceId, source.bookUrl)
                   ? readerAppColor('app.sourceSwitch.selectedRow', this.appThemeScheme) : Color.Transparent)
-                .onTouch((event: TouchEvent): void => this.rowPress.observe(event, sourceSwitchCandidateKey(source.sourceId, source.bookUrl),
-                  this.isCurrent(scopeId) && source.isCurrent !== true))
+                .onTouch((event: TouchEvent): void => {
+                  this.rowPress.observe(event, sourceSwitchCandidateKey(source.sourceId, source.bookUrl),
+                    this.isCurrent(scopeId) && source.isCurrent !== true);
+                })
                 .onClick((): void => {
                   if (this.isCurrent(scopeId) && source.isCurrent !== true) this.onSelectCandidate(source, scopeId);
                 });

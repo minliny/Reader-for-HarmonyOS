@@ -81,7 +81,7 @@ export struct ReaderFullDirectory {
   onExit: () => void = (): void => {};
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string) => void = (): void => {};
 
-  @State private geometry = new ReaderPageGeometry();
+  @State private geometry: ReaderPageGeometry = new ReaderPageGeometry();
   @State private tab: string = 'directory';
   @State private rulesOpened: boolean = false;
   @State private rules: boolean = false;

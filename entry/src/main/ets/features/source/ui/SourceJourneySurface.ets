@@ -15,10 +15,10 @@ import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { BookSource, SourceCheckOutcome, SourceGroupRecord, SourceGroupMutateParams,
+import type { BookSource, SourceCheckOutcome, SourceGroupRecord, SourceGroupAction, SourceGroupMutateParams,
   SourceImportCandidate, SourceImportGroupStrategy, SourceGroupedImportOutcome, SourceLoginField, SourceCheckReportStep, SourceDebugLog } from '../../../common/SourceContracts';
 import type { SourceLoginFormState } from '../../../common/SourceLoginSession';
-import type { ManagedRuleSubscription, RuleSourceChange, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
+import type { ManagedRuleSubscription, RuleSourceChange, RuleSourceChangeKind, RuleSubscriptionDraft } from '../../../common/RulesManagementContracts';
 import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionReview,
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
@@ -362,7 +362,7 @@ export struct SourceJourneySurface {
     this.open('groups');
   }
 
-  private groupMutation(action: SourceGroupMutateParams['action'], groupId?: string, sourceIds: string[] = this.ids()): void {
+  private groupMutation(action: SourceGroupAction, groupId?: string, sourceIds: string[] = this.ids()): void {
     const catalog = this.snapshot().catalog;
     if (catalog === undefined) return;
     const input: SourceGroupMutateParams = { action, expectedRevision: catalog.revision,
@@ -741,7 +741,7 @@ export struct SourceJourneySurface {
     }); }, this.reviewIds.length > 0 || review.replacementDocument !== undefined);
   }
 
-  private reviewLabel(kind: RuleSourceChange['kind']): string {
+  private reviewLabel(kind: RuleSourceChangeKind): string {
     switch (kind) {
       case 'added': return '新增';
       case 'update': return '可更新';

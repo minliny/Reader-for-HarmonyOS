@@ -86,7 +86,9 @@ export struct MangaDirectoryEntryRow {
       }.layoutWeight(1).constraintSize({ minHeight: 44 }).padding({ left: 8, right: 4 })
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 4, 0, this.accessible(index), this.pressed === String(index), false))
         .enabled(this.accessible(index))
-        .onTouch((event: TouchEvent): void => this.press.observe(event, String(index), this.interactionEnabled && this.accessible(index)))
+        .onTouch((event: TouchEvent): void => {
+          this.press.observe(event, String(index), this.interactionEnabled && this.accessible(index));
+        })
         .accessibilityText(this.title(index) + (index === this.currentChapterIndex ? '，正在读' : ''))
         .onClick((): void => this.activate(index, false, false));
       if (this.expandable(index)) {
@@ -102,7 +104,10 @@ export struct MangaDirectoryEntryRow {
   }
 
   private blanks(): number[] {
-    return Array.from({ length: Math.max(0, this.row.columns - this.row.entries.length) }, (_value, index): number => index);
+    const columns = Math.max(0, this.row.columns - this.row.entries.length);
+    const blanks: number[] = [];
+    for (let index = 0; index < columns; index += 1) blanks.push(index);
+    return blanks;
   }
 
   build() {

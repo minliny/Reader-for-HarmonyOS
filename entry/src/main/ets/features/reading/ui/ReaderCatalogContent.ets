@@ -24,7 +24,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
 import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
 import { ReaderBookmarkRow } from './ReaderBookmarkRow';
-import { readerControlNearestBookmarkRow } from './ReaderControlListPositioning';
+import { readerControlNearestBookmarkRow, type ReaderControlBookmarkPosition } from './ReaderControlListPositioning';
 
 @Component
 export struct ReaderCatalogContent {
@@ -141,7 +141,7 @@ export struct ReaderCatalogContent {
       else {
         const marks = projectReaderBookmarkRows(entries, query, this.bookmarkIdentity);
         const ordinals = readerDirectoryEntryRanks(entries);
-        this.bookmarkTarget = readerControlNearestBookmarkRow(marks.map((mark: ReaderBookmarkRowModel) => ({
+        this.bookmarkTarget = readerControlNearestBookmarkRow(marks.map((mark: ReaderBookmarkRowModel): ReaderControlBookmarkPosition => ({
           chapterOrdinal: ordinals.get(mark.chapterIndex) ?? -1, chapterOffset: mark.chapterOffset,
         })), ordinals.get(this.currentChapterIndex) ?? -1) ?? -1;
         this.bookmarksById.clear();

@@ -31,6 +31,11 @@ const DOMAIN = 0x5244;
 
 export type ReaderExitRequest = (intent?: 'navigation') => void;
 
+interface PendingDirectoryProjection {
+  scope: number;
+  run: () => void;
+}
+
 export interface ReadingEntryPorts {
   current: () => boolean;
   projectionVisible: () => boolean;
@@ -143,7 +148,7 @@ export class ReadingEntryPresentation {
   offlineOperationActive: boolean = false;
   host: ReadingEntryHost | undefined;
   private presentedScopeId: number = -1;
-  private pendingDirectory: { scope: number; run: () => void } | undefined;
+  private pendingDirectory: PendingDirectoryProjection | undefined;
   requestedChapterIndex: number | undefined;
   requestedMangaOfflineChapterId: string | undefined;
   mangaChapterRequestGeneration: number = 0;
@@ -814,7 +819,13 @@ export class ReadingEntryPresentation {
     if (book?.contentKind !== 'manga') return;
     const position = MangaBookPresentation.get(book.sourceId, book.bookId);
     if (book.mangaPosition === position) return;
-    this.book = { ...book, mangaPosition: position };
+    this.book = {
+      sourceId: book.sourceId, sourceName: book.sourceName, bookId: book.bookId,
+      title: book.title, sourcePageUrl: book.sourcePageUrl, author: book.author,
+      authorIdentity: book.authorIdentity, sourceVersion: book.sourceVersion, kind: book.kind,
+      contentKind: book.contentKind, mangaPosition: position, coverUrl: book.coverUrl,
+      displayCoverUrl: book.displayCoverUrl, intro: book.intro, lastChapter: book.lastChapter,
+    };
   }
 
   presentPreparedPage(chapterIndex: number, matchRequestedChapter: boolean, show: () => PreparedReaderOpening): void {
@@ -883,7 +894,11 @@ export class ReadingEntryPresentation {
       if (titleProjection === undefined) {
         return;
       }
-      next.push({ ...entry, title: titleProjection.title });
+      next.push({
+        index: entry.index, title: titleProjection.title, displayTitle: entry.displayTitle,
+        isVip: entry.isVip, isPay: entry.isPay, contextTitle: entry.contextTitle,
+        level: entry.level, downloadState: entry.downloadState, navigable: entry.navigable, bookmarks: entry.bookmarks,
+      });
     }
     this.toc = next;
     if (owner !== undefined) this.currentHost(owner).replaceDirectory(this.scopeId, next);
