@@ -141,12 +141,17 @@ export class ReaderNativeParagraphResources {
 
   get(key: string): ReaderNativeParagraphResource | undefined { return this.entries.get(key); }
 
+  release(key: string): void {
+    const resource = this.entries.get(key);
+    if (resource === undefined) return;
+    this.entries.delete(key);
+    if (paragraphResources.get(key) === resource) paragraphResources.delete(key);
+    resource.release();
+  }
+
   retain(keys: Set<string>): void {
-    for (const entry of this.entries) {
-      if (keys.has(entry[0])) continue;
-      this.entries.delete(entry[0]);
-      if (paragraphResources.get(entry[0]) === entry[1]) paragraphResources.delete(entry[0]);
-      entry[1].release();
+    for (const key of this.entries.keys()) {
+      if (!keys.has(key)) this.release(key);
     }
   }
 

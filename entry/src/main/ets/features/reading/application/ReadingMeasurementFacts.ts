@@ -1,5 +1,6 @@
 import type { LocalReadingAnchor, LocalReadingRetainedProgressReceipt, LocalReadingToc, LocalReadingTocEntry, LocalReadingLayout } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { ReadingSessionChapter } from './ReadingChapterWindow';
 
 /** Core-facing scalar facts only. SDK text/layout objects remain in the UI adapter. */
 export class CoreReadingAnchor implements LocalReadingAnchor {
@@ -12,6 +13,11 @@ export class CoreReadingAnchor implements LocalReadingAnchor {
 
   bodyVersion?: string;
   processingVersion?: string;
+
+  static fromChapter(chapter: ReadingSessionChapter, offset: number, progress: number): CoreReadingAnchor {
+    return new CoreReadingAnchor(chapter.chapterIndex, offset, progress, chapter.bodyVersion,
+      chapter.processingVersion, chapter.directoryTargetProof);
+  }
 
   constructor(chapterIndex: number, chapterOffset: number, chapterProgress: number, bodyVersion?: string, processingVersion?: string, directoryTargetProof?: ReaderDirectoryTargetProof) {
     this.directoryTargetProof = directoryTargetProof;

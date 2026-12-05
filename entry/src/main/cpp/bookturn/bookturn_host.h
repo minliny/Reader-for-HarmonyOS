@@ -58,6 +58,7 @@ class BookTurnHost final {
 public:
     BookTurnHost();
     ~BookTurnHost();
+    void Shutdown();
 
     BookTurnHost(const BookTurnHost&) = delete;
     BookTurnHost& operator=(const BookTurnHost&) = delete;
@@ -65,6 +66,8 @@ public:
     void AttachSurface(void* nativeWindow, uint64_t width, uint64_t height);
     void ResizeSurface(uint64_t width, uint64_t height);
     void DetachSurface();
+    uint64_t RequestSurfaceDetach();
+    void WaitForSurfaceDetach(uint64_t serial);
     void Configure(float widthVp, float heightVp);
     bool QueueTexture(TexturePayload&& payload);
     bool UpdateInput(const BookTurnSample& sample);
@@ -129,7 +132,9 @@ private:
     std::condition_variable condition_;
     std::condition_variable surfaceCondition_;
     std::thread renderThread_;
+    std::once_flag shutdown_;
     bool stop_ = false;
+    bool renderStopped_ = false;
     std::optional<DynamicHighlights> pendingHighlights_;
     std::optional<DynamicHighlights> acceptedHighlights_;
     uint64_t acceptedHighlightSurfaceSerial_ = 0;
@@ -190,11 +195,12 @@ private:
     mutable std::mutex callbackMutex_;
     HostEventCallback callback_;
 
-    // Native VSync plumbing. frameLoopWanted_ is the only cross-thread gate;
-    // the tick flag and timestamp are written under mutex_ by the callback.
+    // The callback holds a registry lease for the delivery only. The render
+    // thread requests the next tick, and the destructor owns connection close.
     OH_NativeVSync* nativeVsync_ = nullptr;
+    uintptr_t vsyncCallbackId_ = 0;
     std::atomic<bool> frameLoopWanted_ { false };
-    std::atomic<bool> vsyncBusy_ { false };
+    bool vsyncFrameRequested_ = false;
     bool vsyncTickPending_ = false;
     long long vsyncTickTimestampNs_ = 0;
     long long lastFrameTimestampNs_ = 0;

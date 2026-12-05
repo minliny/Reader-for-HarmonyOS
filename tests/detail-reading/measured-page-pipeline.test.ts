@@ -35,11 +35,9 @@ test('a pending paragraph leaves the original suffix and a complete batch releas
   const calls: string[] = [];
   assert.equal(owner.advanceMeasuredReadingBatch(batch, {
     paragraphStart: value => value, knownEnd: () => undefined,
-    consumeParagraph: (value, index) => {
+    consumeParagraph: value => {
       calls.push('consume:' + value);
-      if (value !== 10) return 'continue';
-      batch.splice(0, index);
-      return 'waiting';
+      return value === 10 ? 'waiting' : 'continue';
     },
     releaseMeasurement: () => assert.fail('waiting does not release'),
     prepareNextBatch: () => assert.fail('waiting does not prepare'),

@@ -192,16 +192,23 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
   private highlightValues: number[] = [];
   private configuredWidth: number = 0;
   private configuredHeight: number = 0;
-  private eventListener: (event: BookTurnNativeEvent) => void = (_event: BookTurnNativeEvent): void => {};
+  private eventListener: ((event: BookTurnNativeEvent) => void) | undefined;
+  private released: boolean = true;
 
   constructor(componentId: string) {
     this.componentId = componentId;
-    bookTurnNative.setEventCallback(componentId, (event: number, generation: number, detail: number): void => {
+  }
+
+  mount(listener: (event: BookTurnNativeEvent) => void): void {
+    this.eventListener = listener;
+    if (!this.released) return;
+    this.released = !bookTurnNative.setEventCallback(this.componentId, (event: number, generation: number, detail: number): void => {
       this.onNativeEvent(event, generation, detail);
     });
   }
 
   private onNativeEvent(event: number, generation: number, detail: number): void {
+    if (this.released) return;
     // A new EGL surface has no resident textures; READY must revoke old uploads too.
     if (event === BOOK_TURN_EVENT_SURFACE_READY) this.clearCapturedTextures();
     if (event === BOOK_TURN_EVENT_SURFACE_READY || event === BOOK_TURN_EVENT_SURFACE_LOST ||
@@ -215,7 +222,15 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
       if (direction === 'next') this.capturedIdentities = [this.capturedIdentities[1], this.capturedIdentities[2], ''];
       else if (direction === 'previous') this.capturedIdentities = ['', this.capturedIdentities[0], this.capturedIdentities[1]];
     }
-    this.eventListener(new BookTurnNativeEvent(event, generation, detail));
+    this.eventListener?.(new BookTurnNativeEvent(event, generation, detail));
+  }
+
+  release(): void {
+    if (this.released) return;
+    this.released = true;
+    this.eventListener = undefined;
+    this.clearCapturedTextures();
+    bookTurnNative.releaseHost(this.componentId);
   }
 
   capturedIdentity(slot: BookTurnTextureSlot): string {
@@ -258,10 +273,6 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
     if (pending !== undefined) {
       try { pending.pixelMap.release(); } catch (_) { /* PixelMap may already be released during teardown. */ }
     }
-  }
-
-  setEventListener(listener: (event: BookTurnNativeEvent) => void): void {
-    this.eventListener = listener;
   }
 
   setDynamicHighlights(identity: string, values: number[]): boolean {
@@ -411,7 +422,7 @@ export interface BookTurnBridgeHost {
   readonly preparedPage: (direction: ReaderPageTurnDirection) => ReaderPageTurnRenderPage | undefined;
   readonly textureReady: () => void;
   readonly framePresented: (event: BookTurnNativeEvent) => void;
-  readonly finishCommit: (generation: number) => void;
+  readonly join: (generation: number) => void;
   readonly finishRollback: (generation: number) => void;
   readonly finishSuccessfulPresentation: (generation: number) => void;
   readonly automaticStartPending: () => boolean;
@@ -545,22 +556,18 @@ export class BookTurnNativeBridge<TPrepared> {
         return;
       case 'commitEndpoint':
         this.policy.recordVisualEndpoint(event.generation, this.host.lifecycle());
-        this.host.finishCommit(event.generation);
+        this.host.join(event.generation);
         return;
       case 'rollbackComplete':
+        this.phase = 'rollback';
         this.host.finishRollback(event.generation);
         return;
       case 'slotsCommitted':
         this.awaitingSlots = false;
-        this.host.projection.pageTurnRenderRevision += 1;
         this.scheduleSurfaceRelease(event.generation);
         return;
       case 'terminalReleased':
-        this.phase = 'released';
-        if (this.prepared.commitSucceeded) this.host.finishSuccessfulPresentation(event.generation);
-        else this.host.finishRollback(event.generation);
-        this.phase = 'idle';
-        this.scheduleTextures();
+        this.finishSettledSurface(event.generation);
         return;
       case 'surfaceFailed':
         this.fail();
@@ -635,9 +642,7 @@ export class BookTurnNativeBridge<TPrepared> {
         this.armDeadline(generation);
         return;
       case 'cleanup-surface':
-        this.session.releaseTerminalFrame(generation);
-        this.session.clearSurface(generation);
-        this.requestStaticFallback(generation);
+        this.postHiddenFrame(generation, true);
         return;
       case 'fallback':
         this.requestStaticFallback(generation);
@@ -649,7 +654,7 @@ export class BookTurnNativeBridge<TPrepared> {
       }
       case 'finish-receipt':
         this.policy.animationFinished = true;
-        this.host.finishCommit(generation);
+        this.host.join(generation);
         return;
       case 'rollback':
         this.prepared.discardDestination();
@@ -680,26 +685,48 @@ export class BookTurnNativeBridge<TPrepared> {
     this.phase = 'arkuiPresented';
     this.host.projection.bookTurnSurfaceOpacity = 0;
     this.phase = 'surfaceHidden';
-    const generation = this.surfaceGeneration;
+    this.postHiddenFrame(settlementGeneration, false);
+  }
+
+  private postHiddenFrame(generation: number, fallback: boolean): void {
     this.host.context().postFrameCallback(new ReaderUIFrameCallback((): void => {
       if (!this.host.mounted() || this.host.exiting() || generation !== this.surfaceGeneration ||
-        this.host.projection.bookTurnSurfaceOpacity !== 0) {
-        return;
+        generation !== this.policy.generation || this.phase !== 'surfaceHidden' ||
+        this.host.projection.bookTurnSurfaceOpacity !== 0) return;
+      if (fallback && this.session.completedTerminalGeneration() !== generation) {
+        if (!this.host.reduceMotion()) this.host.projection.bookTurnRuntimeFailed = true;
+        this.session.clearCapturedTextures();
       }
-      if (this.session.releaseTerminalFrame(settlementGeneration)) {
-        this.session.clearSurface(settlementGeneration);
-      }
+      this.releaseHiddenSurface(generation);
+      if (fallback) this.finishSettledSurface(generation);
     }));
   }
 
+  private finishSettledSurface(generation: number): void {
+    this.phase = 'released';
+    if (this.prepared.commitSucceeded) this.host.finishSuccessfulPresentation(generation);
+    else this.host.finishRollback(generation);
+    this.scheduleTextures();
+  }
+
+  private releaseHiddenSurface(generation: number): void {
+    // Clear also accepts an already released generation, including a lost JS ACK.
+    this.session.releaseTerminalFrame(generation);
+    this.session.clearSurface(generation);
+  }
+
   onFrameScheduled(revision: number): void {
-    if (!this.host.mounted() || this.host.exiting() || !this.host.simulation() ||
+    if (!this.host.mounted() || this.host.exiting() ||
       revision !== this.host.projection.pageTurnRenderRevision) {
       return;
     }
     if (this.scheduledRevision !== revision) {
       this.scheduledRevision = revision;
-      if (this.host.inputPhase() === 'idle') this.scheduleTextures();
+      if (this.host.simulation() && this.host.inputPhase() === 'idle') this.scheduleTextures();
+    }
+    if (this.staticFallbackPending) {
+      this.completeStaticFallback(this.policy.generation);
+      return;
     }
     if (this.awaitingSlots || (this.phase !== 'logicalPromoted' && this.phase !== 'rollback')) return;
     this.confirmPresented(this.policy.generation);
@@ -723,6 +750,7 @@ export class BookTurnNativeBridge<TPrepared> {
       }
       this.host.onPresentationReady();
       if (this.staticFallbackPending) this.completeStaticFallback(this.policy.generation);
+      else if (!this.awaitingSlots) this.scheduleSurfaceRelease(this.policy.generation);
     });
   }
 
@@ -742,20 +770,14 @@ export class BookTurnNativeBridge<TPrepared> {
       !this.staticFallbackPending || generation !== this.policy.generation ||
       generation !== this.surfaceGeneration ||
       this.readyRevision !== this.host.projection.pageTurnRenderRevision ||
-      this.prepared.prepared !== undefined) {
+      this.scheduledRevision !== this.readyRevision || this.prepared.prepared !== undefined) {
       return false;
     }
     this.staticFallbackPending = false;
-    if (!this.host.reduceMotion()) this.host.projection.bookTurnRuntimeFailed = true;
     this.host.projection.bookTurnSurfaceOpacity = 0;
     this.awaitingSlots = false;
-    this.session.clearCapturedTextures();
-    this.session.releaseTerminalFrame(generation);
-    this.session.clearSurface(generation);
-    this.phase = 'released';
-    if (this.prepared.commitSucceeded) this.host.finishSuccessfulPresentation(generation);
-    else this.host.finishRollback(generation);
-    this.phase = 'idle';
+    this.phase = 'surfaceHidden';
+    this.postHiddenFrame(generation, true);
     return true;
   }
 

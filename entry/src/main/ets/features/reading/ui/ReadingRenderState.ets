@@ -87,7 +87,7 @@ export class ReadingPageTurnState {
   @Track bookmarkPendingTarget: string = '';
   @Track bookmarkPreviewChanged: boolean = false;
   @Track bookmarkPresentationRevision: number = 0;
-  @Track bookTurnSurfaceOpacity: number = 1;
+  @Track bookTurnSurfaceOpacity: number = 0;
   @Track pageTurnInputOwned: boolean = false;
   @Track textSelectionActive: boolean = false;
   @Track pageTurnInputRevision: number = 0;
@@ -97,6 +97,10 @@ export class ReadingPageTurnState {
   @Track bookTurnRuntimeFailed: boolean = false;
   @Track pageTurnSessionCapsuleFrozen: boolean = false;
   @Track chapterPresentationRevision: number = 0;
+
+  promotePageTurnSlot(): void {
+    this.pageTurnCurrentSlot = this.pageTurnCurrentSlot === 'a' ? 'b' : 'a';
+  }
 }
 
 /** Recovery, source-switch and session-launch effects above the paper. */

@@ -20,11 +20,15 @@ int OH_NativeVSync_RequestFrame(OH_NativeVSync* vsync, OH_NativeVSync_FrameCallb
 }
 #endif
 
+#include <functional>
+
 namespace bookturntest {
 
 // Invoke the latest requested frame callback once (test-side VSync tick).
 void PumpVsync(long long timestampNs);
 int RequestCount();
+int DestroyCount();
+std::function<void(long long)> TakeVsyncCallback();
 void ResetVsync();
 
 }  // namespace bookturntest

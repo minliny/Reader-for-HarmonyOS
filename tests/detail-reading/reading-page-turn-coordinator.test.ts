@@ -237,6 +237,20 @@ test('only a current visual endpoint can start the cross-chapter write, and a ma
   assert.deepEqual(coordinator.joinPersistence(5, false, fresh), { action: 'promote', prepared: destination, stored: receipt });
 });
 
+test('old native rollback and slot receipts cannot settle the current owner', () => {
+  const { coordinator } = fixture();
+  coordinator.generation = 9;
+  const oldSurface: ReaderPageTurnNativeEvidence = {
+    mounted: () => true, surfaceMounted: () => true, simulation: () => true, active: () => true,
+    surfaceGeneration: () => 8, automaticStartPending: () => false, awaitingSlots: () => true, phase: () => 'rollback',
+  };
+  assert.equal(coordinator.nativeEvent('rollbackComplete', 8, oldSurface), undefined);
+  assert.equal(coordinator.nativeEvent('slotsCommitted', 9, oldSurface), undefined);
+  const currentSurface: ReaderPageTurnNativeEvidence = { ...oldSurface, surfaceGeneration: () => 9 };
+  assert.equal(coordinator.nativeEvent('rollbackComplete', 9, currentSurface), 'rollbackComplete');
+  assert.equal(coordinator.nativeEvent('slotsCommitted', 9, currentSurface), 'slotsCommitted');
+});
+
 test('the terminal sheet is released only for matching native and ArkUI stage revisions', () => {
   const { coordinator } = fixture();
   coordinator.generation = 5;
@@ -250,6 +264,18 @@ test('the terminal sheet is released only for matching native and ArkUI stage re
   assert.equal(coordinator.confirmFrame(5, { ...evidence, readyRevision: 6 }), false);
   assert.equal(coordinator.confirmFrame(5, { ...evidence, phase: 'surfaceHidden' }), false);
   assert.equal(coordinator.confirmFrame(5, evidence), true);
+});
+
+test('the raw UP acknowledged by native never enters the rapid queue as a second turn', () => {
+  const run = fixture();
+  const { coordinator } = run;
+  const { host } = pagedHost(run);
+  coordinator.acknowledgeNativePointerTurn('next');
+  assert.deepEqual(coordinator.request('next', host, true), { kind: 'started' });
+  assert.equal(coordinator.pendingDelta, 0);
+  assert.equal(coordinator.inFlightDirection, undefined);
+  coordinator.request('next', host, true);
+  assert.equal(coordinator.pendingDelta, 1);
 });
 
 test('deferred window/chapter work is drained once, with requested chapter ahead of speculative replacements', () => {

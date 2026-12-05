@@ -79,33 +79,12 @@ export class ReadingPositionGateway {
     resolution?: LocalReadingAtomicResolution, dispatch?: BookRequestOptions, transactionId?: string): Promise<LocalReadingProgress> {
     const command: PositionCommand = 'reading.progress.update';
     const remote = identity.sourceId !== LOCAL_SOURCE_ID;
-    this.validatePosition(update, remote, remote ? 'update.' : '');
-    this.nonBlank(update.locationRevision, 'locationRevision', remote);
-    if (resolution !== undefined) {
-      this.validatePosition(resolution.anchor, remote, 'resolution.anchor.');
-      this.validateLayout(resolution.layout, remote);
-      if (resolution.anchor.chapterIndex !== update.chapterIndex || resolution.anchor.chapterOffset !== update.chapterOffset ||
-        resolution.anchor.chapterProgress !== update.chapterProgress)
-        this.fail(remote, 'invalidInput', 'atomic progress resolution must match the progress update anchor', command);
+    let params: JsonObject;
+    try {
+      params = this.prepareWrite(identity, update, remote, resolution, transactionId);
+    } catch (error) {
+      throw new BookRequestNotDispatchedError((error as Error).message);
     }
-    if (transactionId !== undefined) {
-      this.nonBlank(transactionId, 'sourceSwitchTransactionId', remote);
-      if (update.locationRevision === undefined && resolution === undefined)
-        this.fail(remote, 'invalidResponse', 'source switch finalization requires canonical locationRevision', command);
-    }
-    const params: JsonObject = { sourceId: identity.sourceId, bookId: identity.bookId, chapterIndex: update.chapterIndex,
-      chapterOffset: update.chapterOffset, chapterProgress: update.chapterProgress };
-    this.nonBlank(update.deviceId, 'deviceId', remote);
-    if (update.deviceId !== undefined) params['deviceId'] = update.deviceId;
-    if (update.directoryTargetProof !== undefined)
-      params['directoryTargetProof'] = encodeReaderDirectoryTargetProof(update.directoryTargetProof);
-    appendExpectedPositionVersions(params, update.expectedBodyVersion ?? resolution?.anchor.bodyVersion,
-      update.expectedProcessingVersion ?? resolution?.anchor.processingVersion);
-    this.nonBlank(update.expectedProgressRevision, 'expectedProgressRevision', remote);
-    if (update.expectedProgressRevision !== undefined) params['expectedProgressRevision'] = update.expectedProgressRevision;
-    if (update.locationRevision !== undefined) params['locationRevision'] = update.locationRevision;
-    if (transactionId !== undefined) params['transactionId'] = transactionId;
-    if (resolution !== undefined) this.attachLayout(params, resolution.anchor, resolution.layout, resolution.chapterTitle);
     const data = await this.request(command, params, remote, current, dispatch);
     if (data['stored'] !== true) this.fail(remote, 'invalidResponse', command + ' did not confirm storage', command);
     const stored = this.decodeProgress(data, identity, command);
@@ -127,6 +106,40 @@ export class ReadingPositionGateway {
     return stored;
   }
 
+  private prepareWrite(identity: RemoteReadingIdentity, update: LocalReadingProgressUpdate,
+    remote: boolean, resolution?: LocalReadingAtomicResolution, transactionId?: string): JsonObject {
+    const command: PositionCommand = 'reading.progress.update';
+    this.validatePosition(update, remote, remote ? 'update.' : '');
+    this.nonBlank(update.locationRevision, 'locationRevision', remote);
+    if (resolution !== undefined) {
+      this.validatePosition(resolution.anchor, remote, 'resolution.anchor.');
+      this.validateLayout(resolution.layout, remote);
+      if (resolution.anchor.chapterIndex !== update.chapterIndex || resolution.anchor.chapterOffset !== update.chapterOffset ||
+        resolution.anchor.chapterProgress !== update.chapterProgress)
+        this.fail(remote, 'invalidInput', 'atomic progress resolution must match the progress update anchor', command);
+    }
+    if (transactionId !== undefined) {
+      this.nonBlank(transactionId, 'sourceSwitchTransactionId', remote);
+      if (update.locationRevision === undefined && resolution === undefined)
+        this.fail(remote, 'invalidResponse', 'source switch finalization requires canonical locationRevision', command);
+    }
+    const params: JsonObject = { sourceId: identity.sourceId, bookId: identity.bookId, chapterIndex: update.chapterIndex,
+      chapterOffset: update.chapterOffset, chapterProgress: update.chapterProgress };
+    this.nonBlank(update.deviceId, 'deviceId', remote);
+    if (update.deviceId !== undefined) params['deviceId'] = update.deviceId;
+    const directoryTargetProof = update.directoryTargetProof ?? resolution?.anchor.directoryTargetProof;
+    if (directoryTargetProof !== undefined)
+      params['directoryTargetProof'] = encodeReaderDirectoryTargetProof(directoryTargetProof);
+    appendExpectedPositionVersions(params, update.expectedBodyVersion ?? resolution?.anchor.bodyVersion,
+      update.expectedProcessingVersion ?? resolution?.anchor.processingVersion);
+    this.nonBlank(update.expectedProgressRevision, 'expectedProgressRevision', remote);
+    if (update.expectedProgressRevision !== undefined) params['expectedProgressRevision'] = update.expectedProgressRevision;
+    if (update.locationRevision !== undefined) params['locationRevision'] = update.locationRevision;
+    if (transactionId !== undefined) params['transactionId'] = transactionId;
+    if (resolution !== undefined) this.attachLayout(params, resolution.anchor, resolution.layout, resolution.chapterTitle);
+    return params;
+  }
+
   private async request(command: PositionCommand, params: JsonObject, remote: boolean,
     current?: () => boolean, dispatch?: BookRequestOptions): Promise<JsonObject> {
     const cancellation: BookRequestOptions = current === undefined ? {} : { shouldCancel: (): boolean => !current() };
@@ -143,7 +156,10 @@ export class ReadingPositionGateway {
         if (!write && current?.() === false) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消', command);
         result = await this.runtime.request(command, params,
           write ? { ...dispatch, canContinue: current, canDispatch: dispatch?.canDispatch ?? current } : cancellation);
-      } catch (error) { throw classifyRemoteReadingCommandFailure(command, error); }
+      } catch (error) {
+        if (error instanceof BookRequestNotDispatchedError) throw error;
+        throw classifyRemoteReadingCommandFailure(command, error);
+      }
     }
     return result.data;
   }

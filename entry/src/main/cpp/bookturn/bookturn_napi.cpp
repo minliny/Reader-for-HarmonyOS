@@ -45,6 +45,11 @@ struct CallbackBridge {
 std::mutex g_registryMutex;
 std::unordered_map<std::string, std::shared_ptr<BookTurnHost>> g_hosts;
 std::unordered_map<std::string, std::shared_ptr<CallbackBridge>> g_callbacks;
+struct SurfaceInstance {
+    OH_NativeXComponent* component;
+    void* window;
+};
+std::unordered_map<std::string, SurfaceInstance> g_surfaces;
 
 std::string ComponentId(OH_NativeXComponent* component)
 {
@@ -57,42 +62,59 @@ std::string ComponentId(OH_NativeXComponent* component)
     return std::string(id);
 }
 
-std::shared_ptr<BookTurnHost> HostForId(const std::string& id, bool create = false)
+std::shared_ptr<BookTurnHost> HostForId(const std::string& id)
 {
     if (id.empty()) return nullptr;
     std::lock_guard<std::mutex> lock(g_registryMutex);
     const auto found = g_hosts.find(id);
-    if (found != g_hosts.end()) return found->second;
-    if (!create) return nullptr;
-    auto host = std::make_shared<BookTurnHost>();
-    g_hosts.emplace(id, host);
-    return host;
+    return found != g_hosts.end() ? found->second : nullptr;
 }
 
 void OnSurfaceCreated(OH_NativeXComponent* component, void* window)
 {
-    const std::shared_ptr<BookTurnHost> host = HostForId(ComponentId(component), true);
-    if (host == nullptr) return;
+    const std::string id = ComponentId(component);
+    if (id.empty()) return;
     uint64_t width = 0;
     uint64_t height = 0;
     OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
-    host->AttachSurface(window, width, height);
+    std::lock_guard<std::mutex> lock(g_registryMutex);
+    const auto entry = g_hosts.find(id);
+    if (entry == g_hosts.end()) return;
+    g_surfaces[id] = {component, window};
+    entry->second->AttachSurface(window, width, height);
 }
 
 void OnSurfaceChanged(OH_NativeXComponent* component, void* window)
 {
-    const std::shared_ptr<BookTurnHost> host = HostForId(ComponentId(component));
-    if (host == nullptr) return;
+    const std::string id = ComponentId(component);
+    if (id.empty()) return;
     uint64_t width = 0;
     uint64_t height = 0;
     OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
-    host->ResizeSurface(width, height);
+    std::lock_guard<std::mutex> lock(g_registryMutex);
+    const auto surface = g_surfaces.find(id);
+    const auto entry = g_hosts.find(id);
+    if (surface == g_surfaces.end() || entry == g_hosts.end() ||
+        surface->second.component != component || surface->second.window != window) return;
+    entry->second->ResizeSurface(width, height);
 }
 
-void OnSurfaceDestroyed(OH_NativeXComponent* component, void*)
+void OnSurfaceDestroyed(OH_NativeXComponent* component, void* window)
 {
-    const std::shared_ptr<BookTurnHost> host = HostForId(ComponentId(component));
-    if (host != nullptr) host->DetachSurface();
+    const std::string id = ComponentId(component);
+    std::shared_ptr<BookTurnHost> host;
+    uint64_t serial = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_registryMutex);
+        const auto surface = g_surfaces.find(id);
+        const auto entry = g_hosts.find(id);
+        if (surface == g_surfaces.end() || entry == g_hosts.end() ||
+            surface->second.component != component || surface->second.window != window) return;
+        g_surfaces.erase(surface);
+        host = entry->second;
+        serial = host->RequestSurfaceDetach();
+    }
+    host->WaitForSurfaceDetach(serial);
 }
 
 OH_NativeXComponent_Callback g_xcomponentCallbacks {
@@ -665,7 +687,7 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
         napi_typeof(env, arguments[1], &type) != napi_ok || type != napi_function) {
         return Boolean(env, false);
     }
-    const std::shared_ptr<BookTurnHost> host = HostForId(id, true);
+    if (id.empty()) return Boolean(env, false);
     auto bridge = std::make_shared<CallbackBridge>();
     napi_value resourceName = nullptr;
     napi_create_string_utf8(env, "reader.bookturn.events", NAPI_AUTO_LENGTH, &resourceName);
@@ -673,12 +695,12 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
         nullptr, nullptr, nullptr, CallJsEvent, &bridge->function) != napi_ok) {
         return Boolean(env, false);
     }
-    {
-        std::lock_guard<std::mutex> lock(g_registryMutex);
-        const auto previous = g_callbacks.find(id);
-        if (previous != g_callbacks.end()) previous->second->active.store(false, std::memory_order_release);
-        g_callbacks[id] = bridge;
-    }
+    std::lock_guard<std::mutex> lock(g_registryMutex);
+    auto& host = g_hosts[id];
+    if (host == nullptr) host = std::make_shared<BookTurnHost>();
+    const auto previous = g_callbacks.find(id);
+    if (previous != g_callbacks.end()) previous->second->active.store(false, std::memory_order_release);
+    g_callbacks[id] = bridge;
     const std::weak_ptr<BookTurnHost> weakHost = host;
     host->SetEventCallback([bridge, weakHost](HostEvent event, uint64_t generation, int32_t detail, uint64_t surfaceEpoch) {
         if (!bridge->active.load(std::memory_order_acquire)) return;
@@ -687,6 +709,38 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
             payload.release();
         }
     });
+    return Boolean(env, true);
+}
+
+napi_value ReleaseHost(napi_env env, napi_callback_info info)
+{
+    size_t count = 1;
+    napi_value argument = nullptr;
+    napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr);
+    std::string id;
+    if (count != 1 || !GetString(env, argument, id)) return Boolean(env, false);
+    std::shared_ptr<BookTurnHost> host;
+    {
+        std::lock_guard<std::mutex> lock(g_registryMutex);
+        const auto callback = g_callbacks.find(id);
+        if (callback != g_callbacks.end()) {
+            callback->second->active.store(false, std::memory_order_release);
+            g_callbacks.erase(callback);
+        }
+        g_surfaces.erase(id);
+        const auto entry = g_hosts.find(id);
+        if (entry != g_hosts.end()) {
+            host = std::move(entry->second);
+            g_hosts.erase(entry);
+        }
+    }
+    // The worker can still be between capturing and invoking the old callback.
+    // Disable future captures and join outside the registry lock. An in-flight
+    // async texture copy may still hold the object, but cannot keep its worker alive.
+    if (host != nullptr) {
+        host->SetEventCallback({});
+        host->Shutdown();
+    }
     return Boolean(env, true);
 }
 
@@ -713,6 +767,7 @@ napi_value Init(napi_env env, napi_value exports)
         { "committedSlotsGeneration", nullptr, CommittedSlotsGeneration, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "completedTerminalGeneration", nullptr, CompletedTerminalGeneration, nullptr, nullptr, nullptr, napi_default, nullptr },
         { "setEventCallback", nullptr, SetEventCallback, nullptr, nullptr, nullptr, napi_default, nullptr },
+        { "releaseHost", nullptr, ReleaseHost, nullptr, nullptr, nullptr, napi_default, nullptr },
     };
     napi_define_properties(env, exports, sizeof(descriptors) / sizeof(descriptors[0]), descriptors);
 
@@ -723,7 +778,6 @@ napi_value Init(napi_env env, napi_value exports)
         OH_NativeXComponent* component = nullptr;
         if (napi_get_named_property(env, exports, OH_NATIVE_XCOMPONENT_OBJ, &nativeValue) == napi_ok &&
             napi_unwrap(env, nativeValue, reinterpret_cast<void**>(&component)) == napi_ok && component != nullptr) {
-            HostForId(ComponentId(component), true);
             OH_NativeXComponent_RegisterCallback(component, &g_xcomponentCallbacks);
         }
     }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { BookRequestNotDispatchedError } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
 import {
   ReaderPreparedPageSettlement, type ReaderPageTurnProgressTarget,
 } from '../../entry/src/main/ets/features/reading/application/ReaderPreparedPageSettlement.ts';
@@ -86,7 +87,6 @@ test('visual endpoint and exact durable receipt join once even if the request is
   assert.equal(run.owner.join(false, false, () => true).action, 'wait');
   assert.deepEqual(run.owner.join(true, false, () => true), { action: 'promote', prepared: target, stored: receipt });
   assert.deepEqual(run.events, ['acquire lease', 'dispatch write', 'release lease', 'join 9 false']);
-  run.owner.discardDestination();
   assert.equal(run.owner.join(true, false, () => true).action, 'wait');
 });
 
@@ -109,6 +109,17 @@ test('a measured cross-chapter page cannot replace the retained frame after its 
   assert.equal(run.owner.join(true, false, () => false).action, 'rollback');
   assert.equal(run.owner.prepared, undefined);
   assert.equal(run.owner.join(true, false, () => true).action, 'wait');
+});
+
+test('an unsent write rolls back without attempting durable reconciliation', async () => {
+  const run = fixture();
+  run.begin();
+  run.write.fail(new BookRequestNotDispatchedError('incomplete canonical proof'));
+  await nextTask();
+  assert.equal(run.owner.join(true, false, () => true).action, 'rollback');
+  assert.deepEqual(run.events, [
+    'acquire lease', 'dispatch write', 'failure incomplete canonical proof', 'release lease', 'join 9 false',
+  ]);
 });
 
 test('an exact target recovered from the serial read can present while an exact origin rolls back', async () => {

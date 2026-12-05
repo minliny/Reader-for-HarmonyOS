@@ -359,8 +359,11 @@ export class ReaderReadingMeasurementNative {
   }
 
   packReverse(paragraph: MeasurementParagraph, page: ReaderPhysicalPaginationOwner<ReadingSurfacePageFragment>,
-    host: ReaderReverseParagraphMeasurement): boolean {
+    host: ReaderReverseParagraphMeasurement): ReaderMeasuredParagraphResult {
     this.measureParagraph(paragraph);
+    if (!this.run.paragraphHasLayout(paragraph.rangeIndex, (): number => paragraph.controller.getLayoutManager().getLineCount())) {
+      return 'waiting';
+    }
     const extents = readerNativeParagraphLineExtents(paragraph.controller.getLayoutManager());
     const lines = this.measuredReverseLines(paragraph, host.endScalar, extents);
     const result = page.selectReverseMeasuredLines(lines,
@@ -384,7 +387,7 @@ export class ReaderReadingMeasurementNative {
       page.prependFragments(fragments, selected[0].startScalar,
         height, this.surface.appearance().paragraphSpacing);
     }
-    return result.full;
+    return result.full ? 'page-ready' : 'continue';
   }
 
   private recipe(paragraph: MeasurementParagraph, firstLine: number, lastLine: number): ReaderNativeParagraphRecipe {
