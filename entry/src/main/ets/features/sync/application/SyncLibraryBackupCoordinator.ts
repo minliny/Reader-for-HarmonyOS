@@ -200,10 +200,13 @@ export class SyncLibraryBackupCoordinator {
         }
         const originalArchives: WebDavBookArchiveRef[] = [];
         if (includeOriginals) {
+          const publishedBooks = new Set<string>();
           for (const book of captured.books) {
+            if (publishedBooks.has(book.sha256)) continue;
             const encryptedSha256 = await provider.transport.publishBookArchive(
               book.sha256, book.sourceFormat, book.path, book.byteLength, provider.config.backupPassword, workDir);
             originalArchives.push({ bookSha256: book.sha256, encryptedSha256 });
+            publishedBooks.add(book.sha256);
           }
         }
         const createdAt = Date.now();
@@ -299,13 +302,14 @@ export class SyncLibraryBackupCoordinator {
           }
           const version = versions.get(original.sha256);
           if (meta.version === 4 && version === undefined) continue;
-          const bookDest = `${workDir}/book-${original.sha256.slice(0, 12)}.${original.sourceFormat}`;
+          const bookDest = `${workDir}/book-${original.sha256}`;
           const ok = await provider.transport.downloadBookArchive(
             original.sha256, bookDest, original.byteLength, provider.config.backupPassword, workDir, version);
           if (ok) {
             availableOriginals.set(original.sha256, bookDest);
           }
         }
+        if (meta.version === 4 && availableOriginals.size !== versions.size) return { state: 'rejected' };
         const result = await recovery.stageWebDavBackup(
           provider.config.backupPassword, meta.content, meta.packageSha256, availableOriginals, current);
         if (result.state === 'preview') {

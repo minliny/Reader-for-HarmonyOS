@@ -178,7 +178,13 @@ test('WebDavLibraryBackup keeps immutable originals across interrupted upload an
     remoteFiles.set(`/ReaderBackup/books/${bookSha}/manifest.json`, new TextEncoder().encode(JSON.stringify(manifest)));
     remoteFiles.set(`/ReaderBackup/books/${bookSha}/part-000.bin`, remoteFiles.get(`${versionDir}/${first}/part-000.bin`)!);
     assert.equal(await backup.downloadBookArchive(bookSha, dest, content.length, 'first', workDir), true);
-    assert.deepEqual(await readFile(dest),Buffer.from(content));
+    assert.deepEqual(await readFile(dest), Buffer.from(content));
+    remoteFiles.delete(`${versionDir}/${second}.json`);
+    await assert.rejects(
+      () => backup.downloadBookArchive(bookSha, dest, content.length, 'second', workDir, second),
+      { reason: 'corrupt' },
+    );
+    assert.equal(await backup.downloadBookArchive(bookSha, dest, content.length, 'first', workDir, first), true);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

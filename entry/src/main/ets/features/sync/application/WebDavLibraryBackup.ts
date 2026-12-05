@@ -454,7 +454,10 @@ export class WebDavLibraryBackup {
       return false;
     }
     const manifest = await this.tryReadBookManifest(bookSha256, expectedOriginalBytes, version);
-    if (manifest === undefined) return false;
+    if (manifest === undefined) {
+      if (version !== undefined) throw new WebDavLibraryBackupError('corrupt');
+      return false;
+    }
 
     const encPath = `${workDir}/dl-${bookSha256.slice(0, 12)}.enc`;
     const decPath = `${workDir}/dl-${bookSha256.slice(0, 12)}.dec`;
