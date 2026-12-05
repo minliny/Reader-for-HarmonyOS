@@ -693,8 +693,16 @@ export class ReadingImageDiskCache {
     const cacheBudgetBytes = Math.min(limits.capacityBytes ?? 10240 * MIB, totalBytes === undefined ? Number.MAX_SAFE_INTEGER : Math.max(0, totalBytes - systemReserveBytes));
     return { freeBytes, totalBytes, systemReserveBytes, cacheBudgetBytes };
   }
-  clearMangaRebuildableCache(scope?: MangaStorageScope): Promise<void> {
-    return this.maintainMangaStorage('clear', scope);
+  async clearMangaRebuildableCache(scope?: MangaStorageScope): Promise<MangaStorageCleanup> {
+    await this.readPending();
+    return this.grants.enqueue(async (): Promise<MangaStorageCleanup> => {
+      if (!this.usable() || this.authority === undefined) return { deletedBytes: 0, deletedFiles: 0 };
+      const files = (await this.scan()).filter(file => scope === undefined
+        ? file.external || file.owners.length > 0 || file.path.includes('/.manga/')
+        : file.owners.some(owner => sameBook(owner, scope)));
+      await this.evict('clear', scope);
+      return this.readingStorageCleanupReceipt({ files });
+    });
   }
   async maintainMangaStorage(reason: MangaStorageReason, scope?: MangaStorageScope): Promise<void> {
     await this.readPending();

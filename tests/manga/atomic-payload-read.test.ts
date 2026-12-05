@@ -245,6 +245,36 @@ test('cold cleanup accepts a deployed physical key and keeps the shared inode un
   } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
 });
 
+test('manga cache clear reports physical deletions for the authorized book', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-clear-'));
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
+  const target = { sourceId: 'source', bookId: 'target', chapterId: 'manga', chapterIndex: 0,
+    contentVersion: 'v1', mangaDecodeRevision: 'identity-v1', imageUrl: 'https://fixture.invalid/image.png',
+    resourceRef: 'manga:mp1:' + '9'.repeat(64) };
+  const other = { ...target, bookId: 'other' };
+  const image = Uint8Array.of(1, 2, 3);
+  try {
+    await cache.storeResource(target, image);
+    await cache.storeResource(other, image);
+    const before = await cache.captureReadingStorageInventory();
+    const owned = before.files.filter(file => file.owners.some(owner => owner.bookId === target.bookId));
+    assert.ok(owned.length > 0);
+    cache.setMangaStorageAuthority({
+      async classify() { return 'cache'; },
+      async candidates() { return [target, other]; },
+      async claim(chapter) { return { ...chapter, grantToken: chapter.chapterId }; },
+      async complete(_grant, removed) { assert.equal(removed, true); },
+      async pending() { return []; },
+    });
+    assert.deepEqual(await cache.clearMangaRebuildableCache(target), {
+      deletedFiles: owned.length, deletedBytes: owned.reduce((bytes, file) => bytes + file.size, 0),
+    });
+    assert.equal(await cache.loadResource(target), undefined);
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(other) ?? []), image);
+  } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
+});
+
 test('a verified v2 ordinal image renders in place and joins an explicitly downloaded chapter', async () => {
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-ordinal-'));
   const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],

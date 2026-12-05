@@ -80,7 +80,7 @@ export struct RulesManagementPage {
   @State private scope: string = '';
   @State private exclude: string = '';
   @State private timeout: string = '3000';
-  @State private enabled: boolean = true;
+  @State private draftEnabled: boolean = true;
   @State private regex: boolean = false;
   @State private titleScope: boolean = false;
   @State private sourceScope: boolean = false;
@@ -263,7 +263,7 @@ export struct RulesManagementPage {
     this.detail = row?.detail ?? '';
     this.output = replace?.replacement ?? txt?.example ?? dict?.showRule ?? '';
     this.order = String(replace?.order ?? txt?.serialNumber ?? dict?.sortNumber ?? sub?.customOrder ?? 0);
-    this.enabled = replace?.isEnabled ?? txt?.enable ?? dict?.enabled ?? sub?.autoUpdate ?? (this.tab !== 'subscription');
+    this.draftEnabled = replace?.isEnabled ?? txt?.enable ?? dict?.enabled ?? sub?.autoUpdate ?? (this.tab !== 'subscription');
     this.group = replace?.group ?? '';
     this.scope = replace?.scope ?? '';
     this.exclude = replace?.excludeScope ?? '';
@@ -324,7 +324,7 @@ export struct RulesManagementPage {
         }
       }
       this.input('排序', this.order, (value: string): void => { this.order = value; });
-      this.toggle(this.tab === 'subscription' ? '自动更新' : '启用', this.enabled, (value: boolean): void => { this.enabled = value; });
+      this.toggle(this.tab === 'subscription' ? '自动更新' : '启用', this.draftEnabled, (value: boolean): void => { this.draftEnabled = value; });
     }.width('100%');
   }
   @Builder private input(label: string, text: string, changed: (value: string) => void, locked: boolean = false) {
@@ -348,19 +348,19 @@ export struct RulesManagementPage {
       (this.tab !== 'dict' && !this.detail.trim())) { this.draftError = '请核对名称、规则内容和整数设置'; return; }
     if (this.tab === 'replace') {
       const draft: ReplaceRuleDraft = { id: this.original?.replace?.id, name, pattern: this.detail, replacement: this.output,
-        isRegex: this.regex, isEnabled: this.enabled, order, timeoutMillisecond: timeout, group: this.group.trim() || undefined,
+        isRegex: this.regex, isEnabled: this.draftEnabled, order, timeoutMillisecond: timeout, group: this.group.trim() || undefined,
         scope: this.scope.trim() || undefined, excludeScope: this.exclude.trim() || undefined, scopeTitle: this.titleScope,
         scopeSource: this.sourceScope, scopeContent: this.chapterScope };
       actions.saveReplaceRule(draft, this.identity);
     } else if (this.tab === 'txt') {
-      const draft: TxtTocRuleDraft = { id: this.original?.txt?.id, name, rule: this.detail, example: this.output, serialNumber: order, enable: this.enabled };
+      const draft: TxtTocRuleDraft = { id: this.original?.txt?.id, name, rule: this.detail, example: this.output, serialNumber: order, enable: this.draftEnabled };
       actions.saveTxtTocRule(draft, this.identity);
     } else if (this.tab === 'dict') {
-      const draft: DictRuleDraft = { name, urlRule: this.detail, showRule: this.output, enabled: this.enabled, sortNumber: order };
+      const draft: DictRuleDraft = { name, urlRule: this.detail, showRule: this.output, enabled: this.draftEnabled, sortNumber: order };
       actions.saveDictRule(draft, this.identity);
     } else {
       const draft: RuleSubscriptionDraft = { id: this.original?.sub?.id, name, url: this.detail, type: this.subType,
-        customOrder: order, autoUpdate: this.enabled, update: this.original?.sub?.update };
+        customOrder: order, autoUpdate: this.draftEnabled, update: this.original?.sub?.update };
       actions.saveRuleSubscription(draft, this.identity);
     }
     this.editor = false;
