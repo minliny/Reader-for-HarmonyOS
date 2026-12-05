@@ -125,7 +125,8 @@ test('WebDavLibraryBackup keeps immutable originals across interrupted upload an
   putRequests.length = 0;
   const workDir = await mkdtemp(join(tmpdir(), 'reader-webdav-dedup-'));
   const originalPath = join(workDir, 'book.epub');
-  const content = new TextEncoder().encode('fixture-epub-content-0123456789');
+  const content = new Uint8Array(1100 * 1024);
+  for (let offset = 0; offset < content.length; offset += 1) content[offset] = offset % 251;
   await writeFile(originalPath, content);
   const bookSha = sha256(content);
   const runtime = {
@@ -150,19 +151,25 @@ test('WebDavLibraryBackup keeps immutable originals across interrupted upload an
   try {
     const first = await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'first', workDir);
     const initialObjects = new Map(remoteFiles);
+    getRequests.length = 0;
     await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'another passphrase', workDir);
     for (const [path, bytes] of initialObjects) assert.deepEqual(remoteFiles.get(path), bytes, path);
     assert.match(first, /^[a-f0-9]{64}$/);
     const versionDir = `/ReaderBackup/books/${bookSha}/versions`;
+    assert.ok(!getRequests.some(path => path.startsWith(`${versionDir}/${first}/part-`)),
+      'a different password must be rejected by the saved local seal before reading old remote chunks');
     const firstBytes = new Map(remoteFiles);
     assert.ok(firstBytes.has(`${versionDir}/${first}.json`));
     putRequests.length = 0;
     assert.equal(await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'first', workDir), first);
     assert.deepEqual(putRequests, []);
 
-    (globalThis as Record<string, unknown>).__webdavCutAt = '.json';
+    (globalThis as Record<string, unknown>).__webdavCutAt = '/part-001.bin';
     await assert.rejects(() => backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'second', workDir));
     (globalThis as Record<string, unknown>).__webdavCutAt = undefined;
+    const abandoned = [...remoteFiles.keys()].filter(path => !firstBytes.has(path));
+    assert.equal(abandoned.length, 1);
+    assert.ok(abandoned[0].endsWith('/part-000.bin'));
     const second = await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'second', workDir);
     assert.notEqual(second, first);
     for (const [key, bytes] of firstBytes) assert.deepEqual(remoteFiles.get(key), bytes);
@@ -176,7 +183,10 @@ test('WebDavLibraryBackup keeps immutable originals across interrupted upload an
     manifest.version = 3;
     delete manifest.passphraseSeal;
     remoteFiles.set(`/ReaderBackup/books/${bookSha}/manifest.json`, new TextEncoder().encode(JSON.stringify(manifest)));
-    remoteFiles.set(`/ReaderBackup/books/${bookSha}/part-000.bin`, remoteFiles.get(`${versionDir}/${first}/part-000.bin`)!);
+    for (const chunk of manifest.chunks) {
+      const name = 'part-' + String(chunk.index).padStart(3, '0') + '.bin';
+      remoteFiles.set(`/ReaderBackup/books/${bookSha}/${name}`, remoteFiles.get(`${versionDir}/${first}/${name}`)!);
+    }
     assert.equal(await backup.downloadBookArchive(bookSha, dest, content.length, 'first', workDir), true);
     assert.deepEqual(await readFile(dest), Buffer.from(content));
     remoteFiles.delete(`${versionDir}/${second}.json`);
