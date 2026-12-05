@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
@@ -6,13 +7,21 @@ const prefData = new Map<string, string | number | boolean>();
 const fsFiles = new Map<string, string>();
 const renamedPaths: Array<{ from: string; to: string }> = [];
 const warnings: string[] = [];
+const secrets = new Map<string, Uint8Array>();
+let interruptedAlias: string | undefined;
+let interruptedRemoval: string | undefined;
+let lostSnapshotAcknowledgement: string | undefined;
+
+function assetError(code: number): Error {
+  return Object.assign(new Error('AssetStore fixture'), { code });
+}
 
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier.endsWith('/ReaderAtomicSnapshotFile') || specifier.endsWith('/ReaderAtomicSnapshotFile.ts')) {
       return {
         url: `data:text/javascript,${encodeURIComponent(
-          'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__testFs?.set(path, content); }',
+          'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__testWriteSnapshot(path, content); }',
         )}`,
         shortCircuit: true,
       };
@@ -70,12 +79,16 @@ const hooks = registerHooks({
           ConflictResolution: { THROW_ERROR: 0 },
           ReturnType: { ALL: 0 },
           ErrorCode: { NOT_FOUND: 24000002, DUPLICATED: 24000003 },
-          async query() { const err = new Error('NOT_FOUND'); err.code = 24000002; throw err; },
-          async add() {},
-          async remove() { const err = new Error('NOT_FOUND'); err.code = 24000002; throw err; },
+          async query(tags) { return globalThis.__testAsset.query(tags); },
+          async add(tags) { globalThis.__testAsset.add(tags); },
+          async remove(tags) { globalThis.__testAsset.remove(tags); },
         };
       `],
-      ['@ohos.security.cryptoFramework', 'export default { createMd() { return { async update() {}, async digest() { return { data: new Uint8Array(32) }; } }; } };'],
+      ['@ohos.security.cryptoFramework', `export default { createMd() {
+        let bytes;
+        return { async update(input) { bytes = input.data; },
+          async digest() { return { data: globalThis.__testAsset.sha256(bytes) }; } };
+      } };`],
       ['@ohos.util', `
         export default {
           TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
@@ -97,11 +110,44 @@ globals['__testPrefs'] = prefData;
 globals['__testFs'] = fsFiles;
 globals['__testRenamed'] = renamedPaths;
 globals['__testWarnings'] = warnings;
+globals['__testWriteSnapshot'] = (path: string, content: string): void => {
+  fsFiles.set(path, content);
+  if (path === lostSnapshotAcknowledgement) {
+    lostSnapshotAcknowledgement = undefined;
+    throw new Error('lost snapshot acknowledgement');
+  }
+};
+const decodeAlias = (tags: Map<number, Uint8Array>): string => new TextDecoder().decode(tags.get(1));
+globals['__testAsset'] = {
+  query(tags: Map<number, Uint8Array>): Map<number, Uint8Array>[] {
+    const bytes = secrets.get(decodeAlias(tags));
+    if (bytes === undefined) throw assetError(24000002);
+    return [new Map([[2, bytes]])];
+  },
+  add(tags: Map<number, Uint8Array>): void {
+    const alias = decodeAlias(tags);
+    if (alias === interruptedAlias) {
+      interruptedAlias = undefined;
+      throw assetError(24000999);
+    }
+    if (secrets.has(alias)) throw assetError(24000003);
+    secrets.set(alias, Uint8Array.from(tags.get(2)!));
+  },
+  remove(tags: Map<number, Uint8Array>): void {
+    const alias = decodeAlias(tags);
+    if (alias === interruptedRemoval) {
+      interruptedRemoval = undefined;
+      throw assetError(24000999);
+    }
+    if (!secrets.delete(alias)) throw assetError(24000002);
+  },
+  sha256(bytes: Uint8Array): Uint8Array { return createHash('sha256').update(bytes).digest(); },
+};
 
 const { syncFailureMessage, WEBDAV_INVALID_BACKUP } =
   await import('../../entry/src/main/ets/features/sync/application/SyncWebDavCodec.ts');
-const { WebDavCredentialStore } =
-  await import('../../entry/src/main/ets/features/sync/application/WebDavCredentialStore.ts');
+const { WebDavConfiguration } =
+  await import('../../entry/src/main/ets/features/sync/application/WebDavConfiguration.ts');
 hooks.deregister();
 
 test('syncFailureMessage maps WebDAV config backup failures to WEBDAV_INVALID_BACKUP', () => {
@@ -127,8 +173,8 @@ test('syncFailureMessage maps WebDAV config backup failures to WEBDAV_INVALID_BA
   );
 });
 
-test('WebDavCredentialStore quarantines corrupt restore/backup journals while keeping valid pending journals', async () => {
-  const store = WebDavCredentialStore.instance;
+test('WebDavConfiguration quarantines corrupt restore/backup journals while keeping valid pending journals', async () => {
+  const store = WebDavConfiguration.instance;
   store.attachContext({ filesDir: '/tmp/webdav-journal-test' } as never);
 
   // Corrupt restore journal -> quarantined (deleted + returns undefined) and unblocks saveBookshelfViewMode.
@@ -157,23 +203,23 @@ test('WebDavCredentialStore quarantines corrupt restore/backup journals while ke
   });
   const anchorPath = '/tmp/webdav-journal-test/reader-webdav-restore-anchor-v1.json';
   prefData.set('webdavRestoreJournal', validRestore);
-  assert.deepEqual(await store.loadRestoreJournal(), JSON.parse(validRestore));
+  assert.deepEqual(await store.loadRestoreJournal(), { operationId: 'restore-op-1', checksum: 'a'.repeat(64) });
   assert.equal(fsFiles.has(anchorPath), false);
   await assert.rejects(() => store.saveBookshelfViewMode('cover'), /BOOKSHELF_RESTORE_PENDING/);
   await store.clearRestoreJournal('restore-op-1');
   assert.equal(prefData.has('webdavRestoreJournal'), false);
 
   // saveRestoreJournal writes only Preferences webdavRestoreJournal; clearRestoreJournal clears it.
-  const atomicRestore = { version: 1, operationId: 'restore-op-2', checksum: 'b'.repeat(64) };
+  const atomicRestore = { operationId: 'restore-op-2', checksum: 'b'.repeat(64) };
   await store.saveRestoreJournal(atomicRestore);
-  assert.equal(prefData.get('webdavRestoreJournal'), JSON.stringify(atomicRestore));
+  assert.equal(prefData.get('webdavRestoreJournal'), JSON.stringify({ version: 1, operationId: atomicRestore.operationId, checksum: atomicRestore.checksum }));
   assert.equal(fsFiles.has(anchorPath), false);
   assert.deepEqual(await store.loadRestoreJournal(), atomicRestore);
   await store.clearRestoreJournal('restore-op-2');
   assert.equal(prefData.has('webdavRestoreJournal'), false);
 
   // Legacy file anchor helper inspects residual file without overwriting Preferences, quarantines corrupt files, and retires cleanly.
-  fsFiles.set(anchorPath, JSON.stringify(atomicRestore));
+  fsFiles.set(anchorPath, JSON.stringify({ version: 1, operationId: atomicRestore.operationId, checksum: atomicRestore.checksum }));
   assert.deepEqual(await store.loadLegacyFileRestoreAnchor(), atomicRestore);
   await store.retireLegacyFileRestoreAnchor();
   assert.equal(fsFiles.get(anchorPath), '');
@@ -198,8 +244,8 @@ test('WebDavCredentialStore quarantines corrupt restore/backup journals while ke
   assert.deepEqual(await store.loadBackupJournal(), JSON.parse(validBackup));
 });
 
-test('WebDavCredentialStore quarantines corrupt config intent files while preserving valid pending config intents', async () => {
-  const store = WebDavCredentialStore.instance;
+test('WebDavConfiguration quarantines corrupt config intent files while preserving valid pending config intents', async () => {
+  const store = WebDavConfiguration.instance;
 
   // 1. Corrupt config intent file -> quarantined on clear()/readConfigIntent instead of permanently failing.
   prefData.clear();
@@ -230,4 +276,90 @@ test('WebDavCredentialStore quarantines corrupt config intent files while preser
   fsFiles.set(validPath, validIntent);
   await assert.rejects(() => store.clear(), /WebDAV original configuration intent remains unresolved/);
   assert.equal(fsFiles.get(validPath), validIntent);
+});
+
+test('a restarted WebDAV save requires the original configuration and resumes verified AssetStore chunks', async () => {
+  prefData.clear();
+  fsFiles.clear();
+  secrets.clear();
+  const filesDir = '/tmp/webdav-chunk-restart';
+  const initial = new WebDavConfiguration();
+  initial.attachContext({ filesDir } as never);
+  const id = 'aaaabbbb-0000-4000-8000-000000000001';
+  const alias = `reader.webdav.config-save.${id}`;
+  const password = '密'.repeat(570);
+  const config = { url: 'https://backup.invalid', user: 'reader', password, backupPassword: 'independent', directory: '/backup', allowInsecureTls: true };
+  interruptedAlias = `${alias}.chunk.1`;
+  await assert.rejects(() => initial.save(config, undefined, undefined, id), /cannot be written/);
+  assert.equal(secrets.has(`${alias}.chunk.0`), true);
+  assert.equal(secrets.has(alias), false);
+  assert.equal(await initial.load(), null);
+
+  const restarted = new WebDavConfiguration();
+  restarted.attachContext({ filesDir } as never);
+  assert.equal((await restarted.reconcileConfigIntent())?.operationId, id);
+  await assert.rejects(() => restarted.continueConfigIntent(id, undefined, undefined,
+    { url: config.url, user: config.user, password: 'changed', backupPassword: config.backupPassword,
+      directory: config.directory, allowInsecureTls: true }), /original configuration input differs/);
+  await restarted.continueConfigIntent(id, undefined, undefined, config);
+  assert.deepEqual(await restarted.load(), { ...config, bookshelfViewMode: undefined });
+  assert.equal(await restarted.hasSaveReceipt(id), true);
+  assert.equal(await restarted.loadConfigIntent(), undefined);
+  assert.ok([...fsFiles.values(), ...prefData.values()].every(value => !String(value).includes(password)));
+  await restarted.clear();
+  assert.equal(await restarted.load(), null);
+  assert.equal(secrets.size, 0);
+});
+
+test('a committed WebDAV head with a lost acknowledgement is qualified on restart', async () => {
+  prefData.clear();
+  fsFiles.clear();
+  secrets.clear();
+  const filesDir = '/tmp/webdav-head-ack';
+  const current = new WebDavConfiguration();
+  current.attachContext({ filesDir } as never);
+  const firstId = 'aaaabbbb-0000-4000-8000-000000000002';
+  const nextId = 'aaaabbbb-0000-4000-8000-000000000003';
+  const first = { url: 'https://backup.invalid', user: '', password: '', backupPassword: 'first', directory: '/backup' };
+  const next = { url: first.url, user: '', password: '', backupPassword: 'next', directory: first.directory };
+  await current.save(first, undefined, undefined, firstId);
+  lostSnapshotAcknowledgement = `${filesDir}/reader-webdav-config-head-v1.json`;
+  await assert.rejects(() => current.save(next, undefined, undefined, nextId), /lost snapshot acknowledgement/);
+  assert.deepEqual([...secrets.keys()], [
+    `reader.webdav.config-save.${firstId}`, `reader.webdav.config-save.${nextId}`,
+  ]);
+
+  const restarted = new WebDavConfiguration();
+  restarted.attachContext({ filesDir } as never);
+  assert.equal(await restarted.hasSaveReceipt(nextId), false);
+  assert.equal(await restarted.reconcileConfigIntent(), undefined);
+  assert.equal(await restarted.hasSaveReceipt(nextId), true);
+  assert.equal(await restarted.hasSaveReceipt(firstId), false);
+  assert.equal((await restarted.load())?.backupPassword, next.backupPassword);
+  assert.deepEqual([...secrets.keys()], [`reader.webdav.config-save.${nextId}`]);
+});
+
+test('an interrupted previous-credential removal retains its chunk manifest until retry', async () => {
+  prefData.clear();
+  fsFiles.clear();
+  secrets.clear();
+  const filesDir = '/tmp/webdav-retirement-restart';
+  const initial = new WebDavConfiguration();
+  initial.attachContext({ filesDir } as never);
+  const firstId = 'aaaabbbb-0000-4000-8000-000000000004';
+  const nextId = 'aaaabbbb-0000-4000-8000-000000000005';
+  const previous = { url: 'https://backup.invalid', user: '', password: '', backupPassword: '前'.repeat(520), directory: '/backup' };
+  const next = { url: previous.url, user: '', password: '', backupPassword: 'next', directory: previous.directory };
+  await initial.save(previous, undefined, undefined, firstId);
+  const oldAlias = `reader.webdav.config-save.${firstId}`;
+  interruptedRemoval = `${oldAlias}.chunk.1`;
+  await assert.rejects(() => initial.save(next, undefined, undefined, nextId), /cannot be cleared/);
+  assert.equal(secrets.has(oldAlias), true);
+  assert.equal(secrets.has(`${oldAlias}.chunk.0`), false);
+
+  const restarted = new WebDavConfiguration();
+  restarted.attachContext({ filesDir } as never);
+  assert.equal(await restarted.reconcileConfigIntent(), undefined);
+  assert.equal(await restarted.hasSaveReceipt(nextId), true);
+  assert.deepEqual([...secrets.keys()], [`reader.webdav.config-save.${nextId}`]);
 });

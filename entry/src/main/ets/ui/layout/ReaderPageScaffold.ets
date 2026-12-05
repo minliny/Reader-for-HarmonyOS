@@ -4,7 +4,6 @@ import { ReaderPageFrameModifier, readerLayoutCarrierResponseRegion } from './Re
 import { ReaderPageGeometry } from './ReaderPageGeometry';
 import { ReaderFooterFrameStyle, ReaderFrameStyle } from './ReaderFrameStyle';
 import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
-import { READER_LAYOUT_DEBUG_BUILD } from '../foundation/ReaderLayoutInvariantSignals';
 import { readerBeginTransition, readerTransitionsEnabled } from '../foundation/ReaderTransitionSignals';
 
 /** One native frame for finite categories. Geometry inputs are measured safe,
@@ -64,12 +63,6 @@ export struct ReaderPageScaffold {
     const bg = this.frameStyle.footer.solid ? this.frameStyle.footer.backgroundColor : this.frameStyle.backgroundColor;
     return new ReaderFooterFrameStyle(solid, bg, solid ? 'solid' : 'floating', this.frameStyle.footer.topBorderColor);
   }
-  private layoutDebugHeaderKey(): string {
-    const header = this.frameStyle.header;
-    return this.headerVisible && !header.transparent && /^#(?:[0-9a-f]{6}|ff[0-9a-f]{6})$/i.test(header.backgroundColor)
-      ? this.footerTransitionId : '';
-  }
-
   private transitionHeaderId(): string {
     return this.transitionHeaderNativeId || this.footerTransitionId + ':transition-header';
   }
@@ -89,12 +82,10 @@ export struct ReaderPageScaffold {
         .width('100%').height(this.geometry.content.nativeEndInset > 0 ?
           `calc(100% - ${this.geometry.content.nativeEndInset}vp)` : '100%')
         .clip(this.geometry.content.nativeEndInset > 0).zIndex(0)
-        .customProperty('readerLayoutDebugContentUnderHeader', READER_LAYOUT_DEBUG_BUILD ? this.layoutDebugHeaderKey() : undefined)
         .hitTestBehavior(this.transparentContent ? HitTestMode.Transparent : HitTestMode.Default);
       if (this.headerVisible) {
         Column() {
           ReaderFixedHeaderHost({ style: this.frameStyle.header, measurementKey: this.headerMeasurementKey,
-            layoutDebugHeaderKey: this.layoutDebugHeaderKey(),
             content: (): void => {
               this.header();
               this.subHeader();

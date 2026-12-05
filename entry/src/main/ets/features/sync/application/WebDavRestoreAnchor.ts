@@ -8,133 +8,106 @@ export const RESTORE_ANCHOR_PREFERENCES_KEY = 'webdavRestoreJournal';
 const LEGACY_RESTORE_ANCHOR_FILE = 'reader-webdav-restore-anchor-v1.json';
 
 export interface WebDavRestoreAnchor {
-  version: number;
   operationId: string;
   checksum: string;
 }
 
-export interface WebDavRestorePreferencesStore {
-  get(key: string, defaultValue: string): Promise<unknown>;
+interface RestoreAnchorStore {
+  get(key: string, fallback: string): Promise<unknown>;
   put(key: string, value: string): Promise<void>;
   delete(key: string): Promise<void>;
   flush(): Promise<void>;
 }
 
-export function validateRestoreAnchor(value: WebDavRestoreAnchor): void {
-  if (value?.version !== 1 || typeof value.operationId !== 'string' || value.operationId.length === 0 ||
-    value.operationId.length > 128 || /[\u0000-\u001f\u007f]/.test(value.operationId) ||
-    typeof value.checksum !== 'string' || !/^[0-9a-f]{64}$/.test(value.checksum)) {
-    throw new Error('恢复记录无效');
+interface VersionedRestoreAnchor extends WebDavRestoreAnchor { version: number; }
+interface FileError { code?: number; }
+
+function validate(anchor: WebDavRestoreAnchor): void {
+  if (typeof anchor?.operationId !== 'string' || anchor.operationId.length === 0 ||
+    anchor.operationId.length > 128 || /[\u0000-\u001f\u007f]/.test(anchor.operationId) ||
+    typeof anchor.checksum !== 'string' || !/^[0-9a-f]{64}$/.test(anchor.checksum)) throw new Error('恢复记录无效');
+}
+
+function decode(raw: unknown): WebDavRestoreAnchor | undefined {
+  if (raw === '') return undefined;
+  if (typeof raw !== 'string' || raw.length > 1024) throw new Error('恢复记录无效');
+  const record = JSON.parse(raw) as VersionedRestoreAnchor;
+  if (record?.version !== 1) throw new Error('恢复记录无效');
+  validate(record);
+  return { operationId: record.operationId, checksum: record.checksum };
+}
+
+async function update(store: RestoreAnchorStore, value: string | undefined, onFlushError?: () => void): Promise<void> {
+  try {
+    if (value === undefined) await store.delete(RESTORE_ANCHOR_PREFERENCES_KEY);
+    else await store.put(RESTORE_ANCHOR_PREFERENCES_KEY, value);
+    await store.flush();
+  } catch (error) {
+    onFlushError?.();
+    throw error;
   }
 }
 
-export function legacyRestoreAnchorPath(filesDir: string): string {
-  return `${readerHostFilesDirectory(filesDir)}/${LEGACY_RESTORE_ANCHOR_FILE}`;
-}
-
-export async function readPreferencesRestoreAnchor(
-  store: WebDavRestorePreferencesStore,
-  onCorrupt?: (detail: string) => void,
-  onFlushError?: () => void,
-): Promise<WebDavRestoreAnchor | undefined> {
+export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, onCorrupt?: (detail: string) => void,
+  onFlushError?: () => void): Promise<WebDavRestoreAnchor | undefined> {
   const raw = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
-  if (raw === '') return undefined;
-  try {
-    if (typeof raw !== 'string' || raw.length > 1024) {
-      throw new Error(`Invalid local journal payload for ${RESTORE_ANCHOR_PREFERENCES_KEY}`);
-    }
-    const parsed = JSON.parse(raw) as WebDavRestoreAnchor;
-    validateRestoreAnchor(parsed);
-    return parsed;
-  } catch (error) {
+  try { return decode(raw); } catch (error) {
     const detail = errorMessageOf(error);
     hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt %{public}s: %{public}s',
       RESTORE_ANCHOR_PREFERENCES_KEY, detail);
     onCorrupt?.(detail);
-    try {
-      await store.delete(RESTORE_ANCHOR_PREFERENCES_KEY);
-      await store.flush();
-    } catch (flushError) {
-      onFlushError?.();
-      throw flushError as Error;
-    }
+    await update(store, undefined, onFlushError);
     return undefined;
   }
 }
 
-export async function writePreferencesRestoreAnchor(
-  store: WebDavRestorePreferencesStore,
-  anchor: WebDavRestoreAnchor,
-  onFlushError?: () => void,
-): Promise<void> {
-  validateRestoreAnchor(anchor);
-  const prior = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
-  const encoded = JSON.stringify(anchor);
-  if (prior !== '' && prior !== encoded) {
+export async function writePreferencesRestoreAnchor(store: RestoreAnchorStore, anchor: WebDavRestoreAnchor,
+  onFlushError?: () => void): Promise<void> {
+  validate(anchor);
+  const prior = decode(await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, ''));
+  if (prior !== undefined && (prior.operationId !== anchor.operationId || prior.checksum !== anchor.checksum)) {
     throw new Error('上一次恢复尚未完成');
   }
-  try {
-    await store.put(RESTORE_ANCHOR_PREFERENCES_KEY, encoded);
-    await store.flush();
-  } catch (error) {
-    onFlushError?.();
-    throw error as Error;
+  // Older builds require this fixed marker for the same two-field identity.
+  const wire: VersionedRestoreAnchor = { version: 1, operationId: anchor.operationId, checksum: anchor.checksum };
+  await update(store, JSON.stringify(wire), onFlushError);
+}
+
+export async function clearPreferencesRestoreAnchor(store: RestoreAnchorStore, operationId: string,
+  onFlushError?: () => void): Promise<void> {
+  const prior = decode(await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, ''));
+  if (prior === undefined) return;
+  if (prior.operationId !== operationId) throw new Error('恢复记录已被替换');
+  await update(store, undefined, onFlushError);
+}
+
+function legacyPath(filesDir: string): string {
+  return `${readerHostFilesDirectory(filesDir)}/${LEGACY_RESTORE_ANCHOR_FILE}`;
+}
+
+async function readFile(path: string): Promise<string | undefined> {
+  try { return await fileIo.readText(path); } catch (error) {
+    if ((error as FileError | undefined)?.code === 13900002) return undefined;
+    throw error;
   }
 }
 
-export async function clearPreferencesRestoreAnchor(
-  store: WebDavRestorePreferencesStore,
-  operationId: string,
-  onFlushError?: () => void,
-): Promise<void> {
-  const raw = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
-  if (raw === '') return;
-  if (typeof raw !== 'string') throw new Error('恢复记录无效');
-  const prior = JSON.parse(raw) as WebDavRestoreAnchor;
-  validateRestoreAnchor(prior);
-  if (prior.operationId !== operationId) throw new Error('恢复记录已被替换');
-  try {
-    await store.delete(RESTORE_ANCHOR_PREFERENCES_KEY);
-    await store.flush();
-  } catch (error) {
-    onFlushError?.();
-    throw error as Error;
-  }
+function blankFile(path: string): Promise<void> {
+  return replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), '');
 }
 
 export async function readLegacyFileRestoreAnchor(filesDir: string): Promise<WebDavRestoreAnchor | undefined> {
-  const path = legacyRestoreAnchorPath(filesDir);
-  let raw: string;
-  try {
-    raw = await fileIo.readText(path);
-  } catch (error) {
-    if ((error as Record<string, unknown>)['code'] === 13900002) return undefined;
-    throw error;
-  }
-  if (raw === '') return undefined;
-  try {
-    if (raw.length > 1024) throw new Error('WebDAV restore anchor exceeds capacity');
-    const parsed = JSON.parse(raw) as WebDavRestoreAnchor;
-    validateRestoreAnchor(parsed);
-    return parsed;
-  } catch (error) {
+  const path = legacyPath(filesDir);
+  const raw = await readFile(path);
+  if (raw === undefined) return undefined;
+  try { return decode(raw); } catch (error) {
     hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt file anchor: %{public}s', errorMessageOf(error));
-    try {
-      await fileIo.rename(path, `${path}.corrupt.${Date.now()}`);
-    } catch (_) {
-      await replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), '');
-    }
+    try { await fileIo.rename(path, `${path}.corrupt.${Date.now()}`); } catch (_) { await blankFile(path); }
     return undefined;
   }
 }
 
 export async function retireLegacyFileRestoreAnchor(filesDir: string): Promise<void> {
-  const path = legacyRestoreAnchorPath(filesDir);
-  try {
-    await fileIo.readText(path);
-  } catch (error) {
-    if ((error as Record<string, unknown>)['code'] === 13900002) return;
-    throw error;
-  }
-  await replaceReaderAtomicSnapshot(path, path.substring(0, path.lastIndexOf('/')), '');
+  const path = legacyPath(filesDir);
+  if (await readFile(path) !== undefined) await blankFile(path);
 }

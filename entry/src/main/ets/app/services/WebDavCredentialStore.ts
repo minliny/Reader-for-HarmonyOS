@@ -1,1 +1,1 @@
-export * from '../../features/sync/application/WebDavCredentialStore';
+export { WebDavConfiguration as WebDavCredentialStore } from '../../features/sync/application/WebDavConfiguration';

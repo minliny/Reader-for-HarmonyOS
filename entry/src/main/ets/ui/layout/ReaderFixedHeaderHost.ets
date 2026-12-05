@@ -10,7 +10,6 @@ import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
 export struct ReaderFixedHeaderHost {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop style: ReaderHeaderFrameStyle;
-  @Prop layoutDebugHeaderKey: string = '';
   @Prop @Watch('requestMeasurement') measurementKey: number = 0;
   @Prop @Watch('requestMeasurement') transitionId: string = '';
   private readonly nativeMeasurement: ReaderNativeSlotMeasurement = new ReaderNativeSlotMeasurement();
@@ -42,7 +41,6 @@ export struct ReaderFixedHeaderHost {
       .hitTestBehavior(HitTestMode.Default)
       .responseRegion(readerLayoutCarrierResponseRegion(!this.style.transparent || this.style.topSafeInset > 0))
       .id(this.resolvedId())
-      .customProperty('readerLayoutDebugOpaqueHeader', this.layoutDebugHeaderKey)
       .onAppear((): void => this.nativeMeasurement.mount(this.getUIContext(), this.measurementKey,
         (height: number, key: number): void => this.onHeightChange(height, key), this.resolvedId()))
       .onDisAppear((): void => this.nativeMeasurement.unmount())

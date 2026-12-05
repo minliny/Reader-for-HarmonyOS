@@ -1,6 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import fileIo from '@ohos.file.fs';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import type { LocalRecoveryClient, WebDavMetadataCapture } from '../../../app/services/LocalRecoveryService';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import {
   compressToZip,
@@ -35,8 +36,8 @@ import {
 import {
   type StoredWebDavConfig,
   type StoredWebDavState,
-  WebDavCredentialStore,
-} from './WebDavCredentialStore';
+  type WebDavConfiguration,
+} from './WebDavConfiguration';
 import {
   buildWebDavAuthorization,
   DEFAULT_WEBDAV_DIRECTORY,
@@ -49,7 +50,6 @@ import {
   type SyncLibraryBackupConfiguration,
   type SyncLibraryBackupResult,
   type SyncLibraryProvider,
-  type SyncLibraryRecoveryAdapter,
   type SyncLibrarySweepStatus,
   type WebDavInspectLocalOriginalEntry,
   type WebDavMetaDocument,
@@ -65,14 +65,14 @@ export class SyncLibraryBackupCoordinator {
   private static readonly libraryStaging: WeakSet<ReaderRuntimeOwner> = new WeakSet<ReaderRuntimeOwner>();
 
   private readonly runtimeOwner: ReaderRuntimeOwner;
-  private readonly credentials: WebDavCredentialStore;
+  private readonly credentials: WebDavConfiguration;
   private libraryPreview: SyncLibraryProvider | undefined;
 
   static isOperationActive(owner: ReaderRuntimeOwner): boolean {
     return SyncLibraryBackupCoordinator.libraryOperations.has(owner);
   }
 
-  constructor(runtimeOwner: ReaderRuntimeOwner, credentials: WebDavCredentialStore) {
+  constructor(runtimeOwner: ReaderRuntimeOwner, credentials: WebDavConfiguration) {
     this.runtimeOwner = runtimeOwner;
     this.credentials = credentials;
   }
@@ -106,13 +106,8 @@ export class SyncLibraryBackupCoordinator {
         configured: identity !== undefined && !backupPasswordMissing,
         backupPasswordMissing,
         providerIdentity: identity,
-        pendingPublication: false,
-        publicationUnavailable: false,
-        cleanupReceipt: undefined,
         pendingConfigId: pendingConfig?.operationId,
         configNeedsOriginal,
-        removal: undefined,
-        retirementUnavailable: false,
       };
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'WebDAV library configuration load failed: %{public}s', syncFailureMessage(error));
@@ -158,28 +153,50 @@ export class SyncLibraryBackupCoordinator {
     }
   }
 
-  async backupLibrary(
-    recovery: SyncLibraryRecoveryAdapter,
-    includeOriginals: boolean,
-    current: () => boolean,
-  ): Promise<SyncLibraryBackupResult> {
+  backupLibrary(recovery: LocalRecoveryClient, includeOriginals: boolean,
+    current: () => boolean): Promise<SyncLibraryBackupResult> {
+    return this.runCapture(recovery, includeOriginals, current);
+  }
+
+  async runAutoLibraryBackup(trigger: 'foreground' | 'background', recovery: LocalRecoveryClient,
+    current: () => boolean): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
+    if (!current() || !this.isOwner()) return 'skipped';
+    let auto: WebDavAutoBackupState;
+    try {
+      const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
+      auto = await readWebDavAutoBackupState(context);
+      if (!shouldRunWebDavAutoBackup(trigger, auto, Date.now())) return 'skipped';
+      const saved = await this.credentials.loadSerializedState();
+      if (libraryProviderIdentity(saved) === undefined || !saved.config?.backupPassword) return 'skipped';
+      await recordWebDavAutoBackupAttempt(context, Date.now()).catch((): void => {});
+    } catch (_) {
+      return 'skipped';
+    }
+    const result = await this.runCapture(recovery, false, current, auto);
+    if (result.state === 'exported' || result.state === 'unchanged') return result.state;
+    return result.state === 'cancelled' ? 'skipped' : 'failed';
+  }
+
+  private runCapture(recovery: LocalRecoveryClient, includeOriginals: boolean, current: () => boolean,
+    auto?: WebDavAutoBackupState): Promise<SyncLibraryBackupResult> {
     return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
-      const rootDir = this.libraryDirectory(provider.identity);
-      if (!(await fileIo.access(rootDir))) await fileIo.mkdir(rootDir, true);
-      const workDir = `${rootDir}/work-backup-${Date.now()}`;
+      const root = this.libraryDirectory(provider.identity);
+      if (!(await fileIo.access(root))) await fileIo.mkdir(root, true);
+      const workDir = `${root}/work-${auto === undefined ? 'backup' : 'auto'}-${Date.now()}`;
       await fileIo.mkdir(workDir, true);
       try {
         const captured = await recovery.captureForWebDav(provider.config.backupPassword, includeOriginals, current);
         if (!('kind' in captured)) {
-          switch (captured.state) {
-            case 'tooLarge': return { state: 'tooLarge' };
-            case 'rejected': return { state: 'rejected' };
-            case 'cancelled': return { state: 'cancelled' };
-            case 'interrupted': return { state: 'interrupted' };
-            default: return { state: 'failed' };
-          }
+          const state = captured.state;
+          if (auto !== undefined || state === 'tooLarge' || state === 'rejected' ||
+            state === 'cancelled' || state === 'interrupted') return captured;
+          return { state: 'failed' };
         }
         await provider.assertCurrent();
+        if (auto !== undefined && auto.lastPackageSha256.length > 0 && auto.lastPackageSha256 === captured.packageSha256) {
+          await this.recordSuccess(Date.now(), captured.packageSha256);
+          return { state: 'unchanged' };
+        }
         const includedBooks: string[] = [];
         if (includeOriginals) {
           for (const book of captured.books) {
@@ -189,16 +206,10 @@ export class SyncLibraryBackupCoordinator {
           }
         }
         const createdAt = Date.now();
-        const published = await this.publishCapturedMetadataPackage(
-          provider, workDir, createdAt, captured.libraryId, captured.packageSha256,
-          captured.content, includeOriginals, includedBooks);
+        const published = await this.publishCapturedMetadataPackage(provider, workDir, createdAt, captured, includeOriginals, includedBooks);
         if (published.state === 'exported') {
-          try {
-            const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-            await recordWebDavAutoBackupSuccess(ctx, createdAt, captured.packageSha256);
-          } catch (error) {
-            hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup success record failed: %{private}s', syncFailureMessage(error));
-          }
+          await this.recordSuccess(createdAt, captured.packageSha256);
+          if (auto !== undefined) await this.pruneArchives(provider.transport, current);
         }
         return published;
       } finally {
@@ -207,75 +218,30 @@ export class SyncLibraryBackupCoordinator {
     }, 'staging');
   }
 
-  async runAutoLibraryBackup(
-    trigger: 'foreground' | 'background',
-    recovery: SyncLibraryRecoveryAdapter,
-    current: () => boolean,
-  ): Promise<'skipped' | 'unchanged' | 'exported' | 'failed'> {
-    if (!current() || !this.isOwner()) return 'skipped';
-    let autoState: WebDavAutoBackupState;
+  private async recordSuccess(createdAt: number, checksum: string): Promise<void> {
     try {
-      const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-      autoState = await readWebDavAutoBackupState(ctx);
-      if (!shouldRunWebDavAutoBackup(trigger, autoState, Date.now())) return 'skipped';
-      const saved = await this.credentials.loadSerializedState();
-      if (libraryProviderIdentity(saved) === undefined || saved.config === null || saved.config.backupPassword.length === 0) return 'skipped';
-      await recordWebDavAutoBackupAttempt(ctx, Date.now()).catch((): void => {});
-    } catch (_) {
-      return 'skipped';
+      const context = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
+      await recordWebDavAutoBackupSuccess(context, createdAt, checksum);
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup success record failed: %{private}s', syncFailureMessage(error));
     }
-    let result: 'skipped' | 'unchanged' | 'exported' | 'failed' = 'failed';
+  }
+
+  private async pruneArchives(transport: WebDavLibraryBackup, current: () => boolean): Promise<void> {
     try {
-      await this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
-        const rootDir = this.libraryDirectory(provider.identity);
-        if (!(await fileIo.access(rootDir))) await fileIo.mkdir(rootDir, true);
-        const workDir = `${rootDir}/work-auto-${Date.now()}`;
-        await fileIo.mkdir(workDir, true);
-        try {
-          const captured = await recovery.captureForWebDav(provider.config.backupPassword, false, current);
-          if (!('kind' in captured)) {
-            result = captured.state === 'cancelled' ? 'skipped' : 'failed';
-            return { state: captured.state };
-          }
-          const ctx = this.runtimeOwner.getUIAbilityContext().getApplicationContext();
-          if (autoState.lastPackageSha256.length > 0 && captured.packageSha256 === autoState.lastPackageSha256) {
-            await recordWebDavAutoBackupSuccess(ctx, Date.now(), captured.packageSha256).catch((): void => {});
-            result = 'unchanged';
-            return { state: 'cancelled' };
-          }
-          const createdAt = Date.now();
-          const published = await this.publishCapturedMetadataPackage(
-            provider, workDir, createdAt, captured.libraryId, captured.packageSha256, captured.content, false, []);
-          if (published.state === 'exported') {
-            await recordWebDavAutoBackupSuccess(ctx, createdAt, captured.packageSha256).catch((): void => {});
-            try {
-              const rows = await provider.transport.listArchives({});
-              const pruneTargets = selectWebDavAutoBackupPruneTargets(
-                rows.map((item: WebDavArchiveRow): string => item.fileName), WEBDAV_AUTO_BACKUP_RETENTION_LIMIT);
-              for (const name of pruneTargets) {
-                if (!current()) break;
-                await provider.transport.deleteBackupArchive(name).catch((): void => {});
-              }
-            } catch (error) {
-              hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention prune failed: %{private}s', syncFailureMessage(error));
-            }
-            result = 'exported';
-          } else {
-            result = published.state === 'cancelled' ? 'skipped' : 'failed';
-          }
-          return published;
-        } finally {
-          await this.unlinkDirectoryRecursive(workDir);
-        }
-      }, 'staging');
-    } catch (_) {
-      result = 'failed';
+      const rows = await transport.listArchives();
+      const names = rows.map((row: WebDavArchiveRow): string => row.fileName);
+      for (const name of selectWebDavAutoBackupPruneTargets(names, WEBDAV_AUTO_BACKUP_RETENTION_LIMIT)) {
+        if (!current()) return;
+        await transport.deleteBackupArchive(name).catch((): void => {});
+      }
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'WebDAV auto-backup retention prune failed: %{private}s', syncFailureMessage(error));
     }
-    return result;
   }
 
   async previewLibraryBackup(
-    recovery: SyncLibraryRecoveryAdapter,
+    recovery: LocalRecoveryClient,
     current: () => boolean,
     row?: SyncLibraryArchiveRow,
   ): Promise<SyncLibraryBackupResult> {
@@ -343,19 +309,9 @@ export class SyncLibraryBackupCoordinator {
 
   async listLibraryArchives(current: () => boolean): Promise<SyncLibraryBackupResult> {
     return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
-      const identity = await this.runtimeOwner.readLibraryBackupIdentity();
-      const remote = await provider.transport.listArchives(identity ?? {});
-      const archives = remote.map((row: WebDavArchiveRow): SyncLibraryArchiveRow => ({
-        sha256: row.sha256,
-        manifestSha256: row.manifestSha256,
-        bytes: row.bytes,
-        createdAt: row.createdAt,
-        latest: row.latest,
-        canDelete: row.canDelete,
-        library: row.library,
-        providerIdentity: provider.identity,
-        fileName: row.fileName,
-      }));
+      const remote = await provider.transport.listArchives();
+      const archives = remote.map((row: WebDavArchiveRow): SyncLibraryArchiveRow =>
+        ({ fileName: row.fileName, canDelete: row.canDelete, providerIdentity: provider.identity }));
       return archives.length === 0 ? { state: 'empty', archives } : { state: 'listed', archives };
     });
   }
@@ -369,12 +325,12 @@ export class SyncLibraryBackupCoordinator {
     });
   }
 
-  cancelLibraryPreview(recovery: SyncLibraryRecoveryAdapter): void {
+  cancelLibraryPreview(recovery: LocalRecoveryClient): void {
     this.libraryPreview = undefined;
     recovery.clearPreview();
   }
 
-  async restoreLibraryBackup(recovery: SyncLibraryRecoveryAdapter, current: () => boolean): Promise<SyncLibraryBackupResult> {
+  async restoreLibraryBackup(recovery: LocalRecoveryClient, current: () => boolean): Promise<SyncLibraryBackupResult> {
     const preview = this.libraryPreview;
     if (preview === undefined) return { state: 'cancelled' };
     return this.runLibraryOperation(current, async (provider: SyncLibraryProvider): Promise<SyncLibraryBackupResult> => {
@@ -401,9 +357,7 @@ export class SyncLibraryBackupCoordinator {
     provider: SyncLibraryProvider,
     workDir: string,
     createdAt: number,
-    libraryId: string | undefined,
-    packageSha256: string,
-    content: string,
+    captured: WebDavMetadataCapture,
     includeOriginals: boolean,
     includedBooks: string[],
   ): Promise<SyncLibraryBackupResult> {
@@ -411,13 +365,13 @@ export class SyncLibraryBackupCoordinator {
     const metaDoc: WebDavMetaDocument = {
       format: 'reader.webdav.meta',
       version: 3,
-      libraryId,
+      libraryId: captured.libraryId,
       writerInstanceId: identity?.writerInstanceId,
       createdAt,
-      packageSha256,
+      packageSha256: captured.packageSha256,
       includeOriginals,
       includedBooks,
-      content,
+      content: captured.content,
     };
     const metaJsonPath = `${workDir}/meta.json`;
     const metaZipPath = `${workDir}/meta.zip`;
@@ -431,7 +385,7 @@ export class SyncLibraryBackupCoordinator {
     const zipSha256 = await recoveryHashFile(metaZipPath);
     await provider.transport.publishMetadataZip(metaZipPath, zipSha256, zipSize, {
       createdAt,
-      libraryId: libraryId ?? identity?.libraryId,
+      libraryId: captured.libraryId ?? identity?.libraryId,
       writerInstanceId: identity?.writerInstanceId,
     });
     return { state: 'exported' };
