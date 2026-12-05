@@ -125,7 +125,7 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
 
   const multiSelectSource = readEntrySource('features/bookshelf/ui/BookshelfSecondary.ets');
   assert.match(multiSelectSource, /onNativeListScrollStart:.*rowPress\.cancel\(/);
-  assert.match(multiSelectSource, /this\.rowPress\.observe\(event, selectionKey\(book\), this\.enabled\(\)\)/);
+  assert.match(multiSelectSource, /this\.rowPress\.observe\(event, selectionKey\(book\), this\.inputAllowed\(\)\)/);
 
   const directory = readEntrySource('features/reading/ui/ReaderDirectoryNavigationSurface.ets');
   assert.match(directory, /ReaderDirectoryChapterRow\(\{/);

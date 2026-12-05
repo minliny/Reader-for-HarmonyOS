@@ -65,7 +65,9 @@ export struct BookshelfMultiSelectPage {
         ListItem() {
           Row({ space: TOK_SPACE_SM }) {
             Checkbox({ name: selectionKey(book), group: 'bookshelf-selection' }).select(this.selected.includes(selectionKey(book)))
-              .accessibilityText(book.title).enabled(this.inputAllowed()).onChange((): void => this.toggle(selectionKey(book)));
+              .accessibilityText(book.title)
+              .hitTestBehavior(this.inputAllowed() ? HitTestMode.Default : HitTestMode.None)
+              .onChange((): void => this.toggle(selectionKey(book)));
             Column({ space: TOK_SPACE_XS }) {
               Text(book.title).fontColor(readerAppColor('TOK_INK', this.scheme))
                 .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
