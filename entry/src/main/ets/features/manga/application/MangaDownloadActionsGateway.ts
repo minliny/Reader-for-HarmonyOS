@@ -109,10 +109,11 @@ export class MangaDownloadActionsGateway {
     return this.snapshot(session, current);
   }
 
-  async releaseRetention(session: RemoteReadingSession, index?: number, current?: () => boolean): Promise<MangaDownloadSnapshot> {
+  async releaseRetention(session: RemoteReadingSession, index?: number, current?: () => boolean,
+    expected?: ReadingDownloadExpectedChapter[]): Promise<MangaDownloadSnapshot> {
     const snapshot = await this.snapshot(session, current);
     const indexes = index === undefined ? undefined : [index];
-    for (const chapter of this.removalTargets(snapshot, session, indexes)) await this.release(chapter, current);
+    for (const chapter of this.removalTargets(snapshot, session, indexes, expected)) await this.release(chapter, current);
     return this.snapshot(session, current);
   }
 
