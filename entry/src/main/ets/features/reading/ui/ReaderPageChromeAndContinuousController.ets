@@ -2,13 +2,15 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import { createCoreReadingLayout } from '../application/ReadingMeasurementFacts';
 import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { readerBeginTransition, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
+import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
 import { formatReaderPageClock } from '../application/ReaderPageClock';
 import { wholeBookProgressPercent } from '../application/LocalReadingWholeBookProgress';
-import type { ReadingSessionChapter, ReadingSessionImage } from '../application/ReadingChapterWindow';
+import { hasKnownReadingImageGeometry, type ReadingSessionChapter, type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import { readerHardwareKeyboardShortcut } from '../application/ReadingPlatformBridge';
@@ -27,7 +29,10 @@ import {
   PhysicalReadingPage,
   ReadingSurfacePageFragment,
   type ReaderNativeParagraphRecipe,
+  type ReaderNativeTextStyle,
 } from '../presentation/ReadingPhysicalPageModels';
+import { readerAppearanceLineHeight, readerAppearanceParagraphIndent, readerAppearanceSnapshotFontFamily,
+  readerAppearanceThemeStyle, readerAppearanceUsesJustify } from './ReaderAppearanceRenderStyle';
 import {
   READER_CONTROL_PROGRESS_MAX,
   READER_CONTROL_PROGRESS_MIN,
@@ -43,7 +48,8 @@ import {
   type ReaderPageTurnOutcome,
   type ReaderRenderStageKind,
 } from './ReaderPageGestureState';
-import type { ReaderNativeParagraphResource } from './ReaderNativeParagraph';
+import { readerNativeParagraphKey, type ReaderNativeParagraphResource } from './ReaderNativeParagraph';
+import { READER_CHAPTER_TITLE_FONT_SIZE_FP } from './ReaderNativeTextMeasurement';
 import {
   READER_PAGE_TURN_SLOT_A,
   READER_PAGE_TURN_SLOT_B,
@@ -69,6 +75,9 @@ export class ReaderPageChromeAndContinuousController {
   private continuousInitialFragmentIndex: number = 0;
   private continuousInitialFragmentProgress: number = 0;
   private continuousVisibleScalarValue: number = 0;
+  private continuousProgressRevision: number = 0;
+  private continuousSelection: number = -1;
+  private continuousChapter: ReadingSessionChapter | undefined = undefined;
   private continuousChangedFragmentIndex: number = -1;
   private continuousTitleRecipe: ReaderNativeParagraphRecipe | undefined = undefined;
   private activeClockLifecycle: number = 0;
@@ -80,13 +89,13 @@ export class ReaderPageChromeAndContinuousController {
 
   // ---- Stage mode & chrome queries ----
 
-  renderStageKind(): ReaderRenderStageKind {
+  renderStageKind(_publishedRevision?: number): ReaderRenderStageKind {
     const settings = this.ctx.controllers.viewportAndPrefs.settingsSnapshot();
     return readerRenderStageKind(settings.navigationMode, this.hasContinuousRenderContent());
   }
 
   continuousActive(): boolean {
-    return this.ctx.controllers.viewportAndPrefs.settingsSnapshot().navigationMode === 'continuous';
+    return this.renderStageKind() === 'continuous';
   }
 
   continuousVisibleScalar(): number {
@@ -267,6 +276,7 @@ export class ReaderPageChromeAndContinuousController {
     _revision: number,
     scalar: number,
     _scalarCount: number,
+    _progressText?: string,
   ): ReaderPageChromeSnapshot {
     const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
     if (chapter === undefined) return this.currentBodyChrome();
@@ -414,26 +424,62 @@ export class ReaderPageChromeAndContinuousController {
     const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
     const context = this.ctx.controllers.pagination.currentMaterializedContext();
     if (chapter === undefined || context === undefined) return;
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
+    const viewport = this.ctx.controllers.viewportAndPrefs;
+    const layout = viewport.layoutSnapshot();
+    const appearance = viewport.appearanceSnapshot();
+    const ui = this.ctx.route.uiContext();
+    const measurement = this.ctx.controllers.pagination.nativeMeasurement;
+    const style: ReaderNativeTextStyle = {
+      widthVp: layout.bodyWidth(),
+      fontFamily: readerRegisteredFontFamily(ui.getFont(), readerAppearanceSnapshotFontFamily(appearance)),
+      fontSize: appearance.fontSize,
+      fontWeight: FontWeight.Regular,
+      lineHeight: readerAppearanceLineHeight(appearance),
+      letterSpacing: appearance.letterSpacing,
+      color: readerAppearanceThemeStyle(appearance.activeTheme).ink,
+      alignment: readerAppearanceUsesJustify(appearance.alignment) ? TextAlign.JUSTIFY : TextAlign.Start,
+      breakAll: false,
+      bookBody: true,
+      punctuationOverflow: measurement.punctuationOverflow,
+      indentVp: ui.px2vp(ui.fp2px(readerAppearanceParagraphIndent(appearance.fontSize, appearance.indent))),
+    };
+    const layoutSignature = viewport.paginationLayoutSignature();
+    const imageHeightLimit = Math.max(style.lineHeight, layout.bodyHeight(false));
+    const previousChapter = this.continuousChapter;
+    const retainFragments = preserveExisting && previousChapter?.sourceId === chapter.sourceId &&
+      previousChapter.bookId === chapter.bookId && previousChapter.chapterIndex === chapter.chapterIndex &&
+      previousChapter.contentVersion === chapter.contentVersion &&
+      this.continuousProjection.geometryKey === layoutSignature;
     const fragments = this.continuousProjection.project(
       chapter,
       context.paragraphRanges,
-      preserveExisting,
+      retainFragments,
       (startScalar: number): ReadingSessionImage | undefined =>
         this.ctx.controllers.pagination.imageResources.atScalar(startScalar),
       (id: string, image: ReadingSessionImage): ReadingSurfacePageFragment =>
-        this.materializeContinuousImage(id, image),
+        this.materializeContinuousImage(id, image, style.lineHeight, imageHeightLimit),
       (id: string, text: string, startScalar: number, endScalar: number): ReadingSurfacePageFragment =>
-        this.materializeContinuousText(id, text, startScalar, endScalar),
+        this.materializeContinuousText(id, text, startScalar, endScalar, style),
     );
-    const layoutSignature = this.ctx.controllers.viewportAndPrefs.paginationLayoutSignature();
+    const measuredTitle = measurement.title();
+    this.continuousTitleRecipe = measuredTitle?.text === chapter.chapterTitle ? measuredTitle : {
+      key: readerNativeParagraphKey(), text: chapter.chapterTitle, startScalar: 0, firstLine: 0, lastLine: 0, wholeParagraph: true,
+      style: { widthVp: style.widthVp, color: style.color, fontFamily: style.fontFamily, fontWeight: FontWeight.Bold,
+        fontSize: READER_CHAPTER_TITLE_FONT_SIZE_FP, lineHeight: layout.titleLineHeightFp, letterSpacing: 0,
+        alignment: TextAlign.Center, breakAll: true },
+    };
     const targetScalar = initialScalar ?? this.continuousVisibleScalarValue;
+    this.continuousChapter = chapter;
+    this.continuousSelection = this.ctx.route.chapterSelectionToken();
     this.continuousVisibleScalarValue = targetScalar;
+    this.continuousProgressRevision += 1;
     this.continuousProjection.commit(chapter, fragments, targetScalar, (): string => layoutSignature);
-    const anchor = this.continuousProjection.anchor(targetScalar);
-    this.continuousInitialFragmentIndex = anchor.index;
-    this.continuousInitialFragmentProgress = anchor.progress;
-    this.continuousAnchorRevision += 1;
+    if (initialScalar !== undefined) {
+      const anchor = this.continuousProjection.anchor(targetScalar);
+      this.continuousInitialFragmentIndex = anchor.index;
+      this.continuousInitialFragmentProgress = anchor.progress;
+      this.continuousAnchorRevision += 1;
+    }
     this.continuousChangedFragmentIndex = -1;
     this.ctx.renderState.pageTurn.continuousRenderRevision += 1;
   }
@@ -443,32 +489,43 @@ export class ReaderPageChromeAndContinuousController {
     text: string,
     startScalar: number,
     endScalar: number,
+    style: ReaderNativeTextStyle,
   ): ReadingSurfacePageFragment {
-    return new ReadingSurfacePageFragment(id, text, true, startScalar, endScalar);
+    const fragment = new ReadingSurfacePageFragment(id, text, true, startScalar, endScalar);
+    fragment.nativeParagraph = { key: readerNativeParagraphKey(), text, startScalar,
+      firstLine: 0, lastLine: 0, wholeParagraph: true, style };
+    fragment.nativeParagraphFirst = true;
+    return fragment;
   }
 
-  private materializeContinuousImage(id: string, image: ReadingSessionImage): ReadingSurfacePageFragment {
+  private materializeContinuousImage(id: string, image: ReadingSessionImage, lineHeight: number, heightLimit: number): ReadingSurfacePageFragment {
+    const ready = image.state === 'ready';
+    const knownHeight = image.displayHeight ?? 0;
+    const height = (ready || hasKnownReadingImageGeometry(image)) && knownHeight > 0 ? Math.min(heightLimit, knownHeight) : lineHeight;
     return new ReadingSurfacePageFragment(
       id,
-      '\uFFFC',
+      '',
       true,
       image.startScalar,
       image.endScalar,
-      image.pixelMap,
-      image.displayHeight,
-      image.fileUri,
-      image.displayHeight,
+      ready ? image.pixelMap : undefined,
+      height,
+      ready ? image.fileUri : undefined,
+      height,
       image.imageWidthBasisPoints,
     );
   }
 
   refreshContinuousImageFragment(image: ReadingSessionImage): boolean {
     const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const viewport = this.ctx.controllers.viewportAndPrefs;
+    const lineHeight = readerAppearanceLineHeight(viewport.appearanceSnapshot());
+    const heightLimit = Math.max(lineHeight, viewport.layoutSnapshot().bodyHeight(false));
     const index = this.continuousProjection.replaceResolvedImage(
       chapter,
       image,
       (id: string, resolved: ReadingSessionImage): ReadingSurfacePageFragment =>
-        this.materializeContinuousImage(id, resolved),
+        this.materializeContinuousImage(id, resolved, lineHeight, heightLimit),
     );
     if (index === undefined) return false;
     this.continuousChangedFragmentIndex = index;
@@ -479,7 +536,10 @@ export class ReaderPageChromeAndContinuousController {
   onContinuousVisibleRangeChanged(start: number, end: number, startProgress: number): void {
     const range = this.continuousProjection.admitVisibleRange(start, end, startProgress);
     if (range === undefined) return;
-    this.continuousVisibleScalarValue = range.scalar;
+    if (range.scalar !== this.continuousVisibleScalarValue) {
+      this.continuousVisibleScalarValue = range.scalar;
+      this.continuousProgressRevision += 1;
+    }
     this.continuousProjection.resolveVisibleImages(start, end, (scalar: number): void => {
       this.ctx.controllers.pagination.resolveContinuousImage(scalar);
     });
@@ -493,9 +553,47 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   onContinuousScrollStopped(): void {
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
-    if (chapter === undefined) return;
-    this.ctx.controllers.chapterSession.commitCurrentProgress(chapter, this.continuousVisibleScalarValue);
+    const session = this.ctx.controllers.chapterSession;
+    const pagination = this.ctx.controllers.pagination;
+    const viewport = this.ctx.controllers.viewportAndPrefs;
+    const lifecycle = session.lifecycleGeneration();
+    const active = (): boolean => session.mounted() && session.ready() &&
+      lifecycle === session.lifecycleGeneration() && this.ctx.route.isReaderIdentityCurrent() &&
+      this.continuousActive() && this.continuousChapter === pagination.currentChapterMaybe() &&
+      this.continuousSelection === this.ctx.route.chapterSelectionToken();
+    void this.ctx.shared.exitProgress.commitContinuous({
+      active,
+      identity: () => ({ sourceId: this.ctx.route.sourceId(), bookId: this.ctx.route.bookId() }),
+      capture: () => {
+        const chapter = pagination.currentChapterMaybe();
+        const map = pagination.currentMaterializedContext()?.layoutMap;
+        if (chapter === undefined || map === undefined) return undefined;
+        const selection = this.ctx.route.chapterSelectionToken();
+        return {
+          chapter,
+          scalarCount: map.scalarCount(),
+          scalar: this.continuousVisibleScalarValue,
+          revision: this.continuousProgressRevision,
+          ownsSample: (): boolean => active() && pagination.currentChapterMaybe() === chapter &&
+            this.ctx.route.chapterSelectionToken() === selection,
+        };
+      },
+      latestSample: () => pagination.currentChapterMaybe(),
+      revision: (): number => this.continuousProgressRevision,
+      visibleScalar: (): number => this.continuousVisibleScalarValue,
+      gateway: () => session.progressGateway(),
+      layout: () => {
+        const layout = viewport.layoutSnapshot();
+        const appearance = viewport.appearanceSnapshot();
+        return createCoreReadingLayout(layout.viewportWidth, layout.viewportHeight,
+          appearance.fontSize, appearance.lineHeightMultiplier);
+      },
+      publish: (stored): void => session.recordCommittedProgress(stored),
+      completed: (): void => this.ctx.controllers.playbackAndControl.autoPageCoordinator.pageCommitted(),
+      settled: (): void => { this.ctx.controllers.pageTurn.drain(); },
+      failed: (error: Error): void => hilog.warn(0x5244, 'Reader',
+        'Continuous scroll progress warning: %{public}s', errorMessageOf(error)),
+    });
   }
 
   onContinuousReachStart(): void {
@@ -511,12 +609,30 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   private continuousBoundary(direction: ReaderPageTurnDirection, _drag: boolean): void {
+    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const range = chapter?.documentRange;
+    if (chapter !== undefined && range !== undefined && (direction === 'next' ? range.endScalar < range.totalScalars : range.startScalar > 0)) {
+      this.ctx.controllers.chapterSession.expandEntryWindow(chapter);
+      return;
+    }
     if (direction === 'next') this.ctx.controllers.chapterSession.nextChapter();
     else this.ctx.controllers.chapterSession.previousChapter();
   }
 
   onContinuousManualInteraction(): void {
     this.ctx.controllers.playbackAndControl.invalidateSpeechFollow();
+    this.ctx.controllers.playbackAndControl.observePrefetchActivity(true, true);
+    this.ctx.controllers.viewportAndPrefs.rearmScreenAwake();
+  }
+
+  followContinuousScalar(scalar: number): boolean {
+    const anchor = this.continuousProjection.anchor(scalar);
+    if (anchor.index >= this.continuousProjection.visibleStart && anchor.index <= this.continuousProjection.visibleEnd) return true;
+    const scroller = this.continuousScroller;
+    if (scroller === undefined) return false;
+    this.continuousProgrammaticScroll?.();
+    scroller.scrollToIndex(anchor.index, false, ScrollAlign.START);
+    return true;
   }
 
   stepContinuousPage(direction: ReaderPageTurnDirection, viewportFraction: number = 0.85): ReaderPageTurnOutcome {
@@ -568,6 +684,11 @@ export class ReaderPageChromeAndContinuousController {
 
   handleKeyEvent(event: KeyEvent): boolean {
     if (!this.ctx.controllers.chapterSession.mounted()) return false;
+    if (readerHardwareKeyboardShortcut(event, {
+      bodyOwnsInput: !ReaderNativeAlertWindow.isPresented(),
+      inputFocused: false,
+      selectionActive: false,
+    }) === 'back') return this.ctx.controllers.playbackAndControl.requestBack();
     const loading = this.shouldShowChapterLoading() || this.ctx.renderState.session.phase !== 'ready';
     const action = readerHardwareKeyboardShortcut(event, {
       bodyOwnsInput: !this.ctx.controllers.playbackAndControl.interactionBlockedOrSelectionActive() &&
@@ -578,18 +699,19 @@ export class ReaderPageChromeAndContinuousController {
     });
     if (action === undefined) return false;
     if (loading && (action === 'next' || action === 'previous')) return false;
-    if (action === 'back') {
-      this.ctx.controllers.chapterSession.requestExit();
-    } else if (action === 'next' || action === 'previous') {
+    if (action === 'next' || action === 'previous') {
       this.ctx.controllers.pageTurn.request(action);
     } else {
-      this.ctx.controllers.playbackAndControl.openControl();
+      this.ctx.controllers.playbackAndControl.openControl(action === 'directory' ? 'moduleDirectory' : 'quickSearch');
     }
     return true;
   }
 
   resetContinuousState(): void {
     this.continuousProjection.clear();
+    this.continuousChapter = undefined;
+    this.continuousSelection = -1;
+    this.continuousProgressRevision += 1;
     this.continuousChrome = undefined;
     this.continuousScroller = undefined;
     this.continuousProgrammaticScroll = undefined;

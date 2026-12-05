@@ -167,8 +167,10 @@ export function ReaderContinuousReadingPaint($$: ReaderMountedReadingSceneInput)
     },
     layout: $$.actors.viewport.layoutSnapshot(),
     appearance: $$.actors.viewport.appearanceSnapshot(),
-    ttsHighlightStart: $$.actors.pageChrome.continuousTtsHighlight($$.continuousRevision)?.start,
-    ttsHighlightEnd: $$.actors.pageChrome.continuousTtsHighlight($$.continuousRevision)?.end,
+    ttsHighlightStart: $$.session.ttsFollowHighlight
+      ? $$.actors.pageChrome.continuousTtsHighlight($$.session.ttsState.utteranceGeneration)?.start : undefined,
+    ttsHighlightEnd: $$.session.ttsFollowHighlight
+      ? $$.actors.pageChrome.continuousTtsHighlight($$.session.ttsState.utteranceGeneration)?.end : undefined,
     longPressSelectText: $$.view.textSelectionAllowed(),
     selectionInputCurrent: (): boolean => $$.view.textSelectionAllowed(),
     quoteCardAction: $$.view.quoteCard,
@@ -293,23 +295,29 @@ export function ReaderMountedReadingGestures($$: ReaderMountedReadingSceneInput)
   });
 }
 
+interface ReaderReadingPinnedChromeInput {
+  readonly snapshot: ReaderPageChromeSnapshot;
+  readonly clockText: string;
+  readonly batteryPercent: number;
+  readonly viewport: ReaderViewportAndPrefsController;
+  readonly overlay: ReadingOverlayState;
+  readonly reduceMotion: boolean;
+}
+
 @Builder
-export function ReaderReadingPinnedChrome(
-  $$: ReaderMountedReadingSceneInput,
-  snapshot: ReaderPageChromeSnapshot,
-) {
+function ReaderReadingPinnedChrome($$: ReaderReadingPinnedChromeInput) {
   ReaderPageChrome({
     isSessionOverlay: $$.overlay.sessionLaunch !== undefined,
-    topStartText: snapshot.topStartText,
+    topStartText: $$.snapshot.topStartText,
     topEndText: $$.clockText,
     batteryPercent: $$.batteryPercent,
-    bottomStartText: snapshot.bottomStartText,
-    bottomEndText: snapshot.bottomEndText,
-    sessionVisible: $$.overlay.sessionLaunch !== undefined || snapshot.sessionVisible,
-    sessionWidth: snapshot.sessionWidth,
-    sessionHeight: snapshot.sessionHeight,
-    layout: $$.actors.viewport.layoutSnapshot(),
-    appearance: $$.actors.viewport.appearanceSnapshot(),
+    bottomStartText: $$.snapshot.bottomStartText,
+    bottomEndText: $$.snapshot.bottomEndText,
+    sessionVisible: $$.overlay.sessionLaunch !== undefined || $$.snapshot.sessionVisible,
+    sessionWidth: $$.snapshot.sessionWidth,
+    sessionHeight: $$.snapshot.sessionHeight,
+    layout: $$.viewport.layoutSnapshot(),
+    appearance: $$.viewport.appearanceSnapshot(),
     incomingOpacity: 1,
     footerOpacity: $$.overlay.sessionLaunchFooterOpacity,
     footerTranslateX: $$.overlay.sessionLaunchFooterOffset,
@@ -318,7 +326,7 @@ export function ReaderReadingPinnedChrome(
     .opacity(1)
     .zIndex($$.overlay.sessionLaunch === undefined ? 1 : 8)
     .hitTestBehavior(HitTestMode.None)
-    .transition($$.view.reduceMotion()
+    .transition($$.reduceMotion
       ? TransitionEffect.asymmetric(
           TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()),
           TransitionEffect.IDENTITY,
@@ -343,7 +351,7 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       });
     }
 
-    if ($$.actors.pageChrome.renderStageKind() === 'continuous') {
+    if ($$.actors.pageChrome.renderStageKind($$.continuousRevision) === 'continuous') {
       ReaderContinuousReadingPaint($$);
     } else {
       ReaderPagedReadingPaint($$);
@@ -359,14 +367,19 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
 
     ReaderMountedReadingGestures($$);
 
-    if ($$.actors.pageChrome.continuousActive()) {
-      ReaderReadingPinnedChrome($$, $$.actors.pageChrome.continuousSnapshot(
-        $$.continuousRevision,
-        $$.actors.pageChrome.continuousVisibleScalar(),
-        0,
-      ));
-    } else if ($$.overlay.sessionLaunch !== undefined) {
-      ReaderReadingPinnedChrome($$, $$.actors.pageChrome.currentBodyChrome());
+    if ($$.actors.pageChrome.renderStageKind($$.continuousRevision) === 'continuous' ||
+      $$.overlay.sessionLaunch !== undefined) {
+      ReaderReadingPinnedChrome({
+        snapshot: $$.actors.pageChrome.renderStageKind($$.continuousRevision) === 'continuous'
+          ? $$.actors.pageChrome.continuousSnapshot($$.continuousRevision,
+            $$.actors.pageChrome.continuousVisibleScalar(), 0, $$.chrome.continuousChromeProgressText)
+          : $$.actors.pageChrome.currentBodyChrome(),
+        clockText: $$.clockText,
+        batteryPercent: $$.batteryPercent,
+        viewport: $$.actors.viewport,
+        overlay: $$.overlay,
+        reduceMotion: $$.view.reduceMotion(),
+      });
     }
 
     ReaderBookmarkCornerFeedback({
@@ -391,7 +404,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       owner: $$.actors.controlDirectory,
       frameSync: $$.actors.controlDirectory.syncPanelFrame($$.view.controlFrame() as ReaderNativeControlFrameInput),
       onIntent: $$.view.controlIntent(),
-    });
+    }).zIndex($$.overlay.sessionLaunch !== undefined ? 8 : 7)
+      .hitTestBehavior(HitTestMode.Transparent);
 
     if ($$.overlay.sessionLaunch !== undefined) {
       ReaderSessionLaunchStage({
@@ -484,7 +498,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       }).zIndex(7);
     }
 
-    if ($$.actors.capsule.shouldShowSessionCapsule()) {
+    if ($$.overlay.sessionLaunch === undefined &&
+      !$$.actors.playback.controlVisible() && $$.actors.capsule.shouldShowSessionCapsule()) {
       ReaderSessionCapsule({
         type: $$.actors.capsule.sessionCapsuleType(),
         sessionState: $$.actors.capsule.sessionCapsuleState(),
@@ -496,7 +511,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
         onToggle: (): void => $$.actors.capsule.toggleSessionCapsule(),
         onMeasured: (width: number, height: number, identity: string, type: ReaderSessionCapsuleType): void =>
           $$.actors.capsule.onSessionCapsuleMeasured(identity, type, width, height),
-      }).zIndex(7);
+      }).position({ x: $$.actors.capsule.sessionCapsuleLayout().sessionX,
+        y: $$.actors.capsule.sessionCapsuleLayout().sessionY }).zIndex(8);
     }
 
     if ($$.actors.playback.shouldShowSourceSwitchPreparation()) {
@@ -572,10 +588,10 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
         maxHeightVp: $$.actors.playback.recoveryOverlayMaxHeight(),
         leftVp: ($$.chrome.viewportWidth - $$.actors.controlGeometry.layout($$.view.windowMetricsRevision()).topBarWidth) / 2,
         topVp: $$.actors.playback.recoveryOverlayTop(),
-        interactionEnabled: $$.actors.playback.readerInputIsCurrent(),
+        interactionEnabled: $$.actors.playback.recoveryInputIsCurrent(),
         bookmarkRecovery: $$.view.bookmarkRecovery(),
-        bookmarkIdentity: `${$$.view.sourceId()}:${$$.view.bookId()}`,
-        offlineIdentity: `${$$.view.sourceId()}:${$$.view.bookId()}`,
+        bookmarkIdentity: $$.view.bookmarkRecovery().presentationId,
+        offlineIdentity: $$.view.bookmarkRecovery().presentationId,
         readerNotice: $$.overlay.readerRecoveryView,
         readerNoticeActionLabel: $$.overlay.readerRecoveryActionLabel,
         settingsNotice: $$.overlay.readerSettingsRecovery,
@@ -587,19 +603,24 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
         ttsConfigurationNotice: $$.overlay.ttsConfigurationRecovery,
         replaceNotice: $$.overlay.replaceRecovery,
         replaceNoticeVisible: $$.overlay.replaceRecovery.visible,
-        inputCurrent: (): boolean => $$.actors.playback.readerInputIsCurrent(),
-        bookmarkCurrent: (): boolean => $$.actors.chapterSession.mounted(),
-        offlineCurrent: (): boolean => $$.actors.chapterSession.mounted(),
-        onBookmarkAction: (_id: string): void =>
-          $$.actors.playback.reconcileBookmarksRecovery($$.overlay.readerRecoveryView.generation, ''),
-        onOfflineAction: (_id: string, gen: number, pres: string): void =>
-          $$.actors.playback.reconcileOfflineRecovery(gen, pres),
-        onReaderNoticeAction: (): void => $$.actors.playback.retryReading(),
-        onPreferenceNoticeAction: (domain): void => {
+        inputCurrent: (): boolean => $$.actors.playback.recoveryInputIsCurrent(),
+        bookmarkCurrent: (id: string): boolean => id === $$.view.bookmarkRecovery().presentationId,
+        offlineCurrent: (id: string): boolean => id === $$.view.bookmarkRecovery().presentationId,
+        onBookmarkAction: (id: string, continuing: boolean): void =>
+          $$.actors.playback.reconcileBookmarksRecovery($$.view.bookmarkRecovery().bookmarks.generation, id, continuing),
+        onOfflineAction: (_id: string, gen: number, pres: string, continuing: boolean): void =>
+          $$.actors.playback.reconcileOfflineRecovery(gen, pres, continuing),
+        onReaderNoticeAction: (generation: number): void => {
+          if (generation === $$.overlay.readerRecoveryView.generation) $$.actors.playback.retryReading();
+        },
+        onPreferenceNoticeAction: (domain, generation: number): void => {
+          const notice = domain === 'settings' ? $$.overlay.readerSettingsRecovery : $$.overlay.ttsPreferencesRecovery;
+          if (generation !== notice.generation) return;
           if (domain === 'settings') $$.actors.viewport.retryReaderSettingsRecovery();
+          else $$.actors.playback.retryTtsPreferences();
         },
         onAppearanceNoticeAction: (gen: number): void => $$.actors.viewport.retryAppearanceSaveRecovery(gen),
-        onTtsConfigurationNoticeAction: (): void => $$.actors.playback.refreshTtsConfig(),
+        onTtsConfigurationNoticeAction: (): void => $$.actors.playback.retryTtsConfigurationRecovery(),
         onReplaceNoticeAction: (gen: number): void => $$.actors.playback.openReplaceRecovery(gen),
       }).zIndex(9);
     }
@@ -607,6 +628,9 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
   .width('100%')
   .height('100%')
   .backgroundColor(readerAppearanceThemeStyle($$.chrome.appearanceSnapshot.activeTheme).paperStart)
+  .focusable(true)
+  .defaultFocus(true)
+  .onTouch((event: TouchEvent): void => $$.actors.controlGeometry.onBackdropTouch(event))
   .onAreaChange((_prev: Area, next: Area): void => {
     const w = typeof next.width === 'number' ? next.width : 0;
     const h = typeof next.height === 'number' ? next.height : 0;

@@ -1,4 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { ReaderReadingSystemEventHost } from '../../../app/ReaderReadingSystemEventHost';
 import {
   ReaderWindowChromeStyle,
   ReaderWindowCoordinator,
@@ -21,10 +22,12 @@ import {
   type ReaderSettingsToggleKey,
   type ReaderWidePageLayout,
 } from '../../../common/reading/ReaderSettingsState';
+import { prepareReaderFontFamily, readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderAppearanceGateway } from '../application/ReaderAppearanceGateway';
 import {
   copyReaderAppearanceSnapshot,
+  sameReaderAppearanceFont,
   setReaderAppearanceAlignment,
   setReaderAppearanceDayTheme,
   setReaderAppearanceFont,
@@ -42,14 +45,20 @@ import {
   type ReaderAppearanceStepDirection,
   type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
-import type { ReaderAppearanceChange, ReaderAppearanceSaveState } from '../application/ReaderAppearanceStore';
+import type { ReaderAppearanceChange, ReaderAppearanceCommit, ReaderAppearanceSaveState } from '../application/ReaderAppearanceStore';
+import { commitReadingAppearance, loadReadingAppearance } from '../application/ReadingAppearanceAdmission';
 import { ReaderChineseConversionGateway } from '../application/ReaderChineseConversionGateway';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import { readingGestureInset, type ReadingWindowLayoutInput } from '../application/ReadingMeasurementPipeline';
 import { ReaderSettingsGateway } from '../application/ReaderSettingsGateway';
+import { HarmonySmartGestureHost } from '../application/ReadingPlatformBridge';
+import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture,
+  type ReaderSmartGestureAction } from '../application/ReaderSmartGesturePolicy';
+import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
 import { completeReaderWindowSettingsCommit } from '../application/ReaderWindowSettingsCommit';
 import {
   createNativeReadingPaginationLayoutSignature,
+  readerAppearanceSnapshotFontFamily,
   readerAppearanceChromeTone,
   readerAppearanceThemeStyle,
 } from './ReaderAppearanceRenderStyle';
@@ -58,6 +67,7 @@ import {
   ReaderReadingLayoutSnapshot,
 } from './ReaderLayoutGeometry';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
+import { readerControlContentLocation } from './ReaderControlState';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReadingSessionContext } from './ReadingSessionContext';
 
@@ -72,12 +82,12 @@ export class ReaderViewportAndPrefsController {
   private windowPolicyOwner: ReaderWindowPolicyOwner | undefined = undefined;
   private appearanceSaveUnsubscribe: (() => void) | undefined = undefined;
   private screenAwakeTimer: number = -1;
+  private screenAwakeLease: boolean = false;
   private settingsMutationGeneration: number = 0;
   private screenLockObserved: boolean = false;
-  private systemEventsAttached: boolean = false;
-  private volumeKeyUnsubscribe: (() => void) | undefined = undefined;
-  private screenLockUnsubscribe: (() => void) | undefined = undefined;
-  private smartGestureUnsubscribe: (() => void) | undefined = undefined;
+  private systemEvents: ReaderReadingSystemEventHost | undefined = undefined;
+  private readonly smartGesture: HarmonySmartGestureHost = new HarmonySmartGestureHost();
+  private deferredWindowSettings: ReaderSettingsSnapshot | undefined = undefined;
   private conversionLoaded: boolean = false;
 
   constructor(ctx: ReadingSessionContext) {
@@ -141,7 +151,7 @@ export class ReaderViewportAndPrefsController {
     this.refreshReadingLayoutSnapshot();
     this.ctx.controllers.pageTurn.invalidate(true, false, false);
     if (this.ctx.controllers.chapterSession.ready()) {
-      this.ctx.controllers.pagination.reprojectChapter(this.ctx.controllers.chapterSession.activeChapterIndex());
+      this.reprojectVisibleChapter(this.visibleScalar());
     }
   }
 
@@ -168,18 +178,7 @@ export class ReaderViewportAndPrefsController {
       hasMaterializedChapter: (): boolean => this.ctx.controllers.pagination.currentChapterMaybe() !== undefined,
       isCompleting: (): boolean => this.ctx.controllers.pagination.isMeasurementBusy(),
       deferMeasurement: (): void => this.ctx.controllers.pagination.measurementCoordinator.deferMeasurement(true),
-      beginMeasurement: (): void => {
-        const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
-        if (chapter !== undefined) {
-          this.ctx.controllers.pagination.measureAndPublishFirstPage(
-            chapter,
-            this.ctx.controllers.pagination.visiblePageStartScalar(),
-            0,
-            this.ctx.route.chapterSelectionToken(),
-            this.ctx.controllers.chapterSession.lifecycleGeneration(),
-          );
-        }
-      },
+      beginMeasurement: (): void => this.reprojectVisibleChapter(this.visibleScalar()),
     });
   }
 
@@ -187,8 +186,28 @@ export class ReaderViewportAndPrefsController {
     this.reflowAfterWindowGeometryChange();
   }
 
+  private visibleScalar(): number {
+    const chrome = this.ctx.controllers.pageChromeAndContinuous;
+    return chrome.continuousActive() ? chrome.continuousVisibleScalar() :
+      this.ctx.controllers.pagination.visiblePageStartScalar();
+  }
+
+  private reprojectVisibleChapter(scalar: number): void {
+    const pagination = this.ctx.controllers.pagination;
+    const chapter = pagination.currentChapterMaybe();
+    if (chapter === undefined) return;
+    if (this.settingsSnapshot().navigationMode === 'continuous') {
+      this.ctx.controllers.pageChromeAndContinuous.rebuildContinuousFragments(false, scalar);
+      this.ctx.controllers.chapterSession.captureContinuousEntryAnchor(chapter, scalar);
+    }
+    pagination.measureAndPublishFirstPage(chapter, scalar, 0, this.ctx.route.chapterSelectionToken(),
+      this.ctx.controllers.chapterSession.lifecycleGeneration());
+  }
+
   applyDeferredWindowSettings(): void {
-    this.commitReaderWindowSettings(this.settingsSnapshot());
+    const requested = this.deferredWindowSettings;
+    this.deferredWindowSettings = undefined;
+    if (requested !== undefined) this.commitReaderWindowSettings(requested);
   }
 
   viewportWidth(): number {
@@ -289,23 +308,59 @@ export class ReaderViewportAndPrefsController {
 
   // ---- Appearance & Fonts ----
 
+  admitCachedEntryPreferences(): boolean {
+    const settings = this.settingsGateway().current();
+    if (settings === undefined) return false;
+    let appearance: ReaderAppearanceSnapshot;
+    try { appearance = this.appearanceGateway().current(); }
+    catch (_) { return false; }
+    if (!readerFontFamilyReady(readerAppearanceSnapshotFontFamily(appearance))) return false;
+    this.hasLoadedAppearance = true;
+    this.hasLoadedSettings = true;
+    this.admitAppearanceSnapshot(appearance);
+    this.publishLoadedReaderSettings(settings);
+    return true;
+  }
+
+  entryFontReady(): boolean {
+    return this.hasLoadedAppearance && readerFontFamilyReady(readerAppearanceSnapshotFontFamily(this.appearanceSnapshot()));
+  }
+
   async ensureAppearanceLoaded(): Promise<void> {
     if (this.hasLoadedAppearance) return;
-    const loaded = await this.appearanceGateway().load();
-    this.hasLoadedAppearance = true;
-    this.admitAppearanceSnapshot(loaded);
+    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const current = this.beginAppearanceMutation(lifecycle);
+    await loadReadingAppearance(this.appearanceGateway(), (): void => this.refreshAppearanceSaveRecovery(lifecycle), {
+      current,
+      prepareFont: (snapshot: ReaderAppearanceSnapshot): Promise<void> =>
+        prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot)),
+      registerCustomFont: (snapshot: ReaderAppearanceSnapshot): Promise<boolean> =>
+        this.appearanceGateway().registerCustomFont(this.ctx.route.uiContext().getFont(), snapshot),
+      admit: (snapshot: ReaderAppearanceSnapshot): void => {
+        this.hasLoadedAppearance = true;
+        this.admitAppearanceSnapshot(snapshot);
+      },
+      observeSave: (saved: Promise<void>): void => this.observeAppearanceSave(saved, lifecycle),
+      loadFailed: (error: Error): void => {
+        this.showAppearanceFailure('外观设置读取失败，已使用系统字体', error);
+        this.hasLoadedAppearance = true;
+        this.admitAppearanceSnapshot(setReaderAppearanceFont(this.appearanceSnapshot(), 'system'));
+      },
+    });
   }
 
   async ensureSettingsLoaded(): Promise<void> {
     if (this.hasLoadedSettings) return;
+    const current = this.beginAppearanceMutation(this.ctx.controllers.chapterSession.lifecycleGeneration());
     const loaded = await this.settingsGateway().load();
+    if (!current()) return;
     this.hasLoadedSettings = true;
     this.publishLoadedReaderSettings(loaded);
   }
 
   onSharedAppearanceChanged(): void {
-    const current = this.appearanceGateway().current();
-    this.admitAppearanceSnapshot(current);
+    this.hasLoadedAppearance = false;
+    void this.ensureAppearanceLoaded();
   }
 
   admitAppearanceSnapshot(snapshot: ReaderAppearanceSnapshot): void {
@@ -319,7 +374,7 @@ export class ReaderViewportAndPrefsController {
     this.requestReaderWindowChrome();
     if (this.ctx.controllers.chapterSession.ready()) {
       this.ctx.controllers.pageTurn.invalidate(true, false, true);
-      this.ctx.controllers.pagination.reprojectChapter(this.ctx.controllers.chapterSession.activeChapterIndex());
+      this.reprojectVisibleChapter(this.visibleScalar());
     }
   }
 
@@ -352,6 +407,20 @@ export class ReaderViewportAndPrefsController {
   }
 
   changeAppearanceFont(font: ReaderAppearanceFont): void {
+    if (font === 'custom') {
+      const snapshot = this.appearanceGateway().current();
+      const current = this.beginAppearanceMutation(this.ctx.controllers.chapterSession.lifecycleGeneration());
+      void this.appearanceGateway().registerCustomFont(this.ctx.route.uiContext().getFont(), snapshot)
+        .then(async (registered: boolean): Promise<void> => {
+          if (!current() || !sameReaderAppearanceFont(snapshot, this.appearanceGateway().current())) return;
+          if (!registered || snapshot.customFont === undefined) throw new Error('CUSTOM_FONT_UNAVAILABLE');
+          await this.commitAppearanceMutation((value: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
+            setReaderAppearanceFont(value, 'custom'));
+        }).catch((error: Error): void => {
+          if (current()) this.showAppearanceFailure('字体文件不可用，请重新导入', error);
+        });
+      return;
+    }
     void this.commitAppearanceMutation((cur: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
       setReaderAppearanceFont(cur, font));
   }
@@ -360,10 +429,14 @@ export class ReaderViewportAndPrefsController {
     const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
     const guard = this.beginAppearanceMutation(lifecycle);
     void this.appearanceGateway().importCustomFont(this.ctx.route.uiContext().getFont(), guard)
-      .then((commit): void => {
+      .then(async (commit): Promise<void> => {
         if (commit === undefined || !guard()) return;
-        this.admitAppearanceSnapshot(this.appearanceGateway().current());
         this.observeAppearanceSave(commit.saved, lifecycle);
+        const snapshot = this.appearanceGateway().current();
+        await prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot));
+        if (!guard()) return;
+        const latest = this.appearanceGateway().current();
+        if (sameReaderAppearanceFont(snapshot, latest)) this.admitAppearanceSnapshot(latest);
       })
       .catch((error: Error): void => {
         this.showAppearanceFailure('字体导入失败', error);
@@ -389,17 +462,16 @@ export class ReaderViewportAndPrefsController {
   private async commitAppearanceMutation(change: ReaderAppearanceChange): Promise<ReaderAppearanceSnapshot | undefined> {
     const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
     const guard = this.beginAppearanceMutation(lifecycle);
-    try {
-      const commit = await this.appearanceGateway().update(change, guard);
-      if (commit === undefined || !guard()) return undefined;
-      const snapshot = this.appearanceGateway().current();
-      this.admitAppearanceSnapshot(snapshot);
-      this.observeAppearanceSave(commit.saved, lifecycle);
-      return snapshot;
-    } catch (error) {
-      this.showAppearanceFailure('外观设置保存失败', error as Error);
-      return undefined;
-    }
+    const gateway = this.appearanceGateway();
+    return commitReadingAppearance(gateway, (): Promise<ReaderAppearanceCommit | undefined> => gateway.update(change, guard), {
+      sessionCurrent: guard,
+      mutationCurrent: guard,
+      prepareFont: (snapshot: ReaderAppearanceSnapshot): Promise<void> =>
+        prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot)),
+      admit: (snapshot: ReaderAppearanceSnapshot): void => this.admitAppearanceSnapshot(snapshot),
+      observeSave: (saved: Promise<void>): void => this.observeAppearanceSave(saved, lifecycle),
+      mutationFailed: (error: Error): void => this.showAppearanceFailure('外观设置保存失败', error),
+    });
   }
 
   private beginAppearanceMutation(lifecycleToken: number): (cur?: ReaderAppearanceSnapshot) => boolean {
@@ -462,44 +534,52 @@ export class ReaderViewportAndPrefsController {
   }
 
   applyLoadedSystemPreferences(snapshot: ReaderSettingsSnapshot = this.settingsSnapshot()): void {
+    this.syncSystemPreferences(snapshot);
+    this.applyWindowPolicyForChromeOwner();
+  }
+
+  private syncSystemPreferences(snapshot: ReaderSettingsSnapshot): void {
     this.refreshReadingLayoutSnapshot();
     this.syncVolumeKeyPolicy(snapshot);
-    this.rearmScreenAwake();
+    this.updateScreenAwakeLease(snapshot);
+    this.systemEvents?.setScreenOffHandler(snapshot.stopTtsOnScreenOff ?
+      (): void => this.ctx.controllers.playbackAndControl.stopTtsForScreenOff() : undefined);
     this.updateSmartGestureMonitor();
-    void this.applyReaderWindowPolicy(snapshot, this.shouldForceStatusBarVisible());
   }
 
   changeReaderSetting(key: ReaderSettingsToggleKey, value: boolean): void {
-    const next = setReaderSettingsToggle(this.settingsSnapshot(), key, value);
+    const next = setReaderSettingsToggle(this.deferredWindowSettings ?? this.settingsSnapshot(), key, value);
     this.commitReaderWindowSettings(next);
   }
 
   changeReaderScreenDirection(direction: ReaderScreenDirection): void {
-    const next = setReaderScreenDirection(this.settingsSnapshot(), direction);
+    const next = setReaderScreenDirection(this.deferredWindowSettings ?? this.settingsSnapshot(), direction);
     this.commitReaderWindowSettings(next);
   }
 
   changeWidePageLayout(value: ReaderWidePageLayout): void {
-    const next = setReaderWidePageLayout(this.settingsSnapshot(), value);
+    const next = setReaderWidePageLayout(this.deferredWindowSettings ?? this.settingsSnapshot(), value);
     this.commitReaderWindowSettings(next);
   }
 
   changeReaderScreenTimeout(timeout: ReaderScreenTimeout): void {
-    const next = setReaderScreenTimeout(this.settingsSnapshot(), timeout);
+    const next = setReaderScreenTimeout(this.deferredWindowSettings ?? this.settingsSnapshot(), timeout);
     this.commitReaderWindowSettings(next);
   }
 
   changeReaderPageTurnStyle(style: ReaderPageTurnStyle, _continuousSaved: boolean = false): void {
-    const next = setReaderPageTurnStyle(this.settingsSnapshot(), style);
+    const next = setReaderPageTurnStyle(this.deferredWindowSettings ?? this.settingsSnapshot(), style);
     this.commitReaderWindowSettings(next);
   }
 
   commitReaderWindowSettings(snapshot: ReaderSettingsSnapshot): void {
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
+      this.deferredWindowSettings = copyReaderSettingsSnapshot(snapshot);
       this.ctx.controllers.pageTurn.deferWindowSettings(true);
       return;
     }
     const before = this.settingsSnapshot();
+    const visibleScalar = this.visibleScalar();
     const copy = copyReaderSettingsSnapshot(snapshot);
     this.ctx.renderState.chrome.readerSettingsSnapshot = copy;
     const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
@@ -508,7 +588,7 @@ export class ReaderViewportAndPrefsController {
       this.ctx.controllers.chapterSession.mounted() &&
       lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() &&
       generation === this.settingsMutationGeneration;
-    this.refreshReaderWindowLayout(before, copy);
+    this.refreshReaderWindowLayout(before, copy, visibleScalar);
     void completeReaderWindowSettingsCommit(before, copy, {
       current: admitted,
       applyPolicy: (next: ReaderSettingsSnapshot): Promise<void> => this.applyReaderWindowPolicy(next),
@@ -521,8 +601,9 @@ export class ReaderViewportAndPrefsController {
         };
       },
       restorePreviousSettings: (): void => {
+        const rollbackScalar = this.visibleScalar();
         this.ctx.renderState.chrome.readerSettingsSnapshot = copyReaderSettingsSnapshot(before);
-        this.refreshReaderWindowLayout(copy, before);
+        this.refreshReaderWindowLayout(copy, before, rollbackScalar);
       },
       save: (next: ReaderSettingsSnapshot): Promise<void> =>
         this.settingsGateway().update(next, false, admitted).then((): void => {}),
@@ -541,8 +622,8 @@ export class ReaderViewportAndPrefsController {
     });
   }
 
-  private refreshReaderWindowLayout(before: ReaderSettingsSnapshot, after: ReaderSettingsSnapshot): void {
-    this.applyLoadedSystemPreferences(after);
+  private refreshReaderWindowLayout(before: ReaderSettingsSnapshot, after: ReaderSettingsSnapshot, scalar: number): void {
+    this.syncSystemPreferences(after);
     const bodyLayoutChanged =
       before.navigationMode !== after.navigationMode ||
       before.widePageLayout !== after.widePageLayout ||
@@ -551,7 +632,7 @@ export class ReaderViewportAndPrefsController {
       before.hideStatusBar !== after.hideStatusBar;
     if (bodyLayoutChanged && this.ctx.controllers.chapterSession.ready()) {
       this.ctx.controllers.pageTurn.invalidate(true, false, true);
-      this.ctx.controllers.pagination.reprojectChapter(this.ctx.controllers.chapterSession.activeChapterIndex());
+      this.reprojectVisibleChapter(scalar);
     }
   }
 
@@ -593,7 +674,8 @@ export class ReaderViewportAndPrefsController {
   beginWindowPolicyOwnership(lifecycle: number): void {
     this.windowPolicyOwner = new ReaderWindowPolicyOwner((): boolean =>
       this.ctx.controllers.chapterSession.mounted() &&
-      lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration());
+      lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() && this.ctx.route.isReaderIdentityCurrent() &&
+      this.ctx.route.appForeground() && this.ctx.route.windowChromeActive());
   }
 
   releaseWindowPolicyOwnership(): void {
@@ -650,36 +732,55 @@ export class ReaderViewportAndPrefsController {
     snapshot: ReaderSettingsSnapshot = this.settingsSnapshot(),
     forceStatusBarVisible: boolean = this.shouldForceStatusBarVisible(),
   ): Promise<void> {
+    if (this.windowPolicyOwner === undefined || !this.ctx.route.windowChromeActive() || !this.ctx.route.appForeground()) {
+      return Promise.resolve();
+    }
     const hideStatusBar = !forceStatusBarVisible && snapshot.hideStatusBar === true;
     const hideNavigationBar = !forceStatusBarVisible && snapshot.hideNavigationBar === true;
-    const keepScreenOn = snapshot.screenTimeout === 'alwaysOn' || this.ctx.renderState.session.ttsKeepScreenOn;
+    const keepScreenOn = this.screenAwakeLease || this.ttsKeepsScreenOn();
     const policy = new ReaderWindowPolicy(
       snapshot.screenDirection,
       keepScreenOn,
       hideStatusBar,
       hideNavigationBar,
       snapshot.extendIntoCutout,
+      !this.expandedLayout() && !ReaderWindowCoordinator.isTabletDevice() ? 'local' : 'system',
     );
-    return ReaderWindowCoordinator.requestReaderWindowPolicy(policy, this.windowPolicyOwner)
-      .catch((error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Window policy update warning: %{public}s', errorMessageOf(error));
-      });
+    return ReaderWindowCoordinator.requestReaderWindowPolicy(policy, this.windowPolicyOwner);
   }
 
   rearmScreenAwake(): void {
+    this.updateScreenAwakeLease(this.settingsSnapshot());
+    this.refreshTtsWindowPolicy();
+  }
+
+  refreshTtsWindowPolicy(): void {
+    void this.applyReaderWindowPolicy().catch((error: Error): void => {
+      hilog.warn(0x5244, 'Reader', 'Window policy update warning: %{public}s', errorMessageOf(error));
+    });
+  }
+
+  private ttsKeepsScreenOn(): boolean {
+    const state = this.ctx.renderState.session;
+    const status = state.ttsState.status;
+    return state.ttsKeepScreenOn && !this.screenLockObserved &&
+      (status === 'playing' || status === 'preparing' || status === 'resuming');
+  }
+
+  private updateScreenAwakeLease(snapshot: ReaderSettingsSnapshot): void {
     this.clearScreenAwakeTimer();
-    const keepOn = this.settingsSnapshot().screenTimeout === 'alwaysOn' || this.ctx.renderState.session.ttsKeepScreenOn;
-    void this.applyReaderWindowPolicy(this.settingsSnapshot(), this.shouldForceStatusBarVisible());
-    if (!keepOn && this.settingsSnapshot().screenTimeout !== 'alwaysOn') {
-      const minutes = this.settingsSnapshot().screenTimeout === 'oneMinute' ? 1
-        : this.settingsSnapshot().screenTimeout === 'fiveMinutes' ? 5
-        : this.settingsSnapshot().screenTimeout === 'tenMinutes' ? 10 : 0;
-      if (minutes > 0) {
-        this.screenAwakeTimer = setTimeout((): void => {
-          this.screenAwakeTimer = -1;
-        }, minutes * 60_000);
-      }
-    }
+    const timeout = snapshot.screenTimeout;
+    this.screenAwakeLease = this.ctx.controllers.chapterSession.mounted() && !this.ctx.controllers.chapterSession.exiting() &&
+      this.ctx.route.appForeground() && this.ctx.route.windowChromeActive() && !this.screenLockObserved && timeout !== 'system';
+    if (!this.screenAwakeLease || timeout === 'alwaysOn') return;
+    const minutes = timeout === 'oneMinute' ? 1 : timeout === 'fiveMinutes' ? 5 : 10;
+    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    this.screenAwakeTimer = setTimeout((): void => {
+      if (lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration()) return;
+      this.screenAwakeTimer = -1;
+      this.screenAwakeLease = false;
+      this.refreshTtsWindowPolicy();
+    }, minutes * 60_000);
   }
 
   private clearScreenAwakeTimer(): void {
@@ -691,18 +792,29 @@ export class ReaderViewportAndPrefsController {
 
   onAppForegroundChanged(): void {
     if (!this.ctx.controllers.chapterSession.mounted()) return;
+    this.ctx.controllers.chapterSession.syncReadingRecordClock();
     if (this.ctx.route.appForeground()) {
       this.ctx.shared.brightnessSession.refresh();
-      this.rearmScreenAwake();
       this.requestReaderWindowChrome();
     } else {
+      this.ctx.controllers.playbackAndControl.autoPageCoordinator.pause('background');
+      this.ctx.controllers.playbackAndControl.stopReaderTtsAudition();
       this.ctx.shared.brightnessSession.restore();
       this.ctx.controllers.pageTurn.backgroundBookmark();
     }
+    this.rearmScreenAwake();
+    this.syncVolumeKeyPolicy();
+    this.updateSmartGestureMonitor();
+    this.applyWindowPolicyForChromeOwner();
+    this.ctx.controllers.playbackAndControl.observePrefetchActivity();
   }
 
   onWindowChromeActiveChanged(): void {
+    this.ctx.controllers.chapterSession.syncReadingRecordClock();
     this.requestReaderWindowChrome();
+    this.rearmScreenAwake();
+    this.updateSmartGestureMonitor();
+    this.applyWindowPolicyForChromeOwner();
   }
 
   setBrightnessManual(percent: number): void {
@@ -714,32 +826,83 @@ export class ReaderViewportAndPrefsController {
   }
 
   attachSystemEvents(): void {
-    if (this.systemEventsAttached) return;
-    this.systemEventsAttached = true;
+    if (this.systemEvents !== undefined) return;
+    const host = new ReaderReadingSystemEventHost();
+    this.systemEvents = host;
+    host.setScreenLockHandler((locked: boolean): void => {
+      if (this.systemEvents !== host) return;
+      this.screenLockObserved = locked;
+      if (locked) this.ctx.controllers.playbackAndControl.autoPageCoordinator.pause('background');
+      this.rearmScreenAwake();
+      this.syncVolumeKeyPolicy();
+      this.ctx.controllers.playbackAndControl.observePrefetchActivity();
+    });
+    this.syncSystemPreferences(this.settingsSnapshot());
     this.updateSmartGestureMonitor();
   }
 
   retireSystemEvents(): void {
-    if (!this.systemEventsAttached) return;
-    this.systemEventsAttached = false;
-    this.volumeKeyUnsubscribe?.();
-    this.volumeKeyUnsubscribe = undefined;
-    this.screenLockUnsubscribe?.();
-    this.screenLockUnsubscribe = undefined;
-    this.smartGestureUnsubscribe?.();
-    this.smartGestureUnsubscribe = undefined;
+    this.systemEvents?.dispose();
+    this.systemEvents = undefined;
+    this.smartGesture.detach();
+    this.screenLockObserved = false;
+    this.screenAwakeLease = false;
+    this.clearScreenAwakeTimer();
   }
 
-  syncVolumeKeyPolicy(_snapshot: ReaderSettingsSnapshot = this.settingsSnapshot()): void {
-    // Volume-key interception delegates via shared runtime host when mounted.
+  screenLocked(): boolean { return this.screenLockObserved; }
+
+  syncVolumeKeyPolicy(snapshot: ReaderSettingsSnapshot = this.settingsSnapshot()): void {
+    const available = snapshot.volumeKeysTurnPage && this.ctx.controllers.chapterSession.ready() && !this.screenLockObserved &&
+      this.ctx.controllers.playbackAndControl.isReaderPageInteractionEnabled() && !this.ctx.route.windowChromeOverlayActive() &&
+      this.ctx.renderState.overlay.sessionLaunch === undefined && !ReaderNativeAlertWindow.isPresented();
+    this.systemEvents?.setVolumeKeyHandler(available ? (direction: ReaderPageTurnDirection): void => this.onVolumeKeyPageTurn(direction) : undefined);
   }
 
   updateSmartGestureMonitor(): void {
-    const _settings = this.ctx.route.smartGestureSettings();
-    if (!this.ctx.controllers.chapterSession.mounted()) return;
+    const session = this.ctx.controllers.chapterSession;
+    if (!session.mounted() || session.exiting() || !this.ctx.route.appForeground() || !this.ctx.route.windowChromeActive() ||
+      !this.ctx.route.isReaderIdentityCurrent() || !this.ctx.route.smartGestureSettings().enabled) {
+      this.smartGesture.detach();
+      return;
+    }
+    this.smartGesture.attach(this.ctx.route.uiContext(), {
+      decide: (gesture: ReaderSmartGesture): ReaderSmartGestureAction => this.smartGestureDecision(gesture),
+      dispatch: (action: ReaderSmartGestureAction): void => {
+        const controls = this.ctx.controllers.playbackAndControl;
+        if (action === 'back') controls.requestBack();
+        else if (action === 'toggleControls') controls.openControl();
+        else if (action === 'pageNext') this.ctx.controllers.pageTurn.request('next');
+        else if (action === 'scrollNext') this.ctx.controllers.pageChromeAndContinuous.stepContinuousPage('next', READER_SMART_GESTURE_VIEWPORT_FRACTION);
+      },
+    });
+  }
+
+  private smartGestureDecision(gesture: ReaderSmartGesture): ReaderSmartGestureAction {
+    const playback = this.ctx.controllers.playbackAndControl;
+    const controls = readerControlContentLocation(playback.controlMotionSession());
+    const chrome = this.ctx.controllers.pageChromeAndContinuous;
+    const route = this.ctx.route;
+    return readerSmartGestureAction(gesture, route.smartGestureSettings(), {
+      foreground: playback.isControlInputEnabled() && !this.screenLockObserved,
+      controlsOpen: playback.controlVisible() || this.ctx.renderState.overlay.sessionLaunch !== undefined,
+      directoryOpen: controls.level === 'secondary' && controls.module === 'directory',
+      sourceSwitchOpen: route.sourceSwitchPresentationVisible() || route.windowChromeOverlayActive(),
+      settingsOpen: controls.level === 'secondary' && (controls.module === 'settings' || controls.module === 'appearance'),
+      dialogOpen: this.ctx.renderState.chrome.controlTemporaryLayerPresented.length > 0 || playback.recoveryRequestCurrent() ||
+        ReaderNativeAlertWindow.isPresented(),
+      selectionActive: this.ctx.renderState.pageTurn.textSelectionActive,
+      zoomed: false,
+      chapterLoading: !this.ctx.controllers.chapterSession.ready() || chrome.shouldShowChapterLoading() ||
+        this.ctx.controllers.pageTurn.inputPhase() !== 'idle',
+      sourceSwitching: route.sourceSwitchRollbackInFlight() || route.sourceSwitchFailureMessage().length > 0,
+      continuous: chrome.continuousActive(),
+    });
   }
 
   onVolumeKeyPageTurn(direction: ReaderPageTurnDirection): void {
+    if (!this.ctx.controllers.playbackAndControl.isReaderPageInteractionEnabled() || this.screenLockObserved) return;
+    this.rearmScreenAwake();
     this.ctx.controllers.pageTurn.request(direction);
   }
 
@@ -838,6 +1001,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   dispose(): void {
+    this.deferredWindowSettings = undefined;
     this.clearScreenAwakeTimer();
     this.retireSystemEvents();
     this.appearanceSaveUnsubscribe?.();
