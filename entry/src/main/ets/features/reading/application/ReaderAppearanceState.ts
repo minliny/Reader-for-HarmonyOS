@@ -97,72 +97,44 @@ const READER_APPEARANCE_PARAGRAPH_SPACING_STEP = 2;
 const READER_APPEARANCE_LETTER_SPACING_STEP = 0.5;
 const READER_APPEARANCE_PAGE_MARGIN_OFFSET_STEP = 2;
 
-export type ReaderAppearanceSnapshot = {
+interface ReaderAppearanceTypography {
+  activeTheme: ReaderAppearanceTheme;
+  dayTheme: ReaderAppearanceTheme;
+  nightTheme: ReaderAppearanceTheme;
+  fontSize: number;
+  lineHeightMultiplier: number;
+  paragraphSpacing: number;
+  letterSpacing: number;
+  indent: ReaderAppearanceIndent;
+  alignment: ReaderAppearanceAlignment;
+}
+
+interface ReaderAppearanceFonts extends ReaderAppearanceTypography {
+  font: ReaderAppearanceFont;
+  customFont: ReaderCustomFontDescriptor | undefined;
+}
+
+export interface ReaderAppearanceSnapshot extends ReaderAppearanceFonts {
   version: 4;
   appThemeMode: ReaderAppThemeMode;
-  activeTheme: ReaderAppearanceTheme;
-  dayTheme: ReaderAppearanceTheme;
-  nightTheme: ReaderAppearanceTheme;
-  font: ReaderAppearanceFont;
-  customFont: ReaderCustomFontDescriptor | undefined;
   fontOrder: ReaderAppearanceFontSlot[];
-  fontSize: number;
-  lineHeightMultiplier: number;
-  paragraphSpacing: number;
-  letterSpacing: number;
   pageMarginOffset?: number;
-  indent: ReaderAppearanceIndent;
-  alignment: ReaderAppearanceAlignment;
-};
+}
 
-/** Migration only: existing v3 choices and typography are preserved. */
-export type ReaderAppearanceSnapshotV3 = {
+export interface ReaderAppearanceSnapshotV3 extends ReaderAppearanceFonts {
   version: 3;
-  activeTheme: ReaderAppearanceTheme;
-  dayTheme: ReaderAppearanceTheme;
-  nightTheme: ReaderAppearanceTheme;
-  font: ReaderAppearanceFont;
-  customFont: ReaderCustomFontDescriptor | undefined;
   fontOrder: ReaderAppearanceFontSlot[];
-  fontSize: number;
-  lineHeightMultiplier: number;
-  paragraphSpacing: number;
-  letterSpacing: number;
-  indent: ReaderAppearanceIndent;
-  alignment: ReaderAppearanceAlignment;
-};
+}
 
-/** Appearance shape persisted before the Figma font library admitted reordering. */
-export type ReaderAppearanceSnapshotV2 = {
+export interface ReaderAppearanceSnapshotV2 extends ReaderAppearanceFonts {
   version: 2;
-  activeTheme: ReaderAppearanceTheme;
-  dayTheme: ReaderAppearanceTheme;
-  nightTheme: ReaderAppearanceTheme;
-  font: ReaderAppearanceFont;
-  customFont: ReaderCustomFontDescriptor | undefined;
-  fontSize: number;
-  lineHeightMultiplier: number;
-  paragraphSpacing: number;
-  letterSpacing: number;
-  indent: ReaderAppearanceIndent;
-  alignment: ReaderAppearanceAlignment;
-};
+}
 
-/** Appearance shape persisted before app-private custom fonts were admitted. */
-export type ReaderAppearanceSnapshotV1 = {
+export interface ReaderAppearanceSnapshotV1 extends ReaderAppearanceTypography {
   version: 1;
-  activeTheme: ReaderAppearanceTheme;
-  dayTheme: ReaderAppearanceTheme;
-  nightTheme: ReaderAppearanceTheme;
   font: Exclude<ReaderAppearanceFont, 'custom'>;
-  fontSize: number;
-  lineHeightMultiplier: number;
-  paragraphSpacing: number;
-  letterSpacing: number;
-  indent: ReaderAppearanceIndent;
-  alignment: ReaderAppearanceAlignment;
   pageTurn: ReaderAppearancePageTurn;
-};
+}
 
 export function createDefaultReaderAppearanceSnapshot(): ReaderAppearanceSnapshot {
   return {
@@ -282,8 +254,7 @@ export function setReaderAppearanceFont(
   snapshot: ReaderAppearanceSnapshot,
   font: ReaderAppearanceFont,
 ): ReaderAppearanceSnapshot {
-  return copyWith(snapshot, snapshot.activeTheme, snapshot.dayTheme, snapshot.nightTheme, font,
-    snapshot.indent, snapshot.alignment, undefined, undefined);
+  return normalizeReaderAppearanceSnapshot({ ...snapshot, font });
 }
 
 export function setReaderAppearanceFontOrder(
@@ -332,17 +303,14 @@ export function setReaderAppearanceIndent(
   snapshot: ReaderAppearanceSnapshot,
   indent: ReaderAppearanceIndent,
 ): ReaderAppearanceSnapshot {
-  return copyWith(snapshot, snapshot.activeTheme, snapshot.dayTheme, snapshot.nightTheme, snapshot.font, indent,
-    snapshot.alignment, undefined, undefined);
+  return normalizeReaderAppearanceSnapshot({ ...snapshot, indent });
 }
 
 export function setReaderAppearanceAlignment(
   snapshot: ReaderAppearanceSnapshot,
   alignment: ReaderAppearanceAlignment,
 ): ReaderAppearanceSnapshot {
-  return copyWith(snapshot, snapshot.activeTheme, snapshot.dayTheme, snapshot.nightTheme, snapshot.font,
-    snapshot.indent,
-    alignment, undefined, undefined);
+  return normalizeReaderAppearanceSnapshot({ ...snapshot, alignment });
 }
 
 /**
@@ -367,9 +335,15 @@ export function setReaderAppearanceMetric(
     throw new RangeError(`${metric} must be a finite number`);
   }
   const boundedValue = clampReaderAppearanceMetric(metric, value);
-  return copyWith(snapshot, snapshot.activeTheme, snapshot.dayTheme, snapshot.nightTheme, snapshot.font,
-    snapshot.indent,
-    snapshot.alignment, metric, boundedValue);
+  const next: ReaderAppearanceSnapshot = { ...snapshot };
+  switch (metric) {
+    case 'fontSize': next.fontSize = boundedValue; break;
+    case 'lineHeightMultiplier': next.lineHeightMultiplier = boundedValue; break;
+    case 'paragraphSpacing': next.paragraphSpacing = boundedValue; break;
+    case 'letterSpacing': next.letterSpacing = boundedValue; break;
+    case 'pageMarginOffset': next.pageMarginOffset = boundedValue; break;
+  }
+  return normalizeReaderAppearanceSnapshot(next);
 }
 
 export function readerAppearanceMetricRange(metric: ReaderAppearanceMetric): ReaderAppearanceMetricRange {
@@ -522,46 +496,4 @@ function readerAppearanceMetricValue(
   }
   if (metric === 'pageMarginOffset') return snapshot.pageMarginOffset ?? 0;
   return snapshot.letterSpacing;
-}
-
-function copyWith(
-  snapshot: ReaderAppearanceSnapshot,
-  activeTheme: ReaderAppearanceTheme,
-  dayTheme: ReaderAppearanceTheme,
-  nightTheme: ReaderAppearanceTheme,
-  font: ReaderAppearanceFont,
-  indent: ReaderAppearanceIndent,
-  alignment: ReaderAppearanceAlignment,
-  metric: ReaderAppearanceMetric | undefined,
-  metricValue: number | undefined,
-): ReaderAppearanceSnapshot {
-  const next: ReaderAppearanceSnapshot = {
-    version: 4,
-    appThemeMode: snapshot.appThemeMode,
-    activeTheme,
-    dayTheme,
-    nightTheme,
-    font,
-    customFont: normalizeReaderCustomFontDescriptor(snapshot.customFont),
-    fontOrder: normalizeReaderAppearanceFontOrder(snapshot.fontOrder),
-    fontSize: snapshot.fontSize,
-    lineHeightMultiplier: snapshot.lineHeightMultiplier,
-    paragraphSpacing: snapshot.paragraphSpacing,
-    letterSpacing: snapshot.letterSpacing,
-    ...(snapshot.pageMarginOffset !== undefined ? { pageMarginOffset: snapshot.pageMarginOffset } : {}),
-    indent,
-    alignment,
-  };
-  if (metric === 'fontSize' && metricValue !== undefined) {
-    next.fontSize = metricValue;
-  } else if (metric === 'lineHeightMultiplier' && metricValue !== undefined) {
-    next.lineHeightMultiplier = metricValue;
-  } else if (metric === 'paragraphSpacing' && metricValue !== undefined) {
-    next.paragraphSpacing = metricValue;
-  } else if (metric === 'letterSpacing' && metricValue !== undefined) {
-    next.letterSpacing = metricValue;
-  } else if (metric === 'pageMarginOffset' && metricValue !== undefined) {
-    next.pageMarginOffset = metricValue;
-  }
-  return normalizeReaderAppearanceSnapshot(next);
 }

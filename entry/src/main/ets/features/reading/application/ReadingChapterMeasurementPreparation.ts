@@ -66,17 +66,8 @@ export function completeReadingEntryWindow(
   return completion.then(async (full: ReadingSessionChapter): Promise<void> => {
     // Expansion cannot orphan an in-flight save against the original immutable page.
     await host.firstPagePersistence();
-    if (!isCurrent()) return;
-    const expanded = retainReadingEntryImageHandles(full, currentChapter);
-    let projection: ReadingChapterMeasurementProjection;
-    try {
-      projection = await prepareReadingChapterMeasurement(expanded, host.boundaryMode, isCurrent);
-    } catch (error) {
-      if (!isCurrent()) return;
-      throw error as Error;
-    }
-    if (!isCurrent()) return;
-    host.admit(expanded, projection.ranges, projection.map);
+    await admitExpandedWindow(full, currentChapter, host.boundaryMode, isCurrent,
+      (expanded, projection): void => host.admit(expanded, projection.ranges, projection.map));
   });
 }
 
@@ -138,20 +129,29 @@ export function readMeasuredParagraphWindow(
 }
 
 /** A bounded adjacent window never replaces the active measurement after its lease expires. */
-export async function prepareReadingParagraphWindowMeasurement(
+export function prepareReadingParagraphWindowMeasurement(
   result: ReadingSessionChapter,
   currentChapter: ReadingSessionChapter,
   mode: ReadingParagraphBoundaryMode,
   isCurrent: () => boolean,
   admit: (expanded: ReadingSessionChapter, projected: ReadingChapterMeasurementProjection) => void,
 ): Promise<void> {
+  return admitExpandedWindow(result, currentChapter, (): ReadingParagraphBoundaryMode => mode, isCurrent, admit);
+}
+
+async function admitExpandedWindow(result: ReadingSessionChapter, currentChapter: ReadingSessionChapter,
+  boundaryMode: () => ReadingParagraphBoundaryMode, isCurrent: () => boolean,
+  admit: (expanded: ReadingSessionChapter, projected: ReadingChapterMeasurementProjection) => void): Promise<void> {
   if (!isCurrent()) return;
   const expanded = retainReadingEntryImageHandles(result, currentChapter);
-  const map = await prepareReadingChapterLayoutMap(expanded, isCurrent);
-  const ranges = await prepareReadingParagraphUtf16Ranges(expanded.content, mode, isCurrent);
-  if (!isCurrent() || ranges === undefined) return;
-  const paragraphs = ranges.map((range, index): ParagraphRange => projectParagraph(range, index, map));
-  admit(expanded, { map, ranges: paragraphs });
+  let projection: ReadingChapterMeasurementProjection;
+  try {
+    projection = await prepareReadingChapterMeasurement(expanded, boundaryMode, isCurrent);
+  } catch (error) {
+    if (!isCurrent()) return;
+    throw error;
+  }
+  if (isCurrent()) admit(expanded, projection);
 }
 
 /** Retain the page's original paragraphs and at most one bounded neighbour on either side. */

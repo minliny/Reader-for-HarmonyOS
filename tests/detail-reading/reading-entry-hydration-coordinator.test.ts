@@ -179,7 +179,7 @@ test('an unscoped positive bookmark, a stale window, and old mount callbacks fai
   assert.deepEqual(events, ['mark:41:persisted-entry-read:event']);
 });
 
-test('catalog frames clear the queued flag before guarding the mount, while stale receipts stay out of paging', async () => {
+test('retired catalog work cannot duplicate a newer read or resume its paging', async () => {
   const { coordinator, begin, events, frames, catalogReads } = fixture();
   coordinator.scheduleCatalog();
   coordinator.scheduleCatalog();
@@ -189,10 +189,9 @@ test('catalog frames clear the queued flag before guarding the mount, while stal
   frames.shift()!();
   assert.equal(catalogReads.length, 0);
   coordinator.scheduleCatalog();
-  assert.equal(frames.length, 2, 'the retired callback cleared the shared queue flag first');
+  assert.equal(frames.length, 1, 'only the replacement mount may start its pending read');
   frames.shift()!();
-  frames.shift()!();
-  assert.equal(catalogReads.length, 1, 'live callbacks join the one catalog request');
+  assert.equal(catalogReads.length, 1);
   begin(3, 43);
   const nextCatalog = coordinator.hydrateCatalog();
   assert.equal(catalogReads.length, 2);

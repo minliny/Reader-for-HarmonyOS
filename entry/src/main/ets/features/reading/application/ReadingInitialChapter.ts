@@ -6,8 +6,8 @@ import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection'
 import type { RemoteReadingSession, RemoteReadingTocEntry } from './RemoteReadingFlowGateway';
 import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
-import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract.ts';
-import { isLocalBookUnmaterializedError, RemoteReadingSourceError } from './RemoteContentAdmission.ts';
+import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
+import { isLocalBookUnmaterializedError, RemoteReadingSourceError } from './RemoteContentAdmission';
 import { localBookRematerializeFailureMessage } from '../../../common/LocalBookImportContracts';
 
 export type InitialReadingSnapshot = ReadingEntrySnapshot | PreparedReadingEntry;
@@ -126,30 +126,21 @@ async function loadInitialChapter(lifecycleToken: number, layoutReady: Promise<v
       prepared = undefined;
       host.discardPreparedEntry();
     }
+    const loadToc = (): Promise<LocalReadingToc> => host.loadToc(isCurrent);
     const loadTocWithRecovery = async (): Promise<LocalReadingToc> => {
-      try {
-        const toc = await host.loadToc(isCurrent);
-        if (host.isLocal() && toc.entries.length === 0 && await attemptRematerialize()) {
-          if (!isCurrent()) return toc;
-          const retried = await host.loadToc(isCurrent);
-          if (retried.entries.length === 0) {
-            throw unmaterializedFailure();
-          }
-          return retried;
-        }
-        return toc;
-      } catch (error) {
-        if (!host.isLocal() || !isLocalBookUnmaterializedError(error)) throw error;
-        if (await attemptRematerialize() && isCurrent()) {
-          try {
-            const retried = await host.loadToc(isCurrent);
-            if (retried.entries.length > 0) return retried;
-          } catch (retryError) {
-            if (!isLocalBookUnmaterializedError(retryError)) throw retryError;
-          }
-        }
+      let toc: LocalReadingToc | undefined;
+      try { toc = await loadToc(); }
+      catch (error) { if (!host.isLocal() || !isLocalBookUnmaterializedError(error)) throw error; }
+      if (toc !== undefined && (!host.isLocal() || toc.entries.length !== 0)) return toc;
+      if (await attemptRematerialize() && isCurrent()) {
+        try {
+          const restored = await loadToc();
+          if (restored.entries.length > 0) return restored;
+        } catch (error) { if (!isLocalBookUnmaterializedError(error)) throw error; }
         throw unmaterializedFailure();
       }
+      if (toc === undefined) throw unmaterializedFailure();
+      return toc;
     };
     const initialLoad = await Promise.all([
       prepared === undefined ? loadTocWithRecovery() : Promise.resolve(prepared.toc),
@@ -192,26 +183,25 @@ async function loadInitialChapter(lifecycleToken: number, layoutReady: Promise<v
       positionContext: context, layoutReady, unreadCandidates: unreadCandidates.slice(1) });
   } catch (error) {
     if (!isCurrent()) return;
-    if (host.isLocal() && isLocalBookUnmaterializedError(error)) {
+    const failure = error as Error;
+    if (host.isLocal() && isLocalBookUnmaterializedError(failure)) {
       if (await attemptRematerialize() && isCurrent()) {
         host.discardPreparedEntry();
         host.clearChapterWindow();
         await loadInitialChapter(lifecycleToken, layoutReady, host, contentRetryCount, true);
         return;
       }
-      const failure = error instanceof RemoteReadingSourceError && error.kind === 'LOCAL_BOOK_UNMATERIALIZED' ?
-        error : unmaterializedFailure();
-      host.fail(failure, lifecycleToken);
+      host.fail(failure instanceof RemoteReadingSourceError && failure.kind === 'LOCAL_BOOK_UNMATERIALIZED' ?
+        failure : unmaterializedFailure(), lifecycleToken);
       return;
     }
     if (!contentCurrent() && contentRetryCount < 2 &&
-      !(error instanceof RemoteReadingGatewayError && (error.code === 'storageFailure' || error.code === 'identityMismatch'))) {
+      !(failure instanceof RemoteReadingGatewayError && (failure.code === 'storageFailure' || failure.code === 'identityMismatch'))) {
       if (host.selection().bookmark?.directoryTargetProof !== undefined) {
         // Reopening the same selection would also replay its old proof.
         // Keep the original position and surface the current selection error.
-        const failure = error instanceof RemoteReadingGatewayError && error.code === 'positionContextStale' ?
-          error : new RemoteReadingGatewayError('positionContextStale', 'READING_DIRECTORY_TARGET_STALE');
-        host.fail(failure, lifecycleToken);
+        host.fail(failure instanceof RemoteReadingGatewayError && failure.code === 'positionContextStale' ?
+          failure : new RemoteReadingGatewayError('positionContextStale', 'READING_DIRECTORY_TARGET_STALE'), lifecycleToken);
         return;
       }
       await host.waitForContentIdle();
@@ -221,7 +211,7 @@ async function loadInitialChapter(lifecycleToken: number, layoutReady: Promise<v
       await loadInitialChapter(lifecycleToken, layoutReady, host, contentRetryCount + 1, attemptedRematerialize);
       return;
     }
-    host.fail(error as Error, lifecycleToken);
+    host.fail(failure, lifecycleToken);
   }
 }
 
@@ -248,11 +238,15 @@ async function tryInitialEntrySnapshot(lifecycleToken: number, selectionToken: n
     bookmark === undefined && requested === undefined && pending === undefined;
   host.trace(usePrepared ? 'entry-prepared' : 'entry-core-read', lifecycleToken);
   if (!usePrepared) host.discardPreparedEntry();
-  let snapshot: InitialReadingSnapshot | undefined = usePrepared ? prepared : await gateway
-    .loadEntrySnapshot(target, isCurrent, context, host.paragraphBoundaryMode()).catch((error: Error) => {
-      if (error instanceof RemoteReadingGatewayError && error.code === 'cacheDerivedCorrupt') return undefined;
+  const readSnapshot = async (chapterIndex?: number, scope?: RemoteReadingPositionContext): Promise<ReadingEntrySnapshot | undefined> => {
+    try { return await gateway.loadEntrySnapshot!(chapterIndex, isCurrent, scope, host.paragraphBoundaryMode()); }
+    catch (error) {
+      const failure = error as Error;
+      if (failure instanceof RemoteReadingGatewayError && failure.code === 'cacheDerivedCorrupt') return undefined;
       throw error;
-    });
+    }
+  };
+  let snapshot: InitialReadingSnapshot | undefined = usePrepared ? prepared : await readSnapshot(target, context);
   if (!isCurrent()) return true;
   if (snapshot === undefined && requested === undefined && bookmark === undefined &&
     !host.sourceSwitchRequested() && !gateway.hasPendingSourceSwitch() &&
@@ -265,11 +259,7 @@ async function tryInitialEntrySnapshot(lifecycleToken: number, selectionToken: n
     if (gateway.pendingPresentedProgress?.() !== undefined || confirmed.chapterIndex !== pendingPosition.chapterIndex ||
       confirmed.chapterOffset !== pendingPosition.chapterOffset || confirmed.bodyVersion !== pendingPosition.bodyVersion ||
       confirmed.processingVersion !== pendingPosition.processingVersion) return false;
-    snapshot = await gateway.loadEntrySnapshot(undefined, isCurrent, undefined, host.paragraphBoundaryMode())
-      .catch((error: Error) => {
-        if (error instanceof RemoteReadingGatewayError && error.code === 'cacheDerivedCorrupt') return undefined;
-        throw error;
-      });
+    snapshot = await readSnapshot();
     if (!isCurrent()) return true;
     if (snapshot?.resumeOnly !== true || snapshot.progress.kind !== 'restored' ||
       snapshot.chapter.chapterIndex !== confirmed.chapterIndex) return false;

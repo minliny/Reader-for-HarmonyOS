@@ -45,7 +45,7 @@ export interface BookCandidateOpenOptions extends BookPreparationOpenOptions {
 }
 type Preparation = { candidates: BookAcquisitionCandidate[]; scope: number; forceRefresh: boolean };
 type BookConsumer = { active: boolean; isCurrent?: () => boolean; canDispatch?: () => boolean };
-type BookJob = { promise: Promise<RemoteReadingSession>; priority: BookRequestPriority; forceRefresh: boolean;
+type BookJob = { promise: Promise<RemoteReadingSession>; priority: BookRequestPriority;
   started: boolean; consumers: BookConsumer[]; sourceId: string; bookId: string; preempted: boolean; cancelled: boolean; preparationRevision?: number };
 type PreparedSession = { session: RemoteReadingSession; at: number; projectionRevision: number };
 type ReadableBookAddition = { active: boolean; promise: Promise<ReaderCoreResultEvent>;
@@ -59,13 +59,71 @@ function objectValue(value: unknown): JsonObject | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : undefined;
 }
 
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function hasTerminalReceipt(error: Error): boolean {
+  const event = (error as Error & { event?: { type?: string; requestId?: number } }).event;
+  return (error.name === 'ReaderCoreRequestError' && event?.type === 'error' && Number.isSafeInteger(event.requestId)) ||
+    /^Reader-Core request (cancelled by caller|timed out): \d+$/.test(error.message);
+}
+
+class AcquisitionUpdates {
+  private readonly listeners = new Set<(change: BookAcquisitionChange) => void>();
+  private readonly identities = new Map<string, RemoteReadingIdentity>();
+  private reset = false;
+  private shelf = false;
+  private searchOnly = true;
+  private timer: number = -1;
+  private closed = false;
+
+  subscribe(listener: (change: BookAcquisitionChange) => void): () => void {
+    this.listeners.add(listener);
+    return (): void => { this.listeners.delete(listener); };
+  }
+
+  identify(sourceId: unknown, bookId: unknown): void {
+    if (typeof sourceId === 'string' && sourceId.length > 0 && typeof bookId === 'string' && bookId.length > 0) {
+      this.identities.set(acquisitionBookKey(sourceId, bookId), { sourceId, bookId });
+    }
+  }
+
+  signal(reset: boolean = false, shelf: boolean = false, search: boolean = false): void {
+    if (this.closed) return;
+    this.reset = this.reset || reset;
+    this.shelf = this.shelf || shelf;
+    this.searchOnly = this.searchOnly && search;
+    if (this.timer >= 0) return;
+    this.timer = setTimeout((): void => {
+      this.timer = -1;
+      const change: BookAcquisitionChange = { reset: this.reset, identities: Array.from(this.identities.values()) };
+      if (this.shelf) change.shelfChanged = true;
+      if (this.searchOnly && !this.reset && !this.shelf && change.identities.length > 0) change.searchEcho = true;
+      this.reset = false;
+      this.shelf = false;
+      this.searchOnly = true;
+      this.identities.clear();
+      for (const listener of this.listeners) {
+        try { listener(change); } catch (_) { /* A retired consumer cannot block other projections. */ }
+      }
+    }, 16);
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.timer >= 0) clearTimeout(this.timer);
+    this.identities.clear();
+    this.listeners.clear();
+  }
+}
+
 /** Process-owned tasks and notifications; all durable book facts live in Core. */
 export class BookAcquisitionCoordinator {
   private scheduler: BookRequestScheduler;
   private versions: Map<string, string> = new Map();
   private sourceCategories: Map<string, ReaderSourceCategory> = new Map();
-  private sourceLoad: Promise<void> | undefined = undefined;
-  private sourceLoads: Map<string, Promise<void>> = new Map();
+  private readonly sourceLoads = new Map<string | undefined, Promise<void>>();
   private knownSources: Set<string> = new Set();
   private registryReady: boolean = false;
   private registryRevision: number = 0;
@@ -73,10 +131,7 @@ export class BookAcquisitionCoordinator {
   private downloadRevision: number = 0;
   private downloadResetRevision: number = 0;
   private downloadRevisions: Map<string, number> = new Map();
-  private downloadListeners: Set<(change: BookAcquisitionChange) => void> = new Set();
-  private downloadIdentities: Map<string, RemoteReadingIdentity> = new Map();
-  private downloadReset: boolean = false;
-  private downloadNotifyTimer: number = -1;
+  private readonly downloads = new AcquisitionUpdates();
   private jobs: Map<string, BookJob> = new Map();
   private refreshes: Map<string, BookJob> = new Map();
   private prepared: Map<string, PreparedSession> = new Map();
@@ -89,12 +144,7 @@ export class BookAcquisitionCoordinator {
   private preparationGroups: Set<string> = new Set();
   private scope: number = 0;
   private closed: boolean = false;
-  private listeners: Set<(change: BookAcquisitionChange) => void> = new Set();
-  private changedIdentities: Map<string, RemoteReadingIdentity> = new Map();
-  private changedReset: boolean = false;
-  private changedShelf: boolean = false;
-  private changedHasNonSearch: boolean = false;
-  private notifyTimer: number = -1;
+  private readonly books = new AcquisitionUpdates();
   private attemptClock: number = 0;
   private readingPreparations: ReadingPreparationRunner;
   private preparationGeneration: number = 0;
@@ -128,8 +178,7 @@ export class BookAcquisitionCoordinator {
   }
 
   subscribe(listener: (change: BookAcquisitionChange) => void): () => void {
-    this.listeners.add(listener);
-    return (): void => { this.listeners.delete(listener); };
+    return this.books.subscribe(listener);
   }
 
   hasForegroundReadingWork(): boolean { return this.foregroundRequests > 0; }
@@ -150,9 +199,8 @@ export class BookAcquisitionCoordinator {
    * or issuing another Core request for every foreground page turn. */
   backgroundReadingProgressConfirmed(sourceId: string, bookId: string): void {
     if (this.closed || sourceId.trim().length === 0 || bookId.trim().length === 0) return;
-    this.changedIdentities.set(acquisitionBookKey(sourceId, bookId), { sourceId, bookId });
-    this.changedShelf = true;
-    this.changed();
+    this.books.identify(sourceId, bookId);
+    this.books.signal(false, true);
   }
 
   /** Changes on both sides of a source mutation, including uncertain restore failures. */
@@ -176,8 +224,7 @@ export class BookAcquisitionCoordinator {
   }
 
   subscribeDownloadStatus(listener: (change: BookAcquisitionChange) => void): () => void {
-    this.downloadListeners.add(listener);
-    return (): void => { this.downloadListeners.delete(listener); };
+    return this.downloads.subscribe(listener);
   }
 
   /** Only reuse the exact Core projection still owned by this coordinator. */
@@ -242,14 +289,14 @@ export class BookAcquisitionCoordinator {
       this.scheduler.visibilityChanged();
     }
     if (changesProjection) this.projectionRevision += 1;
-    if (changesSources) { this.invalidateSourceRegistry(); this.changed(true); }
+    if (changesSources) { this.invalidateSourceRegistry(); this.books.signal(true); }
     const registryAtStart = this.registryRevision;
     let foregroundRequest = false;
     try {
       if (changesAddedBook) {
         await this.settleCancelledPreparations();
       }
-      const sourceId = typeof params['sourceId'] === 'string' ? params['sourceId'] as string : '';
+      const sourceId = stringValue(params['sourceId']) ?? '';
       const network = method === 'book.search' || method === 'book.detail' || method === 'book.toc' ||
         method === 'chapter.content' || method === 'manga.chapter.get' || method === 'cache.book.prefetch' || method === 'change.bookSource';
       const sourceCheck = usesBackgroundSourceCheckLane(method);
@@ -283,15 +330,12 @@ export class BookAcquisitionCoordinator {
         this.preparationRequests.add(operation);
         void operation.then((): void => { this.preparationRequests.delete(operation); }, (error: Error): void => {
           // Keep an uncertain terminal result available to the cleanup fence.
-          const event = (error as Error & { event?: { type?: string; requestId?: number } }).event;
-          const terminal = error.name === 'ReaderCoreRequestError' && event?.type === 'error' && Number.isSafeInteger(event.requestId);
-          if (terminal || /^Reader-Core request (cancelled by caller|timed out): \d+$/.test(error.message))
-            this.preparationRequests.delete(operation);
+          if (hasTerminalReceipt(error)) this.preparationRequests.delete(operation);
         });
       }
       const result = await operation;
       if (method === 'source.list' && registryAtStart === this.registryRevision) {
-        const exactSource = typeof params['sourceId'] === 'string' ? params['sourceId'] as string : undefined;
+        const exactSource = stringValue(params['sourceId']);
         if (exactSource !== undefined) {
           const rows = result.data['sources'];
           if (!Array.isArray(rows) || rows.length > 1 ||
@@ -317,23 +361,14 @@ export class BookAcquisitionCoordinator {
           }
         }
       }
-      if (method === 'book.search') {
-        this.observeChangedBooks(method, params, result.data);
-        this.changed(false, true);
-      } else if (method === 'book.detail' || method === 'book.toc' ||
+      if (method === 'book.search' || method === 'book.detail' || method === 'book.toc' || method === 'bookshelf.add' ||
         method === 'search-book.put' || method === 'search-book.delete' || method === 'change.bookSource') {
         this.observeChangedBooks(method, params, result.data);
-        this.changed();
+        this.books.signal(false, method === 'bookshelf.add', method === 'book.search');
       }
       if (effectMethod === 'manga.sourceSwitch.commit') {
         this.prepared.clear();
-        this.changedShelf = true;
-        this.changed(true);
-      }
-      if (method === 'bookshelf.add') {
-        this.changedShelf = true;
-        this.observeChangedBooks(method, params, result.data);
-        this.changed();
+        this.books.signal(true, true);
       }
       return result;
     } finally {
@@ -349,7 +384,7 @@ export class BookAcquisitionCoordinator {
       }
       if (changesDownloadStatus) downloadChange();
       if (changesProjection) this.projectionRevision += 1;
-      if (changesSources) { this.invalidateSourceRegistry(); this.changed(true); }
+      if (changesSources) { this.invalidateSourceRegistry(); this.books.signal(true); }
     }
   }
 
@@ -440,10 +475,9 @@ export class BookAcquisitionCoordinator {
       try { await addition.begin; }
       catch (error) {
         const failure = error as Error;
-        const event = (failure as Error & { event?: { type?: string; requestId?: number } }).event;
-        const terminal = failure.name === 'ReaderCoreRequestError' && event?.type === 'error' && Number.isSafeInteger(event.requestId);
-        if (!(failure instanceof RemoteReadingGatewayError && failure.code === 'cancelled') && !terminal &&
-          !/^Reader-Core request (cancelled by caller|timed out): \d+$/.test(failure.message)) uncertainBegin = failure;
+        if (!(failure instanceof RemoteReadingGatewayError && failure.code === 'cancelled') && !hasTerminalReceipt(failure)) {
+          uncertainBegin = failure;
+        }
       }
     }
     // A competing strict add or failure can advance the revision once while
@@ -481,10 +515,8 @@ export class BookAcquisitionCoordinator {
       throw new Error('READING_PREPARATION_INVALID_BOOK');
     return { sourceId, bookId, title, author, detailUrl: bookId,
       contentKind: book['contentKind'] === 'text' || book['contentKind'] === 'manga' || book['contentKind'] === 'audio' ? book['contentKind'] : undefined,
-      coverUrl: typeof book['coverUrl'] === 'string' ? book['coverUrl'] as string : undefined,
-      intro: typeof book['intro'] === 'string' ? book['intro'] as string : undefined,
-      kind: typeof book['kind'] === 'string' ? book['kind'] as string : undefined,
-      lastChapter: typeof book['lastChapter'] === 'string' ? book['lastChapter'] as string : undefined };
+      coverUrl: stringValue(book['coverUrl']), intro: stringValue(book['intro']), kind: stringValue(book['kind']),
+      lastChapter: stringValue(book['lastChapter']) };
   }
 
   private async completeReadableAdd(intent: ReadingPreparationIntent, current: () => boolean,
@@ -746,18 +778,18 @@ export class BookAcquisitionCoordinator {
         Promise.resolve(), options, Number.POSITIVE_INFINITY);
       return this.acquireBook(seed, options, priority);
     }
-    if (priority === 'foreground') {
-      if (job !== undefined) job.priority = priority;
-    }
     if (job !== undefined) {
       job.consumers.push(consumer);
-      if (priority === 'foreground') this.scheduler.promote(seed.sourceId, seed.bookId);
+      if (priority === 'foreground') {
+        job.priority = priority;
+        this.scheduler.promote(seed.sourceId, seed.bookId);
+      }
       this.scheduler.visibilityChanged();
       const session = await this.consumeJob(job, consumer);
       if ((session.contentKind ?? 'text') !== (seed.contentKind ?? 'text')) return this.acquireBook(seed, options, priority);
       return session;
     }
-    const next: BookJob = { priority, forceRefresh: options.forceRefresh === true,
+    const next: BookJob = { priority,
       started: false, consumers: [consumer], sourceId: seed.sourceId, bookId: seed.bookId, preempted: false, cancelled: false,
       preparationRevision: options.preparationRevision,
       promise: Promise.resolve(undefined as unknown as RemoteReadingSession) };
@@ -902,13 +934,10 @@ export class BookAcquisitionCoordinator {
     this.prepared.clear();
     this.jobs.clear();
     this.refreshes.clear();
-    this.listeners.clear();
+    this.books.close();
+    this.downloads.close();
     this.foregroundReadingListeners.clear();
-    this.downloadListeners.clear(); this.downloadRevisions.clear(); this.downloadIdentities.clear();
-    if (this.downloadNotifyTimer >= 0) clearTimeout(this.downloadNotifyTimer);
-    this.downloadNotifyTimer = -1;
-    if (this.notifyTimer >= 0) clearTimeout(this.notifyTimer);
-    this.notifyTimer = -1;
+    this.downloadRevisions.clear();
   }
 
   private withPreparationRevision(method: string, params: JsonObject, revision: number | undefined): JsonObject {
@@ -928,14 +957,12 @@ export class BookAcquisitionCoordinator {
     }
     const facts = objectValue(row?.['acquisition']);
     const current = version !== undefined && facts?.['sourceVersion'] === version;
+    const currentRow = current ? row : undefined;
     const actual: RemoteReadingBookSeed = { sourceId: seed.sourceId, bookId: seed.bookId,
       detailUrl: seed.detailUrl, contentKind: seed.contentKind,
-      title: current && typeof row?.['name'] === 'string' ? row['name'] as string : seed.title,
-      author: current && typeof row?.['author'] === 'string' ? row['author'] as string : seed.author,
-      coverUrl: current && typeof row?.['coverUrl'] === 'string' ? row['coverUrl'] as string : seed.coverUrl,
-      intro: current && typeof row?.['intro'] === 'string' ? row['intro'] as string : seed.intro,
-      kind: current && typeof row?.['kind'] === 'string' ? row['kind'] as string : seed.kind,
-      lastChapter: current && typeof row?.['latestChapterTitle'] === 'string' ? row['latestChapterTitle'] as string : seed.lastChapter,
+      title: stringValue(currentRow?.['name']) ?? seed.title, author: stringValue(currentRow?.['author']) ?? seed.author,
+      coverUrl: stringValue(currentRow?.['coverUrl']) ?? seed.coverUrl, intro: stringValue(currentRow?.['intro']) ?? seed.intro,
+      kind: stringValue(currentRow?.['kind']) ?? seed.kind, lastChapter: stringValue(currentRow?.['latestChapterTitle']) ?? seed.lastChapter,
       searchVariables: version !== undefined && seed.sourceVersion === version ? seed.searchVariables : [],
       sourceVersion: version };
     actual.authorIdentity = readBookAuthorIdentity(current ? facts?.['authorIdentity'] : seed.authorIdentity, actual.author, version);
@@ -981,7 +1008,7 @@ export class BookAcquisitionCoordinator {
       } catch (error) {
         if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
         const classified = classifyRemoteReadingCommandFailure('cache.book.status', error);
-        if (classified.code !== 'cachedSessionUnavailable') this.changed();
+        if (classified.code !== 'cachedSessionUnavailable') this.books.signal();
         if (!isRemoteReadingCacheRecoveryEligible(classified)) throw classified;
         cacheFailure = classified;
       }
@@ -999,7 +1026,7 @@ export class BookAcquisitionCoordinator {
       const failure = cacheFailure === undefined ? classified : new RemoteReadingGatewayError(classified.code,
         classified.message, classified.command, classified.capability, classified.diagnostic, classified, classified.category,
         classified.transientTransport, cacheFailure.category);
-      this.changed();
+      this.books.signal();
       if (isCurrent() && version !== undefined && !failure.transientTransport &&
         acquisitionFailureCategoryConfirmed(failure.category) && this.canTryAnotherCandidate(failure)) {
         try {
@@ -1048,28 +1075,22 @@ export class BookAcquisitionCoordinator {
 
   private async ensureSources(sourceId: string): Promise<void> {
     if (this.registryReady || this.knownSources.has(sourceId)) return;
-    if (this.supportsCapability('source.list.byId.v1')) {
-      let pending = this.sourceLoads.get(sourceId);
-      if (pending === undefined) {
-        pending = this.request('source.list', { sourceId }).then((): void => {}).finally((): void => {
-          this.sourceLoads.delete(sourceId);
-        });
-        this.sourceLoads.set(sourceId, pending);
-      }
-      await pending;
+    const exactSource = this.supportsCapability('source.list.byId.v1') ? sourceId : undefined;
+    let pending = this.sourceLoads.get(exactSource);
+    if (pending === undefined) {
+      const params: JsonObject = exactSource !== undefined ? { sourceId: exactSource } :
+        this.supportsCapability('source.list.summary.v1') ? { includeBookSource: false } : {};
+      pending = this.request('source.list', params).then((): void => {}).finally((): void => {
+        this.sourceLoads.delete(exactSource);
+      });
+      this.sourceLoads.set(exactSource, pending);
+    }
+    await pending;
+    if (exactSource !== undefined) {
       if (this.closed) throw new Error('书籍任务已关闭');
-      // A rule mutation may have invalidated this response while it was in
-      // flight. Re-read the one identity instead of admitting a stale version.
+      // A rule mutation can retire the exact response while it is in flight.
       if (!this.registryReady && !this.knownSources.has(sourceId)) await this.ensureSources(sourceId);
-      return;
     }
-    if (this.sourceLoad === undefined) {
-      const listParams: JsonObject = this.supportsCapability('source.list.summary.v1')
-        ? { includeBookSource: false }
-        : {};
-      this.sourceLoad = this.request('source.list', listParams).then((): void => {}).finally((): void => { this.sourceLoad = undefined; });
-    }
-    await this.sourceLoad;
   }
 
   private observeSources(data: JsonObject, complete: boolean): void {
@@ -1083,12 +1104,9 @@ export class BookAcquisitionCoordinator {
       const id = source['sourceId'] as string;
       const raw = objectValue(source['bookSource']);
       categories.set(id, classifyReaderSource({ bookSourceType: source['bookSourceType'] ?? raw?.['bookSourceType'], sourceId: id,
-        name: typeof source['name'] === 'string' ? source['name'] as string :
-          typeof raw?.['bookSourceName'] === 'string' ? raw['bookSourceName'] as string : undefined,
-        group: typeof source['bookSourceGroup'] === 'string' ? source['bookSourceGroup'] as string :
-          typeof raw?.['bookSourceGroup'] === 'string' ? raw['bookSourceGroup'] as string : undefined,
-        baseUrl: typeof source['baseUrl'] === 'string' ? source['baseUrl'] as string :
-          typeof raw?.['bookSourceUrl'] === 'string' ? raw['bookSourceUrl'] as string : undefined }));
+        name: stringValue(source['name']) ?? stringValue(raw?.['bookSourceName']),
+        group: stringValue(source['bookSourceGroup']) ?? stringValue(raw?.['bookSourceGroup']),
+        baseUrl: stringValue(source['baseUrl']) ?? stringValue(raw?.['bookSourceUrl']) }));
       if (source['enabled'] !== true || typeof source['sourceVersion'] !== 'string') { versions.delete(id); continue; }
       versions.set(id, source['sourceVersion'] as string);
     }
@@ -1109,19 +1127,15 @@ export class BookAcquisitionCoordinator {
   }
 
   private observeChangedBooks(method: string, params: JsonObject, data: JsonObject): void {
-    const admit = (sourceId: unknown, bookId: unknown): void => {
-      if (typeof sourceId !== 'string' || typeof bookId !== 'string' || sourceId.length === 0 || bookId.length === 0) return;
-      this.changedIdentities.set(acquisitionBookKey(sourceId, bookId), { sourceId, bookId });
-    };
     if (method === 'book.search' && Array.isArray(data['books'])) {
-      for (const value of data['books']) admit(data['sourceId'] ?? params['sourceId'], objectValue(value)?.['bookId']);
+      for (const value of data['books']) this.books.identify(data['sourceId'] ?? params['sourceId'], objectValue(value)?.['bookId']);
     } else if (method === 'change.bookSource' && Array.isArray(data['candidates'])) {
       for (const value of data['candidates']) {
         const row = objectValue(value);
-        admit(row?.['sourceId'], row?.['bookUrl']);
+        this.books.identify(row?.['sourceId'], row?.['bookUrl']);
       }
     } else {
-      admit(params['sourceId'] ?? params['origin'], params['bookId'] ?? params['bookUrl'] ?? objectValue(params['book'])?.['bookId']);
+      this.books.identify(params['sourceId'] ?? params['origin'], params['bookId'] ?? params['bookUrl'] ?? objectValue(params['book'])?.['bookId']);
     }
   }
 
@@ -1131,39 +1145,12 @@ export class BookAcquisitionCoordinator {
     if (typeof sourceId === 'string' && sourceId.length > 0 && typeof bookId === 'string' && bookId.length > 0) {
       const key = acquisitionBookKey(sourceId, bookId);
       this.downloadRevisions.set(key, revision);
-      this.downloadIdentities.set(key, { sourceId, bookId });
+      this.downloads.identify(sourceId, bookId);
+      this.downloads.signal();
     } else {
-      this.downloadResetRevision = revision; this.downloadRevisions.clear(); this.downloadReset = true;
+      this.downloadResetRevision = revision;
+      this.downloadRevisions.clear();
+      this.downloads.signal(true);
     }
-    if (this.downloadNotifyTimer >= 0) return;
-    this.downloadNotifyTimer = setTimeout((): void => {
-      this.downloadNotifyTimer = -1;
-      const change: BookAcquisitionChange = { reset: this.downloadReset, identities: Array.from(this.downloadIdentities.values()) };
-      this.downloadReset = false; this.downloadIdentities.clear();
-      for (const listener of this.downloadListeners) {
-        try { listener(change); } catch (_) { /* A retired page cannot block other download consumers. */ }
-      }
-    }, 16);
-  }
-
-  private changed(reset: boolean = false, fromSearch: boolean = false): void {
-    this.changedReset = this.changedReset || reset;
-    if (!fromSearch) this.changedHasNonSearch = true;
-    if (this.closed || this.notifyTimer >= 0) return;
-    this.notifyTimer = setTimeout((): void => {
-      this.notifyTimer = -1;
-      const change: BookAcquisitionChange = { reset: this.changedReset, identities: Array.from(this.changedIdentities.values()) };
-      if (this.changedShelf) change.shelfChanged = true;
-      if (!this.changedHasNonSearch && !this.changedReset && !this.changedShelf && change.identities.length > 0) {
-        change.searchEcho = true;
-      }
-      this.changedReset = false;
-      this.changedShelf = false;
-      this.changedHasNonSearch = false;
-      this.changedIdentities.clear();
-      for (const listener of this.listeners) {
-        try { listener(change); } catch (_error) { /* One disposed projection cannot block others. */ }
-      }
-    }, 16);
   }
 }

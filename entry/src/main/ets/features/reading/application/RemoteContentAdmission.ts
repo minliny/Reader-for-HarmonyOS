@@ -1,9 +1,4 @@
 import type {
-  RemoteReadingBookSeed,
-  RemoteReadingOpenOptions,
-  RemoteReadingSession,
-} from '../../../common/reading/ReadingFlowTypes';
-import type {
   RemoteReadingCommand,
   RemoteReadingErrorCode,
   RemoteReadingFailureCategory,
@@ -101,16 +96,6 @@ export type RemoteContentVerdict =
   | 'networkFailed'
   | 'parseFailed';
 
-export type RemoteContentAdmissionOutcome = {
-  verdict: RemoteContentVerdict;
-  /** Human-readable reason for the verdict (Chinese product copy upstream). */
-  message: string;
-  /** Admitted session when detail/TOC succeeded; undefined on earlier failure. */
-  session?: RemoteReadingSession;
-  /** First chapter index whose body passed the readability probe. */
-  readableChapterIndex?: number;
-};
-
 export interface ChapterBodyReadableVerdict {
   kind: 'readable';
 }
@@ -150,27 +135,12 @@ const PLACEHOLDER_BANNER_MARKERS: string[] = [
 ];
 
 function containsAny(text: string, markers: string[]): boolean {
-  for (const marker of markers) {
-    if (text.indexOf(marker) >= 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function looksLikeHtmlDocument(text: string): boolean {
-  const head = text.slice(0, 200).toLowerCase();
-  return head.indexOf('<!doctype html') >= 0 || head.indexOf('<html') >= 0;
+  return markers.some((marker: string): boolean => text.includes(marker));
 }
 
 const HTML_LOGIN_MARKERS: string[] = [
   '登录', 'login', 'log in', 'sign in', 'password', '用户名', 'username',
 ];
-
-function containsHtmlLoginMarker(text: string): boolean {
-  const lower = text.toLowerCase();
-  return containsAny(text, HTML_LOGIN_MARKERS) || containsAny(lower, HTML_LOGIN_MARKERS);
-}
 
 /** A long access page must consist of notice clauses, not merely mention a
  * login/VIP word somewhere in a chapter. Reuse the existing banner families;
@@ -192,8 +162,8 @@ function consistsOfAccessNoticeClauses(text: string): boolean {
 export function classifyChapterBody(content: string, hasImages: boolean = false): ChapterBodyVerdict {
   const trimmed = content.trim();
   const lower = trimmed.toLowerCase();
-  if (looksLikeHtmlDocument(trimmed)) {
-    if (containsHtmlLoginMarker(trimmed)) {
+  if (containsAny(lower.slice(0, 200), ['<!doctype html', '<html'])) {
+    if (containsAny(lower, HTML_LOGIN_MARKERS)) {
       return { kind: 'SOURCE_AUTH_REQUIRED', reason: 'source returned a login page' };
     }
     return { kind: 'SOURCE_PARSE_FAILED', reason: 'source returned an HTML page instead of chapter text' };
@@ -206,10 +176,10 @@ export function classifyChapterBody(content: string, hasImages: boolean = false)
   if (trimmed.length > BANNER_SCAN_LIMIT && !consistsOfAccessNoticeClauses(trimmed)) {
     return { kind: 'readable' };
   }
-  if (containsAny(trimmed, AUTH_BANNER_MARKERS) || containsAny(lower, AUTH_BANNER_MARKERS)) {
+  if (containsAny(lower, AUTH_BANNER_MARKERS)) {
     return { kind: 'SOURCE_AUTH_REQUIRED', reason: 'chapter body asks the reader to log in' };
   }
-  if (containsAny(trimmed, CAPTCHA_BANNER_MARKERS) || containsAny(lower, CAPTCHA_BANNER_MARKERS)) {
+  if (containsAny(lower, CAPTCHA_BANNER_MARKERS)) {
     return { kind: 'SOURCE_AUTH_REQUIRED', reason: 'source returned a captcha or anti-crawler page' };
   }
   if (containsAny(lower, PAYWALL_BANNER_MARKERS)) {
@@ -223,7 +193,6 @@ export function classifyChapterBody(content: string, hasImages: boolean = false)
   }
   return { kind: 'readable' };
 }
-
 /** Shared matcher for Core/Host local-book unmaterialized errors across detail and reader entry. */
 export function isLocalBookUnmaterializedError(error: unknown): boolean {
   const message = errorMessageOf(error);
@@ -361,68 +330,3 @@ export function verdictForFailureKind(kind: RemoteReadingFailureKind): RemoteCon
       return 'contentUnavailable';
   }
 }
-
-/**
- * How many leading chapters the readability probe may try. A source whose
- * first chapter is an announcement/blank placeholder still gets admitted when
- * a later leading chapter has real text.
- */
-const CONTENT_PROBE_CHAPTER_LIMIT = 3;
-
-/**
- * Content admission for a search/shelf seed: detail -> TOC -> leading chapter
- * body probe. It answers one question with a typed verdict: may the reader
- * start reading this exact (sourceId, bookId) now?
- */
-export class RemoteContentAdmission {
-  private readonly gateway: RemoteReadingFlowGatewayLike;
-
-  constructor(gateway: RemoteReadingFlowGatewayLike) {
-    this.gateway = gateway;
-  }
-
-  async verify(
-    seed: RemoteReadingBookSeed,
-    options: RemoteReadingOpenOptions = {},
-  ): Promise<RemoteContentAdmissionOutcome> {
-    let session: RemoteReadingSession;
-    try {
-      session = await this.gateway.openSession(seed, options);
-    } catch (error) {
-      const kind = remoteReadingFailureKindOf(error);
-      return { verdict: verdictForFailureKind(kind), message: errorMessageOf(error) };
-    }
-    const probeLimit = Math.min(CONTENT_PROBE_CHAPTER_LIMIT, session.entries.length);
-    let lastVerdict: RemoteContentVerdict = 'contentUnavailable';
-    let lastMessage = 'no readable chapter body was admitted';
-    for (let index = 0; index < probeLimit; index += 1) {
-      try {
-        await this.gateway.loadChapter(session, session.entries[index].index, options.isCurrent);
-        return { verdict: 'readable', message: 'chapter body verified', session, readableChapterIndex: index };
-      } catch (error) {
-        const kind = remoteReadingFailureKindOf(error);
-        lastVerdict = verdictForFailureKind(kind);
-        lastMessage = errorMessageOf(error);
-        // A blank/placeholder leading chapter may be followed by real ones;
-        // any other failure is book-wide and stops the probe.
-        if (kind !== 'SOURCE_CONTENT_EMPTY') {
-          break;
-        }
-      }
-    }
-    return { verdict: lastVerdict, message: lastMessage, session };
-  }
-}
-
-/** Structural type so this module never value-imports the gateway. */
-export type RemoteReadingFlowGatewayLike = {
-  openSession(
-    seed: RemoteReadingBookSeed,
-    options?: RemoteReadingOpenOptions,
-  ): Promise<RemoteReadingSession>;
-  loadChapter(
-    session: RemoteReadingSession,
-    chapterIndex: number,
-    isCurrent?: () => boolean,
-  ): Promise<unknown>;
-};

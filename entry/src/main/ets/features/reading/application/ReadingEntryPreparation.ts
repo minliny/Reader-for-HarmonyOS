@@ -1,11 +1,9 @@
 import { readerRuleMutationEffects } from '../../../app/ReaderRuleMutationEffects';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import { ReadingSessionFlowGateway } from './ReadingSessionFlowGateway';
 import type { LocalReadingProgressState, LocalReadingToc } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from './RemoteReadingFlowGateway';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
-import { type ReadingEntryNavigation } from './ReadingEntrySnapshot';
+import { qualifyOrExtendReadingEntryWindow, readReadingEntrySnapshot, readingEntryToc, type ReadingEntryNavigation } from './ReadingEntrySnapshot';
 import { readingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
 
@@ -20,8 +18,8 @@ export interface ReadingEntrySeed {
 export interface ReadingEntrySnapshot {
   sourceId: string;
   bookId: string;
-  /** Supplies the admitted remote session; the reader creates its normal foreground gateway. */
-  gateway: ReadingSessionFlowGateway;
+  /** The mount reads this session hint while it constructs the actual foreground gateway. */
+  gateway: ReadingPreparedSessionHint;
   toc: LocalReadingToc;
   /** True means toc contains only the entry window, never a complete catalog. */
   catalogPending?: boolean;
@@ -33,6 +31,14 @@ export interface ReadingEntrySnapshot {
   /** Remains valid after take/pause, but never across a storage or rule mutation. */
   isCurrent: () => boolean;
 }
+
+interface ReadingPreparedSessionHint {
+  remoteSession(): RemoteReadingSession | undefined;
+}
+
+const cachedEntrySessionHint: ReadingPreparedSessionHint = {
+  remoteSession: (): undefined => undefined,
+};
 
 interface PersistentShelfPreparation {
   revision: string;
@@ -90,7 +96,6 @@ class PreparationMutationState {
   revision: number = 0;
   contentRevision: number = 0;
   imageContentRevision: number = 0;
-  workRevision: number = 0;
   mutations: number = 0;
   contentMutations: number = 0;
   imageContentMutations: number = 0;
@@ -414,12 +419,12 @@ export class ReadingEntryPreparation {
     const change = starting ? 1 : -1;
     for (const scope of scopes) {
       const state = this.stateForScope(scope);
-      if (!starting) this.invalidate(scope, catalog, content, method, imageContent);
+      if (!starting) this.invalidate(scope, content, method, imageContent);
       if (catalog) state.catalogMutations = Math.max(0, state.catalogMutations + change);
       else state.mutations = Math.max(0, state.mutations + change);
       if (content) state.contentMutations = Math.max(0, state.contentMutations + change);
       if (imageContent) state.imageContentMutations = Math.max(0, state.imageContentMutations + change);
-      if (starting) this.invalidate(scope, catalog, content, method, imageContent);
+      if (starting) this.invalidate(scope, content, method, imageContent);
     }
     if (starting) return;
     this.discardRetiredStates(method, scopes, content);
@@ -432,7 +437,6 @@ export class ReadingEntryPreparation {
     this.settleContentIdleWaiters();
     this.persistedPending = undefined;
     this.globalState.revision += 1;
-    this.globalState.workRevision += 1;
     this.sourceStates.clear();
     this.bookStates.clear();
     this.visible.clear();
@@ -573,7 +577,6 @@ export class ReadingEntryPreparation {
   private invalidateImagePresentation(sourceId: string, bookId: string): void {
     const state = this.stateForScope({ kind: 'book', sourceId, bookId });
     state.revision += 1;
-    state.workRevision += 1;
     const entry = this.visible.get(this.key(sourceId, bookId));
     if (entry !== undefined) {
       entry.snapshot = undefined;
@@ -582,7 +585,7 @@ export class ReadingEntryPreparation {
     }
   }
 
-  private invalidate(scope: PreparationMutationScope, catalog: boolean, content: boolean, method: string, imageContent: boolean): void {
+  private invalidate(scope: PreparationMutationScope, content: boolean, method: string, imageContent: boolean): void {
     this.persistedCompletedRevision = '';
     this.persistedMutationRevision += 1;
     if (scope.kind === 'global') this.persistedTargets.clear();
@@ -597,9 +600,6 @@ export class ReadingEntryPreparation {
     state.revision += 1;
     if (content) state.contentRevision += 1;
     if (imageContent) state.imageContentRevision += 1;
-    // Acquisition itself installs a catalog. Preserve its work until it can
-    // capture the new epoch; already-loaded chapter results remain fenced.
-    if (!catalog) state.workRevision += 1;
     for (const entry of this.visible.values()) {
       if (scope.kind !== 'global' && (scope.sourceId !== entry.seed.sourceId ||
         (scope.kind === 'book' && scope.bookId !== entry.seed.bookId))) continue;
@@ -616,26 +616,21 @@ export class ReadingEntryPreparation {
   }
 
   private drain(): void {
-    if (!this.optionalMemoryEnabled || this.closed || this.paused) return;
+    if (!this.optionalMemoryEnabled || this.closed || this.paused ||
+      this.runtime.supportsCoreCapability?.('reading.entry.snapshot.v1') !== true) return;
     for (const [key, entry] of this.visible) {
       if (this.active >= PREPARATION_CONCURRENCY) return;
       if (entry.attempted || entry.active) continue;
-      const states = this.statesFor(entry.seed.sourceId, entry.seed.bookId);
-      if (states.some((state: PreparationMutationState): boolean => state.mutations > 0 || state.catalogMutations > 0)) continue;
+      const validity = this.captureValidity(entry.seed.sourceId, entry.seed.bookId);
+      if (!validity()) continue;
       entry.attempted = true;
       entry.active = true;
       this.active += 1;
-      let validity = this.captureValidity(entry.seed.sourceId, entry.seed.bookId);
       const pauseRevision = this.pauseRevision;
-      const workRevisions = states.map((state: PreparationMutationState): number => state.workRevision);
-      const isCurrent = (): boolean => this.optionalMemoryEnabled && !this.closed && !this.paused && this.pauseRevision === pauseRevision &&
-        this.visible.get(key) === entry && states.every((state: PreparationMutationState, index: number): boolean =>
-          state.workRevision === workRevisions[index] && state.mutations === 0);
-      void this.prepare(entry.seed, isCurrent, (): void => {
-        validity = this.captureValidity(entry.seed.sourceId, entry.seed.bookId);
-        entry.attempted = true;
-      }).then((snapshot: ReadingEntrySnapshot | undefined): void => {
-        if (snapshot !== undefined && isCurrent() && snapshot.isCurrent()) {
+      const current = (): boolean => !this.paused && this.pauseRevision === pauseRevision &&
+        this.visible.get(key) === entry && validity();
+      void this.prepare(entry.seed, current, validity).then((snapshot: ReadingEntrySnapshot | undefined): void => {
+        if (snapshot !== undefined && current()) {
           const bytes = preparationSnapshotBytes(snapshot);
           if (bytes <= PREPARATION_ITEM_BYTES && bytes + this.retainedBytes() <= PREPARATION_RETAINED_BYTES) {
             entry.snapshot = snapshot;
@@ -655,113 +650,29 @@ export class ReadingEntryPreparation {
     }
   }
 
-  private async prepare(seed: ReadingEntrySeed, isCurrent: () => boolean,
-    onAcquired: () => void): Promise<ReadingEntrySnapshot | undefined> {
-    if (!this.textSeed(seed)) return undefined;
-    let remoteSession: RemoteReadingSession | undefined;
+  private async prepare(seed: ReadingEntrySeed, current: () => boolean,
+    valid: () => boolean): Promise<ReadingEntrySnapshot | undefined> {
     const coordinator = this.runtime.bookAcquisitions?.();
-    // All gateway requests use the existing coordinator's background lane.
-    // The wrapper deliberately exposes no acquisition/transaction side effects.
-    const backgroundRuntime: ReadingGatewayRuntime = {
+    const background: ReadingGatewayRuntime = {
       allowSourceContentCorrection: false,
       supportsCoreCapability: (capability: string): boolean => this.runtime.supportsCoreCapability?.(capability) === true,
-      hasCurrentCatalogProjection: (session: RemoteReadingSession): boolean =>
-        coordinator?.hasCurrentCatalogProjection?.(session) === true,
       request: (method: string, params: JsonObject = {}, options: RequestOptions = {}): Promise<ReaderCoreResultEvent> => {
-        if (!isCurrent() || params['forceRefresh'] === true || params['upgradeCachedContent'] === true || method === 'reading.progress.update' ||
-          readerRuleMutationEffects(method, params).method === 'manga.sourceSwitch.commit' ||
-          (method.startsWith('source.switch.') && method !== 'source.switch.pending.list')) {
+        if (!current() || (method !== 'reading.entry.snapshot' && method !== 'reading.document.window'))
           return Promise.reject(new Error('READING_ENTRY_PREPARATION_CANCELLED'));
-        }
-        const guarded: RequestOptions = { ...options,
-          shouldCancel: (): boolean => !isCurrent() || options.shouldCancel?.() === true };
-        const readParams: JsonObject = { ...params };
-        if (method === 'chapter.content') {
-          // Core's indexed cache read needs no URL. With no URL it also cannot
-          // fall back to a network refill if the body disappears between the
-          // cache-status check and this command. A refill can migrate positions.
-          delete readParams['chapterUrl'];
-        }
-        return coordinator === undefined ? this.runtime.request(method, readParams, guarded) :
-          coordinator.request(method, readParams, { ...guarded, canContinue: isCurrent }, 'background');
+        const guarded: RequestOptions = { ...options, shouldCancel: (): boolean => !current() || options.shouldCancel?.() === true };
+        return coordinator === undefined ? this.runtime.request(method, params, guarded) :
+          coordinator.request(method, params, { ...guarded, canContinue: current }, 'background');
       },
     };
-    if (this.runtime.supportsCoreCapability?.('reading.entry.snapshot.v1') === true) {
-      const valid = this.captureValidity(seed.sourceId, seed.bookId);
-      const gateway = await ReadingSessionFlowGateway.open({ sourceId: seed.sourceId, bookId: seed.bookId,
-        remoteBookSeed: seed.remoteBookSeed, isCurrent,
-        resolveSourceSwitchTransactionId: (): Promise<string | undefined> => Promise.resolve(undefined),
-        onRemoteSessionReady: (): void => {} }, backgroundRuntime);
-      if (gateway === undefined || !isCurrent() || !valid()) return undefined;
-      // Reuse the same qualified paragraph window and version-pinned fallback
-      // as a cold entry. Visible preparation must not eagerly materialize an
-      // entire large chapter just because the shelf has spare time.
-      const snapshot = await gateway.loadEntrySnapshot(undefined, (): boolean => isCurrent() && valid(),
-        undefined, readingParagraphBoundaryMode(seed.sourceId, seed.bookKind));
-      if (snapshot === undefined || snapshot.chapter.sourceCorrectionRequired === true || !isCurrent() || !valid()) return undefined;
-      onAcquired();
-      const navigation = snapshot.navigation;
-      const toc: LocalReadingToc = { bookId: seed.bookId, entries: navigation === undefined ?
-        [{ index: snapshot.chapter.chapterIndex, title: snapshot.chapter.chapterTitle,
-          downloadState: 'unknown', navigable: snapshot.resumeOnly !== true }] :
-        [...navigation.before, navigation.current, ...navigation.after] };
-      // The work cancellation closure ends on pause/take. Retained data uses
-      // the mutation proof instead; it must survive a foreground handoff.
-      return { sourceId: seed.sourceId, bookId: seed.bookId, gateway, toc,
-        progress: snapshot.progress, chapter: snapshot.chapter, navigation, resumeOnly: snapshot.resumeOnly, requestedScalar: snapshot.requestedScalar,
-        catalogPending: true, isCurrent: valid };
-    }
-    if (seed.sourceId !== 'local') {
-      const remoteSeed = seed.remoteBookSeed;
-      if (coordinator === undefined || remoteSeed === undefined || remoteSeed.sourceId !== seed.sourceId ||
-        remoteSeed.bookId !== seed.bookId) return undefined;
-      // Even a transaction for another book may be reconciled by the normal
-      // entrance. Preparation neither recovers nor commits pending switches.
-      const pending = await backgroundRuntime.request('source.switch.pending.list');
-      if (!Array.isArray(pending.data['pending']) || pending.data['pending'].length > 0 || !isCurrent()) return undefined;
-      remoteSession = await coordinator.acquireBook(remoteSeed,
-        { isCurrent, canDispatch: isCurrent }, 'background');
-      if (!isCurrent()) return undefined;
-      // A prior foreground handoff is not this preparation's chapter. Avoid
-      // retaining another body through a nested session snapshot.
-      remoteSession = { ...remoteSession, preparedChapter: undefined };
-    }
-    // A catalog installed by acquireBook belongs to this new snapshot. Later
-    // installations must invalidate it even if an in-flight read finishes.
-    const valid = this.captureValidity(seed.sourceId, seed.bookId);
-    onAcquired();
-    const gateway = await ReadingSessionFlowGateway.open({ sourceId: seed.sourceId, bookId: seed.bookId,
-      remoteSession, remoteBookSeed: seed.remoteBookSeed, isCurrent,
-      resolveSourceSwitchTransactionId: (): Promise<string | undefined> => Promise.resolve(undefined),
-      onRemoteSessionReady: (): void => {} }, backgroundRuntime);
-    if (gateway === undefined || !isCurrent()) return undefined;
-    const toc = await gateway.loadToc(seed.bookId, isCurrent);
-    if (!isCurrent()) return undefined;
-    // Shelf rows can predate subsequent progress writes. Keep the authority
-    // read until their position projection carries a read-time validity proof.
-    const progress = await gateway.loadProgress(seed.bookId, isCurrent);
-    if (!isCurrent()) return undefined;
-    if (!valid() || preparationMetadataBytes(toc, progress, remoteSession) > PREPARATION_ITEM_BYTES) return undefined;
-    const chapterIndex = progress.kind === 'restored' ? progress.progress.chapterIndex :
-      toc.entries.find((entry): boolean => entry.navigable !== false &&
-        (remoteSession === undefined || remoteSession.entries.some((remote): boolean =>
-          remote.index === entry.index && remote.url.trim().length > 0)))?.index;
-    if (chapterIndex === undefined || !toc.entries.some((entry): boolean => entry.index === chapterIndex && entry.navigable !== false)) return undefined;
-    const restored = progress.kind === 'restored' ? progress.progress : undefined;
-    const positionContext: RemoteReadingPositionContext | undefined = restored?.bodyVersion !== undefined &&
-      restored.processingVersion !== undefined ?
-      { bodyVersion: restored.bodyVersion, processingVersion: restored.processingVersion,
-        anchors: [{ id: 'restored', offset: restored.chapterOffset }] } : undefined;
-    // Cache misses in a remote body can migrate durable positions during a
-    // network refill. Only normal reader entry may own that transaction.
-    const chapterGateway = remoteSession === undefined ? gateway : new ReadingSessionFlowGateway(
-      seed.sourceId, seed.bookId, { kind: 'remote', session: { ...remoteSession,
-        acquisitionMode: 'offline', hostRequirements: [], requiresContextRefresh: false } }, backgroundRuntime);
-    const chapter = await chapterGateway.loadChapter(seed.bookId, chapterIndex, isCurrent, false, positionContext);
-    if (!isCurrent() || !valid() || chapter.sourceCorrectionRequired === true ||
-      chapter.positionMigration?.status === 'committed') return undefined;
-    return { sourceId: seed.sourceId, bookId: seed.bookId, gateway, toc, progress, chapter,
-      isCurrent: valid };
+    if (seed.sourceId !== 'local' &&
+      (seed.remoteBookSeed?.sourceId !== seed.sourceId || seed.remoteBookSeed.bookId !== seed.bookId)) return undefined;
+    const cached = await readReadingEntrySnapshot(background, seed.sourceId, seed.bookId, undefined, current, undefined, 8192);
+    if (cached === undefined || cached.chapter.sourceCorrectionRequired === true || !current()) return undefined;
+    const mode = readingParagraphBoundaryMode(seed.sourceId, seed.bookKind);
+    const snapshot = await qualifyOrExtendReadingEntryWindow(background, cached, mode, current);
+    if (!current()) return undefined;
+    return { ...snapshot, sourceId: seed.sourceId, bookId: seed.bookId, gateway: cachedEntrySessionHint,
+      toc: { bookId: seed.bookId, entries: readingEntryToc(snapshot) }, catalogPending: true, isCurrent: valid };
   }
 
   private key(sourceId: string, bookId: string): string { return JSON.stringify([sourceId, bookId]); }
@@ -778,8 +689,7 @@ function preparationTextBytes(value: string | undefined): number { return value 
  * The pool never owns decoded/native image handles. Core/RPC transient response
  * allocation and the foreground reader's separate working set are not this pool.
  */
-function preparationMetadataBytes(toc: LocalReadingToc, progress: LocalReadingProgressState,
-  session: RemoteReadingSession | undefined): number {
+function preparationMetadataBytes(toc: LocalReadingToc, progress: LocalReadingProgressState): number {
   let bytes = 1024 + preparationTextBytes(toc.bookId);
   for (const entry of toc.entries) {
     bytes += 128 + preparationTextBytes(entry.title);
@@ -790,31 +700,12 @@ function preparationMetadataBytes(toc: LocalReadingToc, progress: LocalReadingPr
   }
   if (progress.kind === 'restored') bytes += preparationTextBytes(progress.progress.bodyVersion) +
     preparationTextBytes(progress.progress.processingVersion) + preparationTextBytes(progress.progress.locationRevision);
-  if (session === undefined) return bytes;
-  bytes += 1024 + preparationTextBytes(session.identity.sourceId) + preparationTextBytes(session.identity.bookId) +
-    preparationTextBytes(session.sourceVersion) + preparationTextBytes(session.catalogVersion) +
-    preparationTextBytes(session.contextVersion) + preparationTextBytes(session.detailUrl) + preparationTextBytes(session.tocUrl);
-  const book = session.book;
-  bytes += preparationTextBytes(book.title) + preparationTextBytes(book.author) + preparationTextBytes(book.coverUrl) +
-    preparationTextBytes(book.intro) + preparationTextBytes(book.kind) + preparationTextBytes(book.lastChapter);
-  if (book.authorIdentity !== undefined) {
-    const proof = book.authorIdentity;
-    bytes += 128 + preparationTextBytes(proof.sourceVersion) + preparationTextBytes(proof.field) +
-      preparationTextBytes(proof.raw) + preparationTextBytes(proof.label) + preparationTextBytes(proof.rule);
-  }
-  for (const variable of session.continuationVariables) bytes += 64 +
-    preparationTextBytes(variable.name) + preparationTextBytes(variable.value);
-  for (const entry of session.entries) {
-    bytes += 128 + preparationTextBytes(entry.title) + preparationTextBytes(entry.url);
-    for (const variable of entry.variables) bytes += 64 +
-      preparationTextBytes(variable.name) + preparationTextBytes(variable.value);
-  }
   return bytes;
 }
 
 function preparationSnapshotBytes(snapshot: ReadingEntrySnapshot): number {
   const chapter = snapshot.chapter;
-  let bytes = preparationMetadataBytes(snapshot.toc, snapshot.progress, snapshot.gateway.remoteSession()) + 512 +
+  let bytes = preparationMetadataBytes(snapshot.toc, snapshot.progress) + 512 +
     preparationTextBytes(chapter.sourceId) + preparationTextBytes(chapter.bookId) +
     preparationTextBytes(chapter.chapterTitle) + preparationTextBytes(chapter.chapterUrl) + preparationTextBytes(chapter.content) +
     preparationTextBytes(chapter.contentVersion) + preparationTextBytes(chapter.bodyVersion) + preparationTextBytes(chapter.processingVersion);

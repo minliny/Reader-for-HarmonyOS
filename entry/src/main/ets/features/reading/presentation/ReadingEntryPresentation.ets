@@ -143,8 +143,7 @@ export class ReadingEntryPresentation {
   offlineOperationActive: boolean = false;
   host: ReadingEntryHost | undefined;
   private presentedScopeId: number = -1;
-  private pendingRemoteDirectory: (() => void) | undefined;
-  private pendingLocalDirectory: (() => void) | undefined;
+  private pendingDirectory: { scope: number; run: () => void } | undefined;
   requestedChapterIndex: number | undefined;
   requestedMangaOfflineChapterId: string | undefined;
   mangaChapterRequestGeneration: number = 0;
@@ -667,8 +666,7 @@ export class ReadingEntryPresentation {
     this.scopeId = -1;
     this.presentedScopeId = -1;
     this.published = undefined;
-    this.pendingRemoteDirectory = undefined;
-    this.pendingLocalDirectory = undefined;
+    this.pendingDirectory = undefined;
   }
 
   prepareShelf(read: () => ReadingShelfPreparationScene, visibleBooks?: ShelfBook[]): void {
@@ -716,11 +714,7 @@ export class ReadingEntryPresentation {
     }
     if (!host.readerSessionReady(session, refreshDirectoryDisplay)) return;
     if (this.directoryCurrentChapterIndex >= 0) refreshNearEnd?.(this.directoryCurrentChapterIndex);
-    const projectDirectory = host.deferredDirectoryProjection();
-    if (this.presentedScopeId === this.scopeId) {
-      this.pendingRemoteDirectory = undefined;
-      projectDirectory?.();
-    } else this.pendingRemoteDirectory = projectDirectory;
+    this.scheduleDirectoryProjection(host);
   }
 
   installSession(owner: ReaderRuntimeOwner | undefined, session: RemoteReadingSession | undefined, bind: () => void,
@@ -820,10 +814,7 @@ export class ReadingEntryPresentation {
     if (book?.contentKind !== 'manga') return;
     const position = MangaBookPresentation.get(book.sourceId, book.bookId);
     if (book.mangaPosition === position) return;
-    this.book = { sourceId: book.sourceId, sourceName: book.sourceName, bookId: book.bookId,
-      title: book.title, author: book.author, kind: book.kind, contentKind: book.contentKind,
-      mangaPosition: position, coverUrl: book.coverUrl, displayCoverUrl: book.displayCoverUrl,
-      intro: book.intro, lastChapter: book.lastChapter };
+    this.book = { ...book, mangaPosition: position };
   }
 
   presentPreparedPage(chapterIndex: number, matchRequestedChapter: boolean, show: () => PreparedReaderOpening): void {
@@ -846,20 +837,24 @@ export class ReadingEntryPresentation {
     const scope = this.scopeId;
     const firstPresentation = this.presentedScopeId !== scope;
     this.presentedScopeId = scope;
-    const remote = this.pendingRemoteDirectory;
-    const local = this.pendingLocalDirectory;
-    this.pendingRemoteDirectory = undefined;
-    this.pendingLocalDirectory = undefined;
-    const fallback = firstPresentation && remote === undefined && local === undefined &&
+    const pending = this.pendingDirectory;
+    this.pendingDirectory = undefined;
+    const deferred = pending?.scope === scope ? pending.run : undefined;
+    const project = deferred ?? (firstPresentation &&
       (!this.bookmarkWriteEnabled || this.toc.some((entry: LocalReadingTocEntry): boolean => entry.bookmarks === undefined)) ?
-      resolveHost()?.deferredDirectoryProjection() : undefined;
-    if (remote === undefined && local === undefined && fallback === undefined) return;
-    afterOpening((): void => {
-      if (this.scopeId !== scope || !current()) return;
-      remote?.();
-      local?.();
-      fallback?.();
-    });
+      resolveHost()?.deferredDirectoryProjection() : undefined);
+    if (project === undefined) return;
+    afterOpening((): void => { if (this.scopeId === scope && current()) project(); });
+  }
+
+  private scheduleDirectoryProjection(host: ReadingEntryHost | undefined): void {
+    const project = host?.deferredDirectoryProjection();
+    if (this.presentedScopeId === this.scopeId) {
+      this.pendingDirectory = undefined;
+      project?.();
+    } else if (project !== undefined) {
+      this.pendingDirectory = { scope: this.scopeId, run: project };
+    }
   }
 
   applyDirectoryProjection(entries: LocalReadingTocEntry[], owner: ReaderRuntimeOwner | undefined): void {
@@ -878,13 +873,7 @@ export class ReadingEntryPresentation {
       this.catalogBusy = false;
       const host = owner === undefined ? undefined : this.currentHost(owner);
       host?.replaceDirectory(this.scopeId, entries);
-      const projectDirectory = host?.deferredDirectoryProjection();
-      // A persisted entry publishes its catalog after the first visible page.
-      // That reader-ready boundary has already passed; do not wait for another
-      // page or an explicit directory open to resolve canonical bookmarks.
-      if (this.presentedScopeId === this.scopeId) projectDirectory?.();
-      else if (book.sourceId === LOCAL_SOURCE_ID) this.pendingLocalDirectory = projectDirectory;
-      else this.pendingRemoteDirectory = projectDirectory;
+      this.scheduleDirectoryProjection(host);
       return;
     }
     if (entries.length !== this.toc.length) return;
@@ -894,15 +883,7 @@ export class ReadingEntryPresentation {
       if (titleProjection === undefined) {
         return;
       }
-      next.push({
-        index: entry.index,
-        title: titleProjection.title,
-        displayTitle: entry.displayTitle, isVip: entry.isVip, isPay: entry.isPay, contextTitle: entry.contextTitle,
-        level: entry.level,
-        navigable: entry.navigable,
-        downloadState: entry.downloadState,
-        bookmarks: entry.bookmarks,
-      });
+      next.push({ ...entry, title: titleProjection.title });
     }
     this.toc = next;
     if (owner !== undefined) this.currentHost(owner).replaceDirectory(this.scopeId, next);

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import {
   READER_CONTROL_REGULAR_DOCK_HEIGHT, sampleReaderControlMotionComposition,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
-import { ReaderPageSettlementTimeline } from '../../entry/src/main/ets/features/reading/application/ReaderPageSettlementTimeline.ts';
+import { ReaderPageSettlementTimeline } from '../../entry/src/main/ets/features/reading/application/ReadingPageTurnCoordinator.ts';
 import { buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch }
   from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
 import { readerSessionCapsuleColor } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionCapsuleModel.ts';

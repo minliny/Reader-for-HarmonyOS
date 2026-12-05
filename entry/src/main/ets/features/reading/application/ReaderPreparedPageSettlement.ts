@@ -1,5 +1,5 @@
 import type { LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
-import { observeReaderProgressOperation, reconcileReaderControlSelectionProgress } from './ReaderControlSelectionTransaction.ts';
+import { observeReaderProgressOperation, reconcileStoredReadingProgress } from './ReaderControlSelectionTransaction.ts';
 
 // A lost visual endpoint, slot receipt, or frame callback must leave a
 // bounded recovery route for both commit and rollback.
@@ -111,15 +111,15 @@ export class ReaderPreparedPageSettlement<TPrepared> {
 
   begin(prepared: TPrepared, lifecycle: number, generation: number): void {
     if (this.started) return;
-    if (this.host.canPresent(prepared) && this.host.current(prepared, lifecycle, generation)) {
-      this.started = true;
+    const canPresent = this.host.canPresent(prepared) && this.host.current(prepared, lifecycle, generation);
+    this.started = true;
+    if (canPresent) {
       this.finished = true;
       this.succeeded = true;
       void this.host.persistPresented(prepared, lifecycle);
       this.host.finish(generation, true);
       return;
     }
-    this.started = true;
     const operation = this.persist(prepared, lifecycle, generation).then((succeeded: boolean | undefined): void => {
       this.admit(prepared, lifecycle, generation, succeeded);
     });
@@ -170,15 +170,8 @@ export class ReaderPreparedPageSettlement<TPrepared> {
   private async reconcile(prepared: TPrepared, lifecycle: number, generation: number): Promise<boolean | undefined> {
     const gateway = this.host.gateway();
     const current = (): boolean => this.host.current(prepared, lifecycle, generation);
-    const result = await reconcileReaderControlSelectionProgress({ isCurrent: current,
-      runSerial: (operation: () => Promise<void>): Promise<void> => gateway.runProgressCommitSerial(operation),
-      readProgress: async (): Promise<LocalReadingProgress | undefined> => {
-        const state = await gateway.loadProgress(this.host.bookId(), current);
-        return state.kind === 'restored' ? state.progress : undefined;
-      },
-    });
-    const stored = result.progress;
-    if (!current() || result.kind !== 'verified' || stored === undefined || stored.bookId !== this.host.bookId()) return undefined;
+    const stored = await reconcileStoredReadingProgress(gateway, this.host.bookId(), current);
+    if (!current() || stored === undefined || stored.bookId !== this.host.bookId()) return undefined;
     if (sameTarget(stored, this.host.position(prepared))) {
       this.stored = stored;
       return true;

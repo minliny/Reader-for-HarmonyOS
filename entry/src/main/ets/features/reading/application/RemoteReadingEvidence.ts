@@ -1,4 +1,5 @@
-import type { RemoteReadingSession, RemoteReadingPreparedChapter } from '../../../common/reading/ReadingFlowTypes';
+import type { LocalReadingDownloadState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { RemoteReadingSession, RemoteReadingPreparedChapter, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 export type { RemoteReadingPreparedChapter } from '../../../common/reading/ReadingFlowTypes';
 import { mergeRemoteReadingVariables } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
@@ -30,11 +31,19 @@ export function canAppendRemoteReadingCatalog(previous: RemoteReadingSession, ne
     next.catalogVersion === undefined || next.contextVersion === undefined ||
     next.entries.length < previous.entries.length ||
     (previous.catalogVersion === next.catalogVersion && previous.entries.length !== next.entries.length)) return false;
+  return sameChapterRequests(previous, next);
+}
+
+export function sameRemoteReadingDirectory(previous: RemoteReadingSession, next: RemoteReadingSession): boolean {
+  return previous.entries.length === next.entries.length && sameChapterRequests(previous, next);
+}
+
+function sameChapterRequests(previous: RemoteReadingSession, next: RemoteReadingSession): boolean {
   for (let position = 0; position < previous.entries.length; position += 1) {
     const before = previous.entries[position], after = next.entries[position];
     if (before.index !== after.index || before.title !== after.title || before.url !== after.url) return false;
-    const oldVariables = mergeRemoteReadingVariables(previous.continuationVariables, before.variables);
-    const newVariables = mergeRemoteReadingVariables(next.continuationVariables, after.variables);
+    const oldVariables = mergeRemoteReadingVariables(previous.continuationVariables, before.variables ?? []);
+    const newVariables = mergeRemoteReadingVariables(next.continuationVariables, after.variables ?? []);
     if (oldVariables.length !== newVariables.length || oldVariables.some((value, index): boolean =>
       value.name !== newVariables[index].name || value.value !== newVariables[index].value)) return false;
   }
@@ -84,7 +93,27 @@ export function preparedRemoteChapterPositionMatches(prepared: RemoteReadingPrep
   return true;
 }
 
-/** Shallow immutable replacement retains every canonical session field. */
-export function copyRemoteReadingSession(session: RemoteReadingSession): RemoteReadingSession {
-  return { ...session };
+export function remoteReadingDirectoryRow(entry: RemoteReadingTocEntry, downloadState: LocalReadingDownloadState = 'unknown',
+  keepUnconfirmedNavigation: boolean = false): LocalReadingTocEntry {
+  const readable = entry.navigable !== false && entry.url.trim().length > 0;
+  return { index: entry.index, title: entry.title, displayTitle: entry.displayTitle, isVip: entry.isVip, isPay: entry.isPay,
+    contextTitle: entry.contextTitle, ...(entry.level === undefined ? {} : { level: entry.level }), downloadState,
+    ...(keepUnconfirmedNavigation && entry.navigable === undefined && readable ? {} : { navigable: readable }) };
+}
+
+/** Availability reads only publish their download fact, preserving the live catalog and bookmarks. */
+export function mergeReadingDownloadStates(directory: LocalReadingTocEntry[],
+  projected: LocalReadingTocEntry[]): LocalReadingTocEntry[] {
+  const states = new Map<number, LocalReadingDownloadState>();
+  for (const entry of projected) {
+    if (entry.downloadState !== undefined) states.set(entry.index, entry.downloadState);
+  }
+  let merged: LocalReadingTocEntry[] | undefined;
+  for (let position = 0; position < directory.length; position += 1) {
+    const entry = directory[position], downloadState = states.get(entry.index);
+    if (downloadState === undefined || downloadState === entry.downloadState) continue;
+    merged ??= directory.slice();
+    merged[position] = { ...entry, downloadState };
+  }
+  return merged ?? directory;
 }

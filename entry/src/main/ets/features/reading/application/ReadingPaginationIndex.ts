@@ -184,10 +184,8 @@ export class ReadingPaginationPrefix {
   }
 
   observationForPageStart(startScalar: number): ReadingPaginationPrefixObservation | undefined {
-    validateAnchor(startScalar);
-    const index = this.pageIndexAtOrBefore(startScalar);
-    return index >= 0 && this.observations[index].startScalar === startScalar ?
-      copyPrefixObservation(this.observations[index]) : undefined;
+    const index = this.exactPageStartIndex(startScalar);
+    return index < 0 ? undefined : copyPrefixObservation(this.observations[index]);
   }
 
   /**
@@ -220,24 +218,18 @@ export class ReadingPaginationPrefix {
 
   /** Exact request anchor that originally produced the page before `start`. */
   previousRequestForPageStart(startScalar: number): number | undefined {
-    validateAnchor(startScalar);
-    const index = this.pageIndexAtOrBefore(startScalar);
-    return index > 0 && this.observations[index].startScalar === startScalar ?
-      this.observations[index - 1].requestScalar : undefined;
+    const index = this.exactPageStartIndex(startScalar);
+    return index > 0 ? this.observations[index - 1].requestScalar : undefined;
   }
 
   /** Exact original request for the known page following `start`. */
   nextRequestForPageStart(startScalar: number): number | undefined {
-    validateAnchor(startScalar);
-    const index = this.pageIndexAtOrBefore(startScalar);
-    return index >= 0 && index + 1 < this.observations.length &&
-      this.observations[index].startScalar === startScalar ?
-      this.observations[index + 1].requestScalar : undefined;
+    const index = this.exactPageStartIndex(startScalar);
+    return index >= 0 ? this.observations[index + 1]?.requestScalar : undefined;
   }
 
   /** Whether this continuous measured prefix already contains `anchor`. */
   containsAnchor(anchorScalar: number): boolean {
-    validateAnchor(anchorScalar);
     const index = this.pageIndexAtOrBefore(anchorScalar);
     return index >= 0 && anchorScalar < this.observations[index].endScalarExclusive;
   }
@@ -248,7 +240,6 @@ export class ReadingPaginationPrefix {
    * history. The first measured page intentionally has no predecessor here.
    */
   previousRequestForAnchor(anchorScalar: number): number | undefined {
-    validateAnchor(anchorScalar);
     const index = this.pageIndexAtOrBefore(anchorScalar);
     return index > 0 && anchorScalar < this.observations[index].endScalarExclusive ?
       this.observations[index - 1].requestScalar : undefined;
@@ -257,14 +248,13 @@ export class ReadingPaginationPrefix {
   /** Local array offset, not a chapter-wide ordinal unless canonical. */
   pageIndexAtOrBefore(anchorScalar: number): number {
     validateAnchor(anchorScalar);
-    let low = 0;
-    let high = this.observations.length;
-    while (low < high) {
-      const mid = Math.floor((low + high) / 2);
-      if (this.observations[mid].startScalar <= anchorScalar) low = mid + 1;
-      else high = mid;
-    }
-    return low - 1;
+    return indexAtOrBefore(this.observations.length, anchorScalar,
+      (index: number): number => this.observations[index].startScalar);
+  }
+
+  private exactPageStartIndex(startScalar: number): number {
+    const index = this.pageIndexAtOrBefore(startScalar);
+    return index >= 0 && this.observations[index].startScalar === startScalar ? index : -1;
   }
 
   pageStartScalars(): number[] {
@@ -285,20 +275,12 @@ export type ReadingPreviousPageLookup =
   | { readonly kind: 'manifestRequired'; readonly key: ReadingPaginationKey }
   | { readonly kind: 'bookStart' };
 
-class StoredReadingPaginationChapter {
-  key: ReadingPaginationKey;
-  contentScalarLength: number;
-  pageStartScalars: number[];
-
-  constructor(chapter: ReadingPaginationChapter) {
-    this.key = copyKey(chapter.key);
-    this.contentScalarLength = chapter.contentScalarLength;
-    this.pageStartScalars = chapter.pageStartScalars.slice();
-  }
+function chapterLayoutKey(key: ReadingPaginationKey): string {
+  return JSON.stringify([key.sourceId, key.bookId, key.chapterIndex, key.layoutSignature]);
 }
 
 export class ReadingPaginationIndex {
-  private readonly chapters: StoredReadingPaginationChapter[] = [];
+  private readonly chapters = new Map<string, ReadingPaginationChapter>();
   private activeMeasurementGeneration: number = 0;
   private activeMeasurementSelection: number = -1;
 
@@ -334,12 +316,8 @@ export class ReadingPaginationIndex {
    */
   recordChapter(chapter: ReadingPaginationChapter): void {
     validateChapter(chapter);
-    for (let index = this.chapters.length - 1; index >= 0; index -= 1) {
-      if (sameChapterLayout(this.chapters[index].key, chapter.key)) {
-        this.chapters.splice(index, 1);
-      }
-    }
-    this.chapters.push(new StoredReadingPaginationChapter(chapter));
+    this.chapters.set(chapterLayoutKey(chapter.key), { key: copyKey(chapter.key),
+      contentScalarLength: chapter.contentScalarLength, pageStartScalars: chapter.pageStartScalars.slice() });
   }
 
   has(key: ReadingPaginationKey): boolean {
@@ -419,13 +397,7 @@ export class ReadingPaginationIndex {
   /** Invalidates one exact layout-and-content manifest. */
   invalidate(key: ReadingPaginationKey): boolean {
     validateKey(key);
-    for (let index = this.chapters.length - 1; index >= 0; index -= 1) {
-      if (sameKey(this.chapters[index].key, key)) {
-        this.chapters.splice(index, 1);
-        return true;
-      }
-    }
-    return false;
+    return this.findStored(key) !== undefined && this.chapters.delete(chapterLayoutKey(key));
   }
 
   /** Invalidates all versions and layouts of one chapter. */
@@ -467,23 +439,19 @@ export class ReadingPaginationIndex {
   }
 
   clear(): void {
-    this.chapters.length = 0;
+    this.chapters.clear();
   }
 
-  private findStored(key: ReadingPaginationKey): StoredReadingPaginationChapter | undefined {
-    for (const chapter of this.chapters) {
-      if (sameKey(chapter.key, key)) {
-        return chapter;
-      }
-    }
-    return undefined;
+  private findStored(key: ReadingPaginationKey): ReadingPaginationChapter | undefined {
+    const chapter = this.chapters.get(chapterLayoutKey(key));
+    return chapter?.key.contentVersion === key.contentVersion ? chapter : undefined;
   }
 
   private removeMatching(predicate: (key: ReadingPaginationKey) => boolean): number {
     let removed = 0;
-    for (let index = this.chapters.length - 1; index >= 0; index -= 1) {
-      if (predicate(this.chapters[index].key)) {
-        this.chapters.splice(index, 1);
+    for (const [key, chapter] of this.chapters) {
+      if (predicate(chapter.key)) {
+        this.chapters.delete(key);
         removed += 1;
       }
     }
@@ -491,7 +459,7 @@ export class ReadingPaginationIndex {
   }
 }
 
-function pageAt(chapter: StoredReadingPaginationChapter, pageIndex: number): ReadingIndexedPage {
+function pageAt(chapter: ReadingPaginationChapter, pageIndex: number): ReadingIndexedPage {
   const nextPageIndex = pageIndex + 1;
   return {
     key: copyKey(chapter.key),
@@ -503,19 +471,18 @@ function pageAt(chapter: StoredReadingPaginationChapter, pageIndex: number): Rea
 }
 
 function containingPageIndex(pageStarts: number[], anchorScalar: number): number {
+  return Math.max(0, indexAtOrBefore(pageStarts.length, anchorScalar, (index: number): number => pageStarts[index]));
+}
+
+function indexAtOrBefore(length: number, anchor: number, pageStart: (index: number) => number): number {
   let low = 0;
-  let high = pageStarts.length - 1;
-  let containing = 0;
-  while (low <= high) {
+  let high = length;
+  while (low < high) {
     const middle = Math.floor((low + high) / 2);
-    if (pageStarts[middle] <= anchorScalar) {
-      containing = middle;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
+    if (pageStart(middle) <= anchor) low = middle + 1;
+    else high = middle;
   }
-  return containing;
+  return low - 1;
 }
 
 function validateChapter(chapter: ReadingPaginationChapter): void {

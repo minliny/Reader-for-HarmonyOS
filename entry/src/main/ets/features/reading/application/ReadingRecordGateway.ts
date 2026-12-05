@@ -6,12 +6,42 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
 import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
-import { ReadingRecordIntent, ReadingRecordRecoveryError, type ReadingRecord, type ReadingRecordReceipt, type ReadingRecordRecoveryState } from './ReaderReadingRecordState';
+
+export type ReadingRecord = { deviceId: string; bookName: string; readTime: number; lastRead: number };
+type ReadingRecordReceipt = { operationId: string; sequence: number; deviceId: string; bookName: string;
+  author: string; elapsedMillis: number; readAt: number; record: ReadingRecord };
+/** Fixed UI-accepted delta. Native identity is assigned once, after the current
+ * Core watermark is observed; it is never reassigned after native dispatch. */
+export class ReadingRecordIntent {
+  readonly acceptanceId: string;
+  readonly bookName: string;
+  readonly elapsedMillis: number;
+  readonly readAt: number;
+  operationId: string | undefined = undefined;
+  sequence: number | undefined = undefined;
+  deviceId: string | undefined = undefined;
+  constructor(acceptanceId: string, bookName: string, elapsedMillis: number, readAt: number) {
+    this.acceptanceId = acceptanceId; this.bookName = bookName;
+    this.elapsedMillis = elapsedMillis; this.readAt = readAt;
+  }
+}
+class ReadingRecordRecoveryError extends Error {
+  readonly kind: 'pending' | 'blocked';
+  readonly diagnostic: string;
+  constructor(kind: 'pending' | 'blocked', message: string, diagnostic: string = '') {
+    super(message); this.kind = kind; this.diagnostic = diagnostic;
+  }
+}
+
+/** Diagnostics distinguish memory handoff, durable staging and actual Core
+ * confirmation. None of these states requires a modal user decision. */
+type ReadingRecordRecoveryState = {
+  pendingBooks: number; pendingMillis: number; memoryOnlyBooks: number;
+  durable: boolean; recovering: boolean; lastError: string; lastConfirmedReadAt: number;
+};
 
 const READING_RECORD_PREFERENCES_NAME = 'reader_read_record_host_v1';
 const READING_RECORD_DEVICE_ID_KEY = 'device-id';
-
-export type { ReadingRecord } from './ReaderReadingRecordState';
 
 const READING_RECORD_JOURNAL_KEY = 'delta-journal-v1';
 const READING_RECORD_OUTBOX_KEY = 'delta-outbox-v2';
@@ -42,7 +72,7 @@ export class ReadingRecordGateway {
   private store: preferences.Preferences | undefined = undefined;
   private deviceIdTask: Promise<string> | undefined = undefined;
   private static readonly shared: ReadingRecordProcessState = new ReadingRecordProcessState();
-  private outboxLane: Promise<void> = Promise.resolve();
+  private readonly outboxLane: AsyncSerialLane = new AsyncSerialLane();
   private outboxLoaded: boolean = false;
   private pendingV1NeedsClear: boolean = false;
   private outboxActive: ReadingRecordIntent | undefined;
@@ -216,11 +246,7 @@ export class ReadingRecordGateway {
         const store = await this.ensureStore();
         const journal = await this.readJournal(store);
         if (journal?.phase === 'confirmed' && journal.acceptanceId === acceptanceId) {
-          await this.serializedStore(async (): Promise<void> => {
-            this.assertCurrent();
-            await store.put(READING_RECORD_JOURNAL_KEY, '');
-            await store.flush();
-          });
+          await this.clearJournal(store);
         }
       } catch (error) {
         try {
@@ -234,7 +260,7 @@ export class ReadingRecordGateway {
   private stagePending(): Promise<void> { return this.mutateOutbox((): void => this.admitInbox()); }
 
   private mutateOutbox(mutation: () => void): Promise<void> {
-    const work = this.outboxLane.then(async (): Promise<void> => {
+    return this.outboxLane.enqueue(async (): Promise<void> => {
       let stage = 'outbox.owner';
       try {
         this.assertCurrent();
@@ -265,8 +291,6 @@ export class ReadingRecordGateway {
         this.dirty = false;
       } catch (error) { throw this.diagnosticError(stage, error); }
     });
-    this.outboxLane = work.then((): void => {}, (): void => {});
-    return work;
   }
 
   private admitInbox(): void {
@@ -308,14 +332,7 @@ export class ReadingRecordGateway {
           const seenIds = new Set<string>(restored.map((item) => item.acceptanceId));
           for (const entry of parsedPending) {
             const slot = entry as LegacyPendingSlot;
-            if (typeof slot?.acceptanceId !== 'string' || slot.acceptanceId.length === 0 ||
-              slot.acceptanceId.length > 256 || typeof slot.bookName !== 'string' ||
-              slot.bookName.trim().length === 0 || this.utf8Bytes(slot.bookName) > 4096 ||
-              !Number.isSafeInteger(slot.elapsedMillis) || slot.elapsedMillis <= 0 ||
-              !Number.isSafeInteger(slot.readAt) || slot.readAt < 0 ||
-              seenIds.has(slot.acceptanceId)) {
-              continue;
-            }
+            if (slot === null || typeof slot !== 'object' || !this.validDuration(slot) || seenIds.has(slot.acceptanceId)) continue;
             seenIds.add(slot.acceptanceId);
             restored.push(new ReadingRecordIntent(slot.acceptanceId, slot.bookName, slot.elapsedMillis, slot.readAt));
           }
@@ -359,11 +376,14 @@ export class ReadingRecordGateway {
     ReadingRecordGateway.shared.retiredMemory = [];
   }
 
+  private validDuration(intent: LegacyPendingSlot): boolean {
+    return typeof intent.acceptanceId === 'string' && intent.acceptanceId.length > 0 && intent.acceptanceId.length <= 256 &&
+      typeof intent.bookName === 'string' && intent.bookName.trim().length > 0 && this.utf8Bytes(intent.bookName) <= 4096 &&
+      Number.isSafeInteger(intent.elapsedMillis) && intent.elapsedMillis > 0 && Number.isSafeInteger(intent.readAt) && intent.readAt >= 0;
+  }
+
   private checkUnassignedIntent(intent: ReadingRecordIntent): void {
-    if (typeof intent.acceptanceId !== 'string' || intent.acceptanceId.length === 0 || intent.acceptanceId.length > 256 ||
-      typeof intent.bookName !== 'string' || intent.bookName.trim().length === 0 || this.utf8Bytes(intent.bookName) > 4096 ||
-      !Number.isSafeInteger(intent.elapsedMillis) || intent.elapsedMillis <= 0 || !Number.isSafeInteger(intent.readAt) || intent.readAt < 0 ||
-      intent.operationId !== undefined || intent.sequence !== undefined || intent.deviceId !== undefined)
+    if (!this.validDuration(intent) || intent.operationId !== undefined || intent.sequence !== undefined || intent.deviceId !== undefined)
       throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存身份无效，未覆盖原记录。');
   }
 
@@ -434,7 +454,6 @@ export class ReadingRecordGateway {
           } else if ((head?.sequence ?? 0) !== journal.sequence - 1) {
             throw new ReadingRecordRecoveryError('blocked', '阅读时长水位与原流水不连续，无法安全继续。待核对记录已保留。');
           }
-          await this.writeJournal(store, journal);
           return await this.settleJournal(store, journal);
         }
         const watermark = head?.sequence ?? 0;
@@ -446,9 +465,7 @@ export class ReadingRecordGateway {
         journal = { phase: 'pending', acceptanceId: intent.acceptanceId, deviceId, bookName: intent.bookName,
           elapsedMillis: intent.elapsedMillis, readAt: intent.readAt, operationId: `${deviceId}/${sequence}`, sequence };
         intent.operationId = journal.operationId; intent.sequence = sequence; intent.deviceId = deviceId;
-        // Persist this exact value before any Core mutation. A lost local flush
-        // does not permit a second native identity or a different pending value.
-        await this.writeJournal(store, journal);
+        // The settle path flushes this exact identity before any Core mutation.
         return await this.settleJournal(store, journal);
       } catch (error) {
         throw this.diagnosticError(stage, error);
@@ -475,11 +492,7 @@ export class ReadingRecordGateway {
           try {
             hilog.warn(0x5244, 'Reader', 'Reading duration confirmed journal ahead of restored Core watermark; clearing stale journal');
           } catch (_logError) { /* hilog failure must not block recovery */ }
-          await this.serializedStore(async (): Promise<void> => {
-            this.assertCurrent();
-            await store.put(READING_RECORD_JOURNAL_KEY, '');
-            await store.flush();
-          });
+          await this.clearJournal(store);
           if (journal.receipt !== undefined) return journal.receipt.record;
           throw new ReadingRecordRecoveryError('blocked', '已确认时长缺少精确回执，已停止覆盖。');
         }
@@ -554,12 +567,16 @@ export class ReadingRecordGateway {
     try {
       hilog.warn(0x5244, 'Reader', 'Clearing invalid reading duration journal: %{public}s', reason);
     } catch (_logError) { /* hilog failure must not block recovery */ }
-    await this.serializedStore(async (): Promise<void> => {
+    await this.clearJournal(store);
+    return undefined;
+  }
+
+  private clearJournal(store: preferences.Preferences): Promise<void> {
+    return this.serializedStore(async (): Promise<void> => {
       this.assertCurrent();
       await store.put(READING_RECORD_JOURNAL_KEY, '');
       await store.flush();
     });
-    return undefined;
   }
 
   private async readJournal(store: preferences.Preferences): Promise<ReadingRecordJournal | undefined> {
@@ -579,10 +596,9 @@ export class ReadingRecordGateway {
       return this.clearInvalidJournal(store, 'non_object');
     }
     const value = parsed as ReadingRecordJournal;
-    if ((value.phase !== 'pending' && value.phase !== 'confirmed') || typeof value.acceptanceId !== 'string' || value.acceptanceId.length === 0 || value.acceptanceId.length > 256 ||
-      typeof value.deviceId !== 'string' || value.deviceId.length === 0 || value.deviceId.length > 128 || typeof value.bookName !== 'string' || value.bookName.trim().length === 0 || this.utf8Bytes(value.bookName) > 4096 ||
-      !Number.isSafeInteger(value.sequence) || value.sequence <= 0 || value.operationId !== `${value.deviceId}/${value.sequence}` ||
-      !Number.isSafeInteger(value.elapsedMillis) || value.elapsedMillis <= 0 || !Number.isSafeInteger(value.readAt) || value.readAt < 0) {
+    if ((value.phase !== 'pending' && value.phase !== 'confirmed') || !this.validDuration(value) ||
+      typeof value.deviceId !== 'string' || value.deviceId.length === 0 || value.deviceId.length > 128 ||
+      !Number.isSafeInteger(value.sequence) || value.sequence <= 0 || value.operationId !== `${value.deviceId}/${value.sequence}`) {
       return this.clearInvalidJournal(store, 'schema_invalid');
     }
     if (value.phase === 'confirmed') {

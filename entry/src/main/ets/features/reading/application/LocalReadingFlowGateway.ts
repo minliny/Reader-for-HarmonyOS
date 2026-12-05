@@ -6,7 +6,8 @@ import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { appendExpectedPositionVersions, decodeRemotePositionScope, encodeRemotePositionScope, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import { readCacheBookStatus, readingLocationLayoutError, readingLocationLayoutParams, readingLocationReflow, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import { ReadingPositionGateway } from './ReadingPositionGateway';
+import { readCacheBookStatus, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import {
   LOCAL_SOURCE_ID,
   type LocalReadingAnchor,
@@ -62,19 +63,14 @@ type LocalReadingRequestGuard = () => boolean;
  * fields that the pages do not need.
  */
 export class LocalReadingFlowGateway {
-  /**
-   * Progress is current-book, last-write-wins state in Core. The atomic Core
-   * update owns resolve plus persistence; this instance tail only preserves
-   * the ordering of writes within one active reading session.
-   */
-  // Serialization belongs to this reading session. A slow commit from a
-  // closed book must never hold the next session behind a process-global tail.
-  private progressCommitTail: Promise<void> = Promise.resolve();
   private readonly runtimeOwner: ReadingGatewayRuntime;
-
+  private readonly position: ReadingPositionGateway;
   private bookmarkIntents?: BookmarkOperationIntentStore;
+
   constructor(runtimeOwner: ReadingGatewayRuntime, bookmarkIntents?: BookmarkOperationIntentStore) {
-    this.runtimeOwner = runtimeOwner; this.bookmarkIntents = bookmarkIntents;
+    this.runtimeOwner = runtimeOwner;
+    this.position = new ReadingPositionGateway(runtimeOwner);
+    this.bookmarkIntents = bookmarkIntents;
   }
 
   /** Read-only entry construction may precede the presentation. The production
@@ -554,213 +550,23 @@ export class LocalReadingFlowGateway {
 
   async loadProgress(bookId: string, isCurrent?: LocalReadingRequestGuard): Promise<LocalReadingProgressState> {
     this.assertNonBlankString(bookId, 'bookId');
-    const result = await this.runtimeOwner.request('reading.progress.get', {
-      bookId,
-      sourceId: LOCAL_SOURCE_ID,
-    }, this.requestOptions(isCurrent));
-    const found = result.data['found'];
-    if (typeof found !== 'boolean') {
-      throw new Error('reading.progress.get returned invalid found');
-    }
-    const rawProgress = result.data['progress'];
-    const progressRevision = this.optionalString(result.data, 'progressRevision', 'reading.progress.get');
-    if (this.runtimeOwner.supportsCoreCapability?.('reading.progress.compareAndSet.v1') === true && !progressRevision)
-      throw new Error('READING_PROGRESS_REVISION_MISSING');
-    if (!found) {
-      if (rawProgress !== null) {
-        throw new Error('reading.progress.get returned progress for a missing row');
-      }
-      return { kind: 'missing', ...(progressRevision === undefined ? {} : { progressRevision }) };
-    }
-    return {
-      kind: 'restored',
-      ...(progressRevision === undefined ? {} : { progressRevision }),
-      progress: { ...this.decodeProgress(rawProgress, bookId, 'reading.progress.get'),
-        ...(progressRevision === undefined ? {} : { progressRevision }) },
-    };
+    return this.position.read({ sourceId: LOCAL_SOURCE_ID, bookId }, isCurrent);
   }
 
-  /**
-   * Converts a measured, local Unicode-scalar anchor into the Core-owned
-   * canonical location. This command is pure; persistence remains an explicit
-   * subsequent `reading.progress.update` user intent.
-   */
-  async resolveLocation(
-    bookId: string,
-    chapterTitle: string | undefined,
-    anchor: LocalReadingAnchor,
-    layout: LocalReadingLayout,
-    isCurrent?: LocalReadingRequestGuard,
-  ): Promise<LocalReadingResolvedLocation> {
+  async resolveLocation(bookId: string, chapterTitle: string | undefined, anchor: LocalReadingAnchor,
+    layout: LocalReadingLayout, isCurrent?: LocalReadingRequestGuard): Promise<LocalReadingResolvedLocation> {
     this.assertNonBlankString(bookId, 'bookId');
-    if (chapterTitle !== undefined && typeof chapterTitle !== 'string') {
-      throw new Error('chapterTitle must be a string when provided');
-    }
-    this.assertChapterIndex(anchor.chapterIndex, 'chapterIndex');
-    this.assertNonNegativeInteger(anchor.chapterOffset, 'chapterOffset');
-    this.assertProgress(anchor.chapterProgress, 'chapterProgress');
-    this.assertLayout(layout);
-
-    const params: JsonObject = {
-      sourceId: LOCAL_SOURCE_ID,
-      bookId,
-      chapterIndex: anchor.chapterIndex,
-      anchor: {
-        chapterOffset: anchor.chapterOffset,
-        chapterProgress: anchor.chapterProgress,
-      },
-      layout: readingLocationLayoutParams(layout),
-    };
-    // Core treats this display-only diagnostic as optional. A materialized
-    // EPUB chapter may validly have no title; emitting an empty title used to
-    // reject the otherwise usable reader position and leave the surface blank.
-    if (chapterTitle !== undefined && chapterTitle.length > 0) {
-      params['chapterTitle'] = chapterTitle;
-    }
-    const result = await this.runtimeOwner.request(
-      'reader.location.resolve',
-      params,
-      this.requestOptions(isCurrent),
-    );
-    if (result.data['resolved'] !== true) {
-      throw new Error('reader.location.resolve did not confirm resolution');
-    }
-    const canonical = this.requireObject(result.data['canonicalLocation'], 'reader.location.resolve canonicalLocation');
-    const resolvedBookId = this.requireString(canonical, 'bookId', 'reader.location.resolve canonicalLocation');
-    if (resolvedBookId !== bookId) {
-      throw new Error('reader.location.resolve returned a mismatched bookId');
-    }
-    const resolvedChapterIndex = this.requireChapterIndex(
-      canonical,
-      'chapterIndex',
-      'reader.location.resolve canonicalLocation',
-    );
-    if (resolvedChapterIndex !== anchor.chapterIndex) {
-      throw new Error('reader.location.resolve returned a mismatched chapterIndex');
-    }
-    const resolvedOffset = this.requireNonNegativeInteger(
-      canonical,
-      'chapterOffset',
-      'reader.location.resolve canonicalLocation',
-    );
-    if (resolvedOffset !== anchor.chapterOffset) {
-      throw new Error('reader.location.resolve returned a mismatched chapterOffset');
-    }
-    const resolvedProgress = this.requireProgress(
-      canonical,
-      'chapterProgress',
-      'reader.location.resolve canonicalLocation',
-    );
-    // Core owns the canonical location. Keep the layout-independent chapter
-    // index and Unicode-scalar offset exact, but consume Core's bounded
-    // progress fallback: an f64 JSON round trip may legitimately move its
-    // final decimal digit even when the primary anchor is unchanged.
-    const reflow = this.requireOffsetAnchorReflow(result.data['reflow']);
-    return {
-      bookId,
-      chapterIndex: resolvedChapterIndex,
-      chapterOffset: resolvedOffset,
-      chapterProgress: resolvedProgress,
-      locationRevision: this.requireString(canonical, 'locationRevision', 'reader.location.resolve canonicalLocation'),
-      resolverVersion: this.requireString(result.data, 'resolverVersion', 'reader.location.resolve'),
-      reflow,
-    };
+    return this.position.resolve({ sourceId: LOCAL_SOURCE_ID, bookId }, chapterTitle, anchor, layout, isCurrent);
   }
 
-  async updateProgress(
-    bookId: string,
-    update: LocalReadingProgressUpdate,
-    isCurrent?: LocalReadingRequestGuard,
-    resolution?: LocalReadingAtomicResolution,
-    dispatch?: BookRequestOptions,
-  ): Promise<LocalReadingProgress> {
+  async updateProgress(bookId: string, update: LocalReadingProgressUpdate, isCurrent?: LocalReadingRequestGuard,
+    resolution?: LocalReadingAtomicResolution, dispatch?: BookRequestOptions): Promise<LocalReadingProgress> {
     this.assertNonBlankString(bookId, 'bookId');
-    this.assertChapterIndex(update.chapterIndex, 'chapterIndex');
-    this.assertNonNegativeInteger(update.chapterOffset, 'chapterOffset');
-    this.assertProgress(update.chapterProgress, 'chapterProgress');
-    if (update.locationRevision !== undefined) {
-      this.assertNonBlankString(update.locationRevision, 'locationRevision');
-    }
-    if (resolution !== undefined) {
-      this.assertChapterIndex(resolution.anchor.chapterIndex, 'resolution.anchor.chapterIndex');
-      this.assertNonNegativeInteger(resolution.anchor.chapterOffset, 'resolution.anchor.chapterOffset');
-      this.assertProgress(resolution.anchor.chapterProgress, 'resolution.anchor.chapterProgress');
-      this.assertLayout(resolution.layout);
-      if (resolution.anchor.chapterIndex !== update.chapterIndex ||
-        resolution.anchor.chapterOffset !== update.chapterOffset ||
-        resolution.anchor.chapterProgress !== update.chapterProgress) {
-        throw new Error('atomic progress resolution must match the progress update anchor');
-      }
-    }
-
-    const params: JsonObject = {
-      bookId,
-      sourceId: LOCAL_SOURCE_ID,
-      chapterIndex: update.chapterIndex,
-      chapterOffset: update.chapterOffset,
-      chapterProgress: update.chapterProgress,
-    };
-    if (update.deviceId !== undefined) {
-      this.assertNonBlankString(update.deviceId, 'deviceId');
-      params['deviceId'] = update.deviceId;
-    }
-    if (update.directoryTargetProof !== undefined) params['directoryTargetProof'] = encodeReaderDirectoryTargetProof(update.directoryTargetProof);
-    appendExpectedPositionVersions(params, update.expectedBodyVersion ?? resolution?.anchor.bodyVersion,
-      update.expectedProcessingVersion ?? resolution?.anchor.processingVersion);
-    if (update.expectedProgressRevision !== undefined) {
-      this.assertNonBlankString(update.expectedProgressRevision, 'expectedProgressRevision');
-      params['expectedProgressRevision'] = update.expectedProgressRevision;
-    }
-    if (update.locationRevision !== undefined) {
-      params['locationRevision'] = update.locationRevision;
-    }
-    if (resolution !== undefined) {
-      params['anchor'] = {
-        chapterOffset: resolution.anchor.chapterOffset,
-        chapterProgress: resolution.anchor.chapterProgress,
-      };
-      params['layout'] = readingLocationLayoutParams(resolution.layout);
-      if (resolution.chapterTitle !== undefined && resolution.chapterTitle.length > 0) {
-        params['chapterTitle'] = resolution.chapterTitle;
-      }
-    }
-    const result = await this.runtimeOwner.request(
-      'reading.progress.update',
-      params,
-      { ...this.requestOptions(isCurrent), ...dispatch, canDispatch: dispatch?.canDispatch ?? isCurrent },
-    );
-    if (result.data['stored'] !== true) {
-      throw new Error('reading.progress.update did not confirm storage');
-    }
-    const stored = this.decodeProgress(result.data, bookId, 'reading.progress.update');
-    if (resolution !== undefined && stored.locationRevision === undefined) {
-      throw new Error('reading.progress.update did not resolve a canonical location');
-    }
-    // Core storage may retain a newer current row under its timestamp LWW
-    // policy. `stored: true` confirms command handling, not that this caller's
-    // anchor won; never let the page treat a different retained chapter/offset
-    // as its own successful first-page commit.
-    if ((params['expectedBodyVersion'] !== undefined && stored.bodyVersion !== params['expectedBodyVersion']) ||
-      (params['expectedProcessingVersion'] !== undefined && stored.processingVersion !== params['expectedProcessingVersion']) ||
-      stored.chapterIndex !== update.chapterIndex || stored.chapterOffset !== update.chapterOffset ||
-      (update.locationRevision !== undefined && stored.locationRevision !== update.locationRevision)) {
-      throw new Error('reading.progress.update retained a different current progress row');
-    }
-    return stored;
+    return this.position.write({ sourceId: LOCAL_SOURCE_ID, bookId }, update, isCurrent, resolution, dispatch);
   }
 
-  async runProgressCommitSerial(operation: () => Promise<void>): Promise<void> {
-    const predecessor = this.progressCommitTail;
-    let release: () => void = (): void => {};
-    this.progressCommitTail = new Promise<void>((resolve: () => void): void => {
-      release = resolve;
-    });
-    try {
-      await predecessor;
-      await operation();
-    } finally {
-      release();
-    }
+  runProgressCommitSerial(operation: () => Promise<void>): Promise<void> {
+    return this.position.runSerial(operation);
   }
 
   private requestOptions(isCurrent: LocalReadingRequestGuard | undefined): RequestOptions {
@@ -769,28 +575,6 @@ export class LocalReadingFlowGateway {
     }
     return {
       shouldCancel: (): boolean => !isCurrent(),
-    };
-  }
-
-  private decodeProgress(value: unknown, expectedBookId: string, command: string): LocalReadingProgress {
-    const progress = this.requireObject(value, `${command} progress`);
-    this.assertLocalSource(progress, command);
-    this.assertMatchingBookId(progress, expectedBookId, command);
-    const bodyVersion = this.optionalString(progress, 'bodyVersion', command);
-    const processingVersion = this.optionalString(progress, 'processingVersion', command);
-    appendExpectedPositionVersions({}, bodyVersion, processingVersion);
-    const locationRevision = this.optionalString(progress, 'locationRevision', command);
-    const progressRevision = this.optionalString(progress, 'progressRevision', command);
-    return {
-      bookId: expectedBookId,
-      chapterIndex: this.requireChapterIndex(progress, 'chapterIndex', command),
-      chapterOffset: this.requireNonNegativeInteger(progress, 'chapterOffset', command),
-      chapterProgress: this.requireProgress(progress, 'chapterProgress', command),
-      updatedAt: this.requireNonNegativeInteger(progress, 'updatedAt', command),
-      ...(locationRevision === undefined ? {} : { locationRevision }),
-      ...(progressRevision === undefined ? {} : { progressRevision }),
-      ...(bodyVersion === undefined ? {} : { bodyVersion }),
-      ...(processingVersion === undefined ? {} : { processingVersion }),
     };
   }
 
@@ -848,14 +632,6 @@ export class LocalReadingFlowGateway {
     return candidate;
   }
 
-  private requireProgress(value: JsonObject, key: string, context: string): number {
-    const candidate = value[key];
-    if (typeof candidate !== 'number' || !Number.isFinite(candidate) || candidate < 0 || candidate > 1) {
-      throw new Error(`${context} returned invalid ${key}`);
-    }
-    return candidate;
-  }
-
   private assertNonBlankString(value: string, field: string): void {
     if (typeof value !== 'string' || value.trim().length === 0) {
       throw new Error(`${field} must be a non-blank string`);
@@ -868,34 +644,4 @@ export class LocalReadingFlowGateway {
     }
   }
 
-  private assertChapterIndex(value: number, field: string): void {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 0xffffffff) {
-      throw new Error(`${field} must be a non-negative uint32`);
-    }
-  }
-
-  private assertLayout(layout: LocalReadingLayout): void {
-    const message = readingLocationLayoutError(layout);
-    if (message !== undefined) throw new Error(message);
-  }
-
-  private requireOffsetAnchorReflow(value: unknown): LocalReadingResolvedLocation['reflow'] {
-    const reflow = readingLocationReflow(this.requireObject(value, 'reader.location.resolve reflow'));
-    if (reflow === undefined) throw new Error('reader.location.resolve returned an unsupported reflow rule');
-    return reflow;
-  }
-
-  private requireChapterIndex(value: JsonObject, key: string, context: string): number {
-    const candidate = this.requireNonNegativeInteger(value, key, context);
-    if (candidate > 0xffffffff) {
-      throw new Error(`${context} returned out-of-range ${key}`);
-    }
-    return candidate;
-  }
-
-  private assertProgress(value: number, field: string): void {
-    if (!Number.isFinite(value) || value < 0 || value > 1) {
-      throw new Error(`${field} must be between 0 and 1`);
-    }
-  }
 }
