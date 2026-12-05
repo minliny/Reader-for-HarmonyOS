@@ -113,6 +113,7 @@ export interface SyncSnapshot {
   webdavUrl: string;
   webdavUser: string;
   webdavPath: string;
+  allowInsecureTls?: boolean;
   history: SyncHistoryEntry[];
   statusMessage: string;
   restoreConflict?: SyncRestoreConflict;
@@ -472,11 +473,20 @@ export function requireSyncJsonObject(value: unknown, name: string): JsonObject 
 
 export function copySyncSnapshot(snapshot: SyncSnapshot): SyncSnapshot {
   return {
+    configSaveOperationId: snapshot.configSaveOperationId,
+    configSaveIntent: snapshot.configSaveIntent,
+    configSaveHeadMatchesOriginal: snapshot.configSaveHeadMatchesOriginal,
+    canContinueConfigSave: snapshot.canContinueConfigSave,
+    configSavePayloadAvailable: snapshot.configSavePayloadAvailable,
+    backupReceipt: snapshot.backupReceipt,
+    restoreRecoveryOperationId: snapshot.restoreRecoveryOperationId,
     webdavUrl: snapshot.webdavUrl,
     webdavUser: snapshot.webdavUser,
     webdavPath: snapshot.webdavPath,
+    allowInsecureTls: snapshot.allowInsecureTls,
     history: snapshot.history.slice(),
     statusMessage: snapshot.statusMessage,
     restoreConflict: snapshot.restoreConflict,
+    facts: snapshot.facts,
   };
 }

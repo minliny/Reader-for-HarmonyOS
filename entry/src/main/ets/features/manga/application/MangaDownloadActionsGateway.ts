@@ -13,16 +13,21 @@ interface ChapterVersions { chapter: MangaChapterIdentity; versions: string[]; }
 interface DownloadRow { chapterIndex: number; url: string; state: MangaDownloadChapterState; navigable?: boolean; attempts?: number; maxAttempts?: number; }
 interface DownloadReceipt { sourceId: string; bookId: string; chapterIndex: number; status: string; attempts: number; maxAttempts: number; }
 
+function requireObject(value: unknown, code: string): JsonObject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(code);
+  return value as JsonObject;
+}
+
 export class MangaDownloadActionsGateway {
   private readonly runtime: ReadingGatewayRuntime;
   constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
 
   private async request(method: string, params: JsonObject, current?: () => boolean): Promise<JsonObject> {
     if (current?.() === false) throw new Error('CANCELLED');
-    const data = (await this.runtime.request(method, params, { canDispatch: current, canContinue: current,
-      shouldCancel: (): boolean => current?.() === false })).data;
+    const response = await this.runtime.request(method, params, { canDispatch: current, canContinue: current,
+      shouldCancel: (): boolean => current?.() === false });
     if (current?.() === false) throw new Error('CANCELLED');
-    return data;
+    return requireObject(response?.data, INVALID);
   }
 
   async snapshot(session: RemoteReadingSession, current?: () => boolean): Promise<MangaDownloadSnapshot> {
@@ -31,10 +36,11 @@ export class MangaDownloadActionsGateway {
       !this.identity(sourceId) || !this.identity(bookId)) throw new Error('漫画下载暂不可用');
     const data = await this.request('cache.book.status', { sourceId, bookId, includeGlobalStats: false, includeChapterStates: true }, current);
     if (data['sourceId'] !== sourceId || data['bookId'] !== bookId || !Array.isArray(data['chapters'])) throw new Error(INVALID);
-    const rows = data['chapters'] as unknown as DownloadRow[];
+    const rows = data['chapters'] as unknown[];
     const seen = new Set<number>(), chapters: MangaDownloadChapterStatus[] = [];
-    for (const row of rows) {
-      if (row === null || !this.integer(row.chapterIndex) || seen.has(row.chapterIndex)) throw new Error(INVALID);
+    for (const rawRow of rows) {
+      const row = requireObject(rawRow, INVALID) as unknown as DownloadRow;
+      if (!this.integer(row.chapterIndex) || seen.has(row.chapterIndex)) throw new Error(INVALID);
       seen.add(row.chapterIndex);
       if (row.navigable === false || !this.identity(row.url)) continue;
       if (!STATES.includes(row.state) || !this.integer(row.attempts ?? 0) || !this.integer(row.maxAttempts ?? 0)) throw new Error(INVALID);
@@ -43,9 +49,14 @@ export class MangaDownloadActionsGateway {
     }
     const retained = (await this.request('manga.retention.list', { sourceId, bookId }, current))['retentions'];
     if (!Array.isArray(retained)) throw new Error(INVALID);
-    const retentions = retained as unknown as MangaDownloadRetention[];
-    for (const row of retentions) if (!this.owned(session, row?.chapter) || !this.identity(row.manifestVersion) ||
-      !this.integer(row.retainedAt, Number.MAX_SAFE_INTEGER)) throw new Error(INVALID);
+    const retentions: MangaDownloadRetention[] = [];
+    for (const rawRow of retained) {
+      const row = requireObject(rawRow, INVALID) as unknown as MangaDownloadRetention;
+      requireObject(row.chapter, INVALID);
+      if (!this.owned(session, row.chapter) || !this.identity(row.manifestVersion) ||
+        !this.integer(row.retainedAt, Number.MAX_SAFE_INTEGER)) throw new Error(INVALID);
+      retentions.push(row);
+    }
     const downloadChapters = this.runtime.listMangaDownloadChapters === undefined ? retentions.map(row => row.chapter) :
       await this.runtime.listMangaDownloadChapters(sourceId, bookId, current);
     if (current?.() === false || !Array.isArray(downloadChapters) || downloadChapters.some(row => !this.owned(session, row))) throw new Error(INVALID);
@@ -75,7 +86,7 @@ export class MangaDownloadActionsGateway {
     for (const row of this.rows(snapshot, index)) {
       if (row.maxAttempts === 0 || !this.applies(operation, row.state)) continue;
       const result = await this.request(`cache.download.${operation}`, { sourceId, bookId, chapterIndex: row.chapterIndex }, current);
-      const receipt = result as unknown as DownloadReceipt;
+      const receipt = requireObject(result, INVALID) as unknown as DownloadReceipt;
       if (receipt.sourceId !== sourceId || receipt.bookId !== bookId || receipt.chapterIndex !== row.chapterIndex ||
         !['pending', 'paused', 'inProgress', 'completed', 'failed', 'cancelled'].includes(receipt.status) ||
         !this.integer(receipt.attempts) || !this.integer(receipt.maxAttempts)) throw new Error(INVALID);

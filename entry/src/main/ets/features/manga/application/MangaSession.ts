@@ -8,6 +8,11 @@ export type { MangaChapterWindow, MangaPreparedEntry } from '../../../common/Man
 
 export interface MangaMaterializationToken { token: string; chapter: MangaChapterIdentity; manifestVersion: string; intent: 'cache' | 'download'; }
 
+function requireObject(value: unknown, code: string): JsonObject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(code);
+  return value as JsonObject;
+}
+
 /** Same Runtime and source/network owner as novel reading. */
 export class MangaSessionGateway {
   private readonly runtime: ReadingGatewayRuntime;
@@ -26,7 +31,7 @@ export class MangaSessionGateway {
     if (directoryTargetProof !== undefined) params['directoryTargetProof'] = encodeReaderDirectoryTargetProof(directoryTargetProof);
     const result = await this.request('manga.chapter.get', params, isCurrent, priority);
     this.current(isCurrent);
-    const data = result.data as unknown as MangaChapterResult;
+    const data = requireObject(result.data, 'MANGA_CHAPTER_INVALID') as unknown as MangaChapterResult;
     return this.validateChapter(data, sourceId, bookId, chapterIndex);
   }
 
@@ -39,13 +44,14 @@ export class MangaSessionGateway {
     if (directoryTargetProof !== undefined) params['directoryTargetProof'] = encodeReaderDirectoryTargetProof(directoryTargetProof);
     const result = await this.request('manga.entry.get', params, isCurrent);
     this.current(isCurrent);
-    if (result.data['entry'] === null) return null;
-    const entry = result.data['entry'] as unknown as MangaPreparedEntry;
-    if (entry === undefined || entry === null) throw new Error('MANGA_ENTRY_INVALID');
+    const data = requireObject(result.data, 'MANGA_ENTRY_INVALID');
+    if (data['entry'] === null) return null;
+    const entry = requireObject(data['entry'], 'MANGA_ENTRY_INVALID') as unknown as MangaPreparedEntry;
     this.validateWindow(entry.chapter, sourceId, bookId, chapterIndex);
     if (!Number.isSafeInteger(entry.targetOrdinal) || entry.targetOrdinal < 0 || entry.targetOrdinal >= entry.chapter.totalPages ||
       !entry.chapter.manifest.pages.some(page => page.ordinal === entry.targetOrdinal) || typeof entry.recoveryRequired !== 'boolean') throw new Error('MANGA_ENTRY_INVALID');
-    this.validateToken(entry.progress?.token);
+    requireObject(entry.progress, 'MANGA_PROGRESS_TOKEN_INVALID');
+    this.validateToken(entry.progress.token);
     if (entry.progress.location !== null) {
       this.validateLocation(entry.progress.location);
       if (entry.progress.location.chapter.sourceId !== sourceId || entry.progress.location.chapter.bookId !== bookId ||
@@ -62,7 +68,7 @@ export class MangaSessionGateway {
     const result = await this.request('manga.pages.window', { sourceId: identity.sourceId, bookId: identity.bookId,
       chapterId: identity.chapterId, manifestVersion: chapter.manifest.manifestVersion, start, limit }, isCurrent, priority);
     this.current(isCurrent);
-    const data = result.data as unknown as MangaChapterWindow;
+    const data = requireObject(result.data, 'MANGA_WINDOW_INVALID') as unknown as MangaChapterWindow;
     this.validateWindow(data, identity.sourceId, identity.bookId, chapter.chapterIndex);
     if (data.manifest.chapter.chapterId !== identity.chapterId || data.manifest.manifestVersion !== chapter.manifest.manifestVersion ||
       data.manifest.sourceRuleVersion !== chapter.manifest.sourceRuleVersion || data.manifest.decodeRevision !== chapter.manifest.decodeRevision ||
@@ -106,7 +112,8 @@ export class MangaSessionGateway {
 
   async sessionRuntime(isCurrent: () => boolean): Promise<number> {
     const result = await this.request('manga.session.runtime', {}, isCurrent);
-    const epoch = result.data['runtimeEpoch'];
+    const data = requireObject(result.data, 'MANGA_SESSION_RUNTIME_INVALID');
+    const epoch = data['runtimeEpoch'];
     if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 1) throw new Error('MANGA_SESSION_RUNTIME_INVALID');
     return Number(epoch);
   }
@@ -116,18 +123,21 @@ export class MangaSessionGateway {
     if (chapters.length > 3 || new Set(chapters.map(chapter => JSON.stringify([chapter.sourceId, chapter.bookId, chapter.chapterId]))).size !== chapters.length) throw new Error('MANGA_SESSION_WINDOW_INVALID');
     const result = await this.request('manga.session.replace', { chapters: chapters as unknown as JsonObject[],
       sessionEpoch, expectedRuntimeEpoch: runtimeEpoch }, isCurrent);
-    if (result.data['protected'] !== chapters.length || result.data['runtimeEpoch'] !== runtimeEpoch) throw new Error('MANGA_SESSION_PROTECTION_INVALID');
+    const data = requireObject(result.data, 'MANGA_SESSION_PROTECTION_INVALID');
+    if (data['protected'] !== chapters.length || data['runtimeEpoch'] !== runtimeEpoch) throw new Error('MANGA_SESSION_PROTECTION_INVALID');
   }
 
   async releaseProtection(sessionEpoch: number, runtimeEpoch: number): Promise<void> {
     const result = await this.runtime.request('manga.session.release', { sessionEpoch, expectedRuntimeEpoch: runtimeEpoch });
-    if (typeof result.data['released'] !== 'boolean') throw new Error('MANGA_SESSION_RELEASE_INVALID');
+    const data = requireObject(result.data, 'MANGA_SESSION_RELEASE_INVALID');
+    if (typeof data['released'] !== 'boolean') throw new Error('MANGA_SESSION_RELEASE_INVALID');
   }
 
   async recordRead(chapter: MangaChapterResult, isCurrent: () => boolean): Promise<void> {
     const result = await this.request('manga.cache.recordRead', { chapter: chapter.manifest.chapter as unknown as JsonObject,
       manifestVersion: chapter.manifest.manifestVersion, readAt: Math.floor(Date.now() / 1000) }, isCurrent);
-    if (result.data['recorded'] !== true) throw new Error('MANGA_CACHE_READ_INVALID');
+    const data = requireObject(result.data, 'MANGA_CACHE_READ_INVALID');
+    if (data['recorded'] !== true) throw new Error('MANGA_CACHE_READ_INVALID');
   }
 
   async prepareMaterialization(chapter: MangaChapterResult, intent: 'cache' | 'download',
@@ -139,7 +149,7 @@ export class MangaSessionGateway {
     // becomes stale, so the caller can abort that exact token in finally.
     const result = this.runtime.requestBook === undefined ? await this.runtime.request('manga.cache.materialization.prepare', params) :
       await this.runtime.requestBook('manga.cache.materialization.prepare', params, {}, 'background');
-    const receipt = result.data as unknown as MangaMaterializationToken;
+    const receipt = requireObject(result.data, 'MANGA_MATERIALIZATION_TOKEN_INVALID') as unknown as MangaMaterializationToken;
     if (typeof receipt.token !== 'string' || receipt.token.trim().length === 0 || receipt.intent !== intent ||
       receipt.manifestVersion !== chapter.manifest.manifestVersion || !this.sameChapter(receipt.chapter, chapter.manifest.chapter)) throw new Error('MANGA_MATERIALIZATION_TOKEN_INVALID');
     return receipt;
@@ -149,13 +159,15 @@ export class MangaSessionGateway {
     const result = await this.request('manga.cache.materialization.complete', {
       chapter: receipt.chapter as unknown as JsonObject, manifestVersion: receipt.manifestVersion,
       token: receipt.token, resourceRefs }, isCurrent, 'background');
-    if (result.data['completed'] !== true || result.data['manifestVersion'] !== receipt.manifestVersion) throw new Error('MANGA_MATERIALIZATION_RECEIPT_INVALID');
+    const data = requireObject(result.data, 'MANGA_MATERIALIZATION_RECEIPT_INVALID');
+    if (data['completed'] !== true || data['manifestVersion'] !== receipt.manifestVersion) throw new Error('MANGA_MATERIALIZATION_RECEIPT_INVALID');
   }
 
   async abortMaterialization(receipt: MangaMaterializationToken): Promise<void> {
     // Release the preparation lease, preserving all successfully acquired bytes.
     const result = await this.runtime.request('manga.cache.materialization.abort', { token: receipt.token });
-    if (typeof result.data['aborted'] !== 'boolean') throw new Error('MANGA_MATERIALIZATION_ABORT_INVALID');
+    const data = requireObject(result.data, 'MANGA_MATERIALIZATION_ABORT_INVALID');
+    if (typeof data['aborted'] !== 'boolean') throw new Error('MANGA_MATERIALIZATION_ABORT_INVALID');
   }
 
   private sameChapter(left: MangaChapterIdentity, right: MangaChapterIdentity): boolean {
@@ -203,7 +215,7 @@ export class MangaSessionGateway {
     this.current(isCurrent);
     const result = await this.runtime.request('reading.progress.get', { kind: 'manga', sourceId, bookId });
     this.current(isCurrent);
-    const data = result.data as unknown as MangaProgressState;
+    const data = requireObject(result.data, 'MANGA_PROGRESS_TOKEN_INVALID') as unknown as MangaProgressState;
     this.validateToken(data.token);
     if (data.location !== null) this.validateLocation(data.location);
     if (data.location !== null && (data.location.kind !== 'manga' || data.location.chapter.sourceId !== sourceId ||
@@ -221,7 +233,7 @@ export class MangaSessionGateway {
       kind: 'manga', location: location as unknown as JsonObject, expectedEpoch: expected.epoch, expectedRevision: expected.revision,
     }, { shouldCancel: (): boolean => !isCurrent() });
     this.current(isCurrent);
-    const data = result.data as unknown as MangaProgressState;
+    const data = requireObject(result.data, 'MANGA_PROGRESS_RECEIPT_INVALID') as unknown as MangaProgressState;
     this.validateToken(data.token);
     if (data.location !== null) this.validateLocation(data.location);
     if (data.location === null || data.token.epoch !== expected.epoch || data.token.revision !== location.progressRevision ||
@@ -810,14 +822,24 @@ export class MangaSessionController {
       this.active.delete(key);
       this.retained.keep(key, tile);
     }
-    for (const item of items) {
+    const loadItem = async (item: MangaTileRequest): Promise<void> => {
       const key = this.key(item.ordinal, item.tileIndex);
-      if (!(this.wanted.has(key) || this.native.has(key))) continue;
+      if (!(this.wanted.has(key) || this.native.has(key))) return;
       const existing = this.active.get(key);
-      if (existing !== undefined) { await existing.pending; continue; }
+      if (existing !== undefined) { await existing.pending; return; }
       const retained = this.retained.take(key);
       if (retained !== undefined) this.active.set(key, retained);
       else await this.load(item, true);
+    };
+    const seedGeometryItems = items.filter(item => item.tileIndex === 0 && this.geometries.get(item.ordinal) === undefined);
+    if (seedGeometryItems.length > 0) {
+      await Promise.all(seedGeometryItems.map(item => loadItem(item)));
+    }
+    const remaining = seedGeometryItems.length > 0
+      ? items.filter(item => !seedGeometryItems.includes(item))
+      : items;
+    if (remaining.length > 0) {
+      await Promise.all(remaining.map(item => loadItem(item)));
     }
     this.onChange?.();
   }
@@ -893,8 +915,12 @@ export class MangaSessionController {
       mapping.fromManifestVersion === chapter.manifest.manifestVersion && mapping.fromPageId === anchor.pageId &&
       mapping.targetPageId === page.pageId && mapping.targetOrdinal === page.ordinal);
     requireCurrent(current);
-    this.pendingReplacement = { chapter: updated, progress };
-    if (target === undefined) { this.requiresRecovery = true; this.onChange?.(); return; }
+    if (target === undefined) {
+      this.pendingReplacement = { chapter: updated, progress };
+      this.requiresRecovery = true;
+      this.onChange?.();
+      return;
+    }
     await this.replace(updated, progress, target, this.restored?.x ?? 0, this.restored?.y ?? 0, current);
   }
 

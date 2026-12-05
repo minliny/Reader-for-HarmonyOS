@@ -116,7 +116,7 @@ test('a full-frame manga decode over the working-set limit is rejected before Pi
   assert.equal(platform.readerBodyPixelMaps, 0);
 });
 
-test('new manga tiles follow live leases and a qualified legacy sidecar remains readable', async (t) => {
+test('persistent manga tiles survive lease release, hit on normalized regionY, and evict via removeMangaDerived', async (t) => {
   const parent = await mkdtemp(join(tmpdir(), 'reader-manga-display-'));
   t.after(() => rm(parent, { recursive: true, force: true }));
   const cache = join(parent, 'cache'), legacy = join(parent, 'reader-manga-display-v1');
@@ -131,28 +131,58 @@ test('new manga tiles follow live leases and a qualified legacy sidecar remains 
   platform.readerBodyFixture = { width: 16, height: 16, frames: 1, sizeReady: Promise.resolve() };
   platform.readerBodyPixelMaps = 0;
   const bytes = Uint8Array.of(0x89, 0x50, 0x4e, 0x47);
-  const tile = await host.loadMangaBytes(bytes, owner);
-  const active = await host.mangaDisplayInventory();
-  assert.deepEqual(active, [{ path: tile.fileUri.slice(7), owners: [owner], live: true }]);
-  assert.equal(await host.removeMangaDerived(owner, active), false);
-  assert.equal(host.retainMangaDisplay(tile), tile);
-  host.release(tile.fileUri);
-  assert.equal((await host.mangaDisplayInventory()).length, 1);
-  host.release(tile.fileUri);
-  assert.deepEqual(await host.mangaDisplayInventory(), []);
-  await assert.rejects(readFile(tile.fileUri.slice(7)), { code: 'ENOENT' });
-
-  await mkdir(legacy);
   const fileHash = createHash('sha256').update(bytes).digest('hex');
   const key = createHash('sha256').update(JSON.stringify(['manga-display-v1', owner.sourceId, owner.bookId, owner.chapterId,
     owner.contentVersion, fileHash, 0, false])).digest('hex');
-  const legacyPath = join(legacy, `reading-body-manga-${key}-16x16.png`);
-  const payload = { fileUri: `file://${legacyPath}`, width: 16, height: 16, intrinsicWidth: 16, intrinsicHeight: 16, revision: 'legacy' };
-  await writeFile(legacyPath, bytes);
-  await writeFile(join(legacy, `manga-display-${key}.json`), JSON.stringify({ format: 1, key, owner, payload, fileHash, fileBytes: bytes.length }));
+  const expectedTilePath = join(legacy, `reading-body-manga-${key}-16x16.png`);
+  const expectedSidecarPath = join(legacy, `manga-display-${key}.json`);
+
+  const tile = await host.loadMangaBytes(bytes, owner);
+  assert.equal(tile.fileUri, `file://${expectedTilePath}`);
+  const active = await host.mangaDisplayInventory();
+  assert.deepEqual(
+    active.slice().sort((a, b) => a.path.localeCompare(b.path)),
+    [
+      { path: expectedSidecarPath, owners: [owner], live: true },
+      { path: expectedTilePath, owners: [owner], live: true },
+    ].sort((a, b) => a.path.localeCompare(b.path)),
+  );
+  assert.equal(await host.removeMangaDerived(owner, active), false);
+  assert.equal(host.retainMangaDisplay(tile), tile);
+  host.release(tile.fileUri);
+  assert.equal((await host.mangaDisplayInventory()).every(item => item.live), true);
+  host.release(tile.fileUri);
+
+  // Persistent tile and sidecar remain on disk after lease release; float-drifted position hits cache.
+  const persistent = await host.mangaDisplayInventory();
+  assert.equal(persistent.length, 2);
+  assert.equal(persistent.every(item => !item.live), true);
+  const hit = await host.loadMangaBytes(bytes, owner, undefined, 0.0001);
+  assert.equal(hit.fileUri, tile.fileUri);
+  assert.equal(platform.readerBodyPixelMaps, 1);
+  host.release(hit.fileUri);
+
+  assert.equal(await host.removeMangaDerived(owner, await host.mangaDisplayInventory()), true);
+  assert.deepEqual(await host.mangaDisplayInventory(), []);
+  await assert.rejects(readFile(expectedTilePath), { code: 'ENOENT' });
+  await assert.rejects(readFile(expectedSidecarPath), { code: 'ENOENT' });
+
+  // Orphan non-live manga tiles without valid sidecars and corrupt sidecars are cleaned up.
+  await mkdir(legacy, { recursive: true });
+  const orphanTile = join(legacy, `reading-body-manga-${'a'.repeat(64)}-16x16.png`);
+  const corruptSidecar = join(legacy, `manga-display-${'b'.repeat(64)}.json`);
+  await writeFile(orphanTile, bytes);
+  await writeFile(corruptSidecar, '{corrupt');
+  assert.equal(await host.clearOrphanMangaDisplay(), 2);
+  assert.deepEqual(await host.mangaDisplayInventory(), []);
+
+  // A qualified legacy sidecar remains readable without re-decoding.
+  const payload = { fileUri: `file://${expectedTilePath}`, width: 16, height: 16, intrinsicWidth: 16, intrinsicHeight: 16, revision: 'legacy' };
+  await writeFile(expectedTilePath, bytes);
+  await writeFile(expectedSidecarPath, JSON.stringify({ format: 1, key, owner, payload, fileHash, fileBytes: bytes.length }));
   const reopened = await host.loadMangaBytes(bytes, owner);
   assert.equal(reopened.fileUri, payload.fileUri);
   assert.equal(platform.readerBodyPixelMaps, 1);
   host.release(reopened.fileUri);
-  assert.deepEqual(new Uint8Array(await readFile(legacyPath)), bytes);
+  assert.deepEqual(new Uint8Array(await readFile(expectedTilePath)), bytes);
 });

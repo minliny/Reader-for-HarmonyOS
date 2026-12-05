@@ -61,11 +61,11 @@ export struct BookshelfGroupDialog {
   }
 
   @Builder
-  private choices(identity: string, expected: number) {
+  private choices(identity: string) {
     Column({ space: TOK_SPACE_SM }) {
-      ReaderRecoveryNotice({ view: this.presentation.recovery(expected), actionLabel: '核对分组',
+      ReaderRecoveryNotice({ view: this.presentation.recovery(this.presentation.snapshot.receipt?.facts.generation ?? 0), actionLabel: '核对分组',
         busy: this.presentation.snapshot.busy,
-        secondaryActionLabel: this.presentation.canContinue(expected) ? '继续原分组操作' : '',
+        secondaryActionLabel: this.presentation.canContinue(this.presentation.snapshot.receipt?.facts.generation ?? 0) ? '继续原分组操作' : '',
         onReconcile: (generation: number): void => {
           if (this.current(identity)) this.presentation.reconcile(identity, generation);
         }, onSecondaryAction: (generation: number): void => {
@@ -74,7 +74,7 @@ export struct BookshelfGroupDialog {
       this.choice(identity, '');
       ForEach(this.presentation.snapshot.data.groups, (group: BookGroup): void => {
         this.choice(identity, group.groupName);
-      }, (group: BookGroup): string => String(group.groupId));
+      }, (group: BookGroup): string => `${group.groupId}:${group.groupName}`);
     }.width('100%');
   }
   build() {
@@ -88,7 +88,7 @@ export struct BookshelfGroupDialog {
             ReaderDialogSurface({ specId: 'shelf-group', containerWidthVp: width, title: '编辑分组', showCloseButton: true,
               nativeId: `reader-shelf-group:${identity}:card`, closeNativeId: `reader-shelf-group:${identity}:close`,
               onClose: (): void => { if (this.current(identity)) this.presentation.dismiss(identity); },
-              body: (): void => { this.choices(identity, this.presentation.snapshot.receipt?.facts.generation ?? 0); } });
+              body: (): void => { this.choices(identity); } });
           } });
       }, (identity: string): string => identity);
     }
@@ -104,8 +104,16 @@ export struct BookshelfImportScene {
   @StorageProp('readerAppForeground') private foreground: boolean = true;
   canRestoreFocus: () => boolean = (): boolean => false;
 
+  private currentState(): LocalImportDialogState {
+    return this.presentation.snapshot.importPresentation?.state ?? 'fileSelection';
+  }
+
+  private currentBatch(): LocalImportBatch | undefined {
+    return this.presentation.snapshot.importPresentation?.batch;
+  }
+
   private closeable(): boolean {
-    const state = this.presentation.snapshot.importPresentation?.state;
+    const state = this.currentState();
     return state === 'fileSelection' || state === 'result';
   }
 
@@ -117,20 +125,21 @@ export struct BookshelfImportScene {
   }
 
   @Builder
-  private message(identity: number, navigation: number, state: LocalImportDialogState, batch?: LocalImportBatch) {
+  private message(identity: number, navigation: number) {
     Column({ space: TOK_SPACE_SM }) {
-      if (state === 'pickerOpening' || state === 'importing') {
+      if (this.currentState() === 'pickerOpening' || this.currentState() === 'importing') {
         ReaderPageState({ variant: 'inline', padded: false, loading: true,
-          message: state === 'pickerOpening' ? '正在打开文件选择器…' : '正在导入书籍…' });
-      } else if (state === 'result' && batch !== undefined) {
-        Text(`已导入 ${batch.imported} 本 · 未导入 ${batch.failed} 本`).fontColor(readerAppColor('TOK_INK', this.scheme));
-        ForEach(batch.items, (item: LocalImportItem): void => {
+          message: this.currentState() === 'pickerOpening' ? '正在打开文件选择器…' : '正在导入书籍…' });
+      } else if (this.currentState() === 'result' && this.currentBatch() !== undefined) {
+        Text(`已导入 ${this.currentBatch()!.imported} 本 · 未导入 ${this.currentBatch()!.failed} 本`).fontColor(readerAppColor('TOK_INK', this.scheme));
+        ForEach(this.currentBatch()!.items, (item: LocalImportItem): void => {
           Column() {
             Text(item.fileName).fontColor(readerAppColor('TOK_MUTED', this.scheme));
             Text(item.failure?.message ?? (item.disposition === 'existing' ? '已在书架' : '新增成功'))
               .fontColor(readerAppColor('TOK_MUTED', this.scheme));
           }.width('100%').alignItems(HorizontalAlign.Start);
-        });
+        }, (item: LocalImportItem, index: number): string =>
+          `${index}:${item.fileName}:${item.state}:${item.disposition ?? ''}:${item.failure?.code ?? ''}`);
       } else {
         Text('选择 TXT 或 EPUB 文件，每次最多 50 个。').fontColor(readerAppColor('TOK_MUTED', this.scheme));
       }
@@ -144,9 +153,10 @@ export struct BookshelfImportScene {
   }
 
   @Builder
-  private card(width: number, identity: number, navigation: number, state: LocalImportDialogState) {
-    ReaderDialogSurface({ specId: 'local-import', containerWidthVp: width, title: state === 'result' ? '导入完成' : '导入本地书籍',
-      closeNativeId: 'reader-local-import-close', actions: this.actions(state), showCloseButton: this.closeable(),
+  private card(width: number, identity: number, navigation: number) {
+    ReaderDialogSurface({ specId: 'local-import', containerWidthVp: width,
+      title: this.currentState() === 'result' ? '导入完成' : '导入本地书籍',
+      closeNativeId: 'reader-local-import-close', actions: this.actions(this.currentState()), showCloseButton: this.closeable(),
       onClose: (): void => this.presentation.dismissImport(identity, navigation),
       onAction: (action: string): void => {
         if (!this.foreground || this.presentation.snapshot.importIdentity !== identity) return;
@@ -154,7 +164,7 @@ export struct BookshelfImportScene {
         else if (action === 'choose' && this.presentation.snapshot.importPresentation?.state === 'fileSelection')
           void this.presentation.selectImport(identity, navigation, (): boolean => this.foreground &&
             this.presentation.importBlockMessage() === '' && this.presentation.snapshot.importIdentity === identity);
-      }, body: (): void => { this.message(identity, navigation, state, this.presentation.snapshot.importPresentation?.batch); } });
+      }, body: (): void => { this.message(identity, navigation); } });
   }
 
   build() {
@@ -166,7 +176,7 @@ export struct BookshelfImportScene {
           overlayChromeAccepts: (): boolean => this.presentation.snapshot.importIdentity === identity,
           onDismiss: (): void => { if (this.closeable()) this.presentation.dismissImport(identity, this.navigation); },
           content: (width: number, _height: number): void => {
-            this.card(width, identity, this.navigation, this.presentation.snapshot.importPresentation?.state ?? 'fileSelection');
+            this.card(width, identity, this.navigation);
           } });
       }, (identity: number): string => String(identity));
     }

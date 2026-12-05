@@ -144,7 +144,7 @@ globals['__testAsset'] = {
   sha256(bytes: Uint8Array): Uint8Array { return createHash('sha256').update(bytes).digest(); },
 };
 
-const { syncFailureMessage, WEBDAV_INVALID_BACKUP } =
+const { copySyncSnapshot, syncFailureMessage, WEBDAV_INVALID_BACKUP } =
   await import('../../entry/src/main/ets/features/sync/application/SyncWebDavCodec.ts');
 const { WebDavConfiguration } =
   await import('../../entry/src/main/ets/features/sync/application/WebDavConfiguration.ts');
@@ -362,4 +362,63 @@ test('an interrupted previous-credential removal retains its chunk manifest unti
   assert.equal(await restarted.reconcileConfigIntent(), undefined);
   assert.equal(await restarted.hasSaveReceipt(nextId), true);
   assert.deepEqual([...secrets.keys()], [`reader.webdav.config-save.${nextId}`]);
+});
+
+test('copySyncSnapshot preserves every SyncSnapshot field including allowInsecureTls and recovery metadata', () => {
+  const source = {
+    configSaveOperationId: 'op-save-1',
+    configSaveIntent: { version: 1 as const, operationId: 'op-save-2', payloadHash: 'a'.repeat(64), phase: 'prepared' as const },
+    configSaveHeadMatchesOriginal: true,
+    canContinueConfigSave: false,
+    configSavePayloadAvailable: true,
+    backupReceipt: {
+      operationId: 'webdav-0123456789abcdef0123456789abcdef',
+      receiptState: 'uploadAcknowledged',
+      uploadQualified: true,
+      retentionCompleted: false,
+      retentionSkipped: false,
+      undispatched: false,
+      durable: true,
+      remotePath: '/ReaderBackup/b.zip',
+      contentBytes: 123,
+    },
+    restoreRecoveryOperationId: 'op-restore-1',
+    webdavUrl: 'https://dav.example',
+    webdavUser: 'reader',
+    webdavPath: '/ReaderBackup',
+    allowInsecureTls: true,
+    history: [{ timestamp: '2026-12-05 10:00', destination: 'WebDAV', size: 123, ok: true }],
+    statusMessage: '已加载安全配置',
+    restoreConflict: {
+      transactionId: 'tx-1', backupId: 'b-1', remotePath: '/ReaderBackup/b.zip',
+      localChecksum: 'l'.repeat(64), remoteChecksum: 'r'.repeat(64), localExportedAt: 1, remoteExportedAt: 2,
+    },
+    facts: { read: { fact: 'succeeded', generation: 1 }, busy: false, canMutate: true, canConfigure: true } as never,
+  };
+  const copy = copySyncSnapshot(source);
+  assert.deepEqual(copy, source);
+  assert.notEqual(copy.history, source.history);
+});
+
+test('save/clear backup and restore journals quarantine corrupt JSON instead of throwing', async () => {
+  const store = WebDavConfiguration.instance;
+  store.attachContext({ filesDir: '/tmp/webdav-corrupt-write-clear' } as never);
+  prefData.clear();
+
+  prefData.set('webdavRestoreJournal', '{bad-json');
+  await store.clearRestoreJournal('op-any');
+  assert.equal(prefData.has('webdavRestoreJournal'), false);
+
+  prefData.set('webdavRestoreJournal', '{bad-json');
+  await store.saveRestoreJournal({ operationId: 'op-r1', checksum: 'b'.repeat(64) });
+  assert.match(String(prefData.get('webdavRestoreJournal')), /op-r1/);
+
+  prefData.set('webdavBackupJournal', '{bad-json');
+  await store.clearBackupJournal('webdav-' + '0'.repeat(32));
+  assert.equal(prefData.has('webdavBackupJournal'), false);
+
+  prefData.set('webdavBackupJournal', '{bad-json');
+  const opId = 'webdav-' + '1'.repeat(32);
+  await store.saveBackupJournal({ version: 1, operationId: opId, phase: 'prepared' });
+  assert.match(String(prefData.get('webdavBackupJournal')), new RegExp(opId));
 });

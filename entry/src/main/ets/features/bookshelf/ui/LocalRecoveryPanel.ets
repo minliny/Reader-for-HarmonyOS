@@ -5,6 +5,7 @@ import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
@@ -262,7 +263,9 @@ export struct LocalRecoveryPanel {
           body: (): void => {
             if (dialog === 'export' || dialog === 'unlock') this.credential(false, generation);
             if (dialog === 'export' && this.password !== '') this.credential(true, generation);
-            if (confirmationText(dialog).message !== '') Text(confirmationText(dialog).message);
+            if (confirmationText(dialog).message !== '') {
+              Text(confirmationText(dialog).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
+            }
           } });
       } });
   }
@@ -274,7 +277,7 @@ export struct LocalRecoveryPanel {
 
   build() {
     Column({ space: TOK_SPACE_SM }) {
-      if (this.showHeading) Text('本地备份');
+      if (this.showHeading) Text('本地备份').fontColor(readerAppColor('TOK_INK', this.scheme));
       if (this.phase === 'ready') this.actions(this.generation);
       else ReaderPageState({ variant: 'inline', padded: false, loading: this.phase === 'loading',
         message: this.phase === 'loading' ? '正在处理本地备份…' : '',

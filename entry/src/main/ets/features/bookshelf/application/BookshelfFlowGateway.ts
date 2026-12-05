@@ -744,12 +744,15 @@ export class BookshelfOperationOwner {
     } catch (_) { /* Presentation does not change accepted operations. */ }
   }
 
+  private inFlight(task: ReadableAdmissionTask): boolean {
+    return task.pending || task.cancel === 'active';
+  }
   private activeAdmission(task: ReadableAdmissionTask): boolean {
-    return task.pending || task.cancel === 'uncertain' || task.cancel === 'active' || task.view.confirmation === 'unknown';
+    return this.inFlight(task) || task.cancel === 'uncertain' || task.view.confirmation === 'unknown';
   }
   private view(task: ReadableAdmissionTask): BookshelfReadableAdmissionSnapshot {
     const snapshot = task.view;
-    return { key: snapshot.key, generation: snapshot.generation, adding: this.activeAdmission(task),
+    return { key: snapshot.key, generation: snapshot.generation, adding: this.inFlight(task),
       cancelling: task.cancel === 'active', message: snapshot.message, confirmation: snapshot.confirmation,
       membership: snapshot.membership };
   }
@@ -757,7 +760,7 @@ export class BookshelfOperationOwner {
     const key = book.sourceId + '\u0000' + book.bookId, previous = this.tasks.get(key);
     const current = (): boolean => this.active(admitted);
     if (!current() || book.sourceId === 'local' || (previous !== undefined && this.activeAdmission(previous))) return;
-    const limited = Array.from(this.tasks.values()).filter((task: ReadableAdmissionTask): boolean => this.activeAdmission(task)).length >= 16;
+    const limited = Array.from(this.tasks.values()).filter((task: ReadableAdmissionTask): boolean => this.inFlight(task)).length >= 16;
     const view: BookshelfReadableAdmissionSnapshot = { key, generation: ++this.admissionGeneration, adding: !limited,
       cancelling: false, confirmation: 'none', message: limited ? '正在准备的书籍较多，请稍后重试' : '' };
     const task: ReadableAdmissionTask = { view, pending: !limited, cancel: 'idle' };
@@ -804,7 +807,7 @@ export class BookshelfOperationOwner {
   }
   private settle(task: ReadableAdmissionTask, duplicate: boolean, current: () => boolean,
     completed: (effect: BookshelfReadableAdmissionEffect) => void): void {
-    const idle = Array.from(this.tasks.entries()).filter(entry => !this.activeAdmission(entry[1]));
+    const idle = Array.from(this.tasks.entries()).filter(entry => !this.inFlight(entry[1]));
     for (let index = 0; index < idle.length - 32; index += 1) this.tasks.delete(idle[index][0]);
     this.publish(true);
     if (current()) try { completed({ membership: task.view.membership, duplicate }); } catch (_) { /* Action is settled. */ }

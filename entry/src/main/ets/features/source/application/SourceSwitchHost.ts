@@ -368,7 +368,7 @@ export class SourceSwitchHost {
     } finally {
       if (this.pickQualification === qualification) {
         this.pickQualification = undefined;
-        this.settleRetired(generation);
+        this.settleRetired(generation, scopeId);
       }
     }
     if (!context.inBookshelf) {
@@ -387,7 +387,7 @@ export class SourceSwitchHost {
       finally {
         if (this.previewPreparation === preparation) {
           this.previewPreparation = undefined;
-          this.settleRetired(generation);
+          this.settleRetired(generation, scopeId);
         }
       }
       return;
@@ -434,12 +434,47 @@ export class SourceSwitchHost {
           chapterIndex: outcome.matchedChapter.order });
       } else if (evidence.confirmation() === 'unknown') {
         await this.recoverIntent(false);
-      } else if (admitted()) {
-        this.patch({ write: patchedWrite(this.snapshot.write!, { intentPending: this.fixedIntent !== undefined }),
-          state: { kind: 'failure', message: this.publicFailure(outcome.error), confirmation: evidence.confirmation(), reconcile: this.fixedIntent !== undefined,
-          transactionId: outcome.transactionId } }); this.publish();
+      } else {
+        if (this.fixedIntent !== undefined && evidence.confirmation() === 'undispatched') {
+          try {
+            await this.intents.abortUndispatched(this.fixedIntent);
+            this.fixedIntent = undefined;
+          } catch (cleanupError) {
+            if (cleanupError instanceof SourceSwitchIntentRecoveryError) {
+              this.patch({ write: { generation, action: 'commit', confirmation: 'undispatched',
+                observedPending: [], intentPending: true, message: cleanupError.message } });
+              if (admitted()) {
+                this.patch({ state: { kind: 'failure', message: cleanupError.message, confirmation: 'undispatched', reconcile: true } });
+                this.publish();
+              }
+              return;
+            }
+          }
+        }
+        if (admitted()) {
+          this.patch({ write: patchedWrite(this.snapshot.write!, { intentPending: this.fixedIntent !== undefined }),
+            state: { kind: 'failure', message: this.publicFailure(outcome.error), confirmation: evidence.confirmation(), reconcile: this.fixedIntent !== undefined,
+            transactionId: outcome.transactionId } }); this.publish();
+        }
       }
     } catch (error) {
+      if (evidence.confirmation() === 'undispatched' && this.fixedIntent !== undefined) {
+        try {
+          await this.intents.abortUndispatched(this.fixedIntent);
+          this.fixedIntent = undefined;
+        } catch (cleanupError) {
+          if (cleanupError instanceof SourceSwitchIntentRecoveryError) {
+            this.patch({ write: { generation, action: 'commit', confirmation: 'undispatched',
+              observedPending: [], intentPending: true, message: cleanupError.message } });
+            if (admitted()) {
+              this.patch({ state: { kind: 'failure', message: cleanupError.message,
+                confirmation: 'undispatched', reconcile: true } });
+              this.publish();
+            }
+            return;
+          }
+        }
+      }
       if (evidence.confirmation() !== 'undispatched') {
         this.recordWrite(generation, 'commit', evidence, this.publicFailure(error));
         await this.recoverIntent(false);
@@ -457,7 +492,7 @@ export class SourceSwitchHost {
         if (this.snapshot.write.action === 'rollback') await this.reconcileRollback(false);
         else await this.reconcileUnknown(generation);
       } else if (admitted()) this.acquisitionFailed(candidate, this.publicFailure(error));
-    } finally { this.settleRetired(generation); }
+    } finally { this.settleRetired(generation, scopeId); }
   }
 
   /** Read-only recovery. Neither zero matches nor a matching identity proves
@@ -590,7 +625,7 @@ export class SourceSwitchHost {
     } finally {
       if (scope === this.snapshot.scopeId) {
         this.patch({ rollbackInFlight: false }); this.publish();
-        if (readerTarget !== undefined) this.settleRetired(generation);
+        if (readerTarget !== undefined) this.settleRetired(generation, scope);
       }
     }
   }
@@ -955,8 +990,8 @@ export class SourceSwitchHost {
       this.publish();
     }
   }
-  private settleRetired(generation: number): void {
-    if (this.admitted(generation)) return;
+  private settleRetired(generation: number, scopeId: number): void {
+    if (scopeId !== this.snapshot.scopeId || this.admitted(generation)) return;
     const write = this.snapshot.write;
     this.patch({ visible: false, state: write?.confirmation === 'unknown'
       ? { kind: 'failure', message: `换源结果尚未确认：${write.message ?? '请核对待处理记录'}`,

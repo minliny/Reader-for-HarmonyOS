@@ -64,7 +64,7 @@ export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, on
 export async function writePreferencesRestoreAnchor(store: RestoreAnchorStore, anchor: WebDavRestoreAnchor,
   onFlushError?: () => void): Promise<void> {
   validate(anchor);
-  const prior = decode(await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, ''));
+  const prior = await readPreferencesRestoreAnchor(store, undefined, onFlushError);
   if (prior !== undefined && (prior.operationId !== anchor.operationId || prior.checksum !== anchor.checksum)) {
     throw new Error('上一次恢复尚未完成');
   }
@@ -75,7 +75,7 @@ export async function writePreferencesRestoreAnchor(store: RestoreAnchorStore, a
 
 export async function clearPreferencesRestoreAnchor(store: RestoreAnchorStore, operationId: string,
   onFlushError?: () => void): Promise<void> {
-  const prior = decode(await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, ''));
+  const prior = await readPreferencesRestoreAnchor(store, undefined, onFlushError);
   if (prior === undefined) return;
   if (prior.operationId !== operationId) throw new Error('恢复记录已被替换');
   await update(store, undefined, onFlushError);

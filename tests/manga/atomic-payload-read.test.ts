@@ -88,7 +88,8 @@ async function withNovelChapter(work: (cache: InstanceType<typeof ReadingImageDi
   imageUrl: string, manifestPath: string, payloadPath: string, expected: Uint8Array) => Promise<void>): Promise<void> {
   workerPaths.length = 0;
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-atomic-test-'));
-  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0]);
+    const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+      { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
   try {
     const chapter = { sourceId: 'source', bookId: 'book', chapterIndex: 1, contentVersion: 'v1' };
     const imageUrl = 'https://fixture.invalid/example.png';
@@ -134,7 +135,8 @@ test('existing novel manifests above the image worker budget still reach the wor
 test('verified manga payload bytes are read once and returned to the decoder', async () => {
   workerPaths.length = 0;
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-atomic-test-'));
-  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0]);
+    const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+      { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
   try {
     const chapter = { sourceId: 'source', bookId: 'book', chapterId: 'chapter', chapterIndex: 0,
       contentVersion: 'v1', mangaDecodeRevision: 'identity-v1' };
@@ -303,4 +305,131 @@ test('a verified v2 ordinal image renders in place and joins an explicitly downl
     assert.equal(await cache.isChapterComplete(chapter), true);
     assert.deepEqual(Uint8Array.from(await cache.loadResource(original) ?? []), bytes);
   } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
+});
+
+test('manga incremental ledger avoids O(N^2) scans and repeated classify RPCs across writes', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-ledger-'));
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
+  let classifyCalls = 0;
+  let batchCalls = 0;
+  try {
+    cache.setMangaStorageAuthority({
+      async classify() { classifyCalls++; return 'cache'; },
+      async classifyBatch(chapters) { batchCalls++; return chapters.map(() => 'cache' as const); },
+      async candidates() { return []; },
+      async claim(chapter) { return { ...chapter, grantToken: chapter.chapterId }; },
+      async complete() {},
+      async pending() { return []; },
+    });
+    const chapter = { sourceId: 'source', bookId: 'book', chapterId: 'c1', chapterIndex: 0,
+      contentVersion: 'v1', mangaDecodeRevision: 'identity-v1', imageUrl: 'https://fixture.invalid/p.png' };
+    counters.readerAtomicListCount = 0;
+    for (let i = 0; i < 6; i++) {
+      await cache.storeResource({ ...chapter, resourceRef: `manga:mp1:${String(i).repeat(64)}` }, Uint8Array.of(i + 1, 2, 3));
+    }
+    assert.equal(classifyCalls, 1);
+    assert.equal(batchCalls, 0);
+    assert.ok(counters.readerAtomicListCount <= 3, `expected <= 3 listFile calls, got ${counters.readerAtomicListCount}`);
+  } finally {
+    cache.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+test('novel cache remains usable when manga restore pending() fails and retries cleanly', async () => {
+  await withNovelChapter(async (cache, chapter, imageUrl, _manifestPath, _payloadPath, expected) => {
+    let failPending = true;
+    cache.setMangaStorageAuthority({
+      async classify() { return 'cache'; },
+      async candidates() { return []; },
+      async claim(item) { return { ...item, grantToken: 'g1' }; },
+      async complete() {},
+      async pending() {
+        if (failPending) throw new Error('CORE_PENDING_FAILED');
+        return [];
+      },
+    });
+    await assert.rejects(cache.withMangaStorageRestore(async () => 'ok'), /CORE_PENDING_FAILED/);
+    // Novel/text read remains usable despite restoreBlocked=true for manga.
+    assert.deepEqual(Uint8Array.from(await cache.loadResource({ ...chapter, imageUrl }) ?? []), expected);
+    const mangaIdentity = {
+      sourceId: 'source', bookId: 'book', chapterId: 'c1', chapterIndex: 0,
+      contentVersion: 'v1', mangaDecodeRevision: 'identity-v1',
+      imageUrl: 'https://fixture.invalid/m.png', resourceRef: 'manga:mp1:' + 'a'.repeat(64),
+    };
+    await assert.rejects(cache.storeResource(mangaIdentity, Uint8Array.of(1, 2, 3)), /CORE_PENDING_FAILED/);
+    failPending = false;
+    await cache.storeResource(mangaIdentity, Uint8Array.of(1, 2, 3));
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(mangaIdentity) ?? []), Uint8Array.of(1, 2, 3));
+  });
+});
+
+test('v1-to-v2 migration returns migrated bytes even when v2 store hits storage_full', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-v1-full-'));
+  const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+  const chapter = { sourceId: 'source', bookId: 'book', chapterIndex: 1, contentVersion: 'v1' };
+  const identity = { ...chapter, imageUrl: 'https://fixture.invalid/page.png' };
+  const legacy = join(filesDir, 'reader-offline', 'images-v1', sha('source\u0000book'), '1');
+  const oldKey = sha('v1\u0000https://fixture.invalid/page.png\u0000');
+  const bytes = Uint8Array.of(9, 8, 7);
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 1024 });
+  try {
+    await mkdir(legacy, { recursive: true });
+    await writeFile(join(legacy, 'manifest.json'), JSON.stringify({ ...chapter, formatVersion: 1, resourceHashes: [oldKey] }));
+    await writeFile(join(legacy, `${oldKey}.bin`), bytes);
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(identity) ?? []), bytes);
+  } finally {
+    cache.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+test('orphan eviction cleans unowned .bin/.bin.sha256/.tmp-* outside .manga while preserving .clear and novel files, and clears pending on removed=false', async () => {
+  await withNovelChapter(async (cache, chapter, imageUrl, _manifestPath, payloadPath, expected) => {
+    const filesDir = payloadPath.slice(0, payloadPath.indexOf('/reader-offline'));
+    const rootV2 = join(filesDir, 'reader-offline', 'images-v2');
+    const orphanBin = join(rootV2, 'orphan.bin');
+    const orphanSha = join(rootV2, 'orphan.bin.sha256');
+    const orphanTmp = join(rootV2, 'leftover.tmp-99');
+    const pendingClear = join(rootV2, '.clear', 'keep.pending');
+    await writeFile(orphanBin, Uint8Array.of(1));
+    await writeFile(orphanSha, '0'.repeat(64));
+    await writeFile(orphanTmp, Uint8Array.of(2));
+    await writeFile(pendingClear, Uint8Array.of(1));
+
+    const mangaChapter = { sourceId: 'source', bookId: 'mbook', chapterId: 'c1', chapterIndex: 0,
+      contentVersion: 'v1', mangaDecodeRevision: 'identity-v1', imageUrl: 'https://fixture.invalid/m.png',
+      resourceRef: 'manga:mp1:' + '7'.repeat(64) };
+    await cache.storeResource(mangaChapter, Uint8Array.of(4, 5, 6));
+    let completedWithRemoved: boolean | undefined;
+    cache.setMangaStorageAuthority({
+      async classify() { return 'cache'; },
+      async candidates() { return []; },
+      async claim(item) { return { ...item, grantToken: 'grant-1' }; },
+      async complete(_grant, removed) { completedWithRemoved = removed; },
+      async pending() { return []; },
+    });
+    // Force removed === false via rejecting external remove on display storage.
+    const extFile = join(filesDir, 'reader-manga-display-v1', 'ext.png');
+    await mkdir(join(filesDir, 'reader-manga-display-v1'), { recursive: true });
+    await writeFile(extFile, Uint8Array.of(9));
+    cache.setMangaExternalStorage({
+      async inventory() { return [{ path: extFile, owners: [mangaChapter], live: false }]; },
+      async remove() { return false; },
+    });
+    assert.equal(await cache.deleteMangaVersion(mangaChapter), false);
+    assert.equal(completedWithRemoved, false);
+    // Pending grant must be cleared even when removed === false, so subsequent writes are not blocked.
+    cache.setMangaExternalStorage({ async inventory() { return []; }, async remove() { return true; } });
+    await cache.storeResource({ ...mangaChapter, resourceRef: 'manga:mp1:' + '8'.repeat(64) }, Uint8Array.of(7, 8, 9));
+
+    await cache.maintainMangaStorage('clear');
+    await assert.rejects(readFile(orphanBin), { code: 'ENOENT' });
+    await assert.rejects(readFile(orphanSha), { code: 'ENOENT' });
+    await assert.rejects(readFile(orphanTmp), { code: 'ENOENT' });
+    assert.deepEqual(Uint8Array.from(await readFile(pendingClear)), Uint8Array.of(1));
+    assert.deepEqual(Uint8Array.from(await cache.loadResource({ ...chapter, imageUrl }) ?? []), expected);
+  });
 });

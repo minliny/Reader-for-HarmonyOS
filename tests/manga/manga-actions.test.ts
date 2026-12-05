@@ -58,6 +58,7 @@ const hooks = registerHooks({
   },
 });
 const { MangaSwitchOperations } = await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
+const { MangaSessionGateway } = await import('../../entry/src/main/ets/features/manga/application/MangaSession.ts');
 hooks.deregister();
 
 test('cold manga switch recovery preserves an original without an exact Core receipt selector', async () => {
@@ -75,4 +76,21 @@ test('cold manga switch recovery preserves an original without an exact Core rec
   await assert.rejects(reopened.assertAvailable({ sourceId, bookId }, target), /仍需核对/);
   await assert.rejects(reopened.reconcile({ from: { sourceId, bookId }, target }), /缺少 Core 回执标识/);
   assert.deepEqual(await reopened.retryMangaRecovery(original.operationId), { operationId: original.operationId, fact: 'unsupported' });
+});
+
+test('MangaSessionGateway and MangaDownloadActionsGateway reject malformed non-object RPC payloads cleanly', async () => {
+  const sessionGateway = new MangaSessionGateway({
+    supportsCoreCapability: () => true,
+    request: async () => ({ data: 'not-an-object' }) as never,
+  });
+  await assert.rejects(sessionGateway.entry(sourceId, bookId, 0, () => true), /MANGA_ENTRY_INVALID/);
+  await assert.rejects(sessionGateway.progress(sourceId, bookId, () => true), /MANGA_PROGRESS_TOKEN_INVALID/);
+
+  const downloadGateway = new MangaDownloadActionsGateway({
+    supportsCoreCapability: () => true,
+    request: async () => ({ data: { sourceId, bookId, chapters: [null], retentions: [] } }) as never,
+  });
+  await assert.rejects(downloadGateway.snapshot({
+    identity: { sourceId, bookId }, contentKind: 'manga', sourceVersion: 'v1', book: { title: 'b', author: 'a' }, entries: [],
+  } as never), /漫画下载状态需要重新读取/);
 });

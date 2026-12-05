@@ -1,7 +1,7 @@
 import type { JsonObject } from '@reader/core-harmony';
-import type { RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
 import {
   RulesManagementGateway, type ManagedRuleSubscription, type RuleSourceSubscriptionPreview, type RuleSourceChange, type RuleSubscriptionDraft,
+  type RulesMutationSnapshot,
 } from '../../../app/services/RulesManagementService';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
@@ -123,7 +123,7 @@ export class SourceOrchestrator {
     emit(this.snapshot);
     void this.writes.enqueue(async (): Promise<void> => {
       if (!this.isCurrent(identity)) return;
-      await this.loadOriginal(identity, false);
+      await this.runLoadOriginal(identity, false, false);
       await this.reload(identity);
       await this.refreshCatalog(identity);
     });
@@ -308,11 +308,23 @@ export class SourceOrchestrator {
     const active = (): boolean => this.isCurrent(identity) && this.loginSession.isCurrent(form.sourceId, form.generation);
     if (!active()) return undefined;
     try {
-      const result = await this.gateway.submitLogin(form.sourceId,
-        this.loginSession.beginSubmit(form.sourceId, form.generation), action, undefined, active);
+      const values = this.loginSession.beginSubmit(form.sourceId, form.generation);
+      let result = await this.gateway.submitLogin(form.sourceId, values, action, undefined, active);
       if (!active()) return undefined;
       this.owner.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
-      if (result.request !== undefined) await this.owner.executeSourceLoginRequest(result.request, active);
+      if (result.request !== undefined) {
+        const httpResp = await this.owner.executeSourceLoginRequest(result.request, active);
+        if (!active()) return undefined;
+        const responseBody = typeof httpResp['body'] === 'string' ? httpResp['body'] : undefined;
+        result = await this.gateway.submitLogin(form.sourceId, values, action, responseBody, active);
+        if (!active()) return undefined;
+        this.owner.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
+      }
+      await this.gateway.clearSourceCheckReports([form.sourceId], active).catch((): void => {
+        /* Report clearing failure does not undo an accepted login. */
+      });
+      if (!active()) return undefined;
+      await this.reload(identity);
       if (!active()) return undefined;
       this.publish('success', '登录请求已完成');
       return result;
@@ -415,22 +427,44 @@ export class SourceOrchestrator {
     return applied !== undefined;
   }
 
-  async loadOriginal(identity: string, retry: boolean): Promise<void> {
+  loadOriginal(identity: string, retry: boolean): Promise<void> {
+    return this.writes.enqueue((): Promise<void> => this.runLoadOriginal(identity, retry, true));
+  }
+
+  private async runLoadOriginal(identity: string, retry: boolean, reloadOnSuccess: boolean): Promise<void> {
     const current = (): boolean => this.isCurrent(identity);
     if (!current()) return;
     try {
       const captured = this.pendingImport;
+      let isRulesRecovery = false;
       if (captured !== undefined) {
         const recovered = await this.gateway.recoverOriginalGroupedImport(captured.plan, captured.id, current, retry);
         if (recovered !== undefined) this.pendingImport = undefined;
       } else {
         const state = this.rules.mutationSnapshot();
-        if (state.method.startsWith('rule-sub.') || state.method === 'rule-bundle.import') {
+        const kind = state.subscription?.kind;
+        const method = state.method;
+        isRulesRecovery = kind === 0 || kind === 2 || method.startsWith('rule-sub.') || method === 'rule-bundle.import';
+        if (isRulesRecovery) {
           await this.rules.recoverMutation(current, retry);
-        } else await this.gateway.recoverOriginalSource(current, retry);
-
+        } else {
+          await this.gateway.recoverOriginalSource(current, retry);
+        }
       }
-      if (current()) this.publish('idle', '');
+      if (!current()) return;
+      const after = this.gateway.originalMutationSnapshot();
+      if (after?.blocked === true) {
+        this.publish('warning', after.message || '');
+      } else {
+        this.publish('idle', '');
+        if (reloadOnSuccess) {
+          await this.reload(identity);
+          await this.refreshCatalog(identity);
+        }
+        if (isRulesRecovery) {
+          await this.loadSubscriptions(identity);
+        }
+      }
     } catch (error) {
       if (current()) this.publish('warning', errorMessageOf(error));
     }

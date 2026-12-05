@@ -165,7 +165,8 @@ export class SyncOrchestrator {
     this.deliver(session);
   }
 
-  continueConfigSave(generation: number, url?: string, user?: string, pass?: string, backupPass?: string, directory?: string): void {
+  continueConfigSave(generation: number, url?: string, user?: string, pass?: string, backupPass?: string, directory?: string,
+    allowInsecureTls?: boolean): void {
     const operation = this.latestOperation;
     if (!this.currentSession(this.session) || this.operationInFlight || generation !== this.generation() ||
       operation?.action !== 'saveConfig' || !operation.canContinueOriginal || operation.operationId === undefined) return;
@@ -177,7 +178,8 @@ export class SyncOrchestrator {
       observation.writeGeneration = operation.writeGeneration;
       observation.operationId = operationId;
       try {
-        await this.gateway.continueConfigSave(operationId, observation, admitted, url, user, pass, backupPass, directory);
+        await this.gateway.continueConfigSave(operationId, observation, admitted, url, user, pass, backupPass, directory,
+          allowInsecureTls);
         this.publishReceipt(session, 'saveConfig', observation, 'reading', '原配置保存已核定');
       } catch (error) {
         // A failure/no new dispatch cannot erase any previous unknown.
@@ -188,9 +190,11 @@ export class SyncOrchestrator {
     this.deliver(session);
   }
 
-  saveConfig(url: string, user: string, pass: string, backupPass: string, directory: string): void {
+  saveConfig(url: string, user: string, pass: string, backupPass: string, directory: string,
+    allowInsecureTls?: boolean): void {
     this.enqueue('saveConfig', async (observation: SyncWriteObservation, admitted: () => boolean): Promise<string> => {
-      const outcome = await this.gateway.saveConfig(url, user, pass, backupPass, directory, observation, admitted);
+      const outcome = await this.gateway.saveConfig(url, user, pass, backupPass, directory, observation, admitted,
+        allowInsecureTls);
       if (!outcome.ok) throw new Error(outcome.error ?? '配置保存未完成');
       this.lastSnapshot = this.patchedSnapshot(this.source(), { clearRestoreConflict: true });
       observation.completed = true;
@@ -198,13 +202,14 @@ export class SyncOrchestrator {
     }, true);
   }
 
-  testConnection(url: string, user: string, pass: string, directory: string): void {
+  testConnection(url: string, user: string, pass: string, directory: string, allowInsecureTls?: boolean): void {
     if (!this.beginOperation(true)) return;
     const session = this.session;
     this.requestFacts = projectOperationFacts<boolean>({ phase: 'loading', generation: ++syncProjectionGeneration, message: '正在测试 WebDAV 连接…' });
     this.deliver(session);
     this.queueOperation(session, async (): Promise<void> => {
-      const outcome = await this.gateway.testConnection(url, user, pass, directory, (): boolean => this.currentSession(session));
+      const outcome = await this.gateway.testConnection(url, user, pass, directory,
+        (): boolean => this.currentSession(session), allowInsecureTls);
       if (!this.currentSession(session)) return;
       this.requestFacts = projectOperationFacts<boolean>({ phase: outcome.ok ? 'succeeded' : 'failed', value: outcome.ok ? true : undefined,
         generation: ++syncProjectionGeneration, message: outcome.ok ? undefined : outcome.error ?? 'WebDAV 连接测试未完成' });
@@ -320,6 +325,9 @@ export class SyncOrchestrator {
             canRetry: true, generation: ++syncProjectionGeneration,
             message: snapshot.configSaveHeadMatchesOriginal ? '原配置已读到，保存结果待核对' : snapshot.configSavePayloadAvailable ? '原配置保存尚未确认；请先核对原操作' : '原配置准备未完成；请重新填写配置后再试' }) };
       }
+      if (snapshot.configSaveIntent === undefined && this.latestOperation?.action === 'saveConfig' && !this.latestOperation.completed) {
+        this.latestOperation = undefined;
+      }
       if (snapshot.configSaveIntent === undefined && snapshot.restoreRecoveryOperationId !== undefined &&
         (this.latestOperation?.action !== 'resolveRestore' || this.latestOperation.completed)) {
         const observation = new SyncWriteObservation();
@@ -338,9 +346,11 @@ export class SyncOrchestrator {
       }
       const current = this.source();
       const operation = this.latestOperation;
-      const successMessage = operation?.completed === true && operation.projection.receipt.confirmation === 'confirmed' ?
-        operation.action === 'saveConfig' ? '配置已写入系统安全存储' : operation.action === 'backup' ? '配置备份已上传并读回校验' : '本机配置恢复已完成，重新进入页面后读取新状态' :
-        current.statusMessage.length > 0 ? current.statusMessage : snapshot.statusMessage;
+      const missingBackupPassword = snapshot.statusMessage.includes('缺少独立备份加密密码');
+      const successMessage = missingBackupPassword ? snapshot.statusMessage :
+        operation?.completed === true && operation.projection.receipt.confirmation === 'confirmed' ?
+          operation.action === 'saveConfig' ? '配置已写入系统安全存储' : operation.action === 'backup' ? '配置备份已上传并读回校验' : '本机配置恢复已完成，重新进入页面后读取新状态' :
+          current.statusMessage.length > 0 ? current.statusMessage : snapshot.statusMessage;
       this.transientStatusMessage = '';
       this.lastSnapshot = this.patchedSnapshot(snapshot, { history: current.history, statusMessage: successMessage, restoreConflict: current.restoreConflict, clearRestoreConflict: current.restoreConflict === undefined });
       this.publishRead(session, 'succeeded');
@@ -460,7 +470,7 @@ export class SyncOrchestrator {
       configSavePayloadAvailable: source.configSavePayloadAvailable, backupReceipt: source.backupReceipt,
       restoreRecoveryOperationId: source.restoreRecoveryOperationId,
       webdavUrl: source.webdavUrl, webdavUser: source.webdavUser,
-      webdavPath: source.webdavPath,
+      webdavPath: source.webdavPath, allowInsecureTls: source.allowInsecureTls,
       history: patch.history ?? source.history, statusMessage: patch.statusMessage ?? source.statusMessage,
       restoreConflict: patch.clearRestoreConflict ? undefined : patch.restoreConflict ?? source.restoreConflict,
       facts: patch.facts ?? source.facts,

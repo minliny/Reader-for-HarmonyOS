@@ -67,6 +67,25 @@ export interface WebDavBookChunkManifest {
   encryptedBytes: number;
   chunkBytes: number;
   chunks: WebDavBookChunkEntry[];
+  passphraseSeal?: string;
+}
+
+const MAX_PASSPHRASE_SEAL_BYTES = 4096;
+
+function encodeSealHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte: number): string => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function decodeSealHex(raw: string): Uint8Array | undefined {
+  if (raw.length === 0 || raw.length > MAX_PASSPHRASE_SEAL_BYTES * 2 || raw.length % 2 !== 0 ||
+    !/^[0-9a-f]+$/i.test(raw)) {
+    return undefined;
+  }
+  const out = new Uint8Array(raw.length / 2);
+  for (let i = 0; i < out.length; i += 1) {
+    out[i] = Number.parseInt(raw.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
 }
 
 interface RemoteObject {
@@ -226,12 +245,23 @@ export class WebDavLibraryBackup {
     const existingManifest = await this.tryReadBookManifest(bookSha256, originalBytes);
     let replaceExisting = false;
     if (existingManifest !== undefined) {
-      const lastChunk = existingManifest.chunks[existingManifest.chunks.length - 1];
-      const probe = await this.getBinary(`${bookDirRel}/${partFileName(lastChunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
-      if (probe !== undefined && probe.bytes.length === lastChunk.bytes &&
-        await recoveryDigest(probe.bytes) === lastChunk.sha256 &&
-        await this.matchesBookPassword(existingManifest, backupPassword, workDir)) {
-        return;
+      if (existingManifest.passphraseSeal !== undefined) {
+        if (await this.matchesBookPassword(existingManifest, backupPassword, workDir)) {
+          const lastChunk = existingManifest.chunks[existingManifest.chunks.length - 1];
+          const probe = await this.getBinary(`${bookDirRel}/${partFileName(lastChunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
+          if (probe !== undefined && probe.bytes.length === lastChunk.bytes &&
+            await recoveryDigest(probe.bytes) === lastChunk.sha256) {
+            return;
+          }
+        }
+      } else {
+        const lastChunk = existingManifest.chunks[existingManifest.chunks.length - 1];
+        const probe = await this.getBinary(`${bookDirRel}/${partFileName(lastChunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
+        if (probe !== undefined && probe.bytes.length === lastChunk.bytes &&
+          await recoveryDigest(probe.bytes) === lastChunk.sha256 &&
+          await this.matchesBookPassword(existingManifest, backupPassword, workDir)) {
+          return;
+        }
       }
       replaceExisting = true;
     }
@@ -244,6 +274,7 @@ export class WebDavLibraryBackup {
 
     const zipPath = `${workDir}/book-${bookSha256.slice(0, 12)}.zip`;
     const encPath = `${workDir}/book-${bookSha256.slice(0, 12)}.enc`;
+    const sealPath = `${workDir}/book-${bookSha256.slice(0, 12)}.seal`;
     let sourceForEncryption = originalPath;
     let payloadBytes = originalBytes;
     let compressed = false;
@@ -264,6 +295,11 @@ export class WebDavLibraryBackup {
       const encryptedBytes = (await fileIo.stat(encPath)).size;
       const encryptedSha256 = await recoveryVisitFile(encPath, async (): Promise<void> => {},
         (): boolean => !this.isCancelled(), encryptedBytes);
+
+      await sealRecoveryFile(sealPath, backupPassword, async (emit): Promise<void> => {
+        await emit(recoveryUtf8(`${bookSha256}:${encryptedSha256}`));
+      });
+      const passphraseSeal = encodeSealHex(await this.readSealBytes(sealPath));
 
       await this.ensureDirectory(bookDirRel);
       const chunks: WebDavBookChunkEntry[] = [];
@@ -294,6 +330,7 @@ export class WebDavLibraryBackup {
         encryptedBytes,
         chunkBytes: WEBDAV_BOOK_CHUNK_BYTES,
         chunks,
+        passphraseSeal,
       };
       const manifestBytes = recoveryUtf8(JSON.stringify(manifest));
       const manifestSha = await recoveryDigest(manifestBytes);
@@ -302,6 +339,7 @@ export class WebDavLibraryBackup {
     } finally {
       await this.unlinkQuietly(zipPath);
       await this.unlinkQuietly(encPath);
+      await this.unlinkQuietly(sealPath);
     }
   }
 
@@ -321,7 +359,34 @@ export class WebDavLibraryBackup {
     await openRecoveryFile(encrypted, plain, backupPassword, (): boolean => !this.isCancelled());
   }
 
+  private async readSealBytes(path: string): Promise<Uint8Array> {
+    const size = (await fileIo.stat(path)).size;
+    if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_PASSPHRASE_SEAL_BYTES) {
+      throw new WebDavLibraryBackupError('corrupt');
+    }
+    return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY,
+      (file: fileIo.File): Promise<Uint8Array> => recoveryRead(file.fd, size));
+  }
+
   private async matchesBookPassword(manifest: WebDavBookChunkManifest, backupPassword: string, workDir: string): Promise<boolean> {
+    if (manifest.passphraseSeal !== undefined) {
+      const sealedBytes = decodeSealHex(manifest.passphraseSeal);
+      if (sealedBytes === undefined) return false;
+      const sealEncPath = `${workDir}/seal-${manifest.bookSha256.slice(0, 12)}.enc`;
+      const sealDecPath = `${workDir}/seal-${manifest.bookSha256.slice(0, 12)}.dec`;
+      try {
+        await recoveryOutput(sealEncPath, async (emit): Promise<void> => { await emit(sealedBytes); });
+        await openRecoveryFile(sealEncPath, sealDecPath, backupPassword, (): boolean => !this.isCancelled());
+        const plainBytes = await this.readSealBytes(sealDecPath);
+        return recoveryText(plainBytes) === `${manifest.bookSha256}:${manifest.encryptedSha256}`;
+      } catch (_) {
+        if (this.isCancelled()) throw new WebDavLibraryBackupError('failed');
+        return false;
+      } finally {
+        await this.unlinkQuietly(sealEncPath);
+        await this.unlinkQuietly(sealDecPath);
+      }
+    }
     const path = `${workDir}/probe-${manifest.bookSha256.slice(0, 12)}`;
     try {
       await this.decryptBook(manifest, path + '.enc', path + '.dec', backupPassword);
@@ -457,7 +522,8 @@ export class WebDavLibraryBackup {
         parsed.bookSha256 !== bookSha256 || parsed.originalBytes !== expectedOriginalBytes ||
         !SHA256.test(parsed.encryptedSha256) || !Number.isSafeInteger(parsed.encryptedBytes) || parsed.encryptedBytes <= 0 ||
         parsed.chunkBytes !== WEBDAV_BOOK_CHUNK_BYTES || !Array.isArray(parsed.chunks) ||
-        parsed.chunks.length !== Math.ceil(parsed.encryptedBytes / WEBDAV_BOOK_CHUNK_BYTES)) {
+        parsed.chunks.length !== Math.ceil(parsed.encryptedBytes / WEBDAV_BOOK_CHUNK_BYTES) ||
+        (parsed.passphraseSeal !== undefined && typeof parsed.passphraseSeal !== 'string')) {
         return undefined;
       }
       let sum = 0;
