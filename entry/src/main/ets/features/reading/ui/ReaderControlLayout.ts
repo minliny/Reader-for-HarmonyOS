@@ -1174,9 +1174,8 @@ export class ReaderControlGeometryHost {
     apply();
   }
 
-  consumeTemporaryBack(report: () => void): boolean {
+  consumeTemporaryBack(): boolean {
     if (this.temporary.length === 0 || !readerControlHostVisible(this.scene.motionSession())) return false;
-    report();
     this.dismissRevision += 1;
     this.publication.publishTemporaryDismiss(this.dismissRevision);
     return true;

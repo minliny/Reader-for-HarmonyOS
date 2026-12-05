@@ -12,7 +12,7 @@ import type {
   RemoteReadingBookSeed,
   RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
-import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
+import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { readerPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -329,7 +329,8 @@ export class ReaderChapterSessionController {
     const chrome = this.ctx.controllers.pageChromeAndContinuous;
     const offset = chrome.continuousActive() ? chrome.continuousVisibleScalar() :
       this.ctx.controllers.pagination.visiblePageStartScalar();
-    const scope = chapter.bodyVersion === undefined || chapter.processingVersion === undefined ? undefined : {
+    const scope: RemoteReadingPositionScope | undefined = chapter.bodyVersion === undefined ||
+      chapter.processingVersion === undefined ? undefined : {
       sourceId: chapter.sourceId, bookId: chapter.bookId, chapterIndex: chapter.chapterIndex,
       bodyVersion: chapter.bodyVersion, processingVersion: chapter.processingVersion,
     };

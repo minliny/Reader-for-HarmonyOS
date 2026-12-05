@@ -84,6 +84,7 @@ export class ReaderViewportAndPrefsController {
   private screenAwakeTimer: number = -1;
   private screenAwakeLease: boolean = false;
   private settingsMutationGeneration: number = 0;
+  private windowPolicyGeneration: number = 0;
   private screenLockObserved: boolean = false;
   private systemEvents: ReaderReadingSystemEventHost | undefined = undefined;
   private readonly smartGesture: HarmonySmartGestureHost = new HarmonySmartGestureHost();
@@ -584,6 +585,8 @@ export class ReaderViewportAndPrefsController {
     this.ctx.renderState.chrome.readerSettingsSnapshot = copy;
     const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
     const generation = ++this.settingsMutationGeneration;
+    this.windowPolicyGeneration = generation;
+    this.ctx.renderState.chrome.readerWindowPolicyPending = true;
     const admitted = (): boolean =>
       this.ctx.controllers.chapterSession.mounted() &&
       lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() &&
@@ -618,7 +621,11 @@ export class ReaderViewportAndPrefsController {
       notifyPolicyRestored: (error: Error): void => {
         hilog.warn(0x5244, 'Reader', 'Reader settings rollback warning: %{public}s', errorMessageOf(error));
       },
-      finishPolicyRequest: (): void => {},
+      finishPolicyRequest: (): void => {
+        if (this.windowPolicyGeneration !== generation) return;
+        this.ctx.renderState.chrome.readerWindowPolicyPending = false;
+        if (admitted()) this.ctx.controllers.playbackAndControl.resumeAutomatic();
+      },
     });
   }
 
@@ -1001,6 +1008,8 @@ export class ReaderViewportAndPrefsController {
   }
 
   dispose(): void {
+    this.windowPolicyGeneration = 0;
+    this.ctx.renderState.chrome.readerWindowPolicyPending = false;
     this.deferredWindowSettings = undefined;
     this.clearScreenAwakeTimer();
     this.retireSystemEvents();

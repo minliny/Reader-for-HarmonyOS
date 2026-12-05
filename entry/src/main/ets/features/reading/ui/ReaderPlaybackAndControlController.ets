@@ -118,7 +118,7 @@ export class ReaderPlaybackAndControlController {
         this.ctx.controllers.chapterSession.mounted() &&
         !this.ctx.controllers.chapterSession.exiting() && this.ctx.route.appForeground(),
       ready: (): boolean => this.ctx.controllers.chapterSession.ready(),
-      canResumeTurn: (): boolean => this.isReaderPageInteractionEnabled(),
+      canResumeTurn: (): boolean => this.isReaderPageInteractionEnabled() && !this.ctx.renderState.chrome.readerWindowPolicyPending,
       turn: () => {
         this.autoPageGeneration += 1;
         return this.ctx.controllers.pageTurn.perform('next', 'autoTimer', this.autoPageGeneration);
@@ -131,7 +131,7 @@ export class ReaderPlaybackAndControlController {
 
   // ---- Control Presentation, Search & Replace ----
 
-  openControl(page?: ReaderControlPage, focusId?: string): void {
+  openControl(page?: ReaderControlPage): void {
     if (!this.isControlInputEnabled()) return;
     if (this.controlVisible() && page === undefined) return;
     this.autoPageCoordinator.pause('manual');
@@ -148,9 +148,6 @@ export class ReaderPlaybackAndControlController {
     this.ctx.shared.controlDirectory.request(next);
     this.ctx.controllers.viewportAndPrefs.requestReaderWindowChrome();
     this.ctx.controllers.viewportAndPrefs.refreshTtsWindowPolicy();
-    if (focusId !== undefined) {
-      // Focus routing stays owned by the directory host once visible.
-    }
   }
 
   hideControl(): void {
@@ -178,7 +175,7 @@ export class ReaderPlaybackAndControlController {
     const geometry = this.ctx.shared.controlGeometry;
     geometry.invalidateBackdrop();
     if (geometry.consumeKeyboardBack()) return true;
-    if (geometry.consumeTemporaryBack((): void => {})) return true;
+    if (geometry.consumeTemporaryBack()) return true;
     const back = backReaderControlHostSession(this.controlMotionSession(), this.controlTiming());
     if (back.consumed) {
       this.requestControlSession(back.state);

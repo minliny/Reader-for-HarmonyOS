@@ -306,9 +306,9 @@ export class ReaderPageChromeAndContinuousController {
     );
   }
 
-  private paginationKey(chapterIndex: number, contentVersion: string): ReadingPaginationKey | undefined {
+  private paginationKey(chapterIndex: number, contentVersion: string | undefined): ReadingPaginationKey | undefined {
     const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
-    if (contentVersion.length === 0) return this.ctx.controllers.pagination.existingChapterKey(chapterIndex);
+    if (contentVersion === undefined || contentVersion.length === 0) return this.ctx.controllers.pagination.existingChapterKey(chapterIndex);
     return this.ctx.controllers.pagination.chapterKey(chapterIndex, contentVersion, layout);
   }
 
