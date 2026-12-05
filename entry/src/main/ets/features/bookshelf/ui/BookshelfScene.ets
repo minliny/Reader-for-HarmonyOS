@@ -144,6 +144,7 @@ export struct BookshelfScene {
       this.menuOpen = false;
       return true;
     }, identity, navigation);
+    this.books.replaceRows(this.read.snapshot.books);
   }
 
   private current(navigation: number): boolean {
@@ -262,22 +263,22 @@ export struct BookshelfScene {
   }
 
   @Builder
-  private bookCard(book: ShelfBook, navigation: number) {
+  private bookCard(book: ShelfBook) {
     Flex({ direction: this.mode === 'cover' ? FlexDirection.Column : FlexDirection.Row,
       alignItems: ItemAlign.Center }) {
       this.cover(book, this.mode === 'cover' ? 80 : 56, this.mode === 'cover' ? 112 : 78);
       this.bookLabels(book, this.mode !== 'cover', false);
       ReaderButton({ specId: 'source-action', label: '更多', scheme: this.scheme,
         actionEnabled: this.feedbackEnabled,
-        focusId: this.mode === 'cover' ? '' : rowId(book, navigation, true),
-        onAction: (): void => this.openMenu(navigation, book) });
-    }.id(this.mode === 'cover' ? '' : rowId(book, navigation, false))
+        focusId: this.mode === 'cover' ? '' : rowId(book, this.navigation, true),
+        onAction: (): void => this.openMenu(this.navigation, book) });
+    }.id(this.mode === 'cover' ? '' : rowId(book, this.navigation, false))
       .width('100%').padding(this.mode === 'cover' ? TOK_SPACE_XS : TOK_SPACE_SM)
       .backgroundColor(this.pressed === bookIdentity(book) ? readerAppColor('TOK_PRIMARY_SOFT', this.scheme) : Color.Transparent)
       .onTouch((event: TouchEvent): void => {
-        this.rowPress.observe(event, bookIdentity(book), this.interactive(navigation));
+        this.rowPress.observe(event, bookIdentity(book), this.interactive(this.navigation));
       })
-      .onClick((): void => { if (this.interactive(navigation)) this.ports?.openBook(book); });
+      .onClick((): void => { if (this.interactive(this.navigation)) this.ports?.openBook(book); });
   }
 
   @Builder
@@ -323,7 +324,7 @@ export struct BookshelfScene {
         Row({ space: TOK_SPACE_XS }) {
           ReaderButton({ specId: 'source-action', label: '筛选', scheme: this.scheme, focusId: 'reader-bookshelf-filter-toggle',
             primary: this.filters, onAction: (): void => { if (this.interactive(navigation)) this.filters = !this.filters; } });
-          BookshelfModeControls({ navigation, idPrefix: 'reader-bookshelf-view-',
+          BookshelfModeControls({ navigation, idPrefix: 'reader-bookshelf-view',
             allowed: (generation: number): boolean => this.interactive(generation) });
         }.width('100%');
       }
@@ -335,8 +336,8 @@ export struct BookshelfScene {
       List({ scroller: this.scroller, space: TOK_SPACE_XS }) {
         if (this.read.snapshot.books.length > 0) {
           LazyForEach(this.books, (book: ShelfBook): void => {
-            ListItem() { this.bookCard(book, navigation); }
-          }, renderBook);
+            ListItem() { this.bookCard(book); }
+          }, (book: ShelfBook): string => `${this.navigation}:${renderBook(book)}`);
         } else {
           ListItem() {
             ReaderPageState({ title: this.read.failed ? '书架载入失败' :
@@ -393,7 +394,7 @@ export struct BookshelfScene {
 
   @Builder
   private filter(choices: ReaderOptionChoice[], selectedId: string, axis: string, label: string, navigation: number) {
-    ReaderOptionGroup({ choices, selectedId, idPrefix: `reader-bookshelf-filter-${axis}-`, groupAccessibilityLabel: label,
+    ReaderOptionGroup({ choices, selectedId, idPrefix: `reader-bookshelf-filter-${axis}`, groupAccessibilityLabel: label,
       onSelect: (value: string): void => {
         if (!this.interactive(navigation)) return;
         if (axis === 'source') this.sourceFilter = value;
@@ -554,20 +555,20 @@ export struct BookshelfDetailScene {
   }
 
   build() {
-    if (this.bodyBook !== undefined) this.detailSurface(this.bodyBook);
+    if (this.bodyBook !== undefined) this.detailSurface();
   }
 
-  @Builder private detailSurface(book: ReadingBookDetail) {
-    ForEach([bookIdentity(book)], (key: string): void => {
+  @Builder private detailSurface() {
+    ForEach([bookIdentity(this.bodyBook!)], (key: string): void => {
       LocalBookDetail({
-        book: book,
+        book: this.bodyBook!,
         directoryFocusContext: this.foreground ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
-        currentChapterIndex: book.contentKind === 'manga' ?
-          book.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
+        currentChapterIndex: this.bodyBook!.contentKind === 'manga' ?
+          this.bodyBook!.mangaPosition?.chapterIndex ?? -1 : this.entry.directoryCurrentChapterIndex,
         groupEnabled: this.entry.inBookshelf && this.ports?.openGroup !== undefined,
         downloadsEnabled: this.ports?.openDownloads !== undefined,
-        sourceSwitchEnabled: this.detail.sourceSwitchEnabled(book),
+        sourceSwitchEnabled: this.detail.sourceSwitchEnabled(this.bodyBook!),
         headerTopSafeInset: this.headerTopSafeInset,
         readingEnabled: this.entry.verdict === 'readable',
         readingBlockedReason: remoteContentVerdictLabel(this.entry.verdict),
@@ -576,9 +577,9 @@ export struct BookshelfDetailScene {
         catalogBusy: this.entry.catalogBusy,
         removalEnabled: this.mutationEnabled,
         removing: this.detail.removing(),
-        adding: this.detail.admission(book).adding,
-        cancellingAdd: this.detail.admission(book).cancelling,
-        shelfMessage: this.detail.message(book),
+        adding: this.detail.admission(this.bodyBook!).adding,
+        cancellingAdd: this.detail.admission(this.bodyBook!).cancelling,
+        shelfMessage: this.detail.message(this.bodyBook!),
         isDetailActionCurrent: (): boolean => this.detailInputCurrent(key),
         captureDocumentSave: (): (() => boolean) => this.ports?.captureDocumentSave?.(this.identity) ?? (() => this.detailInputCurrent(key)),
         retainedShareFile: this.ports?.retainedShareFile,

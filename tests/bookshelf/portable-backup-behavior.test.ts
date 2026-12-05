@@ -81,6 +81,10 @@ test('a cold plaintext rollback rechecks user admission before any physical rest
     await writeFile(file, JSON.stringify({ ...journal, unprotected: undefined }));
     assert.deepEqual(await gateway.rollbackPackage('', cancelledAtAdmission), { state: 'rejected' });
     assert.equal(admissions, 1);
+
+    // Encrypted physical rollback must attempt passphrase verification via openPending (not skip to rollback).
+    assert.deepEqual(await gateway.rollbackPackage('secret', cancelledAtAdmission), { state: 'interrupted' });
+    assert.equal(admissions, 1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

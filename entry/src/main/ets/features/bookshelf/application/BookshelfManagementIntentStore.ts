@@ -63,15 +63,20 @@ export class BookshelfManagementIntentStore {
       this.check(admitted);
       let original: BookshelfManagementIntent | undefined;
       let sent = false;
+      let loadFailed = false;
+      let saveAttempted = false;
       try {
         this.requireCapability(method);
-        const retained = await this.load();
+        let retained: BookshelfManagementIntent | undefined;
+        try { retained = await this.load(); }
+        catch (loadError) { loadFailed = true; throw loadError; }
         if (retained !== undefined) { this.pending(retained); throw new Error(this.state.message); }
         const sequence = ((await this.query(undefined, admitted)).head?.sequence ?? 0) + 1;
         if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error('书架管理流水号不可继续');
         this.check(admitted);
         original = { version: 1, operationId: `${util.generateRandomUUID()}/${sequence}`, sequence,
           mutation: { method, params: JSON.parse(JSON.stringify(params)) as JsonObject } };
+        saveAttempted = true;
         await this.save(original);
         this.pending(original);
         const receipt = await this.apply(original, admitted, (): void => { sent = true; evidence?.dispatched(); });
@@ -90,7 +95,9 @@ export class BookshelfManagementIntentStore {
           evidence?.rejectedBeforeExecution();
           this.state.confirmation = 'undispatched';
           try { await this.retire(original); } catch (_) { this.block('书架记录清理尚未确认'); }
-        } else if (!sent || this.state.blocked) this.block(errorMessage(error));
+        } else if (loadFailed || saveAttempted || sent || this.state.blocked) {
+          this.block(errorMessage(error));
+        }
         throw error as Error;
       }
     });

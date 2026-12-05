@@ -66,8 +66,7 @@ export struct BookshelfMultiSelectPage {
           Row({ space: TOK_SPACE_SM }) {
             Checkbox({ name: selectionKey(book), group: 'bookshelf-selection' }).select(this.selected.includes(selectionKey(book)))
               .accessibilityText(book.title)
-              .hitTestBehavior(this.inputAllowed() ? HitTestMode.Default : HitTestMode.None)
-              .onChange((): void => this.toggle(selectionKey(book)));
+              .hitTestBehavior(HitTestMode.None);
             Column({ space: TOK_SPACE_XS }) {
               Text(book.title).fontColor(readerAppColor('TOK_INK', this.scheme))
                 .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -79,7 +78,7 @@ export struct BookshelfMultiSelectPage {
             .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, selectionKey(book), this.inputAllowed()); })
             .onClick((): void => this.toggle(selectionKey(book)));
         }
-      }, selectionKey);
+      }, (book: ShelfBook): string => `${selectionKey(book)}:${book.title}:${book.author}`);
     }
   }
 
@@ -195,7 +194,7 @@ export struct BookshelfManagementSurface {
               if (this.inputAllowed(identity)) void this.presentation.host(identity)?.deleteGroup(group.groupId, identity);
             } });
         }.width('100%');
-      }, (group: BookGroup): string => String(group.groupId));
+      }, (group: BookGroup): string => JSON.stringify([group.groupId, group.groupName, group.order, group.show]));
       if (this.presentation.snapshot.data.books.length > 0) {
         Text('书籍分组').fontColor(readerAppColor('TOK_INK', this.scheme));
         ForEach(this.presentation.snapshot.data.books, (book: ShelfBook): void => {
@@ -204,7 +203,7 @@ export struct BookshelfManagementSurface {
             onAction: (): void => {
               if (this.inputAllowed(identity)) { this.target = book; this.assignment = book.group ?? ''; }
             } });
-        }, selectionKey);
+        }, (book: ShelfBook): string => JSON.stringify([selectionKey(book), book.title, book.group ?? '']));
         if (this.target !== undefined) {
           ReaderFormField({ specId: 'shelf-native', scheme: this.scheme, editingHost: this.editing, text: this.assignment,
             placeholder: '分组名（留空则移出分组）', isEditable: this.inputAllowed(identity),
@@ -217,7 +216,7 @@ export struct BookshelfManagementSurface {
       if (this.presentation.snapshot.data.records.length > 0) Text('阅读记录').fontColor(readerAppColor('TOK_INK', this.scheme));
       ForEach(this.presentation.snapshot.data.records, (record: ShelfReadRecord): void => {
         Text(`${record.bookName} · ${Math.floor(record.readTime / 60000)} 分钟`).fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      }, (record: ShelfReadRecord): string => JSON.stringify([record.deviceId, record.bookName]));
+      }, (record: ShelfReadRecord): string => JSON.stringify([record.deviceId, record.bookName, record.readTime, record.lastRead]));
     }.width('100%').alignItems(HorizontalAlign.Start).padding(TOK_SPACE_MD);
   }
 

@@ -287,15 +287,7 @@ export class WebDavConfiguration {
     const generation = this.contextGeneration;
     return this.localLane.enqueue(async (): Promise<WebDavBackupJournal | undefined> => {
       const store = await this.ensureLocalPreferences();
-      const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
-      this.assertBackupOwner(generation);
-      try {
-        return this.decodeBackupJournal(raw);
-      } catch (error) {
-        this.logLoadFailure('corrupt_journal_' + LOCAL_BACKUP_JOURNAL_KEY, errorMessageOf(error));
-        await this.writeBackupJournal(store);
-        return undefined;
-      }
+      return await this.readBackupJournalOrQuarantine(store, generation);
     });
   }
 
@@ -304,8 +296,7 @@ export class WebDavConfiguration {
     const generation = this.contextGeneration;
     return this.localLane.enqueue(async (): Promise<void> => {
       const store = await this.ensureLocalPreferences();
-      const prior = this.decodeBackupJournal(await store.get(LOCAL_BACKUP_JOURNAL_KEY, ''));
-      this.assertBackupOwner(generation);
+      const prior = await this.readBackupJournalOrQuarantine(store, generation);
       if (prior !== undefined && (prior.operationId !== value.operationId ||
         (prior.phase === 'mayDispatch' && value.phase !== 'mayDispatch') ||
         prior.configSaveOperationId !== value.configSaveOperationId)) throw new Error('上一次备份尚未核定');
@@ -317,12 +308,23 @@ export class WebDavConfiguration {
     const generation = this.contextGeneration;
     return this.localLane.enqueue(async (): Promise<void> => {
       const store = await this.ensureLocalPreferences();
-      const prior = this.decodeBackupJournal(await store.get(LOCAL_BACKUP_JOURNAL_KEY, ''));
-      this.assertBackupOwner(generation);
+      const prior = await this.readBackupJournalOrQuarantine(store, generation);
       if (prior === undefined) return;
       if (prior.operationId !== operationId) throw new Error('备份记录已被替换');
       await this.writeBackupJournal(store);
     });
+  }
+
+  private async readBackupJournalOrQuarantine(store: preferences.Preferences, generation: number): Promise<WebDavBackupJournal | undefined> {
+    const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
+    this.assertBackupOwner(generation);
+    try {
+      return this.decodeBackupJournal(raw);
+    } catch (error) {
+      this.logLoadFailure('corrupt_journal_' + LOCAL_BACKUP_JOURNAL_KEY, errorMessageOf(error));
+      await this.writeBackupJournal(store);
+      return undefined;
+    }
   }
 
   private decodeBackupJournal(raw: preferences.ValueType): WebDavBackupJournal | undefined {

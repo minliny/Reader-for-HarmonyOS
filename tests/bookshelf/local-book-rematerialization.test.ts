@@ -228,3 +228,18 @@ test('lost shelf-add transport leaves the staged EPUB for exact recovery and nev
   assert.equal(getCommits(), 1);
   assert.deepEqual(calls.map(call => call.method), ['import.parse', 'import.persist', 'bookshelf.add']);
 });
+
+test('rematerializeRetainedLocalBook isolates in-flight promises by runtimeOwner', async () => {
+  const first = makeRuntimeStub({ sourcePath: '/files/reader-import/books/a.source' });
+  const second = makeRuntimeStub({ sourcePath: '/files/reader-import/books/b.source' });
+  const gate = Promise.withResolvers<void>();
+  first.runtime.setParseGate(gate.promise);
+  const firstPromise = new LocalBookImportGateway(first.runtime as never).rematerializeRetainedLocalBook('book-shared', 'BookA');
+  const secondPromise = new LocalBookImportGateway(second.runtime as never).rematerializeRetainedLocalBook('book-shared', 'BookB');
+  await Promise.resolve();
+  assert.equal(await secondPromise, true);
+  assert.deepEqual(second.calls.map(c => c.method), ['import.parse', 'import.persist', 'import.finalize']);
+  gate.resolve();
+  assert.equal(await firstPromise, true);
+  assert.deepEqual(first.calls.map(c => c.method), ['import.parse', 'import.persist', 'import.finalize']);
+});

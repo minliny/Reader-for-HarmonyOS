@@ -5,6 +5,7 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -76,6 +77,7 @@ struct SyncPage {
   @State private urlDraft: string | undefined = undefined;
   @State private userDraft: string | undefined = undefined;
   @State private pathDraft: string | undefined = undefined;
+  @State private allowInsecureTlsDraft: boolean | undefined = undefined;
   @State private webdavPass: string = '';
   @State private backupPass: string = '';
   @State private viewportWidth: number = 0;
@@ -123,13 +125,18 @@ struct SyncPage {
         this.field('密码', this.webdavPass, true, (value: string): void => { this.webdavPass = value; });
         this.field('备份加密密码', this.backupPass, true, (value: string): void => { this.backupPass = value; });
         this.field('备份目录', this.effectiveWebdavPath(), false, (value: string): void => { this.pathDraft = value; });
+        ReaderFormRow({ label: '信任自签证书', actionEnabled: this.canEdit(),
+          onLabelAction: (): void => { if (this.canEdit()) this.allowInsecureTlsDraft = !this.effectiveAllowInsecureTls(); } }) {
+          ReaderToggle({ value: this.effectiveAllowInsecureTls(), specId: 'standard-toggle', accessibilityLabel: '信任自签证书',
+            actionEnabled: this.canEdit(), onToggle: (value: boolean): void => { if (this.canEdit()) this.allowInsecureTlsDraft = value; } });
+        }
         Row({ space: TOK_SPACE_SM }) {
           this.action('测试网络连通性', false, this.canConfigure(), (): void =>
             this.operations()?.testConnection(this.effectiveWebdavUrl().trim(), this.effectiveWebdavUser().trim(),
-              this.webdavPass, this.effectiveWebdavPath().trim()));
+              this.webdavPass, this.effectiveWebdavPath().trim(), this.effectiveAllowInsecureTls()));
           this.action('保存配置', true, this.canConfigure(), (): void =>
             this.operations()?.saveConfig(this.effectiveWebdavUrl().trim(), this.effectiveWebdavUser().trim(),
-              this.webdavPass, this.backupPass, this.effectiveWebdavPath().trim()));
+              this.webdavPass, this.backupPass, this.effectiveWebdavPath().trim(), this.effectiveAllowInsecureTls()));
         }.padding(TOK_SPACE_MD).width('100%');
       }
       CategorySection({ title: 'WebDAV 配置备份与恢复' }) {
@@ -244,7 +251,7 @@ struct SyncPage {
           if (generation === undefined) return;
           if (this.continuation() === 'config') {
             this.operations()?.continueConfigSave(generation, this.effectiveWebdavUrl(), this.effectiveWebdavUser(),
-              this.webdavPass, this.backupPass, this.effectiveWebdavPath());
+              this.webdavPass, this.backupPass, this.effectiveWebdavPath(), this.effectiveAllowInsecureTls());
           } else if (this.continuation() === 'retention') {
             this.operations()?.skipBackupRetention(generation);
           }
@@ -285,14 +292,19 @@ struct SyncPage {
     return this.pathDraft ?? this.snapshot.webdavPath;
   }
 
+  private effectiveAllowInsecureTls(): boolean {
+    return this.allowInsecureTlsDraft ?? (this.snapshot.allowInsecureTls === true);
+  }
+
   private onSnapshotChanged(): void {
     const operation = this.snapshot.facts?.operation;
     const acknowledged = operation?.action === 'saveConfig' && operation.projection.receipt.confirmation === 'confirmed' ?
       operation.writeGeneration : 0;
-    const identity = `${this.snapshot.webdavUrl}\n${this.snapshot.webdavUser}\n${this.snapshot.webdavPath}`;
+    const identity = `${this.snapshot.webdavUrl}\n${this.snapshot.webdavUser}\n${this.snapshot.webdavPath}\n${this.snapshot.allowInsecureTls === true ? '1' : '0'}`;
     if (identity !== this.appliedSnapshotIdentity || acknowledged > this.acknowledgedSaveGeneration) {
       this.appliedSnapshotIdentity = identity;
       this.acknowledgedSaveGeneration = Math.max(acknowledged, this.acknowledgedSaveGeneration);
+      this.allowInsecureTlsDraft = undefined;
       this.webdavPass = '';
       this.backupPass = '';
     }

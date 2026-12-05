@@ -131,6 +131,17 @@ export struct SourceSwitchPanel {
     }, (attachment: number): string => attachment.toString());
   }
 
+  private progressSourceName(): string {
+    if (this.state.kind === 'switching' && this.surface?.namedCandidate?.sourceId === this.state.targetSourceId) {
+      return this.surface.namedCandidate.sourceName || this.surface.namedCandidate.sourceId;
+    }
+    return this.currentSourceName;
+  }
+
+  private progressFocusId(scopeId: number, attachment: number): string {
+    return `reader-source-progress:${scopeId}:${attachment}:0`;
+  }
+
   @Builder
   private panel(scopeId: number, attachment: number) {
     Stack({ alignContent: Alignment.Bottom }) {
@@ -152,10 +163,19 @@ export struct SourceSwitchPanel {
       }
       if (this.showing && this.state.kind === 'switching') {
         SourceSwitchProgress({
-          sourceName: this.currentSourceName,
+          sourceName: this.progressSourceName(),
           chapterTitle: this.currentChapterTitle,
           reduceMotion: this.reduceMotion,
           allowCancel: this.allowCancelWhileSwitching,
+          topInset: this.consumeTopInset ? readerStableInteractiveSafeTop(ReaderWindowCoordinator.metrics()) : 0,
+          bottomInset: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()),
+          focusId: this.progressFocusId(scopeId, attachment),
+          onFocusReady: (): void => {
+            const target = this.allowCancelWhileSwitching
+              ? this.progressFocusId(scopeId, attachment)
+              : `${this.progressFocusId(scopeId, attachment)}:status`;
+            this.surface?.focusSurfaceAction(attachment, scopeId, target, (): boolean => this.isCurrent(scopeId));
+          },
           onCancel: (): void => { if (this.isCurrent(scopeId)) this.onClose(scopeId); },
         }).transition(TransitionEffect.OPACITY.animation(motionAnimateParam('app.sheet.close')),
           (entering: boolean): void => this.surface?.surfaceTransitionFinished(attachment, scopeId, 'progress', entering))
@@ -285,7 +305,16 @@ export struct SourceSwitchPanel {
                   if (this.isCurrent(scopeId) && source.isCurrent !== true) this.onSelectCandidate(source, scopeId);
                 });
             }
-          }, (source: SourceSwitchCandidate): string => sourceSwitchCandidateKey(source.sourceId, source.bookUrl));
+          }, (source: SourceSwitchCandidate): string => JSON.stringify([
+            sourceSwitchCandidateKey(source.sourceId, source.bookUrl),
+            source.sourceName ?? '',
+            source.latestChapterTitle ?? '',
+            source.latencyMs ?? '',
+            source.latencyFromCache ?? false,
+            source.sourceVersion ?? '',
+            source.isCurrent ?? false,
+            this.state.kind === 'candidates' && this.state.allowCachedLatency === true,
+          ]));
         }.width('100%').layoutWeight(1).scrollBar(BarState.Off).onScrollStart((): void => this.rowPress.cancel());
       } else if (this.state.kind === 'discovering') {
         ReaderPageState({ title: '正在查找书源', loading: true,

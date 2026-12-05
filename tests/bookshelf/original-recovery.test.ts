@@ -302,3 +302,19 @@ test('continuation applies only the operation identity and action shown to the u
   assert.equal(await readFile(path, 'utf8'), '');
   assert.equal(sent, 2);
 });
+
+test('a pre-save query failure in execute() leaves the management store unblocked', async context => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-original-presave-'));
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    supportsCoreCapability: () => true,
+    async request(method: string) {
+      if (method.endsWith('.query')) throw new Error('temporary read failure');
+      assert.fail('apply must not run when query failed');
+    },
+  } as unknown as ReaderRuntimeOwner;
+  const store = new BookshelfManagementIntentStore(runtime);
+  await assert.rejects(store.execute('book-group.create', { groupName: 'Group' }, () => undefined, undefined, current), /temporary read failure/);
+  assert.equal(store.snapshot().blocked, false);
+});

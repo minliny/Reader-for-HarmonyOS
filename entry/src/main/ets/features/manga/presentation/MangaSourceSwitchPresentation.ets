@@ -82,6 +82,8 @@ export class MangaSourceSwitchPresentation {
   private commitGeneration: number = -1;
   private preparationGeneration: number = 0;
   private failure: MangaSwitchFailure | undefined;
+  private savedCandidates: SourceSwitchCandidate[] | undefined;
+  private savedAllowCachedLatency: boolean | undefined;
   private readonly ports: MangaSourceSwitchPorts;
   constructor(ports: MangaSourceSwitchPorts) { this.ports = ports; }
 
@@ -292,6 +294,9 @@ export class MangaSourceSwitchPresentation {
   retire(): void {
     this.preparationGeneration += 1;
     this.clear();
+    this.savedCandidates = undefined;
+    this.savedAllowCachedLatency = undefined;
+    this.ports.source().namedCandidate = undefined;
     this.failure = undefined;
   }
 
@@ -299,10 +304,15 @@ export class MangaSourceSwitchPresentation {
     const selection = this.selection;
     if (selection === undefined || selection.commitStarted) return;
     const current = selection.current();
+    const candidates = this.savedCandidates ?? [selection.candidate];
+    const allowCachedLatency = this.savedAllowCachedLatency;
     this.clear();
     // Cancel only this catalog choice, keeping the source picker and the
     // original reading context. A late first-image load no longer owns it.
-    if (current) this.ports.source().state = { kind: 'candidates', candidates: [selection.candidate] };
+    if (current) {
+      this.ports.source().namedCandidate = undefined;
+      this.ports.source().state = { kind: 'candidates', candidates, allowCachedLatency };
+    }
   }
 
   private async selectMangaSourceSwitchChapter(chapterIndex: number, directoryTargetProof?: ReaderDirectoryTargetProof): Promise<void> {
@@ -451,7 +461,10 @@ export class MangaSourceSwitchPresentation {
 
   private closePicker(host?: SourceSwitchHost): void {
     this.clear(); host?.retire();
+    this.savedCandidates = undefined;
+    this.savedAllowCachedLatency = undefined;
     const picker = this.ports.source();
+    picker.namedCandidate = undefined;
     picker.visible = false; picker.state = { kind: 'discovering' };
   }
 
@@ -473,9 +486,12 @@ export class MangaSourceSwitchPresentation {
       // An unread detail must remain a detail on failed or cancelled target
       // preparation. Reuse the picker error/row action rather than starting
       // the old reader merely to display a source-switch failure.
+      const candidates = this.savedCandidates ?? [candidate];
+      const allowCachedLatency = this.savedAllowCachedLatency;
       this.clear();
       this.ports.source().host()?.retire();
-      this.ports.source().state = { kind: 'candidates', candidates: [candidate], stopped: true, refreshError: message };
+      this.ports.source().namedCandidate = undefined;
+      this.ports.source().state = { kind: 'candidates', candidates, allowCachedLatency, stopped: true, refreshError: message };
       return;
     }
     this.closePicker(this.ports.source().host());
@@ -498,9 +514,12 @@ export class MangaSourceSwitchPresentation {
       value.sourceVersion === candidate.sourceVersion);
     if (canonical === undefined) return;
     candidate = canonical;
+    this.savedCandidates = state.candidates;
+    this.savedAllowCachedLatency = state.allowCachedLatency;
     const query = this.ports.query();
     const preparation = ++this.preparationGeneration;
     this.ports.source().host()?.retire();
+    this.ports.source().namedCandidate = candidate;
     this.ports.source().state = { kind: 'switching', targetSourceId: candidate.sourceId };
     const current = (): boolean => picker.visible && this.ownsOpening(opening) && this.preparationGeneration === preparation;
     void this.switchMangaSource(candidate, current, query);
@@ -526,6 +545,9 @@ export class MangaSourceSwitchPresentation {
     if (!this.ports.source().visible ||
       (this.ports.source().state.kind === 'switching' && !this.canCancelPreparation())) return;
     this.preparationGeneration += 1;
+    this.savedCandidates = undefined;
+    this.savedAllowCachedLatency = undefined;
+    this.ports.source().namedCandidate = undefined;
     this.ports.source().host()?.retire();
     this.ports.source().hidePicker();
     this.ports.source().state = { kind: 'discovering' };

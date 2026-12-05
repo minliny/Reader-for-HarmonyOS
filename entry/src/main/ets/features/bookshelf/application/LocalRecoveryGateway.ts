@@ -304,13 +304,14 @@ export class LocalRecoveryGateway {
     return this.perform(passphrase, async (work): Promise<LocalRecoveryOutcome> => {
       if (await this.pending()) return { state: 'interrupted' };
       const expected = this.candidateSha256;
-      this.candidateSha256 = undefined;
-      if (expected === undefined || !await fileIo.access(this.candidatePath())) this.reject();
-      const staged = `${work}/candidate.readerbackup`;
-      await this.movePublished(this.candidatePath(), staged);
+      const candidate = this.candidatePath();
+      if (expected === undefined || !await fileIo.access(candidate)) this.reject();
       this.checkCurrent(current);
-      if (await recoveryHashFile(staged) !== expected) this.reject();
-      return this.previewArchive(staged, work, passphrase, expected, current);
+      if (await recoveryHashFile(candidate) !== expected) this.reject();
+      const archive = await this.open(candidate, work, passphrase, current);
+      const outcome = await this.publish(candidate, expected, current, archive);
+      this.candidateSha256 = undefined;
+      return outcome;
     });
   }
 
@@ -393,7 +394,12 @@ export class LocalRecoveryGateway {
       if (journal === undefined) return { state: 'cancelled' };
       if (isSystemRecovery(journal)) return { state: 'interrupted' };
       if ((journal.unprotected === true) !== (passphrase.length === 0)) this.reject();
-      if (journal.rollbackRequested === true) return this.rollback(work, journal, passphrase, admit);
+      if (journal.rollbackRequested === true) {
+        if (journal.rollbackKind === 'physical' && journal.unprotected !== true) {
+          await this.openPending(work, passphrase, journal);
+        }
+        return this.rollback(work, journal, passphrase, admit);
+      }
       if (rollback) {
         // Authenticate before publishing the user's compensating choice.
         const portable = journal.rollbackKind === 'portable' ? await this.loadPortableRollback(journal, passphrase) : undefined;
@@ -776,6 +782,7 @@ export class LocalRecoveryGateway {
     await this.syncDirectory();
     await this.unlink(this.candidatePath());
     await this.unlink(this.packagePath());
+    await this.unlink(this.rollbackPath());
   }
 
   private request(method: string, params: JsonObject): Promise<JsonObject> {

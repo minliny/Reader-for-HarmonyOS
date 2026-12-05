@@ -1,5 +1,6 @@
 import { ReaderCoreGateway, type ShelfBookUpsert } from '../../../app/ReaderCoreGateway';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
+import fileIo from '@ohos.file.fs';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import {
@@ -16,13 +17,41 @@ export type { LocalImportBatch, LocalImportItem };
 
 const DOMAIN = 0x5244;
 
+async function sniffLocalBookExtension(filePath: string): Promise<string> {
+  const fallback = filePath.toLowerCase().endsWith('.epub') ? '.epub' : '.txt';
+  let file: fileIo.File | undefined;
+  try {
+    file = await fileIo.open(filePath, fileIo.OpenMode.READ_ONLY);
+    const buffer = new ArrayBuffer(68);
+    const read = await fileIo.read(file.fd, buffer, { offset: 0, length: 68 });
+    if (typeof read !== 'number' || read < 4) return fallback;
+    const bytes = new Uint8Array(buffer, 0, read);
+    if (bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04) {
+      return '.epub';
+    }
+    if (read >= 68) {
+      let tag = '';
+      for (let i = 60; i < 68; i += 1) tag += String.fromCharCode(bytes[i]);
+      if (tag === 'BOOKMOBI' || tag === 'TEXtREAd') return '.mobi';
+    }
+    return fallback;
+  } catch (_) {
+    // Missing files or stubbed filesystems fall back to path extension sniffing.
+    return fallback;
+  } finally {
+    if (file !== undefined) {
+      try { await fileIo.close(file); } catch (_) { /* Close best-effort after header sniff. */ }
+    }
+  }
+}
+
 /**
  * Page-facing local-import boundary. It owns the Core command envelope and
  * turns a Host selection into plain import state; ArkUI never sees URIs,
  * file paths, rollback tokens, or Core result envelopes.
  */
 export class LocalBookImportGateway {
-  private static readonly rematerializeInFlight: Map<string, Promise<boolean>> = new Map<string, Promise<boolean>>();
+  private static readonly rematerializeInFlight = new WeakMap<ReaderRuntimeOwner, Map<string, Promise<boolean>>>();
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
   private transactionSequence: number = 0;
@@ -194,15 +223,21 @@ export class LocalBookImportGateway {
   rematerializeRetainedLocalBook(bookId: string, fileNameHint?: string): Promise<boolean> {
     const normalized = bookId.trim();
     if (normalized.length === 0) return Promise.resolve(false);
-    const active = LocalBookImportGateway.rematerializeInFlight.get(normalized);
+    let ownerMap = LocalBookImportGateway.rematerializeInFlight.get(this.runtimeOwner);
+    if (ownerMap === undefined) {
+      ownerMap = new Map<string, Promise<boolean>>();
+      LocalBookImportGateway.rematerializeInFlight.set(this.runtimeOwner, ownerMap);
+    }
+    const active = ownerMap.get(normalized);
     if (active !== undefined) return active;
+    const currentMap = ownerMap;
     const task = this.runRematerializeRetainedLocalBook(normalized, fileNameHint)
       .finally((): void => {
-        if (LocalBookImportGateway.rematerializeInFlight.get(normalized) === task) {
-          LocalBookImportGateway.rematerializeInFlight.delete(normalized);
+        if (currentMap.get(normalized) === task) {
+          currentMap.delete(normalized);
         }
       });
-    LocalBookImportGateway.rematerializeInFlight.set(normalized, task);
+    currentMap.set(normalized, task);
     return task;
   }
 
@@ -218,7 +253,7 @@ export class LocalBookImportGateway {
     const sanitizedHint = rawHint.replace(/[/\\:\u0000-\u001f\u007f]+/g, ' ').trim();
     const baseName = sanitizedHint.length > 0 ? sanitizedHint : (bookId.replace(/^local:/, '') || 'local-book');
     const hasExt = /\.(txt|epub|mobi|azw|azw3|fb2|umd|cbz|cbr)$/i.test(baseName);
-    const defaultExt = filePath.toLowerCase().endsWith('.epub') ? '.epub' : '.txt';
+    const defaultExt = await sniffLocalBookExtension(filePath);
     const fileName = hasExt ? baseName : `${baseName}${defaultExt}`;
     let rollbackToken: JsonObject | undefined = undefined;
     try {

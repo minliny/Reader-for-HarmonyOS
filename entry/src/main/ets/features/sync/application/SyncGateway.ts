@@ -15,6 +15,7 @@ import {
   type WebDavBackupJournal,
   WebDavConfiguration,
 } from './WebDavConfiguration';
+import { WebDavRecordFormatError } from './WebDavCredentialStore';
 import { SyncLibraryBackupCoordinator } from './SyncLibraryBackupCoordinator';
 import type { WebDavRestoreAnchor } from './WebDavRestoreAnchor';
 import {
@@ -210,9 +211,29 @@ export class SyncGateway {
     this.assertOwner();
     if (recover) await this.recoverInterruptedRestore();
     const configSaveIntent = await this.credentials.loadConfigIntent();
-    const state = await this.credentials.loadSerializedState();
+    let state: StoredWebDavState;
+    try {
+      state = await this.credentials.loadSerializedState();
+    } catch (error) {
+      if (configSaveIntent === undefined || !(error instanceof SyntaxError || error instanceof WebDavRecordFormatError)) {
+        throw error;
+      }
+      hilog.warn(0x5244, 'Reader', 'WebDAV state unreadable with pending config intent, falling back to empty config: %{public}s',
+        syncFailureMessage(error));
+      state = { config: null };
+    }
     const configSaveHeadMatchesOriginal = configSaveIntent !== undefined && state.config !== null && state.saveOperationId === configSaveIntent.operationId && state.savePayloadHash === configSaveIntent.payloadHash;
-    const configSavePayloadAvailable = configSaveIntent !== undefined && await this.credentials.canContinueConfigIntent(configSaveIntent.operationId);
+    let configSavePayloadAvailable = false;
+    if (configSaveIntent !== undefined) {
+      try {
+        configSavePayloadAvailable = await this.credentials.canContinueConfigIntent(configSaveIntent.operationId);
+      } catch (error) {
+        if (!(error instanceof SyntaxError || error instanceof WebDavRecordFormatError)) throw error;
+        hilog.warn(0x5244, 'Reader', 'WebDAV config intent payload unreadable, treating as unavailable: %{public}s',
+          syncFailureMessage(error));
+        configSavePayloadAvailable = false;
+      }
+    }
     const canContinueConfigSave = configSaveIntent !== undefined && !configSaveHeadMatchesOriginal;
     const config = state.config;
     const backupReceipt = await this.reconcileBackupReceipt(false);
@@ -230,6 +251,7 @@ export class SyncGateway {
       snapshot.webdavUrl = config.url;
       snapshot.webdavUser = config.user;
       snapshot.webdavPath = config.directory;
+      snapshot.allowInsecureTls = config.allowInsecureTls === true;
       snapshot.configSaveOperationId = state.saveOperationId;
       snapshot.statusMessage = config.backupPassword.length === 0 ?
         '已加载安全配置（缺少独立备份加密密码，保存时请补充）' : '已加载安全配置';
@@ -267,7 +289,8 @@ export class SyncGateway {
         backupPassword,
         directory: requireWebDavDirectory(directoryValue),
       };
-      if (allowInsecureTls === true) {
+      if (allowInsecureTls === true ||
+        (allowInsecureTls === undefined && existing?.url === normalizedUrl && existing.allowInsecureTls === true)) {
         config.allowInsecureTls = true;
       }
       requireWebDavCredentialPair(config);
@@ -283,6 +306,7 @@ export class SyncGateway {
       snapshot.webdavUrl = config.url;
       snapshot.webdavUser = config.user;
       snapshot.webdavPath = config.directory;
+      if (config.allowInsecureTls === true) snapshot.allowInsecureTls = true;
       snapshot.statusMessage = '配置已写入系统安全存储';
       return { ok: true, snapshot };
     } catch (error) {
@@ -329,8 +353,10 @@ export class SyncGateway {
     admitted?: () => boolean,
     allowInsecureTls?: boolean,
   ): Promise<SyncTestResult> {
+    let usedInsecureTls = allowInsecureTls === true;
     try {
       const config = await this.resolveConnectionConfig(urlValue, userValue, passValue, directoryValue, allowInsecureTls);
+      usedInsecureTls = config.allowInsecureTls === true;
       const auth = buildWebDavAuthorization(config);
       const propfind = async (dir: string): Promise<number> => {
         const plan = await this.runtimeOwner.request('sync.webdav.directory.list.plan', {
@@ -364,7 +390,7 @@ export class SyncGateway {
       return { ok: false, error: `WebDAV 连接失败（HTTP ${status}）` };
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      if (allowInsecureTls !== true && /ssl|tls|cert|handshake|verify|2300060|2300051/i.test(msg)) {
+      if (!usedInsecureTls && /ssl|tls|cert|handshake|verify|2300060|2300051/i.test(msg)) {
         return { ok: false, error: 'HTTPS 证书校验失败；若为局域网自签证书，请开启「信任当前服务器证书」' };
       }
       return { ok: false, error: syncFailureMessage(error) };
