@@ -439,7 +439,11 @@ export class RulesManagementGateway {
     }));
   }
   async saveDictRule(draft: DictRuleDraft): Promise<void> {
-    await this.mutate('dict-rule.put', { name: draft.name.trim(), urlRule: draft.urlRule, showRule: draft.showRule,
+    const name = draft.name.trim();
+    if (name.length === 0 || draft.urlRule.trim().length === 0) {
+      throw new Error('请填写词典名称和查询地址规则');
+    }
+    await this.mutate('dict-rule.put', { name, urlRule: draft.urlRule, showRule: draft.showRule,
       enabled: draft.enabled, sortNumber: draft.sortNumber });
   }
   async deleteDictRule(name: string): Promise<void> { await this.mutate('dict-rule.delete', { name }); }

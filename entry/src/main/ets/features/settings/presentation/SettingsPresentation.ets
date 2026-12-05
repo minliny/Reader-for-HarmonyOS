@@ -217,10 +217,10 @@ export class SettingsPresentation {
     });
   }
   async reconcileCache(identity: string, expected: number | undefined, continuing: boolean = false): Promise<void> {
-    if (!continuing) await this.cache(false, identity, expected);
+    await this.cache(false, identity, expected, continuing);
   }
   async clearCache(identity: string): Promise<void> { await this.cache(true, identity); }
-  private async cache(clear: boolean, identity: string, expected?: number): Promise<void> {
+  private async cache(clear: boolean, identity: string, expected?: number, continuing: boolean = false): Promise<void> {
     const opening = this.opening;
     const current = (): boolean => this.isCurrent(identity);
     if (opening?.route !== 'settings' || !current()) return;
@@ -228,7 +228,7 @@ export class SettingsPresentation {
     if (expected !== undefined && expected !== cache.snapshot.operation.generation) return;
     const result = await cache.run(clear, current, (snapshot: SettingsCacheCleanupSnapshot): void => {
       if (current()) this.cacheCleanup = snapshot;
-    });
+    }, continuing);
     if (current()) this.cacheCleanup = result;
   }
 }

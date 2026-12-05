@@ -39,41 +39,41 @@ export class RulesManagementPresentation {
   retire(): void { this.identity = ''; this.opening = undefined; this.snapshot = emptyRules(); }
 
   reconcile(identity: string, retry: boolean = false): void {
-    this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
+    void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       const state = await opening.gateway.recoverMutation(current, retry);
       return state.message;
     }, true, true);
   }
-  saveReplaceRule(draft: ReplaceRuleDraft, identity: string): void {
-    this.write(identity, '已保存替换规则', (gateway: RulesManagementGateway): Promise<void> => gateway.saveReplaceRule(draft));
+  saveReplaceRule(draft: ReplaceRuleDraft, identity: string): Promise<string | undefined> {
+    return this.write(identity, '已保存替换规则', (gateway: RulesManagementGateway): Promise<void> => gateway.saveReplaceRule(draft));
   }
   deleteReplaceRule(id: number, identity: string): void {
-    this.write(identity, '已删除替换规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteReplaceRule(id));
+    void this.write(identity, '已删除替换规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteReplaceRule(id));
   }
-  saveTxtTocRule(draft: TxtTocRuleDraft, identity: string): void {
-    this.write(identity, '已保存目录规则', (gateway: RulesManagementGateway): Promise<void> => gateway.saveTxtTocRule(draft));
+  saveTxtTocRule(draft: TxtTocRuleDraft, identity: string): Promise<string | undefined> {
+    return this.write(identity, '已保存目录规则', (gateway: RulesManagementGateway): Promise<void> => gateway.saveTxtTocRule(draft));
   }
   deleteTxtTocRule(id: number, identity: string): void {
-    this.write(identity, '已删除目录规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteTxtTocRule(id));
+    void this.write(identity, '已删除目录规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteTxtTocRule(id));
   }
-  saveDictRule(draft: DictRuleDraft, identity: string): void {
-    this.write(identity, '已保存词典规则', (gateway: RulesManagementGateway): Promise<void> => gateway.saveDictRule(draft));
+  saveDictRule(draft: DictRuleDraft, identity: string): Promise<string | undefined> {
+    return this.write(identity, '已保存词典规则', (gateway: RulesManagementGateway): Promise<void> => gateway.saveDictRule(draft));
   }
   deleteDictRule(name: string, identity: string): void {
-    this.write(identity, '已删除词典规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteDictRule(name));
+    void this.write(identity, '已删除词典规则', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteDictRule(name));
   }
-  saveRuleSubscription(draft: RuleSubscriptionDraft, identity: string): void {
-    this.write(identity, '已保存规则订阅', async (gateway: RulesManagementGateway): Promise<void> => {
+  saveRuleSubscription(draft: RuleSubscriptionDraft, identity: string): Promise<string | undefined> {
+    return this.write(identity, '已保存规则订阅', async (gateway: RulesManagementGateway): Promise<void> => {
       const previous = this.snapshot.subscriptions.find((row: ManagedRuleSubscription): boolean => row.id === draft.id);
       if (draft.type === 1 && previous?.type !== 1) throw new Error('当前版本暂未开放 RSS 订阅');
       await gateway.saveRuleSubscription(draft);
     });
   }
   deleteRuleSubscription(id: number, identity: string): void {
-    this.write(identity, '已删除规则订阅', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteRuleSubscription(id));
+    void this.write(identity, '已删除规则订阅', (gateway: RulesManagementGateway): Promise<void> => gateway.deleteRuleSubscription(id));
   }
   refreshRuleSubscription(subscription: ManagedRuleSubscription, identity: string): void {
-    this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
+    void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       if (subscription.type === 1) throw new Error('当前版本暂未开放 RSS 订阅');
       const expected = subscription.type === 0 ? await opening.gateway.captureSourceSubscription(subscription, current) : undefined;
       const document = await opening.owner.loadOnlineJsonDocument(subscription.url);
@@ -87,7 +87,7 @@ export class RulesManagementPresentation {
   applySubscriptionPreview(ids: string[], identity: string): void {
     const preview = this.snapshot.preview;
     if (preview === undefined) return;
-    this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
+    void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       const applied = await opening.gateway.applySourceSubscription(preview, ids, current);
       return `已更新 ${applied.length} 项书源`;
     }, true);
@@ -96,7 +96,7 @@ export class RulesManagementPresentation {
     if (this.inputAllowed(identity)) this.publish(false, '', false, this.snapshot.mutation);
   }
   exportBundle(identity: string): void {
-    this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
+    void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       const bundle = await opening.gateway.exportBundle(current);
       if (!current()) return '';
       const saved = await opening.owner.saveRuleBundleJson(bundle.json, `reader-rules-${Date.now()}.json`);
@@ -104,30 +104,34 @@ export class RulesManagementPresentation {
     }, false);
   }
   importBundle(onlineUrl: string | undefined, identity: string): void {
-    this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
+    void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       const document = onlineUrl === undefined ? await opening.owner.selectRuleBundleJson() : await opening.owner.loadOnlineJsonDocument(onlineUrl);
       return document === undefined || !current() ? '' : opening.gateway.importBundle(document.text, false);
     }, true, false, true);
   }
-  private write(identity: string, success: string, invoke: (gateway: RulesManagementGateway) => Promise<void>): void {
-    this.perform(identity, async (opening: RulesOpening): Promise<string> => { await invoke(opening.gateway); return success; }, true);
+  private write(identity: string, success: string, invoke: (gateway: RulesManagementGateway) => Promise<void>): Promise<string | undefined> {
+    return this.perform(identity, async (opening: RulesOpening): Promise<string> => { await invoke(opening.gateway); return success; }, true);
   }
   private perform(identity: string, work: (opening: RulesOpening, current: () => boolean) => Promise<string>,
-    refresh: boolean, recovery: boolean = false, importOverlay: boolean = false): void {
+    refresh: boolean, recovery: boolean = false, importOverlay: boolean = false): Promise<string | undefined> {
     const opening = this.opening;
     if (opening === undefined || !this.current(opening, identity) || this.snapshot.busy ||
-      (!recovery && !importOverlay && !opening.input()) || (!recovery && opening.gateway.mutationSnapshot().blocked)) return;
+      (!recovery && !importOverlay && !opening.input()) || (!recovery && opening.gateway.mutationSnapshot().blocked)) {
+      return Promise.resolve('当前有未完成的规则操作');
+    }
     const current = (): boolean => this.current(opening, identity);
     const evidence = new ReaderWriteEvidence();
     opening.gateway.observeWrites(evidence, current);
     this.publish(true, '', false, opening.gateway.mutationSnapshot());
-    void work(opening, current).then(async (message: string): Promise<void> => {
-      if (!current()) return;
+    return work(opening, current).then(async (message: string): Promise<string | undefined> => {
+      if (!current()) return '页面已切换';
       const preview = this.snapshot.preview;
       if (refresh && preview === undefined) await this.reload(opening, current);
       if (current()) this.publish(false, message || this.snapshot.message, false, opening.gateway.mutationSnapshot(), preview);
-    }).catch((error: Error): void => {
+      return undefined;
+    }).catch((error: Error): string => {
       if (current()) this.publish(false, error.message, true, opening.gateway.mutationSnapshot());
+      return error.message;
     }).finally((): void => { opening.gateway.observeWrites(undefined); });
   }
   private async reload(opening: RulesOpening, current: () => boolean): Promise<void> {

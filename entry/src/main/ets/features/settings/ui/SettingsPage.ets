@@ -74,7 +74,7 @@ export struct SettingsPage {
   @Prop homeScrollY: number = 0;
   @Prop @Watch('scrollHome') homeScrollTopRequest: number = 0;
   @Prop @Watch('sectionChanged') activeSection: SettingsSection = 'home';
-  @Prop navigationGeneration: number = 0;
+  @Prop @Watch('sectionChanged') navigationGeneration: number = 0;
   @Prop snapshot: SettingsSnapshot = createDefaultSettingsSnapshot();
   @Prop operation: SettingsOperationProjection = { action: 'load' };
   @Prop cacheCleanup: SettingsCacheCleanupSnapshot | undefined = undefined;
@@ -90,6 +90,7 @@ export struct SettingsPage {
   @StorageProp('readerSmartGestureSettings') private gestures: ReaderSmartGestureSettings = DEFAULT_READER_SMART_GESTURES;
   @StorageProp('readerSystemMigrationOriginals') private migrationOriginals: boolean = false;
   @StorageProp('readerSystemMigrationState') private migrationState: string = 'none';
+  @StorageLink('readerDeveloperToolsUnlocked') private developerToolsUnlocked: boolean = false;
   @State private subpage: SettingsSubpage = 'root';
   @State private saving: boolean = false;
   @State private localBusy: boolean = false;
@@ -103,11 +104,17 @@ export struct SettingsPage {
   @State private paneWidth: number = 0;
   @State private paneX: number = -1;
   private readonly homeScroller: Scroller = new Scroller();
-  private readonly pageScroller: Scroller = new Scroller();
+  private readonly generalScroller: Scroller = new Scroller();
+  private readonly backupScroller: Scroller = new Scroller();
+  private readonly aboutScroller: Scroller = new Scroller();
+  private readonly licensesScroller: Scroller = new Scroller();
+  private readonly licenseScroller: Scroller = new Scroller();
   private readonly editing: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly alerts: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private licenseRequest: number = 0;
+  private versionTapCount: number = 0;
+  private versionTapTimestamp: number = 0;
   private mounted: boolean = false;
   private bridge: string = '';
   isOpeningCurrent: () => boolean = (): boolean => false;
@@ -136,12 +143,16 @@ export struct SettingsPage {
   aboutToDisappear(): void {
     this.mounted = false;
     this.licenseRequest += 1;
+    this.versionTapCount = 0;
+    this.versionTapTimestamp = 0;
     this.alerts.retire();
     this.onTemporaryBackBridge(undefined, this.bridge);
   }
   private sectionChanged(): void {
     if (!this.mounted) return;
     this.licenseRequest += 1;
+    this.versionTapCount = 0;
+    this.versionTapTimestamp = 0;
     this.subpage = 'root';
     this.alerts.retire();
     if (this.activeSection === 'about') this.buildInfo = readReaderAppBuildInfo();
@@ -156,7 +167,10 @@ export struct SettingsPage {
     return this.mounted && generation === this.navigationGeneration && section === this.activeSection &&
       this.isOpeningCurrent() && this.isInputAllowed?.() !== false;
   }
-  private saveHome(): void { this.onHomeScrollDeparture(this.homeScroller.currentOffset().yOffset); }
+  private saveHome(): void {
+    const y = this.homeScroller.currentOffset()?.yOffset;
+    if (typeof y === 'number' && Number.isFinite(y)) this.onHomeScrollDeparture(y);
+  }
   private scrollHome(): void { if (this.mounted && this.activeSection === 'home') this.homeScroller.scrollEdge(Edge.Top); }
   private popSubpage(): boolean {
     if (this.subpage === 'root' || this.saving) return false;
@@ -220,6 +234,14 @@ export struct SettingsPage {
         this.paneX = readerPageAreaLength(next.globalPosition.x);
       });
   }
+  private routeScroller(route: ReaderRouteSurfaceKey): Scroller {
+    if (route === 'settings-home') return this.homeScroller;
+    if (route === 'settings-general') return this.generalScroller;
+    if (route === 'settings-backup') return this.backupScroller;
+    if (route === 'settings-about') return this.aboutScroller;
+    return this.licensesScroller;
+  }
+
   @Builder private scene(route: ReaderRouteSurfaceKey) {
     if (route === 'settings-webdav-config') {
       ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
@@ -227,14 +249,22 @@ export struct SettingsPage {
         onSaved: (): void => {
           if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
         } });
+    } else if (route === 'settings-licenses' && this.subpage === 'license') {
+      Column() {
+        ReaderStandardPage({ variant: 'settingsGeneral', floatingHeader: true,
+          embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
+          scroller: this.licenseScroller, initialScrollY: 0, editingHost: this.editing,
+          header: (): void => { this.header(route); }, content: (): void => { this.content(route); } }).layoutWeight(1);
+      }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
     } else {
       Column() {
         ReaderStandardPage({ variant: route === 'settings-home' ? 'settingsHome' : 'settingsGeneral', floatingHeader: true,
           embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
-          scroller: route === 'settings-home' ? this.homeScroller : this.pageScroller,
+          scroller: this.routeScroller(route),
           initialScrollY: route === 'settings-home' ? this.homeScrollY : 0, editingHost: this.editing,
-          boundedOverlayVisible: route === 'settings-general' && this.activeSection === 'general' && !this.saving && this.hasRecovery(),
-          boundedOverlayContent: (): void => { this.recovery(); },
+          boundedOverlayVisible: ((route === 'settings-general' && this.activeSection === 'general') ||
+            (route === 'settings-about' && this.activeSection === 'about')) && !this.saving && this.hasRecovery(route),
+          boundedOverlayContent: (): void => { this.recovery(route); },
           header: (): void => { this.header(route); }, content: (): void => { this.content(route); } }).layoutWeight(1);
         if (!this.embeddedWide && route === 'settings-home' && this.sharedBottomNavigationHeight >= 0) {
           Row().height(this.sharedBottomNavigationHeight).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
@@ -351,19 +381,31 @@ export struct SettingsPage {
         actionEnabled: !blocked, onToggle: (next: boolean): void => { if (this.current() && !blocked) change(next); } });
     }
   }
-  private hasRecovery(): boolean {
-    return readerRecoveryView(this.operation.receipt, this.operation.readFacts).visible || this.cacheCleanup?.operation.canRetry === true;
+  private hasRecovery(route: ReaderRouteSurfaceKey): boolean {
+    if (readerRecoveryView(this.operation.receipt, this.operation.readFacts).visible) return true;
+    if (route !== 'settings-general') return false;
+    return this.cacheCleanup?.operation.canRetry === true ||
+      (this.cacheCleanup?.busy === true && (this.cacheCleanup?.operation.generation ?? 0) > 0 &&
+        (this.cacheCleanup?.confirmation === 'unknown' || this.cacheCleanup?.confirmation === 'undispatched'));
   }
-  @Builder private recovery() {
+  @Builder private recovery(route: ReaderRouteSurfaceKey) {
     if (readerRecoveryView(this.operation.receipt, this.operation.readFacts).visible) {
       ReaderRecoveryNotice({ view: readerRecoveryView(this.operation.receipt, this.operation.readFacts), actionLabel: '核对设置',
         secondaryActionLabel: this.operation.canRetryAccepted ? '继续保存' : '',
         onReconcile: (generation: number): void => { if (this.current()) this.onReconcile(generation); },
         onSecondaryAction: (generation: number): void => { if (this.current()) this.onRetryAccepted(generation); } });
     }
-    if (this.cacheCleanup?.operation.canRetry === true) {
-      ReaderRecoveryNotice({ view: this.cacheRecovery(), actionLabel: '核对原清理',
-        onReconcile: (generation: number): void => { if (this.current()) this.onReconcileCache(generation); } });
+    if (route === 'settings-general' && (this.cacheCleanup?.operation.canRetry === true || this.cacheCleanup?.busy === true)) {
+      ReaderRecoveryNotice({
+        view: this.cacheRecovery(),
+        tag: '缓存清理',
+        busy: this.cacheCleanup?.busy === true,
+        actionLabel: '核对原清理',
+        secondaryActionLabel: this.cacheCleanup?.canContinueOriginal === true ?
+          (this.cacheCleanup?.confirmation === 'undispatched' ? '重试清理' : '继续原清理') : '',
+        onReconcile: (generation: number): void => { if (this.current()) this.onReconcileCache(generation); },
+        onSecondaryAction: (generation: number): void => { if (this.current()) this.onContinueCache(generation); },
+      });
     }
   }
   private cacheRecovery(): ReaderRecoveryView {
@@ -394,10 +436,16 @@ export struct SettingsPage {
   @Builder private about() {
     CategorySection({ title: 'Reader' }) {
       ReaderFormRow({ label: '版本', secondaryText: readerAppBuildDisplay(this.buildInfo), showTopDivider: false,
-        onAction: (): void => this.copyBuild() });
+        onAction: (): void => this.tapVersion() });
       ReaderFormRow({ label: '查看开源许可与声明', disclosure: true, onAction: (): void => {
         if (this.current()) this.subpage = 'licenses';
       } });
+    }
+    if (this.developerToolsUnlocked || this.snapshot.developerMode) {
+      CategorySection({ title: '开发者选项' }) {
+        this.switchRow('开发者模式', this.snapshot.developerMode, this.saving,
+          (value: boolean): void => this.onToggle('developerMode', value));
+      }
     }
   }
   @Builder private licenses() {
@@ -428,6 +476,27 @@ export struct SettingsPage {
       if (data !== undefined && ticket === this.licenseRequest) this.licenseText = util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(data);
     } catch (_) { /* The shared page state offers retry. */ }
     finally { if (ticket === this.licenseRequest) this.licenseLoading = false; }
+  }
+  private tapVersion(): void {
+    if (!this.current()) return;
+    if (this.developerToolsUnlocked || this.snapshot.developerMode) {
+      this.copyBuild();
+      return;
+    }
+    const now = Date.now();
+    if (now - this.versionTapTimestamp > 1500) this.versionTapCount = 0;
+    this.versionTapTimestamp = now;
+    this.versionTapCount += 1;
+    const remaining = 5 - this.versionTapCount;
+    if (remaining <= 0) {
+      this.versionTapCount = 0;
+      this.versionTapTimestamp = 0;
+      this.developerToolsUnlocked = true;
+      this.notice('已解锁开发者选项');
+      return;
+    }
+    if (remaining <= 2) this.notice(`再点 ${remaining} 次解锁开发者选项`);
+    else this.copyBuild();
   }
   private copyBuild(): void {
     const text = readerAppBuildCopy(this.buildInfo);

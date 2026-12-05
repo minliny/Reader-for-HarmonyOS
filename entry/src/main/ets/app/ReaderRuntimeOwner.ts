@@ -525,8 +525,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   readSettingsTextCleanup(): Promise<SettingsTextCleanupJournal | undefined> {
     return this.downloads.readSettingsTextCleanup();
   }
-  reconcileSettingsTextCleanup(current: () => boolean): Promise<SharedDownloadCleanupResult | undefined> {
-    return this.downloads.reconcileSettingsTextCleanup(current);
+  reconcileSettingsTextCleanup(current: () => boolean, continuePending?: boolean): Promise<SharedDownloadCleanupResult | undefined> {
+    return this.downloads.reconcileSettingsTextCleanup(current, continuePending);
   }
 
   configureDownloadStorage(limitMb: number, cleanupAfterDays: number): Promise<SharedDownloadStoragePolicyResult> {

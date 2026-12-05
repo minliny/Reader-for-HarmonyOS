@@ -111,6 +111,7 @@ export struct LibrarySearchResults {
   @State private mediaFilter: SearchContentType = '全部类型';
   @State private panel: 'none' | 'filter' | 'tasks' = 'none';
   private readonly data: ReaderArrayDataSource<PaintedResult> = new ReaderArrayDataSource<PaintedResult>();
+  private readonly latestRows: Map<string, PaintedResult> = new Map<string, PaintedResult>();
   private readonly scroller: Scroller = new Scroller();
   @State private pressedKey: string = '';
   private readonly rowPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
@@ -164,13 +165,19 @@ export struct LibrarySearchResults {
       (this.mediaFilter === '全部类型' || (this.mediaFilter === '漫画') === (book.category === 'comic')));
     const rows = groupedSearchResults(filtered, host.shelfMembership() ?? [], this.view.keyword, own.shownKeys);
     own.shownKeys = rows.map((row: SearchResultRow): string => row.key);
+    this.latestRows.clear();
     this.data.replaceRows(rows.map((row: SearchResultRow): PaintedResult => {
       const cover = bookCoverDisplayUrl(row.book.coverUrl) ?? row.variants.map((book: SearchBook): string | undefined =>
         bookCoverDisplayUrl(book.coverUrl)).find((url: string | undefined): boolean => url !== undefined);
-      const variants = row.variants.map((book: SearchBook): string => JSON.stringify([
-        book.sourceId, book.bookId, book.sourceRuleVersion, book.title, book.author, book.variables]));
-      return { row, cover, renderKey: JSON.stringify([row.key, row.inBookshelf, row.book.sourceId, row.book.sourceName,
-        row.book.latestChapterTitle, row.book.title, row.book.author, cover, variants]) };
+      const sourceCount = new Set<string>(row.variants.map((book: SearchBook): string => book.sourceId)).size;
+      const painted: PaintedResult = {
+        row,
+        cover,
+        renderKey: JSON.stringify([row.key, row.inBookshelf, row.book.sourceId, row.book.sourceName,
+          sourceCount, row.book.latestChapterTitle, row.book.title, row.book.author, cover]),
+      };
+      this.latestRows.set(row.key, painted);
+      return painted;
     }));
     this.count = rows.length;
     this.prepareVisible();
@@ -309,7 +316,9 @@ export struct LibrarySearchResults {
               onRowFocus: (): void => { if (this.pendingKey === item.row.key) this.pendingKey = ''; },
               observeTouch: (event: TouchEvent): void => { this.rowPress.observe(event, item.row.key, this.accepting()); },
               onSelect: (selected: PaintedResult): void => {
-                if (this.accepting()) this.onResult(selected.row.book, selected.row.variants, selected.cover, selected.row.key);
+                if (!this.accepting()) return;
+                const latest = this.latestRows.get(selected.row.key) ?? selected;
+                this.onResult(latest.row.book, latest.row.variants, latest.cover, latest.row.key);
               },
             });
           }

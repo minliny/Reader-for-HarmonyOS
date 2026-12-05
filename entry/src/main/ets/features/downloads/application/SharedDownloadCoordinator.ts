@@ -208,17 +208,25 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item.job.retainedIndexes = this.merge(item.job.retainedIndexes, selected);
       item.job.totalChapters = item.job.requestedIndexes.length;
     } else {
-      const status = await this.core.status(book, (): boolean => this.current());
+      const current = (): boolean => this.current();
+      const status = await this.core.status(book, current);
       const selectedSet = new Set(selected);
-      const completed = new Set(status.chapters.filter(row => session.contentKind !== 'manga' &&
-        row.state === 'completed' && (row.cachedBytes ?? 0) > 0 && selectedSet.has(row.index)).map(row => row.index));
+      let completed: Set<number>;
+      if (session.contentKind === 'manga') {
+        const view = await this.core.rows(book, current);
+        completed = new Set(view.chapters.filter(chapter => chapter.saved && selectedSet.has(chapter.index))
+          .map(chapter => chapter.index));
+      } else {
+        completed = new Set(status.chapters.filter(row => row.state === 'completed' &&
+          (row.cachedBytes ?? 0) > 0 && selectedSet.has(row.index)).map(row => row.index));
+      }
       const retained = this.merge(item?.job.retainedIndexes ?? [], selected);
       const job: SharedDownloadJob = { key, sourceId: book.sourceId, bookId: book.bookId, book,
         status: 'queued', requestedIndexes: selected, retainedIndexes: retained, pausedIndexes: [],
         completedChapters: completed.size, totalChapters: selected.length, error: '', revision: 0 };
       item = { job, session, remaining: selected.filter(index => !completed.has(index)), completed, stopped: false, controlling: false };
       for (const chapter of status.chapters) {
-        if (selectedSet.has(chapter.index) && (chapter.state === 'paused' || chapter.state === 'cancelled'))
+        if (selectedSet.has(chapter.index) && chapter.state === 'paused')
           await this.core.control(book, chapter.index, 'resume');
       }
       this.assertCurrent();
@@ -241,7 +249,31 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       // Every control is qualified against the presently published chapter URLs.
       const session = await this.resolve(book, action !== 'resume' && item !== undefined);
       this.verifyChapters(session, target.chapterIndexes, target.expectedChapters);
-      const destination = target.chapterIndexes ?? (action === 'resume' ? item?.job.requestedIndexes : undefined);
+      let destination: number[] | undefined = target.chapterIndexes;
+      if (action === 'resume') {
+        if (item === undefined) {
+          const status = await this.core.status(book, (): boolean => this.current());
+          const readableSet = new Set(this.selected(session, undefined));
+          if (destination === undefined) {
+            destination = status.chapters
+              .filter(chapter => readableSet.has(chapter.index) && chapter.state === 'paused')
+              .map(chapter => chapter.index);
+          } else {
+            const requested = this.selected(session, destination);
+            const stateByIndex = new Map(status.chapters.map(chapter => [chapter.index, chapter.state]));
+            destination = requested.filter(index => {
+              const state = stateByIndex.get(index);
+              return state === 'paused' || state === 'failed';
+            });
+          }
+          if (destination.length === 0) throw new SharedDownloadAdmissionError('没有可继续的下载任务');
+        } else if (destination === undefined) {
+          destination = item.job.status === 'failed'
+            ? this.merge(item.job.pausedIndexes, item.remaining)
+            : item.job.pausedIndexes.slice();
+          if (destination.length === 0) throw new SharedDownloadAdmissionError('没有可继续的下载任务');
+        }
+      }
       const selected = this.selected(session, destination);
       if (action !== 'delete' && selected.length === 0) throw new SharedDownloadAdmissionError('没有可操作的章节');
       const selectedSet = new Set(selected);
@@ -261,36 +293,60 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         this.assertCurrent();
         await this.controlSelected(book, session, selectedSet, queueAction);
         if (withdrawing && session.contentKind !== 'manga') await this.recover(book, (): boolean => this.current());
-        if (item !== undefined) {
-          item.remaining = item.remaining.filter(index => !selectedSet.has(index));
-          if (action === 'pause') item.job.pausedIndexes = this.merge(item.job.pausedIndexes, selected);
-          else item.job.pausedIndexes = item.job.pausedIndexes.filter(index => !selectedSet.has(index));
-          if (action === 'cancel' || action === 'delete')
-            item.job.requestedIndexes = item.job.requestedIndexes.filter(index => !selectedSet.has(index));
-          item.job.status = item.remaining.length > 0 ? 'queued' : action === 'resume' ? 'queued' : action === 'pause' ? 'paused' : 'cancelled';
-          this.publish(item);
-        }
         if (action === 'resume') {
           if (item !== undefined) {
             item.remaining = this.merge(item.remaining, selected.filter(index => !item.completed.has(index)));
+            item.job.pausedIndexes = item.job.pausedIndexes.filter(index => !selectedSet.has(index));
             item.job.requestedIndexes = this.merge(item.job.requestedIndexes, selected);
+            item.job.retainedIndexes = this.merge(item.job.retainedIndexes, selected);
             item.job.totalChapters = item.job.requestedIndexes.length;
             item.job.error = '';
             item.stopped = false;
+            item.job.status = 'queued';
+            this.publish(item);
             return { key, accepted: true, alreadyRunning: false, requestedChapters: selected.length };
           }
           return this.admit(book, session, selected);
         }
+        if (item !== undefined) {
+          item.remaining = item.remaining.filter(index => !selectedSet.has(index));
+          if (action === 'pause') {
+            const pausable = selected.filter(index => item.job.requestedIndexes.includes(index) && !item.completed.has(index));
+            item.job.pausedIndexes = this.merge(item.job.pausedIndexes, pausable);
+          } else {
+            item.job.pausedIndexes = item.job.pausedIndexes.filter(index => !selectedSet.has(index));
+          }
+          if (action === 'cancel' || action === 'delete') {
+            item.job.requestedIndexes = item.job.requestedIndexes.filter(index => !selectedSet.has(index));
+            item.job.totalChapters = item.job.requestedIndexes.length;
+          }
+          item.job.status = item.remaining.length > 0
+            ? (item.stopped ? 'failed' : 'queued')
+            : (item.job.pausedIndexes.length > 0 ? 'paused' : 'cancelled');
+          if (action !== 'delete') this.publish(item);
+        }
         if (action === 'delete') {
-          if (target.chapterIndexes === undefined) await this.offline.clearBook(session, (): boolean => this.current());
-          else for (const index of selected) await this.offline.clearChapter(session, index, (): boolean => this.current());
-          await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId,
-            target.chapterIndexes === undefined ? undefined : selected);
+          try {
+            if (target.chapterIndexes === undefined) await this.offline.clearBook(session, (): boolean => this.current());
+            else for (const index of selected) await this.offline.clearChapter(session, index, (): boolean => this.current());
+            await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId,
+              target.chapterIndexes === undefined ? undefined : selected);
+          } catch (error) {
+            if (item !== undefined) this.publish(item);
+            throw error;
+          }
           if (item !== undefined) {
             item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
             selected.forEach(index => item.completed.delete(index));
             item.job.completedChapters = item.completed.size;
-            this.publish(item);
+            if (target.chapterIndexes === undefined ||
+              (item.remaining.length === 0 && item.job.pausedIndexes.length === 0 &&
+                item.job.retainedIndexes.length === 0 && item.job.completedChapters === 0)) {
+              this.work.delete(key);
+              this.publish();
+            } else {
+              this.publish(item);
+            }
           }
         }
         return undefined;
@@ -309,8 +365,12 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const status = await this.core.status(book, (): boolean => this.current());
     const catalog = new Map(session.entries.map(row => [row.index, row.url]));
     for (const chapter of status.chapters) {
-      if (!selected.has(chapter.index) || chapter.state === 'missing' || chapter.state === 'completed' || chapter.state === 'cached' ||
-        (action === 'pause' && chapter.state === 'paused') || (action === 'cancel' && chapter.state === 'cancelled')) continue;
+      const eligible = action === 'resume'
+        ? chapter.state === 'paused'
+        : action === 'pause'
+          ? (chapter.state === 'queued' || chapter.state === 'inProgress' || chapter.state === 'failed')
+          : (chapter.state === 'queued' || chapter.state === 'inProgress' || chapter.state === 'paused' || chapter.state === 'failed');
+      if (!selected.has(chapter.index) || !eligible) continue;
       if (catalog.get(chapter.index) !== chapter.url) throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
       await this.core.control(book, chapter.index, action);
     }
@@ -331,8 +391,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       this.active += 1;
       item.job.status = 'downloading';
       this.publish(item);
-      const owns = this.runtime.captureMangaImageContentValidity?.(item.job.sourceId, item.job.bookId) ??
-        this.runtime.captureReadingContentValidity?.(item.job.sourceId, item.job.bookId);
+      const owns = item.session.contentKind === 'manga'
+        ? this.runtime.captureMangaImageContentValidity?.(item.job.sourceId, item.job.bookId)
+        : this.runtime.captureReadingContentValidity?.(item.job.sourceId, item.job.bookId);
       const current = (): boolean => this.current() && owns?.() !== false;
       item.busy = this.run(item, current).finally((): void => {
         item.busy = undefined;
