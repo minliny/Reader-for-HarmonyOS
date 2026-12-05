@@ -52,6 +52,7 @@ import {
   type SyncLibraryProvider,
   type SyncLibrarySweepStatus,
   type WebDavInspectLocalOriginalEntry,
+  type WebDavBookArchiveRef,
   type WebDavMetaDocument,
 } from './SyncWebDavCodec';
 
@@ -197,16 +198,16 @@ export class SyncLibraryBackupCoordinator {
           await this.recordSuccess(Date.now(), captured.packageSha256);
           return { state: 'unchanged' };
         }
-        const includedBooks: string[] = [];
+        const originalArchives: WebDavBookArchiveRef[] = [];
         if (includeOriginals) {
           for (const book of captured.books) {
-            await provider.transport.publishBookArchive(
+            const encryptedSha256 = await provider.transport.publishBookArchive(
               book.sha256, book.sourceFormat, book.path, book.byteLength, provider.config.backupPassword, workDir);
-            includedBooks.push(book.sha256);
+            originalArchives.push({ bookSha256: book.sha256, encryptedSha256 });
           }
         }
         const createdAt = Date.now();
-        const published = await this.publishCapturedMetadataPackage(provider, workDir, createdAt, captured, includeOriginals, includedBooks);
+        const published = await this.publishCapturedMetadataPackage(provider, workDir, createdAt, captured, includeOriginals, originalArchives);
         if (published.state === 'exported') {
           await this.recordSuccess(createdAt, captured.packageSha256);
           if (auto !== undefined) await this.pruneArchives(provider.transport, current);
@@ -268,9 +269,18 @@ export class SyncLibraryBackupCoordinator {
         if (jsonName === undefined) return { state: 'rejected' };
         const metaRaw = await fileIo.readText(`${unzipDir}/${jsonName}`);
         const meta = JSON.parse(metaRaw) as WebDavMetaDocument;
-        if (meta.format !== 'reader.webdav.meta' || meta.version !== 3 ||
+        if (meta.format !== 'reader.webdav.meta' || (meta.version !== 3 && meta.version !== 4) ||
           typeof meta.content !== 'string' || typeof meta.packageSha256 !== 'string') {
           return { state: 'rejected' };
+        }
+        const versions = new Map<string, string>();
+        if (meta.version === 4) {
+          if (!Array.isArray(meta.originalArchives)) return { state: 'rejected' };
+          for (const ref of meta.originalArchives) {
+            if (!ref || !/^[a-f0-9]{64}$/.test(ref.bookSha256) || !/^[a-f0-9]{64}$/.test(ref.encryptedSha256) ||
+              versions.has(ref.bookSha256)) return { state: 'rejected' };
+            versions.set(ref.bookSha256, ref.encryptedSha256);
+          }
         }
         const inspect = await this.runtimeOwner.request('library.package.inspect', {
           content: meta.content,
@@ -287,9 +297,11 @@ export class SyncLibraryBackupCoordinator {
             typeof original.sourceFormat !== 'string' || availableOriginals.has(original.sha256)) {
             continue;
           }
+          const version = versions.get(original.sha256);
+          if (meta.version === 4 && version === undefined) continue;
           const bookDest = `${workDir}/book-${original.sha256.slice(0, 12)}.${original.sourceFormat}`;
           const ok = await provider.transport.downloadBookArchive(
-            original.sha256, bookDest, original.byteLength, provider.config.backupPassword, workDir);
+            original.sha256, bookDest, original.byteLength, provider.config.backupPassword, workDir, version);
           if (ok) {
             availableOriginals.set(original.sha256, bookDest);
           }
@@ -359,18 +371,18 @@ export class SyncLibraryBackupCoordinator {
     createdAt: number,
     captured: WebDavMetadataCapture,
     includeOriginals: boolean,
-    includedBooks: string[],
+    originalArchives: WebDavBookArchiveRef[],
   ): Promise<SyncLibraryBackupResult> {
     const identity = await this.runtimeOwner.readLibraryBackupIdentity();
     const metaDoc: WebDavMetaDocument = {
       format: 'reader.webdav.meta',
-      version: 3,
+      version: 4,
       libraryId: captured.libraryId,
       writerInstanceId: identity?.writerInstanceId,
       createdAt,
       packageSha256: captured.packageSha256,
       includeOriginals,
-      includedBooks,
+      originalArchives,
       content: captured.content,
     };
     const metaJsonPath = `${workDir}/meta.json`;

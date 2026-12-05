@@ -235,35 +235,36 @@ export class WebDavLibraryBackup {
 
   /** Compress, encrypt, and upload one local original book in 1 MB binary chunks, deduplicating by SHA-256. */
   async publishBookArchive(bookSha256: string, sourceFormat: string, originalPath: string, originalBytes: number,
-    backupPassword: string, workDir: string): Promise<void> {
+    backupPassword: string, workDir: string): Promise<string> {
     if (!SHA256.test(bookSha256) || !Number.isSafeInteger(originalBytes) || originalBytes <= 0 ||
       originalBytes > LOCAL_RECOVERY_MAX_BYTES) {
       throw new WebDavLibraryBackupError('corrupt');
     }
     await this.assertCurrent();
     const bookDirRel = `${BOOKS_DIR}/${bookSha256}`;
-    const existingManifest = await this.tryReadBookManifest(bookSha256, originalBytes);
-    let replaceExisting = false;
-    if (existingManifest !== undefined) {
-      if (existingManifest.passphraseSeal !== undefined) {
-        if (await this.matchesBookPassword(existingManifest, backupPassword, workDir)) {
-          const lastChunk = existingManifest.chunks[existingManifest.chunks.length - 1];
-          const probe = await this.getBinary(`${bookDirRel}/${partFileName(lastChunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
-          if (probe !== undefined && probe.bytes.length === lastChunk.bytes &&
-            await recoveryDigest(probe.bytes) === lastChunk.sha256) {
-            return;
-          }
-        }
-      } else {
-        const lastChunk = existingManifest.chunks[existingManifest.chunks.length - 1];
-        const probe = await this.getBinary(`${bookDirRel}/${partFileName(lastChunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
-        if (probe !== undefined && probe.bytes.length === lastChunk.bytes &&
-          await recoveryDigest(probe.bytes) === lastChunk.sha256 &&
-          await this.matchesBookPassword(existingManifest, backupPassword, workDir)) {
-          return;
+    const versions = `${bookDirRel}/versions`;
+    await this.ensureDirectory(versions);
+    const listing = await this.listResponse(this.subCollectionPath(versions));
+    if (listing['status'] !== 207) throw new WebDavLibraryBackupError('failed');
+    const base = checkedUrl(`${this.collection}/${versions}/`);
+    for (const resource of await this.parseListing(listing)) {
+      const href = object(resource)['href'];
+      if (typeof href !== 'string') continue;
+      const entry = checkedUrl(href, base.toString());
+      if (entry.protocol !== base.protocol || entry.host !== base.host || !entry.pathname.startsWith(base.pathname)) continue;
+      const match = /^([a-f0-9]{64})\.json$/.exec(entry.pathname.slice(base.pathname.length));
+      if (!match) continue;
+      const existing = await this.tryReadBookManifest(bookSha256, originalBytes, match[1]);
+      if (!existing || !await this.matchesBookPassword(existing, backupPassword, workDir)) continue;
+      let complete = true;
+      for (const chunk of existing.chunks) {
+        const part = await this.getBinary(`${versions}/${match[1]}/${partFileName(chunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
+        if (part === undefined || part.bytes.length !== chunk.bytes || await recoveryDigest(part.bytes) !== chunk.sha256) {
+          complete = false;
+          break;
         }
       }
-      replaceExisting = true;
+      if (complete) return match[1];
     }
 
     const verifiedSha = await recoveryVisitFile(originalPath, async (): Promise<void> => {},
@@ -301,7 +302,8 @@ export class WebDavLibraryBackup {
       });
       const passphraseSeal = encodeSealHex(await this.readSealBytes(sealPath));
 
-      await this.ensureDirectory(bookDirRel);
+      const versionDir = `${versions}/${encryptedSha256}`;
+      await this.ensureDirectory(versionDir);
       const chunks: WebDavBookChunkEntry[] = [];
       await recoveryWithFile(encPath, fileIo.OpenMode.READ_ONLY, async (file): Promise<void> => {
         let remaining = encryptedBytes;
@@ -311,8 +313,8 @@ export class WebDavLibraryBackup {
           const length = Math.min(WEBDAV_BOOK_CHUNK_BYTES, remaining);
           const chunk = await recoveryRead(file.fd, length);
           const chunkSha = await recoveryDigest(chunk);
-          await this.publishBinaryImmutable(`${bookDirRel}/${partFileName(index)}`, chunk, chunkSha,
-            WEBDAV_BOOK_CHUNK_BYTES, replaceExisting);
+          await this.publishBinaryImmutable(`${versionDir}/${partFileName(index)}`, chunk, chunkSha,
+            WEBDAV_BOOK_CHUNK_BYTES);
           chunks.push({ index, sha256: chunkSha, bytes: length });
           remaining -= length;
           index += 1;
@@ -321,7 +323,7 @@ export class WebDavLibraryBackup {
 
       const manifest: WebDavBookChunkManifest = {
         format: BOOK_MANIFEST_FORMAT,
-        version: 3,
+        version: 4,
         bookSha256,
         sourceFormat,
         originalBytes,
@@ -334,8 +336,8 @@ export class WebDavLibraryBackup {
       };
       const manifestBytes = recoveryUtf8(JSON.stringify(manifest));
       const manifestSha = await recoveryDigest(manifestBytes);
-      await this.publishBinaryImmutable(`${bookDirRel}/manifest.json`, manifestBytes, manifestSha,
-        MAX_BOOK_MANIFEST_BYTES, replaceExisting);
+      await this.publishBinaryImmutable(`${versions}/${encryptedSha256}.json`, manifestBytes, manifestSha, MAX_BOOK_MANIFEST_BYTES);
+      return encryptedSha256;
     } finally {
       await this.unlinkQuietly(zipPath);
       await this.unlinkQuietly(encPath);
@@ -345,7 +347,8 @@ export class WebDavLibraryBackup {
 
   private async decryptBook(manifest: WebDavBookChunkManifest, encrypted: string, plain: string,
     backupPassword: string): Promise<void> {
-    const directory = `${BOOKS_DIR}/${manifest.bookSha256}`;
+    const directory = manifest.version === 4 ? `${BOOKS_DIR}/${manifest.bookSha256}/versions/${manifest.encryptedSha256}` :
+      `${BOOKS_DIR}/${manifest.bookSha256}`;
     await recoveryOutput(encrypted, async (emit): Promise<void> => {
       for (const chunk of manifest.chunks) {
         const remote = await this.getBinary(`${directory}/${partFileName(chunk.index)}`, WEBDAV_BOOK_CHUNK_BYTES);
@@ -445,12 +448,12 @@ export class WebDavLibraryBackup {
 
   /** Download, reassemble, decrypt, and optionally decompress a book from `books/<sha256>/`. */
   async downloadBookArchive(bookSha256: string, destinationPath: string, expectedOriginalBytes: number,
-    backupPassword: string, workDir: string): Promise<boolean> {
-    if (!SHA256.test(bookSha256) || !Number.isSafeInteger(expectedOriginalBytes) || expectedOriginalBytes <= 0 ||
+    backupPassword: string, workDir: string, version?: string): Promise<boolean> {
+    if ((version !== undefined && !SHA256.test(version)) || !SHA256.test(bookSha256) || !Number.isSafeInteger(expectedOriginalBytes) || expectedOriginalBytes <= 0 ||
       expectedOriginalBytes > LOCAL_RECOVERY_MAX_BYTES) {
       return false;
     }
-    const manifest = await this.tryReadBookManifest(bookSha256, expectedOriginalBytes);
+    const manifest = await this.tryReadBookManifest(bookSha256, expectedOriginalBytes, version);
     if (manifest === undefined) return false;
 
     const encPath = `${workDir}/dl-${bookSha256.slice(0, 12)}.enc`;
@@ -513,12 +516,14 @@ export class WebDavLibraryBackup {
     }
   }
 
-  private async tryReadBookManifest(bookSha256: string, expectedOriginalBytes: number): Promise<WebDavBookChunkManifest | undefined> {
-    const remote = await this.getBinary(`${BOOKS_DIR}/${bookSha256}/manifest.json`, MAX_BOOK_MANIFEST_BYTES);
+  private async tryReadBookManifest(bookSha256: string, expectedOriginalBytes: number, version?: string): Promise<WebDavBookChunkManifest | undefined> {
+    const file = version === undefined ? 'manifest.json' : `versions/${version}.json`;
+    const remote = await this.getBinary(`${BOOKS_DIR}/${bookSha256}/${file}`, MAX_BOOK_MANIFEST_BYTES);
     if (remote === undefined) return undefined;
     try {
       const parsed = JSON.parse(recoveryText(remote.bytes)) as WebDavBookChunkManifest;
-      if (parsed.format !== BOOK_MANIFEST_FORMAT || parsed.version !== 3 ||
+      if (parsed.format !== BOOK_MANIFEST_FORMAT || parsed.version !== (version === undefined ? 3 : 4) ||
+        (version !== undefined && parsed.encryptedSha256 !== version) ||
         parsed.bookSha256 !== bookSha256 || parsed.originalBytes !== expectedOriginalBytes ||
         !SHA256.test(parsed.encryptedSha256) || !Number.isSafeInteger(parsed.encryptedBytes) || parsed.encryptedBytes <= 0 ||
         parsed.chunkBytes !== WEBDAV_BOOK_CHUNK_BYTES || !Array.isArray(parsed.chunks) ||
@@ -566,18 +571,17 @@ export class WebDavLibraryBackup {
   }
 
   private async publishBinaryImmutable(relativePath: string, payload: Uint8Array, expectedSha256: string,
-    maxReadbackBytes: number, replace: boolean = false): Promise<void> {
+    maxReadbackBytes: number): Promise<void> {
     const existing = await this.getBinary(relativePath, maxReadbackBytes);
     if (existing !== undefined) {
       if (existing.bytes.length === payload.length && await recoveryDigest(existing.bytes) === expectedSha256) {
         return;
       }
-      if (!replace) throw new WebDavLibraryBackupError('conflict');
+      throw new WebDavLibraryBackupError('conflict');
     }
     let status = 0;
     try {
-      const headers: JsonObject = { 'Content-Type': 'application/octet-stream' };
-      if (!replace) headers['If-None-Match'] = '*';
+      const headers: JsonObject = { 'Content-Type': 'application/octet-stream', 'If-None-Match': '*' };
       const written = await this.request({
         url: `${this.collection}/${relativePath}`,
         method: 'PUT',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,8 +20,8 @@ const shim = new Map([
     export default {
       OpenMode: { READ_ONLY: 1 },
       async stat(path) { return await stat(path); },
-      async open(path) { return await open(path, 'r'); },
-      async close(file) { await file.close(); },
+      async open(path) { const f=await open(path, 'r'); return {fd:f}; },
+      async close(file) { await file.fd.close(); },
       async read(fd, buffer) {
         const buf = Buffer.from(buffer);
         const res = await fd.read(buf, 0, buf.length, null);
@@ -62,7 +62,7 @@ const shim = new Map([
     export async function sealRecoveryFile(path, passphrase, contents) {
       const parts = [];
       await contents(async (chunk) => { parts.push(Uint8Array.from(chunk)); });
-      const envelope = JSON.stringify({ passphrase, body: Buffer.concat(parts).toString('base64') });
+      const envelope = JSON.stringify({ nonce: crypto.randomUUID(), passphrase, body: Buffer.concat(parts).toString('base64') });
       await writeFile(path, envelope, 'utf8');
     }
     export async function openRecoveryFile(encPath, plainPath, passphrase) {
@@ -76,7 +76,7 @@ const shim = new Map([
         const method = descriptor.method;
         const url = new URL(descriptor.url);
         const key = url.pathname;
-        if (method === 'PROPFIND') return { status: 207, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
+        if (method === 'PROPFIND') return { status: 207, bytes: new TextEncoder().encode(JSON.stringify([...globalThis.__webdavDedup.remoteFiles.keys()].filter(p => p.startsWith(key) && !p.slice(key.length).includes('/')).map(href=>({href})))), headers: {}, finalUrl: descriptor.url };
         if (method === 'MKCOL') return { status: 201, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
         if (method === 'GET') {
           globalThis.__webdavDedup.getRequests.push(key);
@@ -86,6 +86,7 @@ const shim = new Map([
             : { status: 200, bytes, headers: {}, finalUrl: descriptor.url };
         }
         if (method === 'PUT') {
+          if (globalThis.__webdavCutAt && key.endsWith(globalThis.__webdavCutAt)) throw new Error('network interrupted');
           globalThis.__webdavDedup.putRequests.push(key);
           globalThis.__webdavDedup.remoteFiles.set(key, Uint8Array.from(binaryBody ?? []));
           return { status: 201, bytes: new Uint8Array(0), headers: {}, finalUrl: descriptor.url };
@@ -118,7 +119,7 @@ function sha256(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-test('WebDavLibraryBackup publishes passphraseSeal and verifies password mismatch locally with zero chunk downloads', async () => {
+test('WebDavLibraryBackup keeps immutable originals across interrupted upload and password changes, retaining v3 reads', async () => {
   remoteFiles.clear();
   getRequests.length = 0;
   putRequests.length = 0;
@@ -138,80 +139,46 @@ test('WebDavLibraryBackup publishes passphraseSeal and verifies password mismatc
             },
           },
         }
-        : { data: {} },
+        : { data: {resources:JSON.parse((args as {response:{body:string}}).response.body)} },
   };
   const backup = new WebDavLibraryBackup(
     runtime as never,
     { url: 'https://dav.invalid', directory: '/ReaderBackup' },
-    async () => {},
-    () => false,
+    undefined, async () => {}, () => false,
   );
 
   try {
-    // 1. Initial publish writes encrypted chunk + manifest with passphraseSeal.
-    await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'pass-1', workDir);
-    const manifestPath = `/ReaderBackup/books/${bookSha}/manifest.json`;
-    const part0Path = `/ReaderBackup/books/${bookSha}/part-000.bin`;
-    const manifestRaw = remoteFiles.get(manifestPath);
-    assert.ok(manifestRaw);
-    const manifest = JSON.parse(new TextDecoder().decode(manifestRaw)) as {
-      passphraseSeal?: string;
-      chunks: Array<{ index: number; sha256: string; bytes: number }>;
-    };
-    assert.equal(typeof manifest.passphraseSeal, 'string');
-    assert.ok((manifest.passphraseSeal?.length ?? 0) > 0);
-    assert.ok(putRequests.includes(part0Path));
-
-    // 2. Dedup with matching password reads manifest + probes ONLY last chunk, zero PUTs.
-    getRequests.length = 0;
+    const first = await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'first', workDir);
+    const initialObjects = new Map(remoteFiles);
+    await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'another passphrase', workDir);
+    for (const [path, bytes] of initialObjects) assert.deepEqual(remoteFiles.get(path), bytes, path);
+    assert.match(first, /^[a-f0-9]{64}$/);
+    const versionDir = `/ReaderBackup/books/${bookSha}/versions`;
+    const firstBytes = new Map(remoteFiles);
+    assert.ok(firstBytes.has(`${versionDir}/${first}.json`));
     putRequests.length = 0;
-    await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'pass-1', workDir);
-    assert.deepEqual(getRequests, [manifestPath, part0Path]);
+    assert.equal(await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'first', workDir), first);
     assert.deepEqual(putRequests, []);
 
-    // 3. Dedup with mismatched password checks passphraseSeal locally -> ZERO chunk GETs, then replaces archive.
-    getRequests.length = 0;
-    putRequests.length = 0;
-    await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'pass-2', workDir);
-    // Notice manifest.json is read once at start, then zero part-*.bin GETs happen before replace PUT/publishBinaryImmutable check!
-    // Check that first GET was manifestPath and part0Path was NOT probed before replaceExisting was decided:
-    // publishBinaryImmutable calls getBinary(part0Path) during upload; let's assert manifestPath was the ONLY GET before PUT?
-    // Even sharper: inject an extra chunk index in manifest if legacy, or verify getRequests before part0 upload!
-    assert.ok(putRequests.includes(part0Path));
-    assert.ok(putRequests.includes(manifestPath));
-    const updatedManifest = JSON.parse(new TextDecoder().decode(remoteFiles.get(manifestPath)!)) as { passphraseSeal?: string };
-    assert.notEqual(updatedManifest.passphraseSeal, manifest.passphraseSeal);
-
-    // 4. Explicit zero-chunk-GET verification: on a 2-chunk manifest with passphraseSeal, mismatched password skips chunk 1 probe completely!
-    const twoChunkManifest = { ...updatedManifest, chunks: [
-      { index: 0, sha256: '0'.repeat(64), bytes: 1024 * 1024 },
-      { index: 1, sha256: '1'.repeat(64), bytes: 10 },
-    ], encryptedBytes: 1024 * 1024 + 10 };
-    remoteFiles.set(manifestPath, new TextEncoder().encode(JSON.stringify(twoChunkManifest)));
-    const preProbeGets: string[] = [];
-    // Fail fast on MKCOL so publishBookArchive stops right after dedup check!
-    const stopAfterDedupBackup = new WebDavLibraryBackup(
-      runtime as never,
-      { url: 'https://dav.invalid', directory: '/ReaderBackup' },
-      async () => {},
-      () => false,
-    );
-    getRequests.length = 0;
-    // Remove remote dir check response? Simpler: check that `part-00001.bin` (last chunk) is NEVER in getRequests during dedup!
-    await stopAfterDedupBackup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'wrong-pass', workDir);
-    assert.equal(getRequests.includes(`/ReaderBackup/books/${bookSha}/part-001.bin`), false);
-    void preProbeGets;
-
-    // 5. Legacy manifest without passphraseSeal falls back to decryptBook verification.
-    const latestManifest = JSON.parse(new TextDecoder().decode(remoteFiles.get(manifestPath)!)) as Record<string, unknown>;
-    delete latestManifest['passphraseSeal'];
-    remoteFiles.set(manifestPath, new TextEncoder().encode(JSON.stringify(latestManifest)));
-    getRequests.length = 0;
-    putRequests.length = 0;
-    await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'pass-5', workDir);
-    // Legacy path probes last chunk AND downloads all chunks via decryptBook before re-uploading.
-    assert.equal(getRequests.filter((p) => p === part0Path).length >= 2, true);
-    assert.ok(putRequests.includes(manifestPath));
+    (globalThis as Record<string, unknown>).__webdavCutAt = '.json';
+    await assert.rejects(() => backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'second', workDir));
+    (globalThis as Record<string, unknown>).__webdavCutAt = undefined;
+    const second = await backup.publishBookArchive(bookSha, 'epub', originalPath, content.length, 'second', workDir);
+    assert.notEqual(second, first);
+    for (const [key, bytes] of firstBytes) assert.deepEqual(remoteFiles.get(key), bytes);
+    const dest = join(workDir, 'read-back.epub');
+    for (const [revision, password] of [[first,'first'],[second,'second']]) {
+      assert.equal(await backup.downloadBookArchive(bookSha, dest, content.length, password, workDir, revision), true);
+      assert.deepEqual(await readFile(dest),Buffer.from(content));
+    }
+    // Pre-versioned metadata retains its original unversioned v3 manifest and chunks.
+    const manifest = JSON.parse(new TextDecoder().decode(remoteFiles.get(`${versionDir}/${first}.json`)!));
+    manifest.version = 3;
+    delete manifest.passphraseSeal;
+    remoteFiles.set(`/ReaderBackup/books/${bookSha}/manifest.json`, new TextEncoder().encode(JSON.stringify(manifest)));
+    remoteFiles.set(`/ReaderBackup/books/${bookSha}/part-000.bin`, remoteFiles.get(`${versionDir}/${first}/part-000.bin`)!);
+    assert.equal(await backup.downloadBookArchive(bookSha, dest, content.length, 'first', workDir), true);
+    assert.deepEqual(await readFile(dest),Buffer.from(content));
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
