@@ -30,7 +30,7 @@ const hooks = registerHooks({
           `export class ReaderThemeHost {
             static async durableBackup() { return { appMode: 'day', reader: { id: 'day', scheme: 'day' }, defaultDayReaderId: 'day', defaultNightReaderId: 'night' }; }
             static observedSystemScheme() { return 'day'; }
-            static async applyRestore() {}
+            static async restore(v) { globalThis.__wvThemes.push(v.appMode); return ''; }
           }`,
         )}`,
         shortCircuit: true,
@@ -126,7 +126,7 @@ hooks.deregister();
 const FILES_DIR = '/tmp/webdav-cross-version';
 const ANCHOR_FILE = `${FILES_DIR}/reader-webdav-restore-anchor-v1.json`;
 
-function createCoreReceiptsRuntime(receipts: Map<string, { present: boolean; checksum: string; hostConfigPresent?: boolean }>) {
+function createCoreReceiptsRuntime(receipts: Map<string, { present: boolean; checksum: string; hostConfig?: Record<string, unknown> }>) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const committed: string[] = [];
   const aborted: string[] = [];
@@ -141,10 +141,10 @@ function createCoreReceiptsRuntime(receipts: Map<string, { present: boolean; che
           if (!rec || !rec.present) {
             return { data: { transactionId: txId, status: 'completed', phase: 'restoreReceiptMissing', requests: [] } };
           }
-          return { data: { transactionId: txId, status: 'completed', phase: 'restoreReceiptPresent', requests: [] } };
+          return { data: { transactionId: txId, status: 'completed', phase: 'restoreReceiptPresent', requests: [], hostConfig: rec.hostConfig } };
         }
         committed.push(txId);
-        if (rec) rec.present = false;
+        // Core keeps the committed receipt after Host acknowledgement.
         return { data: { transactionId: txId, status: 'completed', phase: 'restoreCompleted', requests: [] } };
       }
       if (method === 'sync.webdav.transaction.abort') {
@@ -237,3 +237,38 @@ test('WebDAV residual file anchor A is retired via Core receipt without reviving
   assert.equal(prefData.has('webdavRestoreJournal'), false);
   assert.equal(await credStore.loadBookshelfViewMode(), 'list');
 });
+
+const hostSelection = { version: 1, bookshelfViewMode: 'cover', themeSelection: {
+  version: 1, appMode: 'night', reader: { id: 'night', scheme: 'night' },
+  defaultDayReaderId: 'day', defaultNightReaderId: 'night',
+} };
+
+for (const scenario of ['file only', 'different preferences', 'same preferences', 'delivered preferences'] as const) {
+  test('retained Core restore receipt and ' + scenario, async () => {
+    prefData.clear(); fsFiles.clear();
+    const themes: string[] = [];
+    globals['__wvThemes'] = themes;
+    globals['AppStorage'] = { setOrCreate() {} };
+    const a = {version: 1, operationId: 'A', checksum: 'a'.repeat(64)};
+    const b = {version: 1, operationId: 'B', checksum: 'b'.repeat(64)};
+    fsFiles.set(ANCHOR_FILE, JSON.stringify(a));
+    prefData.set('bookshelfConfigVersion', 1);
+    prefData.set('bookshelfViewMode', 'list');
+    if (scenario === 'different preferences') prefData.set('webdavRestoreJournal', JSON.stringify(b));
+    if (scenario === 'same preferences') prefData.set('webdavRestoreJournal', JSON.stringify(a));
+    if (scenario === 'delivered preferences') prefData.set('webdavRestoreJournal', JSON.stringify({...a, hostDelivered: true}));
+    const core = createCoreReceiptsRuntime(new Map([
+      ['A', {present: true, checksum: a.checksum, hostConfig: hostSelection}],
+      ['B', {present: true, checksum: b.checksum}],
+    ]));
+    const store = WebDavConfiguration.instance;
+    store.attachContext({filesDir: FILES_DIR} as never);
+    globals['__wvOwner'] = core.owner;
+    const gateway = new SyncGateway(core.owner as never, store);
+    await gateway.recoverInterruptedRestore();
+    await gateway.recoverInterruptedRestore();
+    assert.deepEqual(themes, scenario === 'same preferences' ? ['night'] : []);
+    assert.equal(await store.loadBookshelfViewMode(), scenario === 'same preferences' ? 'cover' : 'list');
+    assert.deepEqual(core.committed, scenario === 'file only' ? [] : [scenario === 'different preferences' ? 'B' : 'A']);
+  });
+}
