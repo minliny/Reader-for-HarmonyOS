@@ -1,5 +1,6 @@
-import type { UIContext, MeasureOptions } from '@ohos.arkui.UIContext';
-import { readerControlDockLeft } from '../../../common/reading/ReaderControlPlacement.ts';
+import type { UIContext } from '@ohos.arkui.UIContext';
+import type { MeasureOptions } from '@ohos.measure';
+import { readerControlDockLeft, type ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement.ts';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors.ts';
 import {
   consumeReaderControlKeyboardBack,
@@ -18,7 +19,7 @@ import {
   readerVisualSafeTop,
   type ReaderWindowMetricsSnapshot,
 } from '../../../ui/foundation/ReaderWindowMetrics.ts';
-import { readerWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
+import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass.ts';
 import { readerControlStructureKey, readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry.ts';
 import {
   readerControlHostVisible,
@@ -961,7 +962,7 @@ function buildFallbackControlLayout(
   expandedHint: boolean,
   metrics: ReaderWindowMetricsSnapshot,
 ): ReaderControlLayoutSnapshot {
-  const widthClass = readerWidthClass(viewportWidth, expandedHint);
+  const widthClass = readerWidthClassWithHint(viewportWidth, expandedHint);
   const expanded = widthClass === 'expanded';
   const width = viewportWidth > 0 ? viewportWidth : expanded ? 840 : 390;
   const height = viewportHeight > 0 ? viewportHeight : expanded ? 900 : 844;
@@ -1201,7 +1202,7 @@ export interface ReaderControlPanelLayoutEnvironment {
   readonly controlPresented: () => boolean;
   readonly directSheetEnabled: () => boolean;
   readonly reduceMotion: () => boolean;
-  readonly dockAlignment: () => 'center' | 'start' | 'end';
+  readonly dockAlignment: () => ReaderControlAlignment;
   readonly motionOffsetY: () => number;
   readonly directSheetTranslateY: () => number;
   readonly dockTranslateY: () => number;

@@ -12,7 +12,7 @@ import {
 import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerThemeDefinition, type ReaderThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import { ReaderPrefetchHost, type ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
+import { ReadingPrefetchHost, type ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import {
   ReaderTtsConfigurationHost,
@@ -31,10 +31,10 @@ import {
   type ReaderTtsState,
   type ReaderTtsTimerMode,
 } from '../application/ReaderTtsState';
-import type { ReaderExitSpeech } from '../application/ReadingProgressCoordinator';
+import type { ReadingExitSpeech } from '../application/ReadingProgressCoordinator';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReaderQuickSearchState } from '../presentation/ReaderContentSearchPublication';
-import type { ReaderTtsFollowLease } from '../presentation/ReaderReadingFollowTypes';
+import type { ReaderTtsFollowLease, ReaderTtsFollowScope } from '../presentation/ReaderReadingFollowTypes';
 import { ReaderSourceSwitchReveal } from '../presentation/ReaderSourceSwitchReveal';
 import { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
 import {
@@ -49,11 +49,21 @@ import {
   type ReaderControlPage,
   type ReaderControlSessionState,
 } from './ReaderControlState';
+import {
+  setReaderAutoPageSpeed,
+  type ReaderAutoPageFullConfiguration,
+  type ReaderAutoPageState,
+} from './ReaderAutoPageState';
 import { ReaderTtsPageFollow, readerTtsFollowActive } from './ReaderTtsPageFollow';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReadingSessionContext } from './ReadingSessionContext';
 
 const SOURCE_SWITCH_RETRY_MS = 180;
+
+export interface ReaderAutoPageHighlightRange {
+  startScalar: number;
+  endScalar: number;
+}
 
 /** Owns control presentation/search/replace flows, auto-page, TTS playback/config, recovery overlays and source-switch reveal. */
 export class ReaderPlaybackAndControlController {
@@ -61,7 +71,7 @@ export class ReaderPlaybackAndControlController {
   readonly autoPageCoordinator: ReaderAutoPageCoordinator;
   readonly ttsFollow: ReaderTtsPageFollow = new ReaderTtsPageFollow();
   readonly sourceSwitchReveal: ReaderSourceSwitchReveal = new ReaderSourceSwitchReveal();
-  readonly prefetchHost: ReaderPrefetchHost = new ReaderPrefetchHost();
+  readonly prefetchHost: ReadingPrefetchHost = new ReadingPrefetchHost();
 
   private ttsBinding: ReaderTtsRuntimeBinding | undefined = undefined;
   private ttsConfigHostValue: ReaderTtsConfigurationHost | undefined = undefined;
@@ -103,7 +113,7 @@ export class ReaderPlaybackAndControlController {
   openControl(page?: ReaderControlPage, focusId?: string): void {
     if (!this.readerInputIsCurrent()) return;
     if (this.controlVisible() && page === undefined) return;
-    this.autoPageCoordinator.pause('control');
+    this.autoPageCoordinator.pause('manual');
     const timing = this.controlTiming();
     const current = this.ctx.renderState.chrome.controlSession;
     let next = readerControlHostVisible(current)
@@ -158,12 +168,12 @@ export class ReaderPlaybackAndControlController {
   }
 
   prepareControlPage(page: ReaderControlPage): void {
-    if (page === 'moduleDirectory' || page === 'directoryBookmark') {
+    if (page === 'moduleDirectory') {
       this.ctx.shared.directoryOps.retainDirectory();
       this.ctx.shared.directoryOps.loadBookmarks();
-    } else if (page === 'replace' || page === 'moduleReplace') {
+    } else if (page === 'quickReplace') {
       this.prepareControlReplacePage();
-    } else if (page === 'moduleTts') {
+    } else if (page === 'moduleTts' || page === 'fullTts') {
       this.refreshTtsConfig();
     }
   }
@@ -205,17 +215,23 @@ export class ReaderPlaybackAndControlController {
       navigateDurationMs: readerMotionValueDurationMs(READER_CONTROL_MODULE_SWITCH_MS, reduced),
       layerDurationMs: readerMotionValueDurationMs(READER_REDUCED_FADE_MS, reduced),
       directSheetDurationMs: readerMotionValueDurationMs(READER_SHEET_OPEN_MS, reduced),
-      directSheetDismissDurationMs: readerMotionValueDurationMs(READER_SHEET_CLOSE_MS, reduced),
+      directSheetCloseDurationMs: readerMotionValueDurationMs(READER_SHEET_CLOSE_MS, reduced),
     };
   }
 
   isControlInputEnabled(): boolean {
     return readerControlHostInputEnabled({
       mounted: this.ctx.controllers.chapterSession.mounted(),
-      exiting: this.ctx.controllers.chapterSession.exiting(),
+      exitRequested: this.ctx.controllers.chapterSession.exiting(),
+      appForeground: this.ctx.route.appForeground(),
+      windowChromeActive: this.ctx.route.windowChromeActive(),
+      interactionBlocked: this.ctx.route.interactionBlocked(),
       controlObscured: this.ctx.route.controlObscured(),
-      externalInputCurrent: this.ctx.route.externalInputCurrent(),
-    });
+    }) && this.ctx.route.externalInputCurrent();
+  }
+
+  onControlInputActivity(): void {
+    this.ctx.shared.controlGeometry.invalidateBackdrop();
   }
 
   readerInputIsCurrent(): boolean {
@@ -252,12 +268,12 @@ export class ReaderPlaybackAndControlController {
 
   openReplaceRecovery(_generation: number): void {
     this.prepareControlReplacePage();
-    this.openControl('moduleReplace');
+    this.openControl('quickReplace');
   }
 
   openQuickReplace(): void {
     this.prepareControlReplacePage();
-    this.setControlPage('moduleReplace');
+    this.setControlPage('quickReplace');
   }
 
   importControlReplace(): Promise<void> {
@@ -391,20 +407,34 @@ export class ReaderPlaybackAndControlController {
     }
   }
 
-  automaticState() {
+  automaticState(): ReaderAutoPageState {
     return this.autoPageCoordinator.snapshot(this.ctx.renderState.session.autoPageRevision);
   }
 
-  automaticConfiguration() {
+  automaticConfiguration(): ReaderAutoPageFullConfiguration {
     return this.autoPageCoordinator.configurationAt(this.ctx.renderState.session.autoPageRevision);
   }
 
-  autoPageHighlightFragment(): { startScalar: number; endScalar: number } | undefined {
+  autoPageHighlightFragment(): ReaderAutoPageHighlightRange | undefined {
     const auto = this.automaticState();
     const fragments = this.ctx.renderState.pageTurn.visibleFragments;
     if (auto.status !== 'running' || fragments.length === 0) return undefined;
     const first = fragments[0];
     return { startScalar: first.startScalar, endScalar: first.endScalar };
+  }
+
+  changeAutoPageSpeed(deltaSeconds: number): void {
+    this.setAutoPageSpeed(this.automaticState().speedSeconds + deltaSeconds);
+  }
+
+  setAutoPageSpeed(nextSpeed: number, onDeclined?: () => void): void {
+    if (!this.autoPageCoordinator.setSpeed(nextSpeed) && onDeclined !== undefined) {
+      onDeclined();
+    }
+  }
+
+  resumeAutomatic(): void {
+    this.autoPageCoordinator.resumePendingTurn();
   }
 
   rollbackSourceSwitch(transactionId: string, scopeId: number): void {
@@ -422,7 +452,8 @@ export class ReaderPlaybackAndControlController {
   isSessionCapsuleVisible(): boolean {
     const autoRunning = this.autoPageCoordinator.snapshot(this.ctx.renderState.session.autoPageRevision).status === 'running';
     const ttsStatus = this.ctx.renderState.session.ttsState.status;
-    return autoRunning || ttsStatus === 'playing' || ttsStatus === 'paused' || ttsStatus === 'loading';
+    return autoRunning || ttsStatus === 'playing' || ttsStatus === 'paused' ||
+      ttsStatus === 'preparing' || ttsStatus === 'resuming';
   }
 
   // ---- TTS Playback & Follow ----
@@ -504,11 +535,10 @@ export class ReaderPlaybackAndControlController {
     const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
     if (chapter === undefined || !this.ctx.renderState.session.ttsFollowHighlight) return;
     if (!readerTtsFollowActive(state)) return;
-    const scope = {
+    const scope: ReaderTtsFollowScope = {
       sourceId: this.ctx.route.sourceId(),
       bookId: this.ctx.route.bookId(),
-      chapterIndex: chapter.chapterIndex,
-      contentVersion: chapter.contentVersion,
+      lifecycleToken: this.ctx.controllers.chapterSession.lifecycleGeneration(),
     };
     this.ttsFollow.offer(scope, state);
   }
@@ -678,7 +708,37 @@ export class ReaderPlaybackAndControlController {
     });
   }
 
-  captureExitSpeech(): ReaderExitSpeech | undefined {
+  retryTtsConfigurationMetadataOnOpen(): void {
+    this.refreshTtsConfig();
+  }
+
+  changeTtsVoice(language: string, person: number): void {
+    this.ctx.renderState.session.ttsLanguage = language;
+    this.ctx.renderState.session.ttsPerson = person;
+    void this.ttsCoordinatorValue?.setVoice(language, person).catch((error: Error): void => {
+      hilog.warn(0x5244, 'Reader', 'TTS voice change warning: %{public}s', errorMessageOf(error));
+    });
+  }
+
+  auditionReaderTtsVoice(language: string, person: number): Promise<void> {
+    const coord = this.ensureTtsCoordinator();
+    if (coord === undefined) return Promise.resolve();
+    return coord.auditionVoice({
+      rate: this.ctx.renderState.session.ttsState.rate,
+      language,
+      person,
+    }).catch((error: Error): void => {
+      hilog.warn(0x5244, 'Reader', 'TTS audition warning: %{public}s', errorMessageOf(error));
+    });
+  }
+
+  stopReaderTtsAudition(): void {
+    void this.ttsCoordinatorValue?.stopAudition().catch((error: Error): void => {
+      hilog.warn(0x5244, 'Reader', 'TTS stop audition warning: %{public}s', errorMessageOf(error));
+    });
+  }
+
+  captureExitSpeech(): ReadingExitSpeech | undefined {
     const coord = this.ttsCoordinatorValue;
     if (coord === undefined) return undefined;
     return {
@@ -692,6 +752,21 @@ export class ReaderPlaybackAndControlController {
   openRecovery(_identity: string): void {
     this.recoveryOpenGeneration += 1;
     this.ctx.renderState.overlay.readerRecoveryRequested = true;
+  }
+
+  hasRecoveryContent(): boolean {
+    return this.ctx.renderState.overlay.readerRecoveryView.visible ||
+      this.ctx.renderState.overlay.readerSettingsRecovery.visible ||
+      this.ctx.renderState.overlay.appearanceSaveRecovery.visible ||
+      this.ctx.renderState.overlay.ttsPreferencesRecovery.visible ||
+      this.ctx.renderState.overlay.ttsConfigurationRecovery.visible ||
+      this.ctx.renderState.overlay.replaceRecovery.visible ||
+      this.ctx.route.bookmarkRecovery().bookmarks.visible ||
+      this.ctx.route.bookmarkRecovery().offline.visible;
+  }
+
+  recoveryOverlayId(): string {
+    return `reader-recovery:${this.ctx.route.sourceId()}:${this.ctx.route.bookId()}`;
   }
 
   retireRecovery(): void {
@@ -769,7 +844,8 @@ export class ReaderPlaybackAndControlController {
       completion,
       this.ctx.route.chapterSelectionToken(),
       this.ctx.controllers.chapterSession.lifecycleGeneration(),
-      this.ctx.renderState.overlay.sourceSwitchVisualSelectionToken,
+      revision,
+      continuous,
     )) {
       return;
     }
@@ -811,7 +887,7 @@ export class ReaderPlaybackAndControlController {
   }
 
   sourceSwitchTheme(): ReaderThemeDefinition {
-    return readerThemeDefinition(this.ctx.controllers.viewportAndPrefs.appearanceSnapshot().theme);
+    return readerThemeDefinition(this.ctx.controllers.viewportAndPrefs.appearanceSnapshot().activeTheme);
   }
 
   // ---- Teardown ----

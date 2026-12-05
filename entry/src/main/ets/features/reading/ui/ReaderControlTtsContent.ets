@@ -619,6 +619,22 @@ export struct ReaderControlTtsContent {
   }
 
   @Builder
+  private voiceRow(voice: ReaderTtsVoiceOption, selected: boolean) {
+    Row({ space: 8 }) {
+      Button(voice.label).height(44).layoutWeight(1)
+        .fontColor(readerAppColor(selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
+        .backgroundColor(readerAppColor(selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT', this.appScheme))
+        .accessibilitySelected(selected)
+        .onClick((): void => { if (this.accepts()) this.applyVoice(voice); });
+      Button(this.preview === readerTtsVoiceId(voice) ? '停止试听' : '试听').height(44)
+        .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+        .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+        .enabled(!this.busy)
+        .onClick((): void => this.audition(voice));
+    }.width('100%');
+  }
+
+  @Builder
   private choices() {
     if (this.field === 'engine') {
       this.choice('系统 TTS', this.speech.engine === 'system', (): void => this.chooseEngine('system'));
@@ -633,19 +649,7 @@ export struct ReaderControlTtsContent {
       }, (language: string): string => language);
     } else if (this.field === 'voice') {
       ForEach(this.speech.voiceOptions, (voice: ReaderTtsVoiceOption): void => {
-        const selected = this.speech.language === voice.language && this.speech.person === voice.person;
-        Row({ space: 8 }) {
-          Button(voice.label).height(44).layoutWeight(1)
-            .fontColor(readerAppColor(selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-            .backgroundColor(readerAppColor(selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT', this.appScheme))
-            .accessibilitySelected(selected)
-            .onClick((): void => { if (this.accepts()) this.applyVoice(voice); });
-          Button(this.preview === readerTtsVoiceId(voice) ? '停止试听' : '试听').height(44)
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-            .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
-            .enabled(!this.busy)
-            .onClick((): void => this.audition(voice));
-        }.width('100%');
+        this.voiceRow(voice, this.speech.language === voice.language && this.speech.person === voice.person);
       }, (voice: ReaderTtsVoiceOption): string => readerTtsVoiceId(voice));
     } else if (this.field === 'session') {
       this.choice('语音播放', !this.speech.allowMixing, (): void => {

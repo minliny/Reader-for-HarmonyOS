@@ -5,7 +5,7 @@ import type { SharedDownloadAction } from '../application/SharedDownloadCoordina
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
 import type { SharedDownloadActionCapabilities } from '../presentation/SharedDownloadActionPolicy';
 import type { DownloadPolicy } from '../presentation/SharedDownloadPresentation';
-import type { SharedDownloadViewState } from '../presentation/SharedDownloadUiContract';
+import type { SharedDownloadFilterState, SharedDownloadFilterType } from '../presentation/SharedDownloadUiContract';
 
 const MIB = 1024 * 1024;
 
@@ -13,8 +13,8 @@ const MIB = 1024 * 1024;
 export struct SharedDownloadSheetContent {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop sheet: string = '';
-  @Prop filterState: SharedDownloadViewState['state'] = 'all';
-  @Prop filterType: SharedDownloadViewState['type'] = 'all';
+  @Prop filterState: SharedDownloadFilterState = 'all';
+  @Prop filterType: SharedDownloadFilterType = 'all';
   @Prop storage: DownloadStorageSummary = {};
   @Prop policy: DownloadPolicy | undefined = undefined;
   @Prop storageBusy: boolean = false;
@@ -27,8 +27,8 @@ export struct SharedDownloadSheetContent {
     canDownload: false, canPause: false, canResume: false, canCancel: false, canDelete: false,
   };
   @Prop current: boolean = true;
-  onSelectState: (state: SharedDownloadViewState['state']) => void = (_state): void => {};
-  onSelectType: (type: SharedDownloadViewState['type']) => void = (_type): void => {};
+  onSelectState: (state: SharedDownloadFilterState) => void = (_state): void => {};
+  onSelectType: (type: SharedDownloadFilterType) => void = (_type): void => {};
   onDoneFilter: () => void = (): void => {};
   onConfigurePolicy: (policy: DownloadPolicy) => void = (_policy): void => {};
   onRequestCleanup: () => void = (): void => {};

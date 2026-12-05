@@ -50,7 +50,7 @@ import { ReaderRecoveryOverlay } from './ReaderRecoveryOverlay';
 import { ReaderSessionCapsule } from './ReaderSessionCapsule';
 import type { ReaderSessionCapsuleType } from './ReaderSessionCapsuleModel';
 import { ReaderSessionLaunchStage } from './ReaderSessionLaunchStage';
-import { readerTextSelectionEnabled } from './ReaderTextSelectionPolicy';
+import { ReaderStatusBarPaper } from './ReaderStatusBarPaper';
 import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import type { ReaderChapterSessionController } from './ReaderChapterSessionController';
 import type { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndContinuousController';
@@ -169,11 +169,7 @@ export function ReaderContinuousReadingPaint($$: ReaderMountedReadingSceneInput)
     appearance: $$.actors.viewport.appearanceSnapshot(),
     ttsHighlightStart: $$.actors.pageChrome.continuousTtsHighlight($$.continuousRevision)?.start,
     ttsHighlightEnd: $$.actors.pageChrome.continuousTtsHighlight($$.continuousRevision)?.end,
-    longPressSelectText: readerTextSelectionEnabled(
-      $$.chrome.readerSettingsSnapshot.longPressSelectText,
-      $$.actors.playback.controlVisible(),
-      $$.actors.playback.recoveryRequestCurrent(),
-    ),
+    longPressSelectText: $$.view.textSelectionAllowed(),
     selectionInputCurrent: (): boolean => $$.view.textSelectionAllowed(),
     quoteCardAction: $$.view.quoteCard,
     onSelectionActivity: $$.view.selectionActivity,
@@ -219,11 +215,7 @@ export function ReaderPagedReadingPaint($$: ReaderMountedReadingSceneInput) {
     ttsHighlightEnd: $$.actors.playback.ttsFollowActive() ? $$.session.ttsState.charEnd : undefined,
     autoPageHighlightStart: $$.actors.playback.autoPageHighlightFragment()?.startScalar,
     autoPageHighlightEnd: $$.actors.playback.autoPageHighlightFragment()?.endScalar,
-    longPressSelectText: readerTextSelectionEnabled(
-      $$.chrome.readerSettingsSnapshot.longPressSelectText,
-      $$.actors.playback.controlVisible(),
-      $$.actors.playback.recoveryRequestCurrent(),
-    ),
+    longPressSelectText: $$.view.textSelectionAllowed(),
     selectionInputCurrent: (): boolean => $$.view.textSelectionAllowed(),
     quoteCardAction: $$.view.quoteCard,
     onSelectionActivity: $$.view.selectionActivity,
@@ -270,7 +262,7 @@ export function ReaderMountedReadingGestures($$: ReaderMountedReadingSceneInput)
     readinessRevision: $$.pageTurn.pageTurnReadinessRevision + $$.renderRevision,
     onPreparationNeeded: (direction: ReaderPageTurnDirection): void => $$.actors.turn.prepareHeldDirection(direction),
     interactionEnabled: !$$.pageTurn.textSelectionActive &&
-      $$.session.phase !== 'error' &&
+      $$.session.phase !== 'failed' &&
       $$.view.sourceSwitchFailure().length === 0 &&
       !$$.actors.pageChrome.shouldShowChapterLoading() &&
       !$$.actors.playback.shouldShowSourceSwitchPreparation() &&
@@ -532,14 +524,13 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
       }).zIndex(8);
     }
 
-    if ($$.session.phase === 'error' || $$.view.sourceSwitchFailure().length > 0) {
-      const topBar = $$.actors.controlGeometry.layout($$.view.windowMetricsRevision()).topBarWidth;
+    if ($$.session.phase === 'failed' || $$.view.sourceSwitchFailure().length > 0) {
       ReaderReadingFailureSurface({
         theme: $$.chrome.appearanceSnapshot.activeTheme,
         layout: {
-          width: topBar,
+          width: $$.actors.controlGeometry.layout($$.view.windowMetricsRevision()).topBarWidth,
           height: Math.max(120, $$.actors.viewport.layoutSnapshot().contentBottom - $$.actors.viewport.layoutSnapshot().contentTop),
-          left: ($$.chrome.viewportWidth - topBar) / 2,
+          left: ($$.chrome.viewportWidth - $$.actors.controlGeometry.layout($$.view.windowMetricsRevision()).topBarWidth) / 2,
           top: $$.actors.viewport.layoutSnapshot().contentTop,
         },
         sourceSwitchFailureMessage: $$.view.sourceSwitchFailure(),
@@ -550,8 +541,9 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
         rollbackInFlight: $$.view.sourceSwitchRollingBack(),
         rollbackTarget: $$.view.sourceSwitchTransaction() !== undefined
           ? {
-              transactionId: $$.view.sourceSwitchTransaction()!,
+              transactionId: $$.view.sourceSwitchTransaction(),
               scopeId: $$.view.sourceSwitchScopeId(),
+              selectionToken: $$.view.sourceSwitchScopeId(),
             } as ReaderSourceSwitchRecoveryTarget
           : undefined,
         onRetryFailedSourceSwitch: (scopeId: number): void => $$.view.onRetryFailedSourceSwitch(scopeId),
@@ -559,8 +551,11 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
         onRetryReading: (): void => $$.actors.playback.retryReading(),
         onOpenSettings: (): void => $$.actors.playback.openControl(),
         onDismissSourceSwitchFailure: (scopeId: number): void => $$.view.onDismissSourceSwitchFailure(scopeId),
-        onRollbackSourceSwitch: (target: ReaderSourceSwitchRecoveryTarget): void =>
-          $$.actors.playback.rollbackSourceSwitch(target.transactionId, target.scopeId),
+        onRollbackSourceSwitch: (target: ReaderSourceSwitchRecoveryTarget): void => {
+          if (target.transactionId !== undefined) {
+            $$.actors.playback.rollbackSourceSwitch(target.transactionId, target.scopeId);
+          }
+        },
         onSwitchSource: (): void => $$.view.onSwitchSource(),
       }).zIndex(9);
     }

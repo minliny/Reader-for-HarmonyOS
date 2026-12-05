@@ -64,7 +64,7 @@ export interface BookTurnRegrabFrame {
   theta: number;
 }
 
-export type BookTurnInput = {
+export interface BookTurnInput {
   generation: number;
   direction: ReaderPageTurnDirection;
   verticalPrevious: boolean;
@@ -75,12 +75,12 @@ export type BookTurnInput = {
   pointerX: number;
   pointerY: number;
   eventTimeMs: number;
-};
+}
 
 /** Presentation-only mailbox record created after shared input grants ownership. */
-export type BookTurnMotionState = BookTurnInput & {
+export interface BookTurnMotionState extends BookTurnInput {
   active: boolean;
-};
+}
 
 export function beginBookTurnMotion(
   generation: number,

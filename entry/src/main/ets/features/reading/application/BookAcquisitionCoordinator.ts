@@ -17,14 +17,7 @@ import { ReadingSessionGateway } from './ReadingSessionGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
   isRemoteReadingCacheRecoveryEligible,
   type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-import type {
-  BookAcquisitionAdmission,
-  BookAcquisitionCandidate,
-  BookAcquisitionChange,
-  BookPreparationOpenOptions,
-  RemoteReadingBookSeed,
-  RemoteReadingSession,
-} from '../../../common/reading/ReadingFlowTypes';
+import type { BookAcquisitionAdmission, BookAcquisitionCandidate, BookAcquisitionChange, BookPreparationOpenOptions, RemoteReadingBookSeed, RemoteReadingOpenOptions, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 export type {
   BookAcquisitionAdmission,
   BookAcquisitionCandidate,

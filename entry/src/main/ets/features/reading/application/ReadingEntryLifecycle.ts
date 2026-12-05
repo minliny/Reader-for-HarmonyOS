@@ -79,6 +79,7 @@ import {
   type RemoteContentVerdict,
 } from './RemoteContentAdmission';
 import {
+  mergeReadingDownloadStates,
   preparedRemoteChapterMatches,
   preparedRemoteChapterPositionMatches,
   remoteReadingDirectoryRow,
@@ -1432,8 +1433,6 @@ export interface ReadingChapterOpeningHost {
   admit: (chapter: ReadingSessionChapter, layout: ReadingChapterMeasurementProjection) => void;
   fail: (error: Error) => Promise<void>;
 }
-
-export type { ReadingChapterOpeningRequest, ReadingPreparedChapterBody, ReadingChapterOpeningLease, ReadingChapterPositionUpdate, ReadingChapterOpeningHost };
 
 export async function prepareReadingChapterOpening(
   request: ReadingChapterOpeningRequest,

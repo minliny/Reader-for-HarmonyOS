@@ -152,7 +152,6 @@ export class ReaderControlTopBarOwner {
       this.pendingMoreAction = undefined;
       paint.presentationId = `reader-control-more:${this.moreMenuGeneration}`;
       paint.visible = true;
-      this.facts().geometry.verification?.layer('more', true, this.moreMenuGeneration, this.view.visualSession());
       this.view.syncProgressInput();
       this.view.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'moreMenu' });
       this.view.refreshDockPlacement();
@@ -160,7 +159,6 @@ export class ReaderControlTopBarOwner {
     }
     if (!paint.visible) return;
     paint.visible = false;
-    this.facts().geometry.verification?.layer('more', false, this.moreMenuGeneration, this.view.visualSession());
   }
 
   requestCloseMoreSheet(presentationId: string): void {

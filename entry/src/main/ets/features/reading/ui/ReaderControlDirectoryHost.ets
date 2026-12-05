@@ -320,11 +320,13 @@ export interface ReaderNativeControlInteractionPort {
   readonly exportControlReplace: () => Promise<void>;
 }
 
+export interface ReaderNativeControlAutoPlaybackPort {
+  readonly setSessionTimer: (minutes: number, seconds: number) => void;
+  readonly setFollowHighlight: (enabled: boolean) => void;
+}
+
 export interface ReaderNativeControlPlaybackPort {
-  readonly auto: {
-    readonly setSessionTimer: (minutes: number, seconds: number) => void;
-    readonly setFollowHighlight: (enabled: boolean) => void;
-  };
+  readonly auto: ReaderNativeControlAutoPlaybackPort;
   readonly toggleAutoPage: () => void;
   readonly stopAutoPage: () => void;
   readonly changeAutoPageSpeed: (deltaSeconds: number) => void;
@@ -681,14 +683,25 @@ export interface ReaderNativeControlChromePort {
 
 type AppearanceSnapshotAlias = ReaderAppearanceSnapshot;
 
+export interface ReaderNativeControlLaunchGeometry {
+  readonly kind: ReaderSessionMorphSourceKind;
+}
+
+export interface ReaderNativeControlLaunchSample {
+  readonly topBarOffsetY: number;
+  readonly dockOffsetY: number;
+}
+
+export interface ReaderNativeControlSessionLaunchSnapshot {
+  readonly generation: number;
+  readonly ownership: string;
+  readonly sourceTransfer: string;
+  readonly geometry: ReaderNativeControlLaunchGeometry;
+  readonly sample: ReaderNativeControlLaunchSample;
+}
+
 export interface ReaderNativeControlOverlayPort {
-  readonly sessionLaunch: {
-    readonly generation: number;
-    readonly ownership: string;
-    readonly sourceTransfer: string;
-    readonly geometry: { readonly kind: ReaderSessionMorphSourceKind };
-    readonly sample: { readonly topBarOffsetY: number; readonly dockOffsetY: number };
-  } | undefined;
+  readonly sessionLaunch: ReaderNativeControlSessionLaunchSnapshot | undefined;
   readonly ttsConfigurationRecovery: ReaderRecoveryView;
   readonly ttsConfigurationLoading: boolean;
   readonly ttsConfigurationLoadFailed: boolean;
@@ -721,8 +734,13 @@ export interface ReaderNativeControlSessionPort {
   readonly ttsPerson: number;
 }
 
+export interface ReaderNativeControlCatalogNavigationSummary {
+  readonly chapterCount: number;
+  readonly readableChapterCount: number;
+}
+
 export interface ReaderNativeControlMountPort {
-  readonly entryCatalogNavigation: { readonly chapterCount: number; readonly readableChapterCount: number } | undefined;
+  readonly entryCatalogNavigation: ReaderNativeControlCatalogNavigationSummary | undefined;
   readonly entryCatalogPending: boolean;
 }
 

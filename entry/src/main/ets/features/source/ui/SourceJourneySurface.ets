@@ -1337,11 +1337,12 @@ struct SourceLoginOverlay {
       }
       const current = this.countdowns[name] ?? 0;
       const updated: Record<string, number> = {};
-      for (const key of Object.keys(this.countdowns)) updated[key] = this.countdowns[key];
+      for (const key of Object.keys(this.countdowns)) {
+        if (key !== name) updated[key] = this.countdowns[key];
+      }
       if (current <= 1) {
         clearInterval(timer);
         this.countdownTimers.delete(name);
-        delete updated[name];
       } else {
         updated[name] = current - 1;
       }

@@ -11,7 +11,7 @@ import type { LocalReadingBookmark, LocalReadingContentMetrics, LocalReadingProg
   LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
+import type { ReadingSessionGateway } from '../application/ReadingSessionGateway';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
@@ -21,18 +21,19 @@ import { projectReaderChapterBookmarkExcerpts, ReaderControlBookmarkRead, reader
   type ReaderControlBookmarkReadIntent } from '../presentation/ReaderBookmarkProjection';
 import { ReaderChapterSelectionOwner, ReaderDeferredChapterSelection, type ReaderChapterSelectionDispatch,
   type ReaderChapterSelectionPresentation, type ReaderChapterSelectionScope } from '../presentation/ReaderChapterSelectionOwner';
-import { ReaderControlCatalogRouting, ReaderControlSelectionObservations, readerControlBookmarkPosition,
+import {
+  ReaderControlCatalogRouting, ReaderControlSelectionObservations, readerControlBookmarkPosition,
   readerControlStepAnchorChapterIndex, resolveReaderControlCatalogSelection,
   type ReaderControlCatalogRoutingHost, type ReaderControlCatalogTarget, type ReaderControlDeferredCatalogSelection,
   type ReaderControlObservedCommit, type ReaderControlSelectionObservationHost,
-  type ReaderDirectorySelectionFacts, type ReaderQuickSearchSelectionFacts } from '../presentation/ReaderControlSelectionRouting';
+  type ReaderDirectorySelectionFacts, type ReaderQuickSearchSelectionFacts,
+} from '../presentation/ReaderControlSelectionRouting';
 import { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import { projectReaderControlDirectoryTitles, readerEntryNavigationItem } from '../presentation/ReaderDirectoryProjection';
 import { ReaderControlSelectionOrigin, type ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay,
   type ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
-import { readerControlContentLocation, type ReaderControlSessionState } from './ReaderControlSessionState';
-import type { ReaderControlVerificationSession } from './ReaderControlVerificationSession';
+import { readerControlContentLocation, type ReaderControlLocation, type ReaderControlSessionState } from './ReaderControlState';
 import type { ReaderTtsFollowLease } from './ReaderTtsPageFollow';
 
 const LOCAL_READING_SOURCE_ID = 'local';
@@ -72,7 +73,6 @@ export interface ReaderControlDirectoryScopePort {
   readonly foreground: () => boolean;
   readonly windowChromeActive: () => boolean;
   readonly uiContext: () => UIContext;
-  readonly verification: () => ReaderControlVerificationSession;
 }
 
 export interface ReaderControlDirectoryBookmarkPort {
@@ -83,7 +83,7 @@ export interface ReaderControlDirectoryBookmarkPort {
 }
 
 export interface ReaderControlDirectoryActionsPort {
-  readonly gateway: () => ReadingSessionFlowGateway;
+  readonly gateway: () => ReadingSessionGateway;
   readonly yieldPrefetchForDownload: () => void;
   readonly downloadBook: () => void;
   readonly downloadChapter: (chapterIndex: number) => void;
@@ -215,16 +215,14 @@ export class ReaderControlDirectoryOperationsHost {
         context: RemoteReadingPositionContext): Promise<void> => this.actions.reopenRefreshed(ticket, stored, context),
     };
     this.selection = new ReaderChapterSelectionOwner<ReaderControlSelectionDisplay, ReaderControlSelectionOrigin,
-      ReaderControlSelectionCandidate>(dispatch, presentation, (): ReadingSessionFlowGateway => this.actions.gateway());
+      ReaderControlSelectionCandidate>(dispatch, presentation, (): ReadingSessionGateway => this.actions.gateway());
     const observation: ReaderControlSelectionObservationHost = {
       selectionToken: (): number => this.view.scope().selectionToken,
       ticket: (): ReaderControlSelectionTicket | undefined => this.selection.ticket,
       owner: (): ReaderControlSelectionOwner => this.selectionOwner(),
-      readingIdentity: (): string => this.view.verification().observationIdentity(),
-      publishQuick: (stage: 'selection-admitted' | 'selection-committed', facts: ReaderQuickSearchSelectionFacts): void =>
-        this.view.verification().effect('search-results', stage, facts),
-      publishDirectory: (stage: 'selection-admitted' | 'selection-committed', facts: ReaderDirectorySelectionFacts): void =>
-        this.view.verification().effect('directory-selection', stage, facts),
+      readingIdentity: (): string => '',
+      publishQuick: (_stage: 'selection-admitted' | 'selection-committed', _facts: ReaderQuickSearchSelectionFacts): void => {},
+      publishDirectory: (_stage: 'selection-admitted' | 'selection-committed', _facts: ReaderDirectorySelectionFacts): void => {},
     };
     this.observations = new ReaderControlSelectionObservations(observation);
   }
@@ -321,7 +319,7 @@ export class ReaderControlDirectoryOperationsHost {
   }
 
   private directoryOpen(): boolean {
-    const location = readerControlContentLocation(this.view.session());
+    const location: ReaderControlLocation = readerControlContentLocation(this.view.session());
     return this.view.controlVisible() && location.level === 'secondary' && location.module === 'directory';
   }
 
@@ -447,10 +445,9 @@ export class ReaderControlDirectoryOperationsHost {
     if (directoryTargetProof !== undefined && (directoryTargetProof.sourceId !== scope.sourceId ||
       directoryTargetProof.bookId !== scope.bookId || directoryTargetProof.chapterIndex !== chapterIndex)) return;
     const wholeChapter = chapterOffset === 0 && positionScope === undefined;
-    const observeChapter = chapterOffset === 0 && this.view.verification().observing();
-    const from = wholeChapter || observeChapter ? this.selection.captureOrigin()?.committedProgress.chapterIndex ?? -1 : -1;
+    const from = wholeChapter ? this.selection.captureOrigin()?.committedProgress.chapterIndex ?? -1 : -1;
     if (wholeChapter && this.closeAtCurrentChapter(chapterIndex, from)) return;
-    this.observeDirectorySelection(chapterIndex, observeChapter ? from : -1,
+    this.observeDirectorySelection(chapterIndex, -1,
       (): void => this.selectBookmarkAnchor(chapterIndex, chapterOffset, positionScope, directoryTargetProof));
   }
 
@@ -462,12 +459,7 @@ export class ReaderControlDirectoryOperationsHost {
 
   private observeDirectorySelection(chapterIndex: number, fromChapterIndex: number, dispatch: () => void): void {
     const visual = this.view.visualSession();
-    const location = readerControlContentLocation(visual);
-    const verification = this.view.verification();
-    const readingId = verification.observing() && this.view.scope().sourceId === LOCAL_READING_SOURCE_ID &&
-      location.level === 'secondary' && location.module === 'directory' && location.directoryTab === 'directory' &&
-      location.form === 'full' ? verification.observationIdentity() : '';
-    this.observations.observeDirectory({ readingId, fromChapterIndex, chapterIndex, readEpoch: (): number => visual.epoch }, dispatch);
+    this.observations.observeDirectory({ readingId: '', fromChapterIndex, chapterIndex, readEpoch: (): number => visual.epoch }, dispatch);
   }
 
   observeQuickSelection(readingId: string, scope: number, ordinal: number, epoch: number, target: ReadingContentSearchResult): void {

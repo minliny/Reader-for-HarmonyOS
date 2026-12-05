@@ -110,7 +110,6 @@ export class ReaderSessionLaunchController {
     const sample = sampleReaderSessionLaunch((this.lastTimeMs - this.presentationStartMs) / this.timeScale,
       value.geometry, this.curves, this.reducedMotion);
     this.current = { ...value, sample };
-    if (!sample.sourceNeeded) this.releaseResource();
     return this.current;
   }
 

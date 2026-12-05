@@ -1,4 +1,5 @@
 import { settings } from '@kit.BasicServicesKit';
+import { inputMethod } from '@kit.IMEKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -7,7 +8,7 @@ import { RulesMutationOwner } from '../../../app/services/RulesMutationOwner';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
-import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type {
@@ -19,16 +20,28 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderControlReplaceGateway } from '../application/ReaderControlReplaceGateway';
+import { ReaderControlReplaceGatewayError } from '../application/ReaderReplaceContracts';
 import { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import {
   ReaderProgressProducerHost,
   ReadingExitProgressCoordinator,
 } from '../application/ReadingProgressCoordinator';
 import { ReaderReadingRecordHost } from '../application/ReaderReadingRecordHost';
-import type { ReaderQuoteCardAction, ReaderQuoteCardCopy } from '../application/ReaderShareActions';
+import type {
+  ReaderControlSelectionStoredProgress,
+  ReaderControlSelectionTicket,
+} from '../application/ReaderControlSelectionTransaction';
+import type { ReaderQuoteCardAction, ReaderQuoteCardCopy, ReaderShareResult } from '../application/ReaderShareActions';
 import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
 import { ReadingAuxiliaryFlowBridge } from '../application/ReadingAuxiliaryFlowBridge';
-import { ReadingChapterWindow } from '../application/ReadingChapterWindow';
+import { ReadingChapterWindow, type ReadingSessionChapter } from '../application/ReadingChapterWindow';
+import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
+import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
+import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
+import type {
+  ReaderChapterSelectionScope,
+  ReaderDeferredChapterSelection,
+} from '../presentation/ReaderChapterSelectionOwner';
 import { ReadingCommit } from '../application/ReadingCommit';
 import { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
@@ -37,7 +50,15 @@ import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmis
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
 import { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
-import { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
+import {
+  ReaderControlReplacePanel,
+  type ReaderControlReplaceSession,
+} from '../presentation/ReaderControlReplacePanel';
+import type {
+  ReaderControlSelectionDisplay,
+  ReaderMaterializedChapterContext,
+} from '../presentation/ReaderPagePresentationModels';
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import type {
   ReaderDirectoryChapterStartBookmarkRequest,
@@ -48,6 +69,7 @@ import {
   type ReadingDirectoryRecovery,
 } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderExitRequest } from '../presentation/ReadingEntryPresentation';
+import type { ReaderAutoPageFullConfiguration, ReaderAutoPageState } from './ReaderAutoPageState';
 import { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import { ReaderChapterSessionController } from './ReaderChapterSessionController';
@@ -55,17 +77,53 @@ import {
   ReaderControlDirectorySession,
   readerNativeControlIntent,
   type ReaderControlDirectoryLifecycle,
+  type ReaderControlDirectoryPreferencesPort,
+  type ReaderControlDirectoryPreparationPort,
+  type ReaderNativeControlActions,
   type ReaderNativeControlActors,
+  type ReaderNativeControlAutoPlaybackPort,
+  type ReaderNativeControlAuxiliaryPort,
+  type ReaderNativeControlBookmarkPort,
+  type ReaderNativeControlBrightnessPort,
+  type ReaderNativeControlChromePort,
+  type ReaderNativeControlDirectoryPort,
   type ReaderNativeControlFrameInput,
   type ReaderNativeControlFrameRoute,
+  type ReaderNativeControlInteractionPort,
+  type ReaderNativeControlMountPort,
+  type ReaderNativeControlMutationPort,
+  type ReaderNativeControlOverlayPort,
+  type ReaderNativeControlPageChromePort,
+  type ReaderNativeControlPlaybackPort,
+  type ReaderNativeControlProgressPort,
+  type ReaderNativeControlProjectionPort,
+  type ReaderNativeControlRecoveryPort,
+  type ReaderNativeControlSessionPort,
+  type ReaderNativeControlSpeechPort,
+  type ReaderNativeControlTurnInputPort,
 } from './ReaderControlDirectoryHost';
-import { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
-import { ReaderControlGeometryHost } from './ReaderControlLayout';
+import {
+  ReaderControlDirectoryOperationsHost,
+  type ReaderControlDirectoryActionsPort,
+  type ReaderControlDirectoryBookmarkPort,
+  type ReaderControlDirectoryDataPort,
+  type ReaderControlDirectoryDisplayPort,
+  type ReaderControlDirectoryScopePort,
+} from './ReaderControlDirectoryOperationsHost';
+import {
+  ReaderControlGeometryHost,
+  type ReaderControlGeometryEffects,
+  type ReaderControlGeometryPublication,
+  type ReaderControlGeometryScene,
+} from './ReaderControlLayout';
+import { readerTextSelectionEnabled } from './ReaderTextSelectionPolicy';
 import {
   readerControlContentLocation,
   type ReaderControlIntentHandler,
+  type ReaderControlLaunchSource,
   type ReaderControlPage,
   type ReaderControlSessionState,
+  type ReaderControlTemporaryInputKind,
 } from './ReaderControlState';
 import { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndContinuousController';
 import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
@@ -78,6 +136,8 @@ import {
   type ReaderMountedReadingSceneView,
 } from './ReaderReadingSurfaceHost';
 import { exportReaderQuoteCard, readerSystemShareActions } from './ReaderSharePresentation';
+import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
+import type { ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
 import { ReaderViewportAndPrefsController } from './ReaderViewportAndPrefsController';
 import {
   ReadingChromeState,
@@ -98,8 +158,200 @@ export { readerEntryPresentation } from '../presentation/ReaderRetainedPresentat
 
 const LOCAL_READING_SOURCE_ID = 'local';
 
+class LocalNativeControlFrameInput implements ReaderNativeControlFrameInput {
+  readonly route: () => ReaderNativeControlFrameRoute;
+  readonly chrome: () => ReaderNativeControlChromePort;
+  readonly overlay: () => ReaderNativeControlOverlayPort;
+  readonly projection: () => ReaderNativeControlProjectionPort;
+  readonly session: () => ReaderNativeControlSessionPort;
+  readonly mount: ReaderNativeControlMountPort;
+  readonly geometry: ReaderControlGeometryHost;
+  readonly pageChrome: ReaderNativeControlPageChromePort;
+  readonly directory: ReaderNativeControlDirectoryPort;
+  readonly bookmark: ReaderNativeControlBookmarkPort;
+  readonly auxiliary: ReaderNativeControlAuxiliaryPort;
+  readonly recovery: ReaderNativeControlRecoveryPort;
+  readonly mutation: ReaderNativeControlMutationPort;
+  readonly brightness: ReaderNativeControlBrightnessPort;
+  readonly selectionPossible: () => boolean;
+  readonly systemFontScale: () => number;
+  readonly appScheme: () => string;
+  readonly windowMetricsRevision: () => number;
+  readonly readableTocCount: () => number;
+  readonly currentReadablePosition: () => number;
+  readonly currentChapter: () => number;
+  readonly chapterSelectionPending: () => boolean;
+  readonly controlInputEnabled: () => boolean;
+  readonly controlObscured: () => boolean;
+  readonly chapterStartBookmarkEnabled: () => boolean;
+  readonly bookmarkMessage: () => string;
+  readonly bookmarkRecovery: () => ReadingDirectoryRecovery;
+  readonly automaticState: () => Readonly<ReaderAutoPageState>;
+  readonly automaticConfiguration: () => Readonly<ReaderAutoPageFullConfiguration>;
+  readonly reducedMotion: () => boolean;
+  readonly offlineOperationActive: () => boolean;
+  readonly refreshEnabled: () => boolean;
+  readonly bookmarkIdentity: () => ReaderBookIdentity | undefined;
+  readonly searchPublication: ReaderContentSearchPublication;
+
+  constructor(
+    route: () => ReaderNativeControlFrameRoute,
+    chrome: () => ReaderNativeControlChromePort,
+    overlay: () => ReaderNativeControlOverlayPort,
+    projection: () => ReaderNativeControlProjectionPort,
+    session: () => ReaderNativeControlSessionPort,
+    mount: ReaderNativeControlMountPort,
+    geometry: ReaderControlGeometryHost,
+    pageChrome: ReaderNativeControlPageChromePort,
+    directory: ReaderNativeControlDirectoryPort,
+    bookmark: ReaderNativeControlBookmarkPort,
+    auxiliary: ReaderNativeControlAuxiliaryPort,
+    recovery: ReaderNativeControlRecoveryPort,
+    mutation: ReaderNativeControlMutationPort,
+    brightness: ReaderNativeControlBrightnessPort,
+    selectionPossible: () => boolean,
+    systemFontScale: () => number,
+    appScheme: () => string,
+    windowMetricsRevision: () => number,
+    readableTocCount: () => number,
+    currentReadablePosition: () => number,
+    currentChapter: () => number,
+    chapterSelectionPending: () => boolean,
+    controlInputEnabled: () => boolean,
+    controlObscured: () => boolean,
+    chapterStartBookmarkEnabled: () => boolean,
+    bookmarkMessage: () => string,
+    bookmarkRecovery: () => ReadingDirectoryRecovery,
+    automaticState: () => Readonly<ReaderAutoPageState>,
+    automaticConfiguration: () => Readonly<ReaderAutoPageFullConfiguration>,
+    reducedMotion: () => boolean,
+    offlineOperationActive: () => boolean,
+    refreshEnabled: () => boolean,
+    bookmarkIdentity: () => ReaderBookIdentity | undefined,
+    searchPublication: ReaderContentSearchPublication,
+  ) {
+    this.route = route;
+    this.chrome = chrome;
+    this.overlay = overlay;
+    this.projection = projection;
+    this.session = session;
+    this.mount = mount;
+    this.geometry = geometry;
+    this.pageChrome = pageChrome;
+    this.directory = directory;
+    this.bookmark = bookmark;
+    this.auxiliary = auxiliary;
+    this.recovery = recovery;
+    this.mutation = mutation;
+    this.brightness = brightness;
+    this.selectionPossible = selectionPossible;
+    this.systemFontScale = systemFontScale;
+    this.appScheme = appScheme;
+    this.windowMetricsRevision = windowMetricsRevision;
+    this.readableTocCount = readableTocCount;
+    this.currentReadablePosition = currentReadablePosition;
+    this.currentChapter = currentChapter;
+    this.chapterSelectionPending = chapterSelectionPending;
+    this.controlInputEnabled = controlInputEnabled;
+    this.controlObscured = controlObscured;
+    this.chapterStartBookmarkEnabled = chapterStartBookmarkEnabled;
+    this.bookmarkMessage = bookmarkMessage;
+    this.bookmarkRecovery = bookmarkRecovery;
+    this.automaticState = automaticState;
+    this.automaticConfiguration = automaticConfiguration;
+    this.reducedMotion = reducedMotion;
+    this.offlineOperationActive = offlineOperationActive;
+    this.refreshEnabled = refreshEnabled;
+    this.bookmarkIdentity = bookmarkIdentity;
+    this.searchPublication = searchPublication;
+  }
+}
+
+class LocalNativeControlActors implements ReaderNativeControlActors {
+  readonly interaction: ReaderNativeControlInteractionPort;
+  readonly playback: ReaderNativeControlPlaybackPort;
+  readonly replace: ReaderControlReplacePanel;
+  readonly session: ReaderControlDirectorySession;
+  readonly geometry: ReaderControlGeometryHost;
+  readonly recovery: ReaderNativeControlRecoveryPort;
+  readonly directory: ReaderNativeControlDirectoryPort;
+  readonly progress: ReaderNativeControlProgressPort;
+  readonly turnInput: ReaderNativeControlTurnInputPort;
+  readonly brightness: ReaderNativeControlBrightnessPort;
+  readonly preferences: ReaderControlDirectoryPreferencesPort;
+  readonly mutation: ReaderNativeControlMutationPort;
+  readonly speech: ReaderNativeControlSpeechPort;
+  readonly bookmarks: ReaderNativeControlBookmarkPort;
+  readonly auxiliary: ReaderNativeControlAuxiliaryPort;
+
+  constructor(
+    interaction: ReaderNativeControlInteractionPort,
+    playback: ReaderNativeControlPlaybackPort,
+    replace: ReaderControlReplacePanel,
+    session: ReaderControlDirectorySession,
+    geometry: ReaderControlGeometryHost,
+    recovery: ReaderNativeControlRecoveryPort,
+    directory: ReaderNativeControlDirectoryPort,
+    progress: ReaderNativeControlProgressPort,
+    turnInput: ReaderNativeControlTurnInputPort,
+    brightness: ReaderNativeControlBrightnessPort,
+    preferences: ReaderControlDirectoryPreferencesPort,
+    mutation: ReaderNativeControlMutationPort,
+    speech: ReaderNativeControlSpeechPort,
+    bookmarks: ReaderNativeControlBookmarkPort,
+    auxiliary: ReaderNativeControlAuxiliaryPort,
+  ) {
+    this.interaction = interaction;
+    this.playback = playback;
+    this.replace = replace;
+    this.session = session;
+    this.geometry = geometry;
+    this.recovery = recovery;
+    this.directory = directory;
+    this.progress = progress;
+    this.turnInput = turnInput;
+    this.brightness = brightness;
+    this.preferences = preferences;
+    this.mutation = mutation;
+    this.speech = speech;
+    this.bookmarks = bookmarks;
+    this.auxiliary = auxiliary;
+  }
+}
+
+class LocalNativeControlAuxiliaryPort implements ReaderNativeControlAuxiliaryPort {
+  private readonly host: ReaderAuxiliarySessionHost;
+  readonly sessionLaunchAllowsControlInput: () => boolean;
+  readonly onSourceReady: (generation: number) => void;
+  readonly onOriginalSourceRetired: (generation: number, actorId: string) => void;
+  readonly admitControlSource: (source: ReaderControlLaunchSource) => void;
+  readonly noteShellExitDistances: (topExit: number, dockExit: number) => void;
+  readonly admitSessionMorphSourceMeasurement: (measurement: ReaderSessionMorphSourceMeasurement) => void;
+
+  constructor(host: ReaderAuxiliarySessionHost) {
+    this.host = host;
+    this.sessionLaunchAllowsControlInput = (): boolean => this.host.sessionLaunchAllowsControlInput();
+    this.onSourceReady = (generation: number): void => this.host.onSourceReady(generation);
+    this.onOriginalSourceRetired = (generation: number, actorId: string): void =>
+      this.host.onOriginalSourceRetired(generation, actorId);
+    this.admitControlSource = (source: ReaderControlLaunchSource): void => this.host.admitControlSource(source);
+    this.noteShellExitDistances = (topExit: number, dockExit: number): void =>
+      this.host.noteShellExitDistances(topExit, dockExit);
+    this.admitSessionMorphSourceMeasurement = (measurement: ReaderSessionMorphSourceMeasurement): void =>
+      this.host.admitSessionMorphSourceMeasurement(measurement);
+  }
+
+  get sourceSample(): ReaderSessionLaunchSample | undefined {
+    return this.host.sourceSample;
+  }
+
+  get sourceTtsState(): ReaderTtsState {
+    return this.host.sourceTtsState;
+  }
+}
+
 @Component
-export struct LocalReadingExperience {
+export struct ReadingExperience {
   @StorageProp('readerAppScheme') @Watch('reconcileSessionLaunchLayout') private readerAppScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private launchNavigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
@@ -250,7 +502,7 @@ export struct LocalReadingExperience {
     readerAppScheme: (): string => this.readerAppScheme,
     launchNavigationPreferences: (): ReaderNavigationPreferences => this.launchNavigationPreferences,
     sessionLaunchMaterial: (): ReaderCustomSurfacePaint =>
-      readerCustomSurfacePaint(this.readerAppScheme === 'night' ? 'dark' : 'light', this.launchNavigationPreferences),
+      readerCustomSurfacePaint('sessionCapsule', this.launchNavigationPreferences),
     sharedAppearanceRevision: (): number => this.sharedAppearanceRevision,
     readerWindowMetricsRevision: (): number => this.readerWindowMetricsRevision,
     smartGestureSettings: (): ReaderSmartGestureSettings => this.smartGestureSettings,
@@ -352,7 +604,11 @@ export struct LocalReadingExperience {
       controlInputEnabled: (): boolean => this.playbackAndControl.isControlInputEnabled(),
     },
     {
-      session: () => this.viewportAndPrefs as never,
+      session: (): ReaderControlReplaceSession => ({
+        sourceId: this.sourceId,
+        bookId: this.bookId,
+        lifecycleToken: this.chapterSession.lifecycleGeneration(),
+      }),
       runtimeCurrent: (): boolean => this.isReaderIdentityCurrent(),
       sessionActive: (lifecycleToken: number): boolean =>
         this.sessionState.mounted && lifecycleToken === this.chapterSession.lifecycleGeneration(),
@@ -366,17 +622,24 @@ export struct LocalReadingExperience {
       reloadContent: (lifecycleToken: number, bookId: string): void =>
         this.viewportAndPrefs.reloadCurrentPageAfterReplacePersist(lifecycleToken, bookId),
     },
+    (error: Error): boolean => error instanceof ReaderControlReplaceGatewayError && error.writeUncertain,
   );
 
   private readonly controlDirectoryLifecycle: ReaderControlDirectoryLifecycle = {
     publish: (session: ReaderControlSessionState): void => {
       this.chromeState.controlSession = session;
     },
+    preferences: (): ReaderControlDirectoryPreferencesPort => this.viewportAndPrefs,
+    geometry: (): ReaderControlGeometryHost => this.controlGeometry,
     openRevision: (): number => this.chromeState.controlOpenRevision,
     cancelAutomaticStart: (): void => this.pageTurn.cancelAutomaticPageStart(),
     scheduleSpeechFollow: (): void => this.playbackAndControl.scheduleTtsFollow(),
     publishClosing: (closing: boolean): void => this.playbackAndControl.admitSessionControlClosing(closing),
-    windowOwnedByControl: (): boolean => this.playbackAndControl.controlVisible(),
+    windowOwnedByControl: (): boolean => this.chromeState.windowControlsPresented,
+    preparation: (): ReaderControlDirectoryPreparationPort => ({
+      suspend: (): void => this.pageTurn.suspendPreparation(),
+      drain: (): void => this.pageTurn.drainPreparation(),
+    }),
     search: (): ReaderContentSearchPublication => this.quickSearchPublication,
     bumpSearchRevision: (): void => {
       this.chromeState.quickSearchRevision += 1;
@@ -385,16 +648,210 @@ export struct LocalReadingExperience {
     preparePage: (page: ReaderControlPage): void => this.playbackAndControl.prepareControlPage(page),
     resetSearch: (): void => this.playbackAndControl.resetQuickSearch(),
     canResumeReading: (): boolean => this.sessionState.mounted && !this.sessionState.exitRequested,
-  } as ReaderControlDirectoryLifecycle;
+    resumeAutomatic: (): void => this.playbackAndControl.resumeAutomatic(),
+  };
 
   private readonly controlDirectory: ReaderControlDirectorySession =
     new ReaderControlDirectorySession(this.chromeState.controlSession, this.controlDirectoryLifecycle);
 
-  private readonly controlGeometry: ReaderControlGeometryHost =
-    new ReaderControlGeometryHost({} as never, {} as never, {} as never);
+  private readonly controlGeometryScene: ReaderControlGeometryScene = {
+    mountedToken: (lifecycle: number): boolean =>
+      this.sessionState.mounted && lifecycle === this.chapterSession.lifecycleGeneration(),
+    active: (lifecycle: number): boolean =>
+      this.sessionState.mounted && lifecycle === this.chapterSession.lifecycleGeneration(),
+    width: (): number => this.viewportAndPrefs.viewportWidth(),
+    height: (): number => this.viewportAndPrefs.viewportHeight(),
+    expanded: (): boolean => this.expandedLayout,
+    controlInputEnabled: (): boolean => this.playbackAndControl.isControlInputEnabled(),
+    motionSession: (): ReaderControlSessionState => this.playbackAndControl.controlMotionSession(),
+    lifecycleToken: (): number => this.chapterSession.lifecycleGeneration(),
+    directSheet: (): boolean => true,
+    hideTextInput: (): Promise<void> => inputMethod.getController().hideTextInput(),
+    logKeyboardFailure: (message: string): void => {
+      hilog.warn(0x5244, 'Reader', '%{private}s', message);
+    },
+  };
 
-  private readonly directoryOps: ReaderControlDirectoryOperationsHost =
-    new ReaderControlDirectoryOperationsHost({} as never, {} as never, {} as never, {} as never, {} as never, this.transientFeedback);
+  private readonly controlGeometryPublication: ReaderControlGeometryPublication = {
+    publishTemporaryLayer: (kind: ReaderControlTemporaryInputKind): void => {
+      this.chromeState.controlTemporaryLayerPresented = kind;
+    },
+    publishTemporaryDismiss: (revision: number): void => {
+      this.chromeState.dismissControlTemporaryRevision = revision;
+    },
+    publishTemporaryRetire: (revision: number): void => {
+      this.chromeState.retireControlTemporaryRevision = revision;
+    },
+  };
+
+  private readonly controlGeometryEffects: ReaderControlGeometryEffects = {
+    dismissFromBackdrop: (): void => this.playbackAndControl.hideControl(),
+  };
+
+  private readonly controlGeometry: ReaderControlGeometryHost = new ReaderControlGeometryHost(
+    this.controlGeometryScene,
+    this.controlGeometryPublication,
+    this.controlGeometryEffects,
+  );
+
+  private readonly directoryDataPort: ReaderControlDirectoryDataPort = {
+    parentEntries: (): LocalReadingTocEntry[] => this.directoryEntries,
+    publishEntriesRevision: (revision: number): void => {
+      this.chromeState.controlDirectoryEntriesRevision = revision;
+    },
+    tocEntries: (): LocalReadingTocEntry[] => this.chromeState.tocEntries,
+    catalogPending: (): boolean => this.chapterSession.catalogPending(),
+    catalogNavigation: () => this.chapterSession.entryCatalogNavigation,
+    readingToc: (): LocalReadingTocEntry[] => this.chromeState.tocEntries,
+    hydrateCatalog: (): Promise<void> => this.chapterSession.hydrateCatalog(),
+    contentMetrics: (): LocalReadingContentMetrics | undefined => this.sessionState.contentMetrics,
+    chapterWindow: this.chapterWindow,
+    chapter: (): ReadingSessionChapter | undefined => this.pagination.currentChapterMaybe(),
+    chapterMap: () => this.pagination.currentMaterializedContext()?.layoutMap,
+    currentChapterIndex: (): number => this.chapterSession.activeChapterIndex(),
+    adjacentChapter: (chapterIndex: number, delta: number): number | undefined =>
+      this.chapterWindow.adjacentChapterIndex(chapterIndex, delta),
+    isKnownChapter: (chapterIndex: number): boolean =>
+      this.chromeState.tocEntries.some((entry: LocalReadingTocEntry): boolean => entry.index === chapterIndex),
+  };
+
+  private readonly directoryScopePort: ReaderControlDirectoryScopePort = {
+    scope: (): ReaderChapterSelectionScope => ({
+      sourceId: this.sourceId,
+      bookId: this.bookId,
+      lifecycleToken: this.chapterSession.lifecycleGeneration(),
+      selectionToken: this.chapterSelectionToken,
+    }),
+    mounted: (): boolean => this.sessionState.mounted,
+    exiting: (): boolean => this.sessionState.exitRequested,
+    active: (lifecycle: number): boolean =>
+      this.sessionState.mounted && lifecycle === this.chapterSession.lifecycleGeneration(),
+    selectionActive: (lifecycle: number, selection: number): boolean =>
+      this.sessionState.mounted &&
+      lifecycle === this.chapterSession.lifecycleGeneration() &&
+      selection === this.chapterSelectionToken,
+    nextSelection: (): number => ++this.chapterSelectionToken,
+    session: (): ReaderControlSessionState => this.chromeState.controlSession,
+    visualSession: (): ReaderControlSessionState => this.controlDirectory.visualSession(),
+    controlVisible: (): boolean => this.playbackAndControl.controlVisible(),
+    controlInputEnabled: (): boolean => this.playbackAndControl.isControlInputEnabled(),
+    controlClosing: (): boolean => this.playbackAndControl.controlShellExitArmed(),
+    openRevision: (): number => this.chromeState.controlOpenRevision,
+    moduleVisit: (): number => this.controlDirectory.visitRevision(),
+    foreground: (): boolean => this.appForeground,
+    windowChromeActive: (): boolean => this.windowChromeActive,
+    uiContext: (): UIContext => this.getUIContext(),
+  };
+
+  private readonly directoryBookmarkPort: ReaderControlDirectoryBookmarkPort = {
+    message: (): string => this.bookmarkLoadMessage,
+    read: (sourceId: string, bookId: string, isCurrent: () => boolean): Promise<void> =>
+      this.onLoadControlBookmarks(sourceId, bookId, isCurrent),
+    publishFailed: (failed: boolean): void => {
+      this.chromeState.controlBookmarkLoadFailed = failed;
+    },
+    reconcileChangedMarkers: (): void => this.pageTurn.onBookmarkDirectoryChanged(),
+  };
+
+  private readonly directoryActionsPort: ReaderControlDirectoryActionsPort = {
+    gateway: () => this.chapterSession.progressGateway(),
+    yieldPrefetchForDownload: (): void => this.playbackAndControl.onPrefetchActivityChanged(),
+    downloadBook: (): void => this.onDownloadBook(),
+    downloadChapter: (chapterIndex: number): void => this.onDownloadChapter(chapterIndex),
+    clearChapterEndTimer: (): void => this.pageTurn.cancelAutomaticPageStart(),
+    prepareSelection: (_request: ReaderDeferredChapterSelection): boolean => {
+      if (!this.sessionState.mounted || this.sessionState.exitRequested) return false;
+      this.pageTurn.cancelAutomaticPageStart();
+      this.pageTurn.retireBookmark();
+      return true;
+    },
+    queueOnSettlement: (request: ReaderDeferredChapterSelection): boolean => {
+      if (!this.pageTurnState.pageTurnSettlementActive) return false;
+      this.pageTurn.deferChapterSelection(request);
+      return true;
+    },
+    interruptPlayback: (stopTts: boolean): void => {
+      this.playbackAndControl.stopAutoPage();
+      if (stopTts) this.playbackAndControl.stopTts();
+    },
+    loadSelection: (request: ReaderDeferredChapterSelection, lifecycle: number, selection: number): void =>
+      this.chapterSession.openDirectorySelection(request, lifecycle, selection),
+    closeControl: (): void => this.playbackAndControl.hideControl(),
+    reopenRefreshed: (
+      _ticket: ReaderControlSelectionTicket,
+      stored: ReaderControlSelectionStoredProgress,
+      context: RemoteReadingPositionContext,
+    ): Promise<void> => this.chapterSession.reopenRefreshedChapter(stored.chapterIndex, stored.chapterOffset, context),
+  };
+
+  private readonly directoryDisplayPort: ReaderControlDirectoryDisplayPort = {
+    visiblePage: (): PhysicalReadingPage | undefined => this.pagination.currentReadingPageMaybe(),
+    committed: (): ReadingCommit | undefined => this.exitProgress.committed,
+    continuous: (): boolean => this.pageChromeAndContinuous.continuousActive(),
+    visibleScalar: (): number => this.pageChromeAndContinuous.continuousVisibleScalar(),
+    pageToken: (): number => this.chapterSelectionToken,
+    materializedToken: (): number => this.chapterSelectionToken,
+    materializedCurrent: (): boolean => this.pagination.currentMaterializedContext() !== undefined,
+    captureMaterialized: (): ReaderMaterializedChapterContext => this.pagination.captureMaterializedChapterContext(),
+    preparationOrigin: (): ReaderMaterializedChapterContext | undefined =>
+      this.pageTurn.activePreparationValue()?.origin,
+    preparedChapter: (): ReadingSessionChapter | undefined =>
+      this.pageTurn.activePreparationValue()?.origin.chapter,
+    layoutSignature: (): string => this.viewportAndPrefs.paginationLayoutSignature(),
+    ready: (): boolean => this.chapterSession.ready(),
+    stablePage: (
+      page: PhysicalReadingPage,
+      chapter: ReadingSessionChapter,
+      selection: number,
+      lifecycle: number,
+    ): boolean =>
+      this.sessionState.mounted &&
+      lifecycle === this.chapterSession.lifecycleGeneration() &&
+      this.pagination.ownsPublishedPage(page, chapter, selection),
+    chapterCommitted: (chapterIndex: number, chapterTitle: string): void =>
+      this.chapterSession.afterPageCommitted(chapterIndex, chapterTitle),
+    presentationReady: (
+      chapter: ReadingSessionChapter,
+      page: PhysicalReadingPage,
+      selection: number,
+      lifecycle: number,
+    ): boolean =>
+      this.sessionState.mounted &&
+      lifecycle === this.chapterSession.lifecycleGeneration() &&
+      this.pagination.ownsPublishedPage(page, chapter, selection),
+    finishTrace: (lifecycle: number): void => {
+      if (lifecycle === this.chapterSession.lifecycleGeneration()) {
+        this.chapterSession.finishStartupTrace(lifecycle);
+      }
+    },
+    beginRetainedFailure: (_ticket: ReaderControlSelectionTicket): void =>
+      this.pageChromeAndContinuous.markChapterPresented(),
+    resetAfterSelectionFailure: (): void => {
+      this.pagination.invalidateMeasurements();
+      this.pageTurn.invalidate(false);
+    },
+    invalidateUnverifiedDisplay: (): void => {
+      this.pagination.invalidateMeasurements();
+      this.pageTurn.invalidate(false);
+    },
+    publishFailure: (code: string, hint: (admittedCode: string) => string): void =>
+      this.chapterSession.publishDirectoryFailure(code, hint(code)),
+    retireFailedTurn: (): void => this.pageTurn.invalidate(false),
+    showRecovery: (message: string, _label: string, _retry: () => void): void =>
+      this.chapterSession.showDirectoryRecovery(message),
+    restoreVerified: (display: ReaderControlSelectionDisplay, _stored: ReaderControlSelectionStoredProgress): void =>
+      this.pagination.restoreMaterializedChapterContext(display.context, display.page, this.chapterSelectionToken),
+    releaseImages: (): void => this.pagination.releaseUnretainedReadingImages(),
+  };
+
+  private readonly directoryOps: ReaderControlDirectoryOperationsHost = new ReaderControlDirectoryOperationsHost(
+    this.directoryDataPort,
+    this.directoryScopePort,
+    this.directoryBookmarkPort,
+    this.directoryActionsPort,
+    this.directoryDisplayPort,
+    this.transientFeedback,
+  );
 
   private readonly controllers: ReadingSessionControllers = {} as ReadingSessionControllers;
 
@@ -462,7 +919,7 @@ export struct LocalReadingExperience {
     loadingTitle: (): string => this.chromeState.chapterTitle || this.bookTitle,
     scheme: (): string => readerThemeDefinition(this.chromeState.appearanceSnapshot.activeTheme).scheme,
     sessionLaunchMaterial: (): ReaderCustomSurfacePaint =>
-      readerCustomSurfacePaint(this.readerAppScheme === 'night' ? 'dark' : 'light', this.launchNavigationPreferences),
+      readerCustomSurfacePaint('sessionCapsule', this.launchNavigationPreferences),
     bookmarkRecovery: (): ReadingDirectoryRecovery => this.bookmarkRecovery,
     sourceSwitchTransaction: (): string | undefined => this.sourceSwitchTransactionId,
     sourceSwitchScopeId: (): number => this.sourceSwitchScopeId,
@@ -470,8 +927,23 @@ export struct LocalReadingExperience {
     sourceSwitchRollingBack: (): boolean => this.sourceSwitchRollbackInFlight,
     sourceSwitchVisible: (): boolean => this.sourceSwitchCompletionVisible || this.sourceSwitchPresentationVisible,
     inputRevision: (): number => this.pageTurnState.pageTurnInputRevision,
-    textSelectionAllowed: (): boolean =>
-      this.playbackAndControl.isReaderPageInteractionEnabled() && !this.playbackAndControl.recoveryRequestCurrent(),
+    textSelectionAllowed: (): boolean => {
+      const ttsStatus = this.sessionState.ttsState.status;
+      return readerTextSelectionEnabled({
+        configured: this.viewportAndPrefs.settingsSnapshot().longPressSelectText,
+        mounted: this.sessionState.mounted,
+        exitRequested: this.sessionState.exitRequested,
+        pageReady: this.sessionState.phase === 'ready' && this.pagination.hasPages(),
+        controlVisible: this.playbackAndControl.controlVisible(),
+        controlObscured: this.controlObscured,
+        interactionBlocked: !this.playbackAndControl.isReaderPageInteractionEnabled() ||
+          this.playbackAndControl.recoveryRequestCurrent(),
+        pageTurnActive: this.pageTurnState.pageTurnSettlementActive || this.pageTurn.inputPhase() !== 'idle',
+        autoPageActive: this.playbackAndControl.automaticState().status !== 'stopped',
+        ttsActive: ttsStatus === 'preparing' || ttsStatus === 'playing' || ttsStatus === 'paused' ||
+          ttsStatus === 'resuming' || ttsStatus === 'interrupted' || ttsStatus === 'stopping',
+      });
+    },
     quoteCard: this.quoteCardAction(),
     selectionActivity: (owner: string, active: boolean): void =>
       this.pageChromeAndContinuous.admitTextSelectionActivity(this.textSelectionActivity, owner, active),
@@ -485,10 +957,21 @@ export struct LocalReadingExperience {
   };
 
   private quoteCardAction(): ReaderQuoteCardAction {
-    return (copy: ReaderQuoteCardCopy): void => {
-      void exportReaderQuoteCard(this.getUIContext(), readerSystemShareActions(), copy).catch((error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Quote card export warning: %{public}s', errorMessageOf(error));
-      });
+    return (text: string, anchor: string, current: () => boolean): Promise<ReaderShareResult> => {
+      const actions = readerSystemShareActions((): UIContext => this.getUIContext(), anchor);
+      return actions.shareQuoteCard(
+        text,
+        this.bookTitle,
+        (): Promise<ReaderQuoteCardCopy | undefined> => exportReaderQuoteCard(
+          this.getUIContext(),
+          text,
+          this.bookTitle,
+          this.bookAuthor,
+          this.viewportAndPrefs.appearanceSnapshot(),
+          current,
+        ),
+        current,
+      );
     };
   }
 
@@ -497,55 +980,281 @@ export struct LocalReadingExperience {
     const _launch = this.overlayState.sessionLaunch;
     void _session;
     void _launch;
-    return {
-      route: (): ReaderNativeControlFrameRoute => ({
+    const mount: ReaderNativeControlMountPort = {
+      entryCatalogNavigation: this.chapterSession.entryCatalogNavigation,
+      entryCatalogPending: this.chapterSession.entryCatalogPending,
+    };
+    const pageChrome: ReaderNativeControlPageChromePort = {
+      controlProgress: (): number => this.pageChromeAndContinuous.controlProgress(),
+    };
+    const directory: ReaderNativeControlDirectoryPort = {
+      publication: this.directoryOps.publication,
+      catalogPosition: (): number => this.directoryOps.catalogPosition(),
+      loadBookmarks: (): void => this.directoryOps.loadBookmarks(),
+      requestDownload: (chapterIndex?: number): void => this.directoryOps.requestDownload(chapterIndex),
+      selectChapter: (chapterIndex: number): void => this.directoryOps.selectChapter(chapterIndex),
+      selectNavigationTarget: (
+        chapterIndex: number,
+        chapterOffsetScalar: number,
+        positionScope?: RemoteReadingPositionScope,
+        directoryTargetProof?: ReaderDirectoryTargetProof,
+      ): void => this.directoryOps.selectNavigationTarget(
+        chapterIndex,
+        chapterOffsetScalar,
+        positionScope,
+        directoryTargetProof,
+      ),
+      selectBookmarkAnchor: (
+        chapterIndex: number,
+        chapterOffset: number,
+        positionScope?: RemoteReadingPositionScope,
+      ): void => this.directoryOps.selectBookmarkAnchor(chapterIndex, chapterOffset, positionScope),
+      step: (delta: number): void => this.directoryOps.step(delta),
+      seek: (percent: number): void => this.directoryOps.seek(percent),
+    };
+    const bookmark: ReaderNativeControlBookmarkPort = {
+      toggle: (): void => this.pageTurn.toggleBookmark(),
+      controlStatus: (revision: number) => this.pageTurn.bookmarkControlStatus(revision),
+      controlEnabled: (revision: number): boolean => this.pageTurn.bookmarkControlEnabled(revision),
+    };
+    const recovery: ReaderNativeControlRecoveryPort = {
+      open: (identity: string): void => this.playbackAndControl.openRecovery(identity),
+      hasContent: (): boolean => this.playbackAndControl.hasRecoveryContent(),
+      overlayId: (): string => this.playbackAndControl.recoveryOverlayId(),
+    };
+    const mutation: ReaderNativeControlMutationPort = {
+      chineseConversionIdentity: (): string => this.viewportAndPrefs.chineseConversionIdentity(),
+      dispatchChineseConversionAction: (mode, identity?: string): void =>
+        this.viewportAndPrefs.dispatchChineseConversionAction(mode, identity),
+    };
+    return new LocalNativeControlFrameInput(
+      (): ReaderNativeControlFrameRoute => ({
         sourceId: this.sourceId,
+        sourceName: this.sourceName,
         bookId: this.bookId,
         bookTitle: this.bookTitle,
-        bookAuthor: this.bookAuthor,
-        bookCoverUrl: this.bookCoverUrl,
-        sourceName: this.sourceName,
-        totalChapters: this.totalChapters,
-        inBookshelf: this.inBookshelf,
-        bookmarkIdentity: this.bookmarkIdentity,
-        bookmarkLoadMessage: this.bookmarkLoadMessage,
-        directoryEntries: this.directoryEntries,
-        offlineBookOperationActive: this.offlineBookOperationActive,
-        lifecycleToken: this.chapterSession.lifecycleGeneration(),
-        selectionToken: this.chapterSelectionToken,
-      } as ReaderNativeControlFrameRoute),
-      chrome: (): ReadingChromeState => this.chromeState,
-      overlay: (): ReadingOverlayState => this.overlayState,
-      projection: (): ReadingPageTurnState => this.pageTurnState,
-      session: (): ReadingSessionState => this.sessionState,
-      geometry: this.controlGeometry,
-      directory: this.directoryOps,
-      auxiliary: this.auxiliarySession,
-      brightness: this.brightnessSession,
-      selectionPossible: (): boolean => this.playbackAndControl.readerInputIsCurrent(),
-      systemFontScale: (): number => this.viewportAndPrefs.layoutSnapshot().systemFontScale,
-      appScheme: (): string => this.readerAppScheme,
-      windowMetricsRevision: (): number => this.readerWindowMetricsRevision,
-      readableTocCount: (): number => this.chromeState.tocEntries.length,
-      currentReadablePosition: (): number => this.pageChromeAndContinuous.controlProgress(),
-      currentChapter: (): number => this.chapterSession.activeChapterIndex(),
-      chapterSelectionPending: (): boolean => this.pageTurnState.pageTurnSettlementActive,
-      controlInputEnabled: (): boolean => this.playbackAndControl.isControlInputEnabled(),
-      controlObscured: (): boolean => this.controlObscured,
-      chapterStartBookmarkEnabled: (): boolean => this.chapterStartBookmarkCreationEnabled,
-    } as unknown as ReaderNativeControlFrameInput;
+        chapterCount: this.totalChapters,
+      }),
+      (): ReaderNativeControlChromePort => this.chromeState,
+      (): ReaderNativeControlOverlayPort => this.overlayState,
+      (): ReaderNativeControlProjectionPort => this.pageTurnState,
+      (): ReaderNativeControlSessionPort => this.sessionState,
+      mount,
+      this.controlGeometry,
+      pageChrome,
+      directory,
+      bookmark,
+      this.controlAuxiliaryPort(),
+      recovery,
+      mutation,
+      this.controlBrightnessPort(),
+      (): boolean => this.playbackAndControl.readerInputIsCurrent(),
+      (): number => this.viewportAndPrefs.layoutSnapshot().systemFontScale,
+      (): string => this.readerAppScheme,
+      (): number => this.readerWindowMetricsRevision,
+      (): number => this.chromeState.tocEntries.length,
+      (): number => Math.max(0, this.directoryOps.catalogPosition()),
+      (): number => this.chapterSession.activeChapterIndex(),
+      (): boolean =>
+        this.directoryOps.selection.ticket !== undefined ||
+        (this.pagination.currentChapterMaybe() === undefined && this.pagination.retainedFrame() !== undefined),
+      (): boolean => this.playbackAndControl.isControlInputEnabled(),
+      (): boolean => this.controlObscured,
+      (): boolean => this.chapterStartBookmarkCreationEnabled,
+      (): string => this.bookmarkLoadMessage,
+      (): ReadingDirectoryRecovery => this.bookmarkRecovery,
+      (): ReaderAutoPageState => this.playbackAndControl.automaticState(),
+      (): ReaderAutoPageFullConfiguration => this.playbackAndControl.automaticConfiguration(),
+      (): boolean => this.reduceMotion,
+      (): boolean => this.offlineBookOperationActive,
+      (): boolean => this.playbackAndControl.canRefreshCurrentChapter(),
+      (): ReaderBookIdentity | undefined => this.bookmarkIdentity,
+      this.quickSearchPublication,
+    );
+  }
+
+  private controlBrightnessPort(): ReaderNativeControlBrightnessPort {
+    const port: ReaderNativeControlBrightnessPort = {
+      automatic: (): boolean => this.brightnessSession.automatic(),
+      setManual: (percent: number): void => this.brightnessSession.setManual(percent),
+      toggleAutomatic: (): void => this.brightnessSession.toggleAutomatic(),
+      cancel: (): void => this.brightnessSession.cancel(),
+    };
+    return port;
+  }
+
+  private controlPreferencesPort(): ReaderControlDirectoryPreferencesPort {
+    const port: ReaderControlDirectoryPreferencesPort = {
+      applyWindowPolicyForChromeOwner: (): void => this.viewportAndPrefs.applyWindowPolicyForChromeOwner(),
+      changeAppearanceTheme: (theme): void => this.viewportAndPrefs.changeAppearanceTheme(theme),
+      changeAppearanceDayTheme: (theme): void => this.viewportAndPrefs.changeAppearanceDayTheme(theme),
+      changeAppearanceNightTheme: (theme): void => this.viewportAndPrefs.changeAppearanceNightTheme(theme),
+      changeAppearanceFont: (font): void => this.viewportAndPrefs.changeAppearanceFont(font),
+      importReaderCustomFont: (): void => this.viewportAndPrefs.importReaderCustomFont(),
+      changeAppearanceIndent: (indent): void => this.viewportAndPrefs.changeAppearanceIndent(indent),
+      toggleAppearanceAlignment: (current): void => this.viewportAndPrefs.toggleAppearanceAlignment(current),
+      stepAppearanceMetric: (metric, direction): void => this.viewportAndPrefs.stepAppearanceMetric(metric, direction),
+      changeReaderSetting: (key, value: boolean): void => this.viewportAndPrefs.changeReaderSetting(key, value),
+      changeWidePageLayout: (value): void => this.viewportAndPrefs.changeWidePageLayout(value),
+      changeReaderScreenDirection: (direction): void => this.viewportAndPrefs.changeReaderScreenDirection(direction),
+      changeReaderScreenTimeout: (timeout): void => this.viewportAndPrefs.changeReaderScreenTimeout(timeout),
+      changeReaderPageTurnStyle: (style): void => this.viewportAndPrefs.changeReaderPageTurnStyle(style),
+    };
+    return port;
+  }
+
+  private controlAuxiliaryPort(): ReaderNativeControlAuxiliaryPort {
+    return new LocalNativeControlAuxiliaryPort(this.auxiliarySession);
   }
 
   private controlPanelIntent(): ReaderControlIntentHandler {
-    const actors: ReaderNativeControlActors = {
-      session: this.controlDirectory,
-      auxiliary: this.auxiliarySession,
-      geometry: this.controlGeometry,
-      directory: this.directoryOps,
-    } as unknown as ReaderNativeControlActors;
-    return readerNativeControlIntent(actors, {
-      bookmarkEnabled: (): boolean => this.pageTurn.bookmarkControlEnabled(this.pageTurnState.bookmarkPresentationRevision),
-    } as never);
+    const interaction: ReaderNativeControlInteractionPort = {
+      requestControlSession: (next: ReaderControlSessionState, _origin?: string): void =>
+        this.playbackAndControl.requestControlSession(next),
+      isControlInputEnabled: (): boolean => this.playbackAndControl.isControlInputEnabled(),
+      onControlInputActivity: (): void => this.playbackAndControl.onControlInputActivity(),
+      hideControl: (): void => this.playbackAndControl.hideControl(),
+      switchSource: (focusId?: string): void => this.playbackAndControl.switchSource(focusId),
+      refreshCurrentChapter: (): void => this.chapterSession.reloadCurrentChapter('control'),
+      setControlPage: (page: ReaderControlPage, _origin?: string): void =>
+        this.playbackAndControl.setControlPage(page),
+      updateQuickSearchQuery: (query: string): void => this.playbackAndControl.updateQuickSearchQuery(query),
+      runQuickSearch: (): void => this.playbackAndControl.runQuickSearch(),
+      loadMoreQuickSearch: (needMore: boolean): void => this.playbackAndControl.loadMoreQuickSearch(needMore),
+      selectSearchResult: (result, scope: number, ordinal: number): void =>
+        this.playbackAndControl.selectSearchResult(result, scope, ordinal),
+      openQuickReplace: (): void => this.playbackAndControl.openQuickReplace(),
+      importControlReplace: (): Promise<void> => this.playbackAndControl.importControlReplace(),
+      exportControlReplace: (): Promise<void> => this.playbackAndControl.exportControlReplace(),
+    };
+    const autoPlayback: ReaderNativeControlAutoPlaybackPort = {
+      setSessionTimer: (minutes: number, seconds: number): void =>
+        this.playbackAndControl.autoPageCoordinator.setSessionTimer(minutes, seconds),
+      setFollowHighlight: (enabled: boolean): void =>
+        this.playbackAndControl.autoPageCoordinator.setFollowHighlight(enabled),
+    };
+    const playback: ReaderNativeControlPlaybackPort = {
+      auto: autoPlayback,
+      toggleAutoPage: (): void => this.playbackAndControl.toggleAutoPage(),
+      stopAutoPage: (): void => this.playbackAndControl.stopAutoPage(),
+      changeAutoPageSpeed: (deltaSeconds: number): void =>
+        this.playbackAndControl.changeAutoPageSpeed(deltaSeconds),
+      setAutoPageSpeed: (seconds: number, onDeclined?: () => void): void =>
+        this.playbackAndControl.setAutoPageSpeed(seconds, onDeclined),
+    };
+    const recovery: ReaderNativeControlRecoveryPort = {
+      open: (identity: string): void => this.playbackAndControl.openRecovery(identity),
+      hasContent: (): boolean => this.playbackAndControl.hasRecoveryContent(),
+      overlayId: (): string => this.playbackAndControl.recoveryOverlayId(),
+    };
+    const directory: ReaderNativeControlDirectoryPort = {
+      publication: this.directoryOps.publication,
+      catalogPosition: (): number => this.directoryOps.catalogPosition(),
+      loadBookmarks: (): void => this.directoryOps.loadBookmarks(),
+      requestDownload: (chapterIndex?: number): void => this.directoryOps.requestDownload(chapterIndex),
+      selectChapter: (chapterIndex: number): void => this.directoryOps.selectChapter(chapterIndex),
+      selectNavigationTarget: (
+        chapterIndex: number,
+        chapterOffsetScalar: number,
+        positionScope?: RemoteReadingPositionScope,
+        directoryTargetProof?: ReaderDirectoryTargetProof,
+      ): void => this.directoryOps.selectNavigationTarget(
+        chapterIndex,
+        chapterOffsetScalar,
+        positionScope,
+        directoryTargetProof,
+      ),
+      selectBookmarkAnchor: (
+        chapterIndex: number,
+        chapterOffset: number,
+        positionScope?: RemoteReadingPositionScope,
+      ): void => this.directoryOps.selectBookmarkAnchor(chapterIndex, chapterOffset, positionScope),
+      step: (delta: number): void => this.directoryOps.step(delta),
+      seek: (percent: number): void => this.directoryOps.seek(percent),
+    };
+    const progress: ReaderNativeControlProgressPort = {
+      beginExit: (): void => this.chapterSession.beginExit(),
+    };
+    const turnInput: ReaderNativeControlTurnInputPort = {
+      requestCatalog: (): void => this.chapterSession.scheduleCatalog(),
+    };
+    const mutation: ReaderNativeControlMutationPort = {
+      chineseConversionIdentity: (): string => this.viewportAndPrefs.chineseConversionIdentity(),
+      dispatchChineseConversionAction: (mode, identity?: string): void =>
+        this.viewportAndPrefs.dispatchChineseConversionAction(mode, identity),
+    };
+    const speech: ReaderNativeControlSpeechPort = {
+      retryTtsConfigurationMetadataOnOpen: (): void =>
+        this.playbackAndControl.retryTtsConfigurationMetadataOnOpen(),
+      toggleTts: (): void => this.playbackAndControl.toggleTts(),
+      stopTts: (): void => this.playbackAndControl.stopTts(),
+      previousTtsUtterance: (): void => this.playbackAndControl.previousTtsParagraph(),
+      nextTtsUtterance: (): void => this.playbackAndControl.nextTtsParagraph(),
+      seekTtsUtterance: (sliceIndex: number): void => this.playbackAndControl.seekTtsParagraph(sliceIndex),
+      changeTtsRate: (rate: number, _onDeclined?: () => void): void =>
+        this.playbackAndControl.setTtsRate(rate),
+      changeTtsTimer: (minutes: number, _seconds: number, mode?: ReaderTtsTimerMode): void =>
+        this.playbackAndControl.setTtsTimer(mode ?? 'duration', minutes),
+      changeTtsFollowHighlight: (enabled: boolean): void =>
+        this.playbackAndControl.setTtsFollowHighlight(enabled),
+      changeTtsPauseOnInterruption: (enabled: boolean): void =>
+        this.playbackAndControl.setTtsPauseOnInterruption(enabled),
+      changeTtsAllowMixing: (enabled: boolean): void =>
+        this.playbackAndControl.setTtsAllowMixing(enabled),
+      changeTtsBackgroundPlayback: (enabled: boolean): void =>
+        this.playbackAndControl.setTtsBackgroundPlayback(enabled),
+      changeTtsKeepScreenOn: (enabled: boolean): void =>
+        this.playbackAndControl.setTtsKeepScreenOn(enabled),
+      changeTtsFailurePolicy: (policy: 'skip' | 'stop'): void =>
+        this.playbackAndControl.setTtsFailurePolicy(policy),
+      changeTtsVoice: (language: string, person: number): void =>
+        this.playbackAndControl.changeTtsVoice(language, person),
+      auditionReaderTtsVoice: (language: string, person: number): Promise<void> =>
+        this.playbackAndControl.auditionReaderTtsVoice(language, person),
+      stopReaderTtsAudition: (): void => this.playbackAndControl.stopReaderTtsAudition(),
+      changeTtsEngine: async (engine: string): Promise<void> => {
+        this.playbackAndControl.changeTtsEngine(engine);
+      },
+      saveHttpTtsEngine: async (config: ReaderTtsConfigurationDraft): Promise<void> => {
+        this.playbackAndControl.saveTtsConfig(config);
+      },
+      deleteHttpTtsEngine: async (id: number): Promise<void> => {
+        this.playbackAndControl.deleteTtsConfig(id);
+      },
+    };
+    const bookmarks: ReaderNativeControlBookmarkPort = {
+      toggle: (): void => this.pageTurn.toggleBookmark(),
+      controlStatus: (revision: number) => this.pageTurn.bookmarkControlStatus(revision),
+      controlEnabled: (revision: number): boolean => this.pageTurn.bookmarkControlEnabled(revision),
+    };
+    const actors: ReaderNativeControlActors = new LocalNativeControlActors(
+      interaction,
+      playback,
+      this.replacePanel,
+      this.controlDirectory,
+      this.controlGeometry,
+      recovery,
+      directory,
+      progress,
+      turnInput,
+      this.controlBrightnessPort(),
+      this.controlPreferencesPort(),
+      mutation,
+      speech,
+      bookmarks,
+      this.controlAuxiliaryPort(),
+    );
+    const other: ReaderNativeControlActions = {
+      bookmarkEnabled: (): boolean =>
+        this.pageTurn.bookmarkControlEnabled(this.pageTurnState.bookmarkPresentationRevision),
+      windowMetricsRevision: (): number => this.readerWindowMetricsRevision,
+      openBookInfo: (): void => this.onOpenBookInfo(),
+      deleteBookmarks: (times: number[]): void => this.onDeleteBookmarks(times),
+      createBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void =>
+        this.onCreateChapterStartBookmark(request),
+      reduceMotion: (): boolean => this.reduceMotion,
+    };
+    return readerNativeControlIntent(actors, other);
   }
 
   aboutToAppear(): void {

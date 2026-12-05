@@ -326,13 +326,13 @@ export struct ReaderControlReplaceContent {
   private editor(opening: number) {
     ReaderBoundedSurface({
       specId: 'reader-replace-editor',
-      scheme: this.appThemeScheme,
+      scheme: this.appThemeScheme === 'night' ? 'night' : 'day',
       surfaceWidth: this.availableWidth,
       surfaceHeight: this.availableHeight,
       header: (): void => {
         ReaderBoundedSurfaceHeader({
           specId: 'reader-replace-editor',
-          scheme: this.appThemeScheme,
+          scheme: this.appThemeScheme === 'night' ? 'night' : 'day',
           title: this.temporaryTitle(),
           leading: (): void => {
             ReaderButton({

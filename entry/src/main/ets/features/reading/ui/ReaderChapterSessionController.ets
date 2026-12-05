@@ -12,27 +12,16 @@ import type {
   RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingPositionContext } from '../../../common/reading/RemoteReadingPositionMigration';
-import { readerSystemDeviceId } from '../../../common/ReaderSystemDeviceId';
-import {
-  recordReaderStartupDiagnostic,
-  recordReaderStartupFailure,
-} from '../../../common/ReaderStartupDiagnostics';
-import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import {
-  ReaderDirectoryOperations,
-} from '../presentation/ReaderDirectoryOperations';
+import { readerPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
+import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   readerBookmarkPageStatus,
 } from '../presentation/ReaderPageBookmarkModel';
 import {
-  KnownReadingContentVersion,
   ReaderMaterializedChapterContext,
   ReaderRetainedPresentation,
-  type ReaderControlSelectionDisplay,
-  type ReaderControlSelectionOrigin,
 } from '../presentation/ReaderPagePresentationModels';
 import {
-  ReaderChapterSelectionOwner,
   ReaderDeferredChapterSelection,
 } from '../presentation/ReaderChapterSelectionOwner';
 import {
@@ -49,30 +38,41 @@ import {
   admitObservedReadingCatalog,
   prepareReadingChapterOpening,
   resolveReadingChapterOpeningAnchor,
-  readingEntryToc,
-  readPreparedReadingEntrySnapshot,
   type InitialReadingOpenRequest,
-  type ReadingEntrySnapshot,
+  type InitialReadingSelection,
+  type InitialReadingSnapshot,
+  type ReadingCatalogProtectedWindow,
+  type ReadingChapterPositionUpdate,
   type ReadingFirstFrameRead,
-  type ReadingInitialChapterHost,
+  type ReadingInitialChapterPorts,
 } from '../application/ReadingEntryLifecycle';
+import {
+  readPreparedReadingEntrySnapshot,
+  readingEntryToc,
+  type ReadingEntryNavigation,
+  type ReadingEntrySnapshot,
+} from '../application/ReadingEntrySnapshot';
 import { CoreReadingAnchor, createCoreReadingLayout, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
+import type { ReadingChapterMeasurementProjection } from '../application/ReadingMeasurementPipeline';
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
-import type { ReaderProgressProducerIntent } from '../application/ReadingProgressCoordinator';
+import type { ReaderProgressProducerIntent, ReadingProgressIdentity } from '../application/ReadingProgressCoordinator';
 import { ReadingSessionGateway, recoverReadingProgress } from '../application/ReadingSessionGateway';
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
-import { openReaderDirectoryNavigation } from '../presentation/ReaderDirectoryNavigationSession';
+import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReadingSessionContext } from './ReadingSessionContext';
+
+interface ReadingSessionDeadlineTimer {
+  set: (delayMs: number, callback: () => void) => number;
+  clear: (handle: number) => void;
+}
 
 /** Owns session mount/unmount lifecycle, entry hydration, chapter acquisition, TOC navigation and progress persistence. */
 export class ReaderChapterSessionController {
   private readonly ctx: ReadingSessionContext;
   private readonly hydration: ReadingEntryHydrationCoordinator;
-  private readonly directoryOperations: ReaderDirectoryOperations = new ReaderDirectoryOperations();
-  private readonly selectionOwner: ReaderChapterSelectionOwner<ReaderControlSelectionDisplay, ReaderControlSelectionOrigin> =
-    new ReaderChapterSelectionOwner<ReaderControlSelectionDisplay, ReaderControlSelectionOrigin>();
+  private catalogNavigationValue: ReadingEntryNavigation | undefined = undefined;
 
   private gateway: ReadingSessionGateway | undefined = undefined;
   private mountedState: boolean = false;
@@ -92,7 +92,7 @@ export class ReaderChapterSessionController {
   private sessionOpenedAtMs: number = 0;
   private chapterBookmarksCache: LocalReadingBookmark[] = [];
 
-  private readonly deadlineTimer = {
+  private readonly deadlineTimer: ReadingSessionDeadlineTimer = {
     set: (delayMs: number, callback: () => void): number => setTimeout(callback, delayMs),
     clear: (handle: number): void => clearTimeout(handle),
   };
@@ -175,7 +175,7 @@ export class ReaderChapterSessionController {
       {
         now: (): number => Date.now(),
         mark: (entryId: number, phase: string, status: string): void => {
-          recordReaderStartupDiagnostic(entryId, phase, status);
+          hilog.debug(0x5244, 'Reader', 'Startup entry=%{public}d phase=%{public}s status=%{public}s', entryId, phase, status);
         },
         phase: (phase: string, lifecycle: number, elapsedMs: number): void => {
           hilog.debug(0x5244, 'Reader', 'Reading mount phase=%{public}s lifecycle=%{public}d elapsed=%{public}d',
@@ -246,6 +246,77 @@ export class ReaderChapterSessionController {
     return this.catalogPendingState;
   }
 
+  get entryCatalogPending(): boolean {
+    return this.catalogPendingState;
+  }
+
+  get entryCatalogNavigation(): ReadingEntryNavigation | undefined {
+    return this.catalogNavigationValue;
+  }
+
+  hydrateCatalog(): Promise<void> {
+    return this.hydration.hydrateCatalog();
+  }
+
+  beginExit(): void {
+    this.requestExit();
+  }
+
+  finishStartupTrace(lifecycle: number): void {
+    this.hydration.finishTrace(lifecycle);
+  }
+
+  openDirectorySelection(request: ReaderDeferredChapterSelection, lifecycle: number, selection: number): void {
+    if (!this.mountedState || lifecycle !== this.lifecycleToken || selection !== this.ctx.route.chapterSelectionToken()) {
+      return;
+    }
+    this.ctx.controllers.pageTurn.invalidate(false);
+    this.ctx.controllers.pagination.invalidateMeasurements();
+    void this.loadAndPresentChapter(
+      request.chapterIndex,
+      request.chapterOffset,
+      selection,
+      lifecycle,
+      request.positionContext,
+    ).catch((error: Error): void => {
+      hilog.error(0x5244, 'Reader', 'Directory selection open failed: %{public}s', errorMessageOf(error));
+      this.onSessionFailure(error, lifecycle);
+    });
+  }
+
+  async reopenRefreshedChapter(
+    chapterIndex: number,
+    offset: number,
+    positionContext: RemoteReadingPositionContext | undefined,
+  ): Promise<void> {
+    if (!this.mountedState) return;
+    this.ctx.controllers.pageTurn.invalidate(false);
+    this.ctx.controllers.pagination.invalidateMeasurements();
+    const selectionToken = this.ctx.route.advanceChapterSelectionToken();
+    await this.loadAndPresentChapter(chapterIndex, offset, selectionToken, this.lifecycleToken, positionContext);
+  }
+
+  publishDirectoryFailure(code: string, message: string): void {
+    this.ctx.renderState.session.loadingChapterIndex = undefined;
+    this.ctx.renderState.session.phase = 'failed';
+    this.ctx.renderState.overlay.failureCode = code;
+    this.ctx.renderState.overlay.readerRecoveryView = {
+      message,
+      visible: true,
+      canRetry: true,
+      generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
+    };
+  }
+
+  showDirectoryRecovery(message: string): void {
+    this.ctx.renderState.overlay.readerRecoveryView = {
+      message,
+      visible: true,
+      canRetry: true,
+      generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
+    };
+  }
+
   isCurrentIdentity(sourceId: string, bookId: string): boolean {
     return this.ctx.route.sourceId() === sourceId && this.ctx.route.bookId() === bookId && this.ctx.route.isReaderIdentityCurrent();
   }
@@ -267,13 +338,16 @@ export class ReaderChapterSessionController {
 
   chapterBookmarksFor(chapterIndex: number, sourceId: string, bookId: string): LocalReadingBookmark[] {
     return this.chapterBookmarksCache.filter((mark: LocalReadingBookmark): boolean =>
-      mark.sourceId === sourceId && mark.bookId === bookId && mark.chapterIndex === chapterIndex);
+      mark.chapterIndex === chapterIndex &&
+      (mark.positionScope === undefined ||
+        (mark.positionScope.sourceId === sourceId && mark.positionScope.bookId === bookId)));
   }
 
   chapterBookmarksInRange(chapterIndex: number, startScalar: number, endScalar: number): LocalReadingBookmark[] {
     return this.chapterBookmarksCache.filter((mark: LocalReadingBookmark): boolean =>
       mark.chapterIndex === chapterIndex &&
-      readerBookmarkPageStatus([mark], startScalar, endScalar) === 'bookmarked');
+      readerBookmarkPageStatus([mark], startScalar, endScalar,
+        (candidate: LocalReadingBookmark): boolean => candidate.chapterIndex === chapterIndex) === 'bookmarked');
   }
 
   updateBookmarksCache(bookmarks: LocalReadingBookmark[]): void {
@@ -357,28 +431,43 @@ export class ReaderChapterSessionController {
       this.admitTocEntries(entries);
       return;
     }
-    admitObservedReadingCatalog(entries, {
-      catalogPending: (): boolean => this.catalogPendingState,
-      currentToc: (): LocalReadingTocEntry[] => this.tocEntries,
-      protectedWindow: () => ({
-        discardUnprotectedPreparations: (): void => {
-          this.ctx.controllers.pageTurn.invalidate(true, true, true);
+    const remoteSession = this.ctx.route.remoteSession();
+    if (remoteSession === undefined) {
+      this.admitTocEntries(entries);
+      return;
+    }
+    admitObservedReadingCatalog(
+      remoteSession,
+      this.gateway?.remoteSession(),
+      current,
+      this.ctx.route.sourceId(),
+      this.ctx.route.bookId(),
+      this.ctx.shared.chapterWindow,
+      {
+        catalogPending: (): boolean => this.catalogPendingState,
+        currentToc: (): LocalReadingTocEntry[] => this.tocEntries,
+        protectedWindow: (): ReadingCatalogProtectedWindow => ({
+          bodies: [current],
+          discardUnprotectedPreparations: (): void => {
+            this.ctx.controllers.pageTurn.invalidate(true, true, true);
+          },
+        }),
+        admitSession: (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
+        beginCatalogUpdate: (): void => {
+          this.catalogPendingState = false;
+          this.catalogNavigationValue = undefined;
         },
-      }),
-      admitSession: (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
-      beginCatalogUpdate: (): void => {
-        this.catalogPendingState = false;
+        installCatalog: (newEntries: LocalReadingTocEntry[], cur: ReadingSessionChapter): void => {
+          this.admitTocEntries(newEntries);
+          this.ctx.shared.chapterWindow.configure(this.ctx.route.sourceId(), this.ctx.route.bookId(), this.chapterOrder());
+          this.ctx.shared.chapterWindow.setCurrent(cur);
+        },
+        afterAdmitted: (): void => {
+          this.ctx.controllers.pageTurn.drainPreparation();
+          this.ctx.controllers.pageTurn.drain();
+        },
       },
-      installCatalog: (newEntries: LocalReadingTocEntry[], cur: ReadingSessionChapter): void => {
-        this.admitTocEntries(newEntries);
-        this.ctx.shared.chapterWindow.configure(this.ctx.route.sourceId(), this.ctx.route.bookId(), this.chapterOrder());
-        this.ctx.shared.chapterWindow.setCurrent(cur);
-      },
-      afterAdmitted: (): void => {
-        this.ctx.controllers.pageTurn.drainPreparation();
-        this.ctx.controllers.pageTurn.drain();
-      },
-    }, current);
+    );
   }
 
   onRequestedChapterChanged(): void {
@@ -454,9 +543,9 @@ export class ReaderChapterSessionController {
         this.activeChapterTitleValue = entry.snapshot.chapter.chapterTitle;
         this.ctx.renderState.chrome.chapterTitle = entry.snapshot.chapter.chapterTitle;
       },
-      measure: () => {
+      measure: (): 'ready' | 'deferred' | 'failed' => {
         const chapter = this.ctx.shared.chapterWindow.get(this.activeChapterIndexValue);
-        if (chapter === undefined) return 'unavailable';
+        if (chapter === undefined) return 'failed';
         this.ctx.controllers.pagination.measureAndPublishFirstPage(
           chapter,
           0,
@@ -481,83 +570,94 @@ export class ReaderChapterSessionController {
     }, read);
   }
 
-  private initialChapterHost(lifecycleToken: number): ReadingInitialChapterHost {
+  private initialChapterHost(lifecycleToken: number): ReadingInitialChapterPorts {
     return {
-      selectionToken: (): number => this.ctx.route.chapterSelectionToken(),
-      isSelectionActive: (lc: number, sel: number): boolean =>
-        this.mountedState && lc === this.lifecycleToken && sel === this.ctx.route.chapterSelectionToken(),
-      hasFailed: (): boolean => this.ctx.renderState.session.phase === 'error',
-      ensureSession: async (lc: number, _sel: number, _discardPrepared?: boolean): Promise<void> => {
-        if (this.gateway !== undefined || !this.mountedState || lc !== this.lifecycleToken) return;
-        const runtime: ReadingGatewayRuntime = this.ctx.shared.replaceRuntime as ReadingGatewayRuntime;
-        const opened = await ReadingSessionGateway.open({
-          sourceId: this.ctx.route.sourceId(),
-          bookId: this.ctx.route.bookId(),
-          remoteSession: this.ctx.route.remoteSession(),
-          remoteBookSeed: this.ctx.route.remoteBookSeed(),
-          sourceSwitchTransactionId: this.ctx.route.sourceSwitchTransactionId(),
-          isCurrent: (): boolean => this.mountedState && lc === this.lifecycleToken && this.ctx.route.isReaderIdentityCurrent(),
-          resolveSourceSwitchTransactionId: (sourceId: string, bookId: string): Promise<string | undefined> =>
-            this.ctx.route.resolveSourceSwitchTransactionId(sourceId, bookId),
-          onRemoteSessionReady: (session: RemoteReadingSession): void => this.ctx.route.onRemoteSessionReady(session),
-        }, runtime);
-        if (!this.mountedState || lc !== this.lifecycleToken || opened === undefined) return;
-        this.gateway = opened;
-        this.remoteSessionSubscription?.();
-        this.remoteSessionSubscription = opened.observeRemoteSession((session: RemoteReadingSession): void => {
-          this.ctx.route.onRemoteSessionReady(session);
-        });
+      selection: {
+        token: (): number => this.ctx.route.chapterSelectionToken(),
+        isActive: (lc: number, sel: number): boolean =>
+          this.mountedState && lc === this.lifecycleToken && sel === this.ctx.route.chapterSelectionToken(),
+        hasFailed: (): boolean => this.ctx.renderState.session.phase === 'failed',
+        target: (): InitialReadingSelection => ({
+          chapterIndex: this.ctx.route.requestedChapterIndex(),
+          bookmark: this.ctx.route.requestedBookmarkAnchor(),
+        }),
+        positionContext: (bookmark: ReaderBookmarkAnchorRequest): RemoteReadingPositionContext | undefined =>
+          this.ctx.route.positionContextForScope(bookmark.positionScope, bookmark.chapterIndex, bookmark.chapterOffset, bookmark.directoryTargetProof),
       },
-      startTrace: (lc: number): void => this.hydration.startTrace(lc),
-      trace: (phase: string, lc: number): void => this.hydration.trace(lc, phase),
-      loadAppearance: async (_lc: number): Promise<void> => {
-        await this.ctx.controllers.viewportAndPrefs.ensureAppearanceLoaded();
+      session: {
+        bookId: (): string => this.ctx.route.bookId(),
+        isLocal: (): boolean => this.ctx.route.sourceId() === this.ctx.localSourceId,
+        sourceSwitchRequested: (): boolean => (this.ctx.route.sourceSwitchTransactionId()?.length ?? 0) > 0,
+        hasPendingSourceSwitch: (): boolean => this.gateway?.hasPendingSourceSwitch() ?? false,
+        remoteSession: (): RemoteReadingSession | undefined => this.ctx.route.remoteSession(),
+        activeGateway: () => this.progressGateway(),
+        ensureSession: async (lc: number, _sel: number, _discardPrepared?: boolean): Promise<void> => {
+          if (this.gateway !== undefined || !this.mountedState || lc !== this.lifecycleToken) return;
+          const runtime: ReadingGatewayRuntime = this.ctx.shared.replaceRuntime as ReadingGatewayRuntime;
+          const opened = await ReadingSessionGateway.open({
+            sourceId: this.ctx.route.sourceId(),
+            bookId: this.ctx.route.bookId(),
+            remoteSession: this.ctx.route.remoteSession(),
+            remoteBookSeed: this.ctx.route.remoteBookSeed(),
+            sourceSwitchTransactionId: this.ctx.route.sourceSwitchTransactionId(),
+            isCurrent: (): boolean => this.mountedState && lc === this.lifecycleToken && this.ctx.route.isReaderIdentityCurrent(),
+            resolveSourceSwitchTransactionId: (sourceId: string, bookId: string): Promise<string | undefined> =>
+              this.ctx.route.resolveSourceSwitchTransactionId(sourceId, bookId),
+            onRemoteSessionReady: (session: RemoteReadingSession): void => this.ctx.route.onRemoteSessionReady(session),
+          }, runtime);
+          if (!this.mountedState || lc !== this.lifecycleToken || opened === undefined) return;
+          this.gateway = opened;
+          this.remoteSessionSubscription?.();
+          this.remoteSessionSubscription = opened.observeRemoteSession((session: RemoteReadingSession): void => {
+            this.ctx.route.onRemoteSessionReady(session);
+          });
+        },
+        retirePreparedSession: (): void => {},
+        waitForContentIdle: async (): Promise<void> => {},
       },
-      loadSettings: async (_lc: number): Promise<void> => {
-        await this.ctx.controllers.viewportAndPrefs.ensureSettingsLoaded();
+      layout: {
+        loadAppearance: async (_lc: number): Promise<void> => {
+          await this.ctx.controllers.viewportAndPrefs.ensureAppearanceLoaded();
+        },
+        loadSettings: async (_lc: number): Promise<void> => {
+          await this.ctx.controllers.viewportAndPrefs.ensureSettingsLoaded();
+        },
+        paragraphBoundaryMode: (): ReadingParagraphBoundaryMode =>
+          readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
+        startTrace: (lc: number): void => this.hydration.startTrace(lc),
+        trace: (phase: string, lc: number): void => this.hydration.trace(lc, phase),
       },
-      activeGateway: () => this.progressGateway(),
-      bookId: (): string => this.ctx.route.bookId(),
-      isLocal: (): boolean => this.ctx.route.sourceId() === this.ctx.localSourceId,
-      sourceSwitchRequested: (): boolean => (this.ctx.route.sourceSwitchTransactionId()?.length ?? 0) > 0,
-      hasPendingSourceSwitch: (): boolean => this.gateway?.hasPendingSourceSwitch() ?? false,
-      remoteSession: (): RemoteReadingSession | undefined => this.ctx.route.remoteSession(),
-      paragraphBoundaryMode: (): ReadingParagraphBoundaryMode =>
-        readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
-      preparedEntry: () => undefined,
-      discardPreparedEntry: (): void => {},
-      retirePreparedSession: (): void => {},
-      waitForContentIdle: async (): Promise<void> => {},
-      clearChapterWindow: (): void => this.ctx.shared.chapterWindow.clear(),
-      loadToc: (isCurrent: () => boolean): Promise<LocalReadingToc> =>
-        this.progressGateway().loadToc(this.ctx.route.bookId(), isCurrent),
-      admitFullToc: (entries: LocalReadingTocEntry[]): void => this.admitTocEntries(entries),
-      admitSnapshotToc: (snapshot): boolean => {
-        const entries = readingEntryToc(snapshot as ReadingEntrySnapshot);
-        if (entries.length === 0) return false;
-        this.admitTocEntries(entries);
-        return true;
+      catalog: {
+        preparedEntry: () => undefined,
+        discardPreparedEntry: (): void => {},
+        clearChapterWindow: (): void => this.ctx.shared.chapterWindow.clear(),
+        loadToc: (isCurrent: () => boolean): Promise<LocalReadingToc> =>
+          this.progressGateway().loadToc(this.ctx.route.bookId(), isCurrent),
+        admitFullToc: (entries: LocalReadingTocEntry[]): void => this.admitTocEntries(entries),
+        admitSnapshotToc: (snapshot: InitialReadingSnapshot): boolean => {
+          this.catalogNavigationValue = snapshot.navigation;
+          const entries = readingEntryToc(snapshot as ReadingEntrySnapshot);
+          if (entries.length === 0) return false;
+          this.admitTocEntries(entries);
+          return true;
+        },
+        configureChapterWindow: (): void => {
+          this.ctx.shared.chapterWindow.configure(this.ctx.route.sourceId(), this.ctx.route.bookId(), this.chapterOrder());
+        },
+        readableToc: (): LocalReadingTocEntry[] => this.tocEntries,
+        requireKnownChapter: (chapterIndex: number | undefined): number => {
+          if (chapterIndex !== undefined && chapterIndex >= 0) return chapterIndex;
+          return this.tocEntries.length > 0 ? this.tocEntries[0].index : 0;
+        },
       },
-      configureChapterWindow: (): void => {
-        this.ctx.shared.chapterWindow.configure(this.ctx.route.sourceId(), this.ctx.route.bookId(), this.chapterOrder());
+      opening: {
+        restoreProgress: (progress: LocalReadingProgressState | undefined): void => {
+          this.lastRestoredProgress = progress;
+        },
+        openInitialChapter: (request: InitialReadingOpenRequest): Promise<void> =>
+          this.openInitialChapter(request, lifecycleToken),
+        fail: (error: Error, lc: number): void => this.onSessionFailure(error, lc),
       },
-      readableToc: (): LocalReadingTocEntry[] => this.tocEntries,
-      selection: () => ({
-        chapterIndex: this.ctx.route.requestedChapterIndex(),
-        bookmark: this.ctx.route.requestedBookmarkAnchor(),
-      }),
-      positionContext: (bookmark: ReaderBookmarkAnchorRequest): RemoteReadingPositionContext | undefined =>
-        this.ctx.route.positionContextForScope(bookmark.positionScope, bookmark.chapterIndex, bookmark.chapterOffset, bookmark.directoryTargetProof),
-      requireKnownChapter: (chapterIndex: number | undefined): number => {
-        if (chapterIndex !== undefined && chapterIndex >= 0) return chapterIndex;
-        return this.tocEntries.length > 0 ? this.tocEntries[0].index : 0;
-      },
-      restoreProgress: (progress: LocalReadingProgressState | undefined): void => {
-        this.lastRestoredProgress = progress;
-      },
-      openInitialChapter: (request: InitialReadingOpenRequest): Promise<void> =>
-        this.openInitialChapter(request, lifecycleToken),
-      fail: (error: Error, lc: number): void => this.onSessionFailure(error, lc),
     };
   }
 
@@ -662,35 +762,52 @@ export class ReaderChapterSessionController {
       lifecycleToken === this.lifecycleToken &&
       selectionToken === this.ctx.route.chapterSelectionToken() &&
       this.ctx.route.isReaderIdentityCurrent();
-    const prepared = await prepareReadingChapterOpening(
+    const restored = this.lastRestoredProgress?.kind === 'restored' ? this.lastRestoredProgress.progress : undefined;
+    let offset = requestedOffset;
+    await prepareReadingChapterOpening(
       {
         chapterIndex,
-        requestedOffset,
-        positionContext,
-        boundaryMode: readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
-        sourceId: this.ctx.route.sourceId(),
-        bookId: this.ctx.route.bookId(),
+        refreshContent: false,
+        restored,
+        explicitContext: positionContext,
+        prepared: undefined,
+        layoutReady: undefined,
       },
+      this.ctx.shared.chapterWindow,
       {
         isCurrent,
-        window: this.ctx.shared.chapterWindow,
-        loadChapter: (idx: number, current: () => boolean, ctx?: RemoteReadingPositionContext) =>
-          this.progressGateway().loadChapter(this.ctx.route.bookId(), idx, current, ctx),
-        positionUpdate: (): void => {},
+        contentCurrent: (): boolean => true,
+        restartPreparedEntry: async (): Promise<void> => {},
       },
-    );
-    if (!isCurrent()) return;
-    this.ctx.shared.chapterWindow.setCurrent(prepared.chapter);
-    this.activeChapterIndexValue = prepared.chapter.chapterIndex;
-    this.activeChapterTitleValue = prepared.chapter.chapterTitle;
-    this.ctx.renderState.session.loadingChapterIndex = undefined;
-    const anchor = resolveReadingChapterOpeningAnchor(prepared.chapter, prepared.map, requestedOffset);
-    this.ctx.controllers.pagination.measureAndPublishFirstPage(
-      prepared.chapter,
-      anchor.offset,
-      anchor.progress,
-      selectionToken,
-      lifecycleToken,
+      {
+        loadChapter: (ctx: RemoteReadingPositionContext | undefined): Promise<ReadingSessionChapter> =>
+          this.progressGateway().loadChapter(this.ctx.route.bookId(), chapterIndex, isCurrent, false, ctx),
+        boundaryMode: (): ReadingParagraphBoundaryMode =>
+          readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
+        confirmContentMetrics: async (): Promise<boolean> => isCurrent(),
+        applyPosition: (update: ReadingChapterPositionUpdate): void => {
+          if (update.kind === 'requested') offset = update.offset;
+          else this.lastRestoredProgress = update.progress;
+        },
+        admit: (chapter: ReadingSessionChapter, projection: ReadingChapterMeasurementProjection): void => {
+          if (!isCurrent()) return;
+          this.ctx.shared.chapterWindow.setCurrent(chapter);
+          this.activeChapterIndexValue = chapter.chapterIndex;
+          this.activeChapterTitleValue = chapter.chapterTitle;
+          this.ctx.renderState.session.loadingChapterIndex = undefined;
+          const anchor = resolveReadingChapterOpeningAnchor(chapter, projection.map, this.lastRestoredProgress, offset);
+          this.ctx.controllers.pagination.measureAndPublishFirstPage(
+            chapter,
+            anchor.offset,
+            anchor.progress,
+            selectionToken,
+            lifecycleToken,
+          );
+        },
+        fail: async (error: Error): Promise<void> => {
+          this.onSessionFailure(error, lifecycleToken);
+        },
+      },
     );
   }
 
@@ -733,7 +850,7 @@ export class ReaderChapterSessionController {
   }
 
   recordCommittedProgress(stored: LocalReadingProgress): void {
-    const identity = {
+    const identity: ReadingProgressIdentity = {
       sourceId: this.ctx.route.sourceId(),
       bookId: this.ctx.route.bookId(),
     };
@@ -754,7 +871,7 @@ export class ReaderChapterSessionController {
       layout.viewportWidth,
       layout.viewportHeight,
       appearance.fontSize,
-      appearance.lineHeightRatio,
+      appearance.lineHeightMultiplier,
     );
     const map = readingChapterLayoutMap(chapter);
     const count = Math.max(1, map.scalarCount());
@@ -821,7 +938,7 @@ export class ReaderChapterSessionController {
           layout.viewportWidth,
           layout.viewportHeight,
           appearance.fontSize,
-          appearance.lineHeightRatio,
+          appearance.lineHeightMultiplier,
         );
         this.ctx.shared.exitProgress.handoff(this.gateway, spoken, () => {
           if (chapter === undefined) return undefined;
@@ -843,8 +960,8 @@ export class ReaderChapterSessionController {
         const context = this.ctx.controllers.pagination.currentMaterializedContext();
         const committed = this.ctx.shared.exitProgress.committed;
         if (page === undefined || context === undefined || committed === undefined || this.gateway === undefined) return;
-        const owner = this.ctx.shared.replaceRuntime;
-        const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
+        const owner: ReaderRuntimeOwner = this.ctx.shared.replaceRuntime;
+        const signature = this.ctx.controllers.viewportAndPrefs.paginationLayoutSignature();
         const appearance = this.ctx.controllers.viewportAndPrefs.appearanceSnapshot();
         const settings = this.ctx.controllers.viewportAndPrefs.settingsSnapshot();
         const retained = new ReaderRetainedPageInput(
@@ -859,10 +976,10 @@ export class ReaderChapterSessionController {
           this.tocEntries,
           context.paragraphRanges.length,
           (): ReaderMaterializedChapterContext => this.ctx.controllers.pagination.captureMaterializedChapterContext(),
-          (key): boolean => key.layoutSignature === layout.signature,
-          (): string => `${appearance.activeTheme}:${appearance.fontSize}:${appearance.lineHeightRatio}`,
-          (): string => `${settings.navigationMode}:${settings.pageTurnStyle}`,
-          (): string => layout.signature,
+          (key): boolean => key.layoutSignature === signature,
+          (): string => `${appearance.activeTheme}:${appearance.fontSize}:${appearance.lineHeightMultiplier}`,
+          (): string => `${settings.navigationMode}:${readerPageTurnStyle(settings)}`,
+          (): string => signature,
           (): number => this.ctx.route.uiContext().px2vp(1),
           undefined,
           this.catalogPendingState,
@@ -883,9 +1000,9 @@ export class ReaderChapterSessionController {
   private onSessionFailure(error: Error, lifecycle: number): void {
     if (!this.mountedState || lifecycle !== this.lifecycleToken) return;
     const message = errorMessageOf(error);
-    recordReaderStartupFailure(this.startupTraceId, message);
+    hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{public}s', this.startupTraceId, message);
     this.ctx.renderState.session.loadingChapterIndex = undefined;
-    this.ctx.renderState.session.phase = 'error';
+    this.ctx.renderState.session.phase = 'failed';
     this.ctx.renderState.overlay.failureCode = message;
     this.ctx.renderState.overlay.readerRecoveryView = {
       message,
@@ -893,7 +1010,12 @@ export class ReaderChapterSessionController {
       canRetry: true,
       generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
     };
-    this.ctx.route.onReadingFailure(this.ctx.route.sourceId(), this.ctx.route.bookId(), message, 'chapter');
+    this.ctx.route.onReadingFailure(
+      this.ctx.route.sourceId(),
+      this.ctx.route.bookId(),
+      message,
+      remoteReadingFailureKindOf(error),
+    );
   }
 
   runProgressRecovery(): void {
@@ -904,7 +1026,5 @@ export class ReaderChapterSessionController {
 
   handleDirectoryOpenNavigation(): void {
     if (!this.mountedState || this.gateway === undefined) return;
-    void openReaderDirectoryNavigation;
-    void readerSystemDeviceId;
   }
 }

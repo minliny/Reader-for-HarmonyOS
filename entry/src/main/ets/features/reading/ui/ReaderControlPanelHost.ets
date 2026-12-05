@@ -31,7 +31,7 @@ import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSu
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { defaultNavigationPreferences, ReaderModalScrimModifier, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingHudShadow, readerFrostedPanelMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { subscribeReaderHoldingHand, type ReaderHoldingHandSubscriptionStatus } from '../application/ReadingPlatformBridge';
+import { subscribeReaderHoldingHand } from '../application/ReadingPlatformBridge';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
 import { ReaderControlHeaderAction, ReaderControlHeaderChrome, ReaderControlHeaderScene } from './ReaderControlHeaderChrome';
 import {
@@ -108,7 +108,7 @@ import {
   type ReaderControlTopBarView,
 } from './ReaderControlTopBar';
 import { readerControlExtentFits, type ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
-import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
+import { readerSessionMorphActorId, ReaderSessionMorphSourceMeasurement, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
 export {
   ReaderControlFactDelivery,
@@ -688,15 +688,15 @@ export class ReaderControlPanelRuntimeHost {
   reportSessionMorphSource(kind: ReaderSessionMorphSourceKind, left: number, top: number, width: number, height: number): void {
     this.host.intent({
       kind: 'sessionMorphSourceMeasured',
-      measurement: {
+      measurement: new ReaderSessionMorphSourceMeasurement(
         kind,
-        actorId: readerSessionMorphActorId(kind),
-        left: this.rootScreenX + left,
-        top: this.rootScreenY + top,
+        readerSessionMorphActorId(kind),
+        this.rootScreenX + left,
+        this.rootScreenY + top,
         width,
         height,
-        revision: this.host.facts().geometry.layout.isExpanded() ? 2 : 1,
-      },
+        this.host.facts().geometry.layout.isExpanded() ? 2 : 1,
+      ),
     });
   }
 
@@ -798,16 +798,16 @@ export class ReaderControlPanelRuntimeHost {
     const preference = this.host.alignmentPreference();
     if (preference !== 'auto') {
       this.unbindHoldingGrip();
-      this.host.paint().dockAlignment = preference === 'left' ? 'start' : preference === 'right' ? 'end' : 'center';
+      this.host.paint().dockAlignment = preference === 'left' ? 'left' : preference === 'right' ? 'right' : 'center';
       return;
     }
     const wantGrip = this.runtimeMounted && this.host.foreground() && this.host.facts().geometry.layout.isExpanded() &&
       this.host.paint().visualVisibilityProgress > 0 && !this.host.holdsPlacement() && this.placementPointers.size === 0;
     if (wantGrip && !this.gripRequested) {
       this.gripRequested = true;
-      this.unbindHoldingHand = subscribeReaderHoldingHand((status: ReaderHoldingHandSubscriptionStatus): void => {
+      this.unbindHoldingHand = subscribeReaderHoldingHand((hand: ReaderHoldingHand): void => {
         if (!this.runtimeMounted || !this.gripRequested) return;
-        this.holdingHand = status.hand;
+        this.holdingHand = hand;
         this.host.paint().dockAlignment = readerControlAlignment(this.holdingHand);
       });
     } else if (!wantGrip && this.gripRequested) {
@@ -864,7 +864,7 @@ export class ReaderControlPanelRuntimeHost {
   activeNavigationModule(): ReaderControlNavigationModule | '' {
     const loc = this.baseContentLocation();
     if (loc.level !== 'secondary') return '';
-    if (loc.module === 'directory' || loc.module === 'tts' || loc.module === 'autoPage' ||
+    if (loc.module === 'tts' || loc.module === 'autoPage' ||
       loc.module === 'appearance' || loc.module === 'settings') {
       return loc.module;
     }
@@ -920,7 +920,6 @@ export class ReaderControlPanelRuntimeHost {
       return;
     }
     const page: ReaderControlPage =
-      module === 'directory' ? 'moduleDirectory' :
       module === 'tts' ? 'moduleTts' :
       module === 'autoPage' ? 'quickAutoPage' :
       module === 'appearance' ? 'moduleAppearance' : 'moduleSettings';
@@ -1404,6 +1403,19 @@ export struct ReaderControlPanel {
   }
 
   @Builder
+  private MoreDetailsModuleContent() {
+    Column() {
+      ReaderControlPanelModuleContent({
+        scene: this.moreSheetScene,
+        launch: this.panelFrame.launch,
+        moreSheetMode: true,
+      });
+    }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 16 })
+  }
+
+  @Builder
   private MoreDetailsSheet() {
     Stack({ alignContent: Alignment.Bottom }) {
       Stack()
@@ -1424,17 +1436,7 @@ export struct ReaderControlPanel {
               onClose: (): void => { this.closeMoreSheet(); },
             });
           },
-          actions: (): void => {
-            Column() {
-              ReaderControlPanelModuleContent({
-                scene: this.moreSheetScene,
-                launch: this.panelFrame.launch,
-                moreSheetMode: true,
-              });
-            }
-              .width('100%')
-              .padding({ left: 16, right: 16, bottom: 16 })
-          },
+          actions: (): void => { this.MoreDetailsModuleContent(); },
         });
       }
         .width(Math.min(this.currentFacts().geometry.layout.viewportWidth - 24, 380))

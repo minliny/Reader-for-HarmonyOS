@@ -3171,46 +3171,6 @@
       "sha256": "1ba79c96c88a00d5136df9d47c46dc579ddef52f1a117b4505cf987e0e2ea545"
     },
     {
-      "file": "reader_control_replace_back_theme_night.svg",
-      "semanticRole": "reader_control_replace_back night app palette",
-      "originType": "theme-palette-derived",
-      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
-      "figmaNodeId": "I1938:12631;411:72",
-      "license": "Reader project design",
-      "sourceFile": "docs/ui-design/svg-provenance/figma-page-assets/reader_control_replace_back.svg",
-      "sourceSha256": "951ddb50b8f835eeefd1c1100811166b4010bbe2f5a5d7d4054697e6a5cc41c5",
-      "transform": {
-        "pathMutation": "none",
-        "palette": "night",
-        "colorRoles": [
-          "app.icon.reader_control_replace_back.2F6373"
-        ]
-      },
-      "baseAsset": "reader_control_replace_back.svg",
-      "baseSha256": "10942286fc917487230e7bfbe9d1744e7ca0cd8241a48be9506976366b927247",
-      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
-      "sha256": "df3df9c6b6de37948178cc137e70e30f00ce498415be8a9fd726cf51f463725f"
-    },
-    {
-      "file": "reader_control_replace_back.svg",
-      "semanticRole": "restored in-reader replace Quick back",
-      "originType": "figma-node-export",
-      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
-      "figmaNodeId": "I1938:12631;411:72",
-      "license": "Reader project design",
-      "sourceFile": "docs/ui-design/svg-provenance/figma-page-assets/reader_control_replace_back.svg",
-      "sourceSha256": "951ddb50b8f835eeefd1c1100811166b4010bbe2f5a5d7d4054697e6a5cc41c5",
-      "transform": {
-        "pathMutation": "none",
-        "palette": "day",
-        "colorRoles": [
-          "app.icon.reader_control_replace_back.2F6373"
-        ]
-      },
-      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
-      "sha256": "10942286fc917487230e7bfbe9d1744e7ca0cd8241a48be9506976366b927247"
-    },
-    {
       "file": "reader_control_replace_header_theme_night.svg",
       "semanticRole": "reader_control_replace_header night app palette",
       "originType": "theme-palette-derived",
@@ -3768,56 +3728,6 @@
       },
       "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
       "sha256": "fc8b21b9d0a48456bd9190039b07611090a085b968c9eab4ff14159fef05620e"
-    },
-    {
-      "file": "reader_quick_back_theme_night.svg",
-      "semanticRole": "reader_quick_back night app palette",
-      "originType": "theme-palette-derived",
-      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
-      "figmaPageNodeId": "259:4",
-      "figmaNodeId": "271:37",
-      "componentName": "Icon/Back",
-      "upstreamName": "Back",
-      "upstreamVersion": "3.44.0",
-      "license": "MIT",
-      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Back.svg",
-      "sourceSha256": "1522ea73ddfe8a6fb66e9032021ebbdfa29f00572a6f3ca14b6b019f54a3afba",
-      "transform": {
-        "pathMutation": "none",
-        "palette": "night",
-        "colorRoles": [
-          "app.icon.reader_quick_back.2F6373"
-        ]
-      },
-      "baseAsset": "reader_quick_back.svg",
-      "baseSha256": "6788724c712ec32ed1d1c9d7beaca3bc40dbec8a7750ae7b6419093d001f178a",
-      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
-      "sha256": "7146155f90fed482b26b71161e132f628f4aa407e89e8351d1b734e7acef45b9"
-    },
-    {
-      "file": "reader_quick_back.svg",
-      "semanticRole": "reader quick panel back",
-      "originType": "figma-component-derived",
-      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
-      "figmaPageNodeId": "259:4",
-      "figmaNodeId": "271:37",
-      "componentName": "Icon/Back",
-      "upstreamName": "Back",
-      "upstreamVersion": "3.44.0",
-      "license": "MIT",
-      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Back.svg",
-      "sourceSha256": "1522ea73ddfe8a6fb66e9032021ebbdfa29f00572a6f3ca14b6b019f54a3afba",
-      "transform": {
-        "pathMutation": "none",
-        "recolor": "#2F6373",
-        "rotationDegrees": 0,
-        "palette": "day",
-        "colorRoles": [
-          "app.icon.reader_quick_back.2F6373"
-        ]
-      },
-      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
-      "sha256": "6788724c712ec32ed1d1c9d7beaca3bc40dbec8a7750ae7b6419093d001f178a"
     },
     {
       "file": "reader_replace_close_theme_night.svg",

@@ -8,7 +8,7 @@ import { ParagraphRange, type MeasuredReadingLine } from '../application/Reading
 import { collectForwardMeasuredLines, collectReverseMeasuredLines, type ReaderNativeLineExtents } from '../application/ReadingMeasuredLineTraversal';
 import { ReadingSurfaceLayoutMap, type ReadingSurfaceLineMetric } from '../application/ReadingSurfaceLayoutMap';
 import { READER_MEASUREMENT_UNICODE_PROBE, ReaderMeasurementRun,
-  type ReaderTitleMeasurement, type ReaderUnicodeMeasurement } from '../application/ReaderMeasurementRun';
+  type ReaderTitleMeasurement, type ReaderUnicodeMeasurement } from '../application/ReadingMeasurementPipeline';
 import { readerAppearanceLineHeight, readerAppearanceParagraphOpticalIndent, readerAppearanceSnapshotFontFamily,
   readerAppearanceThemeStyle, readerAppearanceUsesJustify } from './ReaderAppearanceRenderStyle';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';

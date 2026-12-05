@@ -1,4 +1,3 @@
-import type { Length } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   ReaderWindowChromeStyle,
@@ -22,7 +21,6 @@ import {
   type ReaderSettingsToggleKey,
   type ReaderWidePageLayout,
 } from '../../../common/reading/ReaderSettingsState';
-import { readerSystemGestureArea } from '../../../ui/foundation/ReaderSystemChromeMetrics';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderAppearanceGateway } from '../application/ReaderAppearanceGateway';
 import {
@@ -50,7 +48,11 @@ import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime
 import { readingGestureInset, type ReadingWindowLayoutInput } from '../application/ReadingMeasurementPipeline';
 import { ReaderSettingsGateway } from '../application/ReaderSettingsGateway';
 import { completeReaderWindowSettingsCommit } from '../application/ReaderWindowSettingsCommit';
-import { readerAppearanceChromeTone } from './ReaderAppearanceRenderStyle';
+import {
+  createNativeReadingPaginationLayoutSignature,
+  readerAppearanceChromeTone,
+  readerAppearanceThemeStyle,
+} from './ReaderAppearanceRenderStyle';
 import {
   createDefaultReaderReadingLayout,
   ReaderReadingLayoutSnapshot,
@@ -107,8 +109,8 @@ export class ReaderViewportAndPrefsController {
 
   admitInitialWindowGeometry(): void {
     const metrics = ReaderWindowCoordinator.metrics();
-    const width = this.ctx.route.paneWidthHint() > 0 ? this.ctx.route.paneWidthHint() : metrics.viewport.width;
-    const height = this.ctx.route.paneHeightHint() > 0 ? this.ctx.route.paneHeightHint() : metrics.viewport.height;
+    const width = this.ctx.route.paneWidthHint() > 0 ? this.ctx.route.paneWidthHint() : metrics.windowRect.width;
+    const height = this.ctx.route.paneHeightHint() > 0 ? this.ctx.route.paneHeightHint() : metrics.windowRect.height;
     if (width > 0 && height > 0) {
       this.ctx.renderState.chrome.viewportWidth = width;
       this.ctx.renderState.chrome.viewportHeight = height;
@@ -192,13 +194,13 @@ export class ReaderViewportAndPrefsController {
   viewportWidth(): number {
     if (this.ctx.renderState.chrome.viewportWidth > 0) return this.ctx.renderState.chrome.viewportWidth;
     if (this.ctx.route.paneWidthHint() > 0) return this.ctx.route.paneWidthHint();
-    return ReaderWindowCoordinator.metrics().viewport.width;
+    return ReaderWindowCoordinator.metrics().windowRect.width;
   }
 
   viewportHeight(): number {
     if (this.ctx.renderState.chrome.viewportHeight > 0) return this.ctx.renderState.chrome.viewportHeight;
     if (this.ctx.route.paneHeightHint() > 0) return this.ctx.route.paneHeightHint();
-    return ReaderWindowCoordinator.metrics().viewport.height;
+    return ReaderWindowCoordinator.metrics().windowRect.height;
   }
 
   hasMeasuredViewport(): boolean {
@@ -229,6 +231,14 @@ export class ReaderViewportAndPrefsController {
     return this.refreshReadingLayoutSnapshot();
   }
 
+  paginationLayoutSignature(): string {
+    return createNativeReadingPaginationLayoutSignature(
+      this.layoutSnapshot(),
+      this.appearanceSnapshot(),
+      false,
+    );
+  }
+
   private refreshReadingLayoutSnapshot(): ReaderReadingLayoutSnapshot {
     const metrics = ReaderWindowCoordinator.metrics();
     const width = this.viewportWidth();
@@ -241,7 +251,7 @@ export class ReaderViewportAndPrefsController {
       metrics,
       this.ctx.route.expandedLayout(),
       settings,
-      appearance.marginHorizontal,
+      appearance.pageMarginOffset ?? 0,
       (): number => this.measureFooterBandHeight(),
       (): import('@ohos.arkui.UIContext').UIContext => this.ctx.route.uiContext(),
       (): string => this.ctx.renderState.chrome.pageChromeClockText,
@@ -256,7 +266,7 @@ export class ReaderViewportAndPrefsController {
   windowMetricsLayoutInput(): ReadingWindowLayoutInput {
     const settings = this.settingsSnapshot();
     return {
-      layout: ReaderWindowCoordinator.metrics(),
+      layout: this.layoutSnapshot(),
       extendIntoCutout: settings.extendIntoCutout,
       hideNavigationBar: settings.hideNavigationBar === true,
     };
@@ -264,21 +274,17 @@ export class ReaderViewportAndPrefsController {
 
   readerSystemGestureLeftInset(): number {
     const metrics = ReaderWindowCoordinator.metrics();
-    return readingGestureInset(12, this.numericAreaLength(readerSystemGestureArea().left), metrics.safeInsets.left);
+    return readingGestureInset(16, metrics.gestureInsets.left, metrics.navigationInsets.left);
   }
 
   readerSystemGestureRightInset(): number {
     const metrics = ReaderWindowCoordinator.metrics();
-    return readingGestureInset(12, this.numericAreaLength(readerSystemGestureArea().right), metrics.safeInsets.right);
+    return readingGestureInset(16, metrics.gestureInsets.right, metrics.navigationInsets.right);
   }
 
   readerSystemGestureBottomInset(): number {
     const metrics = ReaderWindowCoordinator.metrics();
-    return readingGestureInset(12, this.numericAreaLength(readerSystemGestureArea().bottom), metrics.safeInsets.bottom);
-  }
-
-  private numericAreaLength(value: Length): number {
-    return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+    return readingGestureInset(24, metrics.gestureInsets.bottom, metrics.navigationInsets.bottom);
   }
 
   // ---- Appearance & Fonts ----
@@ -356,7 +362,7 @@ export class ReaderViewportAndPrefsController {
     void this.appearanceGateway().importCustomFont(this.ctx.route.uiContext().getFont(), guard)
       .then((commit): void => {
         if (commit === undefined || !guard()) return;
-        this.admitAppearanceSnapshot(commit.snapshot);
+        this.admitAppearanceSnapshot(this.appearanceGateway().current());
         this.observeAppearanceSave(commit.saved, lifecycle);
       })
       .catch((error: Error): void => {
@@ -386,9 +392,10 @@ export class ReaderViewportAndPrefsController {
     try {
       const commit = await this.appearanceGateway().update(change, guard);
       if (commit === undefined || !guard()) return undefined;
-      this.admitAppearanceSnapshot(commit.snapshot);
+      const snapshot = this.appearanceGateway().current();
+      this.admitAppearanceSnapshot(snapshot);
       this.observeAppearanceSave(commit.saved, lifecycle);
-      return commit.snapshot;
+      return snapshot;
     } catch (error) {
       this.showAppearanceFailure('外观设置保存失败', error as Error);
       return undefined;
@@ -502,10 +509,10 @@ export class ReaderViewportAndPrefsController {
       lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() &&
       generation === this.settingsMutationGeneration;
     this.refreshReaderWindowLayout(before, copy);
-    void completeReaderWindowSettingsCommit({
-      persist: (): Promise<void> => this.settingsGateway().update(copy, false, admitted).then((): void => {}),
-      admitted,
-      onSucceeded: (): void => {
+    void completeReaderWindowSettingsCommit(before, copy, {
+      current: admitted,
+      applyPolicy: (next: ReaderSettingsSnapshot): Promise<void> => this.applyReaderWindowPolicy(next),
+      acceptAppliedPolicy: (): void => {
         this.ctx.renderState.overlay.readerSettingsRecovery = {
           message: '',
           visible: false,
@@ -513,7 +520,13 @@ export class ReaderViewportAndPrefsController {
           generation: this.ctx.renderState.overlay.readerSettingsRecovery.generation + 1,
         };
       },
-      onFailed: (error: Error): void => {
+      restorePreviousSettings: (): void => {
+        this.ctx.renderState.chrome.readerSettingsSnapshot = copyReaderSettingsSnapshot(before);
+        this.refreshReaderWindowLayout(copy, before);
+      },
+      save: (next: ReaderSettingsSnapshot): Promise<void> =>
+        this.settingsGateway().update(next, false, admitted).then((): void => {}),
+      notifySavePending: (error: Error): void => {
         this.ctx.renderState.overlay.readerSettingsRecovery = {
           message: errorMessageOf(error),
           visible: true,
@@ -521,6 +534,10 @@ export class ReaderViewportAndPrefsController {
           generation: this.ctx.renderState.overlay.readerSettingsRecovery.generation + 1,
         };
       },
+      notifyPolicyRestored: (error: Error): void => {
+        hilog.warn(0x5244, 'Reader', 'Reader settings rollback warning: %{public}s', errorMessageOf(error));
+      },
+      finishPolicyRequest: (): void => {},
     });
   }
 
@@ -589,14 +606,35 @@ export class ReaderViewportAndPrefsController {
 
   requestReaderWindowChrome(): void {
     if (!this.ctx.controllers.chapterSession.mounted()) return;
-    const theme = readerThemeDefinition(this.appearanceSnapshot().theme);
-    const tone = readerAppearanceChromeTone(this.appearanceSnapshot().theme);
-    const chromeStyle = new ReaderWindowChromeStyle(theme.pageBg, tone, theme.primaryText);
+    const activeTheme = this.appearanceSnapshot().activeTheme;
+    const themeStyle = readerAppearanceThemeStyle(activeTheme);
+    const tone = readerAppearanceChromeTone(activeTheme);
+    const chromeStyle = new ReaderWindowChromeStyle(themeStyle.paperStart, tone, themeStyle.ink, activeTheme);
     if (this.shouldRequestOverlayChrome()) {
       ReaderWindowCoordinator.requestOverlayChrome(chromeStyle);
       return;
     }
     ReaderWindowCoordinator.requestReaderChrome(chromeStyle);
+  }
+
+  applyWindowPolicyForChromeOwner(): void {
+    if (!this.ctx.controllers.chapterSession.mounted() || !this.ctx.route.isReaderIdentityCurrent()) return;
+    const controlsPresented = this.ctx.controllers.playbackAndControl.controlMotionVisible() ||
+      this.ctx.renderState.chrome.sessionControlClosing;
+    this.ctx.renderState.chrome.windowControlsPresented = controlsPresented;
+    this.syncVolumeKeyPolicy();
+    AppStorage.setOrCreate<boolean>('readerTopInfoSuppressed',
+      this.ctx.route.windowChromeActive() && controlsPresented);
+    if (this.ctx.route.windowChromeActive() && this.ctx.route.appForeground()) {
+      const stageFlying = this.ctx.controllers.auxiliarySession.sessionLaunchRenderWorkBlocked();
+      void this.applyReaderWindowPolicy(this.settingsSnapshot(), controlsPresented || stageFlying)
+        .catch((_error: Error): void => { /* Window policy update is best-effort on transition. */ });
+      return;
+    }
+    if (this.windowPolicyOwner !== undefined) {
+      void ReaderWindowCoordinator.requestAppWindowPolicy(this.windowPolicyOwner)
+        .catch((_error: Error): void => { /* Window policy release is best-effort. */ });
+    }
   }
 
   private shouldRequestOverlayChrome(): boolean {
@@ -614,12 +652,13 @@ export class ReaderViewportAndPrefsController {
   ): Promise<void> {
     const hideStatusBar = !forceStatusBarVisible && snapshot.hideStatusBar === true;
     const hideNavigationBar = !forceStatusBarVisible && snapshot.hideNavigationBar === true;
+    const keepScreenOn = snapshot.screenTimeout === 'alwaysOn' || this.ctx.renderState.session.ttsKeepScreenOn;
     const policy = new ReaderWindowPolicy(
       snapshot.screenDirection,
+      keepScreenOn,
       hideStatusBar,
       hideNavigationBar,
-      'local',
-      snapshot.keepScreenOn === true || this.ctx.renderState.session.ttsKeepScreenOn,
+      snapshot.extendIntoCutout,
     );
     return ReaderWindowCoordinator.requestReaderWindowPolicy(policy, this.windowPolicyOwner)
       .catch((error: Error): void => {
@@ -629,7 +668,7 @@ export class ReaderViewportAndPrefsController {
 
   rearmScreenAwake(): void {
     this.clearScreenAwakeTimer();
-    const keepOn = this.settingsSnapshot().keepScreenOn === true || this.ctx.renderState.session.ttsKeepScreenOn;
+    const keepOn = this.settingsSnapshot().screenTimeout === 'alwaysOn' || this.ctx.renderState.session.ttsKeepScreenOn;
     void this.applyReaderWindowPolicy(this.settingsSnapshot(), this.shouldForceStatusBarVisible());
     if (!keepOn && this.settingsSnapshot().screenTimeout !== 'alwaysOn') {
       const minutes = this.settingsSnapshot().screenTimeout === 'oneMinute' ? 1

@@ -4,10 +4,13 @@ export type SharedDownloadOpeningIntent =
   { readonly kind: 'fresh' | 'readerRequest'; readonly detailKey: string } |
   { readonly kind: 'resume' };
 
+export type SharedDownloadFilterType = 'all' | 'text' | 'manga';
+export type SharedDownloadFilterState = 'all' | 'active' | 'saved' | 'missing';
+
 export interface SharedDownloadViewState {
   query: string;
-  type: 'all' | 'text' | 'manga';
-  state: 'all' | 'active' | 'saved' | 'missing';
+  type: SharedDownloadFilterType;
+  state: SharedDownloadFilterState;
   detailKey: string;
   listScroll: number;
   chapterScroll: number;

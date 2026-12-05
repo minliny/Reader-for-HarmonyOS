@@ -47,6 +47,7 @@ import { ReaderDirectoryJourney } from './ReaderDirectoryJourney';
 import { ReaderSourceSwitchJourney } from './ReaderSourceSwitchJourney';
 import { readerSourceSwitchActions, type ReaderSourceSwitchActions } from './ReaderSourceSwitchActions';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
+import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
 import { chapterPayConfirmationMessage, chapterPayConfirmationTitle } from '../../features/reading/presentation/ChapterPayActionPolicy';
 import {
   ReadingEntryPresentation,
@@ -368,7 +369,8 @@ export class AppRouteJourneyBindings {
       mangaSourceSwitch: (): MangaSourceSwitchPresentation => this.mangaSourceSwitch,
       advanceNavigation: (): number => this.nextNavigationGeneration(),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
-      navigateTo: (route: ReaderRoute, motion?: ReaderRouteMotionKind): void => this.navigateTo(route, motion),
+      navigateTo: (route: ReaderRoute, motion?: ReaderRouteMotionKind): void =>
+        this.publishNavigation(this.navigationOwner.show(route, motion)),
       refreshBookshelf: (): void => this.shelfRead.refresh(),
       invalidateBookshelfProjection: (): void => this.shelfRead.invalidate(),
       applyBookshelfState: (shelf: BookshelfDataState): void => this.applyBookshelfState(shelf),
@@ -640,7 +642,7 @@ export class AppRouteJourneyBindings {
         (this.route === 'detail' && this.detailMoreBack?.() === true),
       mangaSelection: this.mangaSourceSwitch.selectionVisible ? (): void => this.mangaSourceSwitch.backFromSelection() : undefined,
       bookRemoval: this.bookRemovalConfirmation.isOpen() ? (): void => { this.bookRemovalConfirmation.dismiss(); } : undefined,
-      jsonImport: this.jsonImportPresentation.opening !== undefined ? (): void => this.dismissJsonImport() : undefined,
+      jsonImport: this.jsonImportPresentation.opening !== undefined ? (): void => this.jsonImportPresentation.dismiss() : undefined,
       sourceSwitch: this.sourceSwitchPresentation.isSurfacePresented() ? this.sourceSwitchActions.back : undefined,
       bookshelfImport: this.route === 'bookshelf' && this.shelfMutations.snapshot.importPresentation !== undefined ?
         (): void => this.shelfMutations.closeImport() : undefined,

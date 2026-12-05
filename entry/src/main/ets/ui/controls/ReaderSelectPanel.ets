@@ -25,6 +25,10 @@ import {
   TYPE_SELECT_OPTION,
   TYPE_SELECT_VALUE_SELECTED,
 } from '../foundation/ReaderTypography';
+import { diffKeyedList } from '../foundation/ReaderKeyedListDiff';
+import { ReaderArrayDataSource } from '../foundation/ReaderKeyedListDiffArkUI';
+import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
 
 // 展开下拉面板 — popup 托管选项，选项左对齐 px10, 对齐 motion 1506:8807。
 const OPTION_H = 44;
@@ -87,11 +91,6 @@ class ReaderSelectOptionDataSource extends ReaderArrayDataSource<ReaderSelectOpt
     this.notifyDiff(ops);
   }
 }
-
-import { diffKeyedList } from '../foundation/ReaderKeyedListDiff';
-import { ReaderArrayDataSource } from '../foundation/ReaderKeyedListDiffArkUI';
-import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
 
 export function readerSelectPanelRadius(_variant: ReaderSelectVariant): number {
   return 14;

@@ -4,7 +4,7 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { prepareReaderFontFamily } from '../../../ui/foundation/ReaderFonts';
-import { READER_FONT_INTER_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
+import { READER_FONT_INTER, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
@@ -83,7 +83,7 @@ export struct ReaderControlAutoPageContent {
     if (this.sourceOnly !== 'none' || this.moreSheetMode) return;
     this.mounted = true;
     const generation = ++this.mounting;
-    const families = [READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_INTER_MEDIUM];
+    const families: string[] = [READER_FONT_NOTO_SANS_SC_UI_REGULAR, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_INTER];
     void Promise.all(families.map((family: string): Promise<void> => prepareReaderFontFamily(family)))
       .then((): void => {
         if (!this.mounted || generation !== this.mounting) return;

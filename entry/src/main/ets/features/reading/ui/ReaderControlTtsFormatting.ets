@@ -5,6 +5,12 @@ import type {
 } from '../../../common/reading/ReaderSettingsState';
 import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import {
+  normalizeTtsRatePreview,
+  parseReaderReplaceDraftInt,
+  shouldClearTtsRatePreview,
+  type ReaderReplaceDraftIntParseResult,
+} from './ReaderControlState';
+import {
   READER_AUTO_PAGE_FULL_MAX_MINUTES,
   READER_AUTO_PAGE_FULL_MAX_SECONDS,
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
@@ -34,13 +40,6 @@ export function readerControlTtsTimerCaption(mode: ReaderTtsTimerMode, minutes: 
   if (mode === 'off' || (minutes === 0 && seconds === 0)) return '不开启';
   return seconds === 0 ? `${minutes} 分钟` : `${twoDigits(minutes)}:${twoDigits(seconds)}`;
 }
-
-import {
-  normalizeTtsRatePreview,
-  parseReaderReplaceDraftInt,
-  shouldClearTtsRatePreview,
-  type ReaderReplaceDraftIntParseResult,
-} from './ReaderControlState';
 
 export {
   normalizeTtsRatePreview,

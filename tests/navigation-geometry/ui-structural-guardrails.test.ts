@@ -54,7 +54,7 @@ test('direct requestOverlayChrome is restricted to ReaderWindowCoordinator and a
     'app/ReaderWindowCoordinator.ts',
     'app/ReaderWindowChromeCoordinator.ts',
     'features/manga/ui/MangaReadingSurface.ets',
-    'features/reading/ui/ReaderViewportAndPrefsController.ts',
+    'features/reading/ui/ReaderViewportAndPrefsController.ets',
   ]);
   for (const file of ALL_FILES) {
     const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');

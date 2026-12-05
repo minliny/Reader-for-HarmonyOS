@@ -1,3 +1,4 @@
+import curves from '@ohos.curves';
 import type { AnimatorResult } from '@ohos.animator';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -11,6 +12,8 @@ import {
   ReadingAuxiliaryCapsuleMeasurements,
   type ReadingCapsuleMeasurement,
 } from '../application/ReadingAuxiliaryFlowBridge';
+import type { ReaderTtsState } from '../application/ReaderTtsState';
+import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import type { ReaderControlLaunchSource, ReaderControlLocation } from './ReaderControlState';
 import {
   ReaderPageChromeLayoutSnapshot,
@@ -37,11 +40,21 @@ import {
 import {
   READER_SESSION_LAUNCH_FLIGHT_MS,
   buildReaderSessionLaunchGeometry,
-  readerSessionLaunchDesign,
-  type ReaderSessionMorphSourceMeasurement,
+  type ReaderSessionLaunchCurves,
+  type ReaderSessionLaunchSample,
 } from './ReaderSessionLaunchPresentation';
+import type { ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReadingSessionContext } from './ReadingSessionContext';
+
+const LAUNCH_STANDARD = curves.cubicBezierCurve(0.2, 0, 0, 1);
+const LAUNCH_EASE_OUT = curves.cubicBezierCurve(0, 0, 0.58, 1);
+
+const READER_SESSION_LAUNCH_CURVES: ReaderSessionLaunchCurves = {
+  flight: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
+  expand: (progress: number): number => LAUNCH_STANDARD.interpolate(progress),
+  easeOut: (progress: number): number => LAUNCH_EASE_OUT.interpolate(progress),
+};
 
 /** Coordinates session launch animations, capsule measurements, and launch motion blocking. */
 export class ReaderAuxiliarySessionHost {
@@ -85,6 +98,15 @@ export class ReaderAuxiliarySessionHost {
     this.ctx.renderState.overlay.sessionLaunchControlSource = source;
   }
 
+  get sourceSample(): ReaderSessionLaunchSample | undefined {
+    return this.ctx.renderState.overlay.sessionLaunch?.sample;
+  }
+
+  sessionLaunchAllowsControlInput(): boolean {
+    const ownership = this.ctx.renderState.overlay.sessionLaunch?.ownership;
+    return ownership !== 'stage' && ownership !== 'handoffPending';
+  }
+
   shouldShowSessionCapsule(): boolean {
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
       this.ctx.renderState.pageTurn.pageTurnSessionCapsuleFrozen) {
@@ -95,7 +117,10 @@ export class ReaderAuxiliarySessionHost {
 
   sessionCapsuleType(): ReaderSessionCapsuleType {
     const ttsStatus = this.ctx.renderState.session.ttsState.status;
-    if (ttsStatus === 'playing' || ttsStatus === 'paused' || ttsStatus === 'loading') return 'tts';
+    if (ttsStatus === 'playing' || ttsStatus === 'paused' ||
+      ttsStatus === 'preparing' || ttsStatus === 'resuming') {
+      return 'tts';
+    }
     return 'autoPage';
   }
 
@@ -103,13 +128,13 @@ export class ReaderAuxiliarySessionHost {
     return this.sessionCapsuleState();
   }
 
-  get sourceAutoStatus(): 'idle' | 'running' | 'paused' {
+  get sourceAutoStatus(): ReaderAutoPageStatus {
     return this.ctx.controllers.playbackAndControl.autoPageCoordinator.snapshot(
       this.ctx.renderState.session.autoPageRevision,
     ).status;
   }
 
-  get sourceTtsState() {
+  get sourceTtsState(): ReaderTtsState {
     return this.ctx.renderState.session.ttsState;
   }
 
@@ -117,7 +142,7 @@ export class ReaderAuxiliarySessionHost {
     const type = this.sessionCapsuleType();
     if (type === 'tts') {
       const status = this.ctx.renderState.session.ttsState.status;
-      if (status === 'loading') return 'preparing';
+      if (status === 'preparing' || status === 'resuming') return 'preparing';
       return status === 'playing' ? 'playing' : 'paused';
     }
     const auto = this.ctx.controllers.playbackAndControl.autoPageCoordinator.snapshot(
@@ -140,18 +165,19 @@ export class ReaderAuxiliarySessionHost {
   liveSessionCapsuleSnapshot(ignoreClosingControl: boolean = false): ReaderSessionCapsuleSnapshot | undefined {
     if (!this.shouldShowSessionCapsule()) return undefined;
     if (!ignoreClosingControl && this.ctx.controllers.playbackAndControl.controlVisible()) return undefined;
-    const type = this.sessionCapsuleType();
-    const state = this.sessionCapsuleState();
     const auto = this.ctx.controllers.playbackAndControl.autoPageCoordinator.snapshot(
       this.ctx.renderState.session.autoPageRevision,
     );
-    const tts = this.ctx.renderState.session.ttsState;
     return deriveReaderSessionCapsule({
-      type,
-      state,
-      autoPage: auto,
-      ttsState: tts,
-      countdownSeconds: this.sessionCapsuleCountdown(),
+      mounted: this.ctx.controllers.chapterSession.mounted(),
+      exitRequested: this.ctx.controllers.chapterSession.exiting(),
+      pageReady: this.ctx.controllers.chapterSession.ready(),
+      controlObscured: this.ctx.route.controlObscured(),
+      interactionBlocked: this.ctx.route.interactionBlocked(),
+      controlVisible: ignoreClosingControl ? false : this.ctx.controllers.playbackAndControl.controlVisible(),
+      autoPageStatus: auto.status,
+      autoPageRemainingSeconds: this.sessionCapsuleCountdown(),
+      ttsStatus: this.ctx.renderState.session.ttsState.status,
     });
   }
 
@@ -205,20 +231,31 @@ export class ReaderAuxiliarySessionHost {
   }
 
   onSessionCapsuleMeasured(identity: string, type: ReaderSessionCapsuleType, width: number, height: number): void {
-    this.capsuleMeasurements.observe(type, identity, width, height, (accepted: ReadingCapsuleMeasurement): void => {
+    const accepted = this.capsuleMeasurements.observe(
+      type,
+      identity,
+      width,
+      height,
+      (id: string, kind: 'autoPage' | 'tts'): boolean => kind === type && id === this.sessionCapsuleMeasurementIdentity(type),
+      (): boolean => this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
+        this.ctx.renderState.pageTurn.pageTurnSessionCapsuleFrozen,
+      (): ReadingCapsuleMeasurement | undefined => this.ctx.renderState.chrome.sessionCapsuleMeasurement,
+    );
+    if (accepted !== undefined) {
       this.ctx.renderState.chrome.sessionCapsuleMeasurement = accepted;
-    });
+    }
   }
 
   flushCapsuleMeasurement(): void {
     const type = this.sessionCapsuleType();
     const expected = this.sessionCapsuleMeasurementIdentity(type);
-    this.capsuleMeasurements.flush(
-      (id: string, kind): boolean => kind === type && id === expected,
-      (accepted: ReadingCapsuleMeasurement): void => {
-        this.ctx.renderState.chrome.sessionCapsuleMeasurement = accepted;
-      },
+    const accepted = this.capsuleMeasurements.flush(
+      (id: string, kind: 'autoPage' | 'tts'): boolean => kind === type && id === expected,
+      (): ReadingCapsuleMeasurement | undefined => this.ctx.renderState.chrome.sessionCapsuleMeasurement,
     );
+    if (accepted !== undefined) {
+      this.ctx.renderState.chrome.sessionCapsuleMeasurement = accepted;
+    }
   }
 
   retirePendingCapsuleMeasurement(): void {
@@ -235,9 +272,9 @@ export class ReaderAuxiliarySessionHost {
   }
 
   sessionLaunchLayoutKey(): string {
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
+    const signature = this.ctx.controllers.viewportAndPrefs.paginationLayoutSignature();
     const appearance = this.ctx.controllers.viewportAndPrefs.appearanceSnapshot();
-    return `${layout.signature}:${appearance.activeTheme}:${appearance.fontSize}`;
+    return `${signature}:${appearance.activeTheme}:${appearance.fontSize}`;
   }
 
   beginSessionCapsuleMorph(type: ReaderSessionCapsuleType): boolean {
@@ -267,14 +304,21 @@ export class ReaderAuxiliarySessionHost {
       layoutRevision: this.layoutEpoch,
       paletteRevision: this.ctx.route.sharedAppearanceRevision(),
       fontRevision: this.ctx.controllers.viewportAndPrefs.appearanceSnapshot().fontSize,
+      sourceRevision: source.revision,
+      sourceActorId: source.actorId,
     };
-    const design = readerSessionLaunchDesign(source.kind);
     if (this.launchController === undefined) {
-      this.launchController = new ReaderSessionLaunchController(design.curves);
+      this.launchController = new ReaderSessionLaunchController(READER_SESSION_LAUNCH_CURVES);
     }
     this.launchGeneration += 1;
     this.layoutKey = this.sessionLaunchLayoutKey();
-    const tx = this.launchController.begin(identity, geometry, type, Date.now());
+    const tx = this.launchController.begin(
+      identity,
+      geometry,
+      Date.now(),
+      this.ctx.controllers.viewportAndPrefs.reduceMotion(),
+    );
+    if (tx === undefined) return false;
     this.ctx.renderState.overlay.sessionLaunch = tx;
     this.armSourceTransferDeadline(tx.generation);
     this.scheduleFrame(tx.generation);
@@ -302,7 +346,7 @@ export class ReaderAuxiliarySessionHost {
     if (current === undefined) return undefined;
     this.layoutEpoch += 1;
     if (this.layoutKey !== this.sessionLaunchLayoutKey()) {
-      this.cancel('layoutInvalidated');
+      this.cancel('sourceChanged');
     }
     return this.ctx.renderState.overlay.sessionLaunch;
   }
@@ -337,7 +381,8 @@ export class ReaderAuxiliarySessionHost {
 
   onOriginalSourceRetired(generation: number, _actorId: string): void {
     if (this.launchController === undefined) return;
-    const next = this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
+    this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
+    const next = this.launchController.snapshot();
     if (next !== undefined) this.ctx.renderState.overlay.sessionLaunch = next;
   }
 
@@ -383,7 +428,8 @@ export class ReaderAuxiliarySessionHost {
 
   private fallbackSourceTransfer(generation: number): void {
     if (this.launchController === undefined) return;
-    const next = this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
+    this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
+    const next = this.launchController.snapshot();
     if (next !== undefined) this.ctx.renderState.overlay.sessionLaunch = next;
   }
 
@@ -399,7 +445,7 @@ export class ReaderAuxiliarySessionHost {
         this.finish();
         return;
       }
-      if (next.phase === 'settled') {
+      if (next.sample.finished || next.sample.settled) {
         this.fadeExit(generation);
         return;
       }
