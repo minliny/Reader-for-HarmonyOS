@@ -35,7 +35,7 @@
       ]
     },
     "nonComponentUiFiles": {
-      "count": 183
+      "count": 174
     },
     "preferencesFiles": {
       "count": 13,
@@ -52,7 +52,7 @@
         "features/reading/application/ReadingRecordGateway.ts",
         "features/settings/application/SettingsGateway.ts",
         "features/sync/application/WebDavAutoBackupPreferences.ts",
-        "features/sync/application/WebDavCredentialStore.ts"
+        "features/sync/application/WebDavConfiguration.ts"
       ]
     }
   },
@@ -85,7 +85,7 @@
       "count": 0,
       "cycles": []
     },
-    "observedMaxProdFileLines": 2198,
-    "observedMaxImportsPerFile": 110
+    "observedMaxProdFileLines": 1766,
+    "observedMaxImportsPerFile": 91
   }
 }
