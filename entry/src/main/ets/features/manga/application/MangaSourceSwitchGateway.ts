@@ -198,7 +198,7 @@ export class MangaSourceSwitchGateway {
   }
 }
 
-interface MangaOriginalRequest { version: number; operationId: string; sequence?: number; params: MangaSwitchCommitParams; }
+interface MangaOriginalRequest { version: number; operationId: string; sequence?: number; phase?: 'prepared' | 'dispatching'; params: MangaSwitchCommitParams; }
 export interface MangaSwitchRecoveryItem {
   operationId: string; fact: 'unknown' | 'unsupported' | 'confirmed' | 'cleanupPending';
 }
@@ -232,11 +232,13 @@ export class MangaSwitchOperations {
       const sequence = (await this.gateway.readHead(current)) + 1;
       if (!Number.isSafeInteger(sequence) || sequence < 1 || !current()) throw new BookRequestNotDispatchedError('MANGA_SWITCH_CANCELLED');
       const operation: MangaSwitchOperationId = { operationId: `${util.generateRandomUUID()}/${sequence}`, sequence };
-      const original: MangaOriginalRequest = { version: 1, operationId: operation.operationId, sequence, params };
+      const original: MangaOriginalRequest = { version: 1, operationId: operation.operationId, sequence, params, phase: 'prepared' };
       try { await this.save(records.concat(original)); }
       catch (_) { throw new BookRequestNotDispatchedError('MANGA_SWITCH_ORIGINAL_REQUEST_UNCONFIRMED'); }
       let dispatched = false;
       try {
+        original.phase = 'dispatching';
+        await this.save(records.concat(original));
         await this.gateway.commitSaved(params, operation, current, (): void => { dispatched = true; });
       } catch (error) {
         if (!dispatched || error instanceof BookRequestNotDispatchedError || isReaderCoreTransactionPendingError(error) ||
@@ -279,27 +281,34 @@ export class MangaSwitchOperations {
   retryMangaRecovery(id: string): Promise<MangaSwitchRecoveryItem | undefined> {
     return MangaSwitchOperations.writes.enqueue(async (): Promise<MangaSwitchRecoveryItem | undefined> => {
       const records = await this.load(), original = records.find(record => record.operationId === id);
-      return original === undefined ? undefined : this.recovery(original, records.filter(record => record !== original));
+      return original === undefined ? undefined : this.recovery(original, records.filter(record => record !== original), true);
     });
   }
 
-  private async recovery(original: MangaOriginalRequest, remaining: MangaOriginalRequest[]): Promise<MangaSwitchRecoveryItem> {
+  private async recovery(original: MangaOriginalRequest, remaining: MangaOriginalRequest[], replay: boolean = false): Promise<MangaSwitchRecoveryItem> {
     const operationId = original.operationId;
     if (original.sequence === undefined) return { operationId, fact: 'unsupported' };
     try {
       await this.runtime.start();
       if (!this.runtime.supportsCoreCapability(MANGA_SWITCH_RECEIPT_CAPABILITY)) return { operationId, fact: 'unsupported' };
-      await this.settle(original, remaining);
+      await this.settle(original, remaining, replay);
       return { operationId, fact: 'confirmed' };
     } catch (error) {
       return { operationId, fact: error instanceof MangaSwitchRecoveryError && error.confirmed ? 'cleanupPending' : 'unknown' };
     }
   }
 
-  private async settle(original: MangaOriginalRequest, remaining: MangaOriginalRequest[]): Promise<void> {
+  private async settle(original: MangaOriginalRequest, remaining: MangaOriginalRequest[], replay: boolean = false): Promise<void> {
     if (original.sequence === undefined) throw new MangaSwitchRecoveryError('此漫画换源记录缺少 Core 回执标识，原记录已保留');
     const binding: MangaSwitchOperationId = { operationId: original.operationId, sequence: original.sequence };
-    const receipt = await this.gateway.readReceipt(original.params, binding, (): boolean => this.current());
+    const current = (): boolean => this.current();
+    let receipt = await this.gateway.readReceipt(original.params, binding, current);
+    if (receipt === undefined && replay && await this.gateway.readHead(current) === binding.sequence - 1) {
+      original.phase = 'dispatching';
+      await this.save(remaining.concat(original));
+      await this.gateway.commitSaved(original.params, binding, current);
+      receipt = await this.gateway.readReceipt(original.params, binding, current);
+    }
     if (receipt === undefined) throw new MangaSwitchRecoveryError('漫画换源结果尚未确认，原请求已保留');
     try { await this.save(remaining); }
     catch (_) { throw new MangaSwitchRecoveryError('漫画换源已保存，原请求尚未清理', true); }
@@ -332,7 +341,7 @@ export class MangaSwitchOperations {
 
   private valid(record: MangaOriginalRequest): boolean {
     const params = record?.params, image = params?.firstImage, target = image?.chapter;
-    return record?.version === 1 && typeof record.operationId === 'string' && record.operationId.length > 0 &&
+    return record?.version === 1 && (record.phase === undefined || record.phase === 'prepared' || record.phase === 'dispatching') && typeof record.operationId === 'string' && record.operationId.length > 0 &&
       record.operationId.length <= 128 && (record.sequence === undefined || (Number.isSafeInteger(record.sequence) &&
         record.sequence > 0 && record.operationId.endsWith(`/${record.sequence}`))) &&
       params?.acceptApproximate === true && params.targetPageOrdinal === 0 &&

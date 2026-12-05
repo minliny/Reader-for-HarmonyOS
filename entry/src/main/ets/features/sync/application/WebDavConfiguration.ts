@@ -13,6 +13,7 @@ import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode.ts';
 import {
+  archiveLegacyFileRestoreAnchor,
   clearPreferencesRestoreAnchor,
   readLegacyFileRestoreAnchor,
   readPreferencesRestoreAnchor,
@@ -271,6 +272,10 @@ export class WebDavConfiguration {
   loadLegacyFileRestoreAnchor(): Promise<WebDavRestoreJournal | undefined> {
     return this.localLane.enqueue((): Promise<WebDavRestoreJournal | undefined> =>
       readLegacyFileRestoreAnchor(this.filesDirectory()));
+  }
+
+  archiveLegacyFileRestoreAnchor(): Promise<void> {
+    return this.localLane.enqueue((): Promise<void> => archiveLegacyFileRestoreAnchor(this.filesDirectory()));
   }
 
   retireLegacyFileRestoreAnchor(): Promise<void> {

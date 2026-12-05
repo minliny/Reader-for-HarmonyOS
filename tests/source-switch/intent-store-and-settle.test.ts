@@ -211,3 +211,31 @@ test('SourceSwitchHost aborts undispatched intent cleanly, retains unknown inten
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a book B picker cannot read, replay or navigate a durable switch from book A', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-foreign-switch-'));
+  try {
+    let queries = 0;
+    const effects: unknown[] = [];
+    const runtime = { __current: true, getUIAbilityContext: () => ({ filesDir: dir }),
+      bookAcquisitions: () => ({ subscribe: () => () => undefined }) };
+    const disk = new SourceSwitchIntentStore(runtime as never, {
+      queryTransaction: async () => ({ head: undefined, transaction: undefined })
+    } as never);
+    const original = await disk.accept(makeCommitParams('old-target') as never, () => true);
+    const host = new SourceSwitchHost(runtime as never);
+    const boundary = (host as unknown as { gateway: Record<string, unknown> }).gateway;
+    Object.assign(boundary, { queryTransaction: async () => { queries++; return {}; },
+      listPendingSwitches: async () => [], resolveProbeQueryIdentity: async (q: unknown) => q,
+      loadCachedCandidates: async () => [], refreshCandidates: async () => ({ kind: 'sources', candidates: [] }) });
+    const context = { query: { sourceId: 'old-src', bookId: 'unrelated', bookName: 'B', author: '', currentChapterIndex: 0, currentChapterTitle: '' },
+      inBookshelf: true, toc: [], knownCandidates: [] };
+    host.open(context as never, { isCurrent: () => true, changed() {}, effect: e => effects.push(e) });
+    for (let i=0;i<8;i++) await new Promise(resolve => setTimeout(resolve, 2));
+    host.retry(host.current().scopeId);
+    for (let i=0;i<8;i++) await new Promise(resolve => setTimeout(resolve, 2));
+    assert.equal(queries, 0);
+    assert.deepEqual(effects, []);
+    assert.equal((await disk.load())?.operationId, original.operationId);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

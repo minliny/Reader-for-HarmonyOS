@@ -206,11 +206,16 @@ export class SourceSwitchHost {
   }
 
   open(context: SourceSwitchContext, lease: SourceSwitchLease, forceDiscovery: boolean = false): boolean {
-    const unknown = this.snapshot.write?.confirmation === 'unknown' || this.snapshot.write?.intentPending === true;
+    const sameBook = this.context !== undefined && this.sameIdentity(context.query, this.context.query);
+    const unknown = sameBook && (this.snapshot.write?.confirmation === 'unknown' || this.snapshot.write?.intentPending === true);
     if (context.query.sourceId === 'local' || this.snapshot.visible || this.snapshot.state.kind === 'switching' ||
-      this.snapshot.rollbackInFlight || (unknown && (this.context === undefined ||
-        !this.sameIdentity(context.query, this.context.query)))) return false;
+      this.snapshot.rollbackInFlight) return false;
     this.retire();
+    if (!sameBook) {
+      this.fixedIntent = undefined; this.confirmedIntent = undefined; this.recoveredTransaction = undefined;
+      this.targetSession = undefined; this.failedIdentity = undefined; this.failedCandidate = undefined;
+      this.patch({ write: undefined });
+    }
     this.context = context;
     this.lease = lease;
     if (!this.currentLease()) { this.retire(); return false; }
@@ -411,11 +416,13 @@ export class SourceSwitchHost {
         if (!admitted()) throw new Error('source switch aborted');
         const anchor = await this.loadAnchor(generation, restored);
         if (!admitted()) throw new Error('source switch aborted');
-        this.fixedIntent = await this.intents.accept(buildSourceSwitchCommitParams(identity, candidate, toc,
+        const accepted = await this.intents.accept(buildSourceSwitchCommitParams(identity, candidate, toc,
           anchor.chapterTitle, anchor.chapterIndex, Math.floor(Date.now() / 1000)), admitted);
-        if (!admitted()) throw new Error('source switch aborted');
-        outcome = await this.gateway.commitSwitch(this.fixedIntent.params, admitted, evidence);
+        if (!admitted()) { await this.intents.abortUndispatched(accepted); throw new Error('source switch aborted'); }
+        this.fixedIntent = accepted;
+        outcome = await this.gateway.commitSwitch(accepted.params, admitted, evidence);
       });
+      if (!admitted()) return;
       if (outcome === undefined) throw new Error('source switch did not produce an outcome');
       // Settle the accepted command independently of its retired UI lease.
       this.recordWrite(generation, 'commit', evidence, outcome.status === 'failed' ? this.publicFailure(outcome.error) : undefined,
@@ -457,7 +464,7 @@ export class SourceSwitchHost {
         }
       }
     } catch (error) {
-      if (evidence.confirmation() === 'undispatched' && this.fixedIntent !== undefined) {
+      if (admitted() && evidence.confirmation() === 'undispatched' && this.fixedIntent !== undefined) {
         try {
           await this.intents.abortUndispatched(this.fixedIntent);
           this.fixedIntent = undefined;
@@ -474,6 +481,7 @@ export class SourceSwitchHost {
           }
         }
       }
+      if (!admitted()) return;
       if (evidence.confirmation() !== 'undispatched') {
         this.recordWrite(generation, 'commit', evidence, this.publicFailure(error));
         await this.recoverIntent(false);
@@ -799,8 +807,9 @@ export class SourceSwitchHost {
   private async openJourney(hasUnknown: boolean, forceDiscovery: boolean): Promise<void> {
     const generation = this.generation;
     try {
-      this.fixedIntent = await this.intents.load();
+      const original = await this.intents.load();
       if (!this.admitted(generation)) return;
+      this.fixedIntent = original !== undefined && this.ownsIntent(original) ? original : undefined;
       if (this.fixedIntent !== undefined) { await this.recoverIntent(false, { pickerForceDiscovery: forceDiscovery }); return; }
       if (hasUnknown && this.snapshot.write?.action === 'rollback') { await this.reconcileRollback(false); return; }
       if (hasUnknown) { await this.reconcileUnknown(); return; }
@@ -819,8 +828,9 @@ export class SourceSwitchHost {
     let intent = this.fixedIntent;
     try {
       intent = intent ?? await this.intents.load();
-      this.fixedIntent = intent;
       if (!admitted()) return;
+      if (intent !== undefined && !this.ownsIntent(intent)) { await this.discover(false); return; }
+      this.fixedIntent = intent;
       if (intent === undefined) {
         if (this.recoveredTransaction !== undefined) await this.deliverRecovered(this.recoveredTransaction, generation);
         else await this.reconcileUnknown();
@@ -829,7 +839,7 @@ export class SourceSwitchHost {
       const fixed = intent;
       let query = await this.gateway.queryTransaction(fixed.operationId, fixed.params, admitted);
       if (!admitted()) return;
-      if (query.transaction === undefined && retryWrite) {
+      if (query.transaction === undefined && retryWrite && this.sameIdentity(this.identity(), fixed.params.from)) {
         if ((query.head?.sequence ?? 0) !== fixed.sequence - 1) {
           throw new SourceSwitchIntentRecoveryError('blocked', '换源水位已越过或不连续，缺少此标识的精确回执；记录已保留，不能分配新标识或按书架推断');
         }
@@ -891,6 +901,8 @@ export class SourceSwitchHost {
   private async deliverRecovered(transaction: SourceSwitchTransactionProjection, generation: number): Promise<void> {
     if (!this.admitted(generation)) return;
     const contextIdentity = this.identity();
+    if (!this.sameIdentity(contextIdentity, transaction.from) && !this.sameIdentity(contextIdentity, transaction.target)) return;
+    if (this.snapshot.write?.transactionId !== transaction.operationId) return;
     if (transaction.phase === 'rolledBack') {
         const history = transaction.restoredBook;
         if (history === undefined) throw new Error('换源回滚缺少精确恢复书籍');
@@ -1004,6 +1016,10 @@ export class SourceSwitchHost {
   private identity(): RemoteReadingIdentity {
     if (this.context === undefined) throw new Error('source switch has no admitted book');
     return { sourceId: this.context.query.sourceId, bookId: this.context.query.bookId };
+  }
+  private ownsIntent(intent: SourceSwitchIntent): boolean {
+    const identity = this.identity();
+    return this.sameIdentity(identity, intent.params.from) || this.sameIdentity(identity, intent.params.target);
   }
   private currentLease(): boolean {
     return this.context !== undefined && this.lease !== undefined && ReaderRuntimeOwner.isCurrent(this.runtime) &&

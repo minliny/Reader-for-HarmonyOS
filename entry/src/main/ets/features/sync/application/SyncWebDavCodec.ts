@@ -44,6 +44,11 @@ export interface WebDavErrorWithCode {
   code?: number | string;
 }
 
+export interface WebDavBookArchiveRef {
+  bookSha256: string;
+  encryptedSha256: string;
+}
+
 export interface WebDavMetaDocument {
   format?: string;
   version?: number;
@@ -53,6 +58,7 @@ export interface WebDavMetaDocument {
   packageSha256?: string;
   includeOriginals?: boolean;
   includedBooks?: string[];
+  originalArchives?: WebDavBookArchiveRef[];
   content?: string;
 }
 

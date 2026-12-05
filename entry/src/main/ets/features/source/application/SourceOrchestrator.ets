@@ -101,7 +101,8 @@ export class SourceOrchestrator {
   async prewarm(): Promise<void> {
     if (this.prewarmRead !== undefined || this.snapshot.revision > 0) return;
     this.prewarmRevision = this.owner.sourceManagementCatalogRevision();
-    const work = this.gateway.loadSources(undefined, true, (): boolean => ReaderRuntimeOwner.isCurrent(this.owner));
+    const current = (): boolean => ReaderRuntimeOwner.isCurrent(this.owner);
+    const work = this.gateway.recoverDeletedSourceCookies(current).then(() => this.gateway.loadSources(undefined, true, current));
     this.prewarmRead = work;
     try { await work; }
     catch (_) { /* Opening performs its own read when prewarming fails. */ }

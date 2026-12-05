@@ -132,31 +132,43 @@ export class SyncGateway {
 
   private async recoverRestoreJournal(observation?: SyncWriteObservation): Promise<boolean> {
     this.assertOwner();
-    const fileRecovered = await this.reconcileLegacyFileRestoreAnchor(observation);
-    this.assertOwner();
     const journal = await this.credentials.loadRestoreJournal();
     this.assertOwner();
-    if (journal === undefined) return fileRecovered;
-    const prefRecovered = await this.settleRestoreAnchor(journal, observation);
-    await this.credentials.clearRestoreJournal(journal.operationId);
-    return prefRecovered || fileRecovered;
+    let recovered = false;
+    if (journal !== undefined) {
+      recovered = await this.settleRestoreAnchor(journal, observation);
+      await this.credentials.clearRestoreJournal(journal.operationId);
+    }
+    this.assertOwner();
+    const fileAnchor = await this.credentials.loadLegacyFileRestoreAnchor();
+    if (fileAnchor === undefined) return recovered;
+    if (fileAnchor.operationId === journal?.operationId && fileAnchor.checksum === journal.checksum) {
+      await this.credentials.retireLegacyFileRestoreAnchor();
+      return recovered;
+    }
+    // Old Core receipts survive a successful Host delivery. Without an active
+    // Preferences intent the file cannot authorize applying the old settings.
+    const receipt = await this.queryRestoreReceipt(fileAnchor);
+    if (receipt.phase === 'restoreReceiptMissing') {
+      await this.abortBestEffort(fileAnchor.operationId);
+      await this.credentials.retireLegacyFileRestoreAnchor();
+    } else if (receipt.phase === 'restoreReceiptPresent') {
+      await this.credentials.archiveLegacyFileRestoreAnchor();
+    } else {
+      throw new Error('恢复记录状态无效');
+    }
+    return recovered;
   }
 
-  private async reconcileLegacyFileRestoreAnchor(observation?: SyncWriteObservation): Promise<boolean> {
-    const fileAnchor = await this.credentials.loadLegacyFileRestoreAnchor();
+  private async queryRestoreReceipt(journal: WebDavRestoreAnchor): Promise<CoreWebDavTransaction> {
     this.assertOwner();
-    if (fileAnchor === undefined) return false;
-    const prefAnchor = await this.credentials.loadRestoreJournal();
+    const queried = await this.runtimeOwner.request('sync.webdav.transaction.commit', {
+      transactionId: journal.operationId, appliedChecksum: journal.checksum, queryOnly: true,
+    });
     this.assertOwner();
-    if (prefAnchor !== undefined &&
-      prefAnchor.operationId === fileAnchor.operationId &&
-      prefAnchor.checksum === fileAnchor.checksum) {
-      await this.credentials.retireLegacyFileRestoreAnchor();
-      return false;
-    }
-    const recovered = await this.settleRestoreAnchor(fileAnchor, observation);
-    await this.credentials.retireLegacyFileRestoreAnchor();
-    return recovered;
+    const receipt = decodeWebDavTransaction(queried.data, this.hostConfiguration);
+    assertWebDavTransactionIdentity(journal.operationId, receipt.transactionId, 'WebDAV restore receipt');
+    return receipt;
   }
 
   private async settleRestoreAnchor(
@@ -166,12 +178,7 @@ export class SyncGateway {
     // A pending config blocks an actual restore, not unrelated startup/theme
     // recovery when no approved restore journal exists.
     await this.credentials.requireConfigSettled();
-    const queried = await this.runtimeOwner.request('sync.webdav.transaction.commit', {
-      transactionId: journal.operationId, appliedChecksum: journal.checksum, queryOnly: true,
-    });
-    this.assertOwner();
-    const receipt = decodeWebDavTransaction(queried.data, this.hostConfiguration);
-    assertWebDavTransactionIdentity(journal.operationId, receipt.transactionId, 'WebDAV restore receipt');
+    const receipt = await this.queryRestoreReceipt(journal);
     if (receipt.phase === 'restoreReceiptMissing') {
       // Core config and receipt are one atomic SQLite replacement. With no
       // receipt, no Host choice has been applied: discard only the intent.
@@ -194,7 +201,11 @@ export class SyncGateway {
   private async completeRestore(anchor: WebDavRestoreAnchor, host: SyncHostConfiguration | undefined,
     observation?: SyncWriteObservation): Promise<CoreWebDavTransaction> {
     this.assertOwner();
-    if (host !== undefined) await this.hostConfiguration.apply(host, anchor.operationId);
+    if (host !== undefined && !anchor.hostDelivered) {
+      await this.hostConfiguration.apply(host, anchor.operationId);
+      this.assertOwner();
+      await this.credentials.saveRestoreJournal({ operationId: anchor.operationId, checksum: anchor.checksum, hostDelivered: true });
+    }
     if (observation !== undefined) observation.hostApplied = true;
     this.assertOwner();
     const event = await this.runtimeOwner.request('sync.webdav.transaction.commit', {

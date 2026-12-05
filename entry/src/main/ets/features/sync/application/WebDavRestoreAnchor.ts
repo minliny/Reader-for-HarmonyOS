@@ -10,6 +10,7 @@ const LEGACY_RESTORE_ANCHOR_FILE = 'reader-webdav-restore-anchor-v1.json';
 export interface WebDavRestoreAnchor {
   operationId: string;
   checksum: string;
+  hostDelivered?: boolean;
 }
 
 interface RestoreAnchorStore {
@@ -34,7 +35,10 @@ function decode(raw: unknown): WebDavRestoreAnchor | undefined {
   const record = JSON.parse(raw) as VersionedRestoreAnchor;
   if (record?.version !== 1) throw new Error('恢复记录无效');
   validate(record);
-  return { operationId: record.operationId, checksum: record.checksum };
+  if (record.hostDelivered !== undefined && record.hostDelivered !== true) throw new Error('恢复记录无效');
+  const anchor: WebDavRestoreAnchor = { operationId: record.operationId, checksum: record.checksum };
+  if (record.hostDelivered) anchor.hostDelivered = true;
+  return anchor;
 }
 
 async function update(store: RestoreAnchorStore, value: string | undefined, onFlushError?: () => void): Promise<void> {
@@ -68,8 +72,10 @@ export async function writePreferencesRestoreAnchor(store: RestoreAnchorStore, a
   if (prior !== undefined && (prior.operationId !== anchor.operationId || prior.checksum !== anchor.checksum)) {
     throw new Error('上一次恢复尚未完成');
   }
+  if (anchor.hostDelivered && prior === undefined) throw new Error('恢复记录已被替换');
   // Older builds require this fixed marker for the same two-field identity.
   const wire: VersionedRestoreAnchor = { version: 1, operationId: anchor.operationId, checksum: anchor.checksum };
+  if (prior?.hostDelivered || anchor.hostDelivered) wire.hostDelivered = true;
   await update(store, JSON.stringify(wire), onFlushError);
 }
 
@@ -102,9 +108,14 @@ export async function readLegacyFileRestoreAnchor(filesDir: string): Promise<Web
   if (raw === undefined) return undefined;
   try { return decode(raw); } catch (error) {
     hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt file anchor: %{public}s', errorMessageOf(error));
-    try { await fileIo.rename(path, `${path}.corrupt.${Date.now()}`); } catch (_) { await blankFile(path); }
+    await fileIo.rename(path, `${path}.corrupt.${Date.now()}`);
     return undefined;
   }
+}
+
+export async function archiveLegacyFileRestoreAnchor(filesDir: string): Promise<void> {
+  const path = legacyPath(filesDir);
+  await fileIo.rename(path, `${path}.retired.${Date.now()}`);
 }
 
 export async function retireLegacyFileRestoreAnchor(filesDir: string): Promise<void> {

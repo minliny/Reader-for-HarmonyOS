@@ -251,9 +251,13 @@ export class SharedDownloadPresentation {
       if (!this.isCurrent(identity)) return;
       try {
         const available = selected ?? (action === 'download' && row.ready ? row.chapters.filter(chapter => chapter.navigable) : undefined);
+        const mangaDelete = action === 'delete' && row.kind === 'manga';
+        const expected = mangaDelete ? (available ?? row.chapters.filter(chapter => chapter.navigable)) : available;
         await coordinator.operate(action, { book: row.book, chapterIndexes: available?.map(chapter => chapter.index),
-          expectedChapters: available?.map((chapter: DownloadChapter): SharedDownloadExpectedChapter =>
-            ({ chapterIndex: chapter.index, chapterId: chapter.chapterId })) });
+          expectedChapters: expected?.map((chapter: DownloadChapter): SharedDownloadExpectedChapter => ({
+            chapterIndex: chapter.index, chapterId: chapter.chapterId,
+            manifestVersion: mangaDelete ? chapter.manifestVersion ?? null : undefined,
+          })) });
         accepted += 1;
         if (action !== 'download') await this.refreshBook(identity, row.book);
       } catch (error) {
