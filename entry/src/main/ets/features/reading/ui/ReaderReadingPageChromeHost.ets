@@ -69,7 +69,11 @@ export class ReaderReadingPresentationHost {
   private lastReadyPage: PhysicalReadingPage | undefined = undefined;
   private lastReadySelection: number = -1;
 
-  constructor(private readonly host: ReaderReadingSessionInput) {}
+  private readonly host: ReaderReadingSessionInput;
+
+  constructor(host: ReaderReadingSessionInput) {
+    this.host = host;
+  }
 
   captureRetained(): ReaderRetainedChapterFrame | undefined {
     const measured = this.host.measuredPage();

@@ -30,11 +30,12 @@ import type {
 import type { ReaderReadingPresentationHost } from './ReaderReadingPageChromeHost';
 import type { ReaderReadingMeasurementAdmissionHost } from './ReaderReadingMeasurementAdmissionHost';
 import { type ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
-import type { UIContext } from '@ohos.arkui.UIContext';
 import { ParagraphRange } from '../application/ReadingMeasurementFacts';
 import { ReaderPhysicalPaginationOwner, type ReaderMeasuredImageGeometry, type ReaderMeasuredParagraphResult } from './ReaderPhysicalPaginationOwner';
 import { ReaderNativeParagraphResources } from './ReaderNativeParagraph';
-import { ReaderReadingMeasurementNative, type MeasurementParagraph } from './ReaderReadingMeasurementNative';
+import {
+  ReaderReadingMeasurementNative, type MeasurementParagraph, type ReaderReadingMeasurementSurface,
+} from './ReaderReadingMeasurementNative';
 import { ReaderMeasurementRun, type ReaderUnicodeMeasurement } from '../application/ReaderMeasurementRun';
 import { ReadingMeasurementCoordinator, type ReadingMeasurementContent, type ReadingMeasurementDocument } from '../application/ReadingMeasurementCoordinator';
 import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../application/ReadingPaginationIndex';
@@ -42,9 +43,8 @@ import { collectReadingParagraphUtf16Ranges, readingParagraphBoundaryMode } from
 import { lastMeasurableParagraphScalar, projectRetainedReadingParagraphWindow, type ReadingChapterMeasurementProjection, type ReadingMeasurementStart } from '../application/ReadingChapterMeasurementPreparation';
 import { copyReaderAppearanceSnapshot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { readerAppearanceLineHeight } from './ReaderAppearanceRenderStyle';
-import { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 
-export interface ReaderMeasureView {
+export interface ReaderMeasureView extends ReaderReadingMeasurementSurface {
   readonly lifecycle: () => number;
   readonly sourceId: () => string;
   readonly bookId: () => string;
@@ -53,10 +53,7 @@ export interface ReaderMeasureView {
   readonly selectionActive: (lifecycle: number, selection: number) => boolean;
   readonly selectionCurrent: (selection: number) => boolean;
   readonly epoch: () => number;
-  readonly layout: () => ReaderReadingLayoutSnapshot;
   readonly hasMeasuredViewport: () => boolean;
-  readonly context: () => UIContext;
-  readonly appearance: () => ReaderAppearanceSnapshot;
   readonly continuous: () => boolean;
   readonly phase: () => ReadingPhase;
   readonly visibleFragments: () => ReadingSurfacePageFragment[];

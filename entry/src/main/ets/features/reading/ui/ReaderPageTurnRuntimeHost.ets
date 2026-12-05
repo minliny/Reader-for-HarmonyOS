@@ -592,14 +592,28 @@ export class ReaderPageTurnPreparationHost {
   private candidate: ReaderPageTurnPreparation | undefined = undefined;
   private revision: number = 0;
 
+  private readonly turn: ReaderPageTurnRuntimeHost;
+  private readonly scene: ReaderPageTurnRuntimeScene;
+  private readonly document: ReaderPageTurnRuntimeDocument;
+  private readonly render: ReaderPageTurnRuntimeRender;
+  private readonly effects: ReaderPageTurnRuntimeEffects;
+  private readonly chapters: ReadingChapterWindow;
+
   constructor(
-    private readonly turn: ReaderPageTurnRuntimeHost,
-    private readonly scene: ReaderPageTurnRuntimeScene,
-    private readonly document: ReaderPageTurnRuntimeDocument,
-    private readonly render: ReaderPageTurnRuntimeRender,
-    private readonly effects: ReaderPageTurnRuntimeEffects,
-    private readonly chapters: ReadingChapterWindow,
-  ) {}
+    turn: ReaderPageTurnRuntimeHost,
+    scene: ReaderPageTurnRuntimeScene,
+    document: ReaderPageTurnRuntimeDocument,
+    render: ReaderPageTurnRuntimeRender,
+    effects: ReaderPageTurnRuntimeEffects,
+    chapters: ReadingChapterWindow,
+  ) {
+    this.turn = turn;
+    this.scene = scene;
+    this.document = document;
+    this.render = render;
+    this.effects = effects;
+    this.chapters = chapters;
+  }
 
   private get texture(): ReaderPageTurnNativeHost { return this.turn.presentation.texture; }
 
@@ -801,13 +815,24 @@ export class ReaderPageTurnInputHost implements ReaderPageTurnInputHostPort {
   private startedSerial: number = 0;
   private frozenCapsule: ReaderSessionCapsuleSnapshot | undefined = undefined;
 
+  private readonly turn: ReaderPageTurnRuntimeHost;
+  private readonly scene: ReaderPageTurnRuntimeScene;
+  private readonly render: ReaderPageTurnRuntimeRender;
+  private readonly document: ReaderPageTurnRuntimeDocument;
+  private readonly effects: ReaderPageTurnRuntimeEffects;
+
   constructor(
-    private readonly turn: ReaderPageTurnRuntimeHost,
-    private readonly scene: ReaderPageTurnRuntimeScene,
-    private readonly render: ReaderPageTurnRuntimeRender,
-    private readonly document: ReaderPageTurnRuntimeDocument,
-    private readonly effects: ReaderPageTurnRuntimeEffects,
+    turn: ReaderPageTurnRuntimeHost,
+    scene: ReaderPageTurnRuntimeScene,
+    render: ReaderPageTurnRuntimeRender,
+    document: ReaderPageTurnRuntimeDocument,
+    effects: ReaderPageTurnRuntimeEffects,
   ) {
+    this.turn = turn;
+    this.scene = scene;
+    this.render = render;
+    this.document = document;
+    this.effects = effects;
     this.gestureRenderer = {
       simulation: (): boolean => this.turn.usesBookTurnSimulation(),
       slide: (): boolean => this.requiresPreparedPage() && !this.turn.usesNoAnimationPageTurnRuntime(),
@@ -1337,15 +1362,30 @@ export class ReaderPageTurnSettlementHost {
   private nativeSlideToken: number = 0;
   private nativeSlideTimer: number = -1;
 
+  private readonly turn: ReaderPageTurnRuntimeHost;
+  private readonly scene: ReaderPageTurnRuntimeScene;
+  private readonly document: ReaderPageTurnRuntimeDocument;
+  private readonly render: ReaderPageTurnRuntimeRender;
+  private readonly progress: ReaderPageTurnRuntimeProgress;
+  private readonly effects: ReaderPageTurnRuntimeEffects;
+  private readonly deferred: ReaderPageTurnDeferredEffects;
+
   constructor(
-    private readonly turn: ReaderPageTurnRuntimeHost,
-    private readonly scene: ReaderPageTurnRuntimeScene,
-    private readonly document: ReaderPageTurnRuntimeDocument,
-    private readonly render: ReaderPageTurnRuntimeRender,
-    private readonly progress: ReaderPageTurnRuntimeProgress,
-    private readonly effects: ReaderPageTurnRuntimeEffects,
-    private readonly deferred: ReaderPageTurnDeferredEffects,
+    turn: ReaderPageTurnRuntimeHost,
+    scene: ReaderPageTurnRuntimeScene,
+    document: ReaderPageTurnRuntimeDocument,
+    render: ReaderPageTurnRuntimeRender,
+    progress: ReaderPageTurnRuntimeProgress,
+    effects: ReaderPageTurnRuntimeEffects,
+    deferred: ReaderPageTurnDeferredEffects,
   ) {
+    this.turn = turn;
+    this.scene = scene;
+    this.document = document;
+    this.render = render;
+    this.progress = progress;
+    this.effects = effects;
+    this.deferred = deferred;
     this.prepared = new ReaderPreparedPageSettlement<PreparedReaderPageTurn>({
       current: (prepared: PreparedReaderPageTurn, lifecycle: number, generation: number): boolean =>
         this.commitCurrent(prepared, lifecycle, generation),
