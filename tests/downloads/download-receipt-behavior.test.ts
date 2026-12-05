@@ -513,3 +513,88 @@ test('delete confirmation binds an exact source, chapter index, URL and manifest
   assert.notEqual(downloadDeleteIdentity([new DownloadBookView({ ...book, sourceId: 'two' })], view.chapters), original);
   assert.notEqual(downloadDeleteIdentity([view], undefined), original);
 });
+
+function mangaDownloadDeletionFixture() {
+  const owner = { sourceId: book.sourceId, bookId: book.bookId, chapterId: 'https://example.test/0' };
+  const deleted: string[] = [], calls: string[] = [];
+  const physical = new Set(['exact-v1', 'retained-v0']);
+  let version = 'exact-v1';
+  let protectedVersion: string | undefined;
+  let afterInventory: (() => void) | undefined;
+  const runtime = {
+    supportsCoreCapability: (cap: string) => cap === 'manga.offline.v1',
+    listMangaDownloadChapters: async () => [owner],
+    listMangaDownloadVersions: async () => {
+      const inventory = ['exact-v1'];
+      afterInventory?.();
+      return inventory;
+    },
+    deleteMangaDownload: async (actual: typeof owner, requestedVersion: string) => {
+      assert.deepEqual(actual, owner);
+      deleted.push(requestedVersion);
+      return requestedVersion === protectedVersion ? false : physical.delete(requestedVersion);
+    },
+    async request(method: string, params: Payload) {
+      calls.push(method);
+      if (method === 'cache.book.detail' || method === 'cache.book.status') return { data: {
+        sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true,
+        book: { title: book.title, author: book.author, contentKind: 'manga' },
+        chapters: [{ chapterIndex: 0, title: 'Ch 0', url: owner.chapterId,
+          state: 'completed', navigable: true, cachedBytes: 10, mangaManifestVersion: version }],
+      } };
+      if (method === 'manga.retention.list') return { data: { retentions: [{ chapter: owner, manifestVersion: 'retained-v0', retainedAt: 1 }] } };
+      if (method === 'manga.retention.set') {
+        assert.deepEqual(params.chapter, owner);
+        assert.equal(params.retain, false);
+        return { data: { retention: null } };
+      }
+      if (method === query) return { data: { head: null, receipt: null, canResumeOriginal: false } };
+      throw new Error('unexpected operation ' + method);
+    },
+  };
+  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  const target = {
+    book: { ...book, contentKind: 'manga' as const },
+    chapterIndexes: [0],
+    expectedChapters: [{ chapterIndex: 0, chapterId: owner.chapterId, manifestVersion: 'exact-v1' }],
+  };
+  return {
+    coordinator, target, deleted, calls, physical,
+    protect: (edition: string): void => { protectedVersion = edition; },
+    replaceManifest: (): void => { version = 'replacement-v2'; },
+    changeDuringInventory: (): void => { afterInventory = () => { version = 'replacement-v2'; }; },
+  };
+}
+
+test('download management releases manga retention and deletes only owned manifest editions', async () => {
+  const { coordinator, target, deleted, calls, physical } = mangaDownloadDeletionFixture();
+  try {
+    await coordinator.operate('delete', target);
+    assert.deepEqual(deleted, ['exact-v1', 'retained-v0']);
+    assert.deepEqual([...physical], []);
+    assert.equal(calls.includes('cache.clear'), false);
+  } finally { await coordinator.close(); }
+});
+
+test('download management rejects manga revision changes before retention release and deletion', async () => {
+  for (const duringInventory of [false, true]) {
+    const fixture = mangaDownloadDeletionFixture();
+    if (duringInventory) fixture.changeDuringInventory();
+    else fixture.replaceManifest();
+    try {
+      await assert.rejects(fixture.coordinator.operate('delete', fixture.target), /下载版本已变化/);
+      assert.deepEqual(fixture.deleted, []);
+      assert.equal(fixture.calls.includes('manga.retention.set'), false);
+    } finally { await fixture.coordinator.close(); }
+  }
+});
+
+test('download management leaves a protected manga edition on disk and returns a visible failure', async () => {
+  const fixture = mangaDownloadDeletionFixture();
+  fixture.protect('exact-v1');
+  try {
+    await assert.rejects(fixture.coordinator.operate('delete', fixture.target), /受保护的漫画下载已保留/);
+    assert.deepEqual([...fixture.physical], ['exact-v1']);
+    assert.equal(fixture.calls.includes('cache.clear'), false);
+  } finally { await fixture.coordinator.close(); }
+});

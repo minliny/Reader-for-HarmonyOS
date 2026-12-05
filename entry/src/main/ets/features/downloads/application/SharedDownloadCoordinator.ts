@@ -1,4 +1,5 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
+import { MangaDownloadActionsGateway } from '../../../app/services/MangaDownloadService';
 import { CacheClearOperationIntentStore } from '../../../app/services/ReadingOperationIntents';
 import { ReadingOfflineGateway } from '../../../app/services/ReadingOfflineService';
 import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
@@ -65,6 +66,7 @@ export interface SharedDownloadCoordinatorSnapshot { books: ShelfBook[]; jobs: S
 export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort {
   private readonly core: DownloadCore;
   private readonly offline: ReadingOfflineGateway;
+  private readonly manga: MangaDownloadActionsGateway;
   private readonly work: Map<string, Work> = new Map();
   private readonly listeners: Set<(state: SharedDownloadCoordinatorSnapshot) => void> = new Set();
   private readonly mutations: Map<string, Promise<void>> = new Map();
@@ -85,6 +87,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     this.ownsRuntime = ownsRuntime;
     this.shelf = shelf;
     this.core = new DownloadCore(runtime);
+    this.manga = new MangaDownloadActionsGateway(runtime);
     this.offline = new ReadingOfflineGateway(runtime, new CacheClearOperationIntentStore(runtime, ownsRuntime),
       true, (method, params, options) => {
         if (params === undefined) return Promise.reject(new Error('下载请求缺少身份'));
@@ -277,6 +280,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       const selected = this.selected(session, destination);
       if (action !== 'delete' && selected.length === 0) throw new SharedDownloadAdmissionError('没有可操作的章节');
       const selectedSet = new Set(selected);
+      const expectedManga = action === 'delete' && session.contentKind === 'manga' ? target.expectedChapters : undefined;
       const queueAction: DownloadControl = action === 'delete' ? 'cancel' : action;
       let withdrawing = false;
       if (item !== undefined) {
@@ -288,10 +292,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         }
       }
       try {
-        if (withdrawing) await this.controlSelected(book, session, selectedSet, queueAction);
+        if (withdrawing) await this.controlSelected(book, session, selectedSet, queueAction, expectedManga);
         if (item?.busy !== undefined) await item.busy;
         this.assertCurrent();
-        await this.controlSelected(book, session, selectedSet, queueAction);
+        await this.controlSelected(book, session, selectedSet, queueAction, expectedManga);
         if (withdrawing && session.contentKind !== 'manga') await this.recover(book, (): boolean => this.current());
         if (action === 'resume') {
           if (item !== undefined) {
@@ -327,10 +331,17 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         }
         if (action === 'delete') {
           try {
-            if (target.chapterIndexes === undefined) await this.offline.clearBook(session, (): boolean => this.current());
-            else for (const index of selected) await this.offline.clearChapter(session, index, (): boolean => this.current());
-            await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId,
-              target.chapterIndexes === undefined ? undefined : selected);
+            const current = (): boolean => this.current();
+            if (session.contentKind === 'manga') {
+              const result = await this.manga.deleteSelectedDownloads(session,
+                target.chapterIndexes === undefined ? undefined : selected, target.expectedChapters, current);
+              if (result.protectedVersions > 0) throw new SharedDownloadAdmissionError('受保护的漫画下载已保留');
+            } else {
+              if (target.chapterIndexes === undefined) await this.offline.clearBook(session, current);
+              else for (const index of selected) await this.offline.clearChapter(session, index, current);
+              await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId,
+                target.chapterIndexes === undefined ? undefined : selected);
+            }
           } catch (error) {
             if (item !== undefined) this.publish(item);
             throw error;
@@ -361,8 +372,18 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private async controlSelected(book: ShelfBook, session: RemoteReadingSession,
-    selected: Set<number>, action: DownloadControl): Promise<void> {
+    selected: Set<number>, action: DownloadControl, expected?: SharedDownloadExpectedChapter[]): Promise<void> {
     const status = await this.core.status(book, (): boolean => this.current());
+    if (expected !== undefined) {
+      const byIndex = new Map(status.chapters.map(row => [row.index, row]));
+      for (const proof of expected) {
+        const row = byIndex.get(proof.chapterIndex);
+        if (row?.url !== proof.chapterId ||
+          (proof.manifestVersion !== undefined && proof.manifestVersion !== (row?.mangaManifestVersion ?? null))) {
+          throw new SharedDownloadAdmissionError('漫画目录或下载版本已变化，请重新选择章节');
+        }
+      }
+    }
     const catalog = new Map(session.entries.map(row => [row.index, row.url]));
     for (const chapter of status.chapters) {
       const eligible = action === 'resume'
@@ -490,8 +511,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private verifyChapters(session: RemoteReadingSession, indexes?: number[], expected?: SharedDownloadExpectedChapter[]): void {
     if (expected === undefined) return;
     const selected = this.selected(session, indexes);
-    if (expected.length !== selected.length || selected.some(index => !expected.some(proof => proof.chapterIndex === index &&
-      session.entries.some(entry => entry.index === index && entry.url === proof.chapterId))))
+    const proofs = new Map(expected.map(row => [row.chapterIndex, row.chapterId]));
+    const catalog = new Map(session.entries.map(row => [row.index, row.url]));
+    if (expected.length !== selected.length || proofs.size !== selected.length ||
+      selected.some(index => proofs.get(index) !== catalog.get(index)))
       throw new SharedDownloadAdmissionError('目录已变化，请重新选择章节');
   }
 

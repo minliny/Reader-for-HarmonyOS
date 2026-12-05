@@ -221,7 +221,12 @@ export interface RemoteReadingEntryInput {
 }
 
 export type ReadingDownloadAction = 'download' | 'pause' | 'resume' | 'cancel' | 'delete';
-export interface ReadingDownloadExpectedChapter { chapterIndex: number; chapterId: string; }
+export interface ReadingDownloadExpectedChapter {
+  chapterIndex: number;
+  chapterId: string;
+  /** Null confirms that the displayed catalog had no manga manifest. */
+  manifestVersion?: string | null;
+}
 export interface ReadingDownloadTarget {
   book: ShelfBook;
   chapterIndexes?: number[];

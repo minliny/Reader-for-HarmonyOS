@@ -9,6 +9,7 @@ export type MangaDownloadChapterState = 'missing' | 'queued' | 'paused' | 'inPro
 export interface MangaDownloadChapterStatus {
   chapterIndex: number;
   chapter: MangaChapterIdentity;
+  manifestVersion?: string;
   state: MangaDownloadChapterState;
   attempts: number;
   maxAttempts: number;
