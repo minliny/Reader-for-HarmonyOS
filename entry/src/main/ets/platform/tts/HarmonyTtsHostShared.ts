@@ -45,6 +45,10 @@ export function createHarmonyTtsAudioSessionCallbacks(
       handleHarmonyTtsAudioStateHint(event.stateChangeHint, emit);
     },
     outputDeviceChanged: (event: audio.CurrentOutputDeviceChangedEvent): void => {
+      if (typeof canIUse === 'function' && !canIUse('SystemCapability.Multimedia.Audio.Core')) {
+        emit({ type: 'deviceChange', action: 'continue' });
+        return;
+      }
       const action = event.recommendedAction ===
         audio.OutputDeviceChangeRecommendedAction.DEVICE_CHANGE_RECOMMEND_TO_STOP ? 'stop' : 'continue';
       emit({ type: 'deviceChange', action });
@@ -56,6 +60,7 @@ export function handleHarmonyTtsAudioStateHint(
   hint: audio.AudioSessionStateChangeHint,
   emit: (event: ReaderTtsHostEvent) => void,
 ): void {
+  if (typeof canIUse === 'function' && !canIUse('SystemCapability.Multimedia.Audio.Core')) return;
   if (hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_RESUME) {
     emit({ type: 'interruption', action: 'resume' });
   } else if (hint === audio.AudioSessionStateChangeHint.AUDIO_SESSION_STATE_CHANGE_HINT_PAUSE) {

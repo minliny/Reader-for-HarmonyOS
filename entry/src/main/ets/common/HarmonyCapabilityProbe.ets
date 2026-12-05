@@ -15,7 +15,9 @@ export function readerHarmonyApi24(): boolean {
 
 function nativeNavigationMaterial(api26: boolean): ReaderNativeNavigationMaterial {
   const supported = hdsMaterial.getSystemMaterialTypes();
-  if (api26 && supported.includes(hdsMaterial.MaterialType.IMMERSIVE)) return 'immersive';
+  if (deviceInfo.distributionOSApiVersion >= 260000 && deviceInfo.apiAvailable('26.0.0')) {
+    if (api26 && supported.includes(hdsMaterial.MaterialType.IMMERSIVE)) return 'immersive';
+  }
   return supported.some(type => type !== hdsMaterial.MaterialType.NONE) ? 'adaptive' : 'unavailable';
 }
 
@@ -48,7 +50,12 @@ export function readerHarmonyCapabilities(): ReaderHarmonyCapabilities {
         canIUse('SystemCapability.UIDesign.HDSComponent.Core'),
       material: nativeNavigationMaterial,
       grip: (): boolean => canIUse('SystemCapability.MultimodalAwareness.Motion'),
-      surfaceMaterial: (): boolean => uiMaterial.isImmersiveMaterialSupported(),
+      surfaceMaterial: (): boolean => {
+        if (deviceInfo.distributionOSApiVersion >= 260000 && deviceInfo.apiAvailable('26.0.0')) {
+          return uiMaterial.isImmersiveMaterialSupported();
+        }
+        return false;
+      },
       materialLevel: nativeMaterialLevel,
     });
   }

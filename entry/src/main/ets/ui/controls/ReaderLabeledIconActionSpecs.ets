@@ -1,10 +1,8 @@
 import { TOK_SPACE_CONTROL_INLINE, TOK_SPACE_ROW_BLOCK } from '../foundation/ReaderTokens';
-import { SOURCE_FOOTER_ACTION_HEIGHT } from '../foundation/ReaderLayoutTokens';
 import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
-import { ReaderTextStyle, ReaderInheritedTextStyle, TYPE_FORM_LABEL_ACTION,
-  TYPE_DISCOVER_FILTER_LABEL, TYPE_APP_COMPACT_PRIMARY_ACTION } from '../foundation/ReaderTypography';
+import { ReaderTextStyle, ReaderInheritedTextStyle, TYPE_DISCOVER_FILTER_LABEL } from '../foundation/ReaderTypography';
 
-export type ReaderLabeledIconActionSpecId = 'source-management-add' | 'discover-apply' | 'detail-directory';
+export type ReaderLabeledIconActionSpecId = 'discover-apply';
 export interface ReaderLabeledIconActionSpec {
   text: ReaderTextStyle | ReaderInheritedTextStyle;
   textRole: ReaderAppColorRole;
@@ -31,40 +29,17 @@ export interface ReaderLabeledIconActionSpec {
   disabledIconOpacity?: number;
   naturalHeight?: boolean;
 }
-const SOURCE_ADD: ReaderLabeledIconActionSpec = {
-  labelMarginLeft: undefined, leftPaddingOnly: false, gradientStart: undefined, gradientEnd: undefined, text: TYPE_FORM_LABEL_ACTION, textRole: 'TOK_ON_PRIMARY',
-  dangerRole: undefined, surfaceRole: 'TOK_PRIMARY_DARK', borderRole: undefined,
-  divided: false, iconSize: 16, rowHeight: SOURCE_FOOTER_ACTION_HEIGHT, gap: 8, surfaceOnHit: true, rowWidth: undefined, horizontalPadding: undefined,
-  radius: 999, centerRow: false, outerHit: true, equalLayout: true, responseOffset: undefined,
+const DISCOVER_APPLY: ReaderLabeledIconActionSpec = {
+  labelMarginLeft: TOK_SPACE_ROW_BLOCK, leftPaddingOnly: true,
+  gradientStart: 'app.action.applyGradientStart', gradientEnd: 'app.action.applyGradientEnd',
+  text: TYPE_DISCOVER_FILTER_LABEL, textRole: 'TOK_ON_PRIMARY',
+  dangerRole: undefined, surfaceRole: undefined, borderRole: 'app.action.applyBorder',
+  divided: false, iconSize: 14, rowHeight: 34, gap: 0, surfaceOnHit: false, rowWidth: 69.097,
+  horizontalPadding: TOK_SPACE_CONTROL_INLINE,
+  radius: 8, centerRow: false, outerHit: false, equalLayout: false, responseOffset: undefined,
+  naturalHeight: true,
 };
-function copyReaderLabeledIconActionSpec(): ReaderLabeledIconActionSpec {
-  return { labelMarginLeft: SOURCE_ADD.labelMarginLeft, leftPaddingOnly: SOURCE_ADD.leftPaddingOnly, gradientStart: SOURCE_ADD.gradientStart, gradientEnd: SOURCE_ADD.gradientEnd, text: SOURCE_ADD.text, textRole: SOURCE_ADD.textRole, dangerRole: SOURCE_ADD.dangerRole,
-    surfaceRole: SOURCE_ADD.surfaceRole, borderRole: SOURCE_ADD.borderRole, divided: SOURCE_ADD.divided,
-    iconSize: SOURCE_ADD.iconSize, rowHeight: SOURCE_ADD.rowHeight, gap: SOURCE_ADD.gap, surfaceOnHit: SOURCE_ADD.surfaceOnHit, rowWidth: SOURCE_ADD.rowWidth,
-    horizontalPadding: SOURCE_ADD.horizontalPadding, radius: SOURCE_ADD.radius, centerRow: SOURCE_ADD.centerRow,
-    outerHit: SOURCE_ADD.outerHit, equalLayout: SOURCE_ADD.equalLayout, responseOffset: SOURCE_ADD.responseOffset };
-}
-const DISCOVER_APPLY: ReaderLabeledIconActionSpec = copyReaderLabeledIconActionSpec();
-DISCOVER_APPLY.divided = false; DISCOVER_APPLY.surfaceOnHit = false; DISCOVER_APPLY.equalLayout = false;
-DISCOVER_APPLY.iconSize = 14; DISCOVER_APPLY.dangerRole = undefined;
-DISCOVER_APPLY.text = TYPE_DISCOVER_FILTER_LABEL; DISCOVER_APPLY.textRole = 'TOK_ON_PRIMARY';
-DISCOVER_APPLY.rowHeight = 34; DISCOVER_APPLY.rowWidth = 69.097;
-DISCOVER_APPLY.gap = 0; DISCOVER_APPLY.labelMarginLeft = TOK_SPACE_ROW_BLOCK; DISCOVER_APPLY.horizontalPadding = TOK_SPACE_CONTROL_INLINE; DISCOVER_APPLY.leftPaddingOnly = true;
-DISCOVER_APPLY.radius = 8; DISCOVER_APPLY.outerHit = false; DISCOVER_APPLY.surfaceRole = undefined;
-DISCOVER_APPLY.borderRole = 'app.action.applyBorder';
-DISCOVER_APPLY.gradientStart = 'app.action.applyGradientStart';
-DISCOVER_APPLY.gradientEnd = 'app.action.applyGradientEnd';
-const DETAIL_DIRECTORY: ReaderLabeledIconActionSpec = copyReaderLabeledIconActionSpec();
-DETAIL_DIRECTORY.divided = false; DETAIL_DIRECTORY.surfaceOnHit = false; DETAIL_DIRECTORY.equalLayout = false;
-DETAIL_DIRECTORY.iconSize = 14; DETAIL_DIRECTORY.dangerRole = undefined;
-DETAIL_DIRECTORY.text = TYPE_APP_COMPACT_PRIMARY_ACTION; DETAIL_DIRECTORY.textRole = 'TOK_PRIMARY_TEXT';
-DETAIL_DIRECTORY.surfaceRole = 'app.surface.chapterSection'; DETAIL_DIRECTORY.borderRole = 'TOK_BORDER';
-DETAIL_DIRECTORY.gap = 6;
-DETAIL_DIRECTORY.naturalHeight = true; DETAIL_DIRECTORY.rowWidth = undefined; DETAIL_DIRECTORY.rowHeight = 30; DETAIL_DIRECTORY.horizontalPadding = 11;
-DETAIL_DIRECTORY.pressFeedback = false; DETAIL_DIRECTORY.disabledIconOpacity = 1;
-DISCOVER_APPLY.naturalHeight = true;
 const SPECS: Record<ReaderLabeledIconActionSpecId, ReaderLabeledIconActionSpec> = {
-  'discover-apply': DISCOVER_APPLY, 'source-management-add': SOURCE_ADD,
-  'detail-directory': DETAIL_DIRECTORY,
+  'discover-apply': DISCOVER_APPLY,
 };
 export function resolveReaderLabeledIconActionSpec(id: ReaderLabeledIconActionSpecId): ReaderLabeledIconActionSpec { return SPECS[id]; }

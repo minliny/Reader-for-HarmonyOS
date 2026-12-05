@@ -23,7 +23,7 @@ import {
   type BookshelfReadableAdmissionEffect,
   type BookshelfReadableAdmissionSnapshot,
 } from '../application/BookshelfFlowGateway';
-import { readerPageInitialHeaderHeight } from '../../../ui/foundation/ReaderHeaderSpecs';
+import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { bookshelfSourceDisplayName, type BookshelfNamedSource, type BookshelfSourceNameCandidate } from '../../../common/BookshelfSourceNameProjection';
 import { ShelfBookPresentation } from './ShelfBookPresentation';
 import type { BookshelfFileDrop } from '../application/LocalBookImportGateway';
@@ -234,7 +234,7 @@ export class BookshelfReadPresentation {
   catalogSnapshot: BookshelfCatalogSnapshot = { generation: 0, manualRunning: false, automaticRunning: false,
     done: 0, total: 0, readbackFailed: false };
   anchorKey: string = '';
-  headerBottom: number = readerPageInitialHeaderHeight('bookshelf');
+  headerBottom: number = APP_FLOATING_HEADER_BAR_HEIGHT + APP_FLOATING_HEADER_TOP_GAP;
   headerScrolled: boolean = false;
   scrollTopToken: number = 0;
   private attached: BookshelfProjectionScene | undefined;

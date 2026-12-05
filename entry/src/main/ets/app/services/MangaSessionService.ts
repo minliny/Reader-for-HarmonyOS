@@ -1,4 +1,5 @@
 export {
+  MangaChapterPreparationCoordinator,
   MangaSessionGateway as MangaSessionClient,
   type MangaMaterializationToken,
 } from '../../features/manga/application/MangaSession';

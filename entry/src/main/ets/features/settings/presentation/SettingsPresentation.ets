@@ -6,7 +6,7 @@ import { ReaderSmartGesturePreferences } from '../../../app/ReaderSmartGesturePr
 import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { ReaderSettingsStore } from '../../../app/services/ReaderSettingsService';
 import { ReaderTtsPreferencesGateway } from '../../../app/services/ReaderTtsPreferencesService';
-import { BookshelfViewModeHost } from '../../../app/services/BookshelfViewModeHost';
+import { BookshelfViewModeHost } from '../../../app/services/BookshelfFlowService';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitReadbackSummary } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt } from '../../../app/ReaderPersistedReceiptProjection';

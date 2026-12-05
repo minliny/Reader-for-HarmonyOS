@@ -348,6 +348,9 @@ export async function selectRecoveryDocument(context: common.UIAbilityContext, s
   if (readerVmJourneyDocumentsEnabled()) {
     return readerVmJourneyRecoveryDocument(context.cacheDir, save);
   }
+  if (typeof canIUse === 'function' && !canIUse('SystemCapability.FileManagement.UserFileService')) {
+    return undefined;
+  }
   const activity = ReaderDocumentPickerActivity.begin();
   try {
     const document = new picker.DocumentViewPicker(context);

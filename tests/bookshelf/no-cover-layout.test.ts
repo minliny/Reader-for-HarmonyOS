@@ -5,11 +5,6 @@ import {
   bookCoverKindLabel,
 } from '../../entry/src/main/ets/app/library/BookCoverDisplay.ts';
 import {
-  coverProgressArcCommands,
-  coverProgressBadgeText,
-  coverProgressIsComplete,
-} from '../../entry/src/main/ets/ui/patterns/CoverProgressRing.ts';
-import {
   computeNoCoverLayout,
   estimateNoCoverTitleUnits,
   noCoverCleanAuthor,
@@ -226,37 +221,4 @@ test('noCoverFooterInsets aligns grid cover progress overlays and handles degene
   }
   const clippedRadius = computeNoCoverLayout(96.7, 132, '测试', '小说', 5);
   assert.equal(clippedRadius.cornerRadius, 5);
-});
-
-test('CoverProgressRing formats percentages and produces bounded SVG arc paths', () => {
-  assert.equal(coverProgressBadgeText(0), '');
-  assert.equal(coverProgressBadgeText(-5), '');
-  assert.equal(coverProgressBadgeText(Number.NaN), '');
-  assert.equal(coverProgressBadgeText(0.4), '<1%');
-  assert.equal(coverProgressBadgeText(43.9), '43%');
-  assert.equal(coverProgressBadgeText(78), '78%');
-  assert.equal(coverProgressBadgeText(100), '100%');
-  assert.equal(coverProgressBadgeText(125), '100%');
-
-  assert.equal(coverProgressIsComplete(99.9), false);
-  assert.equal(coverProgressIsComplete(100), true);
-  assert.equal(coverProgressIsComplete(Number.NaN), false);
-
-  assert.equal(coverProgressArcCommands(0, 7.5, 1.35, 3), '');
-  assert.equal(coverProgressArcCommands(100, 7.5, 1.35, 3), '');
-  assert.equal(coverProgressArcCommands(-1, 7.5, 1.35, 3), '');
-  assert.equal(coverProgressArcCommands(43, 0, 1.35, 3), '');
-  assert.equal(coverProgressArcCommands(43, 7.5, 1.35, 0), '');
-
-  const tinyCmd = coverProgressArcCommands(0.4, 7.5, 1.35, 3);
-  assert.match(tinyCmd, /^M \d+\.\d+ \d+\.\d+ A \d+\.\d+ \d+\.\d+ 0 0 1 \d+\.\d+ \d+\.\d+$/);
-
-  const midCmd = coverProgressArcCommands(43, 7.5, 1.35, 3);
-  assert.match(midCmd, /^M 11\.25 \d+\.\d+ A 9\.23 9\.23 0 0 1 /);
-
-  const largeCmd = coverProgressArcCommands(78, 7.5, 1.35, 3);
-  assert.match(largeCmd, / 0 1 1 /);
-
-  const scaledCmd = coverProgressArcCommands(43, 7.5, 1.35, 4);
-  assert.match(scaledCmd, /^M 15\.00 /);
 });

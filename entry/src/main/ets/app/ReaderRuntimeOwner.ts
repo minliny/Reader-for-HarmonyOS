@@ -809,7 +809,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   /**
    * Exposes the stored UIAbilityContext for Host-side persistence
-   * (e.g. app-level settings stored via @ohos.data.preferences). Core
+   * (e.g. app-level settings stored via HarmonyOS Preferences). Core
    * itself does not own app-level settings, so this is intentionally
    * kept separate from the Core protocol boundary.
    */

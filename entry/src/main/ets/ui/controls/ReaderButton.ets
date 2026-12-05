@@ -1,6 +1,6 @@
 import { ReaderButtonLayout, ReaderButtonMatrixPaint, ReaderButtonMatrixSize, ReaderButtonSize, ReaderButtonSpecId, ReaderButtonVariant,
   READER_DIALOG_FORM_ACTION_SIZE, resolveReaderButtonMatrixPaint, resolveReaderButtonMatrixSize, resolveReaderButtonSpec } from './ReaderControlSpecs';
-import { readerSearchActionWidth, readerSearchControlHeight, readerSearchHistoryControlHeight,
+import { readerSearchHistoryControlHeight,
   SEARCH_CONTROL_MIN_TARGET, SEARCH_HISTORY_GAP } from '../foundation/ReaderSearchControlGeometry';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
@@ -30,8 +30,7 @@ class ReaderButtonLabelModifier implements AttributeModifier<TextAttribute> {
     const weight = this.primary ? (spec.selectedWeight ?? text.fontWeight) : text.fontWeight;
     if (weight !== undefined) instance.fontWeight(weight);
     instance.fontSize(text.fontSizeFp);
-    if (this.id.startsWith('search-') || this.id.startsWith('source-management-') ||
-      this.id === 'source-tools-action' || this.id === 'source-tools-compact') {
+    if (this.id.startsWith('search-')) {
       instance.minFontScale(Math.min(1, this.fontScale));
       instance.maxFontScale(Math.max(1, this.fontScale));
     }
@@ -75,10 +74,6 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
     if (this.layout === 'equal') instance.layoutWeight(1);
     if (this.layout === 'full') instance.width('100%');
     if (spec.height !== undefined) instance.height(readerScaledControlHeight(spec.height, lineHeight, this.fontScale));
-    if (this.id === 'search-field-wide') {
-      instance.width(readerSearchActionWidth(this.id === 'search-field-wide', this.fontScale));
-      instance.height(readerSearchControlHeight(this.fontScale));
-    }
     if (spec.fixedWidth > 0) {
       const width = spec.scaleWidth ? spec.fixedWidth * this.fontScale : spec.fixedWidth;
       instance.width(spec.responsiveStatusWidth ? width * Math.min(1, Math.max(0, this.availableWidth - TOK_SPACE_XS * 4) / 318) : width);
@@ -253,8 +248,7 @@ export struct ReaderButton {
   build() {
     if (this.variant !== undefined || this.specId === 'form-action') {
       this.matrixButton();
-    } else if (this.specId === 'search-filter-option' || this.specId === 'source-management-category' ||
-      this.specId === 'source-management-login' || this.specId === 'search-history-keyword') {
+    } else if (this.specId === 'search-history-keyword') {
       // A history chip fills its packed slot. Only the vertical touch target
       // borrows the free space between rows.
       Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -262,17 +256,15 @@ export struct ReaderButton {
           .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
           .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
           .animation(readerPressAnimation(this.reduceMotion))
-          .attributeModifier(this.textModifier(this.specId === 'search-history-keyword' ? this.layout : 'intrinsic',
-            this.fontScale(), this.pressPointer >= 0))
+          .attributeModifier(this.textModifier(this.layout, this.fontScale(), this.pressPointer >= 0))
           .accessibilityLevel('no')
           .hitTestBehavior(HitTestMode.None);
       }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
-        .width(this.specId === 'search-history-keyword' && this.layout === 'full' ? '100%' : undefined)
-        .height(this.specId === 'search-history-keyword' ? readerSearchHistoryControlHeight(this.fontScale()) : undefined)
-        .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET,
-          minHeight: this.specId === 'search-history-keyword' ? undefined : SEARCH_CONTROL_MIN_TARGET })
-        .responseRegion(this.specId === 'search-history-keyword' ?
-          { y: -SEARCH_HISTORY_GAP / 2, height: readerSearchHistoryControlHeight(this.fontScale()) + SEARCH_HISTORY_GAP } : {})
+        .width(this.layout === 'full' ? '100%' : undefined)
+        .height(readerSearchHistoryControlHeight(this.fontScale()))
+        .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET })
+        .responseRegion({ y: -SEARCH_HISTORY_GAP / 2,
+          height: readerSearchHistoryControlHeight(this.fontScale()) + SEARCH_HISTORY_GAP })
         .enabled(this.actionEnabled)
         .id(this.focusId)
         .onFocus((): void => { if (this.mounted) this.onFocused(); })

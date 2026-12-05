@@ -1,4 +1,4 @@
-import { FrameCallback } from '@kit.ArkUI';
+import { AppRouteFrameCallback } from './AppRouteLibraryPortBuilders';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
@@ -48,13 +48,6 @@ import type { ReaderSourceSwitchJourney, ReaderSourceSwitchJourneyPorts, ReaderS
 import type { RetainedReaderScenePorts } from './RetainedReaderScene';
 
 const DOMAIN = 0x5244;
-
-class ReaderSourceFocusFrame extends FrameCallback {
-  private readonly action: () => void;
-  constructor(action: () => void) { super(); this.action = action; }
-  onFrame(_time: number): void { this.action(); }
-  onIdle(_remaining: number): void {}
-}
 
 export interface AppRouteReadingPortHost {
   readonly ui: () => UIContext;
@@ -182,7 +175,7 @@ export function buildSourceSwitchJourneyPorts(host: AppRouteReadingPortHost): Re
 }
 
 export function buildMangaSourceSwitchPorts(host: AppRouteReadingPortHost): MangaSourceSwitchPorts {
-  const ports: MangaSourceSwitchPorts = {
+  return {
     scene: (): MangaSourceSwitchScene => host.sourceSwitchJourney().mangaScene(),
     entry: (): ReadingEntryPresentation => host.readingEntry(),
     source: (): SourceSwitchPresentation => host.sourceSwitchPresentation(),
@@ -211,7 +204,6 @@ export function buildMangaSourceSwitchPorts(host: AppRouteReadingPortHost): Mang
       host.showIndexRecoveryNotice(message, label, retry, current),
     consumeFileOpen: (): void => host.consumeSystemFileOpen(),
   };
-  return ports;
 }
 
 export function buildDirectoryJourneyPorts(host: AppRouteReadingPortHost): ReaderDirectoryJourneyPorts {
@@ -374,7 +366,7 @@ export function bindAppSourceSwitchFocus(host: AppRouteReadingPortHost, focusId:
       host.mounting() === mounting && host.readingEntry().book?.sourceId === sourceId &&
       host.readingEntry().book?.bookId === bookId && !host.mangaSourceSwitch().selectionVisible &&
       !host.bookRemovalConfirmation().isOpen() && host.jsonImportPresentation().opening === undefined,
-    postFrame: (action: () => void): void => host.ui().postFrameCallback(new ReaderSourceFocusFrame(action)),
+    postFrame: (action: () => void): void => host.ui().postFrameCallback(new AppRouteFrameCallback(action)),
     request: (target: string): void => host.ui().getFocusController().requestFocus(target),
     restore: (): void => {
       const focus = host.ui().getFocusController();

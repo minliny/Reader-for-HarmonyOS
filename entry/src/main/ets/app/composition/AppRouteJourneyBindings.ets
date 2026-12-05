@@ -1,4 +1,3 @@
-import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../ui/feedback/ReaderTransientFeedback';
 import {
   ReaderNativeAlertOwner,
@@ -52,10 +51,7 @@ import { chapterPayConfirmationMessage, chapterPayConfirmationTitle } from '../.
 import {
   ReadingEntryPresentation,
   type ReadingEntryPorts,
-  type ReaderExitRequest,
   type ReadingShelfPreparationScene,
-  type ReadingDirectoryNavigationPorts,
-  type ReadingShelfEntryIntent,
 } from '../../features/reading/presentation/ReadingEntryPresentation';
 import {
   RemoteChapterCacheRefreshError,
@@ -73,7 +69,6 @@ import { SharedDownloadPresentation } from '../../features/downloads/presentatio
 import { RulesManagementPresentation } from '../../features/settings/presentation/RulesManagementPresentation';
 import { SourceJourneyPresentation } from '../../features/source/presentation/SourceJourneyPresentation';
 import { SourceOrchestrator } from '../../features/source/application/SourceOrchestrator';
-import type { SourceSwitchHost } from '../../features/source/application/SourceSwitchHost';
 import {
   SourceSwitchPresentation,
   type SourceSwitchScene,
@@ -87,13 +82,10 @@ import type { ReaderContinuationPayload } from '../ReaderContinuationState';
 import {
   ReaderNavigation,
   retainedReaderRoute,
-  type DetailReturnRoute,
   type DirectoryReturnTarget,
   type ReaderNavigationSnapshot,
   type ReaderReturnContext,
   type ReaderRoute,
-  type SettingsSection,
-  type ReaderBackTarget,
   type ReaderRouteMotionKind,
   type TemporaryBackScope,
 } from '../navigation/ReaderNavigation';
@@ -110,7 +102,7 @@ import {
   type AppRouteOverlayDialogHost,
 } from './AppRouteOverlayDialogs';
 import {
-  ReaderNavigationBackfillFrame,
+  AppRouteFrameCallback,
   buildBookshelfScenePorts,
   buildDetailScenePorts,
   buildDownloadNavigationPorts,
@@ -215,6 +207,11 @@ export class AppRouteJourneyBindings {
   private readonly routeCoordinator: AppRouteCoordinator;
   private readonly ports: AppRouteJourneyPorts;
   private readonly nativeLaunchBridge: ReaderNativeLaunchBridge = new ReaderNativeLaunchBridge();
+  private readonly libHost: AppRouteLibraryPortHost;
+  private readonly readHost: AppRouteReadingPortHost;
+  private readonly overlayHost: AppRouteOverlayDialogHost;
+  private readonly cachedDetailScenePorts: BookshelfDetailScenePorts;
+  private readonly cachedRetainedReaderPorts: RetainedReaderScenePorts;
 
   constructor(navigationOwner: ReaderNavigation, routeCoordinator: AppRouteCoordinator, ports: AppRouteJourneyPorts) {
     this.navigationOwner = navigationOwner;
@@ -227,15 +224,15 @@ export class AppRouteJourneyBindings {
           'PERF shelf-entry phase=%{public}s attempt=%{public}d navigation=%{public}d elapsedMs=%{public}d',
           phase, attempt, navigation, elapsedMs);
       });
-    const libHost = this.libraryPortHost();
-    const readHost = this.readingPortHost();
-    this.shelfMutations = new BookshelfMutationPresentation(buildShelfMutationScope(libHost),
+    this.libHost = this.libraryPortHost();
+    this.readHost = this.readingPortHost();
+    this.shelfMutations = new BookshelfMutationPresentation(buildShelfMutationScope(this.libHost),
       (): void => this.readingExitActions.navigationSettled());
     this.shelfReceiptRetired = false;
     this.nativeAlertOwner = new ReaderNativeAlertOwner();
     this.nativeAlertWindowUnsubscribe = undefined;
     this.documentPickerUnsubscribe = undefined;
-    this.shelfRead = new BookshelfReadPresentation(buildShelfReadPorts(libHost));
+    this.shelfRead = new BookshelfReadPresentation(buildShelfReadPorts(this.libHost));
     this.downloadPresentation = new SharedDownloadPresentation();
     this.bookRemovalConfirmation = new BookRemovalDialogPresentation();
     this.shelfManagement = new BookshelfManagementPresentation();
@@ -248,16 +245,16 @@ export class AppRouteJourneyBindings {
     this.rulesPresentation = new RulesManagementPresentation();
     this.discoverPresentation = new DiscoverScenePresentation();
     this.sourceSwitchPresentation = new SourceSwitchPresentation();
-    this.readingCommits = new ReadingCommitPresentation(buildReadingCommitPorts(readHost));
-    this.sourceSwitchJourney = new ReaderSourceSwitchJourney(this.navigationOwner, buildSourceSwitchJourneyPorts(readHost));
-    this.mangaSourceSwitch = new MangaSourceSwitchPresentation(buildMangaSourceSwitchPorts(readHost));
+    this.readingCommits = new ReadingCommitPresentation(buildReadingCommitPorts(this.readHost));
+    this.sourceSwitchJourney = new ReaderSourceSwitchJourney(this.navigationOwner, buildSourceSwitchJourneyPorts(this.readHost));
+    this.mangaSourceSwitch = new MangaSourceSwitchPresentation(buildMangaSourceSwitchPorts(this.readHost));
     this.sourceSwitchActions = readerSourceSwitchActions(
       (): SourceSwitchPresentation => this.sourceSwitchPresentation,
       (): MangaSourceSwitchPresentation => this.mangaSourceSwitch,
       (): boolean => this.readingEntry.book?.contentKind === 'manga',
-      (): SourceSwitchWorkflowPorts => this.sourceSwitchPorts(),
+      (): SourceSwitchWorkflowPorts => this.sourceSwitchJourney.workflow(),
     );
-    this.directoryJourney = new ReaderDirectoryJourney(this.navigationOwner, buildDirectoryJourneyPorts(readHost));
+    this.directoryJourney = new ReaderDirectoryJourney(this.navigationOwner, buildDirectoryJourneyPorts(this.readHost));
     this.mangaPositions = new MangaPositionHydrator();
     this.mangaSourceLogin = new MangaSourceLogin();
     this.detailShelf = this.shelfMutations;
@@ -270,14 +267,17 @@ export class AppRouteJourneyBindings {
       (): boolean => this.libraryAcquisition.currentOwner() !== undefined && this.navigationOwner.isSearchDetailJourney(),
     );
     this.bookshelfHost = new BookshelfHost();
-    this.libraryJourney = new ReaderLibraryJourney(this.navigationOwner, buildLibraryJourneyPorts(libHost));
-    this.settingsNavigation = new ReaderSettingsJourney(this.navigationOwner, buildSettingsNavigationPorts(libHost));
+    this.libraryJourney = new ReaderLibraryJourney(this.navigationOwner, buildLibraryJourneyPorts(this.libHost));
+    this.settingsNavigation = new ReaderSettingsJourney(this.navigationOwner, buildSettingsNavigationPorts(this.libHost));
     this.sourceJourney = new SourceJourneyPresentation();
-    this.sourceNavigation = new ReaderSourceJourney(this.navigationOwner, buildSourceNavigationPorts(libHost));
-    this.downloadNavigation = new ReaderDownloadJourney(this.navigationOwner, buildDownloadNavigationPorts(libHost));
+    this.sourceNavigation = new ReaderSourceJourney(this.navigationOwner, buildSourceNavigationPorts(this.libHost));
+    this.downloadNavigation = new ReaderDownloadJourney(this.navigationOwner, buildDownloadNavigationPorts(this.libHost));
     this.instanceIdentity = ++appIndexInstance;
     this.syncPresentation = new SyncPresentation();
-    this.readingExitActions = new ReaderExitActions(this.navigationOwner, buildReadingExitActionPorts(readHost));
+    this.readingExitActions = new ReaderExitActions(this.navigationOwner, buildReadingExitActionPorts(this.readHost));
+    this.overlayHost = this.overlayDialogHost();
+    this.cachedDetailScenePorts = buildDetailScenePorts(this.libHost);
+    this.cachedRetainedReaderPorts = buildRetainedReaderPorts(this.readHost);
   }
 
   private overlayDialogHost(): AppRouteOverlayDialogHost {
@@ -295,7 +295,7 @@ export class AppRouteJourneyBindings {
       scheme: (): string => this.appThemeScheme,
       detailContentIsForeground: (): boolean => this.detailContentIsForeground(),
       readerContentInputCurrent: (readerIdentity: string): boolean => this.readerContentInputCurrent(readerIdentity),
-      currentReaderPresentationIdentity: (): string => this.currentReaderPresentationIdentity(),
+      currentReaderPresentationIdentity: (): string => this.readingEntry.readerPresentationIdentity(),
       transientFeedback: this.transientFeedback,
       nativeAlertOwner: this.nativeAlertOwner,
       detailShelf: this.detailShelf,
@@ -303,7 +303,7 @@ export class AppRouteJourneyBindings {
       shelfGroupPresentation: this.shelfGroupPresentation,
       bookRemovalConfirmation: this.bookRemovalConfirmation,
       readingEntry: this.readingEntry,
-      refreshBookshelf: (): void => this.refreshBookshelf(),
+      refreshBookshelf: (): void => this.shelfRead.refresh(),
       groupBlocked: (): boolean => this.appModalBlocksBookshelfGroup(),
     };
   }
@@ -336,9 +336,9 @@ export class AppRouteJourneyBindings {
       isCurrentDetailPresentation: (identity: string, owner: ReaderRuntimeOwner | undefined): boolean =>
         this.isCurrentDetailPresentation(identity, owner),
       isCurrentBookshelfPresentation: (generation: number, owner: ReaderRuntimeOwner | undefined, mounting: number): boolean =>
-        this.isCurrentBookshelfPresentation(generation, owner, mounting),
+        this.libraryJourney.isCurrentBookshelf(generation, owner, mounting),
       isInteractiveBookshelfPresentation: (generation: number, owner: ReaderRuntimeOwner | undefined, mounting: number): boolean =>
-        this.isInteractiveBookshelfPresentation(generation, owner, mounting),
+        this.libraryJourney.isInteractiveBookshelf(generation, owner, mounting),
       bookshelfContentAcceptsInput: (): boolean => this.bookshelfContentAcceptsInput(),
       rulesManagementInputAllowed: (): boolean => this.rulesManagementInputAllowed(),
       bookshelfProjectionScene: (): BookshelfProjectionScene | undefined => this.bookshelfProjectionScene(),
@@ -371,14 +371,16 @@ export class AppRouteJourneyBindings {
       advanceNavigation: (): number => this.nextNavigationGeneration(),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
       navigateTo: (route: ReaderRoute, motion?: ReaderRouteMotionKind): void => this.navigateTo(route, motion),
-      refreshBookshelf: (): void => this.refreshBookshelf(),
-      invalidateBookshelfProjection: (): void => this.invalidateBookshelfProjection(),
+      refreshBookshelf: (): void => this.shelfRead.refresh(),
+      invalidateBookshelfProjection: (): void => this.shelfRead.invalidate(),
       applyBookshelfState: (shelf: BookshelfDataState): void => this.applyBookshelfState(shelf),
-      refreshSearchShelfMembership: (): void => this.refreshSearchShelfMembership(),
+      refreshSearchShelfMembership: (): void => this.shelfRead.refreshMembership(),
       preparePersistedShelfBooks: (): void => this.preparePersistedShelfBooks(),
       prepareVisibleReadingBooks: (books: ShelfBook[]): void => this.prepareVisibleReadingBooks(books),
-      openBookRemovalDialog: (message: string, action: () => void): void => this.openBookRemovalDialog(message, action),
-      showReadingFailure: (title: string, message: string): void => this.showReadingFailure(title, message),
+      openBookRemovalDialog: (message: string, action: () => void): void =>
+        openAppBookRemovalDialog(this.overlayHost, message, action),
+      showReadingFailure: (title: string, message: string): void =>
+        showAppReadingFailure(this.overlayHost, title, message),
       showOfflineDownloadFeedback: (message: string): void => this.showOfflineDownloadFeedback(message),
       showIndexAlert: (spec: ReaderNativeAlertSpecId, options: ReaderNativeAlertOptions, current: () => boolean): void => {
         this.showIndexAlert(spec, options, current);
@@ -386,16 +388,17 @@ export class AppRouteJourneyBindings {
       sourceDisplayName: (sourceId: string): string => this.sourceDisplayName(sourceId),
       openDiscover: (returningFromDetail?: boolean, motion?: 'tab'): void => this.openDiscover(returningFromDetail, motion),
       openSync: (): void => this.openSync(),
-      setSettingsSection: (section: SettingsSection): void => this.setSettingsSection(section),
-      closeDirectory: (): void => this.closeDirectory(),
-      requestReadingExit: (): void => this.requestReadingExit(),
+      setSettingsSection: (section): void => this.publishNavigation(this.navigationOwner.setSettingsSection(section)),
+      closeDirectory: (): void => this.directoryJourney.close(),
+      requestReadingExit: (): void => this.readingExitActions.requestExit(),
       handleDetailBack: (): void => this.handleDetailBack(),
-      openShelfBook: (selection: ShelfBook): void => this.openShelfBook(selection),
-      openShelfBookInfo: (selection: ShelfBook): void => this.openShelfBookInfo(selection),
-      openReading: (chapterIndex?: number): void => this.openReading(chapterIndex),
-      openFullDirectory: (): void => this.openFullDirectory(),
+      openShelfBook: (selection: ShelfBook): void => this.readingEntryActions.resumeShelf(selection),
+      openShelfBookInfo: (selection: ShelfBook): void => this.readingEntryActions.openShelfEntry(selection, 'info'),
+      openReading: (chapterIndex?: number): void => this.readingEntryActions.openReading(chapterIndex),
+      openFullDirectory: (): void => this.directoryJourney.open('detail'),
       openDetailSourceSwitch: (focusId?: string): void => this.openDetailSourceSwitch(focusId),
-      openCurrentDetailGroup: (identity: string, focusId?: string): Promise<void> => this.openCurrentDetailGroup(identity, focusId),
+      openCurrentDetailGroup: (identity: string, focusId?: string): Promise<void> =>
+        openAppCurrentDetailGroup(this.overlayHost, identity, focusId),
       registerDetailMoreBack: (handler: (() => boolean) | undefined, identity: string): void => {
         if (handler === undefined && this.detailMoreBackIdentity !== identity) return;
         this.detailMoreBackIdentity = handler === undefined ? '' : identity;
@@ -404,9 +407,13 @@ export class AppRouteJourneyBindings {
       registerTemporaryBackBridge: (scope: TemporaryBackScope, generation: number, owner: ReaderRuntimeOwner | undefined,
         handler: (() => boolean) | undefined, identity: string): void =>
         this.registerTemporaryBackBridge(scope, generation, owner, handler, identity),
-      traceStartupStage: (stage: string, status?: string): void => this.traceStartupStage(stage, status),
-      beginStartupStage: (stage: string): number => this.beginStartupStage(stage),
-      endStartupStage: (stage: string, startedAt: number, status: string): void => this.endStartupStage(stage, startedAt, status),
+      traceStartupStage: (stage: string, status: string = 'event'): void => {
+        ReaderStartupTrace.current()?.mark(stage, status);
+      },
+      beginStartupStage: (stage: string): number => ReaderStartupTrace.current()?.begin(stage) ?? -1,
+      endStartupStage: (stage: string, startedAt: number, status: string): void => {
+        ReaderStartupTrace.current()?.end(stage, startedAt, status);
+      },
       onBackPress: (): boolean => this.onBackPress(),
     };
   }
@@ -425,9 +432,9 @@ export class AppRouteJourneyBindings {
       webCapturesInput: (): boolean => this.arkWebCapturesInput,
       journeyRecoveryInputAllowed: (): boolean => this.journeyRecoveryInputAllowed(),
       readerContentInputCurrent: (readerIdentity: string): boolean => this.readerContentInputCurrent(readerIdentity),
-      currentReaderPresentationIdentity: (): string => this.currentReaderPresentationIdentity(),
+      currentReaderPresentationIdentity: (): string => this.readingEntry.readerPresentationIdentity(),
       isDirectoryOpeningCurrent: (opening: number, target: DirectoryReturnTarget): boolean =>
-        this.isDirectoryOpeningCurrent(opening, target),
+        this.directoryJourney.isOpeningCurrent(opening, target),
       transientFeedback: this.transientFeedback,
       readingEntry: (): ReadingEntryPresentation => this.readingEntry,
       readingEntryActions: (): ReaderReadingEntryActions => this.readingEntryActions,
@@ -451,44 +458,48 @@ export class AppRouteJourneyBindings {
       jsonImportPresentation: (): JsonImportPresentation => this.jsonImportPresentation,
       advanceNavigation: (): number => this.nextNavigationGeneration(),
       publishNavigation: (snapshot: ReaderNavigationSnapshot): void => this.publishNavigation(snapshot),
-      navigateTo: (route: ReaderRoute, motion?: ReaderRouteMotionKind): void => this.navigateTo(route, motion),
+      navigateTo: (route: ReaderRoute, motion?: ReaderRouteMotionKind): void =>
+        this.publishNavigation(this.navigationOwner.show(route, motion)),
       bindReadingEntryReader: (): void => this.bindReadingEntryReader(),
-      refreshBookshelf: (): void => this.refreshBookshelf(),
-      consumeSystemFileOpen: (): void => this.consumeSystemFileOpen(),
+      refreshBookshelf: (): void => this.shelfRead.refresh(),
+      consumeSystemFileOpen: (): void => this.readingExitActions.consumeSystemFile(),
       sourceDisplayName: (sourceId: string, persistedName?: string): string => this.sourceDisplayName(sourceId, persistedName),
       showIndexRecoveryNotice: (message: string, actionLabel?: string, action?: () => void, admitted?: () => boolean): void =>
-        this.showIndexRecoveryNotice(message, actionLabel, action, admitted),
+        showAppIndexRecoveryNotice(this.overlayHost, message, actionLabel, action, admitted),
       confirmDirectoryCacheClear: (title: string, message: string, accept: () => void, current: () => boolean): void =>
-        this.confirmDirectoryCacheClear(title, message, accept, current),
+        confirmAppDirectoryCacheClear(this.overlayHost, title, message, accept, current),
       showOfflineDownloadFeedback: (message: string): void => this.showOfflineDownloadFeedback(message),
-      openReading: (chapterIndex?: number, proof?: ReaderDirectoryTargetProof): void => this.openReading(chapterIndex, proof),
-      requestReadingExit: (): void => this.requestReadingExit(),
-      requestReaderBookInfo: (afterOpen?: () => void): void => this.requestReaderBookInfo(afterOpen),
-      hydrateMangaPositions: (books: MangaPositionCandidate[]): void => this.hydrateMangaPositions(books),
-      retireSourceSwitchPresentation: (): void => this.retireSourceSwitchPresentation(),
-      dismissJsonImport: (): void => this.dismissJsonImport(),
-      openShelfBook: (selection: ShelfBook): void => this.openShelfBook(selection),
+      openReading: (chapterIndex?: number, proof?: ReaderDirectoryTargetProof): void =>
+        this.readingEntryActions.openReading(chapterIndex, proof),
+      requestReadingExit: (): void => this.readingExitActions.requestExit(),
+      requestReaderBookInfo: (afterOpen?: () => void): void => this.readingExitActions.requestBookInfo(afterOpen),
+      hydrateMangaPositions: (books: MangaPositionCandidate[]): void =>
+        hydrateAppMangaPositions(this.readHost, this.mangaPositions, books),
+      retireSourceSwitchPresentation: (): void => this.sourceSwitchJourney.retire(),
+      dismissJsonImport: (): void => this.jsonImportPresentation.dismiss(),
+      openShelfBook: (selection: ShelfBook): void => this.readingEntryActions.resumeShelf(selection),
       resolveReaderSourceSwitchTransaction: (sourceId: string, bookId: string): Promise<string | undefined> =>
-        this.resolveReaderSourceSwitchTransaction(sourceId, bookId),
-      requestShelfMutation: (): void => this.requestShelfMutation(),
-      openCurrentReaderGroup: (focusId?: string): Promise<void> => this.openCurrentReaderGroup(focusId),
-      attachReadingExitRequest: (request: ReaderExitRequest, identity: string, current: () => boolean,
-        mangaGeneration?: number): (() => void) | undefined =>
-        this.registerReadingExitRequest(request, identity, current, mangaGeneration),
-      onReaderExited: (identity: string): void => this.onReaderExited(identity),
-      cancelReaderExitDestination: (identity: string): void => this.cancelReaderExitDestination(identity),
+        this.sourceSwitchPresentation.resolveReaderTransaction({ sourceId, bookId }, this.sourceSwitchJourney.workflow()),
+      requestShelfMutation: (): void =>
+        this.readingExitActions.requestShelfMutation((): void => this.detailShelf.request(this.detailShelf.identity())),
+      openCurrentReaderGroup: (focusId?: string): Promise<void> =>
+        openAppCurrentReaderGroup(this.overlayHost, focusId),
+      attachReadingExitRequest: (request, identity, current, mangaGeneration): (() => void) | undefined =>
+        this.readingExitActions.attach(request, identity, current, mangaGeneration),
+      onReaderExited: (identity: string): void => this.readingExitActions.accepted(identity),
+      cancelReaderExitDestination: (identity: string): void => this.readingExitActions.cancel(identity),
       registerDirectoryBackBridge: (target: DirectoryReturnTarget, opening: number,
         handler: (() => boolean) | undefined, identity: string): void =>
-        this.registerDirectoryBackBridge(target, opening, handler, identity),
-      openReaderControlDirectory: (): void => this.openReaderControlDirectory(),
-      closeDirectory: (): void => this.closeDirectory(),
+        this.directoryJourney.registerBack(target, opening, handler, identity),
+      openReaderControlDirectory: (): void => this.directoryJourney.open('readerControl'),
+      closeDirectory: (): void => this.directoryJourney.close(),
       openSourceSwitch: (focusId?: string): void => this.openSourceSwitch(focusId),
-      sourceSwitchScene: (): SourceSwitchScene => this.sourceSwitchScene(),
-      getSourceSwitchHost: (): SourceSwitchHost | undefined => this.getSourceSwitchHost(),
-      sourceSwitchPorts: (): SourceSwitchWorkflowPorts => this.sourceSwitchPorts(),
+      sourceSwitchScene: (): SourceSwitchScene => this.sourceSwitchJourney.scene(),
+      getSourceSwitchHost: () => this.sourceSwitchJourney.host(),
+      sourceSwitchPorts: (): SourceSwitchWorkflowPorts => this.sourceSwitchJourney.workflow(),
       performSourceSwitchSeam: (book: ShelfBook, session?: RemoteReadingSession, chapterIndex?: number): void =>
-        this.performSourceSwitchSeam(book, session, chapterIndex),
-      directoryNavigationPorts: (): ReadingDirectoryNavigationPorts => this.directoryNavigationPorts(),
+        this.sourceSwitchJourney.commit(book, session, chapterIndex),
+      directoryNavigationPorts: () => this.directoryJourney.navigationPorts(),
     };
   }
 
@@ -540,8 +551,8 @@ export class AppRouteJourneyBindings {
     this.libraryAcquisition.mount(owner, {
       ownsRuntime: (owner: ReaderRuntimeOwner): boolean => this.isCurrentRuntime(owner),
       detailBook: (): ReadingBookDetail | undefined => this.readingEntry.book,
-      refreshShelf: (): void => this.refreshBookshelf(),
-      refreshMembership: (): void => this.refreshSearchShelfMembership(),
+      refreshShelf: (): void => this.shelfRead.refresh(),
+      refreshMembership: (): void => this.shelfRead.refreshMembership(),
       refreshDetail: (): void => { void this.readingEntryActions.refreshDetailAcquisition(); },
     });
     this.librarySearch.model.verification = {
@@ -564,7 +575,7 @@ export class AppRouteJourneyBindings {
     });
     this.shelfMutations.restore();
     // Show the shelf immediately and read original source-switch receipts in parallel.
-    this.refreshBookshelf();
+    this.shelfRead.refresh();
     void this.reconcilePendingSourceSwitches();
     this.mountSystemFileOpenNavigation(owner);
     this.scheduleSourcePrewarm(owner);
@@ -610,13 +621,13 @@ export class AppRouteJourneyBindings {
     this.rulesPresentation.retire();
     this.syncPresentation.retire();
     this.bookRemovalConfirmation.dismiss();
-    this.dismissJsonImport();
+    this.jsonImportPresentation.dismiss();
     this.shelfRead.retire();
     this.shelfMutations.detach();
     this.readingEntry.clearExitRequest();
     // The library binding already retires this root's preparation scope.
     this.readingEntry.retire(false);
-    this.retireSourceSwitchPresentation();
+    this.sourceSwitchJourney.retire();
     this.librarySearch.dispose();
     this.librarySearch.model.verification = undefined;
     this.mountedRuntimeOwner = undefined;
@@ -640,8 +651,8 @@ export class AppRouteJourneyBindings {
       onTemporaryFailure: (error: Error): void => {
         try { hilog.error(DOMAIN, 'Reader', 'Temporary surface Back failed: %{private}s', errorMessageOf(error)); } catch (_) { /* hilog itself failing must not break the temporary-surface Back path. */ }
       },
-      shelfPreparation: this.readingEntryActions.shelfPreparing ? (): void => this.cancelShelfReadingPreparation() : undefined,
-      destination: (target: ReaderBackTarget): void => this.dispatchBackDestination(target),
+      shelfPreparation: this.readingEntryActions.shelfPreparing ? (): void => this.readingExitActions.cancelShelfPreparation() : undefined,
+      destination: (target): void => dispatchAppBackDestination(this.libHost, target),
     });
   }
 
@@ -662,14 +673,6 @@ export class AppRouteJourneyBindings {
     this.nativeLaunchBridge.dispatchPending(this.nativeLaunchPort());
   }
 
-  private setSettingsSection(section: SettingsSection): void {
-    this.publishNavigation(this.navigationOwner.setSettingsSection(section));
-  }
-
-  private navigateTo(route: ReaderRoute, motion?: ReaderRouteMotionKind): void {
-    this.publishNavigation(this.navigationOwner.show(route, motion));
-  }
-
   private readingEntryActionPorts(): ReaderReadingEntryActionPorts {
     return {
       runtime: (): ReaderRuntimeOwner | undefined => this.currentReadingRuntime(),
@@ -680,15 +683,15 @@ export class AppRouteJourneyBindings {
       shelfBooks: (): ShelfBook[] => this.shelfRead.snapshot.books,
       removalPending: (): boolean => this.shelfMutations.snapshot.removalKey.length > 0,
       advance: (): number => this.nextNavigationGeneration(),
-      show: (route: ReaderRoute, motion?: 'pop'): void => this.navigateTo(route, motion),
+      show: (route: ReaderRoute, motion?: 'pop'): void => this.publishNavigation(this.navigationOwner.show(route, motion)),
       bindReader: (): void => this.bindReadingEntryReader(),
       restoreReaderReturn: (context: ReaderReturnContext | undefined): boolean => this.downloadNavigation.restoreReaderReturn(context),
       entryPorts: (owner: ReaderRuntimeOwner): ReadingEntryPorts => this.readingEntryPorts(owner),
       sourceName: (sourceId: string, name?: string): string => this.sourceDisplayName(sourceId, name),
       detailReadAllowed: (): boolean => this.journeyRecoveryInputAllowed(),
-      failure: (title: string, message: string): void => this.showReadingFailure(title, message),
+      failure: (title: string, message: string): void => showAppReadingFailure(this.overlayHost, title, message),
       afterOpening: (project: () => void): void => project(),
-      postFrame: (action: () => void): void => this.getUIContext().postFrameCallback(new ReaderNavigationBackfillFrame(action)),
+      postFrame: (action: () => void): void => this.getUIContext().postFrameCallback(new AppRouteFrameCallback(action)),
       refreshNearEnd: (session: RemoteReadingSession, chapterIndex: number): void => this.readingCommits.refreshNearEnd(session, chapterIndex),
       confirmChapterPay: (title: string, contentKind: 'text' | 'manga', current: () => boolean, accept: () => void): void => {
         this.showIndexAlert('confirmation-cancelable', {
@@ -701,18 +704,12 @@ export class AppRouteJourneyBindings {
     };
   }
 
-  private cancelShelfReadingPreparation(): void { this.readingExitActions.cancelShelfPreparation(); }
-
-  private dispatchBackDestination(target: ReaderBackTarget): void {
-    dispatchAppBackDestination(this.libraryPortHost(), target);
-  }
-
   private handleDetailBack(): void {
     this.navigationOwner.backFromDetail(this.readingEntry.currentExitLease(), (): void => this.libraryJourney.returnFromDetail());
   }
 
   bookshelfScenePorts(owner: ReaderRuntimeOwner | undefined, mounting: number): BookshelfScenePorts {
-    return buildBookshelfScenePorts(this.libraryPortHost(), owner, mounting);
+    return buildBookshelfScenePorts(this.libHost, owner, mounting);
   }
 
   bookshelfModalVisible(): boolean {
@@ -733,11 +730,7 @@ export class AppRouteJourneyBindings {
   }
 
   detailScenePorts(): BookshelfDetailScenePorts {
-    return buildDetailScenePorts(this.libraryPortHost());
-  }
-
-  private openCurrentDetailGroup(identity: string, focusId?: string): Promise<void> {
-    return openAppCurrentDetailGroup(this.overlayDialogHost(), identity, focusId);
+    return this.cachedDetailScenePorts;
   }
 
   detailContentIsForeground(): boolean {
@@ -755,10 +748,6 @@ export class AppRouteJourneyBindings {
       this.isCurrentRuntime(owner) && this.detailShelf.isCurrent(identity);
   }
 
-  private isDirectoryOpeningCurrent(opening: number, target: DirectoryReturnTarget): boolean {
-    return this.directoryJourney.isOpeningCurrent(opening, target);
-  }
-
   isDetailDirectoryRoute(): boolean {
     return this.route === 'directory' && this.directoryReturnTarget === 'detail';
   }
@@ -774,13 +763,13 @@ export class AppRouteJourneyBindings {
 
   openDiscover(returningFromDetail: boolean = false, motion?: 'tab'): void {
     this.routeCoordinator.openExtension(this.instanceIdentity, 'discover', returningFromDetail ? 'pop' : motion,
-      buildExtensionOpeningPorts(this.readingPortHost(),
+      buildExtensionOpeningPorts(this.readHost,
         (owner: ReaderRuntimeOwner, identity: string, current: () => boolean): void =>
           this.discoverPresentation.open(owner, identity, current, returningFromDetail)));
   }
 
   openSettingsDestination(destination: SettingsDestination): void {
-    openAppSettingsDestination(this.libraryPortHost(), destination);
+    openAppSettingsDestination(this.libHost, destination);
   }
 
   rulesManagementInputAllowed(): boolean {
@@ -799,11 +788,6 @@ export class AppRouteJourneyBindings {
     this.navigationOwner.setTemporaryBack(scope, generation, owner, handler, identity, blocksSettingsSwitch);
   }
 
-  private registerDirectoryBackBridge(target: DirectoryReturnTarget, opening: number,
-    handler: (() => boolean) | undefined, identity: string): void {
-    this.directoryJourney.registerBack(target, opening, handler, identity);
-  }
-
   private isCurrentRuntime(owner: ReaderRuntimeOwner | undefined): boolean {
     return owner !== undefined && ReaderRuntimeOwner.isCurrent(owner);
   }
@@ -812,22 +796,16 @@ export class AppRouteJourneyBindings {
     return !this.shelfReceiptRetired && this.searchAppForeground && !this.arkWebCapturesInput;
   }
 
-  private dismissJsonImport(): void { this.jsonImportPresentation.dismiss(); }
-
   showIndexAlert(spec: ReaderNativeAlertSpecId, options: ReaderNativeAlertOptions,
     isCurrent: () => boolean = (): boolean => true): ReaderNativeAlertLease | undefined {
-    return showAppIndexAlert(this.overlayDialogHost(), spec, options, isCurrent);
+    return showAppIndexAlert(this.overlayHost, spec, options, isCurrent);
   }
 
   private openSync(): void {
     this.routeCoordinator.openExtension(this.instanceIdentity, 'sync', undefined,
-      buildExtensionOpeningPorts(this.readingPortHost(),
+      buildExtensionOpeningPorts(this.readHost,
         (owner: ReaderRuntimeOwner, identity: string, current: () => boolean): void =>
           this.syncPresentation.open(owner, identity, current)));
-  }
-
-  private openShelfBook(selection: ShelfBook): void {
-    this.readingEntryActions.resumeShelf(selection);
   }
 
   private readingEntryPorts(owner: ReaderRuntimeOwner): ReadingEntryPorts {
@@ -838,9 +816,9 @@ export class AppRouteJourneyBindings {
       projectionVisible: (): boolean => this.route === 'detail' && !this.readingEntry.sessionActive && !this.sourceSwitchPresentation.isSurfacePresented(),
       membership: () => this.detailShelf.readingMembership(),
       cacheDecision: (error: RemoteChapterCacheRefreshError, current: () => boolean): Promise<boolean> =>
-        this.chooseCachedChapterRefresh(error, current),
-      notice: (title: string, message: string): void => this.showReadingFailure(title, message),
-      refreshShelf: (): void => this.refreshBookshelf(),
+        chooseAppCachedChapterRefresh(this.readHost, error, current),
+      notice: (title: string, message: string): void => showAppReadingFailure(this.overlayHost, title, message),
+      refreshShelf: (): void => this.shelfRead.refresh(),
     };
   }
 
@@ -860,118 +838,31 @@ export class AppRouteJourneyBindings {
     this.readingEntry.prepareShelf((): ReadingShelfPreparationScene => this.readingShelfPreparationScene());
   }
 
-  private hydrateMangaPositions(books: MangaPositionCandidate[]): void {
-    hydrateAppMangaPositions(this.readingPortHost(), this.mangaPositions, books);
-  }
-
   private prepareVisibleReadingBooks(books: ShelfBook[]): void {
-    this.hydrateMangaPositions(books);
+    hydrateAppMangaPositions(this.readHost, this.mangaPositions, books);
     this.readingEntry.prepareShelf((): ReadingShelfPreparationScene => this.readingShelfPreparationScene(), books);
   }
 
-  private traceStartupStage(stage: string, status: string = 'event'): void {
-    ReaderStartupTrace.current()?.mark(stage, status);
-  }
-
-  private beginStartupStage(stage: string): number {
-    return ReaderStartupTrace.current()?.begin(stage) ?? -1;
-  }
-
-  private endStartupStage(stage: string, startedAt: number, status: string): void {
-    ReaderStartupTrace.current()?.end(stage, startedAt, status);
-  }
-
-  private openShelfBookInfo(selection: ShelfBook, retainedParent?: DetailReturnRoute): void {
-    this.openShelfEntry(selection, 'info', retainedParent);
-  }
-
-  private openShelfEntry(selection: ShelfBook, intent: ReadingShelfEntryIntent, retainedParent?: DetailReturnRoute): void {
-    this.readingEntryActions.openShelfEntry(selection, intent, retainedParent);
-  }
-
   showOfflineDownloadFeedback(message: string): void {
-    showAppOfflineDownloadFeedback(this.overlayDialogHost(), message);
+    showAppOfflineDownloadFeedback(this.overlayHost, message);
   }
 
   showBookshelfFeedback(message: string, current: () => boolean): void {
-    showAppBookshelfFeedback(this.overlayDialogHost(), message, current);
-  }
-
-  private confirmDirectoryCacheClear(title: string, message: string, accept: () => void, current: () => boolean): void {
-    confirmAppDirectoryCacheClear(this.overlayDialogHost(), title, message, accept, current);
-  }
-
-  private openBookRemovalDialog(message: string, action: () => void): void {
-    openAppBookRemovalDialog(this.overlayDialogHost(), message, action);
-  }
-
-  private openReading(chapterIndex: number | undefined, mangaDirectoryTargetProof?: ReaderDirectoryTargetProof): void {
-    this.readingEntryActions.openReading(chapterIndex, mangaDirectoryTargetProof);
+    showAppBookshelfFeedback(this.overlayHost, message, current);
   }
 
   retainedReaderPorts(): RetainedReaderScenePorts {
-    return buildRetainedReaderPorts(this.readingPortHost());
+    return this.cachedRetainedReaderPorts;
   }
-
-  private directoryNavigationPorts(): ReadingDirectoryNavigationPorts { return this.directoryJourney.navigationPorts(); }
-
-  private openFullDirectory(): void { this.directoryJourney.open('detail'); }
-
-  private openReaderControlDirectory(): void { this.directoryJourney.open('readerControl'); }
-
-  private retryDirectoryCatalog(): void { this.directoryJourney.retryDetailCatalog(); }
-
-  private requestShelfMutation(): void {
-    this.readingExitActions.requestShelfMutation((): void => this.detailShelf.request(this.detailShelf.identity()));
-  }
-
-  private openCurrentReaderGroup(focusId?: string): Promise<void> {
-    return openAppCurrentReaderGroup(this.overlayDialogHost(), focusId);
-  }
-
-  private requestReaderBookInfo(afterOpen?: () => void): void { this.readingExitActions.requestBookInfo(afterOpen); }
-
-  private currentReaderPresentationIdentity(): string {
-    return this.readingEntry.readerPresentationIdentity();
-  }
-
-  private registerReadingExitRequest(requestExit: ReaderExitRequest, readerIdentity: string,
-    surfaceCurrent: () => boolean, mangaGeneration?: number): (() => void) | undefined {
-    return this.readingExitActions.attach(requestExit, readerIdentity, surfaceCurrent, mangaGeneration);
-  }
-
-  private cancelReaderExitDestination(readerIdentity: string): void { this.readingExitActions.cancel(readerIdentity); }
-
-  private onReaderExited(readerIdentity: string): void { this.readingExitActions.accepted(readerIdentity); }
-
-  private closeDirectory(): void { this.directoryJourney.close(); }
-
-  private requestReadingExit(): void { this.readingExitActions.requestExit(); }
-
-  private sourceSwitchScene(): SourceSwitchScene { return this.sourceSwitchJourney.scene(); }
-
-  private getSourceSwitchHost(): SourceSwitchHost | undefined { return this.sourceSwitchJourney.host(); }
-
-  private sourceSwitchPorts(): SourceSwitchWorkflowPorts { return this.sourceSwitchJourney.workflow(); }
-
-  private retireSourceSwitchPresentation(): void { this.sourceSwitchJourney.retire(); }
 
   private openSourceSwitch(focusId: string = ''): void {
     this.sourceSwitchJourney.openReader();
-    this.bindSourceSwitchFocus(focusId);
+    bindAppSourceSwitchFocus(this.readHost, focusId);
   }
 
   openDetailSourceSwitch(focusId: string = ''): void {
     this.sourceSwitchJourney.openDetail();
-    this.bindSourceSwitchFocus(focusId);
-  }
-
-  private bindSourceSwitchFocus(focusId: string): void {
-    bindAppSourceSwitchFocus(this.readingPortHost(), focusId);
-  }
-
-  private performSourceSwitchSeam(book: ShelfBook, session?: RemoteReadingSession, chapterIndex?: number): void {
-    this.sourceSwitchJourney.commit(book, session, chapterIndex);
+    bindAppSourceSwitchFocus(this.readHost, focusId);
   }
 
   currentReadingRuntime(): ReaderRuntimeOwner | undefined {
@@ -982,31 +873,18 @@ export class AppRouteJourneyBindings {
 
   private readerContentInputCurrent(readerIdentity: string): boolean {
     return this.currentReadingRuntime() !== undefined && this.readingEntry.sessionActive &&
-      readerIdentity === this.currentReaderPresentationIdentity() &&
+      readerIdentity === this.readingEntry.readerPresentationIdentity() &&
       retainedReaderRoute(this.route, this.directoryReturnTarget) === 'reading' &&
       this.searchAppForeground && !this.arkWebCapturesInput &&
       this.shelfGroupPresentation.groupIdentity.length === 0 &&
       !this.sourceSwitchPresentation.isSurfacePresented() && !this.mangaSourceSwitch.selectionVisible;
   }
 
-  private chooseCachedChapterRefresh(error: RemoteChapterCacheRefreshError, current: () => boolean): Promise<boolean> {
-    return chooseAppCachedChapterRefresh(this.readingPortHost(), error, current);
-  }
-
-  private showReadingFailure(title: string, message: string): void {
-    showAppReadingFailure(this.overlayDialogHost(), title, message);
-  }
-
-  private showIndexRecoveryNotice(message: string, actionLabel: string = '', action?: () => void,
-    admitted: () => boolean = (): boolean => true): void {
-    showAppIndexRecoveryNotice(this.overlayDialogHost(), message, actionLabel, action, admitted);
-  }
-
   private reconcilePendingSourceSwitches(): Promise<void> {
-    return this.sourceSwitchPresentation.inspectPending((): SourceSwitchScene => this.sourceSwitchScene(),
+    return this.sourceSwitchPresentation.inspectPending((): SourceSwitchScene => this.sourceSwitchJourney.scene(),
       (count: number): void => hilog.info(DOMAIN, 'Reader', 'Retained pending source switches: %{public}d', count),
       (error: Error): void => hilog.warn(DOMAIN, 'Reader', 'Pending source switch read failed: %{private}s', errorMessageOf(error)),
-      (): void => this.refreshBookshelf());
+      (): void => this.shelfRead.refresh());
   }
 
   journeyRecoveryInputAllowed(): boolean {
@@ -1018,10 +896,6 @@ export class AppRouteJourneyBindings {
 
   canPresentMangaRecovery(): boolean {
     return this.bookshelfContentAcceptsInput() && this.journeyRecoveryInputAllowed();
-  }
-
-  private resolveReaderSourceSwitchTransaction(sourceId: string, bookId: string): Promise<string | undefined> {
-    return this.sourceSwitchPresentation.resolveReaderTransaction({ sourceId, bookId }, this.sourceSwitchPorts());
   }
 
   private mountSystemFileOpenNavigation(owner: ReaderRuntimeOwner): void {
@@ -1038,8 +912,6 @@ export class AppRouteJourneyBindings {
     this.readingExitActions.mountSystemFile(owner);
     this.nativeLaunchBridge.mount(this.nativeLaunchPort());
   }
-
-  private consumeSystemFileOpen(): void { this.readingExitActions.consumeSystemFile(); }
 
   private sourceDisplayName(sourceId: string, persistedName: string = ''): string {
     const candidate = this.sourceSwitchPresentation.namedCandidate;
@@ -1062,7 +934,7 @@ export class AppRouteJourneyBindings {
     const owner = this.bookshelfHost.catalog(scene.owner);
     if (owner === undefined) return undefined;
     const current = (): boolean => scene.instance === this.instanceIdentity &&
-      this.isCurrentBookshelfPresentation(scene.navigation, scene.owner, scene.mounting);
+      this.libraryJourney.isCurrentBookshelf(scene.navigation, scene.owner, scene.mounting);
     let feedbackKey = '';
     const binding: BookshelfCatalogBinding = {
       identity: JSON.stringify([scene.instance, scene.mounting, scene.navigation]), current,
@@ -1123,29 +995,13 @@ export class AppRouteJourneyBindings {
     }
   }
 
-  private isCurrentBookshelfPresentation(generation: number, owner: ReaderRuntimeOwner | undefined, mounting: number): boolean {
-    return this.libraryJourney.isCurrentBookshelf(generation, owner, mounting);
-  }
-
-  private refreshSearchShelfMembership(): void {
-    this.shelfRead.refreshMembership();
-  }
-
-  private refreshBookshelf(): void {
-    this.shelfRead.refresh();
-  }
-
-  private invalidateBookshelfProjection(): void {
-    this.shelfRead.invalidate();
-  }
-
   private nextNavigationGeneration(): number {
     this.transientFeedback.reset();
     this.downloadPresentation.retire();
     this.readingCommits.retire();
     this.settingsPresentation.retire();
     this.sourceJourney.retire();
-    this.retireSourceSwitchPresentation();
+    this.sourceSwitchJourney.retire();
     this.readingEntry.retire();
     this.retireShelfCatalog();
     this.shelfMutations.retireSelection();
@@ -1186,7 +1042,7 @@ export class AppRouteJourneyBindings {
         if (this.route !== 'bookshelf') this.libraryJourney.returnToBookshelf();
         this.shelfMutations.openImport();
       },
-      openShelfBook: (book: ShelfBook): void => this.openShelfBook(book),
+      openShelfBook: (book: ShelfBook): void => this.readingEntryActions.resumeShelf(book),
       openRemoteContinuation: (payload: ReaderContinuationPayload): void => {
         this.readingEntryActions.openRemoteDetail({
           seed: {
