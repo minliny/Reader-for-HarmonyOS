@@ -81,8 +81,8 @@ export struct MangaReadingSurface {
   @State private chapterTitle: string = '';
   @State private horizontal: boolean = false;
   @State private fit: boolean = false;
-  @State private width: number = 1;
-  @State private height: number = 1;
+  @State private viewportWidth: number = 1;
+  @State private viewportHeight: number = 1;
   @State private directory: boolean = false;
   @State private query: string = '';
   @State private ascending: boolean = true;
@@ -237,7 +237,8 @@ export struct MangaReadingSurface {
     return this.controller?.pageGeometry(this.ordinal(revision));
   }
   private tileHeight(region: number, geometry: MangaPageGeometry): number {
-    const scale = this.fit ? Math.min(this.width / geometry.width, this.height / geometry.height) : this.width / geometry.width;
+    const widthScale = this.viewportWidth / geometry.width;
+    const scale = this.fit ? Math.min(widthScale, this.viewportHeight / geometry.height) : widthScale;
     return Math.max(1, Math.min(geometry.tileHeight, geometry.height - region * geometry.tileHeight) * scale * this.zoom);
   }
   private regions(revision: number): number[] {
@@ -620,7 +621,7 @@ export struct MangaReadingSurface {
 
   @Builder private downloadPopup() {
     ReaderMangaDownloadPopup({ visible: this.downloads, reduceMotion: this.reduceMotion, generation: this.downloadGeneration,
-      availableWidth: this.width, actions: this.downloadActions, loading: this.downloadLoading,
+      availableWidth: this.viewportWidth, actions: this.downloadActions, loading: this.downloadLoading,
       directoryRecovery: this.directoryRecovery, recoveryActive: this.canAct(), failureMessage: this.downloadError,
       onOpen: (): void => { void this.loadDownloads(); },
       onClosed: (generation: number): void => { if (generation === this.downloadGeneration) this.downloads = false; },
@@ -694,7 +695,8 @@ export struct MangaReadingSurface {
       if (this.directory) this.catalog();
     }.width('100%').height('100%').backgroundColor(this.paper())
       .onAreaChange((_old: Area, area: Area): void => {
-        this.width = Math.max(1, readerPageAreaLength(area.width)); this.height = Math.max(1, readerPageAreaLength(area.height));
+        this.viewportWidth = Math.max(1, readerPageAreaLength(area.width));
+        this.viewportHeight = Math.max(1, readerPageAreaLength(area.height));
       });
   }
 }
