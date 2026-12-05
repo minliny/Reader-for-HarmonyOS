@@ -390,8 +390,8 @@ test('orphan eviction cleans unowned .bin/.bin.sha256/.tmp-* outside .manga whil
   await withNovelChapter(async (cache, chapter, imageUrl, _manifestPath, payloadPath, expected) => {
     const filesDir = payloadPath.slice(0, payloadPath.indexOf('/reader-offline'));
     const rootV2 = join(filesDir, 'reader-offline', 'images-v2');
-    const orphanBin = join(rootV2, 'orphan.bin');
-    const orphanSha = join(rootV2, 'orphan.bin.sha256');
+    const orphanBin = join(rootV2, `${'a'.repeat(64)}.bin`);
+    const orphanSha = join(rootV2, `${'a'.repeat(64)}.bin.sha256`);
     const orphanTmp = join(rootV2, 'leftover.tmp-99');
     const pendingClear = join(rootV2, '.clear', 'keep.pending');
     await writeFile(orphanBin, Uint8Array.of(1));

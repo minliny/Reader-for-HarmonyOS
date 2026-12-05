@@ -867,7 +867,7 @@ export class ReadingImageDiskCache {
         if (file.path.includes('/.manga/')) return true;
         if (file.textOwner !== undefined || file.path.includes('/.clear/')) return false;
         const name = file.path.slice(file.path.lastIndexOf('/') + 1);
-        return name.endsWith('.bin') || name.endsWith('.bin.sha256') || /\.tmp-\d+$/.test(name);
+        return /^[0-9a-f]{64}\.bin(?:\.sha256)?$/.test(name) || /\.tmp-\d+$/.test(name);
       });
     await this.unlink(orphaned, (): boolean => this.mangaUsable() && this.busy.size === 0 && this.pins.size === 0);
   }
