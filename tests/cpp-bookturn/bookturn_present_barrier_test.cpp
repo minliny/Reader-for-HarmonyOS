@@ -1087,6 +1087,27 @@ void ScenarioReplacementHighlightMailbox()
         CountInRange(glmock::Log(), "eglSwapBuffers", begin, glmock::Log().size()) > 0);
 }
 
+void ScenarioReaderHostReleasesQueuedVsync()
+{
+    auto fixture = std::make_unique<Fixture>();
+    Check("retiring reader attach", fixture->AttachWithTextures());
+    fixture->UpdateInput(130, Direction::NEXT, 200);
+    Check("retiring reader requested VSync", PollUntil([]() { return bookturntest::RequestCount() > 0; }, 5000));
+    auto late = bookturntest::TakeVsyncCallback();
+    Check("retiring reader has queued VSync", static_cast<bool>(late));
+    fixture->host.Shutdown();
+    Check("retiring reader stopped its renderer while outstanding work retains the host", !fixture->host.IsReady());
+    const bool destroyed = bookturntest::DestroyCount() == 1;
+    Check("retiring reader destroyed its VSync connection", destroyed);
+    fixture.reset();
+    Check("host destruction did not release VSync twice", bookturntest::DestroyCount() == 1);
+    // Do not send a callback into the old raw pointer on an unfixed revision.
+    if (!destroyed || !late) return;
+    const int requests = bookturntest::RequestCount();
+    late(kVsyncIntervalNs);
+    Check("late VSync does not reactivate a retired reader", bookturntest::RequestCount() == requests);
+}
+
 int main()
 {
     // Shrink the retain-timeout watchdog for the whole process; every scenario
@@ -1116,6 +1137,7 @@ int main()
     ScenarioPageExitAndReattach();
     ScenarioDetachDropsStaleMailbox();
     ScenarioWindowReflow();
+    ScenarioReaderHostReleasesQueuedVsync();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -1,3 +1,4 @@
+import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import type { LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import { observeReaderProgressOperation, reconcileStoredProgressMatch } from './ReaderControlSelectionTransaction.ts';
 
@@ -116,7 +117,7 @@ export class ReaderPreparedPageSettlement<TPrepared> {
     if (canPresent) {
       this.finished = true;
       this.succeeded = true;
-      void this.host.persistPresented(prepared, lifecycle);
+      void this.host.persistPresented(prepared, lifecycle).catch((error: Error): void => this.host.reportFailure(error));
       this.host.finish(generation, true);
       return;
     }
@@ -161,6 +162,7 @@ export class ReaderPreparedPageSettlement<TPrepared> {
       return current();
     } catch (error) {
       this.host.reportFailure(error as Error);
+      if (error instanceof BookRequestNotDispatchedError) return false;
       return this.reconcile(prepared, lifecycle, generation);
     } finally {
       release();
@@ -188,6 +190,7 @@ export class ReaderPreparedPageSettlement<TPrepared> {
       this.releaseCommit();
       return { action: 'rollback' };
     }
+    this.discardDestination();
     return { action: 'promote', prepared, stored };
   }
 

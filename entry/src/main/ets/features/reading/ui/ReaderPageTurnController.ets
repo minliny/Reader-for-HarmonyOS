@@ -158,6 +158,7 @@ export class ReaderPageTurnController {
 
   private activePointerId: number = -1;
   private pointerDown: boolean = false;
+  private rollbackRevisionGeneration: number = -1;
   private pointerCompletionTimer: number = -1;
   private deferredResolutionPending: boolean = false;
   private pendingPointerDirection: ReaderPageTurnDirection | undefined = undefined;
@@ -204,11 +205,7 @@ export class ReaderPageTurnController {
         handoffPendingProgress: (): void => this.ctx.controllers.chapterSession.handoffPendingProgress(),
       }),
       bookId: (): string => this.ctx.route.bookId(),
-      position: (prepared: PreparedReaderPageTurn) => ({
-        chapterIndex: prepared.key.chapterIndex,
-        chapterOffset: prepared.page.startScalar,
-        bodyVersion: prepared.context.contentVersion,
-      }),
+      position: (prepared: PreparedReaderPageTurn): CoreReadingAnchor => this.preparedAnchor(prepared),
       origin: (): ReaderPageTurnOriginReceipt | undefined => this.originReceipt,
       releaseUnknownInput: (): void => this.releaseRecoveryInput(),
       finish: (generation: number, presented?: boolean): void => this.join(generation, presented === true),
@@ -254,7 +251,7 @@ export class ReaderPageTurnController {
         },
         textureReady: (): void => this.resumeAfterTextureFrame(),
         framePresented: (event: BookTurnNativeEvent): void => this.admitAutomaticPageStart(event),
-        finishCommit: (generation: number): void => this.finishPresentation(generation),
+        join: (generation: number): void => this.join(generation),
         finishRollback: (generation: number): void => this.finishRollback(generation),
         finishSuccessfulPresentation: (generation: number): void => this.finishPresentation(generation),
         automaticStartPending: (): boolean => this.automaticStart !== undefined && !this.automaticStart.started,
@@ -269,13 +266,15 @@ export class ReaderPageTurnController {
         drainInput: (): void => this.drainInputAndResume(),
       },
     );
-    this.bridge.session.setEventListener((event: BookTurnNativeEvent): void => {
-      this.onNativeEvent(event);
-    });
     this.preparationQueue = new ReaderPagePreparationQueue(
       (run: () => void, delayMs: number): number => setTimeout(run, delayMs),
       (timer: number): void => clearTimeout(timer),
     );
+    this.mount();
+  }
+
+  mount(): void {
+    this.bridge.session.mount((event: BookTurnNativeEvent): void => this.onNativeEvent(event));
   }
 
   private settlementCurrent(prepared: PreparedReaderPageTurn, lifecycle: number, generation: number): boolean {
@@ -289,12 +288,7 @@ export class ReaderPageTurnController {
   private preparedAnchor(prepared: PreparedReaderPageTurn): CoreReadingAnchor {
     const length = Math.max(1, prepared.context.layoutMap.scalarCount());
     const progress = Math.max(0, Math.min(1, prepared.page.startScalar / length));
-    return new CoreReadingAnchor(
-      prepared.key.chapterIndex,
-      prepared.page.startScalar,
-      progress,
-      prepared.context.contentVersion,
-    );
+    return CoreReadingAnchor.fromChapter(prepared.context.chapter, prepared.page.startScalar, progress);
   }
 
   private coreLayout(): CoreReadingLayout {
@@ -462,9 +456,9 @@ export class ReaderPageTurnController {
     }));
   }
 
-  cancelAutomaticPageStart(_origin?: ReaderPageTurnOrigin): void {
+  cancelAutomaticPageStart(origin?: ReaderPageTurnOrigin): void {
     const start = this.automaticStart;
-    if (start === undefined) return;
+    if (start === undefined || (origin !== undefined && start.origin !== origin)) return;
     this.automaticStart = undefined;
     if (!start.started && start.generation === this.coordinator.generation &&
       this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
@@ -521,7 +515,7 @@ export class ReaderPageTurnController {
       window: this.ctx.shared.chapterWindow,
       currentKey: () => this.ctx.controllers.pagination.chapterKey(
         chapter.chapterIndex,
-        this.ctx.controllers.pagination.contentVersionForChapter(chapter.chapterIndex),
+        chapter.contentVersion,
         layout,
       ),
       chapterKey: (chapterIndex: number) => this.ctx.controllers.pagination.existingChapterKey(chapterIndex),
@@ -630,15 +624,18 @@ export class ReaderPageTurnController {
   }
 
   dispose(): void {
+    this.invalidate(false);
+    this.bridge.staticFallbackPending = false;
+    this.bridge.surfaceRecoveryPending = false;
+    this.clearOrigin();
     this.clearNativeSlideTimer();
-    this.clearPointerCompletionTimer();
     this.clearBookmarkTimers();
     this.stopBookmarkRollbackAnimator();
     this.settlement.cancelDeadline();
     this.preparationQueue.cancelRetry();
     this.bridge.invalidateTextures(false);
     this.bridge.releaseContent();
-    this.bridge.session.clearCapturedTextures();
+    this.bridge.session.release();
   }
 
   // ---- Preparation Queue ----
@@ -851,6 +848,7 @@ export class ReaderPageTurnController {
     if (!this.ctx.controllers.chapterSession.mounted() || this.ctx.controllers.chapterSession.exiting()) return false;
     if (this.pointerDown && this.activePointerId !== pointerId) return false;
     this.clearPointerCompletionTimer();
+    this.coordinator.expireNativePointerTurn();
     this.pointerDown = true;
     this.activePointerId = pointerId;
     return true;
@@ -874,12 +872,14 @@ export class ReaderPageTurnController {
     this.clearPointerCompletionTimer();
     this.pointerCompletionTimer = setTimeout((): void => {
       this.pointerCompletionTimer = -1;
+      this.coordinator.expireNativePointerTurn();
       this.drain();
     }, 16);
   }
 
   retirePointer(): void {
     this.clearPointerCompletionTimer();
+    this.coordinator.expireNativePointerTurn();
     this.pointerDown = false;
     this.activePointerId = -1;
     this.ctx.renderState.pageTurn.pageTurnInputOwned = false;
@@ -997,7 +997,10 @@ export class ReaderPageTurnController {
     if (!this.ctx.controllers.chapterSession.mounted()) return;
     const renderer: ReaderPageTurnGestureRenderer = {
       simulation: (): boolean => this.usesBookTurnSimulation(),
-      slide: (): boolean => this.effectivePageTurnStyle() === 'slide',
+      slide: (): boolean => {
+        const style = this.effectivePageTurnStyle();
+        return style === 'slide' || style === 'cover';
+      },
     };
     const action = this.coordinator.gestureAction(state, renderer);
     if (action === 'bookmark') return;
@@ -1082,17 +1085,22 @@ export class ReaderPageTurnController {
         state.currentLocalY,
         state.eventTimeMs,
       );
+      if (!motion.active) return;
       stopBookTurnMotion(motion);
-      const commit = state.settleTarget === 'commit' && state.direction !== undefined && this.prepared(state.direction) !== undefined;
+      const candidate = state.settleTarget === 'commit' && state.direction !== undefined ? this.prepared(state.direction) : undefined;
+      const commit = candidate !== undefined && this.coordinator.canStagePrepared(this.preparedIsFresh(candidate), width);
       this.bridge.phase = commit ? 'settling' : 'rollback';
-      this.bridge.session.endGesture(bookTurnInput(motion), commit);
-      this.bridge.armDeadline(motion.generation);
-      if (commit && state.direction !== undefined) {
-        const candidate = this.prepared(state.direction);
-        if (candidate !== undefined && this.coordinator.canStagePrepared(this.preparedIsFresh(candidate), width)) {
-          this.settlement.stage(candidate);
-        }
+      if (commit && candidate !== undefined) {
+        this.captureOriginReceipt();
+        this.settlement.stage(candidate);
       }
+      if (!this.bridge.session.endGesture(bookTurnInput(motion), commit)) {
+        this.ctx.renderState.pageTurn.bookTurnRuntimeFailed = true;
+        this.finishRollback(motion.generation);
+        return;
+      }
+      if (commit && candidate !== undefined) this.coordinator.acknowledgeNativePointerTurn(candidate.direction);
+      this.bridge.armDeadline(motion.generation);
       return;
     }
     if (state.phase === 'idle') {
@@ -1145,7 +1153,7 @@ export class ReaderPageTurnController {
   }
 
   request(direction: ReaderPageTurnDirection, origin: ReaderPageTurnOrigin = 'manual'): ReaderPageTurnOutcome {
-    return this.coordinator.request(direction, this.rapidHost(origin));
+    return this.coordinator.request(direction, this.rapidHost(origin), origin === 'manual');
   }
 
   retryRapid(): void {
@@ -1326,6 +1334,14 @@ export class ReaderPageTurnController {
     }
   }
 
+  private captureOriginReceipt(): void {
+    const chapter = this.ctx.controllers.pagination.currentChapter();
+    const stored = this.ctx.shared.exitProgress.committed;
+    this.originReceipt = stored?.sourceId === chapter.sourceId && stored.bookId === chapter.bookId &&
+      stored.chapterIndex === chapter.chapterIndex && stored.bodyVersion === chapter.bodyVersion &&
+      stored.processingVersion === chapter.processingVersion && stored.chapterOffset === this.ctx.controllers.pagination.visiblePageStartScalar() ? stored : undefined;
+  }
+
   clearOrigin(): void {
     this.originReceipt = undefined;
     this.slidingOrigin = undefined;
@@ -1352,11 +1368,7 @@ export class ReaderPageTurnController {
     const generation = this.coordinator.generation;
     const currentPage = this.ctx.controllers.pagination.currentReadingPage();
     const currentChapter = this.ctx.controllers.pagination.currentChapter();
-    this.originReceipt = {
-      chapterIndex: currentChapter.chapterIndex,
-      chapterOffset: currentPage.startScalar,
-      updatedAt: Date.now(),
-    };
+    this.captureOriginReceipt();
     this.slidingOrigin = {
       target: direction === 'next' ? -width : width,
       generation,
@@ -1372,7 +1384,7 @@ export class ReaderPageTurnController {
 
     if (this.usesBookTurnSimulation()) {
       this.bridge.surfaceGeneration = generation;
-      this.bridge.phase = origin === 'manual' ? 'settling' : 'settling';
+      this.bridge.phase = 'settling';
       const profile = origin === 'manual' ?
         (this.coordinator.hasRapidWork() ? BOOK_TURN_PROFILE_RAPID : BOOK_TURN_PROFILE_MANUAL) :
         BOOK_TURN_PROFILE_AUTOMATIC;
@@ -1431,27 +1443,57 @@ export class ReaderPageTurnController {
     const selection = this.ctx.route.chapterSelectionToken();
     const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
     const direction = prepared.direction;
+    this.ctx.renderState.pageTurn.promotePageTurnSlot();
     this.publishDestination(prepared);
     if (this.usesBookTurnSimulation()) {
       this.bridge.awaitingSlots = true;
       this.bridge.phase = 'logicalPromoted';
-      this.bridge.session.commitSlots(generation, direction);
+      if (!this.bridge.session.commitSlots(generation, direction)) {
+        this.bridge.requestStaticFallback(generation);
+      }
+      this.bridge.armDeadline(generation);
     }
     if (stored !== undefined) {
       this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
     }
     this.afterDestination(prepared, selection, lifecycle);
     if (!this.usesBookTurnSimulation()) {
-      this.finishPresentation(generation);
+      this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => this.finishPresentation(generation)));
     }
   }
 
   rollback(preserveGeneration: boolean = false): void {
     const generation = this.coordinator.generation;
-    if (!preserveGeneration) {
-      this.coordinator.generation += 1;
-    }
     this.clearAutomaticStart();
+    this.settlement.discardDestination();
+    this.settlement.releaseCommit();
+    this.settlement.clearResult();
+    if (this.usesBookTurnSimulation() && this.bridge.surfaceGeneration === generation && this.bridge.phase !== 'released') {
+      if (this.bridge.phase === 'rollback') return;
+      const motion = this.bridge.motion;
+      const accepted = motion?.active === true ? this.bridge.session.endGesture(bookTurnInput(stopBookTurnMotion(motion)), false) :
+        this.bridge.session.settle(generation, false);
+      if (accepted) {
+        this.bridge.phase = 'rollback';
+        this.bridge.armDeadline(generation);
+        return;
+      }
+      this.ctx.renderState.pageTurn.bookTurnRuntimeFailed = true;
+    }
+    if (!preserveGeneration && !this.usesNoAnimationPageTurnRuntime() &&
+      this.ctx.renderState.pageTurn.pageTurnOffsetX !== 0) {
+      this.ctx.renderState.pageTurn.pageTurnSettlementActive = true;
+      this.startSlide(0, generation);
+      return;
+    }
+    this.completeRollback(generation, !preserveGeneration);
+  }
+
+  private completeRollback(generation: number, rearm: boolean): void {
+    if (generation !== this.coordinator.generation) return;
+    this.coordinator.generation += 1;
+    this.clearOrigin();
+    this.clearLayout();
     this.cancelSlideAnimation(0);
     this.settlement.cancelDeadline();
     this.settlement.discardDestination();
@@ -1467,9 +1509,7 @@ export class ReaderPageTurnController {
     this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity = 0;
     this.retryRapid();
     this.finishPerformance('rollback');
-    if (!preserveGeneration) {
-      this.rearmAutomaticAfterRollback();
-    }
+    if (rearm) this.rearmAutomaticAfterRollback();
     this.resumeDeferred();
     this.drain();
     this.drainPreparation();
@@ -1485,7 +1525,7 @@ export class ReaderPageTurnController {
       },
       finished: (generation: number): void => {
         const status = this.coordinator.finishSlide(generation, this.ctx.controllers.chapterSession.lifecycleGeneration());
-        if (status === 'rollback') this.rollback(false);
+        if (status === 'rollback') this.finishRollback(generation);
       },
       postFrame: (callback: () => void): void => {
         this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback(callback));
@@ -1528,13 +1568,26 @@ export class ReaderPageTurnController {
   }
 
   finishRollback(generation: number): void {
-    if (generation !== this.coordinator.generation && this.bridge.motion === undefined) return;
-    this.finishPerformance('rollback');
-    this.rollback(false);
+    if (generation !== this.coordinator.generation) return;
+    if (this.usesBookTurnSimulation() && this.bridge.phase !== 'released' && this.bridge.surfaceGeneration === generation) {
+      if (this.bridge.session.retainedTerminalGeneration() === generation) {
+        this.ctx.renderState.pageTurn.pageTurnOffsetX = 0;
+        this.ctx.renderState.pageTurn.pageTurnDirection = undefined;
+        if (this.rollbackRevisionGeneration !== generation) {
+          this.rollbackRevisionGeneration = generation;
+          this.ctx.renderState.pageTurn.pageTurnRenderRevision += 1;
+        }
+        this.bridge.armDeadline(generation);
+        this.bridge.scheduleSurfaceRelease(generation);
+        return;
+      }
+      this.ctx.renderState.pageTurn.bookTurnRuntimeFailed = true;
+    }
+    this.completeRollback(generation, true);
   }
 
   finishPresentation(generation: number): void {
-    if (generation !== this.coordinator.generation && this.usesBookTurnSimulation()) return;
+    if (generation !== this.coordinator.generation) return;
     this.finishPerformance('committed');
     const direction = this.ctx.renderState.pageTurn.pageTurnDirection;
     this.settlement.cancelDeadline();
@@ -1670,7 +1723,7 @@ export class ReaderPageTurnController {
         id: this.bookmarkGeneration,
         anchor: this.bookmarkFeedbackAnchor(),
         chapterIndex: chapter.chapterIndex,
-        contentVersion: this.ctx.controllers.pagination.contentVersionForChapter(chapter.chapterIndex),
+        contentVersion: chapter.contentVersion,
         initialStatus: currentStatus,
       };
       this.bookmarkPreviewAnchor = this.activeBookmarkGesture.anchor;

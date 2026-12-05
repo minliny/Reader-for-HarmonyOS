@@ -180,6 +180,7 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
         return 'page-ready';
       }
       const result = input.consumeParagraph(paragraph, batchIndex, knownEnd);
+      if (result === 'waiting') batch.splice(0, batchIndex);
       if (result !== 'continue') return result;
     }
 

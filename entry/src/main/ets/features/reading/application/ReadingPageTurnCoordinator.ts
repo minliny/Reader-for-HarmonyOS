@@ -182,6 +182,7 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   private rapidRetries: number = 0;
   private controlRequested: boolean = false;
   private pendingPointer: boolean = false;
+  private nativePointerTurn: ReaderPageTurnDirection | undefined;
   private slide: ReaderPageSettlementTimeline | undefined = undefined;
   private slideCancel: (() => void) | undefined = undefined;
   private projection: ReaderFrozenPageTurnProjection<TLayout, TPage> | undefined = undefined;
@@ -219,7 +220,21 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
     }
   }
 
-  request(direction: ReaderPageTurnDirection, host: ReaderRapidPageTurnHost): ReaderPageTurnOutcome {
+  acknowledgeNativePointerTurn(direction: ReaderPageTurnDirection): void {
+    this.nativePointerTurn = direction;
+  }
+
+  expireNativePointerTurn(): void {
+    this.nativePointerTurn = undefined;
+  }
+
+  request(direction: ReaderPageTurnDirection, host: ReaderRapidPageTurnHost,
+    mayAcknowledgePointer: boolean = false): ReaderPageTurnOutcome {
+    // Raw UP emits a turn intent even after handing the drag to native.
+    if (mayAcknowledgePointer && direction === this.nativePointerTurn) {
+      this.expireNativePointerTurn();
+      return { kind: 'started' };
+    }
     host.invalidateSpeechFollow();
     if (!host.lifecycleActive()) return { kind: 'blocked', reason: 'lifecycle' };
     if (!host.interactionEnabled()) return { kind: 'blocked', reason: host.controlVisible() ? 'control' : 'overlay' };
@@ -356,9 +371,9 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
         return evidence.active() && generation === this.generation && generation === evidence.surfaceGeneration() &&
           !evidence.automaticStartPending() ? event : undefined;
       case 'rollbackComplete':
-        return evidence.active() && generation === evidence.surfaceGeneration() ? event : undefined;
+        return evidence.active() && generation === this.generation && generation === evidence.surfaceGeneration() ? event : undefined;
       case 'slotsCommitted':
-        return evidence.awaitingSlots() && generation === this.generation ? event : undefined;
+        return evidence.awaitingSlots() && generation === this.generation && generation === evidence.surfaceGeneration() ? event : undefined;
       case 'terminalReleased':
         return evidence.active() && generation === this.generation && generation === evidence.surfaceGeneration() ? event : undefined;
     }

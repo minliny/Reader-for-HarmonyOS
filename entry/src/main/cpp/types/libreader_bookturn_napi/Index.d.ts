@@ -74,4 +74,7 @@ export const setEventCallback: (
   callback: (event: number, generation: number, detail: number) => void,
 ) => boolean;
 
+/** Retire this reader instance and release its worker, native connection and callbacks. */
+export const releaseHost: (componentId: string) => boolean;
+
 export const setDynamicHighlights: (componentId: string, identity: string, values: number[]) => boolean;

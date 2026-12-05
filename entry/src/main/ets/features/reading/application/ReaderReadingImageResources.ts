@@ -7,6 +7,10 @@ export interface ReaderReadingImageAllocator {
   releaseReadingImage(fileUri: string, pixelMap?: image.PixelMap): void;
 }
 
+export type ReaderReadingImageLoader = (
+  chapter: ReadingSessionChapter, image: ReadingSessionImage, isCurrent: () => boolean,
+) => Promise<ReadingSessionImage>;
+
 export interface ReaderImageResolution {
   load(chapter: ReadingSessionChapter, image: ReadingSessionImage, isCurrent: () => boolean): Promise<ReadingSessionImage>;
   admit(requested: ReadingSessionImage, resolved: ReadingSessionImage): void;
@@ -42,7 +46,8 @@ export function sameReaderReadingImageResource(left: ReadingSessionImage, right:
 
 export function sameReadingImageChapter(candidate: ReadingSessionChapter | undefined, chapter: ReadingSessionChapter): boolean {
   return candidate !== undefined && candidate.sourceId === chapter.sourceId && candidate.bookId === chapter.bookId &&
-    candidate.chapterIndex === chapter.chapterIndex && candidate.contentVersion === chapter.contentVersion;
+    candidate.chapterIndex === chapter.chapterIndex && candidate.contentVersion === chapter.contentVersion &&
+    candidate.bodyVersion === chapter.bodyVersion && candidate.processingVersion === chapter.processingVersion;
 }
 
 function readingImageKey(image: ReadingSessionImage): string {
@@ -67,6 +72,7 @@ export class ReaderReadingImageResources {
   private readonly continuousResolutions: Map<number, () => boolean> = new Map();
   private readonly byStartScalar: Map<number, ReadingSessionImage> = new Map();
   private readonly positionByKey: Map<string, number> = new Map();
+  private indexedChapter: ReadingSessionChapter | undefined;
 
   private readonly allocator: ReaderReadingImageAllocator;
   private readonly onReleaseError: (error: Error) => void;
@@ -80,12 +86,14 @@ export class ReaderReadingImageResources {
   get length(): number { return this.retained.length; }
 
   resetChapter(): void {
+    this.indexedChapter = undefined;
     this.continuousResolutions.clear();
     this.byStartScalar.clear();
     this.positionByKey.clear();
   }
 
   indexChapter(chapter: ReadingSessionChapter): void {
+    this.indexedChapter = chapter;
     this.byStartScalar.clear();
     this.positionByKey.clear();
     for (let index = 0; index < chapter.images.length; index += 1) {
@@ -101,11 +109,12 @@ export class ReaderReadingImageResources {
 
   replacePending(chapter: ReadingSessionChapter, displayed: boolean, requested: ReadingSessionImage, resolved: ReadingSessionImage): boolean {
     const key = readingImageKey(requested);
-    const index = displayed ? this.positionByKey.get(key) :
+    const indexed = displayed && this.indexedChapter === chapter;
+    const index = indexed ? this.positionByKey.get(key) :
       chapter.images.findIndex((image: ReadingSessionImage): boolean => readingImageKey(image) === key);
     if (index === undefined || index < 0 || chapter.images[index].state !== 'pending') return false;
     chapter.images[index] = resolved;
-    if (displayed) {
+    if (indexed) {
       this.byStartScalar.set(resolved.startScalar, resolved);
       this.positionByKey.delete(key);
       this.positionByKey.set(readingImageKey(resolved), index);
@@ -113,9 +122,26 @@ export class ReaderReadingImageResources {
     return true;
   }
 
+  async resolveMeasured(chapter: ReadingSessionChapter, requested: ReadingSessionImage, current: () => boolean,
+    load: ReaderReadingImageLoader): Promise<ReadingSessionImage | undefined> {
+    const key = readingImageKey(requested);
+    const admitted = (): boolean => current() && this.indexedChapter === chapter &&
+      this.byStartScalar.get(requested.startScalar) === requested;
+    if (!admitted()) return undefined;
+    const resolved = await load(chapter, requested, admitted);
+    if (!admitted() || readingImageKey(resolved) !== key || resolved.state === 'pending' ||
+      !this.replacePending(chapter, true, requested, resolved)) {
+      this.releaseUnadmitted(resolved);
+      return undefined;
+    }
+    this.adopt(resolved);
+    return resolved;
+  }
+
   resolveContinuous(chapter: ReadingSessionChapter | undefined, startScalar: number, host: ReaderContinuousImageResolution): void {
     if (chapter === undefined || this.continuousResolutions.has(startScalar)) return;
-    const requested = this.atScalar(startScalar);
+    const requested = this.indexedChapter === chapter ? this.atScalar(startScalar) :
+      chapter.images.find((candidate: ReadingSessionImage): boolean => candidate.startScalar === startScalar);
     if (requested === undefined || requested.state !== 'pending') return;
     if (hasKnownReadingImageGeometry(requested)) {
       host.resolveGeometry(chapter, requested);
@@ -147,7 +173,8 @@ export class ReaderReadingImageResources {
   /** A geometry-known image is decoded once and waits for the UI's admitted publication frame. */
   resolveGeometry(chapter: ReadingSessionChapter, requested: ReadingSessionImage, host: ReaderGeometryImageResolution): void {
     const imageKey = readingImageKey(requested);
-    const key = JSON.stringify([chapter.sourceId, chapter.bookId, chapter.chapterIndex, chapter.contentVersion, imageKey]);
+    const key = JSON.stringify([chapter.sourceId, chapter.bookId, chapter.chapterIndex, chapter.contentVersion,
+      chapter.bodyVersion, chapter.processingVersion, imageKey]);
     if (this.geometryRequests.has(key) || requested.state !== 'pending' || !hasKnownReadingImageGeometry(requested)) return;
     const lease = host.captureCurrent();
     const current = (): boolean => lease() && matchingOwners(chapter, host.ownerCandidates(chapter)).some(
@@ -187,9 +214,8 @@ export class ReaderReadingImageResources {
       const imageKey = readingImageKey(pending.requested);
       let adopted = false;
       for (const owner of owners) {
-        const index = owner.images.findIndex((candidate: ReadingSessionImage): boolean =>
-          readingImageKey(candidate) === imageKey && candidate.state === 'pending');
-        if (index >= 0) { owner.images[index] = resolved; adopted = true; }
+        if (readingImageKey(resolved) === imageKey && resolved.state !== 'pending' &&
+          this.replacePending(owner, this.indexedChapter === owner, pending.requested, resolved)) adopted = true;
       }
       if (!adopted) {
         this.releaseUnadmitted(resolved);

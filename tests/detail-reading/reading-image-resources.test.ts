@@ -218,3 +218,27 @@ test('measurement request discards a stale unknown image before host deadline an
   assert.equal(owner.length, 0);
   assert.deepEqual(released, ['late measurement']);
 });
+
+test('a measured image replaces its pending resource and cannot publish after the chapter is replaced', async () => {
+  const released: string[] = [];
+  const owner = resources(released);
+  const pending = requested(2, false);
+  const first = chapter([pending]);
+  owner.indexChapter(first);
+  const settled = { ...ready(pending, 'measured'), intrinsicWidth: 200, intrinsicHeight: 100 };
+  assert.equal(await owner.resolveMeasured(first, pending, () => true, async () => settled), settled);
+  assert.equal(owner.atScalar(2), settled);
+  assert.equal(first.images[0], settled);
+
+  const old = chapter([pending], { chapterIndex: 2 });
+  owner.indexChapter(old);
+  const load = Promise.withResolvers<ReadingSessionImage>();
+  const resolving = owner.resolveMeasured(old, pending, () => true, () => load.promise);
+  const replacement = chapter([{ ...pending }], { chapterIndex: 2, contentVersion: 'replacement' });
+  owner.indexChapter(replacement);
+  load.resolve(ready(pending, 'obsolete'));
+  assert.equal(await resolving, undefined);
+  assert.equal(owner.atScalar(2), replacement.images[0]);
+  assert.equal(replacement.images[0].state, 'pending');
+  assert.deepEqual(released, ['obsolete']);
+});
