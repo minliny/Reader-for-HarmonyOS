@@ -8,7 +8,7 @@ import { RulesMutationOwner } from '../../../app/services/RulesMutationOwner';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
-import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingBookmark, LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type {
@@ -20,6 +20,7 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderControlReplaceGateway } from '../application/ReaderControlReplaceGateway';
+import type { ReaderAppearanceFontSlot } from '../application/ReaderAppearanceState';
 import { ReaderControlReplaceGatewayError } from '../application/ReaderReplaceContracts';
 import { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import {
@@ -45,7 +46,7 @@ import type {
 import { ReadingCommit } from '../application/ReadingCommit';
 import { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
-import { ReadingRecordGateway } from '../application/ReadingRecordGateway';
+import type { ReadingRecordGateway } from '../application/ReadingRecordGateway';
 import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
 import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
@@ -119,6 +120,7 @@ import {
 import { readerTextSelectionEnabled } from './ReaderTextSelectionPolicy';
 import {
   readerControlContentLocation,
+  type ReaderControlFontOrderPresentation,
   type ReaderControlIntentHandler,
   type ReaderControlLaunchSource,
   type ReaderControlPage,
@@ -457,7 +459,8 @@ export struct ReadingExperience {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private readonly auxiliaryFlows: ReadingAuxiliaryFlowBridge = new ReadingAuxiliaryFlowBridge();
   private readonly quickSearchPublication: ReaderContentSearchPublication = new ReaderContentSearchPublication();
-  private readonly readingRecordGateway: ReadingRecordGateway = new ReadingRecordGateway(this.replaceRuntime);
+  private readonly readingRecordGateway: ReadingRecordGateway = this.replaceRuntime.getReadingRecordGateway();
+  private readingRecordTitle: string = '';
   private readonly progressProducers: ReaderProgressProducerHost = new ReaderProgressProducerHost();
   private readonly exitProgress: ReadingExitProgressCoordinator = new ReadingExitProgressCoordinator(this.progressProducers);
   private readonly chapterWindow: ReadingChapterWindow = new ReadingChapterWindow();
@@ -466,7 +469,7 @@ export struct ReadingExperience {
   private readonly textSelectionActivity: ReaderTextSelectionActivity = new ReaderTextSelectionActivity();
   private readonly readingRecordHost: ReaderReadingRecordHost = new ReaderReadingRecordHost(
     this.readingRecordGateway,
-    (): string => this.bookTitle.trim().length > 0 ? this.bookTitle.trim() : this.bookId,
+    (): string => this.readingRecordTitle,
     (error: Error): void => {
       hilog.error(0x5244, 'Reader', '%{private}s', `Reading duration: ${errorMessageOf(error)}`);
     },
@@ -529,7 +532,10 @@ export struct ReadingExperience {
     advanceChapterSelectionToken: (): number => ++this.chapterSelectionToken,
     entryPresentationProvider: () => this.entryPresentationProvider(),
     registerExit: (): (() => void) | undefined =>
-      this.onExitRequestHandler((): void => this.chapterSession.requestExit()),
+      this.onExitRequestHandler((intent?: 'navigation'): void => {
+        if (intent === 'navigation') this.chapterSession.requestExit();
+        else this.playbackAndControl.requestBack();
+      }),
     quoteCardAction: (): ReaderQuoteCardAction => this.quoteCardAction(),
     positionContextForScope: (scope, chapterIndex, offset, proof) =>
       this.positionContextForScope(scope, chapterIndex, offset, proof),
@@ -750,12 +756,12 @@ export struct ReadingExperience {
     publishFailed: (failed: boolean): void => {
       this.chromeState.controlBookmarkLoadFailed = failed;
     },
-    reconcileChangedMarkers: (): void => this.pageTurn.onBookmarkDirectoryChanged(),
+    reconcileChangedMarkers: (): void => this.syncChapterBookmarkCache(),
   };
 
   private readonly directoryActionsPort: ReaderControlDirectoryActionsPort = {
     gateway: () => this.chapterSession.progressGateway(),
-    yieldPrefetchForDownload: (): void => this.playbackAndControl.onPrefetchActivityChanged(),
+    yieldPrefetchForDownload: (): void => this.playbackAndControl.observePrefetchActivity(false, true),
     downloadBook: (): void => this.onDownloadBook(),
     downloadChapter: (chapterIndex: number): void => this.onDownloadChapter(chapterIndex),
     clearChapterEndTimer: (): void => this.pageTurn.cancelAutomaticPageStart(),
@@ -1090,6 +1096,19 @@ export struct ReadingExperience {
       changeAppearanceDayTheme: (theme): void => this.viewportAndPrefs.changeAppearanceDayTheme(theme),
       changeAppearanceNightTheme: (theme): void => this.viewportAndPrefs.changeAppearanceNightTheme(theme),
       changeAppearanceFont: (font): void => this.viewportAndPrefs.changeAppearanceFont(font),
+      changeAppearanceFontOrder: (order: ReaderAppearanceFontSlot[]): ReaderControlFontOrderPresentation => {
+        const lifecycle = this.chapterSession.lifecycleGeneration();
+        const visit = this.controlDirectory.visitRevision();
+        let retired = false;
+        const current = (): boolean => !retired && this.chapterSession.mounted() &&
+          lifecycle === this.chapterSession.lifecycleGeneration() && visit === this.controlDirectory.visitRevision();
+        return {
+          displayed: this.viewportAndPrefs.commitAppearanceFontOrder(order).then((snapshot): boolean =>
+            current() && snapshot !== undefined),
+          current,
+          retire: (): void => { retired = true; },
+        };
+      },
       importReaderCustomFont: (): void => this.viewportAndPrefs.importReaderCustomFont(),
       changeAppearanceIndent: (indent): void => this.viewportAndPrefs.changeAppearanceIndent(indent),
       toggleAppearanceAlignment: (current): void => this.viewportAndPrefs.toggleAppearanceAlignment(current),
@@ -1115,7 +1134,7 @@ export struct ReadingExperience {
       onControlInputActivity: (): void => this.playbackAndControl.onControlInputActivity(),
       hideControl: (): void => this.playbackAndControl.hideControl(),
       switchSource: (focusId?: string): void => this.playbackAndControl.switchSource(focusId),
-      refreshCurrentChapter: (): void => this.chapterSession.reloadCurrentChapter('control'),
+      refreshCurrentChapter: (): void => this.playbackAndControl.refreshCurrentChapter(),
       setControlPage: (page: ReaderControlPage, _origin?: string): void =>
         this.playbackAndControl.setControlPage(page),
       updateQuickSearchQuery: (query: string): void => this.playbackAndControl.updateQuickSearchQuery(query),
@@ -1191,10 +1210,10 @@ export struct ReadingExperience {
       previousTtsUtterance: (): void => this.playbackAndControl.previousTtsParagraph(),
       nextTtsUtterance: (): void => this.playbackAndControl.nextTtsParagraph(),
       seekTtsUtterance: (sliceIndex: number): void => this.playbackAndControl.seekTtsParagraph(sliceIndex),
-      changeTtsRate: (rate: number, _onDeclined?: () => void): void =>
-        this.playbackAndControl.setTtsRate(rate),
-      changeTtsTimer: (minutes: number, _seconds: number, mode?: ReaderTtsTimerMode): void =>
-        this.playbackAndControl.setTtsTimer(mode ?? 'duration', minutes),
+      changeTtsRate: (rate: number, onDeclined?: () => void): void =>
+        this.playbackAndControl.setTtsRate(rate, onDeclined),
+      changeTtsTimer: (minutes: number, seconds: number, mode?: ReaderTtsTimerMode): void =>
+        this.playbackAndControl.setTtsTimer(mode ?? 'duration', minutes, seconds),
       changeTtsFollowHighlight: (enabled: boolean): void =>
         this.playbackAndControl.setTtsFollowHighlight(enabled),
       changeTtsPauseOnInterruption: (enabled: boolean): void =>
@@ -1212,15 +1231,9 @@ export struct ReadingExperience {
       auditionReaderTtsVoice: (language: string, person: number): Promise<void> =>
         this.playbackAndControl.auditionReaderTtsVoice(language, person),
       stopReaderTtsAudition: (): void => this.playbackAndControl.stopReaderTtsAudition(),
-      changeTtsEngine: async (engine: string): Promise<void> => {
-        this.playbackAndControl.changeTtsEngine(engine);
-      },
-      saveHttpTtsEngine: async (config: ReaderTtsConfigurationDraft): Promise<void> => {
-        this.playbackAndControl.saveTtsConfig(config);
-      },
-      deleteHttpTtsEngine: async (id: number): Promise<void> => {
-        this.playbackAndControl.deleteTtsConfig(id);
-      },
+      changeTtsEngine: (engine: string): Promise<void> => this.playbackAndControl.changeTtsEngine(engine),
+      saveHttpTtsEngine: (config: ReaderTtsConfigurationDraft): Promise<void> => this.playbackAndControl.saveTtsConfig(config),
+      deleteHttpTtsEngine: (id: number): Promise<void> => this.playbackAndControl.deleteTtsConfig(id),
     };
     const bookmarks: ReaderNativeControlBookmarkPort = {
       toggle: (): void => this.pageTurn.toggleBookmark(),
@@ -1265,7 +1278,9 @@ export struct ReadingExperience {
     this.controllers.pageChromeAndContinuous = this.pageChromeAndContinuous;
     this.controllers.playbackAndControl = this.playbackAndControl;
     this.controllers.auxiliarySession = this.auxiliarySession;
+    this.readingRecordTitle = this.bookTitle.trim().length > 0 ? this.bookTitle.trim() : this.bookId;
     this.chapterSession.mountSession();
+    this.syncChapterBookmarkCache();
   }
 
   aboutToDisappear(): void {
@@ -1274,6 +1289,8 @@ export struct ReadingExperience {
 
   private onReaderIdentityChanged(): void {
     this.chapterSession.onIdentityChanged();
+    this.readingRecordTitle = this.bookTitle.trim().length > 0 ? this.bookTitle.trim() : this.bookId;
+    this.chapterSession.syncReadingRecordClock();
   }
 
   private onRemoteCatalogChanged(): void {
@@ -1321,7 +1338,24 @@ export struct ReadingExperience {
   }
 
   private onControlDirectoryDataChanged(): void {
-    this.chapterSession.onCatalogChanged();
+    if (!this.chapterSession.mounted()) return;
+    this.directoryOps.onDirectoryDataChanged();
+  }
+
+  private syncChapterBookmarkCache(): void {
+    if (!this.chapterSession.mounted() || !this.isReaderIdentityCurrent()) return;
+    const marks: LocalReadingBookmark[] = [];
+    for (const entry of this.directoryEntries) {
+      if (entry.bookmarks === undefined) continue;
+      for (const bookmark of entry.bookmarks) {
+        const scope = bookmark.positionScope;
+        if (scope === undefined ? this.sourceId === LOCAL_READING_SOURCE_ID :
+          scope.sourceId === this.sourceId && scope.bookId === this.bookId) marks.push(bookmark);
+      }
+    }
+    if (this.directoryEntries.some((entry: LocalReadingTocEntry): boolean => entry.bookmarks !== undefined)) {
+      this.chapterSession.updateBookmarksCache(marks);
+    }
   }
 
   private onSessionLaunchReduceMotionChanged(): void {

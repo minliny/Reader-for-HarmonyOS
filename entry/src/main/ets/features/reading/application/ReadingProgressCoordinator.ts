@@ -62,12 +62,19 @@ export class ReaderProgressProducerHost {
   continuousInFlight: boolean = false;
   continuousPending: boolean = false;
   continuousPromise: Promise<void> | undefined = undefined;
+  private continuousGeneration: number = 0;
   private pendingReceipt: PendingContinuousProgress | undefined = undefined;
   private continuousDemand: ReaderContinuousProgressDependencies | undefined = undefined;
 
   retireContinuous(): void {
+    this.continuousGeneration += 1;
+    this.continuousInFlight = false;
     this.continuousPending = false;
+    this.continuousPromise = undefined;
     this.continuousDemand = undefined;
+    // The former gateway owns any durable pending intent. Its retired UI
+    // observation cannot block, or clear, a new reader's independent drain.
+    this.pendingReceipt = undefined;
   }
 
   async commitContinuous(dependencies: ReaderContinuousProgressDependencies): Promise<void> {
@@ -76,13 +83,14 @@ export class ReaderProgressProducerHost {
     this.continuousDemand = dependencies;
     if (this.continuousPromise === undefined) {
       this.continuousInFlight = true;
-      const operation = this.drainContinuous();
+      const generation = this.continuousGeneration;
+      const current = (): boolean => generation === this.continuousGeneration;
+      const operation = this.drainContinuous(current);
       this.continuousPromise = operation;
       const finish = (): void => {
-        if (this.continuousPromise === operation) {
-          this.continuousPromise = undefined;
-          this.continuousInFlight = false;
-        }
+        if (!current() || this.continuousPromise !== operation) return;
+        this.continuousPromise = undefined;
+        this.continuousInFlight = false;
         const latest = this.continuousDemand;
         if (latest !== undefined && latest.active()) latest.settled();
       };
@@ -93,22 +101,22 @@ export class ReaderProgressProducerHost {
     }
   }
 
-  private async drainContinuous(): Promise<void> {
-    while (this.continuousPending) {
+  private async drainContinuous(current: () => boolean): Promise<void> {
+    while (current() && this.continuousPending) {
       const dependencies = this.continuousDemand;
       if (dependencies === undefined || !dependencies.active()) return;
       this.continuousPending = false;
-      await this.persistContinuous(dependencies);
+      await this.persistContinuous(dependencies, current);
     }
   }
 
-  private async persistContinuous(dependencies: ReaderContinuousProgressDependencies): Promise<void> {
+  private async persistContinuous(dependencies: ReaderContinuousProgressDependencies, current: () => boolean): Promise<void> {
     const intent = dependencies.capture();
     if (intent === undefined || !intent.isOwner()) return;
     const anchor = intent.anchor;
     if (this.pendingReceipt !== undefined) {
-      await this.reconcileContinuous(intent);
-      if (!intent.isCurrent()) return;
+      await this.reconcileContinuous(intent, (): boolean => current() && intent.isCurrent());
+      if (!current() || !intent.isCurrent()) return;
     }
     const committed = intent.committed();
     if (committed?.sourceId === intent.sourceId && committed.bookId === intent.bookId &&
@@ -121,12 +129,14 @@ export class ReaderProgressProducerHost {
       if (!intent.isCurrent()) return;
       attemptedWrite = true;
       const stored = await intent.gateway.persistPresentedProgress(intent.bookId, intent.title,
-        anchor, intent.layout, intent.isCurrent);
+        anchor, intent.layout, (): boolean => current() && intent.isCurrent());
+      if (!current()) return;
       this.requireExactReceipt(stored, intent, 'READING_CONTINUOUS_PROGRESS_ANCHOR_MISMATCH');
       if (!intent.isCurrent()) return;
       intent.publish(stored);
       if (intent.isCurrent()) dependencies.completed();
     } catch (error) {
+      if (!current()) return;
       if (error instanceof Error && error.message === 'READING_PRESENTED_PROGRESS_SUPERSEDED') return;
       dependencies.failed(error as Error);
       if (!attemptedWrite) {
@@ -135,11 +145,11 @@ export class ReaderProgressProducerHost {
       }
       this.pendingReceipt = { sourceId: intent.sourceId, bookId: intent.bookId, target: { ...anchor }, origin: committed };
       if (!intent.isOwner()) return;
-      const targetConfirmed = await this.reconcileContinuous(intent, intent.isOwner);
-      if (intent.isCurrent() && targetConfirmed) dependencies.completed();
-      else if (intent.isCurrent()) throw new Error('READING_CONTINUOUS_PROGRESS_UNKNOWN');
+      const targetConfirmed = await this.reconcileContinuous(intent, (): boolean => current() && intent.isOwner());
+      if (current() && intent.isCurrent() && targetConfirmed) dependencies.completed();
+      else if (current() && intent.isCurrent()) throw new Error('READING_CONTINUOUS_PROGRESS_UNKNOWN');
     } finally {
-      if (dependencies.active() && dependencies.newerSample(intent)) this.continuousPending = true;
+      if (current() && dependencies.active() && dependencies.newerSample(intent)) this.continuousPending = true;
     }
   }
 
@@ -154,7 +164,7 @@ export class ReaderProgressProducerHost {
     }
     const match = await reconcileStoredProgressMatch(
       intent.gateway, intent.bookId, pending.target, pending.origin, isCurrent, false);
-    if (match.kind === 'obsolete') return false;
+    if (match.kind === 'obsolete' || !isCurrent() || this.pendingReceipt !== pending) return false;
     if (match.kind === 'unavailable' || match.stored === undefined) {
       throw new Error('READING_CONTINUOUS_PROGRESS_UNKNOWN');
     }

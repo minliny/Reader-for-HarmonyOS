@@ -222,3 +222,51 @@ test('exit defers during gesture rollback, hands off an unresolved turn, and del
     'retire', 'duration', 'speech-capture', 'progress', 'speech-stop', 'retain', 'exit']);
   speechStop.resolve();
 });
+
+test('retiring a reader releases its unknown continuous write without letting the old completion clear the next book', async () => {
+  const producers = new ReaderProgressProducerHost();
+  const coordinator = new ReadingExitProgressCoordinator(producers);
+  const first = Promise.withResolvers<LocalReadingProgress>();
+  const second = Promise.withResolvers<LocalReadingProgress>();
+  const writes: string[] = [];
+  const completions: string[] = [];
+  let mounted = 'old';
+  function host(bookId: string, pending: Promise<LocalReadingProgress>): ReadingContinuousProgressHost {
+    const scopedChapter = { ...chapter, bookId };
+    const active = (): boolean => mounted === bookId;
+    return {
+      active, identity: () => ({ sourceId: chapter.sourceId, bookId }), layout: () => layout,
+      capture: () => ({ chapter: scopedChapter, scalar: 1, scalarCount: 2, revision: 1, ownsSample: active }),
+      latestSample: () => scopedChapter, revision: () => 1, visibleScalar: () => 1,
+      gateway: () => ({
+        runProgressCommitSerial: operation => operation(),
+        persistPresentedProgress: async () => { writes.push(bookId); return pending; },
+        loadProgress: async () => ({ kind: 'missing' }),
+      }),
+      publish: () => completions.push(`published:${bookId}`),
+      completed: () => completions.push(`completed:${bookId}`),
+      settled: () => completions.push(`settled:${bookId}`),
+      failed: () => completions.push(`failed:${bookId}`),
+    };
+  }
+  const oldWrite = coordinator.commitContinuous(host('old', first.promise));
+  producers.retireContinuous();
+  mounted = 'next';
+  const nextHost = host('next', second.promise);
+  const nextWrite = coordinator.commitContinuous(nextHost);
+  try {
+    assert.deepEqual(writes, ['old', 'next']);
+    first.reject(new Error('old write status unknown'));
+    await oldWrite;
+    assert.equal(producers.continuousInFlight, true);
+    assert.deepEqual(completions, []);
+    second.resolve({ ...receipt, bookId: 'next', chapterOffset: 1, chapterProgress: 0.5 });
+    await nextWrite;
+    assert.equal(producers.continuousInFlight, false);
+    assert.deepEqual(completions, ['published:next', 'completed:next', 'settled:next']);
+  } finally {
+    first.resolve({ ...receipt, bookId: 'old', chapterOffset: 1, chapterProgress: 0.5 });
+    second.resolve({ ...receipt, bookId: 'next', chapterOffset: 1, chapterProgress: 0.5 });
+    await Promise.allSettled([oldWrite, nextWrite]);
+  }
+});
