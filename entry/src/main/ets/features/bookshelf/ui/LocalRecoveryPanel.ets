@@ -15,17 +15,30 @@ type Pending = 'restore' | 'rollback' | 'system';
 type Phase = 'loading' | 'ready' | 'failed';
 
 interface ConfirmationText { title: string; action: string; message: string; }
-const CONFIRM: Record<LocalRecoveryDialogKind, ConfirmationText> = {
-  export: { title: '立即备份', action: '确认备份', message: '' },
-  unlock: { title: '输入恢复包口令', action: '确认', message: '' },
-  apply: { title: '恢复本地阅读库', action: '确认恢复', message: '恢复包将替换当前阅读库。导入的联网书源和自动更新需重新启用。' },
-  rollback: { title: '回退未完成的恢复', action: '确认回退', message: '将用恢复前的检查点替换当前阅读库。' },
-};
-const MESSAGES: Record<string, string> = {
-  exported: '恢复包已导出。', restored: '阅读库已恢复。', rolledBack: '已回退到恢复前的阅读库。',
-  rejected: '恢复包未通过校验，请核对口令与文件完整性。', tooLarge: '备份超过恢复包大小限制。',
-  failed: '备份或恢复操作未完成，请重试。',
-};
+const EXPORT_CONFIRMATION: ConfirmationText = { title: '立即备份', action: '确认备份', message: '' };
+const UNLOCK_CONFIRMATION: ConfirmationText = { title: '输入恢复包口令', action: '确认', message: '' };
+const APPLY_CONFIRMATION: ConfirmationText = { title: '恢复本地阅读库', action: '确认恢复',
+  message: '恢复包将替换当前阅读库。导入的联网书源和自动更新需重新启用。' };
+const ROLLBACK_CONFIRMATION: ConfirmationText = { title: '回退未完成的恢复', action: '确认回退',
+  message: '将用恢复前的检查点替换当前阅读库。' };
+
+function confirmationText(dialog: LocalRecoveryDialogKind): ConfirmationText {
+  switch (dialog) {
+    case 'export': return EXPORT_CONFIRMATION;
+    case 'unlock': return UNLOCK_CONFIRMATION;
+    case 'apply': return APPLY_CONFIRMATION;
+    case 'rollback': return ROLLBACK_CONFIRMATION;
+  }
+}
+
+const MESSAGES: ReadonlyMap<string, string> = new Map<string, string>([
+  ['exported', '恢复包已导出。'],
+  ['restored', '阅读库已恢复。'],
+  ['rolledBack', '已回退到恢复前的阅读库。'],
+  ['rejected', '恢复包未通过校验，请核对口令与文件完整性。'],
+  ['tooLarge', '备份超过恢复包大小限制。'],
+  ['failed', '备份或恢复操作未完成，请重试。'],
+]);
 
 @Component
 export struct LocalRecoveryPanel {
@@ -182,7 +195,7 @@ export struct LocalRecoveryPanel {
   }
 
   private report(result: LocalRecoveryOutcome, current: () => boolean): void {
-    let message = MESSAGES[result.state];
+    let message = MESSAGES.get(result.state);
     if (message === undefined) return;
     if (result.included !== undefined && result.missing !== undefined)
       message += `包含原书 ${result.included} 本，缺少原书 ${result.missing} 本。`;
@@ -241,15 +254,15 @@ export struct LocalRecoveryPanel {
       overlayChromeMountId: String(generation), overlayChromeAccepts: (): boolean => this.current(generation) && this.dialogVisible,
       onDismiss: (): void => this.dismiss(false, generation),
       content: (width: number, _height: number): void => {
-        ReaderDialogSurface({ specId: 'json-import', containerWidthVp: width, title: CONFIRM[dialog].title,
+        ReaderDialogSurface({ specId: 'json-import', containerWidthVp: width, title: confirmationText(dialog).title,
           actions: [new DialogActionView('cancel', '取消', 'default', true, true),
-            new DialogActionView('confirm', CONFIRM[dialog].action, 'primary',
+            new DialogActionView('confirm', confirmationText(dialog).action, 'primary',
               this.input(generation) && isLocalRecoveryDialogReady(dialog, this.password, this.repeat, this.needsPassword))],
           onAction: (action: string): void => this.dismiss(action === 'confirm', generation),
           body: (): void => {
             if (dialog === 'export' || dialog === 'unlock') this.credential(false, generation);
             if (dialog === 'export' && this.password !== '') this.credential(true, generation);
-            if (CONFIRM[dialog].message !== '') Text(CONFIRM[dialog].message);
+            if (confirmationText(dialog).message !== '') Text(confirmationText(dialog).message);
           } });
       } });
   }

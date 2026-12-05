@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue, ReaderCoreResultEvent } from '@reader/core-harmony';
+import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import util from '@ohos.util';
@@ -36,12 +36,12 @@ export function downloadKey(sourceId: string, bookId: string): string {
   return JSON.stringify([sourceId, bookId]);
 }
 
-function record(value: JsonValue | undefined): JsonObject | undefined {
+function record(value: unknown): JsonObject | undefined {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   return value as JsonObject;
 }
 
-function binding(value: JsonValue | undefined): ReceiptBinding | undefined {
+function binding(value: unknown): ReceiptBinding | undefined {
   if (value === undefined || value === null) return undefined;
   const row = record(value);
   const operationId = row?.['operationId'];

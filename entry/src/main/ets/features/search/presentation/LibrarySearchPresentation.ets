@@ -65,7 +65,12 @@ export class LibrarySearchPresentation {
   private mounted = false;
   private acquisitionRelease: (() => void) | undefined;
 
-  constructor(private readonly visible: () => boolean, private readonly detailCurrent: () => boolean) {
+  private readonly visible: () => boolean;
+  private readonly detailCurrent: () => boolean;
+
+  constructor(visible: () => boolean, detailCurrent: () => boolean) {
+    this.visible = visible;
+    this.detailCurrent = detailCurrent;
     this.host = new SearchHost((): SearchCore => ReaderRuntimeOwner.current(), this.visible,
       (): void => this.publish(), (event: string, facts: SearchFacts): void => this.observe(event, facts),
       (): boolean => this.model.verification?.enabled() === true);

@@ -30,11 +30,7 @@ import type { BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { ReadingEntryMembership } from '../../reading/application/ReadingEntryHost';
 
-export interface BookshelfDetailReturnFocus {
-  readonly sourceId: string;
-  readonly bookId: string;
-  readonly listMore: boolean;
-}
+export type { BookshelfDetailReturnFocus } from '../../../app/navigation/ReaderNavigation';
 
 export interface BookRemovalOpening {
   id: number;
@@ -245,7 +241,9 @@ export class BookshelfReadPresentation {
   private request: number = 0;
   private membershipRequest: number = 0;
 
-  constructor(private readonly ports: BookshelfReadPorts) {}
+  private readonly ports: BookshelfReadPorts;
+
+  constructor(ports: BookshelfReadPorts) { this.ports = ports; }
 
   get failed(): boolean { return this.snapshot.facts?.fact === 'failed'; }
   canCheckUpdates(): boolean { return this.snapshot.visualAdmitted && (this.snapshot.hasOnlineBooks ||
@@ -498,7 +496,13 @@ export class BookshelfMutationPresentation {
   private operation?: BookshelfOperationOwner = undefined;
   private unsubscribe?: () => void = undefined;
 
-  constructor(private readonly scope: BookshelfMutationScope, private readonly navigationSettled: () => void) {}
+  private readonly scope: BookshelfMutationScope;
+  private readonly navigationSettled: () => void;
+
+  constructor(scope: BookshelfMutationScope, navigationSettled: () => void) {
+    this.scope = scope;
+    this.navigationSettled = navigationSettled;
+  }
 
   mount(owner: ReaderRuntimeOwner): void {
     const operation = this.scope.host().operations(owner);

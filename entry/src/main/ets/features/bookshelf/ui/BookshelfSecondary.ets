@@ -39,7 +39,7 @@ export struct BookshelfMultiSelectPage {
 
   aboutToAppear(): void { this.reconcileSelection(); }
   aboutToDisappear(): void { this.rowPress.cancel(); }
-  private enabled(): boolean { return this.ready && !this.busy && (this.isInputAllowed?.() ?? true); }
+  private inputAllowed(): boolean { return this.ready && !this.busy && (this.isInputAllowed?.() ?? true); }
 
   private reconcileSelection(): void {
     this.rows.replaceRows(this.books);
@@ -51,7 +51,7 @@ export struct BookshelfMultiSelectPage {
     }
   }
   private toggle(key: string): void {
-    if (!this.enabled() || !this.books.some((book: ShelfBook): boolean => selectionKey(book) === key)) return;
+    if (!this.inputAllowed() || !this.books.some((book: ShelfBook): boolean => selectionKey(book) === key)) return;
     this.waitingForInitial = false;
     this.selected = this.selected.includes(key) ? this.selected.filter((item: string): boolean => item !== key) : this.selected.concat(key);
   }
@@ -65,7 +65,7 @@ export struct BookshelfMultiSelectPage {
         ListItem() {
           Row({ space: TOK_SPACE_SM }) {
             Checkbox({ name: selectionKey(book), group: 'bookshelf-selection' }).select(this.selected.includes(selectionKey(book)))
-              .accessibilityText(book.title).enabled(this.enabled()).onChange((): void => this.toggle(selectionKey(book)));
+              .accessibilityText(book.title).enabled(this.inputAllowed()).onChange((): void => this.toggle(selectionKey(book)));
             Column({ space: TOK_SPACE_XS }) {
               Text(book.title).fontColor(readerAppColor('TOK_INK', this.scheme))
                 .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
@@ -74,7 +74,7 @@ export struct BookshelfMultiSelectPage {
             }.alignItems(HorizontalAlign.Start).layoutWeight(1);
           }.width('100%').padding(TOK_SPACE_SM).accessibilityText(book.title).accessibilitySelected(this.selected.includes(selectionKey(book)))
             .backgroundColor(this.pressed === selectionKey(book) ? readerAppColor('TOK_PRIMARY_SOFT', this.scheme) : Color.Transparent)
-            .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, selectionKey(book), this.enabled()); })
+            .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, selectionKey(book), this.inputAllowed()); })
             .onClick((): void => this.toggle(selectionKey(book)));
         }
       }, selectionKey);
@@ -86,17 +86,17 @@ export struct BookshelfMultiSelectPage {
     Row({ space: TOK_SPACE_SM }) {
       ReaderButton({ specId: 'source-action', scheme: this.scheme,
         label: this.selected.length > 0 && this.selected.length === this.books.length ? '取消全选' : '全选',
-        actionEnabled: this.enabled() && this.books.length > 0, onAction: (): void => {
-          if (!this.enabled()) return;
+        actionEnabled: this.inputAllowed() && this.books.length > 0, onAction: (): void => {
+          if (!this.inputAllowed()) return;
           this.waitingForInitial = false;
           this.selected = this.selected.length === this.books.length ? [] : this.books.map(selectionKey);
         } });
       ReaderButton({ specId: 'source-action', scheme: this.scheme, label: '分组',
-        actionEnabled: this.enabled() && this.selected.length > 0,
-        onAction: (): void => { if (this.enabled()) this.onGroupSelected(this.selected.slice()); } });
+        actionEnabled: this.inputAllowed() && this.selected.length > 0,
+        onAction: (): void => { if (this.inputAllowed()) this.onGroupSelected(this.selected.slice()); } });
       ReaderButton({ specId: 'source-action', scheme: this.scheme, label: `移除 (${this.selected.length})`, variant: 'danger',
-        actionEnabled: this.enabled() && this.selected.length > 0,
-        onAction: (): void => { if (this.enabled()) this.onRemoveSelected(this.selected.slice()); } });
+        actionEnabled: this.inputAllowed() && this.selected.length > 0,
+        onAction: (): void => { if (this.inputAllowed()) this.onRemoveSelected(this.selected.slice()); } });
     }.width('100%').justifyContent(FlexAlign.Center).padding(TOK_SPACE_SM);
   }
 
@@ -127,7 +127,7 @@ export struct BookshelfManagementSurface {
   onBack: () => void = (): void => {};
   private readonly editing = new ReaderEditingVisibility();
 
-  private enabled(identity: string): boolean {
+  private inputAllowed(identity: string): boolean {
     return this.presentation.host(identity) !== undefined && !this.presentation.snapshot.busy &&
       this.presentation.snapshot.mutationBlocked !== true;
   }
@@ -138,7 +138,7 @@ export struct BookshelfManagementSurface {
   }
   private async save(identity: string): Promise<void> {
     const lane = this.presentation.host(identity);
-    if (lane === undefined || !this.enabled(identity)) return;
+    if (lane === undefined || !this.inputAllowed(identity)) return;
     const generation = this.presentation.snapshot.receipt?.facts.generation;
     const result = await lane.saveGroup(this.name, this.order, this.groupId, identity);
     if (this.presentation.host(identity) === lane && result.receipt?.facts.generation !== generation &&
@@ -147,8 +147,8 @@ export struct BookshelfManagementSurface {
 
   @Builder
   private action(identity: string, label: string, onAction: () => void, primary: boolean = false) {
-    ReaderButton({ label, scheme: this.scheme, actionEnabled: this.enabled(identity), primary,
-      onAction: (): void => { if (this.enabled(identity)) onAction(); } });
+    ReaderButton({ label, scheme: this.scheme, actionEnabled: this.inputAllowed(identity), primary,
+      onAction: (): void => { if (this.inputAllowed(identity)) onAction(); } });
   }
 
   private readingSummary(): string {
@@ -174,10 +174,10 @@ export struct BookshelfManagementSurface {
         .fontColor(readerAppColor('TOK_MUTED', this.scheme));
       Text(this.readingSummary()).fontColor(readerAppColor('TOK_MUTED', this.scheme));
       ReaderFormField({ specId: 'shelf-native', scheme: this.scheme, editingHost: this.editing,
-        text: this.name, placeholder: '分组名', isEditable: this.enabled(identity),
+        text: this.name, placeholder: '分组名', isEditable: this.inputAllowed(identity),
         onTextChange: (value: string): void => { this.name = value; } });
       ReaderFormField({ specId: 'shelf-order', scheme: this.scheme, editingHost: this.editing,
-        text: this.order, placeholder: '顺序', isEditable: this.enabled(identity),
+        text: this.order, placeholder: '顺序', isEditable: this.inputAllowed(identity),
         onTextChange: (value: string): void => { this.order = value; } });
       Row({ space: TOK_SPACE_XS }) {
         this.action(identity, '新建分组', (): void => this.edit());
@@ -188,24 +188,24 @@ export struct BookshelfManagementSurface {
           this.action(identity, group.groupName, (): void => this.edit(group), this.groupId === group.groupId);
           this.action(identity, group.show ? '隐藏' : '显示',
             (): void => { void this.presentation.host(identity)?.toggleGroupShown(group.groupId, identity); });
-          ReaderButton({ label: '删除', scheme: this.scheme, variant: 'danger', actionEnabled: this.enabled(identity),
+          ReaderButton({ label: '删除', scheme: this.scheme, variant: 'danger', actionEnabled: this.inputAllowed(identity),
             onAction: (): void => {
-              if (this.enabled(identity)) void this.presentation.host(identity)?.deleteGroup(group.groupId, identity);
+              if (this.inputAllowed(identity)) void this.presentation.host(identity)?.deleteGroup(group.groupId, identity);
             } });
         }.width('100%');
       }, (group: BookGroup): string => String(group.groupId));
       if (this.presentation.snapshot.data.books.length > 0) {
         Text('书籍分组').fontColor(readerAppColor('TOK_INK', this.scheme));
         ForEach(this.presentation.snapshot.data.books, (book: ShelfBook): void => {
-          ReaderButton({ label: book.title, scheme: this.scheme, layout: 'full', actionEnabled: this.enabled(identity),
+          ReaderButton({ label: book.title, scheme: this.scheme, layout: 'full', actionEnabled: this.inputAllowed(identity),
             primary: this.target !== undefined && selectionKey(this.target) === selectionKey(book),
             onAction: (): void => {
-              if (this.enabled(identity)) { this.target = book; this.assignment = book.group ?? ''; }
+              if (this.inputAllowed(identity)) { this.target = book; this.assignment = book.group ?? ''; }
             } });
         }, selectionKey);
         if (this.target !== undefined) {
           ReaderFormField({ specId: 'shelf-native', scheme: this.scheme, editingHost: this.editing, text: this.assignment,
-            placeholder: '分组名（留空则移出分组）', isEditable: this.enabled(identity),
+            placeholder: '分组名（留空则移出分组）', isEditable: this.inputAllowed(identity),
             onTextChange: (value: string): void => { this.assignment = value; } });
           this.action(identity, '应用分组', (): void => {
             if (this.target !== undefined) void this.presentation.host(identity)?.assignBookGroup(this.target, this.assignment.trim(), identity);
@@ -243,7 +243,7 @@ export struct BookshelfSettingsPage {
   onReconcile: (generation: number, navigation?: number) => void = (_generation: number): void => {};
   onBack: () => void = (): void => {};
   onAutoCheckUpdate: (enabled: boolean) => void = (_enabled: boolean): void => {};
-  private enabled(navigation: number): boolean {
+  private inputAllowed(navigation: number): boolean {
     return navigation === this.navigationGeneration && (this.isInputAllowed?.() ?? true);
   }
   private updating(): boolean {
@@ -253,17 +253,17 @@ export struct BookshelfSettingsPage {
   @Builder
   private preferences(navigation: number) {
     Column({ space: TOK_SPACE_MD }) {
-      BookshelfModeControls({ navigation, allowed: (generation: number): boolean => this.enabled(generation) });
+      BookshelfModeControls({ navigation, allowed: (generation: number): boolean => this.inputAllowed(generation) });
       ReaderFormRow({ label: '自动检查书架更新', kind: 'standard', actionEnabled: !this.updating() }) {
         ReaderToggle({ specId: 'bookshelf-update-toggle', value: this.autoCheckUpdate, actionEnabled: !this.updating(),
           accessibilityLabel: '自动检查书架更新', onToggle: (value: boolean): void => {
-            if (this.enabled(navigation) && !this.updating()) this.onAutoCheckUpdate(value);
+            if (this.inputAllowed(navigation) && !this.updating()) this.onAutoCheckUpdate(value);
           } });
       }
       ReaderRecoveryNotice({ view: readerRecoveryView(this.operation.receipt, this.operation.readFacts), actionLabel: '核对',
         secondaryActionLabel: this.operation.canRetryAccepted === true ? '重试原操作' : '',
-        onReconcile: (generation: number): void => { if (this.enabled(navigation)) this.onReconcile(generation, navigation); },
-        onSecondaryAction: (generation: number): void => { if (this.enabled(navigation)) this.onRetryAccepted(generation, navigation); } });
+        onReconcile: (generation: number): void => { if (this.inputAllowed(navigation)) this.onReconcile(generation, navigation); },
+        onSecondaryAction: (generation: number): void => { if (this.inputAllowed(navigation)) this.onRetryAccepted(generation, navigation); } });
     }.width('100%').padding(TOK_SPACE_MD);
   }
   build() {
@@ -271,7 +271,7 @@ export struct BookshelfSettingsPage {
       headerTopSafeInset: this.headerTopSafeInset,
       header: (): void => {
         PageBackBar({ floating: true, centered: true, showBack: !this.embeddedWide, title: '书架设置',
-          onBack: (): void => { if (this.enabled(this.navigationGeneration)) this.onBack(); } });
+          onBack: (): void => { if (this.inputAllowed(this.navigationGeneration)) this.onBack(); } });
       }, content: (): void => { this.preferences(this.navigationGeneration); } });
   }
 }

@@ -274,7 +274,9 @@ export struct BookshelfScene {
     }.id(this.mode === 'cover' ? '' : rowId(book, navigation, false))
       .width('100%').padding(this.mode === 'cover' ? TOK_SPACE_XS : TOK_SPACE_SM)
       .backgroundColor(this.pressed === bookIdentity(book) ? readerAppColor('TOK_PRIMARY_SOFT', this.scheme) : Color.Transparent)
-      .onTouch((event: TouchEvent): void => this.rowPress.observe(event, bookIdentity(book), this.interactive(navigation)))
+      .onTouch((event: TouchEvent): void => {
+        this.rowPress.observe(event, bookIdentity(book), this.interactive(navigation));
+      })
       .onClick((): void => { if (this.interactive(navigation)) this.ports?.openBook(book); });
   }
 

@@ -1,6 +1,5 @@
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
-import type { BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfPresentations';
 import type { SharedDownloadOpeningIntent, SharedDownloadReturnState } from '../../features/downloads/presentation/SharedDownloadUiContract';
 import type { RemoteReadingBookSeed } from '../../features/reading/application/RemoteReadingFlowGateway';
 import type { SettingsPane } from '../../features/settings/presentation/SettingsNavigationItems.ts';
@@ -21,6 +20,12 @@ export type ReaderRouteMotionKind = 'push' | 'pop' | 'tab';
 export type SourceManagementReturnTarget = 'settings' | 'search';
 type PreparedReaderDestination = 'reading' | 'directory';
 type DownloadReturnTarget = 'bookshelf' | 'settings' | 'reading' | 'detail' | 'directory';
+
+export interface BookshelfDetailReturnFocus {
+  readonly sourceId: string;
+  readonly bookId: string;
+  readonly listMore: boolean;
+}
 
 export interface ReaderReturnContext {
   readonly owner: ReaderRuntimeOwner;

@@ -6,7 +6,7 @@ import { RemoteReadingSessionClient, type RemoteReadingBookSeed, type RemoteRead
 import { readingOfflineFailureHint } from '../../../app/services/ReadingOfflineFailurePresentation';
 import { DownloadCore, DownloadBookView, DownloadChapter, downloadKey } from '../application/DownloadCore';
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
-import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
+import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadExpectedChapter, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 import type {
   SharedDownloadOpeningIntent,
   SharedDownloadViewState,
@@ -42,6 +42,11 @@ export interface DownloadPaint {
 
 export function downloadInitialView(): SharedDownloadViewState {
   return { query: '', type: 'all', state: 'all', detailKey: '', listScroll: 0, chapterScroll: 0 };
+}
+
+function copyDownloadView(view: SharedDownloadViewState): SharedDownloadViewState {
+  return { query: view.query, type: view.type, state: view.state, detailKey: view.detailKey,
+    listScroll: view.listScroll, chapterScroll: view.chapterScroll };
 }
 
 @Observed
@@ -105,10 +110,10 @@ export class SharedDownloadPresentation {
     this.readingFocus = undefined;
   }
 
-  initialView(): SharedDownloadViewState { return Object.assign(downloadInitialView(), this.view); }
+  initialView(): SharedDownloadViewState { return copyDownloadView(this.view); }
 
   updateView(identity: string, view: SharedDownloadViewState): void {
-    if (this.isCurrent(identity)) this.view = Object.assign(downloadInitialView(), view);
+    if (this.isCurrent(identity)) this.view = copyDownloadView(view);
   }
 
   captureReturn(owner: ReaderRuntimeOwner): SharedDownloadReturnState {
@@ -117,7 +122,7 @@ export class SharedDownloadPresentation {
   }
 
   restoreReturn(owner: ReaderRuntimeOwner, state: SharedDownloadReturnState): void {
-    this.view = Object.assign(downloadInitialView(), state.view);
+    this.view = copyDownloadView(state.view);
     this.readingFocus = state.readingFocus;
     this.savedRows = state.membershipRevision === this.membershipRevision ? state.rows : [];
     this.savedOwner = owner;
@@ -222,7 +227,8 @@ export class SharedDownloadPresentation {
       try {
         const available = selected ?? (action === 'download' && row.ready ? row.chapters.filter(chapter => chapter.navigable) : undefined);
         await coordinator.operate(action, { book: row.book, chapterIndexes: available?.map(chapter => chapter.index),
-          expectedChapters: available?.map(chapter => ({ chapterIndex: chapter.index, chapterId: chapter.chapterId })) });
+          expectedChapters: available?.map((chapter: DownloadChapter): SharedDownloadExpectedChapter =>
+            ({ chapterIndex: chapter.index, chapterId: chapter.chapterId })) });
         accepted += 1;
         if (action !== 'download') await this.refreshBook(identity, row.book);
       } catch (error) {
