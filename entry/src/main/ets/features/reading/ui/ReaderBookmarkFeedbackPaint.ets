@@ -6,6 +6,8 @@ import {
   readerBookmarkWellTint,
 } from '../presentation/ReaderBookmarkWellPaint';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
+import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
+import type { ReaderPageTurnController } from './ReaderPageTurnController';
 
 import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 export interface ReaderBookmarkPaperWellInput {
@@ -102,4 +104,53 @@ export function ReaderBookmarkQuietFeedback($$: ReaderBookmarkQuietFeedbackInput
     .opacity($$.alpha)
     .accessibilityLevel($$.alpha > 0 ? 'auto' : 'no-hide-descendants')
     .clip(true).zIndex(9).hitTestBehavior(HitTestMode.None);
+}
+
+export interface ReaderBookmarkCornerFeedbackInput {
+  readonly paperWell: boolean;
+  readonly visible: boolean;
+  readonly continuous: boolean;
+  readonly reducedMotion: boolean;
+  readonly revision: number;
+  readonly host: ReaderPageTurnController;
+}
+
+@Builder
+export function ReaderBookmarkCornerFeedback($$: ReaderBookmarkCornerFeedbackInput) {
+  if (!$$.paperWell && $$.visible && $$.continuous) {
+    // Paged slots own their own ribbons; the continuous List uses this marker.
+    ReaderPageBookmarkRibbon({
+      x: $$.host.bookmarkSpineRibbonX(),
+      paperTop: $$.host.bookmarkPullPaperTop(),
+      stretchY: $$.host.bookmarkContinuousMarkerFrame($$.revision).stretchY,
+      latchScaleY: $$.host.bookmarkRibbonLatchScale(),
+      offsetY: $$.host.bookmarkContinuousMarkerFrame($$.revision).y,
+      fillHeight: $$.host.bookmarkContinuousMarkerFrame($$.revision).fillHeight,
+      alpha: $$.host.bookmarkContinuousMarkerFrame($$.revision).opacity,
+      bookmarked: $$.host.bookmarkFeedbackFilled(),
+      night: $$.host.bookmarkMarkerNight(),
+    });
+  }
+  if ($$.paperWell && $$.visible && !$$.host.bookmarkUnavailableCurrent($$.revision)) {
+    ReaderBookmarkPullFeedback({
+      alpha: $$.host.bookmarkHintAlpha($$.revision),
+      text: $$.host.bookmarkHintLabel(),
+      ink: $$.host.bookmarkPullHintInk(),
+      offset: $$.host.bookmarkPullOffset(),
+      paperTop: $$.host.bookmarkPullPaperTop(),
+      hintTopInset: $$.host.bookmarkPullHintTopInset(),
+    });
+  }
+  // Reduced-motion alpha interpolation needs this node to remain mounted.
+  if (!$$.paperWell && $$.visible && ($$.reducedMotion || $$.host.bookmarkUnavailableCurrent($$.revision))) {
+    ReaderBookmarkQuietFeedback({
+      text: $$.host.bookmarkQuietHintText($$.revision),
+      ink: $$.host.bookmarkFeedbackTheme().chromeMeta,
+      width: $$.host.bookmarkHintGeometry().bookmarkHintWidth,
+      height: $$.host.bookmarkHintGeometry().bookmarkHintHeight,
+      x: $$.host.bookmarkHintGeometry().bookmarkHintX,
+      y: $$.host.bookmarkHintGeometry().bookmarkHintY,
+      alpha: $$.host.bookmarkHintAlpha($$.revision),
+    });
+  }
 }

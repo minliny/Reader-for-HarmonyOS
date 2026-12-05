@@ -14,7 +14,6 @@ import {
   startReaderPagePan,
   updateReaderPagePanInPlace,
   type ReaderPageGestureState,
-  type ReaderPageGestureDecision,
   type ReaderPageTapIntent,
   type ReaderPageTurnDirection,
   type ReaderPageTurnOutcome,
@@ -98,8 +97,6 @@ export struct ReaderPageInteractionLayer {
   onDeferredSegmentPromote: () => void = (): void => {};
   onGestureStateChange: (state: ReaderPageGestureState) => void =
     (_state: ReaderPageGestureState): void => {};
-  onGestureDecision: (decision: ReaderPageGestureDecision) => ReaderPageGestureDecision =
-    (decision: ReaderPageGestureDecision): ReaderPageGestureDecision => decision;
 
   private gestureState: ReaderPageGestureState = createReaderPageGestureState();
   private activePointerId: number = -1;
@@ -530,7 +527,7 @@ export struct ReaderPageInteractionLayer {
       return;
     }
 
-    const decision = this.onGestureDecision(release);
+    const decision = release;
     const bookmark = decision.state.owner === 'bookmark';
     if (decision.direction === undefined && !decision.bookmarkChanged) this.reportActiveDrop('rollback');
     this.gestureState = decision.state;
