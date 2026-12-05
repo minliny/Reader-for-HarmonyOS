@@ -11,10 +11,10 @@ export interface SharedDownloadActionCapabilities {
 
 export function downloadDeleteIdentity(books: DownloadBookView[], selection?: DownloadChapter[]): string {
   return JSON.stringify(books.map(book => ({
-    sourceId: book.book.sourceId, bookId: book.book.bookId, sourceVersion: book.book.sourceVersion,
+    sourceId: book.book.sourceId, bookId: book.book.bookId, kind: book.kind,
     addedAt: book.book.addedAt, wholeBook: selection === undefined,
     chapters: (selection ?? book.chapters).map(chapter => ({
-      index: chapter.index, url: chapter.chapterId, version: chapter.manifestVersion,
+      index: chapter.index, url: chapter.chapterId, title: chapter.title, version: chapter.manifestVersion,
     })),
   })));
 }
