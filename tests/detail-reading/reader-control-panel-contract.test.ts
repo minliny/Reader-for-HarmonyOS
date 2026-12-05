@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  defaultReaderControlIntent, ReaderControlFactDelivery,
+  defaultReaderControlIntent, readerControlAutoPageTimerEditable, ReaderControlFactDelivery,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelContract.ts';
 import type { ReaderControlPanelFacts, ReaderControlNativeFactDelivery } from
   '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelNativeContract.ets';
@@ -238,32 +238,6 @@ test('control delivery updates document.inBookshelf without mutating previous fa
   assert.equal(observed, false);
 });
 
-test('control delivery emits progress watch when chapterSelectionPending transitions', () => {
-  const before = closedFacts();
-  const pending: ReaderControlPanelFacts = {
-    ...before,
-    document: { ...before.document, chapterSelectionPending: true },
-  };
-  const settled: ReaderControlPanelFacts = {
-    ...pending,
-    document: { ...pending.document, chapterSelectionPending: false, progressPercent: 42 },
-  };
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
-  const events: Array<[string, boolean, number]> = [];
-  delivery.deliver(before, pending, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  delivery.deliver(pending, settled, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  assert.deepEqual(events, [
-    ['progress', true, 0],
-    ['progress', false, 42],
-  ]);
-});
-
 test('ReaderControlPanel owns the More bottom sheet through the bounded-surface seam', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const topBarSource = readFileSync(
@@ -334,66 +308,9 @@ test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGa
   assert.ok(moduleDeadGap <= 26);
 });
 
-test('control delivery emits progress watch when chapterSelectionPending transitions', () => {
-  const before = closedFacts();
-  const pending = {
-    ...before,
-    document: { ...before.document, chapterSelectionPending: true },
-  };
-  const settled = {
-    ...pending,
-    document: { ...pending.document, chapterSelectionPending: false, progressPercent: 42 },
-  };
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
-  const events: Array<[string, boolean, number]> = [];
-  delivery.deliver(before, pending, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  delivery.deliver(pending, settled, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  assert.deepEqual(events, [
-    ['progress', true, 0],
-    ['progress', false, 42],
-  ]);
-});
-
-test('control delivery emits progress watch when chapterSelectionPending transitions', () => {
-  const before = closedFacts();
-  const pending = {
-    ...before,
-    document: { ...before.document, chapterSelectionPending: true },
-  };
-  const settled = {
-    ...pending,
-    document: { ...pending.document, chapterSelectionPending: false, progressPercent: 42 },
-  };
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
-  const events: Array<[string, boolean, number]> = [];
-  delivery.deliver(before, pending, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  delivery.deliver(pending, settled, event => {
-    const facts = delivery.active()!;
-    events.push([event, facts.document.chapterSelectionPending, facts.document.progressPercent]);
-  });
-  assert.deepEqual(events, [
-    ['progress', true, 0],
-    ['progress', false, 42],
-  ]);
-});
-
-test('automatic page timer controls share the stopped-state edit gate', () => {
-  const source = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)),
-    '../../entry/src/main/ets/features/reading/ui/ReaderControlAutoPageContent.ets'), 'utf8');
-  assert.match(source, /private timerEditable\(\): boolean\s*\{[\s\S]*?this\.currentInputEnabled\(\) && this\.status === 'stopped'/);
-  const timerStart = source.indexOf("Text('定时停止')");
-  const timerEnd = source.indexOf("Text('当前翻页方式')", timerStart);
-  const timerRegion = timerStart >= 0 && timerEnd > timerStart ? source.slice(timerStart, timerEnd) : '';
-  assert.match(timerRegion, /停止后可调整/);
-  assert.match(timerRegion, /enabled\(this\.status === 'stopped'\)/);
-  assert.match(timerRegion, /enabledInput: this\.timerEditable\(\)/);
+test('automatic paging timer changes require a stopped session and an active surface', () => {
+  assert.equal(readerControlAutoPageTimerEditable('stopped', true), true);
+  assert.equal(readerControlAutoPageTimerEditable('stopped', false), false);
+  assert.equal(readerControlAutoPageTimerEditable('running', true), false);
+  assert.equal(readerControlAutoPageTimerEditable('paused', true), false);
 });

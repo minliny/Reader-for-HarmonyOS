@@ -1,6 +1,6 @@
 import type { ReaderTtsState } from '../application/ReaderTtsState';
 import type { ReaderControlLocation } from './ReaderControlSessionState';
-import { type ReaderControlLayoutSnapshot, type ReaderControlCandidateWidths, type ReaderControlCandidateMinimum, type ReaderControlModuleMinimum, type ReaderControlModuleMeasurer, type ReaderControlContentModule } from './ReaderLayoutGeometry';
+import { type ReaderControlLayoutSnapshot, type ReaderControlCandidateWidths, type ReaderControlCandidateMinimum, type ReaderControlModuleMinimum, type ReaderControlContentModule } from './ReaderLayoutGeometry';
 import {
   readerControlHeaderPaintProfile, readerControlHeaderRole, readerControlHeaderTitle,
   readerControlHeaderActionLabel, type ReaderControlHeaderPaintProfile,
@@ -17,17 +17,10 @@ import {
   measureReaderTtsMinimum, type ReaderTtsMinimumProfile,
   measureReaderControlAutoPageMinimum, type ReaderControlAutoPageMinimumFacts,
   type ReaderControlAutoPageMinimumProfile, type ReaderControlPlaybackProfileData,
-  type ReaderControlPlaybackProfileReader,
 } from './ReaderControlTtsMinimum';
-import {
-  measureReaderControlAppearanceMinimum, type ReaderControlAppearanceMinimumInput,
-  type ReaderControlAppearanceFontMinimumInput, measureReaderControlSettingsMinimum,
-  type ReaderControlSettingsMinimumFacts,
-} from './ReaderControlAppearanceMinimum';
-import {
-  type ReaderControlAppearanceMinimumProfile, sampleReaderControlSettings,
-  type ReaderControlSettingsMinimumProfile,
-} from './ReaderControlAppearanceGeometry';
+import { normalizeReaderAppearanceFontOrder, type ReaderAppearanceFontSlot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
+import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
+import type { ReaderControlFontOrderReadback } from './ReaderControlPresentationCoordinator';
 import {
   sampleReaderControlReplace, type ReaderControlReplaceMinimumProfile,
 } from './ReaderControlDirectoryGeometry';
@@ -69,8 +62,8 @@ export interface ReaderControlModuleFacts {
 export interface ReaderControlModuleProfileData {
   module: ReaderControlContentModule;
   directory?: ReaderDirectoryMinimumProfile;
-  appearance?: ReaderControlAppearanceMinimumProfile;
-  settings?: ReaderControlSettingsMinimumProfile;
+  appearance?: ReaderControlModuleMinimum;
+  settings?: ReaderControlModuleMinimum;
   search?: ReaderSearchMinimumProfile;
   tts?: ReaderTtsMinimumProfile;
   autoPage?: ReaderControlAutoPageMinimumProfile;
@@ -127,10 +120,7 @@ export function readerControlModuleFactsMatch(facts: ReaderControlModuleFacts | 
         search.loading === (state.kind === 'loading') && (state.kind !== 'results' || Array.isArray(state.results));
     }
     if (module === 'tts') {
-      const tts = facts.tts;
-      const state = tts?.readViewState?.();
-      return state !== undefined && typeof state.status === 'string' && tts?.error === (state.errorMessage ?? '') &&
-        tts.seek === (state.totalSlices > 1);
+      return facts.tts !== undefined && typeof facts.tts.status === 'string';
     }
     if (module === 'appearance') {
       const appearance = facts.appearance;
@@ -141,7 +131,7 @@ export function readerControlModuleFactsMatch(facts: ReaderControlModuleFacts | 
       const state = replacement?.readViewState?.();
       return state !== undefined && Array.isArray(state.rules) && replacement?.ruleCount === state.rules.length;
     }
-    return module === 'settings' ? facts.settings?.groupLabels.length === 3 && facts.settings.optionLabels.length === 3 :
+    return module === 'settings' ? facts.settings?.scrollable === true :
       typeof facts.autoPage?.status === 'string' && typeof facts.autoPage?.timerSummary === 'string';
   } catch (_) {
     return false;
@@ -173,8 +163,8 @@ export function measureReaderControlModuleMinimum(context: UIContext, widths: Re
       moduleData: { module: module, search: data } };
   }
   if (module === 'appearance' && facts.appearance !== undefined) {
-    const data = measureReaderControlAppearanceMinimum(context, widths, facts.appearance);
-    return data === undefined ? undefined : { minimum: data.minimum, moduleData: { module: module, appearance: data.profile } };
+    const data = readerControlPreferencesMinimum(module, widths);
+    return { minimum: data, moduleData: { module, appearance: data } };
   }
   if (module === 'tts' && facts.tts !== undefined) {
     const data = measureReaderTtsMinimum(widths);
@@ -185,13 +175,8 @@ export function measureReaderControlModuleMinimum(context: UIContext, widths: Re
     return data === undefined ? undefined : { minimum: data.minimum, moduleData: { module: module, autoPage: data } };
   }
   if (module === 'settings' && facts.settings !== undefined) {
-    const data = measureReaderControlSettingsMinimum(context, widths, facts.settings.groupLabels, facts.settings.optionLabels, facts.settings.toggleLabels);
-    if (data === undefined) return undefined;
-    const quick = sampleReaderControlSettings(0, widths.quickContentWidthVp, data);
-    const full = sampleReaderControlSettings(1, widths.fullContentWidthVp, data);
-    return { minimum: { module: module, quick: { heightVp: Math.max(183, quick.contentHeight), minWidthVp: widths.quickContentWidthVp, fits: data.quick.fits },
-      full: { heightVp: full.bars[2].y + full.bars[2].height + 5, minWidthVp: widths.fullContentWidthVp, fits: data.full.fits } },
-      moduleData: { module: module, settings: data } };
+    const data = readerControlPreferencesMinimum(module, widths);
+    return { minimum: data, moduleData: { module, settings: data } };
   }
   if (module === 'replace' && facts.replace !== undefined) {
     const value = facts.replace;
@@ -236,9 +221,7 @@ export interface ReaderControlMeasuredProfile {
 
 export interface ReaderControlMinimumMeasurementInput {
   context: UIContext;
-  moduleFacts?: ReaderControlModuleFacts;
-  preparedMinimumRequired?: boolean;
-  headerInter: boolean;
+  moduleFacts: ReaderControlModuleFacts;
   title: string;
   identity: string;
   metricsRevision: number;
@@ -271,11 +254,8 @@ function measureHeader(context: UIContext, module: string, width: number,
 /** Actual SDK text/module measurement. Profiles are returned to the original
  * Panel; this adapter holds no provider, font, map or lifecycle state. */
 export function measureReaderControlMinimum(input: ReaderControlMinimumMeasurementInput,
-  module: ReaderControlContentModule, widths: ReaderControlCandidateWidths, key: string,
-  delegate: ReaderControlModuleMeasurer | undefined,
-  profileReader?: ReaderControlPlaybackProfileReader): ReaderControlMinimumMeasurement | undefined {
-    if (input.preparedMinimumRequired === true && (input.moduleFacts === undefined ||
-      !readerControlModuleFactsMatch(input.moduleFacts, module))) return undefined;
+  module: ReaderControlContentModule, widths: ReaderControlCandidateWidths, key: string): ReaderControlMinimumMeasurement | undefined {
+    if (!readerControlModuleFactsMatch(input.moduleFacts, module)) return undefined;
     const context = input.context;
     const navigationCellWidth = Math.max(1, (widths.panelWidthVp - 24 - 18 - TOK_BORDER_W * 2 - 12) / 4);
     let navigationLabelHeight = 13.889;
@@ -313,12 +293,8 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
       minimum = { module: 'home', quick: { heightVp: quick.minimumHeight + homeShortReserve, minWidthVp: quick.minWidth, fits: quick.fits },
         full: { heightVp: full.minimumHeight + homeShortReserve, minWidthVp: full.minWidth, fits: full.fits } };
     } else {
-      if (input.moduleFacts !== undefined) {
-        prepared = measureReaderControlModuleMinimum(context, widths, module, input.moduleFacts);
-        minimum = prepared?.minimum;
-      } else if (input.preparedMinimumRequired !== true) {
-        minimum = delegate?.(widths, key);
-      }
+      prepared = measureReaderControlModuleMinimum(context, widths, module, input.moduleFacts);
+      minimum = prepared?.minimum;
       if (minimum === undefined || minimum.module !== module) return undefined;
     }
     // The brightness rail shares the same Quick vertical budget. Its real
@@ -339,7 +315,7 @@ export function measureReaderControlMinimum(input: ReaderControlMinimumMeasureme
     const playbackData: ReaderControlPlaybackProfileData | undefined = prepared?.moduleData.tts !== undefined ?
       { tts: prepared.moduleData.tts, ttsState: input.moduleFacts?.tts } : prepared?.moduleData.autoPage !== undefined ?
         { autoPage: prepared.moduleData.autoPage, autoPageFacts: input.moduleFacts?.autoPage } :
-      module === 'tts' || module === 'autoPage' ? profileReader?.(key) : undefined;
+        undefined;
     const profile: ReaderControlMeasuredProfile = { module: module, moduleData: prepared?.moduleData,
       headerPaint: headerPaint, moduleFacts: input.moduleFacts, identity: input.identity,
       metricsRevision: input.metricsRevision, widths: widths,
@@ -389,11 +365,8 @@ export function readerControlModuleFactsGeometryKey(facts: ReaderControlModuleFa
       directory.catalogStatus, directory.catalogAction],
     search === undefined ? undefined : [search.query, search.title, search.snippet, search.message,
       search.hasResults, search.resultsMode, search.loading, search.loadMoreLabel, search.loadMoreMessage],
-    tts === undefined ? undefined : [tts.error, tts.seek],
-    appearance === undefined ? undefined : [appearance.themes, appearance.themeSummary, appearance.themeActions,
-      appearance.fonts.map((font: ReaderControlAppearanceFontMinimumInput): string[] => [font.label, font.family]), appearance.indentValue, appearance.languageValue,
-      appearance.indentOptions, appearance.languageOptions, appearance.metricLabels, appearance.metricValues],
-    facts.settings?.groupLabels, facts.settings?.optionLabels, facts.settings?.toggleLabels,
+    tts === undefined ? undefined : [tts.errorMessage, tts.totalSlices > 1],
+    appearance?.conversion,
     facts.autoPage?.status, facts.autoPage?.timerSummary,
     replacement === undefined ? undefined : [replacement.statusText, replacement.recoveryLabel,
       replacement.name, replacement.pattern, replacement.meta, replacement.temporaryTitle,
@@ -416,15 +389,11 @@ export function readerControlModuleFactsDisplayEqual(first: ReaderControlModuleF
   if (first.module === 'search') return first.search?.readViewState?.() === second.search?.readViewState?.() &&
     first.search?.resultScope === second.search?.resultScope;
   if (first.module === 'tts') {
-    const firstState = first.tts?.readViewState?.();
-    const secondState = second.tts?.readViewState?.();
-    // Compare the playback fields read by the controls. Transport and page-follow
-    // facts are still delivered to their owners without republishing this layout.
+    const firstState = first.tts;
+    const secondState = second.tts;
     return firstState?.status === secondState?.status && firstState?.rate === secondState?.rate &&
       firstState?.totalSlices === secondState?.totalSlices && firstState?.sliceIndex === secondState?.sliceIndex &&
-      firstState?.errorMessage === secondState?.errorMessage &&
-      first.tts?.viewTimerMode === second.tts?.viewTimerMode && first.tts?.viewTimerMinutes === second.tts?.viewTimerMinutes &&
-      first.tts?.viewTimerSeconds === second.tts?.viewTimerSeconds && first.tts?.viewRate === second.tts?.viewRate;
+      firstState?.errorMessage === secondState?.errorMessage;
   }
   if (first.module === 'replace') return first.replace?.readViewState?.() === second.replace?.readViewState?.() &&
     first.replace?.viewLayer === second.replace?.viewLayer && first.replace?.viewLocalError === second.replace?.viewLocalError;
@@ -497,4 +466,52 @@ export function refreshReaderControlPresentationEnvironment(previous: ReaderCont
       topBarVisible: profile.topBarVisible, navigationLabelHeight: profile.navigationLabelHeight,
       navigationHeight: profile.navigationHeight, titleHeight: profile.titleHeight,
       collapseLabelHeight: profile.collapseLabelHeight, collapseWidth: profile.collapseWidth, headerHeight: profile.headerHeight } };
+}
+
+interface ReaderControlAppearanceFactsInput {
+  snapshot: ReaderAppearanceSnapshot;
+  chineseConversionMode: string;
+}
+
+export interface ReaderControlAppearanceMinimumInput extends ReaderControlFontOrderReadback {
+  conversion: string;
+}
+
+export function readerControlAppearanceMinimumFacts(input: ReaderControlAppearanceFactsInput): ReaderControlAppearanceMinimumInput {
+  const snapshot = input.snapshot;
+  const order = normalizeReaderAppearanceFontOrder(snapshot.fontOrder);
+  return { readViewSnapshot: (): ReaderAppearanceSnapshot => snapshot,
+    readViewFontOrder: (): ReaderAppearanceFontSlot[] => order, conversion: input.chineseConversionMode };
+}
+
+/** These controls wrap rows inside a native scrolling viewport. A single visible
+ * row plus a reachable scroll target is sufficient for the compact endpoint. */
+export function readerControlPreferencesMinimum(module: ReaderControlContentModule,
+  widths: ReaderControlCandidateWidths): ReaderControlModuleMinimum {
+  const required = 132;
+  return { module, quick: { heightVp: 156, minWidthVp: required, fits: widths.quickContentWidthVp >= required },
+    full: { heightVp: 192, minWidthVp: required, fits: widths.fullContentWidthVp >= required } };
+}
+
+export interface ReaderControlSettingsMinimumFacts { scrollable: boolean; }
+
+export function readerControlSettingsMinimumFacts(): ReaderControlSettingsMinimumFacts { return { scrollable: true }; }
+
+export function readerControlAppearanceMetricLabel(metric: string): string {
+  return metric === 'fontSize' ? '字号' : metric === 'lineHeightMultiplier' ? '行距' : metric === 'paragraphSpacing' ? '段距' : '字距';
+}
+export function readerControlAppearanceMetricValue(snapshot: ReaderAppearanceSnapshot, metric: string): string {
+  if (metric === 'fontSize') return `${snapshot.fontSize}px`;
+  if (metric === 'lineHeightMultiplier') return snapshot.lineHeightMultiplier.toFixed(2);
+  return metric === 'paragraphSpacing' ? `${snapshot.paragraphSpacing}px` : `${snapshot.letterSpacing}px`;
+}
+export function readerControlAppearanceThemeSummary(snapshot: ReaderAppearanceSnapshot): string {
+  return `日间：${readerThemeDefinition(snapshot.dayTheme).displayName} · 夜间：${readerThemeDefinition(snapshot.nightTheme).displayName}`;
+}
+export function readerControlSettingsOptionLabel(group: string, option: string): string {
+  if (group === 'direction') return option === 'system' ? '跟随系统' : option === 'portrait' ? '竖屏' : '横屏';
+  if (group === 'pageTurn') return option === 'simulation' ? '仿真' : option === 'cover' ? '覆盖' :
+    option === 'slide' ? '滑动' : option === 'scroll' ? '滚动' : '无动画';
+  return option === 'system' ? '跟随系统' : option === 'oneMinute' ? '1 分钟' : option === 'fiveMinutes' ? '5 分钟' :
+    option === 'tenMinutes' ? '10 分钟' : '始终开启';
 }

@@ -5,22 +5,19 @@ import {
   sampleReaderControlSession, type ReaderControlLocation, type ReaderControlSessionState,
 } from './ReaderControlSessionState';
 import type {
-  ReaderControlVerificationDirection, ReaderControlVerificationRequest, ReaderControlVerificationSession,
+  ReaderControlVerificationRequest, ReaderControlVerificationSession,
 } from './ReaderControlVerificationSession';
 import { ReaderStartupTrace, type ReaderTtsCapsuleTiming } from '../../../common/ReaderStartupTrace';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
 import type { ReaderSessionLaunchGeometry } from './ReaderSessionLaunchPresentation';
 
-const ACTORS: string[] = ['reader-control-motion-shell', 'reader-control-motion-grabber',
+const ACTORS: string[] = ['reader-control-motion-shell', 'reader-control-island-grabber',
   'reader-control-motion-dock', 'reader-control-content-host'];
 const CONTENT_CLIP: string = 'reader-control-motion-content-clip';
-const MODULES: string[] = ['home', 'directory', 'tts', 'appearance', 'settings', 'search', 'autoPage', 'replace'];
-const MAX_EXPORTS: number = 8;
-const MAX_FRAMES: number = 72;
-const MAX_ANCESTORS: number = 24;
-const MAX_INSPECTOR_TEXT: number = 262144;
-const EXPORT_BLOCK_INTERVAL_MS: number = 100;
-const EXPORT_SCHEDULER_SLACK_MS: number = 1000;
+const MAX_ANCESTORS = 24;
+const MAX_INSPECTOR_TEXT = 262144;
+const MAX_CONTROL_FRAMES = 8;
+const CONTROL_FRAME_INTERVAL_MS = 40;
 
 export interface MotionPoint {
   x: number;
@@ -107,49 +104,22 @@ export interface ReaderControlVerificationLayoutInputs {
   fullContentTopVp: number;
 }
 
-interface MotionFrame {
+interface ControlFrame {
   index: number;
-  phase: 'start' | 'progress' | 'endpoint' | 'pointer';
+  phase: 'start' | 'progress' | 'endpoint';
   frameTimeNs: number;
-  captureStartMs: number;
-  captureEndMs: number;
-  observationPhase: 'before-runtime-publication' | 'after-endpoint-publication' | 'after-pointer-publication';
-  runtimeElapsedMs: number | null;
   runtimeTickMs: number;
-  runtimeElapsedSource: 'runtime-transition' | 'runtime-tick-delta';
+  runtimeElapsedMs: number | undefined;
   runtimeDurationMs: number;
   visibilityProgress: number;
   expansionProgress: number;
   runtimeLayoutOffsetVp: number;
   runtimeEpoch: number;
   runtimeTicket: number;
-  density: number;
   content: ReaderControlLocation;
+  contentAdmitted: boolean;
+  layoutInputs: ReaderControlVerificationLayoutInputs;
   actors: MotionActor[];
-  contentClip: MotionActor;
-  mountedContent?: MotionActor;
-  attachedContentIds?: string[];
-  contentAdmitted?: boolean;
-  pointerWindowYVp?: number;
-  pointerStartWindowYVp?: number;
-  layoutInputs?: ReaderControlVerificationLayoutInputs;
-  heldPointerId?: number;
-  runtimeProgress?: number;
-  continuationSlope?: number;
-}
-
-interface MotionExport {
-  readonly readingId: string;
-  readonly transitionId: string;
-  readonly direction: ReaderControlVerificationDirection;
-  readonly target: ReaderControlLocation;
-  readonly origin: string;
-  readonly epoch: number;
-  readonly frames: MotionFrame[];
-  readonly blockCount: number;
-  readonly droppedSamples: number;
-  readonly endReason: string;
-  readonly deadlineMs: number;
 }
 
 function readOwnInspectorAttrs(node: FrameNode | null, attrs: Map<number, InspectorAttributes>): void {
@@ -272,14 +242,6 @@ function recordActor(id: string, node: FrameNode | null, context: UIContext,
   return fact;
 }
 
-export function readReaderControlNativeActor(context: UIContext, id: string): MotionActor {
-  const node = context.getAttachedFrameNodeById(id);
-  const attrs = new Map<number, InspectorAttributes>();
-  readOwnInspectorAttrs(node, attrs);
-  return recordActor(id, node, context, attrs, new Map<number, MotionAncestor>());
-}
-
-/** Reads one private observation frame and reuses only that frame's ancestor facts. */
 export function readReaderControlNativeActors(context: UIContext, ids: string[]): MotionActor[] {
   const nodes = ids.map((id: string): FrameNode | null => context.getAttachedFrameNodeById(id));
   const attrs = new Map<number, InspectorAttributes>();
@@ -288,172 +250,39 @@ export function readReaderControlNativeActors(context: UIContext, ids: string[])
   return ids.map((id: string, index: number): MotionActor => recordActor(id, nodes[index], context, attrs, ancestorsById));
 }
 
-export interface ReaderControlPopupOwnerObservation {
-  status: 'scroll-unavailable' | 'ancestor-unexposed' | 'known-owner-unavailable' | 'read-failed' | 'measured';
-  relation?: 'scroll-ancestor' | 'known-host';
-  uniqueId?: number;
-  scrollUniqueId?: number;
-  type?: string;
-  opacity?: number;
-  windowOriginVp?: MotionPoint;
-  parentOriginVp?: MotionPoint;
-  widthVp?: number;
-  heightVp?: number;
-  zIndex?: number;
-  clipToFrame?: boolean;
-}
-
-export function readReaderControlPopupOwner(context: UIContext, menu: MotionActor,
-  knownPopupId: number): ReaderControlPopupOwnerObservation {
-  const result: ReaderControlPopupOwnerObservation = { status: 'scroll-unavailable' };
-  try {
-    let host: FrameNode | null = null;
-    if (menu.mounted && menu.uniqueId !== undefined) {
-      const scroll = context.getAttachedFrameNodeById(menu.id);
-      if (scroll === null || scroll.isDisposed() || !scroll.isAttached() ||
-        scroll.getUniqueId() !== menu.uniqueId || scroll.getNodeType() !== 'Scroll') return result;
-      let ancestor = scroll.getParent();
-      result.status = 'ancestor-unexposed';
-      for (let depth = 0; depth < 6 && ancestor !== null && !ancestor.isDisposed(); depth += 1) {
-        if (ancestor.getNodeType() === 'Popup') {
-          host = ancestor;
-          result.relation = 'scroll-ancestor';
-          result.scrollUniqueId = menu.uniqueId;
-          break;
-        }
-        ancestor = ancestor.getParent();
-      }
-    } else if (knownPopupId > 0) {
-      result.status = 'known-owner-unavailable';
-      const known = context.getFrameNodeByUniqueId(knownPopupId);
-      if (known !== null && !known.isDisposed() && known.getUniqueId() === knownPopupId && known.getNodeType() === 'Popup') {
-        host = known;
-        result.relation = 'known-host';
-      }
-    }
-    if (host === null || !host.isAttached()) return result;
-    const uniqueId = host.getUniqueId();
-    result.uniqueId = uniqueId;
-    result.type = 'Popup';
-    const origin = host.getPositionToWindowWithTransform();
-    const parentOrigin = host.getPositionToParentWithTransform();
-    const size = host.getMeasuredSize();
-    const attrs = new Map<number, InspectorAttributes>();
-    readOwnInspectorAttrs(host, attrs);
-    result.windowOriginVp = { x: origin.x, y: origin.y };
-    result.parentOriginVp = { x: parentOrigin.x, y: parentOrigin.y };
-    result.widthVp = context.px2vp(size.width);
-    result.heightVp = context.px2vp(size.height);
-    result.opacity = host.getOpacity();
-    result.clipToFrame = host.isClipToFrame();
-    result.zIndex = inspectorZ(attrs.get(uniqueId));
-    result.status = 'measured';
-  } catch (_) {
-    result.status = 'read-failed';
-  }
-  return result;
-}
-
-/** Only read during a selected normal owner transition. Export after its last frame. */
+/** Read sampled native actors only during an explicitly observed session. */
 export class ReaderControlVerificationMotion {
   private request: ReaderControlVerificationRequest | undefined = undefined;
-  private frames: MotionFrame[] = [];
-  private droppedSamples: number = 0;
-  private nextIndex: number = 0;
-  private readonly pendingExports: MotionExport[] = [];
-  private pendingExport: MotionExport | undefined = undefined;
-  private exportTimer: number = -1;
+  private frames: ControlFrame[] = [];
+  private dropped: number = 0;
 
   sample(request: ReaderControlVerificationRequest, context: UIContext, state: ReaderControlSessionState,
     content: ReaderControlLocation, frameTimeNs: number, runtimeTickMs: number, ticket: number, offsetY: number,
-    endpoint: boolean, layoutInputs?: ReaderControlVerificationLayoutInputs, continuationSlope?: number,
-    pointerWindowYVp?: number, pointerStartWindowYVp?: number, contentAdmitted?: boolean): void {
+    endpoint: boolean, layoutInputs: ReaderControlVerificationLayoutInputs, contentAdmitted: boolean): void {
     if (!ReaderUIVerificationProbe.enabled()) return;
-    const previousRequest = this.request;
-    if (previousRequest?.transitionId !== request.transitionId || previousRequest?.accepted.epoch !== request.accepted.epoch) {
-      if (previousRequest !== undefined) this.finish('interrupted', previousRequest.transitionId);
+    if (this.request?.transitionId !== request.transitionId) {
+      this.finish('interrupted');
       this.request = request;
     }
-    const index = this.nextIndex++;
-    if (this.frames.length >= MAX_FRAMES) {
-      this.droppedSamples += 1;
+    const last = this.frames[this.frames.length - 1];
+    if (!endpoint && (this.frames.length >= MAX_CONTROL_FRAMES - 1 ||
+      (last !== undefined && runtimeTickMs - last.runtimeTickMs < CONTROL_FRAME_INTERVAL_MS))) {
+      this.dropped++;
       return;
     }
-    const start = readerMotionNowMs();
     try {
-      const attachedActors = ACTORS.map((id: string): FrameNode | null => context.getAttachedFrameNodeById(id));
-      const attachedClip = context.getAttachedFrameNodeById(CONTENT_CLIP);
-      const attrs = new Map<number, InspectorAttributes>();
-      // Populate the same-frame values before walking any actor's ancestors,
-      // so the content host can resolve its actual clip owner's observation.
-      for (const node of attachedActors) readOwnInspectorAttrs(node, attrs);
-      readOwnInspectorAttrs(attachedClip, attrs);
-      const contentId = content.level === 'secondary' ? 'reader-control-module-' + content.module : 'reader-control-module-home';
-      let contentNode: FrameNode | null = null;
-      const attachedContentIds: string[] = [];
-      if (layoutInputs !== undefined) {
-        for (const module of MODULES) {
-          const id = 'reader-control-module-' + module;
-          const node = context.getAttachedFrameNodeById(id);
-          if (node === null || node.isDisposed() || !node.isAttached()) continue;
-          attachedContentIds.push(id);
-          if (id === contentId) contentNode = node;
-        }
-      }
-      const ancestorsById = new Map<number, MotionAncestor>();
-      const actors = ACTORS.map((id: string, index: number): MotionActor =>
-        recordActor(id, attachedActors[index], context, attrs, ancestorsById));
-      const contentClip = recordActor(CONTENT_CLIP, attachedClip, context, attrs, ancestorsById);
-      const pointer = state.heldPointerId >= 0;
-      // The host actor supplies the full geometry and transforms; the module
-      // read proves which native content is attached within that same host.
-      const mountedContent = layoutInputs === undefined ? undefined :
-        recordActorIdentity(contentId, contentNode, context, attrs, ancestorsById);
+      const contentId = 'reader-control-module-' + (content.level === 'secondary' ? content.module : 'home');
       const visual = sampleReaderControlSession(state);
-      const previous = this.frames[this.frames.length - 1];
-      const prior = this.frames[this.frames.length - 2];
-      // The reducer removes the transition on commit. Recover elapsed time
-      // from the preceding observation and the actual clock tick supplied to
-      // runtime, instead of substituting the configured duration.
-      let elapsedMs: number | null = state.transition?.elapsedMs ?? null;
-      if (endpoint && previous !== undefined && prior !== undefined &&
-        previous.runtimeElapsedMs !== null && previous.runtimeTickMs === runtimeTickMs &&
-        previous.runtimeTicket === ticket && prior.runtimeTicket === ticket) {
-        elapsedMs = previous.runtimeElapsedMs + Math.max(0, runtimeTickMs - prior.runtimeTickMs);
-      }
       this.frames.push({
-        index: index,
-        phase: endpoint ? 'endpoint' : pointer ? 'pointer' : index === 0 ? 'start' : 'progress',
-        frameTimeNs: frameTimeNs,
-        captureStartMs: start,
-        captureEndMs: readerMotionNowMs(),
-        observationPhase: endpoint ? 'after-endpoint-publication' :
-          pointer ? 'after-pointer-publication' : 'before-runtime-publication',
-        runtimeElapsedMs: elapsedMs,
-        runtimeTickMs: runtimeTickMs,
-        runtimeElapsedSource: endpoint ? 'runtime-tick-delta' : 'runtime-transition',
-        runtimeDurationMs: state.transition?.durationMs ?? previous?.runtimeDurationMs ?? request.durationMs,
-        visibilityProgress: visual.visibilityProgress,
-        expansionProgress: visual.expansionProgress,
-        runtimeLayoutOffsetVp: offsetY,
-        runtimeEpoch: state.epoch,
-        runtimeTicket: ticket,
-        density: context.vp2px(1),
-        content: { level: content.level, module: content.module, directoryTab: content.directoryTab, form: content.form },
-        actors: actors,
-        contentClip: contentClip,
-        mountedContent: mountedContent,
-        contentAdmitted: contentAdmitted,
-        attachedContentIds: layoutInputs === undefined ? undefined : attachedContentIds,
-        pointerWindowYVp: pointerWindowYVp,
-        pointerStartWindowYVp: pointerStartWindowYVp,
-        layoutInputs: layoutInputs,
-        heldPointerId: layoutInputs === undefined ? undefined : state.heldPointerId,
-        runtimeProgress: layoutInputs === undefined ? undefined : state.transition?.progress ?? request.transition?.targetProgress,
-        continuationSlope: continuationSlope,
+        index: this.frames.length, phase: endpoint ? 'endpoint' : last === undefined ? 'start' : 'progress',
+        frameTimeNs, runtimeTickMs, runtimeElapsedMs: state.transition?.elapsedMs,
+        runtimeDurationMs: state.transition?.durationMs ?? request.durationMs,
+        visibilityProgress: visual.visibilityProgress, expansionProgress: visual.expansionProgress,
+        runtimeLayoutOffsetVp: offsetY, runtimeEpoch: state.epoch, runtimeTicket: ticket, content,
+        contentAdmitted, layoutInputs, actors: readReaderControlNativeActors(context, ACTORS.concat([CONTENT_CLIP, contentId])),
       });
     } catch (_) {
-      this.droppedSamples += 1;
+      this.dropped++;
     }
   }
 
@@ -461,197 +290,22 @@ export class ReaderControlVerificationMotion {
     const request = this.request;
     if (transitionId !== undefined && transitionId !== request?.transitionId) return;
     const frames = this.frames;
-    const droppedSamples = this.droppedSamples;
-    this.resetRecording();
-    if (reason === 'unmounted') {
-      this.pendingExports.length = 0;
-      this.cancelExport();
-      return;
-    }
-    if (request === undefined || !ReaderUIVerificationProbe.enabled()) return;
-    if (this.pendingExports.length >= MAX_EXPORTS) {
-      ReaderUIVerificationProbe.emit('reading.control-motion', 'motion', {
-        readingId: request.readingId, transitionId: request.transitionId, direction: request.direction,
-        epoch: request.accepted.epoch, blockIndex: 0, blockCount: 1, finalBlock: true,
-        frameStart: -1, frameEnd: -1, droppedSamples: frames.length + droppedSamples,
-        endReason: 'export-overflow', frames: [],
-      });
-      return;
-    }
-    const last = frames.length > 0 ? frames[frames.length - 1] : undefined;
-    const endReason = reason === 'completed' && last?.phase !== 'endpoint' ? 'endpoint-unavailable' : reason;
-    const blockCount = Math.max(frames.length, 1);
-    // Move the detached frames to one export. At most MAX_FRAMES intervals
-    // (7.2 s) plus scheduler slack are allowed, without catch-up bursts.
-    const trace: MotionExport = {
-      readingId: request.readingId,
-      transitionId: request.transitionId,
-      direction: request.direction,
-      target: request.target,
-      origin: request.origin,
-      epoch: request.accepted.epoch,
-      frames: frames,
-      blockCount: blockCount,
-      droppedSamples: droppedSamples,
-      endReason: endReason,
-      deadlineMs: readerMotionNowMs() + (blockCount + (this.pendingExports.length + 1) * MAX_FRAMES) *
-        EXPORT_BLOCK_INTERVAL_MS + EXPORT_SCHEDULER_SLACK_MS,
-    };
-    this.pendingExports.push(trace);
-    this.startNextExport();
-  }
-
-  private startNextExport(): void {
-    if (this.pendingExport !== undefined) return;
-    const trace = this.pendingExports.shift();
-    if (trace === undefined) return;
-    this.pendingExport = trace;
-    this.scheduleExportBlock(trace, 0);
-  }
-
-  private resetRecording(): void {
+    const dropped = this.dropped;
     this.request = undefined;
     this.frames = [];
-    this.nextIndex = 0;
-    this.droppedSamples = 0;
-  }
-
-  private cancelExport(): void {
-    this.pendingExport = undefined;
-    if (this.exportTimer >= 0) clearTimeout(this.exportTimer);
-    this.exportTimer = -1;
-  }
-
-  private scheduleExportBlock(trace: MotionExport, blockIndex: number): void {
-    this.exportTimer = setTimeout((): void => {
-      if (this.pendingExport !== trace) return;
-      this.exportTimer = -1;
-      if (!ReaderUIVerificationProbe.enabled() || readerMotionNowMs() > trace.deadlineMs) {
-        this.cancelExport();
-        this.startNextExport();
-        return;
-      }
-      const frame = trace.frames[blockIndex];
+    this.dropped = 0;
+    if (reason === 'unmounted' || request === undefined || !ReaderUIVerificationProbe.enabled()) return;
+    const endReason = reason === 'completed' && frames[frames.length - 1]?.phase !== 'endpoint' ? 'endpoint-unavailable' : reason;
+    const blockCount = Math.max(frames.length, 1);
+    for (let blockIndex = 0; blockIndex < blockCount; blockIndex++) {
+      const frame = frames[blockIndex];
       ReaderUIVerificationProbe.emit('reading.control-motion', 'motion', {
-        readingId: trace.readingId,
-        transitionId: trace.transitionId,
-        direction: trace.direction,
-        epoch: trace.epoch,
-        blockIndex: blockIndex,
-        blockCount: trace.blockCount,
-        finalBlock: blockIndex + 1 === trace.blockCount,
-        frameStart: frame?.index ?? -1,
-        frameEnd: frame?.index ?? -1,
-        droppedSamples: trace.droppedSamples,
-        endReason: trace.endReason,
-        frames: frame === undefined ? [] : [frame],
-        target: trace.target,
-        origin: trace.origin,
+        readingId: request.readingId, transitionId: request.transitionId, direction: request.direction,
+        epoch: request.accepted.epoch, blockIndex, blockCount, finalBlock: blockIndex + 1 === blockCount,
+        frameStart: frame?.index ?? -1, frameEnd: frame?.index ?? -1, droppedSamples: dropped,
+        endReason, frames: frame === undefined ? [] : [frame], target: request.target, origin: request.origin,
       });
-      if (blockIndex + 1 < trace.blockCount) this.scheduleExportBlock(trace, blockIndex + 1);
-      else {
-        this.pendingExport = undefined;
-        this.startNextExport();
-      }
-    }, EXPORT_BLOCK_INTERVAL_MS);
-  }
-}
-
-class ReaderControlFontVerificationPoint {
-  readonly x: number;
-  readonly y: number;
-  constructor(x: number, y: number) {
-    this.x = x;
-    this.y = y;
-  }
-}
-
-export class ReaderControlFontVerificationTrack {
-  readonly id: string;
-  readonly from: ReaderControlFontVerificationPoint;
-  readonly to: ReaderControlFontVerificationPoint;
-
-  constructor(id: string, fromX: number, fromY: number, toX: number, toY: number) {
-    this.id = id;
-    this.from = new ReaderControlFontVerificationPoint(fromX, fromY);
-    this.to = new ReaderControlFontVerificationPoint(toX, toY);
-  }
-}
-
-interface ReaderControlFontNativeSlot {
-  id: string;
-  mounted: boolean;
-  uniqueId?: number;
-  parentUniqueId?: number;
-  windowOriginVp?: MotionPoint;
-  zIndex?: number;
-  inspectorSource?: string;
-}
-
-interface ReaderControlFontVerificationFrame {
-  index: number;
-  frameTimeNs: number;
-  tickMs: number;
-  endpoint: boolean;
-  grid: ReaderControlFontNativeSlot;
-  slots: ReaderControlFontNativeSlot[];
-}
-
-interface ReaderControlFontVerificationRun {
-  generation: number;
-  type: 'shift' | 'settle';
-  fromTickMs: number;
-  durationMs: number;
-  order: string[];
-  tracks: ReaderControlFontVerificationTrack[];
-  frames: ReaderControlFontVerificationFrame[];
-  omitted: number;
-}
-
-interface ReaderControlFontTraceResult {
-  reason: 'completed' | 'interrupted';
-  run: ReaderControlFontVerificationRun;
-}
-
-function fontNative(actor: MotionActor): ReaderControlFontNativeSlot {
-  return { id: actor.id, mounted: actor.mounted, uniqueId: actor.uniqueId,
-    parentUniqueId: actor.parentUniqueId, windowOriginVp: actor.windowOriginVp,
-    zIndex: actor.zIndex, inspectorSource: actor.inspectorSource };
-}
-
-/** Captures the existing font clock and the native cells governed by it. */
-export class ReaderControlVerificationFontTrace {
-  private run: ReaderControlFontVerificationRun | undefined = undefined;
-
-  begin(owner: ReaderControlVerificationSession | undefined, generation: number, type: 'shift' | 'settle',
-    fromTickMs: number, durationMs: number, order: string[], tracks: ReaderControlFontVerificationTrack[]): void {
-    this.finish(owner, 'interrupted');
-    if (owner?.observing() !== true) return;
-    this.run = { generation: generation, type: type, fromTickMs: fromTickMs, durationMs: durationMs,
-      order: order, tracks: tracks, frames: [], omitted: 0 };
-  }
-
-  observe(owner: ReaderControlVerificationSession | undefined, context: UIContext, generation: number,
-    frameTimeNs: number, tickMs: number, endpoint: boolean): void {
-    const run = this.run;
-    if (run === undefined || owner?.observing() !== true || run.generation !== generation) return;
-    if (run.frames.length >= 40) { run.omitted += 1; return; }
-    const grid = fontNative(readReaderControlNativeActor(context, 'reader-control-font-grid'));
-    const slots = run.tracks.map((track: ReaderControlFontVerificationTrack): ReaderControlFontNativeSlot =>
-      fontNative(readReaderControlNativeActor(context, track.id)));
-    const frame: ReaderControlFontVerificationFrame = {
-      index: run.frames.length, frameTimeNs: frameTimeNs, tickMs: tickMs,
-      endpoint: endpoint, grid: grid, slots: slots,
-    };
-    run.frames.push(frame);
-  }
-
-  finish(owner: ReaderControlVerificationSession | undefined, reason: 'completed' | 'interrupted'): void {
-    const run = this.run;
-    this.run = undefined;
-    if (run === undefined || owner?.observing() !== true) return;
-    const result: ReaderControlFontTraceResult = { reason: reason, run: run };
-    owner.effect('font-reorder', 'trace', result, 'motion');
+    }
   }
 }
 
