@@ -230,8 +230,10 @@ test('critical chrome, overlay, and modal surfaces enforce non-greying transient
   assert.doesNotMatch(mangaTools, /(?:\.enabled\(|actionEnabled:\s*)this\.canAct\(\)/);
 
   const fullDirectory = readRel('features/reading/ui/ReaderFullDirectory.ets');
-  assert.match(fullDirectory, /\.hitTestBehavior\(this\.exitRequested\s*\?\s*HitTestMode\.None\s*:\s*HitTestMode\.Default\)/);
-  assert.equal(/\.enabled\([^)]*exitRequested/.test(fullDirectory), false);
+  assert.match(fullDirectory, /\.hitTestBehavior\(this\.leaving \|\| !this\.interactive \? HitTestMode\.None : HitTestMode\.Default\)/);
+  assert.match(fullDirectory, /\.accessibilityLevel\(this\.leaving \|\| !this\.interactive \? 'no-hide-descendants' : 'auto'\)/);
+  assert.match(fullDirectory, /this\.mounted && !this\.leaving && this\.interactive && this\.isOpeningCurrent\(\)/);
+  assert.doesNotMatch(fullDirectory, /\.enabled\([^)]*(?:leaving|interactive)/);
 
   const sourceSwitchPanel = readRel('features/source/ui/SourceSwitchPanel.ets');
   assert.match(sourceSwitchPanel, /\.hitTestBehavior\(this\.acceptsInput\(\)\s*\?\s*HitTestMode\.Default\s*:\s*HitTestMode\.None\)/);
@@ -360,21 +362,21 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
   assert.match(shelf, /ReaderStandardPage\(\{[\s\S]*?footerMode: 'floatingActionBar'[\s\S]*?footer:\s*\(\): void => \{ this\.selectionFooter\(\); \}/);
 
   const directoryPage = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/BookDirectoryPage.ets'), 'utf8');
-  assert.match(directoryPage, /\bsubHeader\s*:\s*\(\)\s*:\s*void\s*=>\s*\{/, 'BookDirectoryPage must mount mangaSubHeader via ReaderPageScaffold subHeader');
-  assert.equal(directoryPage.includes('mangaToolbar('), false,
-    'BookDirectoryPage must host manga toolbar through subHeader slot instead of ad-hoc overlay');
-  assert.equal(/mangaSubHeader[\s\S]{0,2000}TOK_PAPER/.test(directoryPage), false,
-    'BookDirectoryPage mangaSubHeader must not paint opaque TOK_PAPER');
+  assert.match(directoryPage, /ReaderFullDirectory\(\{ manga: true,/);
+  const directory = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReaderFullDirectory.ets'), 'utf8');
+  assert.match(directory, /ReaderPageScaffold\(\{ frameStyle: this\.frameStyle\(\), geometry: this\.geometry/);
+  assert.match(directory, /bottom: readerInteractiveSafeBottom\(readerWindowMetrics\(\)\)/);
+  assert.match(directory, /ReaderCatalogContent\(\{[\s\S]*?onOpenCacheManagement: this\.manga && this\.mangaDownloadEnabled/);
 
-  const footerCallers = [
-    'ui/layout/ReaderStandardPage.ets',
-    'features/reading/ui/BookDirectoryPage.ets',
-    'features/reading/ui/LocalBookDetailModel.ets',
-  ];
-  for (const rel of footerCallers) {
-    const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
-    assert.ok(src.includes('applyReaderPageChromeFooter'), `${rel} must use applyReaderPageChromeFooter`);
-  }
+  const catalog = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReaderCatalogContent.ets'), 'utf8');
+  assert.match(catalog, /if \(this\.showTools\) this\.catalogTools\(\);[\s\S]*?this\.chapterList\(\)[\s\S]*?\.layoutWeight\(1\);[\s\S]*?label: '定位当前章节'/);
+  assert.doesNotMatch(catalog, /\.position\(|TOK_PAPER|\.backgroundEffect\(/,
+    'catalog toolbar and locate action participate in the normal safe-area flow');
+
+  const detail = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/LocalBookDetail.ets'), 'utf8');
+  assert.match(detail, /ReaderStandardPage\(\{[\s\S]*?footerMode: 'floatingActionBar'[\s\S]*?footer: \(\): void => this\.actionDock\(\)/);
+  const standardPage = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderStandardPage.ets'), 'utf8');
+  assert.match(standardPage, /applyReaderPageChromeFooter\(input, this\.footerMode, this\.footerHeight\(\), 0\)/);
 });
 
 test('custom containers must not use native-host material decision or ReaderImmersiveMaterialModifier', () => {

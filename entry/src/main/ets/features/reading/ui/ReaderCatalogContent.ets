@@ -362,7 +362,7 @@ export struct ReaderCatalogContent {
   }
 
   @Builder
-  private toolbar() {
+  private catalogTools() {
     Flex({ direction: this.toolStacked() ? FlexDirection.Column : FlexDirection.Row, alignItems: ItemAlign.Center,
       space: { main: LengthMetrics.vp(4) } }) {
       ReaderSearchField({ editingHost: this.editingHost,
@@ -397,7 +397,7 @@ export struct ReaderCatalogContent {
 
   build() {
     Column({ space: 4 }) {
-      if (this.showTools) this.toolbar();
+      if (this.showTools) this.catalogTools();
       if (this.tab === 'directory' && !this.catalogComplete && !this.navigationActive) {
         ReaderPageState({ loading: this.catalogBusy, variant: 'inline', padded: false,
           message: this.catalogMessage || (this.catalogBusy ? '正在加载完整目录' : '目录尚未加载完整'),

@@ -14,7 +14,6 @@ test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of 
   for (const rel of [
     'app/navigation/MainTabShell.ets',
     'features/reading/ui/ReaderFullDirectory.ets',
-    'features/reading/ui/BookDirectoryPage.ets',
   ]) {
     const content = readEts(rel);
     assert.match(
@@ -23,6 +22,12 @@ test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of 
       `${rel} must adopt ReaderPageChromeFrame helpers`,
     );
   }
+
+  const bookDirectory = readEts('features/reading/ui/BookDirectoryPage.ets');
+  assert.match(bookDirectory, /ReaderFullDirectory\(\{ manga: true,[^;]*headerTopSafeInset: this\.headerTopSafeInset/);
+  const fullDirectory = readEts('features/reading/ui/ReaderFullDirectory.ets');
+  assert.match(fullDirectory, /ReaderPageScaffold\(\{ frameStyle: this\.frameStyle\(\), geometry: this\.geometry/);
+  assert.match(fullDirectory, /\.padding\(\{ top: this\.geometry\.content\.startInset, bottom: readerInteractiveSafeBottom\(/);
 
   const indexSource = readEts('pages/Index.ets');
   assert.match(indexSource, /resolveReaderRouteChromePolicy\b/);

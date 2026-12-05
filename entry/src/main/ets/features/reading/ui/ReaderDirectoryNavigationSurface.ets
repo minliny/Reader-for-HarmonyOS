@@ -538,7 +538,7 @@ export struct ReaderDirectoryNavigationSurface {
     this.scroller?.scrollEdge(Edge.Top);
   }
 
-  private onLayout(area: Area): void {
+  private observeDirectoryViewport(area: Area): void {
     if (!this.mounted) return;
     const width = Number(area.width);
     const height = Number(area.height);
@@ -1162,7 +1162,7 @@ export struct ReaderDirectoryNavigationSurface {
         .onScrollIndex((start: number, end: number): void => this.observeScroll(start, end))
         .onDidScroll((): void => this.publishScrollOffset())
         .onScrollStop((): void => { this.publishScrollOffset(); this.settleMangaScroll(); })
-        .onAreaChange((_oldArea: Area, newArea: Area): void => this.onLayout(newArea));
+        .onAreaChange((_oldArea: Area, newArea: Area): void => this.observeDirectoryViewport(newArea));
     } else {
       List({ space: 0, scroller: this.scroller }) {
       if (this.nativeHeaderCount() === 1) {
@@ -1195,7 +1195,7 @@ export struct ReaderDirectoryNavigationSurface {
     .onScrollIndex((start: number, end: number): void => this.observeScroll(start, end))
     .onDidScroll((): void => this.publishScrollOffset())
     .onScrollStop((): void => { this.publishScrollOffset(); this.captureViewportAnchor(); this.onScrollSettled(); })
-    .onAreaChange((_oldArea: Area, newArea: Area): void => this.onLayout(newArea));
+    .onAreaChange((_oldArea: Area, newArea: Area): void => this.observeDirectoryViewport(newArea));
     }
   }
 

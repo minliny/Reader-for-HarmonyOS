@@ -106,7 +106,7 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
     'features/bookshelf/ui/BookshelfScene.ets',
     'features/bookshelf/ui/BookshelfSecondary.ets',
     'features/reading/ui/ReaderDirectoryChapterRow.ets',
-    'features/reading/ui/ReaderDirectoryNavigationList.ets',
+    'features/reading/ui/ReaderDirectoryNavigationSurface.ets',
     'features/manga/ui/MangaDirectoryEntryRow.ets',
     'features/source/ui/SourceSwitchPanel.ets',
     'features/source/ui/SourceJourneySurface.ets',
@@ -127,9 +127,19 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
   assert.match(multiSelectSource, /onNativeListScrollStart:.*rowPress\.cancel\(/);
   assert.match(multiSelectSource, /this\.rowPress\.observe\(event, selectionKey\(book\), this\.enabled\(\)\)/);
 
+  const directory = readEntrySource('features/reading/ui/ReaderDirectoryNavigationSurface.ets');
+  assert.match(directory, /ReaderDirectoryChapterRow\(\{/);
+  assert.match(directory, /onPress:[^;]*this\.observeChapterPress\(event, key, this\.mangaRowActionUsed\(node\)\)/);
+  assert.match(directory, /this\.chapterDelayedPress\.observe\(event, key, this\.mounted && enabled\)/);
+  assert.match(directory, /this\.chapterDelayedPress\.cancel\(\)/);
+  assert.equal([...directory.matchAll(/\.onScrollStart\(\(\): void => this\.clearChapterPress\(\)\)/g)].length, 2,
+    'native grid and list scrolling must both cancel pending directory row press');
+  const mangaPaint = directory.slice(directory.indexOf('struct ReaderMangaDirectoryPaintRow'));
+  assert.match(mangaPaint, /\.onTouch\(\(event: TouchEvent\): void => this\.onPress\(/);
+  assert.doesNotMatch(mangaPaint, /\bButton\s*\(/, 'the manga selection cell delegates press state instead of using a native press effect');
+
   for (const file of [
     'features/reading/ui/ReaderDirectoryChapterRow.ets',
-    'features/reading/ui/ReaderDirectoryNavigationList.ets',
     'features/manga/ui/MangaDirectoryEntryRow.ets',
   ]) {
     assertEveryPressFeedbackDisablesNativePress(readEntrySource(file), file);

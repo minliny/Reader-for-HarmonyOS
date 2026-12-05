@@ -98,8 +98,8 @@ export struct ReaderFullDirectory {
   private mounted: boolean = false;
   @State private leaving: boolean = false;
   private mountIdentity: string = '';
-  private width: number = 0;
-  private height: number = 0;
+  private viewportWidth: number = 0;
+  private viewportHeight: number = 0;
   private origin: number = 0;
   private headerHeight: number = 54;
 
@@ -204,8 +204,8 @@ export struct ReaderFullDirectory {
     if (!this.mounted) return;
     const metrics = readerWindowMetrics();
     const input = new ReaderPageGeometryInput(metrics);
-    input.viewportWidth = this.width;
-    input.viewportHeight = this.height;
+    input.viewportWidth = this.viewportWidth;
+    input.viewportHeight = this.viewportHeight;
     input.originX = this.origin;
     input.contentHorizontalPadding = 8;
     input.contentHorizontalSafeArea = 'interactive';
@@ -294,7 +294,7 @@ export struct ReaderFullDirectory {
             } });
         }
         ReaderDirectoryRules({ bookId: this.bookId, reduceMotion: this.reduceMotion, interactionEnabled: this.rules && this.current(),
-          previewActive: this.rules, availableWidthVp: this.geometry.content.frame.width, availableHeightVp: this.height,
+          previewActive: this.rules, availableWidthVp: this.geometry.content.frame.width, availableHeightVp: this.viewportHeight,
           isPresentationCurrent: (): boolean => this.current() && this.rules && opening === this.opening(),
           onApplied: (): void => { if (this.current() && opening === this.opening()) this.rulesRevision += 1; },
           onRecoveryChanged: (recovery: ReaderDirectoryRulesRecoveryProjection | undefined): void => {
@@ -380,9 +380,9 @@ export struct ReaderFullDirectory {
       const width = readerPageAreaLength(area.width), height = readerPageAreaLength(area.height);
       const origin = readerPageAreaLength(area.globalPosition.x);
       if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0 &&
-        (width !== this.width || height !== this.height || origin !== this.origin)) {
-        this.width = width;
-        this.height = height;
+        (width !== this.viewportWidth || height !== this.viewportHeight || origin !== this.origin)) {
+        this.viewportWidth = width;
+        this.viewportHeight = height;
         this.origin = Number.isFinite(origin) ? origin : 0;
         this.resize();
       }
