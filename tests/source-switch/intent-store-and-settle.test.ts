@@ -29,12 +29,11 @@ const shim = new Map([
   ['../../../app/ReaderCoreGateway', 'export class ReaderCoreGateway { async loadShelfBook() { return undefined; } }'],
   ['../../../app/services/MangaAdmissionService', 'export class MangaAdmissionGateway {}'],
   ['../../../app/services/MangaSourceSwitchIntents', 'export class MangaSourceSwitchIntents {}'],
-  ['../../../app/services/ReadingSessionService', `export class ReadingSessionFlowGateway {
-    async runProgressCommitSerial(work) { return await work(); }
+  ['../../../app/services/ReadingSessionService', `export class ReadingPositionGateway {
+    async runSerial(work) { return await work(); }
+    async read() { return { kind: 'missing' }; }
   }`],
-  ['../../../app/services/RemoteReadingService', `export class RemoteReadingSessionClient {
-    async loadProgress() { return { kind: 'missing' }; }
-  }`],
+  ['../../../app/services/RemoteReadingService', 'export {};'],
   ['../../../app/services/RemoteContentAdmission', 'export function remoteReadingFailureKindOf() { return "unknown"; }'],
 ]);
 

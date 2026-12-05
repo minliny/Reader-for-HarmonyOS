@@ -19,7 +19,7 @@ import type { ReaderControlSelectionOwner, ReaderControlSelectionTicket } from
   '../../entry/src/main/ets/features/reading/application/ReaderControlSelectionTransaction.ts';
 import type { ReaderDirectoryTargetProof } from '../../entry/src/main/ets/common/reading/ReaderDirectoryTargetProof.ts';
 import type { LocalReadingContentMetrics, LocalReadingTocEntry } from
-  '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
+  '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { ReaderControlBookmarkRead, readerBookmarkReadFailureSuperseded, type ReaderControlBookmarkReadIntent } from
   '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
 import {

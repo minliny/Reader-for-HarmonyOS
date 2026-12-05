@@ -4,7 +4,7 @@ import type { DetailReturnRoute, ReaderNavigation, ReaderReturnContext } from '.
 import type { MangaSourceSwitchPresentation, MangaSourceSwitchScene } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
 import type { ReaderReadingEntryActions } from './ReaderReadingEntryActions';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../features/reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import type { CommittedReadingSourceOpening, ReadingEntryPorts, ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { LibrarySearchPresentation } from '../../features/search/presentation/LibrarySearchPresentation';
 import type { SearchBook } from '../../features/search/application/SearchGateway';

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ParagraphRange } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
-import { planForwardReadingMeasurement } from '../../entry/src/main/ets/features/reading/application/ReadingChapterMeasurementPreparation.ts';
+import {
+  planForwardReadingMeasurement,
+  ReaderMeasurementRun,
+  type ReaderMeasurementWindowRecovery,
+} from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementPipeline.ts';
 import { ReadingSurfaceLayoutMap } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';
 import type { ReadingSessionChapter, ReadingSessionImage } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
-import {
-  ReaderMeasurementRun, type ReaderMeasurementWindowRecovery,
-} from '../../entry/src/main/ets/features/reading/application/ReaderMeasurementRun.ts';
 import { ReaderPhysicalPaginationOwner } from '../../entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts';
 
 function fixture() {

@@ -28,7 +28,7 @@ import { bookshelfSourceDisplayName, type BookshelfNamedSource, type BookshelfSo
 import { ShelfBookPresentation } from './ShelfBookPresentation';
 import type { BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
-import type { ReadingEntryMembership } from '../../reading/application/ReadingEntryHost';
+import type { ReadingEntryMembership } from '../../reading/application/ReadingEntryLifecycle';
 
 export type { BookshelfDetailReturnFocus } from '../../../app/navigation/ReaderNavigation';
 

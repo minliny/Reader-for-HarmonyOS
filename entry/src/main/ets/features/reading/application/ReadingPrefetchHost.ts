@@ -3,7 +3,7 @@ import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReadingOfflineGateway, type DeepPrefetchOutcome, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
-import { RemoteReadingFlowGateway, type RemoteReadingSession, type RemoteReadingTocEntry } from './RemoteReadingFlowGateway';
+import { RemoteReadingFlowGateway, type RemoteReadingSession, type RemoteReadingTocEntry } from './ReadingSessionGateway';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { sameRemoteSessionEvidence, canAppendRemoteReadingCatalog, mergeReadingDownloadStates } from './RemoteReadingEvidence';

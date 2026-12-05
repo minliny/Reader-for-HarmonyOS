@@ -15,8 +15,8 @@ import type {
   LocalReadingProgressState,
 } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
-import { LocalReadingFlowGateway } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
-import { RemoteReadingFlowGateway } from '../../entry/src/main/ets/features/reading/application/RemoteReadingFlowGateway.ts';
+import { ReadingPositionGateway } from '../../entry/src/main/ets/features/reading/application/ReadingPositionGateway.ts';
+import { LOCAL_SOURCE_ID } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
 
 function createMemoryStorage(initialRaw = ''): ReadingProgressJournalStorage & { raw(): string } {
@@ -61,14 +61,13 @@ test('local and online position writes read the same canonical fields while onli
         updatedAt: 10, progressRevision: 'progress-2', locationRevision: 'location-2' } };
     },
   } as unknown as ReadingGatewayRuntime;
-  const local = new LocalReadingFlowGateway(runtime);
-  const online = new RemoteReadingFlowGateway(runtime);
+  const positions = new ReadingPositionGateway(runtime);
   const layout = { viewportWidth: 360, viewportHeight: 780, fontScale: 1 };
-  const stored = await local.updateProgress('book', anchor, undefined, { anchor, layout, chapterTitle: '' });
+  const stored = await positions.write({ sourceId: LOCAL_SOURCE_ID, bookId: 'book' }, anchor, undefined, { anchor, layout, chapterTitle: '' });
   assert.equal(stored.chapterOffset, 17);
   assert.equal(stored.progressRevision, 'progress-2');
   assert.equal('chapterTitle' in receiptParams[0], false);
-  await assert.rejects(online.updateProgress({ sourceId: 'online', bookId: 'book' }, anchor, undefined, undefined,
+  await assert.rejects(positions.write({ sourceId: 'online', bookId: 'book' }, anchor, undefined,
     { anchor, layout }), (failure: unknown) => failure instanceof RemoteReadingGatewayError && failure.code === 'identityMismatch');
   assert.deepEqual(receiptParams.map(row => row['sourceId']), ['local', 'online']);
 });
@@ -86,8 +85,8 @@ test('source-switch progress admits only the matching finalized transaction with
         transactionId, sourceSwitchFinalized: true } };
     },
   } as unknown as ReadingGatewayRuntime;
-  const online = new RemoteReadingFlowGateway(runtime);
-  const finalize = () => online.updateProgress(identity, anchor, () => true, 'source-change', undefined, { canDispatch: () => true });
+  const positions = new ReadingPositionGateway(runtime);
+  const finalize = () => positions.write(identity, anchor, () => true, undefined, { canDispatch: () => true }, 'source-change');
   await assert.rejects(finalize(), /did not atomically finalize the source switch/);
   transactionId = 'source-change';
   await assert.rejects(finalize(), /has no exact progress revision/);

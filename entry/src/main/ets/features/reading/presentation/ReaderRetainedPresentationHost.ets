@@ -5,8 +5,8 @@ import type { ReadingEntryNavigation } from '../application/ReadingEntrySnapshot
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../application/ReadingPaginationIndex';
-import type { RemoteReadingSession } from '../application/RemoteReadingFlowGateway';
-import { ReadingSessionFlowGateway } from '../application/ReadingSessionFlowGateway';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import { ReadingSessionGateway as ReadingSessionFlowGateway } from '../application/ReadingSessionGateway';
 import type { PhysicalReadingPage } from './ReadingPhysicalPageModels';
 import { ReaderMaterializedChapterContext, ReaderRetainedPresentation } from './ReaderPagePresentationModels';
 

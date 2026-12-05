@@ -1,5 +1,5 @@
 import type { LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
-import { observeReaderProgressOperation, reconcileStoredReadingProgress } from './ReaderControlSelectionTransaction.ts';
+import { observeReaderProgressOperation, reconcileStoredProgressMatch } from './ReaderControlSelectionTransaction.ts';
 
 // A lost visual endpoint, slot receipt, or frame callback must leave a
 // bounded recovery route for both commit and rollback.
@@ -170,15 +170,13 @@ export class ReaderPreparedPageSettlement<TPrepared> {
   private async reconcile(prepared: TPrepared, lifecycle: number, generation: number): Promise<boolean | undefined> {
     const gateway = this.host.gateway();
     const current = (): boolean => this.host.current(prepared, lifecycle, generation);
-    const stored = await reconcileStoredReadingProgress(gateway, this.host.bookId(), current);
-    if (!current() || stored === undefined || stored.bookId !== this.host.bookId()) return undefined;
-    if (sameTarget(stored, this.host.position(prepared))) {
-      this.stored = stored;
+    const match = await reconcileStoredProgressMatch(
+      gateway, this.host.bookId(), this.host.position(prepared), this.host.origin(), current, true);
+    if (match.kind === 'target' && match.stored !== undefined) {
+      this.stored = match.stored;
       return true;
     }
-    const origin = this.host.origin();
-    return origin !== undefined && sameTarget(stored, origin) && stored.updatedAt === origin.updatedAt &&
-      stored.locationRevision === origin.locationRevision ? false : undefined;
+    return match.kind === 'origin' ? false : undefined;
   }
 
   join(visualComplete: boolean, presented: boolean, fresh: (prepared: TPrepared) => boolean): ReaderPreparedPageJoin<TPrepared> {
@@ -217,9 +215,4 @@ export class ReaderPreparedPageSettlement<TPrepared> {
     if (this.finished) return 'finish-receipt';
     return this.started ? 'handoff-unknown' : 'rollback';
   }
-}
-
-function sameTarget(stored: LocalReadingProgress, target: ReaderPageTurnProgressTarget): boolean {
-  return stored.chapterIndex === target.chapterIndex && stored.chapterOffset === target.chapterOffset &&
-    stored.bodyVersion === target.bodyVersion && stored.processingVersion === target.processingVersion;
 }

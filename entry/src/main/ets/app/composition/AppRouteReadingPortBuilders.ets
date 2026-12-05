@@ -6,7 +6,8 @@ import type { AppExtensionOpeningPorts, AppExtensionOpeningScope } from '../AppR
 import type { DirectoryReturnTarget, ReaderNavigationSnapshot, ReaderReturnContext, ReaderRoute, ReaderRouteMotionKind } from '../navigation/ReaderNavigation';
 import type { SystemFileOpenReaderIdentity } from '../navigation/ReaderSystemFileOpenNavigationHost';
 import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
-import type { RemoteChapterCacheRefreshError, RemoteReadingBookSeed, RemoteReadingSession } from '../../features/reading/application/RemoteReadingFlowGateway';
+import type { RemoteChapterCacheRefreshError } from '../../common/reading/RemoteReadingErrors';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
 import type { ReadingCommitPorts, ReadingCommitScene } from '../../features/reading/presentation/ReadingCommitPresentation';
 import type { CachedChapterRecoveryPorts, ReaderExitRequest, ReadingDirectoryNavigationPorts, ReadingEntryPorts, ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';

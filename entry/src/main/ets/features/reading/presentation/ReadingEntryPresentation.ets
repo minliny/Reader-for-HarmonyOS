@@ -9,7 +9,8 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteContentVerdict, RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteChapterCacheRefreshError } from '../application/RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import { readingEntrySeedForContentKind, readingSessionForCommittedSource } from './ReadingEntryDto';
 import { remoteReadingEntryKind, remoteShelfDetailInput, type ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { ReaderDirectoryOperation } from '../application/ReaderDirectoryHost';
@@ -24,7 +25,7 @@ import { readingFailureHint } from './ReadingFailurePresentation';
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
-  type BookAcquisitionDetailProjection, type ReadingEntrySnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryHost';
+  type BookAcquisitionDetailProjection, type ReadingEntryLifecycleSnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryLifecycle';
 import { needsChapterPayConfirmation } from './ChapterPayActionPolicy';
 
 const DOMAIN = 0x5244;
@@ -157,7 +158,7 @@ export class ReadingEntryPresentation {
   private mangaChapterStartRequestGeneration: number = -1;
   private mangaCommittedRequestGeneration: number = -1;
   private bookmarkAnchorRequestId: number = 0;
-  private published: ReadingEntrySnapshot | undefined;
+  private published: ReadingEntryLifecycleSnapshot | undefined;
   private cacheRefreshConsent: RemoteChapterCacheRefreshError | undefined;
   recoveryNotice: ReaderRecoveryView = { message: '', visible: false, canRetry: false, generation: 0 };
   recoveryActionLabel: string = '';
@@ -707,7 +708,7 @@ export class ReadingEntryPresentation {
   }
 
   acceptReaderSession(owner: ReaderRuntimeOwner, session: RemoteReadingSession, refreshDirectoryDisplay: boolean,
-    bind: () => void, refreshNearEnd?: (chapterIndex: number) => void): void {
+    bind: () => void, _refreshNearEnd?: (chapterIndex: number) => void): void {
     const book = this.book;
     if (book?.sourceId !== session.identity.sourceId || book?.bookId !== session.identity.bookId) return;
     const host = this.currentHost(owner);
@@ -718,7 +719,6 @@ export class ReadingEntryPresentation {
       return;
     }
     if (!host.readerSessionReady(session, refreshDirectoryDisplay)) return;
-    if (this.directoryCurrentChapterIndex >= 0) refreshNearEnd?.(this.directoryCurrentChapterIndex);
     this.scheduleDirectoryProjection(host);
   }
 
@@ -915,7 +915,7 @@ export class ReadingEntryPresentation {
       currentDirectory: (): LocalReadingTocEntry[] => this.toc,
       offlineGeneration: (): number => this.offlineOperation?.generation ?? 0,
       membership: ports.membership,
-      changed: (snapshot: ReadingEntrySnapshot): void => { if (current()) this.publish(snapshot); },
+      changed: (snapshot: ReadingEntryLifecycleSnapshot): void => { if (current()) this.publish(snapshot); },
       bookmarkAdmission: (enabled: boolean): void => {
         if (current() && this.host === host) {
           this.bookmarkWriteEnabled = enabled;
@@ -941,7 +941,7 @@ export class ReadingEntryPresentation {
     };
   }
 
-  private publish(snapshot: ReadingEntrySnapshot): void {
+  private publish(snapshot: ReadingEntryLifecycleSnapshot): void {
     const previous = this.published;
     const changedScope = previous?.scopeId !== snapshot.scopeId;
     if (changedScope || this.book?.sourceId !== snapshot.book?.sourceId || this.book?.bookId !== snapshot.book?.bookId ||

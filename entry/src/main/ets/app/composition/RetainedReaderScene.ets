@@ -6,7 +6,7 @@ import type { ReadingPrefetchActivity } from '../../features/reading/application
 import type { LocalReadingTocEntry } from '../../common/reading/LocalReadingFlowTypes';
 import type { ReaderPageBookmarkToggleRequest } from '../../features/reading/presentation/ReaderDirectoryMarkerState';
 import type { RemoteReadingFailureKind } from '../../features/reading/application/RemoteContentAdmission';
-import type { RemoteReadingSession } from '../../features/reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
 import { readerDirectoryActions, type ReaderDirectoryActions } from '../../features/reading/presentation/ReaderDirectoryActions';
 import type { ReaderDirectoryOperations } from '../../features/reading/presentation/ReaderDirectoryOperations';

@@ -1,4 +1,4 @@
-import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingChapterWindow, ReadingSessionChapter } from './ReadingChapterWindow';
 
 export interface ReadingNeighbourPublication {

@@ -1,4 +1,5 @@
-import { readerRuleMutationEffects } from '../../../app/ReaderRuleMutationEffects';
+import { classifyReadingMutationEffects } from './ReadingMutationFences';
+import { objectValue, stringValue } from './ReadingRpcCodec';
 import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
 import { classifyReaderSource, readerSourceCategoryIsReadable, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
 import type { ReadingGatewayRuntime, ReadingGatewayImage } from './ReadingGatewayRuntime';
@@ -12,26 +13,24 @@ import { ReadingPreparationRunner, decodeReadingPreparationIntents, type Reading
 import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from './RemoteContentAdmission';
 import { preparedRemoteChapterMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
 import { readingChapterRetainedBytes, type ReadingSessionChapter } from './ReadingChapterWindow';
-import {
-  RemoteReadingFlowGateway, type RemoteReadingBookSeed, type RemoteReadingOpenOptions,
-  type RemoteReadingSession,
-} from './RemoteReadingFlowGateway';
+import { ReadingSessionGateway } from './ReadingSessionGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
   isRemoteReadingCacheRecoveryEligible,
   type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-
 import type {
   BookAcquisitionAdmission,
   BookAcquisitionCandidate,
   BookAcquisitionChange,
   BookPreparationOpenOptions,
+  RemoteReadingBookSeed,
+  RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
 export type {
   BookAcquisitionAdmission,
   BookAcquisitionCandidate,
   BookAcquisitionChange,
   BookPreparationOpenOptions,
-} from '../../../common/reading/ReadingFlowTypes';
+};
 
 const PREPARED_SESSION_LIMIT = 32;
 const CACHE_FRESH_MS = 24 * 60 * 60 * 1000;
@@ -53,14 +52,6 @@ type ReadableBookAddition = { active: boolean; promise: Promise<ReaderCoreResult
 
 export function acquisitionBookKey(sourceId: string, bookId: string): string {
   return JSON.stringify([sourceId, bookId]);
-}
-
-function objectValue(value: unknown): JsonObject | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as JsonObject : undefined;
-}
-
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' ? value : undefined;
 }
 
 function hasTerminalReceipt(error: Error): boolean {
@@ -128,10 +119,6 @@ export class BookAcquisitionCoordinator {
   private registryReady: boolean = false;
   private registryRevision: number = 0;
   private projectionRevision: number = 0;
-  private downloadRevision: number = 0;
-  private downloadResetRevision: number = 0;
-  private downloadRevisions: Map<string, number> = new Map();
-  private readonly downloads = new AcquisitionUpdates();
   private jobs: Map<string, BookJob> = new Map();
   private refreshes: Map<string, BookJob> = new Map();
   private prepared: Map<string, PreparedSession> = new Map();
@@ -217,16 +204,6 @@ export class BookAcquisitionCoordinator {
 
   readingProjectionRevision(): number { return this.projectionRevision; }
 
-  /** Download facts have their own clock: filling a cache must not retire an
-   * active reader session, prepared catalog, image or display lease. */
-  downloadStatusRevision(sourceId: string, bookId: string): number {
-    return Math.max(this.downloadResetRevision, this.downloadRevisions.get(acquisitionBookKey(sourceId, bookId)) ?? 0);
-  }
-
-  subscribeDownloadStatus(listener: (change: BookAcquisitionChange) => void): () => void {
-    return this.downloads.subscribe(listener);
-  }
-
   /** Only reuse the exact Core projection still owned by this coordinator. */
   hasCurrentCatalogProjection(session: RemoteReadingSession): boolean {
     if (this.closed || session.catalogVersion === undefined || session.contextVersion === undefined ||
@@ -254,34 +231,10 @@ export class BookAcquisitionCoordinator {
   async request(method: string, params: JsonObject = {}, options: BookRequestOptions = {},
     priority?: BookRequestPriority): Promise<ReaderCoreResultEvent> {
     if (this.closed) throw new Error('书籍任务已关闭');
-    const { method: effectMethod, params: effectParams } = readerRuleMutationEffects(method, params);
-    const changesSources = (effectMethod === 'source.supply' && (effectParams['operation'] === 'apply' || effectParams['operation'] === 'withdraw')) || effectMethod === 'source.import' || effectMethod === 'source.update' || effectMethod === 'source.delete' ||
-      effectMethod === 'runtime.storage.apply' || effectMethod === 'runtime.storage.restore';
-    // Ordinary prefetch fills missing bodies and materializes assets without
-    // replacing a cached body. It must not cancel another book's validated
-    // chapter handoff or active body admission.
-    const changesDownloadStatus = changesSources || effectMethod === 'cache.clear' || effectMethod === 'cache.storage.cleanup' ||
-      effectMethod === 'cache.book.prefetch' || effectMethod.startsWith('cache.download.') ||
-      effectMethod === 'chapter.content' || effectMethod === 'manga.chapter.get' || effectMethod === 'book.toc' ||
-      effectMethod === 'manga.retention.set' || effectMethod.startsWith('manga.cache.materialization.') ||
-      effectMethod === 'manga.cache.eviction.complete' || effectMethod === 'manga.sourceSwitch.commit' ||
-      effectMethod === 'source.switch.commit' || effectMethod === 'source.switch.rollback';
-    const downloadIdentity = objectValue(effectParams['chapter']) ?? objectValue(effectParams['book']) ?? effectParams;
-    const downloadSource = downloadIdentity['sourceId'];
-    const downloadBook = downloadIdentity['bookId'];
-    const downloadChange = (): void => this.changedDownloadStatus(changesSources ? undefined : downloadSource,
-      changesSources ? undefined : downloadBook);
-    if (changesDownloadStatus) downloadChange();
-    const changesProjection = changesSources || effectMethod === 'manga.sourceSwitch.commit' || effectMethod === 'reader.chinese-conversion.put' ||
-      effectMethod === 'replace.persist' || effectMethod === 'replace-rule.put' || effectMethod === 'replace-rule.delete' ||
-      effectMethod === 'dict-rule.put' || effectMethod === 'dict-rule.delete' || effectMethod === 'rule-bundle.import' ||
-      effectMethod === 'cache.clear' ||
-      (effectMethod === 'chapter.content' && (effectParams['forceRefresh'] === true || effectParams['upgradeCachedContent'] === true));
+    const { method: effectMethod, changesSources, changesProjection, changesAddedBook } =
+      classifyReadingMutationEffects(method, params);
     // Cancellation happens before a destructive/configuration request begins.
     // A completed clear/remove must never restart this optional acquisition.
-    const changesAddedBook = changesProjection || effectMethod === 'replace.undo' || effectMethod === 'replace-rule.create' ||
-      effectMethod === 'replace-rule.update' || effectMethod === 'bookshelf.remove' || effectMethod === 'bookshelf.removeBatch' ||
-      (effectMethod.startsWith('source.switch.') && effectMethod !== 'source.switch.pending.list');
     if (changesAddedBook) {
       this.preparationMutations += 1;
       this.preparationGeneration += 1;
@@ -382,7 +335,6 @@ export class BookAcquisitionCoordinator {
         this.scheduler.visibilityChanged();
         this.drainPreparations();
       }
-      if (changesDownloadStatus) downloadChange();
       if (changesProjection) this.projectionRevision += 1;
       if (changesSources) { this.invalidateSourceRegistry(); this.books.signal(true); }
     }
@@ -671,15 +623,17 @@ export class BookAcquisitionCoordinator {
     }
     if (session.contentKind === 'audio') throw new Error('UNSUPPORTED_CONTENT_KIND');
     if (preparedRemoteChapterMatches(session.preparedChapter, session, undefined, revision)) return session;
-    const gateway = new RemoteReadingFlowGateway({ bookAcquisitions: (): BookAcquisitionCoordinator => this,
+    const gatewayRuntime: ReadingGatewayRuntime = {
+      bookAcquisitions: (): BookAcquisitionCoordinator => this,
       supportsCoreCapability: (capability: string): boolean => this.supportsCapability(capability),
       request: (method: string, params: JsonObject = {}, requestOptions: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
         this.request(method, this.withPreparationRevision(method, params, options.preparationRevision), { ...requestOptions, canContinue: isCurrent,
-          canDispatch: options.canDispatch }, priority) });
+          canDispatch: options.canDispatch }, priority),
+    };
     const entries = session.entries.filter((entry): boolean => entry.url.trim().length > 0).slice(0, 3);
     for (let index = 0; index < entries.length; index += 1) {
       try {
-        const chapter = await gateway.loadChapter(session, entries[index].index, isCurrent);
+        const chapter = await ReadingSessionGateway.loadRemoteChapter(gatewayRuntime, session, entries[index].index, isCurrent);
         if (!isCurrent()) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
         const admitted = withPreparedRemoteChapter(session, chapter, revision);
         // Search validation, detail, add-to-shelf and reading must share the
@@ -935,9 +889,7 @@ export class BookAcquisitionCoordinator {
     this.jobs.clear();
     this.refreshes.clear();
     this.books.close();
-    this.downloads.close();
     this.foregroundReadingListeners.clear();
-    this.downloadRevisions.clear();
   }
 
   private withPreparationRevision(method: string, params: JsonObject, revision: number | undefined): JsonObject {
@@ -987,16 +939,17 @@ export class BookAcquisitionCoordinator {
     const canDispatch = (): boolean => (job.priority !== 'background' || !this.hasForegroundAcquisition()) &&
       (job.started || job.consumers.some((consumer: BookConsumer): boolean =>
       consumer.active && consumer.isCurrent?.() !== false && consumer.canDispatch?.() !== false));
-    const gateway = new RemoteReadingFlowGateway({
+    const gatewayRuntime: ReadingGatewayRuntime = {
       request: (method: string, params?: JsonObject, options?: RequestOptions): Promise<ReaderCoreResultEvent> =>
         this.request(method, this.withPreparationRevision(method, params ?? {}, job.preparationRevision), { ...options, shouldCancel: (): boolean => !isCurrent(),
           canContinue: processCurrent, canDispatch, onDispatch: (): void => { job.started = true; } }, job.priority),
-    });
+    };
     let cacheFailure: RemoteReadingGatewayError | undefined;
     if (!forceRefresh) {
       try {
         const contextIsCurrent = current && storedVariablesValid && typeof facts?.['catalogAt'] === 'number';
-        const cached = await gateway.openCachedCatalogSession(actual, isCurrent, contextIsCurrent, seed.contentKind === 'manga');
+        const cached = await ReadingSessionGateway.openCachedCatalogSession(
+          gatewayRuntime, actual, isCurrent, contextIsCurrent, seed.contentKind === 'manga');
         if (this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消', 'cache.book.status');
         if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消', 'cache.book.status');
         if (!isCurrent()) throw new RemoteReadingGatewayError('sourceVersionChanged', '书源规则已更新，请重试', 'cache.book.status');
@@ -1019,7 +972,8 @@ export class BookAcquisitionCoordinator {
     }
     let session: RemoteReadingSession;
     try {
-      session = await gateway.openSession(actual, { isCurrent, allowMangaCatalog: seed.contentKind === 'manga' });
+      session = await ReadingSessionGateway.openRemoteSession(
+        gatewayRuntime, actual, { isCurrent, allowMangaCatalog: seed.contentKind === 'manga' });
     } catch (error) {
       if (this.bookJobCancelled(job)) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
       const classified = classifyRemoteReadingCommandFailure('book.toc', error);
@@ -1136,21 +1090,6 @@ export class BookAcquisitionCoordinator {
       }
     } else {
       this.books.identify(params['sourceId'] ?? params['origin'], params['bookId'] ?? params['bookUrl'] ?? objectValue(params['book'])?.['bookId']);
-    }
-  }
-
-  private changedDownloadStatus(sourceId: unknown, bookId: unknown): void {
-    if (this.closed) return;
-    const revision = ++this.downloadRevision;
-    if (typeof sourceId === 'string' && sourceId.length > 0 && typeof bookId === 'string' && bookId.length > 0) {
-      const key = acquisitionBookKey(sourceId, bookId);
-      this.downloadRevisions.set(key, revision);
-      this.downloads.identify(sourceId, bookId);
-      this.downloads.signal();
-    } else {
-      this.downloadResetRevision = revision;
-      this.downloadRevisions.clear();
-      this.downloads.signal(true);
     }
   }
 }

@@ -7,12 +7,11 @@ import { readingFailureHint } from '../../../app/services/ReadingFailurePresenta
 import { remoteReadingFailureKindOf } from '../../../app/services/RemoteContentAdmission';
 import { resolveBookshelfBook, type BookshelfBookMatch } from '../../../common/BookshelfBookIdentity';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { BookAcquisitionChange, RemoteReadingBookSeed } from '../../../common/reading/ReadingFlowTypes';
+import type { BookAcquisitionChange, RemoteReadingBookSeed, RemoteReadingEntryInput } from '../../../common/reading/ReadingFlowTypes';
 import { readerSourceCategoryIsText } from '../../../common/ReaderSourceCategory';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP } from '../../../ui/foundation/ReaderHeaderMetrics';
 import { readerSurfaceRectValid, type ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import type { BookAcquisitionCandidate, BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
-import type { RemoteReadingEntryInput } from '../../reading/application/ReadingEntryHost';
 import { SearchHost, type SearchFacts } from '../application/SearchHost';
 import type { SearchBook, SearchCore } from '../application/SearchGateway';
 import { searchBookKey, searchCandidateRank, searchWorkKey } from './SearchResults';

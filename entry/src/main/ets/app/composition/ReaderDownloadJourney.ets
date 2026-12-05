@@ -4,7 +4,7 @@ import type { DetailReturnRoute, ReaderNavigation, ReaderNavigationSnapshot, Rea
 import { downloadBookFromReadingDetail, remoteReadingSeedForShelf } from '../../common/reading/ReadingBookDetail';
 import { readingEntrySeedForContentKind } from '../../features/reading/presentation/ReadingEntryDto';
 import { LOCAL_SOURCE_ID } from '../../common/reading/LocalReadingFlowTypes';
-import type { RemoteReadingBookSeed } from '../../features/reading/application/RemoteReadingFlowGateway';
+import type { RemoteReadingBookSeed } from '../../common/reading/ReadingFlowTypes';
 import type { ReadingEntryPresentation } from '../../features/reading/presentation/ReadingEntryPresentation';
 import type { DownloadReadingEntry, SharedDownloadPresentation } from '../../features/downloads/presentation/SharedDownloadPresentation';
 import type { SharedDownloadOpeningIntent, SharedDownloadReturnState } from '../../features/downloads/presentation/SharedDownloadUiContract';

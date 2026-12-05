@@ -106,7 +106,7 @@ const hooks = registerHooks({
 });
 
 const { ReadingEntryHost } =
-  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHost.ts');
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
 const { ReadingEntryPreparation } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntryPreparation.ts');
 const { SourceSwitchHost } =

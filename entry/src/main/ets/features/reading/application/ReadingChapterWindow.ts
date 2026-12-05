@@ -426,3 +426,31 @@ export function readingSessionDocuments(runtime: ReadingGatewayRuntime): Reading
   }
   return owner;
 }
+
+export function findReusableReadingWindowChapter(
+  window: ReadingChapterWindow,
+  chapterIndex: number,
+  forceRefresh: boolean = false,
+  context?: RemoteReadingPositionContext,
+): ReadingSessionChapter | undefined {
+  const cached = window.get(chapterIndex);
+  if (cached !== undefined &&
+    cached.sourceCorrectionRequired !== true && cached.documentRange === undefined && !forceRefresh &&
+    (context === undefined || (context.directoryTargetProof === undefined ?
+      cached.bodyVersion === context.bodyVersion && cached.processingVersion === context.processingVersion :
+      readingChapterMatchesDirectoryProof(cached, context)))) {
+    return cached;
+  }
+  return undefined;
+}
+
+/** Reuse a complete, version-compatible chapter for reading and TTS. The gateway stays lazy on a hit. */
+export async function readReadingWindowChapter(
+  window: ReadingChapterWindow,
+  chapterIndex: number,
+  load: () => Promise<ReadingSessionChapter>,
+  forceRefresh: boolean = false,
+  context?: RemoteReadingPositionContext,
+): Promise<ReadingSessionChapter> {
+  return findReusableReadingWindowChapter(window, chapterIndex, forceRefresh, context) ?? load();
+}

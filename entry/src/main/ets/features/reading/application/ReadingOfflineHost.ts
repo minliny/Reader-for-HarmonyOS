@@ -5,11 +5,10 @@ import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
-import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
+import type { ReadingDownloadCoordinatorPort, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { mergeReadingDownloadStates } from './RemoteReadingEvidence';
 import { MangaDownloadActionsGateway, type MangaDownloadAction, type MangaDownloadActionId,
   type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../../app/services/MangaDownloadService';
-import type { ReadingDownloadCoordinatorPort } from '../../../common/reading/ReadingFlowTypes';
 
 interface MangaChapterUpdate {
   identity: RemoteReadingIdentity;

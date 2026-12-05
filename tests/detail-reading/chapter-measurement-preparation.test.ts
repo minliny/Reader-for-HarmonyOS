@@ -5,7 +5,7 @@ import {
   prepareReadingChapterMeasurement,
   prepareReadingParagraphWindowMeasurement,
   projectRetainedReadingParagraphWindow,
-} from '../../entry/src/main/ets/features/reading/application/ReadingChapterMeasurementPreparation.ts';
+} from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementPipeline.ts';
 import type { ReadingSessionChapter, ReadingSessionImage } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { ParagraphRange } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
 import type { ReadingDocumentRange } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';

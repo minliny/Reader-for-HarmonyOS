@@ -2,12 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ReaderChapterPresentationGate, type ReaderChapterPresentationLease }
   from '../../entry/src/main/ets/features/reading/presentation/ReaderChapterPresentationGate.ts';
-import { ReadingChapterWindow, type ReadingSessionChapter }
-  from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
+import {
+  findReusableReadingWindowChapter, ReadingChapterWindow, type ReadingSessionChapter,
+} from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { loadNextReaderTtsChapter }
   from '../../entry/src/main/ets/features/reading/application/ReaderTtsSessionCoordinator.ts';
-import { findReusableReadingWindowChapter }
-  from '../../entry/src/main/ets/features/reading/application/ReadingChapterOpening.ts';
 
 function chapter(chapterIndex: number): ReadingSessionChapter {
   return { sourceId: 'source', bookId: 'book', chapterIndex, chapterTitle: `Chapter ${chapterIndex}`,

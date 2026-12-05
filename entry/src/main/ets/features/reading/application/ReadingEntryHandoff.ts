@@ -1,4 +1,4 @@
-import type { RemoteReadingSession } from './RemoteReadingFlowGateway';
+import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingVariable } from '../../../common/reading/RemoteReadingContract';
 
 /** One optional, confirmed reading handoff. This is not a persistent resume

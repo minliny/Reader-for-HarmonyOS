@@ -128,9 +128,13 @@ export class ReaderTtsPreparation {
     if (this.metadata === undefined) {
       const metadata = intent.loadMetadata();
       this.metadata = metadata;
-      void metadata.then((): void => {
-        if (this.metadata === metadata) this.metadata = undefined;
-      });
+      void metadata
+        .catch((): void => {
+          // Optional metadata warmup failure stays isolated from foreground initialization.
+        })
+        .finally((): void => {
+          if (this.metadata === metadata) this.metadata = undefined;
+        });
     }
     const initialization = admitInitialReaderTts(intent.probe, {
       isCurrent: (): boolean => intent.isCurrent(),
@@ -138,6 +142,10 @@ export class ReaderTtsPreparation {
       admitConfig: (config: ReaderTtsConfig | undefined): void => intent.admitConfig(config),
       resolveAvailability: (): void => { this.availabilityResolved = true; },
       reportFailure: (stage: 'initial-rate' | 'initialization', error: Error): void => intent.reportFailure(stage, error),
+    }).finally((): void => {
+      if (this.initialization === initialization && !this.availabilityResolved) {
+        this.initialization = undefined;
+      }
     });
     this.initialization = initialization;
     return initialization;

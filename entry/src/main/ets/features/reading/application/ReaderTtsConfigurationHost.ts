@@ -109,6 +109,41 @@ export class ReaderTtsConfigurationHost {
 
   refreshMetadata(): Promise<void> { return this.readList(this.generation); }
 
+  /** Re-read Core state and clear pending reconciliation locks once readback succeeds. */
+  reconcilePending(): Promise<void> {
+    return this.enqueue(async (generation: number): Promise<void> => {
+      let failure: unknown;
+      if (this.pendingHttp !== undefined) {
+        try {
+          await this.reconcileHttp(this.pendingHttp, generation, true);
+        } catch (error) {
+          failure = error;
+        }
+      }
+      if (this.selection.receipt.fact === 'pendingReconciliation') {
+        const value = this.selection.value ?? { kind: 'engine', engine: this.config?.engine ?? 'system' };
+        try {
+          await this.readConfig();
+          this.selection = projectPersistedReceipt({
+            confirmation: 'confirmed', readback: 'succeeded', value, generation,
+          });
+          if (this.pendingHttp === undefined && this.durable.receipt.fact === 'pendingReconciliation') {
+            this.durable = this.selection;
+          }
+          this.publish(generation);
+        } catch (error) {
+          this.selection = projectPersistedReceipt({
+            confirmation: 'unknown', readback: 'failed', value, generation,
+            refreshError: this.message(error), canRetry: true, canCancel: false,
+          });
+          this.publish(generation);
+          if (failure === undefined) failure = error;
+        }
+      }
+      if (failure !== undefined) throw failure as Error;
+    });
+  }
+
   private async readList(generation: number, receipt?: ReaderTtsConfigurationReceipt, retiredAlias?: string): Promise<void> {
     const revision = ++this.metadataGeneration;
     const current = (): boolean => this.current(generation) && revision === this.metadataGeneration;
@@ -124,8 +159,18 @@ export class ReaderTtsConfigurationHost {
       this.engines = engines;
       this.metadataKnown = true;
       this.metadata = projectOperationFacts({ phase: 'succeeded', value: engines, generation });
-      if (receipt !== undefined) this.durable = projectPersistedReceipt({
-        confirmation: 'confirmed', readback: 'succeeded', value: receipt, generation });
+      if (receipt !== undefined) {
+        this.durable = projectPersistedReceipt({
+          confirmation: 'confirmed', readback: 'succeeded', value: receipt, generation,
+        });
+      } else if (this.pendingHttp !== undefined) {
+        const pending = this.pendingHttp;
+        this.pendingHttp = undefined;
+        const persisted = engines.some((item: ReaderHttpTtsConfig): boolean => item.id === pending.id);
+        this.durable = projectPersistedReceipt({
+          confirmation: persisted ? 'confirmed' : 'undispatched', readback: 'succeeded', value: pending, generation,
+        });
+      }
       this.publish(generation);
       if (this.current(generation) && retiredAlias !== undefined && !this.usesCredential(retiredAlias)) await this.removeCredential(retiredAlias);
     } catch (error) {
@@ -361,7 +406,8 @@ export class ReaderTtsConfigurationHost {
     this.publish(generation);
   }
 
-  private async reconcileHttp(receipt: ReaderTtsConfigurationReceipt, generation: number): Promise<void> {
+  private async reconcileHttp(receipt: ReaderTtsConfigurationReceipt, generation: number,
+    settle: boolean = false): Promise<void> {
     const id = receipt.id;
     if (id === undefined) return;
     try {
@@ -369,14 +415,26 @@ export class ReaderTtsConfigurationHost {
       if (observed !== undefined) {
         this.replaceEngine(observed.id, observed);
         this.metadataKnown = true;
+      } else if (settle) {
+        this.replaceEngine(id);
       }
-      this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'succeeded',
-        value: receipt, generation, canRetry: true, canCancel: false, message: '已核对当前配置，原写入回执仍未确认' });
+      if (settle) {
+        if (this.pendingHttp === receipt) this.pendingHttp = undefined;
+        this.durable = projectPersistedReceipt({
+          confirmation: observed !== undefined ? 'confirmed' : 'undispatched',
+          readback: 'succeeded', value: receipt, generation,
+        });
+      } else {
+        this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'succeeded',
+          value: receipt, generation, canRetry: true, canCancel: false, message: '已核对当前配置，原写入回执仍未确认' });
+      }
+      this.publish(generation);
     } catch (error) {
       this.durable = projectPersistedReceipt({ confirmation: 'unknown', readback: 'failed', value: receipt,
         generation, refreshError: this.message(error), canRetry: true, canCancel: false });
+      this.publish(generation);
+      if (settle) throw error as Error;
     }
-    this.publish(generation);
   }
 
   private replaceEngine(id: number, replacement?: ReaderHttpTtsConfig): void {

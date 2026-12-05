@@ -4,7 +4,7 @@ import {
 import { wholeBookAnchorForPercent } from '../application/LocalReadingWholeBookProgress.ts';
 import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
-import type { ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionGateway';
 import {
   createRequestedRemoteReadingPositionContext, type RemoteReadingPositionContext, type RemoteReadingPositionScope,
 } from '../../../common/reading/RemoteReadingPositionMigration.ts';

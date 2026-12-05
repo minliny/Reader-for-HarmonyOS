@@ -1,5 +1,5 @@
 import type { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
-import type { ReadingSessionFlowGateway, ReadingContentSearchCacheScope, ReadingContentSearchPage, ReadingContentSearchResult } from '../application/ReadingSessionFlowGateway';
+import type { ReadingSessionGateway as ReadingSessionFlowGateway, ReadingContentSearchCacheScope, ReadingContentSearchPage, ReadingContentSearchResult } from '../application/ReadingSessionGateway';
 
 interface ReaderQuickSearchIdleState {
   kind: 'idle';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { LocalReadingTocEntry } from '../../entry/src/main/ets/features/reading/application/LocalReadingFlowGateway.ts';
+import type { LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { ReaderDirectoryDataPublication } from '../../entry/src/main/ets/common/reading/ReaderDirectoryDataSnapshot.ts';
 
 test('an unchanged revision republishes 5,000 chapters without revisiting their values', () => {

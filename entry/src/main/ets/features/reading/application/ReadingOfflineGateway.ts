@@ -11,7 +11,7 @@ import type { LocalReadingDownloadState, LocalReadingTocEntry } from '../../../c
 import {
   RemoteReadingFlowGateway,
   type RemoteReadingSession,
-} from './RemoteReadingFlowGateway';
+} from './ReadingSessionGateway';
 import type {
   ReadingGatewayImageCacheIdentity,
   ReadingGatewayImageChapterIdentity,
