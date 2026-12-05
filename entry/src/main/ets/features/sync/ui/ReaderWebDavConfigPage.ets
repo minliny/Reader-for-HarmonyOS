@@ -35,7 +35,7 @@ export struct ReaderWebDavConfigPage {
   @Builder
   private content() {
     CategorySection({ title: '' }) {
-      WebDavConfigurationForm({ enabled: this.current, editingHost: this.editingHost,
+      WebDavConfigurationForm({ formActive: this.current, editingHost: this.editingHost,
         onBusy: (busy: boolean): void => { this.busy = busy; },
         onSaved: (): void => { if (this.current) this.onSaved(); } });
     }
@@ -54,7 +54,7 @@ export struct ReaderWebDavConfigPage {
 
 @Component
 export struct WebDavConfigurationForm {
-  @Prop @Watch('retire') enabled: boolean = true;
+  @Prop @Watch('retire') formActive: boolean = true;
   @Prop inline: boolean = false;
   editingHost: ReaderEditingVisibility | undefined;
   onSaved: () => void = (): void => {};
@@ -76,11 +76,11 @@ export struct WebDavConfigurationForm {
   private readonly gateway: SyncGateway = new SyncGateway();
   private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
 
-  aboutToAppear(): void { this.mounted = true; if (this.enabled) void this.load(++this.revision); }
+  aboutToAppear(): void { this.mounted = true; if (this.formActive) void this.load(++this.revision); }
   aboutToDisappear(): void { this.mounted = false; this.retire(); }
 
   private retire(): void {
-    if (this.mounted && this.enabled) { void this.load(++this.revision); return; }
+    if (this.mounted && this.formActive) { void this.load(++this.revision); return; }
     this.revision++;
     this.action = undefined;
     this.password = '';
@@ -89,7 +89,7 @@ export struct WebDavConfigurationForm {
     this.onBusy(false);
   }
 
-  private current(revision: number): boolean { return this.mounted && this.enabled && this.revision === revision; }
+  private current(revision: number): boolean { return this.mounted && this.formActive && this.revision === revision; }
 
   private async load(revision: number): Promise<void> {
     this.loading = true;

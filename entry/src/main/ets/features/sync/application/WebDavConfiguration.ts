@@ -2,6 +2,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import cryptoFramework from '@ohos.security.cryptoFramework';
+import util from '@ohos.util';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import preferences from '@ohos.data.preferences';
 import { WebDavCredentialStore, WebDavRecordFormatError, type StoredWebDavConfig, type WebDavAssetEnvelope,

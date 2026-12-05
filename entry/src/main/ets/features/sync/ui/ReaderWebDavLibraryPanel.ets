@@ -379,7 +379,7 @@ export struct ReaderWebDavLibraryPanel {
       ReaderPageState({ variant: 'inline', padded: true, loading: true,
         title: this.loading ? '正在读取…' : '正在处理 WebDAV 操作…' });
     } else if (this.editing) {
-      WebDavConfigurationForm({ inline: true, enabled: this.admitted(this.opening), editingHost: this.editingHost,
+      WebDavConfigurationForm({ inline: true, formActive: this.admitted(this.opening), editingHost: this.editingHost,
         onCancel: (): void => this.refresh(), onSaved: (): void => this.saved() });
     } else if (this.config === undefined) {
       ReaderPageState({ variant: 'inline', padded: true, title: 'WebDAV 配置暂时无法读取', actionLabel: '重试',
