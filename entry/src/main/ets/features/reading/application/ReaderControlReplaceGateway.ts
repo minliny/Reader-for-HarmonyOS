@@ -1,24 +1,16 @@
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import { RulesMutationOwner, RulesMutationError } from '../../../app/services/RulesMutationOwner';
-import type { RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
+import { RulesMutationOwner, RulesMutationError, type RulesMutationSnapshot } from '../../../app/services/RulesMutationOwner';
 import { RulesManagementGateway } from '../../../app/services/RulesManagementService';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import { ReaderReplaceQuickGateway, ReaderReplaceQuickGatewayError } from './ReaderReplaceQuickGateway';
+import { ReaderControlReplaceGatewayError, ReaderReplacePreview, ReaderReplaceQuickGatewayError } from './ReaderReplaceContracts';
 import { copyReaderReplaceRule, orderedReaderControlReplaceRules, type ReaderReplaceRule,
   type ReaderControlReplaceDraft } from './ReaderReplaceQuickState';
 import { readerControlReplaceAssertSchemaV1OnlyReplacements, readerControlReplaceIsNativeDocument,
   readerControlReplaceNativeImportRequest } from './ReaderControlReplaceImport';
 
-export class ReaderControlReplaceGatewayError extends Error {
-  readonly writeUncertain: boolean;
-  constructor(message: string, writeUncertain: boolean = false) {
-    super(message);
-    this.name = 'ReaderControlReplaceGatewayError';
-    this.writeUncertain = writeUncertain;
-  }
-}
+export { ReaderControlReplaceGatewayError } from './ReaderReplaceContracts';
 
 export interface ReaderControlReplaceSaveResult { rule: ReaderReplaceRule; changed: boolean; }
 interface ReplaceOnlyBundle {
@@ -56,23 +48,16 @@ export function readerControlReplaceDraftParams(draft: ReaderControlReplaceDraft
   return params;
 }
 
-/** In-reader Full uses the same canonical list/preview/decoder as Quick. */
-export class ReaderControlReplaceGateway extends ReaderReplaceQuickGateway {
+/** The reader's replacement panel has one typed Core adapter and shares the durable rules receipt owner. */
+export class ReaderControlReplaceGateway {
   private readonly fullRuntime: ReadingGatewayRuntime;
 
-  constructor(runtime: ReadingGatewayRuntime) { super(runtime); this.fullRuntime = runtime; }
+  constructor(runtime: ReadingGatewayRuntime) { this.fullRuntime = runtime; }
 
   /** The original rule domain gateway qualifies all nine receipt families;
    * Full/Quick never maintain a second journal or infer ACK from current rows. */
   async recoverMutation(isCurrent: () => boolean, retryOriginal: boolean = false): Promise<RulesMutationSnapshot> {
     return new RulesManagementGateway(this.fullRuntime as ReaderRuntimeOwner).recoverMutation(isCurrent, retryOriginal);
-  }
-
-  async loadRules(isCurrent: () => boolean = (): boolean => true): Promise<ReaderReplaceRule[]> {
-    this.assertCurrent(isCurrent);
-    const rules = await this.loadAll(isCurrent);
-    this.assertCurrent(isCurrent);
-    return orderedReaderControlReplaceRules(rules);
   }
 
   async save(draft: ReaderControlReplaceDraft,
@@ -86,58 +71,64 @@ export class ReaderControlReplaceGateway extends ReaderReplaceQuickGateway {
     if (draft.original !== undefined && Object.keys(params).length === 1) {
       return { rule: copyReaderReplaceRule(draft.original), changed: false };
     }
-    const scope: string[] = [];
-    if (draft.scopeTitle) scope.push('title');
-    if (draft.scopeSource) scope.push('source');
-    if (draft.scopeContent) scope.push('chapter');
-    const validation = await this.fullRuntime.request('replace.validate',
-      { pattern: draft.pattern, isRegex: draft.isRegex, scope },
-      { shouldCancel: (): boolean => !isCurrent() });
-    this.assertCurrent(isCurrent);
-    if (validation.data['valid'] !== true) {
-      throw new ReaderControlReplaceGatewayError('保存失败：表达式或生效范围格式有误');
-    }
+    await this.validate(draft, isCurrent, '保存失败：表达式或生效范围格式有误');
     const operation = draft.original === undefined ? 'create' : 'update';
-    try {
-      // After dispatch, UI closure must not cancel a real write or discard its
-      // result. The Host separately guards presentation and invalidates the
-      // original book's processed content after every confirmed mutation.
-      return await RulesMutationOwner.forRuntime(this.fullRuntime).run('保存替换规则', isCurrent, async (request, confirmed) => {
-      const result = await request('replace.persist', { operation, params });
-      if (result.data['operation'] !== operation) throw new Error('保存结果与请求不符');
-      const data = this.checkedObject(result.data['data']);
-      const rawRule = this.checkedObject(data['rule']);
-      const rule = this.decodeRule(rawRule, 'replace.persist');
-      for (const key of Object.keys(params)) {
-        if (rawRule[key] !== params[key]) throw new Error(`保存内容与请求不符：${key}`);
-      }
-      confirmed(); return { rule, changed: true };
-      });
-    } catch (error) {
-      throw this.uncertain(error);
-    }
+    return { rule: await this.persistRule(operation, params, '保存替换规则', isCurrent), changed: true };
   }
 
   async toggle(rule: ReaderReplaceRule, enabled: boolean,
     isCurrent: () => boolean = (): boolean => true): Promise<ReaderControlReplaceSaveResult> {
     this.assertCurrent(isCurrent);
     if (rule.isEnabled === enabled) return { rule: copyReaderReplaceRule(rule), changed: false };
-    try {
-      return { rule: await this.setRuleEnabled(rule.id, enabled, isCurrent), changed: true };
-    } catch (error) { throw this.uncertain(error); }
+    if (!Number.isSafeInteger(rule.id)) throw new ReaderControlReplaceGatewayError('ruleId must be a safe integer');
+    return { rule: await this.persistRule('update', { id: rule.id, isEnabled: enabled }, '切换替换规则', isCurrent), changed: true };
   }
 
   async deleteRule(id: number, isCurrent: () => boolean = (): boolean => true): Promise<number> {
     this.assertCurrent(isCurrent);
     if (!Number.isSafeInteger(id)) throw new ReaderControlReplaceGatewayError('规则身份无效');
-    try {
-      return await RulesMutationOwner.forRuntime(this.fullRuntime).run('删除替换规则', isCurrent, async (request, confirmed) => {
-      const result = await request('replace.persist', { operation: 'delete', params: { id } });
-      const data = this.checkedObject(result.data['data']);
-      if (result.data['operation'] !== 'delete' || data['id'] !== id || data['deleted'] !== true) {
+    return this.mutate('删除替换规则', 'replace.persist', { operation: 'delete', params: { id } }, isCurrent, (data): number => {
+      const result = this.checkedObject(data['data']);
+      if (data['operation'] !== 'delete' || result['id'] !== id || result['deleted'] !== true)
         throw new Error('未能确认删除指定规则');
+      return id;
+    });
+  }
+
+  private persistRule(operation: 'create' | 'update', params: JsonObject, label: string,
+    isCurrent: () => boolean): Promise<ReaderReplaceRule> {
+    return this.mutate(label, 'replace.persist', { operation, params }, isCurrent, (data): ReaderReplaceRule => {
+      if (data['operation'] !== operation) throw new Error('保存结果与请求不符');
+      const rawRule = this.checkedObject(this.checkedObject(data['data'])['rule']);
+      const rule = this.decodeRule(rawRule, 'replace.persist');
+      for (const key of Object.keys(params)) {
+        if (rawRule[key] !== params[key]) throw new Error(`保存内容与请求不符：${key}`);
       }
-      confirmed(); return id;
+      return rule;
+    });
+  }
+
+  private async validate(rule: ReaderControlReplaceDraft | ReaderReplaceRule, isCurrent: () => boolean,
+    failure: string): Promise<void> {
+    const scope: string[] = [];
+    if (rule.scopeTitle) scope.push('title');
+    if (rule.scopeSource === true) scope.push('source');
+    if (rule.scopeContent) scope.push('chapter');
+    this.assertCurrent(isCurrent);
+    const result = await this.fullRuntime.request('replace.validate', { pattern: rule.pattern, isRegex: rule.isRegex, scope },
+      { shouldCancel: (): boolean => !isCurrent() });
+    this.assertCurrent(isCurrent);
+    if (result.data['valid'] !== true) throw new ReaderControlReplaceGatewayError(failure);
+  }
+
+  private async mutate<Result>(label: string, method: string, params: JsonObject, isCurrent: () => boolean,
+    read: (data: JsonObject) => Result): Promise<Result> {
+    try {
+      return await RulesMutationOwner.forRuntime(this.fullRuntime).run(label, isCurrent, async (request, confirmed) => {
+        const receipt = await request(method, params);
+        const result = read(receipt.data);
+        confirmed();
+        return result;
       });
     } catch (error) { throw this.uncertain(error); }
   }
@@ -160,59 +151,36 @@ export class ReaderControlReplaceGateway extends ReaderReplaceQuickGateway {
   async importJson(json: string, isCurrent: () => boolean = (): boolean => true): Promise<number> {
     this.assertCurrent(isCurrent);
     const value: unknown = JSON.parse(json);
-    const bundle = Array.isArray(value) ? undefined : this.checkedObject(value);
-    const nativeLegado = readerControlReplaceIsNativeDocument(value);
-    if (nativeLegado) {
-      // Native Legado exports are normalized and validated by Core. Keeping
-      // this boundary permissive allows arrays, single rows, legacy aliases,
-      // and mixed scalar representations without a second Host parser.
-      try {
-        return await RulesMutationOwner.forRuntime(this.fullRuntime).run('导入替换规则', isCurrent, async (request, confirmed) => {
-          const result = await request('rule-bundle.import', readerControlReplaceNativeImportRequest(json));
-          const counts = this.checkedObject(result.data['counts']);
-          if (result.data['schemaVersion'] !== 1 || result.data['replaceExisting'] !== false ||
-            counts['dictRules'] !== 0 || counts['txtTocRules'] !== 0 || counts['ruleSubscriptions'] !== 0) {
-            throw new Error('原生 Legado 文档不只包含替换规则');
-          }
-          const count = counts['replaceRules'];
-          if (typeof count !== 'number' || count < 0) throw new Error('导入结果数量无效');
-          confirmed(); return count;
-        });
-      } catch (error) { throw this.uncertain(error); }
-    }
-    if (bundle === undefined) throw new ReaderControlReplaceGatewayError('规则文档无效');
-    try {
-      readerControlReplaceAssertSchemaV1OnlyReplacements(bundle);
-    } catch (error) {
-      throw new ReaderControlReplaceGatewayError(error instanceof Error ? error.message : '规则文档无效');
-    }
-    const rules = orderedReaderControlReplaceRules(this.decodeBundleRules(bundle));
-    if (rules.length === 0) return 0;
-    for (const rule of rules) {
-      if (rule.order < -2147483648 || rule.order > 2147483647 || rule.timeoutMillisecond <= 0) {
-        throw new ReaderControlReplaceGatewayError(`规则数值无效：${rule.name}`);
+    const native = readerControlReplaceIsNativeDocument(value);
+    let expectedCount: number | undefined;
+    let params: JsonObject;
+    if (native) {
+      // Core accepts native arrays, single rows and legacy field aliases.
+      params = readerControlReplaceNativeImportRequest(json);
+    } else {
+      const bundle = this.checkedObject(value);
+      try { readerControlReplaceAssertSchemaV1OnlyReplacements(bundle); }
+      catch (error) { throw new ReaderControlReplaceGatewayError(errorMessageOf(error)); }
+      const rules = orderedReaderControlReplaceRules(this.decodeBundleRules(bundle));
+      expectedCount = rules.length;
+      if (expectedCount === 0) return 0;
+      for (const rule of rules) {
+        if (rule.order < -2147483648 || rule.order > 2147483647 || rule.timeoutMillisecond <= 0)
+          throw new ReaderControlReplaceGatewayError(`规则数值无效：${rule.name}`);
+        await this.validate(rule, isCurrent, `规则校验失败：${rule.name}`);
       }
-      const scope: string[] = [];
-      if (rule.scopeTitle) scope.push('title');
-      if (rule.scopeSource === true) scope.push('source');
-      if (rule.scopeContent) scope.push('chapter');
-      const validation = await this.fullRuntime.request('replace.validate',
-        { pattern: rule.pattern, isRegex: rule.isRegex, scope },
-        { shouldCancel: (): boolean => !isCurrent() });
-      this.assertCurrent(isCurrent);
-      if (validation.data['valid'] !== true) throw new ReaderControlReplaceGatewayError(`规则校验失败：${rule.name}`);
+      params = { json: this.replaceOnlyJson(rules), replaceExisting: false };
     }
-    try {
-      return await RulesMutationOwner.forRuntime(this.fullRuntime).run('导入替换规则', isCurrent, async (request, confirmed) => {
-      const result = await request('rule-bundle.import',
-        { json: this.replaceOnlyJson(rules), replaceExisting: false });
-      const counts = this.checkedObject(result.data['counts']);
-      if (result.data['schemaVersion'] !== 1 || result.data['replaceExisting'] !== false ||
-        counts['replaceRules'] !== rules.length || counts['dictRules'] !== 0 ||
-        counts['txtTocRules'] !== 0 || counts['ruleSubscriptions'] !== 0) throw new Error('导入结果与预期数量不符');
-      confirmed(); return rules.length;
-      });
-    } catch (error) { throw this.uncertain(error); }
+    return this.mutate('导入替换规则', 'rule-bundle.import', params, isCurrent, (data): number => {
+      const counts = this.checkedObject(data['counts']);
+      const count = counts['replaceRules'];
+      if (data['schemaVersion'] !== 1 || data['replaceExisting'] !== false || counts['dictRules'] !== 0 ||
+        counts['txtTocRules'] !== 0 || counts['ruleSubscriptions'] !== 0 || typeof count !== 'number' || count < 0 ||
+        (expectedCount !== undefined && count !== expectedCount)) {
+        throw new Error(native ? '未能确认原生 Legado 文档仅导入替换规则' : '导入结果与预期数量不符');
+      }
+      return count;
+    });
   }
 
   private decodeBundleRules(bundle: JsonObject): ReaderReplaceRule[] {
@@ -243,5 +211,153 @@ export class ReaderControlReplaceGateway extends ReaderReplaceQuickGateway {
   private uncertain(error: unknown): ReaderControlReplaceGatewayError {
     return new ReaderControlReplaceGatewayError(
       errorMessageOf(error), (error instanceof RulesMutationError || error instanceof ReaderReplaceQuickGatewayError) && error.writeUncertain);
+  }
+
+  async loadRules(isCurrent: () => boolean = (): boolean => true): Promise<ReaderReplaceRule[]> {
+    this.assertCurrent(isCurrent);
+    const result = await this.fullRuntime.request('replace-rule.list', {},
+      { shouldCancel: (): boolean => !isCurrent() });
+    this.assertCurrent(isCurrent);
+    const rawRules = result.data['rules'];
+    if (!Array.isArray(rawRules)) {
+      throw new ReaderReplaceQuickGatewayError('invalidResponse', 'replace-rule.list returned invalid rules');
+    }
+    const rules: ReaderReplaceRule[] = [];
+    for (const rawRule of rawRules) rules.push(this.decodeRule(rawRule, 'replace-rule.list'));
+    return orderedReaderControlReplaceRules(rules);
+  }
+
+  async preview(
+    sourceId: string,
+    bookId: string,
+    chapterIndex: number,
+    maxScalars: number = 160,
+  ): Promise<ReaderReplacePreview> {
+    if (sourceId.trim().length === 0 || bookId.trim().length === 0) {
+      throw new ReaderReplaceQuickGatewayError('invalidInput', 'preview identity must not be blank');
+    }
+    this.assertSafeInteger(chapterIndex, 'chapterIndex');
+    this.assertSafeInteger(maxScalars, 'maxScalars');
+    if (chapterIndex < 0 || maxScalars < 1 || maxScalars > 2048) {
+      throw new ReaderReplaceQuickGatewayError('invalidInput', 'preview bounds are invalid');
+    }
+    try {
+      const result = await this.fullRuntime.request('replace.preview', {
+        sourceId,
+        bookId,
+        chapterIndex,
+        maxScalars,
+      });
+      const data = result.data;
+      const returnedSourceId = this.requireString(data, 'sourceId', 'replace.preview');
+      const returnedBookId = this.requireString(data, 'bookId', 'replace.preview');
+      const returnedChapterIndex = this.requireSafeInteger(data, 'chapterIndex', 'replace.preview');
+      if (returnedSourceId !== sourceId || returnedBookId !== bookId || returnedChapterIndex !== chapterIndex) {
+        throw new ReaderReplaceQuickGatewayError('identityMismatch', 'replace.preview returned another chapter');
+      }
+      const storedRuleCount = this.requireSafeInteger(data, 'storedRuleCount', 'replace.preview');
+      const enabledRuleCount = this.requireSafeInteger(data, 'enabledRuleCount', 'replace.preview');
+      if (storedRuleCount < 0 || enabledRuleCount < 0 || enabledRuleCount > storedRuleCount) {
+        throw new ReaderReplaceQuickGatewayError('invalidResponse', 'replace.preview returned invalid rule counts');
+      }
+      return new ReaderReplacePreview(
+        returnedSourceId,
+        returnedBookId,
+        returnedChapterIndex,
+        this.requireString(data, 'chapterTitle', 'replace.preview'),
+        this.requireString(data, 'before', 'replace.preview'),
+        this.requireString(data, 'after', 'replace.preview'),
+        this.requireBoolean(data, 'changed', 'replace.preview'),
+        this.requireBoolean(data, 'truncated', 'replace.preview'),
+        storedRuleCount,
+        enabledRuleCount,
+      );
+    } catch (error) {
+      if (error instanceof ReaderReplaceQuickGatewayError) {
+        throw error;
+      }
+      const message = errorMessageOf(error);
+      throw new ReaderReplaceQuickGatewayError('commandFailed', `replace.preview failed: ${message}`);
+    }
+  }
+
+  private decodeRule(value: unknown, context: string): ReaderReplaceRule {
+    const raw = this.requireObject(value, `${context} rule`);
+    const rule: ReaderReplaceRule = {
+      id: this.requireSafeInteger(raw, 'id', context),
+      name: this.requireString(raw, 'name', context),
+      pattern: this.requireString(raw, 'pattern', context),
+      replacement: this.requireString(raw, 'replacement', context),
+      scopeTitle: this.requireBoolean(raw, 'scopeTitle', context),
+      scopeContent: this.requireBoolean(raw, 'scopeContent', context),
+      isEnabled: this.requireBoolean(raw, 'isEnabled', context),
+      isRegex: this.requireBoolean(raw, 'isRegex', context),
+      timeoutMillisecond: this.requireSafeInteger(raw, 'timeoutMillisecond', context),
+      order: this.requireSafeInteger(raw, 'order', context),
+    };
+    const group = this.optionalString(raw, 'group', context);
+    const scope = this.optionalString(raw, 'scope', context);
+    const excludeScope = this.optionalString(raw, 'excludeScope', context);
+    if (raw['scopeSource'] !== undefined) {
+      rule.scopeSource = this.requireBoolean(raw, 'scopeSource', context);
+    }
+    if (group !== undefined) {
+      rule.group = group;
+    }
+    if (scope !== undefined) {
+      rule.scope = scope;
+    }
+    if (excludeScope !== undefined) {
+      rule.excludeScope = excludeScope;
+    }
+    return rule;
+  }
+
+  private requireObject(value: unknown, context: string): JsonObject {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      throw new ReaderReplaceQuickGatewayError('invalidResponse', `${context} is not an object`);
+    }
+    return value as JsonObject;
+  }
+
+  private requireString(value: JsonObject, key: string, context: string): string {
+    const candidate = value[key];
+    if (typeof candidate !== 'string') {
+      throw new ReaderReplaceQuickGatewayError('invalidResponse', `${context} returned invalid ${key}`);
+    }
+    return candidate;
+  }
+
+  private optionalString(value: JsonObject, key: string, context: string): string | undefined {
+    const candidate = value[key];
+    if (candidate === undefined || candidate === null) {
+      return undefined;
+    }
+    if (typeof candidate !== 'string') {
+      throw new ReaderReplaceQuickGatewayError('invalidResponse', `${context} returned invalid ${key}`);
+    }
+    return candidate;
+  }
+
+  private requireBoolean(value: JsonObject, key: string, context: string): boolean {
+    const candidate = value[key];
+    if (typeof candidate !== 'boolean') {
+      throw new ReaderReplaceQuickGatewayError('invalidResponse', `${context} returned invalid ${key}`);
+    }
+    return candidate;
+  }
+
+  private requireSafeInteger(value: JsonObject, key: string, context: string): number {
+    const candidate = value[key];
+    if (typeof candidate !== 'number' || !Number.isSafeInteger(candidate)) {
+      throw new ReaderReplaceQuickGatewayError('invalidResponse', `${context} returned invalid ${key}`);
+    }
+    return candidate;
+  }
+
+  private assertSafeInteger(value: number, key: string): void {
+    if (!Number.isSafeInteger(value)) {
+      throw new ReaderReplaceQuickGatewayError('invalidInput', `${key} must be a safe integer`);
+    }
   }
 }

@@ -8,10 +8,8 @@ import {
   DIRECTORY_SHEET_TOOL_GAP,
   DIRECTORY_SHEET_TOOL_SIZE,
   DIRECTORY_SHEET_TOOLBAR_CHROME_Y,
+  readerDirectorySheetToolbarBudget, resolveReaderDirectoryNavigationRowMetrics,
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
-import {
-  sampleReaderControlBookmark, resolveReaderControlDirectoryGeometry,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryGeometry.ts';
 import {
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT, ReaderControlGeometry,
@@ -90,18 +88,10 @@ test('compact directory sheet constants match the single-source design contract'
   assert.equal(DIRECTORY_SHEET_TOOL_SIZE, expected.toolButtonSize);
   assert.equal(DIRECTORY_SHEET_TOOL_GAP, expected.toolButtonGap);
   assert.equal(DIRECTORY_SHEET_TOOLBAR_CHROME_Y, expected.toolbarChromeY);
-  const full = resolveReaderControlDirectoryGeometry(
-    1,
-    'directory',
-    300,
-    expected.tabTrackHeight,
-    expected.rowHeight,
-    undefined,
-    expected.searchFieldHeight + expected.toolbarChromeY + 1,
-  );
-  assert.equal(full.tabBottom - full.tabTop, expected.tabTrackHeight);
-  assert.equal(full.footerViewportHeight, expected.footerHeight);
-  assert.equal(sampleReaderControlBookmark(1, 316).card.height, expected.bookmarkRowHeight);
+  const toolbar = readerDirectorySheetToolbarBudget(336, true, expected.searchFieldHeight, 69);
+  assert.equal(toolbar.stacked, false);
+  assert.equal(toolbar.height, expected.searchFieldHeight + expected.toolbarChromeY);
+  assert.equal(resolveReaderDirectoryNavigationRowMetrics(expected.rowHeight, false, true).rowHeight, expected.rowHeight);
 });
 
 test('source management keeps shared insets at the narrow phone design width', () => {

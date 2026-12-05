@@ -1,8 +1,5 @@
-import { DIRECTORY_PAGE_SIZE, ReaderDirectoryPageWindow } from './ReaderDirectoryNavigationDataSource';
-import type { KeyedListDiffOp } from '../../../ui/foundation/ReaderKeyedListDiff';
-import { ReaderBaseDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
-import type { ReaderDirectoryNavigationNode } from '../application/ReaderDirectoryNavigation';
-import type { ReaderDirectoryRulesPreview } from '../application/ReaderDirectoryRulesContracts';
+import { DIRECTORY_PAGE_SIZE, ReaderDirectoryNavigationDataSource,
+  type ReaderDirectoryNavigationItem } from './ReaderDirectoryNavigationDataSource';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { LengthMetrics } from '@kit.ArkUI';
@@ -20,101 +17,6 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerReadableFontScale, readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-
-interface ReaderDirectoryRulesPreviewItem {
-  key: string;
-  index: number;
-  node?: ReaderDirectoryNavigationNode;
-}
-
-/** Preview ranges share the existing platform directory page LRU. No target
- * resolver or formal navigation identity is supplied to these read-only rows. */
-class ReaderDirectoryRulesPreviewDataSource extends ReaderBaseDataSource<ReaderDirectoryRulesPreviewItem> {
-  private preview: ReaderDirectoryRulesPreview | undefined = undefined;
-  private readonly pages: ReaderDirectoryPageWindow = new ReaderDirectoryPageWindow();
-  private readonly pending: Set<number> = new Set();
-  private readonly failed: Set<number> = new Set();
-  private readonly load: (offset: number) => void;
-
-  constructor(load: (offset: number) => void) {
-    super();
-    this.load = load;
-  }
-
-  totalCount(): number { return this.preview?.nodeCount ?? 0; }
-  currentId(): string { return this.preview?.proof.previewId ?? ''; }
-
-  firstFailure(): number | undefined {
-    for (const offset of this.failed) return offset;
-    return undefined;
-  }
-
-  clear(): void {
-    this.preview = undefined;
-    this.pages.clear();
-    this.pending.clear();
-    this.failed.clear();
-    this.notifyReload();
-  }
-
-  replace(preview: ReaderDirectoryRulesPreview): void {
-    this.clear();
-    this.preview = preview;
-    this.pages.bind({
-      status: 'ready', viewId: preview.proof.previewId, navigationRevision: preview.proof.navigationRevision,
-      identity: {
-        sourceId: 'local', bookId: preview.bookId, catalogRevision: preview.proof.inputRevision,
-        structureRevision: preview.proof.navigationRevision,
-      },
-      visibleTotal: preview.nodeCount, nodes: [],
-    });
-    this.pages.put(0, preview.nodes);
-    preview.nodes = [];
-    this.notifyReload();
-  }
-
-  getData(index: number): ReaderDirectoryRulesPreviewItem {
-    const offset = Math.floor(index / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE;
-    const node = this.pages.get(offset)?.[index - offset];
-    if (node === undefined && index >= 0 && index < this.totalCount()) this.request(offset);
-    const key = `${this.currentId()}:${node === undefined ? index : node.nodeId}`;
-    return { key, index, node };
-  }
-
-  request(offset: number): void {
-    if (this.pages.get(offset) !== undefined || this.pending.has(offset) || this.failed.has(offset) ||
-      offset < 0 || offset >= this.totalCount()) return;
-    const id = this.currentId();
-    this.pending.add(offset);
-    void Promise.resolve().then((): void => {
-      if (id === this.currentId() && this.pending.has(offset)) this.load(offset);
-    });
-  }
-
-  admit(page: ReaderDirectoryRulesPreview): void {
-    if (page.proof.previewId !== this.currentId()) return;
-    this.pending.delete(page.offset);
-    this.failed.delete(page.offset);
-    this.pages.put(page.offset, page.nodes);
-    const ops: KeyedListDiffOp[] = [];
-    for (let i = 0; i < page.nodes.length; i += 1) {
-      ops.push({ type: 'change', index: page.offset + i });
-    }
-    this.notifyDiff(ops);
-  }
-
-  reject(offset: number): void {
-    this.pending.delete(offset);
-    this.failed.add(offset);
-  }
-
-  retry(): void {
-    const offset = this.firstFailure();
-    if (offset === undefined) return;
-    this.failed.delete(offset);
-    this.request(offset);
-  }
-}
 
 class DirectoryRuleDraft {
   id: number; pattern: string; level: string; boundary: string;
@@ -156,7 +58,8 @@ export struct ReaderDirectoryRules {
   @State private rules: DirectoryRuleDraft[] = [];
   private nextRuleId: number = 0;
   @State private message: string = '';
-  private readonly previewSource: ReaderDirectoryRulesPreviewDataSource = new ReaderDirectoryRulesPreviewDataSource((offset: number): void => { void this.loadPreviewPage(offset); });
+  private readonly previewSource: ReaderDirectoryNavigationDataSource =
+    new ReaderDirectoryNavigationDataSource((offset: number): void => this.queuePreviewPage(offset));
   @State private previewCount: number = 0;
   @State private previewReadFailed: boolean = false;
   @State private previewReady: boolean = false;
@@ -253,18 +156,36 @@ export struct ReaderDirectoryRules {
     this.gateway?.releasePreview(); this.previewSource.clear(); this.previewCount=0; this.previewReadFailed=false; this.previewReady=false;
   }
   private changed(): void { this.generation += 1; this.releasePreview(); this.busy = false; }
+  private queuePreviewPage(offset: number): void {
+    const view = this.previewSource.currentView();
+    void Promise.resolve().then((): void => {
+      if (view !== undefined && view === this.previewSource.currentView()) void this.loadPreviewPage(offset);
+    });
+  }
+
   private async loadPreviewPage(offset: number): Promise<void> {
-    const gateway=this.gateway,id=this.previewSource.currentId(),generation=this.generation;
-    const current=(): boolean=>this.mounted && this.previewActive && this.interactionEnabled && this.isPresentationCurrent() &&
-      gateway===this.gateway && gateway?.ownsRuntime()===true && generation===this.generation && id===this.previewSource.currentId();
-    if(gateway===undefined || !current())return;
-    try { const page=await gateway.previewPage(offset,current);if(current())this.previewSource.admit(page); }
-    catch(_error) { if(current()) {this.previewSource.reject(offset);this.previewReadFailed=true;} }
-    if(current())this.previewReadFailed=this.previewSource.firstFailure()!==undefined;
+    const gateway = this.gateway, view = this.previewSource.currentView(), generation = this.generation;
+    const current = (): boolean => this.mounted && this.previewActive && this.interactionEnabled && this.isPresentationCurrent() &&
+      gateway === this.gateway && gateway?.ownsRuntime() === true && generation === this.generation &&
+      view === this.previewSource.currentView();
+    if (gateway === undefined || view === undefined || !current()) return;
+    try {
+      const page = await gateway.previewPage(offset, current);
+      if (!current()) return;
+      this.previewSource.admit(page.offset, { viewId: page.proof.previewId, visibleTotal: page.nodeCount,
+        nodes: page.nodes, nextOffset: page.nextOffset });
+    } catch (_error) {
+      if (current()) this.previewSource.failed(offset, true);
+    }
+    if (current()) this.previewReadFailed = this.previewSource.hasFailure();
   }
-  private prefetchPreview(end: number): void {
-    if(this.previewReady && this.previewActive && this.interactionEnabled && end>=0) this.previewSource.request(Math.floor((end+5)/256)*256);
+
+  private prefetchPreview(start: number, end: number): void {
+    if (!this.previewReady || !this.previewActive || !this.interactionEnabled || end < 0) return;
+    this.previewSource.setViewport(Math.max(0, start), end);
+    this.previewSource.requestPage(Math.floor((end + 5) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE);
   }
+
   private async run(apply: boolean): Promise<void> {
     const gateway = this.gateway;
     if (!this.canEdit() || gateway === undefined || (apply && (!this.previewReady || !gateway.supportsApply()))) return;
@@ -291,9 +212,15 @@ export struct ReaderDirectoryRules {
       if (!this.previewReady) { this.message = `无法应用：${String(data['reason'] ?? '没有可靠的层级边界')}`; return; }
       this.message = `${data['nodeCount']} 个目录节点 · ${data['readableChapterCount']} 个可读章节 · ${data['unmappedCount'] ?? 0} 个无法映射项`;
       if (!apply) {
-        const preview=gateway.currentPreview();
-        if(preview===undefined)throw new Error('完整预览身份缺失');
-        this.previewSource.replace(preview);this.previewCount=preview.nodeCount;this.previewReadFailed=false;
+        const preview = gateway.currentPreview();
+        if (preview === undefined) throw new Error('完整预览身份缺失');
+        this.previewSource.replace({ status: 'ready', viewId: preview.proof.previewId,
+          navigationRevision: preview.proof.navigationRevision, visibleTotal: preview.nodeCount, nodes: preview.nodes,
+          identity: { sourceId: 'local', bookId, catalogRevision: preview.proof.inputRevision,
+            structureRevision: preview.proof.navigationRevision } });
+        preview.nodes = [];
+        this.previewCount = preview.nodeCount;
+        this.previewReadFailed = false;
       } else {
         this.releasePreview();this.message='目录层级规则已应用，正文和分章保持原样';this.notifyApplied();
       }
@@ -484,20 +411,20 @@ export struct ReaderDirectoryRules {
       }, (identity: string): string => identity);
       if (this.previewCount > 0) {
         List({space:0}) {
-          LazyForEach(this.previewSource,(item: ReaderDirectoryRulesPreviewItem)=>{
+          LazyForEach(this.previewSource,(item: ReaderDirectoryNavigationItem)=>{
             ListItem() {
               Text(item.node===undefined ? '' : `${'  '.repeat(Math.max(0,Math.min(32,item.node.depth)))}${item.node.title}`)
                 .fontFamily(TYPE_APP_INHERITED_HINT.fontFamily).fontWeight(TYPE_APP_INHERITED_HINT.fontWeight).fontSize(TYPE_APP_INHERITED_HINT.fontSizeFp).fontColor(readerAppColor('TOK_INK', this.scheme)).width('100%');
             }
-          },(item: ReaderDirectoryRulesPreviewItem): string=>item.key);
+          },(item: ReaderDirectoryNavigationItem): string => `${this.previewSource.currentView()?.viewId ?? ''}::${item.key}`);
         }.height(120).width('100%').cachedCount(2).maintainVisibleContentPosition(true)
           .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-          .onScrollIndex((_start: number,end: number): void=>this.prefetchPreview(end));
+          .onScrollIndex((start: number, end: number): void => this.prefetchPreview(start, end));
       }
       if(this.previewReadFailed) {
         ReaderRecoveryAction({label:'重试读取预览',generation:this.generation,
           actionEnabled:this.previewActive && this.interactionEnabled && !this.busy,
-          onReconcile:(expected: number): void=>{if(expected===this.generation && this.previewActive && this.interactionEnabled)this.previewSource.retry();}});
+          onReconcile:(expected: number): void=>{if(expected===this.generation && this.previewActive && this.interactionEnabled)this.previewSource.retryFailedPage();}});
       }
     }.width('100%').padding(10).foregroundColor(readerAppColor('TOK_INK', this.scheme))
       .backgroundColor(this.transparentBackground ? Color.Transparent : readerAppColor('TOK_PAPER', this.scheme));

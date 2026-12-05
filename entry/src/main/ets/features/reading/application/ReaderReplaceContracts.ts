@@ -16,6 +16,13 @@ export class ReaderReplaceQuickGatewayError extends Error {
   }
 }
 
+export class ReaderControlReplaceGatewayError extends ReaderReplaceQuickGatewayError {
+  constructor(message: string, writeUncertain: boolean = false) {
+    super('commandFailed', message, writeUncertain);
+    this.name = 'ReaderControlReplaceGatewayError';
+  }
+}
+
 export class ReaderReplacePreview {
   sourceId: string;
   bookId: string;

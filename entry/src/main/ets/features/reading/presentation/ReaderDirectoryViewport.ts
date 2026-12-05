@@ -1,6 +1,34 @@
-import { readerDirectoryBookState, clearReaderDirectoryBookStates } from './ReaderDirectorySessionState.ts';
-import type { ReaderDirectoryViewportAnchor } from './ReaderDirectoryViewportTypes.ts';
-export type { ReaderDirectoryViewportAnchor } from './ReaderDirectoryViewportTypes.ts';
+/** Session-only visible tree row. Fractions survive Quick/Full row-height
+ * changes without trusting a virtual List's estimated total offset. */
+export interface ReaderDirectoryViewportAnchor {
+  bookId: string;
+  navigationRevision: string;
+  viewId: string;
+  nodeId: string;
+  visibleIndex: number;
+  rowFraction: number;
+  /** Progress through the fixed manga catalog's leading inset before its first row. */
+  leadingInsetProgress?: number;
+}
+
+/** One book-scoped UI session owns both folds and viewport; neither is progress. */
+export interface ReaderDirectoryBookState {
+  revision?: string;
+  ids: Set<string>;
+  anchor?: ReaderDirectoryViewportAnchor;
+}
+const books: Map<string, ReaderDirectoryBookState> = new Map<string, ReaderDirectoryBookState>();
+
+export function readerDirectoryBookState(scope: string, create: boolean = false): ReaderDirectoryBookState | undefined {
+  let state = books.get(scope);
+  if (state === undefined && !create) return undefined;
+  if (state === undefined) state = { ids: new Set<string>() };
+  books.delete(scope);
+  books.set(scope, state);
+  if (books.size > 8) books.delete(books.keys().next().value as string);
+  return state;
+}
+export function clearReaderDirectoryBookStates(): void { books.clear(); }
 
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
 const scrollCommandObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();

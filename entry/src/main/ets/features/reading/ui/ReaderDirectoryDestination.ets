@@ -1,4 +1,3 @@
-import { BookDirectoryPage } from './BookDirectoryPage';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
@@ -100,25 +99,6 @@ export struct ReaderDirectoryDestination {
     this.onTemporaryBackBridge(handler, bridge.identity, bridge.opening);
   }
 
-  private bookmarkSelection(opening: number): ((bookmarkId: string, chapterIndex: number, chapterOffset: number,
-    positionScope?: RemoteReadingPositionScope) => void) | undefined {
-    if (this.onSelectBookmark === undefined) return undefined;
-    return (bookmarkId: string, chapterIndex: number, chapterOffset: number, positionScope?: RemoteReadingPositionScope): void => {
-      if (this.canHandle(opening)) this.onSelectBookmark?.(bookmarkId, chapterIndex, chapterOffset, positionScope);
-    };
-  }
-
-  private async loadDownloadActions(opening: number, chapterIndex?: number): Promise<MangaDownloadAction[]> {
-    if (!this.canHandle(opening)) return [];
-    try {
-      const actions = await this.onLoadDownloadActions(chapterIndex);
-      return this.canHandle(opening) ? actions : [];
-    } catch (error) {
-      if (!this.canHandle(opening)) return [];
-      throw error as Error;
-    }
-  }
-
   build() {
     ForEach([this.opening], (opening: number): void => {
       this.catalog(opening);
@@ -127,97 +107,30 @@ export struct ReaderDirectoryDestination {
 
   @Builder
   private catalog(opening: number) {
-    if (this.contentKind === 'manga') {
-      BookDirectoryPage({
-        reduceMotion: this.reduceMotion,
-        catalogContext: this.catalogContext,
-        headerTopSafeInset: this.headerTopSafeInset,
-        sourceId: this.sourceId, bookId: this.bookId,
-        interactive: this.interactive, isOpeningCurrent: (): boolean => this.canHandle(opening),
-        bookTitle: this.bookTitle, entries: this.entries, catalogMessage: this.catalogMessage, catalogBusy: this.catalogBusy,
-        currentChapterIndex: this.currentChapterIndex, currentPageOrdinal: this.currentPageOrdinal,
-        currentPageTotal: this.currentPageTotal, directoryRecovery: this.directoryRecovery,
-        onReconcileBookmarks: (generation: number, identity: string): void => {
-          if (this.canHandle(opening)) this.onReconcileBookmarks(generation, identity);
-        },
-        onContinueBookmarks: (generation: number, identity: string): void => {
-          if (this.canHandle(opening)) this.onContinueBookmarks(generation, identity);
-        },
-        onReconcileOffline: (generation: number, identity: string): void => {
-          if (this.canHandle(opening)) this.onReconcileOffline(generation, identity);
-        },
-        onContinueOffline: (generation: number, identity: string): void => {
-          if (this.canHandle(opening)) this.onContinueOffline(generation, identity);
-        },
-        mangaDownloadEnabled: this.mangaDownloadEnabled,
-        onLoadDownloadActions: (chapterIndex?: number): Promise<MangaDownloadAction[]> =>
-          this.loadDownloadActions(opening, chapterIndex),
-        onDownloadAction: (action: MangaDownloadActionId, chapterIndex?: number): Promise<void> =>
-          this.canHandle(opening) ? this.onDownloadAction(action, chapterIndex) : Promise.resolve(),
-        onOpenCacheManagement: (): void => { if (this.canHandle(opening)) this.onOpenCacheManagement(); },
-        onSelectChapter: (chapterIndex: number): void => {
-          if (this.canHandle(opening)) this.onSelectChapter(chapterIndex);
-        },
-        onSelectNavigationTarget: (chapterIndex: number, offset: number, scope?: RemoteReadingPositionScope,
-          proof?: ReaderDirectoryTargetProof): void => {
-          if (this.canHandle(opening)) this.onSelectNavigationTarget(chapterIndex, offset, scope, proof);
-        },
-        onRetryCatalog: (): void => { if (this.canHandle(opening)) this.onRetryCatalog(); },
-        onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string): void =>
-          this.forwardTemporaryBack(opening, handler, identity),
-        onBack: (): void => { if (this.canHandle(opening)) this.onBack(); },
-      })
-        .width('100%').height('100%')
-        .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
-        .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None);
-    } else {
-      ReaderFullDirectory({ reduceMotion: this.reduceMotion,
-        headerTopSafeInset: this.headerTopSafeInset,
-        sourceId: this.sourceId, bookId: this.bookId, bookTitle: this.bookTitle, bookKind: this.bookKind,
-        interactive: this.interactive, isOpeningCurrent: (): boolean => this.canHandle(opening),
-        chapterTitle: this.chapterTitle, catalogContext: this.catalogContext,
-        entries: this.entries, catalogMessage: this.catalogMessage, catalogBusy: this.catalogBusy,
-        directoryRecovery: this.directoryRecovery, currentChapterIndex: this.currentChapterIndex,
-        onReconcileBookmarks: (generation: number, identity: string): void => {
-          if (this.canHandle(opening)) this.onReconcileBookmarks(generation, identity);
-        },
-        onContinueBookmarks: (generation: number, identity: string): void => {
-          if (this.canHandle(opening)) this.onContinueBookmarks(generation, identity);
-        },
-        onReconcileOffline: (generation: number, identity: string): void => {
-          if (this.canHandle(opening)) this.onReconcileOffline(generation, identity);
-        },
-        onContinueOffline: (generation: number, identity: string): void => {
-          if (this.canHandle(opening)) this.onContinueOffline(generation, identity);
-        },
-        offlineBookOperationActive: this.offlineBookOperationActive, bookmarkIdentity: this.bookmarkIdentity,
-        onSelectChapter: (chapterIndex: number): void => {
-          if (this.canHandle(opening)) this.onSelectChapter(chapterIndex);
-        },
-        onSelectNavigationTarget: (chapterIndex: number, offset: number, scope?: RemoteReadingPositionScope,
-          proof?: ReaderDirectoryTargetProof): void => {
-          if (this.canHandle(opening)) this.onSelectNavigationTarget(chapterIndex, offset, scope, proof);
-        },
-        onSelectBookmark: this.bookmarkSelection(opening),
-        onDownloadChapter: (chapterIndex: number): void => {
-          if (this.canHandle(opening)) this.onDownloadChapter(chapterIndex);
-        },
-        onDownloadBook: (): void => { if (this.canHandle(opening)) this.onDownloadBook(); },
-        onOpenCacheManagement: (): void => { if (this.canHandle(opening)) this.onOpenCacheManagement(); },
-        onClearBookOffline: (): void => { if (this.canHandle(opening)) this.onClearBookOffline(); },
-        onDeleteBookmarks: (times: number[]): void => { if (this.canHandle(opening)) this.onDeleteBookmarks(times); },
-        chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
-        onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void => {
-          if (this.canHandle(opening)) this.onCreateChapterStartBookmark(request);
-        },
-        onRetryCatalog: (): void => { if (this.canHandle(opening)) this.onRetryCatalog(); },
-        onSwitchSource: (): void => { if (this.canHandle(opening)) this.onSwitchSource(); },
-        onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string): void =>
-          this.forwardTemporaryBack(opening, handler, identity),
-        onExit: (): void => { if (this.canHandle(opening)) this.onBack(); },
-      })
-        .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
-        .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None);
-    }
+    ReaderFullDirectory({ reduceMotion: this.reduceMotion, manga: this.contentKind === 'manga',
+      currentPageOrdinal: this.currentPageOrdinal, currentPageTotal: this.currentPageTotal,
+      mangaDownloadEnabled: this.mangaDownloadEnabled,
+      onLoadDownloadActions: this.onLoadDownloadActions, onDownloadAction: this.onDownloadAction,
+      headerTopSafeInset: this.headerTopSafeInset,
+      sourceId: this.sourceId, bookId: this.bookId, bookTitle: this.bookTitle, bookKind: this.bookKind,
+      interactive: this.interactive, isOpeningCurrent: (): boolean => this.canHandle(opening),
+      chapterTitle: this.chapterTitle, catalogContext: this.catalogContext,
+      entries: this.entries, catalogMessage: this.catalogMessage, catalogBusy: this.catalogBusy,
+      directoryRecovery: this.directoryRecovery, currentChapterIndex: this.currentChapterIndex,
+      onReconcileBookmarks: this.onReconcileBookmarks, onContinueBookmarks: this.onContinueBookmarks,
+      onReconcileOffline: this.onReconcileOffline, onContinueOffline: this.onContinueOffline,
+      offlineBookOperationActive: this.offlineBookOperationActive, bookmarkIdentity: this.bookmarkIdentity,
+      onSelectChapter: this.onSelectChapter, onSelectNavigationTarget: this.onSelectNavigationTarget,
+      onSelectBookmark: this.onSelectBookmark, onDownloadChapter: this.onDownloadChapter,
+      onDownloadBook: this.onDownloadBook, onOpenCacheManagement: this.onOpenCacheManagement, onClearBookOffline: this.onClearBookOffline,
+      onDeleteBookmarks: this.onDeleteBookmarks, chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
+      onCreateChapterStartBookmark: this.onCreateChapterStartBookmark,
+      onRetryCatalog: this.onRetryCatalog, onSwitchSource: this.onSwitchSource,
+      onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string): void =>
+        this.forwardTemporaryBack(opening, handler, identity),
+      onExit: this.onBack,
+    })
+      .accessibilityLevel(this.interactive ? 'auto' : 'no-hide-descendants')
+      .hitTestBehavior(this.interactive ? HitTestMode.Default : HitTestMode.None);
   }
 }

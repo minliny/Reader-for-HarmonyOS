@@ -6,7 +6,6 @@ import { DIRECTORY_CATALOG_SORT_PILL_WIDTH, DIRECTORY_SHEET_FIELD_HEIGHT, DIRECT
   DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
   readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget,
   resolveReaderDirectoryNavigationRowMetrics } from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
-import { resolveReaderControlDirectoryGeometry } from '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryGeometry.ts';
 import { readerCompactSearchHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts';
 
 test('catalog and reader directory spend 36vp per icon with adjacent 44vp response regions', () => {
@@ -25,40 +24,22 @@ test('catalog and reader directory spend 36vp per icon with adjacent 44vp respon
   assert.equal(readerDirectoryToolbarBudget(320, false, 36, 78).actionsWidth, 0);
 });
 
-test('compact directory sheet uses 30vp input and explicit sort pill with 38vp tab/row/footer rhythm', () => {
+test('compact directory sheet budgets its 30vp field and sort pill', () => {
   assert.equal(DIRECTORY_SHEET_FIELD_HEIGHT, 30);
   assert.equal(DIRECTORY_SHEET_TOOL_SIZE, 28);
   assert.equal(DIRECTORY_SHEET_TOOL_GAP, 4);
   assert.deepEqual(readerDirectorySheetToolbarBudget(336, true, 30, 69),
     { stacked: false, height: 36, fieldMinimumWidth: 128, actionsWidth: DIRECTORY_SHEET_SORT_PILL_WIDTH });
   assert.equal(readerDirectorySheetToolbarBudget(336, false, 30, 69).actionsWidth, 0);
-
-  const fullCompact = resolveReaderControlDirectoryGeometry(1, 'directory', 300, 38, 38, undefined, 37);
-  assert.equal(fullCompact.tabTop, 8);
-  assert.equal(fullCompact.tabBottom, 46);
-  assert.equal(fullCompact.toolbarTop, 52);
-  assert.equal(fullCompact.toolbarHeight, 37);
-  assert.equal(fullCompact.nominalListTop, 91);
-  assert.equal(fullCompact.footerViewportHeight, 38);
-  assert.equal(fullCompact.footerReservation, 39);
-  assert.equal(fullCompact.toolbarComplete, true);
 });
 
-test('288vp at 2× stacks compact directory sheet sort pill while preserving a full IME line and Quick–Full interpolation', () => {
+test('288vp at 2× stacks compact directory sheet sort pill while preserving a full IME line', () => {
   const fieldHeight = readerCompactSearchHeight(DIRECTORY_SHEET_FIELD_HEIGHT, 16, 2);
   const toolbar = readerDirectorySheetToolbarBudget(288, true, fieldHeight, 138);
-  const height = toolbar.height + 1;
   assert.equal(fieldHeight, 34);
   assert.equal(toolbar.fieldMinimumWidth, 197);
   assert.equal(toolbar.stacked, true);
-  assert.equal(height, 77);
-  const quick = resolveReaderControlDirectoryGeometry(0, 'directory', 300, 31, 32, undefined, height);
-  const middle = resolveReaderControlDirectoryGeometry(.5, 'directory', 300, 34.5, 35, undefined, height);
-  const full = resolveReaderControlDirectoryGeometry(1, 'directory', 300, 38, 38, undefined, height);
-  assert.equal(quick.nominalListTop, 48);
-  assert.equal(middle.nominalListTop, (quick.nominalListTop + full.nominalListTop) / 2);
-  assert.equal(full.nominalListTop - (full.toolbarTop + full.toolbarHeight), 2);
-  assert.equal(full.toolbarComplete, true);
+  assert.equal(toolbar.height, 76);
 });
 
 test('directory tree handoff keeps single-line rhythm and owner rowHeight without API 24 jump', () => {
@@ -79,124 +60,36 @@ test('directory tree handoff keeps single-line rhythm and owner rowHeight withou
   assert.equal(surfaceSource.includes('resolveReaderDirectoryNavigationRowMetrics'), true);
 });
 
-test('FullDirectoryPanel geometry spec is strictly acyclic across base, measured, and standaloneShort layers', () => {
-  const panelSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/FullDirectoryPanel.ets', import.meta.url),
-    'utf8',
-  );
-  const modelSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/FullDirectoryPanelModel.ets', import.meta.url),
-    'utf8',
-  );
-  const baseBlock = panelSource.match(/private baseGeometrySpec\(\): FullDirectoryBaseGeometrySpec \{[\s\S]*?\n  \}/);
-  const fullBlock = panelSource.match(/private geometrySpec\(\): FullDirectoryGeometrySpec \{[\s\S]*?\n  \}/);
-  assert.ok(baseBlock, 'FullDirectoryPanel must define baseGeometrySpec()');
-  assert.ok(fullBlock, 'FullDirectoryPanel must define geometrySpec()');
+test('all directory route owners dispatch through the shared catalog and exact Core target proof', () => {
+  const read = (path: string): string => fs.readFileSync(new URL(`../../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
+  const page = read('features/reading/ui/ReaderFullDirectory.ets');
+  const manga = read('features/reading/ui/BookDirectoryPage.ets');
+  const control = read('features/reading/ui/ReaderControlDirectoryContent.ets');
+  const catalog = read('features/reading/ui/ReaderCatalogContent.ets');
+  const drawer = read('features/manga/ui/MangaReadingSurface.ets');
 
-  for (const forbidden of ['toolbarInputMinimumWidth', 'standaloneShort', 'standaloneBookmarkSize', 'geometrySpec(']) {
-    assert.equal(baseBlock[0].includes(forbidden), false, `baseGeometrySpec must not call ${forbidden}`);
+  assert.match(page, /ReaderPageScaffold\(\{/);
+  assert.match(manga, /ReaderFullDirectory\(\{ manga: true,/);
+  for (const shell of [page, control]) {
+    assert.match(shell, /ReaderCatalogContent\(\{/);
+    assert.match(shell, /onSelectTarget: this\.onSelectNavigationTarget/);
+    assert.match(shell, /onSelectBookmark: this\.onSelectBookmark/);
   }
-  assert.equal(fullBlock[0].includes('this.baseGeometrySpec()'), true);
-  assert.equal(fullBlock[0].includes('computeInnerWidth(base)'), true);
-  assert.equal(fullBlock[0].includes('computeBookmarkRowWidth(base)'), true);
-  assert.equal(fullBlock[0].includes('resolveFullDirectoryGeometrySpec('), true);
-  assert.equal(fullBlock[0].includes('this.standaloneShort('), false);
-
-  for (const getter of ['panelWidth', 'innerWidth', 'panelHeight', 'directoryRowHeight', 'bookmarkRowWidth']) {
-    const match = panelSource.match(new RegExp(`private ${getter}\\(\\): number \\{[^}]+\\}`));
-    assert.ok(match, `missing getter ${getter}`);
-    assert.equal(match[0].includes('this.baseGeometrySpec()'), true, `${getter} must use baseGeometrySpec()`);
-    assert.equal(match[0].includes('this.geometrySpec()'), false, `${getter} must not call geometrySpec()`);
-  }
-
-  assert.equal(modelSource.includes('export function computeStandaloneShort('), true);
-  assert.equal(modelSource.includes('export function resolveFullDirectoryGeometrySpec('), true);
+  assert.match(catalog, /ReaderDirectoryNavigationSurface\(\{/);
+  assert.match(catalog, /this\.onSelectBookmark\(id, index, offset, scope\)/);
+  assert.match(drawer, /ReaderDirectoryNavigationSurface\(\{[^;]*mangaDisplay: true,/);
+  assert.match(drawer, /onSelectDirectoryTarget\(index, proof\)/);
 });
 
-test('full directory pages align top bar, toolbar visible top inset, bottom fade and single-line dock', () => {
-  const bookDirectorySource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/BookDirectoryPage.ets', import.meta.url),
-    'utf8',
-  );
-  const fullDirectorySource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderFullDirectory.ets', import.meta.url),
-    'utf8',
-  );
-  const pageBackBarSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/ui/chrome/PageBackBar.ets', import.meta.url),
-    'utf8',
-  );
-  const quickActionsSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryQuickActions.ets', import.meta.url),
-    'utf8',
-  );
-  const navListSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationList.ets', import.meta.url),
-    'utf8',
-  );
-
-  // PageBackBar supports subtitle in standard chrome; BookDirectoryPage adopts standard chrome with title + subtitle.
-  assert.equal(/@Prop\s+subtitle:\s*string\s*=\s*''/.test(pageBackBarSource), true);
-  assert.equal(bookDirectorySource.includes("variant: 'mangaDirectory'"), false);
-  assert.equal(bookDirectorySource.includes("title: '目录', subtitle: this.mangaHeaderSubtitle()"), true);
-  assert.equal(fullDirectorySource.includes("title: '目录', subtitle: this.detailHeaderSubtitle()"), true);
-
-  // Manga toolbar top clearance: mangaVisibleTopInset accounts for toolbar height (content.startInset), and toolbar has bottom hairline.
-  assert.match(bookDirectorySource, /private mangaVisibleTopInset\(\): number \{\s*return this\.geometry\.content\.startInset;/);
-  assert.equal(bookDirectorySource.includes("readerAppColor('app.detail.footerFadeSolid'"), false);
-  assert.equal(navListSource.includes('if (this.nativeHeaderCount() === 0 && this.mangaContentStartOffset() > 0)'), true);
-
-  // Floating quick actions dock uses compact 52vp single-line height formula at 1x font scale.
-  assert.equal(quickActionsSource.includes('return Math.max(40, Math.ceil((showPosition ? 28 : 16) * fontScale) + 12) + 12;'), true);
-
-  // Novel reader drawer footer locates current chapter without jumping to a separate directory page.
-  const controlContentSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryContent.ets', import.meta.url),
-    'utf8',
-  );
-  assert.equal(controlContentSource.includes('locateCurrentChapter('), true);
-  assert.equal(controlContentSource.includes("Text('在读：' + this.displaySnapshot().currentTitle)"), true);
-});
-
-test('manga reader and full directory retain download metadata and 44vp actions', () => {
-  const surfaceSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryNavigationSurface.ets', import.meta.url),
-    'utf8',
-  );
-  const drawerSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url),
-    'utf8',
-  );
-  const fallbackRowSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/manga/ui/MangaDirectoryEntryRow.ets', import.meta.url),
-    'utf8',
-  );
-  const treeRowSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderDirectoryMangaViews.ets', import.meta.url),
-    'utf8',
-  );
-  const fullCatalogSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/BookDirectoryPage.ets', import.meta.url),
-    'utf8',
-  );
-
-  assert.match(surfaceSource, /chapterEntries:\s*this\.chapterEntries,\s*directoryPublication:\s*this\.directoryPublication,\s*directoryEntriesRevision:\s*this\.directoryEntriesRevision,/);
-  assert.match(drawerSource, /ReaderDirectoryNavigationSurface\(\{[\s\S]*?mangaDisplay:\s*true,[\s\S]*?compactSheet:\s*true,[\s\S]*?chapterEntries:\s*this\.directoryProjection,/);
-  assert.match(drawerSource, /chapterDownloadEnabled:\s*this\.downloadEnabled,[\s\S]*?onDownloadChapter:\s*\(index: number\)[\s\S]*?this\.loadDownloads\(index\)/);
-  assert.match(fullCatalogSource, /directoryPublication:\s*this\.directoryPublication,\s*directoryEntriesRevision:\s*this\.directoryDataRevision,/);
-  assert.match(fallbackRowSource, /mangaDirectoryDownloadStatusText\(entry\.downloadState, this\.downloadable\(index\)\)/);
-  assert.match(fallbackRowSource, /Button\(this\.live\(index\)\?\.downloadState === 'completed' \? '已下载' : '下载'\)\s*\.height\(44\)/);
-  assert.match(treeRowSource, /if \(this\.showDownload\) \{[\s\S]*?\.constraintSize\(\{ minWidth: 44 \}\)\.height\(Math\.max\(44,/);
-  assert.equal(treeRowSource.includes('{ top: 8, bottom: 8 }'), true);
-  assert.match(treeRowSource, /top:\s*this\.nodeKind === 'group' \? this\.visual\.groupPaddingY : 0,\s*bottom:\s*this\.nodeKind === 'group' \? this\.visual\.groupPaddingY : 0/);
-
-  const controlContentSource = fs.readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryContent.ets', import.meta.url),
-    'utf8',
-  );
-  assert.match(surfaceSource, /this\.mangaFontsReady = mangaSheetFontsReady\(\);/);
-  assert.match(fullCatalogSource, /rowHeight: visual\.gridHeight/);
-  assert.match(treeRowSource, /Stack\(\{ alignContent: Alignment\.TopEnd \}\)/);
-  assert.equal(treeRowSource.includes('{ left: this.visual.gridPaddingX, right: this.visual.gridPaddingX }'), true);
-  assert.match(controlContentSource, /directoryPublication:\s*this\.directoryPublication \?\? this\.fallbackDirectory,/);
+test('manga catalog and drawer share Core navigation and can open chapter download actions', () => {
+  const read = (path: string): string => fs.readFileSync(new URL(`../../entry/src/main/ets/${path}`, import.meta.url), 'utf8');
+  const page = read('features/reading/ui/ReaderFullDirectory.ets');
+  const catalog = read('features/reading/ui/ReaderCatalogContent.ets');
+  const drawer = read('features/manga/ui/MangaReadingSurface.ets');
+  const fallback = read('features/manga/ui/MangaDirectoryEntryRow.ets');
+  assert.match(page, /onDownloadChapter: \(index: number\)[^;]*[\s\S]*?this\.loadManga\(index\)/);
+  assert.match(catalog, /chapterDownloadActionsEnabled: this\.manga && this\.downloadEnabled/);
+  assert.match(drawer, /chapterDownloadActionsEnabled: this\.downloadEnabled/);
+  assert.match(fallback, /mangaDirectoryDownloadStatusText\(entry\.downloadState, this\.downloadable\(index\)\)/);
+  assert.match(fallback, /Button\(this\.live\(index\)\?\.downloadState === 'completed' \? '已下载' : '下载'\)\s*\.height\(44\)/);
 });

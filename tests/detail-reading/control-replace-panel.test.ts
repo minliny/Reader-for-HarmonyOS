@@ -8,7 +8,7 @@ import { createReaderControlReplaceDraft, createReaderControlReplaceState } from
 import type { RulesMutationSnapshot } from '../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts';
 import type { ReaderReplaceRule } from '../../entry/src/main/ets/features/reading/application/ReaderReplaceQuickState.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
-import type { ReaderReplacePreview } from '../../entry/src/main/ets/features/reading/application/ReaderReplaceQuickGateway.ts';
+import { ReaderControlReplaceGatewayError, ReaderReplaceQuickGatewayError, type ReaderReplacePreview } from '../../entry/src/main/ets/features/reading/application/ReaderReplaceContracts.ts';
 
 class UncertainReply extends Error {}
 
@@ -256,4 +256,12 @@ test('preview and export retain the actual chapter/selection and control-input p
   reader.active.input = false;
   await exporting;
   assert.deepEqual(reader.calls, ['export']);
+});
+
+test('replacement errors expose lost acknowledgments through the shared mutation contract', () => {
+  const uncertain = new ReaderControlReplaceGatewayError('lost acknowledgment', true);
+  const rejected = new ReaderControlReplaceGatewayError('rule validation rejected');
+  assert.ok(uncertain instanceof ReaderReplaceQuickGatewayError);
+  assert.equal(uncertain.writeUncertain, true);
+  assert.equal(rejected.writeUncertain, false);
 });

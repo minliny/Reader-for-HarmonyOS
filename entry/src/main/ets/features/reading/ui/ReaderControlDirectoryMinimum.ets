@@ -24,7 +24,7 @@ import {
 import { TOK_SPACE_CONTROL_INLINE, TOK_SPACE_SM, TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { ReaderControlCandidateWidths, ReaderControlFormMinimum } from './ReaderLayoutGeometry';
 import {
-  type ReaderControlBookmarkNaturalSize, READER_CONTROL_SEARCH_BORDER,
+  READER_CONTROL_SEARCH_BORDER,
   READER_CONTROL_SEARCH_COMPACT_PLACEHOLDER, READER_CONTROL_SEARCH_FULL_ACTION_PADDING,
   READER_CONTROL_SEARCH_PLACEHOLDER, type ReaderControlSearchNaturalSize, readerControlSearchFieldChrome,
   sampleReaderControlSearch, type ReaderControlReplaceMinimumProfile,
@@ -55,8 +55,8 @@ export function readerControlDirectoryMinimumFacts(input: ReaderDirectoryMinimum
     input.snapshot.catalogState === 'loading' ? '正在加载完整目录' : '目录尚未加载完整' : '';
   const action = incomplete && input.snapshot.catalogState !== 'loading' ?
     input.snapshot.catalogState === 'failed' ? '重试加载目录' : '加载完整目录' : '';
-  return { readViewSnapshot: (): ReaderControlDirectorySnapshot => snapshot, viewCatalogComplete: input.catalogComplete,
-    viewBookmarkLoadFailed: input.bookmarkLoadFailed, viewBookmarkLoadMessage: input.bookmarkLoadMessage, tab: input.tab, title: representative?.chapter?.title ?? representative?.bookmark?.chapterTitle ?? '',
+  return { readViewSnapshot: (): ReaderControlDirectorySnapshot => snapshot,
+    tab: input.tab, title: representative?.chapter?.title ?? representative?.bookmark?.chapterTitle ?? '',
     excerpt: representative?.bookmark?.excerpt ?? '', currentTitle: input.snapshot.currentTitle,
     currentPosition: input.snapshot.currentPosition, hasRows: input.snapshot.rows.length > 0,
     loading: input.snapshot.loading || incomplete && input.snapshot.catalogState === 'loading',
@@ -71,9 +71,6 @@ export function readerControlDirectoryMinimumFacts(input: ReaderDirectoryMinimum
 }
 export interface ReaderDirectoryMinimumFacts {
   readViewSnapshot: () => ReaderControlDirectorySnapshot;
-  viewCatalogComplete: boolean;
-  viewBookmarkLoadFailed: boolean;
-  viewBookmarkLoadMessage: string;
   tab: string;
   title: string;
   excerpt: string;
@@ -90,16 +87,7 @@ export interface ReaderDirectoryMinimumFacts {
 }
 export interface ReaderDirectoryFormProfile {
   minimum: ReaderControlFormMinimum;
-  tabHeightVp: number;
   rowHeightVp: number;
-  listTopVp: number;
-  footerHeightVp: number;
-  fieldHeightVp: number;
-  inputHeightVp: number;
-  inputMinimumWidthVp: number;
-  toolbarHeightVp: number;
-  statusHeightVp: number;
-  bookmark: ReaderControlBookmarkNaturalSize;
 }
 export interface ReaderDirectoryMinimumProfile {
   quick: ReaderDirectoryFormProfile;
@@ -143,24 +131,19 @@ function form(context: UIContext, width: number, full: boolean,
   const tabHeight = Math.max(readerScaledControlHeight(tabBase, TYPE_READER_DIRECTORY_SHEET_TAB.lineHeightFp as number, scale),
     tabBase, tab.heightVp + 10, bookmarkTab.heightVp + 10, 15);
   const fieldHeight = readerCompactSearchHeight(DIRECTORY_SHEET_FIELD_HEIGHT, TYPE_SEARCH_DIRECTORY_SHEET_INPUT.lineHeightFp as number, scale);
-  const inputHeight = fieldHeight - 2;
   const inputMinimumWidth = Math.max(44, TYPE_SEARCH_DIRECTORY_SHEET_INPUT.fontSizeFp * 6 * scale,
     Math.min(field.singleLineWidthVp, fieldGlyph.singleLineWidthVp * 6));
   const toolbarBudget = readerDirectorySheetToolbarBudget(width - 2, facts.tab === 'directory', fieldHeight,
     inputMinimumWidth);
   const toolbarHeight = toolbarBudget.height + 1;
-  const bookmark: ReaderControlBookmarkNaturalSize = {
-    titleHeightVp: Math.max(16, bookmarkTitle.heightVp, meta.heightVp, pending.heightVp),
-    excerptHeightVp: (full ? 30 : 24) + Math.max(0, bookmarkLine.heightVp - 15) * 2,
-  };
-  const bookmarkHeight = Math.max(full ? 68 : 54, (full ? 9 : 7) + bookmark.titleHeightVp +
-    (full ? 4 : 2) + bookmark.excerptHeightVp + (full ? 9 : 7));
+  const bookmarkTitleHeight = Math.max(16, bookmarkTitle.heightVp, meta.heightVp, pending.heightVp);
+  const bookmarkExcerptHeight = (full ? 30 : 24) + Math.max(0, bookmarkLine.heightVp - 15) * 2;
+  const bookmarkHeight = Math.max(full ? 68 : 54, (full ? 22 : 16) + bookmarkTitleHeight + bookmarkExcerptHeight);
   const rowHeight = facts.tab === 'bookmarks' ? bookmarkHeight : Math.max(readerScaledControlHeight(full ? 38 : 32, 16, scale), title.heightVp + 12);
   const listTop = (full ? 54 + toolbarHeight : facts.tab === 'bookmarks' ? 47 : 48) + tabHeight - tabBase;
   const footerHeight = facts.tab === 'directory' ? Math.max(readerScaledControlHeight(38, 16, scale),
     2 + Math.max(footerLabel.heightVp, footerPosition.heightVp, footerTitle.heightVp)) : 0;
   let viewport = rowHeight;
-  let statusHeight = 0;
   if (!facts.hasRows) {
     const message = measureReaderControlText(context, facts.message, MESSAGE_BODY, Math.max(1, width - (facts.tab === 'bookmarks' ? 40 : 4)), 'wrap');
     const action = measureReaderControlText(context, facts.action, MESSAGE_ACTION, Math.max(1, width - 36), 'wrap');
@@ -183,17 +166,13 @@ function form(context: UIContext, width: number, full: boolean,
     const status = measureReaderControlText(context, facts.catalogStatus, MESSAGE_BODY,
       Math.max(1, width - 22 - actionWidth), 'wrap');
     if (status === undefined) return undefined;
-    statusHeight = Math.max(status.heightVp, facts.catalogAction.length > 0 ? Math.max(44, action.heightVp) : 0) + 4;
-    viewport += statusHeight;
+    viewport += Math.max(status.heightVp, facts.catalogAction.length > 0 ? Math.max(44, action.heightVp) : 0) + 4;
   }
   const minWidth = Math.max((Math.max(tab.singleLineWidthVp, bookmarkTab.singleLineWidthVp) + 20) * 2 + (full ? 18 : 32),
     full ? TOK_SPACE_CONTROL_INLINE * 2 + Math.max(toolbarBudget.fieldMinimumWidth, toolbarBudget.actionsWidth) : 0,
     full && facts.tab === 'directory' ? TOK_SPACE_SM * 2 + 20 + footerLabel.singleLineWidthVp + footerPosition.singleLineWidthVp + 16 : 0);
   return { minimum: { heightVp: listTop + viewport + 1 + (full ? footerHeight : 0), minWidthVp: minWidth,
-    fits: width + .1 >= minWidth }, tabHeightVp: tabHeight, rowHeightVp: rowHeight, listTopVp: listTop,
-    footerHeightVp: footerHeight, fieldHeightVp: fieldHeight, inputHeightVp: inputHeight,
-    inputMinimumWidthVp: inputMinimumWidth,
-    toolbarHeightVp: toolbarHeight, statusHeightVp: statusHeight, bookmark };
+    fits: width + .1 >= minWidth }, rowHeightVp: rowHeight };
 }
 
 export function measureReaderDirectoryMinimum(context: UIContext, widths: ReaderControlCandidateWidths,

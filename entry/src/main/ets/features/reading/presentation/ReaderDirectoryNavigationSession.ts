@@ -1,6 +1,6 @@
 import { readerDirectoryScopeKey, type ReaderDirectoryNavigationPort, type ReaderDirectoryNavigationQuery,
   type ReaderDirectoryNavigationReady } from '../application/ReaderDirectoryNavigation';
-import { readerDirectoryBookState, clearReaderDirectoryBookStates } from './ReaderDirectorySessionState';
+import { readerDirectoryBookState, clearReaderDirectoryBookStates } from './ReaderDirectoryViewport';
 
 /** Session-only fold state shared by Quick, Full and detail; never persisted as reading progress. */
 export function readerDirectoryCollapsedIds(bookId: string): string[] {

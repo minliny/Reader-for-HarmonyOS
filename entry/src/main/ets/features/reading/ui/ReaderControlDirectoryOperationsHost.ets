@@ -1,3 +1,4 @@
+import { readerBookmarkMatchesChapter } from '../presentation/ReaderPageBookmarkModel';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -310,11 +311,8 @@ export class ReaderControlDirectoryOperationsHost {
   bookmarkMatchesCurrentChapter(mark: LocalReadingBookmark): boolean {
     if (this.view.scope().sourceId === LOCAL_READING_SOURCE_ID) return true;
     const chapter = this.data.chapter();
-    const scope = mark.positionScope;
-    return chapter !== undefined && scope !== undefined &&
-      scope.sourceId === chapter.sourceId && scope.bookId === chapter.bookId &&
-      scope.chapterIndex === chapter.chapterIndex && mark.chapterIndex === chapter.chapterIndex &&
-      scope.bodyVersion === chapter.bodyVersion && scope.processingVersion === chapter.processingVersion;
+    return chapter !== undefined && readerBookmarkMatchesChapter(mark, chapter);
+
   }
 
   catalogPosition(): number {
@@ -322,38 +320,39 @@ export class ReaderControlDirectoryOperationsHost {
     return navigation === undefined ? -1 : readerEntryNavigationItem(navigation, this.data.currentChapterIndex())?.position ?? -1;
   }
 
-  loadBookmarks(): void {
+  private directoryOpen(): boolean {
     const location = readerControlContentLocation(this.view.session());
-    if (!this.view.mounted() || this.view.exiting() || !this.view.controlVisible() ||
-      location.level !== 'secondary' || location.module !== 'directory') return;
-    const lifecycle = this.view.scope().lifecycleToken;
-    this.bookmarkRead.open((ownsGeneration: () => boolean): ReaderControlBookmarkReadIntent => {
-      const revision = this.view.openRevision();
-      const scope = this.view.scope();
-      const entriesAtStart = this.data.parentEntries();
-      return {
-        isCurrent: (): boolean => {
-          const currentLocation = readerControlContentLocation(this.view.session());
-          const current = this.view.scope();
-          return this.view.active(lifecycle) && ownsGeneration() && revision === this.view.openRevision() &&
-            scope.sourceId === current.sourceId && scope.bookId === current.bookId &&
-            this.view.controlVisible() && currentLocation.level === 'secondary' && currentLocation.module === 'directory';
-        },
-        load: (isCurrent: () => boolean): Promise<void> => this.bookmarks.read(scope.sourceId, scope.bookId, isCurrent),
-        failed: (error: Error): void => {
-          if (readerBookmarkReadFailureSuperseded(this.bookmarks.message(), entriesAtStart, this.data.parentEntries())) return;
-          this.setBookmarkFailed(true);
-          hilog.warn(0x5244, 'Reader', '%{private}s', `ReadingExperience bookmark projection failed: ${error.message}`);
-        },
-      };
-    }, (): void => this.setBookmarkFailed(false));
+    return this.view.controlVisible() && location.level === 'secondary' && location.module === 'directory';
+  }
+
+  loadBookmarks(): void {
+    if (!this.view.mounted() || this.view.exiting() || !this.directoryOpen()) return;
+    const scope = this.view.scope();
+    const revision = this.view.openRevision();
+    const entriesAtStart = this.data.parentEntries();
+    this.readBookmarks('opening', scope.sourceId, scope.bookId, (): boolean => {
+      const current = this.view.scope();
+      return this.view.active(scope.lifecycleToken) && revision === this.view.openRevision() &&
+        scope.sourceId === current.sourceId && scope.bookId === current.bookId && this.directoryOpen();
+    }, (error: Error): void => {
+      if (readerBookmarkReadFailureSuperseded(this.bookmarks.message(), entriesAtStart, this.data.parentEntries())) return;
+      this.setBookmarkFailed(true);
+      hilog.warn(0x5244, 'Reader', '%{private}s', `ReadingExperience bookmark projection failed: ${error.message}`);
+    });
   }
 
   refreshBookmarks(chapter: ReadingSessionChapter, lifecycle: number, selection: number): void {
-    this.bookmarkRead.refresh((ownsGeneration: () => boolean): ReaderControlBookmarkReadIntent => ({
-      isCurrent: (): boolean => this.view.selectionActive(lifecycle, selection) && this.data.chapter() === chapter && ownsGeneration(),
-      load: (isCurrent: () => boolean): Promise<void> => this.bookmarks.read(chapter.sourceId, chapter.bookId, isCurrent),
-      failed: (_error: Error): void => this.setBookmarkFailed(true),
+    this.readBookmarks('refresh', chapter.sourceId, chapter.bookId,
+      (): boolean => this.view.selectionActive(lifecycle, selection) && this.data.chapter() === chapter,
+      (): void => this.setBookmarkFailed(true));
+  }
+
+  private readBookmarks(kind: 'opening' | 'refresh', sourceId: string, bookId: string,
+    current: () => boolean, failed: (error: Error) => void): void {
+    this.bookmarkRead.read(kind, (ownsGeneration: () => boolean): ReaderControlBookmarkReadIntent => ({
+      isCurrent: (): boolean => ownsGeneration() && current(),
+      load: (isCurrent: () => boolean): Promise<void> => this.bookmarks.read(sourceId, bookId, isCurrent),
+      failed,
     }), (): void => this.setBookmarkFailed(false));
   }
 
@@ -380,8 +379,7 @@ export class ReaderControlDirectoryOperationsHost {
   onDirectoryDataChanged(): void {
     this.publishDirectoryData(true);
     this.bookmarks.reconcileChangedMarkers();
-    const location = readerControlContentLocation(this.view.session());
-    if (!this.view.controlVisible() || location.level !== 'secondary' || location.module !== 'directory') return;
+    if (!this.directoryOpen()) return;
     if (this.bookmarks.message().length > 0) {
       if (!this.bookmarkRead.isPending()) this.setBookmarkFailed(true);
       return;
@@ -437,15 +435,10 @@ export class ReaderControlDirectoryOperationsHost {
       if (this.data.catalogPending()) this.selectAnchor(chapterIndex, 0, true);
       return;
     }
-    const origin = this.selection.captureOrigin();
-    if (this.selection.ticket === undefined && origin !== undefined &&
-      chapterIndex === origin.committedProgress.chapterIndex) {
-      this.actions.closeControl();
-      return;
-    }
+    const from = this.selection.captureOrigin()?.committedProgress.chapterIndex ?? -1;
+    if (this.closeAtCurrentChapter(chapterIndex, from)) return;
     this.actions.clearChapterEndTimer();
-    this.observeDirectorySelection(chapterIndex, origin?.committedProgress.chapterIndex ?? -1,
-      (): void => this.selectAnchor(chapterIndex, 0, true));
+    this.observeDirectorySelection(chapterIndex, from, (): void => this.selectAnchor(chapterIndex, 0, true));
   }
 
   selectNavigationTarget(chapterIndex: number, chapterOffset: number,
@@ -453,15 +446,18 @@ export class ReaderControlDirectoryOperationsHost {
     const scope = this.view.scope();
     if (directoryTargetProof !== undefined && (directoryTargetProof.sourceId !== scope.sourceId ||
       directoryTargetProof.bookId !== scope.bookId || directoryTargetProof.chapterIndex !== chapterIndex)) return;
-    const origin = chapterOffset === 0 && positionScope === undefined ? this.selection.captureOrigin() : undefined;
-    if (this.selection.ticket === undefined && origin?.committedProgress.chapterIndex === chapterIndex) {
-      this.actions.closeControl();
-      return;
-    }
-    const from = chapterOffset === 0 && this.view.verification().observing() ?
-      this.selection.captureOrigin()?.committedProgress.chapterIndex ?? -1 : -1;
-    this.observeDirectorySelection(chapterIndex, from,
+    const wholeChapter = chapterOffset === 0 && positionScope === undefined;
+    const observeChapter = chapterOffset === 0 && this.view.verification().observing();
+    const from = wholeChapter || observeChapter ? this.selection.captureOrigin()?.committedProgress.chapterIndex ?? -1 : -1;
+    if (wholeChapter && this.closeAtCurrentChapter(chapterIndex, from)) return;
+    this.observeDirectorySelection(chapterIndex, observeChapter ? from : -1,
       (): void => this.selectBookmarkAnchor(chapterIndex, chapterOffset, positionScope, directoryTargetProof));
+  }
+
+  private closeAtCurrentChapter(chapterIndex: number, currentChapter: number): boolean {
+    if (this.selection.ticket !== undefined || currentChapter < 0 || chapterIndex !== currentChapter) return false;
+    this.actions.closeControl();
+    return true;
   }
 
   private observeDirectorySelection(chapterIndex: number, fromChapterIndex: number, dispatch: () => void): void {

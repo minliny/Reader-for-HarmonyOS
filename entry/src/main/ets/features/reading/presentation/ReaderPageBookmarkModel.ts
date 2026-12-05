@@ -1,3 +1,33 @@
+import type { LocalReadingBookmark } from '../../../common/reading/LocalReadingFlowTypes';
+
+export type ReaderBookmarkStatus = 'unknown' | 'empty' | 'bookmarked';
+
+export interface ReaderBookmarkChapterVersion {
+  readonly sourceId: string;
+  readonly bookId: string;
+  readonly chapterIndex: number;
+  readonly bodyVersion?: string;
+  readonly processingVersion?: string;
+}
+
+export function readerBookmarkMatchesChapter(mark: LocalReadingBookmark, chapter: ReaderBookmarkChapterVersion): boolean {
+  const scope = mark.positionScope;
+  return scope !== undefined && scope.sourceId === chapter.sourceId && scope.bookId === chapter.bookId &&
+    scope.chapterIndex === chapter.chapterIndex && mark.chapterIndex === chapter.chapterIndex &&
+    scope.bodyVersion === chapter.bodyVersion && scope.processingVersion === chapter.processingVersion;
+}
+
+export function readerBookmarkInViewport(offset: number, start: number, end: number): boolean {
+  return end > start ? offset >= start && offset < end : offset === start;
+}
+
+export function readerBookmarkPageStatus(marks: LocalReadingBookmark[] | undefined, start: number, end: number,
+  matches: (mark: LocalReadingBookmark) => boolean): ReaderBookmarkStatus {
+  if (marks === undefined) return 'unknown';
+  return marks.some((mark: LocalReadingBookmark): boolean => matches(mark) && readerBookmarkInViewport(mark.chapterOffset, start, end)) ?
+    'bookmarked' : 'empty';
+}
+
 /** Page-owned bookmark presentation facts. Business writes and acknowledgements
  * remain owned by LocalReadingExperience; this model only crosses render slots. */
 export type ReaderPageBookmarkMode = 'hidden' | 'filled' | 'outline';

@@ -314,68 +314,64 @@ export class ReaderDirectoryOperations {
       positionScope: request.positionScope }, binding);
   }
 
+  private feedbackCurrent(identity: string, bindingCurrent: () => boolean): boolean {
+    const scene = this.ports.scene();
+    return bindingCurrent() && scene.foreground && identity === this.presentationId(scene);
+  }
+
+  private recoveryFeedback(operation: ReaderDirectoryOperation | ReadingOfflineOperation | undefined,
+    generation: number, kind: '书签' | '离线', confirmedMessage: string): void {
+    if (operation === undefined || operation.generation !== generation || operation.recoveryAction !== undefined) return;
+    const receipt = operation.projection.receipt;
+    if (receipt.confirmation === 'unknown') {
+      this.ports.feedback(operation.canContinueOriginal === true ?
+        `${kind}操作仍未确认，可重新核对或继续原操作` : `${kind}操作仍未确认，请查看核对提示`);
+    } else if (receipt.confirmation === 'confirmed') {
+      if (receipt.readback !== 'failed') this.ports.feedback(confirmedMessage);
+    } else this.ports.feedback(`${kind}操作未提交`);
+  }
+
   reconcileBookmarks(generation: number, identity: string, continueOriginal: boolean): void {
     const scene = this.ports.scene();
     const { owner, book } = scene;
-    // Both the independent directory and the retained reader's existing
-    // recovery notice carry this exact presentation. Their UI input leases
-    // still decide whether the visible actor can submit the original intent.
     if (owner === undefined || book === undefined || !this.acceptsRecoveryPresentation(scene, identity, owner)) return;
     const host = this.bookmarkHost(owner);
-    if (host !== undefined) {
-      const binding = this.bookmarkBinding(owner, book);
-      const original = host.originalBookmarkRecovery();
-      if (original !== undefined && original.generation === generation) {
-        if (continueOriginal) {
-          void host.discardOriginalBookmark(generation, original.identity, binding).then((discarded): void => {
-            const current = this.ports.scene();
-            if (!binding.current() || !current.foreground || identity !== this.presentationId(current)) return;
-            this.ports.feedback(discarded ? '已清除阻塞的旧书签记录' : '未能清除旧书签记录，请重试');
-          });
-          return;
-        }
+    if (host === undefined) return;
+    const binding = this.bookmarkBinding(owner, book);
+    const current = (): boolean => this.feedbackCurrent(identity, binding.current);
+    const original = host.originalBookmarkRecovery();
+    if (original?.generation === generation) {
+      if (continueOriginal) {
+        void host.discardOriginalBookmark(generation, original.identity, binding).then((discarded): void => {
+          if (current()) this.ports.feedback(discarded ? '已清除阻塞的旧书签记录' : '未能清除旧书签记录，请重试');
+        });
+      } else {
         void host.reconcileOriginalBookmark(generation, original.identity, binding).then((result): void => {
-          const current = this.ports.scene();
-          if (!binding.current() || !current.foreground || identity !== this.presentationId(current) || result === 'rejected') return;
+          if (!current() || result === 'rejected') return;
           this.ports.feedback(result === 'confirmed' ? '原记录中的书签操作已确认，本次未再执行新操作。' :
             result === 'confirmedReadbackFailed' ? '书签操作已确认，当前书签读取失败，请重新打开目录。' :
             result === 'notDispatched' ? '原书签操作未执行。' : '这条书签记录尚未确认，可再次核对。');
         });
-        return;
       }
-      const reportResult = (): void => {
-        const current = this.ports.scene(), operation = host.snapshot();
-        if (!binding.current() || !current.foreground || identity !== this.presentationId(current) ||
-          operation === undefined || operation.generation !== generation || operation.recoveryAction !== undefined) return;
-        if (operation.projection.receipt.confirmation === 'unknown') {
-          this.ports.feedback(operation.canContinueOriginal === true ?
-            '书签操作仍未确认，可重新核对或继续原操作' :
-            '书签操作仍未确认，请查看核对提示');
-        } else if (operation.projection.receipt.confirmation === 'confirmed') {
-          // The existing recovery surface owns the confirmed/readback-failure
-          // feedback. Do not emit a second short message for that same fact.
-          if (operation.projection.receipt.readback === 'failed') return;
-          this.ports.feedback(operation.completion === 'partial' ?
-            '部分书签结果已确认，其余操作未继续' : '书签操作已确认');
-        } else this.ports.feedback('书签操作未提交');
-      };
-      const snapshot = host.snapshot();
-      const discarding = continueOriginal && snapshot?.canContinueOriginal !== true && snapshot?.canDiscardOriginal === true;
-      const attempt = continueOriginal
-        ? (discarding ? host.discardBlockedBookmark(generation, binding) : host.continueOriginal(generation, binding))
-        : host.reconcile(generation, binding);
-      void attempt.then((admitted: boolean): void => {
-        if (!admitted) return;
-        if (discarding && host.snapshot() === undefined) {
-          const current = this.ports.scene();
-          if (binding.current() && current.foreground && identity === this.presentationId(current)) {
-            this.ports.feedback('已清除阻塞的旧书签记录');
-          }
-          return;
-        }
-        reportResult();
-      }, reportResult);
+      return;
     }
+    const report = (): void => {
+      if (!current()) return;
+      const operation = host.snapshot();
+      this.recoveryFeedback(operation, generation, '书签', operation?.completion === 'partial' ?
+        '部分书签结果已确认，其余操作未继续' : '书签操作已确认');
+    };
+    const snapshot = host.snapshot();
+    const discarding = continueOriginal && snapshot?.canContinueOriginal !== true && snapshot?.canDiscardOriginal === true;
+    const attempt = continueOriginal ?
+      (discarding ? host.discardBlockedBookmark(generation, binding) : host.continueOriginal(generation, binding)) :
+      host.reconcile(generation, binding);
+    void attempt.then((admitted: boolean): void => {
+      if (!admitted) return;
+      if (discarding && host.snapshot() === undefined) {
+        if (current()) this.ports.feedback('已清除阻塞的旧书签记录');
+      } else report();
+    }, report);
   }
 
   reconcileOffline(generation: number, identity: string, continueOriginal: boolean): void {
@@ -383,25 +379,16 @@ export class ReaderDirectoryOperations {
     const { owner, session } = scene;
     if (owner === undefined || session === undefined || !this.acceptsRecoveryPresentation(scene, identity, owner)) return;
     const host = this.offlineHost(owner);
-    if (host !== undefined) {
-      const binding = this.offlineBinding(owner, session);
-      const reportResult = (): void => {
-        const current = this.ports.scene(), operation = host.snapshot();
-        if (!binding.current() || !current.foreground || identity !== this.presentationId(current) ||
-          operation === undefined || operation.generation !== generation || operation.recoveryAction !== undefined) return;
-        if (operation.projection.receipt.confirmation === 'unknown') {
-          this.ports.feedback(operation.canContinueOriginal === true ?
-            '离线操作仍未确认，可重新核对或继续原操作' :
-            '离线操作仍未确认，请查看核对提示');
-        } else if (operation.projection.receipt.confirmation === 'confirmed') {
-          if (operation.projection.receipt.readback === 'failed') return;
-          this.ports.feedback(operation.materialization === 'failed' ?
-            '离线操作已确认，缓存清理尚未完成' : '离线操作已确认');
-        } else this.ports.feedback('离线操作未提交');
-      };
-      const attempt = continueOriginal ? host.continueOriginal(generation, binding) : host.reconcile(generation, binding);
-      void attempt.then((admitted: boolean): void => { if (admitted) reportResult(); }, reportResult);
-    }
+    if (host === undefined) return;
+    const binding = this.offlineBinding(owner, session);
+    const report = (): void => {
+      if (!this.feedbackCurrent(identity, binding.current)) return;
+      const operation = host.snapshot();
+      this.recoveryFeedback(operation, generation, '离线', operation?.materialization === 'failed' ?
+        '离线操作已确认，缓存清理尚未完成' : '离线操作已确认');
+    };
+    const attempt = continueOriginal ? host.continueOriginal(generation, binding) : host.reconcile(generation, binding);
+    void attempt.then((admitted: boolean): void => { if (admitted) report(); }, report);
   }
 
   loadDirectory(): void {
