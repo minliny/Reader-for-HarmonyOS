@@ -131,3 +131,77 @@ test('retired content callbacks cannot commit progress and chapter advance waits
     await coordinator.dispose();
   }
 });
+
+test('a paused native lease keeps its Core cursor, then HTTP engine activation owns the timer', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const chapter = { sourceId: 'source', bookId: 'book', chapterIndex: 0 };
+  const playing: ReaderTtsQueueSnapshot = {
+    state: 'playing', currentSliceIndex: 0, totalSlices: 2, completedSlices: 0, chapter,
+    sliceStatuses: ['pending', 'pending'], failurePolicy: 'stop', consecutiveFailures: 0, failureLimit: 3,
+    drainBehavior: 'stop-on-boundary', restartPolicy: 'reset-on-core-restart',
+  };
+  let engine = 'system';
+  let cursor = 0;
+  const operations: string[] = [];
+  const playback: ReaderTtsHostSpeakRequest[] = [];
+  let event: ((event: ReaderTtsHostEvent) => void) | undefined;
+  const ack = async (): Promise<ReaderTtsQueueSnapshot> => ({ ...playing, currentSliceIndex: cursor });
+  const gateway: ReaderTtsCoordinatorGateway = {
+    getConfig: async () => ({ engine, rate: 5, pitch: 1, followSys: false }),
+    slice: async () => ({ chapter, strategy: 'paragraph-then-sentence', sourceCharCount: 8,
+      slices: [
+        { index: 0, text: 'head', charStart: 0, charEnd: 4, paragraphIndex: 0 },
+        { index: 1, text: 'tail', charStart: 4, charEnd: 8, paragraphIndex: 0 },
+      ] }),
+    play: async (_plan, index) => { cursor = index; return ack(); },
+    pause: async () => ({ ...playing, currentSliceIndex: cursor, state: 'paused' }),
+    resume: ack, stop: async () => { operations.push('queue-stop'); return { ...playing, state: 'stopped' }; },
+    previous: ack, seek: async (_chapter, index) => { cursor = index; return { ...playing, currentSliceIndex: cursor, state: 'paused' }; },
+    skip: ack, setRate: ack, chapterPlan: async () => ({ current: chapter, drainBehavior: 'stop-on-boundary' }),
+    reportCallback: async () => ({ snapshot: await ack(), callbackDisposition: 'applied' }),
+  };
+  const host: ReaderTtsHost = {
+    setEventListener(listener) { event = listener; }, clearEventListener() { event = undefined; },
+    isAvailable: async () => true, probe: async () => ({ available: true }),
+    selectEngine: async (name) => { operations.push('engine:' + name); return true; },
+    activateAudioSession: async (mixing) => { operations.push('lease:' + mixing); },
+    deactivateAudioSession: async (intent) => { operations.push('release:' + intent); },
+    speak: async (request) => { playback.push(request); },
+    stop: async () => { operations.push('native-stop'); }, publishPlaybackState() {},
+  };
+  const session = new ReaderTtsSessionCoordinator(gateway, host);
+  try {
+    await session.start({ chapter, content: 'headtail', contentVersion: 'v1', scalarPosition: 0 });
+    const audible = session.whenStarted();
+    event?.({ type: 'start', requestId: playback[0].requestId });
+    assert.equal(await audible, true);
+    assert.equal(session.getTransportState().focus, 'held');
+    event?.({ type: 'mediaControl', action: 'pause' });
+    await session.whenSettled();
+    assert.equal(session.hasConfirmedUserPause(session.getState().sessionGeneration), true);
+    await session.seek(1);
+    assert.equal(session.getState().sliceIndex, 1);
+    assert.equal(playback.length, 1, 'seeking a paused queue does not play');
+    event?.({ type: 'mediaControl', action: 'play' });
+    await session.whenSettled();
+    assert.equal(playback[1].text, 'tail');
+
+    engine = 'http-tts:7';
+    await session.start({ chapter, content: 'headtail', contentVersion: 'v2', scalarPosition: 0,
+      timerDurationMs: 60_000, allowMixing: true });
+    event?.({ type: 'start', requestId: playback[2].requestId });
+    await session.whenSettled();
+    assert.equal(playback[2].engine, engine);
+    assert.ok(operations.includes('engine:http-tts:7'));
+    assert.ok(operations.includes('lease:true'));
+    assert.equal(session.getTransportState().engine, 'http');
+    t.mock.timers.tick(60_000);
+    await session.whenSettled();
+    assert.equal(session.getState().status, 'idle');
+    assert.equal(session.getState().stopReason, 'timer');
+    assert.equal(session.getTransportState().audioSession, 'inactive');
+    assert.deepEqual(operations.slice(-3), ['native-stop', 'queue-stop', 'release:undefined']);
+  } finally {
+    await session.dispose();
+  }
+});

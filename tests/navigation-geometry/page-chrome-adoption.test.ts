@@ -60,7 +60,6 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
   for (const rel of [
     'ui/surfaces/ReaderBottomSheet.ets',
     'ui/surfaces/ReaderDialogHost.ets',
-    'features/reading/ui/ReaderTtsConfigOverlay.ets',
   ]) {
     const content = readEts(rel);
     assert.match(
@@ -79,6 +78,7 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
     'features/bookshelf/ui/BookshelfDialogs.ets',
     'features/source/ui/SourceJourneySurface.ets',
     'features/bookshelf/ui/LocalRecoveryPanel.ets',
+    'features/reading/ui/ReaderControlTtsContent.ets',
   ]) {
     const content = readEts(rel);
     assert.match(content, /ReaderDialogHost\s*\(/, `${rel} must delegate scrim and overlay chrome to ReaderDialogHost`);
@@ -457,11 +457,12 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
   assert.match(downloads, /\bReaderBottomSheet\s*\(/, 'Downloads must use shared phone-sheet chrome');
   assert.doesNotMatch(downloads, /\b(?:sharedDownloadTextUnits|charCodeAt)\s*\(/);
 
-  const ttsOverlay = readEts('features/reading/ui/ReaderTtsConfigOverlay.ets');
-  assert.match(ttsOverlay, /this\.windowModal\s*\|\|\s*this\.manager[\s\S]*app\.scrim\.modal/,
-    'ReaderTtsConfigOverlay must apply semantic scrim when windowModal is true');
-  assert.match(ttsOverlay, /\.expandSafeArea\s*\(\s*\[\s*SafeAreaType\.SYSTEM,\s*SafeAreaType\.CUTOUT\s*\]/,
-    'ReaderTtsConfigOverlay scrim must expand across system and cutout safe areas');
+  const ttsOverlay = readEts('features/reading/ui/ReaderControlTtsContent.ets');
+  assert.match(ttsOverlay, /ReaderDialogHost\(\{[\s\S]*?overlayChromeToken: this\.focusPrefix/,
+    'TTS configuration must use shared modal and overlay chrome');
+  const dialog = readEts('ui/surfaces/ReaderDialogHost.ets');
+  assert.match(dialog, /\.expandSafeArea\(\[SafeAreaType\.SYSTEM, SafeAreaType\.CUTOUT\]/,
+    'Shared dialog scrim must expand across system and cutout safe areas');
 });
 
 test('shared action menus tint stroke SVGs and source management delegates check dialog and input chrome', () => {

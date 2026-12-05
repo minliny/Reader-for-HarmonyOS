@@ -20,7 +20,7 @@ import {
 import {
   readerControlAutoPageMinimumFacts, readerControlPlaybackProfileMatches,
   type ReaderControlPlaybackProfileData, type ReaderControlPlaybackProfileReader,
-  type ReaderControlPlaybackProfileReceipt, readerControlTtsMinimumFacts,
+  type ReaderControlPlaybackProfileReceipt,
 } from './ReaderControlTtsMinimum';
 import {
   readerControlDirectoryMinimumFacts, readerControlReplaceMinimumFacts, readerControlSearchMinimumFacts,
@@ -204,11 +204,10 @@ export class ReaderControlPanelMinimumHost {
     if (module === 'settings') return { module: module, settings: readerControlSettingsMinimumFacts() };
     if (module === 'appearance') return { module: module, appearance: readerControlAppearanceMinimumFacts({
       snapshot: this.view.facts().preferences.appearance, chineseConversionMode: this.view.facts().preferences.conversion.mode }) };
-    if (module === 'tts') return { module: module, tts: readerControlTtsMinimumFacts({ state: this.view.facts().playback.speech.state,
-      timerMode: this.view.facts().playback.speech.timerMode, timerMinutes: this.view.facts().playback.speech.timerMinutes, timerSeconds: this.view.facts().playback.speech.timerSeconds,
-      failurePolicy: this.view.facts().playback.speech.failurePolicy, allowMixing: this.view.facts().playback.speech.allowMixing, engine: this.view.facts().playback.speech.engine,
-      httpEngines: this.view.facts().playback.speech.httpEngines, voiceOptions: this.view.facts().playback.speech.voiceOptions, language: this.view.facts().playback.speech.language,
-      person: this.view.facts().playback.speech.person, ratePreview: -1, serviceTab: '' }) };
+    if (module === 'tts') {
+      const speech = this.view.facts().playback.speech;
+      return { module, tts: speech.state };
+    }
     if (module === 'autoPage') return { module: module, autoPage: readerControlAutoPageMinimumFacts({
       status: this.view.facts().playback.automatic.status, timerSummary: this.view.facts().playback.automatic.timerSummary }) };
     if (module === 'replace') return { module: module, replace: readerControlReplaceMinimumFacts({
@@ -468,7 +467,7 @@ export class ReaderControlPanelMinimumHost {
     if (!this.view.mounted() || !this.minimumFontsReady || this.view.facts().geometry.minimum.identity.length === 0) return;
     const identity = this.view.facts().geometry.minimum.identity;
     const module = this.minimumModule();
-    if (this.view.facts().geometry.minimum.preparedRequired) {
+    if (this.view.facts().geometry.minimum.preparedRequired || module === 'tts') {
       const defaults = this.defaultMinimumFacts();
       const ownerSignature = readerControlModuleFactsGeometryKey(defaults);
       if (ownerSignature !== this.minimumOwnerFactsSignature || !readerControlModuleFactsDisplayEqual(defaults, this.minimumOwnerFacts)) {
@@ -587,8 +586,7 @@ export class ReaderControlPanelMinimumHost {
     if (budget === undefined) return;
     const data: ReaderControlPlaybackProfileData = this.view.facts().geometry.minimum.preparedRequired ? {
       tts: profile.playbackData.tts, autoPage: profile.playbackData.autoPage,
-      ttsPlaybackErrorHeight: profile.playbackData.ttsPlaybackErrorHeight,
-      ttsFacts: facts?.tts, autoPageFacts: facts?.autoPage,
+      ttsState: facts?.tts, autoPageFacts: facts?.autoPage,
     } : profile.playbackData;
     const receipt: ReaderControlPlaybackProfileReceipt = { module: module, identity: profile.identity,
       key: key, metricsRevision: this.view.facts().geometry.minimum.metricsRevision, widths: profile.widths,

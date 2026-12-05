@@ -52,7 +52,6 @@ import type {
 import { ReaderControlPanelLayoutGeometry } from './ReaderControlPanelLayoutGeometry';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
-import { readerTtsWaveformSnapshot } from './ReaderTtsWaveform';
 import {
   readerControlPlaybackProfileMatches, readerControlPlaybackSourceKindMatches,
   type ReaderControlPlaybackProfileReceipt,
@@ -1321,7 +1320,7 @@ class ReaderControlPanelLaunchController {
       generation, kind: this.launchCapture.kind, minimum: this.launchCapture.minimum,
       motionProgress: this.launchCapture.progress, width, height,
       fullHeight: this.launchCapture.minimum?.fullContentHeightVp ?? this.geometry.contentEndpointHeight(true),
-      waveform: readerTtsWaveformSnapshot(), canPrevious: this.panel.quickHome.canStepChapter(-1),
+      canPrevious: this.panel.quickHome.canStepChapter(-1),
       canNext: this.panel.quickHome.canStepChapter(1),
       current: (): boolean => this.panel.facts().launch.generation === generation && this.launchSourceCurrent(),
     };

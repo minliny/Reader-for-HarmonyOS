@@ -29,459 +29,241 @@ export type {
   ReaderTtsSlicingStrategy,
 } from '../../../common/tts/ReaderTtsContracts';
 
-/**
- * Strict page-facing boundary for Core TTS commands. ArkUI receives typed
- * plans and snapshots only; protocol envelopes and unchecked JSON stop here.
- */
+function fields(value: unknown, allowed: string[], command: string): ReaderTtsJsonObject {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error(command + ' requires an object');
+  const data = value as ReaderTtsJsonObject;
+  for (const field of Object.keys(data)) {
+    if (!allowed.includes(field)) throw new Error(command + ' returned unexpected field ' + field);
+  }
+  return data;
+}
+
+function integer(value: unknown, field: string, nonnegative: boolean = true): number {
+  if (!Number.isSafeInteger(value) || (nonnegative && Number(value) < 0)) throw new Error('Invalid Reader TTS ' + field);
+  return value as number;
+}
+
+function optionalText(value: unknown, field: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw new Error('Invalid Reader TTS ' + field);
+  return value;
+}
+
+function requiredText(value: unknown, field: string): string {
+  const text = optionalText(value, field);
+  if (text === undefined || text.trim().length === 0) throw new Error('Missing Reader TTS ' + field);
+  return text;
+}
+
+function ratePercent(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 50 || value > 200 || value % 5 !== 0) {
+    throw new Error('朗读语速必须在0.5–2.0倍之间，步长0.05');
+  }
+  return value;
+}
+
+function chapter(value: unknown, wire: boolean = true): ReaderTtsChapterRef {
+  const keys = ['sourceId', 'bookId', 'chapterIndex', 'chapterTitle', 'chapterUrl'];
+  const data = fields(value, wire ? keys : keys.concat(['bodyVersion', 'processingVersion']), 'TTS chapter');
+  if (!wire) {
+    optionalText(data['bodyVersion'], 'bodyVersion');
+    optionalText(data['processingVersion'], 'processingVersion');
+  }
+  const ref: ReaderTtsChapterRef = { sourceId: requiredText(data['sourceId'], 'sourceId'),
+    bookId: requiredText(data['bookId'], 'bookId'), chapterIndex: integer(data['chapterIndex'], 'chapterIndex') };
+  const title = optionalText(data['chapterTitle'], 'chapterTitle');
+  const url = optionalText(data['chapterUrl'], 'chapterUrl');
+  if (title !== undefined) ref.chapterTitle = title;
+  if (url !== undefined) ref.chapterUrl = url;
+  return ref;
+}
+
+function sameChapter(actual: ReaderTtsChapterRef, expected: ReaderTtsChapterRef, command: string): void {
+  if (actual.sourceId !== expected.sourceId || actual.bookId !== expected.bookId || actual.chapterIndex !== expected.chapterIndex) {
+    throw new Error(command + ' returned a mismatched chapter identity');
+  }
+}
+
+function strategy(value: unknown): ReaderTtsSlicingStrategy {
+  if (value === 'paragraph' || value === 'sentence' || value === 'paragraph-then-sentence' || value === 'line-break') return value;
+  throw new Error('Invalid Reader TTS slicing strategy');
+}
+
+function plan(value: unknown): ReaderTtsSlicePlan {
+  const data = fields(value, ['chapter', 'strategy', 'slices', 'sourceCharCount'], 'TTS plan');
+  const sourceCharCount = integer(data['sourceCharCount'], 'sourceCharCount');
+  const raw = data['slices'];
+  if (!Array.isArray(raw) || raw.length === 0) throw new Error('Reader TTS returned an empty or invalid slice plan');
+  let priorEnd = 0;
+  const slices: ReaderTtsSlice[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const item = fields(raw[index], ['index', 'text', 'charStart', 'charEnd', 'paragraphIndex'], 'TTS slice');
+    const charStart = integer(item['charStart'], 'charStart');
+    const charEnd = integer(item['charEnd'], 'charEnd');
+    if (integer(item['index'], 'index') !== index || charEnd <= charStart || charEnd > sourceCharCount || charStart < priorEnd) {
+      throw new Error('Reader TTS returned an inconsistent slice plan');
+    }
+    slices.push({ index, text: requiredText(item['text'], 'text'), charStart, charEnd,
+      paragraphIndex: integer(item['paragraphIndex'], 'paragraphIndex') });
+    priorEnd = charEnd;
+  }
+  return { chapter: chapter(data['chapter']), strategy: strategy(data['strategy']), sourceCharCount, slices };
+}
+
+function decodeConfig(value: unknown): ReaderTtsConfig {
+  const data = fields(value, ['configId', 'engine', 'rate', 'ratePercent', 'pitch', 'followSys'], 'TTS config');
+  const followSys = data['followSys'];
+  if (typeof followSys !== 'boolean') throw new Error('Invalid Reader TTS followSys');
+  const result: ReaderTtsConfig = { rate: integer(data['rate'], 'rate', false),
+    pitch: integer(data['pitch'], 'pitch', false), followSys };
+  const percent = data['ratePercent'];
+  const id = data['configId'];
+  const engine = optionalText(data['engine'], 'engine');
+  if (percent !== undefined && percent !== null) result.ratePercent = ratePercent(integer(percent, 'ratePercent'));
+  if (id !== undefined && id !== null) result.configId = integer(id, 'configId', false);
+  if (engine !== undefined) result.engine = engine;
+  return result;
+}
+
+function queue(value: unknown, expected: ReaderTtsChapterRef, command: string): ReaderTtsQueueSnapshot {
+  const data = fields(value, ['state', 'currentSliceIndex', 'totalSlices', 'completedSlices', 'chapter', 'sliceStatuses',
+    'failurePolicy', 'consecutiveFailures', 'failureLimit', 'drainBehavior', 'restartPolicy'], command);
+  const ref = chapter(data['chapter']);
+  sameChapter(ref, expected, command);
+  const state = data['state'];
+  if (state !== 'idle' && state !== 'playing' && state !== 'paused' && state !== 'completed' && state !== 'stopped') {
+    throw new Error(command + ' returned an invalid queue state');
+  }
+  const count = integer(data['totalSlices'], 'totalSlices');
+  const completed = integer(data['completedSlices'], 'completedSlices');
+  const limit = integer(data['failureLimit'], 'failureLimit');
+  const failurePolicy = data['failurePolicy'];
+  const drainBehavior = data['drainBehavior'];
+  if (completed > count || limit === 0 || (failurePolicy !== 'skip' && failurePolicy !== 'stop') ||
+    (drainBehavior !== 'advance-to-next' && drainBehavior !== 'stop-on-boundary') || data['restartPolicy'] !== 'reset-on-core-restart') {
+    throw new Error(command + ' returned an inconsistent queue');
+  }
+  const statuses = data['sliceStatuses'];
+  const sliceStatuses: ReaderTtsSliceStatus[] = [];
+  if (statuses !== undefined) {
+    if (!Array.isArray(statuses) || (statuses.length !== count && statuses.length !== 0)) {
+      throw new Error(command + ' returned invalid sliceStatuses length');
+    }
+    for (const status of statuses) {
+      if (status !== 'pending' && status !== 'speaking' && status !== 'done' && status !== 'skipped' && status !== 'failed') {
+        throw new Error(command + ' returned an invalid slice status');
+      }
+      sliceStatuses.push(status);
+    }
+  }
+  const snapshot: ReaderTtsQueueSnapshot = { state, chapter: ref, totalSlices: count, completedSlices: completed,
+    failureLimit: limit, failurePolicy, drainBehavior, restartPolicy: 'reset-on-core-restart', sliceStatuses,
+    consecutiveFailures: integer(data['consecutiveFailures'], 'consecutiveFailures') };
+  const cursor = data['currentSliceIndex'];
+  if (cursor !== undefined && cursor !== null) {
+    snapshot.currentSliceIndex = integer(cursor, 'currentSliceIndex');
+    if (snapshot.currentSliceIndex >= count) throw new Error(command + ' returned an out-of-bounds currentSliceIndex');
+  }
+  return snapshot;
+}
+
+/** Core command adapter. Local materialization versions stay on the session's chapter lease. */
 export class ReaderTtsGateway {
   private readonly runtime: ReaderTtsRuntime;
-
-  constructor(runtime: ReaderTtsRuntime) {
-    this.runtime = runtime;
-  }
+  constructor(runtime: ReaderTtsRuntime) { this.runtime = runtime; }
 
   async getConfig(): Promise<ReaderTtsConfig | undefined> {
-    const result = await this.runtime.request('tts.config.get', {});
-    const raw = result.data['config'];
-    if (raw === null || raw === undefined) {
-      return undefined;
-    }
-    return this.decodeConfig(raw, 'tts.config.get');
+    const raw = (await this.runtime.request('tts.config.get', {})).data['config'];
+    return raw === undefined || raw === null ? undefined : decodeConfig(raw);
   }
 
   async putConfig(update: ReaderTtsConfigUpdate, onDispatch?: () => void): Promise<ReaderTtsConfig> {
-    this.assertConfigUpdate(update);
-    const params: ReaderTtsJsonObject = {
-      rate: update.rate,
-      pitch: update.pitch,
-      followSys: update.followSys,
-    };
-    if (update.ratePercent !== undefined) params['ratePercent'] = update.ratePercent;
-    if (update.engine !== undefined) {
-      params['engine'] = update.engine;
-    }
+    if (typeof update.followSys !== 'boolean') throw new Error('Invalid Reader TTS followSys');
+    if (update.engine !== undefined && typeof update.engine !== 'string') throw new Error('Invalid Reader TTS engine');
+    const params: ReaderTtsJsonObject = { rate: integer(update.rate, 'rate', false),
+      pitch: integer(update.pitch, 'pitch', false), followSys: update.followSys };
+    if (update.ratePercent !== undefined) params['ratePercent'] = ratePercent(update.ratePercent);
+    if (update.engine !== undefined) params['engine'] = update.engine;
     onDispatch?.();
-    const result = await this.runtime.request('tts.config.put', params);
-    return this.decodeConfig(result.data['config'], 'tts.config.put');
+    return decodeConfig((await this.runtime.request('tts.config.put', params)).data['config']);
   }
 
-  async slice(
-    chapter: ReaderTtsChapterRef,
-    content: string,
-    strategy: ReaderTtsSlicingStrategy = 'paragraph-then-sentence',
-  ): Promise<ReaderTtsSlicePlan> {
-    const wireChapter = this.encodeChapter(chapter, 'tts.slice chapter');
-    if (typeof content !== 'string' || content.trim().length === 0) {
-      throw new Error('tts.slice requires non-empty content');
-    }
-    this.assertStrategy(strategy);
-    const result = await this.runtime.request('tts.slice', { chapter: wireChapter, content, strategy });
-    const plan = this.decodePlan(result.data['plan'], 'tts.slice');
-    this.assertSameChapter(plan.chapter, chapter, 'tts.slice');
-    return plan;
+  async slice(ref: ReaderTtsChapterRef, content: string, slicing: ReaderTtsSlicingStrategy = 'paragraph-then-sentence'): Promise<ReaderTtsSlicePlan> {
+    const { data } = await this.runtime.request('tts.slice', { chapter: chapter(ref, false),
+      content: requiredText(content, 'content'), strategy: strategy(slicing) });
+    const admitted = plan(data['plan']);
+    sameChapter(admitted.chapter, ref, 'tts.slice');
+    return admitted;
   }
 
-  async play(plan: ReaderTtsSlicePlan, startSliceIndex: number): Promise<ReaderTtsQueueSnapshot> {
-    const chapter = this.encodeChapter(plan.chapter, 'tts.queue.play plan.chapter');
-    const planFields = this.requireObject(plan, 'tts.queue.play plan');
-    this.assertAllowedKeys(planFields, ['chapter', 'strategy', 'slices', 'sourceCharCount'], 'tts.queue.play plan');
-    const wirePlan: ReaderTtsSlicePlan = {
-      chapter, strategy: plan.strategy, slices: plan.slices, sourceCharCount: plan.sourceCharCount,
-    };
-    this.decodePlan(wirePlan, 'tts.queue.play plan');
-    this.assertNonNegativeInteger(startSliceIndex, 'tts.queue.play startSliceIndex');
-    if (startSliceIndex >= plan.slices.length) {
-      throw new Error('tts.queue.play startSliceIndex is outside the plan');
-    }
-    return this.requestSnapshot('tts.queue.play', { plan: wirePlan, startSliceIndex }, plan.chapter);
+  async play(candidate: ReaderTtsSlicePlan, startSliceIndex: number): Promise<ReaderTtsQueueSnapshot> {
+    fields(candidate, ['chapter', 'strategy', 'slices', 'sourceCharCount'], 'tts.queue.play');
+    const admitted = plan({ chapter: chapter(candidate.chapter, false), strategy: candidate.strategy,
+      slices: candidate.slices, sourceCharCount: candidate.sourceCharCount });
+    if (integer(startSliceIndex, 'startSliceIndex') >= admitted.slices.length) throw new Error('Reader TTS startSliceIndex is outside the plan');
+    const { data } = await this.runtime.request('tts.queue.play', { plan: admitted, startSliceIndex });
+    return queue(data['snapshot'], admitted.chapter, 'tts.queue.play');
   }
 
-  async pause(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> {
-    return this.requestSnapshot('tts.queue.pause', { chapter }, chapter);
+  pause(ref: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> { return this.control('tts.queue.pause', ref); }
+  resume(ref: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> { return this.control('tts.queue.resume', ref); }
+  stop(ref: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> { return this.control('tts.queue.stop', ref); }
+  previous(ref: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> { return this.control('tts.queue.prev', ref); }
+  skip(ref: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> { return this.control('tts.queue.skip', ref); }
+
+  seek(ref: ReaderTtsChapterRef, index: number): Promise<ReaderTtsQueueSnapshot> {
+    return this.control('tts.queue.seek', ref, { sliceIndex: integer(index, 'sliceIndex') });
   }
 
-  async resume(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> {
-    return this.requestSnapshot('tts.queue.resume', { chapter }, chapter);
+  private async control(command: string, ref: ReaderTtsChapterRef, params: ReaderTtsJsonObject = {}): Promise<ReaderTtsQueueSnapshot> {
+    params['chapter'] = chapter(ref, false);
+    const { data } = await this.runtime.request(command, params);
+    return queue(data['snapshot'], ref, command);
   }
 
-  async stop(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> {
-    return this.requestSnapshot('tts.queue.stop', { chapter }, chapter);
+  async setRate(ref: ReaderTtsChapterRef, rate: number): Promise<ReaderTtsQueueSnapshot> {
+    const command = 'tts.queue.set-rate';
+    const { data } = await this.runtime.request(command, { chapter: chapter(ref, false), rate: integer(rate, 'rate') });
+    if (data['rate'] !== rate) throw new Error(command + ' returned a mismatched rate');
+    return queue(data['snapshot'], ref, command);
   }
 
-  async previous(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> {
-    return this.requestSnapshot('tts.queue.prev', { chapter }, chapter);
-  }
-
-  async seek(chapter: ReaderTtsChapterRef, sliceIndex: number): Promise<ReaderTtsQueueSnapshot> {
-    this.assertNonNegativeInteger(sliceIndex, 'tts.queue.seek sliceIndex');
-    return this.requestSnapshot('tts.queue.seek', { chapter, sliceIndex }, chapter);
-  }
-
-  async skip(chapter: ReaderTtsChapterRef): Promise<ReaderTtsQueueSnapshot> {
-    return this.requestSnapshot('tts.queue.skip', { chapter }, chapter);
-  }
-
-  async setRate(chapter: ReaderTtsChapterRef, rate: number): Promise<ReaderTtsQueueSnapshot> {
-    this.assertNonNegativeInteger(rate, 'tts.queue.set-rate rate');
-    const result = await this.runtime.request('tts.queue.set-rate', {
-      chapter: this.encodeChapter(chapter, 'tts.queue.set-rate chapter'), rate,
-    });
-    if (result.data['rate'] !== rate) {
-      throw new Error('tts.queue.set-rate returned a mismatched rate');
-    }
-    return this.decodeChapterSnapshot(result.data, chapter, 'tts.queue.set-rate');
-  }
-
-  async reportCallback(
-    chapter: ReaderTtsChapterRef,
-    sliceIndex: number,
-    status: 'speaking' | 'done' | 'failed',
-    callbackId: string,
-    failurePolicy: 'skip' | 'stop',
-    failureLimit: number = 3,
-  ): Promise<ReaderTtsCallbackResult> {
-    this.assertNonNegativeInteger(sliceIndex, 'tts.queue.report-callback sliceIndex');
-    if (callbackId.trim().length === 0 || !Number.isSafeInteger(failureLimit) || failureLimit <= 0) {
-      throw new Error('tts.queue.report-callback requires callbackId and a positive failureLimit');
-    }
-    const result = await this.runtime.request('tts.queue.report-callback', {
-      chapter: this.encodeChapter(chapter, 'tts.queue.report-callback chapter'),
-      sliceIndex,
-      status,
-      callbackId,
-      failurePolicy,
-      failureLimit,
-    });
-    const snapshot = this.decodeChapterSnapshot(result.data, chapter, 'tts.queue.report-callback');
-    const disposition = result.data['callbackDisposition'];
+  async reportCallback(ref: ReaderTtsChapterRef, sliceIndex: number, status: 'speaking' | 'done' | 'failed',
+    callbackId: string, failurePolicy: 'skip' | 'stop', failureLimit: number = 3): Promise<ReaderTtsCallbackResult> {
+    const command = 'tts.queue.report-callback';
+    if (integer(failureLimit, 'failureLimit') === 0 || callbackId.trim().length === 0) throw new Error('Invalid Reader TTS callback');
+    const { data } = await this.runtime.request(command, { chapter: chapter(ref, false),
+      sliceIndex: integer(sliceIndex, 'sliceIndex'), status, callbackId, failurePolicy, failureLimit });
+    const disposition = data['callbackDisposition'];
+    const action = data['failureAction'];
     if (disposition !== 'applied' && disposition !== 'duplicate' && disposition !== 'stale') {
-      throw new Error('tts.queue.report-callback returned invalid callbackDisposition');
+      throw new Error(command + ' returned invalid callbackDisposition');
     }
-    const action = result.data['failureAction'];
     if (action !== undefined && action !== null && action !== 'skip' && action !== 'stop') {
-      throw new Error('tts.queue.report-callback returned invalid failureAction');
+      throw new Error(command + ' returned invalid failureAction');
     }
-    const decoded: ReaderTtsCallbackResult = { snapshot, callbackDisposition: disposition };
-    if (action === 'skip' || action === 'stop') decoded.failureAction = action;
-    return decoded;
+    const result: ReaderTtsCallbackResult = { snapshot: queue(data['snapshot'], ref, command), callbackDisposition: disposition };
+    if (action === 'skip' || action === 'stop') result.failureAction = action;
+    return result;
   }
 
-  async chapterPlan(
-    chapter: ReaderTtsChapterRef,
-    nextChapter: ReaderTtsChapterRef | undefined,
-    drainBehavior: 'stop-on-boundary' | 'advance-to-next' = 'advance-to-next',
-  ): Promise<ReaderTtsChapterTransition> {
-    const params: ReaderTtsJsonObject = {
-      chapter: this.encodeChapter(chapter, 'tts.chapter.plan chapter'), drainBehavior,
-    };
-    if (nextChapter !== undefined) {
-      params['nextChapter'] = this.encodeChapter(nextChapter, 'tts.chapter.plan nextChapter');
+  async chapterPlan(current: ReaderTtsChapterRef, next: ReaderTtsChapterRef | undefined,
+    drainBehavior: 'stop-on-boundary' | 'advance-to-next' = 'advance-to-next'): Promise<ReaderTtsChapterTransition> {
+    const command = 'tts.chapter.plan';
+    const params: ReaderTtsJsonObject = { chapter: chapter(current, false), drainBehavior };
+    if (next !== undefined) params['nextChapter'] = chapter(next, false);
+    const { data } = await this.runtime.request(command, params);
+    const raw = fields(data['transition'], ['current', 'next', 'drainBehavior'], command);
+    const behavior = raw['drainBehavior'];
+    if (behavior !== 'stop-on-boundary' && behavior !== 'advance-to-next') throw new Error(command + ' returned invalid drainBehavior');
+    const result: ReaderTtsChapterTransition = { current: chapter(raw['current']), drainBehavior: behavior };
+    sameChapter(result.current, current, command);
+    const target = raw['next'];
+    if (target !== undefined && target !== null) result.next = chapter(target);
+    if (next !== undefined) {
+      if (result.next === undefined) throw new Error(command + ' omitted the supplied next chapter');
+      sameChapter(result.next, next, command);
     }
-    const result = await this.runtime.request('tts.chapter.plan', params);
-    const transition = this.decodeTransition(result.data['transition']);
-    this.assertSameChapter(transition.current, chapter, 'tts.chapter.plan');
-    if (nextChapter !== undefined) {
-      if (transition.next === undefined) {
-        throw new Error('tts.chapter.plan omitted the supplied next chapter');
-      }
-      this.assertSameChapter(transition.next, nextChapter, 'tts.chapter.plan next');
-    }
-    return transition;
-  }
-
-  private async requestSnapshot(
-    method: string,
-    params: ReaderTtsJsonObject,
-    chapter: ReaderTtsChapterRef,
-  ): Promise<ReaderTtsQueueSnapshot> {
-    const wireChapter = this.encodeChapter(chapter, `${method} chapter`);
-    // queue.play owns a nested plan rather than a top-level chapter parameter.
-    if (params['chapter'] !== undefined) params['chapter'] = wireChapter;
-    const result = await this.runtime.request(method, params);
-    return this.decodeChapterSnapshot(result.data, chapter, method);
-  }
-
-  private decodePlan(value: unknown, command: string): ReaderTtsSlicePlan {
-    const plan = this.requireObject(value, `${command} plan`);
-    this.assertAllowedKeys(plan, ['chapter', 'strategy', 'slices', 'sourceCharCount'], `${command} plan`);
-    const chapter = this.decodeChapter(plan['chapter'], `${command} plan.chapter`);
-    const strategy = plan['strategy'];
-    this.assertStrategy(strategy);
-    const sourceCharCount = this.requireNonNegativeInteger(plan, 'sourceCharCount', `${command} plan`);
-    const rawSlices = plan['slices'];
-    if (!Array.isArray(rawSlices) || rawSlices.length === 0) {
-      throw new Error(`${command} returned an empty or invalid slice plan`);
-    }
-    const slices: ReaderTtsSlice[] = [];
-    let priorEnd = 0;
-    for (let index = 0; index < rawSlices.length; index += 1) {
-      const raw = this.requireObject(rawSlices[index], `${command} slice`);
-      this.assertAllowedKeys(raw, ['index', 'text', 'charStart', 'charEnd', 'paragraphIndex'], `${command} slice`);
-      const decodedIndex = this.requireNonNegativeInteger(raw, 'index', `${command} slice`);
-      const text = this.requireString(raw, 'text', `${command} slice`);
-      const charStart = this.requireNonNegativeInteger(raw, 'charStart', `${command} slice`);
-      const charEnd = this.requireNonNegativeInteger(raw, 'charEnd', `${command} slice`);
-      const paragraphIndex = this.requireNonNegativeInteger(raw, 'paragraphIndex', `${command} slice`);
-      if (decodedIndex !== index || text.trim().length === 0 || charEnd <= charStart ||
-        charEnd > sourceCharCount || (index > 0 && charStart < priorEnd)) {
-        throw new Error(`${command} returned an inconsistent slice plan`);
-      }
-      priorEnd = charEnd;
-      slices.push({ index: decodedIndex, text, charStart, charEnd, paragraphIndex });
-    }
-    return { chapter, strategy, slices, sourceCharCount };
-  }
-
-  private decodeChapterSnapshot(data: ReaderTtsJsonObject, chapter: ReaderTtsChapterRef, method: string): ReaderTtsQueueSnapshot {
-    const snapshot = this.decodeSnapshot(data['snapshot'], method);
-    this.assertSameChapter(snapshot.chapter, chapter, method);
-    return snapshot;
-  }
-
-  private decodeSnapshot(value: unknown, command: string): ReaderTtsQueueSnapshot {
-    const snapshot = this.requireObject(value, `${command} snapshot`);
-    this.assertAllowedKeys(
-      snapshot,
-      [
-        'state', 'currentSliceIndex', 'totalSlices', 'completedSlices', 'chapter', 'sliceStatuses',
-        'failurePolicy', 'consecutiveFailures', 'failureLimit', 'drainBehavior', 'restartPolicy',
-      ],
-      `${command} snapshot`,
-    );
-    const state = snapshot['state'];
-    if (state !== 'idle' && state !== 'playing' && state !== 'paused' && state !== 'completed' && state !== 'stopped') {
-      throw new Error(`${command} returned invalid queue state`);
-    }
-    const totalSlices = this.requireNonNegativeInteger(snapshot, 'totalSlices', `${command} snapshot`);
-    const completedSlices = this.requireNonNegativeInteger(snapshot, 'completedSlices', `${command} snapshot`);
-    if (completedSlices > totalSlices) {
-      throw new Error(`${command} returned completedSlices above totalSlices`);
-    }
-    const rawCurrent = snapshot['currentSliceIndex'];
-    let currentSliceIndex: number | undefined = undefined;
-    if (rawCurrent !== undefined && rawCurrent !== null) {
-      if (!Number.isSafeInteger(rawCurrent) || (rawCurrent as number) < 0 || (rawCurrent as number) >= totalSlices) {
-        throw new Error(`${command} returned invalid currentSliceIndex`);
-      }
-      currentSliceIndex = rawCurrent as number;
-    }
-    const rawStatuses = snapshot['sliceStatuses'];
-    const sliceStatuses: ReaderTtsSliceStatus[] = [];
-    if (rawStatuses !== undefined) {
-      if (!Array.isArray(rawStatuses) || (rawStatuses.length !== 0 && rawStatuses.length !== totalSlices)) {
-        throw new Error(`${command} returned invalid sliceStatuses length`);
-      }
-      for (const rawStatus of rawStatuses) {
-        if (rawStatus !== 'pending' && rawStatus !== 'speaking' && rawStatus !== 'done' &&
-          rawStatus !== 'skipped' && rawStatus !== 'failed') {
-          throw new Error(`${command} returned invalid slice status`);
-        }
-        sliceStatuses.push(rawStatus);
-      }
-    }
-    const failurePolicy = snapshot['failurePolicy'];
-    const drainBehavior = snapshot['drainBehavior'];
-    const restartPolicy = snapshot['restartPolicy'];
-    if ((failurePolicy !== 'skip' && failurePolicy !== 'stop') ||
-      (drainBehavior !== 'stop-on-boundary' && drainBehavior !== 'advance-to-next') ||
-      restartPolicy !== 'reset-on-core-restart') {
-      throw new Error(`${command} returned invalid queue policy`);
-    }
-    const consecutiveFailures = this.requireNonNegativeInteger(
-      snapshot,
-      'consecutiveFailures',
-      `${command} snapshot`,
-    );
-    const failureLimit = this.requireNonNegativeInteger(snapshot, 'failureLimit', `${command} snapshot`);
-    if (failureLimit === 0) throw new Error(`${command} returned zero failureLimit`);
-    const decoded: ReaderTtsQueueSnapshot = {
-      state,
-      totalSlices,
-      completedSlices,
-      chapter: this.decodeChapter(snapshot['chapter'], `${command} snapshot.chapter`),
-      sliceStatuses,
-      failurePolicy,
-      consecutiveFailures,
-      failureLimit,
-      drainBehavior,
-      restartPolicy,
-    };
-    if (currentSliceIndex !== undefined) {
-      decoded.currentSliceIndex = currentSliceIndex;
-    }
-    return decoded;
-  }
-
-  private decodeTransition(value: unknown): ReaderTtsChapterTransition {
-    const transition = this.requireObject(value, 'tts.chapter.plan transition');
-    this.assertAllowedKeys(transition, ['current', 'next', 'drainBehavior'], 'tts.chapter.plan transition');
-    const drainBehavior = transition['drainBehavior'];
-    if (drainBehavior !== 'stop-on-boundary' && drainBehavior !== 'advance-to-next') {
-      throw new Error('tts.chapter.plan returned invalid drainBehavior');
-    }
-    const decoded: ReaderTtsChapterTransition = {
-      current: this.decodeChapter(transition['current'], 'tts.chapter.plan current'),
-      drainBehavior,
-    };
-    if (transition['next'] !== undefined && transition['next'] !== null) {
-      decoded.next = this.decodeChapter(transition['next'], 'tts.chapter.plan next');
-    }
-    return decoded;
-  }
-
-  private decodeChapter(value: unknown, label: string): ReaderTtsChapterRef {
-    const chapter = this.requireObject(value, label);
-    this.assertAllowedKeys(chapter, ['sourceId', 'bookId', 'chapterIndex', 'chapterTitle', 'chapterUrl'], label);
-    const decoded: ReaderTtsChapterRef = {
-      sourceId: this.requireNonBlankString(chapter, 'sourceId', label),
-      bookId: this.requireNonBlankString(chapter, 'bookId', label),
-      chapterIndex: this.requireNonNegativeInteger(chapter, 'chapterIndex', label),
-    };
-    const chapterTitle = this.optionalString(chapter, 'chapterTitle', label);
-    const chapterUrl = this.optionalString(chapter, 'chapterUrl', label);
-    if (chapterTitle !== undefined) decoded.chapterTitle = chapterTitle;
-    if (chapterUrl !== undefined) decoded.chapterUrl = chapterUrl;
-    return decoded;
-  }
-
-  private encodeChapter(chapter: ReaderTtsChapterRef, label: string): ReaderTtsChapterRef {
-    const local = this.requireObject(chapter, label);
-    this.assertAllowedKeys(local,
-      ['sourceId', 'bookId', 'chapterIndex', 'chapterTitle', 'chapterUrl', 'bodyVersion', 'processingVersion'], label);
-    this.optionalString(local, 'bodyVersion', label);
-    this.optionalString(local, 'processingVersion', label);
-    // Do not mutate the caller's ref: correlated completion callbacks need its
-    // versions to prevent old audio from committing a newer body's position.
-    return this.decodeChapter({
-      sourceId: chapter.sourceId,
-      bookId: chapter.bookId,
-      chapterIndex: chapter.chapterIndex,
-      chapterTitle: chapter.chapterTitle,
-      chapterUrl: chapter.chapterUrl,
-    }, label);
-  }
-
-  private assertSameChapter(
-    actual: ReaderTtsChapterRef,
-    expected: ReaderTtsChapterRef,
-    command: string,
-  ): void {
-    if (actual.sourceId !== expected.sourceId || actual.bookId !== expected.bookId ||
-      actual.chapterIndex !== expected.chapterIndex) {
-      throw new Error(`${command} returned a mismatched chapter identity`);
-    }
-  }
-
-  private decodeConfig(value: unknown, command: string): ReaderTtsConfig {
-    const config = this.requireObject(value, `${command} config`);
-    this.assertAllowedKeys(config, ['configId', 'engine', 'rate', 'ratePercent', 'pitch', 'followSys'], `${command} config`);
-    const decoded: ReaderTtsConfig = {
-      rate: this.requireSafeInteger(config, 'rate', `${command} config`),
-      pitch: this.requireSafeInteger(config, 'pitch', `${command} config`),
-      followSys: this.requireBoolean(config, 'followSys', `${command} config`),
-    };
-    if (config['ratePercent'] !== undefined && config['ratePercent'] !== null) {
-      decoded.ratePercent = this.requireSafeInteger(config, 'ratePercent', `${command} config`);
-      this.assertRatePercent(decoded.ratePercent);
-    }
-    if (config['configId'] !== undefined && config['configId'] !== null) {
-      decoded.configId = this.requireSafeInteger(config, 'configId', `${command} config`);
-    }
-    const engine = this.optionalString(config, 'engine', `${command} config`);
-    if (engine !== undefined) decoded.engine = engine;
-    return decoded;
-  }
-
-  private assertRatePercent(value: number): void {
-    if (!Number.isSafeInteger(value) || value < 50 || value > 200 || value % 5 !== 0)
-      throw new Error('朗读语速必须在0.5–2.0倍之间，步长0.05');
-  }
-
-  private assertConfigUpdate(update: ReaderTtsConfigUpdate): void {
-    if (update.ratePercent !== undefined) this.assertRatePercent(update.ratePercent);
-    if (!Number.isSafeInteger(update.rate) || !Number.isSafeInteger(update.pitch) ||
-      typeof update.followSys !== 'boolean') {
-      throw new Error('tts.config.put requires integer rate/pitch and boolean followSys');
-    }
-    if (update.engine !== undefined && typeof update.engine !== 'string') {
-      throw new Error('tts.config.put engine must be a string when provided');
-    }
-  }
-
-  private assertStrategy(value: unknown): asserts value is ReaderTtsSlicingStrategy {
-    if (value !== 'paragraph' && value !== 'sentence' && value !== 'paragraph-then-sentence' && value !== 'line-break') {
-      throw new Error('Reader TTS received an invalid slicing strategy');
-    }
-  }
-
-  private requireObject(value: unknown, label: string): ReaderTtsJsonObject {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-      throw new Error(`${label} must be an object`);
-    }
-    return value as ReaderTtsJsonObject;
-  }
-
-  private assertAllowedKeys(value: ReaderTtsJsonObject, keys: string[], label: string): void {
-    const actualKeys = Object.keys(value);
-    for (const key of actualKeys) {
-      if (keys.indexOf(key) < 0) {
-        throw new Error(`${label} returned unexpected field ${key}`);
-      }
-    }
-  }
-
-  private requireString(value: ReaderTtsJsonObject, key: string, label: string): string {
-    const candidate = value[key];
-    if (typeof candidate !== 'string') {
-      throw new Error(`${label} returned invalid ${key}`);
-    }
-    return candidate;
-  }
-
-  private requireNonBlankString(value: ReaderTtsJsonObject, key: string, label: string): string {
-    const candidate = this.requireString(value, key, label);
-    if (candidate.trim().length === 0) {
-      throw new Error(`${label} returned blank ${key}`);
-    }
-    return candidate;
-  }
-
-  private optionalString(value: ReaderTtsJsonObject, key: string, label: string): string | undefined {
-    const candidate = value[key];
-    if (candidate === undefined || candidate === null) return undefined;
-    if (typeof candidate !== 'string') {
-      throw new Error(`${label} returned invalid ${key}`);
-    }
-    return candidate;
-  }
-
-  private requireBoolean(value: ReaderTtsJsonObject, key: string, label: string): boolean {
-    const candidate = value[key];
-    if (typeof candidate !== 'boolean') {
-      throw new Error(`${label} returned invalid ${key}`);
-    }
-    return candidate;
-  }
-
-  private requireSafeInteger(value: ReaderTtsJsonObject, key: string, label: string): number {
-    const candidate = value[key];
-    if (!Number.isSafeInteger(candidate)) {
-      throw new Error(`${label} returned invalid ${key}`);
-    }
-    return candidate as number;
-  }
-
-  private requireNonNegativeInteger(value: ReaderTtsJsonObject, key: string, label: string): number {
-    const candidate = this.requireSafeInteger(value, key, label);
-    if (candidate < 0) {
-      throw new Error(`${label} returned negative ${key}`);
-    }
-    return candidate;
-  }
-
-  private assertNonNegativeInteger(value: number, label: string): void {
-    if (!Number.isSafeInteger(value) || value < 0) {
-      throw new Error(`${label} must be a non-negative safe integer`);
-    }
+    return result;
   }
 }

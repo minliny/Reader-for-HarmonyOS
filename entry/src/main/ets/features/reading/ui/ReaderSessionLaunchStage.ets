@@ -80,14 +80,9 @@ function ReaderSessionLaunchSharpSource($$: ReaderSessionLaunchSharpSourceInput)
         sourceMinimumKey: $$.source.minimum?.key ?? '',
         sourceMinimumMetricsRevision: $$.source.minimum?.metricsRevision ?? -1,
         sourceOnly: $$.source.kind === 'quickTts' ? 'quick' : 'full',
-        frozenWaveformSample: $$.source.waveform, reduceMotion: $$.reduceMotion,
+        reduceMotion: $$.reduceMotion,
         form: $$.source.kind === 'quickTts' ? 'quick' : 'full',
-        motionProgress: $$.source.motionProgress, availableWidth: $$.source.width,
-        availableHeight: $$.source.height, fullViewportHeight: $$.source.fullHeight,
-        interactionEnabled: false, state: $$.speech.state, timerMode: $$.speech.timerMode,
-        timerMinutes: $$.speech.timerMinutes, timerSeconds: $$.speech.timerSeconds,
-        engine: $$.speech.engine, language: $$.speech.language, person: $$.speech.person,
-        voiceOptions: $$.speech.voiceOptions, followHighlight: $$.speech.followHighlight,
+        interactionEnabled: false, frozenState: $$.speech.state,
       });
     }
   }

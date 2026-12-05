@@ -7,8 +7,6 @@ import { ReaderPageSettlementTimeline } from '../../entry/src/main/ets/features/
 import { buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch }
   from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
 import { readerSessionCapsuleColor } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionCapsuleModel.ts';
-import { READER_TTS_WAVEFORM_BAR_COUNT, ReaderTtsWaveformMotion }
-  from '../../entry/src/main/ets/features/reading/ui/ReaderTtsWaveformModel.ts';
 import {
   createReaderTransientToastState,
   invokeReaderTransientAction,
@@ -310,26 +308,6 @@ test('control expansion moves the brightness rail offscreen and hides it in full
   assert.equal(hidden.dock.opacity, 0);
 });
 
-test('the TTS waveform settles under reduced motion and after its stop tail', () => {
-  const motion = new ReaderTtsWaveformMotion({ ease: linear, easeInOut: linear });
-  motion.setPlaying(true, 0);
-  const start = motion.sample(0);
-  assert.equal(start.heights.length, READER_TTS_WAVEFORM_BAR_COUNT);
-  assert.equal(start.scales.length, READER_TTS_WAVEFORM_BAR_COUNT);
-  assert.equal(start.opacities.length, READER_TTS_WAVEFORM_BAR_COUNT);
-  assert.equal(start.scales[0], 0.4);
-  const reduced = motion.sample(1500, true);
-  assert.equal(reduced.colorProgress, 1);
-  assert.equal(reduced.scales.every((value) => value === 1), true);
-  assert.equal(reduced.heights.every((value) => Number.isFinite(value)), true);
-
-  const tail = new ReaderTtsWaveformMotion({ ease: linear, easeInOut: linear });
-  tail.setPlaying(true, 0);
-  tail.setPlaying(false, 100);
-  assert.equal(tail.active(300), true);
-  assert.equal(tail.active(500), false);
-  assert.equal(tail.sample(500).scales.every((value) => value === 1), true);
-});
 
 test('transient feedback uses the brief duration by default and keeps its dedupe window', () => {
   assert.equal(READER_FEEDBACK_BRIEF_MS, 2000);

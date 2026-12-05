@@ -1,4 +1,3 @@
-import { drawing } from '@kit.ArkGraphics2D';
 import {
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
@@ -10,27 +9,16 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerIslandControlPaint, type ReaderIslandControlTone } from '../../../ui/foundation/ReaderIslandControlPaint';
 import { defaultNavigationPreferences, isReaderFrostedInnerSurfaceActive } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { readerIslandPlaybackLayout, READER_PLAYBACK_TARGET_VP, READER_ISLAND_TRANSPORT_ICON_VP,
-  READER_ISLAND_TRANSPORT_LABEL_GAP, READER_ISLAND_ACTION_INSET, type ReaderIslandPlaybackLayout
-} from './ReaderPlaybackLayout';
+import { READER_PLAYBACK_TARGET_VP, READER_ISLAND_ACTION_INSET } from './ReaderPlaybackLayout';
 import { ReaderTextStyle, TYPE_READER_APPEARANCE_RETAINED_STEP_BUTTON_VALUE,
-  TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE, TYPE_READER_PANEL_LABEL,
+  TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE,
   TYPE_APP_ROW_DETAIL } from '../../../ui/foundation/ReaderTypography';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 
-type ReaderIslandActionKind = 'step' | 'transport' | 'font';
+type ReaderIslandActionKind = 'step' | 'font';
 
 const ISLAND_PAINT_VP = 32;
 const ISLAND_CONTROL_RADIUS_VP = 8;
-
-export function readerIslandTransportLayout(cardWidth: number, fontScale: number,
-  labelLength: number): ReaderIslandPlaybackLayout {
-  const action = TYPE_READER_APPEARANCE_RETAINED_STEPPER_ROW_VALUE;
-  return readerIslandPlaybackLayout(cardWidth, fontScale, labelLength, {
-    actionSize: action.fontSizeFp, actionLineHeight: action.lineHeightFp ?? action.fontSizeFp,
-    statusLineHeight: TYPE_READER_PANEL_LABEL.lineHeightFp ?? TYPE_READER_PANEL_LABEL.fontSizeFp,
-  });
-}
 
 /** Keep the border available in native resting, pressed, and disabled states. */
 export class ReaderIslandControlFrame implements AttributeModifier<CommonAttribute> {
@@ -72,7 +60,7 @@ export class ReaderIslandControlFrame implements AttributeModifier<CommonAttribu
   }
 }
 
-/** Preserve one native target while painting a compact icon, font sample, or stepper. */
+/** Preserve one native target for a font sample or stepper. */
 @Component
 export struct ReaderIslandAction {
   @Prop scheme: string = 'day';
@@ -81,7 +69,6 @@ export struct ReaderIslandAction {
   @Prop label: string = '';
   @Prop accessibleLabel: string = '';
   @Prop nativeId: string = '';
-  @Prop icon: Resource | undefined = undefined;
   @Prop previewFamily: string | undefined = undefined;
   @Prop chosen: boolean = false;
   @Prop @Watch('resetIslandPress') actionReady: boolean = true;
@@ -100,11 +87,7 @@ export struct ReaderIslandAction {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Row({ space: READER_ISLAND_TRANSPORT_LABEL_GAP }) {
-        if (this.icon !== undefined) {
-          Image(this.icon).width(READER_ISLAND_TRANSPORT_ICON_VP).height(READER_ISLAND_TRANSPORT_ICON_VP)
-            .supportSvg2(true).colorFilter(this.iconTint()).flexShrink(0).accessibilityLevel('no');
-        }
+      Row() {
         Text(this.label)
           .fontFamily(this.previewFamily ?? this.labelStyle().fontFamily)
           .fontSize(this.labelStyle().fontSizeFp)
@@ -140,12 +123,6 @@ export struct ReaderIslandAction {
 
   private ink(): string {
     return readerAppColor(readerIslandControlPaint(this.visualAvailable, this.tone).ink, this.scheme);
-  }
-
-  private iconTint(): drawing.ColorFilter {
-    // Blend against the glyph alpha so both filled and stroked SVGs follow the same state ink.
-    return drawing.ColorFilter.createBlendModeColorFilter(Number.parseInt(this.ink().slice(1), 16),
-      drawing.BlendMode.SRC_IN);
   }
 
   private labelStyle(): ReaderTextStyle {

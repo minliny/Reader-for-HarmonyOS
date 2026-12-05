@@ -64,19 +64,6 @@ export type ReaderTtsState = {
   audioStarted?: boolean;
 };
 
-export type ReaderTtsSessionIdentity = {
-  sessionGeneration: number;
-  contentVersion: ReaderTtsContentVersion;
-  chapterKey: string;
-};
-
-export type ReaderTtsUtteranceToken = ReaderTtsSessionIdentity & {
-  utteranceGeneration: number;
-  requestId: string;
-  chapterIndex: number;
-  sliceIndex: number;
-};
-
 export function createReaderTtsState(available: boolean = false): ReaderTtsState {
   return {
     status: available ? 'idle' : 'uninitialized',

@@ -54,7 +54,7 @@ test('ReaderControlMotionFrameCache reuses cached visibility=1 layout frames and
   assert.equal(reducedHidden.dock.translateY, 0);
 });
 
-test('ReaderControlPanel, ReaderTtsWaveform, and ReaderLibrarySearchSurface avoid renderGroup thrashing on resizing or per-frame animated subtrees', () => {
+test('ReaderControlPanel, the playback strip, and ReaderLibrarySearchSurface avoid renderGroup thrashing on resizing or per-frame animated subtrees', () => {
   const controlPanel = readFileSync(
     new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanel.ets', import.meta.url),
     'utf8',
@@ -62,12 +62,12 @@ test('ReaderControlPanel, ReaderTtsWaveform, and ReaderLibrarySearchSurface avoi
   assert.equal(/\.renderGroup\s*\([^)]*(?:visualHeldPointerId|visualTransitionKind\s*!==\s*['"]['"])/.test(controlPanel), false,
     'ReaderControlPanel must not enable renderGroup during drag or morph');
 
-  const waveform = readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderTtsWaveform.ets', import.meta.url),
+  const playback = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderIslandRefinedControls.ets', import.meta.url),
     'utf8',
   );
-  assert.equal(/\.renderGroup\s*\(/.test(waveform), false,
-    'ReaderTtsWaveform must not enable renderGroup while bars animate every frame');
+  assert.equal(/\.renderGroup\s*\(/.test(playback), false,
+    'The shared playback strip must not enable renderGroup while its AutoPage indicator animates');
 
   const searchSurface = readFileSync(
     new URL('../../entry/src/main/ets/features/search/ui/ReaderLibrarySearchSurface.ets', import.meta.url),

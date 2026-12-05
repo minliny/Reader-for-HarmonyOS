@@ -4,8 +4,6 @@ import { buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch }
   from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
 import { READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS, ReaderSessionLaunchController }
   from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchController.ts';
-import { READER_TTS_WAVEFORM_BAR_COUNT, ReaderTtsWaveformMotion, readerTtsWaveformBarHeight, readerTtsWaveformBarWidth }
-  from '../../entry/src/main/ets/features/reading/ui/ReaderTtsWaveformModel.ts';
 
 const linear = (progress: number): number => progress;
 const curves = { flight: linear, expand: linear, easeOut: linear };
@@ -125,21 +123,3 @@ for (const kind of ['quickTts', 'quickAutoPage'] as const) {
     assert.equal(reduced.pauseOpacity, 1);
   });
 }
-
-test('waveform bars fit a 28 × 12vp island slot and larger legacy slots throughout playback', () => {
-  const motion = new ReaderTtsWaveformMotion({ ease: linear, easeInOut: linear });
-  assert.equal(readerTtsWaveformBarHeight(4, 1, 26), 4);
-  assert.ok(readerTtsWaveformBarHeight(22, 1.15, 12) > readerTtsWaveformBarHeight(4, 1, 12));
-  motion.setPlaying(true, 0);
-  for (let ms = 0; ms <= 1500; ms += 5) {
-    if (ms === 1050) motion.setPlaying(false, ms);
-    const sample = motion.sample(ms);
-    for (const [width, height] of [[28, 12], [310, 28], [0, 0], [0.5, 3]]) {
-      assert.ok(readerTtsWaveformBarWidth(width) * READER_TTS_WAVEFORM_BAR_COUNT <= width);
-      for (let index = 0; index < READER_TTS_WAVEFORM_BAR_COUNT; index++) {
-        const bar = readerTtsWaveformBarHeight(sample.heights[index], sample.scales[index], height);
-        assert.ok(bar >= 0 && bar <= height);
-      }
-    }
-  }
-});

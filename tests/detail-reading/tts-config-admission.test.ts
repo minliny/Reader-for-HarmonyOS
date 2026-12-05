@@ -4,6 +4,8 @@ import {
   admitInitialReaderTts, admitReaderTtsRate, ReaderTtsPreparation, type ReaderTtsInitialAdmission, type ReaderTtsRateAdmission,
   type ReaderTtsPreparationIntent, type ReaderTtsWarmupOwner,
 } from '../../entry/src/main/ets/features/reading/application/ReaderTtsConfigAdmission.ts';
+import { ReaderTtsConfigurationHost } from '../../entry/src/main/ets/features/reading/application/ReaderTtsConfigurationHost.ts';
+import type { ReaderHttpTtsConfig } from '../../entry/src/main/ets/common/tts/ReaderHttpTtsTypes.ts';
 import type { ReaderTtsConfig } from '../../entry/src/main/ets/features/reading/application/ReaderTtsGateway.ts';
 import {
   readerTtsCoreRateForMultiplier, readerTtsMultiplierForConfig, readerTtsRatePercentForMultiplier,
@@ -212,4 +214,42 @@ test('configuration retains the original rejection and only the current operatio
   second.reject(new Error('current'));
   await Promise.all([assert.rejects(old, /old/), assert.rejects(current, /current/)]);
   assert.deepEqual(calls, ['current']);
+});
+
+test('HTTP speech keeps the credential and reads back when a durable save loses its acknowledgement', async () => {
+  let saved: ReaderHttpTtsConfig | undefined;
+  let rowWrites = 0;
+  let rowReads = 0;
+  const removed: string[] = [];
+  const config = new ReaderTtsConfigurationHost({
+    http: {
+      put: async (row, dispatched) => {
+        rowWrites++;
+        dispatched?.();
+        saved = row;
+        throw new Error('lost acknowledgement');
+      },
+      get: async () => { rowReads++; return saved; },
+      list: async () => [],
+      delete: async () => { throw new Error('unexpected delete'); },
+    },
+    config: {
+      getConfig: async () => probeConfig,
+      putConfig: async () => { throw new Error('ambiguous HTTP write must not activate an engine'); },
+    },
+    coordinator: { stop: async () => {}, probeAvailability: async () => true },
+    credentials: { create: async () => 'tts-alias', remove: async alias => { removed.push(alias); } },
+    isCurrent: () => true,
+    fallbackConfig: () => probeConfig,
+    publish() {},
+    log() {},
+  });
+  const draft = { id: 41, name: 'HTTP', url: 'https://speech.example.test/api', lastUpdateTime: 7,
+    apiKey: 'private-key', voice: 'reader' };
+  await assert.rejects(config.save(draft), /回执未确认/);
+  assert.match(saved?.readerProfile ?? '', /tts-alias/);
+  assert.doesNotMatch(JSON.stringify(saved), /private-key/);
+  assert.equal(config.snapshot().durable.receipt.fact, 'pendingReconciliation');
+  await assert.rejects(config.save(draft), /请勿重复保存/);
+  assert.deepEqual({ rowWrites, rowReads, removed }, { rowWrites: 1, rowReads: 2, removed: [] });
 });
