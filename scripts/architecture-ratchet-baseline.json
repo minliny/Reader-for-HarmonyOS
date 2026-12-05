@@ -35,15 +35,14 @@
       ]
     },
     "nonComponentUiFiles": {
-      "count": 174
+      "count": 170
     },
     "preferencesFiles": {
-      "count": 13,
+      "count": 12,
       "files": [
         "app/ReaderAppearancePreferences.ts",
         "app/ReaderControlPlacementPreferences.ts",
         "app/ReaderNavigationAppearancePreferences.ts",
-        "app/ReaderRuntimeOwner.ts",
         "app/ReaderSmartGesturePreferences.ts",
         "app/ReaderSystemMigrationPreferences.ts",
         "app/ReaderTtsPrivacyPreferences.ts",
