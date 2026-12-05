@@ -25,7 +25,6 @@ export type ReaderSessionSourceTransfer = 'preparingProxy' | 'retiringSource' | 
 export type ReaderSessionSourceTransferResult = 'waiting' | 'retireSource' | 'present' | 'fallback' | 'stale';
 export const READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS = 240;
 
-export interface ReaderSessionLaunchResource { release: () => void; }
 export interface ReaderSessionLaunchTransaction {
   readonly generation: number;
   readonly identity: ReaderSessionLaunchIdentity;
@@ -62,7 +61,6 @@ function validIdentity(identity: ReaderSessionLaunchIdentity): boolean {
 export class ReaderSessionLaunchController {
   private generation: number = 0;
   private current: ReaderSessionLaunchTransaction | undefined = undefined;
-  private resource: ReaderSessionLaunchResource | undefined = undefined;
   private lastTimeMs: number = 0;
   private presentationStartMs: number = 0;
   private sourceTransferDeadlineMs: number = 0;
@@ -86,7 +84,6 @@ export class ReaderSessionLaunchController {
       previous.geometry.kind === geometry.kind && sameReaderSessionLaunchIdentity(previous.identity, identity)) {
       return previous; // duplicate intent cannot restart the source flight
     }
-    this.releaseResource();
     this.generation += 1;
     this.lastTimeMs = monotonicTimeMs;
     this.sourceTransferDeadlineMs = monotonicTimeMs + READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS;
@@ -137,22 +134,6 @@ export class ReaderSessionLaunchController {
     return 'present';
   }
 
-  /** A snapshot is optional. Late, zero-size or stale snapshots are disposed. */
-  admitPreparedResource(generation: number, identity: ReaderSessionLaunchIdentity,
-    resource: ReaderSessionLaunchResource, pixelWidth: number, pixelHeight: number,
-    pixelBudget: number): boolean {
-    if (!this.isCurrent(generation, identity) || this.current?.sample.sourceNeeded !== true ||
-      !Number.isFinite(pixelWidth) || !Number.isFinite(pixelHeight) || !Number.isFinite(pixelBudget) ||
-      pixelWidth <= 0 || pixelHeight <= 0 || pixelWidth * pixelHeight > pixelBudget) {
-      resource.release();
-      return false;
-    }
-    if (this.resource === resource) return true;
-    this.releaseResource();
-    this.resource = resource;
-    return true;
-  }
-
   setDesiredPlaying(generation: number, desiredPlaying: boolean): boolean {
     const value = this.current;
     if (value === undefined || !this.isCurrent(generation)) return false;
@@ -192,7 +173,6 @@ export class ReaderSessionLaunchController {
     const needsHandoff = reason === 'failure' || reason === 'stopBarrierFailure' || reason === 'openControl' || reason === 'sourceChanged';
     this.current = { ...value, ownership: needsHandoff ? 'handoffPending' : reason === 'stop' ? 'exitPending' : 'released',
       desiredPlaying: reason === 'stop' || reason === 'failure' ? false : value.desiredPlaying, cancelReason: reason };
-    if (!needsHandoff && reason !== 'stop') this.releaseResource();
     return this.current;
   }
 
@@ -208,19 +188,11 @@ export class ReaderSessionLaunchController {
     const value = this.current;
     if (value === undefined || value.generation !== generation || value.ownership !== 'exitPending') return false;
     this.current = { ...value, ownership: 'released' };
-    this.releaseResource();
     return true;
   }
 
   dispose(): void {
     this.generation += 1;
-    this.releaseResource();
     this.current = undefined;
-  }
-
-  private releaseResource(): void {
-    const resource = this.resource;
-    this.resource = undefined;
-    if (resource !== undefined) resource.release();
   }
 }

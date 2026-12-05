@@ -5,16 +5,19 @@ import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfa
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import type { ReaderControlDocumentSnapshot, ReaderControlIntentHandler } from './ReaderControlPanelNativeContract';
-import type { ReaderControlLocation, ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
+import type {
+  ReaderControlDocumentSnapshot,
+  ReaderControlIntentHandler,
+  ReaderControlLocation,
+  ReaderControlTemporaryInputKind,
+} from './ReaderControlState';
 import {
   READER_CONTROL_BRIGHTNESS_MAX, READER_CONTROL_BRIGHTNESS_MIN, READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
   READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, READER_CONTROL_HOME_QUICK_ACTION_HEIGHT,
   READER_CONTROL_HOME_SECTION_GAP, READER_CONTROL_HOME_SHORT_ACTION_HEIGHT, READER_CONTROL_PROGRESS_MAX,
   READER_CONTROL_PROGRESS_MIN, type ReaderControlMotionFrame,
-} from './ReaderControlMotionGeometry';
+} from './ReaderControlLayout';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
-import type { ReaderControlHomeFormProfile, ReaderControlMeasuredProfile } from './ReaderControlMinimumMeasurement';
 import {
   createReaderControlProgressSliderState, effectiveReaderControlProgressPercent, reduceReaderControlProgressSlider,
   type ReaderControlProgressSliderState, type ReaderControlSliderMode,
@@ -30,7 +33,6 @@ interface ReaderQuickHomeBrightness {
 interface ReaderQuickHomeGeometry {
   readonly layout: () => ReaderControlLayoutSnapshot;
   readonly frame: () => ReaderControlMotionFrame;
-  readonly profile: () => ReaderControlMeasuredProfile | undefined;
   readonly scheme: () => string;
   readonly reducedMotion: () => boolean;
   readonly fontScale: () => number;
@@ -48,8 +50,6 @@ interface ReaderQuickHomeInput {
   readonly lifecycle: () => number;
   readonly runtimeTicket: () => number;
   readonly temporaryLayer: () => ReaderControlTemporaryInputKind;
-  readonly minimumIdentity: () => string;
-  readonly minimumInputReady: () => boolean;
   readonly mounted: () => boolean;
   readonly canUseContent: () => boolean;
   readonly menuVisible: () => boolean;
@@ -271,21 +271,11 @@ export class ReaderControlQuickHomeOwner {
 
   homeMetric(name: 'chapterTitleHeight' | 'chapterRowHeight' | 'progressHeight' | 'percentWidth' |
     'actionLabelHeight' | 'actionHeight' | 'minimumHeight', fallback: number): number {
-    const profile = this.host.geometry.profile();
-    if (profile?.quick === undefined || profile.full === undefined) return fallback;
-    const p = this.host.geometry.frame().progress;
-    const quick = this.homeProfileMetric(profile.quick, name);
-    return quick + (this.homeProfileMetric(profile.full, name) - quick) * p;
-  }
-
-  private homeProfileMetric(profile: ReaderControlHomeFormProfile, name: string): number {
-    if (name === 'chapterTitleHeight') return profile.chapterTitleHeight;
-    if (name === 'chapterRowHeight') return profile.chapterRowHeight;
-    if (name === 'progressHeight') return profile.progressHeight;
-    if (name === 'percentWidth') return profile.percentWidth;
-    if (name === 'actionLabelHeight') return profile.actionLabelHeight;
-    if (name === 'actionHeight') return profile.actionHeight;
-    return profile.minimumHeight;
+    const scale = Math.max(1, this.host.geometry.fontScale());
+    if (name === 'chapterTitleHeight' || name === 'actionLabelHeight' || name === 'percentWidth') {
+      return Math.ceil(fallback * scale);
+    }
+    return fallback;
   }
 }
 

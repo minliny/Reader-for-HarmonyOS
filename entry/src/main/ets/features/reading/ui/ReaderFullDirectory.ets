@@ -50,7 +50,7 @@ export struct ReaderFullDirectory {
   @Prop directoryRecovery: ReadingDirectoryRecovery = EMPTY_READING_DIRECTORY_RECOVERY;
   @Prop catalogContext: 'detail' | 'reader' = 'reader';
   @Prop @Watch('resize') headerTopSafeInset: number = -1;
-  @Prop interactive: boolean = true;
+  @Prop @Watch('onInteractiveChanged') interactive: boolean = true;
   @Prop selectionBusy: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop mangaSearch: boolean = false;
@@ -120,6 +120,7 @@ export struct ReaderFullDirectory {
   }
 
   private reset(): void {
+    this.leaving = false;
     this.rules = false;
     this.rulesOpened = false;
     this.rulesRevision = 0;
@@ -127,6 +128,10 @@ export struct ReaderFullDirectory {
     this.offlineMenu = false;
     this.closeMangaMenu();
     this.tab = 'directory';
+  }
+
+  private onInteractiveChanged(): void {
+    if (this.interactive) this.leaving = false;
   }
 
   private opening(): string { return JSON.stringify([this.mountIdentity, this.sourceId, this.bookId]); }
@@ -327,6 +332,8 @@ export struct ReaderFullDirectory {
       ReaderCatalogContent({ entries: this.entries, tab: this.tab, opening, catalogBusy: this.catalogBusy,
         catalogMessage: this.catalogMessage, manga: this.manga, sourceId: this.sourceId, bookId: this.bookId,
         rowHeight: this.manga ? 58 : 44, bookmarkIdentity: this.bookmarkIdentity,
+        bookmarkLoadFailed: this.directoryRecovery.bookmarksReadbackFailed === true,
+        bookmarkLoadMessage: this.directoryRecovery.bookmarks.message,
         navigationRevision: this.rulesRevision, navigationPortFactory: this.navigationPortFactory,
         prepareLocalTxt: this.catalogContext === 'detail' && this.sourceId === 'local' && isReaderLocalTxtFormat(this.bookKind),
         currentChapterIndex: this.currentChapterIndex, availableWidth: this.geometry.content.frame.width,
@@ -334,6 +341,7 @@ export struct ReaderFullDirectory {
         inputCurrent: (): boolean => this.catalogCurrent(opening), downloadEnabled: this.manga ? this.mangaDownloadEnabled : this.sourceId !== 'local',
         bookmarkWriteEnabled: this.directoryRecovery.bookmarkWriteEnabled === true, bookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
         onRequireCatalog: this.onRetryCatalog,
+        onRetryBookmarks: this.onRetryCatalog,
         onOpenCacheManagement: this.manga && this.mangaDownloadEnabled ? this.onOpenCacheManagement : undefined,
         onReturnDirectory: (): void => { if (this.catalogCurrent(opening)) this.tab = 'directory'; },
         onSelectChapter: this.onSelectChapter, onSelectTarget: this.onSelectNavigationTarget, onSelectBookmark: this.onSelectBookmark,

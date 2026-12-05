@@ -9,14 +9,14 @@ import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_TTS, T
   TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL_SECONDARY, type ReaderTextStyle,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
-import type { ReaderControlActorFrame } from './ReaderControlActorGeometry';
 import {
   readerControlHeaderLayout,
   readerControlHeaderRole, readerControlHeaderTargetFrame, readerControlHeaderTitle,
+  type ReaderControlActorFrame,
   type ReaderControlHeaderLayout, type ReaderControlHeaderPaintProfile, type ReaderControlHeaderRole,
   type ReaderControlMotionFrame,
-} from './ReaderControlMotionGeometry';
-import type { ReaderControlLocation } from './ReaderControlSessionState';
+} from './ReaderControlLayout';
+import type { ReaderControlLocation } from './ReaderControlState';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 
 export interface ReaderControlHeaderRead {

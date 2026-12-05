@@ -8,25 +8,13 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ETS_ROOT = path.join(ROOT, 'entry/src/main/ets');
 const CASES_PATH = path.join(ROOT, 'scripts/lib/vm-journey-cases.mjs');
 
-// Batch 4 (features/reading/) IDs that are not yet bound in ETS UI components.
-// Keep this allowlist explicit and shrink it as Batch 4 lands.
-const TODO_BATCH4_ALLOWLIST = new Set<string>([
-  'reader-control-module-directory',
-  'reader-control-module-autoPage',
-  'reader-auto-speed-slider',
-  'reader-auto-speed-current',
-  'reader-detail-primary-action',
-  'reader-detail-shelf-action:加入书架',
-  'reader-detail-shelf-action:移除书架',
-  'reader-detail-share-book',
-  'reader-detail-share-copy',
-  'reader-detail-share-file',
-]);
+const TODO_BATCH4_ALLOWLIST = new Set<string>([]);
 
 const VERIFIED_DYNAMIC_PREFIXES: readonly string[] = [
   'reader-control-entry-',
   'reader-control-appearance-metric-step-',
   'reader-control-appearance-metric-value-',
+  'reader-detail-shelf-action:',
   'reader-main-tab-',
   'reader-source-batch-row:',
   'reader-source-v9-import-origin-',
@@ -70,8 +58,6 @@ function extractFixedJourneyIds(casesSource: string): string[] {
 function isUiBindingSource(filePath: string): boolean {
   const rel = path.relative(ETS_ROOT, filePath).split(path.sep).join('/');
   return !rel.startsWith('app/diagnostics/') &&
-    rel !== 'features/reading/ui/ReaderControlVerificationMotion.ets' &&
-    rel !== 'features/reading/ui/ReaderControlVerificationSession.ts' &&
     rel !== 'ui/foundation/ReaderTransitionSignals.ets' &&
     rel !== 'pages/AppReadingRouteSurface.ets';
 }
@@ -80,6 +66,9 @@ function loadUiBindingContext(): {
   uiText: string;
   bookshelfScene: string;
   optionGroup: string;
+  localBookDetail: string;
+  localBookDetailModel: string;
+  actionMenuSurface: string;
 } {
   const uiText = collectTsEtsFiles(ETS_ROOT)
     .filter(isUiBindingSource)
@@ -87,12 +76,22 @@ function loadUiBindingContext(): {
     .join('\n');
   const bookshelfScene = fs.readFileSync(path.join(ETS_ROOT, 'features/bookshelf/ui/BookshelfScene.ets'), 'utf8');
   const optionGroup = fs.readFileSync(path.join(ETS_ROOT, 'ui/controls/ReaderOptionGroup.ets'), 'utf8');
-  return { uiText, bookshelfScene, optionGroup };
+  const localBookDetail = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/LocalBookDetail.ets'), 'utf8');
+  const localBookDetailModel = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/LocalBookDetailModel.ets'), 'utf8');
+  const actionMenuSurface = fs.readFileSync(path.join(ETS_ROOT, 'ui/surfaces/ReaderActionMenuSurface.ets'), 'utf8');
+  return { uiText, bookshelfScene, optionGroup, localBookDetail, localBookDetailModel, actionMenuSurface };
 }
 
 function hasUiIdBinding(
   id: string,
-  ctx: { uiText: string; bookshelfScene: string; optionGroup: string },
+  ctx: {
+    uiText: string;
+    bookshelfScene: string;
+    optionGroup: string;
+    localBookDetail: string;
+    localBookDetailModel: string;
+    actionMenuSurface: string;
+  },
 ): boolean {
   // ReaderOptionGroup builds `${this.idPrefix}-${choice.id}`, so callers must omit any trailing '-'.
   if (id === 'reader-bookshelf-view-cover' || id === 'reader-bookshelf-view-list') {
@@ -106,6 +105,12 @@ function hasUiIdBinding(
     return new RegExp(`id:\\s*'${escapeRegExp(choice)}'`).test(ctx.bookshelfScene) &&
       /idPrefix:\s*`reader-bookshelf-filter-\$\{axis\}`/.test(ctx.bookshelfScene) &&
       ctx.optionGroup.includes('`${this.idPrefix}-${choice.id}`');
+  }
+  if (id === 'reader-detail-share-book' || id === 'reader-detail-share-copy' || id === 'reader-detail-share-file') {
+    const actionId = id.slice('reader-detail-'.length);
+    return ctx.localBookDetail.includes("actionIdPrefix: 'reader-detail-'") &&
+      new RegExp(`new ReaderMenuActionView\\('${escapeRegExp(actionId)}'`).test(ctx.localBookDetailModel) &&
+      ctx.actionMenuSurface.includes('this.actionIdPrefix + id');
   }
 
   if (new RegExp(`['"\`]${escapeRegExp(id)}['"\`]`).test(ctx.uiText)) {

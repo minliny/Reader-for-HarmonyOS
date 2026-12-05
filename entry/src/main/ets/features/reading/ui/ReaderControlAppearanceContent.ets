@@ -8,15 +8,33 @@ import {
   type ReaderAppearanceMetric, type ReaderAppearanceSnapshot, type ReaderAppearanceStepDirection, type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import { readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
-import {
-  readerControlAppearanceMetricLabel, readerControlAppearanceMetricValue, readerControlAppearanceMinimumFacts,
-  readerControlAppearanceThemeSummary, readerControlSettingsOptionLabel,
-  type ReaderControlModuleFacts, type ReaderControlPreparedModuleProfile,
-} from './ReaderControlMinimumMeasurement';
-import type { ReaderControlFontOrderPresentation } from './ReaderControlPresentationCoordinator';
+import type { ReaderControlFontOrderPresentation } from './ReaderControlState';
+import { readerControlSettingsOptionLabel } from './ReaderControlTtsFormatting';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
 
-export type { ReaderControlFontOrderPresentation } from './ReaderControlPresentationCoordinator';
+export type { ReaderControlFontOrderPresentation } from './ReaderControlState';
+
+function metricLabel(metric: ReaderAppearanceMetric): string {
+  if (metric === 'fontSize') return '字号';
+  if (metric === 'lineHeightMultiplier') return '行距';
+  if (metric === 'paragraphSpacing') return '段距';
+  if (metric === 'letterSpacing') return '字距';
+  return '页边距';
+}
+
+function metricValueText(snapshot: ReaderAppearanceSnapshot, metric: ReaderAppearanceMetric): string {
+  if (metric === 'fontSize') return `${snapshot.fontSizeSp}`;
+  if (metric === 'lineHeightMultiplier') return snapshot.lineHeightMultiplier.toFixed(1);
+  if (metric === 'paragraphSpacing') return `${snapshot.paragraphSpacingSp}`;
+  if (metric === 'letterSpacing') return snapshot.letterSpacingSp.toFixed(1);
+  return `${snapshot.pageMarginOffset ?? 0}`;
+}
+
+function themeSummaryText(snapshot: ReaderAppearanceSnapshot): string {
+  const day = READER_THEME_DEFINITIONS.find((item: ReaderThemeDefinition): boolean => item.id === snapshot.dayTheme)?.displayName ?? snapshot.dayTheme;
+  const night = READER_THEME_DEFINITIONS.find((item: ReaderThemeDefinition): boolean => item.id === snapshot.nightTheme)?.displayName ?? snapshot.nightTheme;
+  return `日间 ${day} · 夜间 ${night}`;
+}
 
 const METRICS: ReaderAppearanceMetric[] = ['fontSize', 'lineHeightMultiplier', 'paragraphSpacing', 'letterSpacing', 'pageMarginOffset'];
 const INDENTS: ReaderAppearanceIndent[] = ['none', 'single', 'firstLine'];
@@ -30,16 +48,12 @@ export struct ReaderControlAppearanceContent {
   @Prop availableHeight: number = 190;
   @Prop expandedLayout: boolean = false;
   @Prop interactionEnabled: boolean = true;
-  @Prop @Watch('publishMinimum') minimumIdentity: string = '';
-  @Prop preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
-  @Prop preparedMinimumRequired: boolean = false;
-  @Prop @Watch('publishMinimum') snapshot: ReaderAppearanceSnapshot = createDefaultReaderAppearanceSnapshot();
-  @Prop @Watch('publishMinimum') chineseConversionMode: ReaderChineseConversionMode = 'none';
+  @Prop snapshot: ReaderAppearanceSnapshot = createDefaultReaderAppearanceSnapshot();
+  @Prop chineseConversionMode: ReaderChineseConversionMode = 'none';
   @Prop chineseConversionIdentity: string = '';
   @Prop pageTurnStyle: ReaderPageTurnStyle = 'slide';
   @Prop pageTurnSimulationAvailable: boolean = true;
   inputCurrent?: () => boolean;
-  onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts) => void = (_identity: string, _facts: ReaderControlModuleFacts): void => {};
   onThemeChange: (theme: ReaderAppearanceTheme) => void = (_theme: ReaderAppearanceTheme): void => {};
   onSetDayTheme: (theme: ReaderAppearanceTheme) => void = (_theme: ReaderAppearanceTheme): void => {};
   onSetNightTheme: (theme: ReaderAppearanceTheme) => void = (_theme: ReaderAppearanceTheme): void => {};
@@ -65,7 +79,6 @@ export struct ReaderControlAppearanceContent {
   aboutToAppear(): void {
     registerReaderFonts(this.getUIContext().getFont());
     this.mounted = true;
-    this.publishMinimum();
   }
 
   aboutToDisappear(): void {
@@ -73,13 +86,6 @@ export struct ReaderControlAppearanceContent {
     this.fontRequest?.retire();
     this.fontRequest = undefined;
     if (this.reorderPending || this.draggingFont !== undefined) this.onFontReorderActivityChange(false);
-  }
-
-  private publishMinimum(): void {
-    if (!this.mounted) return;
-    if (this.minimumIdentity.length === 0) return;
-    const appearance = readerControlAppearanceMinimumFacts({ snapshot: this.snapshot, chineseConversionMode: this.chineseConversionMode });
-    this.onMinimumFactsChanged(this.minimumIdentity, { module: 'appearance', appearance });
   }
 
   private actionable(): boolean { return this.interactionEnabled && (this.inputCurrent?.() ?? true); }
@@ -102,8 +108,7 @@ export struct ReaderControlAppearanceContent {
   }
 
   private metricValue(metric: ReaderAppearanceMetric): string {
-    return metric === 'pageMarginOffset' ? `${this.snapshot.pageMarginOffset ?? 0}` :
-      readerControlAppearanceMetricValue(this.snapshot, metric);
+    return metricValueText(this.snapshot, metric);
   }
 
   private fontFamily(font: ReaderAppearanceFontSlot, _revision: number): string {
@@ -201,10 +206,11 @@ export struct ReaderControlAppearanceContent {
     this.Label('排版')
     ForEach(METRICS, (metric: ReaderAppearanceMetric): void => {
       Row({ space: 4 }) {
-        Text(metric === 'pageMarginOffset' ? '页边距' : readerControlAppearanceMetricLabel(metric)).fontSize(14).layoutWeight(1)
+        Text(metricLabel(metric)).fontSize(14).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1)
         this.Choice('−', false, readerAppearanceCanStep(this.snapshot, metric, -1), (): void => this.onMetricStep(metric, -1),
           'reader-control-appearance-metric-step-' + metric + '-minus')
-        Text(this.metricValue(metric)).id('reader-control-appearance-metric-value-' + metric).fontSize(13).width(50).textAlign(TextAlign.Center)
+        Text(this.metricValue(metric)).id('reader-control-appearance-metric-value-' + metric).fontSize(13)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).width(50).textAlign(TextAlign.Center)
         this.Choice('+', false, readerAppearanceCanStep(this.snapshot, metric, 1), (): void => this.onMetricStep(metric, 1),
           'reader-control-appearance-metric-step-' + metric + '-plus')
       }.width('100%')
@@ -242,7 +248,7 @@ export struct ReaderControlAppearanceContent {
           ForEach(READER_THEME_DEFINITIONS, (theme: ReaderThemeDefinition): void => { this.Paper(theme) },
             (theme: ReaderThemeDefinition): string => theme.id)
         }
-        Text(readerControlAppearanceThemeSummary(this.snapshot)).fontSize(13).width('100%')
+        Text(themeSummaryText(this.snapshot)).fontSize(13).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
         Row({ space: 5 }) {
           this.Choice('设为日间主题', this.snapshot.dayTheme === this.snapshot.activeTheme, true,
             (): void => this.onSetDayTheme(this.snapshot.activeTheme))

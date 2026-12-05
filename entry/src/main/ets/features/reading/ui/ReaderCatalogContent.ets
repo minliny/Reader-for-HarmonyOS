@@ -113,7 +113,7 @@ export struct ReaderCatalogContent {
     this.positioned = false;
     this.pointerMoved = false;
     this.navigationActive = false;
-    this.updateRows();
+    this.updateRows(this.query, this.ascending, false, true);
   }
 
   private onRowsChanged(): void { this.updateRows(); }
@@ -124,38 +124,57 @@ export struct ReaderCatalogContent {
   private editorAllowed(): boolean { return this.active && (this.editorCurrent?.() ?? this.current()); }
   private focusId(): string { return 'reader-directory-filter:' + this.opening; }
 
-  private updateRows(query: string = this.query, ascending: boolean = this.ascending, scrollTop: boolean = false): void {
+  private applyProjectedRows(query: string, ascending: boolean, scrollTop: boolean,
+    revision: number, identity: string, tab: string): void {
+    if (!this.active || revision !== this.rowRevision || tab !== this.tab || identity !== this.opening) return;
+    this.visibleIdentity = identity;
+    const publication = this.publication();
+    const dataRevision = this.ownerPublication === undefined ? publication.publish(this.entries) : this.ownerRevision;
+    this.directoryEntriesRevision = dataRevision;
+    const entries = publication.entriesAt(dataRevision);
+    if (tab !== 'bookmarks') this.projectChapters(entries, query, ascending);
+    else {
+      const marks = projectReaderBookmarkRows(entries, query, this.bookmarkIdentity);
+      const ordinals = readerDirectoryEntryRanks(entries);
+      this.bookmarkTarget = readerControlNearestBookmarkRow(marks.map((mark: ReaderBookmarkRowModel): ReaderControlBookmarkPosition => ({
+        chapterOrdinal: ordinals.get(mark.chapterIndex) ?? -1, chapterOffset: mark.chapterOffset,
+      })), ordinals.get(this.currentChapterIndex) ?? -1) ?? -1;
+      this.bookmarksById.clear();
+      for (const mark of marks) this.bookmarksById.set(mark.bookmarkId, mark);
+      this.bookmarkRows.replaceRows(marks);
+      this.bookmarkCount = marks.length;
+      this.bookmarkLoading = readerBookmarkLoadState(entries) === 'loading';
+    }
+    if (scrollTop && this.layoutReady) {
+      try {
+        (tab === 'bookmarks' ? this.bookmarks : this.chapters).scrollEdge(Edge.Top);
+      } catch (_error) {
+        // Scroller may be detached during tab transition.
+      }
+    } else if (this.deferredEdge !== undefined && this.catalogComplete && tab === 'directory' && this.layoutReady) {
+      const edge = this.deferredEdge;
+      this.deferredEdge = undefined;
+      try {
+        this.chapters.scrollEdge(edge);
+      } catch (_error) {
+        // Scroller may still be attaching before first layout.
+      }
+    } else this.placeFlatList();
+  }
+
+  private updateRows(query: string = this.query, ascending: boolean = this.ascending,
+    scrollTop: boolean = false, synchronous: boolean = false): void {
     if (!this.active) return;
     const revision = ++this.rowRevision;
     const identity = this.opening;
     const tab = this.tab;
+    if (synchronous) {
+      this.applyProjectedRows(query, ascending, scrollTop, revision, identity, tab);
+      return;
+    }
     // The native list invokes @Watch during its render pass. Publish on the next turn.
     setTimeout((): void => {
-      if (!this.active || revision !== this.rowRevision || tab !== this.tab || identity !== this.opening) return;
-      this.visibleIdentity = identity;
-      const publication = this.publication();
-      const dataRevision = this.ownerPublication === undefined ? publication.publish(this.entries) : this.ownerRevision;
-      this.directoryEntriesRevision = dataRevision;
-      const entries = publication.entriesAt(dataRevision);
-      if (tab !== 'bookmarks') this.projectChapters(entries, query, ascending);
-      else {
-        const marks = projectReaderBookmarkRows(entries, query, this.bookmarkIdentity);
-        const ordinals = readerDirectoryEntryRanks(entries);
-        this.bookmarkTarget = readerControlNearestBookmarkRow(marks.map((mark: ReaderBookmarkRowModel): ReaderControlBookmarkPosition => ({
-          chapterOrdinal: ordinals.get(mark.chapterIndex) ?? -1, chapterOffset: mark.chapterOffset,
-        })), ordinals.get(this.currentChapterIndex) ?? -1) ?? -1;
-        this.bookmarksById.clear();
-        for (const mark of marks) this.bookmarksById.set(mark.bookmarkId, mark);
-        this.bookmarkRows.replaceRows(marks);
-        this.bookmarkCount = marks.length;
-        this.bookmarkLoading = readerBookmarkLoadState(entries) === 'loading';
-      }
-      if (scrollTop) (tab === 'bookmarks' ? this.bookmarks : this.chapters).scrollEdge(Edge.Top);
-      else if (this.deferredEdge !== undefined && this.catalogComplete && tab === 'directory') {
-        const edge = this.deferredEdge;
-        this.deferredEdge = undefined;
-        this.chapters.scrollEdge(edge);
-      } else this.placeFlatList();
+      this.applyProjectedRows(query, ascending, scrollTop, revision, identity, tab);
     }, 0);
   }
 
@@ -212,9 +231,17 @@ export struct ReaderCatalogContent {
       return;
     }
     this.pointerMoved = true;
+    if (!this.layoutReady) {
+      this.deferredEdge = edge;
+      return;
+    }
     const scope = readerDirectoryScopeKey(this.sourceId, this.bookId);
     readerDirectorySignalScrollIntent(scope);
-    this.chapters.scrollEdge(edge);
+    try {
+      this.chapters.scrollEdge(edge);
+    } catch (_error) {
+      // List scroller can detach during rapid tab/sheet transitions.
+    }
     readerDirectorySignalScrollCommand(scope);
   }
 

@@ -208,10 +208,10 @@ export struct LocalBookDetail {
   private actionDock() {
     if (this.detailKindConfirmed()) {
       Row({ space: 12 }) {
-        ReaderButton({ label: this.shelfActionLabel(), scheme: this.appThemeScheme, focusId: 'reader-detail-shelf',
+        ReaderButton({ label: this.shelfActionLabel(), scheme: this.appThemeScheme, focusId: `reader-detail-shelf-action:${this.shelfActionLabel()}`,
           actionEnabled: this.shelfActionAvailable(), isBusy: this.shelfAction().busy,
           onAction: (): void => { if (this.acceptsDetailInput()) this.commitShelfAction(this.admissionIdentity); } });
-        ReaderButton({ label: this.readingActionLabel(), scheme: this.appThemeScheme, focusId: 'reader-detail-read',
+        ReaderButton({ label: this.readingActionLabel(), scheme: this.appThemeScheme, focusId: 'reader-detail-primary-action',
           primary: true, actionEnabled: this.readingEnabledNow(),
           onAction: (): void => { if (this.acceptsDetailInput() && this.readingEnabledNow()) this.onContinue(); } });
       }.width('100%').padding(8).justifyContent(FlexAlign.Center);

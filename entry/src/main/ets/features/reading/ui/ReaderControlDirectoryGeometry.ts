@@ -1,5 +1,5 @@
 import { type ReaderControlActorFrame, readerControlActor, readerControlLerp,
-  readerControlUnit, sampleReaderControlActor } from './ReaderControlActorGeometry.ts';
+  readerControlUnit, sampleReaderControlActor } from './ReaderControlLayout.ts';
 
 export const READER_CONTROL_SEARCH_BORDER = 1;
 export const READER_CONTROL_SEARCH_LEADING_INSET = 10;
@@ -177,30 +177,6 @@ export interface ReaderControlReplaceFrame {
   thumbSize: number;
   back: ReaderControlActorFrame;
   quickFooter: ReaderControlActorFrame;
-}
-
-export interface ReaderControlReplaceHeaderFrame {
-  title: ReaderControlActorFrame;
-  icon: ReaderControlActorFrame;
-  action: ReaderControlActorFrame;
-}
-
-/** Header is a sibling of the viewport, not its child. Stage's header origin
- * is shell-local (13,19); live Header is (14,20). Keep this wrapper opacity 1
- * and unclipped: the persistent Quick title extends below its 30px bounds.
- */
-export function sampleReaderControlReplaceHeader(progress: number,
-  headerWidth: number): ReaderControlReplaceHeaderFrame {
-  const p = readerControlUnit(progress);
-  const actionX = Math.max(0, headerWidth - 41);
-  return {
-    title: sampleReaderControlActor(readerControlActor(66.55, 29.55, 208, 14),
-      readerControlActor(25, 7.5, 84, 17), p),
-    icon: sampleReaderControlActor(readerControlActor(1, 22, 16, 16, 0),
-      readerControlActor(1, 8, 16, 16), p),
-    action: sampleReaderControlActor(readerControlActor(actionX, 17, 40, 26, 0),
-      readerControlActor(actionX, 3, 40, 26), p),
-  };
 }
 
 /** Live 1938:11606 -> Stage viewport-local coordinates. Raw hold/ease is

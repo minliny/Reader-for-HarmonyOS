@@ -3,84 +3,155 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createDefaultReaderSettingsSnapshot } from '../../entry/src/main/ets/common/reading/ReaderSettingsState.ts';
+import { createDefaultReaderAppearanceSnapshot } from '../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts';
+import { createReaderTtsState } from '../../entry/src/main/ets/features/reading/application/ReaderTtsState.ts';
+import { createReaderControlReplaceState } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplaceState.ts';
+import { EMPTY_READING_DIRECTORY_RECOVERY } from '../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts';
+import type { ReaderControlFontOrderPresentation } from '../../entry/src/main/ets/features/reading/ui/ReaderControlAppearanceContent.ets';
 import {
-  defaultReaderControlIntent, readerControlAutoPageTimerEditable, ReaderControlFactDelivery,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelContract.ts';
-import type { ReaderControlPanelFacts, ReaderControlNativeFactDelivery } from
-  '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelNativeContract.ets';
-import { ReaderControlRuntime } from '../../entry/src/main/ets/features/reading/ui/ReaderControlRuntime.ts';
-import { readerControlHostInputEnabled } from '../../entry/src/main/ets/features/reading/ui/ReaderControlHostSession.ts';
+  READER_CONTROL_MOTION_NAVIGATION_BOTTOM,
+  READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
+  READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET,
+  READER_CONTROL_MOTION_NAVIGATION_LEFT,
+  READER_CONTROL_REGULAR_DOCK_HEIGHT,
+  ReaderControlMotionFrameCache,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
+import {
+  ReaderControlFactDelivery,
+  advanceReaderControlSession,
+  backReaderControlPanel,
+  createReaderControlSessionState,
+  defaultReaderControlIntent,
+  dismissReaderControlSession,
+  enterReaderControlModule,
+  openReaderControlMoreSheet,
+  openReaderControlSession,
+  normalizeTtsRatePreview,
+  parseReaderReplaceDraftInt,
+  readerControlAutoPageTimerEditable,
+  readerControlHostInputEnabled,
+  sampleReaderControlSession,
+  shouldClearTtsRatePreview,
+  type ReaderControlNativeFactDelivery,
+  type ReaderControlPanelFacts,
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlState.ts';
 import { createDefaultReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import {
-  advanceReaderControlSession, createReaderControlSessionState, dismissReaderControlSession,
-  enterReaderControlModule, openReaderControlSession, sampleReaderControlSession,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlSessionState.ts';
-import {
-  READER_CONTROL_REGULAR_DOCK_HEIGHT, READER_CONTROL_MOTION_NAVIGATION_BOTTOM,
-  READER_CONTROL_MOTION_NAVIGATION_HEIGHT, READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET,
-  READER_CONTROL_MOTION_NAVIGATION_LEFT, ReaderControlMotionFrameCache,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
-import {
-  buildReaderSessionLaunchGeometry, sampleReaderSessionLaunch,
+  buildReaderSessionLaunchGeometry,
+  sampleReaderSessionLaunch,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
-import { createDefaultReaderAppearanceSnapshot } from
-  '../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts';
-import { createDefaultReaderSettingsSnapshot } from
-  '../../entry/src/main/ets/common/reading/ReaderSettingsState.ts';
-import { createReaderTtsState } from '../../entry/src/main/ets/features/reading/application/ReaderTtsState.ts';
-import type { ReaderControlFontOrderPresentation } from
-  '../../entry/src/main/ets/features/reading/ui/ReaderControlAppearanceContent.ets';
-import { createReaderControlReplaceState } from
-  '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplaceState.ts';
-import { EMPTY_READING_DIRECTORY_RECOVERY } from
-  '../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts';
 
 function closedFacts(): ReaderControlPanelFacts {
   const tts = createReaderTtsState(false);
   return {
     geometry: {
-      directSheet: true, fixedIsland: true, allowsTextSelection: true, fontScale: 1,
-      theme: { ink: '#222222', muted: '#505050', primary: '#000000', panel: '#FFFFFF',
-        panelSoft: '#F3F3F3', line: '#DADADA', lineStrong: '#AAAAAA' },
-      layout: createDefaultReaderControlLayout(), reduceMotion: false, verification: undefined,
-      inputEnabled: false, obscured: false, openRevision: 1,
-      minimum: { receipt: undefined, preparedRequired: true, identity: 'before', committedIdentity: 'before',
-        requestLocation: undefined, ownerKey: 'book', environmentKey: 'compact', key: 'before|min', ready: true,
-        metricsRevision: 1 },
+      directSheet: true,
+      fixedIsland: true,
+      allowsTextSelection: true,
+      fontScale: 1,
+      theme: {
+        ink: '#222222',
+        muted: '#505050',
+        primary: '#000000',
+        panel: '#FFFFFF',
+        panelSoft: '#F3F3F3',
+        line: '#DADADA',
+        lineStrong: '#AAAAAA',
+      },
+      layout: createDefaultReaderControlLayout(),
+      reduceMotion: false,
+      inputEnabled: false,
+      obscured: false,
+      openRevision: 1,
       temporary: { dismissRevision: 0, retireRevision: 0, layer: '' },
     },
     launch: {
-      sample: undefined, generation: 2, sourceMinimum: undefined, sourceKind: 'quickAutoPage',
-      ownsControls: false, topBarOffsetY: 0, dockOffsetY: 0, recovering: true,
+      sample: undefined,
+      generation: 2,
+      sourceKind: 'quickAutoPage',
+      ownsControls: false,
+      topBarOffsetY: 0,
+      dockOffsetY: 0,
+      recovering: true,
     },
     document: {
-      bookTitle: 'Book', chapterTitle: 'One', source: { id: 'local', bookId: 'book', name: 'Local' },
-      progressPercent: 0, chapterSelectionPending: false, totalChapters: 1, readableChapterPosition: 0, chapterIndex: 0,
-      bookmarks: { allowChapterStart: false, loadFailed: false, message: '', recovery: EMPTY_READING_DIRECTORY_RECOVERY,
-        book: undefined, pageStatus: 'empty', pageEnabled: false },
-      catalog: { publication: undefined, revision: 0, complete: true, loading: false,
-        loadFailed: false, chapterCount: 1, position: 0, defaultEntries: [] },
-      search: { query: '', revision: 0, manga: false,
-        // The native-only stable publisher stays opaque to replay.
-        publication: undefined as unknown as ReaderControlPanelFacts['document']['search']['publication'] },
-      replace: createReaderControlReplaceState(), recovery: { available: false, identity: '' },
-      download: { chapterEnabled: false, bookEnabled: false, bookActive: false }, allowChapterRefresh: false,
+      bookTitle: 'Book',
+      chapterTitle: 'One',
+      source: { id: 'local', bookId: 'book', name: 'Local' },
+      progressPercent: 0,
+      chapterSelectionPending: false,
+      totalChapters: 1,
+      readableChapterPosition: 0,
+      chapterIndex: 0,
+      bookmarks: {
+        allowChapterStart: false,
+        loadFailed: false,
+        message: '',
+        recovery: EMPTY_READING_DIRECTORY_RECOVERY,
+        book: undefined,
+        pageStatus: 'empty',
+        pageEnabled: false,
+      },
+      catalog: {
+        publication: undefined,
+        revision: 0,
+        complete: true,
+        loading: false,
+        loadFailed: false,
+        chapterCount: 1,
+        position: 0,
+        defaultEntries: [],
+      },
+      search: {
+        query: '',
+        revision: 0,
+        manga: false,
+        publication: undefined as unknown as ReaderControlPanelFacts['document']['search']['publication'],
+      },
+      replace: createReaderControlReplaceState(),
+      recovery: { available: false, identity: '' },
+      download: { chapterEnabled: false, bookEnabled: false, bookActive: false },
+      allowChapterRefresh: false,
       inBookshelf: true,
     },
     preferences: {
-      brightness: { percent: 100, automatic: true, revision: 0 }, appearance: createDefaultReaderAppearanceSnapshot(),
-      conversion: { identity: '', mode: 'none' }, settings: createDefaultReaderSettingsSnapshot(),
-      widePageLayout: 'spread', pageTurnSimulationAvailable: true,
+      brightness: { percent: 100, automatic: true, revision: 0 },
+      appearance: createDefaultReaderAppearanceSnapshot(),
+      conversion: { identity: '', mode: 'none' },
+      settings: createDefaultReaderSettingsSnapshot(),
+      widePageLayout: 'spread',
+      pageTurnSimulationAvailable: true,
     },
     playback: {
-      automatic: { status: 'stopped', speedSeconds: 8, timerMinutes: 15, timerSeconds: 0,
-        timerSummary: '15:00', followHighlight: true },
-      speech: { state: tts, timerMode: 'duration', timerMinutes: 25, timerSeconds: 0, followHighlight: true,
-        pauseOnInterruption: true, allowMixing: false, backgroundPlayback: true, keepScreenOn: false,
-        failurePolicy: 'stop', engine: 'system', httpEngines: [], configurationRecovery: {
-          message: '', visible: false, canRetry: false, generation: 0,
-        }, configurationLoading: false, configurationLoadFailed: false, voiceOptions: [],
-        language: 'zh-CN', person: 0 },
+      automatic: {
+        status: 'stopped',
+        speedSeconds: 8,
+        timerMinutes: 15,
+        timerSeconds: 0,
+        timerSummary: '15:00',
+        followHighlight: true,
+      },
+      speech: {
+        state: tts,
+        timerMode: 'duration',
+        timerMinutes: 25,
+        timerSeconds: 0,
+        followHighlight: true,
+        pauseOnInterruption: true,
+        allowMixing: false,
+        backgroundPlayback: true,
+        keepScreenOn: false,
+        failurePolicy: 'stop',
+        engine: 'system',
+        httpEngines: [],
+        configurationRecovery: { message: '', visible: false, canRetry: false, generation: 0 },
+        configurationLoading: false,
+        configurationLoadFailed: false,
+        voiceOptions: [],
+        language: 'zh-CN',
+        person: 0,
+      },
     },
   };
 }
@@ -105,107 +176,99 @@ test('directory dismissal leaves no opacity in the settled control dock or top b
   assert.equal(frame.dock.opacity, 0);
 });
 
-test('control delivery keeps the intermediate disable that retires a real captured gesture', () => {
-  const before = closedFacts();
-  const after = { ...before, launch: { ...before.launch, recovering: false },
-    geometry: { ...before.geometry, inputEnabled: true, openRevision: 2 } };
-  const runtime = new ReaderControlRuntime({
-    axis: { quickGrabberScreenY: 700, fullGrabberScreenY: 400, hiddenGrabberScreenY: 810 },
-    tapMaxDurationMs: 500, directionSlopVp: 8, settleDurationMs: 240,
-  }, () => 10);
-  runtime.start(openReaderControlSession(createReaderControlSessionState(), 0));
-  runtime.down(17, 700, 10);
-  const ticket = runtime.ticket();
-  assert.equal(runtime.owner(), 17);
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
-  const updates: Array<[boolean, number]> = [];
-  delivery.deliver(before, after, event => {
-    const facts = delivery.active()!;
-    if (event === 'runtimeInput') {
-      const enabled = (facts.geometry.inputEnabled || facts.launch.recovering) && !facts.geometry.obscured;
-      runtime.setEnabled(enabled);
-      updates.push([enabled, facts.geometry.openRevision]);
-    }
-  });
-  assert.deepEqual(updates, [[false, 1], [true, 1]]);
-  assert.equal(runtime.owner(), -1);
-  assert.ok(runtime.ticket() > ticket);
-  assert.equal(delivery.active(), undefined);
-});
-
-test('covering open controls with the source picker suspends input and preserves the control location', () => {
-  const runtime = new ReaderControlRuntime({
-    axis: { quickGrabberScreenY: 700, fullGrabberScreenY: 400, hiddenGrabberScreenY: 810 },
-    tapMaxDurationMs: 500, directionSlopVp: 8, settleDurationMs: 240,
-  }, () => 10);
-  const open = runtime.start(openReaderControlSession(createReaderControlSessionState(), 0)).session;
-  assert.equal(open.location.level, 'home');
-  const input = {
-    mounted: true, exitRequested: false, appForeground: true, windowChromeActive: true,
-    interactionBlocked: false, controlObscured: false,
+test('readerControlHostInputEnabled suspends input when interaction is blocked or obscured', () => {
+  const base = {
+    mounted: true,
+    exitRequested: false,
+    appForeground: true,
+    windowChromeActive: true,
+    interactionBlocked: false,
+    controlObscured: false,
   };
-
-  const covered = runtime.setEnabled(readerControlHostInputEnabled({ ...input, interactionBlocked: true }));
-  assert.deepEqual(covered.session, open);
-  runtime.down(17, 700, 10);
-  assert.equal(runtime.owner(), -1);
-
-  const restored = runtime.setEnabled(readerControlHostInputEnabled(input));
-  assert.deepEqual(restored.session, open);
-  runtime.down(18, 700, 10);
-  assert.equal(runtime.owner(), 18);
+  assert.equal(readerControlHostInputEnabled(base), true);
+  assert.equal(readerControlHostInputEnabled({ ...base, interactionBlocked: true }), false);
+  assert.equal(readerControlHostInputEnabled({ ...base, controlObscured: true }), false);
 });
 
-test('control delivery advances the launch witness, layout and reduced motion at their former reset boundaries', () => {
+test('moreSheetMode opens only on matching playback island and pops before the island on Back', () => {
+  const opened = openReaderControlSession(createReaderControlSessionState(), 0);
+  assert.equal(openReaderControlMoreSheet(opened, 'tts'), '');
+
+  const ttsIsland = enterReaderControlModule(opened, 'tts', 0);
+  assert.equal(openReaderControlMoreSheet(ttsIsland, 'tts'), 'tts');
+  assert.equal(openReaderControlMoreSheet(ttsIsland, 'autoPage'), '');
+
+  const timing = {
+    showDurationMs: 220,
+    dismissDurationMs: 180,
+    morphDurationMs: 220,
+    navigateDurationMs: 220,
+    fixedIsland: true,
+  };
+  const closeMore = backReaderControlPanel(ttsIsland, timing, 'tts');
+  assert.equal(closeMore.consumed, true);
+  assert.equal(closeMore.moreSheetMode, '');
+  assert.deepEqual(closeMore.state.location, ttsIsland.location);
+
+  const popIsland = backReaderControlPanel(closeMore.state, timing, closeMore.moreSheetMode);
+  assert.equal(popIsland.consumed, true);
+  assert.equal(popIsland.state.transition?.toLocation.level, 'home');
+});
+
+test('control delivery advances the launch witness and layout without mutating previous facts', () => {
   const mountedBook = { libraryBookId: 'book', sourceId: 'old', bookId: 'source-book', bookName: 'Book', bookAuthor: '' };
   const initial = closedFacts();
-  const before: ReaderControlPanelFacts = { ...initial, document: { ...initial.document,
-    bookmarks: { ...initial.document.bookmarks, book: mountedBook } } };
-  const geometry = buildReaderSessionLaunchGeometry({ source: { kind: 'quickTts', left: 10, top: 20,
-    width: 290, height: 190, revision: 3 }, targetLeft: 60, targetTop: 130,
-    dockExitDistance: 300, topBarExitDistance: 45, fixedIsland: true });
+  const before: ReaderControlPanelFacts = {
+    ...initial,
+    document: { ...initial.document, bookmarks: { ...initial.document.bookmarks, book: mountedBook } },
+  };
+  const geometry = buildReaderSessionLaunchGeometry({
+    source: { kind: 'quickTts', left: 10, top: 20, width: 290, height: 190, revision: 3 },
+    targetLeft: 60,
+    targetTop: 130,
+    dockExitDistance: 300,
+    topBarExitDistance: 45,
+    fixedIsland: true,
+  });
   assert.ok(geometry);
   const linear = (p: number): number => p;
   const sample = sampleReaderSessionLaunch(100, geometry, { flight: linear, expand: linear, easeOut: linear });
   const after: ReaderControlPanelFacts = {
-    ...before, document: { ...before.document, bookmarks: { ...before.document.bookmarks,
-      book: { ...mountedBook, sourceId: 'successor' } } },
-    launch: { ...before.launch, sample, generation: 3, sourceKind: 'quickTts',
-      sourceMinimum: { generation: 3, kind: 'quickTts', requiresNaturalProfile: false, receipt: undefined } },
-    geometry: { ...before.geometry, reduceMotion: true, layout: createDefaultReaderControlLayout(),
-      minimum: { ...before.geometry.minimum, environmentKey: 'expanded', metricsRevision: 2 },
-      temporary: { ...before.geometry.temporary, dismissRevision: 1 } },
+    ...before,
+    document: {
+      ...before.document,
+      bookmarks: { ...before.document.bookmarks, book: { ...mountedBook, sourceId: 'successor' } },
+      inBookshelf: false,
+    },
+    launch: { ...before.launch, sample, generation: 3, sourceKind: 'quickTts' },
+    geometry: {
+      ...before.geometry,
+      reduceMotion: true,
+      layout: createDefaultReaderControlLayout(),
+      temporary: { ...before.geometry.temporary, dismissRevision: 1 },
+    },
   };
   const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
   const watched: unknown[][] = [];
   delivery.deliver(before, after, event => {
     const facts = delivery.active()!;
     assert.equal(facts.document.bookmarks.book, mountedBook);
-    if (event === 'launch' || event === 'minimumMetrics') {
-      watched.push([event, facts.launch.generation, facts.launch.sourceKind,
-        facts.launch.sourceMinimum?.generation, facts.geometry.minimum.environmentKey,
-        facts.geometry.minimum.metricsRevision]);
-    } else {
-      watched.push([event, facts.geometry.reduceMotion, facts.geometry.temporary.dismissRevision]);
-    }
+    watched.push([event, facts.launch.generation, facts.launch.sourceKind, facts.geometry.reduceMotion, facts.geometry.temporary.dismissRevision]);
   });
   assert.deepEqual(watched, [
-    ['launch', 2, 'quickAutoPage', undefined, 'compact', 1],
-    ['launch', 3, 'quickAutoPage', undefined, 'compact', 1],
-    ['launch', 3, 'quickAutoPage', 3, 'compact', 1],
-    ['minimumMetrics', 3, 'quickTts', 3, 'expanded', 1],
-    ['minimumMetrics', 3, 'quickTts', 3, 'expanded', 2],
-    ['layout', false, 1],
-    ['layout', true, 1],
+    ['launch', 2, 'quickAutoPage', false, 0],
+    ['launch', 3, 'quickAutoPage', false, 0],
+    ['launch', 3, 'quickTts', false, 0],
+    ['layout', 3, 'quickTts', true, 1],
   ]);
   assert.equal(before.launch.sample, undefined);
   assert.equal(before.geometry.reduceMotion, false);
+  assert.equal(before.document.inBookshelf, true);
 });
 
 test('unbound intents retain optional input, immediate decline and font plan, and asynchronous preview rejection', async () => {
   const declineCalls: string[] = [];
   assert.equal(defaultReaderControlIntent({ kind: 'inputCurrent' }), undefined);
-  assert.equal(defaultReaderControlIntent({ kind: 'minimumReceiptCurrent', key: 'retired' }), undefined);
   defaultReaderControlIntent({ kind: 'autoPageFullSpeedChange', seconds: 9, onDeclined: () => declineCalls.push('auto') });
   defaultReaderControlIntent({ kind: 'ttsRateChange', rate: 1.5, onDeclined: () => declineCalls.push('voice') });
   assert.deepEqual(declineCalls, ['auto', 'voice']);
@@ -222,30 +285,31 @@ test('unbound intents retain optional input, immediate decline and font plan, an
   assert.equal(defaultReaderControlIntent({ kind: 'openGroup', focusId: 'reader-control-more' }), undefined);
 });
 
-test('control delivery updates document.inBookshelf without mutating previous facts', () => {
-  const before = closedFacts();
-  const after = {
-    ...before,
-    geometry: { ...before.geometry, reduceMotion: true },
-    document: { ...before.document, inBookshelf: false },
-  };
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
-  let observed: boolean | undefined;
-  delivery.deliver(before, after, event => {
-    if (event === 'layout') observed = delivery.active()?.document.inBookshelf;
-  });
-  assert.equal(before.document.inBookshelf, true);
-  assert.equal(observed, false);
+test('normalizeTtsRatePreview and shouldClearTtsRatePreview prevent floating-point preview lockups', () => {
+  const quantized = normalizeTtsRatePreview(1.2000000000000002);
+  assert.equal(quantized, 1.2);
+  assert.equal(shouldClearTtsRatePreview(quantized, 1.2), true);
+  assert.equal(shouldClearTtsRatePreview(1.2, 1.2000000000000002), true);
+  assert.equal(shouldClearTtsRatePreview(1.2, 1.4), false);
 });
 
-test('ReaderControlPanel owns the More bottom sheet through the bounded-surface seam', () => {
+test('parseReaderReplaceDraftInt validates integer strings cleanly without snapping transient inputs to zero', () => {
+  assert.deepEqual(parseReaderReplaceDraftInt('-5'), { valid: true, value: -5 });
+  assert.deepEqual(parseReaderReplaceDraftInt(' 42 '), { valid: true, value: 42 });
+  assert.equal(parseReaderReplaceDraftInt('-').valid, false);
+  assert.equal(parseReaderReplaceDraftInt('').valid, false);
+  assert.equal(parseReaderReplaceDraftInt('1.5').valid, false);
+  assert.equal(parseReaderReplaceDraftInt('0', 1).valid, false);
+});
+
+test('ReaderControlPanelHost owns the More bottom sheet through the bounded-surface seam', () => {
   const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const topBarSource = readFileSync(
     resolve(repoRoot, 'entry/src/main/ets/features/reading/ui/ReaderControlTopBar.ets'),
     'utf8',
   );
   const panelSource = readFileSync(
-    resolve(repoRoot, 'entry/src/main/ets/features/reading/ui/ReaderControlPanel.ets'),
+    resolve(repoRoot, 'entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets'),
     'utf8',
   );
 
@@ -263,54 +327,31 @@ test('ReaderControlPanel owns the More bottom sheet through the bounded-surface 
 });
 
 test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGap across home and module islands', () => {
-  assert.equal(READER_CONTROL_MOTION_NAVIGATION_HEIGHT, 64);
-  assert.equal(READER_CONTROL_MOTION_NAVIGATION_LEFT, 13);
-  assert.equal(READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET, 26);
-  assert.equal(READER_CONTROL_MOTION_NAVIGATION_BOTTOM, 77);
+  const home = new ReaderControlMotionFrameCache().sample(1, 0, 364, READER_CONTROL_REGULAR_DOCK_HEIGHT, 19,
+    READER_CONTROL_REGULAR_DOCK_HEIGHT, 0, undefined, 'home', false);
+  const mod = new ReaderControlMotionFrameCache().sample(1, 0, 364, READER_CONTROL_REGULAR_DOCK_HEIGHT, 19,
+    READER_CONTROL_REGULAR_DOCK_HEIGHT, 0, undefined, 'module', false);
 
-  const cache = new ReaderControlMotionFrameCache();
-  const home = cache.sample(
-    1,
-    0,
-    390,
-    READER_CONTROL_REGULAR_DOCK_HEIGHT,
-    0,
-    READER_CONTROL_REGULAR_DOCK_HEIGHT,
-    0,
-    undefined,
-    'home',
-  );
-  const moduleFrame = cache.sample(
-    1,
-    0,
-    390,
-    READER_CONTROL_REGULAR_DOCK_HEIGHT,
-    0,
-    READER_CONTROL_REGULAR_DOCK_HEIGHT,
-    0,
-    undefined,
-    'module',
-  );
-
-  assert.equal(home.navigation.height, 64);
-  assert.equal(home.navigation.x, 13);
-  assert.equal(home.navigation.width, 364);
-  const homeDeadGap = home.navigation.y - (home.content.y + home.content.height);
-  assert.equal(homeDeadGap, 13);
-  assert.ok(homeDeadGap <= 26);
+  assert.equal(home.navigation.x, READER_CONTROL_MOTION_NAVIGATION_LEFT);
+  assert.equal(home.navigation.width, 364 - READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET);
+  assert.equal(home.navigation.height, READER_CONTROL_MOTION_NAVIGATION_HEIGHT);
+  assert.equal(mod.navigation.x, READER_CONTROL_MOTION_NAVIGATION_LEFT);
+  assert.equal(mod.navigation.width, 364 - READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET);
+  assert.equal(mod.navigation.height, READER_CONTROL_MOTION_NAVIGATION_HEIGHT);
+  assert.equal(home.navigation.y, mod.navigation.y);
+  const quickToDockDeadGap = home.navigation.y - (home.content.y + home.content.height);
+  assert.equal(quickToDockDeadGap, 13);
+  assert.equal(mod.content.y, home.content.y);
+  assert.equal(mod.content.height, quickToDockDeadGap === 13 ? home.navigation.y - mod.content.y - 13 : 0);
+  const bottomMargin = (home.shell.y + home.shell.height) - (home.navigation.y + home.navigation.height);
+  assert.equal(bottomMargin, READER_CONTROL_MOTION_NAVIGATION_BOTTOM - READER_CONTROL_MOTION_NAVIGATION_HEIGHT);
+  assert.equal(home.brightness.y, home.content.y);
   assert.equal(home.brightness.height, home.content.height);
-
-  assert.equal(moduleFrame.navigation.height, 64);
-  assert.equal(moduleFrame.navigation.x, 13);
-  assert.equal(moduleFrame.navigation.width, 364);
-  const moduleDeadGap = moduleFrame.navigation.y - (moduleFrame.content.y + moduleFrame.content.height);
-  assert.equal(moduleDeadGap, 13);
-  assert.ok(moduleDeadGap <= 26);
 });
 
-test('automatic paging timer changes require a stopped session and an active surface', () => {
+test('readerControlAutoPageTimerEditable keeps autoPage timer controls stopped-only', () => {
   assert.equal(readerControlAutoPageTimerEditable('stopped', true), true);
-  assert.equal(readerControlAutoPageTimerEditable('stopped', false), false);
   assert.equal(readerControlAutoPageTimerEditable('running', true), false);
   assert.equal(readerControlAutoPageTimerEditable('paused', true), false);
+  assert.equal(readerControlAutoPageTimerEditable('stopped', false), false);
 });

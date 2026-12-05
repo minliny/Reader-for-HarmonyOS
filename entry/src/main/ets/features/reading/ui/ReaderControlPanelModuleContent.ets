@@ -1,26 +1,46 @@
-import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
-import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import {
+  readerPageTurnStyle,
+  type ReaderPageTurnStyle,
+  type ReaderScreenDirection,
+  type ReaderScreenTimeout,
+  type ReaderSettingsToggleKey,
+  type ReaderWidePageLayout,
+} from '../../../common/reading/ReaderSettingsState';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
-import type { ReaderAppearanceAlignment, ReaderAppearanceFont, ReaderAppearanceFontSlot, ReaderAppearanceIndent,
-  ReaderAppearanceMetric, ReaderAppearanceStepDirection, ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
-import { readerPageTurnStyle, type ReaderPageTurnStyle, type ReaderScreenDirection, type ReaderScreenTimeout,
-  type ReaderSettingsToggleKey, type ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
+import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import type {
+  ReaderAppearanceAlignment,
+  ReaderAppearanceFont,
+  ReaderAppearanceFontSlot,
+  ReaderAppearanceIndent,
+  ReaderAppearanceMetric,
+  ReaderAppearanceStepDirection,
+  ReaderAppearanceTheme,
+} from '../application/ReaderAppearanceState';
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
+import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
-import { ReaderControlAppearanceContent, type ReaderControlFontOrderPresentation } from './ReaderControlAppearanceContent';
+import { ReaderControlAppearanceContent } from './ReaderControlAppearanceContent';
 import { ReaderControlAutoPageContent } from './ReaderControlAutoPageContent';
 import { ReaderControlDirectoryContent } from './ReaderControlDirectoryContent';
-import type { ReaderControlModuleFacts, ReaderControlPreparedModuleProfile } from './ReaderControlMinimumMeasurement';
-import type { ReaderControlMotionFrame } from './ReaderControlMotionGeometry';
-import { defaultReaderControlIntent, type ReaderControlIntent, type ReaderControlIntentHandler,
-  type ReaderControlIntentResult, type ReaderControlLaunchSnapshot, type ReaderControlPanelFacts } from './ReaderControlPanelNativeContract';
+import type { ReaderControlMotionFrame } from './ReaderControlLayout';
 import { ReaderControlReplaceContent } from './ReaderControlReplaceContent';
 import { ReaderControlSearchContent } from './ReaderControlSearchContent';
-import type { ReaderControlLocation, ReaderControlTemporaryInputKind } from './ReaderControlSessionState';
 import { ReaderControlSettingsContent } from './ReaderControlSettingsContent';
+import {
+  defaultReaderControlIntent,
+  type ReaderControlFontOrderPresentation,
+  type ReaderControlIntent,
+  type ReaderControlIntentHandler,
+  type ReaderControlIntentResult,
+  type ReaderControlLaunchSnapshot,
+  type ReaderControlLocation,
+  type ReaderControlPanelFacts,
+  type ReaderControlTemporaryInputKind,
+} from './ReaderControlState';
 import { ReaderControlTtsContent } from './ReaderControlTtsContent';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
@@ -33,17 +53,17 @@ export interface ReaderControlPanelModuleGeometry {
   readonly progress: () => number;
 }
 
-export interface ReaderControlPanelModuleMinimum {
-  readonly identity: () => string;
-  readonly key: () => string;
-  readonly prepared: () => ReaderControlPreparedModuleProfile | undefined;
-  readonly factsChanged: (identity: string, facts: ReaderControlModuleFacts) => void;
-}
-
-type ReaderControlModuleTemporaryLayer = (active: boolean, kind?: ReaderControlTemporaryInputKind,
-  endEditing?: () => void | Promise<void>) => void;
-type ReaderControlModuleBookmarkSelection = (bookmarkId: string, chapterIndex: number, chapterOffset: number,
-  positionScope?: RemoteReadingPositionScope) => void;
+type ReaderControlModuleTemporaryLayer = (
+  active: boolean,
+  kind?: ReaderControlTemporaryInputKind,
+  endEditing?: () => void | Promise<void>,
+) => void;
+type ReaderControlModuleBookmarkSelection = (
+  bookmarkId: string,
+  chapterIndex: number,
+  chapterOffset: number,
+  positionScope?: RemoteReadingPositionScope,
+) => void;
 
 export interface ReaderControlPanelModuleInput {
   readonly active: (module: string) => boolean;
@@ -66,48 +86,41 @@ export interface ReaderControlPanelModuleLaunch {
   readonly measured: (kind: ReaderSessionMorphSourceKind, left: number, top: number, width: number, height: number) => void;
 }
 
-/** Keeps the same module actor through quick/full motion. The panel owns the
- * control session, current native focus, and measured geometry admission. */
 export class ReaderControlPanelModuleScene {
   readonly facts: () => ReaderControlPanelFacts;
   readonly geometry: ReaderControlPanelModuleGeometry;
-  readonly minimum: ReaderControlPanelModuleMinimum;
   readonly input: ReaderControlPanelModuleInput;
   readonly launch: ReaderControlPanelModuleLaunch;
   private readonly handler: () => ReaderControlIntentHandler;
-  private verifiedSearchResultScope: number = 0;
-  private verifiedSearchResultCount: number = 0;
-  private readonly selectBookmark: ReaderControlModuleBookmarkSelection =
-    (bookmarkId: string, chapterIndex: number, chapterOffset: number, positionScope?: RemoteReadingPositionScope): void => {
-      this.dispatch({ kind: 'selectBookmark', bookmarkId, chapterIndex, chapterOffset, positionScope });
-    };
+  private readonly selectBookmark: ReaderControlModuleBookmarkSelection = (
+    bookmarkId: string,
+    chapterIndex: number,
+    chapterOffset: number,
+    positionScope?: RemoteReadingPositionScope,
+  ): void => {
+    this.dispatch({ kind: 'selectBookmark', bookmarkId, chapterIndex, chapterOffset, positionScope });
+  };
 
-  constructor(facts: () => ReaderControlPanelFacts, handler: () => ReaderControlIntentHandler,
-    geometry: ReaderControlPanelModuleGeometry, minimum: ReaderControlPanelModuleMinimum,
-    input: ReaderControlPanelModuleInput, launch: ReaderControlPanelModuleLaunch) {
+  constructor(
+    facts: () => ReaderControlPanelFacts,
+    handler: () => ReaderControlIntentHandler,
+    geometry: ReaderControlPanelModuleGeometry,
+    input: ReaderControlPanelModuleInput,
+    launch: ReaderControlPanelModuleLaunch,
+  ) {
     this.facts = facts;
     this.handler = handler;
     this.geometry = geometry;
-    this.minimum = minimum;
     this.input = input;
     this.launch = launch;
   }
 
-  dispatch(intent: ReaderControlIntent): ReaderControlIntentResult { return this.handler()(intent); }
+  dispatch(intent: ReaderControlIntent): ReaderControlIntentResult {
+    return this.handler()(intent);
+  }
 
   bookmarkSelection(): ReaderControlModuleBookmarkSelection | undefined {
     return this.handler() === defaultReaderControlIntent ? undefined : this.selectBookmark;
-  }
-
-  observeSearchResultList(scope: number, count: number): void {
-    const verification = this.facts().geometry.verification;
-    const location = this.geometry.location();
-    if (!this.input.mounted() || verification?.observing() !== true ||
-      location.level !== 'secondary' || location.module !== 'search' || location.form !== 'quick' ||
-      (scope === this.verifiedSearchResultScope && count === this.verifiedSearchResultCount)) return;
-    this.verifiedSearchResultScope = scope;
-    this.verifiedSearchResultCount = count;
-    verification.effect('search-results', 'published', { scope, rowCount: count, form: 'quick', epoch: this.input.visualEpoch() });
   }
 }
 
@@ -133,9 +146,9 @@ export function ReaderControlPanelModuleContent($$: ReaderControlPlaybackModuleP
   } else if ($$.scene.geometry.location().module === 'settings') {
     ReaderControlModuleSettings({ scene: $$.scene });
   } else if ($$.scene.geometry.location().module === 'tts') {
-    ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch });
+    ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode });
   } else if ($$.scene.geometry.location().module === 'autoPage') {
-    ReaderControlModuleAutoPage({ scene: $$.scene, launch: $$.launch });
+    ReaderControlModuleAutoPage({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode });
   } else if ($$.scene.geometry.location().module === 'replace') {
     ReaderControlModuleReplace({ scene: $$.scene });
   } else if ($$.scene.geometry.location().module === 'appearance') {
@@ -146,15 +159,13 @@ export function ReaderControlPanelModuleContent($$: ReaderControlPlaybackModuleP
 @Builder
 function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
   ReaderControlDirectoryContent({
-    verificationSession: $$.scene.facts().geometry.verification,
-    minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
-    preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
-    onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
     directoryPublication: $$.scene.facts().document.catalog.publication,
     directoryEntriesRevision: $$.scene.facts().document.catalog.revision,
     currentChapterIndex: $$.scene.facts().document.chapterIndex,
-    catalogComplete: $$.scene.facts().document.catalog.complete, catalogChapterCount: $$.scene.facts().document.catalog.chapterCount,
-    catalogLoading: $$.scene.facts().document.catalog.loading, catalogLoadFailed: $$.scene.facts().document.catalog.loadFailed,
+    catalogComplete: $$.scene.facts().document.catalog.complete,
+    catalogChapterCount: $$.scene.facts().document.catalog.chapterCount,
+    catalogLoading: $$.scene.facts().document.catalog.loading,
+    catalogLoadFailed: $$.scene.facts().document.catalog.loadFailed,
     catalogCurrentPosition: $$.scene.facts().document.catalog.position,
     catalogReadableChapterCount: $$.scene.facts().document.totalChapters,
     catalogReadablePosition: $$.scene.facts().document.readableChapterPosition,
@@ -172,13 +183,19 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     editorInputCurrent: (): boolean => $$.scene.input.editorCurrent('directory'),
     onTemporaryLayerChange: $$.scene.input.temporaryLayer('directory'),
     dismissTemporaryRevision: $$.scene.facts().geometry.temporary.dismissRevision,
-    availableWidth: $$.scene.geometry.width(), availableHeight: $$.scene.geometry.height(),
+    availableWidth: $$.scene.geometry.width(),
+    availableHeight: $$.scene.geometry.height(),
     tab: $$.scene.geometry.location().directoryTab,
-    sessionKey: $$.scene.input.listSessionKey(), bookmarkIdentity: $$.scene.facts().document.bookmarks.book,
+    sessionKey: $$.scene.input.listSessionKey(),
+    bookmarkIdentity: $$.scene.facts().document.bookmarks.book,
     onTabChange: (tab: string): void => $$.scene.input.directoryTab(tab),
     onSelectChapter: (index: number): void => { $$.scene.dispatch({ kind: 'selectChapter', chapterIndex: index }); },
-    onSelectNavigationTarget: (chapterIndex: number, chapterOffsetScalar: number, positionScope?: RemoteReadingPositionScope,
-      directoryTargetProof?: ReaderDirectoryTargetProof): void => {
+    onSelectNavigationTarget: (
+      chapterIndex: number,
+      chapterOffsetScalar: number,
+      positionScope?: RemoteReadingPositionScope,
+      directoryTargetProof?: ReaderDirectoryTargetProof,
+    ): void => {
       $$.scene.dispatch({ kind: 'selectNavigationTarget', chapterIndex, chapterOffsetScalar, positionScope, directoryTargetProof });
     },
     onSelectBookmark: $$.scene.bookmarkSelection(),
@@ -192,11 +209,10 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
 
 @Builder
 function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
-  ReaderControlSearchContent({ editingHost: $$.scene.input.editingHost(),
-    minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
-    preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
-    onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    fullContentHeight: $$.scene.geometry.frame().content.height, quickContentHeight: $$.scene.geometry.frame().content.height,
+  ReaderControlSearchContent({
+    editingHost: $$.scene.input.editingHost(),
+    fullContentHeight: $$.scene.geometry.frame().content.height,
+    quickContentHeight: $$.scene.geometry.frame().content.height,
     motionProgress: $$.scene.geometry.progress(),
     availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),
@@ -214,7 +230,6 @@ function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
     onSearch: (): void => { $$.scene.dispatch({ kind: 'search' }); },
     onLoadMore: (): void => { $$.scene.dispatch({ kind: 'searchLoadMore' }); },
     onNeedMore: (): void => { $$.scene.dispatch({ kind: 'searchNeedMore' }); },
-    onResultListPublished: (scope: number, count: number): void => $$.scene.observeSearchResultList(scope, count),
     onSelectResult: (result: ReadingContentSearchResult, scope: number, ordinal: number): void => {
       $$.scene.dispatch({ kind: 'searchResultSelect', result, scope, ordinal });
     },
@@ -224,15 +239,16 @@ function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
 @Builder
 function ReaderControlModuleSettings($$: ReaderControlPanelModuleProps) {
   ReaderControlSettingsContent({
-    minimumIdentity: $$.scene.minimum.identity(),
-    onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
     availableHeight: $$.scene.geometry.height(),
     interactionEnabled: $$.scene.input.active('settings'),
     inputCurrent: (): boolean => $$.scene.input.active('settings'),
     snapshot: $$.scene.facts().preferences.settings,
-    widePageLayoutAvailable: $$.scene.geometry.expanded(), widePageLayout: $$.scene.facts().preferences.widePageLayout,
+    widePageLayoutAvailable: $$.scene.geometry.expanded(),
+    widePageLayout: $$.scene.facts().preferences.widePageLayout,
     onWidePageLayoutChange: (value: ReaderWidePageLayout): void => {
-      if ($$.scene.geometry.expanded() && $$.scene.input.active('settings')) $$.scene.dispatch({ kind: 'widePageLayoutChange', value });
+      if ($$.scene.geometry.expanded() && $$.scene.input.active('settings')) {
+        $$.scene.dispatch({ kind: 'widePageLayoutChange', value });
+      }
     },
     pageTurnSimulationAvailable: $$.scene.facts().preferences.pageTurnSimulationAvailable,
     justifyText: $$.scene.facts().preferences.appearance.alignment === 'justify',
@@ -261,8 +277,6 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     moreSheetMode: $$.moreSheetMode ?? false,
     chapterTitle: $$.scene.facts().document.chapterTitle,
     onOpenMore: (): void => { $$.scene.input.openMore?.('tts'); },
-    minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
-    preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
     sourceDetached: sourceDetached($$.launch, 'tts'),
     sourceTransferGeneration: $$.launch.generation,
     onMorphActorRetired: (generation: number, actorId: string): void => {
@@ -293,9 +307,6 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
     chapterTitle: $$.scene.facts().document.chapterTitle,
     pageTurnStyle: readerPageTurnStyle($$.scene.facts().preferences.settings),
     onOpenMore: (): void => { $$.scene.input.openMore?.('autoPage'); },
-    minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
-    preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
-    onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
     sourceDetached: sourceDetached($$.launch, 'autoPage'),
     sourceHandoffPending: $$.launch.recovering,
     sourceTransferGeneration: $$.launch.generation,
@@ -304,7 +315,8 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
     },
     onMorphActorVisible: (kind: ReaderSessionMorphSourceKind): void => $$.scene.launch.visible(kind),
     fullViewportHeight: $$.scene.geometry.frame().content.height,
-    expandedLayout: $$.scene.geometry.expanded(), motionProgress: $$.scene.geometry.progress(),
+    expandedLayout: $$.scene.geometry.expanded(),
+    motionProgress: $$.scene.geometry.progress(),
     form: $$.scene.geometry.location().form,
     availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),
@@ -312,9 +324,12 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
     inputCurrent: (): boolean => $$.scene.input.active('autoPage'),
     canPreviousChapter: $$.scene.input.canStepChapter(-1),
     canNextChapter: $$.scene.input.canStepChapter(1),
-    status: $$.scene.facts().playback.automatic.status, speedSeconds: $$.scene.facts().playback.automatic.speedSeconds,
-    timerMinutes: $$.scene.facts().playback.automatic.timerMinutes, timerSeconds: $$.scene.facts().playback.automatic.timerSeconds,
-    timerSummaryText: $$.scene.facts().playback.automatic.timerSummary, followHighlight: $$.scene.facts().playback.automatic.followHighlight,
+    status: $$.scene.facts().playback.automatic.status,
+    speedSeconds: $$.scene.facts().playback.automatic.speedSeconds,
+    timerMinutes: $$.scene.facts().playback.automatic.timerMinutes,
+    timerSeconds: $$.scene.facts().playback.automatic.timerSeconds,
+    timerSummaryText: $$.scene.facts().playback.automatic.timerSummary,
+    followHighlight: $$.scene.facts().playback.automatic.followHighlight,
     onBack: (): void => $$.scene.input.requestHome(),
     onPreviousChapter: (): void => {
       $$.scene.dispatch({ kind: 'inputActivity' });
@@ -332,7 +347,9 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
     onSpeedChange: (seconds: number, onDeclined?: () => void): void => {
       $$.scene.dispatch({ kind: 'autoPageFullSpeedChange', seconds, onDeclined });
     },
-    onFollowHighlightChange: (enabled: boolean): void => { $$.scene.dispatch({ kind: 'autoPageFollowHighlightChange', enabled }); },
+    onFollowHighlightChange: (enabled: boolean): void => {
+      $$.scene.dispatch({ kind: 'autoPageFollowHighlightChange', enabled });
+    },
     onMorphActorMeasured: (kind: ReaderSessionMorphSourceKind, left: number, top: number,
       width: number, height: number): void => $$.scene.launch.measured(kind, left, top, width, height),
   });
@@ -341,12 +358,12 @@ function ReaderControlModuleAutoPage($$: ReaderControlPlaybackModuleProps) {
 @Builder
 function ReaderControlModuleReplace($$: ReaderControlPanelModuleProps) {
   ReaderControlReplaceContent({
-    minimumIdentity: $$.scene.minimum.identity(), minimumKey: $$.scene.minimum.key(),
-    preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
-    onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
-    fullContentHeight: $$.scene.geometry.frame().content.height, quickContentHeight: $$.scene.geometry.frame().content.height,
-    state: $$.scene.facts().document.replace, motionProgress: $$.scene.geometry.progress(),
-    availableWidth: $$.scene.geometry.width(), availableHeight: $$.scene.geometry.height(),
+    fullContentHeight: $$.scene.geometry.frame().content.height,
+    quickContentHeight: $$.scene.geometry.frame().content.height,
+    state: $$.scene.facts().document.replace,
+    motionProgress: $$.scene.geometry.progress(),
+    availableWidth: $$.scene.geometry.width(),
+    availableHeight: $$.scene.geometry.height(),
     interactionEnabled: $$.scene.input.active('replace'),
     inputCurrent: (): boolean => $$.scene.input.active('replace'),
     dismissTemporaryRevision: $$.scene.facts().geometry.temporary.dismissRevision,
@@ -368,9 +385,6 @@ function ReaderControlModuleReplace($$: ReaderControlPanelModuleProps) {
 @Builder
 function ReaderControlModuleAppearance($$: ReaderControlPanelModuleProps) {
   ReaderControlAppearanceContent({
-    minimumIdentity: $$.scene.minimum.identity(),
-    preparedMinimum: $$.scene.minimum.prepared(), preparedMinimumRequired: $$.scene.facts().geometry.minimum.preparedRequired,
-    onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts): void => $$.scene.minimum.factsChanged(identity, facts),
     expandedLayout: $$.scene.geometry.expanded(),
     availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),
@@ -386,8 +400,7 @@ function ReaderControlModuleAppearance($$: ReaderControlPanelModuleProps) {
     onFontChange: (font: ReaderAppearanceFont): void => { $$.scene.dispatch({ kind: 'appearanceFontChange', font }); },
     onFontOrderChange: (fontOrder: ReaderAppearanceFontSlot[]): ReaderControlFontOrderPresentation =>
       ($$.scene.dispatch({ kind: 'appearanceFontOrderChange', fontOrder }) as ReaderControlFontOrderPresentation),
-    onFontReorderActivityChange: (active: boolean): void =>
-      $$.scene.input.fontReorder(active),
+    onFontReorderActivityChange: (active: boolean): void => $$.scene.input.fontReorder(active),
     onCustomFontImport: (): void => { $$.scene.dispatch({ kind: 'appearanceCustomFontImport' }); },
     onIndentRequest: (indent: ReaderAppearanceIndent): void => { $$.scene.dispatch({ kind: 'appearanceIndentRequest', indent }); },
     onAlignmentRequest: (current: ReaderAppearanceAlignment): void => {

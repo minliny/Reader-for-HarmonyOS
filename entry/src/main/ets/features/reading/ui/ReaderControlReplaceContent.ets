@@ -1,20 +1,18 @@
-import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
-import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
+import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
-import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerControlReplaceMinimumFacts, measureReaderControlReplaceMinimum } from './ReaderControlDirectoryMinimum';
-import { readerControlReplaceEndpoint } from './ReaderControlDirectoryGeometry';
-import { readerControlModuleProfileMatches, readerControlModuleFactsMatch, type ReaderControlPreparedModuleProfile, type ReaderControlModuleFacts } from './ReaderControlMinimumMeasurement';
-import type { ReaderControlCandidateWidths, ReaderControlModuleMeasurer, ReaderControlModuleMinimum } from './ReaderLayoutGeometry';
-import { createReaderControlReplaceDraft, createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
-import { errorMessageOf } from '../../../common/ErrorMessage';
+import { createReaderControlReplaceDraft, createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
+import { readerControlReplaceEndpoint } from './ReaderControlDirectoryGeometry';
+import { parseReaderReplaceDraftInt } from './ReaderControlTtsFormatting';
 
 @Component
 export struct ReaderControlReplaceContent {
@@ -22,16 +20,8 @@ export struct ReaderControlReplaceContent {
   private readonly editorScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
   private readonly editorScroller: Scroller = new Scroller();
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
-  @Prop @Watch('onPreparedMinimumChanged') preparedMinimum: ReaderControlPreparedModuleProfile | undefined = undefined;
-  @Prop preparedMinimumRequired: boolean = false;
-  onMinimumFactsChanged: (identity: string, facts: ReaderControlModuleFacts) => void =
-    (_identity: string, _facts: ReaderControlModuleFacts): void => {};
   @Prop @Watch('onSourceChanged') state: ReaderControlReplaceState = createReaderControlReplaceState();
   @Prop @Watch('onMotionChanged') motionProgress: number = 0;
-  @Prop @Watch('onMinimumIdentityChanged') minimumIdentity: string = '';
-  @Prop minimumKey: string = '';
-  onMinimumMeasurerReady: (identity: string, measurer: ReaderControlModuleMeasurer | undefined) => void =
-    (_identity: string, _measurer: ReaderControlModuleMeasurer | undefined): void => {};
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
   @Prop fullContentHeight: number = 666;
@@ -54,68 +44,27 @@ export struct ReaderControlReplaceContent {
   onImport: () => Promise<void> = async (): Promise<void> => {};
   onExport: () => Promise<void> = async (): Promise<void> => {};
   onTemporaryLayerChange: (active: boolean) => void = (_active: boolean): void => {};
-  @State @Watch('onMinimumContentChanged') private layer: string = '';
+  @State private layer: string = '';
   @State private draft: ReaderControlReplaceDraft = createReaderControlReplaceDraft();
+  @State private orderDraftText: string = '0';
+  @State private timeoutDraftText: string = '2000';
   @State private deleteCandidate: ReaderReplaceRule | undefined = undefined;
   @State private previewResult: ReaderReplacePreview | undefined = undefined;
-  @State @Watch('onMinimumContentChanged') private localError: string = '';
+  @State private localError: string = '';
   @State private localPending: boolean = false;
   private presentationRevision: number = 0;
   private mounted: boolean = false;
   private lastSessionKey: string = '';
-  @State private adopted: ReaderControlPreparedModuleProfile | undefined = undefined;
-  private published: string = '';
 
   aboutToAppear(): void {
     this.lastSessionKey = this.state.sessionKey;
     this.mounted = true;
-    this.onPreparedMinimumChanged();
-    this.onMinimumIdentityChanged();
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
     this.dismissTemporaryLayer();
-    if (this.published.length > 0) this.onMinimumMeasurerReady(this.published, undefined);
-    this.published = '';
   }
-
-  private onPreparedMinimumChanged(): void {
-    const prepared = this.preparedMinimum;
-    if (prepared !== undefined && prepared.identity === this.minimumIdentity && prepared.key === this.minimumKey &&
-      readerControlModuleProfileMatches(prepared.moduleData, 'replace') && readerControlModuleFactsMatch(prepared.facts, 'replace')) {
-      this.adopted = prepared;
-    }
-  }
-
-  private onMinimumIdentityChanged(): void {
-    if (!this.mounted || this.minimumIdentity.length === 0) return;
-    const identity = this.minimumIdentity;
-    if (this.preparedMinimumRequired) {
-      this.onMinimumFactsChanged(identity, { module: 'replace', replace: readerControlReplaceMinimumFacts({
-        state: this.state, localError: this.localError, layer: this.layer, temporaryTitle: this.temporaryTitle(), full: this.motionProgress === 1,
-      }) });
-      return;
-    }
-    if (this.published.length > 0 && this.published !== identity) this.onMinimumMeasurerReady(this.published, undefined);
-    this.published = identity;
-    this.onMinimumMeasurerReady(identity, (widths: ReaderControlCandidateWidths): ReaderControlModuleMinimum | undefined => {
-      if (!this.mounted || identity !== this.minimumIdentity) return undefined;
-      const first = this.state.rules[0];
-      const profile = measureReaderControlReplaceMinimum(this.getUIContext(), widths, this.status(),
-        this.state.recoveryLabel || '核对原规则操作', first?.name ?? '',
-        first === undefined ? '' : `${first.pattern} → ${first.replacement}`, first === undefined ? '' : this.scopeSummary(first),
-        this.temporaryTitle(), this.layer === 'editor');
-      if (profile === undefined) return undefined;
-      return { module: 'replace',
-        quick: { heightVp: Math.max(this.quickContentHeight, profile.quick.rowHeight + profile.quick.actionHeight * 2),
-          minWidthVp: widths.quickContentWidthVp, fits: profile.quick.fits },
-        full: { heightVp: profile.full.rowHeight + profile.full.actionHeight * 2 + profile.full.statusHeight,
-          minWidthVp: widths.fullContentWidthVp, fits: profile.full.fits } };
-    });
-  }
-
-  private onMinimumContentChanged(): void { this.onMinimumIdentityChanged(); }
 
   private onSourceChanged(): void {
     if (this.state.sessionKey !== this.lastSessionKey) {
@@ -123,7 +72,6 @@ export struct ReaderControlReplaceContent {
       this.dismissTemporaryLayer();
       this.localError = '';
     }
-    this.onMinimumIdentityChanged();
   }
 
   private onMotionChanged(): void {
@@ -131,8 +79,7 @@ export struct ReaderControlReplaceContent {
   }
 
   private currentInputEnabled(): boolean {
-    return this.mounted && this.interactionEnabled && (this.inputCurrent?.() ?? true) &&
-      (!this.preparedMinimumRequired || this.adopted?.identity === this.minimumIdentity && this.adopted?.ownerCurrent?.() === true);
+    return this.mounted && this.interactionEnabled && (this.inputCurrent?.() ?? true);
   }
 
   private fullView(): boolean { return this.motionProgress >= 1; }
@@ -140,8 +87,9 @@ export struct ReaderControlReplaceContent {
   private quickInput(): boolean { return readerControlReplaceEndpoint(this.motionProgress, this.currentInputEnabled()) === 'quick'; }
 
   private status(): string {
-    return this.localError || this.state.errorMessage || (this.state.status === 'loading' || this.state.status === 'idle' ?
-      '规则载入中…' : this.state.rules.length === 0 ? '暂无替换规则' : '');
+    return this.localError || this.state.errorMessage || (this.state.status === 'loading' || this.state.status === 'idle'
+      ? '规则载入中…'
+      : this.state.rules.length === 0 ? '暂无替换规则' : '');
   }
 
   private ruleCurrent(rule: ReaderReplaceRule): ReaderReplaceRule | undefined {
@@ -152,9 +100,12 @@ export struct ReaderControlReplaceContent {
 
   private openEditor(rule?: ReaderReplaceRule): void {
     if (this.layer !== '' || !this.fullInput() || !this.readyInput()) return;
-    const order = this.state.rules.length > 0 ?
-      Math.min(2147483647, this.state.rules[this.state.rules.length - 1].order + 1) : 0;
+    const order = this.state.rules.length > 0
+      ? Math.min(2147483647, this.state.rules[this.state.rules.length - 1].order + 1)
+      : 0;
     this.draft = createReaderControlReplaceDraft(rule, order, this.state.defaultScope);
+    this.orderDraftText = String(this.draft.order);
+    this.timeoutDraftText = String(this.draft.timeoutMillisecond);
     this.setLayer('editor');
   }
 
@@ -168,27 +119,52 @@ export struct ReaderControlReplaceContent {
     this.previewResult = undefined;
   }
 
-  private viewRules(): ReaderReplaceRule[] { return this.fullView() ? this.state.rules : this.state.rules.slice(0, 3); }
+  private viewRules(): ReaderReplaceRule[] {
+    return this.fullView() ? this.state.rules : this.state.rules.slice(0, 3);
+  }
 
   @Builder
   private controls() {
     Row({ space: 4 }) {
-      ReaderButton({ label: '返回', scheme: this.appThemeScheme, onAction: (): void => {
-        if (this.fullInput() || this.quickInput()) this.onBack();
-      } });
+      ReaderButton({
+        label: '返回',
+        scheme: this.appThemeScheme,
+        onAction: (): void => { if (this.fullInput() || this.quickInput()) this.onBack(); },
+      });
       if (this.fullView()) {
-        ReaderButton({ label: '新增规则', scheme: this.appThemeScheme, actionEnabled: this.readyInput(),
-          focusId: `${this.state.sessionKey}:replace-editor:add`, onAction: (): void => this.openEditor() });
-        ReaderButton({ label: '导入', scheme: this.appThemeScheme, actionEnabled: this.readyInput(),
-          onAction: (): void => this.openImport() });
-        ReaderButton({ label: '导出', scheme: this.appThemeScheme, actionEnabled: this.readyInput(),
-          onAction: (): void => { if (this.readyInput()) void this.perform(this.onExport); } });
+        ReaderButton({
+          label: '新增规则',
+          scheme: this.appThemeScheme,
+          actionEnabled: this.readyInput(),
+          focusId: `${this.state.sessionKey}:replace-editor:add`,
+          onAction: (): void => this.openEditor(),
+        });
+        ReaderButton({
+          label: '导入',
+          scheme: this.appThemeScheme,
+          actionEnabled: this.readyInput(),
+          onAction: (): void => this.openImport(),
+        });
+        ReaderButton({
+          label: '导出',
+          scheme: this.appThemeScheme,
+          actionEnabled: this.readyInput(),
+          onAction: (): void => { if (this.readyInput()) void this.perform(this.onExport); },
+        });
       } else {
-        ReaderButton({ label: '完整管理', scheme: this.appThemeScheme, focusId: 'reader-control-replace-expand',
-          onAction: (): void => { if (this.quickInput()) this.onExpand(); } });
+        ReaderButton({
+          label: '完整管理',
+          scheme: this.appThemeScheme,
+          focusId: 'reader-control-replace-expand',
+          onAction: (): void => { if (this.quickInput()) this.onExpand(); },
+        });
       }
-      ReaderButton({ label: '预览效果', scheme: this.appThemeScheme, actionEnabled: this.readyInput(),
-        onAction: (): void => { void this.preview(); } });
+      ReaderButton({
+        label: '预览效果',
+        scheme: this.appThemeScheme,
+        actionEnabled: this.readyInput(),
+        onAction: (): void => { void this.preview(); },
+      });
     }.width('100%').justifyContent(FlexAlign.Center);
   }
 
@@ -205,22 +181,36 @@ export struct ReaderControlReplaceContent {
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-      ReaderToggle({ value: rule.isEnabled, actionEnabled: this.readyInput(), inputIdentity: `replace-rule:${rule.id}`,
+      ReaderToggle({
+        value: rule.isEnabled,
+        actionEnabled: this.readyInput(),
+        inputIdentity: `replace-rule:${rule.id}`,
         onToggle: (enabled: boolean): void => {
           const current = this.ruleCurrent(rule);
           if (current !== undefined) void this.perform((): Promise<void> => this.onToggle(current, enabled));
-        } });
+        },
+      });
       if (this.fullView()) {
-        ReaderButton({ label: '编辑', scheme: this.appThemeScheme, actionEnabled: this.readyInput(),
-          focusId: `${this.state.sessionKey}:replace-editor:edit:${rule.id}`, onAction: (): void => {
+        ReaderButton({
+          label: '编辑',
+          scheme: this.appThemeScheme,
+          actionEnabled: this.readyInput(),
+          focusId: `${this.state.sessionKey}:replace-editor:edit:${rule.id}`,
+          onAction: (): void => {
             const current = this.ruleCurrent(rule);
             if (current !== undefined) this.openEditor(current);
-          } });
-        ReaderButton({ label: '删除', scheme: this.appThemeScheme, variant: 'danger', actionEnabled: this.readyInput(),
+          },
+        });
+        ReaderButton({
+          label: '删除',
+          scheme: this.appThemeScheme,
+          variant: 'danger',
+          actionEnabled: this.readyInput(),
           onAction: (): void => {
             const current = this.ruleCurrent(rule);
             if (current !== undefined) this.askDelete(current);
-          } });
+          },
+        });
       }
     }.width('100%').constraintSize({ minHeight: 36 }).padding({ left: 6, right: 6 });
   }
@@ -229,13 +219,19 @@ export struct ReaderControlReplaceContent {
   private statusView() {
     if (this.status().length > 0 || this.state.writeBlocked || this.state.writeUncertain || this.state.canonicalReloadRequired) {
       ForEach([this.state.writeOperationId ?? ''], (operationId: string): void => {
-        ReaderPageState({ variant: 'inline', padded: false, loading: this.state.status === 'loading' || this.localPending,
-          message: this.status(), actionLabel: this.state.writeBlocked || this.state.writeUncertain ?
-            this.state.recoveryLabel || '核对原规则操作' : this.state.status === 'error' || this.state.canonicalReloadRequired ? '重试' : '',
+        ReaderPageState({
+          variant: 'inline',
+          padded: false,
+          loading: this.state.status === 'loading' || this.localPending,
+          message: this.status(),
+          actionLabel: this.state.writeBlocked || this.state.writeUncertain
+            ? this.state.recoveryLabel || '核对原规则操作'
+            : this.state.status === 'error' || this.state.canonicalReloadRequired ? '重试' : '',
           actionEnabled: this.currentInputEnabled() && !this.state.mutationPending && !this.localPending,
           onAction: (): void => {
             if ((this.state.writeOperationId ?? '') === operationId) this.reload(operationId.length > 0 ? operationId : undefined);
-          } });
+          },
+        });
       }, (operationId: string): string => operationId);
     }
   }
@@ -244,11 +240,18 @@ export struct ReaderControlReplaceContent {
   private editorText(label: string, value: () => string, change: (value: string) => void, opening: number) {
     Column({ space: 3 }) {
       Text(label).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
-      ReaderFormField({ editingHost: this.editingHost, inputIdentity: `${this.state.sessionKey}:${opening}:${label}`,
-        specId: 'reader-replace-text', scheme: this.appThemeScheme, text: value(), fieldAccessibilityLabel: label,
-        isEditable: this.editorTextEnabled(opening), onTextChange: (text: string): void => {
+      ReaderFormField({
+        editingHost: this.editingHost,
+        inputIdentity: `${this.state.sessionKey}:${opening}:${label}`,
+        specId: 'reader-replace-text',
+        scheme: this.appThemeScheme,
+        text: value(),
+        fieldAccessibilityLabel: label,
+        isEditable: this.editorTextEnabled(opening),
+        onTextChange: (text: string): void => {
           if (this.editorTextEnabled(opening)) change(text);
-        } });
+        },
+      });
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
 
@@ -256,8 +259,12 @@ export struct ReaderControlReplaceContent {
   private editorFlag(label: string, value: () => boolean, change: (value: boolean) => void, opening: number) {
     Row({ space: 8 }) {
       Text(label).layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-      ReaderToggle({ value: value(), actionEnabled: this.editorTextEnabled(opening), inputIdentity: `replace-flag:${opening}:${label}`,
-        onToggle: (enabled: boolean): void => { if (this.editorTextEnabled(opening)) change(enabled); } });
+      ReaderToggle({
+        value: value(),
+        actionEnabled: this.editorTextEnabled(opening),
+        inputIdentity: `replace-flag:${opening}:${label}`,
+        onToggle: (enabled: boolean): void => { if (this.editorTextEnabled(opening)) change(enabled); },
+      });
     }.width('100%');
   }
 
@@ -266,33 +273,50 @@ export struct ReaderControlReplaceContent {
     Column({ space: 6 }) {
       if (this.layer === 'editor') {
         this.editorFields(opening);
-        ReaderButton({ label: '保存', scheme: this.appThemeScheme, primary: true, actionEnabled: this.readyInput(),
-          onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.saveEditor(); } });
+        ReaderButton({
+          label: '保存',
+          scheme: this.appThemeScheme,
+          primary: true,
+          actionEnabled: this.readyInput(),
+          onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.saveEditor(); },
+        });
       } else if (this.layer === 'delete') {
         Text(`确定删除“${this.deleteCandidate?.name ?? ''}”吗？`).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-        ReaderButton({ label: '确认删除', variant: 'danger', scheme: this.appThemeScheme, actionEnabled: this.readyInput(),
+        ReaderButton({
+          label: '确认删除',
+          variant: 'danger',
+          scheme: this.appThemeScheme,
+          actionEnabled: this.readyInput(),
           onAction: (): void => {
             const candidate = this.deleteCandidate;
             const current = this.state.rules.find((item: ReaderReplaceRule): boolean => item.id === candidate?.id);
             if (candidate !== undefined && current !== undefined && this.temporaryInputCurrent(opening) && this.readyInput()) {
               void this.perform((): Promise<void> => this.onDelete(candidate), (): void => this.dismissTemporaryLayer());
             }
-          } });
+          },
+        });
       } else if (this.layer === 'import-confirm') {
         Text('导入将合并替换规则，相同规则将被覆盖。').fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-        ReaderButton({ label: '选择文件并导入', scheme: this.appThemeScheme, actionEnabled: this.readyInput(),
-          onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.confirmImport(); } });
+        ReaderButton({
+          label: '选择文件并导入',
+          scheme: this.appThemeScheme,
+          actionEnabled: this.readyInput(),
+          onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.confirmImport(); },
+        });
       } else if (this.previewResult !== undefined) {
         Text(this.previewResult.chapterTitle).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
         Text(`已保存 ${this.previewResult.storedRuleCount} 条，启用 ${this.previewResult.enabledRuleCount} 条${this.previewResult.truncated ? '；仅展示截取片段' : ''}`)
           .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
-        Text('替换前').fontWeight(FontWeight.Medium);
-        Text(this.previewResult.before);
-        Text('替换后').fontWeight(FontWeight.Medium);
-        Text(this.previewResult.after);
+        Text('替换前').fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text(this.previewResult.before).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
+        Text('替换后').fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
+        Text(this.previewResult.after).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
       } else if (!this.localPending) {
-        ReaderButton({ label: '重试预览', scheme: this.appThemeScheme,
-          onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.loadPreview(opening); } });
+        ReaderButton({
+          label: '重试预览',
+          scheme: this.appThemeScheme,
+          onAction: (): void => { if (this.temporaryInputCurrent(opening)) void this.loadPreview(opening); },
+        });
       }
       this.statusView();
     }.width('100%').alignItems(HorizontalAlign.Start);
@@ -300,14 +324,26 @@ export struct ReaderControlReplaceContent {
 
   @Builder
   private editor(opening: number) {
-    ReaderBoundedSurface({ specId: 'reader-replace-editor', surfaceWidth: this.availableWidth, surfaceHeight: this.availableHeight,
+    ReaderBoundedSurface({
+      specId: 'reader-replace-editor',
+      scheme: this.appThemeScheme,
+      surfaceWidth: this.availableWidth,
+      surfaceHeight: this.availableHeight,
       header: (): void => {
-        ReaderBoundedSurfaceHeader({ specId: 'reader-replace-editor', title: this.temporaryTitle(),
+        ReaderBoundedSurfaceHeader({
+          specId: 'reader-replace-editor',
+          scheme: this.appThemeScheme,
+          title: this.temporaryTitle(),
           leading: (): void => {
-            ReaderButton({ label: '返回', scheme: this.appThemeScheme,
-              focusId: `${this.state.sessionKey}:replace-editor:back`, actionEnabled: !this.localPending && !this.state.mutationPending,
-              onAction: (): void => { if (this.temporaryInputCurrent(opening)) this.cancelTemporaryLayer(); } });
-          } });
+            ReaderButton({
+              label: '返回',
+              scheme: this.appThemeScheme,
+              focusId: `${this.state.sessionKey}:replace-editor:back`,
+              actionEnabled: !this.localPending && !this.state.mutationPending,
+              onAction: (): void => { if (this.temporaryInputCurrent(opening)) this.cancelTemporaryLayer(); },
+            });
+          },
+        });
       },
       body: (): void => this.editorScrollBody(opening),
     });
@@ -318,8 +354,11 @@ export struct ReaderControlReplaceContent {
     Scroll(this.editorScroller) { this.editBody(opening); }.width('100%').layoutWeight(1)
       .id(this.editorScroll.idFor(String(opening))).scrollBar(BarState.Auto)
       .onAppear((): void => {
-        if (this.temporaryInputCurrent(opening)) this.editorScroll.mount(this.getUIContext(), this.editingHost, this.editorScroller, (): number => 0, String(opening));
-      }).onDisAppear((): void => this.editorScroll.unmount(String(opening)))
+        if (this.temporaryInputCurrent(opening)) {
+          this.editorScroll.mount(this.getUIContext(), this.editingHost, this.editorScroller, (): number => 0, String(opening));
+        }
+      })
+      .onDisAppear((): void => this.editorScroll.unmount(String(opening)))
       .onAreaChange((): void => this.editingHost.refresh());
   }
 
@@ -330,8 +369,12 @@ export struct ReaderControlReplaceContent {
         Scroll() {
           Column({ space: 2 }) {
             this.statusView();
-            ForEach(this.viewRules(), (rule: ReaderReplaceRule): void => this.row(rule),
-              (rule: ReaderReplaceRule): string => JSON.stringify([rule.id, rule.name, rule.pattern, rule.replacement, rule.isEnabled, this.scopeSummary(rule)]));
+            ForEach(
+              this.viewRules(),
+              (rule: ReaderReplaceRule): void => this.row(rule),
+              (rule: ReaderReplaceRule): string =>
+                JSON.stringify([rule.id, rule.name, rule.pattern, rule.replacement, rule.isEnabled, this.scopeSummary(rule)]),
+            );
           }.width('100%');
         }.width('100%').layoutWeight(1).scrollBar(BarState.Auto);
       }.width('100%').height('100%').accessibilityLevel(this.layer === '' ? 'auto' : 'no-hide-descendants')
@@ -340,7 +383,7 @@ export struct ReaderControlReplaceContent {
         ForEach([this.presentationRevision], (opening: number): void => this.editor(opening),
           (opening: number): string => String(opening));
       }
-    }.width(this.availableWidth).height(this.availableHeight).clip(true);
+    }.id('reader-control-module-replace').width(this.availableWidth).height(this.availableHeight).clip(true);
   }
 
   private readyBusinessState(): boolean {
@@ -421,8 +464,6 @@ export struct ReaderControlReplaceContent {
   private reload(operationId?: string): void {
     if (this.state.mutationPending || this.localPending) return;
     if (operationId !== undefined && this.state.writeOperationId !== operationId) return;
-    // Reconcile the original write while retaining its editor and draft. A
-    // later current list is independent from the original accepted payload.
     this.perform(async (): Promise<void> => this.onReload(operationId));
   }
 
@@ -437,12 +478,25 @@ export struct ReaderControlReplaceContent {
 
   private async saveEditor(): Promise<void> {
     if (this.layer !== 'editor' || !this.fullInput() || !this.readyInput()) return;
+    const orderParsed = parseReaderReplaceDraftInt(this.orderDraftText, -2147483648, 2147483647);
+    if (!orderParsed.valid) {
+      this.localError = '排序必须为有效整数';
+      return;
+    }
+    const timeoutParsed = parseReaderReplaceDraftInt(this.timeoutDraftText, 1);
+    if (!timeoutParsed.valid) {
+      this.localError = '执行超时必须为大于 0 的整数';
+      return;
+    }
+    this.draft.order = orderParsed.value;
+    this.draft.timeoutMillisecond = timeoutParsed.value;
     await this.perform((): Promise<void> => this.onSave(this.draft), (): void => this.dismissTemporaryLayer());
   }
 
   private temporaryTitle(): string {
-    return this.layer === 'editor' ? (this.draft.original === undefined ? '新增替换规则' : '编辑替换规则') :
-      this.layer === 'delete' ? '确认删除规则' : this.layer === 'import-confirm' ? '确认导入替换规则' : '当前章节预览';
+    return this.layer === 'editor'
+      ? (this.draft.original === undefined ? '新增替换规则' : '编辑替换规则')
+      : this.layer === 'delete' ? '确认删除规则' : this.layer === 'import-confirm' ? '确认导入替换规则' : '当前章节预览';
   }
 
   @Builder
@@ -453,8 +507,8 @@ export struct ReaderControlReplaceContent {
     this.editorText('分组', (): string => this.draft.group, (value: string): void => { this.draft.group = value; }, opening);
     this.editorText('包含书名／书源范围（留空为全部）', (): string => this.draft.scope, (value: string): void => { this.draft.scope = value; }, opening);
     this.editorText('排除范围', (): string => this.draft.excludeScope, (value: string): void => { this.draft.excludeScope = value; }, opening);
-    this.editorText('排序（整数）', (): string => `${this.draft.order}`, (value: string): void => { this.draft.order = Number(value); }, opening);
-    this.editorText('执行超时（毫秒）', (): string => `${this.draft.timeoutMillisecond}`, (value: string): void => { this.draft.timeoutMillisecond = Number(value); }, opening);
+    this.editorText('排序（整数）', (): string => this.orderDraftText, (value: string): void => { this.orderDraftText = value; }, opening);
+    this.editorText('执行超时（毫秒）', (): string => this.timeoutDraftText, (value: string): void => { this.timeoutDraftText = value; }, opening);
     this.editorFlag('启用规则', (): boolean => this.draft.isEnabled, (value: boolean): void => { this.draft.isEnabled = value; }, opening);
     this.editorFlag('正则表达式', (): boolean => this.draft.isRegex, (value: boolean): void => { this.draft.isRegex = value; }, opening);
     this.editorFlag('作用于标题', (): boolean => this.draft.scopeTitle, (value: boolean): void => { this.draft.scopeTitle = value; }, opening);

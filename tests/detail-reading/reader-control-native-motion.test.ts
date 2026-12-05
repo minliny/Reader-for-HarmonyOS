@@ -5,10 +5,10 @@ import {
   READER_CONTROL_MR1_DOCK_TRANSLATE_Y,
   READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y,
   ReaderControlMotionFrameCache,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import {
   readerControlNativeMotionMode,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlGestureDriver.ts';
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlState.ts';
 
 test('readerControlNativeMotionMode routes normal open/dismiss, morph, and directSheet off JS frame loop', () => {
   assert.equal(readerControlNativeMotionMode('open', false, false, false, -1, false), 'visibility');
@@ -56,7 +56,7 @@ test('ReaderControlMotionFrameCache reuses cached visibility=1 layout frames and
 
 test('ReaderControlPanel, the playback strip, and ReaderLibrarySearchSurface avoid renderGroup thrashing on resizing or per-frame animated subtrees', () => {
   const controlPanel = readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanel.ets', import.meta.url),
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets', import.meta.url),
     'utf8',
   );
   assert.equal(/\.renderGroup\s*\([^)]*(?:visualHeldPointerId|visualTransitionKind\s*!==\s*['"]['"])/.test(controlPanel), false,
@@ -79,7 +79,7 @@ test('ReaderControlPanel, the playback strip, and ReaderLibrarySearchSurface avo
 
 test('ReaderControlPanel isolates directSheet above scrim and base control dock without hiding underlying controls', () => {
   const controlPanel = readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanel.ets', import.meta.url),
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets', import.meta.url),
     'utf8',
   );
   const dock = controlPanel.match(/private Dock\([\s\S]*?(?=  @Builder)/)?.[0] ?? '';
@@ -90,13 +90,9 @@ test('ReaderControlPanel isolates directSheet above scrim and base control dock 
   assert.match(sheet, /\.zIndex\(4\)/);
   assert.doesNotMatch(dock, /directSheetTranslate[XY]/);
 
-  const runtimeHost = readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelRuntimeHost.ets', import.meta.url),
-    'utf8',
-  );
-  const directSheetBranch = runtimeHost.slice(
-    runtimeHost.indexOf("mode === 'directSheet'"),
-    runtimeHost.indexOf("mode === 'morph'"),
+  const directSheetBranch = controlPanel.slice(
+    controlPanel.indexOf("mode === 'directSheet'"),
+    controlPanel.indexOf("const morph = mode === 'morph'"),
   );
   assert.equal(/paint\.dockOpacity\s*=\s*reduce\s*\?\s*0/.test(directSheetBranch), false,
     'directSheet motion must keep underlying paint.dockOpacity visible');

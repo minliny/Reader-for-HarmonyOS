@@ -6,7 +6,7 @@ import {
   READER_CONTROL_BRIGHTNESS_MIN,
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH,
   READER_CONTROL_BRIGHTNESS_TRACK_WIDTH,
-} from './ReaderControlMotionGeometry';
+} from './ReaderControlLayout';
 
 export interface ReaderBrightnessSessionHost {
   writer(): ReaderBrightnessWriter;

@@ -9,7 +9,7 @@ import {
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_BRIGHTNESS_TRACK_HEIGHT,
   READER_CONTROL_BRIGHTNESS_TRACK_WIDTH, readerControlBrightnessAutoMarginTop,
   readerControlBrightnessMinRailHeight, readerControlBrightnessTrackHeight,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlMotionGeometry.ts';
+} from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import {
   detectBrightnessAutoTransition,
   detectBrightnessBoundaryEdge,
