@@ -106,8 +106,8 @@ export class BookshelfManagementIntentStore {
   recover(qualify: OriginalQualification<unknown>, admitted: () => boolean, continuation?: BookshelfOriginalIdentity):
     Promise<BookshelfManagementMutationState> {
     return BookshelfManagementIntentStore.lane.enqueue(async (): Promise<BookshelfManagementMutationState> => {
+      this.check(admitted);
       try {
-        this.check(admitted);
         const original = await this.load();
         if (original === undefined) {
           this.state.blocked = false;

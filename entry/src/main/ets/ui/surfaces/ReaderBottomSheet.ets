@@ -91,6 +91,7 @@ export struct ReaderBottomSheet {
     this.activePresentationMode = 'none';
     this.clearCloseTimeout();
     this.releaseChromeClaim();
+    this.layoutOverlay?.unmount();
     if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) {
       publishReaderLayoutModal(this.layoutModalId, false, false, 0);
     }
@@ -334,7 +335,9 @@ export struct ReaderBottomSheet {
     .height(this.fillSurfaceHeight && this.maxSurfaceCapHeight() > 0 ? '100%' : undefined)
     .constraintSize({ maxHeight: this.maxSurfaceCapHeight() })
     .padding({ bottom: this.frameBottomPadding() })
-    .id(this.transitionNativeId());
+    .id(this.layoutOverlay?.id(this.transitionNativeId()) ?? this.transitionNativeId())
+    .onAppear((): void => this.layoutOverlay?.mount(this.getUIContext(), this.transitionNativeId()))
+    .onDisAppear((): void => this.layoutOverlay?.unmount());
   }
 
   @Builder

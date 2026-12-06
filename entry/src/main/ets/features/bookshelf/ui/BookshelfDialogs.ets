@@ -75,6 +75,10 @@ struct BookshelfGroupDialogItem {
   @Prop identity: string = '';
   @Prop scheme: string = 'day';
   @Prop foreground: boolean = true;
+  private mounted: boolean = false;
+
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; }
   isInputAllowed?: () => boolean = undefined;
 
   private current(): boolean {
@@ -176,6 +180,10 @@ struct BookshelfImportDialogCard {
   @Prop navigation: number = 0;
   @Prop scheme: string = 'day';
   @Prop foreground: boolean = true;
+  private mounted: boolean = false;
+
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; }
 
   private currentState(): LocalImportDialogState {
     return this.presentation.snapshot.importPresentation?.state ?? 'fileSelection';
@@ -233,9 +241,10 @@ struct BookshelfImportDialogCard {
       onAction: (action: string): void => {
         if (!this.foreground || this.presentation.snapshot.importIdentity !== this.identity) return;
         if (action === 'close' && this.closeable()) this.presentation.dismissImport(this.identity, this.navigation);
-        else if (action === 'choose' && this.presentation.snapshot.importPresentation?.state === 'fileSelection')
-          void this.presentation.selectImport(this.identity, this.navigation, (): boolean => this.foreground &&
-            this.presentation.importBlockMessage() === '' && this.presentation.snapshot.importIdentity === this.identity);
+        else if (action === 'choose' && this.presentation.snapshot.importPresentation?.state === 'fileSelection' &&
+          this.presentation.importBlockMessage() === '')
+          void this.presentation.selectImport(this.identity, this.navigation, (): boolean => this.mounted && this.foreground &&
+            this.presentation.snapshot.importIdentity === this.identity);
       }, body: (): void => { this.message(); } });
   }
 }
@@ -247,6 +256,10 @@ struct BookshelfImportDialogItem {
   @Prop navigation: number = 0;
   @Prop scheme: string = 'day';
   @Prop foreground: boolean = true;
+  private mounted: boolean = false;
+
+  aboutToAppear(): void { this.mounted = true; }
+  aboutToDisappear(): void { this.mounted = false; }
 
   private closeable(): boolean {
     const state = this.presentation.snapshot.importPresentation?.state ?? 'fileSelection';

@@ -39,16 +39,147 @@ interface HeaderEvidence {
 }
 
 @Component
+struct LibrarySearchSubmitButton {
+  @ObjectLink presentation: LibrarySearchPresentation;
+  @Prop mode: LibrarySearchMode = 'idle';
+  @Prop interactive: boolean = true;
+  @Prop hasDraft: boolean = false;
+  onSubmit: () => void = (): void => {};
+
+  private isRunning(): boolean {
+    this.presentation.publicationRevision;
+    return this.mode === 'results' && this.presentation.host.presentation().running;
+  }
+
+  build() {
+    ReaderButton({ specId: 'search-primary', label: this.isRunning() ? '停止' : '搜索',
+      focusId: 'reader-bookshelf-search-submit', primary: true,
+      actionEnabled: this.interactive && this.hasDraft,
+      layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'key-control', id: 'library-search-submit', unavailable: !(this.interactive && this.hasDraft) } as LayoutInvariantTag
+        : undefined,
+      onAction: (): void => this.onSubmit() });
+  }
+}
+
+@Component
+struct LibrarySearchHistoryBody {
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @ObjectLink @Watch('refreshHistory') presentation: LibrarySearchPresentation;
+  @Prop mode: LibrarySearchMode = 'idle';
+  @Prop identity: number = 0;
+  @Prop navigationGeneration: number = 0;
+  @Prop mounting: number = 0;
+  @Prop @Watch('scopeUpdated') scopeKey: string = '';
+  @Prop expandedLayout: boolean = false;
+  @Prop interactive: boolean = true;
+  @State private historyCount: number = 0;
+  @State private historyState: SearchReadState = 'loading';
+  @State private sourceState: SearchReadState = 'loading';
+  private mounted = false;
+  private historyRows: ReaderArrayDataSource<string> = new ReaderArrayDataSource<string>();
+  onSubmitHistory: (word: string) => void = (_word: string): void => {};
+  onManageSources: () => void = (): void => {};
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.refreshHistory();
+    this.scheduleOpeningHistory();
+  }
+  aboutToDisappear(): void {
+    this.mounted = false;
+  }
+  private eligible(): boolean { return this.mounted && this.interactive && this.mode === 'input'; }
+  private scopeUpdated(): void {
+    if (!this.mounted) return;
+    this.scheduleOpeningHistory();
+  }
+  private scheduleOpeningHistory(): void {
+    const key = this.scopeKey;
+    setTimeout((): void => {
+      if (this.mounted && key === this.scopeKey && this.mode === 'input') this.observeHistory('opening-end');
+    }, 0);
+  }
+  private refreshHistory(): void {
+    if (!this.mounted) return;
+    this.presentation.publicationRevision;
+    this.historyState = this.presentation.host.historyState;
+    this.sourceState = this.presentation.host.sourceState;
+    const history = this.presentation.host.history;
+    this.historyRows.replaceRows(history);
+    this.historyCount = history.length;
+    if (this.mode === 'input') this.observeHistory('viewport');
+  }
+  private observeHistory(stage: 'opening-end' | 'viewport'): void {
+    const probe = this.presentation.model.verification;
+    if (probe?.enabled() !== true) return;
+    const state = this.presentation.host.historyState;
+    const facts: HeaderEvidence = { editorId: this.scopeKey, identity: this.identity, navigation: this.navigationGeneration,
+      mounting: this.mounting, owner: this.presentation.model.currentOwner(), stacked: false, mode: this.mode,
+      stage, historyStatus: state === 'ready' && this.historyCount === 0 ? 'empty' : state,
+      feedbackEligible: state !== 'ready' || this.historyCount === 0 };
+    probe.emit('search-entry-history-state', 'business', facts);
+  }
+  private horizontal(left: boolean): number {
+    this.metricsRevision;
+    const metrics = ReaderWindowCoordinator.metrics();
+    const safe = left ? readerInteractiveSafeLeft(metrics) : readerInteractiveSafeRight(metrics);
+    return Math.max(this.expandedLayout ? 24 : 16, safe);
+  }
+
+  build() {
+    Column() {
+      if (this.sourceState === 'failed') {
+        ReaderPageState({ variant: 'inline', title: '暂时无法读取书源', actionLabel: '重试',
+          actionFocusId: 'reader-search-source-recovery-primary', secondaryActionLabel: '管理书源',
+          onAction: (): void => { if (this.eligible()) this.presentation.host.retry(); },
+          onSecondaryAction: (): void => { if (this.eligible()) this.onManageSources(); } });
+      }
+      if (this.historyState === 'loading' && this.historyCount === 0) {
+        ReaderPageState({ variant: 'inline', loading: true, loadingProgressId: 'reader-search-history-loading', message: '读取搜索历史' });
+      } else if (this.historyState === 'failed') {
+        ReaderPageState({ variant: 'inline', title: '搜索历史暂不可用', actionLabel: '重试',
+          onAction: (): void => { if (this.eligible()) this.presentation.host.retryHistory(); } });
+      } else if (this.historyCount === 0) {
+        ReaderPageState({ variant: 'inline', title: '暂无搜索历史', message: '可输入书名或作者搜索本地与在线书籍' });
+      }
+      if (this.historyCount > 0) {
+        Row() {
+          Text('搜索历史').fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme));
+          Blank();
+          ReaderButton({ specId: 'search-secondary', label: '清空',
+            onAction: (): void => { if (this.eligible()) this.presentation.host.clearHistory(); } });
+        }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false) });
+        List() {
+          LazyForEach(this.historyRows, (word: string, index: number): void => {
+            ListItem() {
+              Row({ space: 12 }) {
+                ReaderButton({ specId: 'search-history-keyword', label: word,
+                  focusId: `reader-search-history-item-${index}`,
+                  onAction: (): void => this.onSubmitHistory(word) }).layoutWeight(1);
+                ReaderButton({ specId: 'search-secondary', label: '删除', actionAccessibilityLabel: `删除搜索历史 ${word}`,
+                  focusId: `reader-search-history-delete-${index}`,
+                  onAction: (): void => { if (this.eligible()) void this.presentation.host.deleteHistory(word); } });
+              }.width('100%');
+            }
+          }, (word: string, index: number): string => `${index}:${word}`);
+        }.width('100%').layoutWeight(1).padding({ left: this.horizontal(true), right: this.horizontal(false) });
+      }
+    }.width('100%').layoutWeight(1).id('reader-search-history-viewport');
+  }
+}
+
+@Component
 export struct ReaderLibrarySearchSurface {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerNavigationAppearancePreferences') private appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @ObjectLink @Watch('refreshHistory') presentation: LibrarySearchPresentation;
+  @ObjectLink presentation: LibrarySearchPresentation;
   @Prop @Watch('scopeChanged') mode: LibrarySearchMode = 'idle';
   @Prop @Watch('scopeChanged') identity: number = 0;
   @Prop @Watch('scopeChanged') navigationGeneration: number = 0;
   @Prop @Watch('scopeChanged') mounting: number = 0;
-  @Prop @Watch('refreshHistory') publicationRevision: number = 0;
   @Prop animateOnAppear: boolean = true;
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = -1;
@@ -57,14 +188,9 @@ export struct ReaderLibrarySearchSurface {
   @Prop headerScrolled: boolean = false;
   @Prop continueCardRect: ReaderSurfaceRect | undefined = undefined;
   @State private draft: string = '';
-  @State private historyCount: number = 0;
-  @State private historyState: SearchReadState = 'loading';
-  @State private sourceState: SearchReadState = 'loading';
-  @State private searchRunning: boolean = false;
   @State private measurement: number = 0;
   @State private scopeKey: string = '';
   private mounted = false;
-  private historyRows: ReaderArrayDataSource<string> = new ReaderArrayDataSource<string>();
   private keyboardBack: () => boolean = (): boolean => this.consumeKeyboardBack();
 
   onHistoryCoverageChanged: (suppressed: boolean, identity: number, generation: number, mounting: number) => void =
@@ -89,7 +215,6 @@ export struct ReaderLibrarySearchSurface {
     this.mounted = true;
     this.presentation.model.keyboardBack = this.keyboardBack;
     this.scopeChanged();
-    this.refreshHistory();
   }
   aboutToDisappear(): void {
     this.mounted = false;
@@ -109,16 +234,8 @@ export struct ReaderLibrarySearchSurface {
     return this.eligible() && consumeReaderControlKeyboardBack(ReaderWindowCoordinator.metrics(), this.keyboardHost());
   }
 
-  private syncHostState(): void {
-    this.presentation.publicationRevision;
-    this.historyState = this.presentation.host.historyState;
-    this.sourceState = this.presentation.host.sourceState;
-    this.searchRunning = this.presentation.host.presentation().running;
-  }
-
   private scopeChanged(): void {
     if (!this.mounted) return;
-    this.syncHostState();
     const key = JSON.stringify([this.identity, this.navigationGeneration, this.mounting, this.mode]);
     if (this.scopeKey === key) return;
     this.scopeKey = key;
@@ -130,31 +247,12 @@ export struct ReaderLibrarySearchSurface {
       if (!this.mounted || key !== this.scopeKey) return;
       this.onHistoryCoverageChanged(mode !== 'idle' && this.continueCardRect !== undefined, identity, navigation, mounting);
       this.onSettled(mode, identity, navigation, mounting);
-      if (mode === 'input') this.observeHistory('opening-end');
     }, 0);
-  }
-
-  private refreshHistory(): void {
-    if (!this.mounted) return;
-    this.syncHostState();
-    const history = this.presentation.host.history;
-    this.historyRows.replaceRows(history);
-    this.historyCount = history.length;
-    if (this.mode === 'input') this.observeHistory('viewport');
   }
 
   private evidence(): HeaderEvidence {
     return { editorId: this.scopeKey, identity: this.identity, navigation: this.navigationGeneration,
       mounting: this.mounting, owner: this.presentation.model.currentOwner(), stacked: false, mode: this.mode };
-  }
-  private observeHistory(stage: 'opening-end' | 'viewport'): void {
-    const probe = this.presentation.model.verification;
-    if (probe?.enabled() !== true) return;
-    const facts = this.evidence(), state = this.presentation.host.historyState;
-    facts.stage = stage;
-    facts.historyStatus = state === 'ready' && this.historyCount === 0 ? 'empty' : state;
-    facts.feedbackEligible = state !== 'ready' || this.historyCount === 0;
-    probe.emit('search-entry-history-state', 'business', facts);
   }
   private editorObserver(): ((event: ReaderSearchEditorEvent, facts: ReaderSearchEditorObservation) => void) | undefined {
     const probe = this.presentation.model.verification;
@@ -273,59 +371,15 @@ export struct ReaderLibrarySearchSurface {
         .layoutWeight(1)
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
           ? { role: 'header-content', id: 'library-search-field' } as LayoutInvariantTag : undefined);
-      ReaderButton({ specId: 'search-primary', label: this.mode === 'results' && this.searchRunning ? '停止' : '搜索',
-        focusId: 'reader-bookshelf-search-submit', primary: true,
-        actionEnabled: this.interactive && this.draft.trim().length > 0,
-        layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-          ? { role: 'key-control', id: 'library-search-submit', unavailable: !(this.interactive && this.draft.trim().length > 0) } as LayoutInvariantTag
-          : undefined,
-        onAction: (): void => this.submit(this.draft, 'button') });
+      LibrarySearchSubmitButton({
+        presentation: this.presentation, mode: this.mode,
+        interactive: this.interactive, hasDraft: this.draft.trim().length > 0,
+        onSubmit: (): void => this.submit(this.draft, 'button'),
+      });
     }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: this.horizontal(true), right: this.horizontal(false) })
       .id('reader-bookshelf-search-bar')
       .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'fixed-header', id: 'bookshelf-search-header', expectedHeightVp: 56, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined);
-  }
-
-  @Builder
-  private history() {
-    Column() {
-      if (this.sourceState === 'failed') {
-        ReaderPageState({ variant: 'inline', title: '暂时无法读取书源', actionLabel: '重试',
-          actionFocusId: 'reader-search-source-recovery-primary', secondaryActionLabel: '管理书源',
-          onAction: (): void => { if (this.eligible()) this.presentation.host.retry(); },
-          onSecondaryAction: (): void => { if (this.eligible()) this.onManageSources(); } });
-      }
-      if (this.historyState === 'loading' && this.historyCount === 0) {
-        ReaderPageState({ variant: 'inline', loading: true, loadingProgressId: 'reader-search-history-loading', message: '读取搜索历史' });
-      } else if (this.historyState === 'failed') {
-        ReaderPageState({ variant: 'inline', title: '搜索历史暂不可用', actionLabel: '重试',
-          onAction: (): void => { if (this.eligible()) this.presentation.host.retryHistory(); } });
-      } else if (this.historyCount === 0) {
-        ReaderPageState({ variant: 'inline', title: '暂无搜索历史', message: '可输入书名或作者搜索本地与在线书籍' });
-      }
-      if (this.historyCount > 0) {
-        Row() {
-          Text('搜索历史').fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme));
-          Blank();
-          ReaderButton({ specId: 'search-secondary', label: '清空',
-            onAction: (): void => { if (this.eligible()) this.presentation.host.clearHistory(); } });
-        }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false) });
-        List() {
-          LazyForEach(this.historyRows, (word: string, index: number): void => {
-            ListItem() {
-              Row({ space: 12 }) {
-                ReaderButton({ specId: 'search-history-keyword', label: word,
-                  focusId: `reader-search-history-item-${index}`,
-                  onAction: (): void => this.submit(word, 'history') }).layoutWeight(1);
-                ReaderButton({ specId: 'search-secondary', label: '删除', actionAccessibilityLabel: `删除搜索历史 ${word}`,
-                  focusId: `reader-search-history-delete-${index}`,
-                  onAction: (): void => { if (this.eligible()) void this.presentation.host.deleteHistory(word); } });
-              }.width('100%');
-            }
-          }, (word: string, index: number): string => `${index}:${word}`);
-        }.width('100%').layoutWeight(1).padding({ left: this.horizontal(true), right: this.horizontal(false) });
-      }
-    }.width('100%').layoutWeight(1).id('reader-search-history-viewport');
   }
 
   @Builder
@@ -346,7 +400,20 @@ export struct ReaderLibrarySearchSurface {
         }).backgroundColor(this.mode !== 'idle' || this.headerScrolled ? readerAppColor('app.search.panelSurface', this.scheme) : Color.Transparent)
           .backgroundEffect((this.mode !== 'idle' || this.headerScrolled) && isReaderRealtimeBlurEnabled(this.appearance) ?
             readerFrostedBarMaterial(this.scheme) : undefined);
-        if (this.mode === 'input') this.history();
+        if (this.mode === 'input') {
+          LibrarySearchHistoryBody({
+            presentation: this.presentation,
+            mode: this.mode,
+            identity: this.identity,
+            navigationGeneration: this.navigationGeneration,
+            mounting: this.mounting,
+            scopeKey: this.scopeKey,
+            expandedLayout: this.expandedLayout,
+            interactive: this.interactive,
+            onSubmitHistory: (word: string): void => this.submit(word, 'history'),
+            onManageSources: (): void => this.onManageSources(),
+          });
+        }
       }.width('100%').height(this.mode === 'input' ? '100%' : undefined)
         .backgroundColor(this.mode === 'input' ? readerAppColor('TOK_PAPER', this.scheme) : Color.Transparent)
         .hitTestBehavior(this.mode === 'input' ? HitTestMode.Default : HitTestMode.Transparent);

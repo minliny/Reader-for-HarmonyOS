@@ -63,6 +63,7 @@ export class LibrarySearchPresentation {
   private selection = 0;
   private mounted = false;
   private acquisitionRelease: (() => void) | undefined;
+  private onPublication: () => void = (): void => {};
 
   private readonly visible: () => boolean;
   private readonly detailCurrent: () => boolean;
@@ -71,7 +72,7 @@ export class LibrarySearchPresentation {
     this.visible = visible;
     this.detailCurrent = detailCurrent;
     this.host = new SearchHost((): SearchCore => ReaderRuntimeOwner.current(), this.visible,
-      (): void => this.publish(), (event: string, facts: SearchFacts): void => this.observe(event, facts),
+      (): void => this.onPublication(), (event: string, facts: SearchFacts): void => this.observe(event, facts),
       (): boolean => this.model.verification?.enabled() === true);
   }
 
@@ -98,8 +99,19 @@ export class LibrarySearchPresentation {
     this.detailCandidates = Array.from(candidates.values());
   }
 
-  mount(): void { this.mounted = true; }
-  dispose(): void { this.close(); this.shelfMore = undefined; this.card = undefined; this.mounted = false; this.host.clearShelfMembership(); }
+  mount(): void {
+    this.mounted = true;
+    // Bind through the @Observed proxy receiver; constructor closures capture the raw instance.
+    this.onPublication = (): void => this.publish();
+  }
+  dispose(): void {
+    this.close();
+    this.shelfMore = undefined;
+    this.card = undefined;
+    this.mounted = false;
+    this.onPublication = (): void => {};
+    this.host.clearShelfMembership();
+  }
   prepareEntry(): void { this.identity += 1; this.coverage = undefined; this.animateOnAppear = true; this.host.prepareEntry(); }
   open(refreshMembership: () => void): void {
     this.mode = 'input';

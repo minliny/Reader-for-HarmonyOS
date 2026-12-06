@@ -199,6 +199,9 @@ async function openLocalReader(ui) {
 
 async function openReadingDirectory(ui) {
   await controls(ui, 'directory');
+  if (!ui.has(chapterRow(SECOND_LOCAL_CHAPTER)) || !ui.has(chapterRow(THIRD_LOCAL_CHAPTER))) {
+    await reveal(ui, chapterRow(SECOND_LOCAL_CHAPTER), readerDirectoryContent, '目录列表', 'down');
+  }
   await ui.wait('确认目录显示真实公开章节', { route: 'reading', all: [chapterRow(SECOND_LOCAL_CHAPTER), chapterRow(THIRD_LOCAL_CHAPTER)] });
 }
 

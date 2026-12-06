@@ -72,6 +72,7 @@ const READER_NATIVE_SURFACES: ReaderNativeSurfaceSpec[] = [
   { id: 'reader-bookshelf-book-action-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
   { id: 'reader-control-more-menu', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
   { id: 'reader-detail-more-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
+  { id: 'reader-download:sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
 ];
 
 interface ReaderNativeFeatureSpec {

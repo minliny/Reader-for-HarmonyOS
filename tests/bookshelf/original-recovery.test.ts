@@ -318,3 +318,15 @@ test('a pre-save query failure in execute() leaves the management store unblocke
   await assert.rejects(store.execute('book-group.create', { groupName: 'Group' }, () => undefined, undefined, current), /temporary read failure/);
   assert.equal(store.snapshot().blocked, false);
 });
+
+test('a cancelled recover() lease before any pending intent does not poison the management store', async context => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-original-cancelled-recover-'));
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    supportsCoreCapability: () => true,
+  } as unknown as ReaderRuntimeOwner;
+  const store = new BookshelfManagementIntentStore(runtime);
+  await assert.rejects(store.recover(() => undefined, () => false), /已退役/);
+  assert.equal(store.snapshot().blocked, false);
+});

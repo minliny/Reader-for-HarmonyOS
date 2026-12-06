@@ -159,7 +159,6 @@ function AppPrimarySearchHeader(input: AppPrimaryRouteInput) {
       input.presentations.read.snapshot.visualAdmitted && input.presentations.read.headerScrolled,
     moreIdentity: input.presentations.search.shelfMoreIdentity(input.scope.navigation, input.scope.mounting),
     animateOnAppear: input.presentations.search.animateOnAppear, expandedLayout: input.scope.expanded,
-    publicationRevision: input.presentations.search.publicationRevision,
     interactive: input.scope.foreground && !input.scope.covered,
     headerTopSafeInset: input.headerTopSafeInset ?? -1,
     continueCardRect: input.presentations.search.continueCardRect(input.scope.navigation, input.scope.mounting,
