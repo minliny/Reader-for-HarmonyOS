@@ -6,6 +6,7 @@ import {
 } from '../foundation/ReaderFontFamilies';
 import { prepareReaderFontFamily, readerFontFamilyReady } from '../foundation/ReaderFonts';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { READER_LAYOUT_DEBUG_BUILD } from '../foundation/ReaderLayoutInvariantSignals';
 import {
   computeNoCoverLayout,
   noCoverDisplayTitle,
@@ -113,7 +114,8 @@ export struct NoCoverCover {
           }
           .width(layout.width)
           .height(layout.height)
-          .position({ x: 0, y: 0 });
+          .position({ x: 0, y: 0 })
+          .customProperty('readerLayoutDebugExcluded', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined);
         }
 
         // 4. Top-left editorial micro tag (NOVEL / EPUB / TXT / MANGA)

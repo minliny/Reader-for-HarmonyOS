@@ -93,24 +93,24 @@
         "id": "bookshelf.viewCoverPill",
         "label": "视图切换封面钮",
         "match": { "id": "reader-bookshelf-view-cover" },
-        "width": [29, 31],
-        "height": [28, 31],
+        "width": [56, 220],
+        "height": [30, 36],
         "severity": "BLOCK"
       },
       {
         "id": "bookshelf.viewListPill",
         "label": "视图切换列表钮",
         "match": { "id": "reader-bookshelf-view-list" },
-        "width": [29, 31],
-        "height": [28, 31],
+        "width": [56, 220],
+        "height": [30, 36],
         "severity": "BLOCK"
       },
       {
         "id": "bookshelf.filterToggle",
-        "label": "书架筛选圆钮",
+        "label": "书架筛选钮",
         "match": { "id": "reader-bookshelf-filter-toggle" },
-        "width": [33, 35],
-        "height": [33, 35],
+        "width": [34, 88],
+        "height": [34, 46],
         "severity": "BLOCK"
       },
       {

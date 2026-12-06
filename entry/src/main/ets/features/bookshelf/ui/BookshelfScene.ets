@@ -18,6 +18,8 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { TOK_SPACE_SM, TOK_SPACE_MD, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import type { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
@@ -306,6 +308,9 @@ export struct BookshelfScene {
       ReaderButton({ specId: 'source-action', label: '阅读', primary: true, scheme: this.scheme,
         onAction: (): void => { if (this.interactive(navigation)) this.ports?.openBook(book); } });
     }.id('reader.bookshelf.continue-card:' + navigation.toString() + ':' + bookIdentity(book))
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'scroll-content', id: 'shelf-continue-card', scope: 'bookshelf', active: !this.read.headerScrolled,
+          expectedContentGapVp: TOK_SPACE_XS } as LayoutInvariantTag : undefined)
       .width('100%').padding(TOK_SPACE_SM).backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme)).borderRadius(12)
       .opacity(this.continueCardSuppressed ? 0 : 1)
       .onAreaChange((_old: Area, area: Area): void => {
@@ -325,8 +330,12 @@ export struct BookshelfScene {
           ReaderButton({ specId: 'source-action', label: '筛选', scheme: this.scheme, focusId: 'reader-bookshelf-filter-toggle',
             primary: this.filters, onAction: (): void => { if (this.interactive(navigation)) this.filters = !this.filters; } });
           BookshelfModeControls({ navigation, idPrefix: 'reader-bookshelf-view',
-            allowed: (generation: number): boolean => this.interactive(generation) });
-        }.width('100%');
+            allowed: (generation: number): boolean => this.interactive(generation) }).layoutWeight(1);
+        }.width('100%').alignItems(VerticalAlign.Center)
+          .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' &&
+            READER_LAYOUT_DEBUG_BUILD && this.read.snapshot.continueReading === undefined
+            ? { role: 'scroll-content', id: 'shelf-first-content', scope: 'bookshelf', active: !this.read.headerScrolled,
+              expectedContentGapVp: TOK_SPACE_XS } as LayoutInvariantTag : undefined);
       }
       if (this.read.snapshot.visualAdmitted && this.filters) {
         this.filter(SOURCE_FILTERS, this.sourceFilter, 'source', '书籍来源', navigation);
@@ -354,6 +363,10 @@ export struct BookshelfScene {
           }
         }
       }.lanes(this.mode === 'cover' && this.read.snapshot.books.length > 0 ? 3 : 1).layoutWeight(1).width('100%')
+        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' &&
+          READER_LAYOUT_DEBUG_BUILD && this.read.snapshot.continueReading === undefined && !this.read.snapshot.visualAdmitted
+          ? { role: 'scroll-content', id: 'shelf-first-content', scope: 'bookshelf', active: !this.read.headerScrolled,
+            expectedContentGapVp: TOK_SPACE_XS } as LayoutInvariantTag : undefined)
         .onScrollStart((): void => this.rowPress.cancel())
         .onScrollIndex((first: number, last: number): void => this.visibleRows(first, last, navigation));
       if (this.read.snapshot.books.length > 0) {
@@ -487,7 +500,7 @@ export struct BookshelfModeControls {
       } });
   }
 
-  build() { Column() { this.controls(this.navigation); } }
+  build() { Column() { this.controls(this.navigation); }.width('100%'); }
 }
 
 export interface BookshelfDetailScenePorts {

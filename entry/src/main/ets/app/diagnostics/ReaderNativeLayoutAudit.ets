@@ -45,6 +45,7 @@ export interface ReaderNativeLayoutParent {
   scrollClip: boolean;
   suppressInput: boolean;
   insideDock: boolean;
+  insideSystemTabs?: boolean;
 }
 
 interface ReaderNativeSurfaceSpec {
@@ -353,6 +354,7 @@ export class ReaderNativeLayoutAudit {
       readingPaperTheme: id === 'reader-reading-stage' ? nativeReadingPaper(node) : undefined,
     };
     if (type === 'Text' && attrs?.content === '' && !hasArea(bounds)) observation.opacity = 0;
+    if (type === 'Image' && id.length === 0 && !hasArea(bounds) && parent?.insideSystemTabs === true) observation.opacity = 0;
     // R13 tests the admitted native ink against the real viewport and all
     // ancestor clips. Independent whole-Text reflow still applies to titles and controls.
     if (type === 'Text' && id === READER_LAYOUT_IMPORT_HINT_TEXT_ID)

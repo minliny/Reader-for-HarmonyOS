@@ -8,6 +8,8 @@ import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_BORDER_W, TOK_SPACE_XS } from '../foundation/ReaderTokens';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_SEGMENT_LABEL } from '../foundation/ReaderTypography';
+import { READER_LAYOUT_INVARIANT_PROPERTY } from '../foundation/ReaderLayoutInvariantSignals';
+import type { LayoutInvariantTag } from '../layout/LayoutInvariantEvaluator';
 
 /** Shared action presentation. Admission and business work stay at the owner;
  * ArkUI owns pointer release/cancel and pressed state. A retained intent must
@@ -181,6 +183,7 @@ export struct ReaderButton {
   @Prop selectionSemantic: boolean = false;
   @Prop focusId: string = '';
   @Prop preferDefaultFocus: boolean = false;
+  @Prop layoutInvariantTag: LayoutInvariantTag | undefined = undefined;
   @State private pressPointer: number = -1;
   textLayoutOptions: TextOptions | undefined = undefined;
   @BuilderParam leading: () => void = this.emptyLeading;
@@ -267,6 +270,7 @@ export struct ReaderButton {
           height: readerSearchHistoryControlHeight(this.fontScale()) + SEARCH_HISTORY_GAP })
         .enabled(this.actionEnabled)
         .id(this.focusId)
+        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
         .onFocus((): void => { if (this.mounted) this.onFocused(); })
         .accessibilityRole(AccessibilityRoleType.BUTTON)
         .attributeModifier(this.selectionModifier())
@@ -294,6 +298,7 @@ export struct ReaderButton {
         .animation(readerPressAnimation(this.reduceMotion))
         .enabled(this.actionEnabled)
         .id(this.focusId)
+        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
         .onFocus((): void => { if (this.mounted) this.onFocused(); })
         .onTouch((event: TouchEvent): void => this.observePress(event))
         .accessibilityText(this.actionAccessibilityLabel.length > 0 ? this.actionAccessibilityLabel : this.label).onClick((): void => this.commit());
@@ -313,6 +318,7 @@ export struct ReaderButton {
         .animation(readerPressAnimation(this.reduceMotion))
         .enabled(this.actionEnabled)
         .id(this.focusId)
+        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
         .onFocus((): void => { if (this.mounted) this.onFocused(); })
         .onTouch((event: TouchEvent): void => this.observePress(event))
         .accessibilityText(this.actionAccessibilityLabel.length > 0 ? this.actionAccessibilityLabel : this.label).onClick((): void => this.commit());
@@ -359,6 +365,7 @@ export struct ReaderButton {
       .enabled(this.actionEnabled)
       .id(this.focusId)
       .defaultFocus(this.preferDefaultFocus)
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
       .onFocus((): void => { if (this.mounted) this.onFocused(); })
       .accessibilityRole(AccessibilityRoleType.BUTTON)
       .attributeModifier(this.selectionModifier())

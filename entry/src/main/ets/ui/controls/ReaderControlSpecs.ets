@@ -163,6 +163,7 @@ const SEARCH_SECONDARY: ReaderButtonSpec = copyReaderButtonSpec();
 SEARCH_SECONDARY.centerText = false; SEARCH_SECONDARY.text = TYPE_APP_SECONDARY_ACTION; SEARCH_SECONDARY.height = undefined;
 SEARCH_SECONDARY.radius = 999; SEARCH_SECONDARY.horizontalPadding = 18.5; SEARCH_SECONDARY.verticalPadding = 11.5;
 SEARCH_SECONDARY.disabledOpacity = 1; SEARCH_SECONDARY.responseOffset = -4;
+SEARCH_SECONDARY.minHeight = 44; SEARCH_SECONDARY.minWidth = 44;
 SEARCH_SECONDARY.secondarySurface = 'TOK_CARD_BG'; SEARCH_SECONDARY.secondaryText = 'TOK_MUTED';
 const DISCOVER_PAGE: ReaderButtonSpec = copyReaderButtonSpec();
 DISCOVER_PAGE.centerText = false; DISCOVER_PAGE.text = TYPE_APP_SMALL_LABEL; DISCOVER_PAGE.height = undefined;
@@ -173,7 +174,7 @@ DISCOVER_PAGE.primarySurface = 'app.action.fill'; DISCOVER_PAGE.secondarySurface
 DISCOVER_PAGE.secondaryText = 'TOK_MUTED';
 
 const SHELF_ACTION: ReaderButtonSpec = copyReaderButtonSpec();
-SHELF_ACTION.text = TYPE_SHELF_MANAGEMENT_BUTTON; SHELF_ACTION.height = undefined; SHELF_ACTION.minHeight = 44; SHELF_ACTION.verticalPadding = 12; SHELF_ACTION.hasBorder = false;
+SHELF_ACTION.text = TYPE_SHELF_MANAGEMENT_BUTTON; SHELF_ACTION.height = undefined; SHELF_ACTION.minHeight = 44; SHELF_ACTION.minWidth = 44; SHELF_ACTION.horizontalPadding = 8; SHELF_ACTION.verticalPadding = 12; SHELF_ACTION.hasBorder = false;
 
 // Remaining actual Search/Discover/Sync actions retain their authored tuples.
 function bareReaderButton(text: ReaderTextStyle | ReaderInheritedTextStyle): ReaderButtonSpec {

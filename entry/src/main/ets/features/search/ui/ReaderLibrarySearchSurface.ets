@@ -13,6 +13,8 @@ import { ReaderHeaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import type { SearchReadState } from '../application/SearchHost';
 import { LibrarySearchPresentation, type LibrarySearchMode } from '../presentation/LibrarySearchPresentation';
 
@@ -218,20 +220,31 @@ export struct ReaderLibrarySearchSurface {
   @Builder
   private libraryBar() {
     Row({ space: 12 }) {
-      Text('书架').fontSize(28).fontWeight(FontWeight.Bold).fontColor(readerAppColor('TOK_INK', this.scheme));
+      Text('书架').fontSize(28).fontWeight(FontWeight.Bold).fontColor(readerAppColor('TOK_INK', this.scheme))
+        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+          ? { role: 'header-content', id: 'bookshelf-title' } as LayoutInvariantTag : undefined);
       Blank();
       ReaderButton({ specId: 'shelf-action', label: '搜索', focusId: 'reader-bookshelf-search-entry',
-        actionEnabled: this.interactive, onAction: (): void => this.onOpen(this.identity, this.navigationGeneration, this.mounting) });
+        actionEnabled: this.interactive,
+        layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+          ? { role: 'key-control', id: 'bookshelf-search-entry' } as LayoutInvariantTag : undefined,
+        onAction: (): void => this.onOpen(this.identity, this.navigationGeneration, this.mounting) });
       ReaderButton({ specId: 'shelf-action', label: '更多', focusId: this.moreIdentity,
         actionEnabled: this.interactive && this.moreIdentity.length > 0,
+        layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.moreIdentity.length > 0
+          ? { role: 'key-control', id: 'bookshelf-more' } as LayoutInvariantTag : undefined,
         onAction: (): void => this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity) });
-    }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: this.horizontal(true), right: this.horizontal(false) });
+    }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: this.horizontal(true), right: this.horizontal(false) })
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'fixed-header', id: 'bookshelf-search-header', scope: 'bookshelf', expectedHeightVp: 56, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined);
   }
 
   @Builder
   private searchBar() {
     Row({ space: 8 }) {
       ReaderButton({ specId: 'search-secondary', label: '返回', focusId: 'reader-library-search-back',
+        layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+          ? { role: 'key-control', id: 'library-search-back' } as LayoutInvariantTag : undefined,
         onAction: (): void => this.onBack(this.identity, this.navigationGeneration, this.mounting) });
       ForEach([this.scopeKey], (key: string): void => {
         ReaderSearchField({
@@ -259,7 +272,9 @@ export struct ReaderLibrarySearchSurface {
         actionEnabled: this.interactive && this.draft.trim().length > 0,
         onAction: (): void => this.submit(this.draft, 'button') });
     }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: this.horizontal(true), right: this.horizontal(false) })
-      .id('reader-bookshelf-search-bar');
+      .id('reader-bookshelf-search-bar')
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'fixed-header', id: 'bookshelf-search-header', expectedHeightVp: 56, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined);
   }
 
   @Builder

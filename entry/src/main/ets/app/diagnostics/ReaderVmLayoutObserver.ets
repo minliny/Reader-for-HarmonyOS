@@ -451,7 +451,8 @@ export struct ReaderVmLayoutObserver {
         this.markFrameScanIncomplete('clip-read', this.debugNodeLabel(node), visit.depth);
       }
       const auditParent: ReaderNativeLayoutParent = { key: audit.key, type: nodeType, bounds: invariantBounds,
-        scrollClip, suppressInput, insideDock: audit.insideDock === true };
+        scrollClip, suppressInput, insideDock: audit.insideDock === true,
+        insideSystemTabs: nodeId === 'hdsTabs' || visit.auditParent?.insideSystemTabs === true };
       const childIds: Set<number> = new Set<number>();
       if (childQuery !== undefined) {
         const probeLimit = childQuery.first + allowedQueries - 1;
