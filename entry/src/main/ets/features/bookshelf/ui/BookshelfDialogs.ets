@@ -169,8 +169,9 @@ export struct BookshelfGroupDialog {
 }
 
 @Component
-struct BookshelfImportDialogItem {
+struct BookshelfImportDialogCard {
   @ObjectLink presentation: BookshelfMutationPresentation;
+  @Prop containerWidthVp: number = 0;
   @Prop identity: number = 0;
   @Prop navigation: number = 0;
   @Prop scheme: string = 'day';
@@ -224,9 +225,8 @@ struct BookshelfImportDialogItem {
     }.width('100%').alignItems(HorizontalAlign.Start);
   }
 
-  @Builder
-  private card($$: BookshelfDialogWidth) {
-    ReaderDialogSurface({ specId: 'local-import', containerWidthVp: $$.width,
+  build() {
+    ReaderDialogSurface({ specId: 'local-import', containerWidthVp: this.containerWidthVp,
       title: this.currentState() === 'result' ? '导入完成' : '导入本地书籍',
       closeNativeId: 'reader-local-import-close', actions: this.actions(this.currentState()), showCloseButton: this.closeable(),
       onClose: (): void => this.presentation.dismissImport(this.identity, this.navigation),
@@ -237,6 +237,32 @@ struct BookshelfImportDialogItem {
           void this.presentation.selectImport(this.identity, this.navigation, (): boolean => this.foreground &&
             this.presentation.importBlockMessage() === '' && this.presentation.snapshot.importIdentity === this.identity);
       }, body: (): void => { this.message(); } });
+  }
+}
+
+@Component
+struct BookshelfImportDialogItem {
+  @ObjectLink presentation: BookshelfMutationPresentation;
+  @Prop identity: number = 0;
+  @Prop navigation: number = 0;
+  @Prop scheme: string = 'day';
+  @Prop foreground: boolean = true;
+
+  private closeable(): boolean {
+    const state = this.presentation.snapshot.importPresentation?.state ?? 'fileSelection';
+    return state === 'fileSelection' || state === 'result';
+  }
+
+  @Builder
+  private card($$: BookshelfDialogWidth) {
+    BookshelfImportDialogCard({
+      presentation: this.presentation,
+      containerWidthVp: $$.width,
+      identity: this.identity,
+      navigation: this.navigation,
+      scheme: this.scheme,
+      foreground: this.foreground,
+    });
   }
 
   build() {

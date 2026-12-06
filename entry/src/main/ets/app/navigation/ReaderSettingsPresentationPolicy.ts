@@ -11,7 +11,7 @@ export function readerSettingsPresentationPlan(route: ReaderRoute, settingsOwned
   settingsHome: boolean, bottomMode: boolean): ReaderSettingsPresentationPlan {
   return {
     lane: wide && settingsOwned ? 'settings' : route,
-    primaryFooter: bottomMode && (route === 'bookshelf' || (wide ? settingsOwned : route === 'settings' && settingsHome)),
+    primaryFooter: bottomMode && (route === 'bookshelf' || route === 'discover' || (wide ? settingsOwned : route === 'settings' && settingsHome)),
     reserveSharedFooter: wide && settingsOwned && bottomMode,
     settingsRoot: settingsOwned ? 'settings' : undefined,
   };

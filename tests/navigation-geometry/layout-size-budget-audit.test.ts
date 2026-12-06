@@ -220,3 +220,34 @@ test('auditor handles readerControlQuick home vs quick secondary vs full panel a
   assert.equal(fullAudit.screen, 'unknown');
   assert.equal(fullAudit.coverage, 'structural-only');
 });
+
+test('auditor excludes retained HitTestMode.None scenes and prioritizes active reading stage', () => {
+  const retainedCommon = (children) => ({
+    attributes: { type: '__Common__', id: '', text: '', hitTestBehavior: 'HitTestMode.None', bounds: '[0,0][1280,2832]' },
+    children,
+  });
+
+  const readingWithRetainedDetail = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    retainedCommon([
+      node('Button', 'reader-detail-primary-action', [188, 723.1, 238, 767.1]),
+      node('Button', 'reader-detail-preview-0', [0, 389.7, 291.1, 433.7]),
+    ]),
+    node('Stack', 'reader-reading-stage', [0, 0, 365.7, 809.1], []),
+  ]);
+  const readingAudit = auditDumpLayout(readingWithRetainedDetail, { source: 'reading-retained-detail.json' });
+  assert.equal(readingAudit.screen, 'reading');
+  assert.equal(readingAudit.status, 'UNSUPPORTED');
+  assert.deepEqual(readingAudit.violations, []);
+
+  const detailWithRetainedShelf = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    retainedCommon([
+      node('Button', 'reader-bookshelf-view-list', [0, 200, 30, 230]),
+    ]),
+    node('Button', 'reader-detail-primary-action', [188, 723.1, 238, 767.1]),
+    node('Button', 'reader-detail-preview-0', [16, 389.7, 349.7, 433.7]),
+  ]);
+  const detailAudit = auditDumpLayout(detailWithRetainedShelf, { source: 'detail-retained-shelf.json' });
+  assert.equal(detailAudit.screen, 'bookDetail');
+  assert.equal(detailAudit.status, 'PASS');
+  assert.deepEqual(detailAudit.violations, []);
+});

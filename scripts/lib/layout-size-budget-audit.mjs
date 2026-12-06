@@ -33,6 +33,7 @@ function flattenNodes(root, density) {
       type: String(attrs.type ?? ''),
       id: String(attrs.id ?? ''),
       text: String(attrs.text ?? ''),
+      hitTestBehavior: String(attrs.hitTestBehavior ?? ''),
       vp,
       parent,
       ancestors,
@@ -61,6 +62,12 @@ function nonSystemNodes(nodes) {
   return nodes.filter(node => !node.ancestors.some(a => a.id.startsWith('StatusBar') || a.id.startsWith('[Live]')));
 }
 
+function activeNodes(nodes) {
+  return nodes.filter(node =>
+    !(node.type === '__Common__' && node.hitTestBehavior === 'HitTestMode.None') &&
+    !node.ancestors.some(a => a.type === '__Common__' && a.hitTestBehavior === 'HitTestMode.None'));
+}
+
 function subtreeHas(node, predicate) {
   if (predicate(node)) return true;
   return node.children.some(child => subtreeHas(child, predicate));
@@ -81,9 +88,10 @@ function isClippedAtBottom(node, viewportHeightVp) {
 export function detectDumpLayoutScreen(tree, explicitDensity) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, explicitDensity, contract);
-  const nodes = nonSystemNodes(flattenNodes(tree, density));
+  const nodes = activeNodes(nonSystemNodes(flattenNodes(tree, density)));
   if (nodes.some(n => n.id === 'reader-control-motion-dock') &&
     !nodes.some(n => n.id === 'reader-control-full-content-surface')) return 'readerControlQuick';
+  if (nodes.some(n => n.id === 'reader-reading-stage')) return 'reading';
   if (nodes.some(n => n.id === 'reader.bookshelf.viewport:0' || n.id === 'reader-bookshelf-view-list')) return 'bookshelf';
   if (nodes.some(n => n.id.startsWith('reader-settings-home-group:') || n.id === 'reader-settings-general')) return 'settingsHome';
   if (nodes.some(n => n.id === 'reader-source-filter-block')) return 'sourceManagement';
@@ -317,7 +325,7 @@ export function auditDumpLayout(tree, options = {}) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, options.density, contract);
   const fontScale = Number.isFinite(options.fontScale) && options.fontScale > 0 ? options.fontScale : 1;
-  const nodes = nonSystemNodes(flattenNodes(tree, density));
+  const nodes = activeNodes(nonSystemNodes(flattenNodes(tree, density)));
   const rootVp = parseBounds(tree?.attributes?.bounds);
   const windowWidthVp = rootVp ? (rootVp.x2 - rootVp.x1) / density : contract.narrowViewportWidthVp;
   const windowHeightVp = rootVp ? (rootVp.y2 - rootVp.y1) / density : 809.1;

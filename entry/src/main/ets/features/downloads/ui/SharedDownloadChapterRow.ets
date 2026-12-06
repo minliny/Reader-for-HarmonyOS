@@ -10,7 +10,7 @@ export struct SharedDownloadChapterRow {
   @Prop titleControlId: string = '';
   @Prop actionControlId: string = '';
   @Prop menuControlId: string = '';
-  @Prop current: boolean = true;
+  isCurrent: () => boolean = (): boolean => true;
   onRead: (control: SharedDownloadReadingControl) => void = (_control: SharedDownloadReadingControl): void => {};
   onActions: () => void = (): void => {};
 
@@ -31,7 +31,7 @@ export struct SharedDownloadChapterRow {
       .padding({ top: 9, bottom: 9 })
       .id(this.titleControlId)
       .focusable(this.chapter.readable())
-      .onClick((): void => { if (this.current) this.onRead('title'); });
+      .onClick((): void => { if (this.isCurrent()) this.onRead('title'); });
       if (this.chapter.readable()) {
         Button('阅读', { type: ButtonType.Normal })
           .id(this.actionControlId)
@@ -40,7 +40,7 @@ export struct SharedDownloadChapterRow {
           .fontSize(14)
           .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.scheme))
           .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-          .onClick((): void => { if (this.current) this.onRead('action'); });
+          .onClick((): void => { if (this.isCurrent()) this.onRead('action'); });
       }
       if (this.chapter.navigable && this.sourceId !== 'local') {
         Button('操作', { type: ButtonType.Normal })
@@ -50,7 +50,7 @@ export struct SharedDownloadChapterRow {
           .fontSize(14)
           .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.scheme))
           .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-          .onClick((): void => { if (this.current) this.onActions(); });
+          .onClick((): void => { if (this.isCurrent()) this.onActions(); });
       }
     }
     .padding({ left: 12, right: 12 })

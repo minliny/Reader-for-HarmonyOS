@@ -22,4 +22,6 @@ test('wide Settings reserves the global bottom footer only in the bottom-navigat
   assert.equal(bottom.primaryFooter, true);
   assert.equal(bottom.reserveSharedFooter, true);
   assert.equal(readerSettingsPresentationPlan('settings', true, false, false, true).primaryFooter, false);
+  assert.equal(readerSettingsPresentationPlan('discover', false, false, false, true).primaryFooter, true);
+  assert.equal(readerSettingsPresentationPlan('discover', false, false, false, false).primaryFooter, false);
 });

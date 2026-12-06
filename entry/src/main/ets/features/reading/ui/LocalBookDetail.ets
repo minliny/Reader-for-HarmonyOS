@@ -180,7 +180,8 @@ export struct LocalBookDetail {
       Row({ space: 8 }) {
         Text(detailChapterCountText(this.toc, this.book.contentKind === 'manga')).layoutWeight(1)
           .fontSize(17).fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-        ReaderButton({ label: '完整目录', scheme: this.appThemeScheme, focusId: this.directoryFocusKey(),
+        ReaderButton({ label: '完整目录', variant: 'tonal', visualSize: 'small', controlHeight: 34,
+          scheme: this.appThemeScheme, focusId: this.directoryFocusKey(),
           actionEnabled: this.acceptsDetailInput() && !this.removing,
           onAction: (): void => { if (this.acceptsDetailInput() && !this.removing) this.onOpenDirectory(); } });
       }.width('100%');
@@ -210,10 +211,12 @@ export struct LocalBookDetail {
   private actionDock() {
     if (this.detailKindConfirmed()) {
       Row({ space: 12 }) {
-        ReaderButton({ label: this.shelfActionLabel(), scheme: this.appThemeScheme, focusId: `reader-detail-shelf-action:${this.shelfActionLabel()}`,
+        ReaderButton({ label: this.shelfActionLabel(), variant: 'tonal', visualSize: 'large', layout: 'equal',
+          scheme: this.appThemeScheme, focusId: `reader-detail-shelf-action:${this.shelfActionLabel()}`,
           actionEnabled: this.shelfActionAvailable(), isBusy: this.shelfAction().busy,
           onAction: (): void => { if (this.acceptsDetailInput()) this.commitShelfAction(this.admissionIdentity); } });
-        ReaderButton({ label: this.readingActionLabel(), scheme: this.appThemeScheme, focusId: 'reader-detail-primary-action',
+        ReaderButton({ label: this.readingActionLabel(), variant: 'primary', visualSize: 'large', layout: 'equal',
+          scheme: this.appThemeScheme, focusId: 'reader-detail-primary-action',
           primary: true, actionEnabled: this.readingEnabledNow(),
           onAction: (): void => { if (this.acceptsDetailInput() && this.readingEnabledNow()) this.onContinue(); } });
       }.width('100%').padding(8).justifyContent(FlexAlign.Center);

@@ -48,6 +48,7 @@ struct SourceActionButton {
       label: this.label,
       focusId: this.focusId,
       variant: 'tonal',
+      controlHeight: 38,
       scheme: this.scheme,
       selectionSemantic: this.selectionSemantic,
       primary: this.primary,

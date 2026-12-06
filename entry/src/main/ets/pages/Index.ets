@@ -339,16 +339,20 @@ struct Index {
       return this.journeys.isInteractiveBookshelfPresentation(this.navigationGeneration,
         this.journeys.runtime(), this.detailShelfAdmissionMount);
     }
+    if (this.route === 'discover') {
+      return this.discoverPresentation.operations(this.routeCoordinator.extensionIdentity(
+        this.journeys.instanceIdentity, this.detailShelfAdmissionMount, this.discoverOpeningGeneration, 'discover')) !== undefined;
+    }
     if (this.expandedLayout()) return this.wideSettingsInputAllowed();
     return this.settingsPresentation.paintIdentity('settings') !== '';
   }
 
   private selectPrimaryBottomTab(key: string): void {
     if (!this.primaryBottomNavigationInputAllowed()) return;
-    if (this.expandedLayout() && this.route !== 'bookshelf') this.requestWideSettingsMainTab(key);
-    else if (key === 'bookshelf' && this.route === 'settings') this.journeys.libraryJourney.returnToBookshelf();
-    else if (key === 'settings' && this.route === 'bookshelf') this.journeys.settingsNavigation.openSettings();
-    else if (key === 'discover') this.journeys.openDiscover();
+    if (this.expandedLayout() && this.route !== 'bookshelf' && this.route !== 'discover') this.requestWideSettingsMainTab(key);
+    else if (key === 'bookshelf' && (this.route === 'settings' || this.route === 'discover')) this.journeys.libraryJourney.returnToBookshelf();
+    else if (key === 'settings' && (this.route === 'bookshelf' || this.route === 'discover')) this.journeys.settingsNavigation.openSettings();
+    else if (key === 'discover' && this.route !== 'discover') this.journeys.openDiscover();
   }
 
   private retapPrimaryBottomTab(key: string): void {
@@ -438,7 +442,7 @@ struct Index {
     if (this.showsPrimaryBottomNavigation()) {
       Stack({ alignContent: Alignment.Bottom }) {
         Column() {
-          ReaderBottomNavigation({ current: this.route === 'bookshelf' ? 'bookshelf' : 'settings',
+          ReaderBottomNavigation({ current: this.route === 'bookshelf' ? 'bookshelf' : this.route === 'discover' ? 'discover' : 'settings',
             inputEnabled: this.primaryBottomNavigationInputAllowed(),
             actionGeneration: this.navigationGeneration,
             onSelect: (key: string): void => this.selectPrimaryBottomTab(key),

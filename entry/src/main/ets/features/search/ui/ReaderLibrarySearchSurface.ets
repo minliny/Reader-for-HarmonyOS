@@ -43,7 +43,7 @@ export struct ReaderLibrarySearchSurface {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerNavigationAppearancePreferences') private appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
-  @ObjectLink presentation: LibrarySearchPresentation;
+  @ObjectLink @Watch('refreshHistory') presentation: LibrarySearchPresentation;
   @Prop @Watch('scopeChanged') mode: LibrarySearchMode = 'idle';
   @Prop @Watch('scopeChanged') identity: number = 0;
   @Prop @Watch('scopeChanged') navigationGeneration: number = 0;
@@ -110,6 +110,7 @@ export struct ReaderLibrarySearchSurface {
   }
 
   private syncHostState(): void {
+    this.presentation.publicationRevision;
     this.historyState = this.presentation.host.historyState;
     this.sourceState = this.presentation.host.sourceState;
     this.searchRunning = this.presentation.host.presentation().running;

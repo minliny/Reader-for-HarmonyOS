@@ -86,8 +86,6 @@ function resultIdentity(search: LibrarySearchPresentation, mounting: number): st
 struct AppPrimarySearchResultsHost {
   @ObjectLink presentation: LibrarySearchPresentation;
   @Prop keyId: string = '';
-  @Prop publicationRevision: number = 0;
-  @Prop headerBottom: number = 56;
   @Prop presented: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop expandedLayout: boolean = false;
@@ -103,8 +101,8 @@ struct AppPrimarySearchResultsHost {
     LibrarySearchResults({
       presentation: this.presentation,
       coordinator: this.acquisition?.coordinator(),
-      publicationRevision: this.publicationRevision,
-      headerBottom: this.headerBottom,
+      publicationRevision: this.presentation.publicationRevision,
+      headerBottom: this.presentation.headerBottom,
       isCurrent: (): boolean => {
         if (this.actions === undefined || this.navigationOwner === undefined ||
           this.libraryJourney === undefined || this.host === undefined) return false;
@@ -135,8 +133,6 @@ export function AppPrimarySearchResultsSlot(input: AppPrimaryRouteInput) {
       AppPrimarySearchResultsHost({
         presentation: input.presentations.search,
         keyId: key,
-        publicationRevision: input.presentations.search.publicationRevision,
-        headerBottom: input.presentations.search.headerBottom,
         presented: input.scope.route === 'search' && input.scope.foreground && !input.scope.covered,
         reduceMotion: input.scope.reduceMotion,
         expandedLayout: input.scope.expanded,

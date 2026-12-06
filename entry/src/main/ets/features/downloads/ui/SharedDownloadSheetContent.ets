@@ -31,7 +31,7 @@ export struct SharedDownloadActionButton {
   @Prop controlId: string = '';
   @Prop destructive: boolean = false;
   @Prop actionEnabled: boolean = true;
-  @Prop current: boolean = true;
+  isCurrent: () => boolean = (): boolean => true;
   onAction: () => void = (): void => {};
 
   build() {
@@ -43,7 +43,7 @@ export struct SharedDownloadActionButton {
       .enabled(this.actionEnabled)
       .fontColor(readerAppColor(this.destructive ? 'app.action.destructive' : 'TOK_PRIMARY_TEXT', this.scheme))
       .backgroundColor(readerAppColor(this.destructive ? 'app.action.destructiveSoft' : 'TOK_PRIMARY_SOFT', this.scheme))
-      .onClick((): void => { if (this.current) this.onAction(); });
+      .onClick((): void => { if (this.isCurrent()) this.onAction(); });
   }
 }
 
@@ -53,7 +53,7 @@ struct SharedDownloadFilterButton {
   @Prop label: string = '';
   @Prop controlId: string = '';
   @Prop selected: boolean = false;
-  @Prop current: boolean = true;
+  isCurrent: () => boolean = (): boolean => true;
   onAction: () => void = (): void => {};
 
   build() {
@@ -65,7 +65,7 @@ struct SharedDownloadFilterButton {
       .fontColor(readerAppColor(this.selected ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
       .backgroundColor(readerAppColor(this.selected ? 'TOK_PRIMARY_DARK' : 'TOK_PRIMARY_SOFT', this.scheme))
       .accessibilitySelected(this.selected)
-      .onClick((): void => { if (this.current) this.onAction(); });
+      .onClick((): void => { if (this.isCurrent()) this.onAction(); });
   }
 }
 
@@ -86,7 +86,7 @@ export struct SharedDownloadSheetContent {
   @Prop capabilities: SharedDownloadActionCapabilities = {
     canDownload: false, canPause: false, canResume: false, canCancel: false, canDelete: false,
   };
-  @Prop current: boolean = true;
+  isCurrent: () => boolean = (): boolean => true;
   onSelectState: (state: SharedDownloadFilterState) => void = (_state): void => {};
   onSelectType: (type: SharedDownloadFilterType) => void = (_type): void => {};
   onDoneFilter: () => void = (): void => {};
@@ -104,29 +104,29 @@ export struct SharedDownloadSheetContent {
         Text('筛选').fontSize(20).fontColor(readerAppColor('app.text.heading', this.scheme));
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
           SharedDownloadFilterButton({ label: '全部状态', controlId: 'reader-download:filter-all',
-            selected: this.filterState === 'all', current: this.current,
+            selected: this.filterState === 'all', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('all') });
           SharedDownloadFilterButton({ label: '下载中', controlId: 'reader-download:filter-active',
-            selected: this.filterState === 'active', current: this.current,
+            selected: this.filterState === 'active', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('active') });
           SharedDownloadFilterButton({ label: '已下载', controlId: 'reader-download:filter-saved',
-            selected: this.filterState === 'saved', current: this.current,
+            selected: this.filterState === 'saved', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('saved') });
           SharedDownloadFilterButton({ label: '未下载', controlId: 'reader-download:filter-missing',
-            selected: this.filterState === 'missing', current: this.current,
+            selected: this.filterState === 'missing', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('missing') });
           SharedDownloadFilterButton({ label: '全部类型', controlId: 'reader-download:type-all',
-            selected: this.filterType === 'all', current: this.current,
+            selected: this.filterType === 'all', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectType('all') });
           SharedDownloadFilterButton({ label: '小说', controlId: 'reader-download:type-text',
-            selected: this.filterType === 'text', current: this.current,
+            selected: this.filterType === 'text', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectType('text') });
           SharedDownloadFilterButton({ label: '漫画', controlId: 'reader-download:type-manga',
-            selected: this.filterType === 'manga', current: this.current,
+            selected: this.filterType === 'manga', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectType('manga') });
         }.width('100%');
         SharedDownloadActionButton({ label: '完成', controlId: 'reader-download:filter-done',
-          current: this.current, onAction: (): void => this.onDoneFilter() });
+          isCurrent: this.isCurrent, onAction: (): void => this.onDoneFilter() });
       } else if (this.sheet === 'storage') {
         Text('存储管理').fontSize(20).fontColor(readerAppColor('app.text.heading', this.scheme));
         SharedDownloadMetricLine({ label: '已用', value: formatDownloadStorageBytes(this.storage.totalBytes) });
@@ -141,7 +141,7 @@ export struct SharedDownloadSheetContent {
                 label: size + ' MB',
                 controlId: 'reader-download:limit:' + size,
                 actionEnabled: !this.storageBusy,
-                current: this.current,
+                isCurrent: this.isCurrent,
                 onAction: (): void => {
                   const days = this.policy?.expiryDays;
                   if (days !== undefined) this.onConfigurePolicy({ capacityBytes: size * MIB, expiryDays: days });
@@ -156,7 +156,7 @@ export struct SharedDownloadSheetContent {
                 label: days + ' 天',
                 controlId: 'reader-download:expiry:' + days,
                 actionEnabled: !this.storageBusy,
-                current: this.current,
+                isCurrent: this.isCurrent,
                 onAction: (): void => {
                   const bytes = this.policy?.capacityBytes;
                   if (bytes !== undefined) this.onConfigurePolicy({ capacityBytes: bytes, expiryDays: days });
@@ -170,7 +170,7 @@ export struct SharedDownloadSheetContent {
           controlId: 'reader-download:storage-clean',
           destructive: true,
           actionEnabled: !this.storageBusy && (this.storage.cleanableBytes ?? 0) > 0,
-          current: this.current,
+          isCurrent: this.isCurrent,
           onAction: (): void => this.onRequestCleanup(),
         });
       } else if (this.sheet === 'actions') {
@@ -180,19 +180,19 @@ export struct SharedDownloadSheetContent {
           .fontColor(readerAppColor('app.text.heading', this.scheme));
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
           SharedDownloadActionButton({ label: '下载', controlId: 'reader-download:sheet-action:download',
-            actionEnabled: this.capabilities.canDownload, current: this.current,
+            actionEnabled: this.capabilities.canDownload, isCurrent: this.isCurrent,
             onAction: (): void => this.onPerformAction('download') });
           SharedDownloadActionButton({ label: '暂停', controlId: 'reader-download:sheet-action:pause',
-            actionEnabled: this.capabilities.canPause, current: this.current,
+            actionEnabled: this.capabilities.canPause, isCurrent: this.isCurrent,
             onAction: (): void => this.onPerformAction('pause') });
           SharedDownloadActionButton({ label: '继续', controlId: 'reader-download:sheet-action:resume',
-            actionEnabled: this.capabilities.canResume, current: this.current,
+            actionEnabled: this.capabilities.canResume, isCurrent: this.isCurrent,
             onAction: (): void => this.onPerformAction('resume') });
           SharedDownloadActionButton({ label: '取消任务', controlId: 'reader-download:sheet-action:cancel',
-            actionEnabled: this.capabilities.canCancel, current: this.current,
+            actionEnabled: this.capabilities.canCancel, isCurrent: this.isCurrent,
             onAction: (): void => this.onPerformAction('cancel') });
           SharedDownloadActionButton({ label: '删除本地内容', controlId: 'reader-download:sheet-action:deleteLocal',
-            destructive: true, actionEnabled: this.capabilities.canDelete, current: this.current,
+            destructive: true, actionEnabled: this.capabilities.canDelete, isCurrent: this.isCurrent,
             onAction: (): void => this.onRequestDelete() });
         }.width('100%');
       } else if (this.sheet === 'range') {
@@ -206,7 +206,7 @@ export struct SharedDownloadSheetContent {
           .fontColor(readerAppColor('app.text.heading', this.scheme))
           .onChange((value: string): void => this.onChangeRangeLast(value));
         SharedDownloadActionButton({ label: '开始下载', controlId: 'reader-download:range-confirm',
-          current: this.current, onAction: (): void => this.onConfirmRange() });
+          isCurrent: this.isCurrent, onAction: (): void => this.onConfirmRange() });
       }
     }.alignItems(HorizontalAlign.Start).width('100%').padding(20);
   }

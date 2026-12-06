@@ -300,13 +300,13 @@ export struct SharedDownloadScene {
             });
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
             SharedDownloadActionButton({ label: '筛选', controlId: 'reader-download:filter',
-              current: this.current(), onAction: (): void => { this.sheet = 'filter'; } });
+              isCurrent: (): boolean => this.current(), onAction: (): void => { this.sheet = 'filter'; } });
             SharedDownloadActionButton({ label: this.sortTitle ? '按书名' : '最近阅读', controlId: 'reader-download:sort',
-              current: this.current(), onAction: (): void => {
+              isCurrent: (): boolean => this.current(), onAction: (): void => {
                 this.sortTitle = !this.sortTitle; this.reloadRows();
               } });
             SharedDownloadActionButton({ label: '存储管理', controlId: 'reader-download:storage',
-              current: this.current(), onAction: (): void => {
+              isCurrent: (): boolean => this.current(), onAction: (): void => {
                 this.sheet = 'storage'; void this.presentation.refreshStorage(this.identity);
               } });
           }.width('100%');
@@ -329,7 +329,7 @@ export struct SharedDownloadScene {
             job: this.job(book),
             selecting: this.selecting,
             selected: this.selectedBooks.includes(book.key),
-            current: this.current(),
+            isCurrent: (): boolean => this.current(),
             onOpen: (): void => this.openBook(book),
             onActions: (): void => this.openBookActions(book),
           });
@@ -346,7 +346,7 @@ export struct SharedDownloadScene {
             .fontColor(readerAppColor('app.text.heading', this.scheme));
           if (this.detail()?.book.sourceId !== 'local') {
             SharedDownloadActionButton({ label: '选择区间', controlId: 'reader-download:range',
-              current: this.current(), onAction: (): void => {
+              isCurrent: (): boolean => this.current(), onAction: (): void => {
                 this.targetBook = this.view.detailKey; this.rangeFirst = '1';
                 this.rangeLast = String(this.detail()?.chapters.length ?? 0); this.sheet = 'range';
               } });
@@ -372,7 +372,7 @@ export struct SharedDownloadScene {
             titleControlId: this.readingId(this.view.detailKey, chapter.index, chapter.chapterId, 'title'),
             actionControlId: this.readingId(this.view.detailKey, chapter.index, chapter.chapterId, 'action'),
             menuControlId: 'reader-download:chapter-menu:' + this.chapterKey(this.view.detailKey, chapter.index),
-            current: this.current(),
+            isCurrent: (): boolean => this.current(),
             onRead: (control: SharedDownloadReadingControl): void => {
               const book = this.detail();
               if (book !== undefined) this.openReading(book, chapter, control);
@@ -404,7 +404,7 @@ export struct SharedDownloadScene {
       rangeFirst: this.rangeFirst,
       rangeLast: this.rangeLast,
       capabilities: this.actionCapabilities(),
-      current: this.current(),
+      isCurrent: (): boolean => this.current(),
       onSelectState: (state: SharedDownloadFilterState): void => {
         const next = this.assignView({ state });
         this.reloadRows();
@@ -488,12 +488,12 @@ export struct SharedDownloadScene {
       if (this.selecting) {
         Row({ space: 8 }) {
           SharedDownloadActionButton({ label: '取消', controlId: 'reader-download:manage-cancel',
-            current: this.current(), onAction: (): void => {
+            isCurrent: (): boolean => this.current(), onAction: (): void => {
               this.selecting = false;
               this.selectedBooks = [];
             } });
           SharedDownloadActionButton({ label: '操作', controlId: 'reader-download:manage',
-            actionEnabled: this.selectedBooks.length > 0, current: this.current(), onAction: (): void => {
+            actionEnabled: this.selectedBooks.length > 0, isCurrent: (): boolean => this.current(), onAction: (): void => {
               if (this.selectedBooks.length > 0) {
                 this.targetBook = ''; this.selected = []; this.sheet = 'actions';
               }
@@ -501,7 +501,7 @@ export struct SharedDownloadScene {
         }
       } else {
         SharedDownloadActionButton({ label: '管理', controlId: 'reader-download:manage',
-          current: this.current(), onAction: (): void => {
+          isCurrent: (): boolean => this.current(), onAction: (): void => {
             this.selecting = true;
           } });
       }

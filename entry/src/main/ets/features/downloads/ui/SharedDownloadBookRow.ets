@@ -51,7 +51,7 @@ export struct SharedDownloadBookRow {
   @Prop job: SharedDownloadJob | undefined = undefined;
   @Prop selecting: boolean = false;
   @Prop selected: boolean = false;
-  @Prop current: boolean = true;
+  isCurrent: () => boolean = (): boolean => true;
   onOpen: () => void = (): void => {};
   onActions: () => void = (): void => {};
 
@@ -115,7 +115,7 @@ export struct SharedDownloadBookRow {
           .fontSize(14)
           .fontColor(readerAppColor('TOK_PRIMARY_TEXT', this.scheme))
           .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
-          .onClick((): void => { if (this.current) this.onActions(); });
+          .onClick((): void => { if (this.isCurrent()) this.onActions(); });
       }
     }
     .id('reader-download:book-title:' + this.book.key)
@@ -124,6 +124,6 @@ export struct SharedDownloadBookRow {
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
     .backgroundColor(readerAppColor('TOK_SURFACE_SOLID', this.scheme))
     .borderRadius(12)
-    .onClick((): void => { if (this.current) this.onOpen(); });
+    .onClick((): void => { if (this.isCurrent()) this.onOpen(); });
   }
 }

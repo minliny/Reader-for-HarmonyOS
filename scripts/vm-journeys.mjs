@@ -233,7 +233,15 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       const ordered = !outcome.order || (orderedPoints && orderedPoints.every((point, index) =>
         index === 0 || pointBefore(orderedPoints[index - 1], point)));
       const fresh = observed?.sequence > priorSequence;
-      const state = fresh && (outcome.route === undefined || observed.route === outcome.route) &&
+      const rootBounds = nativeBounds(afterRoot?.attributes?.bounds);
+      const routeLanes = outcome.route === undefined ? [] :
+        nativeNodes(afterRoot).filter(node => {
+          const nodeId = node.attrs.id ?? '';
+          return nodeId.startsWith('reader-route-transition:') && nodeId.endsWith(`:${outcome.route}`);
+        });
+      const routeSettled = outcome.route === undefined || !rootBounds || routeLanes.length === 0 ||
+        routeLanes.some(node => node.bounds[0] <= rootBounds[0] + 2 && node.bounds[2] >= rootBounds[2] - 2);
+      const state = fresh && routeSettled && (outcome.route === undefined || observed.route === outcome.route) &&
         (outcome.modalOpen === undefined || observed.modalOpen === outcome.modalOpen) &&
         (outcome.scheme === undefined || observed.scheme === outcome.scheme) &&
         (outcome.reducedMotion === undefined || observed.environment?.reducedMotion === outcome.reducedMotion);
@@ -295,7 +303,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
         }
       }
       const missing = (outcome.all ?? []).filter(selector => matchingNodes(afterRoot, selector).length === 0).map(showSelector);
-      lastReason = JSON.stringify({ fresh, present, absent, textValues, orderedPoints, missing, route: observed?.route, modal: observed?.modalOpen,
+      lastReason = JSON.stringify({ fresh, routeSettled, present, absent, textValues, orderedPoints, missing, route: observed?.route, modal: observed?.modalOpen,
         scheme: observed?.scheme, pending: observed?.recoveryPending, scan: observed?.status, rules: observed?.observedRules,
         unmeasured: observed?.missing, expectedTransition: expectations });
       await delay(180);
