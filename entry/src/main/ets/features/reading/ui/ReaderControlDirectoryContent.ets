@@ -4,8 +4,7 @@ import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderD
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
-import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
-import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
+import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { ReaderCatalogContent } from './ReaderCatalogContent';
 import type { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';

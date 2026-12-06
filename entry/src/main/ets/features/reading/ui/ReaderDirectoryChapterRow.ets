@@ -3,7 +3,7 @@ import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
+import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
 import { readerDirectoryChapterTitle } from '../presentation/ReaderDirectoryProjection';
 
 @Component

@@ -2,7 +2,7 @@ import type { ReadingSessionChapter } from '../application/ReadingChapterWindow'
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 import type { ReaderPageTurnDirection } from '../application/ReaderPageGestureModel';
-import type { ReaderPageBookmarkMode } from './ReaderPageBookmarkModel';
+import type { ReaderPageBookmarkMode } from './ReaderBookmarkProjection';
 
 /**
  * Immutable page-owned metadata rendered together with one physical page.

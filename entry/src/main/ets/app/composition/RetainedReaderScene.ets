@@ -4,13 +4,17 @@ import { readerEntryPresentation, type ReaderRetainedPresentation } from '../../
 import type { ReadingCommit } from '../../features/reading/application/ReadingCommit';
 import type { ReadingPrefetchActivity } from '../../features/reading/application/ReadingPrefetchHost';
 import type { LocalReadingTocEntry } from '../../common/reading/LocalReadingFlowTypes';
-import type { ReaderPageBookmarkToggleRequest } from '../../features/reading/presentation/ReaderDirectoryMarkerState';
-import type { RemoteReadingFailureKind } from '../../features/reading/application/RemoteContentAdmission';
 import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
-import { readerDirectoryActions, type ReaderDirectoryActions } from '../../features/reading/presentation/ReaderDirectoryActions';
+import type { ReaderPageBookmarkToggleRequest } from '../../features/reading/presentation/ReaderBookmarkProjection';
 import type { ReaderDirectoryOperations } from '../../features/reading/presentation/ReaderDirectoryOperations';
-import { ReadingEntryPresentation, type ReaderExitRequest, type ReadingDirectoryNavigationPorts } from '../../features/reading/presentation/ReadingEntryPresentation';
+import {
+  ReadingEntryPresentation,
+  readerDirectoryActions,
+  type ReaderDirectoryActions,
+  type ReaderExitRequest,
+  type ReadingDirectoryNavigationPorts,
+} from '../../features/reading/presentation/ReadingEntryPresentation';
 import { ReaderShell } from '../../features/reading/ui/ReaderShell';
 import { SourceSwitchPresentation } from '../../features/source/presentation/SourceSwitchPresentation';
 import type { ReaderSourceSwitchActions } from './ReaderSourceSwitchActions';

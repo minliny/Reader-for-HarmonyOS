@@ -19,17 +19,17 @@ import type { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderW
 import { ReadingExperience, ReaderRetainedPresentation } from './LocalReadingExperience';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
-import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
+import type {
+  ReaderBookIdentity,
+  ReaderBookmarkAnchorRequest,
+  ReaderDirectoryChapterStartBookmarkRequest,
+  ReaderPageBookmarkToggleRequest,
+} from '../presentation/ReaderBookmarkProjection';
 import { ReaderDirectoryDestination } from './ReaderDirectoryDestination';
 import { SourceSwitchPanel } from '../../../app/composition/SourceSwitchPanelBridge';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type {
-  ReaderDirectoryChapterStartBookmarkRequest,
-  ReaderPageBookmarkToggleRequest,
-} from '../presentation/ReaderDirectoryMarkerState';
-import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';

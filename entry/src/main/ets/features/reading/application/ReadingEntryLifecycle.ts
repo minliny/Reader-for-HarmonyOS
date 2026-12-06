@@ -41,7 +41,7 @@ import {
   type RemoteReadingPositionContext,
 } from '../../../common/reading/RemoteReadingPositionMigration';
 import { registerReaderSourceActionHandler } from '../../../ui/feedback/ReaderTransientFeedback';
-import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
+import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkProjection';
 import { ReaderDirectoryHost, type ReaderDirectoryOperation } from './ReaderDirectoryHost';
 import {
   findReusableReadingWindowChapter,

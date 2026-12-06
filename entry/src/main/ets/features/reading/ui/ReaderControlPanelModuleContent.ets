@@ -22,7 +22,7 @@ import type {
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
+import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
 import { ReaderControlAppearanceContent } from './ReaderControlAppearanceContent';
 import { ReaderControlAutoPageContent } from './ReaderControlAutoPageContent';
 import { ReaderControlDirectoryContent } from './ReaderControlDirectoryContent';

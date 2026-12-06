@@ -21,8 +21,10 @@ import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry 
 import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { isReaderLocalTxtFormat, type ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
-import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
-import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
+import type {
+  ReaderBookIdentity,
+  ReaderDirectoryChapterStartBookmarkRequest,
+} from '../presentation/ReaderBookmarkProjection';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { ReaderCatalogContent } from './ReaderCatalogContent';
 import { ReaderDirectoryRecoverySurface } from './ReaderDirectoryRecoverySurface';

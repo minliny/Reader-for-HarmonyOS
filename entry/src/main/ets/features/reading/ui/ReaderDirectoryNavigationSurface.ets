@@ -9,19 +9,63 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { mangaSheetFontsReady, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { ReaderDirectoryNavigationGateway, type ReaderDirectoryNavigationPort, type ReaderDirectoryNavigationPortFactory,
-  readerDirectoryScopeKey, backfillRetainedReaderDirectoryNavigation, isReaderDirectoryViewStale,
-  readerDirectoryNoteMissingNavigation, type ReaderDirectoryBackfillResult, type ReaderDirectoryNavigationNode,
-  type ReaderDirectoryNavigationQuery, type ReaderDirectoryNavigationReady } from '../application/ReaderDirectoryNavigation';
-import { openReaderDirectoryNavigation, readerDirectoryToggleCollapsed } from '../presentation/ReaderDirectoryNavigationSession';
-import { ReaderDirectoryLocalPreparation } from '../application/ReaderDirectoryBackfill';
-import { readerDirectoryObserveScrollCommand, readerDirectoryObserveScrollIntent, readerDirectorySaveViewportAnchor, readerDirectoryViewportAnchor,
-  type ReaderDirectoryViewportAnchor } from '../presentation/ReaderDirectoryViewport';
-import { resolveReaderDirectoryNavigationRowMetrics, type ReaderDirectoryNavigationRowMetrics } from '../presentation/ReaderFullDirectoryBudget';
-import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
-import { DIRECTORY_PAGE_SIZE, cacheReaderDirectoryNavigationPage, cachedDirectoryPage, ReaderDirectoryNavigationDataSource,
-  ReaderDirectoryMangaEmptyState, type ReaderDirectoryNavigationItem,
-  type ReaderDirectoryNavigationPendingPage } from './ReaderDirectoryNavigationDataSource';
+import {
+  ReaderDirectoryLocalPreparation,
+  ReaderDirectoryNavigationGateway,
+  backfillRetainedReaderDirectoryNavigation,
+  isReaderDirectoryViewStale,
+  openReaderDirectoryNavigation,
+  readerDirectoryNoteMissingNavigation,
+  readerDirectoryObserveScrollCommand,
+  readerDirectoryObserveScrollIntent,
+  readerDirectorySaveViewportAnchor,
+  readerDirectoryScopeKey,
+  readerDirectoryToggleCollapsed,
+  readerDirectoryViewportAnchor,
+  type ReaderDirectoryBackfillResult,
+  type ReaderDirectoryNavigationNode,
+  type ReaderDirectoryNavigationPort,
+  type ReaderDirectoryNavigationPortFactory,
+  type ReaderDirectoryNavigationQuery,
+  type ReaderDirectoryNavigationReady,
+  type ReaderDirectoryViewportAnchor,
+} from '../application/ReaderDirectoryNavigation';
+import { resolveReaderDirectoryNavigationRowMetrics, type ReaderDirectoryNavigationRowMetrics } from '../presentation/ReaderDirectoryProjection';
+import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
+import {
+  DIRECTORY_PAGE_SIZE,
+  ReaderDirectoryMangaEmptyState,
+  ReaderDirectoryNavigationDataSource,
+  cacheReaderDirectoryNavigationPage,
+  cachedDirectoryPage,
+  collectChapterEntriesDiff,
+  computeMangaAccessoryWidth,
+  createMangaGridProjectionState,
+  createMangaNodeDisplayCache,
+  formatMangaRowAccessibility,
+  formatMangaStatusText,
+  formatNavigationRowKey,
+  isDownloadStateVisualAllowed,
+  isMangaGridRowPlacement,
+  mangaGridPlacementForNode,
+  resetMangaGridProjectionState,
+  resolveDirectoryPositionPlan,
+  resolveMangaCellBottom,
+  resolveMangaCellLabelNumber,
+  resolveMangaCellPartText,
+  resolveMangaCellTop,
+  resolveMangaContextTitle,
+  resolveMangaDisplayProjection,
+  resolveMangaGridIrregularIndexes,
+  resolveMangaGridSpanAt,
+  resolvePositionStartExtraOffset,
+  updateMangaGridProjection,
+  type DirectoryPositionPlanSpec,
+  type MangaGridProjectionState,
+  type MangaNodeDisplayCache,
+  type ReaderDirectoryNavigationItem,
+  type ReaderDirectoryNavigationPendingPage,
+} from './ReaderDirectoryNavigationDataSource';
 import { ReaderDelayedRowPress, readerAnimatePress } from '../../../ui/foundation/ReaderPressMotion';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -30,33 +74,6 @@ import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { MangaDirectoryNodePlacement } from '../../../ui/patterns/MangaDirectoryLayout';
 import { LengthMetrics } from '@kit.ArkUI';
-import {
-  type MangaNodeDisplayCache,
-  type MangaGridProjectionState,
-  createMangaNodeDisplayCache,
-  createMangaGridProjectionState,
-  resetMangaGridProjectionState,
-  mangaGridPlacementForNode,
-  resolveMangaGridIrregularIndexes,
-  resolveMangaGridSpanAt,
-  resolveMangaCellLabelNumber,
-  resolveMangaCellPartText,
-  isMangaGridRowPlacement,
-  resolveMangaDisplayProjection,
-  resolveMangaContextTitle,
-  formatMangaStatusText,
-  computeMangaAccessoryWidth,
-  formatMangaRowAccessibility,
-  updateMangaGridProjection,
-  resolveMangaCellTop,
-  resolveMangaCellBottom,
-  resolveDirectoryPositionPlan,
-  type DirectoryPositionPlanSpec,
-  resolvePositionStartExtraOffset,
-  formatNavigationRowKey,
-  collectChapterEntriesDiff,
-  isDownloadStateVisualAllowed,
-} from './ReaderDirectoryMangaModel';
 
 interface MangaCatalogRowPaint {
   readonly node: ReaderDirectoryNavigationNode;

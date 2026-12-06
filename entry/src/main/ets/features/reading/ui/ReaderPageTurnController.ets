@@ -45,7 +45,6 @@ import {
 import { readingChapterLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReaderDeferredChapterSelection } from '../presentation/ReaderChapterSelectionOwner';
-import type { ReaderPageBookmarkToggleRequest } from '../presentation/ReaderDirectoryMarkerState';
 import {
   READER_BOOKMARK_RIBBON_REST_EXPOSED_VP,
   ReaderBookmarkRibbonFrame,
@@ -55,7 +54,8 @@ import {
   readerBookmarkRibbonPull,
   readerBookmarkRibbonRest,
   type ReaderBookmarkStatus,
-} from '../presentation/ReaderPageBookmarkModel';
+  type ReaderPageBookmarkToggleRequest,
+} from '../presentation/ReaderBookmarkProjection';
 import {
   PreparedReaderPageTurn,
   ReaderPageTurnPreparation,

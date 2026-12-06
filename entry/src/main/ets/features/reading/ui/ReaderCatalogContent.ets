@@ -3,27 +3,41 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
+import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
 import { MangaDirectoryEntryRow } from '../../../app/composition/MangaDirectoryEntryRowBridge';
 import { mangaDirectoryContextEntries } from '../../../ui/patterns/MangaDirectoryState';
 import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from '../../../ui/patterns/MangaDirectoryLayout';
 import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries, type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';
-import { readerDirectoryScopeKey, type ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
-import { readerDirectorySignalScrollCommand, readerDirectorySignalScrollIntent } from '../presentation/ReaderDirectoryViewport';
-import { projectReaderDirectoryEntries, readerDirectoryEntryRanks } from '../presentation/ReaderDirectoryProjection';
-import { readerBookmarkEmptyCopy, projectReaderBookmarkRows, readerBookmarkLoadState,
-  type ReaderBookIdentity, type ReaderBookmarkRowModel } from '../presentation/ReaderBookmarkProjection';
-import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
+import {
+  readerDirectoryScopeKey,
+  readerDirectorySignalScrollCommand,
+  readerDirectorySignalScrollIntent,
+  type ReaderDirectoryNavigationPortFactory,
+} from '../application/ReaderDirectoryNavigation';
+import {
+  projectReaderDirectoryEntries,
+  readerDirectoryEntryRanks,
+  readerDirectorySheetToolbarBudget,
+  readerDirectoryToolbarBudget,
+} from '../presentation/ReaderDirectoryProjection';
+import {
+  readerBookmarkEmptyCopy,
+  projectReaderBookmarkRows,
+  readerBookmarkLoadState,
+  type ReaderBookIdentity,
+  type ReaderBookmarkRowModel,
+  type ReaderDirectoryChapterStartBookmarkRequest,
+} from '../presentation/ReaderBookmarkProjection';
 import { ReaderDirectoryNavigationSurface } from './ReaderDirectoryNavigationSurface';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { LengthMetrics } from '@kit.ArkUI';
-import { readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget } from '../presentation/ReaderFullDirectoryBudget';
 import { ReaderDirectoryChapterRow } from './ReaderDirectoryChapterRow';
-import { ReaderBookmarkRow } from './ReaderBookmarkRow';
 import { readerControlNearestBookmarkRow, type ReaderControlBookmarkPosition } from './ReaderControlListPositioning';
 
 @Component
@@ -440,5 +454,50 @@ export struct ReaderCatalogContent {
       }
     }.width('100%').height('100%').padding({ left: 8, right: 8 })
       .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme));
+  }
+}
+
+@Component
+export struct ReaderBookmarkRow {
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @Prop @Watch('cancelPress') row: ReaderBookmarkRowModel = {
+    bookmarkId: '', identityStatus: 'confirmed', chapterIndex: 0, chapterOffset: 0,
+    chapterTitle: '', excerpt: '', positionLabel: '', timeLabel: '',
+  };
+  @Prop actionEnabled: boolean = true;
+  onSelectBookmark: (id: string, chapter: number, offset: number, scope?: RemoteReadingPositionScope) => void = (): void => {};
+  @State private pressed: boolean = false;
+  private readonly press = new ReaderDelayedRowPress((key: string): void => { this.pressed = key.length > 0; });
+
+  aboutToDisappear(): void { this.cancelPress(); }
+  private cancelPress(): void { this.press.cancel(); }
+  private selectable(): boolean {
+    return this.actionEnabled;
+  }
+
+  build() {
+    Column({ space: 4 }) {
+      Row({ space: 6 }) {
+        Text(this.row.chapterTitle).layoutWeight(1).fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_INK', this.scheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        if (this.row.identityStatus === 'pendingConfirmation' || this.row.positionStatus === 'unverified') {
+          Text('待确认').fontColor(readerAppColor('TOK_READ_MUTED', this.scheme)).fontSize(11);
+        }
+        Text(this.row.positionLabel).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme)).fontSize(11);
+        Text(this.row.timeLabel).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme)).fontSize(11);
+      }.width('100%');
+      if (this.row.excerpt.length > 0) {
+        Text(this.row.excerpt).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
+          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start).constraintSize({ minHeight: 44 })
+      .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+      .backgroundColor(this.pressed ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme) : Color.Transparent)
+      .responseRegion(readerActionTouchRegion('100%', '100%'))
+      .attributeModifier(new ReaderActionAccessibility(this.row.chapterTitle, this.selectable(), false))
+      .onTouch((event: TouchEvent): void => { this.press.observe(event, this.row.bookmarkId, this.selectable()); })
+      .onClick((): void => {
+        if (this.selectable()) this.onSelectBookmark(this.row.bookmarkId, this.row.chapterIndex, this.row.chapterOffset, this.row.positionScope);
+      });
   }
 }

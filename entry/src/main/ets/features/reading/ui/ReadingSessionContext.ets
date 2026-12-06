@@ -22,14 +22,14 @@ import type { ReadingInteractiveChapterPreparation } from '../application/Readin
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import type { ReadingRecordGateway } from '../application/ReadingRecordGateway';
 import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
-import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
-import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
-import type { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
 import type {
+  ReaderBookIdentity,
+  ReaderBookmarkAnchorRequest,
   ReaderDirectoryChapterStartBookmarkRequest,
   ReaderPageBookmarkToggleRequest,
-} from '../presentation/ReaderDirectoryMarkerState';
+} from '../presentation/ReaderBookmarkProjection';
+import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
+import type { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
 import type { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeModel';
 import type { ReaderMaterializedChapterContext, ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';

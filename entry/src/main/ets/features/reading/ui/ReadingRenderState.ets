@@ -11,7 +11,7 @@ import { createReaderTtsState, READER_TTS_TIMER_DEFAULT_MINUTES, type ReaderTtsS
 import type { ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import { createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
-import type { ReaderBookmarkRibbonFrame } from '../presentation/ReaderPageBookmarkModel';
+import type { ReaderBookmarkRibbonFrame } from '../presentation/ReaderBookmarkProjection';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import {
   createReaderControlSessionState, type ReaderControlLaunchSource,
