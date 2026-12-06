@@ -41,10 +41,16 @@ export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
     requireCurrent();
     if (imported.some(row => row.sourceId === READER_VM_IMPORT_SOURCE)) throw new Error('VM_JOURNEY_FIXTURE_SOURCE_CLEANUP_UNCONFIRMED');
   }
-  if (imported.length === 0) {
-    const report = await source.importBookSourceDocument(JSON.stringify(expected), current);
-    if (report.importedCount !== expected.length || report.failedCount !== 0) throw new Error('VM_JOURNEY_SOURCE_IMPORT_FAILED');
-  } else if (imported.length !== expected.length) {
+  const existingIds = new Set<string>(imported.map((row): string => row.sourceId));
+  const missing = expected.filter((definition): boolean => !existingIds.has(String(definition['bookSourceUrl'])));
+  if (missing.length > 0) {
+    const report = await source.importBookSourceDocument(JSON.stringify(missing), current);
+    requireCurrent();
+    if (report.importedCount !== missing.length || report.failedCount !== 0) throw new Error('VM_JOURNEY_SOURCE_IMPORT_FAILED');
+    imported = await source.loadSources(undefined, true, current);
+    requireCurrent();
+  }
+  if (imported.length !== expected.length) {
     throw new Error('VM_JOURNEY_FIXTURE_MISSING_SOURCE');
   }
   for (const definition of expected) {
