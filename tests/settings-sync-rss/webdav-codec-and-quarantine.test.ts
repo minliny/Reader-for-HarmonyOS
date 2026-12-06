@@ -151,6 +151,8 @@ const { collectSecretFindings, redactSensitiveText } =
   await import('../../tools/source-supply-lib.mjs');
 const { WebDavConfiguration, WebDavJournalCorruptError } =
   await import('../../entry/src/main/ets/features/sync/application/WebDavConfiguration.ts');
+const { BookshelfViewModePreferences } =
+  await import('../../entry/src/main/ets/app/BookshelfViewModePreferences.ts');
 const { WebDavRestoreAnchorCorruptError } =
   await import('../../entry/src/main/ets/features/sync/application/WebDavRestoreAnchor.ts');
 hooks.deregister();
@@ -180,7 +182,12 @@ test('syncFailureMessage maps WebDAV config backup failures to WEBDAV_INVALID_BA
 
 test('WebDavConfiguration quarantines corrupt restore/backup journals while keeping valid pending journals', async () => {
   const store = WebDavConfiguration.instance;
-  store.attachContext({ filesDir: '/tmp/webdav-journal-test' } as never);
+  const viewModeStore = BookshelfViewModePreferences.instance;
+  const context = { filesDir: '/tmp/webdav-journal-test' } as never;
+  store.attachContext(context);
+  viewModeStore.attachContext(context);
+  assert.equal('loadBookshelfViewMode' in store, false);
+  assert.equal('saveBookshelfViewMode' in store, false);
 
   // Corrupt restore journal -> quarantined (deleted + surfaces WebDavRestoreAnchorCorruptError), then subsequent calls unblock cleanly.
   prefData.clear();
@@ -192,9 +199,9 @@ test('WebDavConfiguration quarantines corrupt restore/backup journals while keep
   assert.equal(await store.loadRestoreJournal(), undefined);
 
   prefData.set('webdavRestoreJournal', '{still-corrupt');
-  await assert.rejects(() => store.saveBookshelfViewMode('list'), (err: unknown) => err instanceof WebDavRestoreAnchorCorruptError);
+  await assert.rejects(() => viewModeStore.save('list'), (err: unknown) => err instanceof WebDavRestoreAnchorCorruptError);
   assert.equal(prefData.has('webdavRestoreJournal'), false);
-  await store.saveBookshelfViewMode('list');
+  await viewModeStore.save('list');
   assert.equal(prefData.get('bookshelfViewMode'), 'list');
 
   // Corrupt backup journal -> quarantined + surfaces WebDavJournalCorruptError, then unblocks cleanly.
@@ -213,7 +220,7 @@ test('WebDavConfiguration quarantines corrupt restore/backup journals while keep
   prefData.set('webdavRestoreJournal', validRestore);
   assert.deepEqual(await store.loadRestoreJournal(), { operationId: 'restore-op-1', checksum: 'a'.repeat(64) });
   assert.equal(fsFiles.has(anchorPath), false);
-  await assert.rejects(() => store.saveBookshelfViewMode('cover'), /BOOKSHELF_RESTORE_PENDING/);
+  await assert.rejects(() => viewModeStore.save('cover'), /BOOKSHELF_RESTORE_PENDING/);
   await store.clearRestoreJournal('restore-op-1');
   assert.equal(prefData.has('webdavRestoreJournal'), false);
 

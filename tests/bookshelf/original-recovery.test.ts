@@ -24,7 +24,7 @@ const shim = new Map([
     upsertBook(book) { return this.runtime.addReadablePort(book); }
   }`],
   ['../../../app/services/SourceService', 'export class SourceGateway {}'],
-  ['../../../app/services/WebDavCredentialStore', 'export class WebDavCredentialStore {}'],
+  ['../../../app/BookshelfViewModePreferences', 'export class BookshelfViewModePreferences { static instance = {}; }'],
   ['../../../app/ReaderThemeHost', 'export class ReaderThemeHost {}'],
   ['./LocalBookImportGateway', 'export class LocalBookImportGateway {}'],
   ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}'],

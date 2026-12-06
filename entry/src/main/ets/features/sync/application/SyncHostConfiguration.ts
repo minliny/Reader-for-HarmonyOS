@@ -1,20 +1,27 @@
 import type { JsonObject } from '@reader/core-harmony';
+import { BookshelfViewModePreferences } from '../../../app/BookshelfViewModePreferences';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { migrateLegacyReaderThemeSelection, restoreReaderThemeSelection,
   type ReaderThemeSelectionBackup } from '../../../app/ReaderThemeSelection';
-import { WebDavConfiguration } from './WebDavConfiguration';
+import type { BookshelfViewMode, BookshelfViewModePort } from '../../../common/BookshelfViewMode';
 
 export interface SyncHostConfiguration {
   version: number;
-  bookshelfViewMode: 'cover' | 'list';
+  bookshelfViewMode: BookshelfViewMode;
   themeSelection: ReaderThemeSelectionBackup;
 }
 
 /** Only named non-secret choices cross the backup boundary. No RGB, recipes,
  * access tokens, device observation, or second persistent authority. */
 export class SyncHostConfigurationGateway {
+  private readonly viewMode: BookshelfViewModePort;
+
+  constructor(viewMode: BookshelfViewModePort = BookshelfViewModePreferences.instance) {
+    this.viewMode = viewMode;
+  }
+
   async capture(): Promise<SyncHostConfiguration> {
-    return { version: 1, bookshelfViewMode: await WebDavConfiguration.instance.loadBookshelfViewMode(),
+    return { version: 1, bookshelfViewMode: await this.viewMode.load(),
       themeSelection: await ReaderThemeHost.durableBackup() };
   }
 
@@ -74,13 +81,13 @@ export class SyncHostConfigurationGateway {
   async apply(value: SyncHostConfiguration, restoreOperationId?: string): Promise<string> {
     const previous = await this.capture();
     try {
-      await WebDavConfiguration.instance.saveBookshelfViewMode(value.bookshelfViewMode, restoreOperationId);
+      await this.viewMode.save(value.bookshelfViewMode, { restoreOperationId });
       const fallback = await ReaderThemeHost.restore(value.themeSelection);
       AppStorage.setOrCreate('readerBookshelfViewMode', value.bookshelfViewMode);
       return fallback;
     } catch (_) {
       try {
-        await WebDavConfiguration.instance.saveBookshelfViewMode(previous.bookshelfViewMode, restoreOperationId);
+        await this.viewMode.save(previous.bookshelfViewMode, { restoreOperationId });
         await ReaderThemeHost.restore(previous.themeSelection);
         AppStorage.setOrCreate('readerBookshelfViewMode', previous.bookshelfViewMode);
       } catch (_) { throw new Error('本机配置恢复未完成，回退失败，请保留当前数据并重试恢复'); }

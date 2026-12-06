@@ -75,7 +75,7 @@ export {
  * descriptor through the standard runtime command.
  */
 export class SyncGateway {
-  private readonly hostConfiguration: SyncHostConfigurationGateway = new SyncHostConfigurationGateway();
+  private readonly hostConfiguration: SyncHostConfigurationGateway;
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly credentials: WebDavConfiguration;
   readonly library: SyncLibraryBackupCoordinator;
@@ -86,9 +86,11 @@ export class SyncGateway {
   constructor(
     runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(),
     credentials: WebDavConfiguration = WebDavConfiguration.instance,
+    hostConfiguration: SyncHostConfigurationGateway = new SyncHostConfigurationGateway(),
   ) {
     this.runtimeOwner = runtimeOwner;
     this.credentials = credentials;
+    this.hostConfiguration = hostConfiguration;
     this.library = new SyncLibraryBackupCoordinator(runtimeOwner, credentials);
   }
 
