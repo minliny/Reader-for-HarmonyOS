@@ -19,7 +19,8 @@ const fsStub = `
           bytesWritten: 0,
           on() {},
           end(raw, _enc, cb) {
-            self.buf = String(raw);
+            if (raw === '') throw new Error('EMPTY_CHUNK_FORBIDDEN');
+            self.buf = raw === undefined ? '' : String(raw);
             this.bytesWritten = new globalThis.TextEncoder().encode(self.buf).byteLength;
             cb();
           },

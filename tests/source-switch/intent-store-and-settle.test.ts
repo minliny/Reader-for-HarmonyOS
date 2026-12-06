@@ -239,3 +239,50 @@ test('a book B picker cannot read, replay or navigate a durable switch from book
     assert.equal((await disk.load())?.operationId, original.operationId);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('SourceSwitchHost.close succeeds after recoverIntent clears a finalized intent whose target is absent from shelf', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-finalized-close-'));
+  try {
+    let closedEffects = 0;
+    const runtime = { __current: true, getUIAbilityContext: () => ({ filesDir: dir }),
+      bookAcquisitions: () => ({ subscribe: () => () => undefined }) };
+    const store = new SourceSwitchIntentStore(runtime as never, {
+      queryTransaction: async () => ({ head: { sequence: 0 }, transaction: undefined }),
+    } as never);
+    const intent = await store.accept(makeCommitParams('missing-target') as never, () => true);
+    const finalizedTransaction = {
+      operationId: intent.operationId,
+      sequence: intent.sequence,
+      from: intent.params.from,
+      target: intent.params.target,
+      phase: 'finalized',
+      commit: { status: 'success', transactionId: intent.operationId, book: { sourceId: 'new-src', bookId: 'missing-target' }, matchedChapter: { order: 0 } },
+    };
+    const host = new SourceSwitchHost(runtime as never);
+    const boundary = (host as unknown as { gateway: Record<string, unknown> }).gateway;
+    Object.assign(boundary, {
+      queryTransaction: async () => ({ head: { sequence: intent.sequence }, transaction: finalizedTransaction }),
+      listPendingSwitches: async () => [],
+      resolveProbeQueryIdentity: async (q: unknown) => q,
+      loadCachedCandidates: async () => [],
+      refreshCandidates: async () => ({ kind: 'sources', candidates: [] }),
+    });
+    const context = {
+      query: { sourceId: 'old-src', bookId: 'old-book', bookName: 'Novel', author: '', currentChapterIndex: 0, currentChapterTitle: '' },
+      inBookshelf: true, toc: [], knownCandidates: [],
+    };
+    host.open(context as never, {
+      isCurrent: () => true,
+      changed() {},
+      effect: (e: { kind: string }) => { if (e.kind === 'closed') closedEffects += 1; },
+    });
+    for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    const snap = host.current();
+    assert.equal(snap.visible, true);
+    assert.equal(snap.state.kind, 'failure');
+    assert.equal((snap.state as { transactionId?: string }).transactionId, undefined);
+    assert.equal(host.close(snap.scopeId), true);
+    assert.equal(host.current().visible, false);
+    assert.equal(closedEffects, 1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

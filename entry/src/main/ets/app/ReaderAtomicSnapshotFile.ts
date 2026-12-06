@@ -5,7 +5,7 @@ import util from '@ohos.util';
  * identity, serialization, recovery and admission. A published write whose
  * acknowledgement is lost is never rolled back by this IO adapter. */
 export async function replaceReaderAtomicSnapshot(path: string, parent: string, raw: string): Promise<void> {
-  const expectedBytes = new util.TextEncoder('utf-8').encodeInto(raw).byteLength;
+  const expectedBytes = raw.length === 0 ? 0 : (new util.TextEncoder('utf-8').encodeInto(raw)?.byteLength ?? 0);
   const writer = new fileIo.AtomicFile(path);
   let finishing = false;
   try {
@@ -19,7 +19,7 @@ export async function replaceReaderAtomicSnapshot(path: string, parent: string, 
       };
       stream.on('error', (): void => rejectOnce(new Error('atomic snapshot stream write failed')));
       try {
-        stream.end(raw, 'utf-8', (): void => {
+        const onDone = (): void => {
           if (settled) return;
           if (stream.bytesWritten !== expectedBytes) {
             rejectOnce(new Error('atomic snapshot incomplete write'));
@@ -27,7 +27,12 @@ export async function replaceReaderAtomicSnapshot(path: string, parent: string, 
           }
           settled = true;
           resolve();
-        });
+        };
+        if (raw.length === 0) {
+          stream.end(undefined, undefined, onDone);
+        } else {
+          stream.end(raw, 'utf-8', onDone);
+        }
       } catch (err) {
         rejectOnce(err as Error);
       }

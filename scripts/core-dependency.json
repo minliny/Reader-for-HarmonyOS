@@ -1,6 +1,6 @@
 {
-  "coreCommit": "77f2198f305abc57e8908601e8a609bf8eb53d2f",
-  "coreInputFingerprint": "80b8f9221a33bb137445c1d5c8e3596f5fbf7558579deb488299dabc33dd8bb1",
+  "coreCommit": "4d2896bea81065aca955d8971a2aebbfcb466199",
+  "coreInputFingerprint": "08412c0929e161bce7e11887d8ce47f13979b9590c908d69c5b4270b2f8d3201",
   "abis": [
     "arm64-v8a"
   ],

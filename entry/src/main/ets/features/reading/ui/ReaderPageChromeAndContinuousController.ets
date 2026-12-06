@@ -686,8 +686,10 @@ export class ReaderPageChromeAndContinuousController {
 
   private continuousBoundary(direction: ReaderPageTurnDirection, drag: boolean): void {
     if (!this.continuousActive() || this.continuousBoundaryTurnPending) return;
-    if (drag && !this.continuousUserInteractionActive) return;
-    if (direction === 'previous' ? !this.isContinuousScrollerAtStart() : !this.isContinuousScrollerAtEnd()) return;
+    if (!this.continuousUserInteractionActive) return;
+    if (direction === 'previous'
+      ? ((!drag && this.continuousProjection.visibleStart > 0) || !this.isContinuousScrollerAtStart())
+      : !this.isContinuousScrollerAtEnd()) return;
     const chapter = this.ctx.renderState.published.currentChapter;
     const range = chapter?.documentRange;
     if (chapter !== undefined && range !== undefined && (direction === 'next' ? range.endScalar < range.totalScalars : range.startScalar > 0)) {

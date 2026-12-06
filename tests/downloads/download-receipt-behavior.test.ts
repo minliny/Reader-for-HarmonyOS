@@ -11,7 +11,7 @@ const hooks = registerHooks({
     const module = specifier === '@ohos.util' ?
       `export default {
         generateRandomUUID: () => "12345678-1234-4234-8123-123456789abc",
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+        TextEncoder: class { encodeInto(v) { return v === '' ? undefined : new globalThis.TextEncoder().encode(v); } },
       };` :
       specifier === '@ohos.file.fs' ?
       `const files = globalThis.__READER_DOWNLOAD_TEST_FS__;
@@ -29,7 +29,8 @@ const hooks = registerHooks({
           startWrite() {
             const self = this;
             return { bytesWritten: 0, on() {}, end(raw, _enc, cb) {
-              self.b = String(raw);
+              if (raw === '') throw new Error('EMPTY_CHUNK_FORBIDDEN');
+              self.b = raw === undefined ? '' : String(raw);
               this.bytesWritten = new globalThis.TextEncoder().encode(self.b).byteLength;
               cb();
             } };

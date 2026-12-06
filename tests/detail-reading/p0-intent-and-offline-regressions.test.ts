@@ -38,7 +38,7 @@ const portModules = new Map<string, string>([
   `],
   ['@ohos.util', `
     export default {
-      TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+      TextEncoder: class { encodeInto(v) { return v === '' ? undefined : new globalThis.TextEncoder().encode(v); } },
       TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
       generateRandomUUID: (() => { let n = 0; return () => \`00000000-0000-4000-8000-\${String(++n).padStart(12, '0')}\`; })(),
     };
@@ -58,8 +58,10 @@ const portModules = new Map<string, string>([
               if (self.onError) self.onError(new Error('DISK_WRITE_FAILED'));
               return;
             }
-            self.pending = raw;
-            this.bytesWritten = new globalThis.TextEncoder().encode(raw).byteLength;
+            if (raw === '') throw new Error('EMPTY_CHUNK_FORBIDDEN');
+            const text = raw === undefined ? '' : String(raw);
+            self.pending = text;
+            this.bytesWritten = new globalThis.TextEncoder().encode(text).byteLength;
             cb();
           },
         };
@@ -568,4 +570,11 @@ test('source-switch progress dispatch fences body preparation through the Core t
     finishRequest(registry, 'reading.progress.update', params);
   }
   assert.deepEqual(contents, [false, false, true, true]);
+});
+
+test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK empty-chunk contract', async () => {
+  await replaceReaderAtomicSnapshot('/test/clearable', '/test', '{"pending":1}');
+  assert.equal(fsMock.files.get('/test/clearable'), '{"pending":1}');
+  await replaceReaderAtomicSnapshot('/test/clearable', '/test', '');
+  assert.equal(fsMock.files.get('/test/clearable'), '');
 });

@@ -895,7 +895,7 @@ export class SourceSwitchHost {
         observedPending: write?.observedPending ?? [], intentPending: this.fixedIntent !== undefined || write?.intentPending === true,
         readbackFailed: true, message: this.publicFailure(error) },
         state: { kind: 'failure', message: this.publicFailure(error), confirmation: write?.confirmation ?? 'unknown', reconcile: true,
-          transactionId: write?.transactionId } }); this.publish();
+          transactionId: this.snapshot.pending?.transactionId ?? (write?.confirmation === 'unknown' ? write.transactionId : undefined) } }); this.publish();
     }
   }
 

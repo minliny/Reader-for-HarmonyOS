@@ -556,5 +556,7 @@ export class ReadingRecordGateway {
     }
   }
 
-  private utf8Bytes(value: string): number { return new util.TextEncoder().encodeInto(value).byteLength; }
+  private utf8Bytes(value: string): number {
+    return value.length === 0 ? 0 : (new util.TextEncoder().encodeInto(value)?.byteLength ?? 0);
+  }
 }
