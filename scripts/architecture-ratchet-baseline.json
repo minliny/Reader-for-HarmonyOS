@@ -55,16 +55,16 @@
       ]
     },
     "readingCtxControllersCalls": {
-      "total": 638,
+      "total": 314,
       "fileCount": 7,
       "byFile": {
-        "features/reading/ui/ReaderAuxiliarySessionHost.ets": 22,
-        "features/reading/ui/ReaderChapterSessionController.ets": 99,
-        "features/reading/ui/ReaderPageChromeAndContinuousController.ets": 61,
-        "features/reading/ui/ReaderPageTurnController.ets": 186,
-        "features/reading/ui/ReaderPaginationController.ets": 85,
-        "features/reading/ui/ReaderPlaybackAndControlController.ets": 80,
-        "features/reading/ui/ReaderViewportAndPrefsController.ets": 105
+        "features/reading/ui/ReaderAuxiliarySessionHost.ets": 7,
+        "features/reading/ui/ReaderChapterSessionController.ets": 77,
+        "features/reading/ui/ReaderPageChromeAndContinuousController.ets": 33,
+        "features/reading/ui/ReaderPageTurnController.ets": 72,
+        "features/reading/ui/ReaderPaginationController.ets": 40,
+        "features/reading/ui/ReaderPlaybackAndControlController.ets": 38,
+        "features/reading/ui/ReaderViewportAndPrefsController.ets": 47
       }
     }
   },

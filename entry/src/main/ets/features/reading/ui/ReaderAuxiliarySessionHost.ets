@@ -14,7 +14,7 @@ import {
 } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReaderTtsState } from '../application/ReaderTtsState';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
-import type { ReaderControlLaunchSource, ReaderControlLocation } from './ReaderControlState';
+import { readerControlHostVisible, type ReaderControlLaunchSource, type ReaderControlLocation } from './ReaderControlState';
 import {
   ReaderPageChromeLayoutSnapshot,
   ReaderPageChromeMeasurements,
@@ -164,17 +164,17 @@ export class ReaderAuxiliarySessionHost {
 
   liveSessionCapsuleSnapshot(ignoreClosingControl: boolean = false): ReaderSessionCapsuleSnapshot | undefined {
     if (!this.shouldShowSessionCapsule()) return undefined;
-    if (!ignoreClosingControl && this.ctx.controllers.playbackAndControl.controlVisible()) return undefined;
+    if (!ignoreClosingControl && readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) return undefined;
     const auto = this.ctx.controllers.playbackAndControl.autoPageCoordinator.snapshot(
       this.ctx.renderState.session.autoPageRevision,
     );
     return deriveReaderSessionCapsule({
-      mounted: this.ctx.controllers.chapterSession.mounted(),
-      exitRequested: this.ctx.controllers.chapterSession.exiting(),
-      pageReady: this.ctx.controllers.chapterSession.ready(),
+      mounted: this.ctx.renderState.published.mounted,
+      exitRequested: this.ctx.renderState.published.exiting,
+      pageReady: this.ctx.renderState.published.ready,
       controlObscured: this.ctx.route.controlObscured(),
       interactionBlocked: this.ctx.route.interactionBlocked(),
-      controlVisible: ignoreClosingControl ? false : this.ctx.controllers.playbackAndControl.controlVisible(),
+      controlVisible: ignoreClosingControl ? false : readerControlHostVisible(this.ctx.renderState.chrome.controlSession),
       autoPageStatus: auto.status,
       autoPageRemainingSeconds: this.sessionCapsuleCountdown(),
       ttsStatus: this.ctx.renderState.session.ttsState.status,
@@ -218,7 +218,7 @@ export class ReaderAuxiliarySessionHost {
 
   private capsuleLayout(width: number, height: number): ReaderPageChromeLayoutSnapshot {
     return resolveReaderPageChromeLayout(
-      this.ctx.controllers.viewportAndPrefs.layoutSnapshot(),
+      this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()),
       new ReaderPageChromeMeasurements(0, 0, 0, 0, 0, 0, 0, 0, true, width, height),
     );
   }
@@ -272,8 +272,8 @@ export class ReaderAuxiliarySessionHost {
   }
 
   sessionLaunchLayoutKey(): string {
-    const signature = this.ctx.controllers.viewportAndPrefs.paginationLayoutSignature();
-    const appearance = this.ctx.controllers.viewportAndPrefs.appearanceSnapshot();
+    const signature = this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+    const appearance = this.ctx.renderState.chrome.appearanceSnapshot;
     return `${signature}:${appearance.activeTheme}:${appearance.fontSize}`;
   }
 
@@ -296,14 +296,14 @@ export class ReaderAuxiliarySessionHost {
     });
     if (geometry === undefined || this.topExit <= 0 || this.dockExit <= 0) return false;
     const identity: ReaderSessionLaunchIdentity = {
-      lifecycle: this.ctx.controllers.chapterSession.lifecycleGeneration(),
+      lifecycle: this.ctx.renderState.published.lifecycleGeneration,
       bookIdentity: `${this.ctx.route.sourceId()}:${this.ctx.route.bookId()}`,
       moduleVisit: this.ctx.shared.controlDirectory.visitRevision(),
       viewportRevision: ReaderWindowCoordinator.metrics().revision,
       scrollRevision: source.revision,
       layoutRevision: this.layoutEpoch,
       paletteRevision: this.ctx.route.sharedAppearanceRevision(),
-      fontRevision: this.ctx.controllers.viewportAndPrefs.appearanceSnapshot().fontSize,
+      fontRevision: this.ctx.renderState.chrome.appearanceSnapshot.fontSize,
       sourceRevision: source.revision,
       sourceActorId: source.actorId,
     };
@@ -316,7 +316,7 @@ export class ReaderAuxiliarySessionHost {
       identity,
       geometry,
       Date.now(),
-      this.ctx.controllers.viewportAndPrefs.reduceMotion(),
+      this.ctx.route.reduceMotion(),
     );
     if (tx === undefined) return false;
     this.ctx.renderState.overlay.sessionLaunch = tx;
@@ -353,7 +353,7 @@ export class ReaderAuxiliarySessionHost {
 
   reduceMotion(): void {
     if (this.launchController === undefined) return;
-    const next = this.launchController.setReduceMotion(this.ctx.controllers.viewportAndPrefs.reduceMotion());
+    const next = this.launchController.setReduceMotion(this.ctx.route.reduceMotion());
     this.ctx.renderState.overlay.sessionLaunch = next;
   }
 
@@ -434,11 +434,11 @@ export class ReaderAuxiliarySessionHost {
   }
 
   private scheduleFrame(generation: number): void {
-    if (this.frameScheduled || !this.ctx.controllers.chapterSession.mounted()) return;
+    if (this.frameScheduled || !this.ctx.renderState.published.mounted) return;
     this.frameScheduled = true;
     const tick = (nowMs: number): void => {
       this.frameScheduled = false;
-      if (!this.ctx.controllers.chapterSession.mounted() || this.launchController === undefined) return;
+      if (!this.ctx.renderState.published.mounted || this.launchController === undefined) return;
       const next = this.launchController.advance(generation, nowMs);
       this.ctx.renderState.overlay.sessionLaunch = next;
       if (next === undefined) {
@@ -470,7 +470,7 @@ export class ReaderAuxiliarySessionHost {
       this.finish();
     };
     const param = readerMotionReducedFadeParam(finishExit);
-    const duration = param.duration ?? readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, this.ctx.controllers.viewportAndPrefs.reduceMotion());
+    const duration = param.duration ?? readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, this.ctx.route.reduceMotion());
     if (duration <= 0) {
       finishExit();
       return;

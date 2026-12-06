@@ -1,5 +1,6 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
@@ -61,7 +62,7 @@ import {
 import { PhysicalReadingPage, ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
-import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
+import { readerRenderStageKind, type ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import {
   ReaderNativeParagraphResources,
@@ -185,8 +186,8 @@ export class ReaderPaginationController {
     this.nativeMeasurement = new ReaderReadingMeasurementNative(
       {
         context: (): UIContext => this.ctx.route.uiContext(),
-        appearance: (): ReaderAppearanceSnapshot => this.ctx.controllers.viewportAndPrefs.appearanceSnapshot(),
-        layout: (): ReaderReadingLayoutSnapshot => this.ctx.controllers.viewportAndPrefs.layoutSnapshot(),
+        appearance: (): ReaderAppearanceSnapshot => this.ctx.renderState.chrome.appearanceSnapshot,
+        layout: (): ReaderReadingLayoutSnapshot => this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()),
       },
       this.nativeParagraphResources,
       this.measurementRun,
@@ -205,6 +206,19 @@ export class ReaderPaginationController {
 
   hasPages(): boolean {
     return this.currentPageValue !== undefined;
+  }
+
+  private syncPublishedState(): void {
+    const published = this.ctx.renderState.published;
+    published.currentChapter = this.currentChapterValue;
+    published.currentPage = this.currentPageValue;
+    published.currentLayoutMap = this.currentLayoutMap;
+    published.currentContentVersion = this.currentContentVersion;
+    published.currentParagraphRanges = this.currentParagraphRanges;
+    published.paginationDraft = this.physicalPagination.draft;
+    published.activeProgress = this.activeProgress;
+    published.activeRequestedAnchor = this.activeRequestedAnchor;
+    published.preparationGeneration = this.activePreparationGeneration;
   }
 
   currentReadingPage(): PhysicalReadingPage {
@@ -263,7 +277,7 @@ export class ReaderPaginationController {
       sourceId: this.ctx.route.sourceId(),
       bookId: this.ctx.route.bookId(),
       chapterIndex,
-      layoutSignature: this.ctx.controllers.viewportAndPrefs.paginationLayoutSignature(),
+      layoutSignature: this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()),
       contentVersion,
     };
     this.chapterKeys.set(chapterIndex, key);
@@ -295,8 +309,8 @@ export class ReaderPaginationController {
   currentRenderPage(): ReaderPageTurnRenderPage {
     const page = this.currentPageValue;
     const chapter = this.currentChapterValue;
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
-    const appearance = this.ctx.controllers.viewportAndPrefs.appearanceSnapshot();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+    const appearance = this.ctx.renderState.chrome.appearanceSnapshot;
     if (page === undefined || chapter === undefined) {
       return new ReaderPageTurnRenderPage(
         'empty',
@@ -343,8 +357,8 @@ export class ReaderPaginationController {
   }
 
   renderPageForPrepared(prepared: PreparedReaderPageTurn): ReaderPageTurnRenderPage {
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
-    const appearance = prepared.page.measuredAppearance ?? this.ctx.controllers.viewportAndPrefs.appearanceSnapshot();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+    const appearance = prepared.page.measuredAppearance ?? this.ctx.renderState.chrome.appearanceSnapshot;
     const showTitle = prepared.page.startScalar === 0;
     const chrome = this.ctx.controllers.pageChromeAndContinuous.pageChromeSnapshotFor(
       prepared.key.chapterIndex,
@@ -386,7 +400,7 @@ export class ReaderPaginationController {
   ): number {
     const last = page.fragments.length > 0 ? page.fragments[page.fragments.length - 1] : undefined;
     return readerPageBottomJustifyGap(
-      this.ctx.controllers.viewportAndPrefs.settingsSnapshot().alignPageBottom,
+      this.ctx.renderState.chrome.readerSettingsSnapshot.alignPageBottom,
       page.fragments.length,
       page.contentHeight,
       page.bodyCapacity,
@@ -447,9 +461,10 @@ export class ReaderPaginationController {
     this.renderedChapterIndex = context.chapter.chapterIndex;
     this.renderedPageStartScalar = page.startScalar;
     this.chapterKey(context.chapter.chapterIndex, context.contentVersion,
-      this.ctx.controllers.viewportAndPrefs.layoutSnapshot());
+      this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()));
     this.ctx.shared.chapterWindow.setCurrent(context.chapter);
     this.imageResources.indexChapter(context.chapter);
+    this.syncPublishedState();
     this.publishPageRenderState(page, context.chapter, selectionToken);
   }
 
@@ -471,12 +486,13 @@ export class ReaderPaginationController {
     selectionToken: number,
   ): void {
     if (!this.ctx.renderState.pageTurn.pageTurnSettlementActive && this.ctx.controllers.pageTurn.usesNoAnimationPageTurnRuntime() &&
-      !this.ctx.controllers.pageChromeAndContinuous.continuousActive() && this.renderedBookId === chapter.bookId &&
+      !(readerRenderStageKind(this.ctx.renderState.chrome.readerSettingsSnapshot.navigationMode, this.ctx.renderState.published.continuousRenderContent) === 'continuous') && this.renderedBookId === chapter.bookId &&
       (this.renderedChapterIndex !== chapter.chapterIndex || this.renderedPageStartScalar !== page.startScalar)) {
       this.ctx.renderState.pageTurn.promotePageTurnSlot();
     }
     this.currentPageValue = page;
     this.currentChapterValue = chapter;
+    this.syncPublishedState();
     this.renderedBookId = this.ctx.route.bookId();
     this.renderedChapterIndex = chapter.chapterIndex;
     this.renderedPageStartScalar = page.startScalar;
@@ -570,12 +586,13 @@ export class ReaderPaginationController {
     this.activeLifecycleToken = lifecycleToken;
     this.imageResources.indexChapter(chapter);
     this.markOrdinaryPageMeasurement(chapter.chapterIndex, selectionToken, lifecycleToken);
+    this.syncPublishedState();
     this.beginMeasurement(lifecycleToken);
   }
 
   measureNextSlice(chapter: ReadingSessionChapter, offset: number): void {
     const selectionToken = this.ctx.route.chapterSelectionToken();
-    const lifecycleToken = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycleToken = this.ctx.renderState.published.lifecycleGeneration;
     this.measureAndPublishFirstPage(chapter, offset, 0, selectionToken, lifecycleToken);
   }
 
@@ -670,7 +687,7 @@ export class ReaderPaginationController {
       return;
     }
     const selectionToken = this.ctx.route.chapterSelectionToken();
-    const lifecycleToken = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycleToken = this.ctx.renderState.published.lifecycleGeneration;
     this.ctx.controllers.chapterSession.loadChapterForPreparation(
       previousChapterIndex,
       selectionToken,
@@ -687,7 +704,7 @@ export class ReaderPaginationController {
     const pending = this.previousChapterMeasurement;
     if (pending === undefined) return;
     const selectionToken = this.ctx.route.chapterSelectionToken();
-    const lifecycleToken = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycleToken = this.ctx.renderState.published.lifecycleGeneration;
     this.activeMeasurementGeneration += 1;
     this.activeChapter = chapter;
     this.activeLayoutMap = readingChapterLayoutMap(chapter);
@@ -698,7 +715,7 @@ export class ReaderPaginationController {
     this.physicalPagination.resetPage();
     pending.endScalar = this.measurementCoordinator.reverseEnd(pending, this.activeLayoutMap, this.physicalPagination.draft,
       (): ReadingPaginationKey => this.chapterKey(chapter.chapterIndex, chapter.contentVersion,
-        this.ctx.controllers.viewportAndPrefs.layoutSnapshot()));
+        this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics())));
     this.physicalPagination.endScalar = pending.endScalar;
     pending.nextRangeIndex = this.nativeMeasurement.previousRangeIndex(this.activeRanges, pending.endScalar);
     this.imageResources.indexChapter(chapter);
@@ -716,8 +733,8 @@ export class ReaderPaginationController {
   }
 
   recoverPreviousChapterMeasurement(error: Error, lifecycleToken: number): void {
-    if (!this.ctx.controllers.chapterSession.mounted() ||
-      lifecycleToken !== this.ctx.controllers.chapterSession.lifecycleGeneration()) {
+    if (!this.ctx.renderState.published.mounted ||
+      lifecycleToken !== this.ctx.renderState.published.lifecycleGeneration) {
       return;
     }
     hilog.warn(0x5244, 'Reader', 'Reverse chapter measurement failed: %{public}s', errorMessageOf(error));
@@ -730,11 +747,11 @@ export class ReaderPaginationController {
   beginMeasurement(lifecycleToken: number): void {
     const startHost: ReadingMeasurementStartHost = {
       isActive: (): boolean =>
-        this.ctx.controllers.chapterSession.mounted() &&
-        lifecycleToken === this.ctx.controllers.chapterSession.lifecycleGeneration(),
+        this.ctx.renderState.published.mounted &&
+        lifecycleToken === this.ctx.renderState.published.lifecycleGeneration,
       hasViewport: (): boolean =>
-        this.ctx.controllers.viewportAndPrefs.viewportWidth() > 0 &&
-        this.ctx.controllers.viewportAndPrefs.viewportHeight() > 0,
+        this.ctx.shared.pageGeometry.sessionViewportWidth(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()) > 0 &&
+        this.ctx.shared.pageGeometry.sessionViewportHeight(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()) > 0,
       isCompleting: (): boolean => this.ctx.renderState.pageTurn.pageTurnSettlementActive,
       defer: (): void => {
         this.measurementCoordinator.deferMeasurement();
@@ -886,7 +903,7 @@ export class ReaderPaginationController {
           chapterIndex: chapter.chapterIndex,
           bodyCapacity: (): number => this.pendingPageBodyCapacity(),
           enumeratePredecessor: this.activeEnumeratePredecessor,
-          continuous: this.ctx.controllers.pageChromeAndContinuous.continuousActive(),
+          continuous: (readerRenderStageKind(this.ctx.renderState.chrome.readerSettingsSnapshot.navigationMode, this.ctx.renderState.published.continuousRenderContent) === 'continuous'),
         });
       },
       (): boolean => this.nativeMeasurement.prepareForward(chapter.content, this.activeRanges),
@@ -910,8 +927,8 @@ export class ReaderPaginationController {
   }
 
   private measureImageGeometry(bodyImage: ReadingSessionImage): ReaderMeasuredImageGeometry {
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
-    const appearance = this.ctx.controllers.viewportAndPrefs.appearanceSnapshot();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+    const appearance = this.ctx.renderState.chrome.appearanceSnapshot;
     return {
       capacity: (startScalar: number): number => this.pendingPageBodyCapacity(
         this.previousChapterMeasurement === undefined ? this.activeOffset : startScalar,
@@ -1022,7 +1039,7 @@ export class ReaderPaginationController {
     const map = this.activeLayoutMap;
     if (chapter === undefined || map === undefined) return;
     const page = this.buildPhysicalPageFromOwner();
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     const contentVersion = chapter.contentVersion;
     const key = this.chapterKey(chapter.chapterIndex, contentVersion, layout);
     const context = new ReaderMaterializedChapterContext(
@@ -1083,7 +1100,7 @@ export class ReaderPaginationController {
       return;
     }
     const page = this.buildPhysicalPageFromOwner();
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     const contentVersion = chapter.contentVersion;
     const key = this.chapterKey(chapter.chapterIndex, contentVersion, layout);
     const admission = this.physicalPagination.observe(page, {
@@ -1128,11 +1145,12 @@ export class ReaderPaginationController {
     this.currentLayoutMap = map;
     this.currentContentVersion = contentVersion;
     this.currentParagraphRanges = this.copyParagraphRanges(this.activeRanges);
+    this.syncPublishedState();
     void this.completeFirstPage(page, generation, selectionToken, lifecycleToken);
   }
 
   private buildPhysicalPageFromOwner(): PhysicalReadingPage {
-    const appearance = this.ctx.controllers.viewportAndPrefs.appearanceSnapshot();
+    const appearance = this.ctx.renderState.chrome.appearanceSnapshot;
     const first = this.physicalPagination.fragments[0];
     if (first !== undefined && this.isMeasurementChapterFirstPage(this.physicalPagination.startScalar)) {
       first.nativeTitle = this.nativeMeasurement.title();
@@ -1153,11 +1171,12 @@ export class ReaderPaginationController {
     if (!sameReadingImageChapter(this.currentChapterValue, previous) || !sameReadingImageChapter(expanded, previous) ||
       priorMap === undefined || map.residentStart() > priorMap.residentStart() || map.residentEnd() < priorMap.residentEnd() ||
       this.currentPageValue === undefined || this.renderedChapterIndex !== previous.chapterIndex ||
-      this.renderedBookId !== previous.bookId || !this.ctx.controllers.chapterSession.mounted() ||
+      this.renderedBookId !== previous.bookId || !this.ctx.renderState.published.mounted ||
       !this.ctx.controllers.chapterSession.isCurrentIdentity(previous.sourceId, previous.bookId)) return false;
     this.currentChapterValue = expanded;
     this.currentLayoutMap = map;
     this.currentParagraphRanges = this.copyParagraphRanges(ranges);
+    this.syncPublishedState();
     this.ctx.shared.chapterWindow.setCurrent(expanded);
     if (this.activeChapter === undefined) this.imageResources.indexChapter(expanded);
     return true;
@@ -1175,15 +1194,15 @@ export class ReaderPaginationController {
   }
 
   private pendingPageBodyCapacity(startScalar: number = this.activeOffset): number {
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     return layout.bodyHeightAfterTitle(this.isMeasurementChapterFirstPage(startScalar) ? this.nativeMeasurement.titleHeight() : 0);
   }
 
   private isMeasurementCurrent(generation: number, selectionToken: number, lifecycleToken: number): boolean {
-    return this.ctx.controllers.chapterSession.mounted() && this.ctx.route.isReaderIdentityCurrent() &&
+    return this.ctx.renderState.published.mounted && this.ctx.route.isReaderIdentityCurrent() &&
       generation === this.activeMeasurementGeneration &&
       selectionToken === this.ctx.route.chapterSelectionToken() &&
-      lifecycleToken === this.ctx.controllers.chapterSession.lifecycleGeneration();
+      lifecycleToken === this.ctx.renderState.published.lifecycleGeneration;
   }
 
   private failActiveMeasurement(error: Error): void {
@@ -1291,7 +1310,7 @@ export class ReaderPaginationController {
     } finally {
       this.continuationRunning = false;
     }
-    if (this.continuationStep !== undefined && this.ctx.controllers.chapterSession.mounted()) {
+    if (this.continuationStep !== undefined && this.ctx.renderState.published.mounted) {
       this.continuationScheduled = true;
       this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
         this.continuationScheduled = false;
@@ -1316,7 +1335,7 @@ export class ReaderPaginationController {
     return this.isOrdinaryPageMeasurement(
       chapter,
       this.ctx.route.chapterSelectionToken(),
-      this.ctx.controllers.chapterSession.lifecycleGeneration(),
+      this.ctx.renderState.published.lifecycleGeneration,
     );
   }
 
@@ -1342,7 +1361,7 @@ export class ReaderPaginationController {
       selectionToken: selection,
       lifecycleToken: lifecycle,
     };
-    const measuredLayoutSignature = this.ctx.controllers.viewportAndPrefs.paginationLayoutSignature();
+    const measuredLayoutSignature = this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     try {
       if (!isCurrent()) return;
       const plan = this.buildFirstPagePlan(first, measuredLayoutSignature);
@@ -1352,10 +1371,10 @@ export class ReaderPaginationController {
       }
       if (!isCurrent()) return;
       const stored = await plan.persist((): boolean =>
-        isCurrent() && measuredLayoutSignature === this.ctx.controllers.viewportAndPrefs.paginationLayoutSignature());
+        isCurrent() && measuredLayoutSignature === this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()));
       if (!isCurrent()) return;
       if (!plan.matchesAnchor(stored)) throw new Error(INITIAL_ANCHOR_MISMATCH);
-      if (measuredLayoutSignature !== this.ctx.controllers.viewportAndPrefs.paginationLayoutSignature()) {
+      if (measuredLayoutSignature !== this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics())) {
         plan.admitSavedProgress(stored);
         return;
       }
@@ -1423,8 +1442,8 @@ export class ReaderPaginationController {
   }
 
   private coreLayout(): CoreReadingLayout {
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
-    const appearance = this.ctx.controllers.viewportAndPrefs.appearanceSnapshot();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+    const appearance = this.ctx.renderState.chrome.appearanceSnapshot;
     return createCoreReadingLayout(
       layout.viewportWidth,
       layout.viewportHeight,
@@ -1443,11 +1462,11 @@ export class ReaderPaginationController {
       layout: this.coreLayout(),
       gateway,
       isOwner: (): boolean =>
-        this.ctx.controllers.chapterSession.mounted() &&
-        first.lifecycleToken === this.ctx.controllers.chapterSession.lifecycleGeneration(),
+        this.ctx.renderState.published.mounted &&
+        first.lifecycleToken === this.ctx.renderState.published.lifecycleGeneration,
       isCurrent: (): boolean =>
-        this.ctx.controllers.chapterSession.mounted() &&
-        first.lifecycleToken === this.ctx.controllers.chapterSession.lifecycleGeneration() &&
+        this.ctx.renderState.published.mounted &&
+        first.lifecycleToken === this.ctx.renderState.published.lifecycleGeneration &&
         first.selectionToken === this.ctx.route.chapterSelectionToken(),
       committed: (): ReadingCommit | undefined => this.ctx.shared.exitProgress.committed,
       publish: (stored: LocalReadingProgress): void => {
@@ -1479,7 +1498,7 @@ export class ReaderPaginationController {
       this.visiblePageStartScalar(),
       0,
       this.ctx.route.chapterSelectionToken(),
-      this.ctx.controllers.chapterSession.lifecycleGeneration(),
+      this.ctx.renderState.published.lifecycleGeneration,
     );
   }
 
@@ -1559,10 +1578,10 @@ export class ReaderPaginationController {
   }
 
   private visibleImageLease(chapter: ReadingSessionChapter): () => boolean {
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     return (): boolean => sameReadingImageChapter(this.currentChapterValue, chapter) &&
-      this.ctx.controllers.chapterSession.mounted() && this.ctx.route.isReaderIdentityCurrent() &&
-      lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration();
+      this.ctx.renderState.published.mounted && this.ctx.route.isReaderIdentityCurrent() &&
+      lifecycle === this.ctx.renderState.published.lifecycleGeneration;
   }
 
   private decodeVisibleImage(chapter: ReadingSessionChapter, requested: ReadingSessionImage): void {
@@ -1673,6 +1692,7 @@ export class ReaderPaginationController {
     this.nativeMeasurement.resetTitle();
     this.localPages = [];
     this.localPageIndex = 0;
+    this.syncPublishedState();
   }
 
   reset(): void {
@@ -1694,6 +1714,7 @@ export class ReaderPaginationController {
     this.deferredImagePixels.length = 0;
     this.imageResources.resetChapter();
     this.ctx.renderState.pageTurn.visibleFragments = [];
+    this.syncPublishedState();
   }
 
   dispose(): void {
