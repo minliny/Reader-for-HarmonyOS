@@ -351,7 +351,7 @@ export struct ReaderLibrarySearchSurface {
             variant: 'bookPanel', mode: 'submit',
             text: this.draft, placeholder: '搜索书名或作者', colorScheme: this.scheme,
             clearable: true, bookPanelFrameId: 'reader-bookshelf-search-field',
-            focusOnAppear: this.mode === 'input' && this.animateOnAppear, bookKeyboardOnFocus: this.mode === 'input',
+            focusOnAppear: false, bookKeyboardOnFocus: false,
             submitEnabled: this.mode === 'input' && this.draft.trim().length > 0, expandedLayout: this.expandedLayout,
             editingCurrent: (): boolean => this.eligible() && key === this.scopeKey,
             onTextChange: (value: string): void => this.updateDraft(value),

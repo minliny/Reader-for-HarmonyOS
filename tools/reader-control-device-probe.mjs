@@ -329,21 +329,27 @@ async function probe(options) {
         }, (error, stdout, stderr) => resolveResult({ error, stdout, stderr, status: error ? Number(error.code) : 0 }));
       });
       const command = execute(plan.args);
-      const captures = plan.captures.map(async ({ atMs, path }) => {
-        await delay(atMs, undefined, { signal: burstAbort.signal });
-        const requested = performance.now();
-        const args = ['shell', 'uitest', 'screenCap', '-p', path];
-        const result = await execute(args);
-        const ok = commandOK(result, args);
-        return { path, timestampMs: Math.round(requested - start),
-          acquisitionMs: Math.round(performance.now() - requested), ok,
-          ...(ok ? {} : { failure: publicCommandResult(args, result, redact) }) };
-      });
+      const captureSequence = (async () => {
+        const results = [];
+        for (const { atMs, path } of plan.captures) {
+          const waitMs = Math.max(0, start + atMs - performance.now());
+          if (waitMs > 0) await delay(waitMs, undefined, { signal: burstAbort.signal });
+          const requested = performance.now();
+          const args = ['shell', 'uitest', 'screenCap', '-p', path];
+          const result = await execute(args);
+          const ok = commandOK(result, args);
+          results.push({ path, timestampMs: Math.round(requested - start),
+            acquisitionMs: Math.round(performance.now() - requested), ok,
+            ...(ok ? {} : { failure: publicCommandResult(args, result, redact) }) });
+          if (!ok) break;
+        }
+        return results;
+      })();
       // Await all children before a transport failure can release the lease.
-      const [action, ...sampled] = await Promise.allSettled([command, ...captures]);
-      const screenshots = sampled.flatMap(item => item.status === 'fulfilled' ? [item.value] : []);
+      const [action, sampled] = await Promise.allSettled([command, captureSequence]);
+      const screenshots = sampled.status === 'fulfilled' ? sampled.value : [];
       const ok = action.status === 'fulfilled' && commandOK(action.value, plan.args) &&
-        screenshots.length === captures.length && screenshots.every(item => item.ok);
+        screenshots.length === plan.captures.length && screenshots.every(item => item.ok);
       record({ event: 'command', startedAt, elapsedMs: performance.now() - start, ok, screenshots,
         ...(action.status === 'fulfilled' ? publicCommandResult(plan.args, action.value, redact) : {}) });
       if (!ok) fail('native input or screen burst failed; no automatic retry');

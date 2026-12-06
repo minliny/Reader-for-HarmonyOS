@@ -98,7 +98,7 @@ export struct SharedDownloadScene {
         this.focus = this.presentation.takeReadingFocus(identity);
         this.onTemporaryBackBridge((): boolean => this.consumeBack(), identity,
           (): boolean => this.sheet.length > 0 || this.selecting);
-        this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll);
+        this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll, false);
       }
       this.paint = this.presentation.paint;
       this.recovery = this.presentation.recovery;
@@ -159,19 +159,23 @@ export struct SharedDownloadScene {
     if (!this.current()) return;
     const offset = this.scroll.currentOffset()?.yOffset;
     if (typeof offset === 'number' && Number.isFinite(offset)) {
+      const savedOffset = Math.max(0, offset);
       const next = this.view.detailKey.length === 0
-        ? this.assignView({ listScroll: offset })
-        : this.assignView({ chapterScroll: offset });
+        ? this.assignView({ listScroll: savedOffset })
+        : this.assignView({ chapterScroll: savedOffset });
       this.presentation.updateView(this.identity, next);
       return;
     }
     this.presentation.updateView(this.identity, this.view);
   }
 
-  private restoreScroll(offset: number): void {
+  private restoreScroll(offset: number, resetTop: boolean = false): void {
+    if (offset <= 0 && !resetTop) return;
     const identity = this.identity;
     setTimeout((): void => {
-      if (this.current() && this.identity === identity) this.scroll.scrollTo({ xOffset: 0, yOffset: offset });
+      if (!this.current() || this.identity !== identity) return;
+      if (offset > 0) this.scroll.scrollTo({ xOffset: 0, yOffset: offset });
+      else this.scroll.scrollEdge(Edge.Top);
     }, 0);
   }
 
@@ -187,7 +191,7 @@ export struct SharedDownloadScene {
     const next = this.assignView({ detailKey: book.key, chapterScroll: 0 });
     this.presentation.updateView(this.identity, next);
     this.reloadRows();
-    this.restoreScroll(0);
+    this.restoreScroll(0, true);
     if (!book.ready) void this.presentation.refreshBook(this.identity, book.book);
   }
 
@@ -200,7 +204,7 @@ export struct SharedDownloadScene {
     const next = this.assignView({ detailKey: '', chapterScroll: 0 });
     this.presentation.updateView(this.identity, next);
     this.reloadRows();
-    this.restoreScroll(next.listScroll);
+    this.restoreScroll(next.listScroll, true);
     return true;
   }
 
