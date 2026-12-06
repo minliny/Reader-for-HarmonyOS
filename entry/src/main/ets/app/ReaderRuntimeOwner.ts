@@ -74,6 +74,8 @@ import {
   startReaderCoreRuntime,
   type ReaderLegacySnapshotRecovery,
 } from './ReaderRuntimeStartup';
+import type { ReadingHostDeps } from '../features/reading/application/ReadingHostDeps';
+import { createProductionReadingHostDeps } from './ReadingHostDepsAdapter';
 
 export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
 
@@ -130,6 +132,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
   private readingRecordGateway: ReadingRecordGateway | undefined;
   private readingProgressJournal: ReadingProgressJournal | undefined;
+  private readingHostDeps: ReadingHostDeps | undefined = undefined;
   private sourceManagementRevision: number = 0;
   private readonly sourceManagementObservers: Set<() => void> = new Set();
 
@@ -837,6 +840,19 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.appearanceStore;
   }
 
+  getReadingHostDeps(): ReadingHostDeps {
+    if (this.state === 'closing' || this.state === 'closed') {
+      throw new Error('Reader Host deps are no longer available after teardown');
+    }
+    if (this.readingHostDeps === undefined) {
+      this.readingHostDeps = createProductionReadingHostDeps({
+        runtime: this,
+        isCurrent: (): boolean => this.state !== 'closing' && this.state !== 'closed' && ReaderRuntimeOwner.isCurrent(this),
+      });
+    }
+    return this.readingHostDeps;
+  }
+
   getTtsHost(): HarmonyTtsHostRouter {
     if (this.state === 'closing' || this.state === 'closed') {
       throw new Error('Reader system TTS Host is no longer available after teardown');
@@ -927,6 +943,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   async close(): Promise<void> {
+    this.readingHostDeps = undefined;
     this.readingRecordGateway?.stopBackground();
     this.mangaProbes.network?.release('runtime-close');
     this.preparationForeground = false;

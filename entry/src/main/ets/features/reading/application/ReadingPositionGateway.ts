@@ -13,6 +13,7 @@ import {
   type ReadingProgressOperationQueryResult,
 } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
+import { createReadingGatewayRuntimeFromCorePort, type ReadingCorePort } from './ReadingHostDeps';
 
 type PositionCommand = 'reading.progress.get' | 'reading.progress.update' | 'reading.progress.operation.query' | 'reader.location.resolve';
 interface ReadingPosition {
@@ -21,13 +22,21 @@ interface ReadingPosition {
   chapterProgress: number;
 }
 
+function resolvePositionGatewayRuntime(runtime: ReadingGatewayRuntime | ReadingCorePort): ReadingGatewayRuntime {
+  const candidate = runtime as ReadingGatewayRuntime & ReadingCorePort;
+  if (candidate.supportsCoreCapability !== undefined || candidate.supportsCapability === undefined) {
+    return candidate;
+  }
+  return createReadingGatewayRuntimeFromCorePort(candidate);
+}
+
 /** Shared Core position protocol. The source scopes validation and dispatch; each caller owns its serial lane. */
 export class ReadingPositionGateway {
   private readonly runtime: ReadingGatewayRuntime;
   private readonly lane: AsyncSerialLane = new AsyncSerialLane();
 
-  constructor(runtime: ReadingGatewayRuntime) {
-    this.runtime = runtime;
+  constructor(runtime: ReadingGatewayRuntime | ReadingCorePort) {
+    this.runtime = resolvePositionGatewayRuntime(runtime);
   }
 
   runSerial(operation: () => Promise<void>): Promise<void> {

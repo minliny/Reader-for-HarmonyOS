@@ -11,9 +11,17 @@ import {
 import {
   ReadingLayoutEngine,
   resolvePageIndexForOffset,
+  toReadingTypographySpec,
+  toReadingViewportSpec,
   type ReadingTypographySpec,
   type ReadingViewportSpec,
 } from './ReadingLayoutEngine';
+import type {
+  ReadingAppearancePreferencesSnapshot,
+  ReadingHostDeps,
+  ReadingWindowViewport,
+} from './ReadingHostDeps';
+import { ReadingPositionGateway } from './ReadingPositionGateway';
 import type {
   ChapterPaginationResult,
   ReadingBookTarget,
@@ -42,6 +50,7 @@ export interface ReadingSessionCoordinatorOptions {
   readonly initialTypography: ReadingTypographySpec;
   readonly stage?: ReadingTurnStage;
   readonly tts?: ReadingTtsSessionHook;
+  readonly hostDeps?: ReadingHostDeps;
   readonly releaseImages?: () => Promise<void> | void;
   readonly closeGateway?: () => Promise<void> | void;
   readonly onAutoPageFramePresented?: (event: TurnPresentationEvent) => void;
@@ -313,6 +322,9 @@ export class ReadingSessionCoordinator implements TurnStageHostSink {
     }
     this.deps.layoutEngine.disposeChapterCache();
     await this.deps.releaseImages?.();
+    if (this.deps.releaseImages === undefined) {
+      await this.deps.hostDeps?.images.releaseUnretained();
+    }
     await this.deps.closeGateway?.();
 
     this.updateSnapshot({
@@ -332,4 +344,62 @@ export class ReadingSessionCoordinator implements TurnStageHostSink {
       }
     }
   }
+}
+
+export interface CreateReadingSessionCoordinatorFromHostDepsOptions {
+  readonly hostDeps: ReadingHostDeps;
+  readonly chapterLoader: (target: ReadingBookTarget, chapterIndex: number) => Promise<LocalReadingChapter>;
+  readonly positionGateway?: ReadingPositionReaderWriter;
+  readonly layoutEngine?: ReadingLayoutEngine;
+  readonly stage?: ReadingTurnStage;
+  readonly tts?: ReadingTtsSessionHook;
+  readonly closeGateway?: () => Promise<void> | void;
+  readonly onAutoPageFramePresented?: (event: TurnPresentationEvent) => void;
+  readonly onTurnCancelledTrace?: (turnOperationId: string, reason: TurnCancelReason) => void;
+  readonly now?: () => number;
+  readonly idFactory?: () => string;
+}
+
+export function createReadingSessionCoordinatorFromHostDeps(
+  options: CreateReadingSessionCoordinatorFromHostDepsOptions,
+): ReadingSessionCoordinator {
+  const hostDeps = options.hostDeps;
+  let currentViewport = toReadingViewportSpec(hostDeps.windowAndInteraction.getViewport());
+  let currentTypography = toReadingTypographySpec(hostDeps.preferences.getAppearance());
+  let unsubViewport: (() => void) | undefined = undefined;
+  let unsubAppearance: (() => void) | undefined = undefined;
+
+  const coordinator = new ReadingSessionCoordinator({
+    positionGateway: options.positionGateway ?? new ReadingPositionGateway(hostDeps.core),
+    chapterLoader: options.chapterLoader,
+    layoutEngine: options.layoutEngine ?? new ReadingLayoutEngine(),
+    initialViewport: currentViewport,
+    initialTypography: currentTypography,
+    stage: options.stage,
+    tts: options.tts,
+    hostDeps,
+    releaseImages: (): Promise<void> => hostDeps.images.releaseUnretained(),
+    closeGateway: async (): Promise<void> => {
+      unsubViewport?.();
+      unsubViewport = undefined;
+      unsubAppearance?.();
+      unsubAppearance = undefined;
+      await options.closeGateway?.();
+    },
+    onAutoPageFramePresented: options.onAutoPageFramePresented,
+    onTurnCancelledTrace: options.onTurnCancelledTrace,
+    now: options.now,
+    idFactory: options.idFactory,
+  });
+
+  unsubViewport = hostDeps.windowAndInteraction.subscribeViewport((viewport: ReadingWindowViewport): void => {
+    currentViewport = toReadingViewportSpec(viewport);
+    coordinator.updateViewportAndTypography(currentViewport, currentTypography);
+  });
+  unsubAppearance = hostDeps.preferences.subscribeAppearance((appearance: ReadingAppearancePreferencesSnapshot): void => {
+    currentTypography = toReadingTypographySpec(appearance);
+    coordinator.updateViewportAndTypography(currentViewport, currentTypography);
+  });
+
+  return coordinator;
 }

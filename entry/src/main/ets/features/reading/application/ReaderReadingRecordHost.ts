@@ -1,4 +1,5 @@
-import type { ReadingRecordIntent } from './ReadingRecordGateway';
+import { ReadingRecordIntent } from './ReadingRecordGateway';
+import type { ReadingShareAndRecordsPort } from './ReadingHostDeps';
 
 export interface ReaderReadingRecordDriver {
   createIntent(bookName: string, elapsedMillis: number, readAt: number): ReadingRecordIntent;
@@ -68,4 +69,20 @@ export class ReaderReadingRecordHost {
   flush(): Promise<void> { this.handoff(); return Promise.resolve(); }
 
   private diagnose(error: Error): void { try { this.log(error); } catch (_diagnosticError) { /* Diagnostic logger failure must not affect reading-record handoff. */ } }
+}
+
+export function createReadingRecordDriverFromHostPort(
+  port: ReadingShareAndRecordsPort,
+  sourceId: string,
+  bookId: string,
+  chapterIndex: () => number = (): number => 0,
+): ReaderReadingRecordDriver {
+  return {
+    createIntent(bookName: string, elapsedMillis: number, readAt: number): ReadingRecordIntent {
+      return new ReadingRecordIntent(`port-${readAt}-${elapsedMillis}`, bookName, elapsedMillis, readAt);
+    },
+    handoff(intent: ReadingRecordIntent): void {
+      void port.recordReadingTime(sourceId, bookId, chapterIndex(), intent.elapsedMillis);
+    },
+  };
 }

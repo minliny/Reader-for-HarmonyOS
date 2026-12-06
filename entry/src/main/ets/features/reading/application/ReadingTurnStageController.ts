@@ -1,5 +1,10 @@
 import type { LocalReadingAnchor, LocalReadingLayout } from '../../../common/reading/LocalReadingFlowTypes';
 import type {
+  ReadingAppearancePreferencesSnapshot,
+  ReadingPreferencesPort,
+  ReadingWindowInteractionPort,
+} from './ReadingHostDeps';
+import type {
   ChapterPaginationPage,
   ChapterPaginationResult,
   ReadingTurnMode,
@@ -15,6 +20,8 @@ export interface ReadingTurnStageControllerOptions {
   readonly layoutProvider: () => LocalReadingLayout;
   readonly initialMode?: ReadingTurnMode;
   readonly idFactory?: () => string;
+  readonly preferencesPort?: ReadingPreferencesPort;
+  readonly windowPort?: ReadingWindowInteractionPort;
 }
 
 /**
@@ -33,15 +40,41 @@ export class ReadingTurnStageController implements ReadingTurnStage {
   private stageGeneration: number = 0;
   private retired: boolean = false;
   private transitionPromise: Promise<void> | undefined;
+  private readonly unsubscribers: Array<() => void> = [];
 
   constructor(options: ReadingTurnStageControllerOptions) {
     this.sink = options.sink;
     this.layoutProvider = options.layoutProvider;
-    this.mode = options.initialMode ?? 'flat';
+    this.mode = options.initialMode ?? options.preferencesPort?.getAppearance().turnMode ?? 'flat';
     this.idFactory = options.idFactory ?? ((): string => {
       this.seq += 1;
       return `turn-${this.seq}`;
     });
+    if (options.preferencesPort !== undefined) {
+      this.unsubscribers.push(options.preferencesPort.subscribeAppearance((next: ReadingAppearancePreferencesSnapshot): void => {
+        if (!this.retired) {
+          this.setMode(next.turnMode);
+        }
+      }));
+    }
+    if (options.windowPort?.subscribeKeyEvents !== undefined) {
+      this.unsubscribers.push(options.windowPort.subscribeKeyEvents((keyCode: string): boolean => {
+        if (this.retired) return false;
+        if (keyCode === 'ArrowRight' || keyCode === 'ArrowDown' || keyCode === 'PageDown' || keyCode === 'Space') {
+          const opId = this.mode === 'continuous'
+            ? this.scrollByViewport('next', 'shortcut')
+            : this.stepPagedNext('shortcut');
+          return opId.length > 0;
+        }
+        if (keyCode === 'ArrowLeft' || keyCode === 'ArrowUp' || keyCode === 'PageUp') {
+          const opId = this.mode === 'continuous'
+            ? this.scrollByViewport('prev', 'shortcut')
+            : this.stepPagedPrevious('shortcut');
+          return opId.length > 0;
+        }
+        return false;
+      }));
+    }
   }
 
   getMode(): ReadingTurnMode {
@@ -99,6 +132,10 @@ export class ReadingTurnStageController implements ReadingTurnStage {
     this.retired = true;
     this.stageGeneration += 1;
     this.currentChapter = undefined;
+    const unsubs = this.unsubscribers.splice(0, this.unsubscribers.length);
+    for (const unsubscribe of unsubs) {
+      unsubscribe();
+    }
     await this.waitForPendingTransition();
   }
 

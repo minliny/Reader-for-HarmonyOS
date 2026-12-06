@@ -1,5 +1,5 @@
 import type { LocalReadingAnchor, LocalReadingLayout } from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReadingTtsPort } from './ReadingHostDeps';
+import type { ReadingHostDeps, ReadingTtsPort, ReadingWindowInteractionPort } from './ReadingHostDeps';
 import type {
   ChapterPaginationResult,
   ReadingSessionSnapshot,
@@ -25,6 +25,7 @@ export interface ReadingTtsControllerV2Options {
   readonly coordinator: ReadingTtsCoordinatorBridge;
   readonly ttsPort: ReadingTtsPort;
   readonly layoutProvider: () => LocalReadingLayout;
+  readonly windowPort?: ReadingWindowInteractionPort;
   readonly segmentSize?: number;
   readonly idFactory?: () => string;
 }
@@ -59,6 +60,7 @@ export function sliceChapterSpeechUtterances(
 export class ReadingTtsControllerV2 implements ReadingTtsSessionHook {
   private readonly coordinator: ReadingTtsCoordinatorBridge;
   private readonly ttsPort: ReadingTtsPort;
+  private readonly windowPort: ReadingWindowInteractionPort | undefined;
   private readonly layoutProvider: () => LocalReadingLayout;
   private readonly segmentSize: number;
   private readonly idFactory: () => string;
@@ -80,6 +82,7 @@ export class ReadingTtsControllerV2 implements ReadingTtsSessionHook {
   constructor(options: ReadingTtsControllerV2Options) {
     this.coordinator = options.coordinator;
     this.ttsPort = options.ttsPort;
+    this.windowPort = options.windowPort;
     this.layoutProvider = options.layoutProvider;
     this.segmentSize = options.segmentSize ?? DEFAULT_SEGMENT_SIZE;
     this.idFactory = options.idFactory ?? ((): string => {
@@ -131,6 +134,9 @@ export class ReadingTtsControllerV2 implements ReadingTtsSessionHook {
       startOffset,
     );
     this.playing = true;
+    void this.windowPort?.setKeepScreenOn?.(true).catch((): void => {
+      // Keep-screen-on is an advisory window hint during speech playback.
+    });
     await this.speakCurrentUtterance(gen);
   }
 
@@ -168,6 +174,9 @@ export class ReadingTtsControllerV2 implements ReadingTtsSessionHook {
   async pause(): Promise<void> {
     this.generation += 1;
     this.playing = false;
+    void this.windowPort?.setKeepScreenOn?.(false).catch((): void => {
+      // Window hint cleanup on pause must stay non-fatal.
+    });
     await this.ttsPort.pause();
   }
 
@@ -180,6 +189,9 @@ export class ReadingTtsControllerV2 implements ReadingTtsSessionHook {
       this.unsubscribeSnapshot();
       this.unsubscribeSnapshot = undefined;
     }
+    void this.windowPort?.setKeepScreenOn?.(false).catch((): void => {
+      // Window hint cleanup on teardown must stay non-fatal.
+    });
     await this.ttsPort.stopAndReleaseSession();
   }
 
@@ -228,4 +240,21 @@ export class ReadingTtsControllerV2 implements ReadingTtsSessionHook {
       trigger: 'tts',
     });
   }
+}
+
+export function createReadingTtsControllerFromHostDeps(options: {
+  readonly coordinator: ReadingTtsCoordinatorBridge;
+  readonly hostDeps: ReadingHostDeps;
+  readonly layoutProvider: () => LocalReadingLayout;
+  readonly segmentSize?: number;
+  readonly idFactory?: () => string;
+}): ReadingTtsControllerV2 {
+  return new ReadingTtsControllerV2({
+    coordinator: options.coordinator,
+    ttsPort: options.hostDeps.tts,
+    windowPort: options.hostDeps.windowAndInteraction,
+    layoutProvider: options.layoutProvider,
+    segmentSize: options.segmentSize,
+    idFactory: options.idFactory,
+  });
 }
