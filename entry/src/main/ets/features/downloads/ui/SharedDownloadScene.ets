@@ -27,6 +27,8 @@ import type {
 import { SharedDownloadBookRow } from './SharedDownloadBookRow';
 import { SharedDownloadChapterRow } from './SharedDownloadChapterRow';
 import { SharedDownloadActionButton, SharedDownloadSheetContent } from './SharedDownloadSheetContent';
+import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
+import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 
 type Sheet = '' | 'filter' | 'storage' | 'actions' | 'range' | 'delete' | 'cleanup';
 
@@ -62,6 +64,8 @@ export struct SharedDownloadScene {
   @State private sortTitle: boolean = false;
   @State @Watch('onListInputsChanged') private selecting: boolean = false;
   @State @Watch('onListInputsChanged') private selectedBooks: string[] = [];
+  @State private bookCount: number = 0;
+  @State private chapterCount: number = 0;
   private identity: string = '';
   private deleteIdentity: string = '';
   private mounted: boolean = false;
@@ -141,8 +145,10 @@ export struct SharedDownloadScene {
     });
     sortDownloadBookViews(matches, this.sortTitle);
     this.books.replaceRows(matches);
+    this.bookCount = matches.length;
     const chapters = this.detail()?.chapters ?? [];
     this.chapters.replaceRows(chapters);
+    this.chapterCount = chapters.length;
     const focus = this.focus;
     if (focus !== undefined && this.view.detailKey === focus.bookKey &&
       chapters.some(chapter => chapter.index === focus.chapterIndex && chapter.chapterId === focus.chapterId)) {
@@ -294,14 +300,27 @@ export struct SharedDownloadScene {
     if (this.view.detailKey.length === 0) {
       ListItem() {
         Column({ space: 8 }) {
-          TextInput({ text: this.view.query, placeholder: '搜索下载书籍' })
-            .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
-            .fontColor(readerAppColor('app.text.heading', this.scheme))
-            .onChange((query: string): void => {
+          ReaderSearchField({
+            editingHost: this.editingHost,
+            variant: 'pageForm',
+            mode: 'live',
+            text: this.view.query,
+            colorScheme: this.scheme,
+            editingCurrent: (): boolean => this.current(),
+            placeholder: '搜索下载书籍',
+            accessibilityLabel: '按书名、作者或书源筛选下载书籍',
+            clearAccessibilityLabel: '清除搜索',
+            onTextChange: (query: string): void => {
               const next = this.assignView({ query });
               this.reloadRows();
               this.presentation.updateView(this.identity, next);
-            });
+            },
+            onClear: (): void => {
+              const next = this.assignView({ query: '' });
+              this.reloadRows();
+              this.presentation.updateView(this.identity, next);
+            },
+          });
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
             SharedDownloadActionButton({ label: '筛选', controlId: 'reader-download:filter',
               isCurrent: (): boolean => this.current(), onAction: (): void => { this.sheet = 'filter'; } });
@@ -318,7 +337,7 @@ export struct SharedDownloadScene {
       }
       if (this.paint.loading && this.paint.rows.length === 0) {
         ListItem() { ReaderPageState({ variant: 'inline', loading: true, title: '正在读取下载' }); }
-      } else if (this.books.totalCount() === 0) {
+      } else if (this.bookCount === 0) {
         ListItem() {
           ReaderPageState({ variant: 'inline', title: this.paint.error || '暂无符合条件的书籍',
             actionLabel: '刷新', actionFocusId: 'reader-download:refresh',
@@ -357,7 +376,7 @@ export struct SharedDownloadScene {
           }
         }.width('100%').padding({ top: 4, bottom: 10 });
       }
-      if (this.chapters.totalCount() === 0) {
+      if (this.chapterCount === 0) {
         ListItem() {
           ReaderPageState({ variant: 'inline', title: this.detail()?.error || '暂无可显示的章节',
             actionLabel: '刷新', actionFocusId: 'reader-download:chapter-refresh',
@@ -532,10 +551,13 @@ export struct SharedDownloadScene {
     });
   }
 
+  private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
+
   build() {
     Stack() {
       ReaderStandardPage({
         variant: 'management', scrollOwner: 'native-list', scroller: this.scroll,
+        editingHost: this.editingHost,
         floatingHeader: true, embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
         nativeListItems: (): void => { this.listItems(); },
         boundedOverlayVisible: this.recovery.visible,

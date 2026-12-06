@@ -234,6 +234,8 @@ export const TYPE_SHELF_MANAGEMENT_GROUP_TITLE = TYPE_APP_ROW_LABEL;
 export const TYPE_SHELF_MANAGEMENT_HEADING = TYPE_CARD_SECTION_HEADING;
 export const TYPE_SHELF_MANAGEMENT_BUTTON = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 12, undefined, undefined, 'system', 'figmaNode');
+export const TYPE_SHELF_ACTION = new ReaderTextStyle(
+  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 12, 16, 0, 'system', 'figmaNode');
 
 // Immersive page chrome. These roles currently share the Figma
 // `Reader/ImmersiveMeta` tuple, but remain separate semantic contracts so a

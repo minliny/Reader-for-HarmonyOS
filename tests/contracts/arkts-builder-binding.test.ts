@@ -509,7 +509,7 @@ test('all entry/src/main/ets ArkTS files avoid arrow-wrapped or bare global @Bui
   const etsRoot = resolve(repoRoot, 'entry/src/main/ets');
   const files = collectEtsFiles(etsRoot, etsRoot);
   const result = auditArktsBuilderBindings(files);
-  for (const name of ['AppPrimaryRouteSurface', 'AppOverlayHost', 'ReaderPagedReadingPaint']) {
+  for (const name of ['AppPrimaryRouteSurface', 'AppOverlayHost', 'ReaderBookmarkPaperWell']) {
     assert.ok(result.globalBuilders.some(builder => builder.name === name), `Builder scan must reach ${name}`);
   }
   assert.deepEqual(

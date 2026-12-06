@@ -286,8 +286,8 @@ export class ReaderPlaybackAndControlController {
 
   isControlInputEnabled(): boolean {
     return readerControlHostInputEnabled({
-      mounted: this.ctx.renderState.published.mounted,
-      exitRequested: this.ctx.renderState.published.exiting,
+      mounted: this.ctx.renderState.session.mounted,
+      exitRequested: this.ctx.renderState.session.exitRequested,
       appForeground: this.ctx.route.appForeground(),
       windowChromeActive: this.ctx.route.windowChromeActive(),
       interactionBlocked: this.ctx.route.interactionBlocked(),
@@ -1002,6 +1002,11 @@ export class ReaderPlaybackAndControlController {
     this.ttsCoordinatorValue?.setTimer(this.ttsTimerDurationMs());
   }
 
+  clearTtsChapterEndTimer(): void {
+    if (this.ctx.renderState.session.ttsTimerMode !== 'chapterEnd') return;
+    this.setTtsTimer('off', 0, 0);
+  }
+
   private ttsTimerDurationMs(): number | undefined {
     const session = this.ctx.renderState.session;
     const seconds = session.ttsTimerMinutes * 60 + session.ttsTimerSeconds;
@@ -1220,7 +1225,7 @@ export class ReaderPlaybackAndControlController {
 
   shouldShowSourceSwitchPreparation(): boolean {
     const tx = this.ctx.route.sourceSwitchTransactionId();
-    return (tx !== undefined && tx.length > 0 && !this.ctx.renderState.published.ready) ||
+    return (tx !== undefined && tx.length > 0 && this.ctx.renderState.session.phase === 'loading') ||
       this.ctx.route.sourceSwitchRollbackInFlight();
   }
 

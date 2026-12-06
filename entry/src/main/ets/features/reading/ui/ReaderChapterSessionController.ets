@@ -452,7 +452,9 @@ export class ReaderChapterSessionController {
     this.hydration.retireMount();
     this.exitRegistrationCleanup?.();
     this.exitRegistrationCleanup = undefined;
-    this.ctx.controllers.pageChromeAndContinuous.stopClock();
+    const chrome = this.ctx.controllers.pageChromeAndContinuous;
+    chrome.stopClock();
+    chrome.clearChapterPresentation();
     this.ctx.controllers.pageTurn.dispose();
     this.ctx.controllers.pagination.dispose();
     this.closeGateway();

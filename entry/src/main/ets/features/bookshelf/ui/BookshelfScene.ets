@@ -16,6 +16,7 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { TYPE_SHELF_ACTION, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { TOK_SPACE_SM, TOK_SPACE_MD, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
@@ -382,12 +383,24 @@ export struct BookshelfScene {
         showProgress: true,
         resume: true,
       }).layoutWeight(1);
-      ReaderButton({ specId: 'source-action', label: '阅读', primary: true, scheme: this.scheme,
-        onAction: (): void => {
+      Button({ type: ButtonType.Capsule, stateEffect: false }) {
+        Text('阅读')
+          .fontFamily(TYPE_SHELF_ACTION.fontFamily)
+          .fontWeight(TYPE_SHELF_ACTION.fontWeight)
+          .fontSize(TYPE_SHELF_ACTION.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SHELF_ACTION.lineHeightFp, TYPE_SHELF_ACTION.fontSizeFp))
+          .letterSpacing(TYPE_SHELF_ACTION.letterSpacingFp as number)
+          .minFontScale(1).maxFontScale(1.15).maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
+          .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme));
+      }.width(64).height(36).padding(0)
+        .backgroundColor(readerAppColor('app.action.fill', this.scheme))
+        .borderRadius(18)
+        .onClick((): void => {
           if (this.interactive(this.navigation) && this.read.snapshot.continueReading !== undefined) {
             this.ports?.openBook(this.read.snapshot.continueReading);
           }
-        } });
+        });
     }.id('reader.bookshelf.continue-card:' + this.navigation.toString() + ':' + bookIdentity(this.read.snapshot.continueReading!))
       .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'scroll-content', id: 'shelf-continue-card', scope: 'bookshelf', active: !this.read.headerScrolled,
@@ -486,7 +499,8 @@ export struct BookshelfScene {
               onSecondaryAction: (): void => { if (this.interactive(this.navigation)) this.mutations.openImport(); } });
           }
         }
-      }.lanes(this.mode === 'cover' && this.read.snapshot.books.length > 0 ? 3 : 1).layoutWeight(1).width('100%')
+      }.id('reader.bookshelf.viewport:' + this.navigation.toString())
+        .lanes(this.mode === 'cover' && this.read.snapshot.books.length > 0 ? 3 : 1).layoutWeight(1).width('100%')
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' &&
           READER_LAYOUT_DEBUG_BUILD && this.read.snapshot.continueReading === undefined && !this.read.snapshot.visualAdmitted
           ? { role: 'scroll-content', id: 'shelf-first-content', scope: 'bookshelf', active: !this.read.headerScrolled,

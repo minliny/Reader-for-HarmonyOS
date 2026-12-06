@@ -1,5 +1,6 @@
 import inputMethod from '@ohos.inputMethod';
 import hilog from '@ohos.hilog';
+import { LengthMetrics } from '@kit.ArkUI';
 import { readerOnlineTtsProfile, type ReaderTtsAudioFormat } from '@reader/foundation-contracts';
 import {
   isReaderNativeChromeStyle,
@@ -150,8 +151,11 @@ struct ReaderTtsChoiceButton {
   onChoose: () => void = (): void => {};
 
   build() {
-    Button(this.label).width('100%').height(44).accessibilitySelected(this.selected).enabled(this.actionEnabled)
-      .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+    Button() {
+      Text(this.label)
+        .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+    }.width('100%').height(44).accessibilitySelected(this.selected).enabled(this.actionEnabled)
       .backgroundColor(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_SURFACE', this.scheme))
       .onClick(this.onChoose);
   }
@@ -450,38 +454,36 @@ export struct ReaderControlTtsContent {
   private timer() {
     Text('定时停止 · ' + readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds))
       .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-    Scroll() {
-      Row({ space: 4 }) {
-        ForEach([0, 15, 30, 45, 60] as number[], (minutes: number): void => {
-          Button(minutes === 0 ? '关闭' : String(minutes) + ' 分钟')
-            .height(40)
-            .fontColor(readerAppColor(
-              (minutes === 0 ? this.speech.timerMode === 'off' :
-                this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
-                ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
-              this.appScheme,
-            ))
-            .backgroundColor(readerAppColor(
-              (minutes === 0 ? this.speech.timerMode === 'off' :
-                this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
-                ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT',
-              this.appScheme,
-            ))
-            .enabled(this.canControl())
-            .accessibilitySelected(minutes === 0
-              ? this.speech.timerMode === 'off'
-              : this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
-            .onClick((): void => this.timerPreset(minutes));
-        }, (minutes: number): string => String(minutes));
-        Button('本章结束')
+    Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) } }) {
+      ForEach([0, 15, 30, 45, 60] as number[], (minutes: number): void => {
+        Button(minutes === 0 ? '关闭' : String(minutes) + ' 分钟')
           .height(40)
-          .fontColor(readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-          .backgroundColor(readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT', this.appScheme))
+          .fontColor(readerAppColor(
+            (minutes === 0 ? this.speech.timerMode === 'off' :
+              this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
+              ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK',
+            this.appScheme,
+          ))
+          .backgroundColor(readerAppColor(
+            (minutes === 0 ? this.speech.timerMode === 'off' :
+              this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
+              ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT',
+            this.appScheme,
+          ))
           .enabled(this.canControl())
-          .accessibilitySelected(this.speech.timerMode === 'chapterEnd')
-          .onClick((): void => this.timerPreset('chapterEnd'));
-      }
-    }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off);
+          .accessibilitySelected(minutes === 0
+            ? this.speech.timerMode === 'off'
+            : this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
+          .onClick((): void => this.timerPreset(minutes));
+      }, (minutes: number): string => String(minutes));
+      Button('本章结束')
+        .height(40)
+        .fontColor(readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
+        .backgroundColor(readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT', this.appScheme))
+        .enabled(this.canControl())
+        .accessibilitySelected(this.speech.timerMode === 'chapterEnd')
+        .onClick((): void => this.timerPreset('chapterEnd'));
+    }.width('100%');
     if (this.showFull()) {
       Row({ space: 4 }) {
         Button('−').accessibilityText('减少五分钟')
@@ -520,11 +522,6 @@ export struct ReaderControlTtsContent {
 
   @Builder
   private settings() {
-    ReaderTtsFieldButton({
-      scheme: this.appScheme, buttonId: this.focusPrefix + ':engine',
-      label: '语音引擎', summary: this.engineSummary(), actionEnabled: this.canControl(),
-      onSelect: (): void => this.setEditor('engine'),
-    });
     if (!this.speech.engine.startsWith('http-tts:')) {
       ReaderTtsFieldButton({
         scheme: this.appScheme, buttonId: this.focusPrefix + ':voice',
@@ -537,6 +534,11 @@ export struct ReaderControlTtsContent {
         onSelect: (): void => this.setEditor('language'),
       });
     }
+    ReaderTtsFieldButton({
+      scheme: this.appScheme, buttonId: this.focusPrefix + ':engine',
+      label: '语音引擎', summary: this.engineSummary(), actionEnabled: this.canControl(),
+      onSelect: (): void => this.setEditor('engine'),
+    });
     ReaderTtsFieldButton({
       scheme: this.appScheme, buttonId: this.focusPrefix + ':session',
       label: '音频会话', summary: this.speech.allowMixing ? '混音播放' : '语音播放', actionEnabled: this.canControl(),

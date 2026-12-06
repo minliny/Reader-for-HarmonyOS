@@ -260,13 +260,13 @@ export struct ReaderButton {
       // A history chip fills its packed slot. Only the vertical touch target
       // borrows the free space between rows.
       Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Text(this.label, this.textLayoutOptions)
-          .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
-          .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
-          .animation(readerPressAnimation(this.reduceMotion))
-          .attributeModifier(this.textModifier(this.layout, this.fontScale(), this.pressPointer >= 0))
-          .accessibilityLevel('no')
-          .hitTestBehavior(HitTestMode.None);
+        Stack({ alignContent: Alignment.Center }) {
+          Text(this.label, this.textLayoutOptions)
+            .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
+            .attributeModifier(this.textModifier(this.layout, this.fontScale(), this.pressPointer >= 0));
+        }.accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
       }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
         .width(this.layout === 'full' ? '100%' : undefined)
         .height(readerSearchHistoryControlHeight(this.fontScale()))
@@ -308,11 +308,12 @@ export struct ReaderButton {
         .accessibilityText(this.actionAccessibilityLabel.length > 0 ? this.actionAccessibilityLabel : this.label).onClick((): void => this.commit());
     } else {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Text(this.label, this.textLayoutOptions)
-          .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
-          .animation(readerPressAnimation(this.reduceMotion))
-          .attributeModifier(this.labelModifier(this.fontScale()))
-          .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+        Stack({ alignContent: Alignment.Center }) {
+          Text(this.label, this.textLayoutOptions)
+            .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
+            .attributeModifier(this.labelModifier(this.fontScale()));
+        }.accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
       }.padding(0).backgroundColor(Color.Transparent).borderRadius(0).opacity(1)
         .type(resolveReaderButtonSpec(this.specId).radius === 999 ? ButtonType.Capsule : ButtonType.Normal)
         .accessibilityRole(AccessibilityRoleType.BUTTON)

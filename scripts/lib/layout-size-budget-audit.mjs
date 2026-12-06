@@ -34,6 +34,8 @@ function flattenNodes(root, density) {
       id: String(attrs.id ?? ''),
       text: String(attrs.text ?? ''),
       hitTestBehavior: String(attrs.hitTestBehavior ?? ''),
+      visible: String(attrs.visible ?? ''),
+      opacity: attrs.opacity !== undefined && attrs.opacity !== '' ? Number(attrs.opacity) : undefined,
       vp,
       parent,
       ancestors,
@@ -62,10 +64,18 @@ function nonSystemNodes(nodes) {
   return nodes.filter(node => !node.ancestors.some(a => a.id.startsWith('StatusBar') || a.id.startsWith('[Live]')));
 }
 
+function isInactiveSubtreeRoot(node) {
+  if (node.visible === 'false' || node.opacity === 0) return true;
+  if (node.hitTestBehavior !== 'HitTestMode.None') return false;
+  return node.type === '__Common__' ||
+    node.id.startsWith('reader-route-transition:') ||
+    node.id === 'reader-control-motion-dock';
+}
+
 function activeNodes(nodes) {
   return nodes.filter(node =>
-    !(node.type === '__Common__' && node.hitTestBehavior === 'HitTestMode.None') &&
-    !node.ancestors.some(a => a.type === '__Common__' && a.hitTestBehavior === 'HitTestMode.None'));
+    !isInactiveSubtreeRoot(node) &&
+    !node.ancestors.some(a => isInactiveSubtreeRoot(a)));
 }
 
 function subtreeHas(node, predicate) {
@@ -95,7 +105,7 @@ export function detectDumpLayoutScreen(tree, explicitDensity) {
   if (nodes.some(n => n.id === 'reader.bookshelf.viewport:0' || n.id === 'reader-bookshelf-view-list')) return 'bookshelf';
   if (nodes.some(n => n.id.startsWith('reader-settings-home-group:') || n.id === 'reader-settings-general')) return 'settingsHome';
   if (nodes.some(n => n.id === 'reader-source-filter-block')) return 'sourceManagement';
-  if (nodes.some(n => n.id.startsWith('reader-download:'))) return 'downloads';
+  if (nodes.some(n => n.id === 'reader-download:filter' || n.id.startsWith('reader-download:book-title:'))) return 'downloads';
   if (nodes.some(n => n.id === 'reader-detail-primary-action' || n.id.startsWith('reader-detail-preview-') || n.id.endsWith('"detail-source"]'))) return 'bookDetail';
   if (nodes.some(n => n.text === 'App 主题' || n.text === '减少动态效果')) return 'generalSettings';
   return 'unknown';

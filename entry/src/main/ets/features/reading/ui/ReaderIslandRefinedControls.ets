@@ -68,6 +68,7 @@ struct ReaderIslandPlaybackControlButton {
     }.id(this.controlId).width(this.controlSize()).height(this.controlSize()).padding(0).backgroundColor(Color.Transparent)
       .responseRegion({ x: (this.controlSize() - 44) / 2, y: (this.controlSize() - 44) / 2, width: 44, height: 44 })
       .enabled(this.actionEnabled && this.available).accessibilityText(this.label)
+      .accessibilitySelected(this.kind === 'toggle' ? this.playing : false)
       .onTouch(this.onControlTouch)
       .onClick((): void => { if (this.actionEnabled && this.available) this.onAction(); });
   }

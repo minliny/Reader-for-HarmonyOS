@@ -18,6 +18,8 @@ import type { SettingsOperationProjection } from '../../settings/application/Set
 import type { BookGroup, ShelfReadRecord } from '../application/BookshelfManagementIntentStore';
 import { BookshelfModeControls } from './BookshelfScene';
 import { BookshelfManagementPresentation } from '../presentation/BookshelfPresentations';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 function selectionKey(book: ShelfBook): string { return book.sourceId + '\u0000' + book.bookId; }
 
 @Component
@@ -152,12 +154,15 @@ export struct BookshelfMultiSelectPage {
           this.selected = this.selected.length === this.books.length ? [] : this.books.map(selectionKey);
         } });
       ReaderButton({ specId: 'source-action', scheme: this.scheme, label: '分组',
+        focusId: 'reader-bookshelf-multiselect-group',
         actionEnabled: this.inputAllowed() && this.selected.length > 0,
         onAction: (): void => { if (this.inputAllowed()) this.onGroupSelected(this.selected.slice()); } });
       ReaderButton({ specId: 'source-action', scheme: this.scheme, label: `移除 (${this.selected.length})`, variant: 'danger',
         actionEnabled: this.inputAllowed() && this.selected.length > 0,
         onAction: (): void => { if (this.inputAllowed()) this.onRemoveSelected(this.selected.slice()); } });
-    }.width('100%').padding(TOK_SPACE_SM);
+    }.width('100%').padding(TOK_SPACE_SM)
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'primary-dock', id: 'bookshelf-multi-select-remove' } as LayoutInvariantTag : undefined);
   }
 
   build() {

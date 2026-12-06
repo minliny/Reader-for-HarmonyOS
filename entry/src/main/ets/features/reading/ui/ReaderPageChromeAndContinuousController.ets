@@ -15,7 +15,12 @@ import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardS
 import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import { readerHardwareKeyboardShortcut } from '../application/ReadingPlatformBridge';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
-import { ReaderChapterPresentationGate, type ReaderChapterLoadSource } from '../presentation/ReaderChapterPresentationGate';
+import {
+  READER_CHAPTER_LOADING_DELAY_MS,
+  ReaderChapterPresentationGate,
+  type ReaderChapterLoadSource,
+  type ReaderChapterPresentationLease,
+} from '../presentation/ReaderChapterPresentationGate';
 import {
   ReaderFacingChapter,
   ReaderFacingChapterPreview,
@@ -84,6 +89,7 @@ export class ReaderPageChromeAndContinuousController {
   private continuousBoundaryTurnPending: boolean = false;
   private activeClockLifecycle: number = 0;
   private transitionToken: number = 0;
+  private loadingDelayTimer: number = -1;
 
   constructor(ctx: ReadingSessionContext) {
     this.ctx = ctx;
@@ -349,8 +355,31 @@ export class ReaderPageChromeAndContinuousController {
     selection: number,
     source: ReaderChapterLoadSource,
   ): void {
-    const retained = this.ctx.controllers.pagination.retainedFrame();
-    this.chapterPresentationGate.begin(lifecycle, selection, source, retained, readerMotionNowMs());
+    this.cancelChapterLoadingDelay();
+    const retained = this.ctx.controllers.pagination.captureRetainedFrame(this.currentPage(), this.continuousChrome);
+    const lease = this.chapterPresentationGate.begin(lifecycle, selection, source, retained, readerMotionNowMs());
+    if (source === 'coldRemote') {
+      this.armChapterLoadingDelay(lease, lifecycle, selection);
+    }
+  }
+
+  private armChapterLoadingDelay(lease: ReaderChapterPresentationLease, lifecycle: number, selection: number): void {
+    this.cancelChapterLoadingDelay();
+    this.loadingDelayTimer = setTimeout((): void => {
+      this.loadingDelayTimer = -1;
+      if (this.ctx.renderState.published.mounted &&
+        lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
+        selection === this.ctx.route.chapterSelectionToken() &&
+        this.chapterPresentationGate.owns(lease)) {
+        this.markChapterPresented();
+      }
+    }, READER_CHAPTER_LOADING_DELAY_MS);
+  }
+
+  private cancelChapterLoadingDelay(): void {
+    if (this.loadingDelayTimer < 0) return;
+    clearTimeout(this.loadingDelayTimer);
+    this.loadingDelayTimer = -1;
   }
 
   markRetainedChapterBodyReady(lifecycle: number, selection: number): void {
@@ -363,6 +392,7 @@ export class ReaderPageChromeAndContinuousController {
   finishRetainedChapterPresentation(lifecycle: number, selection: number): void {
     const lease = this.chapterPresentationGate.current(lifecycle, selection);
     if (lease !== undefined) {
+      this.cancelChapterLoadingDelay();
       this.chapterPresentationGate.complete(lease);
     }
   }
@@ -372,6 +402,7 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   shouldShowChapterLoading(): boolean {
+    void this.ctx.renderState.pageTurn.chapterPresentationRevision;
     if (this.ctx.renderState.session.loadingChapterIndex === undefined) return false;
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const selection = this.ctx.route.chapterSelectionToken();
@@ -381,7 +412,18 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   clearChapterPresentation(): void {
+    this.cancelChapterLoadingDelay();
     this.chapterPresentationGate.clear();
+  }
+
+  observeRetainedChapterCommit(targetChapterIndex: number, lifecycle: number, selection: number): void {
+    if (!readerTransitionsEnabled()) return;
+    const lease = this.chapterPresentationGate.current(lifecycle, selection);
+    if (lease === undefined || lease.source === 'coldRemote') return;
+    const origin = this.chapterPresentationGate.visibleOrigin(lease)?.context.chapter.chapterIndex;
+    if (origin !== undefined && origin !== targetChapterIndex) {
+      this.observeChapterTransition(lease.source, targetChapterIndex, origin);
+    }
   }
 
   observeChapterTransition(source: 'local' | 'cache', targetChapterIndex: number, originChapterIndex?: number): void {

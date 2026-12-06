@@ -46,6 +46,7 @@ const bookActions = id('reader-bookshelf-book-action-sheet');
 const bookInfo = { id: /^reader-bookshelf-book-action-.*::book-info$/, enabled: 'true', within: bookActions };
 const activePage = { id: /^reader-page-slot-[ab]$/, enabled: 'true' };
 const enabled = id => ({ id, enabled: 'true' });
+const rowToggle = (title, within) => ({ type: 'Toggle', enabled: 'true', within: within ? [within, { type: 'Row', nearestContaining: text(title) }] : { type: 'Row', nearestContaining: text(title) } });
 const label = label => ({ label, enabled: 'true', clickable: 'true' });
 const selected = selector => ({ ...selector, selected: 'true' });
 const stageMode = mode => id('reader-reading-interaction-host-' + mode);
@@ -84,13 +85,13 @@ export async function applyVmJourneyProfile(ui) {
         await ui.tap('打开渲染模式选择器', action('渲染模式'), { route: 'settings', all: [label(renderText)] });
         await ui.tap('设置并回读渲染模式', label(renderText), { route: 'settings', all: [text(renderText)] });
       }
-      const nativeToggle = { type: 'Toggle', label: '系统原生外观', enabled: 'true' };
+      const nativeToggle = rowToggle('系统原生外观');
       if (material === 'native' && !ui.has({ ...nativeToggle, checked: 'true' })) {
         await ui.tap('开启系统原生外观', nativeToggle, { route: 'settings', all: [{ ...nativeToggle, checked: 'true' }] });
       }
     }
     if (motion && ui.environment()?.reducedMotion !== (motion === 'reduced')) {
-      const toggle = { type: 'Toggle', label: '减少动态效果', enabled: 'true' };
+      const toggle = rowToggle('减少动态效果');
       if (!ui.has(toggle)) ui.block('系统减弱动效生效或当前窗口未暴露可操作的减弱动效开关');
       await ui.tap('设置并回读减弱动效', toggle, { route: 'settings', reducedMotion: motion === 'reduced' });
     }
@@ -493,7 +494,7 @@ export const journeys = {
     const novelRow = { id: /^reader-download:book-title:.*ReaderShelfNovel/, enabled: 'true' };
     const downloadFilter = id('reader-download:filter');
     await ui.tap('从书架进入下载管理', downloadManagement, {
-      route: 'downloads', all: [text('下载管理'), novelRow, downloadFilter], modalOpen: false, screenCapture: true,
+      route: 'downloads', all: [text('下载管理'), novelRow, downloadFilter], modalOpen: false, screenCapture: true, requiredRules: ['R12', 'R13'],
     });
     await ui.tap('打开下载状态筛选', downloadFilter, {
       route: 'downloads', all: [text('筛选'), text('全部状态')], modalOpen: true, requiredRules: ['R9', 'R10'],
@@ -525,7 +526,7 @@ export const journeys = {
       await ui.tap('重新打开第二章操作', secondChapterActions, chapterSheet);
     }
     await ui.tap('下载第二章并等待已保存的章节状态', downloadChapter, {
-      route: 'downloads', all: [text(SECOND_REMOTE_CHAPTER), savedChapter], modalOpen: false, requiredRules: ['R8', 'R12', 'R13'],
+      route: 'downloads', all: [text(SECOND_REMOTE_CHAPTER), savedChapter], modalOpen: false, requiredRules: ['R13'],
     });
     await ui.key('从章节下载返回管理首页并核对计数', 'Back', {
       route: 'downloads', all: [{ text: /^已下载 [12] \/ 2 章$/, within: novelRow }],
@@ -547,7 +548,7 @@ export const journeys = {
     await ui.tap('点漫画画布唤出工具栏', mangaStage, {
       route: 'reading', all: [mangaSwitch, { type: 'Slider', within: mangaStage }], screenCapture: true,
     });
-    const mangaPosition = { type: 'Slider', label: '漫画页码', within: mangaStage };
+    const mangaPosition = { type: 'Slider', id: 'reader-manga-page-slider', within: mangaStage };
     await ui.slideTo('定位漫画章末并核对页码', mangaPosition, 1, {
       route: 'reading', all: [mangaPosition, text('2 / 2'), action('上一页')], screenCapture: true,
     });
@@ -810,8 +811,8 @@ export const journeys = {
     await waitAutoPageCountdown(ui, mode, 1, '核对继续自动翻页后的倒计时');
     await waitAutoPageCountdown(ui, mode, 2, '核对继续自动翻页后进入下一轮倒计时');
     await returnFromPlaybackCapsule(ui, mode, 'autoPage', '自动翻页', toggle);
-    const pauseAction = { ...toggle, label: '暂停' };
-    const resumeAction = { ...toggle, label: '继续' };
+    const pauseAction = { ...toggle, selected: 'true' };
+    const resumeAction = { ...toggle, selected: 'false' };
     await ui.tap('暂停自动计时后验证手动切章', pauseAction, {
       route: 'reading', all: [auto, resumeAction, stop], modalOpen: true,
     });
@@ -883,7 +884,7 @@ export const journeys = {
     const originalTurnOption = await setReadingMode(ui, other);
     await setReadingMode(ui, mode, originalTurnOption);
     await controls(ui, 'settings');
-    const statusBar = { type: 'Toggle', label: '隐藏状态栏', enabled: 'true', within: readerSettings };
+    const statusBar = rowToggle('隐藏状态栏', readerSettings);
     await reveal(ui, statusBar, readerSettings, '阅读设置');
     const shown = ui.value(statusBar, 'checked');
     await ui.tap('切换沉浸状态栏并核对开关改变', statusBar, {
@@ -1088,8 +1089,8 @@ export const journeys = {
     const localRecoveryPanel = id('reader-local-recovery-panel');
     const exportAction = { ...label('立即备份'), within: localRecoveryPanel };
     const restoreAction = { ...label('恢复备份'), within: localRecoveryPanel };
-    const passphrase = { type: 'TextInput', label: '恢复包口令' };
-    const repeated = { type: 'TextInput', label: '再次输入恢复包口令' };
+    const passphrase = id('reader-recovery-passphrase');
+    const repeated = id('reader-recovery-passphrase-confirm');
     const exportConfirm = action('确认备份');
     const inspectConfirm = action('确认');
     const credentials = 'ReaderPublicJourney14';

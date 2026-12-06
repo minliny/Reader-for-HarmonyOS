@@ -395,7 +395,8 @@ test('Batch C: structural ArkTS hygiene, dead backdrop removal, and remaining Sa
   assert.match(controlDirectoryHost, /@Prop\s+@Watch\('onFrameSyncChanged'\)\s+frameSync\s*:\s*number/);
 
   const readingSurfaceHost = readEts('features/reading/ui/ReaderReadingSurfaceHost.ets');
-  assert.match(readingSurfaceHost, /\bframeSync\s*:\s*\$\$\.actors\.controlDirectory\.syncPanelFrame\(/);
+  assert.match(readingSurfaceHost, /this\.actors!\.controlDirectory\.syncPanelFrame\(/);
+  assert.match(readingSurfaceHost, /\bframeSync\s*:\s*this\.syncControlFrame\(/);
 
   const removalHost = readEts('features/bookshelf/ui/BookshelfDialogs.ets').split('export struct BookshelfGroupDialog')[0];
   assert.equal(/\bbackdropTicket\b|\bbackdropEffect\b/.test(removalHost), false,

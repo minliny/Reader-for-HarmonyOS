@@ -28,6 +28,7 @@ import { readerCompactSearchHeight, readerSearchControlHeight, readerSearchContr
 
 export type ReaderSearchFieldVariant =
   | 'bookPanel'
+  | 'pageForm'
   | 'readerDirectory';
 
 export type ReaderSearchFieldMode = 'submit' | 'live';
@@ -687,7 +688,8 @@ export struct ReaderSearchField {
 
   private fieldHeight(): number {
     if (this.variant === 'bookPanel') return readerSearchControlHeight(this.bookFontScale());
-    const baseHeight = this.compactSheet ? SEARCH_SHEET_FIELD_HEIGHT : SEARCH_CAPSULE_HEIGHT;
+    const baseHeight = this.compactSheet ? SEARCH_SHEET_FIELD_HEIGHT :
+      this.variant === 'pageForm' ? 40 : SEARCH_CAPSULE_HEIGHT;
     return Math.max(readerCompactSearchHeight(baseHeight,
       this.inputLineHeight(), this.directoryFontScale()),
       Number.isFinite(this.naturalFieldHeightVp) ? this.naturalFieldHeightVp : 0);
@@ -723,12 +725,12 @@ export struct ReaderSearchField {
     if (this.variant === 'bookPanel') return SEARCH_BOOK_PANEL_ICON_SIZE;
     if (this.compactSheet) return 13;
     if (this.readingPalette) return 14;
-    return 15;
+    return this.variant === 'pageForm' ? 16 : 15;
   }
 
   private iconGap(): number {
     if (this.readingPalette) return 6;
-    return SEARCH_CAPSULE_ICON_GAP;
+    return this.variant === 'pageForm' ? 8 : SEARCH_CAPSULE_ICON_GAP;
   }
 
   private horizontalPadding(): number {

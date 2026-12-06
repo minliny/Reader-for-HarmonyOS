@@ -19,6 +19,8 @@ import { ReaderDocumentSaveHost, type ReaderDocumentSaveResult } from '../applic
 import { readerCanShareOriginal, readerOriginalBookExtension, type ReaderShareResult, type RetainedShareFile } from '../application/ReaderShareActions';
 import { readerDocumentSaveMessage, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
+import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { READER_DETAIL_TRANSITION_HEADER, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
@@ -213,13 +215,21 @@ export struct LocalBookDetail {
       Row({ space: 12 }) {
         ReaderButton({ label: this.shelfActionLabel(), variant: 'tonal', visualSize: 'large', layout: 'equal',
           scheme: this.appThemeScheme, focusId: `reader-detail-shelf-action:${this.shelfActionLabel()}`,
+          layoutInvariantTag: READER_LAYOUT_DEBUG_BUILD
+            ? { role: 'key-control', id: 'detail-shelf', busy: this.shelfAction().busy, unavailable: !this.shelfActionAvailable() } as LayoutInvariantTag
+            : undefined,
           actionEnabled: this.shelfActionAvailable(), isBusy: this.shelfAction().busy,
           onAction: (): void => { if (this.acceptsDetailInput()) this.commitShelfAction(this.admissionIdentity); } });
         ReaderButton({ label: this.readingActionLabel(), variant: 'primary', visualSize: 'large', layout: 'equal',
           scheme: this.appThemeScheme, focusId: 'reader-detail-primary-action',
+          layoutInvariantTag: READER_LAYOUT_DEBUG_BUILD
+            ? { role: 'key-control', id: 'detail-read', busy: this.removing, unavailable: !this.readingEnabledNow() } as LayoutInvariantTag
+            : undefined,
           primary: true, actionEnabled: this.readingEnabledNow(),
           onAction: (): void => { if (this.acceptsDetailInput() && this.readingEnabledNow()) this.onContinue(); } });
-      }.width('100%').padding(8).justifyContent(FlexAlign.Center);
+      }.width('100%').padding(8).justifyContent(FlexAlign.Center)
+        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
+          ? { role: 'primary-dock', id: 'detail-dock' } as LayoutInvariantTag : undefined);
     }
   }
 

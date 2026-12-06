@@ -309,6 +309,9 @@ export class ReaderPaginationController {
   currentRenderPage(): ReaderPageTurnRenderPage {
     const page = this.currentPageValue;
     const chapter = this.currentChapterValue;
+    if ((page === undefined || chapter === undefined) && this.retainedChapterFrame !== undefined) {
+      return this.retainedChapterFrame.renderPage;
+    }
     const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     const appearance = this.ctx.renderState.chrome.appearanceSnapshot;
     if (page === undefined || chapter === undefined) {
@@ -411,6 +414,24 @@ export class ReaderPaginationController {
 
   retainedFrame(): ReaderRetainedChapterFrame | undefined {
     return this.retainedChapterFrame;
+  }
+
+  captureRetainedFrame(
+    renderPage: ReaderPageTurnRenderPage,
+    continuousChrome?: ReaderPageChromeSnapshot,
+  ): ReaderRetainedChapterFrame | undefined {
+    if (this.currentChapterValue === undefined || this.currentPageValue === undefined ||
+      this.currentLayoutMap === undefined) {
+      return undefined;
+    }
+    const captured: ReaderRetainedChapterFrame = {
+      renderPage,
+      page: this.currentPageValue,
+      context: this.captureMaterializedChapterContext(),
+      continuousChrome,
+    };
+    this.retainedChapterFrame = captured;
+    return captured;
   }
 
   discardRetainedFrame(): void {
@@ -1380,6 +1401,16 @@ export class ReaderPaginationController {
       }
       plan.present(stored);
     } catch (error) {
+      const latestSig = this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(
+        this.ctx.renderState.chrome,
+        this.ctx.route,
+        ReaderWindowCoordinator.metrics(),
+      );
+      if (isCurrent() && errorMessageOf(error as Error) !== INITIAL_ANCHOR_MISMATCH &&
+        latestSig !== measuredLayoutSignature) {
+        this.measureAndPublishFirstPage(chapter, first.page.startScalar, first.progress, selection, lifecycle);
+        return;
+      }
       hilog.error(0x5244, 'Reader', 'First page admission failed: %{public}s', errorMessageOf(error as Error));
       if (isCurrent()) this.ctx.controllers.chapterSession.onMeasurementFailed(error as Error);
     }
@@ -1392,6 +1423,13 @@ export class ReaderPaginationController {
         kind: 'ordinary',
         present: async (): Promise<void> => {
           this.publishMeasuredFirstPage(first.page, first.chapter, first.selectionToken);
+          this.ctx.shared.directoryOps.notifyReadingReady(
+            first.chapter.chapterIndex,
+            first.chapter.chapterTitle,
+            first.page,
+            first.selectionToken,
+            first.lifecycleToken,
+          );
           await this.persistOrdinaryFirstPage(first);
         },
       };
@@ -1423,18 +1461,32 @@ export class ReaderPaginationController {
       present: (stored: LocalReadingProgress): void => {
         this.publishMeasuredFirstPage(first.page, first.chapter, first.selectionToken);
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
+        this.ctx.shared.directoryOps.completeAfterCommit(stored, first.page, first.selectionToken, first.lifecycleToken);
+        this.ctx.shared.directoryOps.notifyReadingReady(
+          first.chapter.chapterIndex,
+          first.chapter.chapterTitle,
+          first.page,
+          first.selectionToken,
+          first.lifecycleToken,
+        );
       },
     };
   }
 
   publishMeasuredFirstPage(page: PhysicalReadingPage, chapter: ReadingSessionChapter, selection: number): void {
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+    const chrome = this.ctx.controllers.pageChromeAndContinuous;
+    chrome.observeRetainedChapterCommit(chapter.chapterIndex, lifecycle, selection);
     this.localPages = [page];
     this.localPageIndex = 0;
     this.publishPageRenderState(page, chapter, selection);
+    this.retainedChapterFrame = undefined;
+    chrome.finishRetainedChapterPresentation(lifecycle, selection);
     this.ctx.controllers.chapterSession.markReadingReady(chapter, page.startScalar);
-    this.ctx.controllers.pageTurn.schedulePreparation();
-    this.ctx.controllers.pageTurn.drain();
-    this.ctx.controllers.pageTurn.scheduleBookTurnTextures();
+    const pageTurn = this.ctx.controllers.pageTurn;
+    pageTurn.schedulePreparation();
+    pageTurn.drain();
+    pageTurn.scheduleBookTurnTextures();
   }
 
   private coreAnchor(first: ReaderMeasuredFirstPage): CoreReadingAnchor {

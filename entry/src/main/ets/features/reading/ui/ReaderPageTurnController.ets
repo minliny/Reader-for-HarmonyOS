@@ -530,11 +530,18 @@ export class ReaderPageTurnController {
     this.ctx.controllers.pagination.publishPreparedDestination(prepared);
   }
 
-  afterDestination(prepared: PreparedReaderPageTurn, selection: number, _lifecycle: number): void {
+  afterDestination(prepared: PreparedReaderPageTurn, selection: number, lifecycle: number): void {
     if (!this.ctx.renderState.published.mounted) return;
     if (selection !== this.ctx.route.chapterSelectionToken()) return;
     this.ctx.controllers.chapterSession.afterPageCommitted(prepared.key.chapterIndex, prepared.context.chapter.chapterTitle);
     this.ctx.controllers.playbackAndControl.syncAfterPageTurn(prepared.key.chapterIndex, prepared.page.startScalar);
+    this.ctx.shared.directoryOps.notifyReadingReady(
+      prepared.key.chapterIndex,
+      prepared.context.chapter.chapterTitle,
+      prepared.page,
+      selection,
+      lifecycle,
+    );
   }
 
   progressInFlight(): boolean {
@@ -1384,11 +1391,18 @@ export class ReaderPageTurnController {
       this.finishPerformance('busy');
       return { kind: 'busy' };
     }
+    const currentChapter = this.ctx.renderState.published.requireCurrentChapter();
+    if (prepared.context.chapter.chapterIndex !== currentChapter.chapterIndex) {
+      this.ctx.controllers.pageChromeAndContinuous.observeChapterTransition(
+        this.ctx.route.sourceId() === this.ctx.localSourceId ? 'local' : 'cache',
+        prepared.context.chapter.chapterIndex,
+        currentChapter.chapterIndex,
+      );
+    }
     this.beginPerformance(direction, 'prepared');
     this.coordinator.generation += 1;
     const generation = this.coordinator.generation;
     const currentPage = this.ctx.renderState.published.requireCurrentPage();
-    const currentChapter = this.ctx.renderState.published.requireCurrentChapter();
     this.captureOriginReceipt();
     this.slidingOrigin = {
       target: direction === 'next' ? -width : width,
@@ -1531,6 +1545,7 @@ export class ReaderPageTurnController {
     this.retryRapid();
     this.finishPerformance('rollback');
     if (rearm) this.rearmAutomaticAfterRollback();
+    this.flushDeferredAfterSettlement();
     this.resumeDeferred();
     this.drain();
     this.drainPreparation();
@@ -1629,10 +1644,16 @@ export class ReaderPageTurnController {
     if (direction !== undefined) {
       this.coordinator.completeRapid(direction);
     }
+    this.flushDeferredAfterSettlement();
     this.resumeDeferred();
     this.schedulePreparation();
     this.drain();
     this.scheduleBookTurnTextures();
+  }
+
+  private flushDeferredAfterSettlement(): void {
+    this.ctx.controllers.pagination.flushDeferredReadingImagePixels();
+    this.ctx.controllers.auxiliarySession.flushCapsuleMeasurement();
   }
 
   private rearmAutomaticAfterRollback(): void {
@@ -1649,27 +1670,29 @@ export class ReaderPageTurnController {
       this.ctx.controllers.chapterSession.requestExit();
       return;
     }
+    const chapterSession = this.ctx.controllers.chapterSession;
+    const viewport = this.ctx.controllers.viewportAndPrefs;
     const chapterAction = this.coordinator.deferredChapterAction(work);
     if (chapterAction === 'requested') {
-      this.ctx.controllers.chapterSession.onRequestedChapterChanged();
+      chapterSession.onRequestedChapterChanged();
     } else if (chapterAction === 'selected' && work.selection !== undefined) {
-      this.ctx.controllers.chapterSession.applyDeferredChapterSelection(work.selection);
+      chapterSession.applyDeferredChapterSelection(work.selection);
     } else if (chapterAction === 'replace') {
-      this.ctx.controllers.viewportAndPrefs.applyPendingReplaceReload();
+      viewport.applyPendingReplaceReload();
     } else if (chapterAction === 'projection') {
       this.ctx.controllers.pagination.reprojectChapter(work.projectionChapter);
     }
     if (work.appearance !== undefined) {
-      this.ctx.controllers.viewportAndPrefs.applyAppearance(work.appearance);
+      viewport.applyAppearance(work.appearance);
     }
     if (work.viewport !== undefined) {
-      this.ctx.controllers.viewportAndPrefs.updateViewportSize(work.viewport.width, work.viewport.height);
+      viewport.updateViewportSize(work.viewport.width, work.viewport.height);
     }
     if (work.windowReflow) {
-      this.ctx.controllers.viewportAndPrefs.applyDeferredWindowReflow();
+      viewport.applyDeferredWindowReflow();
     }
     if (work.windowSettings !== undefined) {
-      this.ctx.controllers.viewportAndPrefs.applyDeferredWindowSettings();
+      viewport.applyDeferredWindowSettings();
     }
   }
 
@@ -1806,7 +1829,7 @@ export class ReaderPageTurnController {
     const target = readerBookmarkRibbonRest(finalBookmarked, this.ctx.route.reduceMotion());
     const finish = (): void => {
       this.clearBookmarkMotion();
-      this.ctx.controllers.pageTurn.drain();
+      this.drain();
     };
     if (this.ctx.route.reduceMotion() || this.ctx.renderState.pageTurn.bookmarkPageOffsetY <= 0) {
       const param = readerMotionReducedFadeParam(finish);

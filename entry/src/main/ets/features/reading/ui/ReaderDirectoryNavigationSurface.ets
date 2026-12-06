@@ -1159,7 +1159,7 @@ export struct ReaderDirectoryNavigationSurface {
         if (this.nativeHeaderCount() === 1) {
           GridItem() { this.prefixBuilder(); }.width('100%').height(Math.max(0, this.prefixHeight));
         }
-        if (this.dataSource.totalCount() === 0) {
+        if (this.dataSource.totalCount() === 0 && (this.view?.visibleTotal ?? 0) === 0) {
           GridItem() { this.mangaEmptyState(); }.width('100%');
         }
         LazyForEach(this.dataSource, (item: ReaderDirectoryNavigationItem) => {
@@ -1190,7 +1190,7 @@ export struct ReaderDirectoryNavigationSurface {
       if (this.nativeHeaderCount() === 1) {
         ListItem() { this.prefixBuilder(); }.width('100%').constraintSize({ minHeight: Math.max(0, this.prefixHeight) });
       }
-      if (this.dataSource.totalCount() === 0 && (this.nativeHeaderCount() === 1 || this.tailHeight > 0)) {
+      if ((this.view?.visibleTotal ?? 0) === 0 && (this.nativeHeaderCount() === 1 || this.tailHeight > 0)) {
         ListItem() { this.pageState(); }.width('100%').constraintSize({ minHeight: 44 });
       }
       LazyForEach(this.dataSource, (item: ReaderDirectoryNavigationItem) => {

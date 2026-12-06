@@ -11,7 +11,7 @@ export struct ReaderDialogViewport {
   @StorageProp('readerWindowMetricsRevision') @Watch('refreshViewport') private metricsRevision: number = 0;
   @Prop @Watch('refreshViewport') edgeGapY: number = 12;
   @Prop nativeId: string = '';
-  @Prop transitionSubject: string = 'dialog';
+  @Prop @Watch('onTransitionSubjectChanged') transitionSubject: string = 'dialog';
   @Prop @Watch('refreshViewport') host: ReaderRectVp | undefined = undefined;
   @Provide('readerDialogViewportWidth') viewportWidthVp: number = 0;
   @Provide('readerDialogViewportHeight') viewportHeightVp: number = 0;
@@ -22,9 +22,18 @@ export struct ReaderDialogViewport {
   onScrollChanged: () => void = (): void => {};
   @BuilderParam content: (widthVp: number, heightVp: number) => void = this.emptyContent;
   private readonly transitionId: number = readerTransitionsEnabled() ? newReaderLayoutModalId() : 0;
+  private appeared: boolean = false;
 
   aboutToAppear(): void {
     this.refreshViewport();
+  }
+
+  aboutToDisappear(): void {
+    this.appeared = false;
+  }
+
+  private onTransitionSubjectChanged(): void {
+    if (this.appeared) this.observeMount();
   }
 
   private refreshViewport(): void {
@@ -64,8 +73,8 @@ export struct ReaderDialogViewport {
       }.id(this.nativeId).width(this.viewportWidthVp).height(this.viewportHeightVp)
         .position({ x: this.viewport().left - (this.host?.left ?? 0), y: this.viewport().top - (this.host?.top ?? 0) })
         .clip(true).scrollBar(BarState.Auto).hitTestBehavior(HitTestMode.Transparent)
-        .onAppear((): void => { this.observeMount(); this.onScrollAppeared(); })
-        .onDisAppear((): void => this.onScrollDisappeared())
+        .onAppear((): void => { this.appeared = true; this.observeMount(); this.onScrollAppeared(); })
+        .onDisAppear((): void => { this.appeared = false; this.onScrollDisappeared(); })
         .onAreaChange((): void => this.onScrollChanged());
     }
   }

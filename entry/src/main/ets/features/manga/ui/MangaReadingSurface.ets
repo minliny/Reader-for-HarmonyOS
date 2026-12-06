@@ -119,8 +119,8 @@ export struct MangaReadingSurface {
   onExitRequestHandler: (requestExit: ReaderExitRequest) => (() => void) | undefined = () => undefined;
   onExitCancelled: () => void = (): void => {};
   onChapter: (direction: number) => void = (_direction: number): void => {};
-  @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') private metrics: number = 0;
+  @StorageProp('readerAppScheme') @Watch('syncWindow') private scheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') @Watch('syncWindow') private metrics: number = 0;
   @StorageProp('readerAppForeground') @Watch('syncWindow') private foreground: boolean = true;
   @State private revision: number = 0;
   @State private opening: boolean = true;
@@ -639,7 +639,7 @@ export struct MangaReadingSurface {
       Row() {
         Button('上一页').enabled(this.ordinal(this.revision) > 0).onClick((): void => { void this.turn(-1); });
         Slider({ value: this.ordinal(this.revision) + 1, min: 1, max: Math.max(2, this.count(this.revision)), step: 1 })
-          .accessibilityText('漫画页码').enabled(this.count(this.revision) > 1)
+          .accessibilityText('漫画页码').id('reader-manga-page-slider').enabled(this.count(this.revision) > 1)
           .layoutWeight(1).onChange((value: number, mode: SliderChangeMode): void => {
             if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
               void this.act(async (): Promise<void> => {
@@ -761,8 +761,8 @@ export struct MangaReadingSurface {
       ReaderDirectoryNavigationSurface({ sourceId: this.sourceId, bookId: this.bookId, mangaDisplay: true,
         compactSheet: true, mangaQuickDisplay: true, inputCurrent: (): boolean => this.canAct() && this.directory,
         chapterEntries: this.directoryProjection, query: this.query, ascending: this.ascending,
-        currentChapterIndex: this.controller?.chapter?.chapterIndex ?? this.directoryCurrentChapterIndex,
-        locateCurrentRevision: this.locate, openRevision: this.committedChapter,
+        currentChapterIndex: this.revision >= 0 ? (this.controller?.chapter?.chapterIndex ?? this.directoryCurrentChapterIndex) : this.directoryCurrentChapterIndex,
+        locateCurrentRevision: this.locate, openRevision: this.revision >= 0 ? this.committedChapter : this.committedChapter,
         chapterDownloadEnabled: this.downloadEnabled, chapterDownloadActionsEnabled: this.downloadEnabled,
         onDownloadChapter: (index: number): void => { void this.loadDownloads(index); },
         onSelectTarget: (index: number, _offset: number, _scope?: RemoteReadingPositionScope, proof?: ReaderDirectoryTargetProof): void => {

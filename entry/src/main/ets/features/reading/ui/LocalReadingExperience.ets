@@ -764,7 +764,7 @@ export struct ReadingExperience {
     yieldPrefetchForDownload: (): void => this.playbackAndControl.observePrefetchActivity(false, true),
     downloadBook: (): void => this.onDownloadBook(),
     downloadChapter: (chapterIndex: number): void => this.onDownloadChapter(chapterIndex),
-    clearChapterEndTimer: (): void => this.pageTurn.cancelAutomaticPageStart(),
+    clearChapterEndTimer: (): void => this.playbackAndControl.clearTtsChapterEndTimer(),
     prepareSelection: (_request: ReaderDeferredChapterSelection): boolean => {
       if (!this.sessionState.mounted || this.sessionState.exitRequested) return false;
       this.pageTurn.cancelAutomaticPageStart();
@@ -837,8 +837,11 @@ export struct ReadingExperience {
       this.pageTurn.invalidate(false);
     },
     invalidateUnverifiedDisplay: (): void => {
+      this.pageChromeAndContinuous.clearChapterPresentation();
+      this.exitProgress.clearCommitted();
       this.pagination.invalidateMeasurements();
       this.pageTurn.invalidate(false);
+      this.sessionState.phase = 'failed';
     },
     publishFailure: (code: string, hint: (admittedCode: string) => string): void =>
       this.chapterSession.publishDirectoryFailure(code, hint(code)),
@@ -1360,6 +1363,10 @@ export struct ReadingExperience {
 
   private onSessionLaunchReduceMotionChanged(): void {
     this.auxiliarySession.onReduceMotionChanged();
+    if (this.reduceMotion) {
+      this.playbackAndControl.finishSourceSwitchWash();
+      this.pageTurn.retireForReduceMotion();
+    }
   }
 
   private syncSmartGestureMonitor(): void {
@@ -1386,18 +1393,30 @@ export struct ReadingExperience {
     ReaderMountedReadingScene({
       chrome: this.chromeState,
       pageTurn: this.pageTurnState,
-      overlay: this.overlayState,
+      overlayState: this.overlayState,
       session: this.sessionState,
       actors: this.sceneActors,
       view: this.sceneView,
-      renderRevision: this.pageTurnState.pageTurnRenderRevision,
-      offsetX: this.pageTurnState.pageTurnOffsetX,
-      bookTurnOpacity: this.pageTurnState.bookTurnSurfaceOpacity,
-      currentSlot: this.pageTurnState.pageTurnCurrentSlot,
-      continuousRevision: this.pageTurnState.continuousRenderRevision,
-      bookmarkOffsetY: this.pageTurnState.bookmarkPageOffsetY,
-      clockText: this.chromeState.pageChromeClockText,
-      batteryPercent: this.chromeState.pageChromeBatteryPercent,
+      expandedLayout: this.expandedLayout,
+      windowChromeActive: this.windowChromeActive,
+      reduceMotion: this.reduceMotion,
+      sourceId: this.sourceId,
+      bookId: this.bookId,
+      sourceName: this.sourceName,
+      bookTitle: this.bookTitle,
+      sourceSwitchTransactionId: this.sourceSwitchTransactionId,
+      sourceSwitchScopeId: this.sourceSwitchScopeId,
+      sourceSwitchFailureMessage: this.sourceSwitchFailureMessage,
+      sourceSwitchRollbackInFlight: this.sourceSwitchRollbackInFlight,
+      sourceSwitchVisible: this.sourceSwitchPresentationVisible,
+      controlObscured: this.controlObscured,
+      interactionBlocked: this.interactionBlocked,
+      totalChapters: this.totalChapters,
+      directoryEntries: this.directoryEntries,
+      bookmarkLoadMessage: this.bookmarkLoadMessage,
+      bookmarkRecovery: this.bookmarkRecovery,
+      offlineBookOperationActive: this.offlineBookOperationActive,
+      chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
     });
   }
 }

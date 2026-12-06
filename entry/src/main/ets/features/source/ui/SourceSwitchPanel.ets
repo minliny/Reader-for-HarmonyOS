@@ -251,7 +251,7 @@ export struct SourceSwitchPanel {
         ReaderButton({ label: '关闭', focusId: `reader-source-close:${$$.scopeId}:${$$.attachment}:0`, variant: 'tonal',
           actionEnabled: this.isCurrent($$.scopeId),
           layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-            ? { role: 'key-control', id: 'source-switch-close', modalControl: true, unavailable: !this.isCurrent($$.scopeId) } as LayoutInvariantTag
+            ? { role: 'key-control', id: 'source-switch-close', modalControl: true, busy: this.state.kind === 'switching', unavailable: !this.isCurrent($$.scopeId) } as LayoutInvariantTag
             : undefined,
           onAction: (): void => { if (this.isCurrent($$.scopeId)) this.onClose($$.scopeId); } });
       }.width('100%');

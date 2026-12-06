@@ -70,15 +70,12 @@ export struct BookRemovalDialogHost {
 }
 
 @Component
-struct BookshelfGroupDialogItem {
+struct BookshelfGroupDialogCard {
   @ObjectLink presentation: BookshelfManagementPresentation;
+  @Prop containerWidthVp: number = 0;
   @Prop identity: string = '';
   @Prop scheme: string = 'day';
   @Prop foreground: boolean = true;
-  private mounted: boolean = false;
-
-  aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
   isInputAllowed?: () => boolean = undefined;
 
   private current(): boolean {
@@ -122,17 +119,41 @@ struct BookshelfGroupDialogItem {
     }.width('100%');
   }
 
-  @Builder
-  private dialogSurface($$: BookshelfDialogWidth) {
+  build() {
     ReaderDialogSurface({
       specId: 'shelf-group',
-      containerWidthVp: $$.width,
+      containerWidthVp: this.containerWidthVp,
       title: '编辑分组',
       showCloseButton: true,
       nativeId: `reader-shelf-group:${this.identity}:card`,
       closeNativeId: `reader-shelf-group:${this.identity}:close`,
       onClose: (): void => { if (this.current()) this.presentation.dismiss(this.identity); },
       body: (): void => { this.choices(); },
+    });
+  }
+}
+
+@Component
+struct BookshelfGroupDialogItem {
+  @ObjectLink presentation: BookshelfManagementPresentation;
+  @Prop identity: string = '';
+  @Prop scheme: string = 'day';
+  @Prop foreground: boolean = true;
+  isInputAllowed?: () => boolean = undefined;
+
+  private current(): boolean {
+    return this.foreground && this.presentation.groupIdentity === this.identity && (this.isInputAllowed?.() ?? true);
+  }
+
+  @Builder
+  private dialogSurface($$: BookshelfDialogWidth) {
+    BookshelfGroupDialogCard({
+      presentation: this.presentation,
+      containerWidthVp: $$.width,
+      identity: this.identity,
+      scheme: this.scheme,
+      foreground: this.foreground,
+      isInputAllowed: this.isInputAllowed,
     });
   }
 
@@ -256,10 +277,6 @@ struct BookshelfImportDialogItem {
   @Prop navigation: number = 0;
   @Prop scheme: string = 'day';
   @Prop foreground: boolean = true;
-  private mounted: boolean = false;
-
-  aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
 
   private closeable(): boolean {
     const state = this.presentation.snapshot.importPresentation?.state ?? 'fileSelection';

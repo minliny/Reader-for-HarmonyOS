@@ -492,6 +492,16 @@ struct Index {
   }
 
   private overlaySafeTop(): number {
+    void this.jsonImportPresentation.opening;
+    void this.sourceSwitchPresentation.mangaRecovery;
+    void this.sourceSwitchPresentation.mangaRecoveryActionLabel;
+    void this.sourceSwitchPresentation.mangaRecoveryBusy;
+    void this.librarySearch.mode;
+    void this.librarySearch.publicationRevision;
+    void this.readingEntry.detailDirectoryPresentationGeneration;
+    void this.shelfMutations.selection;
+    void this.shelfMutations.selectionVerifying;
+    void this.shelfMutations.snapshot;
     return this.chromePolicy().overlaySafeTop;
   }
 

@@ -62,6 +62,7 @@ struct LocalRecoveryCredentialField {
       scheme: this.scheme,
       specId: 'sync-credential',
       password: true,
+      inputIdentity: this.repeated ? 'reader-recovery-passphrase-confirm' : 'reader-recovery-passphrase',
       text: this.value,
       isEditable: this.isEditable,
       placeholder: this.repeated ? '再次输入恢复包口令' : this.dialog === 'export' ? '口令（选填，留空不加密）' : '恢复包口令',

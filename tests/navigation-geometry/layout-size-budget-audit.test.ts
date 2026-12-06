@@ -243,6 +243,20 @@ test('auditor excludes retained HitTestMode.None scenes and prioritizes active r
     retainedCommon([
       node('Button', 'reader-bookshelf-view-list', [0, 200, 30, 230]),
     ]),
+    {
+      attributes: {
+        type: 'Stack', id: 'reader-route-transition:reader-app-route-stack:downloads',
+        text: '', hitTestBehavior: 'HitTestMode.None', bounds: '[0,0][1280,2832]',
+      },
+      children: [node('Row', 'reader-download:book-title:retained', [0, 200, 365.7, 290])],
+    },
+    {
+      attributes: {
+        type: 'Stack', id: 'reader-control-motion-dock',
+        text: '', opacity: '0.000000', hitTestBehavior: 'HitTestMode.None', bounds: '[0,460][1280,2832]',
+      },
+      children: [node('Stack', 'reader-control-quick-content-surface', [0, 480, 300, 680])],
+    },
     node('Button', 'reader-detail-primary-action', [188, 723.1, 238, 767.1]),
     node('Button', 'reader-detail-preview-0', [16, 389.7, 349.7, 433.7]),
   ]);
