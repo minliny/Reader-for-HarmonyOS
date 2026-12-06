@@ -3,9 +3,11 @@ import readerCoreNapi from 'libreader_core_napi.so';
 import {
   ReaderCoreRuntime,
   exportReaderCoreLibraryReadOnlyWithModule,
+  observeReaderCoreLiveDatabaseProofWithModule,
   probeReaderCoreStorageWithModule,
   readReaderCoreLibraryBackupIdentityWithModule,
   type ReaderCoreLibraryBackupIdentity,
+  type ReaderLiveDatabaseProof,
   type ReaderCoreReadOnlyLibraryExport,
   type ReaderCoreStorageProbe,
   type JsonObject,
@@ -48,6 +50,7 @@ export {
   type ReaderCoreHostRequestEvent,
   type ReaderCoreLastError,
   type ReaderCoreLibraryBackupIdentity,
+  type ReaderLiveDatabaseProof,
   type ReaderCoreReadOnlyLibraryExport,
   type ReaderCoreStorageProbe,
   type ReaderCoreResultEvent,
@@ -92,6 +95,11 @@ export async function exportReaderCoreLibraryReadOnlyAsync(dataDirectory: string
 export async function readLibraryBackupIdentityAsync(dataDirectory: string,
   isCurrent: () => boolean = () => true): Promise<ReaderCoreLibraryBackupIdentity | undefined> {
   return readReaderCoreLibraryBackupIdentityWithModule(nativeReaderCore, dataDirectory, isCurrent);
+}
+
+export async function observeLiveDatabaseProofAsync(dataDirectory: string,
+  isCurrent: () => boolean = () => true): Promise<ReaderLiveDatabaseProof | undefined> {
+  return observeReaderCoreLiveDatabaseProofWithModule(nativeReaderCore, dataDirectory, isCurrent);
 }
 
 export async function probeReaderCoreStorageAsync(dataDirectory: string,

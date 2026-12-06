@@ -179,6 +179,7 @@ export type NativeReaderCoreModule = {
   probeStorageAsync?(dataDirectory: string): Promise<string>;
   exportLibraryReadOnlyAsync?(dataDirectory: string, password: string): Promise<string>;
   readLibraryBackupIdentityAsync?(dataDirectory: string): Promise<string>;
+  observeLiveDatabaseProofAsync?(dataDirectory: string): Promise<string>;
   createRuntime(config?: JsonObject | string): NativeRuntimeHandle;
   createRuntimeAsync?(config?: JsonObject | string): Promise<NativeRuntimeHandle>;
   releaseRuntime(runtime: NativeRuntimeHandle): void;
@@ -238,6 +239,39 @@ export type ReaderCoreLibraryBackupIdentity = {
   libraryId: string;
   writerInstanceId: string;
 };
+
+export type ReaderLiveDatabaseProof = {
+  schemaVersion: 1;
+  databaseIdentity: string;
+  libraryId: string;
+  writerInstanceId: string;
+  writeGeneration: string;
+};
+
+export async function observeReaderCoreLiveDatabaseProofWithModule(native: NativeReaderCoreModule,
+  dataDirectory: string, isCurrent: () => boolean = () => true): Promise<ReaderLiveDatabaseProof | undefined> {
+  if (!isCurrent()) throw new Error('Reader Core live database proof read cancelled');
+  if (native.observeLiveDatabaseProofAsync === undefined) throw new Error('Reader Core live database proof read is unavailable');
+  const raw = await native.observeLiveDatabaseProofAsync(dataDirectory);
+  if (!isCurrent()) throw new Error('Reader Core live database proof read cancelled');
+  if (raw.length === 0 || raw.length > 4096) throw new Error('Reader Core live database proof response exceeds budget');
+  const value: unknown = JSON.parse(raw);
+  if (!isJsonObject(value) || value['schemaVersion'] !== 1) throw new Error('Reader Core live database proof is invalid');
+  const databaseIdentity = value['databaseIdentity'];
+  const libraryId = value['libraryId'];
+  const writerInstanceId = value['writerInstanceId'];
+  const writeGeneration = value['writeGeneration'];
+  if (databaseIdentity === null && libraryId === null && writerInstanceId === null && writeGeneration === null) {
+    return undefined;
+  }
+  if (typeof databaseIdentity !== 'string' || !/^[0-9a-f]{64}$/.test(databaseIdentity) ||
+    typeof libraryId !== 'string' || !/^[0-9a-f]{32}$/.test(libraryId) ||
+    typeof writerInstanceId !== 'string' || !/^[0-9a-f]{64}$/.test(writerInstanceId) ||
+    typeof writeGeneration !== 'string' || !/^[0-9]{1,20}:[0-9a-f]{64}$/.test(writeGeneration)) {
+    throw new Error('Reader Core live database proof is invalid');
+  }
+  return { schemaVersion: 1, databaseIdentity, libraryId, writerInstanceId, writeGeneration };
+}
 
 export async function readReaderCoreLibraryBackupIdentityWithModule(native: NativeReaderCoreModule,
   dataDirectory: string, isCurrent: () => boolean = () => true): Promise<ReaderCoreLibraryBackupIdentity | undefined> {
