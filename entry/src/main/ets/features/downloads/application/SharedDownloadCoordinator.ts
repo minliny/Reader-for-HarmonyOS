@@ -1,16 +1,18 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import { MangaDownloadActionsGateway } from '../../../app/services/MangaDownloadService';
-import { CacheClearOperationIntentStore } from '../../../app/services/ReadingOperationIntents';
-import { ReadingOfflineGateway } from '../../../app/services/ReadingOfflineService';
-import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
-import { RemoteReadingSessionClient, type RemoteReadingBookSeed, type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
-import { readingOfflineFailureHint } from '../../../app/services/ReadingOfflineFailurePresentation';
+import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownloadActionsGateway';
+import { CacheClearOperationIntentStore } from '../../reading/application/ReadingOperationIntents';
+import { ReadingOfflineGateway } from '../../reading/application/ReadingOfflineGateway';
+import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import { RemoteReadingFlowGateway as RemoteReadingSessionClient } from '../../reading/application/ReadingSessionGateway';
+import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
 import type {
   ReadingDownloadAction,
   ReadingDownloadAcceptance,
   ReadingDownloadCoordinatorPort,
   ReadingDownloadExpectedChapter,
   ReadingDownloadTarget,
+  RemoteReadingBookSeed,
+  RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
 import { DownloadCore, downloadKey, type DownloadControl } from './DownloadCore';

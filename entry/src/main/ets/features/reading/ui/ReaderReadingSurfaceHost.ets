@@ -1,11 +1,12 @@
-import { SourceSwitchCompletionOverlay } from '../../../app/composition/SourceSwitchCompletionOverlayBridge';
-import { SourceSwitchProgress } from '../../../app/composition/SourceSwitchProgressBridge';
+import { SourceSwitchCompletionOverlay } from '../../source/ui/SourceSwitchCompletionOverlay';
+import { SourceSwitchProgress } from '../../source/ui/SourceSwitchProgress';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { findReaderTheme, readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_READING_PAPER } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 import {
@@ -649,7 +650,8 @@ export function ReaderMountedReadingScene($$: ReaderMountedReadingSceneInput) {
     $$.view.onViewportResize(w, h);
   })
   .onKeyEvent((event: KeyEvent): boolean => $$.view.onKeyEvent(event))
-  .id('reader-reading-stage');
+  .id('reader-reading-stage')
+  .customProperty(READER_LAYOUT_READING_PAPER, READER_LAYOUT_DEBUG_BUILD ? $$.chrome.appearanceSnapshot.activeTheme : undefined);
 }
 
 export interface ReaderBookmarkPaperWellInput {

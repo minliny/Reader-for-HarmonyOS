@@ -1,4 +1,4 @@
-import { LocalRecoveryClient } from '../../../app/services/LocalRecoveryService';
+import { LocalRecoveryGateway as LocalRecoveryClient } from '../../bookshelf/application/LocalRecoveryGateway';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';

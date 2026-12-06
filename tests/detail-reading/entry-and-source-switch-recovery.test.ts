@@ -6,13 +6,13 @@ const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t,
 
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier.endsWith('/SourceService') || specifier.endsWith('/SourceService.ts')) {
+    if (specifier.endsWith('/SourceGateway') || specifier.endsWith('/SourceGateway.ts')) {
       return {
         url: `data:text/javascript,${encodeURIComponent('export class SourceGateway {}')}`,
         shortCircuit: true,
       };
     }
-    if (specifier.endsWith('/BookshelfFlowService') || specifier.endsWith('/BookshelfFlowService.ts')) {
+    if (specifier.endsWith('/BookshelfFlowGateway') || specifier.endsWith('/BookshelfFlowGateway.ts')) {
       return {
         url: `data:text/javascript,${encodeURIComponent('export class BookshelfFlowGateway {}')}`,
         shortCircuit: true,
@@ -112,7 +112,7 @@ const { ReadingEntryPreparation } =
 const { SourceSwitchHost } =
   await import('../../entry/src/main/ets/features/source/application/SourceSwitchHost.ts');
 const { RemoteReadingSourceError } =
-  await import('../../entry/src/main/ets/features/reading/application/RemoteContentAdmission.ts');
+  await import('../../entry/src/main/ets/common/reading/RemoteContentAdmission.ts');
 hooks.deregister();
 
 test('ReadingEntryHost runs at most one local rematerialize and one deferred directory projection per open', async () => {

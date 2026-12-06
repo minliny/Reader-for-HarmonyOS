@@ -60,13 +60,11 @@ interface ReaderNativeSurfaceSpec {
 const INTERACTIVE_TYPES: string[] = ['Button', 'TextInput', 'TextArea', 'Toggle', 'CheckBox', 'Checkbox', 'Radio',
   'Slider', 'Select', 'MenuItem', 'TextPicker', 'DatePicker', 'TimePicker', 'Search', 'Stepper', 'Rating'];
 const PAINT_LEAF_TYPES: string[] = ['Canvas', 'Rect', 'Shape', 'Path', 'Circle', 'Line', 'Ellipse'];
-const ADDITIONAL_FOOTERS: string[] = ['reader-source-footer-row', 'reader-source-footer-stacked', 'reader-source-v9-batch-dock'];
+const ADDITIONAL_FOOTERS: string[] = [];
 const READER_NATIVE_SURFACES: ReaderNativeSurfaceSpec[] = [
   { id: 'reader-control-tts-overlay', close: 'close-action', contentId: 'reader-tts-choice-content' },
   { id: 'reader-control-tts-manager-overlay', close: 'close-action',
     contentId: 'reader-tts-manager-content' },
-  { id: 'reader-control-appearance-overlay', close: 'native-dismiss' },
-  { id: 'reader-source-v9-more-menu', close: 'native-dismiss' },
   { id: 'reader-source-group-panel', close: 'close-action', placement: 'anchor-overlap' },
   { id: 'reader-search-sheet:filter', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
   { id: 'reader-search-sheet:task', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
@@ -74,12 +72,6 @@ const READER_NATIVE_SURFACES: ReaderNativeSurfaceSpec[] = [
   { id: 'reader-bookshelf-book-action-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
   { id: 'reader-control-more-menu', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
   { id: 'reader-detail-more-sheet', close: 'native-dismiss', placement: 'bottom-center', windowEdge: true },
-  { id: 'reader-settings-select-phone:language', close: 'close-action', placement: 'bottom-center', contentId: 'reader-settings-select-options', windowEdge: true },
-  { id: 'reader-settings-select-phone:startup', close: 'close-action', placement: 'bottom-center', contentId: 'reader-settings-select-options', windowEdge: true },
-  { id: 'reader-settings-select-tablet:language', close: 'native-dismiss', placement: 'anchor',
-    anchorId: 'reader-settings-select-trigger:language', contentId: 'reader-settings-select-options' },
-  { id: 'reader-settings-select-tablet:startup', close: 'native-dismiss', placement: 'anchor',
-    anchorId: 'reader-settings-select-trigger:startup', contentId: 'reader-settings-select-options' },
 ];
 
 interface ReaderNativeFeatureSpec {
@@ -345,6 +337,7 @@ export class ReaderNativeLayoutAudit {
         linearGradientMayPaint(attrs?.linearGradient)),
       paintedCover: leaf && !interactive && behavior === 'none' && opacity >= 0.5 &&
         (mayPaint(attrs?.backgroundColor) || linearGradientMayPaint(attrs?.linearGradient)),
+      systemTabPlaceholder: type === 'Image' && id.length === 0 && !hasArea(bounds) && parent?.insideSystemTabs === true,
       surfaceHint,
       nativePopupBounds: surfaceHint?.nativePopupBubble === true ? nativePopupBubbleBounds(context, node, bounds) : undefined,
       dock,
@@ -354,7 +347,6 @@ export class ReaderNativeLayoutAudit {
       readingPaperTheme: id === 'reader-reading-stage' ? nativeReadingPaper(node) : undefined,
     };
     if (type === 'Text' && attrs?.content === '' && !hasArea(bounds)) observation.opacity = 0;
-    if (type === 'Image' && id.length === 0 && !hasArea(bounds) && parent?.insideSystemTabs === true) observation.opacity = 0;
     // R13 tests the admitted native ink against the real viewport and all
     // ancestor clips. Independent whole-Text reflow still applies to titles and controls.
     if (type === 'Text' && id === READER_LAYOUT_IMPORT_HINT_TEXT_ID)
@@ -574,10 +566,6 @@ export class ReaderNativeLayoutAudit {
     for (const item of tagged) {
       if (item.tag.role === 'primary-dock' && item.bounds !== undefined && item.opacity >= .1) dockBounds.push(item.bounds);
     }
-    for (const id of ADDITIONAL_FOOTERS) {
-      const item = this.byId.get(id);
-      if (item?.bounds !== undefined && item.opacity >= .1) dockBounds.push(item.bounds);
-    }
     for (const item of this.nodes) {
       if (item.dock === true && item.bounds !== undefined && item.opacity >= .1 && hasArea(item.bounds)) dockBounds.push(item.bounds);
     }
@@ -588,13 +576,12 @@ export class ReaderNativeLayoutAudit {
     const readingPaletteChecks = evaluateReaderIslandContrast(readerIslandContrastPalette(appScheme),
       paper === undefined ? [] : [paper]);
     const compactViewport = metrics.windowRect.width > 0 && metrics.windowRect.width < 600;
-    const sourceContent = this.byId.get('reader-source-content');
-    const sourceManagementVisible = route === 'source' &&
-      sourceContent !== undefined && sourceContent.opacity >= .1 && hasArea(sourceContent.bounds);
+    const settingsHomeVisible = route === 'settings' && this.nodes.some((node: LayoutInvariantNativeNode): boolean =>
+      node.opacity >= .1 && hasArea(node.bounds) &&
+      (node.id.startsWith('reader-settings-home-group:') || node.id === 'reader-settings-general'));
     const expectDock = route === 'detail' ||
       route === 'bookshelfMultiSelect' ||
-      sourceManagementVisible ||
-      (compactViewport && (route === 'bookshelf' || route === 'discover' || route === 'settings'));
+      (compactViewport && (route === 'bookshelf' || route === 'discover' || settingsHomeVisible));
     return { viewport, safeViewport, nodes: this.nodes, complete, dockBounds, expectDock,
       readingPaletteChecks, readingPaletteSource: paper === undefined ? appScheme : `${appScheme}/${paper.id}`,
       readingPaperEvidenceMissing: visibleTextReader && paper === undefined,

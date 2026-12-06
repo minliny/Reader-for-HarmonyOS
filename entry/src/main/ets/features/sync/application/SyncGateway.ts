@@ -8,7 +8,7 @@ import url from '@ohos.url';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { buildResponse } from '../../../platform/network/HttpExecuteCodec';
 import { HttpExecuteHost } from '../../../platform/network/HttpExecuteHost';
-import { LocalRecoveryClient as LocalRecoveryGateway } from '../../../app/services/LocalRecoveryService';
+import { LocalRecoveryGateway } from '../../bookshelf/application/LocalRecoveryGateway';
 import {
   type StoredWebDavConfig,
   type StoredWebDavState,
@@ -105,7 +105,10 @@ export class SyncGateway {
       await this.continueConfigSave(operationId, new SyncWriteObservation(), current,
         urlValue, user, password, backupPassword, directory, allowInsecureTls);
       return true;
-    } catch (_) { return false; }
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'WebDAV resumeLibraryConfiguration failed: %{private}s', syncFailureMessage(error));
+      return false;
+    }
   }
 
   /** Runs before presenting the app and before any new sync. The durable
@@ -448,7 +451,10 @@ export class SyncGateway {
       const undispatched = actual.write.dispatchedCount === 0;
       const aborted = await this.abortBestEffort(transactionId, undispatched);
       if (undispatched && transactionId.length > 0 && aborted) {
-        try { await this.credentials.clearBackupJournal(transactionId); } catch (_) { /* exact Core undispatched receipt remains queryable */ }
+        try { await this.credentials.clearBackupJournal(transactionId); }
+        catch (clearError) {
+          hilog.warn(0x5244, 'Reader', 'Failed to clear WebDAV backup journal: %{private}s', syncFailureMessage(clearError));
+        }
       }
       return { ok: false, error: syncFailureMessage(error) };
     }

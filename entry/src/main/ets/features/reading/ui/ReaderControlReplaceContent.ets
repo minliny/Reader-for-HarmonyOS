@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -13,6 +14,78 @@ import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../applicatio
 import { createReaderControlReplaceDraft, createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import { readerControlReplaceEndpoint } from './ReaderControlDirectoryGeometry';
 import { parseReaderReplaceDraftInt } from './ReaderControlTtsFormatting';
+
+function copyReplaceDraft(draft: ReaderControlReplaceDraft): ReaderControlReplaceDraft {
+  return {
+    original: draft.original,
+    name: draft.name,
+    pattern: draft.pattern,
+    replacement: draft.replacement,
+    group: draft.group,
+    scope: draft.scope,
+    excludeScope: draft.excludeScope,
+    scopeTitle: draft.scopeTitle,
+    scopeSource: draft.scopeSource,
+    scopeContent: draft.scopeContent,
+    isEnabled: draft.isEnabled,
+    isRegex: draft.isRegex,
+    timeoutMillisecond: draft.timeoutMillisecond,
+    order: draft.order,
+  };
+}
+
+@Component
+struct ReaderReplaceEditorTextField {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop text: string = '';
+  @Prop inputIdentity: string = '';
+  @Prop isEditable: boolean = true;
+  editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
+  onTextChange: (value: string) => void = (_value: string): void => {};
+
+  build() {
+    Column({ space: 3 }) {
+      Text(this.label).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme));
+      ReaderFormField({
+        editingHost: this.editingHost,
+        inputIdentity: this.inputIdentity,
+        specId: 'reader-replace-text',
+        scheme: this.scheme,
+        text: this.text,
+        fieldAccessibilityLabel: this.label,
+        isEditable: this.isEditable,
+        onTextChange: (text: string): void => {
+          if (this.isEditable) this.onTextChange(text);
+        },
+      });
+    }.width('100%').alignItems(HorizontalAlign.Start);
+  }
+}
+
+@Component
+struct ReaderReplaceEditorFlagRow {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop value: boolean = false;
+  @Prop actionEnabled: boolean = true;
+  @Prop inputIdentity: string = '';
+  onToggle: (enabled: boolean) => void = (_enabled: boolean): void => {};
+
+  build() {
+    Row({ space: 8 }) {
+      Text(this.label).layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.scheme));
+      ReaderToggle({
+        value: this.value,
+        actionEnabled: this.actionEnabled,
+        inputIdentity: this.inputIdentity,
+        onToggle: (enabled: boolean): void => {
+          if (this.actionEnabled) this.onToggle(enabled);
+        },
+      });
+    }.width('100%');
+  }
+}
 
 @Component
 export struct ReaderControlReplaceContent {
@@ -125,7 +198,12 @@ export struct ReaderControlReplaceContent {
 
   @Builder
   private controls() {
-    Row({ space: 4 }) {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      justifyContent: FlexAlign.Center,
+      alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) },
+    }) {
       ReaderButton({
         label: '返回',
         scheme: this.appThemeScheme,
@@ -165,7 +243,7 @@ export struct ReaderControlReplaceContent {
         actionEnabled: this.readyInput(),
         onAction: (): void => { void this.preview(); },
       });
-    }.width('100%').justifyContent(FlexAlign.Center);
+    }.width('100%');
   }
 
   @Builder
@@ -237,35 +315,24 @@ export struct ReaderControlReplaceContent {
   }
 
   @Builder
-  private editorText(label: string, value: () => string, change: (value: string) => void, opening: number) {
-    Column({ space: 3 }) {
-      Text(label).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
-      ReaderFormField({
-        editingHost: this.editingHost,
-        inputIdentity: `${this.state.sessionKey}:${opening}:${label}`,
-        specId: 'reader-replace-text',
-        scheme: this.appThemeScheme,
-        text: value(),
-        fieldAccessibilityLabel: label,
-        isEditable: this.editorTextEnabled(opening),
-        onTextChange: (text: string): void => {
-          if (this.editorTextEnabled(opening)) change(text);
-        },
-      });
-    }.width('100%').alignItems(HorizontalAlign.Start);
+  private editorHeaderLeading(opening: number) {
+    ReaderButton({
+      label: '返回',
+      scheme: this.appThemeScheme,
+      focusId: `${this.state.sessionKey}:replace-editor:back`,
+      actionEnabled: !this.localPending && !this.state.mutationPending,
+      onAction: (): void => { if (this.temporaryInputCurrent(opening)) this.cancelTemporaryLayer(); },
+    });
   }
 
   @Builder
-  private editorFlag(label: string, value: () => boolean, change: (value: boolean) => void, opening: number) {
-    Row({ space: 8 }) {
-      Text(label).layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme));
-      ReaderToggle({
-        value: value(),
-        actionEnabled: this.editorTextEnabled(opening),
-        inputIdentity: `replace-flag:${opening}:${label}`,
-        onToggle: (enabled: boolean): void => { if (this.editorTextEnabled(opening)) change(enabled); },
-      });
-    }.width('100%');
+  private editorHeader(opening: number) {
+    ReaderBoundedSurfaceHeader({
+      specId: 'reader-replace-editor',
+      scheme: this.appThemeScheme === 'night' ? 'night' : 'day',
+      title: this.temporaryTitle(),
+      leading: (): void => { this.editorHeaderLeading(opening); },
+    });
   }
 
   @Builder
@@ -329,22 +396,7 @@ export struct ReaderControlReplaceContent {
       scheme: this.appThemeScheme === 'night' ? 'night' : 'day',
       surfaceWidth: this.availableWidth,
       surfaceHeight: this.availableHeight,
-      header: (): void => {
-        ReaderBoundedSurfaceHeader({
-          specId: 'reader-replace-editor',
-          scheme: this.appThemeScheme === 'night' ? 'night' : 'day',
-          title: this.temporaryTitle(),
-          leading: (): void => {
-            ReaderButton({
-              label: '返回',
-              scheme: this.appThemeScheme,
-              focusId: `${this.state.sessionKey}:replace-editor:back`,
-              actionEnabled: !this.localPending && !this.state.mutationPending,
-              onAction: (): void => { if (this.temporaryInputCurrent(opening)) this.cancelTemporaryLayer(); },
-            });
-          },
-        });
-      },
+      header: (): void => { this.editorHeader(opening); },
       body: (): void => this.editorScrollBody(opening),
     });
   }
@@ -499,20 +551,125 @@ export struct ReaderControlReplaceContent {
       : this.layer === 'delete' ? '确认删除规则' : this.layer === 'import-confirm' ? '确认导入替换规则' : '当前章节预览';
   }
 
+  private updateDraft(apply: (draft: ReaderControlReplaceDraft) => void): void {
+    const next = copyReplaceDraft(this.draft);
+    apply(next);
+    this.draft = next;
+  }
+
   @Builder
   private editorFields(opening: number) {
-    this.editorText('名称', (): string => this.draft.name, (value: string): void => { this.draft.name = value; }, opening);
-    this.editorText('匹配内容', (): string => this.draft.pattern, (value: string): void => { this.draft.pattern = value; }, opening);
-    this.editorText('替换为（可留空）', (): string => this.draft.replacement, (value: string): void => { this.draft.replacement = value; }, opening);
-    this.editorText('分组', (): string => this.draft.group, (value: string): void => { this.draft.group = value; }, opening);
-    this.editorText('包含书名／书源范围（留空为全部）', (): string => this.draft.scope, (value: string): void => { this.draft.scope = value; }, opening);
-    this.editorText('排除范围', (): string => this.draft.excludeScope, (value: string): void => { this.draft.excludeScope = value; }, opening);
-    this.editorText('排序（整数）', (): string => this.orderDraftText, (value: string): void => { this.orderDraftText = value; }, opening);
-    this.editorText('执行超时（毫秒）', (): string => this.timeoutDraftText, (value: string): void => { this.timeoutDraftText = value; }, opening);
-    this.editorFlag('启用规则', (): boolean => this.draft.isEnabled, (value: boolean): void => { this.draft.isEnabled = value; }, opening);
-    this.editorFlag('正则表达式', (): boolean => this.draft.isRegex, (value: boolean): void => { this.draft.isRegex = value; }, opening);
-    this.editorFlag('作用于标题', (): boolean => this.draft.scopeTitle, (value: boolean): void => { this.draft.scopeTitle = value; }, opening);
-    this.editorFlag('作用于正文', (): boolean => this.draft.scopeContent, (value: boolean): void => { this.draft.scopeContent = value; }, opening);
-    this.editorFlag('作用于书源导入', (): boolean => this.draft.scopeSource, (value: boolean): void => { this.draft.scopeSource = value; }, opening);
+    ReaderReplaceEditorTextField({
+      scheme: this.appThemeScheme,
+      label: '名称',
+      text: this.draft.name,
+      inputIdentity: `${this.state.sessionKey}:${opening}:名称`,
+      isEditable: this.editorTextEnabled(opening),
+      editingHost: this.editingHost,
+      onTextChange: (value: string): void => { this.draft.name = value; },
+    });
+    ReaderReplaceEditorTextField({
+      scheme: this.appThemeScheme,
+      label: '匹配内容',
+      text: this.draft.pattern,
+      inputIdentity: `${this.state.sessionKey}:${opening}:匹配内容`,
+      isEditable: this.editorTextEnabled(opening),
+      editingHost: this.editingHost,
+      onTextChange: (value: string): void => { this.draft.pattern = value; },
+    });
+    ReaderReplaceEditorTextField({
+      scheme: this.appThemeScheme,
+      label: '替换为（可留空）',
+      text: this.draft.replacement,
+      inputIdentity: `${this.state.sessionKey}:${opening}:替换为（可留空）`,
+      isEditable: this.editorTextEnabled(opening),
+      editingHost: this.editingHost,
+      onTextChange: (value: string): void => { this.draft.replacement = value; },
+    });
+    ReaderReplaceEditorTextField({
+      scheme: this.appThemeScheme,
+      label: '分组',
+      text: this.draft.group,
+      inputIdentity: `${this.state.sessionKey}:${opening}:分组`,
+      isEditable: this.editorTextEnabled(opening),
+      editingHost: this.editingHost,
+      onTextChange: (value: string): void => { this.draft.group = value; },
+    });
+    ReaderReplaceEditorTextField({
+      scheme: this.appThemeScheme,
+      label: '包含书名／书源范围（留空为全部）',
+      text: this.draft.scope,
+      inputIdentity: `${this.state.sessionKey}:${opening}:包含书名／书源范围（留空为全部）`,
+      isEditable: this.editorTextEnabled(opening),
+      editingHost: this.editingHost,
+      onTextChange: (value: string): void => { this.draft.scope = value; },
+    });
+    ReaderReplaceEditorTextField({
+      scheme: this.appThemeScheme,
+      label: '排除范围',
+      text: this.draft.excludeScope,
+      inputIdentity: `${this.state.sessionKey}:${opening}:排除范围`,
+      isEditable: this.editorTextEnabled(opening),
+      editingHost: this.editingHost,
+      onTextChange: (value: string): void => { this.draft.excludeScope = value; },
+    });
+    ReaderReplaceEditorTextField({
+      scheme: this.appThemeScheme,
+      label: '排序（整数）',
+      text: this.orderDraftText,
+      inputIdentity: `${this.state.sessionKey}:${opening}:排序（整数）`,
+      isEditable: this.editorTextEnabled(opening),
+      editingHost: this.editingHost,
+      onTextChange: (value: string): void => { this.orderDraftText = value; },
+    });
+    ReaderReplaceEditorTextField({
+      scheme: this.appThemeScheme,
+      label: '执行超时（毫秒）',
+      text: this.timeoutDraftText,
+      inputIdentity: `${this.state.sessionKey}:${opening}:执行超时（毫秒）`,
+      isEditable: this.editorTextEnabled(opening),
+      editingHost: this.editingHost,
+      onTextChange: (value: string): void => { this.timeoutDraftText = value; },
+    });
+    ReaderReplaceEditorFlagRow({
+      scheme: this.appThemeScheme,
+      label: '启用规则',
+      value: this.draft.isEnabled,
+      actionEnabled: this.editorTextEnabled(opening),
+      inputIdentity: `replace-flag:${opening}:启用规则`,
+      onToggle: (value: boolean): void => this.updateDraft((d: ReaderControlReplaceDraft): void => { d.isEnabled = value; }),
+    });
+    ReaderReplaceEditorFlagRow({
+      scheme: this.appThemeScheme,
+      label: '正则表达式',
+      value: this.draft.isRegex,
+      actionEnabled: this.editorTextEnabled(opening),
+      inputIdentity: `replace-flag:${opening}:正则表达式`,
+      onToggle: (value: boolean): void => this.updateDraft((d: ReaderControlReplaceDraft): void => { d.isRegex = value; }),
+    });
+    ReaderReplaceEditorFlagRow({
+      scheme: this.appThemeScheme,
+      label: '作用于标题',
+      value: this.draft.scopeTitle,
+      actionEnabled: this.editorTextEnabled(opening),
+      inputIdentity: `replace-flag:${opening}:作用于标题`,
+      onToggle: (value: boolean): void => this.updateDraft((d: ReaderControlReplaceDraft): void => { d.scopeTitle = value; }),
+    });
+    ReaderReplaceEditorFlagRow({
+      scheme: this.appThemeScheme,
+      label: '作用于正文',
+      value: this.draft.scopeContent,
+      actionEnabled: this.editorTextEnabled(opening),
+      inputIdentity: `replace-flag:${opening}:作用于正文`,
+      onToggle: (value: boolean): void => this.updateDraft((d: ReaderControlReplaceDraft): void => { d.scopeContent = value; }),
+    });
+    ReaderReplaceEditorFlagRow({
+      scheme: this.appThemeScheme,
+      label: '作用于书源导入',
+      value: this.draft.scopeSource,
+      actionEnabled: this.editorTextEnabled(opening),
+      inputIdentity: `replace-flag:${opening}:作用于书源导入`,
+      onToggle: (value: boolean): void => this.updateDraft((d: ReaderControlReplaceDraft): void => { d.scopeSource = value; }),
+    });
   }
 }

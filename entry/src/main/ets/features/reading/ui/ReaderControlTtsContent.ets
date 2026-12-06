@@ -94,6 +94,96 @@ type ToggleIntent =
   | 'ttsKeepScreenOnChange';
 
 @Component
+struct ReaderTtsToggleRow {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop value: boolean = false;
+  @Prop inputIdentity: string = '';
+  onToggle: (enabled: boolean) => void = (_enabled: boolean): void => {};
+
+  build() {
+    Row({ space: 8 }) {
+      Text(this.label).fontColor(readerAppColor('TOK_READ_INK', this.scheme)).layoutWeight(1);
+      ReaderToggle({
+        value: this.value,
+        accessibilityLabel: this.label,
+        inputIdentity: this.inputIdentity,
+        onToggle: this.onToggle,
+      });
+    }.width('100%').constraintSize({ minHeight: 44 });
+  }
+}
+
+@Component
+struct ReaderTtsFieldButton {
+  @Prop scheme: string = 'day';
+  @Prop buttonId: string = '';
+  @Prop label: string = '';
+  @Prop summary: string = '';
+  @Prop actionEnabled: boolean = true;
+  onSelect: () => void = (): void => {};
+
+  build() {
+    Button({ type: ButtonType.Normal, stateEffect: true }) {
+      Row({ space: 8 }) {
+        Text(this.label).fontSize(14).fontColor(readerAppColor('TOK_READ_INK', this.scheme)).layoutWeight(1);
+        Text(this.summary).fontSize(12).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }.width('100%').padding({ left: 12, right: 12 });
+    }
+      .id(this.buttonId)
+      .height(44)
+      .width('100%')
+      .borderRadius(10)
+      .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.scheme))
+      .enabled(this.actionEnabled)
+      .onClick(this.onSelect);
+  }
+}
+
+@Component
+struct ReaderTtsChoiceButton {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop selected: boolean = false;
+  @Prop actionEnabled: boolean = true;
+  onChoose: () => void = (): void => {};
+
+  build() {
+    Button(this.label).width('100%').height(44).accessibilitySelected(this.selected).enabled(this.actionEnabled)
+      .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+      .backgroundColor(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_SURFACE', this.scheme))
+      .onClick(this.onChoose);
+  }
+}
+
+@Component
+struct ReaderTtsVoiceRow {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop selected: boolean = false;
+  @Prop previewing: boolean = false;
+  @Prop actionEnabled: boolean = true;
+  onChoose: () => void = (): void => {};
+  onAudition: () => void = (): void => {};
+
+  build() {
+    Row({ space: 8 }) {
+      Button(this.label).height(44).layoutWeight(1)
+        .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+        .backgroundColor(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT', this.scheme))
+        .accessibilitySelected(this.selected)
+        .onClick(this.onChoose);
+      Button(this.previewing ? '停止试听' : '试听').height(44)
+        .fontColor(readerAppColor('TOK_READ_INK', this.scheme))
+        .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.scheme))
+        .enabled(this.actionEnabled)
+        .onClick(this.onAudition);
+    }.width('100%');
+  }
+}
+
+@Component
 export struct ReaderControlTtsContent {
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
@@ -424,50 +514,59 @@ export struct ReaderControlTtsContent {
     }
   }
 
-  @Builder
-  private toggleRow(kind: ToggleIntent, label: string, value: boolean) {
-    Row({ space: 8 }) {
-      Text(label).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1);
-      ReaderToggle({
-        value: value,
-        accessibilityLabel: label,
-        inputIdentity: this.focusPrefix + ':' + kind,
-        onToggle: (enabled: boolean): void => { if (this.canControl()) this.dispatch({ kind, enabled }); },
-      });
-    }.width('100%').constraintSize({ minHeight: 44 });
-  }
-
-  @Builder
-  private fieldButton(field: ReaderTtsPanelField, label: string, summary: string) {
-    Button({ type: ButtonType.Normal, stateEffect: true }) {
-      Row({ space: 8 }) {
-        Text(label).fontSize(14).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1);
-        Text(summary).fontSize(12).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-      }.width('100%').padding({ left: 12, right: 12 });
-    }
-      .id(this.focusPrefix + ':' + field)
-      .height(44)
-      .width('100%')
-      .borderRadius(10)
-      .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
-      .enabled(this.canControl())
-      .onClick((): void => this.setEditor(field));
+  private emitToggle(kind: ToggleIntent, enabled: boolean): void {
+    if (this.canControl()) this.dispatch({ kind, enabled });
   }
 
   @Builder
   private settings() {
-    this.fieldButton('engine', '语音引擎', this.engineSummary());
+    ReaderTtsFieldButton({
+      scheme: this.appScheme, buttonId: this.focusPrefix + ':engine',
+      label: '语音引擎', summary: this.engineSummary(), actionEnabled: this.canControl(),
+      onSelect: (): void => this.setEditor('engine'),
+    });
     if (!this.speech.engine.startsWith('http-tts:')) {
-      this.fieldButton('voice', '音色选项', this.voiceSummary());
-      this.fieldButton('language', '朗读语言', readerTtsLanguageLabel(this.speech.language));
+      ReaderTtsFieldButton({
+        scheme: this.appScheme, buttonId: this.focusPrefix + ':voice',
+        label: '音色选项', summary: this.voiceSummary(), actionEnabled: this.canControl(),
+        onSelect: (): void => this.setEditor('voice'),
+      });
+      ReaderTtsFieldButton({
+        scheme: this.appScheme, buttonId: this.focusPrefix + ':language',
+        label: '朗读语言', summary: readerTtsLanguageLabel(this.speech.language), actionEnabled: this.canControl(),
+        onSelect: (): void => this.setEditor('language'),
+      });
     }
-    this.fieldButton('session', '音频会话', this.speech.allowMixing ? '混音播放' : '语音播放');
-    this.fieldButton('failure', '不可用处理', this.speech.failurePolicy === 'skip' ? '跳过不可用内容' : '停止并提示');
-    this.toggleRow('ttsFollowHighlightChange', '跟随高亮', this.speech.followHighlight);
-    this.toggleRow('ttsPauseOnInterruptionChange', '来电自动暂停', this.speech.pauseOnInterruption);
-    this.toggleRow('ttsBackgroundPlaybackChange', '后台继续朗读', this.speech.backgroundPlayback);
-    this.toggleRow('ttsKeepScreenOnChange', '朗读时屏幕常亮', this.speech.keepScreenOn);
+    ReaderTtsFieldButton({
+      scheme: this.appScheme, buttonId: this.focusPrefix + ':session',
+      label: '音频会话', summary: this.speech.allowMixing ? '混音播放' : '语音播放', actionEnabled: this.canControl(),
+      onSelect: (): void => this.setEditor('session'),
+    });
+    ReaderTtsFieldButton({
+      scheme: this.appScheme, buttonId: this.focusPrefix + ':failure',
+      label: '不可用处理', summary: this.speech.failurePolicy === 'skip' ? '跳过不可用内容' : '停止并提示',
+      actionEnabled: this.canControl(), onSelect: (): void => this.setEditor('failure'),
+    });
+    ReaderTtsToggleRow({
+      scheme: this.appScheme, label: '跟随高亮', value: this.speech.followHighlight,
+      inputIdentity: this.focusPrefix + ':ttsFollowHighlightChange',
+      onToggle: (enabled: boolean): void => this.emitToggle('ttsFollowHighlightChange', enabled),
+    });
+    ReaderTtsToggleRow({
+      scheme: this.appScheme, label: '来电自动暂停', value: this.speech.pauseOnInterruption,
+      inputIdentity: this.focusPrefix + ':ttsPauseOnInterruptionChange',
+      onToggle: (enabled: boolean): void => this.emitToggle('ttsPauseOnInterruptionChange', enabled),
+    });
+    ReaderTtsToggleRow({
+      scheme: this.appScheme, label: '后台继续朗读', value: this.speech.backgroundPlayback,
+      inputIdentity: this.focusPrefix + ':ttsBackgroundPlaybackChange',
+      onToggle: (enabled: boolean): void => this.emitToggle('ttsBackgroundPlaybackChange', enabled),
+    });
+    ReaderTtsToggleRow({
+      scheme: this.appScheme, label: '朗读时屏幕常亮', value: this.speech.keepScreenOn,
+      inputIdentity: this.focusPrefix + ':ttsKeepScreenOnChange',
+      onToggle: (enabled: boolean): void => this.emitToggle('ttsKeepScreenOnChange', enabled),
+    });
   }
 
   private retireEditor(): void {
@@ -607,68 +706,82 @@ export struct ReaderControlTtsContent {
     this.run({ kind: 'ttsHttpEnginePut', config: draft }, (): void => this.closeEditor());
   }
 
-  @Builder
-  private choice(label: string, selected: boolean, choose: () => void) {
-    Button(label).width('100%').height(44).accessibilitySelected(selected).enabled(!this.busy)
-      .fontColor(readerAppColor(selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-      .backgroundColor(readerAppColor(selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_SURFACE', this.appScheme))
-      .onClick((): void => { if (this.accepts()) choose(); });
-  }
-
   private chooseEngine(engine: string): void {
     this.run({ kind: 'ttsEngineChange', engine }, (): void => this.closeEditor());
   }
 
   @Builder
-  private voiceRow(voice: ReaderTtsVoiceOption, selected: boolean) {
-    Row({ space: 8 }) {
-      Button(voice.label).height(44).layoutWeight(1)
-        .fontColor(readerAppColor(selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-        .backgroundColor(readerAppColor(selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_SURFACE_PANEL_SOFT', this.appScheme))
-        .accessibilitySelected(selected)
-        .onClick((): void => { if (this.accepts()) this.applyVoice(voice); });
-      Button(this.preview === readerTtsVoiceId(voice) ? '停止试听' : '试听').height(44)
-        .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
-        .enabled(!this.busy)
-        .onClick((): void => this.audition(voice));
-    }.width('100%');
-  }
-
-  @Builder
   private choices() {
     if (this.field === 'engine') {
-      this.choice('系统 TTS', this.speech.engine === 'system', (): void => this.chooseEngine('system'));
+      ReaderTtsChoiceButton({
+        scheme: this.appScheme, label: '系统 TTS', selected: this.speech.engine === 'system',
+        actionEnabled: !this.busy, onChoose: (): void => { if (this.accepts()) this.chooseEngine('system'); },
+      });
       ForEach(this.speech.httpEngines, (engine: ReaderHttpTtsConfig): void => {
-        this.choice(engine.name, this.speech.engine === 'http-tts:' + String(engine.id), (): void =>
-          this.chooseEngine('http-tts:' + String(engine.id)));
+        ReaderTtsChoiceButton({
+          scheme: this.appScheme, label: engine.name,
+          selected: this.speech.engine === 'http-tts:' + String(engine.id),
+          actionEnabled: !this.busy,
+          onChoose: (): void => { if (this.accepts()) this.chooseEngine('http-tts:' + String(engine.id)); },
+        });
       }, (engine: ReaderHttpTtsConfig): string => String(engine.id));
-      this.choice('管理在线 TTS', false, (): void => this.setEditor('manage'));
+      ReaderTtsChoiceButton({
+        scheme: this.appScheme, label: '管理在线 TTS', selected: false, actionEnabled: !this.busy,
+        onChoose: (): void => { if (this.accepts()) this.setEditor('manage'); },
+      });
     } else if (this.field === 'language') {
       ForEach(this.languages(), (language: string): void => {
-        this.choice(readerTtsLanguageLabel(language), this.speech.language === language, (): void => this.chooseLanguage(language));
+        ReaderTtsChoiceButton({
+          scheme: this.appScheme, label: readerTtsLanguageLabel(language),
+          selected: this.speech.language === language, actionEnabled: !this.busy,
+          onChoose: (): void => { if (this.accepts()) this.chooseLanguage(language); },
+        });
       }, (language: string): string => language);
     } else if (this.field === 'voice') {
       ForEach(this.speech.voiceOptions, (voice: ReaderTtsVoiceOption): void => {
-        this.voiceRow(voice, this.speech.language === voice.language && this.speech.person === voice.person);
+        ReaderTtsVoiceRow({
+          scheme: this.appScheme,
+          label: voice.label,
+          selected: this.speech.language === voice.language && this.speech.person === voice.person,
+          previewing: this.preview === readerTtsVoiceId(voice),
+          actionEnabled: !this.busy,
+          onChoose: (): void => { if (this.accepts()) this.applyVoice(voice); },
+          onAudition: (): void => this.audition(voice),
+        });
       }, (voice: ReaderTtsVoiceOption): string => readerTtsVoiceId(voice));
     } else if (this.field === 'session') {
-      this.choice('语音播放', !this.speech.allowMixing, (): void => {
-        this.dispatch({ kind: 'ttsAllowMixingChange', enabled: false });
-        this.closeEditor();
+      ReaderTtsChoiceButton({
+        scheme: this.appScheme, label: '语音播放', selected: !this.speech.allowMixing, actionEnabled: !this.busy,
+        onChoose: (): void => {
+          if (!this.accepts()) return;
+          this.dispatch({ kind: 'ttsAllowMixingChange', enabled: false });
+          this.closeEditor();
+        },
       });
-      this.choice('混音播放', this.speech.allowMixing, (): void => {
-        this.dispatch({ kind: 'ttsAllowMixingChange', enabled: true });
-        this.closeEditor();
+      ReaderTtsChoiceButton({
+        scheme: this.appScheme, label: '混音播放', selected: this.speech.allowMixing, actionEnabled: !this.busy,
+        onChoose: (): void => {
+          if (!this.accepts()) return;
+          this.dispatch({ kind: 'ttsAllowMixingChange', enabled: true });
+          this.closeEditor();
+        },
       });
     } else if (this.field === 'failure') {
-      this.choice('停止并提示', this.speech.failurePolicy === 'stop', (): void => {
-        this.dispatch({ kind: 'ttsFailurePolicyChange', policy: 'stop' });
-        this.closeEditor();
+      ReaderTtsChoiceButton({
+        scheme: this.appScheme, label: '停止并提示', selected: this.speech.failurePolicy === 'stop', actionEnabled: !this.busy,
+        onChoose: (): void => {
+          if (!this.accepts()) return;
+          this.dispatch({ kind: 'ttsFailurePolicyChange', policy: 'stop' });
+          this.closeEditor();
+        },
       });
-      this.choice('跳过不可用内容', this.speech.failurePolicy === 'skip', (): void => {
-        this.dispatch({ kind: 'ttsFailurePolicyChange', policy: 'skip' });
-        this.closeEditor();
+      ReaderTtsChoiceButton({
+        scheme: this.appScheme, label: '跳过不可用内容', selected: this.speech.failurePolicy === 'skip', actionEnabled: !this.busy,
+        onChoose: (): void => {
+          if (!this.accepts()) return;
+          this.dispatch({ kind: 'ttsFailurePolicyChange', policy: 'skip' });
+          this.closeEditor();
+        },
       });
     }
     if ((this.field === 'voice' || this.field === 'language') && this.speech.voiceOptions.length === 0) {
@@ -727,7 +840,10 @@ export struct ReaderControlTtsContent {
           .onClick((): void => { if (this.accepts()) this.format = 'wav'; });
       }.width('100%');
       if (this.draftId >= 0 && this.apiKey.length === 0) {
-        this.choice('清除已保存的 API 密钥', this.clearKey, (): void => { this.clearKey = !this.clearKey; });
+        ReaderTtsChoiceButton({
+          scheme: this.appScheme, label: '清除已保存的 API 密钥', selected: this.clearKey,
+          actionEnabled: !this.busy, onChoose: (): void => { if (this.accepts()) this.clearKey = !this.clearKey; },
+        });
       }
       Row({ space: 8 }) {
         if (this.draftId >= 0) {
@@ -770,7 +886,8 @@ export struct ReaderControlTtsContent {
         Column({ space: 8 }) {
           if (this.field === 'manage') this.manager();
           else this.choices();
-        }.width('100%');
+        }.width('100%')
+          .id(this.field === 'manage' ? 'reader-tts-manager-content' : 'reader-tts-choice-content');
       }.width('100%').constraintSize({ maxHeight: Math.max(180, height - 140) }).scrollBar(BarState.Off);
     }.id(this.surfaceId()).width(Math.max(1, Math.min(width - 24, 460))).padding(14).borderRadius(16)
       .backgroundColor(readerAppColor('TOK_PAPER', this.appScheme)).hitTestBehavior(HitTestMode.Default);

@@ -3,10 +3,10 @@ import type { JsonObject } from '@reader/core-harmony';
 import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { BookshelfFlowGateway } from '../../../app/services/BookshelfFlowService';
-import { LocalBookImportGateway } from '../../../app/services/LocalBookImportService';
-import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
-import { SourceGateway } from '../../../app/services/SourceService';
+import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowGateway';
+import { LocalBookImportGateway } from '../../bookshelf/application/LocalBookImportGateway';
+import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
+import { SourceGateway } from '../../source/application/SourceGateway';
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../../common/BookshelfSourceNameProjection';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { localBookRematerializeFailureMessage } from '../../../common/LocalBookImportContracts';
@@ -77,7 +77,7 @@ import {
   RemoteReadingSourceError,
   verdictForFailureKind,
   type RemoteContentVerdict,
-} from './RemoteContentAdmission';
+} from '../../../common/reading/RemoteContentAdmission';
 import {
   mergeReadingDownloadStates,
   preparedRemoteChapterMatches,

@@ -26,7 +26,7 @@ const shim = new Map([
     static async prepareUserChange() {}
     static observedSystemScheme() { return 'day'; }
   }`],
-  ['../../../app/services/LocalRecoveryService', 'export class LocalRecoveryClient {}'],
+  ['../../bookshelf/application/LocalRecoveryGateway', 'export class LocalRecoveryGateway {} export class LocalRecoveryClient extends LocalRecoveryGateway {}'],
   ['../../../platform/network/HttpExecuteCodec', 'export function buildResponse(r) { return r; }'],
   ['../../../platform/network/HttpExecuteHost', `export class HttpExecuteHost {
     static instance = {

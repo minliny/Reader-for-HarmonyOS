@@ -23,7 +23,7 @@ import {
   isBookshelfRemovalMethod,
   BookshelfManagementGateway,
 } from './BookshelfManagementIntentStore';
-import { SourceGateway } from '../../../app/services/SourceService';
+import { SourceGateway } from '../../source/application/SourceGateway';
 import {
   bookshelfSourceDisplayName,
   bookshelfSourceNameNeedsLookup,
@@ -177,7 +177,9 @@ export class BookshelfFlowGateway {
         for (const source of registered) {
           if (readableBookshelfSourceName(source.sourceId, source.name)) names.set(source.sourceId, source.name);
         }
-      } catch (_) { /* Persisted source names survive registry read failure. */ }
+      } catch (error) {
+        hilog.warn(0x5244, 'Reader', 'Bookshelf source lookup failed: %{private}s', errorMessageOf(error));
+      }
     }
     if (!current()) return books;
     return books.map((book: ShelfBook): ShelfBook => {
@@ -209,7 +211,9 @@ export class BookshelfFlowGateway {
         await this.owner.requestBook('local_book.content.metrics', { bookId: book.bookId },
           { shouldCancel: (): boolean => !current() }, 'background');
         changed = true;
-      } catch (_) { /* A damaged item cannot prevent other books from being repaired. */ }
+      } catch (error) {
+        hilog.warn(0x5244, 'Reader', 'Bookshelf book repair skipped damaged item: %{private}s', errorMessageOf(error));
+      }
     }
     return changed && current();
   }
@@ -686,7 +690,10 @@ export class BookshelfOperationOwner {
       if (cold || continuation !== undefined || s.action === 'remove') {
         let exact: BookshelfManagementMutationState;
         try { exact = await flow.recoverRemoval(current, continuation); }
-        catch (_) { exact = this.ledger.snapshot(); }
+        catch (error) {
+          hilog.warn(0x5244, 'Reader', 'Bookshelf deletion ledger reconcile fell back: %{private}s', errorMessageOf(error));
+          exact = this.ledger.snapshot();
+        }
         if (!current()) return undefined;
         s.removalMutation = exact;
         if (isBookshelfRemovalMethod(exact.method) && exact.operationId !== undefined) {

@@ -42,6 +42,7 @@ export struct ReaderStandardPage {
   @Prop initialScrollY: number = 0;
   @State private headerScrolled: boolean = false;
   @State private geometry: ReaderPageGeometry = new ReaderPageGeometry();
+  @Provide('readerStandardPageStartInset') contentStartInset: number = 0;
   @State private measurementKey: number = 0;
   @State private footerMeasurementKey: number = 0;
   private headerInputs: string = '';
@@ -52,6 +53,7 @@ export struct ReaderStandardPage {
   private viewportOriginX: number = 0;
   private mounted: boolean = false;
   onViewportChange: (width: number, height: number) => void = (_width: number, _height: number): void => {};
+  onContentStartInsetChange: (startInset: number) => void = (_startInset: number): void => {};
   onNativeListScrollStart: () => void = (): void => {};
   scroller: Scroller = new Scroller();
   editingHost: ReaderEditingVisibility | undefined = undefined;
@@ -165,6 +167,11 @@ export struct ReaderStandardPage {
     input.contentMaxWidth = readerStandardPageSpec(this.variant).maxWidth;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     this.geometry = resolveReaderPageGeometry(input);
+    const nextStartInset = this.geometry.content.startInset;
+    if (Math.abs(nextStartInset - this.contentStartInset) > 0.1) {
+      this.contentStartInset = nextStartInset;
+      this.onContentStartInsetChange(nextStartInset);
+    }
   }
 
   private frameStyle(): ReaderFrameStyle {

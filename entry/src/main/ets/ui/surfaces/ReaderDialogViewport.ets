@@ -8,17 +8,33 @@ import { readerBeginTransition, readerTransitionsEnabled } from '../foundation/R
  * The same viewport becomes scrollable when the keyboard or text size makes a dialog taller. */
 @Component
 export struct ReaderDialogViewport {
-  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
-  @Prop edgeGapY: number = 12;
+  @StorageProp('readerWindowMetricsRevision') @Watch('refreshViewport') private metricsRevision: number = 0;
+  @Prop @Watch('refreshViewport') edgeGapY: number = 12;
   @Prop nativeId: string = '';
   @Prop transitionSubject: string = 'dialog';
-  @Prop host: ReaderRectVp | undefined = undefined;
+  @Prop @Watch('refreshViewport') host: ReaderRectVp | undefined = undefined;
+  @Provide('readerDialogViewportWidth') viewportWidthVp: number = 0;
+  @Provide('readerDialogViewportHeight') viewportHeightVp: number = 0;
   scroller: Scroller = new Scroller();
+  onViewportChange: (widthVp: number, heightVp: number) => void = (_widthVp: number, _heightVp: number): void => {};
   onScrollAppeared: () => void = (): void => {};
   onScrollDisappeared: () => void = (): void => {};
   onScrollChanged: () => void = (): void => {};
   @BuilderParam content: (widthVp: number, heightVp: number) => void = this.emptyContent;
   private readonly transitionId: number = readerTransitionsEnabled() ? newReaderLayoutModalId() : 0;
+
+  aboutToAppear(): void {
+    this.refreshViewport();
+  }
+
+  private refreshViewport(): void {
+    const next = this.viewport();
+    if (Math.abs(next.width - this.viewportWidthVp) > 0.1 || Math.abs(next.height - this.viewportHeightVp) > 0.1) {
+      this.viewportWidthVp = next.width;
+      this.viewportHeightVp = next.height;
+      this.onViewportChange(next.width, next.height);
+    }
+  }
 
   private transitionContentId(): string | undefined {
     return this.transitionId > 0 ? `reader-transition-dialog:${this.transitionId}` : undefined;
@@ -39,13 +55,13 @@ export struct ReaderDialogViewport {
   @Builder private emptyContent(_widthVp: number, _heightVp: number) {}
 
   build() {
-    if (this.viewport().width > 0 && this.viewport().height > 0) {
+    if (this.viewportWidthVp > 0 && this.viewportHeightVp > 0) {
       Scroll(this.scroller) {
         Column() {
-          this.content(this.viewport().width, this.viewport().height);
-        }.id(this.transitionContentId()).width('100%').constraintSize({ minHeight: this.viewport().height })
+          this.content(this.viewportWidthVp, this.viewportHeightVp);
+        }.id(this.transitionContentId()).width('100%').constraintSize({ minHeight: this.viewportHeightVp })
           .justifyContent(FlexAlign.Center).hitTestBehavior(HitTestMode.Transparent);
-      }.id(this.nativeId).width(this.viewport().width).height(this.viewport().height)
+      }.id(this.nativeId).width(this.viewportWidthVp).height(this.viewportHeightVp)
         .position({ x: this.viewport().left - (this.host?.left ?? 0), y: this.viewport().top - (this.host?.top ?? 0) })
         .clip(true).scrollBar(BarState.Auto).hitTestBehavior(HitTestMode.Transparent)
         .onAppear((): void => { this.observeMount(); this.onScrollAppeared(); })

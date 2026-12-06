@@ -183,3 +183,40 @@ test('auditor fails collapsed zero/1vp known footer, tracks namespaced overlays 
   assert.equal(emptyAudit.checks.length, 0);
   assert.equal(emptyAudit.status, 'UNSUPPORTED');
 });
+
+test('auditor handles readerControlQuick home vs quick secondary vs full panel accurately', () => {
+  const realQuickHome = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Stack', 'reader-control-motion-dock', [12.3, 460.3, 353.7, 790.3], [
+      node('Row', 'reader-control-island-grabber', [165.1, 471.4, 201.1, 475.4]),
+      node('Column', 'reader-control-chapter-progress-card', [25.4, 574.3, 292.9, 682.3], [
+        node('Row', 'reader-control-chapter-bookmark-lane', [26.3, 611.1, 292.0, 645.1]),
+      ]),
+      node('Button', 'reader-control-entry-autoPage', [31.1, 705.4, 104.0, 769.4]),
+    ]),
+  ]);
+  const homeAudit = auditDumpLayout(realQuickHome, { source: 'quick-home.json' });
+  assert.equal(homeAudit.screen, 'readerControlQuick');
+  assert.equal(homeAudit.status, 'PASS');
+  assert.deepEqual(homeAudit.violations, []);
+
+  const quickSecondary = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Stack', 'reader-control-motion-dock', [12.3, 460.3, 353.7, 790.3], [
+      node('Row', 'reader-control-island-grabber', [165.1, 471.4, 201.1, 475.4]),
+      node('Stack', 'reader-control-quick-content-surface', [25.4, 486.3, 292.9, 684.3], []),
+      node('Button', 'reader-control-entry-autoPage', [31.1, 705.4, 104.0, 769.4]),
+    ]),
+  ]);
+  const secondaryAudit = auditDumpLayout(quickSecondary, { source: 'quick-secondary.json' });
+  assert.equal(secondaryAudit.screen, 'readerControlQuick');
+  assert.equal(secondaryAudit.status, 'PASS');
+  assert.deepEqual(secondaryAudit.violations, []);
+
+  const fullPanel = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Stack', 'reader-control-motion-dock', [12.3, 40.0, 353.7, 790.3], [
+      node('Stack', 'reader-control-full-content-surface', [25.4, 80.0, 340.0, 684.3], []),
+    ]),
+  ]);
+  const fullAudit = auditDumpLayout(fullPanel, { source: 'full-panel.json' });
+  assert.equal(fullAudit.screen, 'unknown');
+  assert.equal(fullAudit.coverage, 'structural-only');
+});

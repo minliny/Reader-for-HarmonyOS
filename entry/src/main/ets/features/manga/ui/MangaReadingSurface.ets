@@ -1,11 +1,13 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
-import type { ReaderExitRequest } from '../../../app/composition/ReadingEntryPresentationBridge';
-import { ReaderDirectoryNavigationSurface } from '../../../app/composition/ReaderDirectoryNavigationSurfaceBridge';
-import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../../app/services/ReadingDirectoryRecovery';
+import type { ReaderExitRequest } from '../../reading/presentation/ReadingEntryPresentation';
+import { ReaderDirectoryNavigationSurface } from '../../reading/ui/ReaderDirectoryNavigationSurface';
+import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
 import { ReaderWindowCoordinator, ReaderWindowChromeStyle, ReaderWindowPolicy } from '../../../app/ReaderWindowCoordinator';
-import type { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/services/ReaderSettingsService';
-import { RemoteReadingSessionClient, type RemoteReadingBookSeed, type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
-import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
+import { RemoteReadingFlowGateway as RemoteReadingSessionClient } from '../../reading/application/ReadingSessionGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -655,7 +657,11 @@ export struct MangaReadingSurface {
         Button('下一页').enabled(this.ordinal(this.revision) + 1 < this.count(this.revision))
           .onClick((): void => { void this.turn(1); });
       }.width('100%');
-      Row() {
+      Flex({
+        wrap: FlexWrap.Wrap,
+        alignItems: ItemAlign.Center,
+        space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
+      }) {
         Button('目录').onClick((): void => { void this.act((): void => this.toggleDirectory()); });
         Button(this.horizontal ? '横向翻页' : '纵向翻页').onClick((): void => {
           void this.act(async (): Promise<void> => {
@@ -739,9 +745,15 @@ export struct MangaReadingSurface {
 
   @Builder private catalog() {
     Column({ space: 8 }) {
-      Row() {
+      Row({ space: 6 }) {
         Button('关闭').onClick((): void => this.toggleDirectory());
         Search({ value: this.query, placeholder: '搜索章节' }).layoutWeight(1).onChange((value: string): void => { this.query = value; });
+      }.width('100%');
+      Flex({
+        wrap: FlexWrap.Wrap,
+        alignItems: ItemAlign.Center,
+        space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
+      }) {
         Button(this.ascending ? '正序' : '倒序').onClick((): void => { this.ascending = !this.ascending; });
         Button('当前章').onClick((): void => { this.query = ''; this.locate++; });
         if (this.downloadEnabled) this.downloadPopup();
@@ -764,7 +776,9 @@ export struct MangaReadingSurface {
   build() {
     Stack({ alignContent: Alignment.Top }) {
       if (this.geometry(this.revision) !== undefined) {
-        this.viewport(this.viewportEpoch);
+        ForEach([this.viewportEpoch], (epoch: number): void => {
+          this.viewport(epoch);
+        }, (epoch: number): string => String(epoch));
       } else {
         ReaderPageState({ loading: this.opening || this.error.length === 0 && this.tileError(this.ordinal(this.revision), 0, this.revision).length === 0,
           message: this.opening ? '正在打开漫画' :

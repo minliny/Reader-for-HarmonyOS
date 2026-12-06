@@ -127,8 +127,8 @@ const hooks = registerHooks({
 
 const { ReadingProgressJournal } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingProgressJournal.ts');
-const { MangaSourceSwitchIntents } =
-  await import('../../entry/src/main/ets/app/services/MangaSourceSwitchIntents.ts');
+const { MangaSwitchOperations: MangaSourceSwitchIntents } =
+  await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
 const { BookRequestNotDispatchedError } = await import('../../entry/src/main/ets/app/BookRequestScheduler.ts');
 const { registerRuntimeRequestPort } = await import('../../entry/src/main/ets/app/ReaderRuntimePort.ts');
 const { ReadingOfflineGateway } =

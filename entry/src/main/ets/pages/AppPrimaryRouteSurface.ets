@@ -1,7 +1,7 @@
 import type { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import type { ReaderNavigation, ReaderRoute } from '../app/navigation/ReaderNavigation';
 import type { ReaderLibraryAcquisitionBinding } from '../app/composition/ReaderLibraryAcquisitionBinding';
-import type { ReaderLibraryHeaderActions, ReaderLibraryJourney } from '../app/composition/ReaderLibraryJourney';
+import type { ReaderLibraryJourney } from '../app/composition/ReaderLibraryJourney';
 import {
   BookshelfScene,
   type BookshelfScenePorts,
@@ -14,7 +14,7 @@ import type {
   BookshelfMutationPresentation,
 } from '../features/bookshelf/presentation/BookshelfPresentations';
 import type { ReaderDirectoryJourney } from '../app/composition/ReaderDirectoryJourney';
-import type { LibrarySearchPresentation } from '../features/search/presentation/LibrarySearchPresentation';
+import { LibrarySearchPresentation, type LibrarySearchMode } from '../features/search/presentation/LibrarySearchPresentation';
 import { LibrarySearchResults } from '../features/search/ui/LibrarySearchResults';
 import { ReaderLibrarySearchSurface } from '../features/search/ui/ReaderLibrarySearchSurface';
 import type { SearchHost } from '../features/search/application/SearchHost';
@@ -82,44 +82,78 @@ function resultIdentity(search: LibrarySearchPresentation, mounting: number): st
   return JSON.stringify([search.identity, search.host.viewState.revision, mounting]);
 }
 
-@Builder
-function AppPrimarySearchResults(input: AppPrimaryRouteInput, key: string, owner: ReaderRuntimeOwner | undefined,
-  mounting: number, host: SearchHost) {
-  LibrarySearchResults({
-    presentation: input.presentations.search,
-    coordinator: input.acquisition.coordinator(),
-    publicationRevision: input.presentations.search.publicationRevision,
-    headerBottom: input.presentations.search.headerBottom,
-    isCurrent: (): boolean => {
-      const current = input.actions.current();
-      return resultsAttached(current.route, input.presentations.search, input.navigationOwner) &&
-        key === resultIdentity(input.presentations.search, current.mounting) &&
-        input.libraryJourney.ownsSearchPresentation(owner, mounting, host);
-    },
-    presented: input.scope.route === 'search' && input.scope.foreground && !input.scope.covered,
-    isVisible: (): boolean => {
-      const current = input.actions.current();
-      return current.route === 'search' && current.foreground && !current.covered;
-    },
-    reduceMotion: input.scope.reduceMotion,
-    expandedLayout: input.scope.expanded,
-    onResult: (book: SearchBook, variants: SearchBook[], cover?: string, focusKey?: string): void =>
-      input.libraryJourney.selectResult(book, variants, cover, focusKey),
-    onManageSources: input.actions.manageSourcesFromSearch,
-  });
+@Component
+struct AppPrimarySearchResultsHost {
+  @ObjectLink presentation: LibrarySearchPresentation;
+  @Prop keyId: string = '';
+  @Prop publicationRevision: number = 0;
+  @Prop headerBottom: number = 56;
+  @Prop presented: boolean = false;
+  @Prop reduceMotion: boolean = false;
+  @Prop expandedLayout: boolean = false;
+  owner: ReaderRuntimeOwner | undefined = undefined;
+  mounting: number = 0;
+  host?: SearchHost = undefined;
+  actions?: AppPrimaryActions = undefined;
+  navigationOwner?: ReaderNavigation = undefined;
+  libraryJourney?: ReaderLibraryJourney = undefined;
+  acquisition?: ReaderLibraryAcquisitionBinding = undefined;
+
+  build() {
+    LibrarySearchResults({
+      presentation: this.presentation,
+      coordinator: this.acquisition?.coordinator(),
+      publicationRevision: this.publicationRevision,
+      headerBottom: this.headerBottom,
+      isCurrent: (): boolean => {
+        if (this.actions === undefined || this.navigationOwner === undefined ||
+          this.libraryJourney === undefined || this.host === undefined) return false;
+        const current = this.actions.current();
+        return resultsAttached(current.route, this.presentation, this.navigationOwner) &&
+          this.keyId === resultIdentity(this.presentation, current.mounting) &&
+          this.libraryJourney.ownsSearchPresentation(this.owner, this.mounting, this.host);
+      },
+      presented: this.presented,
+      isVisible: (): boolean => {
+        if (this.actions === undefined) return false;
+        const current = this.actions.current();
+        return current.route === 'search' && current.foreground && !current.covered;
+      },
+      reduceMotion: this.reduceMotion,
+      expandedLayout: this.expandedLayout,
+      onResult: (book: SearchBook, variants: SearchBook[], cover?: string, focusKey?: string): void =>
+        this.libraryJourney?.selectResult(book, variants, cover, focusKey),
+      onManageSources: (): void => this.actions?.manageSourcesFromSearch(),
+    });
+  }
 }
 
 @Builder
 export function AppPrimarySearchResultsSlot(input: AppPrimaryRouteInput) {
   if (resultsAttached(input.scope.route, input.presentations.search, input.navigationOwner)) {
     ForEach([resultIdentity(input.presentations.search, input.scope.mounting)], (key: string): void => {
-      AppPrimarySearchResults(input, key, input.scope.owner, input.scope.mounting, input.presentations.search.host);
+      AppPrimarySearchResultsHost({
+        presentation: input.presentations.search,
+        keyId: key,
+        publicationRevision: input.presentations.search.publicationRevision,
+        headerBottom: input.presentations.search.headerBottom,
+        presented: input.scope.route === 'search' && input.scope.foreground && !input.scope.covered,
+        reduceMotion: input.scope.reduceMotion,
+        expandedLayout: input.scope.expanded,
+        owner: input.scope.owner,
+        mounting: input.scope.mounting,
+        host: input.presentations.search.host,
+        actions: input.actions,
+        navigationOwner: input.navigationOwner,
+        libraryJourney: input.libraryJourney,
+        acquisition: input.acquisition,
+      });
     }, (key: string): string => key);
   }
 }
 
 @Builder
-function AppPrimarySearchHeader(input: AppPrimaryRouteInput, actions: ReaderLibraryHeaderActions) {
+function AppPrimarySearchHeader(input: AppPrimaryRouteInput) {
   ReaderLibrarySearchSurface({
     presentation: input.presentations.search, mode: input.presentations.search.mode, identity: input.presentations.search.identity,
     navigationGeneration: input.scope.navigation, mounting: input.scope.mounting,
@@ -134,14 +168,28 @@ function AppPrimarySearchHeader(input: AppPrimaryRouteInput, actions: ReaderLibr
     headerTopSafeInset: input.headerTopSafeInset ?? -1,
     continueCardRect: input.presentations.search.continueCardRect(input.scope.navigation, input.scope.mounting,
       input.presentations.read.snapshot.continueReading),
-    onHistoryCoverageChanged: actions.onHistoryCoverageChanged,
+    onHistoryCoverageChanged: (suppressed: boolean, identity: number, generation: number, mounting: number): void =>
+      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+        .onHistoryCoverageChanged(suppressed, identity, generation, mounting),
     results: (): void => input.renderSearchResults(input),
-    onOpen: actions.onOpen,
-    onBack: actions.onBack,
-    onInputRequested: actions.onInputRequested,
-    onMore: actions.onMore,
-    onHeaderBottom: actions.onHeaderBottom,
-    onSettled: actions.onSettled,
+    onOpen: (identity: number, generation: number, mounting: number): void =>
+      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+        .onOpen(identity, generation, mounting),
+    onBack: (identity: number, generation: number, mounting: number): void =>
+      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+        .onBack(identity, generation, mounting),
+    onInputRequested: (identity: number, generation: number, mounting: number): void =>
+      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+        .onInputRequested(identity, generation, mounting),
+    onMore: (identity: number, generation: number, mounting: number, moreIdentity: string): void =>
+      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+        .onMore(identity, generation, mounting, moreIdentity),
+    onHeaderBottom: (height: number, identity: number, measurement: number, generation: number, mounting: number): void =>
+      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+        .onHeaderBottom(height, identity, measurement, generation, mounting),
+    onSettled: (mode: LibrarySearchMode, identity: number, generation: number, mounting: number): void =>
+      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+        .onSettled(mode, identity, generation, mounting),
     onQuery: (keyword: string): void => input.libraryJourney.search(keyword),
     onManageSources: input.actions.manageSourcesFromSearch,
     onStop: (): void => {
@@ -178,7 +226,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
         .accessibilityLevel($$.actions.bookshelfAcceptsInput ? 'auto' : 'no-hide-descendants')
         .customProperty('readerLayoutDebugExcluded', $$.scope.route !== 'bookshelf');
     }, (mounting: number): string => mounting.toString());
-    AppPrimarySearchHeader($$, $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host));
+    AppPrimarySearchHeader($$);
   } else if ($$.paint === 'detail') {
     BookshelfDetailScene({
       entry: $$.presentations.entry, detail: $$.presentations.detail,

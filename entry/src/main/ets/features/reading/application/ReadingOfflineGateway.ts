@@ -3,7 +3,7 @@ import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import type { ReadingBookAcquisitionPort } from '../../../common/reading/ReadingFlowTypes';
-import { MangaChapterPreparationCoordinator, MangaSessionClient as MangaSessionGateway } from '../../../app/services/MangaSessionService';
+import { MangaChapterPreparationCoordinator, MangaSessionGateway } from '../../manga/application/MangaSession';
 import type { MangaChapterResult, MangaPreparedEntry } from '../../../common/MangaContracts';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { LocalReadingDownloadState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -19,7 +19,7 @@ import type {
 import type { ReadingSessionChapter, ReadingSessionImage } from './ReadingChapterWindow';
 import { materializeReadingDocument } from './ReadingDocumentWindow';
 import { remoteReadingDirectoryRow } from './RemoteReadingEvidence';
-import { remoteReadingFailureKindOf } from './RemoteContentAdmission';
+import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { readCacheBookStatus, type CacheChapterStatus, type RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import {
   normalizeReadingOfflineMaterializationError,

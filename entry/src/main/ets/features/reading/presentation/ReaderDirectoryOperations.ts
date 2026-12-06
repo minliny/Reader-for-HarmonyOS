@@ -10,7 +10,7 @@ import { readingDirectoryRecovery, EMPTY_READING_DIRECTORY_RECOVERY, type Readin
 import { readingOfflineFailureHint } from './ReadingOfflineFailurePresentation';
 import type { ReadingOfflineBookProgress } from '../application/ReadingOfflineGateway';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
-import { SharedDownloadProjectionRefreshError } from '../../../app/services/SharedDownloadCoordinator';
+import { SharedDownloadProjectionRefreshError } from '../../downloads/application/SharedDownloadCoordinator';
 
 export interface ReaderDirectoryScene {
   readonly owner?: ReadingGatewayRuntime;

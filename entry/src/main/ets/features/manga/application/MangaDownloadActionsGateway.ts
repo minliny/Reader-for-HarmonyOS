@@ -1,5 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { MangaChapterIdentity } from '../../../common/MangaContracts';
 import type { MangaDownloadAction, MangaDownloadChapterState, MangaDownloadChapterStatus,

@@ -4,13 +4,13 @@ import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '..
 import { classifyReaderSource, readerSourceCategoryIsReadable, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
 import type { ReadingGatewayRuntime, ReadingGatewayImage } from './ReadingGatewayRuntime';
 import type { image } from '@kit.ImageKit';
-import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
+import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
 import { acquisitionFailureCategoryConfirmed } from '../../../app/library/BookAcquisitionPresentation';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import { BookRequestScheduler, usesBackgroundSourceCheckLane, type BookRequestExecutor, type BookRequestPriority, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { errorMessageOf, isDomainResolutionFailure } from '../../../common/ErrorMessage';
 import { ReadingPreparationRunner, decodeReadingPreparationIntents, type ReadingPreparationIntent } from '../../../app/ReadingPreparationRunner';
-import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from './RemoteContentAdmission';
+import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from '../../../common/reading/RemoteContentAdmission';
 import { preparedRemoteChapterMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
 import { readingChapterRetainedBytes, type ReadingSessionChapter } from './ReadingChapterWindow';
 import { ReadingSessionGateway } from './ReadingSessionGateway';

@@ -119,16 +119,26 @@ export interface AppWideSettingsRouteInput {
   readonly onBack: () => boolean;
 }
 
+interface AppWideSettingsStackParams {
+  readonly input: AppWideSettingsRouteInput;
+  readonly width: number;
+}
+
+@Builder
+function AppWideSettingsStackInner($$: AppWideSettingsStackParams) {
+  ReaderRouteStackSurface({
+    route: $$.input.lane, surfaceId: 'reader-wide-settings-route-stack',
+    routeMotion: $$.input.foreground ? $$.input.motion : 'none', reduceMotion: $$.input.reduceMotion,
+    viewportWidth: $$.width, backGestureEnabled: $$.input.backGestureEnabled,
+    content: $$.input.routeContent,
+    onBack: $$.input.onBack,
+  }).width('100%').height('100%')
+    .backgroundColor(readerAppColor('app.window.background', $$.input.scheme));
+}
+
 @Builder
 export function AppWideSettingsStackContent(input: AppWideSettingsRouteInput, width: number) {
-  ReaderRouteStackSurface({
-    route: input.lane, surfaceId: 'reader-wide-settings-route-stack',
-    routeMotion: input.foreground ? input.motion : 'none', reduceMotion: input.reduceMotion,
-    viewportWidth: width, backGestureEnabled: input.backGestureEnabled,
-    content: input.routeContent,
-    onBack: input.onBack,
-  }).width('100%').height('100%')
-    .backgroundColor(readerAppColor('app.window.background', input.scheme));
+  AppWideSettingsStackInner({ input, width });
 }
 
 @Builder
@@ -213,16 +223,11 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       onFeedback: $$.actions.downloadFeedback,
     });
   } else if ($$.paint === 'rulesManagement') {
-    SecondaryRulesScene($$, $$.actions.rulesIdentity($$.scope.rulesOpening, $$.scope.mounting));
+    SecondaryRulesScene($$);
   } else if ($$.paint === 'source' || $$.paint === 'sourceTools') {
     // Advancing the navigation generation retires business actions before the
     // route changes. Preserve the covered lane's viewport until a real return.
-    ForEach([$$.paint === 'sourceTools' ? $$.scope.sourceToolsOpening : $$.scope.sourceOpening],
-      (generation: number): void => {
-        SecondarySourceScene($$, generation, $$.scope.owner, $$.paint === 'sourceTools',
-          $$.actions.sourceIdentity(generation, $$.scope.mounting, $$.paint === 'sourceTools' ? 'sourceTools' : 'source'));
-      }, (generation: number): string =>
-        $$.actions.sourceIdentity(generation, $$.scope.mounting, $$.paint === 'sourceTools' ? 'sourceTools' : 'source'));
+    SecondarySourceScene($$);
   } else if (isReaderProductSurfaceEnabled('sync') && $$.paint === 'sync') {
     SyncSurface({
       presentation: $$.presentations.sync,
@@ -260,65 +265,78 @@ function SecondarySettingsScene($$: AppSecondaryRouteInput) {
 }
 
 @Builder
-function SecondaryRulesScene(input: AppSecondaryRouteInput, identity: string) {
+function SecondaryRulesScene($$: AppSecondaryRouteInput) {
   RulesManagementSurface({
-    presentation: input.presentations.rules, identity,
-    inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
-    embeddedWide: input.embeddedWide,
-    headerTopSafeInset: input.headerTopSafeInset,
+    presentation: $$.presentations.rules,
+    identity: $$.actions.rulesIdentity($$.scope.rulesOpening, $$.scope.mounting),
+    inputEnabled: $$.scope.foreground && !$$.scope.covered && $$.presentations.json.opening === undefined,
+    embeddedWide: $$.embeddedWide,
+    headerTopSafeInset: $$.headerTopSafeInset,
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string,
       blocksSettingsSwitch?: () => boolean): void => {
-      const current = input.actions.current();
-      input.actions.registerTemporaryBack('rulesManagement', current.generation, current.owner, handler,
+      const current = $$.actions.current();
+      $$.actions.registerTemporaryBack('rulesManagement', current.generation, current.owner, handler,
         bridgeIdentity, blocksSettingsSwitch);
     },
-    onBack: input.actions.returnFromRules,
+    onBack: $$.actions.returnFromRules,
     onImport: (): void => {
-      const scope = input.actions.current();
-      const activeIdentity = input.actions.rulesIdentity(scope.rulesOpening, scope.mounting);
-      input.presentations.json.openRuleBundle(input.presentations.rules, activeIdentity,
-        rulesManagementImportFocus(activeIdentity, input.embeddedWide));
+      const scope = $$.actions.current();
+      const activeIdentity = $$.actions.rulesIdentity(scope.rulesOpening, scope.mounting);
+      $$.presentations.json.openRuleBundle($$.presentations.rules, activeIdentity,
+        rulesManagementImportFocus(activeIdentity, $$.embeddedWide));
     },
-  }).enabled(input.presentations.json.opening === undefined)
-    .accessibilityLevel(input.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
+  }).enabled($$.presentations.json.opening === undefined)
+    .accessibilityLevel($$.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants');
 }
 
 @Builder
-function SecondarySourceScene(input: AppSecondaryRouteInput, generation: number, owner: ReaderRuntimeOwner | undefined,
-  showingTools: boolean, identity: string) {
-  SourceJourneySurface({
-    presentation: input.presentations.source, identity, showingTools,
-    expandedLayout: input.scope.expandedLayout, embeddedWide: input.embeddedWide,
-    headerTopSafeInset: input.headerTopSafeInset,
-    reduceMotion: input.scope.reduceMotion,
-    inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
-    isInputAllowed: (): boolean => {
-      const current = input.actions.current();
-      return current.foreground && !current.covered && input.presentations.json.opening === undefined;
-    },
-    onBack: (): void => { input.actions.navigateBack(); },
-    captureImportSearchAction: input.actions.captureSourceSearch,
-    onBackPreviewBlocked: (blocked: boolean): void => {
-      if (!showingTools && generation === input.actions.current().sourceOpening &&
-        (!blocked || input.presentations.source.isManagementCurrent(identity))) input.actions.setSourceBackBlocked(blocked);
-    },
-    onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string): void => {
-      input.actions.registerTemporaryBack('source', generation, owner, handler, bridgeIdentity);
-    },
-    onToolsTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string): void => {
-      input.actions.registerTemporaryBack('sourceTools', generation, owner, handler, bridgeIdentity);
-    },
-    onShowDeleteAlert: input.actions.confirmSourceDelete,
-  })
-    .hitTestBehavior(input.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
-    .accessibilityLevel(input.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants')
-    .onAreaChange((_old: Area, area: Area): void => {
-      if (!showingTools && input.embeddedWide && input.presentations.source.isManagementCurrent(identity)) {
-        const width = readerPageAreaLength(area.width);
-        const height = readerPageAreaLength(area.height);
-        if (width > 0 && height > 0) input.actions.sourceBounds({
-          left: readerPageAreaLength(area.globalPosition.x), top: readerPageAreaLength(area.globalPosition.y), width, height,
+function SecondarySourceScene(input: AppSecondaryRouteInput) {
+  ForEach([input.paint === 'sourceTools' ? input.scope.sourceToolsOpening : input.scope.sourceOpening],
+    (generation: number): void => {
+      SourceJourneySurface({
+        presentation: input.presentations.source,
+        identity: input.actions.sourceIdentity(generation, input.scope.mounting,
+          input.paint === 'sourceTools' ? 'sourceTools' : 'source'),
+        showingTools: input.paint === 'sourceTools',
+        expandedLayout: input.scope.expandedLayout, embeddedWide: input.embeddedWide,
+        headerTopSafeInset: input.headerTopSafeInset,
+        reduceMotion: input.scope.reduceMotion,
+        inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
+        isInputAllowed: (): boolean => {
+          const current = input.actions.current();
+          return current.foreground && !current.covered && input.presentations.json.opening === undefined;
+        },
+        onBack: (): void => { input.actions.navigateBack(); },
+        captureImportSearchAction: input.actions.captureSourceSearch,
+        onBackPreviewBlocked: (blocked: boolean): void => {
+          const showingTools = input.paint === 'sourceTools';
+          const identity = input.actions.sourceIdentity(generation, input.scope.mounting,
+            showingTools ? 'sourceTools' : 'source');
+          if (!showingTools && generation === input.actions.current().sourceOpening &&
+            (!blocked || input.presentations.source.isManagementCurrent(identity))) input.actions.setSourceBackBlocked(blocked);
+        },
+        onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string): void => {
+          input.actions.registerTemporaryBack('source', generation, input.scope.owner, handler, bridgeIdentity);
+        },
+        onToolsTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string): void => {
+          input.actions.registerTemporaryBack('sourceTools', generation, input.scope.owner, handler, bridgeIdentity);
+        },
+        onShowDeleteAlert: input.actions.confirmSourceDelete,
+      })
+        .hitTestBehavior(input.presentations.json.opening === undefined ? HitTestMode.Default : HitTestMode.None)
+        .accessibilityLevel(input.presentations.json.opening === undefined ? 'auto' : 'no-hide-descendants')
+        .onAreaChange((_old: Area, area: Area): void => {
+          const showingTools = input.paint === 'sourceTools';
+          const identity = input.actions.sourceIdentity(generation, input.scope.mounting,
+            showingTools ? 'sourceTools' : 'source');
+          if (!showingTools && input.embeddedWide && input.presentations.source.isManagementCurrent(identity)) {
+            const width = readerPageAreaLength(area.width);
+            const height = readerPageAreaLength(area.height);
+            if (width > 0 && height > 0) input.actions.sourceBounds({
+              left: readerPageAreaLength(area.globalPosition.x), top: readerPageAreaLength(area.globalPosition.y), width, height,
+            });
+          }
         });
-      }
-    });
+    }, (generation: number): string =>
+      input.actions.sourceIdentity(generation, input.scope.mounting, input.paint === 'sourceTools' ? 'sourceTools' : 'source'));
 }

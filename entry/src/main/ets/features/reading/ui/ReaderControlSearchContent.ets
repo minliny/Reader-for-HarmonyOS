@@ -29,6 +29,41 @@ function searchStatusText(state: ReaderQuickSearchState, onlineBook: boolean): s
 }
 
 @Component
+struct ReaderControlSearchResultRow {
+  @StorageProp('readerAppScheme') private appScheme: string = 'day';
+  @Prop row: ReadingContentSearchResult;
+  @Prop index: number = 0;
+  @Prop scope: number = 0;
+  @Prop actionable: boolean = true;
+  onSelect: (row: ReadingContentSearchResult, index: number, scope: number) => void =
+    (_row: ReadingContentSearchResult, _index: number, _scope: number): void => {};
+
+  private snippet(): ReaderSearchSnippetParts {
+    return splitReaderSearchSnippet(this.row.snippet, this.row.snippetStart, this.row.chapterOffset, this.row.matchLength);
+  }
+
+  build() {
+    ListItem() {
+      Button({ type: ButtonType.Normal, stateEffect: true }) {
+        Column({ space: 4 }) {
+          Text(searchResultTitle(this.row)).fontSize(15).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+          Text() {
+            Span(this.snippet().prefix).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
+            Span(this.snippet().match).fontWeight(FontWeight.Bold).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+            Span(this.snippet().suffix).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
+          }.fontSize(13).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      }.id(`reader-control-search-result:${this.scope}:${this.index}`).width('100%').height(SEARCH_ROW_HEIGHT)
+        .backgroundColor(Color.Transparent).padding({ left: 8, right: 8 })
+        .accessibilityText(`${searchResultTitle(this.row)}，搜索结果`).enabled(this.actionable)
+        .onClick((): void => this.onSelect(this.row, this.index, this.scope))
+    }
+  }
+}
+
+@Component
 export struct ReaderControlSearchContent {
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @Prop motionProgress: number = 0;
@@ -187,31 +222,6 @@ export struct ReaderControlSearchContent {
     this.onSelectResult(current, scope, index);
   }
 
-  private snippet(row: ReadingContentSearchResult): ReaderSearchSnippetParts {
-    return splitReaderSearchSnippet(row.snippet, row.snippetStart, row.chapterOffset, row.matchLength);
-  }
-
-  @Builder
-  private Result(row: ReadingContentSearchResult, index: number, scope: number) {
-    ListItem() {
-      Button({ type: ButtonType.Normal, stateEffect: true }) {
-        Column({ space: 4 }) {
-          Text(searchResultTitle(row)).fontSize(15).fontWeight(FontWeight.Medium)
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-          Text() {
-            Span(this.snippet(row).prefix).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
-            Span(this.snippet(row).match).fontWeight(FontWeight.Bold).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-            Span(this.snippet(row).suffix).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
-          }.fontSize(13).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
-        }.width('100%').alignItems(HorizontalAlign.Start)
-      }.id(`reader-control-search-result:${scope}:${index}`).width('100%').height(SEARCH_ROW_HEIGHT)
-        .backgroundColor(Color.Transparent).padding({ left: 8, right: 8 })
-        .accessibilityText(`${searchResultTitle(row)}，搜索结果`).enabled(this.actionable())
-        .onClick((): void => this.select(row, index, scope))
-    }
-  }
-
   @Builder
   private SearchBar() {
     Row({ space: 6 }) {
@@ -249,7 +259,14 @@ export struct ReaderControlSearchContent {
       if (this.results() !== undefined) {
         List({ scroller: this.scroller, initialIndex: Math.floor(this.searchPublication.resultScrollAnchor(this.visit, this.resultScope)) }) {
           LazyForEach(this.source, (row: ReadingContentSearchResult, index: number): void => {
-            this.Result(row, index, this.resultScope)
+            ReaderControlSearchResultRow({
+              row,
+              index,
+              scope: this.resultScope,
+              actionable: this.actionable(),
+              onSelect: (item: ReadingContentSearchResult, itemIndex: number, itemScope: number): void =>
+                this.select(item, itemIndex, itemScope),
+            })
           }, (row: ReadingContentSearchResult): string => `${this.resultScope}:${readerContentSearchResultKey(row)}`)
         }.width('100%').layoutWeight(1).cachedCount(5).maintainVisibleContentPosition(true)
           .onAppear((): void => { this.listMounted = true; })

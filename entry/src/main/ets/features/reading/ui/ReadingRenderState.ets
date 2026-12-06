@@ -19,6 +19,7 @@ import type { ReaderBookmarkRibbonFrame } from '../presentation/ReaderBookmarkPr
 import { ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
+import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import {
   createReaderControlSessionState, type ReaderControlLaunchSource,
   type ReaderControlSessionState, type ReaderControlTemporaryInputKind,
@@ -144,6 +145,8 @@ export class ReadingOverlayState {
 export class ReadingSessionState {
   @Track phase: ReadingPhase = 'loading';
   @Track autoPageRevision: number = 0;
+  @Track autoPageStatus: ReaderAutoPageStatus = 'stopped';
+  @Track autoPageRemainingSeconds: number = 0;
   @Track ttsState: ReaderTtsState = createReaderTtsState(false);
   @Track ttsTimerMode: ReaderTtsTimerMode = 'duration';
   @Track ttsTimerMinutes: number = READER_TTS_TIMER_DEFAULT_MINUTES;
@@ -183,6 +186,7 @@ export class ReadingPublishedSessionFacts {
   activeRequestedAnchor: number = 0;
   preparationGeneration: number = 0;
   continuousRenderContent: boolean = false;
+  screenLocked: boolean = false;
 
   requireCurrentPage(): PhysicalReadingPage {
     if (this.currentPage === undefined) {

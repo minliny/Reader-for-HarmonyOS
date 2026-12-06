@@ -1,4 +1,4 @@
-import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
+import type { RemoteReadingFailureKind } from '../../../common/reading/RemoteContentAdmission';
 import { READING_CATALOG_SOURCE_SWITCH_PENDING, type RemoteReadingTocDiagnostic } from '../../../common/reading/RemoteReadingContract.ts';
 
 /** Public copy only. The owning operation retains the original diagnostic. */

@@ -4,7 +4,7 @@ import type { BusinessError } from '@ohos.base';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type {
   ReadingImageDiskCache, ReadingImageStorageSnapshot, ReadingImageStorageFacts, ReadingTextStorageChapter,
   ReadingImageCleanupFile, ReadingStorageLimits, SharedDownloadStoragePolicy,

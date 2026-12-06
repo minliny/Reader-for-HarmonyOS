@@ -10,7 +10,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
-import { MangaDirectoryEntryRow } from '../../../app/composition/MangaDirectoryEntryRowBridge';
+import { MangaDirectoryEntryRow } from '../../../ui/patterns/MangaDirectoryEntryRow';
 import { mangaDirectoryContextEntries } from '../../../ui/patterns/MangaDirectoryState';
 import { mangaDirectoryEntryRows, type MangaDirectoryLayoutRow } from '../../../ui/patterns/MangaDirectoryLayout';
 import { mangaDirectoryPresentation, mangaDirectoryVisibleEntries, type MangaDirectoryRowPresentation } from '../../../common/MangaDirectoryPresentation';

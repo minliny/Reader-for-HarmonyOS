@@ -50,8 +50,8 @@ const hooks = registerHooks({
     if (specifier.endsWith('/HttpExecuteCodec') || specifier.endsWith('/HttpExecuteCodec.ts')) {
       return { url: 'data:text/javascript,export function buildResponse() { return {}; }', shortCircuit: true };
     }
-    if (specifier.endsWith('/LocalRecoveryService') || specifier.endsWith('/LocalRecoveryService.ts')) {
-      return { url: 'data:text/javascript,export class LocalRecoveryClient {}', shortCircuit: true };
+    if (specifier.endsWith('/LocalRecoveryGateway') || specifier.endsWith('/LocalRecoveryGateway.ts')) {
+      return { url: 'data:text/javascript,export class LocalRecoveryGateway {} export class LocalRecoveryClient extends LocalRecoveryGateway {}', shortCircuit: true };
     }
     if (specifier.endsWith('/SyncLibraryBackupCoordinator') || specifier.endsWith('/SyncLibraryBackupCoordinator.ts')) {
       return {

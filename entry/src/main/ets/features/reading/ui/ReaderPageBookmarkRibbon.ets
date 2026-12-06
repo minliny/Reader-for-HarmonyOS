@@ -1,3 +1,4 @@
+import { PathShape, RectShape } from '@ohos.arkui.shape';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   READER_BOOKMARK_GLYPH_HEIGHT_VP,
@@ -68,6 +69,29 @@ export struct ReaderPageBookmarkRibbon {
     return Math.min(READER_BOOKMARK_RIBBON_LATCH_ADD_SCALE, Math.max(this.stretchY, this.latchScaleY));
   }
 
+  private vpToPx(): number {
+    try {
+      const px = this.getUIContext().vp2px(1);
+      return Number.isFinite(px) && px > 0 ? px : 1;
+    } catch (_error) {
+      return 1;
+    }
+  }
+
+  private fillClipShape(): RectShape {
+    const height = Math.max(0, Math.min(READER_BOOKMARK_RIBBON_HEIGHT, this.fillHeight));
+    return new RectShape().width(`${READER_BOOKMARK_RIBBON_WIDTH}vp`).height(`${height}vp`);
+  }
+
+  private topClipShape(): PathShape | undefined {
+    if (this.offsetY >= 0) return undefined;
+    const unit = this.vpToPx();
+    const top = Math.max(0, -this.offsetY) * unit;
+    const bottom = Math.max(top, Math.min(READER_BOOKMARK_RIBBON_HEIGHT, READER_BOOKMARK_RIBBON_HEIGHT - this.offsetY) * unit);
+    const width = READER_BOOKMARK_RIBBON_WIDTH * unit;
+    return new PathShape().commands(`M 0 ${top} H ${width} V ${bottom} H 0 Z`);
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Stack({ alignContent: Alignment.TopStart }) {
@@ -77,13 +101,16 @@ export struct ReaderPageBookmarkRibbon {
           ReaderPageBookmarkGlyph({ color: this.ink(), heightVp: READER_BOOKMARK_RIBBON_HEIGHT, filled: true })
             .position({ x: 0, y: 0 });
         }
-        .width(READER_BOOKMARK_RIBBON_WIDTH).height(this.fillHeight).clip(true)
+        .width(READER_BOOKMARK_RIBBON_WIDTH).height(READER_BOOKMARK_RIBBON_HEIGHT)
+        .clipShape(this.fillClipShape())
+        .opacity(this.fillHeight > 0.01 ? 1 : 0)
         .position({ x: 0, y: 0 });
       }
       .width(READER_BOOKMARK_RIBBON_WIDTH).height(READER_BOOKMARK_RIBBON_HEIGHT)
+      .clipShape(this.topClipShape())
       .translate({ y: this.offsetY }).opacity(this.alpha);
     }
-    .width(READER_BOOKMARK_RIBBON_WIDTH).height(READER_BOOKMARK_RIBBON_HEIGHT).clip(true)
+    .width(READER_BOOKMARK_RIBBON_WIDTH).height(READER_BOOKMARK_RIBBON_HEIGHT)
     .position({ x: this.x, y: this.paperTop })
     .scale({ x: 1, y: this.effectiveScaleY(), centerX: '50%', centerY: 0 })
     .accessibilityText('本页已添加书签').accessibilityLevel(this.bookmarked ? 'yes' : 'no')

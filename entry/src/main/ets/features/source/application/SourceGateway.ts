@@ -4,7 +4,7 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { RulesMutationOwner, type RulesMutationSnapshot, type RuleSubscriptionStep } from '../../../app/services/RulesManagementService';
+import { RulesMutationOwner, type RulesMutationSnapshot, type RuleSubscriptionStep } from '../../settings/application/RulesManagementGateway';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import type {
   BookSource, SourceCheckOutcome, SourceDebugOutcome, SourceDefinitionSnapshot, SourceDeleteOutcome,

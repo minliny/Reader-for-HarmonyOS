@@ -53,9 +53,92 @@ import { DiscoverBookDataSource, type DiscoverBookRowEntry } from './DiscoverBoo
 
 
 @Component
+struct DiscoverBookRowCard {
+  @Prop entry: DiscoverBookRowEntry;
+  @Prop scheme: string = 'day';
+  @Prop generation: number = 0;
+  onCoverError: (url: string, generation: number) => void = (_url: string, _generation: number): void => {};
+  onOpen: (book: DiscoverBook) => void = (_book: DiscoverBook): void => {};
+
+  build() {
+    Row({ space: TOK_SPACE_SM }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.entry.coverUrl.length > 0) {
+          Image(this.entry.coverUrl)
+            .width(52)
+            .height(74)
+            .objectFit(ImageFit.Cover)
+            .borderRadius(4)
+            .onError((): void => this.onCoverError(this.entry.coverUrl, this.generation));
+        } else {
+          NoCoverCover({ coverWidth: 52, coverHeight: 74, glyph: this.entry.book.name,
+            kindLabel: readerSourceCategoryLabel(this.entry.book.category), cornerRadius: 4 });
+        }
+      }
+      .width(52)
+      .height(74)
+      .backgroundColor(readerAppColor(
+        this.entry.coverUrl.length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
+        this.scheme,
+      ))
+      .borderRadius(4)
+      .clip(true)
+
+      Column({ space: TOK_SPACE_ROW_BLOCK }) {
+        Text(this.entry.book.name)
+          .width('100%')
+          .fontFamily(TYPE_DISCOVER_RANK_TITLE.fontFamily)
+          .fontWeight(TYPE_DISCOVER_RANK_TITLE.fontWeight)
+          .fontSize(TYPE_DISCOVER_RANK_TITLE.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_DISCOVER_RANK_TITLE.lineHeightFp, TYPE_DISCOVER_RANK_TITLE.fontSizeFp))
+          .fontColor(readerAppColor('TOK_INK', this.scheme))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis });
+        if (this.entry.book.author !== '') {
+          Text(this.entry.book.author)
+            .width('100%')
+            .fontFamily(TYPE_DISCOVER_AUTHOR.fontFamily)
+            .fontWeight(TYPE_DISCOVER_AUTHOR.fontWeight)
+            .fontSize(TYPE_DISCOVER_AUTHOR.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_DISCOVER_AUTHOR.lineHeightFp, TYPE_DISCOVER_AUTHOR.fontSizeFp))
+            .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
+        }
+        if (this.entry.book.intro !== '') {
+          Text(this.entry.book.intro)
+            .width('100%')
+            .fontFamily(TYPE_DISCOVER_INTRO.fontFamily)
+            .fontWeight(TYPE_DISCOVER_INTRO.fontWeight)
+            .fontSize(TYPE_DISCOVER_INTRO.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_DISCOVER_INTRO.lineHeightFp, TYPE_DISCOVER_INTRO.fontSizeFp))
+            .fontColor(readerAppColor('app.text.summary', this.scheme))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis });
+        }
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start);
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 98 })
+    .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: TOK_SPACE_SM, bottom: TOK_SPACE_SM })
+    .alignItems(VerticalAlign.Top)
+    .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+    .border({
+      width: { left: TOK_BORDER_W, right: TOK_BORDER_W, top: TOK_BORDER_W },
+      color: readerAppColor('TOK_LINE_STRONG', this.scheme),
+    })
+    .borderRadius({ topLeft: this.entry.isFirst ? 8 : 0, topRight: this.entry.isFirst ? 8 : 0 })
+    .clip(this.entry.isFirst)
+    .onClick((): void => this.onOpen(this.entry.book));
+  }
+}
+
+@Component
 export struct DiscoverPage {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
-  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerAppScheme') @Watch('reloadBookDataSource') private appThemeScheme: string = 'day';
 
   @StorageProp('readerWindowMetricsRevision') @Watch('onGeometryInputsChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerMainViewportRevision') private mainViewportRevision: number = 0;
@@ -195,8 +278,20 @@ export struct DiscoverPage {
         }
       } else {
         LazyForEach(this.bookDataSource, (entry: DiscoverBookRowEntry): void => {
-          ListItem() { this.resultRowResolved(entry); }
-        }, (entry: DiscoverBookRowEntry): string => entry.renderKey);
+          ListItem() {
+            DiscoverBookRowCard({
+              entry,
+              scheme: this.appThemeScheme,
+              generation: this.presentation.operation?.generation ?? 0,
+              onCoverError: (url: string, generation: number): void => this.handleCoverError(url, generation),
+              onOpen: (book: DiscoverBook): void => {
+                if (!this.mounted) return;
+                const current = this.lookupCurrentBook(book);
+                if (current !== undefined) this.onOpenBook(current);
+              },
+            });
+          }
+        }, (entry: DiscoverBookRowEntry): string => `${this.appThemeScheme}:${entry.renderKey}`);
         ListItem() {
           Column() { this.paginationRow(); }
             .width('100%')
@@ -456,97 +551,26 @@ export struct DiscoverPage {
     return this.cachedBookByKey.get(`${snapshot.sourceId}\u0000${snapshot.bookId}`);
   }
 
-  private coverErrorHandler(url: string, generation: number): () => void {
-    return (): void => {
-      if (!this.mounted || generation !== (this.presentation.operation?.generation ?? 0) ||
-        !this.presentation.books.some((book: DiscoverBook): boolean => book.coverUrl.trim() === url)) return;
-      BookCoverFailureCache.recordFailure(url);
-      if (this.failedCoverGeneration !== generation) {
-        this.failedCoverGeneration = generation;
-        this.failedCoverUrls = BookCoverFailureCache.snapshotUrls();
-      }
-      const next = rememberBookCoverFailure(this.failedCoverUrls, url);
-      if (next !== this.failedCoverUrls) this.failedCoverUrls = next;
-    };
+  private reloadBookDataSource(): void {
+    if (!this.mounted) return;
+    const rows: DiscoverBookRowEntry[] = [];
+    const count = this.bookDataSource.totalCount();
+    for (let index = 0; index < count; index += 1) {
+      rows.push(this.bookDataSource.getData(index));
+    }
+    this.bookDataSource.replaceRows(rows);
   }
 
-  @Builder
-  private resultRowResolved(entry: DiscoverBookRowEntry) {
-    Row({ space: TOK_SPACE_SM }) {
-      Stack({ alignContent: Alignment.Center }) {
-        if (entry.coverUrl.length > 0) {
-          Image(entry.coverUrl)
-            .width(52)
-            .height(74)
-            .objectFit(ImageFit.Cover)
-            .borderRadius(4)
-            .onError(this.coverErrorHandler(entry.coverUrl, this.presentation.operation?.generation ?? 0));
-        } else {
-          NoCoverCover({ coverWidth: 52, coverHeight: 74, glyph: entry.book.name,
-            kindLabel: readerSourceCategoryLabel(entry.book.category), cornerRadius: 4 });
-        }
-      }
-      .width(52)
-      .height(74)
-      .backgroundColor(readerAppColor(
-        entry.coverUrl.length > 0 ? 'app.cover.placeholder' : 'TOK_META_BG',
-        this.appThemeScheme,
-      ))
-      .borderRadius(4)
-      .clip(true)
-
-      Column({ space: TOK_SPACE_ROW_BLOCK }) {
-        Text(entry.book.name)
-          .width('100%')
-          .fontFamily(TYPE_DISCOVER_RANK_TITLE.fontFamily)
-          .fontWeight(TYPE_DISCOVER_RANK_TITLE.fontWeight)
-          .fontSize(TYPE_DISCOVER_RANK_TITLE.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_DISCOVER_RANK_TITLE.lineHeightFp, TYPE_DISCOVER_RANK_TITLE.fontSizeFp))
-          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis });
-        if (entry.book.author !== '') {
-          Text(entry.book.author)
-            .width('100%')
-            .fontFamily(TYPE_DISCOVER_AUTHOR.fontFamily)
-            .fontWeight(TYPE_DISCOVER_AUTHOR.fontWeight)
-            .fontSize(TYPE_DISCOVER_AUTHOR.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_DISCOVER_AUTHOR.lineHeightFp, TYPE_DISCOVER_AUTHOR.fontSizeFp))
-            .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis });
-        }
-        if (entry.book.intro !== '') {
-          Text(entry.book.intro)
-            .width('100%')
-            .fontFamily(TYPE_DISCOVER_INTRO.fontFamily)
-            .fontWeight(TYPE_DISCOVER_INTRO.fontWeight)
-            .fontSize(TYPE_DISCOVER_INTRO.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_DISCOVER_INTRO.lineHeightFp, TYPE_DISCOVER_INTRO.fontSizeFp))
-            .fontColor(readerAppColor('app.text.summary', this.appThemeScheme))
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis });
-        }
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start);
+  private handleCoverError(url: string, generation: number): void {
+    if (!this.mounted || generation !== (this.presentation.operation?.generation ?? 0) ||
+      !this.presentation.books.some((book: DiscoverBook): boolean => book.coverUrl.trim() === url)) return;
+    BookCoverFailureCache.recordFailure(url);
+    if (this.failedCoverGeneration !== generation) {
+      this.failedCoverGeneration = generation;
+      this.failedCoverUrls = BookCoverFailureCache.snapshotUrls();
     }
-    .width('100%')
-    .constraintSize({ minHeight: 98 })
-    .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: TOK_SPACE_SM, bottom: TOK_SPACE_SM })
-    .alignItems(VerticalAlign.Top)
-    .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
-    .border({
-      width: { left: TOK_BORDER_W, right: TOK_BORDER_W, top: TOK_BORDER_W },
-      color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme),
-    })
-    .borderRadius({ topLeft: entry.isFirst ? 8 : 0, topRight: entry.isFirst ? 8 : 0 })
-    .clip(entry.isFirst)
-    .onClick((): void => {
-      if (!this.mounted) return;
-      const current = this.lookupCurrentBook(entry.book);
-      if (current !== undefined) this.onOpenBook(current);
-    });
+    const next = rememberBookCoverFailure(this.failedCoverUrls, url);
+    if (next !== this.failedCoverUrls) this.failedCoverUrls = next;
   }
 
   private onMainTab(key: string): void {

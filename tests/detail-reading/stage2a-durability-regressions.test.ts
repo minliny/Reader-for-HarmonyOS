@@ -132,8 +132,8 @@ const { RulesMutationOwner } =
   await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
 const { SharedDownloadStorageGateway } =
   await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
-const { MangaSourceSwitchIntents } =
-  await import('../../entry/src/main/ets/app/services/MangaSourceSwitchIntents.ts');
+const { MangaSwitchOperations: MangaSourceSwitchIntents } =
+  await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
 const { BookRequestNotDispatchedError } = await import('@ohos.util').then(async () =>
   await import('../../entry/src/main/ets/app/BookRequestScheduler.ts'));
 const { ReaderCoreRequestError } = await import('@reader/core-harmony');

@@ -246,27 +246,32 @@ export struct ReaderLibrarySearchSurface {
         layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
           ? { role: 'key-control', id: 'library-search-back' } as LayoutInvariantTag : undefined,
         onAction: (): void => this.onBack(this.identity, this.navigationGeneration, this.mounting) });
-      ForEach([this.scopeKey], (key: string): void => {
-        ReaderSearchField({
-          variant: 'bookPanel', mode: 'submit',
-          text: this.draft, placeholder: '搜索书名或作者', colorScheme: this.scheme,
-          clearable: true, bookPanelFrameId: 'reader-bookshelf-search-field',
-          focusOnAppear: this.mode === 'input' && this.animateOnAppear, bookKeyboardOnFocus: this.mode === 'input',
-          submitEnabled: this.mode === 'input' && this.draft.trim().length > 0, expandedLayout: this.expandedLayout,
-          editingCurrent: (): boolean => this.eligible() && key === this.scopeKey,
-          onTextChange: (value: string): void => this.updateDraft(value),
-          onSubmit: (): void => this.submit(this.draft, 'ime'),
-          onBookClear: (): void => this.clear(),
-          onFocusChanged: (focused: boolean): void => {
-            if (focused && this.mode === 'results' && this.eligible()) {
-              this.onInputRequested(this.identity, this.navigationGeneration, this.mounting);
-            }
-          },
-          observeBookEditor: this.editorObserver(),
-        }).layoutWeight(1).onClick((): void => {
-          if (this.mode === 'results' && this.eligible()) this.onInputRequested(this.identity, this.navigationGeneration, this.mounting);
-        });
-      }, (key: string): string => key);
+      Row() {
+        ForEach([this.scopeKey], (key: string): void => {
+          ReaderSearchField({
+            variant: 'bookPanel', mode: 'submit',
+            text: this.draft, placeholder: '搜索书名或作者', colorScheme: this.scheme,
+            clearable: true, bookPanelFrameId: 'reader-bookshelf-search-field',
+            focusOnAppear: this.mode === 'input' && this.animateOnAppear, bookKeyboardOnFocus: this.mode === 'input',
+            submitEnabled: this.mode === 'input' && this.draft.trim().length > 0, expandedLayout: this.expandedLayout,
+            editingCurrent: (): boolean => this.eligible() && key === this.scopeKey,
+            onTextChange: (value: string): void => this.updateDraft(value),
+            onSubmit: (): void => this.submit(this.draft, 'ime'),
+            onBookClear: (): void => this.clear(),
+            onFocusChanged: (focused: boolean): void => {
+              if (focused && this.mode === 'results' && this.eligible()) {
+                this.onInputRequested(this.identity, this.navigationGeneration, this.mounting);
+              }
+            },
+            observeBookEditor: this.editorObserver(),
+          }).onClick((): void => {
+            if (this.mode === 'results' && this.eligible()) this.onInputRequested(this.identity, this.navigationGeneration, this.mounting);
+          });
+        }, (key: string): string => key);
+      }
+        .layoutWeight(1)
+        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+          ? { role: 'header-content', id: 'library-search-field' } as LayoutInvariantTag : undefined);
       ReaderButton({ specId: 'search-primary', label: this.mode === 'results' && this.searchRunning ? '停止' : '搜索',
         focusId: 'reader-bookshelf-search-submit', primary: true,
         actionEnabled: this.interactive && this.draft.trim().length > 0,
@@ -319,6 +324,12 @@ export struct ReaderLibrarySearchSurface {
     }.width('100%').layoutWeight(1).id('reader-search-history-viewport');
   }
 
+  @Builder
+  private headerBar() {
+    if (this.mode === 'idle') this.libraryBar();
+    else this.searchBar();
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.mode === 'results') this.results();
@@ -327,10 +338,7 @@ export struct ReaderLibrarySearchSurface {
           style: new ReaderHeaderFrameStyle(true, '', 0, '', '', 1, 1, this.topInset()),
           measurementKey: this.measurement,
           onHeightChange: (height: number, key: number): void => this.measure(height, key),
-          content: (): void => {
-            if (this.mode === 'idle') this.libraryBar();
-            else this.searchBar();
-          },
+          content: (): void => { this.headerBar(); },
         }).backgroundColor(this.mode !== 'idle' || this.headerScrolled ? readerAppColor('app.search.panelSurface', this.scheme) : Color.Transparent)
           .backgroundEffect((this.mode !== 'idle' || this.headerScrolled) && isReaderRealtimeBlurEnabled(this.appearance) ?
             readerFrostedBarMaterial(this.scheme) : undefined);

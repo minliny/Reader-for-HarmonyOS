@@ -1,4 +1,5 @@
-import { LocalRecoveryClient, type LocalRecoveryOutcome } from '../../../app/services/LocalRecoveryService';
+import { LengthMetrics } from '@kit.ArkUI';
+import { LocalRecoveryGateway as LocalRecoveryClient, type LocalRecoveryOutcome } from '../application/LocalRecoveryGateway';
 import { isLocalRecoveryDialogReady, type LocalRecoveryDialogKind } from '../../../common/LocalRecoveryFormat';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -40,6 +41,130 @@ const MESSAGES: ReadonlyMap<string, string> = new Map<string, string>([
   ['tooLarge', '备份超过恢复包大小限制。'],
   ['failed', '备份或恢复操作未完成，请重试。'],
 ]);
+
+interface LocalRecoveryDialogWidth {
+  width: number;
+}
+
+@Component
+struct LocalRecoveryCredentialField {
+  @Prop repeated: boolean = false;
+  @Prop dialog: LocalRecoveryDialogKind | undefined = undefined;
+  @Prop scheme: string = 'day';
+  @Prop value: string = '';
+  @Prop isEditable: boolean = false;
+  editingHost?: ReaderEditingVisibility = undefined;
+  onTextChange: (value: string) => void = (_value: string): void => {};
+
+  build() {
+    ReaderFormField({
+      editingHost: this.editingHost,
+      scheme: this.scheme,
+      specId: 'sync-credential',
+      password: true,
+      text: this.value,
+      isEditable: this.isEditable,
+      placeholder: this.repeated ? '再次输入恢复包口令' : this.dialog === 'export' ? '口令（选填，留空不加密）' : '恢复包口令',
+      fieldAccessibilityLabel: this.repeated ? '再次输入恢复包口令' : '恢复包口令',
+      onTextChange: this.onTextChange,
+    });
+  }
+}
+
+@Component
+struct LocalRecoveryActionButton {
+  @Prop label: string = '';
+  @Prop scheme: string = 'day';
+  @Prop primary: boolean = false;
+  @Prop actionEnabled: boolean = false;
+  onAction: () => void = (): void => {};
+
+  build() {
+    ReaderButton({
+      label: this.label,
+      scheme: this.scheme,
+      primary: this.primary,
+      actionEnabled: this.actionEnabled,
+      onAction: this.onAction,
+    });
+  }
+}
+
+@Component
+struct LocalRecoveryConfirmationHost {
+  @Prop scheme: string = 'day';
+  @Prop dialog: LocalRecoveryDialogKind;
+  @Prop generation: number = 0;
+  @Prop navigationGeneration: number = 0;
+  @Prop dialogVisible: boolean = false;
+  @Prop password: string = '';
+  @Prop repeat: string = '';
+  @Prop needsPassword: boolean = false;
+  @Prop canConfirm: boolean = false;
+  @Prop isEditable: boolean = false;
+  editingHost?: ReaderEditingVisibility = undefined;
+  isCurrent: (generation: number) => boolean = (_generation: number): boolean => false;
+  onPasswordChange: (value: string, generation: number) => void = (_value: string, _generation: number): void => {};
+  onRepeatChange: (value: string, generation: number) => void = (_value: string, _generation: number): void => {};
+  onDismiss: (approved: boolean, generation: number) => void = (_approved: boolean, _generation: number): void => {};
+
+  @Builder
+  private dialogBody() {
+    if (this.dialog === 'export' || this.dialog === 'unlock') {
+      LocalRecoveryCredentialField({
+        repeated: false,
+        dialog: this.dialog,
+        scheme: this.scheme,
+        value: this.password,
+        isEditable: this.isEditable,
+        editingHost: this.editingHost,
+        onTextChange: (value: string): void => this.onPasswordChange(value, this.generation),
+      });
+    }
+    if (this.dialog === 'export' && this.password !== '') {
+      LocalRecoveryCredentialField({
+        repeated: true,
+        dialog: this.dialog,
+        scheme: this.scheme,
+        value: this.repeat,
+        isEditable: this.isEditable,
+        editingHost: this.editingHost,
+        onTextChange: (value: string): void => this.onRepeatChange(value, this.generation),
+      });
+    }
+    if (confirmationText(this.dialog).message !== '') {
+      Text(confirmationText(this.dialog).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
+    }
+  }
+
+  @Builder
+  private dialogSurface($$: LocalRecoveryDialogWidth) {
+    ReaderDialogSurface({
+      specId: 'json-import',
+      containerWidthVp: $$.width,
+      title: confirmationText(this.dialog).title,
+      actions: [
+        new DialogActionView('cancel', '取消', 'default', true, true),
+        new DialogActionView('confirm', confirmationText(this.dialog).action, 'primary', this.canConfirm),
+      ],
+      onAction: (action: string): void => this.onDismiss(action === 'confirm', this.generation),
+      body: (): void => { this.dialogBody(); },
+    });
+  }
+
+  build() {
+    ReaderDialogHost({
+      scheme: this.scheme,
+      overlayChromeToken: 'local-recovery:' + String(this.generation),
+      overlayChromeOwner: 'local-recovery',
+      overlayChromeRouteGeneration: this.navigationGeneration,
+      overlayChromeMountId: String(this.generation),
+      overlayChromeAccepts: (): boolean => this.isCurrent(this.generation) && this.dialogVisible,
+      onDismiss: (): void => this.onDismiss(false, this.generation),
+      content: (width: number, _height: number): void => { this.dialogSurface({ width }); },
+    });
+  }
+}
 
 @Component
 export struct LocalRecoveryPanel {
@@ -203,72 +328,101 @@ export struct LocalRecoveryPanel {
     this.feedback.show(() => this.getUIContext(), { message }, (): boolean => current() && this.foreground);
   }
 
-  @Builder private credential(repeated: boolean, generation: number) {
-    ReaderFormField({ editingHost: this.editingHost, scheme: this.scheme, specId: 'sync-credential', password: true,
-      text: repeated ? this.repeat : this.password, isEditable: this.input(generation),
-      placeholder: repeated ? '再次输入恢复包口令' : this.dialog === 'export' ? '口令（选填，留空不加密）' : '恢复包口令',
-      fieldAccessibilityLabel: repeated ? '再次输入恢复包口令' : '恢复包口令',
-      onTextChange: (value: string): void => {
-        if (this.input(generation)) {
-          if (repeated) this.repeat = value;
-          else this.password = value;
-        }
-      } });
-  }
-
-  @Builder private button(label: string, generation: number, action: Action, primary: boolean = false) {
-    ReaderButton({ label, scheme: this.scheme, primary, actionEnabled: this.input(generation) &&
-      (action !== 'resume' && action !== 'rollback' || !this.needsPassword || this.password !== ''),
-      onAction: (): void => this.request(action, generation) });
-  }
-
-  @Builder private actions(generation: number) {
+  @Builder private actions() {
     if (this.preview || this.pending !== undefined) {
-      ReaderRecoveryNotice({ view: { visible: true, canRetry: false, generation,
+      ReaderRecoveryNotice({ view: { visible: true, canRetry: false, generation: this.generation,
         message: this.preview ? '恢复包校验完成' : this.pending === 'system' ? '系统迁移将在下次启动继续。' :
           this.pending === 'restore' ? '本地恢复未完成。' : '本地回退未完成。' } });
     }
-    if (!this.preview && this.pending !== undefined && this.pending !== 'system' && this.needsPassword)
-      this.credential(false, generation);
-    Row({ space: TOK_SPACE_SM }) {
-      if (this.preview) {
-        ReaderButton({ label: '取消', scheme: this.scheme, actionEnabled: this.input(generation),
-          onAction: (): void => { if (this.input(generation)) this.clearPreview(); } });
-        this.button('恢复…', generation, 'apply', true);
-      } else if (this.pending === 'restore' || this.pending === 'rollback') {
-        this.button(this.pending === 'restore' ? '继续恢复' : '继续回退', generation, 'resume', true);
-        if (this.pending === 'restore') this.button('回退到恢复前', generation, 'rollback');
-      } else {
-        this.button('立即备份', generation, 'export');
-        if (this.pending !== 'system') this.button('恢复备份', generation, 'inspect');
-      }
+    if (!this.preview && this.pending !== undefined && this.pending !== 'system' && this.needsPassword) {
+      LocalRecoveryCredentialField({
+        repeated: false,
+        dialog: this.dialog,
+        scheme: this.scheme,
+        value: this.password,
+        isEditable: this.input(this.generation),
+        editingHost: this.editingHost,
+        onTextChange: (value: string): void => {
+          if (this.input(this.generation)) this.password = value;
+        },
+      });
     }
+    Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(TOK_SPACE_SM), cross: LengthMetrics.vp(TOK_SPACE_SM) } }) {
+      if (this.preview) {
+        ReaderButton({ label: '取消', scheme: this.scheme, actionEnabled: this.input(this.generation),
+          onAction: (): void => { if (this.input(this.generation)) this.clearPreview(); } });
+        LocalRecoveryActionButton({
+          label: '恢复…',
+          scheme: this.scheme,
+          primary: true,
+          actionEnabled: this.input(this.generation),
+          onAction: (): void => this.request('apply', this.generation),
+        });
+      } else if (this.pending === 'restore' || this.pending === 'rollback') {
+        LocalRecoveryActionButton({
+          label: this.pending === 'restore' ? '继续恢复' : '继续回退',
+          scheme: this.scheme,
+          primary: true,
+          actionEnabled: this.input(this.generation) && (!this.needsPassword || this.password !== ''),
+          onAction: (): void => this.request('resume', this.generation),
+        });
+        if (this.pending === 'restore') {
+          LocalRecoveryActionButton({
+            label: '回退到恢复前',
+            scheme: this.scheme,
+            primary: false,
+            actionEnabled: this.input(this.generation) && (!this.needsPassword || this.password !== ''),
+            onAction: (): void => this.request('rollback', this.generation),
+          });
+        }
+      } else {
+        LocalRecoveryActionButton({
+          label: '立即备份',
+          scheme: this.scheme,
+          primary: false,
+          actionEnabled: this.input(this.generation),
+          onAction: (): void => this.request('export', this.generation),
+        });
+        if (this.pending !== 'system') {
+          LocalRecoveryActionButton({
+            label: '恢复备份',
+            scheme: this.scheme,
+            primary: false,
+            actionEnabled: this.input(this.generation),
+            onAction: (): void => this.request('inspect', this.generation),
+          });
+        }
+      }
+    }.width('100%');
   }
 
   @Builder private modal() {
-    if (this.dialog !== undefined) this.confirmation(this.dialog, this.generation);
+    if (this.dialog !== undefined) {
+      LocalRecoveryConfirmationHost({
+        scheme: this.scheme,
+        dialog: this.dialog,
+        generation: this.generation,
+        navigationGeneration: this.navigationGeneration,
+        dialogVisible: this.dialogVisible,
+        password: this.password,
+        repeat: this.repeat,
+        needsPassword: this.needsPassword,
+        canConfirm: this.input(this.generation) &&
+          isLocalRecoveryDialogReady(this.dialog, this.password, this.repeat, this.needsPassword),
+        isEditable: this.input(this.generation),
+        editingHost: this.editingHost,
+        isCurrent: (generation: number): boolean => this.current(generation),
+        onPasswordChange: (value: string, generation: number): void => {
+          if (this.input(generation)) this.password = value;
+        },
+        onRepeatChange: (value: string, generation: number): void => {
+          if (this.input(generation)) this.repeat = value;
+        },
+        onDismiss: (approved: boolean, generation: number): void => this.dismiss(approved, generation),
+      });
+    }
   }
 
-  @Builder private confirmation(dialog: LocalRecoveryDialogKind, generation: number) {
-    ReaderDialogHost({ scheme: this.scheme, overlayChromeToken: 'local-recovery:' + String(generation),
-      overlayChromeOwner: 'local-recovery', overlayChromeRouteGeneration: this.navigationGeneration,
-      overlayChromeMountId: String(generation), overlayChromeAccepts: (): boolean => this.current(generation) && this.dialogVisible,
-      onDismiss: (): void => this.dismiss(false, generation),
-      content: (width: number, _height: number): void => {
-        ReaderDialogSurface({ specId: 'json-import', containerWidthVp: width, title: confirmationText(dialog).title,
-          actions: [new DialogActionView('cancel', '取消', 'default', true, true),
-            new DialogActionView('confirm', confirmationText(dialog).action, 'primary',
-              this.input(generation) && isLocalRecoveryDialogReady(dialog, this.password, this.repeat, this.needsPassword))],
-          onAction: (action: string): void => this.dismiss(action === 'confirm', generation),
-          body: (): void => {
-            if (dialog === 'export' || dialog === 'unlock') this.credential(false, generation);
-            if (dialog === 'export' && this.password !== '') this.credential(true, generation);
-            if (confirmationText(dialog).message !== '') {
-              Text(confirmationText(dialog).message).fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.scheme));
-            }
-          } });
-      } });
-  }
   private cover(generation: number): ContentCoverOptions {
     return { modalTransition: ModalTransition.NONE, backgroundColor: Color.Transparent,
       onWillDismiss: (_action: DismissContentCoverAction): void => this.dismiss(false, generation),
@@ -278,7 +432,7 @@ export struct LocalRecoveryPanel {
   build() {
     Column({ space: TOK_SPACE_SM }) {
       if (this.showHeading) Text('本地备份').fontColor(readerAppColor('TOK_INK', this.scheme));
-      if (this.phase === 'ready') this.actions(this.generation);
+      if (this.phase === 'ready') this.actions();
       else ReaderPageState({ variant: 'inline', padded: false, loading: this.phase === 'loading',
         message: this.phase === 'loading' ? '正在处理本地备份…' : '',
         title: this.phase === 'failed' ? '恢复状态暂时无法读取' : '', actionLabel: this.phase === 'failed' ? '重试' : '',
@@ -287,6 +441,6 @@ export struct LocalRecoveryPanel {
         } });
       Column().width(0).height(0).accessibilityLevel('no')
         .bindContentCover(this.dialogVisible, this.modal, this.cover(this.generation));
-    }.width('100%').alignItems(HorizontalAlign.Start);
+    }.id('reader-local-recovery-panel').width('100%').alignItems(HorizontalAlign.Start);
   }
 }

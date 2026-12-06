@@ -9,6 +9,7 @@ import {
   TOK_SPACE_CONTROL_INLINE,
 } from '../foundation/ReaderTokens';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_ROTATION_ENVELOPE } from '../foundation/ReaderLayoutInvariantSignals';
 import { readerLineHeightFp, TYPE_SELECT_DEFAULT_VALUE } from '../foundation/ReaderTypography';
 
 // The trigger stays in the form row. Its popup is hosted separately so
@@ -92,6 +93,8 @@ export struct ReaderSelect {
       Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
         .width(CHEVRON_W).height(CHEVRON_H).flexShrink(0)
         .rotate({ angle: this.isOpen ? 180 : 0 })
+        .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
+          typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined)
         .animation(this.dropdownAnimation()).accessibilityLevel('no');
     }
     .width('100%').height(this.triggerHeight())

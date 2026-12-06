@@ -53,6 +53,25 @@ export struct ReaderWebDavConfigPage {
 }
 
 @Component
+struct WebDavConfigFieldRow {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop value: string = '';
+  @Prop secret: boolean = false;
+  @Prop isEditable: boolean = true;
+  editingHost: ReaderEditingVisibility | undefined = undefined;
+  onValueChange: (value: string) => void = (_value: string): void => {};
+
+  build() {
+    ReaderFormRow({ label: this.label, contentMinWidth: 156 }) {
+      ReaderFormField({ scheme: this.scheme, specId: 'sync-credential', editingHost: this.editingHost,
+        text: this.value, password: this.secret, fieldAccessibilityLabel: this.label, isEditable: this.isEditable,
+        onTextChange: (text: string): void => { if (this.isEditable) this.onValueChange(text); } });
+    }
+  }
+}
+
+@Component
 export struct WebDavConfigurationForm {
   @Prop @Watch('retire') formActive: boolean = true;
   @Prop inline: boolean = false;
@@ -151,28 +170,29 @@ export struct WebDavConfigurationForm {
     } else this.feedback.show(() => this.getUIContext(), { message }, current);
   }
 
-  @Builder
-  private field(label: string, value: string, secret: boolean, change: (value: string) => void) {
-    ReaderFormRow({ label, contentMinWidth: 156 }) {
-      ReaderFormField({ scheme: this.scheme, specId: 'sync-credential', editingHost: this.editingHost,
-        text: value, password: secret, fieldAccessibilityLabel: label, isEditable: this.ready(),
-        onTextChange: (text: string): void => { if (this.ready()) change(text); } });
-    }
-  }
-
   build() {
     Column() {
       if (this.loading) {
         ReaderPageState({ variant: 'inline', loading: true, padded: true, title: '正在读取安全配置…' });
       } else {
-        this.field('服务器地址', this.url, false, (value: string): void => {
-          if (value.trim() !== this.url.trim()) this.allowInsecureTls = false;
-          this.url = value;
-        });
-        this.field('账号', this.user, false, (value: string): void => { this.user = value; });
-        this.field('密码', this.password, true, (value: string): void => { this.password = value; });
-        this.field('备份密码', this.backupPassword, true, (value: string): void => { this.backupPassword = value; });
-        this.field('备份目录', this.directory, false, (value: string): void => { this.directory = value; });
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '服务器地址', value: this.url, secret: false,
+          isEditable: this.ready(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => {
+            if (value.trim() !== this.url.trim()) this.allowInsecureTls = false;
+            this.url = value;
+          } });
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '账号', value: this.user, secret: false,
+          isEditable: this.ready(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => { this.user = value; } });
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '密码', value: this.password, secret: true,
+          isEditable: this.ready(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => { this.password = value; } });
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '备份密码', value: this.backupPassword, secret: true,
+          isEditable: this.ready(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => { this.backupPassword = value; } });
+        WebDavConfigFieldRow({ scheme: this.scheme, label: '备份目录', value: this.directory, secret: false,
+          isEditable: this.ready(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => { this.directory = value; } });
         ReaderFormRow({ label: '信任自签证书', actionEnabled: this.ready(),
           onLabelAction: (): void => { if (this.ready()) this.allowInsecureTls = !this.allowInsecureTls; } }) {
           ReaderToggle({ value: this.allowInsecureTls, specId: 'standard-toggle', accessibilityLabel: '信任自签证书',

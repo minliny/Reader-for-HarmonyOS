@@ -1,3 +1,4 @@
+import { PathShape } from '@ohos.arkui.shape';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -231,9 +232,9 @@ struct ReaderPageTurnSurface {
     .accessibilityLevel(this.pageVisible ? 'auto' : 'no-hide-descendants')
     .zIndex(this.layerOrder)
     .renderGroup(this.compositorIsolation)
-    // The stage moves its clip origin to the full-width paper edge. Preserve
-    // the existing content coordinates inside that clip.
-    .translate({ x: this.translateX, y: -(this.bookmarkPaperTop ?? 0) })
+    // Keep content coordinates aligned with the stage; bookmark-pull top clipping
+    // is applied via clipShape on the stage without shifting child bounds.
+    .translate({ x: this.translateX })
     .shadow(this.shadowStrength > 0.001 ? {
       radius: COVER_OCCLUSION_RADIUS_VP * this.shadowStrength * readerWindowMetrics().densityPixels,
       color: this.shadowColor(),
@@ -307,8 +308,41 @@ export struct ReaderPageTurnStage {
   private cachedNextPage: ReaderPageTurnRenderPage | undefined = undefined;
   private emptyPage: ReaderPageTurnRenderPage = new ReaderPageTurnRenderPage('', '', 0, '', false, []);
 
+  @State private stageWidth: number = 0;
+  @State private stageHeight: number = 0;
+
   onDynamicHighlights: (identity: string, rects: ReaderDynamicHighlightRect[]) => void =
     (_identity: string, _rects: ReaderDynamicHighlightRect[]): void => {};
+
+  private vpToPx(): number {
+    try {
+      const px = this.getUIContext().vp2px(1);
+      return Number.isFinite(px) && px > 0 ? px : 1;
+    } catch (_error) {
+      return 1;
+    }
+  }
+
+  private bookmarkPullClipShape(): PathShape | undefined {
+    const clipTop = this.bookmarkClipTop();
+    const edgeFactor = this.bookmarkEdgeFactor();
+    if (!this.bookmarkPullActive || (clipTop <= 0 && edgeFactor <= 0)) return undefined;
+    const widthVp = this.stageWidth > 0 ? this.stageWidth : this.viewportWidth;
+    const heightVp = this.stageHeight;
+    if (widthVp <= 0 || heightVp <= 0) return undefined;
+    const unit = this.vpToPx();
+    const w = widthVp * unit;
+    const top = Math.max(0, clipTop) * unit;
+    const h = Math.max(0, heightVp * unit - top);
+    if (h <= 0) return undefined;
+    const r = Math.min(w / 2, h / 2, 14 * edgeFactor * unit);
+    if (r > 0.5) {
+      return new PathShape().commands(
+        `M 0 ${top + r} A ${r} ${r} 0 0 1 ${r} ${top} H ${w - r} A ${r} ${r} 0 0 1 ${w} ${top + r} V ${top + h} H 0 Z`,
+      );
+    }
+    return new PathShape().commands(`M 0 ${top} H ${w} V ${top + h} H 0 Z`);
+  }
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -317,7 +351,7 @@ export struct ReaderPageTurnStage {
       if (this.bookmarkPullActive) {
         Stack()
           .width('100%').height(1)
-          .position({ x: 0, y: 0 })
+          .position({ x: 0, y: this.bookmarkClipTop() })
           .backgroundColor(readerThemeDefinition(this.appearance.activeTheme).scheme === 'day' ?
             '#2E2B241D' : '#33ECE8E0')
           .opacity(this.bookmarkEdgeFactor()).zIndex(2)
@@ -326,12 +360,15 @@ export struct ReaderPageTurnStage {
     }
     .width('100%')
     .height('100%')
-    .translate({ y: this.translateY + this.bookmarkClipTop() })
-    .borderRadius({
-      topLeft: 14 * this.bookmarkEdgeFactor(), topRight: 14 * this.bookmarkEdgeFactor(), bottomLeft: 0, bottomRight: 0,
+    .onAreaChange((_old: Area, area: Area): void => {
+      const width = typeof area.width === 'number' ? area.width : 0;
+      const height = typeof area.height === 'number' ? area.height : 0;
+      if (width > 0 && width !== this.stageWidth) this.stageWidth = width;
+      if (height > 0 && height !== this.stageHeight) this.stageHeight = height;
     })
-    // Keep a counter-translated header inside the outer reading viewport.
-    .clip(this.topInfoMovesWithPage || this.translateY <= 0 || this.bookmarkPullActive);
+    .translate({ y: this.translateY })
+    .clip(false)
+    .clipShape(this.bookmarkPullClipShape());
   }
 
   @Builder

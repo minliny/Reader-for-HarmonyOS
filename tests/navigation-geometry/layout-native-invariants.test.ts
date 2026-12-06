@@ -474,34 +474,35 @@ test('R13 catches cross-zIndex painted veil occlusion and non-dock control occlu
   assert.deepEqual(elevatedOverlayButton.violations, []);
 });
 
-test('ReaderNativeLayoutAudit expectDock uses real ReaderRoute names (source)', () => {
+test('ReaderNativeLayoutAudit expectDock uses real ReaderRoute names and compact settings home', () => {
   const auditPath = fileURLToPath(new URL('../../entry/src/main/ets/app/diagnostics/ReaderNativeLayoutAudit.ets', import.meta.url));
   const source = fs.readFileSync(auditPath, 'utf8');
   assert.equal(source.includes("route === 'sourceManagement'"), false);
-  assert.match(source, /route === 'source'/);
-  assert.match(source, /reader-source-content/);
   assert.equal(source.includes("route === 'rssEntryDetail'"), false);
+  assert.equal(source.includes('sourceManagementVisible'), false);
+  assert.match(source, /settingsHomeVisible/);
+  assert.match(source, /reader-settings-home-group:/);
   assert.match(source, /paintedCover:\s*leaf\s*&&/);
   assert.match(source, /insideSystemTabs\s*===\s*true/);
 });
 
-test('bookshelf toolbar R12 bounds admit compact text controls and zero-opacity system tab placeholders skip R13:native-bounds', () => {
+test('bookshelf toolbar R12 bounds enforce Paper & Pine 2.0 sizes and systemTabPlaceholder skips R13:native-bounds', () => {
   const pass = gate({
     density: [
-      { id: 'reader-bookshelf-filter-toggle', specId: 'bookshelf-filter-toggle', bounds: rect(16, 178, 60, 44), contentBounds: rect(16, 178, 60, 44) },
-      { id: 'reader-bookshelf-view-list', specId: 'bookshelf-view-pill', bounds: rect(86, 184, 120, 32), contentBounds: rect(86, 184, 120, 32) },
-      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(210, 184, 120, 32), contentBounds: rect(210, 184, 120, 32) },
+      { id: 'reader-bookshelf-filter-toggle', specId: 'bookshelf-filter-toggle', bounds: rect(362, 178, 34, 34), contentBounds: rect(362, 178, 34, 34) },
+      { id: 'reader-bookshelf-view-list', specId: 'bookshelf-view-pill', bounds: rect(326, 180, 30, 30), contentBounds: rect(326, 180, 30, 30) },
+      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(296, 180, 30, 30), contentBounds: rect(296, 180, 30, 30) },
     ],
     nodes: [
       leaf('Image', 'tab-icon', rect(60, 80, 24, 24)),
-      leaf('Image', 'Image:134', rect(0, 0, 0, 0), { opacity: 0 }),
+      leaf('Image', 'Image:134', rect(0, 0, 0, 0), { opacity: 1, systemTabPlaceholder: true }),
     ],
   });
   assert.deepEqual(pass.violations, []);
   assert.deepEqual(pass.missing, []);
   assert.equal(pass.nativeAudit?.imageCount, 1);
 
-  const overflow = gate({
+  const oversizedTextButton = gate({
     density: [
       { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(238, 178, 163.86, 32), contentBounds: rect(238, 178, 163.86, 32) },
     ],
@@ -509,15 +510,6 @@ test('bookshelf toolbar R12 bounds admit compact text controls and zero-opacity 
       leaf('Image', 'Image:unmeasured', rect(0, 0, 0, 0), { opacity: 1 }),
     ],
   });
-  assert.equal(overflow.violations.some(issue => issue.rule === 'R12' && issue.nodeId === 'reader-bookshelf-view-cover'), false);
-  const wideOverflow = gate({
-    density: [
-      { id: 'reader-bookshelf-view-cover', specId: 'bookshelf-view-pill', bounds: rect(16, 178, 240, 32), contentBounds: rect(16, 178, 240, 32) },
-    ],
-    nodes: [
-      leaf('Image', 'Image:unmeasured', rect(0, 0, 0, 0), { opacity: 1 }),
-    ],
-  });
-  assert.ok(wideOverflow.violations.some(issue => issue.rule === 'R12' && issue.nodeId === 'reader-bookshelf-view-cover'));
-  assert.ok(wideOverflow.missing.includes('R13:native-bounds:Image:unmeasured'));
+  assert.ok(oversizedTextButton.violations.some(issue => issue.rule === 'R12' && issue.nodeId === 'reader-bookshelf-view-cover'));
+  assert.ok(oversizedTextButton.missing.includes('R13:native-bounds:Image:unmeasured'));
 });

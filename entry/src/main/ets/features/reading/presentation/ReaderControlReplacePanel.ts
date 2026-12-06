@@ -1,6 +1,6 @@
 import type { BookSourceJsonSelection } from '../../../app/ReaderHostRegistry';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
-import type { RulesMutationSnapshot } from '../../../app/services/RulesManagementService';
+import type { RulesMutationSnapshot } from '../../settings/application/RulesManagementGateway';
 import type { ReaderControlReplaceSaveResult } from '../application/ReaderControlReplaceGateway';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';

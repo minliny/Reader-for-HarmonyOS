@@ -14,6 +14,65 @@ export const READER_ISLAND_REFINED_ROW_HEIGHT = 50;
 
 type IslandPlaybackAction = 'previous' | 'toggle' | 'stop' | 'next';
 
+@Component
+struct ReaderIslandPlaybackControlButton {
+  @Prop scheme: string = 'day';
+  @Prop kind: IslandPlaybackAction = 'toggle';
+  @Prop controlId: string = '';
+  @Prop label: string = '';
+  @Prop available: boolean = true;
+  @Prop playing: boolean = false;
+  @Prop idle: boolean = true;
+  @Prop actionEnabled: boolean = true;
+  @Prop reduceMotion: boolean = false;
+  @Prop pressed: boolean = false;
+  onControlTouch: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
+  onAction: () => void = (): void => {};
+
+  private icon(): Resource {
+    const night = this.scheme === 'night';
+    if (this.kind === 'previous') return night ? $r('app.media.reader_tts_make_previous_quick_theme_night') :
+      $r('app.media.reader_tts_make_previous_quick');
+    if (this.kind === 'next') return night ? $r('app.media.reader_tts_make_next_quick_theme_night') :
+      $r('app.media.reader_tts_make_next_quick');
+    if (this.playing) return night ? $r('app.media.reader_c1_pause_theme_night') : $r('app.media.reader_c1_pause');
+    return night ? $r('app.media.reader_c1_play_theme_night') : $r('app.media.reader_c1_play');
+  }
+
+  private controlSize(): number { return this.kind === 'toggle' ? 42 : this.kind === 'stop' ? 28 : 26; }
+
+  private controlOpacity(): number {
+    if (this.kind === 'stop') return this.idle ? 0.55 : 1;
+    return this.available ? 1 : this.kind === 'toggle' ? 0.45 : 0.36;
+  }
+
+  build() {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Stack({ alignContent: Alignment.Center }) {
+        if (this.kind === 'stop') {
+          Row().width(9).height(9).borderRadius(2.5)
+            .backgroundColor(readerAppColor('TOK_READ_CLAY_SQ', this.scheme)).accessibilityLevel('no');
+        } else {
+          Image(this.icon()).width(this.kind === 'toggle' ? 17.5 : 14.5).height(this.kind === 'toggle' ? 17.5 : 14.5)
+            .attributeModifier(readerSvgTint(readerAppColor(this.kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_MUTED', this.scheme)))
+            .accessibilityLevel('no');
+        }
+      }.width(this.controlSize()).height(this.controlSize()).borderRadius(this.controlSize() / 2)
+        .backgroundColor(this.kind === 'stop' ? readerAppColor('TOK_READ_CLAY_DOT', this.scheme) : Color.Transparent)
+        .linearGradient(this.kind === 'toggle' ? { angle: 155, colors: [[readerAppColor('TOK_READ_PLAY_START', this.scheme), 0],
+          [readerAppColor('TOK_READ_PLAY_END', this.scheme), 1]] } : undefined)
+        .border({ width: this.kind === 'toggle' ? 0.5 : 0, color: this.scheme === 'night' ? '#3DFFFFFF' : '#3DFFFDF6' })
+        .shadow(this.kind === 'toggle' ? readerSurfaceElevation('popover', this.scheme) : undefined)
+        .scale(readerPressScale(this.pressed, this.reduceMotion))
+        .opacity(this.controlOpacity() * readerPressOpacity(this.pressed, this.reduceMotion));
+    }.id(this.controlId).width(this.controlSize()).height(this.controlSize()).padding(0).backgroundColor(Color.Transparent)
+      .responseRegion({ x: (this.controlSize() - 44) / 2, y: (this.controlSize() - 44) / 2, width: 44, height: 44 })
+      .enabled(this.actionEnabled && this.available).accessibilityText(this.label)
+      .onTouch(this.onControlTouch)
+      .onClick((): void => { if (this.actionEnabled && this.available) this.onAction(); });
+  }
+}
+
 /**
  * 76vp warm ceramic C1 playback strip shared by AutoPage and TTS quick island views.
  * Preserves exact 76vp height for 380ms capsule launch source measurement.
@@ -63,50 +122,6 @@ export struct ReaderIslandC1PlaybackStrip {
       return night ? 'rc_headphones_theme_night' : 'rc_headphones';
     }
     return night ? 'reader_c1_autopage_theme_night' : 'reader_c1_autopage';
-  }
-
-  private icon(kind: IslandPlaybackAction): Resource {
-    const night = this.scheme === 'night';
-    if (kind === 'previous') return night ? $r('app.media.reader_tts_make_previous_quick_theme_night') :
-      $r('app.media.reader_tts_make_previous_quick');
-    if (kind === 'next') return night ? $r('app.media.reader_tts_make_next_quick_theme_night') :
-      $r('app.media.reader_tts_make_next_quick');
-    if (this.playing) return night ? $r('app.media.reader_c1_pause_theme_night') : $r('app.media.reader_c1_pause');
-    return night ? $r('app.media.reader_c1_play_theme_night') : $r('app.media.reader_c1_play');
-  }
-
-  @Builder
-  private control(kind: IslandPlaybackAction, id: string, label: string, available: boolean, onAction: () => void) {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Stack({ alignContent: Alignment.Center }) {
-        if (kind === 'stop') {
-          Row().width(9).height(9).borderRadius(2.5)
-            .backgroundColor(readerAppColor('TOK_READ_CLAY_SQ', this.scheme)).accessibilityLevel('no');
-        } else {
-          Image(this.icon(kind)).width(kind === 'toggle' ? 17.5 : 14.5).height(kind === 'toggle' ? 17.5 : 14.5)
-            .attributeModifier(readerSvgTint(readerAppColor(kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_MUTED', this.scheme)))
-            .accessibilityLevel('no');
-        }
-      }.width(this.controlSize(kind)).height(this.controlSize(kind)).borderRadius(this.controlSize(kind) / 2)
-        .backgroundColor(kind === 'stop' ? readerAppColor('TOK_READ_CLAY_DOT', this.scheme) : Color.Transparent)
-        .linearGradient(kind === 'toggle' ? { angle: 155, colors: [[readerAppColor('TOK_READ_PLAY_START', this.scheme), 0],
-          [readerAppColor('TOK_READ_PLAY_END', this.scheme), 1]] } : undefined)
-        .border({ width: kind === 'toggle' ? 0.5 : 0, color: this.scheme === 'night' ? '#3DFFFFFF' : '#3DFFFDF6' })
-        .shadow(kind === 'toggle' ? readerSurfaceElevation('popover', this.scheme) : undefined)
-        .scale(readerPressScale(this.pressedKey === kind, this.reduceMotion))
-        .opacity(this.controlOpacity(kind, available) * readerPressOpacity(this.pressedKey === kind, this.reduceMotion));
-    }.id(id).width(this.controlSize(kind)).height(this.controlSize(kind)).padding(0).backgroundColor(Color.Transparent)
-      .responseRegion({ x: (this.controlSize(kind) - 44) / 2, y: (this.controlSize(kind) - 44) / 2, width: 44, height: 44 })
-      .enabled(this.actionEnabled && available).accessibilityText(label)
-      .onTouch((event: TouchEvent): void => this.observeButtonTouch(event, kind, this.actionEnabled && available))
-      .onClick((): void => { if (this.actionEnabled && available) onAction(); });
-  }
-
-  private controlSize(kind: IslandPlaybackAction): number { return kind === 'toggle' ? 42 : kind === 'stop' ? 28 : 26; }
-
-  private controlOpacity(kind: IslandPlaybackAction, available: boolean): number {
-    if (kind === 'stop') return this.idle ? 0.55 : 1;
-    return available ? 1 : kind === 'toggle' ? 0.45 : 0.36;
   }
 
   private observeButtonTouch(event: TouchEvent, key: string, ready: boolean): void {
@@ -190,13 +205,42 @@ export struct ReaderIslandC1PlaybackStrip {
         .alignItems(VerticalAlign.Center);
 
         Row({ space: 4 }) {
-          this.control('previous', this.previousId, this.previousAccessibleLabel || (this.mode === 'tts' ? '上一句' : '上一章'),
-            this.previousAvailable, this.onPrevious);
-          this.control('toggle', this.toggleId, this.toggleAccessibleLabel || (this.playing ? '暂停' : '播放'),
-            this.toggleAvailable, this.onToggle);
-          this.control('stop', this.stopId, this.stopAccessibleLabel, this.stopAvailable, this.onStop);
-          this.control('next', this.nextId, this.nextAccessibleLabel || (this.mode === 'tts' ? '下一句' : '下一章'),
-            this.nextAvailable, this.onNext);
+          ReaderIslandPlaybackControlButton({
+            scheme: this.scheme, kind: 'previous', controlId: this.previousId,
+            label: this.previousAccessibleLabel || (this.mode === 'tts' ? '上一句' : '上一章'),
+            available: this.previousAvailable, playing: this.playing, idle: this.idle,
+            actionEnabled: this.actionEnabled, reduceMotion: this.reduceMotion,
+            pressed: this.pressedKey === 'previous',
+            onControlTouch: (event: TouchEvent): void => this.observeButtonTouch(event, 'previous', this.actionEnabled && this.previousAvailable),
+            onAction: this.onPrevious,
+          });
+          ReaderIslandPlaybackControlButton({
+            scheme: this.scheme, kind: 'toggle', controlId: this.toggleId,
+            label: this.toggleAccessibleLabel || (this.playing ? '暂停' : '播放'),
+            available: this.toggleAvailable, playing: this.playing, idle: this.idle,
+            actionEnabled: this.actionEnabled, reduceMotion: this.reduceMotion,
+            pressed: this.pressedKey === 'toggle',
+            onControlTouch: (event: TouchEvent): void => this.observeButtonTouch(event, 'toggle', this.actionEnabled && this.toggleAvailable),
+            onAction: this.onToggle,
+          });
+          ReaderIslandPlaybackControlButton({
+            scheme: this.scheme, kind: 'stop', controlId: this.stopId,
+            label: this.stopAccessibleLabel,
+            available: this.stopAvailable, playing: this.playing, idle: this.idle,
+            actionEnabled: this.actionEnabled, reduceMotion: this.reduceMotion,
+            pressed: this.pressedKey === 'stop',
+            onControlTouch: (event: TouchEvent): void => this.observeButtonTouch(event, 'stop', this.actionEnabled && this.stopAvailable),
+            onAction: this.onStop,
+          });
+          ReaderIslandPlaybackControlButton({
+            scheme: this.scheme, kind: 'next', controlId: this.nextId,
+            label: this.nextAccessibleLabel || (this.mode === 'tts' ? '下一句' : '下一章'),
+            available: this.nextAvailable, playing: this.playing, idle: this.idle,
+            actionEnabled: this.actionEnabled, reduceMotion: this.reduceMotion,
+            pressed: this.pressedKey === 'next',
+            onControlTouch: (event: TouchEvent): void => this.observeButtonTouch(event, 'next', this.actionEnabled && this.nextAvailable),
+            onAction: this.onNext,
+          });
         }.alignItems(VerticalAlign.Center).flexShrink(0);
       }
       .width('100%')

@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -25,15 +26,19 @@ import type {
 } from '../presentation/SharedDownloadUiContract';
 import { SharedDownloadBookRow } from './SharedDownloadBookRow';
 import { SharedDownloadChapterRow } from './SharedDownloadChapterRow';
-import { SharedDownloadSheetContent } from './SharedDownloadSheetContent';
+import { SharedDownloadActionButton, SharedDownloadSheetContent } from './SharedDownloadSheetContent';
 
 type Sheet = '' | 'filter' | 'storage' | 'actions' | 'range' | 'delete' | 'cleanup';
+
+interface DownloadDialogSize {
+  width: number;
+}
 
 @Component
 export struct SharedDownloadScene {
   @ObjectLink @Watch('capturePaint') presentation: SharedDownloadPresentation;
   @Prop @Watch('capturePaint') active: boolean = true;
-  @Prop covered: boolean = false;
+  @Prop @Watch('onListInputsChanged') covered: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop reduceMotion: boolean = false;
@@ -55,11 +60,12 @@ export struct SharedDownloadScene {
   @State private rangeFirst: string = '';
   @State private rangeLast: string = '';
   @State private sortTitle: boolean = false;
-  @State private selecting: boolean = false;
-  @State private selectedBooks: string[] = [];
+  @State @Watch('onListInputsChanged') private selecting: boolean = false;
+  @State @Watch('onListInputsChanged') private selectedBooks: string[] = [];
   private identity: string = '';
   private deleteIdentity: string = '';
   private mounted: boolean = false;
+  private refreshingPaint: boolean = false;
   private readonly books: ReaderArrayDataSource<DownloadBookView> = new ReaderArrayDataSource();
   private readonly chapters: ReaderArrayDataSource<DownloadChapter> = new ReaderArrayDataSource();
   private readonly dialogModalId: number = newReaderLayoutModalId();
@@ -80,21 +86,30 @@ export struct SharedDownloadScene {
   private capturePaint(): void {
     const identity = this.presentation.identity;
     if (!this.mounted || !this.active || this.isPaintCurrent?.() === false || !this.presentation.isCurrent(identity)) return;
-    if (this.identity !== identity) {
-      if (this.identity.length > 0) this.onTemporaryBackBridge(undefined, this.identity);
-      this.identity = identity;
-      this.view = this.presentation.initialView();
-      this.sheet = '';
-      this.selecting = false;
-      this.selectedBooks = [];
-      this.focus = this.presentation.takeReadingFocus(identity);
-      this.onTemporaryBackBridge((): boolean => this.consumeBack(), identity,
-        (): boolean => this.sheet.length > 0 || this.selecting);
-      this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll);
+    this.refreshingPaint = true;
+    try {
+      if (this.identity !== identity) {
+        if (this.identity.length > 0) this.onTemporaryBackBridge(undefined, this.identity);
+        this.identity = identity;
+        this.view = this.presentation.initialView();
+        this.sheet = '';
+        this.selecting = false;
+        this.selectedBooks = [];
+        this.focus = this.presentation.takeReadingFocus(identity);
+        this.onTemporaryBackBridge((): boolean => this.consumeBack(), identity,
+          (): boolean => this.sheet.length > 0 || this.selecting);
+        this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll);
+      }
+      this.paint = this.presentation.paint;
+      this.recovery = this.presentation.recovery;
+      this.reloadRows();
+    } finally {
+      this.refreshingPaint = false;
     }
-    this.paint = this.presentation.paint;
-    this.recovery = this.presentation.recovery;
-    this.reloadRows();
+  }
+
+  private onListInputsChanged(): void {
+    if (this.mounted && !this.refreshingPaint) this.reloadRows();
   }
 
   private current(): boolean {
@@ -271,15 +286,6 @@ export struct SharedDownloadScene {
   }
 
   @Builder
-  button(label: string, id: string, invoke: () => void, destructive: boolean = false, enabled: boolean = true) {
-    Button(label, { type: ButtonType.Normal }).id(id).constraintSize({ minHeight: 40 }).borderRadius(10)
-      .fontSize(14).enabled(enabled)
-      .fontColor(readerAppColor(destructive ? 'app.action.destructive' : 'TOK_PRIMARY_TEXT', this.scheme))
-      .backgroundColor(readerAppColor(destructive ? 'app.action.destructiveSoft' : 'TOK_PRIMARY_SOFT', this.scheme))
-      .onClick((): void => { if (this.current()) invoke(); });
-  }
-
-  @Builder
   listItems() {
     if (this.view.detailKey.length === 0) {
       ListItem() {
@@ -292,14 +298,17 @@ export struct SharedDownloadScene {
               this.reloadRows();
               this.presentation.updateView(this.identity, next);
             });
-          Row({ space: 8 }) {
-            this.button('筛选', 'reader-download:filter', (): void => { this.sheet = 'filter'; });
-            this.button(this.sortTitle ? '按书名' : '最近阅读', 'reader-download:sort', (): void => {
-              this.sortTitle = !this.sortTitle; this.reloadRows();
-            });
-            this.button('存储管理', 'reader-download:storage', (): void => {
-              this.sheet = 'storage'; void this.presentation.refreshStorage(this.identity);
-            });
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+            SharedDownloadActionButton({ label: '筛选', controlId: 'reader-download:filter',
+              current: this.current(), onAction: (): void => { this.sheet = 'filter'; } });
+            SharedDownloadActionButton({ label: this.sortTitle ? '按书名' : '最近阅读', controlId: 'reader-download:sort',
+              current: this.current(), onAction: (): void => {
+                this.sortTitle = !this.sortTitle; this.reloadRows();
+              } });
+            SharedDownloadActionButton({ label: '存储管理', controlId: 'reader-download:storage',
+              current: this.current(), onAction: (): void => {
+                this.sheet = 'storage'; void this.presentation.refreshStorage(this.identity);
+              } });
           }.width('100%');
         }.padding({ bottom: 8 });
       }
@@ -327,19 +336,22 @@ export struct SharedDownloadScene {
         }
       }, (book: DownloadBookView): string => JSON.stringify([book.key, book.ready, book.error,
         book.book.coverUrl ?? '', book.kind, book.saved(), book.total(),
-        this.job(book)?.revision, this.selecting, this.selectedBooks.includes(book.key)]));
+        this.job(book)?.revision, this.selecting, this.selectedBooks.includes(book.key),
+        this.covered, this.active]));
     } else {
       ListItem() {
         Row({ space: 8 }) {
           Text(this.detail()?.book.title ?? '').layoutWeight(1).fontSize(18)
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
             .fontColor(readerAppColor('app.text.heading', this.scheme));
           if (this.detail()?.book.sourceId !== 'local') {
-            this.button('选择区间', 'reader-download:range', (): void => {
-              this.targetBook = this.view.detailKey; this.rangeFirst = '1';
-              this.rangeLast = String(this.detail()?.chapters.length ?? 0); this.sheet = 'range';
-            });
+            SharedDownloadActionButton({ label: '选择区间', controlId: 'reader-download:range',
+              current: this.current(), onAction: (): void => {
+                this.targetBook = this.view.detailKey; this.rangeFirst = '1';
+                this.rangeLast = String(this.detail()?.chapters.length ?? 0); this.sheet = 'range';
+              } });
           }
-        }.padding({ top: 4, bottom: 10 });
+        }.width('100%').padding({ top: 4, bottom: 10 });
       }
       if (this.chapters.totalCount() === 0) {
         ListItem() {
@@ -372,7 +384,8 @@ export struct SharedDownloadScene {
           });
         }
       }, (chapter: DownloadChapter): string => JSON.stringify([this.view.detailKey, chapter.index, chapter.chapterId,
-        chapter.title, chapter.state, chapter.saved, chapter.readable()]));
+        chapter.title, chapter.state, chapter.saved, chapter.readable(), chapter.navigable,
+        this.detail()?.book.sourceId ?? '', this.covered, this.active]));
     }
   }
 
@@ -444,6 +457,18 @@ export struct SharedDownloadScene {
   }
 
   @Builder
+  private confirmationCard($$: DownloadDialogSize) {
+    ReaderDialogSurface({ specId: 'download-confirmation', containerWidthVp: $$.width,
+      title: this.confirmationTitle(), nativeId: 'reader-download:confirmation',
+      actions: [
+        new DialogActionView('cancel', '取消', 'default', true, true, 'reader-download:confirm-cancel'),
+        new DialogActionView('confirm', '确认', 'danger', true, false, 'reader-download:confirm'),
+      ],
+      onAction: (action: string): void => this.confirm(action),
+    });
+  }
+
+  @Builder
   confirmation() {
     ReaderDialogHost({
       scheme: this.scheme, scrimRole: 'modal',
@@ -451,14 +476,7 @@ export struct SharedDownloadScene {
       overlayChromeMountId: this.identity, overlayChromeAccepts: (): boolean => this.current(),
       onDismiss: (): void => { if (this.current()) this.sheet = ''; },
       content: (width: number, _height: number): void => {
-        ReaderDialogSurface({ specId: 'download-confirmation', containerWidthVp: width,
-          title: this.confirmationTitle(), nativeId: 'reader-download:confirmation',
-          actions: [
-            new DialogActionView('cancel', '取消', 'default', true, true, 'reader-download:confirm-cancel'),
-            new DialogActionView('confirm', '确认', 'danger', true, false, 'reader-download:confirm'),
-          ],
-          onAction: (action: string): void => this.confirm(action),
-        });
+        this.confirmationCard({ width });
       },
     }).onAppear((): void => publishReaderLayoutModal(this.dialogModalId, true, true, 0))
       .onDisAppear((): void => publishReaderLayoutModal(this.dialogModalId, false, false, 0));
@@ -469,22 +487,45 @@ export struct SharedDownloadScene {
     if (this.view.detailKey.length === 0) {
       if (this.selecting) {
         Row({ space: 8 }) {
-          this.button('取消', 'reader-download:manage-cancel', (): void => {
-            this.selecting = false;
-            this.selectedBooks = [];
-          });
-          this.button('操作', 'reader-download:manage', (): void => {
-            if (this.selectedBooks.length > 0) {
-              this.targetBook = ''; this.selected = []; this.sheet = 'actions';
-            }
-          }, false, this.selectedBooks.length > 0);
+          SharedDownloadActionButton({ label: '取消', controlId: 'reader-download:manage-cancel',
+            current: this.current(), onAction: (): void => {
+              this.selecting = false;
+              this.selectedBooks = [];
+            } });
+          SharedDownloadActionButton({ label: '操作', controlId: 'reader-download:manage',
+            actionEnabled: this.selectedBooks.length > 0, current: this.current(), onAction: (): void => {
+              if (this.selectedBooks.length > 0) {
+                this.targetBook = ''; this.selected = []; this.sheet = 'actions';
+              }
+            } });
         }
       } else {
-        this.button('管理', 'reader-download:manage', (): void => {
-          this.selecting = true;
-        });
+        SharedDownloadActionButton({ label: '管理', controlId: 'reader-download:manage',
+          current: this.current(), onAction: (): void => {
+            this.selecting = true;
+          } });
       }
     }
+  }
+
+  @Builder
+  private recoveryOverlay() {
+    ReaderRecoveryNotice({ view: this.recovery, actionLabel: '核对下载', focusIdPrefix: 'reader-download:recovery',
+      onReconcile: (generation: number): void => {
+        if (this.current()) void this.presentation.reconcile(this.identity, generation);
+      },
+    });
+  }
+
+  @Builder
+  private pageHeader() {
+    PageBackBar({
+      title: this.view.detailKey.length > 0 ? '章节下载' : '下载管理',
+      backFocusId: 'reader-download:page-back', showBack: !this.embeddedWide || this.view.detailKey.length > 0,
+      floating: true, centered: true, trailingWidthVp: this.selecting ? 136 : 64,
+      onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
+      trailing: (): void => { this.headerTrailing(); },
+    });
   }
 
   build() {
@@ -494,22 +535,8 @@ export struct SharedDownloadScene {
         floatingHeader: true, embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
         nativeListItems: (): void => { this.listItems(); },
         boundedOverlayVisible: this.recovery.visible,
-        boundedOverlayContent: (): void => {
-          ReaderRecoveryNotice({ view: this.recovery, actionLabel: '核对下载', focusIdPrefix: 'reader-download:recovery',
-            onReconcile: (generation: number): void => {
-              if (this.current()) void this.presentation.reconcile(this.identity, generation);
-            },
-          });
-        },
-        header: (): void => {
-          PageBackBar({
-            title: this.view.detailKey.length > 0 ? '章节下载' : '下载管理',
-            backFocusId: 'reader-download:page-back', showBack: !this.embeddedWide || this.view.detailKey.length > 0,
-            floating: true, centered: true, trailingWidthVp: this.selecting ? 136 : 64,
-            onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
-            trailing: (): void => { this.headerTrailing(); },
-          });
-        },
+        boundedOverlayContent: (): void => { this.recoveryOverlay(); },
+        header: (): void => { this.pageHeader(); },
       });
       ReaderBottomSheet({
         visible: this.sheet.length > 0 && this.sheet !== 'delete' && this.sheet !== 'cleanup' && this.active && !this.covered,

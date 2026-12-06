@@ -107,7 +107,7 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
     'features/bookshelf/ui/BookshelfSecondary.ets',
     'features/reading/ui/ReaderDirectoryChapterRow.ets',
     'features/reading/ui/ReaderDirectoryNavigationSurface.ets',
-    'features/manga/ui/MangaDirectoryEntryRow.ets',
+    'ui/patterns/MangaDirectoryEntryRow.ets',
     'features/source/ui/SourceSwitchPanel.ets',
     'features/source/ui/SourceJourneySurface.ets',
   ];
@@ -140,7 +140,7 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
 
   for (const file of [
     'features/reading/ui/ReaderDirectoryChapterRow.ets',
-    'features/manga/ui/MangaDirectoryEntryRow.ets',
+    'ui/patterns/MangaDirectoryEntryRow.ets',
   ]) {
     assertEveryPressFeedbackDisablesNativePress(readEntrySource(file), file);
   }

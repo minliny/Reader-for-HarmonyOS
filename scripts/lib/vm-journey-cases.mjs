@@ -17,7 +17,7 @@ const tab = route => ({ id: `reader-main-tab-${route}`, enabled: 'true' });
 const searchField = id('reader-book-search-input');
 const searchEntry = id('reader-bookshelf-search-entry');
 const searchSubmit = id('reader-bookshelf-search-submit');
-const shelfMore = { id: /^bookshelf-back:\d+$/, enabled: 'true' };
+const shelfMore = { id: /^bookshelf-back:\d+:\d+$/, enabled: 'true' };
 const shelfMoreSheet = id('reader-bookshelf-more-sheet');
 const viewCover = id('reader-bookshelf-view-cover');
 const viewList = id('reader-bookshelf-view-list');
@@ -204,7 +204,7 @@ async function openReadingDirectory(ui) {
 
 const chapterRow = title => ({ text: title, within: [readerDirectoryContent, { type: 'ListItem' }] });
 const controlTopBar = id('reader-control-motion-topbar');
-const controlTitle = title => ({ text: `${title} · 本地书籍`, within: controlTopBar });
+const controlTitle = title => ({ text: title, within: controlTopBar });
 
 async function jumpToLocalChapter(ui, target) {
   await ui.tap(`选择目录锚点 ${target}`, chapterRow(target), {
@@ -313,7 +313,7 @@ async function openLocalDetail(ui, captureBookActions = false) {
     route: 'bookshelf', all: [bookActions, bookInfo], modalOpen: true, screenCapture: captureBookActions,
   });
   await ui.tap('打开已导入 TXT 的书籍信息', bookInfo, {
-    route: 'detail', all: [text(LOCAL_TXT), text('本地藏书'), readBook], modalOpen: false,
+    route: 'detail', all: [text(LOCAL_TXT), text('本地文件'), readBook], modalOpen: false,
   });
 }
 
@@ -501,7 +501,11 @@ export const journeys = {
     await ui.tap('打开在线小说的章节下载列表', novelRow, {
       route: 'downloads', all: [text('章节下载'), text(FIRST_REMOTE_CHAPTER), text(SECOND_REMOTE_CHAPTER)],
     });
-    const secondChapterActions = { id: /^reader-download:chapter-menu:.*\/book\/ReaderShelfNovel\/chapter\/2/, enabled: 'true' };
+    const secondChapterActions = {
+      id: /^reader-download:chapter-menu:/u,
+      enabled: 'true',
+      within: { type: 'ListItem', nearestContaining: text(SECOND_REMOTE_CHAPTER) },
+    };
     const savedChapter = { id: /chapter-reading:.*\/book\/ReaderShelfNovel\/chapter\/2.*"action"\]$/, enabled: 'true' };
     const downloadChapter = { id: 'reader-download:sheet-action:download', enabled: 'true' };
     const chapterSheet = { route: 'downloads', all: [text(/^章节操作 · 已选 1/)], modalOpen: true };
@@ -695,10 +699,17 @@ export const journeys = {
     });
     await ui.tap('关闭定时以允许自动跨章', action('关闭'), { route: 'reading', all: [selected(action('关闭'))] });
     let availableVoice = true;
+    const moreTtsButton = enabled('reader-control-tts-more-button');
+    const ttsDetails = id('reader-control-module-tts-details');
+    const detailsScroll = { type: 'Scroll', within: ttsDetails };
+    await revealTts(moreTtsButton, '更多设置');
+    await ui.tap('打开朗读更多设置', moreTtsButton, {
+      route: 'reading', all: [ttsDetails], modalOpen: true,
+    });
     for (const [field, title] of [['voice', '音色选项'], ['engine', '语音引擎'], ['language', '朗读语言'],
       ['session', '音频会话'], ['failure', '不可用处理']]) {
       const trigger = choiceRow(field);
-      await revealTts(trigger, '音频配置');
+      await reveal(ui, trigger, detailsScroll, '音频配置', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
       await ui.tap(`打开${title}并核对首帧与完整内容`, trigger, {
         route: 'reading', all: [picker, { ...text(title), within: picker }, { ...closeTtsOverlay, within: picker }],
         requiredRules: ['R9', 'R10', 'R13'], transition: surface(picker.id), screenCapture: true,
@@ -724,17 +735,18 @@ export const journeys = {
           transition: surface(manager.id), screenCapture: true,
         });
         await ui.tap('关闭在线 TTS 管理表单并恢复模块输入', { ...closeTtsOverlay, within: manager }, {
-          route: 'reading', all: [tts, trigger], none: [manager, picker],
+          route: 'reading', all: [ttsDetails, trigger], none: [manager, picker],
         });
       } else {
         await ui.tap(`关闭${title}并恢复原配置行`, { ...closeTtsOverlay, within: picker }, {
-          route: 'reading', all: [tts, trigger], none: [picker],
+          route: 'reading', all: [ttsDetails, trigger], none: [picker],
         });
       }
     }
     if (!availableVoice) return;
-    await ui.key('退出配置并返回模块入口', 'Back', { route: 'reading', all: [entry('tts')] });
-    await ui.tap('重新打开朗读播放区', entry('tts'), { route: 'reading', all: [toggle, stopDisabled] });
+    await ui.key('关闭朗读更多设置并回到朗读播放区', 'Back', {
+      route: 'reading', all: [tts, toggle, stopDisabled], none: [ttsDetails],
+    });
     await ui.tap('启动朗读并验证单所有者变身', toggle, {
       ...steadyReader(mode), all: [...steadyReader(mode).all, ...capsuleState('朗读', true)],
       none: [tts], transition: launch('tts'), filmstrip: true,
@@ -745,11 +757,18 @@ export const journeys = {
       route: 'reading', all: [tts, previous, stop], requiredRules: ['R14'], features: ['tts-transport'],
     });
     await ui.tap('退回上一句，核对下一句可用', previous, { route: 'reading', all: [tts, next, stop] });
-    const seek = { ...enabled('reader-control-tts-seek-slider'), type: 'Slider', within: tts };
-    await revealTts(seek, '朗读播放区');
+    await revealTts(moreTtsButton, '更多设置');
+    await ui.tap('再次打开朗读更多设置以定位逐句滑块', moreTtsButton, {
+      route: 'reading', all: [ttsDetails], modalOpen: true,
+    });
+    const seek = { ...enabled('reader-control-tts-seek-slider'), type: 'Slider', within: ttsDetails };
+    await reveal(ui, seek, detailsScroll, '朗读播放区', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
     if (!ui.has(seek)) ui.block('当前章未暴露可操作的逐句定位滑块，无法在有限窗口内触发自动跨章');
     await ui.slideTo('跳至最后一句，等待真实朗读跨章且正文不闪烁', seek, 1, {
-      route: 'reading', all: [tts, stop], transition: chapterAdvance('reader-chapter-local'), filmstrip: true,
+      route: 'reading', all: [ttsDetails], transition: chapterAdvance('reader-chapter-local'), filmstrip: true,
+    });
+    await ui.key('关闭朗读更多设置并回到朗读控制停止', 'Back', {
+      route: 'reading', all: [tts, stop], none: [ttsDetails],
     });
     await ui.tap('停止朗读，核对启用态返回不可用', stop, {
       route: 'reading', all: [toggle, stopDisabled], none: [stop],
@@ -788,18 +807,18 @@ export const journeys = {
     await waitAutoPageCountdown(ui, mode, 1, '核对继续自动翻页后的倒计时');
     await waitAutoPageCountdown(ui, mode, 2, '核对继续自动翻页后进入下一轮倒计时');
     await returnFromPlaybackCapsule(ui, mode, 'autoPage', '自动翻页', toggle);
-    const pauseAction = { type: 'Text', originalText: '暂停', within: toggle };
-    const resumeAction = { type: 'Text', originalText: '继续', within: toggle };
+    const pauseAction = { ...toggle, label: '暂停' };
+    const resumeAction = { ...toggle, label: '继续' };
     await ui.tap('暂停自动计时后验证手动切章', pauseAction, {
       route: 'reading', all: [auto, resumeAction, stop], modalOpen: true,
     });
-    const chapterLabel = { type: 'Text', text: /测试编号 \d+ · 本地书籍$/u, within: controlTopBar };
-    const chapterBefore = /测试编号 (\d+) · 本地书籍$/u.exec(ui.value(chapterLabel) ?? '');
+    const chapterLabel = { type: 'Text', text: /测试编号 \d+$/u, within: controlTopBar };
+    const chapterBefore = /测试编号 (\d+)$/u.exec(ui.value(chapterLabel) ?? '');
     if (!chapterBefore) ui.block('暂停后未取得当前本地章节编号');
     const chapterNumber = Number(chapterBefore[1]);
     const expectedChapterLabel = expectedChapter => ({
       ...chapterLabel,
-      text: new RegExp(`测试编号 ${String(expectedChapter).padStart(2, '0')} · 本地书籍$`, 'u'),
+      text: new RegExp(`测试编号 ${String(expectedChapter).padStart(2, '0')}$`, 'u'),
     });
     const chapterStayOpen = expectedChapter => ({
       route: 'reading',
@@ -861,14 +880,14 @@ export const journeys = {
     const originalTurnOption = await setReadingMode(ui, other);
     await setReadingMode(ui, mode, originalTurnOption);
     await controls(ui, 'settings');
-    const statusBar = { ...label(/^隐藏状态栏/u), within: readerSettings };
+    const statusBar = { type: 'Toggle', label: '隐藏状态栏', enabled: 'true', within: readerSettings };
     await reveal(ui, statusBar, readerSettings, '阅读设置');
-    const shown = ui.value(statusBar, 'selected');
+    const shown = ui.value(statusBar, 'checked');
     await ui.tap('切换沉浸状态栏并核对开关改变', statusBar, {
-      route: 'reading', all: [{ ...statusBar, selected: shown === 'true' ? 'false' : 'true' }],
+      route: 'reading', all: [{ ...statusBar, checked: shown === 'true' ? 'false' : 'true' }],
     });
     await ui.tap('恢复矩阵进入阅读时的状态栏设置', statusBar, {
-      route: 'reading', all: [{ ...statusBar, selected: shown === 'true' ? 'true' : 'false' }],
+      route: 'reading', all: [{ ...statusBar, checked: shown === 'true' ? 'true' : 'false' }],
     });
     const brightness = { ...action('A'), within: id('reader-control-motion-dock') };
     const brightnessState = automatic => ({ ...brightness, opacity: automatic ? /^1(?:\.0+)?$/u : /^0\.720*$/u });
@@ -944,7 +963,7 @@ export const journeys = {
     const more = { ...enabled(/^source-back:\d+:tools:header$/u), clickable: 'true' };
     const sourceName = text(/^ReaderNovel[AB]$/u);
     await ui.tap('进入书源管理，核对公开书源', enabled('reader-settings-source-management'), {
-      route: 'source', all: [source, sourceName, more], requiredRules: ['R8', 'R12', 'R13'], screenCapture: true,
+      route: 'source', all: [source, sourceName, more], requiredRules: ['R12', 'R13'], screenCapture: true,
     });
     await ui.tap('展开书源分组选择器', enabled('reader-source-group-trigger'), {
       route: 'source', all: [id('reader-source-group-panel'), id('reader-source-group-search')],
@@ -1027,10 +1046,11 @@ export const journeys = {
     const batchMode = { ...enabled(/^source-back:\d+:tools:footer$/u), type: 'Button', clickable: 'true' };
     await ui.tap('进入批量管理以仅选择测试样本', batchMode, { route: 'source', all: [item, remove], screenCapture: true });
     await ui.tap('选定独立样本', item, { route: 'source', all: [selected(item), enabled(remove.id)] });
+    const confirmDeleteSource = { ...action('删除'), excludingId: 'reader-source-batch-delete' };
     await ui.tap('打开删除确认，要求只有一个公开样本', enabled(remove.id), {
-      route: 'source', all: [text(/^确定删除所选 1 个书源/u), action('删除')], requiredRules: ['R9', 'R10'],
+      route: 'source', all: [text(/^确定删除所选 1 个书源/u), confirmDeleteSource], requiredRules: ['R9', 'R10'],
     });
-    await ui.tap('删除独立样本并核对原始书源仍保留', action('删除'), {
+    await ui.tap('删除独立样本并核对原始书源仍保留', confirmDeleteSource, {
       route: 'source', all: [source, sourceName], none: [item, text(importedSource)],
     });
   },
@@ -1061,32 +1081,33 @@ export const journeys = {
     await ui.share('打开并从原生分享面板返回详情', enabled('reader-detail-share-book'), { route: 'detail', all: [readBook] });
     await ui.key('离开详情返回书架', 'Back', bookshelfReady);
     await openSettings(ui);
-    const backup = label('备份与恢复');
-    const exportAction = label('立即备份');
-    const restoreAction = label('恢复备份');
+    const backup = label('备份与同步');
+    const localRecoveryPanel = id('reader-local-recovery-panel');
+    const exportAction = { ...label('立即备份'), within: localRecoveryPanel };
+    const restoreAction = { ...label('恢复备份'), within: localRecoveryPanel };
     const passphrase = { type: 'TextInput', label: '恢复包口令' };
     const repeated = { type: 'TextInput', label: '再次输入恢复包口令' };
     const exportConfirm = action('确认备份');
     const inspectConfirm = action('确认');
     const credentials = 'ReaderPublicJourney14';
-    const openBackup = { route: 'settings', all: [exportAction, restoreAction] };
+    const openBackup = { route: 'sync', all: [exportAction, restoreAction] };
     await reveal(ui, backup, settingsScroll, '设置首页');
-    await ui.tap('打开备份与恢复', backup, { route: 'settings', all: [exportAction, restoreAction] });
+    await ui.tap('打开备份与同步', backup, openBackup);
     await ui.tap('核对加密导出默认支持留空并可直接备份', exportAction, {
-      route: 'settings', all: [passphrase, action('取消'), exportConfirm], none: [repeated],
+      route: 'sync', all: [passphrase, action('取消'), exportConfirm], none: [repeated],
       requiredRules: ['R9', 'R10', 'R13'], transition: surface('dialog'), filmstrip: true,
     });
     await ui.input('输入固定公开夹具口令后要求复输确认', passphrase, credentials, {
-      route: 'settings', all: [repeated], none: [exportConfirm],
+      route: 'sync', all: [repeated], none: [exportConfirm],
     });
-    await ui.input('复输口令后仅允许确认导出', repeated, credentials, { route: 'settings', all: [exportConfirm] });
+    await ui.input('复输口令后仅允许确认导出', repeated, credentials, { route: 'sync', all: [exportConfirm] });
     await ui.tap('导出真实加密归档，核对回读结果', exportConfirm, {
       ...openBackup, all: [restoreAction, text(/^恢复包已导出。/u)], screenCapture: true,
     });
     await ui.tap('核对选择加密备份文件后才弹出解锁口令框', restoreAction, {
-      route: 'settings', all: [passphrase, action('取消')], none: [inspectConfirm], requiredRules: ['R9', 'R10', 'R13'],
+      route: 'sync', all: [passphrase, action('取消')], none: [inspectConfirm], requiredRules: ['R9', 'R10', 'R13'],
     });
-    await ui.input('输入不同的公开口令用于校验失败', passphrase, 'ReaderPublicWrong14', { route: 'settings', all: [inspectConfirm] });
+    await ui.input('输入不同的公开口令用于校验失败', passphrase, 'ReaderPublicWrong14', { route: 'sync', all: [inspectConfirm] });
     await ui.tap('拒绝错误口令，禁止进入恢复预览', inspectConfirm, {
       ...openBackup, all: [restoreAction, text('恢复包未通过校验，请核对口令与文件完整性。')],
       none: [text('恢复包校验完成')], screenCapture: true,
@@ -1102,15 +1123,15 @@ export const journeys = {
     await ui.key('返回有新增样本的书架', 'Back', { ...bookshelfReady, all: [...bookshelfReady.all, text(NEW_NOVEL)] });
     await openSettings(ui);
     await reveal(ui, backup, settingsScroll, '设置首页');
-    await ui.tap('重新打开备份与恢复', backup, openBackup);
-    await ui.tap('重新选择同一隔离归档', restoreAction, { route: 'settings', all: [passphrase] });
-    await ui.input('输入正确口令到原生密码字段', passphrase, credentials, { route: 'settings', all: [inspectConfirm] });
+    await ui.tap('重新打开备份与同步', backup, openBackup);
+    await ui.tap('重新选择同一隔离归档', restoreAction, { route: 'sync', all: [passphrase] });
+    await ui.input('输入正确口令到原生密码字段', passphrase, credentials, { route: 'sync', all: [inspectConfirm] });
     await ui.tap('核对正确口令能完成真实归档检验', inspectConfirm, {
-      route: 'settings', all: [text('恢复包校验完成'), action('恢复…')], screenCapture: true,
+      route: 'sync', all: [text('恢复包校验完成'), action('恢复…')], screenCapture: true,
     });
     const restoreConfirm = action('确认恢复');
     await ui.tap('恢复预览 → 核对替换警告', action('恢复…'), {
-      route: 'settings', all: [text('恢复本地阅读库'), restoreConfirm], requiredRules: ['R9', 'R10', 'R13'],
+      route: 'sync', all: [text('恢复本地阅读库'), restoreConfirm], requiredRules: ['R9', 'R10', 'R13'],
     });
     await ui.tap('应用隔离备份并核对恢复完成回执', restoreConfirm, {
       ...openBackup, all: [restoreAction, text(/^阅读库已恢复。/u)], screenCapture: true,

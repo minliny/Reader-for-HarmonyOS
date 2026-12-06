@@ -13,7 +13,7 @@ const modules = new Map<string, string>([
     reconcile(...args) { return this.owner.legacyReconcile?.(...args); }
   }`],
   ['BookCoverFailureCache', 'export class BookCoverFailureCache { static clear() {} }'],
-  ['SharedDownloadProjection', 'export function formatDownloadStorageBytes(b) { return String(b ?? 0) + " B"; }'],
+  ['DownloadCore', 'export function formatDownloadStorageBytes(b) { return String(b ?? 0) + " B"; }'],
 ]);
 const hooks = registerHooks({ resolve(specifier, context, next) {
   const stub = modules.get(specifier) ?? modules.get(specifier.split('/').pop() ?? '');

@@ -5,6 +5,7 @@ import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteracti
   type ReaderWideSettingsSplitLayout } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_ROTATION_ENVELOPE } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { settingsNavigationGroups, type SettingsNavigationGroup, type SettingsNavigationItem, type SettingsPane } from '../presentation/SettingsNavigationItems';
 
 @Component
@@ -15,10 +16,19 @@ export struct ReaderWideSettingsShell {
   @Prop collapsed: boolean = false;
   @Prop interactive: boolean = false;
   @Prop sharedBottomNavigationHeight: number = -1;
-  @State private paneWidth: number = 0;
+  @Provide('readerWideSettingsPaneWidth') paneWidth: number = 0;
   onToggle: () => void = (): void => {};
   onPane: (pane: SettingsPane) => void = (_pane: SettingsPane): void => {};
+  onPaneWidthChange: (width: number) => void = (_width: number): void => {};
   @BuilderParam content: (width: number) => void;
+
+  aboutToAppear(): void {
+    const metrics = readerWindowMetrics();
+    const split = this.split(this.revision);
+    const estimated = Math.max(0, metrics.windowRect.width - this.left(this.revision) - this.right(this.revision) -
+      split.railWidth - split.gap);
+    if (estimated > 0) this.paneWidth = estimated;
+  }
 
   build() {
     Column() {
@@ -31,7 +41,9 @@ export struct ReaderWideSettingsShell {
               }
               Button({ type: ButtonType.Normal, stateEffect: false }) {
                 Image(this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-                  .width(14).height(14).rotate({ angle: this.collapsed ? 0 : 180 }).accessibilityLevel('no');
+                  .width(14).height(14).rotate({ angle: this.collapsed ? 0 : 180 }).accessibilityLevel('no')
+                  .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
+                    typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined);
               }.width(44).height(44).padding(0).backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
                 .accessibilityText(this.collapsed ? '展开设置栏' : '收起设置栏')
                 .onClick((): void => { if (this.interactive) this.onToggle(); });
@@ -46,10 +58,20 @@ export struct ReaderWideSettingsShell {
           }.width('100%');
         }.width(this.split(this.revision).railWidth).constraintSize({ maxHeight: '100%' }).borderRadius(14)
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme)).clip(true);
-        Stack({ alignContent: Alignment.TopStart }) { this.content(this.paneWidth); }
+        Stack({ alignContent: Alignment.TopStart }) {
+          if (this.paneWidth > 0) {
+            this.content(this.paneWidth);
+          }
+        }
           .layoutWeight(1).height('100%').borderRadius(20).clip(true)
           .backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
-          .onAreaChange((_old: Area, next: Area): void => { this.paneWidth = readerPageAreaLength(next.width); });
+          .onAreaChange((_old: Area, next: Area): void => {
+            const width = readerPageAreaLength(next.width);
+            if (Number.isFinite(width) && width > 0 && Math.abs(width - this.paneWidth) > 0.1) {
+              this.paneWidth = width;
+              this.onPaneWidthChange(width);
+            }
+          });
       }.width('100%').layoutWeight(1).alignItems(VerticalAlign.Top)
         .padding({ left: this.left(this.revision), right: this.right(this.revision), top: 12, bottom: this.bottom(this.revision) });
       if (this.sharedBottomNavigationHeight >= 0) {

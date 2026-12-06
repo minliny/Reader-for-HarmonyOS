@@ -7,8 +7,8 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
 import type { ReadingDownloadCoordinatorPort, ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { mergeReadingDownloadStates } from './RemoteReadingEvidence';
-import { MangaDownloadActionsGateway, type MangaDownloadAction, type MangaDownloadActionId,
-  type MangaDownloadChapterStatus, type MangaDownloadSnapshot, type MangaDownloadDeleteOutcome } from '../../../app/services/MangaDownloadService';
+import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownloadActionsGateway';
+import type { MangaDownloadAction, MangaDownloadActionId, MangaDownloadChapterStatus, MangaDownloadSnapshot, MangaDownloadDeleteOutcome } from '../../../common/MangaDownloadContracts';
 
 interface MangaChapterUpdate {
   identity: RemoteReadingIdentity;

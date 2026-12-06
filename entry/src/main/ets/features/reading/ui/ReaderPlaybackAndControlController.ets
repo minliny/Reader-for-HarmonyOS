@@ -61,10 +61,12 @@ import {
   backReaderControlHostSession,
   dismissReaderControlSession,
   openReaderControlSession,
+  readerControlContentLocation,
   readerControlHostClosing,
   readerControlHostInputEnabled,
   readerControlHostPage,
   readerControlHostVisible,
+  resumeReaderControlSessionTarget,
   setReaderControlHostPage,
   type ReaderControlHostTiming,
   type ReaderControlPage,
@@ -128,7 +130,11 @@ export class ReaderPlaybackAndControlController {
         return this.ctx.controllers.pageTurn.perform('next', 'autoTimer', this.autoPageGeneration);
       },
       changed: (): void => {
-        this.ctx.renderState.session.autoPageRevision += 1;
+        const nextRevision = this.ctx.renderState.session.autoPageRevision + 1;
+        const snap = this.autoPageCoordinator.snapshot(nextRevision);
+        this.ctx.renderState.session.autoPageStatus = snap.status;
+        this.ctx.renderState.session.autoPageRemainingSeconds = snap.remainingSeconds ?? 0;
+        this.ctx.renderState.session.autoPageRevision = nextRevision;
       },
     });
   }
@@ -137,8 +143,13 @@ export class ReaderPlaybackAndControlController {
 
   openControl(page?: ReaderControlPage): void {
     if (!this.isControlInputEnabled()) return;
+    const launchPrep = this.ctx.controllers.auxiliarySession.prepareControlOpen(page);
+    if (launchPrep.intercepted) return;
     if (this.controlVisible() && page === undefined) return;
-    this.autoPageCoordinator.pause('manual');
+    const capsuleOrigin = launchPrep.capsuleOrigin;
+    if (capsuleOrigin?.module !== 'autoPage') {
+      this.autoPageCoordinator.pause('manual');
+    }
     const timing = this.controlTiming();
     const current = this.ctx.renderState.chrome.controlSession;
     let next = readerControlHostVisible(current)
@@ -146,21 +157,29 @@ export class ReaderPlaybackAndControlController {
       : openReaderControlSession(current, timing.showDurationMs);
     if (page !== undefined && page !== 'home') {
       next = setReaderControlHostPage(next, page, timing);
+    } else if (capsuleOrigin !== undefined && capsuleOrigin.level === 'secondary') {
+      next = resumeReaderControlSessionTarget(next, capsuleOrigin, timing.showDurationMs);
+      if (next.transition !== undefined) {
+        next.transition.kind = 'open';
+        next.transition.intent = 'forward';
+      }
     }
     this.prepareControlPage(readerControlHostPage(next));
     this.ctx.renderState.chrome.controlOpenRevision += 1;
     this.ctx.shared.controlDirectory.request(next);
-    this.ctx.controllers.viewportAndPrefs.requestReaderWindowChrome();
-    this.ctx.controllers.viewportAndPrefs.refreshTtsWindowPolicy();
+    this.ctx.controllers.viewportAndPrefs.syncControlWindowChrome(false);
   }
 
   hideControl(): void {
     const current = this.ctx.renderState.chrome.controlSession;
     if (!readerControlHostVisible(current)) return;
+    this.ctx.controllers.auxiliarySession.rememberCapsuleOriginOnHide(
+      this.isSessionCapsuleVisible(),
+      readerControlContentLocation(current),
+    );
     const next = dismissReaderControlSession(current, this.controlTiming().dismissDurationMs);
     this.ctx.shared.controlDirectory.request(next);
-    this.ctx.controllers.viewportAndPrefs.requestReaderWindowChrome();
-    this.ctx.controllers.viewportAndPrefs.refreshTtsWindowPolicy();
+    this.ctx.controllers.viewportAndPrefs.syncControlWindowChrome(false);
     this.ctx.controllers.pageTurn.advanceRenderRevision();
   }
 
@@ -199,6 +218,9 @@ export class ReaderPlaybackAndControlController {
   }
 
   setControlPage(page: ReaderControlPage): void {
+    if (this.ctx.renderState.overlay.sessionLaunch !== undefined) {
+      this.ctx.controllers.auxiliarySession.cancel('sourceChanged');
+    }
     const timing = this.controlTiming();
     const next = setReaderControlHostPage(this.ctx.shared.controlDirectory.visualSession(), page, timing);
     this.requestControlSession(next);
@@ -297,8 +319,7 @@ export class ReaderPlaybackAndControlController {
     if (!this.isReaderPageInteractionEnabled()) {
       this.ctx.controllers.pageTurn.retirePointer();
     }
-    this.ctx.controllers.viewportAndPrefs.requestReaderWindowChrome();
-    this.ctx.controllers.viewportAndPrefs.syncVolumeKeyPolicy();
+    this.ctx.controllers.viewportAndPrefs.syncControlWindowChrome(true);
     this.observePrefetchActivity();
   }
 
@@ -344,7 +365,8 @@ export class ReaderPlaybackAndControlController {
   }
 
   runQuickSearch(): void {
-    if (!this.ctx.controllers.chapterSession.hasGateway()) return;
+    const gateway = this.ctx.controllers.chapterSession.gatewayOrUndefined();
+    if (gateway === undefined) return;
     const keyword = this.ctx.renderState.chrome.quickSearchQuery.trim();
     if (keyword.length === 0) {
       this.resetQuickSearch();
@@ -352,7 +374,6 @@ export class ReaderPlaybackAndControlController {
     }
     this.quickSearchScope += 1;
     const scope = this.quickSearchScope;
-    const gateway = this.ctx.controllers.chapterSession.progressGateway();
     this.ctx.shared.quickSearchPublication.run(
       gateway,
       this.ctx.route.bookId(),
@@ -407,14 +428,13 @@ export class ReaderPlaybackAndControlController {
   // ---- Auto-page, Prefetch & Capsule Visibility ----
 
   toggleAutoPage(): void {
-    const chapterSession = this.ctx.controllers.chapterSession;
     this.ctx.shared.auxiliaryFlows.toggleAutomaticPaging({
       inputAllowed: (): boolean => this.isControlInputEnabled(),
       retirePendingStarts: (): void => this.ctx.controllers.pageTurn.cancelAutomaticPageStart('autoTimer'),
       cancelSpeechStart: (): void => { this.ttsStartGeneration += 1; },
       status: () => this.autoPageCoordinator.snapshot(this.ctx.renderState.session.autoPageRevision).status,
       pause: (): void => this.autoPageCoordinator.pause('manual'),
-      canStart: (): boolean => chapterSession.ready() && !this.ctx.renderState.pageTurn.pageTurnSettlementActive,
+      canStart: (): boolean => this.ctx.renderState.published.ready && !this.ctx.renderState.pageTurn.pageTurnSettlementActive,
       speech: () => this.ttsCoordinatorValue === undefined
         ? undefined
         : { pause: (): Promise<void> => this.ttsCoordinatorValue!.pause() },
@@ -427,9 +447,17 @@ export class ReaderPlaybackAndControlController {
       },
       admitStart: (start: number): boolean => this.autoPageCoordinator.admitStart(start),
       start: (resuming: boolean): void => {
+        const aux = this.ctx.controllers.auxiliarySession;
+        const morphing = this.controlVisible() && aux.beginSessionCapsuleMorph('autoPage');
         if (resuming) this.autoPageCoordinator.resume();
         else this.autoPageCoordinator.start();
-        if (this.controlVisible()) this.hideControl();
+        if (morphing) {
+          aux.acknowledgeAutoPageLaunch('playing');
+        } else if (this.controlVisible()) {
+          aux.rememberStaticSessionCapsuleOrigin('autoPage',
+            readerControlContentLocation(this.ctx.renderState.chrome.controlSession));
+          this.hideControl();
+        }
         this.autoPageCoordinator.armPageTimer(true);
         this.autoPageCoordinator.armSessionTimer(!resuming);
       },
@@ -437,6 +465,7 @@ export class ReaderPlaybackAndControlController {
   }
 
   stopAutoPage(): void {
+    this.ctx.controllers.auxiliarySession.onSessionStopped('autoPage');
     this.autoPageCoordinator.stop('manual');
   }
 
@@ -504,13 +533,13 @@ export class ReaderPlaybackAndControlController {
     const route = this.ctx.route;
     const chapter = this.ctx.renderState.published.currentChapter;
     if (!route.hasPrefetchListener() || chapter === undefined || chapter.sourceId === this.ctx.localSourceId ||
-      !this.ctx.controllers.chapterSession.isCurrentIdentity(chapter.sourceId, chapter.bookId)) return;
+      chapter.sourceId !== route.sourceId() || chapter.bookId !== route.bookId() || !route.isReaderIdentityCurrent()) return;
     this.ctx.shared.auxiliaryFlows.reportPrefetch({
       chapterIndex: chapter.chapterIndex,
       committed: this.ctx.shared.exitProgress.committed,
       pageStart: (this.ctx.renderState.published.currentPage?.startScalar ?? 0),
       active: !retiring && this.isControlInputEnabled() && !route.windowChromeOverlayActive() &&
-        !this.ctx.controllers.viewportAndPrefs.screenLocked() && this.ctx.renderState.published.ready,
+        !this.ctx.renderState.published.screenLocked && this.ctx.renderState.published.ready,
       playing: this.ctx.renderState.session.ttsState.status === 'playing' || this.automaticState().status === 'running',
     }, interacted, yieldToReading, route.publishPrefetchActivity);
   }
@@ -526,7 +555,9 @@ export class ReaderPlaybackAndControlController {
 
   private ensureTtsCoordinator(): ReaderTtsSessionCoordinator | undefined {
     if (this.ttsBinding !== undefined) return this.ttsBinding.coordinator;
-    if (!this.ctx.controllers.chapterSession.hasGateway()) return undefined;
+    const chapterCtrl = this.ctx.controllers.chapterSession;
+    const gateway = chapterCtrl.gatewayOrUndefined();
+    if (gateway === undefined) return undefined;
     const runtime = this.ctx.shared.replaceRuntime;
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const active = (): boolean =>
@@ -539,6 +570,7 @@ export class ReaderPlaybackAndControlController {
       (state: ReaderTtsState): void => {
         if (!active()) return;
         this.ctx.renderState.session.ttsState = state;
+        this.ctx.controllers.auxiliarySession.syncTtsLaunchState(state.status);
         this.ctx.controllers.viewportAndPrefs.refreshTtsWindowPolicy();
         this.syncTtsFollowState(state);
         this.observePrefetchActivity();
@@ -551,16 +583,15 @@ export class ReaderPlaybackAndControlController {
             select: (idx: number, range): boolean => {
               const continuous = (readerRenderStageKind(this.ctx.renderState.chrome.readerSettingsSnapshot.navigationMode, this.ctx.renderState.published.continuousRenderContent) === 'continuous') &&
                 this.ctx.renderState.session.ttsFollowHighlight && range !== undefined;
-              this.ctx.controllers.chapterSession.openChapterByIndex(idx, continuous ? range?.charStart ?? 0 : 0, 'tts');
+              chapterCtrl.openChapterByIndex(idx, continuous ? range?.charStart ?? 0 : 0, 'tts');
               return continuous;
             },
           }),
-          hydrateCatalogIfNeeded: (): Promise<void> | undefined => this.ctx.controllers.chapterSession.catalogPending()
-            ? this.ctx.controllers.chapterSession.hydrateCatalog() : undefined,
+          hydrateCatalogIfNeeded: (): Promise<void> | undefined => chapterCtrl.hydrateCatalogIfPending(),
           nextChapterIndex: (): number | undefined =>
             this.ctx.shared.chapterWindow.adjacentChapterIndex(chapterRef.chapterIndex, 1),
           load: (idx: number, current: () => boolean): Promise<ReadingSessionChapter> =>
-            this.ctx.controllers.chapterSession.progressGateway().loadChapter(this.ctx.route.bookId(), idx, current),
+            gateway.loadChapter(this.ctx.route.bookId(), idx, current),
           admit: (loaded: ReadingSessionChapter): void => {
             this.ctx.shared.chapterWindow.admitNeighbour(loaded);
           },
@@ -711,12 +742,12 @@ export class ReaderPlaybackAndControlController {
     const viewport = this.ctx.controllers.viewportAndPrefs;
     const layout = viewport.layoutSnapshot();
     const appearance = viewport.appearanceSnapshot();
-    const intent = this.ctx.shared.exitProgress.intent(chapter, anchor,
+    await this.ctx.controllers.chapterSession.commitTtsProgress(
+      chapter,
+      anchor,
       createCoreReadingLayout(layout.viewportWidth, layout.viewportHeight, appearance.fontSize, appearance.lineHeightMultiplier),
-      () => ({ sourceId: chapter.sourceId, bookId: chapter.bookId }),
-      () => this.ctx.controllers.chapterSession.progressGateway(), current, current,
-      (stored: LocalReadingProgress): void => this.ctx.controllers.chapterSession.recordCommittedProgress(stored));
-    await this.ctx.shared.progressProducers.commitTts(intent);
+      current,
+    );
   }
 
   ttsFollowLease(): ReaderTtsFollowLease | undefined {
@@ -872,7 +903,20 @@ export class ReaderPlaybackAndControlController {
       bookAuthor: this.ctx.route.bookAuthor(),
       coverUri: this.ctx.route.bookCoverUrl(),
     };
-    await coord.start(input, true);
+    const aux = this.ctx.controllers.auxiliarySession;
+    const morphing = this.controlVisible() && aux.beginSessionCapsuleMorph('tts');
+    try {
+      await coord.start(input, true);
+    } catch (error) {
+      if (morphing || this.ctx.renderState.overlay.sessionLaunch?.geometry.type === 'tts') aux.cancel('failure');
+      const wrapped = error instanceof Error ? error : new Error(errorMessageOf(error as Error));
+      throw wrapped;
+    }
+    if (!morphing && this.controlVisible() &&
+      readerControlContentLocation(this.ctx.renderState.chrome.controlSession).module === 'tts') {
+      aux.rememberStaticSessionCapsuleOrigin('tts', readerControlContentLocation(this.ctx.renderState.chrome.controlSession));
+      this.hideControl();
+    }
   }
 
   pauseTts(): void {
@@ -882,7 +926,16 @@ export class ReaderPlaybackAndControlController {
   }
 
   resumeTts(): void {
-    void this.ttsCoordinatorValue?.resume().catch((error: Error): void => {
+    const aux = this.ctx.controllers.auxiliarySession;
+    const morphing = this.controlVisible() && aux.beginSessionCapsuleMorph('tts');
+    void this.ttsCoordinatorValue?.resume().then((): void => {
+      if (!morphing && this.controlVisible() &&
+        readerControlContentLocation(this.ctx.renderState.chrome.controlSession).module === 'tts') {
+        aux.rememberStaticSessionCapsuleOrigin('tts', readerControlContentLocation(this.ctx.renderState.chrome.controlSession));
+        this.hideControl();
+      }
+    }).catch((error: Error): void => {
+      if (morphing || this.ctx.renderState.overlay.sessionLaunch?.geometry.type === 'tts') aux.cancel('failure');
       hilog.warn(0x5244, 'Reader', 'TTS resume warning: %{public}s', errorMessageOf(error));
     });
   }
@@ -890,6 +943,7 @@ export class ReaderPlaybackAndControlController {
   stopTts(): void {
     this.ttsStartGeneration += 1;
     this.invalidateSpeechFollow();
+    this.ctx.controllers.auxiliarySession.onSessionStopped('tts');
     void this.ttsCoordinatorValue?.stop('user').catch((error: Error): void => {
       hilog.warn(0x5244, 'Reader', 'TTS stop warning: %{public}s', errorMessageOf(error));
     });
@@ -897,6 +951,7 @@ export class ReaderPlaybackAndControlController {
 
   stopTtsForScreenOff(): void {
     this.ttsStartGeneration += 1;
+    this.ctx.controllers.auxiliarySession.onSessionStopped('tts');
     void this.ttsCoordinatorValue?.stop('screenOff').catch((error: Error): void => this.logTtsFailure('screen-off', error));
   }
 

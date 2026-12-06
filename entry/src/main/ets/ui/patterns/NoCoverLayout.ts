@@ -483,15 +483,15 @@ export function computeNoCoverLayout(
     height: Math.max(0, titleBottomY - titleY),
   };
 
-  const wmFontSizeVp = Math.round(clamp(width * 0.78, 30, 152));
+  const wmFontSizeVp = Math.round(clamp(width * 0.62, 24, 120));
   const watermark: NoCoverWatermarkLayout = {
     show: width >= 40 && height >= 54,
     glyph: heroGlyph,
     fontSizeVp: wmFontSizeVp,
     lineHeightVp: wmFontSizeVp,
     rotationDeg: variant === 'comic' ? -6 : 0,
-    offsetRightVp: variant === 'comic' ? clamp(width * 0.04, 1.5, 6.0) : clamp(width * 0.055, 2.0, 8.0),
-    offsetBottomVp: variant === 'comic' ? clamp(height * 0.055, 3.0, 12.0) : clamp(height * 0.075, 4.0, 16.0),
+    offsetRightVp: 0,
+    offsetBottomVp: 0,
   };
 
   const measure = estimateNoCoverTitleUnits(displayTitle);

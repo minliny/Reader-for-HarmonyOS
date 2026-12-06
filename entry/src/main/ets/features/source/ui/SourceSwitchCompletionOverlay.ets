@@ -1,4 +1,4 @@
-import { ReaderPaperBackground } from '../../../app/composition/ReaderPaperBackgroundBridge';
+import { ReaderPaperBackground } from '../../reading/ui/ReaderPaperBackground';
 import type { ReaderAppearanceTheme } from '../../reading/application/ReaderAppearanceState';
 
 /** Paper wash for an already-confirmed source switch. The reader admits the

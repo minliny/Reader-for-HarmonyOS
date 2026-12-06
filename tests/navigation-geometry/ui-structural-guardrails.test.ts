@@ -246,7 +246,7 @@ test('critical chrome, overlay, and modal surfaces enforce non-greying transient
   const source = readRel('features/source/ui/SourceJourneySurface.ets');
   assert.match(source, /\.hitTestBehavior\(this\.paneMoving \? HitTestMode\.None : HitTestMode\.Default\)/);
   assert.match(source, /ReaderDialogHost\(\{ transitionSubject: 'source-check'/);
-  assert.match(source, /onAction: \(\): void => \{ if \(enabled && this\.acceptsAction\(\)\) act\(\); \}/);
+  assert.match(source, /if \(this\.actionEnabled && this\.acceptsAction\(\)\) this\.onAction\(\);/);
   assert.doesNotMatch(source, /(?:\.enabled\(|\.opacity\(|actionEnabled:)[^\n]*this\.(?:current|acceptsAction)\(\)/);
 });
 
@@ -557,4 +557,108 @@ test('unbounded search, download and discover lists use LazyForEach and hot-path
 
   const coordinator = fs.readFileSync(path.join(ETS_ROOT, 'app/ReaderWindowCoordinator.ts'), 'utf8');
   assert.match(coordinator, /AppStorage\.setOrCreate<number>\('readerSystemFontScale'/);
+});
+
+const GUARDRAIL_DSL_RE =
+  /\b(?:Text|Column|Row|Stack|Flex|Button|Image|SymbolGlyph|Toggle|TextInput|TextArea|List|ListItem|Scroll|Grid|GridItem|ForEach|LazyForEach|PageBackBar|ReaderButton|ReaderIconButton|ReaderDialogSurface|ReaderActionMenuSurface|ReaderBoundedSurfaceHeader|ReaderRecoveryNotice|SourceCheckDialog|ReaderOptionGroup|ReaderSegmentedControl|ReaderToggle)\s*\(|(?:^|[^\w$.])if\s*\(/;
+const GUARDRAIL_BUILDER_PARAMS = new Set([
+  'header', 'content', 'body', 'footer', 'overlayContent', 'boundedOverlayContent',
+  'empty', 'controls', 'accessory', 'trailing', 'leading', 'pane', 'detail',
+]);
+
+function stripCommentsAndStringsForGuardrail(src: string): string {
+  return src.replace(
+    /\/\*[\s\S]*?\*\/|\/\/[^\n]*|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g,
+    (match) => {
+      if (match.startsWith('/*')) return match.replace(/[^\n]/g, ' ');
+      if (match.startsWith('//')) return '';
+      return match.startsWith("'") ? "''" : '""';
+    },
+  );
+}
+
+function extractBalancedBraceBodyForGuardrail(source: string, openBraceIndex: number): string {
+  let depth = 0;
+  for (let i = openBraceIndex; i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(openBraceIndex + 1, i);
+    }
+  }
+  return source.slice(openBraceIndex + 1);
+}
+
+test('named @BuilderParam arrows delegate to @Builder methods without inline UI DSL or if/ForEach', () => {
+  const violations: string[] = [];
+  const arrowPropRe = /\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*\([^)]*\)\s*(?::\s*void)?\s*=>\s*\{/g;
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const cleaned = stripCommentsAndStringsForGuardrail(fs.readFileSync(file, 'utf8'));
+    arrowPropRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = arrowPropRe.exec(cleaned)) !== null) {
+      if (!GUARDRAIL_BUILDER_PARAMS.has(m[1])) continue;
+      const body = extractBalancedBraceBodyForGuardrail(cleaned, m.index + m[0].length - 1);
+      if (GUARDRAIL_DSL_RE.test(body)) {
+        violations.push(`${rel}:${lineNumberAt(cleaned, m.index)} property '${m[1]}'`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Un-lowered UI DSL or control flow in @BuilderParam arrow(s):\n${violations.join('\n')}`);
+});
+
+test('@Builder helpers called with reactive this.* values use zero-arg @Builder, $$ proxy, or @Component/@Prop', () => {
+  const violations: string[] = [];
+  const builderDeclRe = /@Builder\s+(?:private\s+|public\s+|protected\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/g;
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    const cleaned = stripCommentsAndStringsForGuardrail(fs.readFileSync(file, 'utf8'));
+    const parameterized = new Map<string, number>();
+    builderDeclRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = builderDeclRe.exec(cleaned)) !== null) {
+      const name = m[1];
+      const params = m[2].trim();
+      if (params.length === 0 || /^\$\$?\s*:/.test(params)) continue;
+      parameterized.set(name, lineNumberAt(cleaned, m.index));
+    }
+    if (parameterized.size === 0) continue;
+    for (const [name, declLine] of parameterized.entries()) {
+      const callRe = new RegExp(`\\bthis\\.${name}\\s*\\(`, 'g');
+      let cm: RegExpExecArray | null;
+      while ((cm = callRe.exec(cleaned)) !== null) {
+        const args = extractBalancedParenBody(cleaned, cm.index + cm[0].length - 1);
+        if (/\bthis\./.test(args)) {
+          violations.push(`${rel}:${lineNumberAt(cleaned, cm.index)} this.${name}(...) declared at :${declLine}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `Reactive pass-by-value @Builder call(s):\n${violations.join('\n')}`);
+});
+
+test('every ReaderSegmentedControl call provides explicit optionIds and inputIdentity', () => {
+  const violations: string[] = [];
+  const callRe = /\bReaderSegmentedControl\s*\(\s*\{/g;
+  for (const file of ALL_FILES) {
+    if (!file.endsWith('.ets')) continue;
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    if (rel === 'ui/controls/ReaderSegmentedControl.ets') continue;
+    const cleaned = stripCommentsAndStringsForGuardrail(fs.readFileSync(file, 'utf8'));
+    callRe.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = callRe.exec(cleaned)) !== null) {
+      const body = extractBalancedBraceBodyForGuardrail(cleaned, m.index + m[0].length - 1);
+      const hasOptionIds = /\boptionIds\s*:/.test(body);
+      const hasIdentity = /\binputIdentity\s*:/.test(body);
+      if (!hasOptionIds || !hasIdentity) {
+        violations.push(`${rel}:${lineNumberAt(cleaned, m.index)} missing ${!hasOptionIds ? 'optionIds' : ''}${!hasOptionIds && !hasIdentity ? ' & ' : ''}${!hasIdentity ? 'inputIdentity' : ''}`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], `ReaderSegmentedControl missing required props:\n${violations.join('\n')}`);
 });

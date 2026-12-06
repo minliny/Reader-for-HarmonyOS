@@ -1,9 +1,10 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
-import { BookshelfFlowGateway } from '../../../app/services/BookshelfFlowService';
-import { RemoteReadingSessionClient, type RemoteReadingBookSeed, type RemoteReadingSession } from '../../../app/services/RemoteReadingService';
-import { readingOfflineFailureHint } from '../../../app/services/ReadingOfflineFailurePresentation';
+import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowGateway';
+import { RemoteReadingFlowGateway as RemoteReadingSessionClient } from '../../reading/application/ReadingSessionGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
 import { DownloadCore, DownloadBookView, DownloadChapter, downloadKey } from '../application/DownloadCore';
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
 import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadExpectedChapter, SharedDownloadJob } from '../application/SharedDownloadCoordinator';

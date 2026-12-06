@@ -157,13 +157,50 @@ export function scanArchitectureMetrics(repoRoot) {
   let readingCtxControllersTotal = 0;
 
   const files = collectSourceFiles(etsRoot);
-  const relEntries = files.map(fullPath => ({ fullPath, rel: toPosixRelative(etsRoot, fullPath) }));
+  const relEntries = files.map(fullPath => ({ fullPath, rel: toPosixRelative(etsRoot, fullPath), text: readFileSync(fullPath, 'utf8') }));
   const etsFileSet = new Set(relEntries.map(entry => entry.rel));
   const valueAdjacency = new Map(relEntries.map(entry => [entry.rel, new Set()]));
 
-  for (const { fullPath, rel } of relEntries) {
+  // Detect pure re-export modules (`export ... from '...'`) so `crossFeatureEdges`
+  // resolves through barrel/shim chains instead of letting 1-line bridges hide edges.
+  const pureReexportTargets = new Map();
+  const EXPORT_FROM_RE = /(?:^|\n)[ \t]*export[ \t]+([^;\n]*)\bfrom[ \t]+['"](\.[^'"]+)['"]\s*;?/g;
+  for (const { rel, text } of relEntries) {
     const relDir = posix.dirname(rel);
-    const text = readFileSync(fullPath, 'utf8');
+    const code = stripComments(text);
+    const remainder = code.replace(EXPORT_FROM_RE, '').trim();
+    if (remainder.length > 0) continue;
+    const targets = [];
+    let em;
+    EXPORT_FROM_RE.lastIndex = 0;
+    const dir = posix.dirname(rel);
+    while ((em = EXPORT_FROM_RE.exec(code)) !== null) {
+      if (isTypeOnlyImportClause(em[1])) continue;
+      const resolved = resolveEtsModule(posix.normalize(dir === '.' ? em[2] : posix.join(dir, em[2])), etsFileSet);
+      if (resolved && resolved !== rel) targets.push(resolved);
+    }
+    if (targets.length > 0) pureReexportTargets.set(rel, targets);
+  }
+  const expandReexports = (targetRel) => {
+    const visited = new Set();
+    const out = [];
+    const stack = [targetRel];
+    while (stack.length > 0) {
+      const curr = stack.pop();
+      if (!curr || visited.has(curr)) continue;
+      visited.add(curr);
+      const next = pureReexportTargets.get(curr);
+      if (next && next.length > 0) {
+        for (const item of next) stack.push(item);
+      } else {
+        out.push(curr);
+      }
+    }
+    return out;
+  };
+
+  for (const { rel, text } of relEntries) {
+    const relDir = posix.dirname(rel);
 
     const lineCount = countLines(text);
     if (lineCount > observedMaxLines) {
@@ -266,14 +303,17 @@ export function scanArchitectureMetrics(repoRoot) {
       if (isTypeOnlyImportClause(clause)) continue;
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (target === '..' || target.startsWith('../')) continue;
+      const resolvedTarget = resolveEtsModule(target, etsFileSet);
       if (srcFeatureMatch) {
-        const dstFeatureMatch = /^features\/([^/]+)\//.exec(target);
-        if (dstFeatureMatch && dstFeatureMatch[1] !== srcFeatureMatch[1]) {
-          const edgeKey = `${srcFeatureMatch[1]}->${dstFeatureMatch[1]}`;
-          crossFeatureEdges.set(edgeKey, (crossFeatureEdges.get(edgeKey) ?? 0) + 1);
+        const concreteTargets = resolvedTarget ? expandReexports(resolvedTarget) : [target];
+        for (const concrete of concreteTargets) {
+          const dstFeatureMatch = /^features\/([^/]+)\//.exec(concrete);
+          if (dstFeatureMatch && dstFeatureMatch[1] !== srcFeatureMatch[1]) {
+            const edgeKey = `${srcFeatureMatch[1]}->${dstFeatureMatch[1]}`;
+            crossFeatureEdges.set(edgeKey, (crossFeatureEdges.get(edgeKey) ?? 0) + 1);
+          }
         }
       }
-      const resolvedTarget = resolveEtsModule(target, etsFileSet);
       if (resolvedTarget && resolvedTarget !== rel) {
         valueEdges.add(resolvedTarget);
       }
@@ -284,14 +324,17 @@ export function scanArchitectureMetrics(repoRoot) {
       const spec = match[1];
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (target === '..' || target.startsWith('../')) continue;
+      const resolvedTarget = resolveEtsModule(target, etsFileSet);
       if (srcFeatureMatch) {
-        const dstFeatureMatch = /^features\/([^/]+)\//.exec(target);
-        if (dstFeatureMatch && dstFeatureMatch[1] !== srcFeatureMatch[1]) {
-          const edgeKey = `${srcFeatureMatch[1]}->${dstFeatureMatch[1]}`;
-          crossFeatureEdges.set(edgeKey, (crossFeatureEdges.get(edgeKey) ?? 0) + 1);
+        const concreteTargets = resolvedTarget ? expandReexports(resolvedTarget) : [target];
+        for (const concrete of concreteTargets) {
+          const dstFeatureMatch = /^features\/([^/]+)\//.exec(concrete);
+          if (dstFeatureMatch && dstFeatureMatch[1] !== srcFeatureMatch[1]) {
+            const edgeKey = `${srcFeatureMatch[1]}->${dstFeatureMatch[1]}`;
+            crossFeatureEdges.set(edgeKey, (crossFeatureEdges.get(edgeKey) ?? 0) + 1);
+          }
         }
       }
-      const resolvedTarget = resolveEtsModule(target, etsFileSet);
       if (resolvedTarget && resolvedTarget !== rel) {
         valueEdges.add(resolvedTarget);
       }

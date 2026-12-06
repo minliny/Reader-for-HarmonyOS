@@ -26,7 +26,7 @@ const shim = new Map([
   ['../../../app/diagnostics/ReaderUIVerificationProbe', `export const ReaderUIVerificationProbe = {
     enabled() { return false; }, emit() {},
   };`],
-  ['../../../app/services/RulesManagementService', `export class RulesManagementGateway {
+  ['../../settings/application/RulesManagementGateway', `export class RulesManagementGateway {
     constructor(owner) { this.owner = owner; }
     mutationSnapshot() { return globalThis.__sourceOrchTest.snapshot(); }
     async recoverMutation(_current, retry) {

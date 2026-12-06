@@ -1440,6 +1440,17 @@ export struct ReaderControlPanel {
   }
 
   @Builder
+  private moreDetailsHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'bookshelf-book-action',
+      scheme: this.appScheme === 'night' ? 'night' : 'day',
+      title: this.moreSheetMode === 'autoPage' ? '自动翻页设置' : '朗读设置',
+      showCloseButton: true,
+      onClose: (): void => this.closeMoreSheet(),
+    });
+  }
+
+  @Builder
   private MoreDetailsSheet() {
     ReaderBottomSheet({
       visible: this.moreSheetMode !== '', specId: 'bookshelf-book-action', scheme: this.appScheme,
@@ -1447,11 +1458,7 @@ export struct ReaderControlPanel {
       nativeId: this.moreSheetMode === 'autoPage' ? 'reader-control-auto-page-more-sheet' : 'reader-control-tts-more-sheet',
       surfaceWidth: Math.min(this.currentFacts().geometry.layout.viewportWidth - 24, 380),
       maxSurfaceHeight: this.moreContentHeight() + 64, fillSurfaceHeight: true, hasHeader: true, scrollable: false,
-      header: (): void => {
-        ReaderBoundedSurfaceHeader({ specId: 'bookshelf-book-action', scheme: this.appScheme === 'night' ? 'night' : 'day',
-          title: this.moreSheetMode === 'autoPage' ? '自动翻页设置' : '朗读设置', showCloseButton: true,
-          onClose: (): void => this.closeMoreSheet() });
-      },
+      header: (): void => { this.moreDetailsHeader(); },
       content: (): void => { this.MoreDetailsModuleContent(); },
       onRequestClose: (): void => this.closeMoreSheet(),
     }).zIndex(5)

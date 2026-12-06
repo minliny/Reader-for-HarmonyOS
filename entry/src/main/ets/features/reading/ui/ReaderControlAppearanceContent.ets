@@ -42,6 +42,27 @@ const CONVERSIONS: ReaderChineseConversionMode[] = ['none', 't2s', 's2t'];
 const TRANSITIONS: ReaderPageTurnStyle[] = ['cover', 'slide', 'simulation', 'scroll', 'none'];
 
 @Component
+struct ReaderAppearanceChoiceButton {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop selected: boolean = false;
+  @Prop available: boolean = true;
+  @Prop actionEnabled: boolean = true;
+  @Prop buttonId: string = '';
+  onChoose: () => void = (): void => {};
+
+  build() {
+    Button(this.label).id(this.buttonId).fontSize(13).fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
+      .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+      .padding({ left: 9, right: 9 }).constraintSize({ minHeight: 36 })
+      .borderRadius(8).backgroundColor(this.selected ? readerAppColor('TOK_READ_ELEVATED', this.scheme) : Color.Transparent)
+      .focusable(true).accessibilitySelected(this.selected).enabled(this.actionEnabled && this.available)
+      .opacity(this.available ? 1 : .45)
+      .onClick((): void => { if (this.actionEnabled && this.available) this.onChoose(); })
+  }
+}
+
+@Component
 export struct ReaderControlAppearanceContent {
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @Prop availableWidth: number = 286;
@@ -157,17 +178,6 @@ export struct ReaderControlAppearanceContent {
   }
 
   @Builder
-  private Choice(label: string, selected: boolean, available: boolean, action: () => void, id: string = '') {
-    Button(label).id(id).fontSize(13).fontWeight(selected ? FontWeight.Bold : FontWeight.Medium)
-      .fontColor(readerAppColor(selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-      .padding({ left: 9, right: 9 }).constraintSize({ minHeight: 36 })
-      .borderRadius(8).backgroundColor(selected ? readerAppColor('TOK_READ_ELEVATED', this.appScheme) : Color.Transparent)
-      .focusable(true).accessibilitySelected(selected).enabled(this.actionable() && available)
-      .opacity(available ? 1 : .45)
-      .onClick((): void => { if (this.actionable() && available) action(); })
-  }
-
-  @Builder
   private Paper(theme: ReaderThemeDefinition) {
     Stack({ alignContent: Alignment.Center }) {
       ReaderPaperBackground({ theme: theme.id, expanded: this.expandedLayout })
@@ -207,35 +217,57 @@ export struct ReaderControlAppearanceContent {
     ForEach(METRICS, (metric: ReaderAppearanceMetric): void => {
       Row({ space: 4 }) {
         Text(metricLabel(metric)).fontSize(14).fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1)
-        this.Choice('−', false, readerAppearanceCanStep(this.snapshot, metric, -1), (): void => this.onMetricStep(metric, -1),
-          'reader-control-appearance-metric-step-' + metric + '-minus')
+        ReaderAppearanceChoiceButton({
+          scheme: this.appScheme, label: '−', selected: false,
+          available: readerAppearanceCanStep(this.snapshot, metric, -1), actionEnabled: this.actionable(),
+          buttonId: 'reader-control-appearance-metric-step-' + metric + '-minus',
+          onChoose: (): void => this.onMetricStep(metric, -1),
+        })
         Text(this.metricValue(metric)).id('reader-control-appearance-metric-value-' + metric).fontSize(13)
           .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).width(50).textAlign(TextAlign.Center)
-        this.Choice('+', false, readerAppearanceCanStep(this.snapshot, metric, 1), (): void => this.onMetricStep(metric, 1),
-          'reader-control-appearance-metric-step-' + metric + '-plus')
+        ReaderAppearanceChoiceButton({
+          scheme: this.appScheme, label: '+', selected: false,
+          available: readerAppearanceCanStep(this.snapshot, metric, 1), actionEnabled: this.actionable(),
+          buttonId: 'reader-control-appearance-metric-step-' + metric + '-plus',
+          onChoose: (): void => this.onMetricStep(metric, 1),
+        })
       }.width('100%')
     }, (metric: ReaderAppearanceMetric): string => metric)
     this.Label('段首缩进')
     Row({ space: 4 }) {
       ForEach(INDENTS, (indent: ReaderAppearanceIndent, index: number): void => {
-        this.Choice(['无', '1字符', '2字符'][index], this.snapshot.indent === indent, true, (): void => this.onIndentRequest(indent))
+        ReaderAppearanceChoiceButton({
+          scheme: this.appScheme, label: ['无', '1字符', '2字符'][index],
+          selected: this.snapshot.indent === indent, available: true, actionEnabled: this.actionable(),
+          onChoose: (): void => this.onIndentRequest(indent),
+        })
       }, (indent: ReaderAppearanceIndent): string => indent)
     }.width('100%')
-    this.Choice('文字两端对齐', this.snapshot.alignment === 'justify', true,
-      (): void => this.onAlignmentRequest(this.snapshot.alignment))
+    ReaderAppearanceChoiceButton({
+      scheme: this.appScheme, label: '文字两端对齐', selected: this.snapshot.alignment === 'justify',
+      available: true, actionEnabled: this.actionable(),
+      onChoose: (): void => this.onAlignmentRequest(this.snapshot.alignment),
+    })
     this.Label('简繁转换')
     Row({ space: 4 }) {
       ForEach(CONVERSIONS, (mode: ReaderChineseConversionMode, index: number): void => {
-        this.Choice(['原文', '繁转简', '简转繁'][index], this.chineseConversionMode === mode, true,
-          (): void => this.onChineseConversionChange(mode, this.chineseConversionIdentity))
+        ReaderAppearanceChoiceButton({
+          scheme: this.appScheme, label: ['原文', '繁转简', '简转繁'][index],
+          selected: this.chineseConversionMode === mode, available: true, actionEnabled: this.actionable(),
+          onChoose: (): void => this.onChineseConversionChange(mode, this.chineseConversionIdentity),
+        })
       }, (mode: ReaderChineseConversionMode): string => mode)
     }.width('100%')
     this.Label('翻页方式')
     Flex({ wrap: FlexWrap.Wrap }) {
       ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
-        this.Choice(readerControlSettingsOptionLabel('pageTurn', style), this.pageTurnStyle === style,
-          isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
-          (): void => this.onPageTurnStyleChange(style))
+        ReaderAppearanceChoiceButton({
+          scheme: this.appScheme, label: readerControlSettingsOptionLabel('pageTurn', style),
+          selected: this.pageTurnStyle === style,
+          available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
+          actionEnabled: this.actionable(),
+          onChoose: (): void => this.onPageTurnStyleChange(style),
+        })
       }, (style: ReaderPageTurnStyle): string => style)
     }
   }
@@ -250,10 +282,18 @@ export struct ReaderControlAppearanceContent {
         }
         Text(themeSummaryText(this.snapshot)).fontSize(13).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
         Row({ space: 5 }) {
-          this.Choice('设为日间主题', this.snapshot.dayTheme === this.snapshot.activeTheme, true,
-            (): void => this.onSetDayTheme(this.snapshot.activeTheme))
-          this.Choice('设为夜间主题', this.snapshot.nightTheme === this.snapshot.activeTheme, true,
-            (): void => this.onSetNightTheme(this.snapshot.activeTheme))
+          ReaderAppearanceChoiceButton({
+            scheme: this.appScheme, label: '设为日间主题',
+            selected: this.snapshot.dayTheme === this.snapshot.activeTheme, available: true,
+            actionEnabled: this.actionable(),
+            onChoose: (): void => this.onSetDayTheme(this.snapshot.activeTheme),
+          })
+          ReaderAppearanceChoiceButton({
+            scheme: this.appScheme, label: '设为夜间主题',
+            selected: this.snapshot.nightTheme === this.snapshot.activeTheme, available: true,
+            actionEnabled: this.actionable(),
+            onChoose: (): void => this.onSetNightTheme(this.snapshot.activeTheme),
+          })
         }.width('100%')
         this.Label('字体')
         Flex({ wrap: FlexWrap.Wrap }) {

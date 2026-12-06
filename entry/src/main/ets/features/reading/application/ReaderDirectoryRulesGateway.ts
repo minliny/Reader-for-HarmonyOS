@@ -1,7 +1,7 @@
 import { decodeReaderDirectoryPage, type ReaderDirectoryNavigationNode } from './ReaderDirectoryNavigation';
 import type { JsonObject } from '@reader/core-harmony';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { RulesMutationOwner, type RulesMutationSnapshot } from '../../../app/services/RulesManagementService';
+import { RulesMutationOwner, type RulesMutationSnapshot } from '../../settings/application/RulesManagementGateway';
 
 export interface ReaderDirectoryRulesPreviewProof {
   previewId: string;

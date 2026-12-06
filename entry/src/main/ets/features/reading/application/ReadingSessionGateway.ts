@@ -92,7 +92,7 @@ import type {
 } from './ReadingSessionContracts';
 import { readingSessionProgressOwner, ReadingSessionProgressOwner, type ReadingSessionProgressAccess, type ReadingSessionProgressReceipt } from './ReadingSessionProgressOwner';
 import { prepareReadingChapterLayoutMap } from './ReadingSurfaceLayoutMap';
-import { classifyChapterBody, RemoteReadingSourceError } from './RemoteContentAdmission';
+import { classifyChapterBody, RemoteReadingSourceError } from '../../../common/reading/RemoteContentAdmission';
 import { canAppendRemoteReadingCatalog, preparedRemoteChapterMatches, preparedRemoteChapterPositionMatches, remoteReadingDirectoryRow, sameRemoteSessionEvidence } from './RemoteReadingEvidence';
 
 export {

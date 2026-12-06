@@ -55,9 +55,48 @@ function extractFixedJourneyIds(casesSource: string): string[] {
   return [...ids].sort();
 }
 
-function isUiBindingSource(filePath: string): boolean {
+function collectReachableUiFiles(): Set<string> {
+  const allFiles = collectTsEtsFiles(ETS_ROOT);
+  const fileSet = new Set(allFiles.map(file => path.relative(ETS_ROOT, file).split(path.sep).join('/')));
+  const resolveRel = (fromRel: string, spec: string): string | undefined => {
+    const baseDir = path.posix.dirname(fromRel);
+    const norm = path.posix.normalize(baseDir === '.' ? spec : path.posix.join(baseDir, spec));
+    const candidates = [norm, `${norm}.ets`, `${norm}.ts`, `${norm}/index.ets`, `${norm}/index.ts`];
+    return candidates.find(candidate => fileSet.has(candidate));
+  };
+  const seeds = ['entryability/EntryAbility.ets'];
+  const mainPagesPath = path.join(ROOT, 'entry/src/main/resources/base/profile/main_pages.json');
+  if (fs.existsSync(mainPagesPath)) {
+    const pages = JSON.parse(fs.readFileSync(mainPagesPath, 'utf8'))?.src ?? [];
+    for (const page of pages) {
+      for (const ext of ['.ets', '.ts']) {
+        if (fileSet.has(`${page}${ext}`)) seeds.push(`${page}${ext}`);
+      }
+    }
+  }
+  const visited = new Set<string>();
+  const queue = [...seeds.filter(s => fileSet.has(s))];
+  const importRe = /(?:import|export)\s+(?:[\s\S]*?\bfrom\s+)?['"](\.[^'"]+)['"]|import\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+  while (queue.length > 0) {
+    const rel = queue.pop()!;
+    if (visited.has(rel)) continue;
+    visited.add(rel);
+    const src = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+    let m: RegExpExecArray | null;
+    importRe.lastIndex = 0;
+    while ((m = importRe.exec(src)) !== null) {
+      const spec = m[1] ?? m[2];
+      const next = resolveRel(rel, spec);
+      if (next && !visited.has(next)) queue.push(next);
+    }
+  }
+  return visited;
+}
+
+function isUiBindingSource(filePath: string, reachable: Set<string>): boolean {
   const rel = path.relative(ETS_ROOT, filePath).split(path.sep).join('/');
-  return !rel.startsWith('app/diagnostics/') &&
+  return reachable.has(rel) &&
+    !rel.startsWith('app/diagnostics/') &&
     rel !== 'ui/foundation/ReaderTransitionSignals.ets' &&
     rel !== 'pages/AppReadingRouteSurface.ets';
 }
@@ -70,8 +109,9 @@ function loadUiBindingContext(): {
   localBookDetailModel: string;
   actionMenuSurface: string;
 } {
+  const reachable = collectReachableUiFiles();
   const uiText = collectTsEtsFiles(ETS_ROOT)
-    .filter(isUiBindingSource)
+    .filter(file => isUiBindingSource(file, reachable))
     .map(file => fs.readFileSync(file, 'utf8'))
     .join('\n');
   const bookshelfScene = fs.readFileSync(path.join(ETS_ROOT, 'features/bookshelf/ui/BookshelfScene.ets'), 'utf8');
@@ -93,12 +133,13 @@ function hasUiIdBinding(
     actionMenuSurface: string;
   },
 ): boolean {
-  // ReaderOptionGroup builds `${this.idPrefix}-${choice.id}`, so callers must omit any trailing '-'.
+  // Bookshelf toolbar uses `${this.idPrefix}-cover` / `-list`, and ReaderOptionGroup builds `${this.idPrefix}-${choice.id}`.
   if (id === 'reader-bookshelf-view-cover' || id === 'reader-bookshelf-view-list') {
     const choice = id.slice('reader-bookshelf-view-'.length);
-    return new RegExp(`id:\\s*'${escapeRegExp(choice)}'`).test(ctx.bookshelfScene) &&
-      /idPrefix:\s*'reader-bookshelf-view'/.test(ctx.bookshelfScene) &&
-      ctx.optionGroup.includes('`${this.idPrefix}-${choice.id}`');
+    return /idPrefix:\s*'reader-bookshelf-view'/.test(ctx.bookshelfScene) &&
+      (ctx.bookshelfScene.includes(`\`\${this.idPrefix}-${choice}\``) ||
+        (new RegExp(`id:\\s*'${escapeRegExp(choice)}'`).test(ctx.bookshelfScene) &&
+          ctx.optionGroup.includes('`${this.idPrefix}-${choice.id}`')));
   }
   if (id === 'reader-bookshelf-filter-source-all' || id === 'reader-bookshelf-filter-source-local') {
     const choice = id.slice('reader-bookshelf-filter-source-'.length);

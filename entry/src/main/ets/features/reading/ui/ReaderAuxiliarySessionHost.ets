@@ -7,14 +7,19 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import { READER_CONTROL_OPEN_MS } from '../../../ui/foundation/ProductMotionTiming';
 import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
-import { readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import { readerBeginTransition, readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import { readerTransitionLaunchNodes } from '../../../ui/layout/TransitionInvariantEvaluator';
 import {
   ReadingAuxiliaryCapsuleMeasurements,
   type ReadingCapsuleMeasurement,
 } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReaderTtsState } from '../application/ReaderTtsState';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
-import { readerControlHostVisible, type ReaderControlLaunchSource, type ReaderControlLocation } from './ReaderControlState';
+import {
+  dismissReaderControlSession, readerControlContentLocation, readerControlHostVisible,
+  resumeReaderControlSessionTarget,
+  type ReaderControlLaunchSource, type ReaderControlLocation, type ReaderControlPage, type ReaderControlSessionState,
+} from './ReaderControlState';
 import {
   ReaderPageChromeLayoutSnapshot,
   ReaderPageChromeMeasurements,
@@ -56,6 +61,12 @@ const READER_SESSION_LAUNCH_CURVES: ReaderSessionLaunchCurves = {
   easeOut: (progress: number): number => LAUNCH_EASE_OUT.interpolate(progress),
 };
 
+/** Launch-state check returned before opening reader controls. */
+export interface ReaderControlOpenLaunchPrep {
+  readonly intercepted: boolean;
+  readonly capsuleOrigin?: ReaderControlLocation;
+}
+
 /** Coordinates session launch animations, capsule measurements, and launch motion blocking. */
 export class ReaderAuxiliarySessionHost {
   private readonly ctx: ReadingSessionContext;
@@ -65,6 +76,8 @@ export class ReaderAuxiliarySessionHost {
   private staticAutoPageOrigin: ReaderControlLocation | undefined = undefined;
   private staticTtsOrigin: ReaderControlLocation | undefined = undefined;
   private capsuleOriginOnDismiss: ReaderControlLocation | undefined = undefined;
+  private flightControlSession: ReaderControlSessionState | undefined = undefined;
+  private flightOriginLocation: ReaderControlLocation | undefined = undefined;
   private topExit: number = 0;
   private dockExit: number = 0;
   private launchGeneration: number = 0;
@@ -112,7 +125,10 @@ export class ReaderAuxiliarySessionHost {
       this.ctx.renderState.pageTurn.pageTurnSessionCapsuleFrozen) {
       return false;
     }
-    return this.ctx.controllers.playbackAndControl.isSessionCapsuleVisible();
+    const autoRunning = this.ctx.renderState.session.autoPageStatus === 'running';
+    const ttsStatus = this.ctx.renderState.session.ttsState.status;
+    return autoRunning || ttsStatus === 'playing' || ttsStatus === 'paused' ||
+      ttsStatus === 'preparing' || ttsStatus === 'resuming';
   }
 
   sessionCapsuleType(): ReaderSessionCapsuleType {
@@ -129,9 +145,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   get sourceAutoStatus(): ReaderAutoPageStatus {
-    return this.ctx.controllers.playbackAndControl.autoPageCoordinator.snapshot(
-      this.ctx.renderState.session.autoPageRevision,
-    ).status;
+    return this.ctx.renderState.session.autoPageStatus;
   }
 
   get sourceTtsState(): ReaderTtsState {
@@ -145,17 +159,11 @@ export class ReaderAuxiliarySessionHost {
       if (status === 'preparing' || status === 'resuming') return 'preparing';
       return status === 'playing' ? 'playing' : 'paused';
     }
-    const auto = this.ctx.controllers.playbackAndControl.autoPageCoordinator.snapshot(
-      this.ctx.renderState.session.autoPageRevision,
-    );
-    return auto.status === 'running' ? 'playing' : 'paused';
+    return this.ctx.renderState.session.autoPageStatus === 'running' ? 'playing' : 'paused';
   }
 
   sessionCapsuleCountdown(): number {
-    const auto = this.ctx.controllers.playbackAndControl.autoPageCoordinator.snapshot(
-      this.ctx.renderState.session.autoPageRevision,
-    );
-    return auto.remainingSeconds ?? 0;
+    return this.ctx.renderState.session.autoPageRemainingSeconds;
   }
 
   sessionCapsuleSnapshot(): ReaderSessionCapsuleSnapshot | undefined {
@@ -165,9 +173,6 @@ export class ReaderAuxiliarySessionHost {
   liveSessionCapsuleSnapshot(ignoreClosingControl: boolean = false): ReaderSessionCapsuleSnapshot | undefined {
     if (!this.shouldShowSessionCapsule()) return undefined;
     if (!ignoreClosingControl && readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) return undefined;
-    const auto = this.ctx.controllers.playbackAndControl.autoPageCoordinator.snapshot(
-      this.ctx.renderState.session.autoPageRevision,
-    );
     return deriveReaderSessionCapsule({
       mounted: this.ctx.renderState.published.mounted,
       exitRequested: this.ctx.renderState.published.exiting,
@@ -175,7 +180,7 @@ export class ReaderAuxiliarySessionHost {
       controlObscured: this.ctx.route.controlObscured(),
       interactionBlocked: this.ctx.route.interactionBlocked(),
       controlVisible: ignoreClosingControl ? false : readerControlHostVisible(this.ctx.renderState.chrome.controlSession),
-      autoPageStatus: auto.status,
+      autoPageStatus: this.ctx.renderState.session.autoPageStatus,
       autoPageRemainingSeconds: this.sessionCapsuleCountdown(),
       ttsStatus: this.ctx.renderState.session.ttsState.status,
     });
@@ -279,7 +284,14 @@ export class ReaderAuxiliarySessionHost {
 
   beginSessionCapsuleMorph(type: ReaderSessionCapsuleType): boolean {
     const source = this.capsuleMorphSource;
-    if (source === undefined) return false;
+    const isAuto = source?.kind === 'quickAutoPage' || source?.kind === 'fullAutoPagePlayback';
+    if (source === undefined || (type === 'autoPage') !== isAuto) return false;
+    const controlSession = this.ctx.renderState.chrome.controlSession;
+    const originLocation = readerControlContentLocation(controlSession);
+    if (!readerControlHostVisible(controlSession) ||
+      originLocation.level !== 'secondary' || originLocation.module !== type) {
+      return false;
+    }
     const capsule = this.sessionCapsuleMetrics(type);
     const measured = this.ctx.renderState.chrome.sessionCapsuleMeasurement;
     const width = Math.max(measured?.kind === type ? measured.width : 0, capsule.width);
@@ -312,25 +324,44 @@ export class ReaderAuxiliarySessionHost {
     }
     this.launchGeneration += 1;
     this.layoutKey = this.sessionLaunchLayoutKey();
+    this.flightControlSession = controlSession;
+    this.flightOriginLocation = originLocation;
     const tx = this.launchController.begin(
       identity,
       geometry,
       Date.now(),
       this.ctx.route.reduceMotion(),
     );
-    if (tx === undefined) return false;
+    if (tx === undefined) {
+      this.flightControlSession = undefined;
+      this.flightOriginLocation = undefined;
+      return false;
+    }
+    this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
     this.ctx.renderState.overlay.sessionLaunch = tx;
+    if (readerTransitionsEnabled()) {
+      readerBeginTransition({
+        kind: 'launch',
+        action: type,
+        subject: 'reader-session-launch',
+        scope: 'reader-session-launch',
+        nodes: readerTransitionLaunchNodes(source.actorId),
+        staticMotion: this.ctx.route.reduceMotion(),
+      });
+    }
     this.armSourceTransferDeadline(tx.generation);
     this.scheduleFrame(tx.generation);
     return true;
   }
 
   sessionLaunchRenderWorkBlocked(): boolean {
-    return this.ctx.renderState.overlay.sessionLaunch !== undefined;
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    return launch !== undefined && launch.ownership === 'stage' && !launch.sample.finished;
   }
 
   waitForLaunchMotion(): Promise<void> {
-    if (this.ctx.renderState.overlay.sessionLaunch === undefined) return Promise.resolve();
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    if (launch === undefined || launch.ownership !== 'stage' || launch.sample.finished) return Promise.resolve();
     return new Promise<void>((resolve): void => {
       this.motionWaiters.push(resolve);
     });
@@ -343,16 +374,27 @@ export class ReaderAuxiliarySessionHost {
 
   reconcileLayout(): ReaderSessionLaunchTransaction | undefined {
     const current = this.ctx.renderState.overlay.sessionLaunch;
-    if (current === undefined) return undefined;
-    this.layoutEpoch += 1;
-    if (this.layoutKey !== this.sessionLaunchLayoutKey()) {
+    if (current === undefined || this.layoutKey === this.sessionLaunchLayoutKey()) return undefined;
+    if (current.ownership === 'handoffPending') {
+      this.finishHandoff(current.generation);
+    } else if (current.ownership === 'stage' && !current.sample.finished) {
       this.cancel('sourceChanged');
+    } else {
+      this.finish();
+      if (current.ownership === 'stage' && this.flightOriginLocation !== undefined) {
+        this.rememberStaticSessionCapsuleOrigin(current.geometry.type, this.flightOriginLocation);
+      }
     }
     return this.ctx.renderState.overlay.sessionLaunch;
   }
 
   reduceMotion(): void {
     if (this.launchController === undefined) return;
+    const current = this.ctx.renderState.overlay.sessionLaunch;
+    if (current?.ownership === 'handoffPending' && this.ctx.route.reduceMotion()) {
+      this.finishHandoff(current.generation);
+      return;
+    }
     const next = this.launchController.setReduceMotion(this.ctx.route.reduceMotion());
     this.ctx.renderState.overlay.sessionLaunch = next;
   }
@@ -365,30 +407,135 @@ export class ReaderAuxiliarySessionHost {
     this.cancel('stop');
   }
 
+  private finishHandoff(generation: number): void {
+    const current = this.ctx.renderState.overlay.sessionLaunch;
+    if (current?.generation !== generation || current.ownership !== 'handoffPending') return;
+    this.restoreControlAfterHandoff(0);
+    this.finish(current);
+  }
+
+  private restoreControlAfterHandoff(durationMs: number): void {
+    const base = this.flightControlSession ?? this.ctx.renderState.chrome.controlSession;
+    const origin = this.flightOriginLocation;
+    if (origin === undefined || origin.level !== 'secondary') return;
+    const hidden = dismissReaderControlSession(base, 0);
+    const restored = resumeReaderControlSessionTarget(hidden, origin, durationMs);
+    if (restored.transition !== undefined) {
+      restored.transition.kind = 'open';
+      restored.transition.intent = 'forward';
+    }
+    this.ctx.renderState.chrome.controlOpenRevision += 1;
+    this.ctx.shared.controlDirectory.request(restored);
+    this.ctx.controllers.playbackAndControl.prepareControlPage(
+      origin.module === 'tts' ? 'moduleTts' : 'quickAutoPage',
+    );
+    this.ctx.controllers.viewportAndPrefs.syncControlWindowChrome(false);
+  }
+
+  acknowledgeAutoPageLaunch(status: 'playing' | 'paused'): boolean {
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    if (launch === undefined || launch.geometry.type !== 'autoPage' || launch.ownership !== 'stage' ||
+      this.launchController === undefined) return true;
+    const ok = this.launchController.acknowledgeBusiness(launch.generation, status);
+    const updated = this.launchController.snapshot();
+    if (updated !== undefined) this.ctx.renderState.overlay.sessionLaunch = updated;
+    return ok;
+  }
+
+  syncTtsLaunchState(status: string): void {
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    if (launch === undefined || launch.geometry.type !== 'tts' || launch.ownership !== 'stage' ||
+      this.launchController === undefined) return;
+    if (status === 'error' || status === 'failed' || status === 'unavailable') {
+      this.cancel('failure');
+      return;
+    }
+    if (status === 'completed' || (status === 'idle' && launch.businessStatus !== 'preparing')) {
+      this.cancel('stop');
+      return;
+    }
+    const mapped = status === 'playing' ? 'playing' :
+      status === 'paused' || status === 'interrupted' ? 'paused' : undefined;
+    if (mapped !== undefined && this.launchController.acknowledgeBusiness(launch.generation, mapped)) {
+      const updated = this.launchController.snapshot();
+      if (updated !== undefined) this.ctx.renderState.overlay.sessionLaunch = updated;
+    }
+  }
+
   cancel(reason: ReaderSessionLaunchCancelReason): void {
     this.clearDeadline();
     this.clearNativeLaunchTimer();
     this.cancelExitAnimator();
-    if (this.launchController === undefined) {
-      this.ctx.renderState.overlay.sessionLaunch = undefined;
+    const current = this.ctx.renderState.overlay.sessionLaunch;
+    if (current?.ownership !== 'stage' || this.launchController === undefined) {
+      this.finish();
+      return;
+    }
+    if (current.sourceTransfer !== 'presenting') {
       this.resolveMotionWaiters();
+      this.finish();
       return;
     }
     const next = this.launchController.cancel(reason);
     this.ctx.renderState.overlay.sessionLaunch = next;
-    this.finish(next);
+    this.resolveMotionWaiters();
+    if (next === undefined || next.ownership === 'released') {
+      this.finish(next);
+      return;
+    }
+    if (next.ownership === 'handoffPending') {
+      if (readerTransitionsEnabled()) {
+        readerBeginTransition({
+          kind: 'launch',
+          action: next.geometry.type,
+          subject: 'reader-session-launch-handoff',
+          scope: 'reader-session-launch-handoff',
+          nodes: readerTransitionLaunchNodes(next.identity.sourceActorId),
+          launchHandoff: true,
+        });
+      }
+      if (this.layoutKey !== this.sessionLaunchLayoutKey() || this.ctx.route.reduceMotion()) {
+        this.finishHandoff(next.generation);
+        return;
+      }
+      const duration = readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, this.ctx.route.reduceMotion());
+      this.deadlineTimer = setTimeout((): void => {
+        this.deadlineTimer = -1;
+        this.finishHandoff(next.generation);
+      }, duration + 160);
+      this.restoreControlAfterHandoff(duration);
+    } else {
+      this.fadeExit(next.generation);
+    }
   }
 
   onOriginalSourceRetired(generation: number, _actorId: string): void {
-    if (this.launchController === undefined) return;
+    const current = this.ctx.renderState.overlay.sessionLaunch;
+    if (this.launchController === undefined || current?.generation !== generation ||
+      current.sourceTransfer !== 'retiringSource') return;
+    this.clearDeadline();
     this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
     const next = this.launchController.snapshot();
-    if (next !== undefined) this.ctx.renderState.overlay.sessionLaunch = next;
+    if (next !== undefined) {
+      this.ctx.renderState.overlay.sessionLaunch = next;
+      if (next.sourceTransfer === 'presenting' && !next.sample.controlsPresented &&
+        readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
+        this.ctx.shared.controlDirectory.request(dismissReaderControlSession(this.ctx.renderState.chrome.controlSession, 0));
+        this.ctx.shared.controlDirectory.copyVisual(this.ctx.renderState.chrome.controlSession);
+      }
+      this.scheduleFrame(generation);
+    }
   }
 
   onSourceReady(generation: number): void {
-    if (this.launchController === undefined) return;
-    this.launchController.confirmHandoffReady(generation);
+    const current = this.ctx.renderState.overlay.sessionLaunch;
+    if (this.launchController === undefined || current?.generation !== generation ||
+      current.ownership !== 'handoffPending') return;
+    this.clearDeadline();
+    if (!this.launchController.confirmHandoffReady(generation)) return;
+    const next = this.launchController.snapshot();
+    if (next !== undefined) this.ctx.renderState.overlay.sessionLaunch = next;
+    this.fadeExit(generation);
   }
 
   rememberStaticSessionCapsuleOrigin(type: ReaderSessionCapsuleType, location: ReaderControlLocation): void {
@@ -417,39 +564,98 @@ export class ReaderAuxiliarySessionHost {
     return loc;
   }
 
+  prepareControlOpen(page?: ReaderControlPage): ReaderControlOpenLaunchPrep {
+    if (this.ctx.renderState.overlay.sessionLaunch !== undefined) {
+      if (page === undefined) {
+        this.cancel('openControl');
+        return { intercepted: true };
+      }
+      this.cancel('sourceChanged');
+    }
+    return {
+      intercepted: false,
+      capsuleOrigin: page === undefined ? this.consumeStaticCapsuleOrigin() : undefined,
+    };
+  }
+
+  rememberCapsuleOriginOnHide(capsuleVisible: boolean, loc: ReaderControlLocation): void {
+    const capsuleType = this.sessionCapsuleType();
+    if (capsuleVisible && loc.level === 'secondary' && loc.module === capsuleType) {
+      this.rememberStaticSessionCapsuleOrigin(capsuleType, loc);
+    }
+  }
+
+  onSessionStopped(type: ReaderSessionCapsuleType): void {
+    this.clearStaticCapsuleOrigin(type);
+    if (this.ctx.renderState.overlay.sessionLaunch?.geometry.type === type) {
+      this.cancel('stop');
+    }
+  }
+
   private armSourceTransferDeadline(generation: number): void {
     this.clearDeadline();
     this.deadlineTimer = setTimeout((): void => {
       this.deadlineTimer = -1;
-      if (this.launchGeneration !== generation || this.launchController === undefined) return;
+      const launch = this.ctx.renderState.overlay.sessionLaunch;
+      if (this.launchGeneration !== generation || this.launchController === undefined ||
+        launch?.ownership !== 'stage' || launch.sourceTransfer === 'presenting') return;
       this.fallbackSourceTransfer(generation);
     }, READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS);
   }
 
   private fallbackSourceTransfer(generation: number): void {
     if (this.launchController === undefined) return;
-    this.launchController.confirmSourceTransfer(generation, Date.now(), true, true);
-    const next = this.launchController.snapshot();
-    if (next !== undefined) this.ctx.renderState.overlay.sessionLaunch = next;
+    if (this.flightOriginLocation !== undefined) {
+      this.rememberStaticSessionCapsuleOrigin(this.flightOriginLocation.module === 'tts' ? 'tts' : 'autoPage', this.flightOriginLocation);
+    }
+    if (readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
+      this.ctx.controllers.playbackAndControl.hideControl();
+    }
+    this.resolveMotionWaiters();
+    this.finish();
+    void generation;
   }
 
   private scheduleFrame(generation: number): void {
-    if (this.frameScheduled || !this.ctx.renderState.published.mounted) return;
+    const active = this.ctx.renderState.overlay.sessionLaunch;
+    if (this.frameScheduled || !this.ctx.renderState.published.mounted ||
+      active === undefined || active.generation !== generation || active.ownership !== 'stage' ||
+      (active.sourceTransfer === 'presenting' && active.sample.finished)) return;
     this.frameScheduled = true;
     const tick = (nowMs: number): void => {
       this.frameScheduled = false;
       if (!this.ctx.renderState.published.mounted || this.launchController === undefined) return;
+      const current = this.ctx.renderState.overlay.sessionLaunch;
+      if (current === undefined || current.generation !== generation || current.ownership !== 'stage') return;
+      if (current.sourceTransfer !== 'presenting') {
+        const result = this.launchController.confirmSourceTransfer(generation, nowMs, true, false);
+        if (result === 'fallback') {
+          this.fallbackSourceTransfer(generation);
+          return;
+        }
+        const transferred = this.launchController.snapshot();
+        if (transferred !== undefined) this.ctx.renderState.overlay.sessionLaunch = transferred;
+        if (result === 'waiting' || result === 'retireSource') {
+          // Next frame continues once the source retires or deadline fires.
+          return;
+        }
+      }
       const next = this.launchController.advance(generation, nowMs);
       this.ctx.renderState.overlay.sessionLaunch = next;
       if (next === undefined) {
         this.finish();
         return;
       }
-      if (next.sample.finished || next.sample.settled) {
-        this.fadeExit(generation);
-        return;
+      if (!next.sample.controlsPresented && readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
+        this.ctx.shared.controlDirectory.request(dismissReaderControlSession(this.ctx.renderState.chrome.controlSession, 0));
+        this.ctx.shared.controlDirectory.copyVisual(this.ctx.renderState.chrome.controlSession);
       }
-      this.scheduleFrame(generation);
+      if (next.sample.finished || next.sample.settled) {
+        this.resolveMotionWaiters();
+      }
+      if (!next.sample.finished) {
+        this.scheduleFrame(generation);
+      }
     };
     if (readerTransitionFrameSamplingEnabled()) {
       this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
@@ -506,6 +712,8 @@ export class ReaderAuxiliarySessionHost {
     this.clearDeadline();
     this.clearNativeLaunchTimer();
     this.cancelExitAnimator();
+    this.flightControlSession = undefined;
+    this.flightOriginLocation = undefined;
     this.ctx.renderState.overlay.sessionLaunch = undefined;
     this.ctx.renderState.overlay.sessionLaunchStageOpacity = 1;
     this.resolveMotionWaiters();

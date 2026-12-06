@@ -116,6 +116,7 @@ export class ReadingEntryPreparation {
   private persistedTargetsRevision: string = "";
   private readonly persistedTargets: Map<string, PreparedShelfTargets> = new Map();
   private persistedSeeds: ReadingEntrySeed[] | undefined;
+  private activeIdleWaiters: Array<() => void> = [];
 
   constructor(runtime: ReadingGatewayRuntime, optionalMemoryEnabled: boolean = true) {
     this.runtime = runtime;
@@ -198,7 +199,7 @@ export class ReadingEntryPreparation {
         const offsetBit = 1 << (neighborOffset + 3);
         if (((this.persistedTargets.get(targetKey)?.offsets ?? 0) & offsetBit) !== 0) continue;
         while (current() && this.active > 0) {
-          await new Promise<void>((resolve): void => { setTimeout(resolve, 16); });
+          await this.waitForActiveIdle();
         }
         if (!current()) return;
         const valid = this.captureValidity(seed.sourceId, seed.bookId);
@@ -283,6 +284,7 @@ export class ReadingEntryPreparation {
       // The next viewport must not be swallowed by an old sweep completing
       // the same shelf revision while its whole-shelf query is still running.
       this.visibleSeedsRevision += 1;
+      this.notifyActiveIdleWaiters();
       if (this.persistedActive !== undefined && this.persistedPending === undefined)
         this.persistedPending = this.persistedActive;
     }
@@ -305,6 +307,7 @@ export class ReadingEntryPreparation {
     if (this.closed || this.paused === paused) return;
     this.paused = paused;
     this.pauseRevision += 1;
+    this.notifyActiveIdleWaiters();
     if (!paused) this.drain();
   }
 
@@ -313,6 +316,7 @@ export class ReadingEntryPreparation {
     // taken page keeps its independent content/position validity and resources.
     this.pauseRevision += 1;
     this.visible.clear();
+    this.notifyActiveIdleWaiters();
   }
 
   take(sourceId: string, bookId: string): PreparedReadingEntrySnapshot | undefined {
@@ -376,6 +380,7 @@ export class ReadingEntryPreparation {
     this.visibleSeeds = [];
     this.persistedSeeds = undefined;
     this.persistedTargets.clear();
+    this.notifyActiveIdleWaiters();
   }
 
   private invalidateImagePresentation(sourceId: string, bookId: string): void {
@@ -392,6 +397,7 @@ export class ReadingEntryPreparation {
   private invalidateScope(scope: PreparationMutationScope, content: boolean, method: string): void {
     this.persistedCompletedRevision = '';
     this.persistedMutationRevision += 1;
+    this.notifyActiveIdleWaiters();
     if (scope.kind === 'global') this.persistedTargets.clear();
     else if (scope.kind === 'book') this.persistedTargets.delete(this.key(scope.sourceId, scope.bookId));
     else for (const [key, target] of this.persistedTargets) {
@@ -446,8 +452,22 @@ export class ReadingEntryPreparation {
         if (this.visible.get(key) === entry && entry.snapshot === undefined &&
           (!validity() || this.pauseRevision !== pauseRevision)) entry.attempted = false;
         this.drain();
+        if (this.active <= 0) this.notifyActiveIdleWaiters();
       });
     }
+  }
+
+  private waitForActiveIdle(): Promise<void> {
+    if (this.active <= 0) return Promise.resolve();
+    return new Promise<void>((resolve): void => {
+      this.activeIdleWaiters.push(resolve);
+    });
+  }
+
+  private notifyActiveIdleWaiters(): void {
+    if (this.activeIdleWaiters.length === 0) return;
+    const waiters = this.activeIdleWaiters.splice(0, this.activeIdleWaiters.length);
+    for (const resolve of waiters) resolve();
   }
 
   private async prepare(seed: ReadingEntrySeed, current: () => boolean,

@@ -6,7 +6,6 @@ import {
 } from '../foundation/ReaderFontFamilies';
 import { prepareReaderFontFamily, readerFontFamilyReady } from '../foundation/ReaderFonts';
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { READER_LAYOUT_DEBUG_BUILD } from '../foundation/ReaderLayoutInvariantSignals';
 import {
   computeNoCoverLayout,
   noCoverDisplayTitle,
@@ -29,18 +28,20 @@ export function noCoverGlyph(title: string | undefined): string {
 @Component
 export struct NoCoverCover {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @Prop coverWidth: number = 0;
-  @Prop coverHeight: number = 0;
-  @Prop glyph: string = '';
-  @Prop kindLabel: string = '';
-  @Prop author: string = '';
-  @Prop cornerRadius: number = 8;
-  @Prop reserveTopBadge: boolean = false;
+  @Prop @Watch('refreshLayout') coverWidth: number = 0;
+  @Prop @Watch('refreshLayout') coverHeight: number = 0;
+  @Prop @Watch('refreshLayout') glyph: string = '';
+  @Prop @Watch('refreshLayout') kindLabel: string = '';
+  @Prop @Watch('refreshLayout') author: string = '';
+  @Prop @Watch('refreshLayout') cornerRadius: number = 8;
+  @Prop @Watch('refreshLayout') reserveTopBadge: boolean = false;
   @State private serifFontReady: boolean = readerFontFamilyReady(READER_FONT_NOTO_SERIF_SC_BOLD);
+  @State private layout: NoCoverLayoutMetrics = computeNoCoverLayout(0, 0, '', '', 8, false, '');
   private mounted: boolean = false;
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.refreshLayout();
     if (!readerFontFamilyReady(READER_FONT_NOTO_SERIF_SC_BOLD)) {
       void prepareReaderFontFamily(READER_FONT_NOTO_SERIF_SC_BOLD).then((): void => {
         if (this.mounted) this.serifFontReady = true;
@@ -52,8 +53,8 @@ export struct NoCoverCover {
     this.mounted = false;
   }
 
-  build() {
-    this.coverSurface(computeNoCoverLayout(
+  private refreshLayout(): void {
+    this.layout = computeNoCoverLayout(
       this.coverWidth,
       this.coverHeight,
       this.glyph,
@@ -61,27 +62,31 @@ export struct NoCoverCover {
       this.cornerRadius,
       this.reserveTopBadge,
       this.author,
-    ));
+    );
+  }
+
+  build() {
+    this.coverSurface();
   }
 
   @Builder
-  private coverSurface(layout: NoCoverLayoutMetrics) {
+  private coverSurface() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (layout.width > 0 && layout.height > 0) {
+      if (this.layout.width > 0 && this.layout.height > 0) {
         // 1. Top full-width editorial accent bar
         Row()
-          .width(layout.width)
-          .height(layout.topBarHeightVp)
+          .width(this.layout.width)
+          .height(this.layout.topBarHeightVp)
           .backgroundColor(readerAppColor(
-            layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule',
+            this.layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule',
             this.appThemeScheme,
           ))
           .position({ x: 0, y: 0 });
 
         // 2. Left physical book-spine crease & highlight
         Row()
-          .width(layout.spineCreaseWidthVp)
-          .height(layout.height)
+          .width(this.layout.spineCreaseWidthVp)
+          .height(this.layout.height)
           .linearGradient({
             angle: 90,
             colors: [
@@ -93,123 +98,122 @@ export struct NoCoverCover {
           .position({ x: 0, y: 0 });
 
         // 3. Bottom-right cropped oversized hero monogram watermark
-        if (layout.watermark.show) {
+        if (this.layout.watermark.show) {
           Stack({ alignContent: Alignment.BottomEnd }) {
-            Text(layout.watermark.glyph)
-              .fontFamily(this.watermarkFontFamily(layout))
-              .fontWeight(layout.variant === 'comic' ? 900 : 700)
-              .fontSize(`${layout.watermark.fontSizeVp}vp`)
-              .lineHeight(`${layout.watermark.lineHeightVp}vp`)
+            Text(this.layout.watermark.glyph)
+              .fontFamily(this.watermarkFontFamily(this.layout))
+              .fontWeight(this.layout.variant === 'comic' ? 900 : 700)
+              .fontSize(`${this.layout.watermark.fontSizeVp}vp`)
+              .lineHeight(`${this.layout.watermark.lineHeightVp}vp`)
               .minFontScale(1)
               .maxFontScale(1)
               .fontColor(readerAppColor(
-                layout.variant === 'comic' ? 'app.cover.comicWatermark' : 'app.cover.novelWatermark',
+                this.layout.variant === 'comic' ? 'app.cover.comicWatermark' : 'app.cover.novelWatermark',
                 this.appThemeScheme,
               ))
-              .rotate({ angle: layout.watermark.rotationDeg })
-              .translate({
-                x: layout.watermark.offsetRightVp,
-                y: layout.watermark.offsetBottomVp,
-              });
+              .rotate({ angle: this.layout.watermark.rotationDeg });
           }
-          .width(layout.width)
-          .height(layout.height)
-          .position({ x: 0, y: 0 })
-          .customProperty('readerLayoutDebugExcluded', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined);
+          .padding({
+            right: this.layout.variant === 'comic' ? Math.max(4, Math.ceil(this.layout.width * 0.08)) : 2,
+            bottom: this.layout.variant === 'comic' ? Math.max(4, Math.ceil(this.layout.width * 0.08)) : 2,
+          })
+          .width(this.layout.width)
+          .height(this.layout.height)
+          .position({ x: 0, y: 0 });
         }
 
         // 4. Top-left editorial micro tag (NOVEL / EPUB / TXT / MANGA)
-        if (layout.topTag.show) {
-          Text(layout.topTag.text)
-            .width(layout.topTag.box.width)
-            .height(layout.topTag.box.height)
+        if (this.layout.topTag.show) {
+          Text(this.layout.topTag.text)
+            .width(this.layout.topTag.box.width)
+            .height(this.layout.topTag.box.height)
             .textAlign(TextAlign.Start)
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
             .fontWeight(700)
-            .fontSize(`${layout.topTag.fontSizeVp}vp`)
-            .lineHeight(`${layout.topTag.lineHeightVp}vp`)
-            .letterSpacing(layout.topTag.letterSpacingVp)
+            .fontSize(`${this.layout.topTag.fontSizeVp}vp`)
+            .lineHeight(`${this.layout.topTag.lineHeightVp}vp`)
+            .letterSpacing(this.layout.topTag.letterSpacingVp)
             .minFontScale(1)
             .maxFontScale(1)
             .fontColor(readerAppColor(
-              layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule',
+              this.layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule',
               this.appThemeScheme,
             ))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Clip })
-            .position({ x: layout.topTag.box.x, y: layout.topTag.box.y });
+            .position({ x: this.layout.topTag.box.x, y: this.layout.topTag.box.y });
         }
 
         // 5. Left-aligned UI Sans Bold book title
         Stack({ alignContent: Alignment.TopStart }) {
-          Text(layout.title.text)
+          Text(this.layout.title.text)
             .width('100%')
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
-            .fontWeight(layout.title.fontWeight)
-            .fontSize(`${layout.title.fontSizeVp}vp`)
-            .lineHeight(`${layout.title.lineHeightVp}vp`)
-            .letterSpacing(layout.title.letterSpacingVp)
+            .fontWeight(this.layout.title.fontWeight)
+            .fontSize(`${this.layout.title.fontSizeVp}vp`)
+            .lineHeight(`${this.layout.title.lineHeightVp}vp`)
+            .letterSpacing(this.layout.title.letterSpacingVp)
             .minFontScale(1)
             .maxFontScale(1)
             .fontColor(readerAppColor(
-              layout.variant === 'comic' ? 'app.cover.comicTitleInk' : 'TOK_INK',
+              this.layout.variant === 'comic' ? 'app.cover.comicTitleInk' : 'TOK_INK',
               this.appThemeScheme,
             ))
             .textAlign(TextAlign.Start)
-            .wordBreak(layout.title.wordBreak === 'break-word' ? WordBreak.BREAK_WORD : WordBreak.BREAK_ALL)
-            .maxLines(layout.title.maxLines)
+            .wordBreak(this.layout.title.wordBreak === 'break-word' ? WordBreak.BREAK_WORD : WordBreak.BREAK_ALL)
+            .maxLines(this.layout.title.maxLines)
             .textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-        .width(layout.title.box.width)
-        .height(layout.title.box.height)
-        .position({ x: layout.title.box.x, y: layout.title.box.y });
+        .width(this.layout.title.box.width)
+        .height(this.layout.title.box.height)
+        .position({ x: this.layout.title.box.x, y: this.layout.title.box.y });
 
         // 6. Bottom-left divider rule + conditional 1-line author/fallback
-        if (layout.footer.showRule) {
+        if (this.layout.footer.showRule) {
           Row()
-            .width(layout.footer.rule.width)
-            .height(layout.footer.rule.height)
-            .borderRadius(layout.footer.showText ? 0.4 : 0.75)
+            .width(this.layout.footer.rule.width)
+            .height(this.layout.footer.rule.height)
+            .borderRadius(this.layout.footer.showText ? 0.4 : 0.75)
             .backgroundColor(readerAppColor(
-              layout.footer.showText
-                ? (layout.variant === 'comic' ? 'app.cover.comicRule' : 'app.cover.border')
-                : (layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule'),
+              this.layout.footer.showText
+                ? (this.layout.variant === 'comic' ? 'app.cover.comicRule' : 'app.cover.border')
+                : (this.layout.variant === 'comic' ? 'app.cover.comicTopRule' : 'app.cover.novelTopRule'),
               this.appThemeScheme,
             ))
-            .opacity(layout.footer.showText ? 1 : (layout.variant === 'comic' ? 0.76 : 0.44))
-            .position({ x: layout.footer.rule.x, y: layout.footer.rule.y });
+            .opacity(this.layout.footer.showText ? 1 : (this.layout.variant === 'comic' ? 0.76 : 0.44))
+            .position({ x: this.layout.footer.rule.x, y: this.layout.footer.rule.y });
         }
 
-        if (layout.footer.showText) {
-          Text(layout.footer.text)
-            .width(layout.footer.textBox.width)
-            .height(layout.footer.textBox.height)
+        if (this.layout.footer.showText) {
+          Text(this.layout.footer.text)
+            .width(this.layout.footer.textBox.width)
+            .height(this.layout.footer.textBox.height)
             .textAlign(TextAlign.Start)
-            .fontFamily(layout.variant === 'comic' ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
-            .fontWeight(layout.variant === 'comic' ? 500 : 400)
-            .fontSize(`${layout.footer.fontSizeVp}vp`)
-            .lineHeight(`${layout.footer.lineHeightVp}vp`)
+            .fontFamily(this.layout.variant === 'comic' ? READER_FONT_NOTO_SANS_SC_UI_MEDIUM : READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+            .fontWeight(this.layout.variant === 'comic' ? 500 : 400)
+            .fontSize(`${this.layout.footer.fontSizeVp}vp`)
+            .lineHeight(`${this.layout.footer.lineHeightVp}vp`)
             .minFontScale(1)
             .maxFontScale(1)
             .fontColor(readerAppColor(
-              layout.variant === 'comic' ? 'app.cover.comicMetaInk' : 'TOK_MUTED',
+              this.layout.variant === 'comic' ? 'app.cover.comicMetaInk' : 'TOK_MUTED',
               this.appThemeScheme,
             ))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .position({ x: layout.footer.textBox.x, y: layout.footer.textBox.y });
+            .position({ x: this.layout.footer.textBox.x, y: this.layout.footer.textBox.y });
         }
       }
     }
     .width(this.coverWidth)
     .height(this.coverHeight)
     .backgroundColor(readerAppColor(
-      layout.variant === 'comic' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart',
+      this.layout.variant === 'comic' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart',
       this.appThemeScheme,
     ))
     .linearGradient({
-      angle: layout.variant === 'comic' ? 160 : 155,
-      colors: layout.variant === 'comic'
+      angle: this.layout.variant === 'comic' ? 160 : 155,
+      colors: this.layout.variant === 'comic'
         ? [
             [readerAppColor('app.cover.comicSurfaceStart', this.appThemeScheme), 0],
             [readerAppColor('app.cover.comicSurfaceEnd', this.appThemeScheme), 1],
@@ -219,14 +223,14 @@ export struct NoCoverCover {
             [readerAppColor('app.cover.novelSurfaceEnd', this.appThemeScheme), 1],
           ],
     })
-    .border(layout.width <= 0 || layout.height <= 0 ? undefined : {
+    .border(this.layout.width <= 0 || this.layout.height <= 0 ? undefined : {
       width: this.appThemeScheme === 'night' ? 0.9 : 0.8,
       color: readerAppColor(
-        layout.variant === 'comic' ? 'app.cover.comicBorder' : 'app.cover.border',
+        this.layout.variant === 'comic' ? 'app.cover.comicBorder' : 'app.cover.border',
         this.appThemeScheme,
       ),
     })
-    .borderRadius(layout.cornerRadius)
+    .borderRadius(this.layout.cornerRadius)
     .clip(true)
     .hitTestBehavior(HitTestMode.None)
     .accessibilityLevel('no-hide-descendants');

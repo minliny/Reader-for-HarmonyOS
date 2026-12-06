@@ -8,8 +8,8 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitConfirmationKind, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import type { PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
-import { formatDownloadStorageBytes } from '../../../app/services/SharedDownloadProjection';
-import { CacheClearOperationIntentStore } from '../../../app/services/ReadingOperationIntents';
+import { formatDownloadStorageBytes } from '../../downloads/application/DownloadCore';
+import { CacheClearOperationIntentStore } from '../../reading/application/ReadingOperationIntents';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 
 export interface SettingsSnapshot {

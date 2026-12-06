@@ -13,7 +13,7 @@ import type { ReadingContentSearchResult } from '../application/ReadingSessionCo
 import type { ReadingSessionGateway } from '../application/ReadingSessionGateway';
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
-import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
+import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import type { ReaderControlSelectionCommit, ReaderControlSelectionDisplayAnchor, ReaderControlSelectionOwner,
   ReaderControlSelectionStoredProgress, ReaderControlSelectionTicket } from '../application/ReaderControlSelectionTransaction';
 import {

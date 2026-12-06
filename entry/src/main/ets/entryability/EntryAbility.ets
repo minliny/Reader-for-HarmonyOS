@@ -21,7 +21,6 @@ import type { BusinessError } from '@ohos.base';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
-import type { AppScope } from '../app/AppScope';
 import { errorMessageOf, localReadFailureSummary } from '../common/ErrorMessage';
 import { ReaderStartupContentOwner } from '../app/ReaderStartupContentOwner';
 import { classifyStartupStorageFailure } from '../app/ReaderStartupStorageFailure';
@@ -64,7 +63,6 @@ export default class EntryAbility extends UIAbility {
   private startupContent: ReaderStartupContentOwner | undefined = undefined;
   private coldStartPage: string = 'pages/Index';
   private runtimeOwner: ReaderRuntimeOwner | undefined = undefined;
-  private appScope: AppScope | undefined = undefined;
   private themeReady: Promise<void> = Promise.resolve();
   private recoveryReady: Promise<void> = Promise.resolve();
   private retryCoreRecovery: (() => Promise<void>) | undefined = undefined;
@@ -158,10 +156,6 @@ export default class EntryAbility extends UIAbility {
         parameters?.readerMangaOfflineBookId, mangaSelectFlag ? true : parameters?.readerMangaOfflineProbe) : undefined,
       mangaSelectionMode, this.publicFixture);
     this.runtimeOwner = owner;
-    this.appScope = owner.installAppScope({
-      getBookshelfViewMode: (): Promise<BookshelfViewMode> => BookshelfViewModePreferences.instance.load(),
-      setBookshelfViewMode: (mode: BookshelfViewMode): Promise<void> => BookshelfViewModePreferences.instance.save(mode),
-    });
     ReaderSmartGesturePreferences.attach(this.context);
     ReaderTtsPrivacyPreferences.attach(this.context);
     ReaderNavigationAppearancePreferences.attach(this.context);
@@ -602,8 +596,6 @@ export default class EntryAbility extends UIAbility {
     this.windowStageGeneration += 1;
     this.activeWindowStage = undefined;
     const owner = this.runtimeOwner;
-    const scope = this.appScope;
-    this.appScope = undefined;
     const releaseGlobals = owner !== undefined && ReaderRuntimeOwner.isCurrent(owner) && !owner.hasOtherLiveAbilities();
     if (releaseGlobals) {
       ReaderThemeHost.detach();
@@ -625,19 +617,9 @@ export default class EntryAbility extends UIAbility {
       ReaderSystemFileOpenHost.detach(owner);
     }
     this.runtimeOwner = undefined;
-    if (releaseGlobals && scope !== undefined) {
-      scope.dispose().catch((error: Error): void => {
-        hilog.error(DOMAIN, 'Reader', 'AppScope close failed: %{private}s', error.message);
-      });
-    } else {
-      owner?.release().catch((error: Error): void => {
-        hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', error.message);
-      });
-    }
-  }
-
-  getAppScope(): AppScope | undefined {
-    return this.appScope;
+    owner?.release().catch((error: Error): void => {
+      hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', error.message);
+    });
   }
 
   private loadMainContent(windowStage: window.WindowStage, done?: (code: number) => void): void {

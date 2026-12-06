@@ -7,9 +7,9 @@ import { readerEmptyPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
-import { ReaderSettingsStore as ReaderSettingsGateway } from '../../../app/services/ReaderSettingsService';
+import { ReaderSettingsGateway } from '../application/ReaderSettingsGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { MangaReadingSurface } from '../../../app/composition/MangaReadingSurfaceBridge';
+import { MangaReadingSurface } from '../../manga/ui/MangaReadingSurface';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -26,13 +26,13 @@ import type {
   ReaderPageBookmarkToggleRequest,
 } from '../presentation/ReaderBookmarkProjection';
 import { ReaderDirectoryDestination } from './ReaderDirectoryDestination';
-import { SourceSwitchPanel } from '../../../app/composition/SourceSwitchPanelBridge';
+import { SourceSwitchPanel } from '../../source/ui/SourceSwitchPanel';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
-import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
+import type { RemoteReadingFailureKind } from '../../../common/reading/RemoteContentAdmission';
 import { ReaderStatusBarPaper } from './ReaderStatusBarPaper';
 import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
@@ -373,7 +373,7 @@ export struct ReaderShell {
       // Preserve layout and the reader owner while a sibling owns input.
       .id(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'reader-body'))
       .focusable(this.readingContentInputEnabled())
-      .enabled(this.visible)
+      .enabled(this.readingContentInputEnabled())
       .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? { role: 'main-input', id: 'reader-body' } as LayoutInvariantTag : undefined)
       .accessibilityLevel(this.readingContentInputEnabled() ? 'auto' : 'no-hide-descendants')

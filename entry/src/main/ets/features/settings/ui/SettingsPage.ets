@@ -11,9 +11,9 @@ import { setReaderSystemMigrationIncludesOriginals } from '../../../app/ReaderSy
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { CommitReadbackSummary } from '../../../app/ReaderOperationFacts';
-import { LocalRecoveryPanel } from '../../../app/composition/LocalRecoveryPanelBridge';
-import { ReaderWebDavConfigPage } from '../../../app/composition/ReaderWebDavConfigPageBridge';
-import { ReaderWebDavLibraryPanel } from '../../../app/composition/ReaderWebDavLibraryPanelBridge';
+import { LocalRecoveryPanel } from '../../bookshelf/ui/LocalRecoveryPanel';
+import { ReaderWebDavConfigPage } from '../../sync/ui/ReaderWebDavConfigPage';
+import { ReaderWebDavLibraryPanel } from '../../sync/ui/ReaderWebDavLibraryPanel';
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferenceChange,
   type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
@@ -63,6 +63,26 @@ const ALIGNMENTS: ReaderControlAlignment[] = ['left', 'center', 'right'];
 const THEMES: ReaderAppThemeMode[] = ['system', 'day', 'night'];
 const GESTURES: ReaderSmartTapAction[] = ['next', 'toggleControls'];
 type SettingsSubpage = 'root' | 'webdav' | 'licenses' | 'license';
+
+@Component
+struct SettingsSwitchRow {
+  @Prop label: string = '';
+  @Prop value: boolean = false;
+  @Prop blocked: boolean = false;
+  @Prop navigationGeneration: number = 0;
+  isCurrent: () => boolean = (): boolean => false;
+  onChange: (value: boolean) => void = (_value: boolean): void => {};
+
+  build() {
+    ReaderFormRow({ label: this.label, actionEnabled: !this.blocked,
+      onLabelAction: (): void => { if (this.isCurrent() && !this.blocked) this.onChange(!this.value); } }) {
+      ReaderToggle({ value: this.value, accessibilityLabel: this.label,
+        inputIdentity: `${this.navigationGeneration}:${this.label}`,
+        actionEnabled: !this.blocked,
+        onToggle: (next: boolean): void => { if (this.isCurrent() && !this.blocked) this.onChange(next); } });
+    }
+  }
+}
 
 @Component
 export struct SettingsPage {
@@ -282,9 +302,11 @@ export struct SettingsPage {
     if (route === 'settings-licenses') { this.licenses(); }
     else if (route === 'settings-home') {
       ForEach(settingsNavigationGroups(), (group: SettingsNavigationGroup): void => {
-        CategorySection({ title: group.label }) {
-          ForEach(group.items, (row: SettingsNavigationItem): void => {
-            ReaderFormRow({ label: row.label, disclosure: true, actionId: row.actionId ?? '',
+        CategorySection({ title: group.label, nativeId: `reader-settings-home-group:${group.id}` }) {
+          ForEach(group.items, (row: SettingsNavigationItem, index: number): void => {
+            ReaderFormRow({ label: row.label,
+              secondaryText: row.id === 'general' ? '主题、外观、交互与缓存' : '',
+              showTopDivider: index > 0, disclosure: true, actionId: row.actionId ?? '',
               icon: $r(`app.media.${row.icon}${this.scheme === 'night' ? '_theme_night' : ''}`),
               onAction: (): void => this.open(row.id) });
           }, (row: SettingsNavigationItem): string => row.id);
@@ -296,26 +318,35 @@ export struct SettingsPage {
   }
   @Builder private general() {
     CategorySection({ title: '外观与显示' }) {
-      ReaderFormRow({ label: 'App 主题', showTopDivider: false }) {
-        ReaderSegmentedControl({ options: ['跟随系统', '浅色', '深色'], selectedIndex: this.theme === 'day' ? 1 : this.theme === 'night' ? 2 : 0,
+      ReaderFormRow({ label: 'App 主题', showTopDivider: false, contentMinWidth: 162 }) {
+        ReaderSegmentedControl({ options: ['跟随系统', '浅色', '深色'], optionIds: THEMES,
+          selectedIndex: this.theme === 'day' ? 1 : this.theme === 'night' ? 2 : 0,
+          inputIdentity: `settings:${this.navigationGeneration}:app-theme`,
           accessibilityLabel: 'App 主题', onSelect: (index: number): void => {
             const generation = this.navigationGeneration;
             void this.change(generation, (): Promise<void> => this.onSelectAppTheme(THEMES[index]), '主题暂时无法修改');
           } });
       }
-      this.switchRow('系统原生外观', isReaderNativeChromeStyle(this.navigation), this.saving || this.navigationPending, (enabled: boolean): void => {
-        const change: ReaderNavigationPreferenceChange = { override: enabled ? 'systemNative' : 'unset' };
-        void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.save(change), '原生外观暂未保存');
-      });
-      ReaderFormRow({ label: '渲染模式' }) {
-        ReaderSegmentedControl({ options: ['效果优先', '性能优先'], selectedIndex: this.navigation.renderMode === 'performance' ? 1 : 0,
+      SettingsSwitchRow({ label: '系统原生外观', value: isReaderNativeChromeStyle(this.navigation),
+        blocked: this.saving || this.navigationPending, navigationGeneration: this.navigationGeneration,
+        isCurrent: (): boolean => this.current(),
+        onChange: (enabled: boolean): void => {
+          const change: ReaderNavigationPreferenceChange = { override: enabled ? 'systemNative' : 'unset' };
+          void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.save(change), '原生外观暂未保存');
+        } });
+      ReaderFormRow({ label: '渲染模式', contentMinWidth: 162 }) {
+        ReaderSegmentedControl({ options: ['效果优先', '性能优先'], optionIds: ['quality', 'performance'],
+          selectedIndex: this.navigation.renderMode === 'performance' ? 1 : 0,
+          inputIdentity: `settings:${this.navigationGeneration}:render-mode`,
           actionEnabled: !this.saving && !this.navigationPending, accessibilityLabel: '渲染模式', onSelect: (index: number): void => {
             const change: ReaderNavigationPreferenceChange = { renderMode: index === 1 ? 'performance' : 'quality' };
             void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.save(change), '渲染模式暂未保存');
           } });
       }
-      this.switchRow('减少动态效果', this.systemMotion || this.snapshot.reduceMotion, this.saving || this.systemMotion,
-        (value: boolean): void => this.onToggle('reduceMotion', value));
+      SettingsSwitchRow({ label: '减少动态效果', value: this.systemMotion || this.snapshot.reduceMotion,
+        blocked: this.saving || this.systemMotion, navigationGeneration: this.navigationGeneration,
+        isCurrent: (): boolean => this.current(),
+        onChange: (value: boolean): void => this.onToggle('reduceMotion', value) });
       if (this.navigationPending) {
         ReaderFormRow({ label: '继续保存导航外观', onAction: (): void => {
           void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.retry(), '导航外观暂未保存');
@@ -323,15 +354,21 @@ export struct SettingsPage {
       }
     }
     CategorySection({ title: '交互与布局' }) {
-      this.switchRow('点击当前底栏回顶部', this.snapshot.tapBottomScrollTop, this.saving,
-        (value: boolean): void => this.onToggle('tapBottomScrollTop', value));
+      SettingsSwitchRow({ label: '点击当前底栏回顶部', value: this.snapshot.tapBottomScrollTop,
+        blocked: this.saving, navigationGeneration: this.navigationGeneration,
+        isCurrent: (): boolean => this.current(),
+        onChange: (value: boolean): void => this.onToggle('tapBottomScrollTop', value) });
       if (this.wideWindow && isReaderProductSurfaceEnabled('wideNavigationRail')) {
-        this.switchRow('宽屏使用侧边导航', this.snapshot.wideNavigationRail, this.saving,
-          (value: boolean): void => this.onToggle('wideNavigationRail', value));
+        SettingsSwitchRow({ label: '宽屏使用侧边导航', value: this.snapshot.wideNavigationRail,
+          blocked: this.saving, navigationGeneration: this.navigationGeneration,
+          isCurrent: (): boolean => this.current(),
+          onChange: (value: boolean): void => this.onToggle('wideNavigationRail', value) });
       }
       if (this.wideWindow) {
-        ReaderFormRow({ label: '宽屏控制栏默认位置' }) {
-          ReaderSegmentedControl({ options: ['左侧', '居中', '右侧'], selectedIndex: this.alignment === 'left' ? 0 : this.alignment === 'right' ? 2 : 1,
+        ReaderFormRow({ label: '宽屏控制栏默认位置', contentMinWidth: 162 }) {
+          ReaderSegmentedControl({ options: ['左侧', '居中', '右侧'], optionIds: ALIGNMENTS,
+            selectedIndex: this.alignment === 'left' ? 0 : this.alignment === 'right' ? 2 : 1,
+            inputIdentity: `settings:${this.navigationGeneration}:control-alignment`,
             accessibilityLabel: '宽屏控制栏默认位置', actionEnabled: !this.saving && this.controlPending === 0,
             onSelect: (index: number): void => {
               const generation = this.navigationGeneration;
@@ -351,20 +388,28 @@ export struct SettingsPage {
         }
       }
       if (readerHarmonyCapabilities().api26) {
-        this.switchRow('智慧手势', this.gestures.enabled, this.saving, (enabled: boolean): void => this.saveGesture(enabled, this.gestures.tapAction));
+        SettingsSwitchRow({ label: '智慧手势', value: this.gestures.enabled,
+          blocked: this.saving, navigationGeneration: this.navigationGeneration,
+          isCurrent: (): boolean => this.current(),
+          onChange: (enabled: boolean): void => this.saveGesture(enabled, this.gestures.tapAction) });
         if (this.gestures.enabled) {
-          ReaderFormRow({ label: '敲一敲' }) {
-            ReaderSegmentedControl({ options: ['下一页', '控制栏'], selectedIndex: this.gestures.tapAction === 'next' ? 0 : 1,
+          ReaderFormRow({ label: '敲一敲', contentMinWidth: 162 }) {
+            ReaderSegmentedControl({ options: ['下一页', '控制栏'], optionIds: GESTURES,
+              selectedIndex: this.gestures.tapAction === 'next' ? 0 : 1,
+              inputIdentity: `settings:${this.navigationGeneration}:smart-tap`,
               actionEnabled: !this.saving, accessibilityLabel: '敲一敲',
               onSelect: (index: number): void => this.saveGesture(true, GESTURES[index]) });
           }
         }
       }
-      this.switchRow('锁屏隐藏朗读书名', this.hiddenTitle, this.saving, (hidden: boolean): void => {
-        const generation = this.navigationGeneration;
-        void this.change(generation, (): Promise<void> => ReaderTtsPrivacyPreferences.setHidden(hidden,
-          (): boolean => this.current(generation, 'general')), '朗读隐私暂未保存');
-      });
+      SettingsSwitchRow({ label: '锁屏隐藏朗读书名', value: this.hiddenTitle,
+        blocked: this.saving, navigationGeneration: this.navigationGeneration,
+        isCurrent: (): boolean => this.current(),
+        onChange: (hidden: boolean): void => {
+          const generation = this.navigationGeneration;
+          void this.change(generation, (): Promise<void> => ReaderTtsPrivacyPreferences.setHidden(hidden,
+            (): boolean => this.current(generation, 'general')), '朗读隐私暂未保存');
+        } });
     }
     CategorySection({ title: '存储与维护' }) {
       ReaderFormRow({ label: '清理阅读缓存', secondaryText: this.cacheCleanup?.operation.message ?? '',
@@ -373,12 +418,6 @@ export struct SettingsPage {
       ReaderFormRow({ label: '下载管理', disclosure: true, onAction: (): void => { if (this.current()) this.onOpenDownloads(); } });
       ReaderFormRow({ label: '恢复默认设置', actionId: 'reader-settings-restore-defaults',
         actionEnabled: !this.saving, onAction: (): void => this.requestRestoreDefaults() });
-    }
-  }
-  @Builder private switchRow(label: string, value: boolean, blocked: boolean, change: (value: boolean) => void) {
-    ReaderFormRow({ label, actionEnabled: !blocked, onLabelAction: (): void => { if (this.current() && !blocked) change(!value); } }) {
-      ReaderToggle({ value, accessibilityLabel: label, inputIdentity: `${this.navigationGeneration}:${label}`,
-        actionEnabled: !blocked, onToggle: (next: boolean): void => { if (this.current() && !blocked) change(next); } });
     }
   }
   private hasRecovery(route: ReaderRouteSurfaceKey): boolean {
@@ -425,12 +464,15 @@ export struct SettingsPage {
       onBusyChange: (busy: boolean): void => { this.remoteBusy = busy; },
       onRestoreStateChanged: (): void => { if (this.current()) this.restoreRevision += 1; } });
     CategorySection({ title: this.migrationState === 'interrupted' ? '系统迁移待完成' : '系统迁移' }) {
-      this.switchRow('包含本地原书', this.migrationOriginals, this.saving || this.localBusy || this.remoteBusy, (enabled: boolean): void => {
-        void this.change(this.navigationGeneration, async (): Promise<void> => {
-          const app = ReaderRuntimeOwner.current().getUIAbilityContext().getApplicationContext();
-          await setReaderSystemMigrationIncludesOriginals(app, enabled);
-        }, '系统迁移偏好暂未保存');
-      });
+      SettingsSwitchRow({ label: '包含本地原书', value: this.migrationOriginals,
+        blocked: this.saving || this.localBusy || this.remoteBusy, navigationGeneration: this.navigationGeneration,
+        isCurrent: (): boolean => this.current(),
+        onChange: (enabled: boolean): void => {
+          void this.change(this.navigationGeneration, async (): Promise<void> => {
+            const app = ReaderRuntimeOwner.current().getUIAbilityContext().getApplicationContext();
+            await setReaderSystemMigrationIncludesOriginals(app, enabled);
+          }, '系统迁移偏好暂未保存');
+        } });
     }
   }
   @Builder private about() {
@@ -443,8 +485,10 @@ export struct SettingsPage {
     }
     if (this.developerToolsUnlocked || this.snapshot.developerMode) {
       CategorySection({ title: '开发者选项' }) {
-        this.switchRow('开发者模式', this.snapshot.developerMode, this.saving,
-          (value: boolean): void => this.onToggle('developerMode', value));
+        SettingsSwitchRow({ label: '开发者模式', value: this.snapshot.developerMode,
+          blocked: this.saving, navigationGeneration: this.navigationGeneration,
+          isCurrent: (): boolean => this.current(),
+          onChange: (value: boolean): void => this.onToggle('developerMode', value) });
       }
     }
   }

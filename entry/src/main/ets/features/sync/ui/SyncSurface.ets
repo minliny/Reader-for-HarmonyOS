@@ -11,26 +11,68 @@ import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
-import { LocalRecoveryPanel } from '../../../app/composition/LocalRecoveryPanelBridge';
+import { LocalRecoveryPanel } from '../../bookshelf/ui/LocalRecoveryPanel';
 import { ReaderWebDavLibraryPanel } from './ReaderWebDavLibraryPanel';
 import { DEFAULT_SYNC_SNAPSHOT, type SyncSnapshot, type SyncHistoryEntry, type SyncRestoreConflict } from '../application/SyncWebDavCodec';
 import { TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
-import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
-import { readerEmptyPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { SyncPresentation } from '../presentation/SyncPresentation';
 import type { SyncOrchestrator } from '../application/SyncOrchestrator';
 
 @Component
+struct SyncConfigField {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop value: string = '';
+  @Prop secret: boolean = false;
+  @Prop isEditable: boolean = true;
+  editingHost: ReaderEditingVisibility | undefined = undefined;
+  onValueChange: (value: string) => void = (_value: string): void => {};
+
+  build() {
+    Column({ space: TOK_SPACE_SM }) {
+      Text(this.label).fontColor(readerAppColor('TOK_INK', this.scheme));
+      ReaderFormField({ scheme: this.scheme, specId: 'sync-credential', editingHost: this.editingHost,
+        text: this.value, password: this.secret, fieldAccessibilityLabel: this.label,
+        isEditable: this.isEditable, onTextChange: this.onValueChange });
+    }.padding(TOK_SPACE_MD).width('100%').alignItems(HorizontalAlign.Start);
+  }
+}
+
+@Component
+struct SyncCaptionText {
+  @Prop scheme: string = 'day';
+  @Prop message: string = '';
+
+  build() {
+    Text(this.message).fontColor(readerAppColor('TOK_MUTED', this.scheme)).padding(TOK_SPACE_MD).width('100%');
+  }
+}
+
+@Component
+struct SyncActionButton {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop primary: boolean = false;
+  @Prop actionEnabled: boolean = true;
+  onAction: () => void = (): void => {};
+
+  build() {
+    ReaderButton({ scheme: this.scheme, label: this.label, variant: this.primary ? 'primary' : 'tonal',
+      layout: 'equal', actionEnabled: this.actionEnabled, onAction: this.onAction });
+  }
+}
+
+@Component
 export struct SyncSurface {
-  @StorageProp('readerAppScheme') private scheme: string = 'day';
   @ObjectLink presentation: SyncPresentation;
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop embeddedWide: boolean = false;
   @Prop identity: string = '';
+  @State private viewportWidth: number = 0;
+  @State private paneOriginX: number = -1;
   onBack: () => void = (): void => {};
 
   build() {
@@ -39,15 +81,23 @@ export struct SyncSurface {
         embeddedWide: this.embeddedWide, operations: (): SyncOrchestrator | undefined => this.presentation.operations(this.identity),
         onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); } });
     } else {
-      ReaderPageScaffold({ frameStyle: this.preparingFrame(), geometry: readerEmptyPageGeometry(),
-        content: (): void => { this.preparingContent(); } });
+      ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+        headerTopSafeInset: this.headerTopSafeInset, variant: 'sync',
+        header: (): void => { this.preparingHeader(); },
+        content: (): void => { this.preparingContent(); } })
+        .onAreaChange((_old: Area, area: Area): void => {
+          this.viewportWidth = readerPageAreaLength(area.width);
+          this.paneOriginX = readerPageAreaLength(area.globalPosition.x);
+        });
     }
   }
 
-  private preparingFrame(): ReaderFrameStyle {
-    const pageBackground = readerAppColor('TOK_PAPER', this.scheme);
-    return readerFrameStyle({ backgroundColor: pageBackground,
-      headerBackground: readerAppColor('TOK_SURFACE_SOLID', this.scheme), footerBackground: pageBackground });
+  @Builder
+  private preparingHeader() {
+    PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '备份与同步',
+      showBack: !this.embeddedWide, paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
+      paneWidthVp: this.embeddedWide ? this.viewportWidth : -1,
+      onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); } });
   }
 
   @Builder
@@ -60,7 +110,7 @@ export struct SyncSurface {
         padded: true,
       });
     }
-    .width('100%').height('100%').justifyContent(FlexAlign.Center);
+    .width('100%').justifyContent(FlexAlign.Center);
   }
 }
 
@@ -120,14 +170,24 @@ struct SyncPage {
       onBusyChange: (busy: boolean): void => { this.localRecoveryBusy = busy; } });
     Column({ space: TOK_SPACE_MD }) {
       CategorySection({ title: 'WebDAV 配置' }) {
-        this.field('服务器地址', this.effectiveWebdavUrl(), false, (value: string): void => {
-          if (value.trim() !== this.effectiveWebdavUrl().trim()) this.allowInsecureTlsDraft = false;
-          this.urlDraft = value;
-        });
-        this.field('账号', this.effectiveWebdavUser(), false, (value: string): void => { this.userDraft = value; });
-        this.field('密码', this.webdavPass, true, (value: string): void => { this.webdavPass = value; });
-        this.field('备份加密密码', this.backupPass, true, (value: string): void => { this.backupPass = value; });
-        this.field('备份目录', this.effectiveWebdavPath(), false, (value: string): void => { this.pathDraft = value; });
+        SyncConfigField({ scheme: this.appThemeScheme, label: '服务器地址', value: this.effectiveWebdavUrl(),
+          secret: false, isEditable: this.canEdit(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => {
+            if (value.trim() !== this.effectiveWebdavUrl().trim()) this.allowInsecureTlsDraft = false;
+            this.urlDraft = value;
+          } });
+        SyncConfigField({ scheme: this.appThemeScheme, label: '账号', value: this.effectiveWebdavUser(),
+          secret: false, isEditable: this.canEdit(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => { this.userDraft = value; } });
+        SyncConfigField({ scheme: this.appThemeScheme, label: '密码', value: this.webdavPass,
+          secret: true, isEditable: this.canEdit(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => { this.webdavPass = value; } });
+        SyncConfigField({ scheme: this.appThemeScheme, label: '备份加密密码', value: this.backupPass,
+          secret: true, isEditable: this.canEdit(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => { this.backupPass = value; } });
+        SyncConfigField({ scheme: this.appThemeScheme, label: '备份目录', value: this.effectiveWebdavPath(),
+          secret: false, isEditable: this.canEdit(), editingHost: this.editingHost,
+          onValueChange: (value: string): void => { this.pathDraft = value; } });
         ReaderFormRow({ label: '信任自签证书', actionEnabled: this.canEdit(),
           onLabelAction: (): void => { if (this.canEdit()) this.allowInsecureTlsDraft = !this.effectiveAllowInsecureTls(); } }) {
           ReaderToggle({ value: this.effectiveAllowInsecureTls(), specId: 'standard-toggle', accessibilityLabel: '信任自签证书',
@@ -135,12 +195,14 @@ struct SyncPage {
             actionEnabled: this.canEdit(), onToggle: (value: boolean): void => { if (this.canEdit()) this.allowInsecureTlsDraft = value; } });
         }
         Row({ space: TOK_SPACE_SM }) {
-          this.action('测试网络连通性', false, this.canConfigure(), (): void =>
+          SyncActionButton({ scheme: this.appThemeScheme, label: '测试网络连通性', primary: false,
+            actionEnabled: this.canConfigure(), onAction: (): void =>
             this.operations()?.testConnection(this.effectiveWebdavUrl().trim(), this.effectiveWebdavUser().trim(),
-              this.webdavPass, this.effectiveWebdavPath().trim(), this.effectiveAllowInsecureTls()));
-          this.action('保存配置', true, this.canConfigure(), (): void =>
+              this.webdavPass, this.effectiveWebdavPath().trim(), this.effectiveAllowInsecureTls()) });
+          SyncActionButton({ scheme: this.appThemeScheme, label: '保存配置', primary: true,
+            actionEnabled: this.canConfigure(), onAction: (): void =>
             this.operations()?.saveConfig(this.effectiveWebdavUrl().trim(), this.effectiveWebdavUser().trim(),
-              this.webdavPass, this.backupPass, this.effectiveWebdavPath().trim(), this.effectiveAllowInsecureTls()));
+              this.webdavPass, this.backupPass, this.effectiveWebdavPath().trim(), this.effectiveAllowInsecureTls()) });
         }.padding(TOK_SPACE_MD).width('100%');
       }
       CategorySection({ title: 'WebDAV 配置备份与恢复' }) {
@@ -153,24 +215,33 @@ struct SyncPage {
               if (!this.hasOriginalRecovery() && generation === this.feedbackView().generation) this.operations()?.reconcile(generation);
             } });
         } else if (this.snapshot.statusMessage.length > 0) {
-          this.caption(this.snapshot.statusMessage);
+          SyncCaptionText({ scheme: this.appThemeScheme, message: this.snapshot.statusMessage });
         }
         Row({ space: TOK_SPACE_SM }) {
-          this.action('立即备份', true, this.canMutate() && this.snapshot.restoreConflict === undefined, (): void => this.operations()?.triggerBackup());
-          this.action('恢复最新备份', false, this.canMutate() && this.snapshot.restoreConflict === undefined, (): void => this.operations()?.restoreLatest());
+          SyncActionButton({ scheme: this.appThemeScheme, label: '立即备份', primary: true,
+            actionEnabled: this.canMutate() && this.snapshot.restoreConflict === undefined,
+            onAction: (): void => this.operations()?.triggerBackup() });
+          SyncActionButton({ scheme: this.appThemeScheme, label: '恢复最新备份', primary: false,
+            actionEnabled: this.canMutate() && this.snapshot.restoreConflict === undefined,
+            onAction: (): void => this.operations()?.restoreLatest() });
         }.padding(TOK_SPACE_MD).width('100%');
         if (this.snapshot.restoreConflict !== undefined) {
           ForEach([this.snapshot.restoreConflict as SyncRestoreConflict], (conflict: SyncRestoreConflict): void => {
-            this.caption(`备份 ${conflict.backupId} · 本机 ${conflict.localChecksum.slice(0, 8)} · 远端 ${conflict.remoteChecksum.slice(0, 8)}`);
+            SyncCaptionText({ scheme: this.appThemeScheme,
+              message: `备份 ${conflict.backupId} · 本机 ${conflict.localChecksum.slice(0, 8)} · 远端 ${conflict.remoteChecksum.slice(0, 8)}` });
             Row({ space: TOK_SPACE_SM }) {
-              this.action('取消', false, this.canMutate(), (): void => this.operations()?.resolveRestore(false, conflict.transactionId));
-              this.action('恢复本机配置', true, this.canMutate(), (): void => this.operations()?.resolveRestore(true, conflict.transactionId));
+              SyncActionButton({ scheme: this.appThemeScheme, label: '取消', primary: false,
+                actionEnabled: this.canMutate(), onAction: (): void => this.operations()?.resolveRestore(false, conflict.transactionId) });
+              SyncActionButton({ scheme: this.appThemeScheme, label: '恢复本机配置', primary: true,
+                actionEnabled: this.canMutate(), onAction: (): void => this.operations()?.resolveRestore(true, conflict.transactionId) });
             }.padding(TOK_SPACE_MD).width('100%');
           }, (conflict: SyncRestoreConflict): string => conflict.transactionId);
         }
       }
       CategorySection({ title: 'WebDAV 备份记录' }) {
-        if (this.snapshot.history.length === 0) { this.caption('暂无备份记录'); }
+        if (this.snapshot.history.length === 0) {
+          SyncCaptionText({ scheme: this.appThemeScheme, message: '暂无备份记录' });
+        }
         ForEach(this.snapshot.history, (_entry: SyncHistoryEntry, index: number): void => {
           ReaderFormRow({ label: this.snapshot.history[index]?.destination ?? '',
             secondaryText: this.historyDetail(index) });
@@ -185,26 +256,6 @@ struct SyncPage {
         onConfigurationChanged: (): void => { if (this.operations() !== undefined) this.operations()?.open(); },
         onRestoreStateChanged: (): void => { if (this.operations() !== undefined) this.libraryRestoreRevision += 1; } });
     }
-  }
-
-  @Builder
-  private field(label: string, value: string, secret: boolean, change: (value: string) => void) {
-    Column({ space: TOK_SPACE_SM }) {
-      Text(label).fontColor(readerAppColor('TOK_INK', this.appThemeScheme));
-      ReaderFormField({ scheme: this.appThemeScheme, specId: 'sync-credential', editingHost: this.editingHost,
-        text: value, password: secret, fieldAccessibilityLabel: label, isEditable: this.canEdit(), onTextChange: change });
-    }.padding(TOK_SPACE_MD).width('100%').alignItems(HorizontalAlign.Start);
-  }
-
-  @Builder
-  private caption(message: string) {
-    Text(message).fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme)).padding(TOK_SPACE_MD).width('100%');
-  }
-
-  @Builder
-  private action(label: string, primary: boolean, enabled: boolean, action: () => void) {
-    ReaderButton({ scheme: this.appThemeScheme, label, variant: primary ? 'primary' : 'tonal',
-      layout: 'equal', actionEnabled: enabled, onAction: action });
   }
 
   private historyDetail(index: number): string {

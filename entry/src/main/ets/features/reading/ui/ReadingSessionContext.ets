@@ -21,7 +21,7 @@ import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import type { ReadingRecordGateway } from '../application/ReadingRecordGateway';
-import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
+import type { RemoteReadingFailureKind } from '../../../common/reading/RemoteContentAdmission';
 import type {
   ReaderBookIdentity,
   ReaderBookmarkAnchorRequest,

@@ -56,13 +56,21 @@ export struct ReaderFooterHost {
     return (_old: Area, next: Area): void => this.publishMeasurement(readerPageAreaLength(next.height), presentedKey);
   }
 
+  private measuredPadTop(): number {
+    return this.effectiveMode() === 'floatingActionBar' ? 10 : 0;
+  }
+
+  private measuredPadBottom(): number {
+    return this.effectiveMode() === 'floatingActionBar' ? (this.liftedByKeyboard() ? 10 : 6) : 0;
+  }
+
   @Builder
-  private measuredContent(padTop: number, padBottom: number) {
+  private measuredContent() {
     Column() { this.content(); }
       .width('100%')
       .padding({
-        top: padTop,
-        bottom: padBottom,
+        top: this.measuredPadTop(),
+        bottom: this.measuredPadBottom(),
         left: this.footerGeometry.insetLeft,
         right: this.footerGeometry.insetRight,
       })
@@ -85,7 +93,7 @@ export struct ReaderFooterHost {
           paddingTop: 0,
           paddingBottom: this.traySafeBottom(),
           dockElevated: true,
-          content: (): void => { this.measuredContent(10, this.liftedByKeyboard() ? 10 : 6); },
+          content: (): void => { this.measuredContent(); },
         });
       }
         .width('100%')
@@ -94,7 +102,7 @@ export struct ReaderFooterHost {
         .responseRegion(readerLayoutCarrierResponseRegion(true));
     } else if (this.effectiveMode() === 'solid') {
       Column() {
-        this.measuredContent(0, 0);
+        this.measuredContent();
       }
         .width('100%')
         .padding({ bottom: this.traySafeBottom() })
@@ -105,7 +113,7 @@ export struct ReaderFooterHost {
         .attributeModifier(new ReaderFooterFrameModifier(this.style));
     } else {
       Column() {
-        this.measuredContent(0, 0);
+        this.measuredContent();
       }
         .width('100%')
         .margin({ bottom: this.outerMarginBottom() })

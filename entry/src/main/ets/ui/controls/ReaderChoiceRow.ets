@@ -8,6 +8,7 @@ import {
 import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerOverlayChoiceRowHeight } from '../layout/ReaderOverlayGeometry';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_ROTATION_ENVELOPE } from '../foundation/ReaderLayoutInvariantSignals';
 import { ReaderActionAccessibility } from './ReaderActionAccessibility';
 
 type ReaderChoiceSpecId = 'default-selected' | 'default-option';
@@ -186,7 +187,9 @@ export struct ReaderChoiceRow {
           .fontColor(this.textColor());
         if (this.hasIcon()) {
           Image(this.icon()).width(this.spec().iconWidth).height(this.spec().iconHeight).flexShrink(0)
-            .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 });
+            .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 })
+            .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
+              typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.spec().rotateIcon ? true : undefined);
         }
       }.width('100%').alignItems(VerticalAlign.Center)
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
@@ -229,7 +232,9 @@ export struct ReaderChoiceRow {
       .fontColor(this.textColor()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     if (this.hasIcon()) {
       Image(this.icon()).width(this.spec().iconWidth).height(this.spec().iconHeight)
-        .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 });
+        .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 })
+        .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
+          typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.spec().rotateIcon ? true : undefined);
     }
   }
 

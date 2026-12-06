@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import fileIo from '@ohos.file.fs';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import type { LocalRecoveryClient, WebDavMetadataCapture } from '../../../app/services/LocalRecoveryService';
+import type { LocalRecoveryGateway as LocalRecoveryClient, WebDavMetadataCapture } from '../../bookshelf/application/LocalRecoveryGateway';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import {
   compressToZip,

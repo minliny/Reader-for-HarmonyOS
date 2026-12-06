@@ -86,7 +86,7 @@ test('manga catalog and drawer share Core navigation and can open chapter downlo
   const page = read('features/reading/ui/ReaderFullDirectory.ets');
   const catalog = read('features/reading/ui/ReaderCatalogContent.ets');
   const drawer = read('features/manga/ui/MangaReadingSurface.ets');
-  const fallback = read('features/manga/ui/MangaDirectoryEntryRow.ets');
+  const fallback = read('ui/patterns/MangaDirectoryEntryRow.ets');
   assert.match(page, /onDownloadChapter: \(index: number\)[^;]*[\s\S]*?this\.loadManga\(index\)/);
   assert.match(catalog, /chapterDownloadActionsEnabled: this\.manga && this\.downloadEnabled/);
   assert.match(drawer, /chapterDownloadActionsEnabled: this\.downloadEnabled/);

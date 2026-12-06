@@ -76,13 +76,6 @@ import {
   startReaderCoreRuntime,
   type ReaderLegacySnapshotRecovery,
 } from './ReaderRuntimeStartup';
-import type { ReadingHostDeps } from '../features/reading/application/ReadingHostDeps';
-import { createProductionReadingHostDeps } from './ReadingHostDepsAdapter';
-import {
-  createAppScopeFromHostDeps,
-  type AppScope,
-  type BookshelfViewModePreferencePort,
-} from './AppScope';
 
 export type { ReaderLiveDatabaseProof } from '@reader/core-harmony';
 export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
@@ -140,9 +133,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
   private readingRecordGateway: ReadingRecordGateway | undefined;
   private readingProgressJournal: ReadingProgressJournal | undefined;
-  private readingHostDeps: ReadingHostDeps | undefined = undefined;
-  private appScope: AppScope | undefined = undefined;
-  private appScopeShuttingDown: boolean = false;
   private sourceManagementRevision: number = 0;
   private readonly sourceManagementObservers: Set<() => void> = new Set();
 
@@ -857,51 +847,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.appearanceStore;
   }
 
-  getReadingHostDeps(): ReadingHostDeps {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host deps are no longer available after teardown');
-    }
-    if (this.readingHostDeps === undefined) {
-      this.readingHostDeps = createProductionReadingHostDeps({
-        runtime: this,
-        isCurrent: (): boolean => this.state !== 'closing' && this.state !== 'closed' && ReaderRuntimeOwner.isCurrent(this),
-      });
-    }
-    return this.readingHostDeps;
-  }
-
-  installAppScope(bookshelfPreferences: BookshelfViewModePreferencePort): AppScope {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader AppScope is no longer available after teardown');
-    }
-    if (this.appScope === undefined) {
-      this.appScope = createAppScopeFromHostDeps({
-        deps: this.getReadingHostDeps(),
-        bookshelfPreferences,
-        shutdownCore: async (): Promise<void> => {
-          if (this.state === 'closing' || this.state === 'closed') return;
-          this.appScopeShuttingDown = true;
-          try {
-            await this.release();
-          } finally {
-            this.appScopeShuttingDown = false;
-          }
-        },
-      });
-    }
-    return this.appScope;
-  }
-
-  getAppScope(): AppScope {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader AppScope is no longer available after teardown');
-    }
-    if (this.appScope === undefined) {
-      throw new Error('Reader AppScope must be installed by EntryAbility');
-    }
-    return this.appScope;
-  }
-
   getTtsHost(): HarmonyTtsHostRouter {
     if (this.state === 'closing' || this.state === 'closed') {
       throw new Error('Reader system TTS Host is no longer available after teardown');
@@ -992,7 +937,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   async close(): Promise<void> {
-    this.readingHostDeps = undefined;
     this.readingRecordGateway?.stopBackground();
     this.mangaProbes.network?.release('runtime-close');
     this.preparationForeground = false;
@@ -1018,15 +962,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   private async closeDownloadsAndRuntime(): Promise<void> {
-    const scope = this.appScope;
-    this.appScope = undefined;
-    if (scope !== undefined && !this.appScopeShuttingDown) {
-      try {
-        await scope.dispose();
-      } catch (error) {
-        hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `AppScope teardown failed: ${errorMessageOf(error)}`);
-      }
-    }
     let downloadFailure: unknown;
     try { await this.downloads.closeCoordinator(); }
     catch (error) { downloadFailure = error; }

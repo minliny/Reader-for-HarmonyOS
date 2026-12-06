@@ -365,7 +365,7 @@ export struct ReaderSelectPanel {
 
   @Builder
   private optionContent() {
-    ListItem() { this.selectedRow(this.renderedSelectedIndex()); }
+    ListItem() { this.selectedRow(); }
     LazyForEach(this.optionDataSource, (item: ReaderSelectOptionItem) => {
       ListItem() {
         if (item.index !== this.renderedSelectedIndex()) {
@@ -376,7 +376,7 @@ export struct ReaderSelectPanel {
   }
 
   @Builder
-  private selectedRow(index: number = -1) {
+  private selectedRow() {
     ReaderChoiceRow({
       specId: 'default-selected',
       label: this.renderedValue(), selected: true, scheme: this.appThemeScheme,
@@ -386,7 +386,7 @@ export struct ReaderSelectPanel {
       wrapLabel: true,
       focusId: this.optionFocusId('selected'),
       onHeightChange: this.optionHeightHandler(this.renderedValue(), true),
-      onChoose: (option: string): void => this.selectAndCollapse(option, index),
+      onChoose: (option: string): void => this.selectAndCollapse(option, this.renderedSelectedIndex()),
     });
   }
 

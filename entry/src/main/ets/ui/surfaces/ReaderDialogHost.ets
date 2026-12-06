@@ -1,7 +1,9 @@
 import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../foundation/ReaderLayoutInvariantSignals';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
+import type { LayoutInvariantTag } from '../layout/LayoutInvariantEvaluator';
 import { ReaderDialogViewport } from './ReaderDialogViewport';
 import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
 import { defaultNavigationPreferences, ReaderModalScrimModifier } from './ReaderSurfaceMaterial';
@@ -34,6 +36,7 @@ export struct ReaderDialogHost {
   @Prop overlayChromeMountId: string = '';
   overlayChromeAccepts: (() => boolean) | undefined = undefined;
   onDismiss: () => void = (): void => {};
+  onViewportChange: (widthVp: number, heightVp: number) => void = (_widthVp: number, _heightVp: number): void => {};
   onScrollAppeared: () => void = (): void => {};
   onScrollDisappeared: () => void = (): void => {};
   onScrollChanged: () => void = (): void => {};
@@ -115,12 +118,20 @@ export struct ReaderDialogHost {
         scroller: this.scroller,
         nativeId: this.viewportNativeId,
         transitionSubject: this.transitionSubject,
+        onViewportChange: (widthVp: number, heightVp: number): void => this.onViewportChange(widthVp, heightVp),
         onScrollAppeared: (): void => this.onScrollAppeared(),
         onScrollDisappeared: (): void => this.onScrollDisappeared(),
         onScrollChanged: (): void => this.onScrollChanged(),
         content: (widthVp: number, heightVp: number): void => { this.content(widthVp, heightVp); },
       }).transition(this.cardTransition ?? TransitionEffect.IDENTITY);
       this.extraOverlay();
-    }.width('100%').height('100%').hitTestBehavior(this.hitTest);
+    }.width('100%').height('100%').hitTestBehavior(this.hitTest)
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+        ? {
+          role: 'modal-overlay',
+          id: this.overlayChromeOwner.length > 0 ? this.overlayChromeOwner : this.transitionSubject,
+          active: this.hitTest !== HitTestMode.None,
+          intercepts: this.hitTest !== HitTestMode.None,
+        } as LayoutInvariantTag : undefined);
   }
 }

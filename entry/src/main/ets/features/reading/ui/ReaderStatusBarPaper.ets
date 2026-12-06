@@ -1,6 +1,7 @@
 import { findReaderTheme, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
+import type { ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
-import { ReaderPaperBackground } from './ReaderPaperBackground';
+import { readerAppearanceThemeStyle, type ReaderAppearanceThemeStyle } from './ReaderAppearanceRenderStyle';
 
 /** A crop of the full-window paper, not a separately scaled status-bar texture. */
 @Component
@@ -14,15 +15,60 @@ export struct ReaderStatusBarPaper {
   @Prop overlayTintColor: string = '';
   @Prop overlayOpacity: number = 0;
 
+  private resolvedTheme(): ReaderAppearanceTheme | undefined {
+    return findReaderTheme(this.theme)?.id as ReaderAppearanceTheme | undefined;
+  }
+
+  private themeStyle(): ReaderAppearanceThemeStyle {
+    return readerAppearanceThemeStyle(readerThemeDefinition(this.theme).id as ReaderAppearanceTheme);
+  }
+
+  private paperShade(): Resource {
+    return this.expanded ? $r('app.media.reading_paper_tablet_shade') : $r('app.media.reading_paper_phone_shade');
+  }
+
+  private paperHighlight(): Resource {
+    return this.expanded ? $r('app.media.reading_paper_tablet_highlight') :
+      $r('app.media.reading_paper_phone_highlight');
+  }
+
+  private paperTexture(): Resource {
+    return $r('app.media.reading_paper_texture');
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (findReaderTheme(this.theme) !== undefined && this.viewportWidth > 0 && this.viewportHeight > 0) {
-        ReaderPaperBackground({
-          theme: readerThemeDefinition(this.theme).id,
-          expanded: this.expanded,
-        })
-          .width(this.viewportWidth).height(this.viewportHeight)
-          .position({ x: -this.statusRect.left, y: -this.statusRect.top });
+      if (this.resolvedTheme() !== undefined && this.viewportWidth > 0 && this.viewportHeight > 0) {
+        Stack()
+          .width('100%').height('100%')
+          .backgroundColor(this.themeStyle().paperStart)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no');
+        if (this.themeStyle().sourcePaperLighting) {
+          Stack()
+            .width('100%').height('100%')
+            .backgroundImage(this.paperShade(), ImageRepeat.NoRepeat)
+            .backgroundImageSize({ width: this.viewportWidth, height: this.viewportHeight })
+            .backgroundImagePosition({ x: `${-this.statusRect.left}vp`, y: `${-this.statusRect.top}vp` })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no');
+          Stack()
+            .width('100%').height('100%')
+            .backgroundImage(this.paperHighlight(), ImageRepeat.NoRepeat)
+            .backgroundImageSize({ width: this.viewportWidth, height: this.viewportHeight })
+            .backgroundImagePosition({ x: `${-this.statusRect.left}vp`, y: `${-this.statusRect.top}vp` })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no');
+        }
+        if (this.themeStyle().paperTexture) {
+          Stack()
+            .width('100%').height('100%')
+            .backgroundImage(this.paperTexture(), ImageRepeat.XY)
+            .backgroundImageSize({ width: 100, height: 100 })
+            .backgroundImagePosition({ x: `${-this.statusRect.left}vp`, y: `${-this.statusRect.top}vp` })
+            .hitTestBehavior(HitTestMode.None)
+            .accessibilityLevel('no');
+        }
       }
       if (this.overlayTintColor.length > 0) {
         Stack()

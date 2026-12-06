@@ -6,7 +6,7 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_BORDER_W, TOK_SPACE_XS } from '../foundation/ReaderTokens';
-import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
+import { readerExpandedVerticalTouchBounds, readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { TYPE_APP_COMPACT_PRIMARY_ACTION, TYPE_APP_SEGMENT_LABEL } from '../foundation/ReaderTypography';
 import { READER_LAYOUT_INVARIANT_PROPERTY } from '../foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../layout/LayoutInvariantEvaluator';
@@ -96,7 +96,7 @@ class ReaderButtonFrameModifier implements AttributeModifier<CommonAttribute> {
       (this.busy && spec.busyOpacity < 1 ? spec.busyOpacity : 1);
     if (effectiveOpacity < 1 || disabledOpacity < 1 || spec.busyOpacity < 1) instance.opacity(effectiveOpacity);
     if (spec.responseOffset !== undefined) instance.responseRegion({ x: 0, y: spec.responseOffset,
-      width: '100%', height: readerScaledControlHeight(spec.responseHeight, lineHeight, this.fontScale) });
+      width: '100%', height: Math.max(44, readerScaledControlHeight(spec.responseHeight, lineHeight, this.fontScale)) });
     if (spec.hasSurface) this.feedback().applyNormalAttribute(instance);
     else if (spec.outerRadius) instance.borderRadius(spec.radius);
     if (this.selectionSemantic) instance.accessibilityRole(AccessibilityRoleType.RADIO).accessibilitySelected(this.primary);
@@ -248,6 +248,11 @@ export struct ReaderButton {
     }
     return this.cachedSelectionModifier;
   }
+  private historyTouchRegion(): Rectangle {
+    const bounds = readerExpandedVerticalTouchBounds(readerSearchHistoryControlHeight(this.fontScale()),
+      SEARCH_CONTROL_MIN_TARGET);
+    return { x: 0, y: bounds.y, width: '100%', height: bounds.height };
+  }
   build() {
     if (this.variant !== undefined || this.specId === 'form-action') {
       this.matrixButton();
@@ -266,8 +271,7 @@ export struct ReaderButton {
         .width(this.layout === 'full' ? '100%' : undefined)
         .height(readerSearchHistoryControlHeight(this.fontScale()))
         .constraintSize({ minWidth: SEARCH_CONTROL_MIN_TARGET })
-        .responseRegion({ y: -SEARCH_HISTORY_GAP / 2,
-          height: readerSearchHistoryControlHeight(this.fontScale()) + SEARCH_HISTORY_GAP })
+        .responseRegion(this.historyTouchRegion())
         .enabled(this.actionEnabled)
         .id(this.focusId)
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, this.layoutInvariantTag)
@@ -359,7 +363,9 @@ export struct ReaderButton {
           ? readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())
           : SEARCH_CONTROL_MIN_TARGET })
       .responseRegion(this.controlHeight > 0 ? {
+        x: 0,
         y: -Math.max(0, SEARCH_CONTROL_MIN_TARGET - readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())) / 2,
+        width: '100%',
         height: Math.max(SEARCH_CONTROL_MIN_TARGET, readerScaledControlHeight(this.controlHeight, this.matrixSize().lineHeight, this.fontScale())),
       } : {})
       .enabled(this.actionEnabled)

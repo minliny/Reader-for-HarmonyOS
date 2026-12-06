@@ -138,7 +138,7 @@ export struct ReaderPageInteractionLayer {
 
   build() {
     Row()
-      .id(this.interactionEnabled ? 'reader-reading-interaction-host-paged' : '')
+      .id(this.interactionEnabled ? 'reader-reading-interaction-host-paged' : undefined)
       .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.interactionEnabled
         ? { role: 'main-input', id: 'reader-paged-input', scope: READER_PAGED_INPUT_SCOPE } as LayoutInvariantTag : undefined)
       .width('100%')

@@ -29,6 +29,29 @@ const SWITCHES: SettingsSwitch[] = [
 ];
 
 @Component
+struct ReaderSettingsChoiceButton {
+  @Prop scheme: string = 'day';
+  @Prop label: string = '';
+  @Prop selected: boolean = false;
+  @Prop available: boolean = true;
+  @Prop actionEnabled: boolean = true;
+  @Prop buttonId: string = '';
+  onChoose: () => void = (): void => {};
+
+  build() {
+    Button(this.label)
+      .id(this.buttonId)
+      .fontSize(13).fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+      .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
+      .padding({ left: 8, right: 8 }).constraintSize({ minHeight: 36 })
+      .borderRadius(8).backgroundColor(this.selected ? readerAppColor('TOK_READ_ELEVATED', this.scheme) : Color.Transparent)
+      .focusable(true).accessibilitySelected(this.selected).enabled(this.actionEnabled && this.available)
+      .opacity(this.available ? 1 : .45)
+      .onClick((): void => { if (this.actionEnabled && this.available) this.onChoose(); })
+  }
+}
+
+@Component
 export struct ReaderControlSettingsContent {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop availableHeight: number = 190;
@@ -48,19 +71,6 @@ export struct ReaderControlSettingsContent {
   onJustifyTextChange: (value: boolean) => void = (_value: boolean): void => {};
 
   private actionable(): boolean { return this.interactionEnabled && (this.inputCurrent?.() ?? true); }
-
-  @Builder
-  private Choice(label: string, selected: boolean, available: boolean, action: () => void, id: string = '') {
-    Button(label)
-      .id(id)
-      .fontSize(13).fontColor(readerAppColor(selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appThemeScheme))
-      .fontWeight(selected ? FontWeight.Bold : FontWeight.Medium)
-      .padding({ left: 8, right: 8 }).constraintSize({ minHeight: 36 })
-      .borderRadius(8).backgroundColor(selected ? readerAppColor('TOK_READ_ELEVATED', this.appThemeScheme) : Color.Transparent)
-      .focusable(true).accessibilitySelected(selected).enabled(this.actionable() && available)
-      .opacity(available ? 1 : .45)
-      .onClick((): void => { if (this.actionable() && available) action(); })
-  }
 
   @Builder
   private Label(label: string) {
@@ -92,30 +102,56 @@ export struct ReaderControlSettingsContent {
         this.Label('屏幕方向')
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(DIRECTIONS, (direction: ReaderScreenDirection): void => {
-            this.Choice(readerControlSettingsOptionLabel('direction', direction), this.snapshot.screenDirection === direction,
-              isReaderScreenDirectionAvailable(direction), (): void => this.onScreenDirectionChange(direction))
+            ReaderSettingsChoiceButton({
+              scheme: this.appThemeScheme,
+              label: readerControlSettingsOptionLabel('direction', direction),
+              selected: this.snapshot.screenDirection === direction,
+              available: isReaderScreenDirectionAvailable(direction),
+              actionEnabled: this.actionable(),
+              onChoose: (): void => this.onScreenDirectionChange(direction),
+            })
           }, (direction: ReaderScreenDirection): string => direction)
         }
         this.Label('翻页方式')
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
-            this.Choice(readerControlSettingsOptionLabel('pageTurn', style), readerPageTurnStyle(this.snapshot) === style,
-              isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
-              (): void => this.onPageTurnStyleChange(style), 'reader-control-settings-pageTurn-' + style)
+            ReaderSettingsChoiceButton({
+              scheme: this.appThemeScheme,
+              label: readerControlSettingsOptionLabel('pageTurn', style),
+              selected: readerPageTurnStyle(this.snapshot) === style,
+              available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
+              actionEnabled: this.actionable(),
+              buttonId: 'reader-control-settings-pageTurn-' + style,
+              onChoose: (): void => this.onPageTurnStyleChange(style),
+            })
           }, (style: ReaderPageTurnStyle): string => style)
         }
         this.Label('息屏时间')
         Flex({ wrap: FlexWrap.Wrap }) {
           ForEach(TIMEOUTS, (timeout: ReaderScreenTimeout): void => {
-            this.Choice(readerControlSettingsOptionLabel('timeout', timeout), this.snapshot.screenTimeout === timeout,
-              isReaderScreenTimeoutAvailable(timeout), (): void => this.onScreenTimeoutChange(timeout))
+            ReaderSettingsChoiceButton({
+              scheme: this.appThemeScheme,
+              label: readerControlSettingsOptionLabel('timeout', timeout),
+              selected: this.snapshot.screenTimeout === timeout,
+              available: isReaderScreenTimeoutAvailable(timeout),
+              actionEnabled: this.actionable(),
+              onChoose: (): void => this.onScreenTimeoutChange(timeout),
+            })
           }, (timeout: ReaderScreenTimeout): string => timeout)
         }
         if (this.widePageLayoutAvailable) {
           this.Label('宽屏布局')
           Row({ space: 8 }) {
-            this.Choice('双页', this.widePageLayout === 'spread', true, (): void => this.onWidePageLayoutChange('spread'))
-            this.Choice('单页', this.widePageLayout === 'single', true, (): void => this.onWidePageLayoutChange('single'))
+            ReaderSettingsChoiceButton({
+              scheme: this.appThemeScheme, label: '双页', selected: this.widePageLayout === 'spread',
+              available: true, actionEnabled: this.actionable(),
+              onChoose: (): void => this.onWidePageLayoutChange('spread'),
+            })
+            ReaderSettingsChoiceButton({
+              scheme: this.appThemeScheme, label: '单页', selected: this.widePageLayout === 'single',
+              available: true, actionEnabled: this.actionable(),
+              onChoose: (): void => this.onWidePageLayoutChange('single'),
+            })
           }.width('100%')
         }
         ForEach(SWITCHES, (option: SettingsSwitch): void => {

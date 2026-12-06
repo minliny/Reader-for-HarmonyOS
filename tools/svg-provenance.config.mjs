@@ -534,9 +534,8 @@ export const svgControlForegroundRecipes = [
 // These art families have no production consumer after the reader and library consolidations.
 // Keep the source recipes above for design provenance, and omit their generated app assets.
 const retiredSvgFamilies = new Set([
-  'book_detail_directory', 'bookshelf_filter', 'bookshelf_filter_active',
-  'bookshelf_grid', 'bookshelf_grid_outline', 'bookshelf_list',
-  'bookshelf_list_active', 'bookshelf_more', 'bookshelf_search',
+  'book_detail_directory',
+  'bookshelf_more', 'bookshelf_search',
   'download_visual_check', 'download_visual_chevron', 'download_visual_empty',
   'download_visual_filter', 'download_visual_sort_asc', 'download_visual_sort_desc',
   'download_visual_trash_disabled', 'import_cancel', 'import_choose_file', 'import_doc',

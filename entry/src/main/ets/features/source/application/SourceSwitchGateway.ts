@@ -5,7 +5,7 @@ import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import { runBookSourceWorkers, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { errorMessageOf, isNetworkEnvironmentFailure } from '../../../common/ErrorMessage';
-import { decodeBookSearchResult, type SearchSource } from '../../../app/services/SearchService';
+import { decodeBookSearchResult, type SearchSource } from '../../search/application/SearchGateway';
 import { bookSearchDuration } from '../../../app/library/BookSearchTiming';
 import { decodeSwitchCommitReceipt, decodeSwitchRollbackReceipt, decodeMatchedChapter, decodeShelfBook, optionalString, requireObject } from './SourceWire';
 import { acquisitionAttemptFailureCurrent, acquisitionBookFailureCurrent, acquisitionCandidateRank,

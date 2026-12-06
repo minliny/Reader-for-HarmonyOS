@@ -1,8 +1,5 @@
 import type { JsonObject } from '@reader/core-harmony';
-import {
-  RulesManagementGateway, type ManagedRuleSubscription, type RuleSourceSubscriptionPreview, type RuleSourceChange, type RuleSubscriptionDraft,
-  type RulesMutationSnapshot,
-} from '../../../app/services/RulesManagementService';
+import { RulesManagementGateway, type ManagedRuleSubscription, type RuleSourceSubscriptionPreview, type RuleSourceChange, type RuleSubscriptionDraft, type RulesMutationSnapshot } from '../../settings/application/RulesManagementGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';

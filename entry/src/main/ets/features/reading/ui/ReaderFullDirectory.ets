@@ -1,3 +1,4 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import inputMethod from '@ohos.inputMethod';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
@@ -5,7 +6,7 @@ import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderD
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
-import { ReaderMangaDownloadPopup } from '../../../app/composition/ReaderMangaDownloadPopupBridge';
+import { ReaderMangaDownloadPopup } from '../../manga/ui/ReaderMangaDownloadPopup';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
@@ -273,7 +274,12 @@ export struct ReaderFullDirectory {
 
   @Builder
   private tabs(opening: string) {
-    Row({ space: 8 }) {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      justifyContent: FlexAlign.Center,
+      alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) },
+    }) {
       ReaderButton({ label: '目录', scheme: this.scheme, selectionSemantic: true, primary: this.tab === 'directory',
         onAction: (): void => { if (this.catalogCurrent(opening)) this.tab = 'directory'; } });
       ReaderButton({ label: '书签', scheme: this.scheme, selectionSemantic: true, primary: this.tab === 'bookmarks',
@@ -283,7 +289,7 @@ export struct ReaderFullDirectory {
           if (this.catalogCurrent(opening)) this.onSwitchSource();
         } });
       }
-    }.width('100%').justifyContent(FlexAlign.Center);
+    }.width('100%');
   }
 
   @Builder
@@ -318,14 +324,19 @@ export struct ReaderFullDirectory {
     Column({ space: 6 }) {
       if (!this.manga) this.tabs(opening);
       if (this.offlineMenu && this.sourceId !== 'local') {
-        Row({ space: 6 }) {
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.Center,
+          alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
+        }) {
           ReaderButton({ label: '下载本书', scheme: this.scheme, actionEnabled: this.offlineReady(),
             onAction: (): void => this.offlineAction(opening, true, this.onDownloadBook) });
           ReaderButton({ label: '缓存管理', scheme: this.scheme,
             onAction: (): void => this.offlineAction(opening, false, this.onOpenCacheManagement) });
           ReaderButton({ label: '清除本书离线', scheme: this.scheme, variant: 'danger', actionEnabled: this.offlineReady(),
             onAction: (): void => this.offlineAction(opening, true, this.onClearBookOffline) });
-        }.width('100%').justifyContent(FlexAlign.Center);
+        }.width('100%');
       }
       ReaderDirectoryRecoverySurface({ recovery: this.directoryRecovery, grouped: true,
         presentationActive: this.current(), isPresentationCurrent: (): boolean => this.catalogCurrent(opening),
@@ -358,14 +369,36 @@ export struct ReaderFullDirectory {
   }
 
   @Builder
+  private directoryHeaderTrailing() {
+    ForEach([this.opening()], (opening: string): void => {
+      this.menuHeader(opening);
+    }, (opening: string): string => opening);
+  }
+
+  @Builder
+  private directoryHeader() {
+    PageBackBar({ title: this.rules ? '目录规则' : '目录', subtitle: this.subtitle(), floating: true, centered: true,
+      trailingWidthVp: 96, onBack: (): void => { this.back(this.mountIdentity); },
+      trailing: (): void => { this.directoryHeaderTrailing(); } });
+  }
+
+  @Builder
   private pageContent() {
     Stack({ alignContent: Alignment.Top }) {
-      Column() { this.catalog(this.opening()); }.width('100%').height('100%')
+      Column() {
+        ForEach([this.opening()], (opening: string): void => {
+          this.catalog(opening);
+        }, (opening: string): string => opening);
+      }.width('100%').height('100%')
         .visibility(this.rules ? Visibility.Hidden : Visibility.Visible)
         .hitTestBehavior(this.rules ? HitTestMode.None : HitTestMode.Default)
         .accessibilityLevel(this.rules ? 'no-hide-descendants' : 'auto');
       if (this.rulesOpened) {
-        Column() { this.ruleEditor(this.opening()); }.width('100%').height('100%')
+        Column() {
+          ForEach([this.opening()], (opening: string): void => {
+            this.ruleEditor(opening);
+          }, (opening: string): string => opening);
+        }.width('100%').height('100%')
           .visibility(this.rules ? Visibility.Visible : Visibility.Hidden)
           .hitTestBehavior(this.rules ? HitTestMode.Default : HitTestMode.None)
           .accessibilityLevel(this.rules ? 'auto' : 'no-hide-descendants');
@@ -377,11 +410,7 @@ export struct ReaderFullDirectory {
 
   build() {
     ReaderPageScaffold({ frameStyle: this.frameStyle(), geometry: this.geometry,
-      header: (): void => {
-        PageBackBar({ title: this.rules ? '目录规则' : '目录', subtitle: this.subtitle(), floating: true, centered: true,
-          trailingWidthVp: 96, onBack: (): void => { this.back(this.mountIdentity); },
-          trailing: (): void => this.menuHeader(this.opening()) });
-      },
+      header: (): void => { this.directoryHeader(); },
       onHeaderHeightChange: (height: number): void => {
         if (height > 0 && Math.abs(this.headerHeight - height) >= 1) { this.headerHeight = height; this.resize(); }
       },

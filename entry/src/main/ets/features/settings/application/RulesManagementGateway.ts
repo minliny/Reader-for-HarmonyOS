@@ -6,7 +6,7 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type {
   DictRuleDraft, ManagedDictRule, ManagedReplaceRule, ManagedRuleSubscription, ManagedTxtTocRule, ReplaceRuleDraft,
   RuleBundleExport, RuleSourceChange, RuleSourceChangeKind, RuleSourceSubscriptionPreview, RuleSubscriptionDraft,

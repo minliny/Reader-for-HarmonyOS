@@ -24,6 +24,36 @@ interface SettingsScenePaint {
 }
 
 @Component
+struct SettingsBookshelfScene {
+  @Prop identity: string = '';
+  @Prop embeddedWide: boolean = false;
+  @Prop headerTopSafeInset: number = 0;
+  @Prop navigationGeneration: number = 0;
+  @Prop autoCheckUpdate: boolean = false;
+  @Prop operation: SettingsOperationProjection = { action: 'load' };
+  isInputAllowed: (identity: string) => boolean = (_identity: string): boolean => false;
+  onBack: () => void = (): void => {};
+  onAutoCheckUpdate: (value: boolean) => void = (_value: boolean): void => {};
+  onReconcile: (expected: number, navigation?: number) => void = (_expected: number, _navigation?: number): void => {};
+  onRetryAccepted: (expected: number, navigation?: number) => void = (_expected: number, _navigation?: number): void => {};
+
+  build() {
+    BookshelfSettingsPage({
+      embeddedWide: this.embeddedWide,
+      headerTopSafeInset: this.headerTopSafeInset,
+      navigationGeneration: this.navigationGeneration,
+      autoCheckUpdate: this.autoCheckUpdate,
+      operation: this.operation,
+      isInputAllowed: (): boolean => this.isInputAllowed(this.identity),
+      onBack: this.onBack,
+      onAutoCheckUpdate: this.onAutoCheckUpdate,
+      onReconcile: this.onReconcile,
+      onRetryAccepted: this.onRetryAccepted,
+    });
+  }
+}
+
+@Component
 export struct SettingsScenes {
   @ObjectLink @Watch('capturePaint') presentation: SettingsPresentation;
   @Prop @Watch('capturePaint') route: SettingsRoute = 'settings';
@@ -75,30 +105,6 @@ export struct SettingsScenes {
   private inputIsCurrent(identity: string): boolean {
     return this.active !== false && this.isPaintCurrent?.() !== false &&
       (this.isInputAllowed?.() ?? true) && this.presentation.isCurrent(identity);
-  }
-
-  @Builder
-  private bookshelf(identity: string, generation: number) {
-    BookshelfSettingsPage({
-      embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset,
-      navigationGeneration: generation,
-      autoCheckUpdate: (this.painted?.snapshot ?? this.presentation.snapshot).autoCheckUpdate,
-      operation: this.painted?.operation ?? this.presentation.operation,
-      isInputAllowed: (): boolean => this.route === 'bookshelfSettings' && this.inputIsCurrent(identity),
-      onBack: (): void => { if (this.inputIsCurrent(identity)) this.onBack(); },
-      onAutoCheckUpdate: (value: boolean): void => {
-        if (this.inputIsCurrent(identity)) this.presentation.toggle(identity, 'autoCheckUpdate', value);
-      },
-      onReconcile: (expected: number, navigation?: number): void => {
-        if (this.inputIsCurrent(identity) && (navigation === undefined || navigation === generation))
-          this.presentation.reconcile(identity, expected);
-      },
-      onRetryAccepted: (expected: number, navigation?: number): void => {
-        if (this.inputIsCurrent(identity) && (navigation === undefined || navigation === generation))
-          this.presentation.reconcile(identity, expected, true);
-      },
-    });
   }
 
   @Builder
@@ -168,7 +174,29 @@ export struct SettingsScenes {
       if (this.route === 'settings') {
         this.settings(identity);
       } else {
-        this.bookshelf(identity, this.painted?.generation ?? this.generation);
+        SettingsBookshelfScene({
+          identity,
+          embeddedWide: this.embeddedWide,
+          headerTopSafeInset: this.headerTopSafeInset,
+          navigationGeneration: this.painted?.generation ?? this.generation,
+          autoCheckUpdate: (this.painted?.snapshot ?? this.presentation.snapshot).autoCheckUpdate,
+          operation: this.painted?.operation ?? this.presentation.operation,
+          isInputAllowed: (currentIdentity: string): boolean => this.route === 'bookshelfSettings' && this.inputIsCurrent(currentIdentity),
+          onBack: (): void => { if (this.inputIsCurrent(identity)) this.onBack(); },
+          onAutoCheckUpdate: (value: boolean): void => {
+            if (this.inputIsCurrent(identity)) this.presentation.toggle(identity, 'autoCheckUpdate', value);
+          },
+          onReconcile: (expected: number, navigation?: number): void => {
+            const currentGeneration = this.painted?.generation ?? this.generation;
+            if (this.inputIsCurrent(identity) && (navigation === undefined || navigation === currentGeneration))
+              this.presentation.reconcile(identity, expected);
+          },
+          onRetryAccepted: (expected: number, navigation?: number): void => {
+            const currentGeneration = this.painted?.generation ?? this.generation;
+            if (this.inputIsCurrent(identity) && (navigation === undefined || navigation === currentGeneration))
+              this.presentation.reconcile(identity, expected, true);
+          },
+        });
       }
     }, (identity: string): string => identity);
   }

@@ -767,6 +767,12 @@ export class ReaderViewportAndPrefsController {
     });
   }
 
+  syncControlWindowChrome(syncVolumeKey: boolean = false): void {
+    this.requestReaderWindowChrome();
+    this.refreshTtsWindowPolicy();
+    if (syncVolumeKey) this.syncVolumeKeyPolicy();
+  }
+
   private ttsKeepsScreenOn(): boolean {
     const state = this.ctx.renderState.session;
     const status = state.ttsState.status;
@@ -839,6 +845,7 @@ export class ReaderViewportAndPrefsController {
     host.setScreenLockHandler((locked: boolean): void => {
       if (this.systemEvents !== host) return;
       this.screenLockObserved = locked;
+      this.ctx.renderState.published.screenLocked = locked;
       if (locked) this.ctx.controllers.playbackAndControl.autoPageCoordinator.pause('background');
       this.rearmScreenAwake();
       this.syncVolumeKeyPolicy();
@@ -853,6 +860,7 @@ export class ReaderViewportAndPrefsController {
     this.systemEvents = undefined;
     this.smartGesture.detach();
     this.screenLockObserved = false;
+    this.ctx.renderState.published.screenLocked = false;
     this.screenAwakeLease = false;
     this.clearScreenAwakeTimer();
   }

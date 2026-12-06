@@ -27,14 +27,14 @@ const shim = new Map([
     export async function quarantineCorruptSnapshotFile() {}`],
   ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {} export async function runBookSourceWorkers() {}'],
   ['../../../app/ReaderCoreGateway', 'export class ReaderCoreGateway { async loadShelfBook() { return undefined; } }'],
-  ['../../../app/services/MangaAdmissionService', 'export class MangaAdmissionGateway {}'],
-  ['../../../app/services/MangaSourceSwitchIntents', 'export class MangaSourceSwitchIntents {}'],
-  ['../../../app/services/ReadingSessionService', `export class ReadingPositionGateway {
+  ['../../manga/application/MangaAdmissionGateway', 'export class MangaAdmissionGateway {}'],
+  ['../../manga/application/MangaSourceSwitchGateway', 'export class MangaSwitchOperations {}'],
+  ['../../reading/application/ReadingPositionGateway', `export class ReadingPositionGateway {
     async runSerial(work) { return await work(); }
     async read() { return { kind: 'missing' }; }
   }`],
-  ['../../../app/services/RemoteReadingService', 'export {};'],
-  ['../../../app/services/RemoteContentAdmission', 'export function remoteReadingFailureKindOf() { return "unknown"; }'],
+  ['../../reading/application/ReadingSessionGateway', 'export {};'],
+  ['../../../common/reading/RemoteContentAdmission', 'export function remoteReadingFailureKindOf() { return "unknown"; }'],
 ]);
 
 const hooks = registerHooks({

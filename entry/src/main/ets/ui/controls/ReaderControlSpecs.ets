@@ -13,7 +13,8 @@ import {
   TYPE_SHELF_MANAGEMENT_BUTTON,
 } from '../foundation/ReaderTypography';
 
-export type ReaderIconButtonSpecId = 'toolbar-standard' | 'navigation-back' | 'reader-chapter-step';
+export type ReaderIconButtonSpecId = 'toolbar-standard' | 'navigation-back' | 'reader-chapter-step' |
+  'shelf-view-segment' | 'shelf-section';
 export interface ReaderIconButtonSpec {
   boxSize: number;
   paintSize?: number;
@@ -31,10 +32,15 @@ export interface ReaderIconButtonSpec {
 const TOOLBAR_STANDARD_ICON: ReaderIconButtonSpec = { boxSize: 44, iconSize: 24, radius: 22, pressedRadius: 12 };
 const NAVIGATION_BACK_ICON: ReaderIconButtonSpec = { boxSize: 32, iconSize: 20, radius: 16, pressedRadius: 12 };
 const READER_CHAPTER_STEP_ICON: ReaderIconButtonSpec = { boxSize: 34, iconSize: 20, radius: 999, pressedRadius: 999, pressFeedback: false };
+const SHELF_VIEW_SEGMENT_ICON: ReaderIconButtonSpec = { boxSize: 30, paintSize: 28, iconSize: 15, radius: 14, pressedRadius: 14 };
+const SHELF_SECTION_ICON: ReaderIconButtonSpec = { boxSize: 34, paintSize: 34, iconSize: 15, radius: 17, pressedRadius: 17,
+  restingFill: 'TOK_CARD_BG', restingBorder: 'TOK_LINE', activeFill: 'TOK_PRIMARY_SOFT', activeBorder: 'TOK_PRIMARY_BORDER' };
 export function resolveReaderIconButtonSpec(id: ReaderIconButtonSpecId): ReaderIconButtonSpec {
   if (id === 'toolbar-standard') return TOOLBAR_STANDARD_ICON;
   if (id === 'navigation-back') return NAVIGATION_BACK_ICON;
   if (id === 'reader-chapter-step') return READER_CHAPTER_STEP_ICON;
+  if (id === 'shelf-view-segment') return SHELF_VIEW_SEGMENT_ICON;
+  if (id === 'shelf-section') return SHELF_SECTION_ICON;
   throw new Error('Unknown ReaderIconButton specification');
 }
 
@@ -158,6 +164,7 @@ const SEARCH_PRIMARY: ReaderButtonSpec = copyReaderButtonSpec();
 SEARCH_PRIMARY.centerText = false; SEARCH_PRIMARY.text = TYPE_APP_PRIMARY_ACTION; SEARCH_PRIMARY.height = undefined;
 SEARCH_PRIMARY.radius = 999; SEARCH_PRIMARY.horizontalPadding = 18; SEARCH_PRIMARY.verticalPadding = 11.5;
 SEARCH_PRIMARY.hasBorder = false; SEARCH_PRIMARY.disabledOpacity = 1; SEARCH_PRIMARY.responseOffset = -4;
+SEARCH_PRIMARY.minWidth = 44;
 SEARCH_PRIMARY.primarySurface = 'app.action.fill';
 const SEARCH_SECONDARY: ReaderButtonSpec = copyReaderButtonSpec();
 SEARCH_SECONDARY.centerText = false; SEARCH_SECONDARY.text = TYPE_APP_SECONDARY_ACTION; SEARCH_SECONDARY.height = undefined;
@@ -194,7 +201,7 @@ SEARCH_RETRY_PROGRESS.minWidth = 44; SEARCH_RETRY_PROGRESS.minHeight = 44;
 SEARCH_RETRY_PROGRESS.secondaryText = 'TOK_GREEN'; SEARCH_RETRY_PROGRESS.maxLines = 1;
 SEARCH_RETRY_PROGRESS.disabledOpacity = 0.4;
 const DISCOVER_CATEGORY: ReaderButtonSpec = bareReaderButton(TYPE_DISCOVER_CATEGORY);
-DISCOVER_CATEGORY.stacked = true; DISCOVER_CATEGORY.height = undefined; DISCOVER_CATEGORY.minHeight = 44; DISCOVER_CATEGORY.verticalPadding = 8; DISCOVER_CATEGORY.radius = 999; DISCOVER_CATEGORY.horizontalPadding = TOK_SPACE_SM;
+DISCOVER_CATEGORY.stacked = true; DISCOVER_CATEGORY.height = undefined; DISCOVER_CATEGORY.minHeight = 44; DISCOVER_CATEGORY.minWidth = 44; DISCOVER_CATEGORY.verticalPadding = 8; DISCOVER_CATEGORY.radius = 999; DISCOVER_CATEGORY.horizontalPadding = TOK_SPACE_SM;
 DISCOVER_CATEGORY.hasSurface = true; DISCOVER_CATEGORY.maxLines = 0; DISCOVER_CATEGORY.primarySurface = 'app.action.fill';
 DISCOVER_CATEGORY.secondarySurface = 'app.discover.categorySurface'; DISCOVER_CATEGORY.secondaryText = 'app.text.filter';
 

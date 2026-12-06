@@ -46,7 +46,7 @@ const {
   isSourceUnavailableError,
   remoteReadingFailureKindOf,
 } =
-  await import('../../entry/src/main/ets/features/reading/application/RemoteContentAdmission.ts');
+  await import('../../entry/src/main/ets/common/reading/RemoteContentAdmission.ts');
 hooks.deregister();
 
 test('mangaUserError and remoteReadingFailureKindOf classify disabled/deleted source failures distinctly', () => {

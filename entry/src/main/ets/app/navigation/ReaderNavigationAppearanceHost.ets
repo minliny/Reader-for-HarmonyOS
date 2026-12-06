@@ -20,7 +20,8 @@ export struct ReaderNavigationAppearanceHost {
   @Prop layoutInvariantTag: LayoutInvariantTag | undefined = undefined;
   @BuilderParam unifiedContent: () => void = this.emptyUnified;
   @BuilderParam nativeContent: (appearance: ReaderNavigationAppearance) => void = this.emptyNative;
-  @State private shown: ReaderNavigationAppearance = 'unified';
+  @Provide('readerNavigationAppearance') shown: ReaderNavigationAppearance = 'unified';
+  onAppearanceChange: (appearance: ReaderNavigationAppearance) => void = (_appearance: ReaderNavigationAppearance): void => {};
   private mounted: boolean = false;
   private readonly touchIds: Set<number> = new Set<number>();
   private keyPressed: boolean = false;
@@ -42,8 +43,13 @@ export struct ReaderNavigationAppearanceHost {
 
   build() {
     Stack() {
-      if (this.shown === 'unified') this.unifiedContent();
-      else this.nativeContent(this.shown);
+      if (this.shown === 'unified') {
+        this.unifiedContent();
+      } else {
+        ForEach([this.shown], (appearance: ReaderNavigationAppearance): void => {
+          this.nativeContent(appearance);
+        }, (appearance: ReaderNavigationAppearance): string => appearance);
+      }
     }
     // The placement belongs to this touch observer so the safe-area margin
     // and the space beside the translated capsule stay outside its hit region.
@@ -111,8 +117,12 @@ export struct ReaderNavigationAppearanceHost {
       // A disabled or retired renderer may never deliver the matching Up or Cancel.
       this.releaseInteraction();
     }
-    this.shown = adoptReaderNavigationAppearance(this.shown, requested,
+    const next = adoptReaderNavigationAppearance(this.shown, requested,
       !this.inputEnabled || !this.foreground || this.touchIds.size > 0 || this.keyPressed ||
       this.navigationFocused || this.releaseTimer >= 0);
+    if (next !== this.shown) {
+      this.shown = next;
+      this.onAppearanceChange(next);
+    }
   }
 }

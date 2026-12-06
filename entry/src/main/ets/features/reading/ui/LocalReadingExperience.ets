@@ -4,7 +4,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import { RulesMutationOwner } from '../../../app/services/RulesManagementService';
+import { RulesMutationOwner } from '../../settings/application/RulesManagementGateway';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { SourceSwitchCompletionPresentation } from '../../../common/SourceSwitchCompletionPresentation';
@@ -47,7 +47,7 @@ import { ReadingCommit } from '../application/ReadingCommit';
 import { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import type { ReadingRecordGateway } from '../application/ReadingRecordGateway';
-import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
+import type { RemoteReadingFailureKind } from '../../../common/reading/RemoteContentAdmission';
 import type {
   ReaderBookIdentity,
   ReaderBookmarkAnchorRequest,

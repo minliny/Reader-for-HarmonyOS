@@ -10,7 +10,6 @@ import {
 import { readCacheBookStatus, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { decodeRemotePositionScope, encodeRemotePositionScope, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
-import { createReadingGatewayRuntimeFromCorePort, type ReadingCorePort } from './ReadingHostDeps';
 import type {
   BookmarkOperationIntentStore,
   ReadingOperationContext,
@@ -30,21 +29,13 @@ import {
 
 export type BookmarkRequestGuard = () => boolean;
 
-function resolveBookmarkGatewayRuntime(runtimeOwner: ReadingGatewayRuntime | ReadingCorePort): ReadingGatewayRuntime {
-  const candidate = runtimeOwner as ReadingGatewayRuntime & ReadingCorePort;
-  if (candidate.supportsCoreCapability !== undefined || candidate.supportsCapability === undefined) {
-    return candidate;
-  }
-  return createReadingGatewayRuntimeFromCorePort(candidate);
-}
-
 /** Source-independent Core bookmark CRUD, projection, and durable operation authority. */
 export class ReadingBookmarkGateway {
   private readonly runtimeOwner: ReadingGatewayRuntime;
   private bookmarkIntents?: BookmarkOperationIntentStore;
 
-  constructor(runtimeOwner: ReadingGatewayRuntime | ReadingCorePort, bookmarkIntents?: BookmarkOperationIntentStore) {
-    this.runtimeOwner = resolveBookmarkGatewayRuntime(runtimeOwner);
+  constructor(runtimeOwner: ReadingGatewayRuntime, bookmarkIntents?: BookmarkOperationIntentStore) {
+    this.runtimeOwner = runtimeOwner;
     this.bookmarkIntents = bookmarkIntents;
   }
 

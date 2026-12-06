@@ -4,9 +4,9 @@ import { ReaderNavigationAppearancePreferences } from '../../../app/ReaderNaviga
 import { ReaderControlPlacementPreferences } from '../../../app/ReaderControlPlacementPreferences';
 import { ReaderSmartGesturePreferences } from '../../../app/ReaderSmartGesturePreferences';
 import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
-import { ReaderSettingsStore } from '../../../app/services/ReaderSettingsService';
-import { ReaderTtsPreferencesGateway } from '../../../app/services/ReaderTtsPreferencesService';
-import { BookshelfViewModeHost } from '../../../app/services/BookshelfFlowService';
+import { ReaderSettingsGateway as ReaderSettingsStore } from '../../reading/application/ReaderSettingsGateway';
+import { ReaderTtsPreferencesGateway } from '../../reading/application/ReaderTtsPreferencesGateway';
+import { BookshelfViewModeHost } from '../../bookshelf/application/BookshelfFlowGateway';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitReadbackSummary } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt } from '../../../app/ReaderPersistedReceiptProjection';

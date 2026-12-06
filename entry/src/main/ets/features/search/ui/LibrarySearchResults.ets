@@ -5,10 +5,12 @@ import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAcce
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderDelayedRowPress, readerAnimatePress } from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
+import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedPanelMaterial } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { SearchSnapshot } from '../application/SearchHost';
@@ -109,7 +111,7 @@ export struct LibrarySearchResults {
   @State private count: number = 0;
   @State private sourceFilter: string = '全部';
   @State private mediaFilter: SearchContentType = '全部类型';
-  @State private panel: 'none' | 'filter' | 'tasks' = 'none';
+  @State @Watch('prepareVisible') private panel: 'none' | 'filter' | 'tasks' = 'none';
   private readonly data: ReaderArrayDataSource<PaintedResult> = new ReaderArrayDataSource<PaintedResult>();
   private readonly latestRows: Map<string, PaintedResult> = new Map<string, PaintedResult>();
   private readonly scroller: Scroller = new Scroller();
@@ -212,19 +214,26 @@ export struct LibrarySearchResults {
     const at = key.length > 0 ? own.shownKeys.indexOf(key) : own.anchorIndex;
     if (this.count <= 0 || at < 0) return;
     const index = Math.min(at, this.count - 1);
-    setTimeout((): void => {
-      if (!this.accepting() || index >= this.count) return;
-      this.scroller.scrollToIndex(index, false);
-      if (key.length > 0) this.focusReturned(key);
-    }, 0);
+    try {
+      const ui = this.getUIContext();
+      ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+        if (!this.accepting() || index >= this.count) return;
+        try { this.scroller.scrollToIndex(index, false); } catch (_) { /* Scroller may be retired before post-layout delivery. */ }
+        if (key.length > 0) this.focusReturned(key);
+      }));
+    } catch (_) { /* A detached search list has no active native scroller. */ }
   }
   private focusReturned(key: string): void {
     if (this.pendingKey !== key) return;
-    setTimeout((): void => {
-      if (this.accepting() && this.pendingKey === key) {
-        this.getUIContext().getFocusController().requestFocus(this.rowId(key));
-      }
-    }, 0);
+    try {
+      const ui = this.getUIContext();
+      ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+        if (!this.accepting() || this.pendingKey !== key) return;
+        try {
+          ui.getFocusController().requestFocus(this.rowId(key));
+        } catch (_) { /* Focus target may wait for List virtualization. */ }
+      }));
+    } catch (_) { /* Detached search viewport cannot schedule post-layout focus. */ }
   }
   private rowId(key: string): string {
     return `reader-search-result:${this.presentation.host.viewState.revision}:${key}`;
@@ -255,6 +264,12 @@ export struct LibrarySearchResults {
   }
 
   @Builder
+  private filterSheetHeader() {
+    Text('筛选').fontSize(16).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
+      .padding({ left: 16, right: 16, top: 12, bottom: 8 });
+  }
+
+  @Builder
   private filters() {
     Column({ space: 6 }) {
       ReaderOptionGroup({ variant: 'chips', choices: TYPE_CHOICES, selectedId: this.mediaFilter, groupAccessibilityLabel: '内容',
@@ -263,8 +278,15 @@ export struct LibrarySearchResults {
         onSelect: (id: string): void => this.applyFilter(id, this.mediaFilter) });
       ReaderButton({ specId: 'search-secondary', label: '重置',
         onAction: (): void => this.applyFilter('全部', '全部类型') });
-    }.width('100%').padding(8).id('reader-search-sheet:filter');
+    }.width('100%').padding({ left: 16, right: 16, top: 4, bottom: 8 });
   }
+
+  @Builder
+  private taskSheetHeader() {
+    Text('搜索任务').fontSize(16).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme))
+      .padding({ left: 16, right: 16, top: 12, bottom: 8 });
+  }
+
   @Builder
   private tasks() {
     Column({ space: 4 }) {
@@ -285,7 +307,7 @@ export struct LibrarySearchResults {
         ReaderButton({ specId: 'search-secondary', label: '管理书源',
           onAction: (): void => { if (this.accepting()) this.onManageSources(); } });
       };
-    }.width('100%').padding(8).id('reader-search-sheet:task');
+    }.width('100%').padding({ left: 16, right: 16, top: 4, bottom: 8 });
   }
   @Builder
   private tools() {
@@ -298,8 +320,6 @@ export struct LibrarySearchResults {
         ReaderButton({ specId: 'search-secondary', label: this.view.running ? '搜索中' : '任务', focusId: 'reader-search-task',
           onAction: (): void => { if (this.accepting()) this.panel = this.panel === 'tasks' ? 'none' : 'tasks'; } });
       }.width('100%');
-      if (this.panel === 'filter') this.filters();
-      if (this.panel === 'tasks') this.tasks();
     }.width('100%').padding({ left: 16, right: 16 }).backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
       .backgroundEffect(isReaderRealtimeBlurEnabled(this.appearance) ? readerFrostedPanelMaterial(this.scheme) : undefined);
   }
@@ -355,9 +375,33 @@ export struct LibrarySearchResults {
   }
 
   build() {
-    Column() { this.tools(); this.content(); }
-      .width('100%').height('100%').padding({ top: this.headerBottom })
-      .backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
+    Stack() {
+      Column() { this.tools(); this.content(); }
+        .width('100%').height('100%').padding({ top: this.headerBottom })
+        .backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+      ReaderBottomSheet({
+        visible: this.presented && this.panel === 'filter',
+        specId: 'search-result-filter',
+        nativeId: 'reader-search-sheet:filter',
+        scheme: this.scheme,
+        reduceMotion: this.reduceMotion,
+        hasHeader: true,
+        header: (): void => { this.filterSheetHeader(); },
+        content: (): void => { this.filters(); },
+        onRequestClose: (): void => { this.closePanel(); },
+      });
+      ReaderBottomSheet({
+        visible: this.presented && this.panel === 'tasks',
+        specId: 'search-task-status',
+        nativeId: 'reader-search-sheet:task',
+        scheme: this.scheme,
+        reduceMotion: this.reduceMotion,
+        hasHeader: true,
+        header: (): void => { this.taskSheetHeader(); },
+        content: (): void => { this.tasks(); },
+        onRequestClose: (): void => { this.closePanel(); },
+      });
+    }.width('100%').height('100%')
       .hitTestBehavior(this.presented ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel(this.presented ? 'auto' : 'no-hide-descendants');
   }

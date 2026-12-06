@@ -7,6 +7,28 @@ import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBoo
 import { readerDirectoryChapterTitle } from '../presentation/ReaderDirectoryProjection';
 
 @Component
+struct ReaderDirectoryRowAccessory {
+  @Prop scheme: string = 'day';
+  @Prop icon: Resource;
+  @Prop label: string = '';
+  @Prop rowHeight: number = 44;
+  @Prop actionEnabled: boolean = true;
+  @Prop isPressed: boolean = false;
+  onPress: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
+  onAction: () => void = (): void => {};
+
+  build() {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Image(this.icon).width(16).height(16).accessibilityLevel('no');
+    }.width(44).height(this.rowHeight).padding(0).accessibilityText(this.label)
+      .attributeModifier(new ReaderActionAccessibility(this.label, this.actionEnabled, false, true,
+        new ReaderPressFeedback(Color.Transparent, this.scheme, 6, 6, this.actionEnabled, this.isPressed, false), 'nativeButton'))
+      .onTouch((event: TouchEvent): void => this.onPress(event))
+      .onClick(this.onAction);
+  }
+}
+
+@Component
 export struct ReaderDirectoryChapterRow {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop @Watch('clearPress') entry: LocalReadingTocEntry;
@@ -72,17 +94,6 @@ export struct ReaderDirectoryChapterRow {
       this.scheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download');
   }
 
-  @Builder
-  private accessory(key: string, icon: Resource, label: string, enabled: boolean, action: () => void) {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image(icon).width(16).height(16).accessibilityLevel('no');
-    }.width(44).height(this.rowHeight).padding(0).accessibilityText(label)
-      .attributeModifier(new ReaderActionAccessibility(label, enabled, false, true,
-        new ReaderPressFeedback(Color.Transparent, this.scheme, 6, 6, enabled, this.pressed === key, false), 'nativeButton'))
-      .onTouch((event: TouchEvent): void => { this.press.observe(event, key, enabled); })
-      .onClick(action);
-  }
-
   build() {
     Row() {
       Row({ space: 6 }) {
@@ -102,13 +113,28 @@ export struct ReaderDirectoryChapterRow {
         .onTouch((event: TouchEvent): void => { this.press.observe(event, 'chapter', this.current()); })
         .onClick((): void => { if (this.current()) this.onSelectChapter(this.entry.index); });
       if (this.chapterDownloadEnabled && this.entry.downloadState !== 'unknown' && this.entry.navigable !== false) {
-        this.accessory('download', this.downloadIcon(), this.downloadLabel(), this.downloadEnabled(),
-          (): void => { if (this.downloadEnabled()) this.onDownloadChapter(this.entry.index); });
+        ReaderDirectoryRowAccessory({
+          scheme: this.scheme,
+          icon: this.downloadIcon(),
+          label: this.downloadLabel(),
+          rowHeight: this.rowHeight,
+          actionEnabled: this.downloadEnabled(),
+          isPressed: this.pressed === 'download',
+          onPress: (event: TouchEvent): void => { this.press.observe(event, 'download', this.downloadEnabled()); },
+          onAction: (): void => { if (this.downloadEnabled()) this.onDownloadChapter(this.entry.index); },
+        });
       }
       if (this.bookmarkActionsEnabled && this.entry.bookmarks !== undefined && (this.entry.bookmarks.length > 0 || this.chapterStartBookmarkCreationEnabled)) {
-        this.accessory('bookmark', this.bookmarkIcon(this.entry.bookmarks.length > 0),
-          this.entry.bookmarks.length > 0 ? '删除本章已有书签' : '添加本章章首书签',
-          this.current(), (): void => this.toggleBookmark());
+        ReaderDirectoryRowAccessory({
+          scheme: this.scheme,
+          icon: this.bookmarkIcon(this.entry.bookmarks.length > 0),
+          label: this.entry.bookmarks.length > 0 ? '删除本章已有书签' : '添加本章章首书签',
+          rowHeight: this.rowHeight,
+          actionEnabled: this.current(),
+          isPressed: this.pressed === 'bookmark',
+          onPress: (event: TouchEvent): void => { this.press.observe(event, 'bookmark', this.current()); },
+          onAction: (): void => this.toggleBookmark(),
+        });
       }
     }.width('100%').height(this.rowHeight);
   }

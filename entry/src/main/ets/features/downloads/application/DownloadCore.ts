@@ -2,9 +2,9 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import util from '@ohos.util';
-import { LocalReadingFlowGateway } from '../../../app/services/LocalReadingService';
-import { MangaSessionClient } from '../../../app/services/MangaSessionService';
-import type { ReadingGatewayRuntime } from '../../../app/services/ReadingRuntimePort';
+import { LocalReadingFlowGateway } from '../../reading/application/ReadingSessionGateway';
+import { MangaSessionGateway as MangaSessionClient } from '../../manga/application/MangaSession';
+import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { readCacheBookStatus, type CacheBookStatus } from '../../../common/reading/RemoteReadingContract';
 import type { LocalReadingDownloadState } from '../../../common/reading/LocalReadingFlowTypes';
 

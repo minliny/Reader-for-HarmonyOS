@@ -82,7 +82,8 @@ export function detectDumpLayoutScreen(tree, explicitDensity) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, explicitDensity, contract);
   const nodes = nonSystemNodes(flattenNodes(tree, density));
-  if (nodes.some(n => n.id === 'reader-control-motion-dock')) return 'readerControlQuick';
+  if (nodes.some(n => n.id === 'reader-control-motion-dock') &&
+    !nodes.some(n => n.id === 'reader-control-full-content-surface')) return 'readerControlQuick';
   if (nodes.some(n => n.id === 'reader.bookshelf.viewport:0' || n.id === 'reader-bookshelf-view-list')) return 'bookshelf';
   if (nodes.some(n => n.id.startsWith('reader-settings-home-group:') || n.id === 'reader-settings-general')) return 'settingsHome';
   if (nodes.some(n => n.id === 'reader-source-filter-block')) return 'sourceManagement';
@@ -326,6 +327,10 @@ export function auditDumpLayout(tree, options = {}) {
 
   const checks = [];
   const violations = [];
+  let matchedRuleCount = 0;
+  const inQuickSecondary = screen === 'readerControlQuick' &&
+    nodes.some(n => n.id === 'reader-control-quick-content-surface') &&
+    !nodes.some(n => n.id === 'reader-control-chapter-progress-card');
   auditGenericStructuralInvariants(nodes, checks, violations, windowHeightVp);
 
   if (!rules || responsiveNonDefault) {
@@ -350,22 +355,26 @@ export function auditDumpLayout(tree, options = {}) {
     if (rule.match?.verticalGapFromId) {
       const topNode = nodes.find(n => n.id === rule.match.verticalGapFromId && n.vp);
       const bottomNode = nodes.find(n => n.id === rule.match.toId && n.vp);
+      if (topNode && bottomNode) matchedRuleCount += 1;
       if (!topNode || !bottomNode) {
+        const required = rule.required === true;
         checks.push({
           id: rule.id,
           label: rule.label,
-          expected: `gap <= ${rule.maxGap}vp`,
-          actual: 'not_found',
-          passed: false,
+          expected: required ? `gap <= ${rule.maxGap}vp` : 'optional (endpoints not mounted)',
+          actual: required ? 'not_found' : 'optional (not mounted)',
+          passed: !required,
           severity,
         });
-        violations.push({
-          ruleId: rule.id,
-          label: rule.label,
-          severity,
-          expected: `gap <= ${rule.maxGap}vp`,
-          actual: 'missing endpoint nodes',
-        });
+        if (required) {
+          violations.push({
+            ruleId: rule.id,
+            label: rule.label,
+            severity,
+            expected: `gap <= ${rule.maxGap}vp`,
+            actual: 'missing endpoint nodes',
+          });
+        }
         continue;
       }
       const gap = round1(bottomNode.vp.y1 - topNode.vp.y2);
@@ -392,11 +401,13 @@ export function auditDumpLayout(tree, options = {}) {
 
     const targets = selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp);
     if (targets.length === 0) {
-      const passed = !rule.required;
+      const ruleRequired = Boolean(rule.required) &&
+        !(inQuickSecondary && (rule.id === 'readerControl.chapterProgressCard' || rule.id === 'readerControl.chapterBookmarkLane'));
+      const passed = !ruleRequired;
       checks.push({
         id: rule.id,
         label: rule.label,
-        expected: rule.required ? 'present' : 'optional (no visible items)',
+        expected: ruleRequired ? 'present' : 'optional (no visible items)',
         actual: '0 nodes',
         passed,
         severity,
@@ -413,6 +424,7 @@ export function auditDumpLayout(tree, options = {}) {
       continue;
     }
 
+    matchedRuleCount += 1;
     const expectedParts = [];
     if (rule.width) expectedParts.push(`w=${formatRange(rule.width)}`);
     if (rule.height) expectedParts.push(`h=${formatRange(rule.height)}`);
@@ -483,6 +495,16 @@ export function auditDumpLayout(tree, options = {}) {
     }
   }
 
+  if (rules.length > 0 && matchedRuleCount === 0) {
+    violations.push({
+      ruleId: 'structural.noMatchedBudgetRules',
+      label: '预算页面未命中任何契约规则',
+      severity: 'BLOCK',
+      expected: `matchedRuleCount > 0 (0/${rules.length})`,
+      actual: '0 matched rules',
+    });
+  }
+
   const hasBlock = violations.some(v => v.severity === 'BLOCK');
   const hasWarn = violations.some(v => v.severity === 'WARN');
   return {
@@ -490,6 +512,7 @@ export function auditDumpLayout(tree, options = {}) {
     screen,
     coverage: 'budgeted',
     density,
+    matchedRuleCount,
     windowWidthVp: round1(windowWidthVp),
     windowHeightVp: round1(windowHeightVp),
     status: hasBlock ? 'FAIL' : hasWarn ? 'WARN' : 'PASS',

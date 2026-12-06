@@ -10,8 +10,8 @@ import {
 } from '../../../common/LocalBookImportContracts';
 import type { LocalBookAssetCommit, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { LocalReadingFlowGateway } from '../../../app/services/LocalReadingService';
-import { isLocalBookPositionMigrationRequiredError } from '../../../app/services/RemoteContentAdmission';
+import { LocalReadingFlowGateway } from '../../reading/application/ReadingSessionGateway';
+import { isLocalBookPositionMigrationRequiredError } from '../../../common/reading/RemoteContentAdmission';
 import { uniformTypeDescriptor, type unifiedDataChannel, type uniformDataStruct } from '@kit.ArkData';
 export type { LocalImportBatch, LocalImportItem };
 
@@ -142,7 +142,10 @@ export class LocalBookImportGateway {
           if (rollbackToken !== undefined) await this.runtimeOwner.request('import.rollback', { rollbackToken });
           if (assetCommit === undefined) await this.runtimeOwner.discardLocalBookInput(selection.input);
           else await this.runtimeOwner.rollbackLocalBookAsset(assetCommit);
-        } catch (_) { recoveryPending = true; }
+        } catch (rollbackError) {
+          hilog.warn(DOMAIN, 'Reader', 'Local import rollback failed: %{private}s', errorMessageOf(rollbackError));
+          recoveryPending = true;
+        }
       }
       hilog.error(DOMAIN, 'Reader', 'Local import failed: %{private}s', localImportFailure(message).code);
       return { fileName: selection.input.fileName, state: 'failed', failure: localImportFailure(message, recoveryPending) };
@@ -153,14 +156,19 @@ export class LocalBookImportGateway {
     const existing = await this.bookshelf.loadShelfBook('local', bookId);
     if (existing === undefined || existing.localOriginalMissing === true) return false;
     try { return (await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(bookId)).entries.length > 0; }
-    catch (_) { return false; }
+    catch (error) {
+      hilog.warn(DOMAIN, 'Reader', 'Readable original TOC check failed: %{private}s', errorMessageOf(error));
+      return false;
+    }
   }
   private async finalizeCommittedImport(rollbackToken: JsonObject): Promise<boolean> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         const result = await this.runtimeOwner.request('import.finalize', { rollbackToken });
         if (result.data['kind'] === 'localBook' && this.requiredObject(result.data, 'data')['finalized'] === true) return true;
-      } catch (_) { /* Retain a committed import and retry only its cleanup. */ }
+      } catch (error) {
+        hilog.warn(DOMAIN, 'Reader', 'Committed import finalize attempt failed: %{private}s', errorMessageOf(error));
+      }
     }
     try { await this.runtimeOwner.enqueuePendingLocalImportFinalize(rollbackToken); }
     catch (_) { hilog.error(DOMAIN, 'Reader', 'Local import finalize recovery queue unavailable'); }

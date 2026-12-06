@@ -1,3 +1,4 @@
+import { RectShape } from '@ohos.arkui.shape';
 import { ReaderAccessibilityActions, type ReaderAccessibleAction } from '../../../ui/controls/ReaderAccessibilityActions';
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
@@ -148,8 +149,11 @@ export struct ReaderControlChapterProgressCard {
             Stack({ alignContent: Alignment.TopStart }) {
               Image(this.appScheme === 'night' ? $r('app.media.reader_control_bookmark_filled_theme_night') :
                 $r('app.media.reader_control_bookmark_filled')).width(14).height(14).position({ x: 0, y: 0 });
-            }.width(14).height(14 * (this.reduceMotion ? 1 : this.pageBookmarkFill)).clip(true)
-              .opacity(this.reduceMotion ? this.pageBookmarkFill : 1).scale({ x: 1, y: this.pageBookmarkTuck, centerY: 0 });
+            }.width(14).height(14)
+              .clipShape(this.reduceMotion ? undefined :
+                new RectShape().width('14vp').height(`${14 * Math.max(0, Math.min(1, this.pageBookmarkFill))}vp`))
+              .opacity(this.reduceMotion ? this.pageBookmarkFill : (this.pageBookmarkFill > 0.01 ? 1 : 0))
+              .scale({ x: 1, y: this.pageBookmarkTuck, centerY: 0 });
           }.width(14).height(14).accessibilityLevel('no');
           Text(this.pageBookmarkStatus === 'bookmarked' ? '已加书签' : '加书签')
             .fontFamily(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontFamily)

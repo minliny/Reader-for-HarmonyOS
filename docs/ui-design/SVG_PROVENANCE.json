@@ -162,6 +162,196 @@
       "sha256": "f7a120f0001969a017ce60a7d96866fb3714ff72cb9d15ce2300dcf0078b2651"
     },
     {
+      "file": "bookshelf_filter_active_theme_night.svg",
+      "semanticRole": "bookshelf_filter_active night app palette",
+      "originType": "theme-palette-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:220",
+      "componentName": "Icon/Filter",
+      "upstreamName": "Filter",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Filter.svg",
+      "sourceSha256": "f2f6af86ab878e9e759e36d4b2bb96a18a81db4ef314a445094a8a40fba2fa3c",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "app.icon.bookshelf_filter_active.2D4A3E"
+        ]
+      },
+      "baseAsset": "bookshelf_filter_active.svg",
+      "baseSha256": "da609a6c92bfe8e2efba8d5fc85de2bf64bcaee3cf0242ceee4182c730e7440e",
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "7bdb045f3835da0f647a67735804e55472db15686c7df28e913295b82133e568"
+    },
+    {
+      "file": "bookshelf_filter_active.svg",
+      "semanticRole": "bookshelf filter active",
+      "originType": "figma-component-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:220",
+      "componentName": "Icon/Filter",
+      "upstreamName": "Filter",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Filter.svg",
+      "sourceSha256": "f2f6af86ab878e9e759e36d4b2bb96a18a81db4ef314a445094a8a40fba2fa3c",
+      "transform": {
+        "pathMutation": "fill-none-on-stroke-paths",
+        "recolor": "#2D4A3E",
+        "rotationDegrees": 0,
+        "palette": "day",
+        "colorRoles": [
+          "app.icon.bookshelf_filter_active.2D4A3E"
+        ]
+      },
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "da609a6c92bfe8e2efba8d5fc85de2bf64bcaee3cf0242ceee4182c730e7440e"
+    },
+    {
+      "file": "bookshelf_filter_theme_night.svg",
+      "semanticRole": "bookshelf_filter night app palette",
+      "originType": "theme-palette-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:220",
+      "componentName": "Icon/Filter",
+      "upstreamName": "Filter",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Filter.svg",
+      "sourceSha256": "f2f6af86ab878e9e759e36d4b2bb96a18a81db4ef314a445094a8a40fba2fa3c",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "app.icon.bookshelf_filter.756F69"
+        ]
+      },
+      "baseAsset": "bookshelf_filter.svg",
+      "baseSha256": "7a6aa2f19feea44e685b21a209894622018e9e19045d75e9689af4d939315362",
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "86de84c1ed9419f7cba294586b226cb9523965ed57ef236facd25cf01ae4a056"
+    },
+    {
+      "file": "bookshelf_filter.svg",
+      "semanticRole": "bookshelf filter",
+      "originType": "figma-component-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:220",
+      "componentName": "Icon/Filter",
+      "upstreamName": "Filter",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Filter.svg",
+      "sourceSha256": "f2f6af86ab878e9e759e36d4b2bb96a18a81db4ef314a445094a8a40fba2fa3c",
+      "transform": {
+        "pathMutation": "fill-none-on-stroke-paths",
+        "recolor": "#756F69",
+        "rotationDegrees": 0
+      },
+      "sha256": "7a6aa2f19feea44e685b21a209894622018e9e19045d75e9689af4d939315362"
+    },
+    {
+      "file": "bookshelf_grid_outline_theme_night.svg",
+      "semanticRole": "bookshelf_grid_outline night app palette",
+      "originType": "theme-palette-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:262",
+      "componentName": "Icon/Grid",
+      "upstreamName": "Grid",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Grid.svg",
+      "sourceSha256": "3e94dcb069fe6943e297e8fc3f949feea4c6c5376a13239f60b24607025ccb00",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "app.icon.bookshelf_grid_outline.756F69"
+        ]
+      },
+      "baseAsset": "bookshelf_grid_outline.svg",
+      "baseSha256": "cacb654b88613941e104bf28758237b47e5c25f15aa8b84514998d5449441dcc",
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "c934bc71357bc38ff3e581777c1374db678a75e8aacb630a241f3c14e6e172e3"
+    },
+    {
+      "file": "bookshelf_grid_outline.svg",
+      "semanticRole": "bookshelf grid mode inactive",
+      "originType": "figma-component-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:262",
+      "componentName": "Icon/Grid",
+      "upstreamName": "Grid",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Grid.svg",
+      "sourceSha256": "3e94dcb069fe6943e297e8fc3f949feea4c6c5376a13239f60b24607025ccb00",
+      "transform": {
+        "pathMutation": "fill-none-on-stroke-paths",
+        "recolor": "#756F69",
+        "rotationDegrees": 0
+      },
+      "sha256": "cacb654b88613941e104bf28758237b47e5c25f15aa8b84514998d5449441dcc"
+    },
+    {
+      "file": "bookshelf_grid_theme_night.svg",
+      "semanticRole": "bookshelf_grid night app palette",
+      "originType": "theme-palette-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:262",
+      "componentName": "Icon/Grid",
+      "upstreamName": "Grid",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Grid.svg",
+      "sourceSha256": "3e94dcb069fe6943e297e8fc3f949feea4c6c5376a13239f60b24607025ccb00",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "app.icon.bookshelf_grid.2D4A3E"
+        ]
+      },
+      "baseAsset": "bookshelf_grid.svg",
+      "baseSha256": "1049017eaca99949a443085c3cb1a12450dc1672597ba7213df58de0745c370e",
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "7969ad1061ef1a6f5e32ec06c6994676879880ddc3936e7d79a4546aca7f5ece"
+    },
+    {
+      "file": "bookshelf_grid.svg",
+      "semanticRole": "bookshelf grid mode active",
+      "originType": "figma-component-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:262",
+      "componentName": "Icon/Grid",
+      "upstreamName": "Grid",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__Grid.svg",
+      "sourceSha256": "3e94dcb069fe6943e297e8fc3f949feea4c6c5376a13239f60b24607025ccb00",
+      "transform": {
+        "pathMutation": "fill-none-on-stroke-paths",
+        "recolor": "#2D4A3E",
+        "rotationDegrees": 0,
+        "palette": "day",
+        "colorRoles": [
+          "app.icon.bookshelf_grid.2D4A3E"
+        ]
+      },
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "1049017eaca99949a443085c3cb1a12450dc1672597ba7213df58de0745c370e"
+    },
+    {
       "file": "bookshelf_library_active_theme_night.svg",
       "semanticRole": "bookshelf_library_active night app palette",
       "originType": "theme-palette-derived",
@@ -262,6 +452,101 @@
       },
       "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
       "sha256": "064203496426ab0de9b717ac238c107e9f180e157efdb50c64411a154fe44542"
+    },
+    {
+      "file": "bookshelf_list_active_theme_night.svg",
+      "semanticRole": "bookshelf_list_active night app palette",
+      "originType": "theme-palette-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:303",
+      "componentName": "Icon/List",
+      "upstreamName": "List",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__List.svg",
+      "sourceSha256": "b79f8493de8051ae9cacd8f1f41a8cbad64385bb6f37c284bb422b42594abce9",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "app.icon.bookshelf_list_active.2D4A3E"
+        ]
+      },
+      "baseAsset": "bookshelf_list_active.svg",
+      "baseSha256": "52e5f9c031efeb76855b83d9ab3340682cd2b02c4772571e0322a7beafd4ac29",
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "fa73e6228a8ce792dc75090dc0ad0574fdcad4f0108910fdb6bb2275165da7b8"
+    },
+    {
+      "file": "bookshelf_list_active.svg",
+      "semanticRole": "bookshelf list mode active",
+      "originType": "figma-component-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:303",
+      "componentName": "Icon/List",
+      "upstreamName": "List",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__List.svg",
+      "sourceSha256": "b79f8493de8051ae9cacd8f1f41a8cbad64385bb6f37c284bb422b42594abce9",
+      "transform": {
+        "pathMutation": "fill-none-on-stroke-paths",
+        "recolor": "#2D4A3E",
+        "rotationDegrees": 0,
+        "palette": "day",
+        "colorRoles": [
+          "app.icon.bookshelf_list_active.2D4A3E"
+        ]
+      },
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "52e5f9c031efeb76855b83d9ab3340682cd2b02c4772571e0322a7beafd4ac29"
+    },
+    {
+      "file": "bookshelf_list_theme_night.svg",
+      "semanticRole": "bookshelf_list night app palette",
+      "originType": "theme-palette-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:303",
+      "componentName": "Icon/List",
+      "upstreamName": "List",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__List.svg",
+      "sourceSha256": "b79f8493de8051ae9cacd8f1f41a8cbad64385bb6f37c284bb422b42594abce9",
+      "transform": {
+        "pathMutation": "none",
+        "palette": "night",
+        "colorRoles": [
+          "app.icon.bookshelf_list.756F69"
+        ]
+      },
+      "baseAsset": "bookshelf_list.svg",
+      "baseSha256": "f02bf267147e6ccc706c8795e6384b43bbb47a24504c6d079cbe7c97df4b7658",
+      "themeRegistrySha256": "5f226b6b625c8788ed0e999764c359885fe7f9d40b8db31825d4847e2d80242f",
+      "sha256": "7112fe50737ed972c4a4493f0200c4148264f623d8673901a8246113f22fca8c"
+    },
+    {
+      "file": "bookshelf_list.svg",
+      "semanticRole": "bookshelf list mode",
+      "originType": "figma-component-derived",
+      "figmaFileKey": "klhs2jMM4MncaJFqZMfqEK",
+      "figmaPageNodeId": "259:4",
+      "figmaNodeId": "271:303",
+      "componentName": "Icon/List",
+      "upstreamName": "List",
+      "upstreamVersion": "3.44.0",
+      "license": "MIT",
+      "sourceFile": "docs/ui-design/svg-provenance/figma-icons/Icon__List.svg",
+      "sourceSha256": "b79f8493de8051ae9cacd8f1f41a8cbad64385bb6f37c284bb422b42594abce9",
+      "transform": {
+        "pathMutation": "fill-none-on-stroke-paths",
+        "recolor": "#756F69",
+        "rotationDegrees": 0
+      },
+      "sha256": "f02bf267147e6ccc706c8795e6384b43bbb47a24504c6d079cbe7c97df4b7658"
     },
     {
       "file": "bookshelf_more_import_theme_night.svg",

@@ -1,5 +1,4 @@
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
-import type { ReadingShareAndRecordsPort } from './ReadingHostDeps';
 import type {
   ReaderShareText,
   ReaderShareFile,
@@ -134,24 +133,4 @@ export class ReaderShareActions {
       return 'copyFailed';
     }
   }
-}
-
-export function createReaderShareActionsFromPort(sharePort: ReadingShareAndRecordsPort): ReaderShareActions {
-  const adapterPort: SystemSharePort = {
-    publicLink(value: string): string | undefined {
-      const candidate = value.trim();
-      return /^https?:\/\//i.test(candidate) ? candidate : undefined;
-    },
-    async show(record: ReaderShareRecord, current: () => boolean): Promise<SystemShareResult> {
-      if (!current()) return 'dismissed';
-      if (record.kind === 'text' || record.kind === 'link') {
-        await sharePort.shareText(record.title ?? '', record.text);
-        return 'shown';
-      }
-      return 'unavailable';
-    },
-  };
-  return new ReaderShareActions(adapterPort, (text: string): void => {
-    void sharePort.copyText(text);
-  });
 }

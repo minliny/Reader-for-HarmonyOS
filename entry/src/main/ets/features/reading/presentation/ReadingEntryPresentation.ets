@@ -8,7 +8,7 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { RemoteContentVerdict, RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
+import type { RemoteContentVerdict, RemoteReadingFailureKind } from '../../../common/reading/RemoteContentAdmission';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import { readingEntrySeedForContentKind, readingSessionForCommittedSource } from './ReadingEntryDto';
@@ -22,7 +22,7 @@ import type { ReadingOfflineOperation } from '../application/ReadingOfflineHost'
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { readingFailureHint } from './ReadingFailurePresentation';
-import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
+import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
   type BookAcquisitionDetailProjection, type ReadingEntryLifecycleSnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryLifecycle';

@@ -63,7 +63,7 @@ import type { ReaderTtsProgressCommit } from '../application/ReaderTtsSessionCoo
 import { ReadingSessionGateway, recoverReadingProgress, type ReadingSessionSource } from '../application/ReadingSessionGateway';
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
-import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
+import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import { readerRenderStageKind } from './ReaderPageGestureState';
 import type { ReadingSessionContext } from './ReadingSessionContext';
@@ -279,6 +279,10 @@ export class ReaderChapterSessionController {
     return this.hydration.hydrateCatalog();
   }
 
+  hydrateCatalogIfPending(): Promise<void> | undefined {
+    return this.catalogPendingState ? this.hydrateCatalog() : undefined;
+  }
+
   beginExit(): void {
     this.requestExit();
   }
@@ -371,6 +375,10 @@ export class ReaderChapterSessionController {
 
   hasGateway(): boolean {
     return this.gateway !== undefined;
+  }
+
+  gatewayOrUndefined(): ReadingSessionGateway | undefined {
+    return this.gateway;
   }
 
   chapterBookmarks(): LocalReadingBookmark[] {
@@ -1181,6 +1189,25 @@ export class ReaderChapterSessionController {
     void this.ctx.shared.progressProducers.commitVisible(intent).catch((error: Error): void => {
       hilog.warn(0x5244, 'Reader', 'Visible progress commit warning: %{public}s', errorMessageOf(error));
     });
+  }
+
+  async commitTtsProgress(
+    chapter: ReadingSessionChapter,
+    anchor: CoreReadingAnchor,
+    layout: CoreReadingLayout,
+    current: () => boolean,
+  ): Promise<void> {
+    const intent: ReaderProgressProducerIntent = this.ctx.shared.exitProgress.intent(
+      chapter,
+      anchor,
+      layout,
+      () => ({ sourceId: chapter.sourceId, bookId: chapter.bookId }),
+      () => this.progressGateway(),
+      current,
+      current,
+      (stored: LocalReadingProgress): void => this.recordCommittedProgress(stored),
+    );
+    await this.ctx.shared.progressProducers.commitTts(intent);
   }
 
   handoffPendingProgress(): void {

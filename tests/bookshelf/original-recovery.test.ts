@@ -23,7 +23,7 @@ const shim = new Map([
     async loadBookshelf() { return { books: [], total: 0, projectionRevision: 'projected' }; }
     upsertBook(book) { return this.runtime.addReadablePort(book); }
   }`],
-  ['../../../app/services/SourceService', 'export class SourceGateway {}'],
+  ['../../source/application/SourceGateway', 'export class SourceGateway {}'],
   ['../../../app/BookshelfViewModePreferences', 'export class BookshelfViewModePreferences { static instance = {}; }'],
   ['../../../app/ReaderThemeHost', 'export class ReaderThemeHost {}'],
   ['./LocalBookImportGateway', 'export class LocalBookImportGateway {}'],

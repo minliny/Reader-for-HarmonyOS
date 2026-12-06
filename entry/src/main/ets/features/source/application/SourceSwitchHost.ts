@@ -4,13 +4,14 @@ import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { MangaAdmissionGateway } from '../../../app/services/MangaAdmissionService';
-import { MangaSourceSwitchIntents as MangaSwitchOperations, type MangaSwitchRecoveryItem } from '../../../app/services/MangaSourceSwitchIntents';
+import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
+import { MangaSwitchOperations, type MangaSwitchRecoveryItem } from '../../manga/application/MangaSourceSwitchGateway';
 import type { MangaSwitchProposal } from '../../manga/application/MangaSourceSwitchGateway';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import { ReadingPositionGateway, type LocalReadingProgressState } from '../../../app/services/ReadingSessionService';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../app/services/RemoteReadingService';
-import { remoteReadingFailureKindOf } from '../../../app/services/RemoteContentAdmission';
+import { ReadingPositionGateway } from '../../reading/application/ReadingPositionGateway';
+import type { LocalReadingProgressState } from '../../reading/application/ReadingSessionGateway';
+import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { buildSourceSwitchCommitParams, retainSourceSwitchSearchTiming, sourceSwitchCandidateKey, sourceSwitchIsAlternative, SourceSwitchGateway,

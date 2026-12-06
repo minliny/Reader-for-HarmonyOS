@@ -19,6 +19,7 @@ import { ReaderDocumentSaveHost, type ReaderDocumentSaveResult } from '../applic
 import { readerCanShareOriginal, readerOriginalBookExtension, type ReaderShareResult, type RetainedShareFile } from '../application/ReaderShareActions';
 import { readerDocumentSaveMessage, readerShareMessage, readerSystemShareActions } from './ReaderSharePresentation';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
+import { READER_DETAIL_TRANSITION_HEADER, readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
@@ -148,7 +149,8 @@ export struct LocalBookDetail {
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
         if (this.sourceSwitchEnabled && this.book.sourceId !== 'local') {
-          ReaderButton({ label: this.book.sourceName || '换源', variant: 'tonal', scheme: this.appThemeScheme,
+          ReaderButton({ label: this.book.sourceName || '换源', variant: 'tonal', visualSize: 'small', controlHeight: 32,
+            scheme: this.appThemeScheme,
             focusId: sourceSwitchTriggerFocusId(this.book.sourceId, this.book.bookId, 'detail-source'),
             actionEnabled: this.acceptsDetailInput() && !this.removing, onAction: (): void => {
               if (this.acceptsDetailInput() && this.sourceSwitchEnabled && !this.removing) {
@@ -189,7 +191,7 @@ export struct LocalBookDetail {
           onAction: (): void => { if (this.acceptsDetailInput() && !this.removing) this.onRetryCatalog(); } });
       }
       ForEach(this.previewChapters, (entry: LocalReadingTocEntry): void => {
-        ReaderButton({ label: entry.title, scheme: this.appThemeScheme, focusId: `detail-preview-chapter-${entry.index}`,
+        ReaderButton({ label: entry.title, scheme: this.appThemeScheme, focusId: `reader-detail-preview-${entry.index}`,
           actionEnabled: this.readingEnabledNow() && entry.navigable !== false, layout: 'full',
           selectionSemantic: true, primary: entry.index === this.currentChapterIndex,
           onAction: (): void => {
@@ -218,14 +220,17 @@ export struct LocalBookDetail {
     }
   }
 
+  @Builder
+  private detailContent() {
+    if (this.detailKindConfirmed()) this.documents();
+    else this.kindPreparationContent();
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
       ReaderStandardPage({ headerTopSafeInset: Math.max(0, this.headerTopSafeInset), floatingHeader: true,
         footerMode: 'floatingActionBar', header: (): void => this.detailHeader(),
-        content: (): void => {
-          if (this.detailKindConfirmed()) this.documents();
-          else this.kindPreparationContent();
-        }, footer: (): void => this.actionDock(),
+        content: (): void => { this.detailContent(); }, footer: (): void => this.actionDock(),
       }).id(ReaderUIVerificationProbe.enabled() ? 'reader-book-detail-verification' : '')
         .accessibilityLevel(this.moreSheetId.length > 0 ? 'no-hide-descendants' : 'auto')
         .onTouch((event: TouchEvent): void => {
@@ -419,7 +424,8 @@ export struct LocalBookDetail {
     PageBackBar({ title: '书籍详情', floating: true, elevation: 'raised', material: 'veil',
       centered: true, backFocusId: this.detailBackFocusKey(),
       trailing: (): void => { this.detailMoreTrigger(); },
-      onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); } });
+      onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); } })
+      .id(readerTransitionsEnabled() ? READER_DETAIL_TRANSITION_HEADER : undefined);
   }
 
   @Builder

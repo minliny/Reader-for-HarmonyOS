@@ -675,6 +675,7 @@ export class CookieSessionStore {
       parsed = JSON.parse(util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(secret)) as
         Record<string, unknown>;
     } catch (error) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Cookie chunk header parse failed: %{private}s', this.errorMessage(error));
       return null;
     }
     const chunkCount = parsed['chunkCount'];
@@ -698,6 +699,7 @@ export class CookieSessionStore {
       }
       return parsed;
     } catch (error) {
+      hilog.warn(LOG_DOMAIN, LOG_TAG, 'Cookie envelope parse failed: %{private}s', this.errorMessage(error));
       return null;
     }
   }

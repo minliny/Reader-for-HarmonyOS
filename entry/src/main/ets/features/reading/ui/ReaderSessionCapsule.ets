@@ -13,6 +13,8 @@ import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayo
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
+import { READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL } from '../../../ui/layout/TransitionInvariantEvaluator';
 
 export const READER_SESSION_CAPSULE_TOGGLE_ID = 'reader-session-launch-toggle';
 export const READER_SESSION_CAPSULE_RADIUS = 12;
@@ -259,6 +261,8 @@ export struct ReaderSessionCapsule {
             primaryColor: this.primaryColor, onPrimaryColor: this.onPrimaryColor,
             themeScheme: this.themeScheme, capsuleWidth: this.finalWidth(), capsuleHeight: this.metrics().paintHeight,
             labelWidth: this.metrics().labelWidth, labelHeight: this.metrics().labelHeight, countdownSize: this.metrics().countdownSize,
+            nativeIconId: readerTransitionsEnabled() ? READER_LAUNCH_LEADING_ICON : '',
+            nativeLabelId: readerTransitionsEnabled() ? READER_LAUNCH_LEADING_LABEL : '',
           });
           ReaderSessionCapsulePause({ sessionState: this.sessionState, themeScheme: this.themeScheme, desiredPlaying: this.desiredPlaying,
             primaryColor: this.primaryColor, onPrimaryColor: this.onPrimaryColor })

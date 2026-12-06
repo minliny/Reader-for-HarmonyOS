@@ -4,7 +4,31 @@
     "count": 0,
     "edges": []
   },
-  "crossFeatureEdges": {},
+  "crossFeatureEdges": {
+    "bookshelf->reading": 3,
+    "bookshelf->source": 1,
+    "discover->source": 1,
+    "downloads->bookshelf": 1,
+    "downloads->manga": 2,
+    "downloads->reading": 7,
+    "manga->reading": 6,
+    "manga->source": 2,
+    "reading->bookshelf": 2,
+    "reading->downloads": 1,
+    "reading->manga": 6,
+    "reading->settings": 4,
+    "reading->source": 4,
+    "search->reading": 2,
+    "settings->bookshelf": 2,
+    "settings->downloads": 1,
+    "settings->reading": 3,
+    "settings->sync": 2,
+    "source->manga": 2,
+    "source->reading": 2,
+    "source->search": 1,
+    "source->settings": 2,
+    "sync->bookshelf": 3
+  },
   "bareEmptyCatches": {
     "total": 0,
     "fileCount": 0,
@@ -42,6 +66,7 @@
       "files": [
         "app/ReaderAppearancePreferences.ts",
         "app/ReaderControlPlacementPreferences.ts",
+        "app/ReaderHostPreferences.ts",
         "app/ReaderNavigationAppearancePreferences.ts",
         "app/ReaderSmartGesturePreferences.ts",
         "app/ReaderSystemMigrationPreferences.ts",
@@ -50,8 +75,7 @@
         "features/reading/application/ReaderTtsPreferencesGateway.ts",
         "features/reading/application/ReadingRecordGateway.ts",
         "features/settings/application/SettingsGateway.ts",
-        "features/sync/application/WebDavAutoBackupPreferences.ts",
-        "features/sync/application/WebDavConfiguration.ts"
+        "features/sync/application/WebDavAutoBackupPreferences.ts"
       ]
     },
     "readingCtxControllersCalls": {
@@ -97,7 +121,7 @@
       "count": 0,
       "cycles": []
     },
-    "observedMaxProdFileLines": 1766,
-    "observedMaxImportsPerFile": 69
+    "observedMaxProdFileLines": 2473,
+    "observedMaxImportsPerFile": 67
   }
 }
