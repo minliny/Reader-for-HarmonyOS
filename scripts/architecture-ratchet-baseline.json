@@ -53,6 +53,19 @@
         "features/sync/application/WebDavAutoBackupPreferences.ts",
         "features/sync/application/WebDavConfiguration.ts"
       ]
+    },
+    "readingCtxControllersCalls": {
+      "total": 638,
+      "fileCount": 7,
+      "byFile": {
+        "features/reading/ui/ReaderAuxiliarySessionHost.ets": 22,
+        "features/reading/ui/ReaderChapterSessionController.ets": 99,
+        "features/reading/ui/ReaderPageChromeAndContinuousController.ets": 61,
+        "features/reading/ui/ReaderPageTurnController.ets": 186,
+        "features/reading/ui/ReaderPaginationController.ets": 85,
+        "features/reading/ui/ReaderPlaybackAndControlController.ets": 80,
+        "features/reading/ui/ReaderViewportAndPrefsController.ets": 105
+      }
     }
   },
   "invariants": {

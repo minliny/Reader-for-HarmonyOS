@@ -6,7 +6,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   assertCoreDependencyParity,
+  assertVendoredProtocolBindingsParity,
   computeCoreDependencyUpdate,
+  VENDORED_PROTOCOL_BINDING_FILES,
 } from '../../scripts/lib/core-dependency-sync.mjs';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../../', import.meta.url)));
@@ -40,6 +42,46 @@ test('assertCoreDependencyParity passes on the HarmonyOS repository', () => {
   const result = assertCoreDependencyParity({ repoRoot: REPO_ROOT });
   assert.match(result.coreCommit, /^[0-9a-f]{40}$/);
   assert.match(result.coreInputFingerprint, /^[0-9a-f]{64}$/);
+  assert.equal(result.protocolBindings?.fileCount, VENDORED_PROTOCOL_BINDING_FILES.length);
+  assert.ok((result.protocolBindings?.schemaCount ?? 0) >= 15);
+});
+
+test('assertVendoredProtocolBindingsParity detects missing files, schema drift, and Core divergence', () => {
+  const tempRoot = mkdtempSync(join(tmpdir(), 'reader-protocol-parity-'));
+  try {
+    const harmonyRoot = join(tempRoot, 'Reader-for-HarmonyOS');
+    const coreRoot = join(tempRoot, 'Reader-Core');
+    const vendorGen = join(harmonyRoot, 'entry/vendor/core-harmony/sdk/generated');
+    const coreGen = join(coreRoot, 'bindings/harmony/sdk/generated');
+    mkdirSync(vendorGen, { recursive: true });
+    mkdirSync(coreGen, { recursive: true });
+    const header = `// GENERATED FILE — DO NOT EDIT.\n//   protocol/reader-command.schema.json  ${'a'.repeat(64)}\nexport type Stub = string;\n`;
+    for (const fileName of VENDORED_PROTOCOL_BINDING_FILES) {
+      writeFileSync(join(vendorGen, fileName), header, 'utf8');
+      writeFileSync(join(coreGen, fileName), header, 'utf8');
+    }
+    const ok = assertVendoredProtocolBindingsParity({ repoRoot: harmonyRoot, coreRoot });
+    assert.equal(ok.fileCount, VENDORED_PROTOCOL_BINDING_FILES.length);
+    assert.equal(ok.schemaCount, 1);
+
+    // Core byte drift rejects
+    writeFileSync(join(coreGen, 'ReaderProtocolM4.ts'), `${header}// drifted\n`, 'utf8');
+    assert.throws(
+      () => assertVendoredProtocolBindingsParity({ repoRoot: harmonyRoot, coreRoot }),
+      /differs from Reader-Core/,
+    );
+
+    // Restore Core match, then tamper schema fingerprint in one vendored file
+    writeFileSync(join(coreGen, 'ReaderProtocolM4.ts'), header, 'utf8');
+    const badHeader = `// GENERATED FILE — DO NOT EDIT.\n//   protocol/reader-command.schema.json  ${'b'.repeat(64)}\nexport type Stub = string;\n`;
+    writeFileSync(join(vendorGen, 'ReaderProtocolM4.ts'), badHeader, 'utf8');
+    assert.throws(
+      () => assertVendoredProtocolBindingsParity({ repoRoot: harmonyRoot, coreRoot }),
+      /schema fingerprints disagree/,
+    );
+  } finally {
+    rmSync(tempRoot, { recursive: true, force: true });
+  }
 });
 
 test('computeCoreDependencyUpdate syncs clean release builds and skips dirty, smoke, or non-locked ABIs', () => {

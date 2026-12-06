@@ -16,6 +16,7 @@ const FROM_STATEMENT_RE = /(?:^|\n)[ \t]*(?:import|export)[ \t]+([^;\n]*(?:\{[^}
 const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import[ \t]+['"](\.[^'"]+)['"]/g;
 const BUILD_PROFILE_TARGET_RE = /(?:^|\/)build\/default\/generated\/profile\/default\/BuildProfile(?:\.(?:e)?ts)?$/;
 const BARE_EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
+const READING_CTX_CONTROLLERS_RE = /\bthis\.ctx\.controllers\./g;
 
 function countLines(text) {
   if (text.length === 0) return 0;
@@ -152,6 +153,8 @@ export function scanArchitectureMetrics(repoRoot) {
   const mutableStaticFiles = new Set();
   const nonComponentUiFiles = new Set();
   const preferencesFiles = new Set();
+  const readingCtxControllersByFile = new Map();
+  let readingCtxControllersTotal = 0;
 
   const files = collectSourceFiles(etsRoot);
   const relEntries = files.map(fullPath => ({ fullPath, rel: toPosixRelative(etsRoot, fullPath) }));
@@ -224,6 +227,13 @@ export function scanArchitectureMetrics(repoRoot) {
     }
 
     const codeText = stripComments(text);
+    if (rel.startsWith('features/reading/ui/')) {
+      const ctxMatches = codeText.match(READING_CTX_CONTROLLERS_RE);
+      if (ctxMatches && ctxMatches.length > 0) {
+        readingCtxControllersByFile.set(rel, ctxMatches.length);
+        readingCtxControllersTotal += ctxMatches.length;
+      }
+    }
     const importsByModule = new Map();
     let fileImportCount = 0;
     IMPORT_FROM_STATEMENT_RE.lastIndex = 0;
@@ -317,6 +327,11 @@ export function scanArchitectureMetrics(repoRoot) {
       mutableStaticFiles: { count: mutableStaticFiles.size, files: [...mutableStaticFiles].sort() },
       nonComponentUiFiles: { count: nonComponentUiFiles.size },
       preferencesFiles: { count: preferencesFiles.size, files: [...preferencesFiles].sort() },
+      readingCtxControllersCalls: {
+        total: readingCtxControllersTotal,
+        fileCount: readingCtxControllersByFile.size,
+        byFile: sortedRecord(readingCtxControllersByFile),
+      },
     },
     invariants: {
       platformToApp: {
@@ -402,6 +417,26 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
       violations.push(`Subtractive metric ${key} increased: ${currentCount} > ${allowedCount}`);
     }
   }
+  const ctxBaseline = subBaseline.readingCtxControllersCalls;
+  const ctxCurrent = metrics.subtractiveMetrics.readingCtxControllersCalls;
+  const ctxBaselineTotal = ctxBaseline?.total ?? ctxCurrent.total;
+  if (ctxBaseline !== undefined) {
+    const baselineByFile = ctxBaseline.byFile ?? {};
+    for (const [file, count] of Object.entries(ctxCurrent.byFile)) {
+      const allowed = baselineByFile[file] ?? 0;
+      if (!(file in baselineByFile)) {
+        violations.push(`New features/reading/ui this.ctx.controllers.* dependency forbidden by ratchet in ${file}: ${count}`);
+      } else if (count > allowed) {
+        violations.push(`this.ctx.controllers.* call count increased in ${file}: ${count} > ${allowed}`);
+      }
+    }
+    if (ctxCurrent.total > ctxBaselineTotal) {
+      violations.push(`Total this.ctx.controllers.* calls increased: ${ctxCurrent.total} > ${ctxBaselineTotal}`);
+    }
+    if (ctxCurrent.fileCount > (ctxBaseline.fileCount ?? ctxCurrent.fileCount)) {
+      violations.push(`Files using this.ctx.controllers.* increased: ${ctxCurrent.fileCount} > ${ctxBaseline.fileCount}`);
+    }
+  }
 
   const inv = metrics.invariants;
   const invBaseline = baseline?.invariants ?? {};
@@ -442,6 +477,11 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
         mutableStaticFiles: { current: metrics.subtractiveMetrics.mutableStaticFiles.count, baseline: subBaseline.mutableStaticFiles?.count ?? metrics.subtractiveMetrics.mutableStaticFiles.count },
         nonComponentUiFiles: { current: metrics.subtractiveMetrics.nonComponentUiFiles.count, baseline: subBaseline.nonComponentUiFiles?.count ?? metrics.subtractiveMetrics.nonComponentUiFiles.count },
         preferencesFiles: { current: metrics.subtractiveMetrics.preferencesFiles.count, baseline: subBaseline.preferencesFiles?.count ?? metrics.subtractiveMetrics.preferencesFiles.count },
+        readingCtxControllersCalls: {
+          current: ctxCurrent.total,
+          baseline: ctxBaselineTotal,
+          fileCount: ctxCurrent.fileCount,
+        },
       },
       invariants: {
         platformToApp: inv.platformToApp.count,
@@ -459,6 +499,7 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
       featureUiToPlatform: baselineUiCount - metrics.featureUiToPlatform.count,
       crossFeatureEdges: crossTotalBaseline - crossTotalCurrent,
       bareEmptyCatches: baselineCatchTotal - metrics.bareEmptyCatches.total,
+      readingCtxControllersCalls: ctxBaselineTotal - ctxCurrent.total,
     },
   };
 }
@@ -489,6 +530,7 @@ function main() {
         mutableStaticFiles: metrics.subtractiveMetrics.mutableStaticFiles.count,
         nonComponentUiFiles: metrics.subtractiveMetrics.nonComponentUiFiles.count,
         preferencesFiles: metrics.subtractiveMetrics.preferencesFiles.count,
+        readingCtxControllersCalls: metrics.subtractiveMetrics.readingCtxControllersCalls.total,
       },
       invariants: {
         platformToApp: metrics.invariants.platformToApp.count,

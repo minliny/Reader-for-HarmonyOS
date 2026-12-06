@@ -169,3 +169,32 @@ test('ratchet rejects common -> features imports and duplicate module imports', 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ratchet enforces monotonic reduction on features/reading/ui this.ctx.controllers.* calls', () => {
+  const dir = makeSyntheticRepo({
+    'features/reading/ui/ControllerA.ets': 'export class A { run() { this.ctx.controllers.b(); this.ctx.controllers.c(); } }\n',
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(baseline.subtractiveMetrics.readingCtxControllersCalls.total, 2);
+    assert.equal(baseline.subtractiveMetrics.readingCtxControllersCalls.fileCount, 1);
+
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/reading/ui/ControllerA.ets'),
+      'export class A { run() { this.ctx.controllers.b(); this.ctx.controllers.c(); this.ctx.controllers.d(); } }\n',
+    );
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('this.ctx.controllers.* call count increased')));
+
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/reading/ui/ControllerA.ets'),
+      'export class A { run() { this.ctx.controllers.b(); } }\n',
+    );
+    const improved = checkArchitectureRatchet(dir, baseline);
+    assert.equal(improved.ok, true);
+    assert.equal(improved.headroom.readingCtxControllersCalls, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
