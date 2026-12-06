@@ -4,14 +4,17 @@ import fileIo from '@ohos.file.fs';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
-import preferences from '@ohos.data.preferences';
+import {
+  openReaderHostPreferences,
+  removeReaderHostPreferencesFromCache,
+  type ReaderHostPreferencesStore,
+} from '../../../app/ReaderHostPreferences';
 import { WebDavCredentialStore, WebDavRecordFormatError, type StoredWebDavConfig, type WebDavAssetEnvelope,
   webDavUtf8 } from './WebDavCredentialStore';
 export type { StoredWebDavConfig } from './WebDavCredentialStore';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
-import { DEFAULT_BOOKSHELF_VIEW } from '../../../common/BookshelfViewMode.ts';
 import {
   archiveLegacyFileRestoreAnchor,
   clearPreferencesRestoreAnchor,
@@ -22,7 +25,7 @@ import {
   writePreferencesRestoreAnchor,
   type WebDavRestoreAnchor,
 } from './WebDavRestoreAnchor';
-import { readerHostFilesDirectory, readerHostPreferencesName, READER_PUBLIC_FIXTURE_IDS,
+import { readerHostFilesDirectory, READER_PUBLIC_FIXTURE_IDS,
   type ReaderPublicFixtureId, type ReaderPublicFixtureScope } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 
 const ASSET_ALIAS = 'reader.webdav.config.v2';
@@ -33,9 +36,6 @@ const FORMAT_VERSION = 2;
 const MAX_CONFIG_BYTES = 64 * 1024;
 const MAX_FIELD_LENGTH = 4096;
 const LOCAL_PREFERENCES_NAME = 'reader_webdav_local_v1';
-const LOCAL_VIEW_MODE_KEY = 'bookshelfViewMode';
-const LOCAL_MIGRATION_KEY = 'bookshelfConfigVersion';
-const LOCAL_CONFIG_VERSION = 1;
 const LOCAL_RESTORE_JOURNAL_KEY = RESTORE_ANCHOR_PREFERENCES_KEY;
 const LOCAL_BACKUP_JOURNAL_KEY = 'webdavBackupJournal';
 
@@ -100,13 +100,11 @@ export class WebDavConfiguration {
   private activeConfig: boolean = false;
   private readonly localLane: AsyncSerialLane = new AsyncSerialLane();
   private context: common.UIAbilityContext | undefined;
-  private localPreferences: preferences.Preferences | undefined;
+  private localPreferences: ReaderHostPreferencesStore | undefined;
   private localPreferencesNeedsReload: boolean = false;
   private contextGeneration: number = 0;
-  private confirmedBookshelfMode: 'cover' | 'list' | undefined;
-  private pendingBookshelfModeWrites: number = 0;
 
-  /** Attach the ability context for non-secret WebDAV-adjacent preferences. */
+  /** Attach the ability context for WebDAV credential intents and recovery journals. */
   attachContext(context: common.UIAbilityContext, fixture?: ReaderPublicFixtureScope): void {
     if (fixture !== undefined && (fixture.kind !== 'fixture' ||
       !READER_PUBLIC_FIXTURE_IDS.includes(fixture.id))) {
@@ -121,7 +119,6 @@ export class WebDavConfiguration {
     this.contextGeneration += 1;
     this.context = context;
     this.localPreferences = undefined;
-    this.confirmedBookshelfMode = undefined;
   }
 
   async load(): Promise<StoredWebDavConfig | null> {
@@ -166,101 +163,6 @@ export class WebDavConfiguration {
     return { saveOperationId: envelope.saveOperationId, savePayloadHash: envelope.savePayloadHash, config: loaded };
   }
 
-  /** Reuse the current context's acknowledged choice after startup/recovery.
-   * Pending writes must take the serialized read path on a route remount. */
-  currentBookshelfViewMode(): 'cover' | 'list' | undefined {
-    return this.pendingBookshelfModeWrites === 0 ? this.confirmedBookshelfMode : undefined;
-  }
-
-  bookshelfModeContextGeneration(): number { return this.contextGeneration; }
-
-  loadBookshelfViewMode(allowMigration: boolean = true): Promise<'cover' | 'list'> {
-    const generation = this.contextGeneration;
-    return this.localLane.enqueue(async (): Promise<'cover' | 'list'> => {
-      try {
-        if (generation !== this.contextGeneration) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
-        const mode = await this.readOrMigrateViewMode(allowMigration);
-        if (generation !== this.contextGeneration) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
-        this.confirmedBookshelfMode = mode;
-        return mode;
-      } catch (error) {
-        if (generation === this.contextGeneration) this.confirmedBookshelfMode = undefined;
-        throw error;
-      }
-    });
-  }
-
-  /** One serialized non-secret authority; credential edits never mirror mode. */
-  saveBookshelfViewMode(mode: 'cover' | 'list', restoreOperationId?: string,
-    observation?: ReaderWriteEvidence, isCurrent: () => boolean = (): boolean => true): Promise<void> {
-    const generation = this.contextGeneration;
-    this.pendingBookshelfModeWrites += 1;
-    return this.localLane.enqueue(async (): Promise<void> => {
-      if (generation !== this.contextGeneration || !isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
-      await this.readOrMigrateViewMode();
-      if (generation !== this.contextGeneration || !isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
-      const store = await this.ensureLocalPreferences();
-      const journal = await this.readRestoreAnchor(store);
-      if (journal !== undefined && journal.operationId !== restoreOperationId) {
-        throw new Error('BOOKSHELF_RESTORE_PENDING');
-      }
-      await this.writeLocalViewMode(store, mode, observation,
-        (): boolean => generation === this.contextGeneration && isCurrent());
-      if (generation === this.contextGeneration) this.confirmedBookshelfMode = mode;
-    }).catch((error: Error): never => {
-      if (generation === this.contextGeneration) this.confirmedBookshelfMode = undefined;
-      throw error;
-    }).finally((): void => {
-      this.pendingBookshelfModeWrites -= 1;
-    });
-  }
-
-  private async readOrMigrateViewMode(allowMigration: boolean = true): Promise<'cover' | 'list'> {
-    const store = await this.ensureLocalPreferences();
-    const present = await store.has(LOCAL_VIEW_MODE_KEY);
-    const stored = await store.get(LOCAL_VIEW_MODE_KEY, DEFAULT_BOOKSHELF_VIEW);
-    const version = await store.get(LOCAL_MIGRATION_KEY, 0);
-    if (present) {
-      if (stored !== 'cover' && stored !== 'list') throw new Error('BOOKSHELF_VIEW_MODE_INVALID');
-      const mode = stored === 'list' ? 'list' : 'cover';
-      if (allowMigration && version !== LOCAL_CONFIG_VERSION) await this.writeLocalViewMode(store, mode);
-      return mode;
-    }
-    if (!allowMigration) throw new Error('BOOKSHELF_VIEW_MODE_MISSING');
-    // Only a truly absent local key may consult the legacy raw Asset field.
-    // Never interpret load()'s former synthetic cover as a prior user choice.
-    let legacy: StoredWebDavConfig | null = null;
-    if (version !== LOCAL_CONFIG_VERSION) {
-      try {
-        legacy = await this.load();
-      } catch (error) {
-        if (!this.isRecoverableFormatError(error)) throw error;
-        this.logLoadFailure('view_mode_migration_fallback', errorMessageOf(error));
-        legacy = null;
-      }
-    }
-    const mode = legacy?.bookshelfViewMode === 'cover' ? 'cover' : DEFAULT_BOOKSHELF_VIEW;
-    await this.writeLocalViewMode(store, mode);
-    return mode;
-  }
-
-  private async writeLocalViewMode(store: preferences.Preferences, mode: 'cover' | 'list',
-    observation?: ReaderWriteEvidence, isCurrent: () => boolean = (): boolean => true): Promise<void> {
-    if (!isCurrent()) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
-    observation?.dispatched();
-    try {
-      await store.put(LOCAL_VIEW_MODE_KEY, mode);
-      await store.put(LOCAL_MIGRATION_KEY, LOCAL_CONFIG_VERSION);
-      await store.flush();
-      observation?.confirmed();
-    } catch (error) {
-      // The in-memory Preferences can hold data whose flush outcome is
-      // unknown. The next operation opens the persistent view.
-      this.localPreferencesNeedsReload = true;
-      throw error;
-    }
-  }
-
   loadRestoreJournal(): Promise<WebDavRestoreJournal | undefined> {
     return this.localLane.enqueue(async (): Promise<WebDavRestoreJournal | undefined> =>
       this.readRestoreAnchor(await this.ensureLocalPreferences()));
@@ -289,7 +191,7 @@ export class WebDavConfiguration {
     return this.localLane.enqueue((): Promise<void> => retireLegacyFileRestoreAnchor(this.filesDirectory()));
   }
 
-  private readRestoreAnchor(store: preferences.Preferences): Promise<WebDavRestoreJournal | undefined> {
+  private readRestoreAnchor(store: ReaderHostPreferencesStore): Promise<WebDavRestoreJournal | undefined> {
     return readPreferencesRestoreAnchor(store,
       (detail: string): void => this.logLoadFailure('corrupt_journal_' + LOCAL_RESTORE_JOURNAL_KEY, detail),
       this.preferencesUnconfirmed);
@@ -327,7 +229,7 @@ export class WebDavConfiguration {
     });
   }
 
-  private async readBackupJournalOrQuarantine(store: preferences.Preferences, generation: number): Promise<WebDavBackupJournal | undefined> {
+  private async readBackupJournalOrQuarantine(store: ReaderHostPreferencesStore, generation: number): Promise<WebDavBackupJournal | undefined> {
     const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
     this.assertBackupOwner(generation);
     try {
@@ -339,7 +241,7 @@ export class WebDavConfiguration {
     }
   }
 
-  private decodeBackupJournal(raw: preferences.ValueType): WebDavBackupJournal | undefined {
+  private decodeBackupJournal(raw: unknown): WebDavBackupJournal | undefined {
     if (raw === '') return undefined;
     if (typeof raw !== 'string' || raw.length > 1024) throw new Error('备份记录无效');
     const value = JSON.parse(raw) as WebDavBackupJournal;
@@ -353,7 +255,7 @@ export class WebDavConfiguration {
     if (value.configSaveOperationId !== undefined) this.validateSaveOperationId(value.configSaveOperationId);
   }
 
-  private async writeBackupJournal(store: preferences.Preferences, value?: WebDavBackupJournal): Promise<void> {
+  private async writeBackupJournal(store: ReaderHostPreferencesStore, value?: WebDavBackupJournal): Promise<void> {
     try {
       if (value === undefined) await store.delete(LOCAL_BACKUP_JOURNAL_KEY);
       else await store.put(LOCAL_BACKUP_JOURNAL_KEY, JSON.stringify(value));
@@ -375,19 +277,18 @@ export class WebDavConfiguration {
     return this.context.filesDir;
   }
 
-  private async ensureLocalPreferences(): Promise<preferences.Preferences> {
+  private async ensureLocalPreferences(): Promise<ReaderHostPreferencesStore> {
     const context = this.context;
     if (context === undefined) throw new Error('本机配置尚未就绪，请重试');
     const generation = this.contextGeneration;
-    const name = readerHostPreferencesName(context.filesDir, LOCAL_PREFERENCES_NAME);
     if (this.localPreferencesNeedsReload) {
       this.localPreferences = undefined;
-      await preferences.removePreferencesFromCache(context, name);
+      await removeReaderHostPreferencesFromCache(context, LOCAL_PREFERENCES_NAME);
       if (generation !== this.contextGeneration) throw new Error('本机配置所属窗口已变化，请重试');
       this.localPreferencesNeedsReload = false;
     }
     if (this.localPreferences !== undefined) return this.localPreferences;
-    const store = await preferences.getPreferences(context, name);
+    const store = await openReaderHostPreferences(context, LOCAL_PREFERENCES_NAME);
     if (generation !== this.contextGeneration) throw new Error('本机配置所属窗口已变化，请重试');
     this.localPreferences = store;
     return this.localPreferences;
@@ -427,8 +328,6 @@ export class WebDavConfiguration {
     const path = this.intentPath(), generation = this.contextGeneration;
     const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
     return this.configLane.enqueue(async (): Promise<void> => {
-      this.assertAdmission(current);
-      await this.loadBookshelfViewMode();
       this.assertAdmission(current);
       if (await this.readConfigIntent(path) !== undefined) throw new Error('WebDAV previous configuration intent must be reconciled');
       const payloadHash = await this.configHash(normalized);
@@ -743,8 +642,6 @@ export class WebDavConfiguration {
     const path = this.intentPath(), generation = this.contextGeneration;
     const current = (): boolean => generation === this.contextGeneration && (admitted === undefined || admitted());
     return this.configLane.enqueue(async (): Promise<void> => {
-      this.assertAdmission(current);
-      await this.loadBookshelfViewMode();
       this.assertAdmission(current);
       if (await this.readConfigIntent(path) !== undefined) throw new Error('WebDAV original configuration intent remains unresolved');
       const result = await this.tolerateFormat<WebDavConfigHead | null | undefined>(

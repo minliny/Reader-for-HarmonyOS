@@ -41,6 +41,53 @@ test('BookshelfViewModeStore persists view mode serially and enforces restore fe
   assert.equal(await store.load(), 'list');
 });
 
+test('BookshelfViewModeStore supports write evidence, restoreOperationId fencing, and hides current() during pending writes', async () => {
+  let storedMode: BookshelfViewMode | undefined = 'list';
+  let pendingOp: string | undefined = 'restore-42';
+  let releaseWrite: (() => void) | undefined;
+  const writeBarrier = new Promise<void>((resolve) => { releaseWrite = resolve; });
+  const events: string[] = [];
+
+  const store = new BookshelfViewModeStore({
+    async readMode() {
+      return storedMode;
+    },
+    async writeMode(mode, observation, isCurrent) {
+      if (isCurrent !== undefined && !isCurrent()) {
+        throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
+      }
+      observation?.dispatched();
+      await writeBarrier;
+      storedMode = mode;
+      observation?.confirmed();
+    },
+    async isRestorePending(restoreOperationId) {
+      return pendingOp !== undefined && pendingOp !== restoreOperationId;
+    },
+  });
+
+  assert.equal(await store.load(), 'list');
+  const evidence = {
+    dispatched() { events.push('dispatched'); },
+    confirmed() { events.push('confirmed'); },
+  };
+  await assert.rejects(
+    () => store.save('cover', { restoreOperationId: 'other-op', observation: evidence }),
+    /BOOKSHELF_RESTORE_PENDING/,
+  );
+  assert.deepEqual(events, []);
+
+  const initialGeneration = store.contextGeneration();
+  const pendingSave = store.save('cover', { restoreOperationId: 'restore-42', observation: evidence });
+  assert.equal(store.current(), undefined);
+  releaseWrite?.();
+  await pendingSave;
+  assert.deepEqual(events, ['dispatched', 'confirmed']);
+  assert.equal(store.current(), 'cover');
+  store.resetContext();
+  assert.equal(store.contextGeneration(), initialGeneration + 1);
+});
+
 test('createAppScope coordinates explicit preferences, platform resources, and idempotent shutdown', async () => {
   const order: string[] = [];
   let mode: BookshelfViewMode = 'cover';

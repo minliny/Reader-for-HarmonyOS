@@ -36,6 +36,8 @@ import { ReaderMangaPlatformDiagnostic } from '../app/ReaderMangaPlatformDiagnos
 import { ReaderStartupTrace, type ReaderStartupSample } from '../common/ReaderStartupTrace';
 import { readerMotionNowMs } from '../ui/foundation/ReaderMotionClock';
 import { DEBUG, BUILD_MODE_NAME } from '../common/BuildProfileFacade';
+import { BookshelfViewModePreferences } from '../app/BookshelfViewModePreferences';
+import type { BookshelfViewMode } from '../common/BookshelfViewMode';
 import { WebDavConfiguration } from '../features/sync/application/WebDavConfiguration';
 import { ReaderUIVerificationProbe } from '../app/diagnostics/ReaderUIVerificationProbe';
 import { bindReaderNamedPublicStorage, buildReaderPublicFixtureDirectory, isReaderNamedPublicFixture,
@@ -112,8 +114,9 @@ export default class EntryAbility extends UIAbility {
       ArkWebExecutor.instance.disableForPublicFixture();
     }
     WebDavConfiguration.instance.attachContext(this.context, this.publicFixture);
+    BookshelfViewModePreferences.instance.attachContext(this.context);
     this.bookshelfModeReady = trace.measure('startup.bookshelf-mode',
-      (): Promise<'cover' | 'list'> => WebDavConfiguration.instance.loadBookshelfViewMode())
+      (): Promise<BookshelfViewMode> => BookshelfViewModePreferences.instance.load())
       .then((mode): void => {
         if (mode !== null) {
           AppStorage.setOrCreate('readerBookshelfViewMode', mode);

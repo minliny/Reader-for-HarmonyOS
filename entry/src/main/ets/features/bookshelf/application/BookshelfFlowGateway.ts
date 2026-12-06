@@ -34,9 +34,9 @@ import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTy
 import type { ReadingEntrySeed } from '../../reading/application/ReadingEntryPreparation';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { LocalBookSelectionFailure } from '../../../common/LocalBookImportContracts';
-import { WebDavCredentialStore } from '../../../app/services/WebDavCredentialStore';
+import { BookshelfViewModePreferences } from '../../../app/BookshelfViewModePreferences';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
-import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode } from '../../../common/BookshelfViewMode.ts';
+import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode, type BookshelfViewModePort } from '../../../common/BookshelfViewMode.ts';
 
 export type BookshelfFilter = { readingState: string; sourceKind: string; contentKind?: string };
 export const BOOKSHELF_PAGE_SIZE = 48;
@@ -845,20 +845,20 @@ export class BookshelfViewModeHost {
   private snapshot: BookshelfViewModeSnapshot = { canonical: undefined };
   private generation = 0;
   private resetGeneration = 0;
-  private readonly store: WebDavCredentialStore;
+  private readonly store: BookshelfViewModePort;
   private readonly prepare: () => Promise<void>;
-  constructor(store: WebDavCredentialStore = WebDavCredentialStore.instance,
+  constructor(store: BookshelfViewModePort = BookshelfViewModePreferences.instance,
     prepare: () => Promise<void> = (): Promise<void> => ReaderThemeHost.prepareUserChange()) {
     this.store = store;
     this.prepare = prepare;
   }
 
   async resetDefaults(owner: ReaderRuntimeOwner): Promise<void> {
-    const context = this.store.bookshelfModeContextGeneration();
-    const current = (): boolean => ReaderRuntimeOwner.isCurrent(owner) && context === this.store.bookshelfModeContextGeneration();
+    const context = this.store.contextGeneration();
+    const current = (): boolean => ReaderRuntimeOwner.isCurrent(owner) && context === this.store.contextGeneration();
     // Reset never waits on the view lane: a queued save may itself wait for restore.
     const reset = ++this.resetGeneration;
-    await this.store.saveBookshelfViewMode(DEFAULT_BOOKSHELF_VIEW, undefined, undefined, current);
+    await this.store.save(DEFAULT_BOOKSHELF_VIEW, { isCurrent: current });
     if (!current() || reset !== this.resetGeneration) throw new Error('BOOKSHELF_VIEW_MODE_RETIRED');
     this.snapshot = { canonical: DEFAULT_BOOKSHELF_VIEW };
     AppStorage.setOrCreate('readerBookshelfViewMode', DEFAULT_BOOKSHELF_VIEW);
@@ -873,9 +873,9 @@ export class BookshelfViewModeHost {
     return this.lane.enqueue(async (): Promise<BookshelfViewModeSnapshot | undefined> => {
       let owner: ReaderRuntimeOwner;
       try { owner = ReaderRuntimeOwner.current(); } catch (_) { return undefined; }
-      const context = this.store.bookshelfModeContextGeneration(), last = this.snapshot.receipt;
+      const context = this.store.contextGeneration(), last = this.snapshot.receipt;
       const owns = (): boolean => ReaderRuntimeOwner.isCurrent(owner) && reset === this.resetGeneration &&
-        context === this.store.bookshelfModeContextGeneration();
+        context === this.store.contextGeneration();
       const admitted = (): boolean => owns() && current();
       if (!admitted()) return undefined;
       const facts = last?.facts ?? this.snapshot.readFacts;
@@ -884,13 +884,13 @@ export class BookshelfViewModeHost {
       const generation = ++this.generation, evidence = new ReaderWriteEvidence();
       let writeError: string | undefined, readError: string | undefined;
       if (mode !== undefined) {
-        try { await this.prepare(); await this.store.saveBookshelfViewMode(mode, undefined, evidence, admitted); }
+        try { await this.prepare(); await this.store.save(mode, { observation: evidence, isCurrent: admitted }); }
         catch (error) { writeError = errorMessageOf(error); }
       }
       const confirmation = mode === undefined ? last?.receipt.confirmation : evidence.confirmation();
       let canonical = confirmation === 'confirmed' && mode !== undefined ? mode : this.snapshot.canonical;
       if (owns()) {
-        try { canonical = await this.store.loadBookshelfViewMode(last === undefined && mode === undefined); }
+        try { canonical = await this.store.load(last === undefined && mode === undefined); }
         catch (error) { readError = errorMessageOf(error); }
       }
       if (!owns() && (confirmation !== 'unknown' || reset !== this.resetGeneration)) return undefined;
