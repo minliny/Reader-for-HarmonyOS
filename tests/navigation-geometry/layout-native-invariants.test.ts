@@ -513,3 +513,31 @@ test('bookshelf toolbar R12 bounds enforce Paper & Pine 2.0 sizes and systemTabP
   assert.ok(oversizedTextButton.violations.some(issue => issue.rule === 'R12' && issue.nodeId === 'reader-bookshelf-view-cover'));
   assert.ok(oversizedTextButton.missing.includes('R13:native-bounds:Image:unmeasured'));
 });
+
+test('scrollClip ignores outer scroll viewport clip while still enforcing nested nonScrollClip', () => {
+  const passScrolledCard = gate({
+    nodes: [
+      leaf('Text', 'card-monogram', rect(58, 532, 24, 34), {
+        scrollClip: true,
+        clip: rect(28, 491, 56, 71),
+        nonScrollClip: rect(28, 491, 56, 78),
+        parentBounds: rect(28, 491, 56, 78),
+      }),
+    ],
+  });
+  assert.deepEqual(passScrolledCard.violations, []);
+
+  const failNestedClip = gate({
+    nodes: [
+      leaf('Text', 'card-monogram-bad', rect(58, 532, 24, 34), {
+        scrollClip: true,
+        clip: rect(28, 491, 56, 60),
+        nonScrollClip: rect(28, 491, 56, 60),
+        parentBounds: rect(28, 491, 56, 78),
+      }),
+    ],
+  });
+  assert.equal(failNestedClip.violations.length, 1);
+  assert.equal(failNestedClip.violations[0].rule, 'R13');
+  assert.equal(failNestedClip.violations[0].nodeId, 'card-monogram-bad');
+});

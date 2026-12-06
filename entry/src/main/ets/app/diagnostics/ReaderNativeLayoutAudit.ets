@@ -307,6 +307,7 @@ export class ReaderNativeLayoutAudit {
 
   record(context: UIContext, node: FrameNode, nativeId: number, id: string, type: string, opacity: number,
     bounds: LayoutInvariantRect | undefined, clip: LayoutInvariantRect | undefined,
+    nonScrollClip: LayoutInvariantRect | undefined,
     parent: ReaderNativeLayoutParent | undefined, leaf: boolean): LayoutInvariantNativeNode {
     const key = nativeId > 0 ? nativeId.toString() : `anon-${++this.serial}`;
     const attrs = nativeInspector(node, nativeId);
@@ -327,7 +328,7 @@ export class ReaderNativeLayoutAudit {
       stableId: id.length > 0 ? id : undefined, type,
       parentKey: parent?.key ?? '', parentType: parent?.type ?? '', bounds: paintBounds,
       parentBounds: textSlice?.parentBounds ?? parent?.bounds,
-      clip, scrollClip, opacity, interactive, enabled, hitTest: behavior,
+      clip, nonScrollClip, scrollClip, opacity, interactive, enabled, hitTest: behavior,
       zIndex: Number.isFinite(paintLayer) ? paintLayer : undefined,
       inputAdmissionSuppressed: parent?.suppressInput === true,
       closeAction: interactive && (/(?:^|[-:])(close|cancel|collapse)(?:[-:]|$)/.test(id) ||
@@ -443,8 +444,13 @@ export class ReaderNativeLayoutAudit {
     const result: LayoutInvariantDensityAudit[] = [];
     const bar = this.byId.get('reader-bookshelf-search-bar');
     const lane = this.byId.get('reader-bookshelf-search-lane-row') ?? this.byId.get('reader-bookshelf-search-lane-stacked');
-    if (bar !== undefined && lane !== undefined) result.push({ specId: 'library-search-bar', id: bar.id,
-      bounds: bar.bounds, contentBounds: lane.bounds });
+    if (bar !== undefined) {
+      const barContent = lane?.bounds ?? union(this.nodes.filter((item: LayoutInvariantNativeNode): boolean =>
+        item.parentKey === bar.key && item.opacity >= .1 && item.type !== 'Blank'));
+      if (barContent !== undefined) {
+        result.push({ specId: 'library-search-bar', id: bar.id, bounds: bar.bounds, contentBounds: barContent });
+      }
+    }
     if (lane !== undefined) result.push({ specId: 'library-search-lane', id: lane.id, bounds: lane.bounds,
       contentBounds: union(this.nodes.filter((item: LayoutInvariantNativeNode): boolean =>
         item.parentKey === lane.key && item.opacity >= .1 && item.type !== 'Blank')) });

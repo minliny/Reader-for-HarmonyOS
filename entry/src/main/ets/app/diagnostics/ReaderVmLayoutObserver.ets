@@ -18,6 +18,7 @@ interface LayoutNodeVisit {
   depth: number;
   opacity: number;
   clip: LayoutInvariantRect | undefined;
+  nonScrollClip: LayoutInvariantRect | undefined;
   invariantHeaderId: string | undefined;
   auditParent?: ReaderNativeLayoutParent;
 }
@@ -305,7 +306,7 @@ export struct ReaderVmLayoutObserver {
 
   private collectFrames(root: FrameNode, visited: Set<number>): void {
     const queue: LayoutNodeVisit[] = [{ node: root, depth: 0, opacity: 1,
-      clip: undefined, invariantHeaderId: undefined }];
+      clip: undefined, nonScrollClip: undefined, invariantHeaderId: undefined }];
     let cursor = 0;
     while (cursor < queue.length) {
       const visit = queue[cursor];
@@ -408,7 +409,7 @@ export struct ReaderVmLayoutObserver {
       const allowedQueries = Math.min(remainingNodes, Math.max(0, remainingQueries));
       const childQuery = readerFrameChildQueryRange(firstChildIndex, lastChildIndex, allowedQueries);
       const audit = this.nativeLayoutAudit.record(this.getUIContext(), node, uniqueId, nodeId, nodeType, effectiveOpacity,
-        invariantBounds, visit.clip, visit.auditParent, firstChildIndex < 0);
+        invariantBounds, visit.clip, visit.nonScrollClip, visit.auditParent, firstChildIndex < 0);
       const suppressInput = visit.auditParent?.suppressInput === true || audit.enabled === false || audit.hitTest === 'none';
       if (effectiveOpacity === 0 && suppressInput && invariantTag?.role !== 'modal-overlay' && invariantTag?.role !== 'key-control') {
         continue;
@@ -425,6 +426,7 @@ export struct ReaderVmLayoutObserver {
         this.recordInvariantNode(node, uniqueId, invariantTag, invariantBounds, visit.clip, visit.invariantHeaderId, effectiveOpacity);
       }
       let childClip = visit.clip;
+      let childNonScrollClip = visit.nonScrollClip;
       let scrollClip = visit.auditParent?.scrollClip === true;
       try {
         // ArkUI scroll containers clip their mounted content even when the
@@ -444,7 +446,11 @@ export struct ReaderVmLayoutObserver {
             }
           } else {
             childClip = visit.clip === undefined ? bounds : this.intersectBounds(bounds, visit.clip);
-            scrollClip = scrollContainer;
+            if (scrollContainer) {
+              scrollClip = true;
+            } else {
+              childNonScrollClip = visit.nonScrollClip === undefined ? bounds : this.intersectBounds(bounds, visit.nonScrollClip);
+            }
           }
         }
       } catch (_) {
@@ -487,7 +493,7 @@ export struct ReaderVmLayoutObserver {
           if (childUniqueId > 0 && childIds.has(childUniqueId)) continue;
           if (childUniqueId > 0) childIds.add(childUniqueId);
           queue.push({ node: child, depth: visit.depth + 1, opacity: effectiveOpacity,
-            clip: childClip, invariantHeaderId, auditParent });
+            clip: childClip, nonScrollClip: childNonScrollClip, invariantHeaderId, auditParent });
         }
         if (childQuery.byMountedIndex && !reachedMountedEnd) {
           const issue = remainingQueries < remainingNodes ? 'child-index-query-limit' : 'child-index-limit';

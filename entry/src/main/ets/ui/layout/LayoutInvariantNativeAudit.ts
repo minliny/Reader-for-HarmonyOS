@@ -78,6 +78,7 @@ export interface LayoutInvariantNativeNode {
   bounds?: LayoutInvariantRect;
   parentBounds?: LayoutInvariantRect;
   clip?: LayoutInvariantRect;
+  nonScrollClip?: LayoutInvariantRect;
   scrollClip: boolean;
   opacity: number;
   zIndex?: number;
@@ -530,9 +531,10 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
     if (evidence?.status === 'clipped') reasons.push('missing-glyphs');
     const validInk = ink !== undefined && validRect(ink);
     if (ink !== undefined && validInk && !contains(rect, ink)) reasons.push('ink-outside-text');
-    if (!node.scrollClip && node.clip !== undefined) {
-      if (!contains(node.clip, rect)) reasons.push('ancestor-clips-frame');
-      if (ink !== undefined && validInk && !contains(node.clip, ink)) reasons.push('ancestor-clips-ink');
+    const clipForViolation = node.scrollClip ? node.nonScrollClip : node.clip;
+    if (clipForViolation !== undefined) {
+      if (!contains(clipForViolation, rect)) reasons.push('ancestor-clips-frame');
+      if (ink !== undefined && validInk && !contains(clipForViolation, ink)) reasons.push('ancestor-clips-ink');
     }
     if (reasons.length > 0) {
       add(result.violations, 'R13', node.id, 'visible text, image or input is clipped');
@@ -549,7 +551,7 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
       // The layout receipt is a single bounded hilog line.
       if (offenders.length < 3) {
         offenders.push({ key: node.key, id: node.id, stableId: node.stableId, type: node.type,
-          frame: rect, parentBounds: node.parentBounds, clip: node.clip, scrollClip: node.scrollClip,
+          frame: rect, parentBounds: node.parentBounds, clip: clipForViolation ?? node.clip, scrollClip: node.scrollClip,
           reasons, reflow: node.textReflow, ink });
         coverage.clippingOffenders = offenders;
       }
