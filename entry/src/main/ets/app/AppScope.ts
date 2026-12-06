@@ -28,10 +28,13 @@ export interface PlatformHostBundlePort {
   readonly shareAndRecords: ReadingShareAndRecordsPort;
 }
 
-export interface AppPreferencesRegistryPort {
-  readonly readingPreferences: ReadingPreferencesPort;
+export interface BookshelfViewModePreferencePort {
   getBookshelfViewMode(): Promise<BookshelfViewMode>;
   setBookshelfViewMode(mode: BookshelfViewMode): Promise<void>;
+}
+
+export interface AppPreferencesRegistryPort extends BookshelfViewModePreferencePort {
+  readonly readingPreferences: ReadingPreferencesPort;
 }
 
 /**
@@ -52,7 +55,7 @@ export function createAppScope(parts: {
   readonly preferences: AppPreferencesRegistryPort;
   readonly onDispose?: () => Promise<void>;
 }): AppScope {
-  let disposed = false;
+  let disposeTask: Promise<void> | undefined = undefined;
   const readingHostDeps: ReadingHostDeps = createReadingHostDeps({
     core: parts.coreHost.core,
     images: parts.platform.images,
@@ -71,13 +74,45 @@ export function createAppScope(parts: {
     getReadingHostDeps(): ReadingHostDeps {
       return readingHostDeps;
     },
-    async dispose(): Promise<void> {
-      if (disposed) return;
-      disposed = true;
-      await parts.platform.tts.stopAndReleaseSession();
-      await parts.platform.images.releaseUnretained();
-      await parts.onDispose?.();
-      await parts.coreHost.shutdown?.();
+    dispose(): Promise<void> {
+      if (disposeTask === undefined) {
+        disposeTask = (async (): Promise<void> => {
+          await parts.platform.tts.stopAndReleaseSession();
+          await parts.platform.images.releaseUnretained();
+          await parts.onDispose?.();
+          await parts.coreHost.shutdown?.();
+        })();
+      }
+      return disposeTask;
     },
   };
+}
+
+export function createAppScopeFromHostDeps(parts: {
+  readonly deps: ReadingHostDeps;
+  readonly bookshelfPreferences: BookshelfViewModePreferencePort;
+  readonly shutdownCore?: () => Promise<void>;
+  readonly onDispose?: () => Promise<void>;
+}): AppScope {
+  return createAppScope({
+    coreHost: {
+      core: parts.deps.core,
+      shutdown: parts.shutdownCore,
+    },
+    platform: {
+      images: parts.deps.images,
+      windowAndInteraction: parts.deps.windowAndInteraction,
+      theme: parts.deps.theme,
+      fonts: parts.deps.fonts,
+      tts: parts.deps.tts,
+      brightness: parts.deps.brightness,
+      shareAndRecords: parts.deps.shareAndRecords,
+    },
+    preferences: {
+      readingPreferences: parts.deps.preferences,
+      getBookshelfViewMode: (): Promise<BookshelfViewMode> => parts.bookshelfPreferences.getBookshelfViewMode(),
+      setBookshelfViewMode: (mode: BookshelfViewMode): Promise<void> => parts.bookshelfPreferences.setBookshelfViewMode(mode),
+    },
+    onDispose: parts.onDispose,
+  });
 }

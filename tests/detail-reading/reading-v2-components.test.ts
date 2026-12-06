@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { createAppScopeFromHostDeps } from '../../entry/src/main/ets/app/AppScope.ts';
+import type { BookshelfViewMode } from '../../entry/src/main/ets/common/BookshelfViewMode.ts';
 import type {
   LocalReadingBookmark,
   LocalReadingChapter,
@@ -14,10 +19,14 @@ import {
   type BookmarkGatewayPort,
 } from '../../entry/src/main/ets/features/reading/application/BookmarkCoordinator.ts';
 import {
+  DEFAULT_CONTROL_FONT_OPTIONS,
   dispatchReadingControlIntent,
+  projectReadingControlPresentation,
   projectReadingControlSnapshot,
+  resolveReadingControlTtsToggleIntent,
+  type ReadingControlActionHandlers,
 } from '../../entry/src/main/ets/features/reading/application/ReadingControlIntentReducer.ts';
-import type { ReadingTtsPort } from '../../entry/src/main/ets/features/reading/application/ReadingHostDeps.ts';
+import { createReadingHostDeps, type ReadingTtsPort } from '../../entry/src/main/ets/features/reading/application/ReadingHostDeps.ts';
 import { ReadingLayoutEngine } from '../../entry/src/main/ets/features/reading/application/ReadingLayoutEngine.ts';
 import type {
   ChapterPaginationResult,
@@ -359,4 +368,248 @@ test('ReadingTtsControllerV2 checks privacy, speaks via coordinator text, report
   assert.equal(released, true);
   assert.equal(tts.isPlaying(), false);
   await coordinator.dispose();
+});
+
+test('ReadingControlIntentReducer handles full PR-2b intents, clamping, TTS privacy gate (DEV-TTS-03), and compact vs wide/foldable layout (DEV-WIN-01)', () => {
+  const compactSnapshot = projectReadingControlSnapshot({
+    visible: true,
+    bookTitle: 'Wide Book',
+    chapterTitle: 'Chapter 1',
+    totalChapters: 10,
+    session: {
+      phase: 'ready',
+      currentChapterIndex: 0,
+      currentPageIndex: 0,
+      totalPages: 4,
+      displayProgress: 0.25,
+    },
+    fontSize: 99,
+    lineHeight: 0.5,
+    activeFontId: 'lxgwWenKai',
+    brightness: 0.01,
+    brightnessAuto: true,
+    turnMode: 'none',
+    autoPageRunning: false,
+    autoPageSpeedSeconds: 120,
+    ttsStatus: 'idle',
+    ttsRate: 5.0,
+    ttsPrivacyAdmitted: false,
+    ttsHideLockScreenTitle: true,
+    themeId: 'green',
+    bookmarked: true,
+    viewportWidth: 390,
+    activeModule: 'tts',
+  });
+
+  assert.equal(compactSnapshot.fontSize, 40);
+  assert.equal(compactSnapshot.lineHeight, 1.2);
+  assert.equal(compactSnapshot.brightness, 0.05);
+  assert.equal(compactSnapshot.brightnessAuto, true);
+  assert.equal(compactSnapshot.autoPageSpeedSeconds, 60);
+  assert.equal(compactSnapshot.ttsRate, 2.0);
+  assert.equal(compactSnapshot.ttsPrivacyAdmitted, false);
+  assert.equal(compactSnapshot.ttsHideLockScreenTitle, true);
+  assert.equal(compactSnapshot.bookmarked, true);
+  assert.equal(compactSnapshot.activeModule, 'tts');
+  assert.equal(compactSnapshot.fonts.length, DEFAULT_CONTROL_FONT_OPTIONS.length);
+
+  const compactPres = projectReadingControlPresentation(compactSnapshot);
+  assert.equal(compactPres.widthClass, 'compact');
+  assert.equal(compactPres.isWideLayout, false);
+  assert.equal(compactPres.panelMaxWidthVp, 420);
+  assert.equal(compactPres.fontGridColumns, 3);
+  assert.equal(compactPres.canPrevChapter, false);
+  assert.equal(compactPres.canNextChapter, true);
+  assert.equal(compactPres.ttsRequiresPrivacyAdmission, true);
+
+  const widePres = projectReadingControlPresentation(compactSnapshot, 840);
+  assert.equal(widePres.widthClass, 'expanded');
+  assert.equal(widePres.isWideLayout, true);
+  assert.equal(widePres.panelMaxWidthVp, 560);
+  assert.equal(widePres.sheetMaxHeightVp, 460);
+  assert.equal(widePres.fontGridColumns, 4);
+
+  // DEV-TTS-03: un-admitted TTS toggle resolves to AdmitTtsPrivacy rather than ToggleTts
+  assert.deepEqual(resolveReadingControlTtsToggleIntent(compactSnapshot), { kind: 'AdmitTtsPrivacy' });
+
+  let privacyAdmitted = false;
+  const events: string[] = [];
+  const handlers: ReadingControlActionHandlers = {
+    seekChapter: (idx) => events.push(`seek:${idx}`),
+    setFontSize: (s) => events.push(`fontSize:${s}`),
+    setLineHeight: (lh) => events.push(`lineHeight:${lh}`),
+    setFont: (id) => events.push(`font:${id}`),
+    setTheme: (id) => events.push(`theme:${id}`),
+    setBrightness: (b) => events.push(`bright:${b}`),
+    setBrightnessAuto: (auto) => events.push(`brightAuto:${auto}`),
+    setTurnMode: (m) => events.push(`turn:${m}`),
+    toggleAutoPage: () => events.push('autopage:toggle'),
+    stopAutoPage: () => events.push('autopage:stop'),
+    setAutoPageSpeed: (s) => events.push(`autopage:speed:${s}`),
+    toggleTts: () => events.push('tts:toggle'),
+    stopTts: () => events.push('tts:stop'),
+    stepTts: (dir) => events.push(`tts:step:${dir}`),
+    setTtsRate: (r) => events.push(`tts:rate:${r}`),
+    admitTtsPrivacy: () => {
+      privacyAdmitted = true;
+      events.push('tts:admitPrivacy');
+    },
+    setTtsHideLockScreenTitle: (hidden) => events.push(`tts:lockHide:${hidden}`),
+    isTtsPrivacyAdmitted: () => privacyAdmitted,
+    openDirectory: () => events.push('dir'),
+    openReplaceRules: () => events.push('replace'),
+    openSearch: () => events.push('search'),
+    toggleBookmark: () => events.push('bookmark'),
+    selectModule: (mod) => events.push(`module:${mod}`),
+    dismiss: () => events.push('dismiss'),
+  };
+
+  // Defense in depth: direct ToggleTts when privacy is not yet admitted redirects to admitTtsPrivacy
+  dispatchReadingControlIntent({ kind: 'ToggleTts' }, handlers);
+  dispatchReadingControlIntent({ kind: 'ToggleTts' }, handlers);
+  dispatchReadingControlIntent({ kind: 'SetLineHeight', lineHeight: 2.15 }, handlers);
+  dispatchReadingControlIntent({ kind: 'SetFont', fontId: 'kai' }, handlers);
+  dispatchReadingControlIntent({ kind: 'SetBrightnessAuto', automatic: true }, handlers);
+  dispatchReadingControlIntent({ kind: 'SetTurnMode', turnMode: 'none' }, handlers);
+  dispatchReadingControlIntent({ kind: 'SetAutoPageSpeed', speedSeconds: 0 }, handlers);
+  dispatchReadingControlIntent({ kind: 'StopAutoPage' }, handlers);
+  dispatchReadingControlIntent({ kind: 'StepTts', direction: 'next' }, handlers);
+  dispatchReadingControlIntent({ kind: 'SetTtsRate', rate: 1.5 }, handlers);
+  dispatchReadingControlIntent({ kind: 'SetTtsHideLockScreenTitle', hidden: true }, handlers);
+  dispatchReadingControlIntent({ kind: 'StopTts' }, handlers);
+  dispatchReadingControlIntent({ kind: 'OpenSearch' }, handlers);
+  dispatchReadingControlIntent({ kind: 'SelectModule', module: 'appearance' }, handlers);
+
+  assert.deepEqual(events, [
+    'tts:admitPrivacy',
+    'tts:toggle',
+    'lineHeight:2.15',
+    'font:kai',
+    'brightAuto:true',
+    'turn:none',
+    'autopage:speed:1',
+    'autopage:stop',
+    'tts:step:next',
+    'tts:rate:1.5',
+    'tts:lockHide:true',
+    'tts:stop',
+    'search',
+    'module:appearance',
+  ]);
+});
+
+test('ReadingControlOverlay.ets preserves VM widget IDs, HDS material, TTS privacy gate, and uses zero pixel sampling', () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const overlayPath = path.join(root, 'entry/src/main/ets/features/reading/ui/ReadingControlOverlay.ets');
+  const source = fs.readFileSync(overlayPath, 'utf8');
+
+  for (const requiredId of [
+    'reader-control-panel-root',
+    'reader-control-motion-topbar',
+    'reader-control-motion-dock',
+    'reader-control-chapter-progress-card',
+    'reader-control-chapter-slider',
+    'reader-control-brightness-slider',
+    'reader-control-brightness-auto',
+    'reader-control-module-home',
+    'reader-control-module-appearance',
+    'reader-control-module-tts',
+    'reader-control-module-autoPage',
+    'reader-control-module-settings',
+    'reader-control-entry-directory',
+    'reader-control-entry-replace',
+    'reader-control-entry-appearance',
+    'reader-control-entry-tts',
+    'reader-control-entry-autoPage',
+    'reader-control-entry-settings',
+    'reader-control-font-grid',
+    'reader-control-tts-privacy-gate',
+    'reader-control-tts-privacy-admit',
+    'reader-control-tts-transport-toggle',
+    'reader-control-auto-speed-slider',
+  ]) {
+    assert.ok(source.includes(requiredId), `Expected ReadingControlOverlay.ets to include widget ID: ${requiredId}`);
+  }
+
+  assert.ok(source.includes('readerCustomSurfacePaint'), 'Expected adaptive surface material integration via readerCustomSurfacePaint');
+  assert.ok(source.includes('ReaderPanelFrame'), 'Expected ReaderPanelFrame surface framing');
+  assert.equal(source.includes('sampleReaderControlMotionComposition'), false, 'Declarative overlay must not use manual pixel sampling');
+  assert.equal(source.includes('platform/'), false, 'features/reading/ui must not import platform/*');
+});
+
+test('AppScope.createAppScopeFromHostDeps and EntryAbility/ReaderRuntimeOwner lifecycle wire cleanly with idempotent shutdown', async () => {
+  const teardownOrder: string[] = [];
+  let viewMode: BookshelfViewMode = 'cover';
+  let shutdownCount = 0;
+
+  const deps = createReadingHostDeps({
+    core: {
+      request: async () => ({ type: 'result', protocolVersion: 1, requestId: 1, data: {} }),
+    },
+    images: {
+      loadImage: async () => undefined,
+      releaseUnretained: async () => { teardownOrder.push('images'); },
+    },
+    windowAndInteraction: {
+      getViewport: () => ({ width: 390, height: 844, topInset: 0, bottomInset: 0, isCompactWidth: true }),
+      subscribeViewport: () => (): void => {},
+    },
+    preferences: {
+      getAppearance: () => ({ fontSize: 18, lineHeight: 1.76, fontScale: 1, paragraphSpacing: 12, turnMode: 'flat' }),
+      updateAppearance: async () => {},
+      subscribeAppearance: () => (): void => {},
+    },
+    theme: {
+      getTheme: () => ({ themeId: 'paper', backgroundColor: '#fff', textColor: '#111', isDark: false }),
+      subscribeTheme: () => (): void => {},
+    },
+    fonts: { listFonts: () => [], getActiveFontId: () => 'serif', setActiveFontId: async () => {} },
+    tts: {
+      isPrivacyAdmitted: async () => true,
+      speak: async () => {},
+      pause: async () => {},
+      stopAndReleaseSession: async () => { teardownOrder.push('tts'); },
+      getPlaybackState: () => ({ status: 'idle', rate: 1 }),
+    },
+    brightness: { getBrightness: async () => 0.5, setBrightness: async () => {}, restoreSystemBrightness: async () => {} },
+    shareAndRecords: { shareText: async () => {}, copyText: async () => {}, recordReadingTime: async () => {} },
+  });
+
+  const scope = createAppScopeFromHostDeps({
+    deps,
+    bookshelfPreferences: {
+      getBookshelfViewMode: async () => viewMode,
+      setBookshelfViewMode: async (next) => { viewMode = next; },
+    },
+    shutdownCore: async () => {
+      shutdownCount += 1;
+      teardownOrder.push('core');
+    },
+    onDispose: async () => {
+      teardownOrder.push('scope');
+    },
+  });
+
+  assert.equal(scope.getReadingHostDeps().theme.getTheme().themeId, 'paper');
+  assert.equal(await scope.preferences.getBookshelfViewMode(), 'cover');
+  await scope.preferences.setBookshelfViewMode('list');
+  assert.equal(await scope.preferences.getBookshelfViewMode(), 'list');
+
+  // Concurrent + sequential dispose calls must be strictly idempotent
+  await Promise.all([scope.dispose(), scope.dispose()]);
+  await scope.dispose();
+  assert.equal(shutdownCount, 1);
+  assert.deepEqual(teardownOrder, ['tts', 'images', 'scope', 'core']);
+
+  // Verify EntryAbility and ReaderRuntimeOwner wire AppScope lifecycle cleanly
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const entryAbilitySource = fs.readFileSync(path.join(root, 'entry/src/main/ets/entryability/EntryAbility.ets'), 'utf8');
+  const runtimeOwnerSource = fs.readFileSync(path.join(root, 'entry/src/main/ets/app/ReaderRuntimeOwner.ts'), 'utf8');
+
+  assert.ok(entryAbilitySource.includes('owner.installAppScope('), 'EntryAbility.onCreate must install AppScope');
+  assert.ok(entryAbilitySource.includes('getAppScope(): AppScope | undefined'), 'EntryAbility must expose explicit AppScope accessor');
+  assert.ok(entryAbilitySource.includes('scope.dispose()'), 'EntryAbility.onDestroy must dispose AppScope when releasing final ability');
+  assert.ok(runtimeOwnerSource.includes('installAppScope('), 'ReaderRuntimeOwner must expose installAppScope');
+  assert.ok(runtimeOwnerSource.includes('getAppScope(): AppScope'), 'ReaderRuntimeOwner must expose getAppScope');
+  assert.ok(runtimeOwnerSource.includes('appScopeShuttingDown'), 'ReaderRuntimeOwner must guard against circular AppScope/close reentrancy');
 });

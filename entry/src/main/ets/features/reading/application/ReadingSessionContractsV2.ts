@@ -104,6 +104,14 @@ export interface ReadingSessionSnapshot {
   readonly displayProgress: number;
 }
 
+export type ReadingControlModuleId = 'home' | 'appearance' | 'tts' | 'autoPage' | 'settings';
+
+export interface ReadingControlFontOption {
+  readonly id: string;
+  readonly displayName: string;
+  readonly familyName?: string;
+}
+
 export interface ReadingControlSnapshot {
   readonly visible: boolean;
   readonly bookTitle: string;
@@ -114,22 +122,47 @@ export interface ReadingControlSnapshot {
   readonly totalPages: number;
   readonly displayProgress: number;
   readonly fontSize: number;
+  readonly lineHeight: number;
+  readonly activeFontId: string;
+  readonly fonts: ReadonlyArray<ReadingControlFontOption>;
   readonly brightness: number;
+  readonly brightnessAuto: boolean;
   readonly turnMode: ReadingTurnMode;
   readonly autoPageRunning: boolean;
+  readonly autoPageSpeedSeconds: number;
   readonly ttsStatus: 'idle' | 'playing' | 'paused' | 'stopped';
+  readonly ttsRate: number;
+  readonly ttsPrivacyAdmitted: boolean;
+  readonly ttsHideLockScreenTitle: boolean;
   readonly themeId: string;
+  readonly bookmarked: boolean;
+  readonly viewportWidth: number;
+  readonly activeModule: ReadingControlModuleId;
 }
+
+export type ReadingControlOverlayState = Readonly<ReadingControlSnapshot>;
 
 export type ReadingControlIntent =
   | { readonly kind: 'SeekChapter'; readonly chapterIndex: number }
   | { readonly kind: 'SetFontSize'; readonly fontSize: number }
+  | { readonly kind: 'SetLineHeight'; readonly lineHeight: number }
+  | { readonly kind: 'SetFont'; readonly fontId: string }
   | { readonly kind: 'SetTheme'; readonly themeId: string }
   | { readonly kind: 'SetBrightness'; readonly brightness: number }
+  | { readonly kind: 'SetBrightnessAuto'; readonly automatic: boolean }
   | { readonly kind: 'SetTurnMode'; readonly turnMode: ReadingTurnMode }
   | { readonly kind: 'ToggleAutoPage' }
+  | { readonly kind: 'StopAutoPage' }
+  | { readonly kind: 'SetAutoPageSpeed'; readonly speedSeconds: number }
   | { readonly kind: 'ToggleTts' }
+  | { readonly kind: 'StopTts' }
+  | { readonly kind: 'StepTts'; readonly direction: 'prev' | 'next' }
+  | { readonly kind: 'SetTtsRate'; readonly rate: number }
+  | { readonly kind: 'AdmitTtsPrivacy' }
+  | { readonly kind: 'SetTtsHideLockScreenTitle'; readonly hidden: boolean }
   | { readonly kind: 'OpenDirectory' }
   | { readonly kind: 'OpenReplaceRules' }
+  | { readonly kind: 'OpenSearch' }
   | { readonly kind: 'ToggleBookmark' }
+  | { readonly kind: 'SelectModule'; readonly module: ReadingControlModuleId }
   | { readonly kind: 'Dismiss' };
