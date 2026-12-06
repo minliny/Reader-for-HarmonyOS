@@ -150,6 +150,7 @@ export struct DiscoverPage {
   @Prop @Watch('onPresentationChanged') presentation: DiscoverPresentation = EMPTY_DISCOVER_PRESENTATION;
   @Prop @Watch('onGeometryInputsChanged') expandedLayout: boolean;
   @Prop headerTopSafeInset: number = 0;
+  @Prop sharedBottomNavigationHeight: number = -1;
   onBack: () => void = (): void => {};
   onSettingsRequested: () => void = (): void => {};
   onRetryRead: (generation: number) => void = (_generation: number): void => {};
@@ -224,6 +225,7 @@ export struct DiscoverPage {
     MainTabShell({
       activeTab: 'discover', headerKind: 'floating',
       headerTopSafeInset: this.headerTopSafeInset,
+      sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
       headerScrolled: this.headerScrolled,
       headerMeasurementKey: this.measurementKey,
       onMainTab: (key: string): void => this.onMainTab(key),

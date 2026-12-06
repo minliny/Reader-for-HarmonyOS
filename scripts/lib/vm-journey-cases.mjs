@@ -583,7 +583,7 @@ export const journeys = {
     await openLicenses(ui);
     await reveal(ui, enabled('reader-settings-source-management'), settingsScroll, '设置首页', 'down');
     await ui.tap('打开书源管理并核对已导入的书源', id('reader-settings-source-management'), {
-      route: 'source', all: [text('书源管理'), id('reader-source-content'), text(/^ReaderNovel[AB]$/)], screenCapture: true,
+      route: 'source', all: [text('书源管理'), id('reader-source-content'), text(/^(ReaderNovel[AB]|ReaderCatalogSourceAlpha)$/u)], screenCapture: true,
     });
     await ui.key('从书源管理返回设置', 'Back', {
       route: 'settings', all: [id('reader-settings-source-management'), tab('bookshelf')],
@@ -961,7 +961,7 @@ export const journeys = {
     const groups = id('reader-source-v9-groups');
     const imports = id('reader-source-v9-import');
     const more = { ...enabled(/^source-back:\d+:tools:header$/u), clickable: 'true' };
-    const sourceName = text(/^ReaderNovel[AB]$/u);
+    const sourceName = text(/^(ReaderNovel[AB]|ReaderCatalogSourceAlpha)$/u);
     await ui.tap('进入书源管理，核对公开书源', enabled('reader-settings-source-management'), {
       route: 'source', all: [source, sourceName, more], requiredRules: ['R12', 'R13'], screenCapture: true,
     });

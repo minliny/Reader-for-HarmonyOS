@@ -448,6 +448,7 @@ export struct ReaderVmLayoutObserver {
             childClip = visit.clip === undefined ? bounds : this.intersectBounds(bounds, visit.clip);
             if (scrollContainer) {
               scrollClip = true;
+              childNonScrollClip = undefined;
             } else {
               childNonScrollClip = visit.nonScrollClip === undefined ? bounds : this.intersectBounds(bounds, visit.nonScrollClip);
             }

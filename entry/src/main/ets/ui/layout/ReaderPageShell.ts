@@ -1,6 +1,12 @@
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
 import { APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
-import { ReaderWindowMetricsSnapshot, readerVisualSafeLeft, readerVisualSafeRight } from '../foundation/ReaderWindowMetrics';
+import {
+  ReaderWindowMetricsSnapshot,
+  readerStableInteractiveSafeBottom,
+  readerVisualSafeLeft,
+  readerVisualSafeRight,
+} from '../foundation/ReaderWindowMetrics';
+import type { ReaderFooterMode } from './ReaderFrameStyle';
 import { SurfaceHorizontalFrame, SurfaceWidthSpec, resolveHorizontalFrame } from './SurfaceHorizontalGeometry';
 import { readerFloatingBarBottomInset, readerFloatingTabContentInset } from './ReaderFloatingBarMetrics';
 // Pure page policy stays in TypeScript; ArkUI consumers import native modifiers from the ETS boundary.
@@ -55,8 +61,14 @@ export function readerStandardPageContentFrame(variant: ReaderStandardPageVarian
     new SurfaceWidthSpec(readerStandardPageSpec(variant).maxWidth, TOK_SCREEN_INSET, TOK_SCREEN_INSET));
 }
 
-export function readerStandardPageFooterBottom(_variant: ReaderStandardPageVariant, _metrics: ReaderWindowMetricsSnapshot): number {
-  return 0;
+export function readerStandardPageFooterBottom(
+  _variant: ReaderStandardPageVariant,
+  metrics: ReaderWindowMetricsSnapshot,
+  footerMode: ReaderFooterMode = 'floating',
+): number {
+  return footerMode === 'floatingActionBar' || footerMode === 'solid'
+    ? readerStableInteractiveSafeBottom(metrics)
+    : 0;
 }
 
 export function readerStandardPageContentEndInset(variant: ReaderStandardPageVariant, metrics: ReaderWindowMetricsSnapshot, footerHeight: number = 0): number {

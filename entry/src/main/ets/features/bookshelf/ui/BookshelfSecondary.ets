@@ -33,7 +33,9 @@ struct BookshelfMultiSelectRow {
     Row({ space: TOK_SPACE_SM }) {
       Checkbox({ name: selectionKey(this.book), group: 'bookshelf-selection' }).select(this.isSelected)
         .accessibilityText(this.book.title)
-        .hitTestBehavior(HitTestMode.None);
+        .onChange((checked: boolean): void => {
+          if (checked !== this.isSelected) this.onToggle();
+        });
       Column({ space: TOK_SPACE_XS }) {
         Text(this.book.title).fontColor(readerAppColor('TOK_INK', this.scheme))
           .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });

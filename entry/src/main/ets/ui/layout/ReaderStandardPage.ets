@@ -113,7 +113,8 @@ export struct ReaderStandardPage {
       readerPageSafeLeft(metrics, originX, true), readerPageSafeRight(metrics, originX, this.viewportWidth, true),
       this.variant, this.effectiveFloatingHeader(), this.resolvedHeaderTopSafeInset()]);
     const footerInputs = JSON.stringify([headerInputs, this.contentLeadingRail > 0,
-      this.initialFooterHeight, readerStandardPageFooterBottom(this.variant, metrics)]);
+      this.initialFooterHeight, this.footerMode,
+      readerStandardPageFooterBottom(this.variant, metrics, this.footerMode)]);
     if (headerInputs !== this.headerInputs) {
       this.headerInputs = headerInputs;
       this.measurementKey += 1;
@@ -157,7 +158,7 @@ export struct ReaderStandardPage {
       fallbackNativeHeight: APP_HEADER_BAR_HEIGHT,
     });
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
-    input.footerSafeBottom = readerStandardPageFooterBottom(this.variant, metrics);
+    input.footerSafeBottom = readerStandardPageFooterBottom(this.variant, metrics, this.footerMode);
     applyReaderPageChromeFooter(input, this.footerMode, this.footerHeight(), 0);
     input.contentLeadingRail = this.contentLeadingRail;
     if (this.footerMode !== 'solid') {

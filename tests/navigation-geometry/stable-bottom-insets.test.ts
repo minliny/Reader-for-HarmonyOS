@@ -5,6 +5,8 @@ import { ReaderBottomSafeAreaMeasurement }
 import { ReaderInsetsVp, ReaderRectVp, ReaderWindowMetricsSnapshot, readerInteractiveSafeBottom,
   readerStableInteractiveSafeBottom, readerStableVisualSafeBottom, readerVisualSafeBottom }
   from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
+import { readerStandardPageFooterBottom }
+  from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
 
 const empty = { system: 0, cutout: 0, gesture: 0, navigation: 0 };
 const app = { system: 18, cutout: 0, gesture: 20, navigation: 24 };
@@ -60,4 +62,13 @@ test('normal layout can use the stable band without changing raw immersive or ke
   assert.equal(readerStableVisualSafeBottom(metrics), 18);
   assert.equal(readerStableInteractiveSafeBottom(metrics), 24);
   assert.equal(readerStableInteractiveSafeBottom(metrics, true), 240);
+});
+
+test('standard page action-bar and solid footers clear the stable bottom safe area while floating tabs stay 0', () => {
+  const rect = new ReaderRectVp(0, 0, 390, 844);
+  const metrics = new ReaderWindowMetricsSnapshot(rect, rect);
+  metrics.stableSafeBottom = 28;
+  assert.equal(readerStandardPageFooterBottom('detail', metrics, 'floatingActionBar'), 28);
+  assert.equal(readerStandardPageFooterBottom('management', metrics, 'solid'), 28);
+  assert.equal(readerStandardPageFooterBottom('home', metrics, 'floating'), 0);
 });

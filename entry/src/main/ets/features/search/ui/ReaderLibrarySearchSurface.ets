@@ -276,7 +276,8 @@ export struct ReaderLibrarySearchSurface {
         focusId: 'reader-bookshelf-search-submit', primary: true,
         actionEnabled: this.interactive && this.draft.trim().length > 0,
         layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-          ? { role: 'key-control', id: 'library-search-submit' } as LayoutInvariantTag : undefined,
+          ? { role: 'key-control', id: 'library-search-submit', unavailable: !(this.interactive && this.draft.trim().length > 0) } as LayoutInvariantTag
+          : undefined,
         onAction: (): void => this.submit(this.draft, 'button') });
     }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: this.horizontal(true), right: this.horizontal(false) })
       .id('reader-bookshelf-search-bar')

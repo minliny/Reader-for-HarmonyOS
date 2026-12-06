@@ -164,7 +164,7 @@ const SEARCH_PRIMARY: ReaderButtonSpec = copyReaderButtonSpec();
 SEARCH_PRIMARY.centerText = false; SEARCH_PRIMARY.text = TYPE_APP_PRIMARY_ACTION; SEARCH_PRIMARY.height = undefined;
 SEARCH_PRIMARY.radius = 999; SEARCH_PRIMARY.horizontalPadding = 18; SEARCH_PRIMARY.verticalPadding = 11.5;
 SEARCH_PRIMARY.hasBorder = false; SEARCH_PRIMARY.disabledOpacity = 1; SEARCH_PRIMARY.responseOffset = -4;
-SEARCH_PRIMARY.minWidth = 44;
+SEARCH_PRIMARY.minWidth = 44; SEARCH_PRIMARY.minHeight = 44;
 SEARCH_PRIMARY.primarySurface = 'app.action.fill';
 const SEARCH_SECONDARY: ReaderButtonSpec = copyReaderButtonSpec();
 SEARCH_SECONDARY.centerText = false; SEARCH_SECONDARY.text = TYPE_APP_SECONDARY_ACTION; SEARCH_SECONDARY.height = undefined;

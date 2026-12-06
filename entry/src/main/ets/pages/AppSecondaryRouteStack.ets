@@ -204,7 +204,9 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
     DiscoverSurface({
       presentation: $$.presentations.discover,
       identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.discoverOpening, 'discover'),
-      expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset, onBack: $$.actions.showBookshelf,
+      expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
+      sharedBottomNavigationHeight: $$.scope.footerHeight,
+      onBack: $$.actions.showBookshelf,
       onSettings: $$.actions.showSettings,
       onOpenBook: (book: DiscoverBook): void => $$.actions.openDiscoverBook($$.actions.current().generation, book),
     });
