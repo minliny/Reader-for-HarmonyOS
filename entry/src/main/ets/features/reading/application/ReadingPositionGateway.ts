@@ -10,10 +10,11 @@ import {
 import {
   LOCAL_SOURCE_ID, type LocalReadingAnchor, type LocalReadingAtomicResolution, type LocalReadingLayout,
   type LocalReadingProgress, type LocalReadingProgressState, type LocalReadingProgressUpdate, type LocalReadingResolvedLocation,
+  type ReadingProgressOperationQueryResult,
 } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 
-type PositionCommand = 'reading.progress.get' | 'reading.progress.update' | 'reader.location.resolve';
+type PositionCommand = 'reading.progress.get' | 'reading.progress.update' | 'reading.progress.operation.query' | 'reader.location.resolve';
 interface ReadingPosition {
   chapterIndex: number;
   chapterOffset: number;
@@ -106,6 +107,51 @@ export class ReadingPositionGateway {
     return stored;
   }
 
+  async queryOperation(identity: RemoteReadingIdentity, operationId: string,
+    current?: () => boolean): Promise<ReadingProgressOperationQueryResult> {
+    const command: PositionCommand = 'reading.progress.operation.query';
+    const remote = identity.sourceId !== LOCAL_SOURCE_ID;
+    this.validateOperationId(operationId, remote, command);
+    const data = await this.request(command, {
+      sourceId: identity.sourceId,
+      bookId: identity.bookId,
+      operationId,
+    }, remote, current);
+    const status = data['status'];
+    if (status === 'not_found') {
+      return { status: 'not_found' };
+    }
+    if (status !== 'committed') {
+      this.fail(remote, 'invalidResponse', command + ' returned invalid status', command);
+    }
+    const rawReceipt = this.object(data['receipt'], command + ' receipt', remote);
+    const receiptSourceId = this.requiredText(rawReceipt, 'sourceId', command + ' receipt', remote);
+    const receiptBookId = this.requiredText(rawReceipt, 'bookId', command + ' receipt', remote);
+    const receiptOpId = this.requiredText(rawReceipt, 'operationId', command + ' receipt', remote);
+    if (receiptSourceId !== identity.sourceId || receiptBookId !== identity.bookId || receiptOpId !== operationId) {
+      this.fail(remote, 'identityMismatch', command + ' returned a mismatched receipt identity', command);
+    }
+    const sequence = this.number(rawReceipt, 'sequence', command + ' receipt', remote, Number.MAX_SAFE_INTEGER, true);
+    const committedRevision = this.requiredText(rawReceipt, 'committedRevision', command + ' receipt', remote);
+    const committedAtRaw = rawReceipt['committedAt'];
+    if (typeof committedAtRaw !== 'number' || !Number.isSafeInteger(committedAtRaw)) {
+      this.fail(remote, 'invalidResponse', command + ' receipt returned invalid committedAt', command);
+    }
+    const result = this.decodeProgress(rawReceipt['result'], identity, command);
+    return {
+      status: 'committed',
+      receipt: {
+        sourceId: receiptSourceId,
+        bookId: receiptBookId,
+        operationId: receiptOpId,
+        sequence,
+        committedRevision,
+        committedAt: committedAtRaw,
+        result,
+      },
+    };
+  }
+
   private prepareWrite(identity: RemoteReadingIdentity, update: LocalReadingProgressUpdate,
     remote: boolean, resolution?: LocalReadingAtomicResolution, transactionId?: string): JsonObject {
     const command: PositionCommand = 'reading.progress.update';
@@ -136,8 +182,21 @@ export class ReadingPositionGateway {
     if (update.expectedProgressRevision !== undefined) params['expectedProgressRevision'] = update.expectedProgressRevision;
     if (update.locationRevision !== undefined) params['locationRevision'] = update.locationRevision;
     if (transactionId !== undefined) params['transactionId'] = transactionId;
+    if (update.operationId !== undefined) {
+      this.validateOperationId(update.operationId, remote, command);
+      if (transactionId !== undefined) {
+        this.fail(remote, 'invalidInput', 'operationId cannot be combined with transactionId', command);
+      }
+      params['operationId'] = update.operationId;
+    }
     if (resolution !== undefined) this.attachLayout(params, resolution.anchor, resolution.layout, resolution.chapterTitle);
     return params;
+  }
+
+  private validateOperationId(operationId: string, remote: boolean, command: PositionCommand): void {
+    if (typeof operationId !== 'string' || operationId.trim().length === 0 || operationId.length > 128) {
+      this.fail(remote, 'invalidInput', 'operationId must be a non-blank token (1..=128 chars)', command);
+    }
   }
 
   private async request(command: PositionCommand, params: JsonObject, remote: boolean,
@@ -180,11 +239,19 @@ export class ReadingPositionGateway {
     appendExpectedPositionVersions({}, bodyVersion, processingVersion);
     const locationRevision = this.text(data, 'locationRevision', command, remote, true);
     const progressRevision = this.text(data, 'progressRevision', command, remote, true);
+    const operationId = this.text(data, 'operationId', command, remote, true);
+    const rawReplayed = data['operationReplayed'];
+    if (rawReplayed !== undefined && rawReplayed !== null && typeof rawReplayed !== 'boolean') {
+      this.fail(remote, 'invalidResponse', command + ' returned invalid operationReplayed', command);
+    }
+    const operationReplayed = typeof rawReplayed === 'boolean' ? rawReplayed : undefined;
     return { bookId: identity.bookId, ...this.position(data, command, remote),
       updatedAt: this.number(data, 'updatedAt', command, remote, Number.MAX_SAFE_INTEGER, true),
       ...(bodyVersion === undefined ? {} : { bodyVersion, processingVersion }),
       ...(locationRevision === undefined ? {} : { locationRevision }),
-      ...(progressRevision === undefined ? {} : { progressRevision }) };
+      ...(progressRevision === undefined ? {} : { progressRevision }),
+      ...(operationId === undefined ? {} : { operationId }),
+      ...(operationReplayed === undefined ? {} : { operationReplayed }) };
   }
 
   private position(data: JsonObject, command: string, remote: boolean): ReadingPosition {

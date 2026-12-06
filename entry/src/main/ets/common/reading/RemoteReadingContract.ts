@@ -7,7 +7,7 @@ export const READING_CATALOG_SOURCE_SWITCH_PENDING = '正在处理换源，请�
 export type RemoteReadingCommand =
   'book.detail' | 'book.toc' | 'chapter.content' |
   'reading.progress.get' | 'reader.location.resolve' | 'reading.progress.update' |
-  'cache.book.status' | 'search.content' | 'source.list';
+  'reading.progress.operation.query' | 'cache.book.status' | 'search.content' | 'source.list';
 
 export type RemoteReadingErrorCode =
   'invalidInput' | 'unsupportedHostCapability' | 'invalidResponse' |

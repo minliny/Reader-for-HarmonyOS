@@ -104,6 +104,25 @@ export type LocalReadingProgress = {
   chapterProgress: number;
   updatedAt: number;
   locationRevision?: string;
+  operationId?: string;
+  operationReplayed?: boolean;
+};
+
+export type ReadingProgressOperationStatus = 'committed' | 'not_found';
+
+export type ReadingProgressOperationReceipt = {
+  sourceId: string;
+  bookId: string;
+  operationId: string;
+  sequence: number;
+  committedRevision: string;
+  committedAt: number;
+  result: LocalReadingProgress;
+};
+
+export type ReadingProgressOperationQueryResult = {
+  status: ReadingProgressOperationStatus;
+  receipt?: ReadingProgressOperationReceipt;
 };
 
 export type LocalReadingProgressState =
@@ -123,6 +142,7 @@ export type LocalReadingProgressUpdate = {
   chapterOffset: number;
   chapterProgress: number;
   locationRevision?: string;
+  operationId?: string;
 };
 
 /** Host-measured layout facts accepted by Core's canonical location resolver. */
