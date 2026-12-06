@@ -145,7 +145,7 @@ export class ReadingPositionGateway {
           chapterIndex: request.anchor.chapterIndex,
           chapterOffset: request.anchor.chapterOffset,
           chapterProgress: request.anchor.chapterProgress,
-          locationRevision: request.anchor.locationRevision,
+          locationRevision: request.anchor.retainedProgressReceipt?.locationRevision,
           operationId: request.operationId,
         },
         request.current,

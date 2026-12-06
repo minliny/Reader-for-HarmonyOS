@@ -3,17 +3,22 @@
 > **前置依赖**：本实施方案严格依据已定案的 [ARCHITECTURE_PROPOSAL.md](./ARCHITECTURE_PROPOSAL.md)（`ADR-A = A`、`ADR-B = A 两步`、`ADR-C = B`、`ADR-D = 混合 + ReadingHostDeps`）及配套约束附录 [01](./01-asset-classification-and-boundaries.md)、[02](./02-device-adaptation-preservation-checklist.md)、[03](./03-state-authority-and-invariants.md)、[04](./04-target-module-boundaries.md) 拆解生成。  
 > **红线总则**：每个 PR 单一目标、主干随时可编可装、涉及磁盘记录必过三态等价与升级排空；**Core 三端重 pin 严格控制在 2 次（`P1b` 与 `P1c-2`）**。
 
-### 当前执行状态（2026-12-06 审计对齐）
+### 当前执行状态（2026-12-06 全量执行对齐）
 
-| 项目 / 阶段 | 当前实际状态 | 关键事实、限制与待办 |
+| 项目 / 阶段 | 当前实际状态 | 关键事实、指标变化与硬件/VM 门禁余项 |
 | :--- | :--- | :--- |
-| **Android / iOS 工作树** | **已提交收口，等待/同步重 pin** | `.worktrees/rebuild-android-m4-20261202` 已提交 `a16ca0f2`，`.worktrees/rebuild-ios-baseline-20261201` 已提交 `67aec0a`，并将随 Core 同步重 pin 至 `6476de66`。 |
-| **Core `PR-1b`（裸事务收口）** | **已独立提交 (`7a817233`)** | 包含 `chapter_metrics.rs:124` 在内的业务逻辑裸事务已收归 `LayoutWriteTx`/`LayoutReadTx`（剩余 `total=51, fileCount=22` 仅迁移/只读/恢复白名单）。 |
-| **Core `PR-1c-1`（`Library48` + ADR-A）** | **已独立提交 (`6476de66`)** | 含 `Library48` 增量表/R69 租约索引/ADR-A `operationId` 与 `operation.query`、`SchemaTooNew(48,47)` 降级门禁。注意：**Core 三包全量测试存在 25 项与干净 HEAD (`da00b16a`) 完全一致的存量/缺夹具失败，本次 0 回归**；物理备份跨版本恢复约束保持同版（47→47 / 48→48）。 |
-| **Core `PR-1c-2`（`visible_v1` 清理）** | **未开始（Blocked Release）** | **在 `PR-1c-2` 完成前，禁止发布任何包含 `Library48` 的构建包。** |
-| **HarmonyOS NAPI 重编 + vendor 同步 + 三端重 pin** | **进行中 / 本轮同步落盘** | 重新编译 `libreader_core_napi.so`、同步 `entry/vendor/core-harmony`、`scripts/core-dependency.json` 与 Android/iOS pin 保持同一提交原子对齐。 |
-| **`PR-1a-1`（`LocalRecoveryGateway` 写世代校验）** | **已隔离至 WIP 分支** | 隔离在 `wip/m4-live-db-write-generation`（不混入主干），原因：当前实现采用文件头 + WAL 哈希（非 Android/iOS 库内逻辑指标），须对齐逻辑写世代或在真机完成「中断恢复 → 重启 → 回滚」实测后再合入。 |
-| **P2 / P3 新阅读与外围模块（13 文件）** | **未接入生产（纯脚手架）** | 已通过 Node 909+ 用例与 `hvigorw` ArkTS 编译校验；`ReadingLayoutEngine` 当前仅含字符数默认分页、`ReadingTurnStageController` 无 `XComponent`/BookTurn/手势、`ReadingControlOverlay` 无主题字体折叠屏完整 UI、`ReadingHostDeps` 无生产宿主实现，**638 处 `this.ctx.controllers.*` 与 `WebDavConfiguration.ts`（861L）仍未切换或删除**。 |
+| **Android / iOS 工作树** | **已收口并完成第 2 次重 pin** | `.worktrees/rebuild-android-m4-20261202`（`a16ca0f2` → `9b8d5e9f` → `e026c8fe`）、`.worktrees/rebuild-ios-baseline-20261201`（`67aec0a` → `e07a692` → `ba8de91`）工作树完全干净，全部对齐 Core `87d11558`（`check-baseline-pins` `PASS`）。 |
+| **Core `PR-1b`（裸事务收口）** | **已提交 (`7a817233`)** | 业务逻辑裸事务收归 `LayoutWriteTx`/`LayoutReadTx`（`sqliteRawTransactions` 基线压降至 `total=50, fileCount=22`，`library_export_capture.rs` 已抽共用只读 helper）。 |
+| **Core `PR-1c-1`（`Library48` + ADR-A）** | **已提交 (`6476de66`)** | 含 `Library48` 增量表/R69 租约索引/ADR-A `operationId` 与 `operation.query`、`SchemaTooNew(48,47)` 降级门禁（三包全量测试保留 25 项与干净 HEAD `da00b16a` 一致的存量/缺夹具失败，0 回归）。 |
+| **Core `PR-1c-2` + 逻辑写世代 API** | **已提交 (`f8f4251f` → `87d11558`)** | `Library48` 原生 `reader_documents_chapter_cache_update` 触发器放行 `processor_version IN (1, 2)`、`seal_local_chapter_revision_preserving_v2` 在 `user_version >= 48` 跳过临时替换并获测试证实；同步新增 Core FFI/NAPI `rc_library_live_database_proof_v1` / `observeLiveDatabaseProofAsync`（与双端逻辑 `writeGeneration` 对齐），**当前可作为 Library48 对外/VM 候选，仍需保数据覆盖安装与 VM 旅程验证**。 |
+| **HarmonyOS NAPI + vendor + 第 2 次重 pin** | **已落地 (`210d2d479`)** | `libreader_core_napi.so` 已重编（`arm64-v8a` Release `76e27573...`）并同步 `entry/vendor/core-harmony`、`scripts/core-dependency.json` 与 Android/iOS pin 至 `87d11558`。 |
+| **`PR-1a-1`（`LocalRecoveryGateway` 逻辑写世代校验）** | **已合入主收敛分支 (`fafd9dd85`)** | `ReaderRuntimeOwner.observeLiveDatabaseProof()` 已切换为直接调用 Core NAPI `observeLiveDatabaseProofAsync`，淘汰隔离分支中的文件头/WAL 哈希方案；`portable-backup-behavior.test.ts` 新增 4 项回滚门禁测试全过（真机中断恢复 → 重启 → 回滚仍属真机验证项）。 |
+| **`PR-2a`（4A 目录与书签原地压平）** | **已合入 (`64d58e2e8` / `5a8515d8f`)** | 合并/删除 16 个 4A 微型碎片文件，`nonComponentUiFiles` 棘轮收紧 `135 → 134`、`observedMaxImportsPerFile` `69 → 67`，保留 `DEV-UI-01` 与 `DEV-UI-02`（待 VM `J2`/`J4`/`J11` 终验）。 |
+| **`PR-2c-0`（9 子端口 `ReadingHostDeps`）** | **已合入 (`652315a26` / `95a48f5b4`)** | 落地 [ReadingHostDepsAdapter.ts](file:///Users/minliny/Developer/Reader/Reader-for-HarmonyOS/entry/src/main/ets/app/ReadingHostDepsAdapter.ts)（9 子端口生产适配）与 `ReadingHostDeps` 接入；**低端实测机停用 `ReaderOrdinaryFirstPagePersistence` 首帧延迟对比测试仍待硬件测量**。 |
+| **`PR-2b` + `AppScope`（4B 声明式控制岛 + 应用作用域）** | **已合入 (`8ced97d76` / `87d93d6fd`)** | 完成 [ReadingControlOverlay.ets](file:///Users/minliny/Developer/Reader/Reader-for-HarmonyOS/entry/src/main/ets/features/reading/ui/ReadingControlOverlay.ets)（1,222L 全声明式控制岛）与 [AppScope.ts](file:///Users/minliny/Developer/Reader/Reader-for-HarmonyOS/entry/src/main/ets/app/AppScope.ts) 在 `EntryAbility` / `ReaderRuntimeOwner` 接入；**`ReaderControlLayout.ts` / `ReaderControlPanelHost.ets` / `LayoutInvariantNativeAudit.ts`（`PR-3a`）暂保留，待折叠屏真机视觉与远程 VM `J8`–`J11` 签认后删**。 |
+| **`PR-2c-1/2`（原生适配 + 排空 + 50% 控制器解耦）** | **已合入 (`dbdff46e4` / `2d77da064`)** | 落地 [ReadingNativeLayoutAdapter.ts](file:///Users/minliny/Developer/Reader/Reader-for-HarmonyOS/entry/src/main/ets/features/reading/application/ReadingNativeLayoutAdapter.ts)、[ReadingNativeTurnStageAdapter.ts](file:///Users/minliny/Developer/Reader/Reader-for-HarmonyOS/entry/src/main/ets/features/reading/application/ReadingNativeTurnStageAdapter.ts)、[ReadingProgressJournalDrain.ts](file:///Users/minliny/Developer/Reader/Reader-for-HarmonyOS/entry/src/main/ets/features/reading/application/ReadingProgressJournalDrain.ts)（三态等价排空）；**`readingCtxControllersCalls` 真实削减 `638 → 314`（-50.8%）并锁入棘轮**；旧 7 控制器与 `ReadingEntryLifecycle`/`ReadingSessionGateway` 整批切换删除仍待低端机首帧基准 + VM `J1`–`J13` / 保数据实测后落地。 |
+| **`PR-3c`（`ADR-C = B` `BookshelfViewModeStore`）** | **已合入 (`4f6a07c9d`)** | [BookshelfViewModePreferences.ts](file:///Users/minliny/Developer/Reader/Reader-for-HarmonyOS/entry/src/main/ets/app/BookshelfViewModePreferences.ts) + `BookshelfViewModeStore` 正式接管 `bookshelfViewMode` 读写与版本兼容隔离，`WebDavConfiguration.ts` 仅保留 WebDAV 同步与分块库备份（`crossFeatureEdges: 0`）。 |
+| **`PR-3d`（`rcp` 网络单栈裁决）** | **硬件门禁待测** | API 23 真机 6 类 `DEV-NET-01` 绕过条件全部取证后方可移除 `@ohos.net.http` 兜底。 |
 
 ---
 

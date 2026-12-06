@@ -3,6 +3,7 @@ import { MangaSourceSwitchPresentation } from '../../features/manga/presentation
 import { readerEntryPresentation, type ReaderRetainedPresentation } from '../../features/reading/ui/LocalReadingExperience';
 import type { ReadingCommit } from '../../features/reading/application/ReadingCommit';
 import type { ReadingPrefetchActivity } from '../../features/reading/application/ReadingPrefetchHost';
+import type { RemoteReadingFailureKind } from '../../features/reading/application/RemoteContentAdmission';
 import type { LocalReadingTocEntry } from '../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingSession } from '../../common/reading/ReadingFlowTypes';
 import { ReadingCommitPresentation } from '../../features/reading/presentation/ReadingCommitPresentation';
