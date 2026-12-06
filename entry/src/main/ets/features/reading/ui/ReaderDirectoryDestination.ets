@@ -1,7 +1,9 @@
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
-import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
+import type {
+  ReaderBookIdentity,
+  ReaderDirectoryChapterStartBookmarkRequest,
+} from '../presentation/ReaderBookmarkProjection';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { ReaderFullDirectory } from './ReaderFullDirectory';

@@ -18,7 +18,8 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
   readerBookmarkPageStatus,
-} from '../presentation/ReaderPageBookmarkModel';
+  type ReaderBookmarkAnchorRequest,
+} from '../presentation/ReaderBookmarkProjection';
 import {
   ReaderMaterializedChapterContext,
   ReaderRetainedPresentation,
@@ -31,7 +32,6 @@ import {
   readingEntryHandoff,
   retainConfirmedReadingPage,
 } from '../presentation/ReaderRetainedPresentationHost';
-import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
 import type { ReaderTtsFollowLease } from '../presentation/ReaderReadingFollowTypes';
 import { readingChapterWindowOrder, type ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import { validateContentMetricsAgainstToc, LocalReadingContentMetricIndex } from '../application/LocalReadingWholeBookProgress';

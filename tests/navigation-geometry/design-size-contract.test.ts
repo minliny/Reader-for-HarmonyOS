@@ -9,7 +9,7 @@ import {
   DIRECTORY_SHEET_TOOL_SIZE,
   DIRECTORY_SHEET_TOOLBAR_CHROME_Y,
   readerDirectorySheetToolbarBudget, resolveReaderDirectoryNavigationRowMetrics,
-} from '../../entry/src/main/ets/features/reading/presentation/ReaderFullDirectoryBudget.ts';
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryProjection.ts';
 import {
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT, ReaderControlGeometry,

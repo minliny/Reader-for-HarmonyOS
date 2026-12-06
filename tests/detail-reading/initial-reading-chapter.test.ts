@@ -34,7 +34,7 @@ import {
 } from '../../entry/src/main/ets/common/LocalBookImportContracts.ts';
 import { readingFailureHint } from '../../entry/src/main/ets/features/reading/presentation/ReadingFailurePresentation.ts';
 import { createRequestedRemoteReadingPositionContext } from '../../entry/src/main/ets/common/reading/RemoteReadingPositionMigration.ts';
-import { ReaderBookmarkAnchorRequest } from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkAnchorRequest.ts';
+import { ReaderBookmarkAnchorRequest } from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
 
 const missing: LocalReadingProgressState = { kind: 'missing' };
 const toc: LocalReadingToc = { bookId: 'book', entries: [{ index: 5, title: 'Chapter', downloadState: 'cached' }] };

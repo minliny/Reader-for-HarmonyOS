@@ -24,7 +24,7 @@ import {
 } from './ReaderLayoutGeometry';
 import { ReaderPageChrome } from './ReaderPageChrome';
 import { ReaderBookmarkRibbonFrame, readerBookmarkRibbonRest, type ReaderPageBookmarkMode,
-  type ReaderPageBookmarkSnapshot } from '../presentation/ReaderPageBookmarkModel';
+  type ReaderPageBookmarkSnapshot } from '../presentation/ReaderBookmarkProjection';
 import { ReaderPageBookmarkRibbon } from './ReaderPageBookmarkRibbon';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
 import { ReaderFacingChapterColumn } from './ReaderFacingChapter';

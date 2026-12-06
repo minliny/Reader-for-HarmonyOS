@@ -48,8 +48,12 @@ import { ReadingInteractiveChapterPreparation } from '../application/ReadingInte
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
 import type { ReadingRecordGateway } from '../application/ReadingRecordGateway';
 import type { RemoteReadingFailureKind } from '../application/RemoteContentAdmission';
-import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkAnchorRequest';
-import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
+import type {
+  ReaderBookIdentity,
+  ReaderBookmarkAnchorRequest,
+  ReaderDirectoryChapterStartBookmarkRequest,
+  ReaderPageBookmarkToggleRequest,
+} from '../presentation/ReaderBookmarkProjection';
 import { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
 import {
   ReaderControlReplacePanel,
@@ -61,10 +65,6 @@ import type {
 } from '../presentation/ReaderPagePresentationModels';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
-import type {
-  ReaderDirectoryChapterStartBookmarkRequest,
-  ReaderPageBookmarkToggleRequest,
-} from '../presentation/ReaderDirectoryMarkerState';
 import {
   EMPTY_READING_DIRECTORY_RECOVERY,
   type ReadingDirectoryRecovery,

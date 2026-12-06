@@ -5,7 +5,7 @@ import {
   READER_BOOKMARK_RIBBON_LATCH_ADD_SCALE,
   READER_BOOKMARK_RIBBON_LATCH_REMOVE_SCALE,
   READER_BOOKMARK_RIBBON_WIDTH,
-} from '../presentation/ReaderPageBookmarkModel';
+} from '../presentation/ReaderBookmarkProjection';
 
 @Component
 export struct ReaderPageBookmarkGlyph {

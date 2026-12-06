@@ -22,7 +22,7 @@ import {
   type ReaderDynamicHighlightRect,
 } from './ReadingSurface';
 import { ReaderPageChromeSnapshot, type ReaderFacingChapter } from '../presentation/ReaderPageChromeModel';
-import type { ReaderBookmarkRibbonFrame, ReaderPageBookmarkMode, ReaderPageBookmarkSnapshot } from '../presentation/ReaderPageBookmarkModel';
+import type { ReaderBookmarkRibbonFrame, ReaderPageBookmarkMode, ReaderPageBookmarkSnapshot } from '../presentation/ReaderBookmarkProjection';
 import type { BookTurnTexturePage } from './BookTurnTextureCapture';
 
 // A cover page casts contact occlusion onto the newly revealed paper directly

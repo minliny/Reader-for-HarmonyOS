@@ -14,7 +14,7 @@ import {
   readerBookmarkPageStatus,
   readerBookmarkRibbonPull,
   readerBookmarkRibbonRest,
-} from '../../entry/src/main/ets/features/reading/presentation/ReaderPageBookmarkModel.ts';
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
 
 test('resting spine bookmark ribbon geometry exposes 28vp when bookmarked and hides cleanly otherwise', () => {
   assert.equal(READER_BOOKMARK_RIBBON_WIDTH, 18);

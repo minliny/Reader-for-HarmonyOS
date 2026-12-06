@@ -8,7 +8,7 @@ import {
   readerBookmarkWellHeight,
   readerBookmarkWellOpacity,
   readerBookmarkWellTint,
-} from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkWellPaint.ts';
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
 
 test('bookmark well tint matches day and night reading schemes', () => {
   assert.equal(readerBookmarkWellTint(true), READER_BOOKMARK_WELL_TINT_DAY);

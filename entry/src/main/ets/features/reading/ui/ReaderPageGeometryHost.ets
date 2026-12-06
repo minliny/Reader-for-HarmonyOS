@@ -9,7 +9,7 @@ import type { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderW
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import type { ReaderSettingsSnapshot, ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
 import { READER_BOOKMARK_RIBBON_REST_EXPOSED_VP, READER_BOOKMARK_RIBBON_WIDTH }
-  from '../presentation/ReaderPageBookmarkModel';
+  from '../presentation/ReaderBookmarkProjection';
 import {
   ReaderPageChromeMeasurements,
   READER_PAGE_CHROME_BATTERY_GAP,

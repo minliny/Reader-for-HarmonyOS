@@ -31,10 +31,9 @@ import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../applicatio
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
 import { createReaderTtsState, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReaderBookIdentity } from '../presentation/ReaderBookmarkProjection';
+import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
 import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
 import type { ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
-import type { ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderDirectoryMarkerState';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import {
   formatReaderAutoPageFullTimerSummary,

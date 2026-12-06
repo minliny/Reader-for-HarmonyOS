@@ -1,7 +1,11 @@
 import { EMPTY_READING_DIRECTORY_RECOVERY } from '../presentation/ReadingDirectoryRecovery';
-import { readerDirectoryActions, type ReaderDirectoryActions } from '../presentation/ReaderDirectoryActions';
 import type { ReaderDirectoryOperations } from '../presentation/ReaderDirectoryOperations';
-import { ReadingEntryPresentation, type ReadingDirectoryNavigationPorts } from '../presentation/ReadingEntryPresentation';
+import {
+  ReadingEntryPresentation,
+  readerDirectoryActions,
+  type ReaderDirectoryActions,
+  type ReadingDirectoryNavigationPorts,
+} from '../presentation/ReadingEntryPresentation';
 import { ReaderDirectoryDestination } from './ReaderDirectoryDestination';
 
 @Component

@@ -2,7 +2,7 @@ import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
-import type { ReaderDirectoryChapterStartBookmarkRequest, ReaderPageBookmarkToggleRequest } from './ReaderDirectoryMarkerState';
+import type { ReaderDirectoryChapterStartBookmarkRequest, ReaderPageBookmarkToggleRequest } from './ReaderBookmarkProjection';
 import { ReaderDirectoryHost, type ReaderDirectoryBinding, type ReaderDirectoryOperation } from '../application/ReaderDirectoryHost';
 import { ReadingOfflineHost, type ReadingOfflineBinding, type ReadingOfflineOperation } from '../application/ReadingOfflineHost';
 import { BookmarkOperationIntentStore, CacheClearOperationIntentStore } from '../application/ReadingOperationIntents';

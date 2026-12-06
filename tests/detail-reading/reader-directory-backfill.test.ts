@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ReaderDirectoryBackfill, ReaderDirectoryLocalPreparation } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryBackfill.ts';
-import { readerDirectoryNoteMissingNavigation } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts';
+import {
+  ReaderDirectoryBackfill,
+  ReaderDirectoryLocalPreparation,
+  readerDirectoryNoteMissingNavigation,
+} from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryNavigation.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
 
 test('a missing navigation reported before the first frame shares the armed backfill response', async () => {

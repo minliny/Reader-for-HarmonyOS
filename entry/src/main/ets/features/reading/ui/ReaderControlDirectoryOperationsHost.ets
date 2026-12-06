@@ -1,4 +1,3 @@
-import { readerBookmarkMatchesChapter } from '../presentation/ReaderPageBookmarkModel';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -17,8 +16,13 @@ import type { RemoteReadingPositionContext, RemoteReadingPositionScope } from '.
 import { remoteReadingFailureKindOf } from '../application/RemoteContentAdmission';
 import type { ReaderControlSelectionCommit, ReaderControlSelectionDisplayAnchor, ReaderControlSelectionOwner,
   ReaderControlSelectionStoredProgress, ReaderControlSelectionTicket } from '../application/ReaderControlSelectionTransaction';
-import { projectReaderChapterBookmarkExcerpts, ReaderControlBookmarkRead, readerBookmarkReadFailureSuperseded,
-  type ReaderControlBookmarkReadIntent } from '../presentation/ReaderBookmarkProjection';
+import {
+  projectReaderChapterBookmarkExcerpts,
+  readerBookmarkMatchesChapter,
+  ReaderControlBookmarkRead,
+  readerBookmarkReadFailureSuperseded,
+  type ReaderControlBookmarkReadIntent,
+} from '../presentation/ReaderBookmarkProjection';
 import { ReaderChapterSelectionOwner, ReaderDeferredChapterSelection, type ReaderChapterSelectionDispatch,
   type ReaderChapterSelectionPresentation, type ReaderChapterSelectionScope } from '../presentation/ReaderChapterSelectionOwner';
 import {
