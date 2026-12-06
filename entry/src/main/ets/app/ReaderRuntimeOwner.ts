@@ -11,10 +11,12 @@ export { BookRequestNotDispatchedError as ReaderCoreNotDispatchedError } from '.
 import common from '@ohos.app.ability.common';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
+  observeLiveDatabaseProofAsync,
   readLibraryBackupIdentityAsync,
   type JsonObject,
   type ReaderCoreResultEvent,
   type ReaderCoreRuntime,
+  type ReaderLiveDatabaseProof,
   type RequestOptions,
 } from '@reader/core-harmony';
 import {
@@ -77,6 +79,7 @@ import {
 import type { ReadingHostDeps } from '../features/reading/application/ReadingHostDeps';
 import { createProductionReadingHostDeps } from './ReadingHostDepsAdapter';
 
+export type { ReaderLiveDatabaseProof } from '@reader/core-harmony';
 export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
 
 type RuntimeState = 'new' | 'starting' | 'ready' | 'closing' | 'closed';
@@ -831,6 +834,13 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     const directory = this.fixtures.dataDirectory(filesDir);
     if (directory === undefined) throw new Error('Reader library identity directory unavailable');
     return readLibraryBackupIdentityAsync(directory, (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready');
+  }
+
+  async observeLiveDatabaseProof(): Promise<ReaderLiveDatabaseProof | undefined> {
+    const filesDir = this.host.getContext().filesDir;
+    const directory = this.fixtures.dataDirectory(filesDir);
+    if (directory === undefined) return undefined;
+    return observeLiveDatabaseProofAsync(directory, (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready');
   }
 
   getAppearanceStore(): ReaderAppearanceStore {

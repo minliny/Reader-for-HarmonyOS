@@ -6,12 +6,15 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 const filesystemPort = `
-  import { access, mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+  import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, unlink } from 'node:fs/promises';
   export default {
+    OpenMode: { READ_ONLY: 0 },
     access: p => access(p).then(() => true, e => e.code === 'ENOENT' ? false : Promise.reject(e)),
     stat, readText: p => readFile(p, 'utf8'), listFile: readdir,
     mkdtemp: p => mkdtemp(p.replace(/X+$/, '')),
     mkdir: (p, recursive) => mkdir(p, { recursive }),
+    unlink,
+    fsync: async () => {},
     rmdir: p => rm(p, { recursive: true }),
   };
 `;
@@ -30,7 +33,8 @@ const hooks = registerHooks({
         export const detectRecoveryFileFormat = unused, openPlainRecoveryFile = unused, openRecoveryFile = unused,
           recoveryCopyBytes = unused, recoveryDigest = unused, recoveryHashFile = unused, recoveryOutput = unused,
           recoveryRead = unused, recoveryReserve = unused, recoveryText = unused, recoveryVisitFile = unused,
-          recoveryWithFile = unused, sealPlainRecoveryFile = unused, sealRecoveryFile = unused, selectRecoveryDocument = unused;`;
+          sealPlainRecoveryFile = unused, sealRecoveryFile = unused, selectRecoveryDocument = unused;
+        export const recoveryWithFile = async (_path, _mode, action) => action({ fd: 0 });`;
     } else if (specifier === '@kit.PerformanceAnalysisKit') {
       source = 'export const hilog = { warn() {} };';
     } else if (specifier.endsWith('/ReaderRuntimeOwner')) {
@@ -85,6 +89,148 @@ test('a cold plaintext rollback rechecks user admission before any physical rest
     // Encrypted physical rollback must attempt passphrase verification via openPending (not skip to rollback).
     assert.deepEqual(await gateway.rollbackPackage('secret', cancelledAtAdmission), { state: 'interrupted' });
     assert.equal(admissions, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const SAMPLE_PROOF = {
+  schemaVersion: 1 as const,
+  databaseIdentity: '1'.repeat(64),
+  libraryId: '2'.repeat(32),
+  writerInstanceId: '3'.repeat(64),
+  writeGeneration: `42:${'4'.repeat(64)}`,
+};
+
+function samplePhysicalJournal(withProof: boolean) {
+  return {
+    schemaVersion: 1,
+    operationId: 'quarantined-v1-11111111-2222-3333-4444-555555555555',
+    packageSha256: 'a'.repeat(64),
+    bundleSha256: 'b'.repeat(64),
+    rollbackKind: 'physical',
+    rollbackId: 'c'.repeat(32),
+    rollbackSha256: 'd'.repeat(64),
+    rollbackRequested: true,
+    unprotected: true,
+    ...(withProof ? { rollbackLiveDb: SAMPLE_PROOF } : {}),
+  };
+}
+
+test('physical rollback fails closed without dispatching restore when legacy journal lacks live-DB proof', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-recovery-legacy-'));
+  const directory = join(root, 'reader-local-recovery');
+  await mkdir(directory);
+  const file = join(directory, 'restore.json');
+  const raw = JSON.stringify(samplePhysicalJournal(false));
+  let restoreDispatches = 0;
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: root }),
+    observeLiveDatabaseProof: async () => SAMPLE_PROOF,
+    async request(method: string) {
+      if (method === 'runtime.storage.backup.restore') restoreDispatches += 1;
+      assert.fail(`Legacy physical rollback without live-DB proof must not call ${method}`);
+    },
+  };
+  try {
+    await writeFile(file, raw);
+    const gateway = new LocalRecoveryGateway(runtime as never);
+    assert.deepEqual(await gateway.rollbackPackage(''), { state: 'interrupted' });
+    assert.equal(restoreDispatches, 0);
+    assert.equal(await readFile(file, 'utf8'), raw);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('physical rollback rejects live-DB writeGeneration drift and preserves restore journal', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-recovery-drift-'));
+  const directory = join(root, 'reader-local-recovery');
+  await mkdir(directory);
+  const file = join(directory, 'restore.json');
+  const journal = samplePhysicalJournal(true);
+  const raw = JSON.stringify(journal);
+  let restoreDispatches = 0;
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: root }),
+    observeLiveDatabaseProof: async () => ({
+      ...SAMPLE_PROOF,
+      writeGeneration: `43:${'5'.repeat(64)}`,
+    }),
+    async request(method: string) {
+      if (method === 'runtime.storage.backup.restore') restoreDispatches += 1;
+      assert.fail(`Drifted live DB must prevent ${method}`);
+    },
+  };
+  try {
+    await writeFile(file, raw);
+    const gateway = new LocalRecoveryGateway(runtime as never);
+    assert.deepEqual(await gateway.rollbackPackage(''), { state: 'interrupted' });
+    assert.equal(restoreDispatches, 0);
+    assert.equal(await readFile(file, 'utf8'), raw);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('physical rollback rejects committed parent status even when live-DB proof matches', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-recovery-committed-'));
+  const directory = join(root, 'reader-local-recovery');
+  await mkdir(directory);
+  const file = join(directory, 'restore.json');
+  const journal = samplePhysicalJournal(true);
+  const raw = JSON.stringify(journal);
+  let restoreDispatches = 0;
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: root }),
+    observeLiveDatabaseProof: async () => SAMPLE_PROOF,
+    async request(method: string) {
+      if (method === 'library.package.restore.status') {
+        return { data: { operationId: journal.operationId, packageSha256: journal.packageSha256, status: 'committedCurrent' } };
+      }
+      if (method === 'runtime.storage.backup.restore') restoreDispatches += 1;
+      assert.fail(`Committed restore metadata must block ${method}`);
+    },
+  };
+  try {
+    await writeFile(file, raw);
+    const gateway = new LocalRecoveryGateway(runtime as never);
+    assert.deepEqual(await gateway.rollbackPackage(''), { state: 'interrupted' });
+    assert.equal(restoreDispatches, 0);
+    assert.equal(await readFile(file, 'utf8'), raw);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('physical rollback succeeds when live-DB proof matches and parent status is missing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-recovery-ok-'));
+  const directory = join(root, 'reader-local-recovery');
+  await mkdir(directory);
+  const file = join(directory, 'restore.json');
+  const journal = samplePhysicalJournal(true);
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: root }),
+    observeLiveDatabaseProof: async () => SAMPLE_PROOF,
+    async request(method: string, params: Record<string, unknown>) {
+      calls.push({ method, params });
+      if (method === 'library.package.restore.status') {
+        return { data: { operationId: journal.operationId, packageSha256: journal.packageSha256, status: 'missing' } };
+      }
+      if (method === 'runtime.storage.backup.restore') {
+        return { data: { restored: true, backupId: journal.rollbackId, sha256: journal.rollbackSha256 } };
+      }
+      throw new Error(`Unexpected method ${method}`);
+    },
+  };
+  try {
+    await writeFile(file, JSON.stringify(journal));
+    const gateway = new LocalRecoveryGateway(runtime as never);
+    assert.deepEqual(await gateway.rollbackPackage(''), { state: 'rolledBack' });
+    assert.deepEqual(calls.map(c => c.method), ['library.package.restore.status', 'runtime.storage.backup.restore']);
+    assert.deepEqual(calls[1].params, { backupId: journal.rollbackId, expectedSha256: journal.rollbackSha256 });
+    assert.equal(await gateway.pendingRecovery(), undefined);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

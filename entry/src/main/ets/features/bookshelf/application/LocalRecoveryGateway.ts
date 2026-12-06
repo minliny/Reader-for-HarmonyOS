@@ -3,7 +3,7 @@ import fileUri from '@ohos.file.fileuri';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { JsonObject } from '@reader/core-harmony';
-import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { ReaderRuntimeOwner, type ReaderLiveDatabaseProof } from '../../../app/ReaderRuntimeOwner';
 import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { isReaderLocalBookFileName } from '../../../app/ReaderLocalBookFormatAdmission';
@@ -74,12 +74,16 @@ interface Archive extends MetadataBytes, MetadataIdentity { rows: Row[]; }
 interface BundleIdentity { bundleSha256: string; packageSha256?: string; }
 interface Preview extends BundleIdentity { packageSha256: string; }
 
+export type LocalRecoveryLiveDatabaseProof = ReaderLiveDatabaseProof;
+export type LocalRecoveryLiveDatabaseObserver = () => Promise<LocalRecoveryLiveDatabaseProof | undefined>;
+
 interface Journal extends Preview {
   schemaVersion: number;
   operationId: string;
   rollbackKind: 'physical' | 'portable';
   rollbackId?: string;
   rollbackSha256: string;
+  rollbackLiveDb?: LocalRecoveryLiveDatabaseProof;
   rollbackRequested?: boolean;
   origin?: 'system';
   unprotected?: true;
@@ -95,6 +99,7 @@ const MAX_ORIGINAL_BYTES = 64 * 1024 * 1024;
 const MAX_ORIGINALS = 10000;
 const HASH = /^[a-f0-9]{64}$/;
 const LIBRARY_ID = /^[a-f0-9]{32}$/;
+const WRITE_GENERATION = /^[0-9]{1,20}:[a-f0-9]{64}$/;
 const TIMEOUT = 120000;
 const LOG_DOMAIN = 0x5244;
 
@@ -121,10 +126,13 @@ export class LocalRecoveryGateway {
   private candidateSha256: string | undefined;
   private readonly runtime: ReaderRuntimeOwner | undefined;
   private readonly exportPort: LocalRecoveryExportPort | undefined;
+  private readonly liveDatabaseObserver: LocalRecoveryLiveDatabaseObserver | undefined;
   private readonly directory: string;
 
-  constructor(runtime?: ReaderRuntimeOwner, exportPort?: LocalRecoveryExportPort) {
+  constructor(runtime?: ReaderRuntimeOwner, exportPort?: LocalRecoveryExportPort,
+    liveDatabaseObserver?: LocalRecoveryLiveDatabaseObserver) {
     this.exportPort = exportPort;
+    this.liveDatabaseObserver = liveDatabaseObserver;
     this.runtime = exportPort === undefined ? runtime ?? ReaderRuntimeOwner.current() : undefined;
     const directory = exportPort?.filesDir ?? readerHostFilesDirectory(this.requireRuntime().getUIAbilityContext().filesDir);
     this.directory = `${directory}/reader-local-recovery`;
@@ -409,10 +417,16 @@ export class LocalRecoveryGateway {
         return this.rollback(work, journal, passphrase, admit);
       }
       if (rollback) {
+        if (journal.rollbackKind === 'physical' && !(await this.canAuthorizePhysicalRollback(journal))) {
+          return { state: 'interrupted' };
+        }
         // Authenticate before publishing the user's compensating choice.
         const portable = journal.rollbackKind === 'portable' ? await this.loadPortableRollback(journal, passphrase) : undefined;
         if (portable === undefined) await this.openPending(work, passphrase, journal);
         await admit?.();
+        if (journal.rollbackKind === 'physical' && !(await this.canAuthorizePhysicalRollback(journal))) {
+          return { state: 'interrupted' };
+        }
         journal.rollbackRequested = true;
         await this.saveJournal(journal);
         return this.rollback(work, journal, passphrase, admit, portable);
@@ -432,6 +446,9 @@ export class LocalRecoveryGateway {
     portable?: Archive): Promise<LocalRecoveryOutcome> {
     if (journal.rollbackKind === 'physical') {
       await admit?.();
+      if (!(await this.canAuthorizePhysicalRollback(journal))) {
+        return { state: 'interrupted' };
+      }
       const receipt = await this.request('runtime.storage.backup.restore', {
         backupId: journal.rollbackId, expectedSha256: journal.rollbackSha256,
       });
@@ -516,12 +533,16 @@ export class LocalRecoveryGateway {
     if (typeof physical !== 'boolean') throw new Error('Core rollback capabilities are unavailable');
     let rollbackId: string | undefined;
     let rollbackSha256: string;
+    let rollbackLiveDb: LocalRecoveryLiveDatabaseProof | undefined;
     if (physical) {
       const reply = await this.request('runtime.storage.backup.create', {});
       if (typeof reply['backupId'] !== 'string' || !LIBRARY_ID.test(reply['backupId']) ||
         typeof reply['sha256'] !== 'string' || !HASH.test(reply['sha256'])) throw new Error('Core physical rollback point is unconfirmed');
+      const liveDb = await this.observeLiveDatabaseProof();
+      if (!this.validLiveDatabaseProof(liveDb)) throw new Error('Core physical rollback live database proof is unavailable');
       rollbackId = reply['backupId'];
       rollbackSha256 = reply['sha256'];
+      rollbackLiveDb = liveDb;
     } else {
       const snapshot = await this.captureForExport(resolveCoreRecoveryPassphrase(passphrase));
       rollbackSha256 = snapshot.packageSha256;
@@ -529,7 +550,7 @@ export class LocalRecoveryGateway {
       if (await recoveryHashFile(this.rollbackPath()) !== rollbackSha256) throw new Error('Core rollback snapshot is unconfirmed');
     }
     const journal: Journal = { schemaVersion: 1, operationId, packageSha256, bundleSha256,
-      rollbackKind: physical ? 'physical' : 'portable', rollbackId, rollbackSha256 };
+      rollbackKind: physical ? 'physical' : 'portable', rollbackId, rollbackSha256, rollbackLiveDb };
     if (passphrase.length === 0) journal.unprotected = true;
     return journal;
   }
@@ -766,7 +787,7 @@ export class LocalRecoveryGateway {
       return undefined;
     }
     const path = this.journalPath();
-    if ((await fileIo.stat(path)).size <= 2048) {
+    if ((await fileIo.stat(path)).size <= 4096) {
       const raw = await fileIo.readText(path);
       try {
         const journal = JSON.parse(raw) as Journal;
@@ -788,8 +809,45 @@ export class LocalRecoveryGateway {
         journal.operationId === systemRecoveryOperationId(journal.bundleSha256)) &&
       (journal.rollbackRequested === undefined || journal.rollbackRequested === true) &&
       (journal.unprotected === undefined || journal.unprotected === true) &&
+      (journal.rollbackLiveDb === undefined || this.validLiveDatabaseProof(journal.rollbackLiveDb)) &&
       (journal.rollbackKind === 'portable' || journal.rollbackKind === 'physical' &&
         typeof journal.rollbackId === 'string' && LIBRARY_ID.test(journal.rollbackId));
+  }
+
+  private async observeLiveDatabaseProof(): Promise<LocalRecoveryLiveDatabaseProof | undefined> {
+    if (this.liveDatabaseObserver !== undefined) return this.liveDatabaseObserver();
+    const observer = this.requireRuntime().observeLiveDatabaseProof;
+    if (typeof observer !== 'function') return undefined;
+    return this.requireRuntime().observeLiveDatabaseProof();
+  }
+
+  private validLiveDatabaseProof(proof: unknown): proof is LocalRecoveryLiveDatabaseProof {
+    if (typeof proof !== 'object' || proof === null || Array.isArray(proof)) return false;
+    const candidate = proof as LocalRecoveryLiveDatabaseProof;
+    return candidate.schemaVersion === 1 &&
+      typeof candidate.databaseIdentity === 'string' && HASH.test(candidate.databaseIdentity) &&
+      typeof candidate.libraryId === 'string' && LIBRARY_ID.test(candidate.libraryId) &&
+      typeof candidate.writerInstanceId === 'string' && HASH.test(candidate.writerInstanceId) &&
+      typeof candidate.writeGeneration === 'string' && WRITE_GENERATION.test(candidate.writeGeneration);
+  }
+
+  private sameLiveDatabaseProof(left: LocalRecoveryLiveDatabaseProof, right: LocalRecoveryLiveDatabaseProof): boolean {
+    return left.schemaVersion === right.schemaVersion &&
+      left.databaseIdentity === right.databaseIdentity &&
+      left.libraryId === right.libraryId &&
+      left.writerInstanceId === right.writerInstanceId &&
+      left.writeGeneration === right.writeGeneration;
+  }
+
+  private async canAuthorizePhysicalRollback(journal: Journal): Promise<boolean> {
+    if (journal.rollbackKind !== 'physical') return true;
+    if (!this.validLiveDatabaseProof(journal.rollbackLiveDb)) return false;
+    const currentProof = await this.observeLiveDatabaseProof();
+    if (currentProof === undefined || !this.sameLiveDatabaseProof(journal.rollbackLiveDb, currentProof)) {
+      return false;
+    }
+    const status = await this.parentStatus(journal.operationId, journal.packageSha256);
+    return status === 'missing';
   }
 
   private async syncDirectory(): Promise<void> {
