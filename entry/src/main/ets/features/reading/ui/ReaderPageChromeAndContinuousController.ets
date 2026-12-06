@@ -92,7 +92,7 @@ export class ReaderPageChromeAndContinuousController {
   // ---- Stage mode & chrome queries ----
 
   renderStageKind(_publishedRevision?: number): ReaderRenderStageKind {
-    const settings = this.ctx.controllers.viewportAndPrefs.settingsSnapshot();
+    const settings = this.ctx.renderState.chrome.readerSettingsSnapshot;
     return readerRenderStageKind(settings.navigationMode, this.hasContinuousRenderContent());
   }
 
@@ -117,12 +117,12 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   controlProgress(): number {
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const chapter = this.ctx.renderState.published.currentChapter;
     if (chapter === undefined) return READER_CONTROL_PROGRESS_MIN;
     const scalar = this.continuousActive()
       ? this.continuousVisibleScalarValue
-      : this.ctx.controllers.pagination.visiblePageStartScalar();
-    const map = this.ctx.controllers.pagination.currentMaterializedContext()?.layoutMap;
+      : (this.ctx.renderState.published.currentPage?.startScalar ?? 0);
+    const map = this.ctx.renderState.published.materializedContext()?.layoutMap;
     const total = Math.max(1, map?.scalarCount() ?? 1);
     const ratio = this.progressAt(chapter.chapterIndex, scalar, total);
     return Math.max(READER_CONTROL_PROGRESS_MIN, Math.min(READER_CONTROL_PROGRESS_MAX, Math.round(ratio * 1000) / 10));
@@ -132,7 +132,7 @@ export class ReaderPageChromeAndContinuousController {
 
   startClock(): void {
     this.stopClock();
-    this.activeClockLifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    this.activeClockLifecycle = this.ctx.renderState.published.lifecycleGeneration;
     this.refreshClock(this.activeClockLifecycle);
     this.armClock(this.activeClockLifecycle);
   }
@@ -150,13 +150,13 @@ export class ReaderPageChromeAndContinuousController {
 
   private armClock(lifecycle: number): void {
     this.clearClockTimer();
-    if (!this.ctx.controllers.chapterSession.mounted()) return;
+    if (!this.ctx.renderState.published.mounted) return;
     const now = new Date();
     const delayMs = Math.max(1000, (60 - now.getSeconds()) * 1000 - now.getMilliseconds());
     this.clockTimer = setTimeout((): void => {
       this.clockTimer = -1;
-      if (!this.ctx.controllers.chapterSession.mounted() ||
-        lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration()) {
+      if (!this.ctx.renderState.published.mounted ||
+        lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
         return;
       }
       this.refreshClock(lifecycle);
@@ -165,8 +165,8 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   private refreshClock(lifecycle: number): void {
-    if (!this.ctx.controllers.chapterSession.mounted() ||
-      lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration()) {
+    if (!this.ctx.renderState.published.mounted ||
+      lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
       return;
     }
     this.admitClock(formatReaderPageClock(Date.now()), readBatteryPercentSafe());
@@ -183,7 +183,7 @@ export class ReaderPageChromeAndContinuousController {
     // Always publish both clock text and battery percent together so battery HUD never stalls.
     this.ctx.renderState.chrome.pageChromeClockText = text;
     this.ctx.renderState.chrome.pageChromeBatteryPercent = normalizedBattery;
-    if (this.ctx.controllers.chapterSession.ready()) {
+    if (this.ctx.renderState.published.ready) {
       this.ctx.controllers.pageTurn.advanceRenderRevision();
     }
   }
@@ -250,9 +250,9 @@ export class ReaderPageChromeAndContinuousController {
     if (this.continuousActive() && this.continuousChrome !== undefined) {
       return this.continuousChrome;
     }
-    const page = this.ctx.controllers.pagination.currentReadingPageMaybe();
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
-    const context = this.ctx.controllers.pagination.currentMaterializedContext();
+    const page = this.ctx.renderState.published.currentPage;
+    const chapter = this.ctx.renderState.published.currentChapter;
+    const context = this.ctx.renderState.published.materializedContext();
     if (page === undefined || chapter === undefined) {
       return new ReaderPageChromeSnapshot(
         this.ctx.renderState.chrome.chapterTitle,
@@ -280,19 +280,19 @@ export class ReaderPageChromeAndContinuousController {
     _scalarCount: number,
     _progressText?: string,
   ): ReaderPageChromeSnapshot {
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const chapter = this.ctx.renderState.published.currentChapter;
     if (chapter === undefined) return this.currentBodyChrome();
     return this.pageChromeSnapshotFor(
       chapter.chapterIndex,
       chapter.chapterTitle,
       scalar,
       scalar,
-      this.ctx.controllers.pagination.currentMaterializedContext()?.layoutMap,
+      this.ctx.renderState.published.materializedContext()?.layoutMap,
     );
   }
 
   currentFacing(_renderRevision: number): ReaderFacingChapter | undefined {
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const chapter = this.ctx.renderState.published.currentChapter;
     if (chapter === undefined) return undefined;
     const nextIndex = this.ctx.shared.chapterWindow.adjacentChapterIndex(chapter.chapterIndex, 1);
     if (nextIndex === undefined) return undefined;
@@ -309,7 +309,7 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   private paginationKey(chapterIndex: number, contentVersion: string | undefined): ReadingPaginationKey | undefined {
-    const layout = this.ctx.controllers.viewportAndPrefs.layoutSnapshot();
+    const layout = this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
     if (contentVersion === undefined || contentVersion.length === 0) return this.ctx.controllers.pagination.existingChapterKey(chapterIndex);
     return this.ctx.controllers.pagination.chapterKey(chapterIndex, contentVersion, layout);
   }
@@ -373,7 +373,7 @@ export class ReaderPageChromeAndContinuousController {
 
   shouldShowChapterLoading(): boolean {
     if (this.ctx.renderState.session.loadingChapterIndex === undefined) return false;
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const selection = this.ctx.route.chapterSelectionToken();
     const lease = this.chapterPresentationGate.current(lifecycle, selection);
     if (lease === undefined) return this.ctx.renderState.session.phase === 'loading';
@@ -407,7 +407,7 @@ export class ReaderPageChromeAndContinuousController {
   // ---- Continuous Reading Surface ----
 
   continuousRenderFrame(): ReaderContinuousRenderFrame {
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const chapter = this.ctx.renderState.published.currentChapter;
     return {
       chapterIdentity: this.continuousProjection.chapterIdentity,
       chapterIndex: chapter?.chapterIndex ?? this.continuousProjection.chapterIndex,
@@ -423,8 +423,8 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   rebuildContinuousFragments(preserveExisting: boolean = false, initialScalar?: number): void {
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
-    const context = this.ctx.controllers.pagination.currentMaterializedContext();
+    const chapter = this.ctx.renderState.published.currentChapter;
+    const context = this.ctx.renderState.published.materializedContext();
     if (chapter === undefined || context === undefined) return;
     const viewport = this.ctx.controllers.viewportAndPrefs;
     const layout = viewport.layoutSnapshot();
@@ -476,6 +476,7 @@ export class ReaderPageChromeAndContinuousController {
     this.continuousVisibleScalarValue = targetScalar;
     this.continuousProgressRevision += 1;
     this.continuousProjection.commit(chapter, fragments, targetScalar, (): string => layoutSignature);
+    this.ctx.renderState.published.continuousRenderContent = this.continuousProjection.fragments.length > 0;
     if (initialScalar !== undefined) {
       const anchor = this.continuousProjection.anchor(targetScalar);
       this.continuousInitialFragmentIndex = anchor.index;
@@ -520,7 +521,7 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   refreshContinuousImageFragment(image: ReadingSessionImage): boolean {
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const chapter = this.ctx.renderState.published.currentChapter;
     const viewport = this.ctx.controllers.viewportAndPrefs;
     const lineHeight = readerAppearanceLineHeight(viewport.appearanceSnapshot());
     const heightLimit = Math.max(lineHeight, viewport.layoutSnapshot().bodyHeight(false));
@@ -546,9 +547,9 @@ export class ReaderPageChromeAndContinuousController {
     this.continuousProjection.resolveVisibleImages(start, end, (scalar: number): void => {
       this.ctx.controllers.pagination.resolveContinuousImage(scalar);
     });
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const chapter = this.ctx.renderState.published.currentChapter;
     if (chapter !== undefined) {
-      const count = Math.max(1, this.ctx.controllers.pagination.currentMaterializedContext()?.layoutMap.scalarCount() ?? 1);
+      const count = Math.max(1, this.ctx.renderState.published.materializedContext()?.layoutMap.scalarCount() ?? 1);
       const progress = this.progressAt(chapter.chapterIndex, range.scalar, count);
       this.ctx.renderState.chrome.continuousChromeProgressText = formatReaderPageProgress(progress * 100);
       this.continuousChrome = this.continuousSnapshot(this.ctx.renderState.pageTurn.continuousRenderRevision, range.scalar, count);
@@ -645,7 +646,7 @@ export class ReaderPageChromeAndContinuousController {
     if (!this.continuousActive() || this.continuousBoundaryTurnPending) return;
     if (drag && !this.continuousUserInteractionActive) return;
     if (direction === 'previous' ? !this.isContinuousScrollerAtStart() : !this.isContinuousScrollerAtEnd()) return;
-    const chapter = this.ctx.controllers.pagination.currentChapterMaybe();
+    const chapter = this.ctx.renderState.published.currentChapter;
     const range = chapter?.documentRange;
     if (chapter !== undefined && range !== undefined && (direction === 'next' ? range.endScalar < range.totalScalars : range.startScalar > 0)) {
       this.continuousUserInteractionActive = false;
@@ -682,7 +683,7 @@ export class ReaderPageChromeAndContinuousController {
   stepContinuousPage(direction: ReaderPageTurnDirection, viewportFraction: number = 0.85): ReaderPageTurnOutcome {
     const scroller = this.continuousScroller;
     if (scroller === undefined) return { kind: 'busy' };
-    const height = Math.max(1, this.ctx.controllers.viewportAndPrefs.viewportHeight());
+    const height = Math.max(1, this.ctx.shared.pageGeometry.sessionViewportHeight(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()));
     const delta = height * viewportFraction * (direction === 'next' ? 1 : -1);
     try {
       this.continuousProgrammaticScroll?.();
@@ -728,7 +729,7 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   handleKeyEvent(event: KeyEvent): boolean {
-    if (!this.ctx.controllers.chapterSession.mounted()) return false;
+    if (!this.ctx.renderState.published.mounted) return false;
     if (readerHardwareKeyboardShortcut(event, {
       bodyOwnsInput: !ReaderNativeAlertWindow.isPresented(),
       inputFocused: false,
@@ -756,6 +757,7 @@ export class ReaderPageChromeAndContinuousController {
     this.continuousUserInteractionActive = false;
     this.continuousBoundaryTurnPending = false;
     this.continuousProjection.clear();
+    this.ctx.renderState.published.continuousRenderContent = false;
     this.continuousChapter = undefined;
     this.continuousSelection = -1;
     this.continuousProgressRevision += 1;

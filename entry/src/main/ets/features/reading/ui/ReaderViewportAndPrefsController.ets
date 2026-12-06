@@ -67,7 +67,7 @@ import {
   ReaderReadingLayoutSnapshot,
 } from './ReaderLayoutGeometry';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
-import { readerControlContentLocation } from './ReaderControlState';
+import { readerControlContentLocation, readerControlHostVisible } from './ReaderControlState';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReadingSessionContext } from './ReadingSessionContext';
 
@@ -113,9 +113,9 @@ export class ReaderViewportAndPrefsController {
 
   syncViewportOnMount(): void {
     this.admitInitialWindowGeometry();
-    this.beginWindowPolicyOwnership(this.ctx.controllers.chapterSession.lifecycleGeneration());
+    this.beginWindowPolicyOwnership(this.ctx.renderState.published.lifecycleGeneration);
     this.attachSystemEvents();
-    this.bindAppearanceSaveRecovery(this.ctx.controllers.chapterSession.lifecycleGeneration());
+    this.bindAppearanceSaveRecovery(this.ctx.renderState.published.lifecycleGeneration);
   }
 
   admitInitialWindowGeometry(): void {
@@ -131,12 +131,12 @@ export class ReaderViewportAndPrefsController {
   }
 
   updateViewportSize(width: number, height: number): void {
-    this.admitReaderViewportSize(width, height, this.ctx.controllers.chapterSession.lifecycleGeneration());
+    this.admitReaderViewportSize(width, height, this.ctx.renderState.published.lifecycleGeneration);
   }
 
   admitReaderViewportSize(width: number, height: number, lifecycleToken: number): void {
-    if (!this.ctx.controllers.chapterSession.mounted() ||
-      lifecycleToken !== this.ctx.controllers.chapterSession.lifecycleGeneration()) {
+    if (!this.ctx.renderState.published.mounted ||
+      lifecycleToken !== this.ctx.renderState.published.lifecycleGeneration) {
       return;
     }
     if (width <= 0 || height <= 0) return;
@@ -151,7 +151,7 @@ export class ReaderViewportAndPrefsController {
     this.ctx.renderState.chrome.viewportHeight = height;
     this.refreshReadingLayoutSnapshot();
     this.ctx.controllers.pageTurn.invalidate(true, false, false);
-    if (this.ctx.controllers.chapterSession.ready()) {
+    if (this.ctx.renderState.published.ready) {
       this.reprojectVisibleChapter(this.visibleScalar());
     }
   }
@@ -165,7 +165,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   reflowAfterWindowGeometryChange(): void {
-    if (!this.ctx.controllers.chapterSession.mounted()) return;
+    if (!this.ctx.renderState.published.mounted) return;
     this.ctx.controllers.pagination.measurementCoordinator.reflowWindow({
       hasTurnInFlight: (): boolean => this.ctx.renderState.pageTurn.pageTurnSettlementActive,
       deferForTurn: (): void => this.ctx.controllers.pageTurn.deferWindowReflow(),
@@ -176,7 +176,7 @@ export class ReaderViewportAndPrefsController {
       },
       invalidateTurn: (): void => this.ctx.controllers.pageTurn.invalidate(true, false, false),
       invalidatePagination: (): void => this.ctx.controllers.pagination.invalidateMeasurements(),
-      hasMaterializedChapter: (): boolean => this.ctx.controllers.pagination.currentChapterMaybe() !== undefined,
+      hasMaterializedChapter: (): boolean => this.ctx.renderState.published.currentChapter !== undefined,
       isCompleting: (): boolean => this.ctx.controllers.pagination.isMeasurementBusy(),
       deferMeasurement: (): void => this.ctx.controllers.pagination.measurementCoordinator.deferMeasurement(true),
       beginMeasurement: (): void => this.reprojectVisibleChapter(this.visibleScalar()),
@@ -190,7 +190,7 @@ export class ReaderViewportAndPrefsController {
   private visibleScalar(): number {
     const chrome = this.ctx.controllers.pageChromeAndContinuous;
     return chrome.continuousActive() ? chrome.continuousVisibleScalar() :
-      this.ctx.controllers.pagination.visiblePageStartScalar();
+      (this.ctx.renderState.published.currentPage?.startScalar ?? 0);
   }
 
   private reprojectVisibleChapter(scalar: number): void {
@@ -202,7 +202,7 @@ export class ReaderViewportAndPrefsController {
       this.ctx.controllers.chapterSession.captureContinuousEntryAnchor(chapter, scalar);
     }
     pagination.measureAndPublishFirstPage(chapter, scalar, 0, this.ctx.route.chapterSelectionToken(),
-      this.ctx.controllers.chapterSession.lifecycleGeneration());
+      this.ctx.renderState.published.lifecycleGeneration);
   }
 
   applyDeferredWindowSettings(): void {
@@ -329,7 +329,7 @@ export class ReaderViewportAndPrefsController {
 
   async ensureAppearanceLoaded(): Promise<void> {
     if (this.hasLoadedAppearance) return;
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const current = this.beginAppearanceMutation(lifecycle);
     await loadReadingAppearance(this.appearanceGateway(), (): void => this.refreshAppearanceSaveRecovery(lifecycle), {
       current,
@@ -352,7 +352,7 @@ export class ReaderViewportAndPrefsController {
 
   async ensureSettingsLoaded(): Promise<void> {
     if (this.hasLoadedSettings) return;
-    const current = this.beginAppearanceMutation(this.ctx.controllers.chapterSession.lifecycleGeneration());
+    const current = this.beginAppearanceMutation(this.ctx.renderState.published.lifecycleGeneration);
     const loaded = await this.settingsGateway().load();
     if (!current()) return;
     this.hasLoadedSettings = true;
@@ -373,7 +373,7 @@ export class ReaderViewportAndPrefsController {
     this.ctx.renderState.chrome.appearanceSnapshot = copy;
     this.refreshReadingLayoutSnapshot();
     this.requestReaderWindowChrome();
-    if (this.ctx.controllers.chapterSession.ready()) {
+    if (this.ctx.renderState.published.ready) {
       this.ctx.controllers.pageTurn.invalidate(true, false, true);
       this.reprojectVisibleChapter(this.visibleScalar());
     }
@@ -410,7 +410,7 @@ export class ReaderViewportAndPrefsController {
   changeAppearanceFont(font: ReaderAppearanceFont): void {
     if (font === 'custom') {
       const snapshot = this.appearanceGateway().current();
-      const current = this.beginAppearanceMutation(this.ctx.controllers.chapterSession.lifecycleGeneration());
+      const current = this.beginAppearanceMutation(this.ctx.renderState.published.lifecycleGeneration);
       void this.appearanceGateway().registerCustomFont(this.ctx.route.uiContext().getFont(), snapshot)
         .then(async (registered: boolean): Promise<void> => {
           if (!current() || !sameReaderAppearanceFont(snapshot, this.appearanceGateway().current())) return;
@@ -427,7 +427,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   importReaderCustomFont(): void {
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const guard = this.beginAppearanceMutation(lifecycle);
     void this.appearanceGateway().importCustomFont(this.ctx.route.uiContext().getFont(), guard)
       .then(async (commit): Promise<void> => {
@@ -461,7 +461,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   private async commitAppearanceMutation(change: ReaderAppearanceChange): Promise<ReaderAppearanceSnapshot | undefined> {
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const guard = this.beginAppearanceMutation(lifecycle);
     const gateway = this.appearanceGateway();
     return commitReadingAppearance(gateway, (): Promise<ReaderAppearanceCommit | undefined> => gateway.update(change, guard), {
@@ -477,8 +477,8 @@ export class ReaderViewportAndPrefsController {
 
   private beginAppearanceMutation(lifecycleToken: number): (cur?: ReaderAppearanceSnapshot) => boolean {
     return (): boolean =>
-      this.ctx.controllers.chapterSession.mounted() &&
-      lifecycleToken === this.ctx.controllers.chapterSession.lifecycleGeneration();
+      this.ctx.renderState.published.mounted &&
+      lifecycleToken === this.ctx.renderState.published.lifecycleGeneration;
   }
 
   private observeAppearanceSave(saved: Promise<void>, lifecycleToken: number): void {
@@ -502,8 +502,8 @@ export class ReaderViewportAndPrefsController {
   }
 
   private updateAppearanceSaveRecovery(state: ReaderAppearanceSaveState, lifecycleToken: number): void {
-    if (!this.ctx.controllers.chapterSession.mounted() ||
-      lifecycleToken !== this.ctx.controllers.chapterSession.lifecycleGeneration()) {
+    if (!this.ctx.renderState.published.mounted ||
+      lifecycleToken !== this.ctx.renderState.published.lifecycleGeneration) {
       return;
     }
     this.ctx.renderState.overlay.appearanceSaveRecovery = {
@@ -583,13 +583,13 @@ export class ReaderViewportAndPrefsController {
     const visibleScalar = this.visibleScalar();
     const copy = copyReaderSettingsSnapshot(snapshot);
     this.ctx.renderState.chrome.readerSettingsSnapshot = copy;
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const generation = ++this.settingsMutationGeneration;
     this.windowPolicyGeneration = generation;
     this.ctx.renderState.chrome.readerWindowPolicyPending = true;
     const admitted = (): boolean =>
-      this.ctx.controllers.chapterSession.mounted() &&
-      lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() &&
+      this.ctx.renderState.published.mounted &&
+      lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
       generation === this.settingsMutationGeneration;
     this.refreshReaderWindowLayout(before, copy, visibleScalar);
     void completeReaderWindowSettingsCommit(before, copy, {
@@ -637,18 +637,18 @@ export class ReaderViewportAndPrefsController {
       before.extendIntoCutout !== after.extendIntoCutout ||
       before.hideNavigationBar !== after.hideNavigationBar ||
       before.hideStatusBar !== after.hideStatusBar;
-    if (bodyLayoutChanged && this.ctx.controllers.chapterSession.ready()) {
+    if (bodyLayoutChanged && this.ctx.renderState.published.ready) {
       this.ctx.controllers.pageTurn.invalidate(true, false, true);
       this.reprojectVisibleChapter(scalar);
     }
   }
 
   retryReaderSettingsRecovery(): void {
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const generation = ++this.settingsMutationGeneration;
     const admitted = (): boolean =>
-      this.ctx.controllers.chapterSession.mounted() &&
-      lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() &&
+      this.ctx.renderState.published.mounted &&
+      lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
       generation === this.settingsMutationGeneration;
     this.ctx.renderState.overlay.readerSettingsRecoveryBusy = true;
     void this.settingsGateway().retryAccepted(admitted)
@@ -680,8 +680,8 @@ export class ReaderViewportAndPrefsController {
 
   beginWindowPolicyOwnership(lifecycle: number): void {
     this.windowPolicyOwner = new ReaderWindowPolicyOwner((): boolean =>
-      this.ctx.controllers.chapterSession.mounted() &&
-      lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() && this.ctx.route.isReaderIdentityCurrent() &&
+      this.ctx.renderState.published.mounted &&
+      lifecycle === this.ctx.renderState.published.lifecycleGeneration && this.ctx.route.isReaderIdentityCurrent() &&
       this.ctx.route.appForeground() && this.ctx.route.windowChromeActive());
   }
 
@@ -694,7 +694,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   requestReaderWindowChrome(): void {
-    if (!this.ctx.controllers.chapterSession.mounted()) return;
+    if (!this.ctx.renderState.published.mounted) return;
     const activeTheme = this.appearanceSnapshot().activeTheme;
     const themeStyle = readerAppearanceThemeStyle(activeTheme);
     const tone = readerAppearanceChromeTone(activeTheme);
@@ -707,7 +707,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   applyWindowPolicyForChromeOwner(): void {
-    if (!this.ctx.controllers.chapterSession.mounted() || !this.ctx.route.isReaderIdentityCurrent()) return;
+    if (!this.ctx.renderState.published.mounted || !this.ctx.route.isReaderIdentityCurrent()) return;
     const controlsPresented = this.ctx.controllers.playbackAndControl.controlMotionVisible() ||
       this.ctx.renderState.chrome.sessionControlClosing;
     this.ctx.renderState.chrome.windowControlsPresented = controlsPresented;
@@ -727,12 +727,12 @@ export class ReaderViewportAndPrefsController {
   }
 
   private shouldRequestOverlayChrome(): boolean {
-    return this.ctx.controllers.playbackAndControl.controlVisible() ||
+    return readerControlHostVisible(this.ctx.renderState.chrome.controlSession) ||
       this.ctx.route.windowChromeOverlayActive();
   }
 
   private shouldForceStatusBarVisible(): boolean {
-    return this.ctx.controllers.playbackAndControl.controlVisible();
+    return readerControlHostVisible(this.ctx.renderState.chrome.controlSession);
   }
 
   applyReaderWindowPolicy(
@@ -777,13 +777,13 @@ export class ReaderViewportAndPrefsController {
   private updateScreenAwakeLease(snapshot: ReaderSettingsSnapshot): void {
     this.clearScreenAwakeTimer();
     const timeout = snapshot.screenTimeout;
-    this.screenAwakeLease = this.ctx.controllers.chapterSession.mounted() && !this.ctx.controllers.chapterSession.exiting() &&
+    this.screenAwakeLease = this.ctx.renderState.published.mounted && !this.ctx.renderState.published.exiting &&
       this.ctx.route.appForeground() && this.ctx.route.windowChromeActive() && !this.screenLockObserved && timeout !== 'system';
     if (!this.screenAwakeLease || timeout === 'alwaysOn') return;
     const minutes = timeout === 'oneMinute' ? 1 : timeout === 'fiveMinutes' ? 5 : 10;
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     this.screenAwakeTimer = setTimeout((): void => {
-      if (lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration()) return;
+      if (lifecycle !== this.ctx.renderState.published.lifecycleGeneration) return;
       this.screenAwakeTimer = -1;
       this.screenAwakeLease = false;
       this.refreshTtsWindowPolicy();
@@ -798,7 +798,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   onAppForegroundChanged(): void {
-    if (!this.ctx.controllers.chapterSession.mounted()) return;
+    if (!this.ctx.renderState.published.mounted) return;
     this.ctx.controllers.chapterSession.syncReadingRecordClock();
     if (this.ctx.route.appForeground()) {
       this.ctx.shared.brightnessSession.refresh();
@@ -860,7 +860,7 @@ export class ReaderViewportAndPrefsController {
   screenLocked(): boolean { return this.screenLockObserved; }
 
   syncVolumeKeyPolicy(snapshot: ReaderSettingsSnapshot = this.settingsSnapshot()): void {
-    const available = snapshot.volumeKeysTurnPage && this.ctx.controllers.chapterSession.ready() && !this.screenLockObserved &&
+    const available = snapshot.volumeKeysTurnPage && this.ctx.renderState.published.ready && !this.screenLockObserved &&
       this.ctx.controllers.playbackAndControl.isReaderPageInteractionEnabled() && !this.ctx.route.windowChromeOverlayActive() &&
       this.ctx.renderState.overlay.sessionLaunch === undefined && !ReaderNativeAlertWindow.isPresented();
     this.systemEvents?.setVolumeKeyHandler(available ? (direction: ReaderPageTurnDirection): void => this.onVolumeKeyPageTurn(direction) : undefined);
@@ -900,7 +900,7 @@ export class ReaderViewportAndPrefsController {
         ReaderNativeAlertWindow.isPresented(),
       selectionActive: this.ctx.renderState.pageTurn.textSelectionActive,
       zoomed: false,
-      chapterLoading: !this.ctx.controllers.chapterSession.ready() || chrome.shouldShowChapterLoading() ||
+      chapterLoading: !this.ctx.renderState.published.ready || chrome.shouldShowChapterLoading() ||
         this.ctx.controllers.pageTurn.inputPhase() !== 'idle',
       sourceSwitching: route.sourceSwitchRollbackInFlight() || route.sourceSwitchFailureMessage().length > 0,
       continuous: chrome.continuousActive(),
@@ -936,10 +936,10 @@ export class ReaderViewportAndPrefsController {
     const gateway = new ReaderChineseConversionGateway(this.ctx.shared.replaceRuntime as ReadingGatewayRuntime);
     try {
       const mode = await gateway.getMode((): boolean =>
-        this.ctx.controllers.chapterSession.mounted() &&
-        lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration());
-      if (!this.ctx.controllers.chapterSession.mounted() ||
-        lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration()) {
+        this.ctx.renderState.published.mounted &&
+        lifecycle === this.ctx.renderState.published.lifecycleGeneration);
+      if (!this.ctx.renderState.published.mounted ||
+        lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
         return;
       }
       this.conversionLoaded = true;
@@ -950,15 +950,15 @@ export class ReaderViewportAndPrefsController {
   }
 
   private changeChineseConversionMode(mode: ReaderChineseConversionMode, operationId: string): void {
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const gateway = new ReaderChineseConversionGateway(this.ctx.shared.replaceRuntime as ReadingGatewayRuntime);
     void gateway.putMode(mode, (): boolean =>
-      this.ctx.controllers.chapterSession.mounted() &&
-      lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() &&
+      this.ctx.renderState.published.mounted &&
+      lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
       this.ctx.renderState.chrome.chineseConversionOperationId === operationId)
       .then((updated: ReaderChineseConversionMode): void => {
-        if (!this.ctx.controllers.chapterSession.mounted() ||
-          lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration() ||
+        if (!this.ctx.renderState.published.mounted ||
+          lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
           this.ctx.renderState.chrome.chineseConversionOperationId !== operationId) {
           return;
         }
@@ -966,8 +966,8 @@ export class ReaderViewportAndPrefsController {
         this.ctx.controllers.chapterSession.reloadCurrentChapter('conversion');
       })
       .catch((error: Error): void => {
-        if (!this.ctx.controllers.chapterSession.mounted() ||
-          lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration() ||
+        if (!this.ctx.renderState.published.mounted ||
+          lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
           this.ctx.renderState.chrome.chineseConversionOperationId !== operationId) {
           return;
         }
@@ -977,18 +977,18 @@ export class ReaderViewportAndPrefsController {
 
   async persistBeforeContentMutation(): Promise<() => boolean> {
     await this.ctx.controllers.pagination.awaitOrdinaryFirstPagePersistence();
-    const lifecycle = this.ctx.controllers.chapterSession.lifecycleGeneration();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const sourceId = this.ctx.route.sourceId();
     const bookId = this.ctx.route.bookId();
     return (): boolean =>
-      this.ctx.controllers.chapterSession.mounted() &&
-      lifecycle === this.ctx.controllers.chapterSession.lifecycleGeneration() &&
+      this.ctx.renderState.published.mounted &&
+      lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
       this.ctx.controllers.chapterSession.isCurrentIdentity(sourceId, bookId);
   }
 
   reloadCurrentPageAfterReplacePersist(lifecycle: number, bookId: string): void {
-    if (!this.ctx.controllers.chapterSession.mounted() ||
-      lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration() ||
+    if (!this.ctx.renderState.published.mounted ||
+      lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
       bookId !== this.ctx.route.bookId()) {
       return;
     }
@@ -1004,8 +1004,8 @@ export class ReaderViewportAndPrefsController {
   }
 
   reloadCurrentChapterAfterContentProjectionChange(lifecycle: number, chapterIndex: number): void {
-    if (!this.ctx.controllers.chapterSession.mounted() ||
-      lifecycle !== this.ctx.controllers.chapterSession.lifecycleGeneration()) {
+    if (!this.ctx.renderState.published.mounted ||
+      lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
       return;
     }
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {

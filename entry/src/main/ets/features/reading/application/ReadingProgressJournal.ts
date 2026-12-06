@@ -73,6 +73,32 @@ export class ReadingProgressJournal {
       this.records = nextRecords;
     });
   }
+
+  /**
+   * Unlocks `corruptBlocked` after quarantine or clears unreadable corrupt storage
+   * so startup journal drain can recover cleanly without deadlocking future writes.
+   */
+  async recoverAfterCorrupt(): Promise<boolean> {
+    return this.serial(async (): Promise<boolean> => {
+      if (this.corruptBlocked) {
+        this.corruptBlocked = false;
+        this.records = [];
+        this.quarantined = [];
+        return true;
+      }
+      if (this.records === undefined) {
+        if (this.storage.quarantine) {
+          await this.storage.quarantine();
+        } else {
+          await this.storage.write('');
+        }
+        this.records = [];
+        this.quarantined = [];
+        return true;
+      }
+      return false;
+    });
+  }
   private async load(): Promise<void> {
     if (this.corruptBlocked) throw new ReadingProgressJournalCorruptError();
     if (this.records !== undefined) return;

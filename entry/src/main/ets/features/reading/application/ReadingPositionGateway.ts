@@ -14,12 +14,24 @@ import {
 } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { createReadingGatewayRuntimeFromCorePort, type ReadingCorePort } from './ReadingHostDeps';
+import type { ReadingProgressSettlement } from './ReadingSessionContractsV2';
 
 type PositionCommand = 'reading.progress.get' | 'reading.progress.update' | 'reading.progress.operation.query' | 'reader.location.resolve';
 interface ReadingPosition {
   chapterIndex: number;
   chapterOffset: number;
   chapterProgress: number;
+}
+
+export interface ReadingPositionSaveRequest {
+  readonly identity: RemoteReadingIdentity;
+  readonly anchor: LocalReadingAnchor;
+  readonly layout: LocalReadingLayout;
+  readonly chapterTitle?: string;
+  readonly operationId: string;
+  readonly expectedProgressRevision?: string;
+  readonly current?: () => boolean;
+  readonly dispatch?: BookRequestOptions;
 }
 
 function resolvePositionGatewayRuntime(runtime: ReadingGatewayRuntime | ReadingCorePort): ReadingGatewayRuntime {
@@ -114,6 +126,70 @@ export class ReadingPositionGateway {
         this.fail(remote, 'invalidResponse', 'source canonical ACK has no exact progress revision', command);
     }
     return stored;
+  }
+
+  /**
+   * Idempotent progress save carrying `operationId` with readback reconciliation on uncertain failures.
+   * Returns `'committed'` only when Core commitment is proved, and `'unknown'` otherwise.
+   */
+  async save(request: ReadingPositionSaveRequest): Promise<ReadingProgressSettlement> {
+    try {
+      const stored = await this.write(
+        request.identity,
+        {
+          deviceId: request.anchor.deviceId,
+          directoryTargetProof: request.anchor.directoryTargetProof,
+          expectedProgressRevision: request.expectedProgressRevision,
+          expectedBodyVersion: request.anchor.bodyVersion,
+          expectedProcessingVersion: request.anchor.processingVersion,
+          chapterIndex: request.anchor.chapterIndex,
+          chapterOffset: request.anchor.chapterOffset,
+          chapterProgress: request.anchor.chapterProgress,
+          locationRevision: request.anchor.locationRevision,
+          operationId: request.operationId,
+        },
+        request.current,
+        {
+          anchor: request.anchor,
+          layout: request.layout,
+          chapterTitle: request.chapterTitle,
+        },
+        request.dispatch,
+      );
+      return {
+        kind: 'committed',
+        operationId: request.operationId,
+        progressRevision: stored.progressRevision,
+        anchor: request.anchor,
+        replayed: stored.operationReplayed === true,
+        settledAt: Date.now(),
+      };
+    } catch (error) {
+      if (request.current?.() !== false && !(error instanceof BookRequestNotDispatchedError)) {
+        try {
+          const queried = await this.queryOperation(request.identity, request.operationId, request.current);
+          if (queried.status === 'committed' && queried.receipt !== undefined) {
+            return {
+              kind: 'committed',
+              operationId: request.operationId,
+              progressRevision: queried.receipt.committedRevision,
+              anchor: request.anchor,
+              replayed: true,
+              settledAt: Date.now(),
+            };
+          }
+        } catch (_queryError) {
+          // Operation query failed; keep 'unknown' so caller preserves local checkpoint.
+        }
+      }
+      return {
+        kind: 'unknown',
+        operationId: request.operationId,
+        anchor: request.anchor,
+        reason: error instanceof Error ? error.message : 'READING_POSITION_SAVE_UNKNOWN',
+        settledAt: Date.now(),
+      };
+    }
   }
 
   async queryOperation(identity: RemoteReadingIdentity, operationId: string,

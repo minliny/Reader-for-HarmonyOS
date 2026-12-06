@@ -19,7 +19,10 @@ import {
   resolveReaderPageChromeLayout,
   type ReaderPageChromeLayoutSnapshot,
 } from './ReaderPageChromeLayout';
+import { createNativeReadingPaginationLayoutSignature } from './ReaderAppearanceRenderStyle';
 import { READER_PAGE_CHROME_TOP_ROW_PADDING_VP, resolveReaderReadingLayout, type ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
+import type { ReadingChromeState } from './ReadingRenderState';
+import type { ReadingSessionRoute } from './ReadingSessionContext';
 
 // Only font metrics are shared, never page/bookmark state. The bounded cache
 // serves both page-owned chrome rasters and the live bookmark overlay.
@@ -97,6 +100,58 @@ export class ReaderPageGeometryHost {
   bookmarkHintWidth: number = 0;
   bookmarkHintHeight: number = 0;
   private bookmarkHintBodyTop: number = 0;
+
+  sessionViewportWidth(
+    chrome: ReadingChromeState,
+    route: ReadingSessionRoute,
+    metrics: ReaderWindowMetricsSnapshot,
+  ): number {
+    if (chrome.viewportWidth > 0) return chrome.viewportWidth;
+    if (route.paneWidthHint() > 0) return route.paneWidthHint();
+    return metrics.windowRect.width;
+  }
+
+  sessionViewportHeight(
+    chrome: ReadingChromeState,
+    route: ReadingSessionRoute,
+    metrics: ReaderWindowMetricsSnapshot,
+  ): number {
+    if (chrome.viewportHeight > 0) return chrome.viewportHeight;
+    if (route.paneHeightHint() > 0) return route.paneHeightHint();
+    return metrics.windowRect.height;
+  }
+
+  sessionLayout(
+    chrome: ReadingChromeState,
+    route: ReadingSessionRoute,
+    metrics: ReaderWindowMetricsSnapshot,
+  ): ReaderReadingLayoutSnapshot {
+    const width = this.sessionViewportWidth(chrome, route, metrics);
+    const height = this.sessionViewportHeight(chrome, route, metrics);
+    return this.readingLayout(
+      width,
+      height,
+      metrics,
+      route.expandedLayout(),
+      chrome.readerSettingsSnapshot,
+      chrome.appearanceSnapshot.pageMarginOffset ?? 0,
+      (): number => 24,
+      (): UIContext => route.uiContext(),
+      (): string => chrome.pageChromeClockText,
+    );
+  }
+
+  sessionPaginationLayoutSignature(
+    chrome: ReadingChromeState,
+    route: ReadingSessionRoute,
+    metrics: ReaderWindowMetricsSnapshot,
+  ): string {
+    return createNativeReadingPaginationLayoutSignature(
+      this.sessionLayout(chrome, route, metrics),
+      chrome.appearanceSnapshot,
+      false,
+    );
+  }
 
   readingLayout(width: number, height: number, metrics: ReaderWindowMetricsSnapshot, expanded: boolean,
     settings: ReaderSettingsSnapshot, margin: number, measureFooter: () => number,

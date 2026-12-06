@@ -10,8 +10,14 @@ import { formatReaderPageClock } from '../application/ReaderPageClock';
 import { createReaderTtsState, READER_TTS_TIMER_DEFAULT_MINUTES, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
+import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
+import { ParagraphRange } from '../application/ReadingMeasurementFacts';
+import type { ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
+import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import type { ReaderBookmarkRibbonFrame } from '../presentation/ReaderBookmarkProjection';
+import { ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
+import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import {
   createReaderControlSessionState, type ReaderControlLaunchSource,
@@ -161,6 +167,55 @@ export class ReadingSessionState {
   @Track exitRequested: boolean = false;
 }
 
+/** Non-reactive published lifecycle & pagination snapshot shared across reading coordinators without cross-controller hops. */
+export class ReadingPublishedSessionFacts {
+  mounted: boolean = false;
+  exiting: boolean = false;
+  ready: boolean = false;
+  lifecycleGeneration: number = 0;
+  currentChapter: ReadingSessionChapter | undefined = undefined;
+  currentPage: PhysicalReadingPage | undefined = undefined;
+  currentLayoutMap: ReadingSurfaceLayoutMap | undefined = undefined;
+  currentContentVersion: string = '';
+  currentParagraphRanges: ParagraphRange[] = [];
+  paginationDraft: ReadingPaginationPrefix | undefined = undefined;
+  activeProgress: number = 0;
+  activeRequestedAnchor: number = 0;
+  preparationGeneration: number = 0;
+  continuousRenderContent: boolean = false;
+
+  requireCurrentPage(): PhysicalReadingPage {
+    if (this.currentPage === undefined) {
+      throw new Error('READER_NO_CURRENT_PAGE');
+    }
+    return this.currentPage;
+  }
+
+  requireCurrentChapter(): ReadingSessionChapter {
+    if (this.currentChapter === undefined) {
+      throw new Error('READER_NO_CURRENT_CHAPTER');
+    }
+    return this.currentChapter;
+  }
+
+  materializedContext(): ReaderMaterializedChapterContext | undefined {
+    if (this.currentChapter === undefined || this.currentLayoutMap === undefined) {
+      return undefined;
+    }
+    return new ReaderMaterializedChapterContext(
+      this.currentChapter,
+      this.currentLayoutMap,
+      this.currentContentVersion,
+      this.currentParagraphRanges.map((range: ParagraphRange): ParagraphRange =>
+        new ParagraphRange(range.id, range.startUtf16, range.endUtf16, range.startScalar, range.endScalar)),
+      this.paginationDraft,
+      this.currentPage?.startScalar ?? 0,
+      this.activeProgress,
+      this.activeRequestedAnchor,
+    );
+  }
+}
+
 /** Shared mutable reactive state holder for one mounted reading session.
  * The component owns each @State sub-container so @Track reads stay reactive. */
 export class ReadingRenderState {
@@ -168,6 +223,7 @@ export class ReadingRenderState {
   readonly pageTurn: ReadingPageTurnState;
   readonly overlay: ReadingOverlayState;
   readonly session: ReadingSessionState;
+  readonly published: ReadingPublishedSessionFacts = new ReadingPublishedSessionFacts();
 
   constructor(
     chrome: ReadingChromeState = new ReadingChromeState(),

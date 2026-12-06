@@ -41,6 +41,14 @@ export type ChapterPaginator = (
   typography: ReadingTypographySpec,
 ) => ReadonlyArray<ChapterPaginationPage>;
 
+export interface ReadingLayoutAdapterPort {
+  paginate(
+    chapter: LocalReadingChapter,
+    viewport: ReadingViewportSpec,
+    typography: ReadingTypographySpec,
+  ): ReadonlyArray<ChapterPaginationPage>;
+}
+
 const DEFAULT_CACHE_CAPACITY = 8;
 
 function buildLayoutKey(
@@ -107,8 +115,21 @@ export class ReadingLayoutEngine {
   private readonly maxEntries: number;
   private readonly cache: Map<number, CachedPaginationEntry> = new Map();
 
-  constructor(options?: { readonly paginator?: ChapterPaginator; readonly maxEntries?: number }) {
-    this.paginator = options?.paginator ?? scalarChunkPaginator;
+  constructor(options?: {
+    readonly paginator?: ChapterPaginator;
+    readonly adapter?: ReadingLayoutAdapterPort;
+    readonly maxEntries?: number;
+  }) {
+    if (options?.adapter !== undefined) {
+      const adapter = options.adapter;
+      this.paginator = (
+        chapter: LocalReadingChapter,
+        viewport: ReadingViewportSpec,
+        typography: ReadingTypographySpec,
+      ): ReadonlyArray<ChapterPaginationPage> => adapter.paginate(chapter, viewport, typography);
+    } else {
+      this.paginator = options?.paginator ?? scalarChunkPaginator;
+    }
     this.maxEntries = Math.max(2, options?.maxEntries ?? DEFAULT_CACHE_CAPACITY);
   }
 
