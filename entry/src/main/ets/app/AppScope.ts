@@ -1,14 +1,16 @@
 import type { BookshelfViewMode } from '../features/bookshelf/application/BookshelfViewModeStore';
-import type {
-  ReadingBrightnessPort,
-  ReadingCorePort,
-  ReadingFontsPort,
-  ReadingImagesPort,
-  ReadingPreferencesPort,
-  ReadingShareAndRecordsPort,
-  ReadingThemePort,
-  ReadingTtsPort,
-  ReadingWindowInteractionPort,
+import {
+  createReadingHostDeps,
+  type ReadingBrightnessPort,
+  type ReadingCorePort,
+  type ReadingFontsPort,
+  type ReadingHostDeps,
+  type ReadingImagesPort,
+  type ReadingPreferencesPort,
+  type ReadingShareAndRecordsPort,
+  type ReadingThemePort,
+  type ReadingTtsPort,
+  type ReadingWindowInteractionPort,
 } from '../features/reading/application/ReadingHostDeps';
 
 export interface CoreRuntimeHostPort {
@@ -40,6 +42,7 @@ export interface AppScope {
   readonly coreHost: CoreRuntimeHostPort;
   readonly platform: PlatformHostBundlePort;
   readonly preferences: AppPreferencesRegistryPort;
+  getReadingHostDeps(): ReadingHostDeps;
   dispose(): Promise<void>;
 }
 
@@ -50,10 +53,24 @@ export function createAppScope(parts: {
   readonly onDispose?: () => Promise<void>;
 }): AppScope {
   let disposed = false;
+  const readingHostDeps: ReadingHostDeps = createReadingHostDeps({
+    core: parts.coreHost.core,
+    images: parts.platform.images,
+    windowAndInteraction: parts.platform.windowAndInteraction,
+    preferences: parts.preferences.readingPreferences,
+    theme: parts.platform.theme,
+    fonts: parts.platform.fonts,
+    tts: parts.platform.tts,
+    brightness: parts.platform.brightness,
+    shareAndRecords: parts.platform.shareAndRecords,
+  });
   return {
     coreHost: parts.coreHost,
     platform: parts.platform,
     preferences: parts.preferences,
+    getReadingHostDeps(): ReadingHostDeps {
+      return readingHostDeps;
+    },
     async dispose(): Promise<void> {
       if (disposed) return;
       disposed = true;

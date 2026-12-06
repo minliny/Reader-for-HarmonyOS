@@ -3,6 +3,8 @@ import type {
   LocalReadingChapterStartBookmarkInput,
   LocalReadingPositionBookmarkInput,
 } from '../../../common/reading/LocalReadingFlowTypes';
+import type { ReadingCorePort, ReadingHostDeps } from './ReadingHostDeps';
+import { ReadingBookmarkGateway } from './ReadingBookmarkGateway';
 
 export interface BookmarkGatewayPort {
   listBookmarks(bookName: string, bookAuthor: string): Promise<ReadonlyArray<LocalReadingBookmark>>;
@@ -145,4 +147,18 @@ export class BookmarkCoordinator {
       listener(this.state);
     }
   }
+}
+
+export function createBookmarkGatewayPortFromCore(
+  core: ReadingCorePort,
+  isCurrent?: () => boolean,
+): BookmarkGatewayPort {
+  return new ReadingBookmarkGateway(core).toBookmarkGatewayPort(isCurrent);
+}
+
+export function createBookmarkCoordinatorFromHostDeps(
+  hostDeps: ReadingHostDeps,
+  isCurrent?: () => boolean,
+): BookmarkCoordinator {
+  return new BookmarkCoordinator(createBookmarkGatewayPortFromCore(hostDeps.core, isCurrent));
 }

@@ -10,6 +10,7 @@ import {
 import { readCacheBookStatus, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { decodeRemotePositionScope, encodeRemotePositionScope, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
+import { createReadingGatewayRuntimeFromCorePort, type ReadingCorePort } from './ReadingHostDeps';
 import type {
   BookmarkOperationIntentStore,
   ReadingOperationContext,
@@ -29,13 +30,21 @@ import {
 
 export type BookmarkRequestGuard = () => boolean;
 
+function resolveBookmarkGatewayRuntime(runtimeOwner: ReadingGatewayRuntime | ReadingCorePort): ReadingGatewayRuntime {
+  const candidate = runtimeOwner as ReadingGatewayRuntime & ReadingCorePort;
+  if (candidate.supportsCoreCapability !== undefined || candidate.supportsCapability === undefined) {
+    return candidate;
+  }
+  return createReadingGatewayRuntimeFromCorePort(candidate);
+}
+
 /** Source-independent Core bookmark CRUD, projection, and durable operation authority. */
 export class ReadingBookmarkGateway {
   private readonly runtimeOwner: ReadingGatewayRuntime;
   private bookmarkIntents?: BookmarkOperationIntentStore;
 
-  constructor(runtimeOwner: ReadingGatewayRuntime, bookmarkIntents?: BookmarkOperationIntentStore) {
-    this.runtimeOwner = runtimeOwner;
+  constructor(runtimeOwner: ReadingGatewayRuntime | ReadingCorePort, bookmarkIntents?: BookmarkOperationIntentStore) {
+    this.runtimeOwner = resolveBookmarkGatewayRuntime(runtimeOwner);
     this.bookmarkIntents = bookmarkIntents;
   }
 
@@ -45,17 +54,11 @@ export class ReadingBookmarkGateway {
     this.bookmarkIntents ??= intents;
   }
 
-  /**
-   * Joins source-independent Core bookmarks onto any validated reading TOC.
-   * Existing download state is preserved because local and remote offline
-   * projections have different owners.
-   */
-  async loadBookmarkProjection(
+  async listBookmarks(
     bookName: string,
     bookAuthor: string,
-    entries: LocalReadingTocEntry[],
     isCurrent?: BookmarkRequestGuard,
-  ): Promise<LocalReadingTocEntry[]> {
+  ): Promise<LocalReadingBookmark[]> {
     assertNonBlankString(bookName, 'bookName');
     if (typeof bookAuthor !== 'string') {
       throw new Error('bookAuthor must be a string');
@@ -93,6 +96,45 @@ export class ReadingBookmarkGateway {
         bookText: requireString(bookmark, 'bookText', 'bookmark.list bookmark'),
       });
     }
+    return bookmarks;
+  }
+
+  toBookmarkGatewayPort(isCurrent?: BookmarkRequestGuard): {
+    listBookmarks(bookName: string, bookAuthor: string): Promise<ReadonlyArray<LocalReadingBookmark>>;
+    createBookmark(input: LocalReadingPositionBookmarkInput | LocalReadingChapterStartBookmarkInput): Promise<LocalReadingBookmark>;
+    deleteBookmarks(times: ReadonlyArray<number>): Promise<void>;
+  } {
+    return {
+      listBookmarks: (bookName: string, bookAuthor: string): Promise<ReadonlyArray<LocalReadingBookmark>> =>
+        this.listBookmarks(bookName, bookAuthor, isCurrent),
+      createBookmark: (
+        input: LocalReadingPositionBookmarkInput | LocalReadingChapterStartBookmarkInput,
+      ): Promise<LocalReadingBookmark> => {
+        if ('chapterOffset' in input) {
+          return this.createPositionBookmark(input, isCurrent);
+        }
+        return this.createChapterStartBookmark(input, isCurrent);
+      },
+      deleteBookmarks: async (times: ReadonlyArray<number>): Promise<void> => {
+        for (const time of times) {
+          await this.deleteBookmark(time, isCurrent);
+        }
+      },
+    };
+  }
+
+  /**
+   * Joins source-independent Core bookmarks onto any validated reading TOC.
+   * Existing download state is preserved because local and remote offline
+   * projections have different owners.
+   */
+  async loadBookmarkProjection(
+    bookName: string,
+    bookAuthor: string,
+    entries: LocalReadingTocEntry[],
+    isCurrent?: BookmarkRequestGuard,
+  ): Promise<LocalReadingTocEntry[]> {
+    const bookmarks = await this.listBookmarks(bookName, bookAuthor, isCurrent);
 
     const bookmarksByChapter = new Map<number, LocalReadingBookmark[]>();
     for (const bookmark of bookmarks) {

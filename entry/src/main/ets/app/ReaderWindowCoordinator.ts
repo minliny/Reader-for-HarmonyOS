@@ -168,6 +168,8 @@ class ReaderWindowCoordinatorState {
   foldStatusListener: ((status: display.FoldStatus) => void) | undefined = undefined;
   windowSizeListener: ((size: window.Size) => void) | undefined = undefined;
   avoidAreaListener: ((options: window.AvoidAreaOptions) => void) | undefined = undefined;
+  readonly metricsListeners: Set<(snapshot: ReaderWindowMetricsSnapshot) => void> = new Set();
+  readonly keyEventListeners: Set<(keyCode: string) => boolean> = new Set();
   desiredChrome: ReaderWindowChromeRequest = new ReaderWindowChromeRequest('app', APP_CHROME_STYLE);
   desiredChromeRevision: number = 0;
   appliedChromeRevision: number = -1;
@@ -327,6 +329,55 @@ export class ReaderWindowCoordinator {
 
   static metrics(): ReaderWindowMetricsSnapshot {
     return ReaderWindowCoordinator.state.metricsSnapshot;
+  }
+
+  static subscribeMetrics(listener: (snapshot: ReaderWindowMetricsSnapshot) => void): () => void {
+    ReaderWindowCoordinator.state.metricsListeners.add(listener);
+    let active = true;
+    return (): void => {
+      if (!active) return;
+      active = false;
+      ReaderWindowCoordinator.state.metricsListeners.delete(listener);
+    };
+  }
+
+  static subscribeKeyEvents(handler: (keyCode: string) => boolean): () => void {
+    ReaderWindowCoordinator.state.keyEventListeners.add(handler);
+    let active = true;
+    return (): void => {
+      if (!active) return;
+      active = false;
+      ReaderWindowCoordinator.state.keyEventListeners.delete(handler);
+    };
+  }
+
+  static dispatchKeyEvent(keyCode: string): boolean {
+    for (const handler of Array.from(ReaderWindowCoordinator.state.keyEventListeners)) {
+      try {
+        if (handler(keyCode)) return true;
+      } catch (_) {
+        // Key event handler failures must stay isolated from sibling handlers.
+      }
+    }
+    return false;
+  }
+
+  static setKeepScreenOn(keepOn: boolean, owner?: ReaderWindowPolicyOwner): Promise<void> {
+    if (ReaderWindowCoordinator.state.mainWindow === undefined) return Promise.resolve();
+    if (owner !== undefined && !owner.accepts()) return Promise.resolve();
+    const base = ReaderWindowCoordinator.state.desiredReaderWindowPolicy;
+    const next = new ReaderWindowPolicy(
+      base.orientation,
+      keepOn,
+      base.hideStatusBar,
+      base.hideNavigationBar,
+      base.extendIntoCutout,
+      base.keyboardAvoidance,
+    );
+    return ReaderWindowCoordinator.requestReaderWindowPolicy(
+      next,
+      owner ?? ReaderWindowCoordinator.state.desiredReaderWindowOwner,
+    );
   }
 
   static isTabletDevice(): boolean {
@@ -810,6 +861,14 @@ export class ReaderWindowCoordinator {
     AppStorage.setOrCreate<number>('readerWindowMetricsRevision', revision);
     if (!previous.ready || previous.systemFontScale !== systemFontScale) {
       AppStorage.setOrCreate<number>('readerSystemFontScale', systemFontScale);
+    }
+    const published = ReaderWindowCoordinator.state.metricsSnapshot;
+    for (const listener of Array.from(ReaderWindowCoordinator.state.metricsListeners)) {
+      try {
+        listener(published);
+      } catch (_) {
+        // Metrics subscribers must not interrupt window geometry publication.
+      }
     }
   }
 

@@ -1,5 +1,5 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
-import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
+import type { BookRequestOptions } from '../../../common/BookRequestTypes';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 
 /**
@@ -126,6 +126,23 @@ export function createReadingCorePort(runtime: ReadingGatewayRuntime): ReadingCo
       : undefined,
     captureContentValidity: runtime.captureReadingContentValidity
       ? (sourceId: string, bookId: string): () => boolean => runtime.captureReadingContentValidity!(sourceId, bookId)
+      : undefined,
+  };
+}
+
+export function createReadingGatewayRuntimeFromCorePort(core: ReadingCorePort): ReadingGatewayRuntime {
+  return {
+    request(method: string, params?: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+      return core.request(method, params, options);
+    },
+    supportsCoreCapability: core.supportsCapability
+      ? (capability: string): boolean => core.supportsCapability!(capability)
+      : undefined,
+    notifyBackgroundReadingProgressConfirmed: core.notifyBackgroundProgressConfirmed
+      ? (sourceId: string, bookId: string): void => core.notifyBackgroundProgressConfirmed!(sourceId, bookId)
+      : undefined,
+    captureReadingContentValidity: core.captureContentValidity
+      ? (sourceId: string, bookId: string): () => boolean => core.captureContentValidity!(sourceId, bookId)
       : undefined,
   };
 }

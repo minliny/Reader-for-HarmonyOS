@@ -1,4 +1,10 @@
 import type { LocalReadingChapter } from '../../../common/reading/LocalReadingFlowTypes';
+import type {
+  ReadingAppearancePreferencesSnapshot,
+  ReadingPreferencesPort,
+  ReadingWindowInteractionPort,
+  ReadingWindowViewport,
+} from './ReadingHostDeps';
 import type { ChapterPaginationPage, ChapterPaginationResult } from './ReadingSessionContractsV2';
 
 export interface ReadingTypographySpec {
@@ -11,6 +17,22 @@ export interface ReadingTypographySpec {
 export interface ReadingViewportSpec {
   readonly width: number;
   readonly height: number;
+}
+
+export function toReadingViewportSpec(viewport: ReadingWindowViewport): ReadingViewportSpec {
+  return {
+    width: Math.max(0, viewport.width),
+    height: Math.max(0, viewport.height - viewport.topInset - viewport.bottomInset),
+  };
+}
+
+export function toReadingTypographySpec(appearance: ReadingAppearancePreferencesSnapshot): ReadingTypographySpec {
+  return {
+    fontSize: appearance.fontSize,
+    lineHeight: appearance.lineHeight,
+    fontScale: appearance.fontScale,
+    paragraphSpacing: appearance.paragraphSpacing,
+  };
 }
 
 export type ChapterPaginator = (
@@ -121,6 +143,18 @@ export class ReadingLayoutEngine {
       this.cache.delete(oldestKey);
     }
     return result;
+  }
+
+  paginateChapterForHostPorts(
+    chapter: LocalReadingChapter,
+    windowPort: ReadingWindowInteractionPort,
+    preferencesPort: ReadingPreferencesPort,
+  ): ChapterPaginationResult {
+    return this.paginateChapter(
+      chapter,
+      toReadingViewportSpec(windowPort.getViewport()),
+      toReadingTypographySpec(preferencesPort.getAppearance()),
+    );
   }
 
   getCached(chapterIndex: number): ChapterPaginationResult | undefined {
