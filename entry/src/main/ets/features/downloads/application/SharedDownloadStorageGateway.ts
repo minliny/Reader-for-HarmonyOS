@@ -4,6 +4,7 @@ import type { BusinessError } from '@ohos.base';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type {
@@ -119,6 +120,15 @@ export class SharedDownloadStorageGateway {
       const settings = await this.readLimits();
       return { capacityBytes: settings.limitMb === undefined ? undefined : settings.limitMb * MIB, expiryDays: settings.cleanupAfterDays };
     });
+    registerLibraryActivationCacheReset((): void => {
+      this.legacy = undefined;
+      this.measured = undefined;
+      this.images = undefined;
+      this.limits = undefined;
+      this.acknowledged = undefined;
+      this.maintenanceAt = 0;
+      this.revision += 1;
+    });
   }
 
   async readPolicy(): Promise<SharedDownloadStoragePolicy> {
@@ -157,8 +167,12 @@ export class SharedDownloadStorageGateway {
     try { return (JSON.parse(content) as T | null) ?? undefined; }
     catch (error) { if (damagedAsEmpty) return undefined; throw error; }
   }
-  private writeJson(path: string, value: object | null): Promise<void> {
-    return replaceReaderAtomicSnapshot(path, path.slice(0, path.lastIndexOf('/')), JSON.stringify(value));
+  private async writeJson(path: string, value: object | null): Promise<void> {
+    const parent = path.slice(0, path.lastIndexOf('/'));
+    if (parent.length > 0 && !(await fileIo.access(parent))) {
+      await fileIo.mkdir(parent, true);
+    }
+    await replaceReaderAtomicSnapshot(path, parent, JSON.stringify(value));
   }
   hasActiveMutation(): boolean { return this.writing > 0; }
   waitForActiveMutation(): Promise<void> { return this.tail; }

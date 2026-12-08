@@ -5,6 +5,7 @@ import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 
 import type { ReaderDirectoryNavigationNode } from '../../../common/reading/ReaderDirectoryNavigationTypes';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 export type { ReaderDirectoryNavigationNode } from '../../../common/reading/ReaderDirectoryNavigationTypes';
 
 export interface ReaderDirectoryIdentity {
@@ -539,6 +540,10 @@ export function readerDirectoryBookState(scope: string, create: boolean = false)
   return state;
 }
 export function clearReaderDirectoryBookStates(): void { books.clear(); }
+
+registerLibraryActivationCacheReset((): void => {
+  clearReaderDirectoryBookStates();
+});
 
 const scrollIntentObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();
 const scrollCommandObservers: Map<string, Set<() => void>> = new Map<string, Set<() => void>>();

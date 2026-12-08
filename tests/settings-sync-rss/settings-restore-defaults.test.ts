@@ -5,14 +5,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_HARMONY_PREFERENCES_STUB,
+  resetStrictHarmonyPreferences,
+} from '../helpers/strict-harmony-preferences-stub.ts';
 import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
-
-const prefStores = new Map<string, {
-  get: (key: string, fallback: unknown) => Promise<unknown>;
-  put: (key: string, value: unknown) => Promise<void>;
-  delete?: (key: string) => Promise<void>;
-  flush: () => Promise<void>;
-}>();
 
 const appStorageValues = new Map<string, unknown>();
 Object.assign(globalThis, {
@@ -20,7 +17,6 @@ Object.assign(globalThis, {
     get: (key: string) => appStorageValues.get(key),
     setOrCreate: (key: string, value: unknown) => { appStorageValues.set(key, value); },
   },
-  __readerSettingsPrefStores: prefStores,
 });
 
 const resetCounts = new Map<string, number>();
@@ -63,25 +59,7 @@ Object.assign(globalThis, { __readerFakeOwnerClass: FakeRuntimeOwner, __readerRe
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@ohos.data.preferences': `export default {
-      getPreferences(context, name) {
-        const external = globalThis.__readerSettingsTest?.store?.(name);
-        if (external !== undefined) return Promise.resolve(external);
-        const key = (context?.filesDir ?? '') + '::' + name;
-        let store = globalThis.__readerSettingsPrefStores.get(key);
-        if (store === undefined) {
-          const data = new Map();
-          store = {
-            get: async (k, fallback) => (data.has(k) ? data.get(k) : fallback),
-            put: async (k, v) => { data.set(k, v); },
-            delete: async (k) => { data.delete(k); },
-            flush: async () => {},
-          };
-          globalThis.__readerSettingsPrefStores.set(key, store);
-        }
-        return Promise.resolve(store);
-      },
-    };`,
+    '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
     '@ohos.util': `export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };`,
     '@kit.ArkTS': `export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };`,
@@ -167,12 +145,17 @@ function preferences() {
       };
     },
   };
-  Object.assign(globalThis, { __readerSettingsTest: platform });
+  Object.assign(globalThis, {
+    __strictPrefsTest: {
+      storeOverride: (_ctx: unknown, name: string) => platform.store(name),
+    },
+  });
   const gateway = new SettingsGateway({ filesDir: '/tmp/settings-contract' } as never);
   return { gateway, saved, name: () => seenFile, interrupt: (value: boolean) => { fail = value; } };
 }
 
 test('the settings reset flushes all defaults to the existing preferences file', async () => {
+  resetStrictHarmonyPreferences();
   ReaderThemeHost.detach();
   const host = preferences();
   await host.gateway.set('autoCheckUpdate', false, () => true, new ReaderWriteEvidence());
@@ -184,10 +167,11 @@ test('the settings reset flushes all defaults to the existing preferences file',
   assert.deepEqual(Object.fromEntries(host.saved), createDefaultSettingsSnapshot());
   assert.equal(host.name(), 'reader_settings_v1');
   assert.equal(host.gateway.pending(), false);
-  delete (globalThis as Record<string, unknown>).__readerSettingsTest;
+  delete (globalThis as Record<string, unknown>).__strictPrefsTest;
 });
 
 test('a failed preferences flush stays uncertain until the accepted choice is saved', async () => {
+  resetStrictHarmonyPreferences();
   ReaderThemeHost.detach();
   const host = preferences();
   await host.gateway.reset(() => true);
@@ -207,11 +191,12 @@ test('a failed preferences flush stays uncertain until the accepted choice is sa
     assert.equal(host.gateway.pending(), false);
   } finally {
     unsubscribe();
-    delete (globalThis as Record<string, unknown>).__readerSettingsTest;
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
   }
 });
 
 test('SettingsGateway removes crashLog and isolates state per instance', async () => {
+  resetStrictHarmonyPreferences();
   ReaderThemeHost.detach();
   const defaults = createDefaultSettingsSnapshot();
   assert.equal('crashLog' in defaults, false);
@@ -220,7 +205,7 @@ test('SettingsGateway removes crashLog and isolates state per instance', async (
   await first.gateway.set('developerMode', true, () => true, new ReaderWriteEvidence());
   assert.equal(first.gateway.current()?.developerMode, true);
   assert.equal(second.current(), undefined);
-  delete (globalThis as Record<string, unknown>).__readerSettingsTest;
+  delete (globalThis as Record<string, unknown>).__strictPrefsTest;
 });
 
 test('SettingsCacheCleanup recovers undispatched and pending v2 journals without looping or stale receipts', async () => {
@@ -338,13 +323,21 @@ test('R18: SettingsRestoreDefaultsCursor persists per-step progress, requires be
     // Removed legacy Preferences fallback must never trigger recovery.
     const legacyDir = await mkdtemp(path.join(os.tmpdir(), 'reader-r18-no-legacy-'));
     try {
-      prefStores.set(`${legacyDir}::reader_configuration_reset_v1`, {
-        get: async () => 'interface-and-reading-settings-v1',
-        put: async () => {},
-        flush: async () => {},
+      Object.assign(globalThis, {
+        __strictPrefsTest: {
+          storeOverride: (_ctx: unknown, name: string) =>
+            name === 'reader_configuration_reset_v1'
+              ? {
+                get: async () => 'interface-and-reading-settings-v1',
+                put: async () => {},
+                flush: async () => {},
+              }
+              : undefined,
+        },
       });
       assert.equal(await new SettingsRestoreDefaultsCursor({ filesDir: legacyDir }).read(), undefined);
     } finally {
+      delete (globalThis as Record<string, unknown>).__strictPrefsTest;
       await rm(legacyDir, { recursive: true, force: true });
     }
   } finally {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ReaderCoreRequestError } from '@reader/core-harmony';
 import { registerStrictHarmonyHooks, STRICT_PERFORMANCE_KIT_STUB, STRICT_OHOS_UTIL_STUB } from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
@@ -18,15 +19,8 @@ const hooks = registerStrictHarmonyHooks({
       export {};
     `,
   },
-  resolve(specifier, context, next) {
-    if (specifier === '@reader/core-harmony') {
-      return next(new URL('../../entry/vendor/core-harmony/sdk/reader_core.ts', import.meta.url).href, context);
-    }
-    return undefined;
-  },
 });
 
-const { ReaderCoreRequestError } = await import('../../entry/vendor/core-harmony/sdk/reader_core.ts');
 const { SourceSwitchGateway } = await import('../../entry/src/main/ets/features/source/application/SourceSwitchGateway.ts');
 hooks.deregister();
 
@@ -51,11 +45,12 @@ test('SourceSwitchGateway retries once when search-book.related fails with Reade
           throw new ReaderCoreRequestError({
             protocolVersion: 1,
             requestId: 12,
-            kind: 'error',
+            type: 'error',
             error: {
-              code: 'INTERNAL',
+              code: 'INVALID_PARAMS',
               message: 'cursor expired',
-              details: { reason: 'CURSOR_STALE' },
+              retryable: false,
+              details: { reason: 'CURSOR_STALE', restartScope: true },
             },
           });
         }

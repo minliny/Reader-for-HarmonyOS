@@ -27,7 +27,6 @@ const shim = new Map([
   ['../../../app/BookshelfViewModePreferences', 'export class BookshelfViewModePreferences { static instance = {}; }'],
   ['../../../app/ReaderThemeHost', 'export class ReaderThemeHost {}'],
   ['./LocalBookImportGateway', 'export class LocalBookImportGateway {}'],
-  ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}'],
   ['@kit.PerformanceAnalysisKit', 'export const hilog = {};'],
   ['../../../common/diagnostics/ReaderPublicFixtureScope', 'export function readerHostFilesDirectory(path) { return path; }'],
   ['../../../app/BundledBookSourceSupply', `import { createHash } from 'node:crypto';

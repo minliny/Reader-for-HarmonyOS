@@ -7,6 +7,7 @@ import {
   type ShelfBookUpsert,
 } from '../../../app/ReaderCoreGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { type OperationFacts, projectOperationFacts } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -75,6 +76,13 @@ function shelfKey(book: ShelfBook): string { return JSON.stringify([book.sourceI
 
 export class BookshelfFlowGateway {
   private static readonly metricRevisions = new WeakMap<ReaderRuntimeOwner, Map<string, string>>();
+  private static readonly activeMetricMaps = new Set<Map<string, string>>();
+
+  static resetLibraryCaches(): void {
+    for (const map of BookshelfFlowGateway.activeMetricMaps) {
+      map.clear();
+    }
+  }
   private readonly owner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
   private readonly filter: BookshelfFilter;
@@ -208,8 +216,12 @@ export class BookshelfFlowGateway {
   }
 
   async backfillLocalMetrics(books: ShelfBook[], revision: string, current: () => boolean): Promise<boolean> {
-    const seen = BookshelfFlowGateway.metricRevisions.get(this.owner) ?? new Map<string, string>();
-    BookshelfFlowGateway.metricRevisions.set(this.owner, seen);
+    let seen = BookshelfFlowGateway.metricRevisions.get(this.owner);
+    if (seen === undefined) {
+      seen = new Map<string, string>();
+      BookshelfFlowGateway.metricRevisions.set(this.owner, seen);
+      BookshelfFlowGateway.activeMetricMaps.add(seen);
+    }
     let changed = false;
     for (const book of books) {
       if (!current()) break;
@@ -383,6 +395,12 @@ export class BookshelfCatalogOwner {
     this.ownsRuntime = ownsRuntime;
     this.gateway = gateway;
     this.now = now;
+    registerLibraryActivationCacheReset((): void => {
+      this.failed.clear();
+      this.queued = undefined;
+      this.token += 1;
+      BookshelfFlowGateway.resetLibraryCaches();
+    });
   }
 
   attach(binding: BookshelfCatalogBinding): boolean {
@@ -570,6 +588,14 @@ export class BookshelfOperationOwner {
     this.owner = owner;
     this.ledger = BookshelfManagementIntentStore.forRuntime(owner);
     this.gateway = new ReaderCoreGateway(owner);
+    registerLibraryActivationCacheReset((): void => {
+      this.pendingRecovery = undefined;
+      this.importLease = undefined;
+      this.tasks.clear();
+      this.pendingImportTargets = [];
+      this.admissionGeneration += 1;
+      this.state = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_OPERATION_SNAPSHOT)) as BookshelfOperationSnapshot;
+    });
   }
 
   observe(instance: number, observer: BookshelfOperationObserver): (() => void) | undefined {

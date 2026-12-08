@@ -95,3 +95,8 @@ export function readerHostPreferencesName(filesDir: string, name: string): strin
   if (filesDir !== fixtureFilesDir) throw new Error('PUBLIC_FIXTURE_PREFERENCES_CONTEXT_CHANGED');
   return `reader_fixture_${namedFixture}_${name}`;
 }
+
+export function readerHostApplicationPreferencesName(name: string): string {
+  if (namedFixture === undefined) return name;
+  return `reader_fixture_${namedFixture}_${name}`;
+}

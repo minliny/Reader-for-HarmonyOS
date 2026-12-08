@@ -3,7 +3,7 @@ import { ReaderCoreGateway } from './ReaderCoreGateway';
 import { registerRuntimeOwnerAccessors } from './ReaderRuntimeIdentity';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from './ReaderRuntimePort';
 import { readLibraryActivationState, type ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
-import { reconcileLibraryScopedIntents } from './ReaderLibraryActivationFence';
+import { ReaderLibraryActivationScope, reconcileLibraryScopedIntents } from './ReaderLibraryActivationFence';
 import { ReaderRuntimeImageResources, type MangaImagePriority } from './ReaderRuntimeImageResources';
 import { ReaderBundledBookSourceInstaller, type BundledSourceInstallSummary } from './ReaderBundledBookSourceInstaller';
 import { BookAcquisitionCoordinator } from '../features/reading/application/BookAcquisitionCoordinator';
@@ -131,6 +131,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private importFinalizeTask: Promise<void> = Promise.resolve();
   private automaticStorageMaintenanceTimer: number = -1;
   private downloadRestoreScheduled: boolean = false;
+  private postRecoveryTasksStarted: boolean = false;
+  private readonly activationScope: ReaderLibraryActivationScope = new ReaderLibraryActivationScope();
   private state: RuntimeState = 'new';
   private coreCapabilities: Set<string> = new Set<string>();
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
@@ -339,7 +341,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   startPostStartupDownloadRestore(): void {
-    this.scheduleDownloadRestore();
+    if (!this.fixtures.hasPublicFixture()) {
+      this.scheduleDownloadRestore();
+    }
   }
 
   selectMangaOfflineProbe(sourceId: string, bookId: string, manga: boolean): void {
@@ -366,7 +370,12 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
    * Loading a successor snapshot is subject to the same close boundary as
    * native startup; a rejected close never silently admits new writes. */
   async waitForPredecessorClose(): Promise<void> {
-    await this.predecessorClose;
+    try {
+      await this.predecessorClose;
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Predecessor runtime close failed before successor admission: %{private}s',
+        errorMessageOf(error));
+    }
     if (this.state === 'closing' || this.state === 'closed') {
       throw new Error('Reader Host was closed before successor admission');
     }
@@ -386,6 +395,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.startup = this.startAfterPredecessor();
     try {
       await this.startup;
+    } catch (error) {
+      if (this.state === 'starting') {
+        this.state = 'new';
+      }
+      throw error;
     } finally {
       this.startup = undefined;
     }
@@ -864,16 +878,24 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return readLibraryBackupIdentityAsync(directory, (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready');
   }
 
+  currentLibraryActivationChecker(): () => boolean {
+    return this.activationScope.current();
+  }
+
   async reconcileLibraryActivationFence(quarantineUnscopedOnRestore: boolean = false): Promise<string[]> {
     const activation = await readLibraryActivationState(this);
     if (activation.status !== 'ok' || activation.identity === undefined) {
       return [];
     }
-    return reconcileLibraryScopedIntents(
+    const quarantined = await reconcileLibraryScopedIntents(
       this.host.getContext().filesDir,
       activation.identity,
       quarantineUnscopedOnRestore,
     );
+    if (quarantined.length > 0 || quarantineUnscopedOnRestore) {
+      this.activationScope.rotate();
+    }
+    return quarantined;
   }
 
   async observeLiveDatabaseProof(): Promise<ReaderLiveDatabaseProof | undefined> {
@@ -1022,7 +1044,13 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     try {
       // An owner can retire before start() is called. Preserve the whole
       // predecessor chain so a third Ability cannot overtake the first one.
-      await this.predecessorClose;
+      try {
+        await this.predecessorClose;
+      } catch (error) {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Predecessor runtime close failed during closeRuntime: %{private}s',
+          errorMessageOf(error));
+      }
+      this.activationScope.rotate();
       if (this.startup !== undefined) {
         try {
           await this.startup;
@@ -1103,20 +1131,25 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     }
     this.legacySnapshotRecovery = started.legacySnapshotRecovery;
     this.runtime = started.runtime;
+    this.postRecoveryTasksStarted = false;
     this.state = 'ready';
+    ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
+  }
+
+  /** Deferred DB writers and background reconcilers must only start after systemMigrationReady completes. */
+  startPostRecoveryBackgroundTasks(): void {
+    const runtime = this.runtime;
+    if (this.postRecoveryTasksStarted || this.state !== 'ready' || runtime === undefined ||
+      !ReaderRuntimeOwner.isCurrent(this)) {
+      return;
+    }
+    this.postRecoveryTasksStarted = true;
     this.recoverReadingRecordInBackground();
     this.recoverReadingProgressInBackground();
     if (this.preparationForeground) {
       this.maintainMangaExpiryInBackground();
     }
-    ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
-    // Legacy completed queue rows carry ambiguous old intent. Persist their
-    // protection before restoring new accepted ranges or automatic cleanup.
-    // This background work never gates the initial usable page.
-    if (!this.fixtures.hasPublicFixture()) {
-      this.scheduleDownloadRestore();
-    }
-    this.scheduleImportFinalizeCleanup(started.runtime);
+    this.scheduleImportFinalizeCleanup(runtime);
     // A 1,951-record collection must not hold the first frame or turn a
     // single malformed/dead source into an application startup failure.
     if (!this.fixtures.allowsBundledSources()) return;
@@ -1126,7 +1159,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       supportsCapability: (capability: string): boolean => this.supportsCoreCapability(capability),
       ready: (): boolean => this.state === 'ready',
       retired: (): boolean => this.state === 'closing' || this.state === 'closed',
-    }, BUNDLED_RAW_FILE_SHA256).install(started.runtime)
+    }, BUNDLED_RAW_FILE_SHA256).install(runtime)
       .then((summary: BundledSourceInstallSummary): void => {
         hilog.info(LOG_DOMAIN, 'Reader',
           'Bundled source collection completed: records=%{public}d unique=%{public}d ' +

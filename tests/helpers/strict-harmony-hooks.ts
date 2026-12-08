@@ -13,9 +13,6 @@ export interface StrictHarmonyHooksOptions {
   strictPrefixFallbacks?: boolean;
 }
 
-export const STRICT_CORE_HARMONY_STUB =
-  'export class ReaderCoreRequestError extends Error {}\nexport function isReaderCoreTransactionPendingError() { return false; }';
-
 export const STRICT_HILOG_STUB =
   'export default { info() {}, warn() {}, error() {}, debug() {} };';
 
@@ -37,7 +34,6 @@ export const STRICT_ARKTS_UTIL_STUB = `export const util = ${UTIL_BODY};`;
 export const STRICT_OHOS_UTIL_STUB = `export default ${UTIL_BODY};`;
 
 export const READING_COMMON_SPECIFIERS: Readonly<Record<string, string>> = {
-  '@reader/core-harmony': STRICT_CORE_HARMONY_STUB,
   '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   '@ohos.hilog': STRICT_HILOG_STUB,
   '@kit.ArkData': STRICT_ARKDATA_STUB,
@@ -45,6 +41,34 @@ export const READING_COMMON_SPECIFIERS: Readonly<Record<string, string>> = {
   '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
   '@ohos.util': STRICT_OHOS_UTIL_STUB,
 };
+
+export const STRICT_CORE_NAPI_HOST_STUB = `
+export default {
+  encodeText(text, charset = 'utf-8', maxBytes = 1048576) {
+    const enc = String(charset).trim().toLowerCase();
+    if (enc !== 'utf-8' && enc !== 'utf8') {
+      throw new Error('encodeText in host stub only supports utf-8, got ' + charset);
+    }
+    const bytes = new globalThis.TextEncoder().encode(String(text));
+    if (bytes.byteLength > maxBytes) {
+      throw new Error('encodeText exceeds maxBytes ' + maxBytes);
+    }
+    return bytes;
+  },
+};
+`;
+
+export function createRealCoreHarmonyIndexResolver(importMetaUrl: string): HookResolveFn {
+  return (specifier: string, context: unknown, nextResolve: (specifier: string, context?: unknown) => unknown) => {
+    if (specifier === '@reader/core-harmony') {
+      return nextResolve(
+        new URL('../../entry/vendor/core-harmony/Index.ts', importMetaUrl).href,
+        context,
+      ) as { url: string; shortCircuit: true };
+    }
+    return undefined;
+  };
+}
 
 export const READING_COMMON_SUFFIXES: Readonly<Record<string, string>> = {
   '/SourceGateway': 'export class SourceGateway {}',

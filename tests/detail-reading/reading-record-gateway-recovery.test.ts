@@ -1,42 +1,44 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import {
+  registerStrictHarmonyHooks,
+  STRICT_PERFORMANCE_KIT_STUB,
+} from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_HARMONY_PREFERENCES_STUB,
+  persistedPreferenceMap,
+  resetStrictHarmonyPreferences,
+} from '../helpers/strict-harmony-preferences-stub.ts';
 
-const prefData = new Map<string, string | number | boolean>();
+const TEST_FILES_DIR = '/tmp/reading-record-test';
+const PREF_STORE_NAME = 'reader_read_record_host_v1';
 let currentOwnerRef: object | undefined;
-let flushInterceptor: ((data: Map<string, string | number | boolean>) => void) | undefined;
+let flushInterceptor: ((data: Map<string, unknown>) => void) | undefined;
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const stubMap = new Map<string, string>([
-      ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
-      ['@ohos.data.preferences', `
-        const makeStore = () => ({
-          async get(k, d) { return globalThis.__rgPrefs.has(k) ? globalThis.__rgPrefs.get(k) : d; },
-          async put(k, v) { globalThis.__rgPrefs.set(k, v); },
-          async flush() { globalThis.__rgFlush?.(globalThis.__rgPrefs); },
-        });
-        export default { async getPreferences() { return makeStore(); } };
-      `],
-      ['@ohos.util', `
-        let uuidCounter = 0;
-        export default {
-          generateRandomUUID() { uuidCounter += 1; return '00000000-0000-4000-8000-' + String(uuidCounter).padStart(12, '0'); },
-          TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-        };
-      `],
-    ]);
-    const port = stubMap.get(specifier);
-    if (port !== undefined) {
-      return { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
+    '@ohos.util': `
+      let uuidCounter = 0;
+      export default {
+        generateRandomUUID() { uuidCounter += 1; return '00000000-0000-4000-8000-' + String(uuidCounter).padStart(12, '0'); },
+        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+      };
+    `,
   },
 });
 
 const globals = globalThis as Record<string, unknown>;
-globals['__rgPrefs'] = prefData;
-globals['__rgFlush'] = (data: Map<string, string | number | boolean>) => flushInterceptor?.(data);
+globals['__strictPrefsTest'] = {
+  onFlush(_key: string, snapshot: Map<string, unknown>) {
+    flushInterceptor?.(snapshot);
+  },
+};
+
+function prefData(): Map<string, unknown> {
+  return persistedPreferenceMap(TEST_FILES_DIR, PREF_STORE_NAME);
+}
 
 const { registerRuntimeOwnerAccessors } =
   await import('../../entry/src/main/ets/app/ReaderRuntimeIdentity.ts');
@@ -132,13 +134,13 @@ function createFakeCoreRuntime(options: {
 }
 
 function emptyOutbox(): { version: number; active?: unknown; tail: unknown[] } {
-  const raw = prefData.get('delta-outbox-v2');
+  const raw = prefData().get('delta-outbox-v2');
   return typeof raw === 'string' && raw.length > 0 ? JSON.parse(raw) as { version: number; active?: unknown; tail: unknown[] } : { version: 2, tail: [] };
 }
 
 test('Window 1: handoff immediately followed by Runtime shutdown transfers once to replacement and persists across restart', async () => {
-  prefData.clear();
-  prefData.set('device-id', 'dev-w1');
+  resetStrictHarmonyPreferences();
+  prefData().set('device-id', 'dev-w1');
   flushInterceptor = undefined;
 
   const core = createFakeCoreRuntime();
@@ -175,14 +177,14 @@ test('Window 1: handoff immediately followed by Runtime shutdown transfers once 
   restartedGateway.stopBackground();
 
   assert.deepEqual(restartedCore.committed, []);
-  assert.equal(prefData.get('delta-journal-v1'), '');
+  assert.equal(prefData().get('delta-journal-v1'), '');
   assert.equal(emptyOutbox().active, undefined);
   assert.equal(emptyOutbox().tail.length, 0);
 });
 
 test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush failure, Core commit with lost ACK, and restart', async () => {
-  prefData.clear();
-  prefData.set('device-id', 'dev-w2');
+  resetStrictHarmonyPreferences();
+  prefData().set('device-id', 'dev-w2');
   flushInterceptor = undefined;
 
   // Pre-seed delta-pending-v1 + delta-outbox-v2 + already-committed duplicate acc-1 in delta-journal-v1.
@@ -195,13 +197,13 @@ test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush fail
     sequence: 1,
     operationId: 'dev-w2/1',
   };
-  prefData.set('delta-journal-v1', JSON.stringify({ phase: 'pending', ...dupIntent }));
-  prefData.set('delta-outbox-v2', JSON.stringify({
+  prefData().set('delta-journal-v1', JSON.stringify({ phase: 'pending', ...dupIntent }));
+  prefData().set('delta-outbox-v2', JSON.stringify({
     version: 2,
     active: { acceptanceId: dupIntent.acceptanceId, bookName: dupIntent.bookName, elapsedMillis: dupIntent.elapsedMillis, readAt: dupIntent.readAt },
     tail: [{ acceptanceId: 'acc-w2-outbox', bookName: '旧队列条目', elapsedMillis: 8000, readAt: 200 }],
   }));
-  prefData.set('delta-pending-v1', JSON.stringify([
+  prefData().set('delta-pending-v1', JSON.stringify([
     { acceptanceId: 'acc-w2-outbox', bookName: '旧队列条目', elapsedMillis: 8000, readAt: 200 },
     { acceptanceId: 'acc-w2-new', bookName: '新队列遗留', elapsedMillis: 9000, readAt: 300 },
   ]));
@@ -232,14 +234,14 @@ test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush fail
 
   // Attempt 1: outbox migration flush fails; delta-pending-v1 must stay intact on disk.
   await firstGateway.recover();
-  assert.ok(String(prefData.get('delta-pending-v1')).includes('acc-w2-new'));
+  assert.ok(String(prefData().get('delta-pending-v1')).includes('acc-w2-new'));
   assert.equal(core.committed.length, 0);
 
   // Attempt 2: migration flush succeeds & drains outbox, then Core commits acc-w2-new (seq 3) and drops ACK.
   await firstGateway.recover();
   firstGateway.stopBackground();
 
-  assert.equal(prefData.get('delta-pending-v1'), '');
+  assert.equal(prefData().get('delta-pending-v1'), '');
   assert.deepEqual(core.committed, [
     { operationId: 'dev-w2/2', sequence: 2, bookName: '旧队列条目', elapsedMillis: 8000 },
     { operationId: 'dev-w2/3', sequence: 3, bookName: '新队列遗留', elapsedMillis: 9000 },
@@ -260,15 +262,15 @@ test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush fail
 
   assert.deepEqual(restartedCore.committed, []);
   assert.equal(restartedCore.getTotalReadTime(), 24000);
-  assert.equal(prefData.get('delta-journal-v1'), '');
-  assert.equal(prefData.get('delta-pending-v1'), '');
+  assert.equal(prefData().get('delta-journal-v1'), '');
+  assert.equal(prefData().get('delta-pending-v1'), '');
   assert.equal(emptyOutbox().active, undefined);
   assert.equal(emptyOutbox().tail.length, 0);
 });
 
 test('Window 3: interleaving new handoffs while settling and clearing older delta settles each exactly once', async () => {
-  prefData.clear();
-  prefData.set('device-id', 'dev-w3');
+  resetStrictHarmonyPreferences();
+  prefData().set('device-id', 'dev-w3');
   flushInterceptor = undefined;
 
   let releaseFirstAck: (() => void) | undefined;
@@ -336,8 +338,8 @@ test('Window 3: interleaving new handoffs while settling and clearing older delt
 });
 
 test('ReaderReadingRecordHost transfers elapsed millis cleanly across retired gateway to active successor', async () => {
-  prefData.clear();
-  prefData.set('device-id', 'dev-host');
+  resetStrictHarmonyPreferences();
+  prefData().set('device-id', 'dev-host');
   flushInterceptor = undefined;
 
   const deadCore = createFakeCoreRuntime();
@@ -372,12 +374,12 @@ test('ReaderReadingRecordHost transfers elapsed millis cleanly across retired ga
 });
 
 test('historical confirmed duration never accumulates again when Core has advanced', async () => {
-  prefData.clear(); flushInterceptor = undefined;
+  resetStrictHarmonyPreferences(); flushInterceptor = undefined;
   const first = {acceptanceId: 'old', bookName: 'old book', elapsedMillis: 5, readAt: 1, deviceId: 'device', sequence: 1, operationId: 'device/1'};
   const receipt = {...first, author: '', record: {deviceId: 'device', bookName: 'old book', readTime: 5, lastRead: 1}};
-  prefData.set('delta-journal-v1', JSON.stringify({...first, phase:'confirmed', receipt}));
-  prefData.set('delta-pending-v1',JSON.stringify([first]));
-  prefData.set('device-id','device');
+  prefData().set('delta-journal-v1', JSON.stringify({...first, phase:'confirmed', receipt}));
+  prefData().set('delta-pending-v1',JSON.stringify([first]));
+  prefData().set('device-id','device');
   const core = createFakeCoreRuntime({ initialHead:{deviceId:'device',sequence:2,operationId:'device/2', elapsedMillis:8,readAt:2,bookName:'other book',totalMillis:13} });
   currentOwnerRef = core.owner;
   const g = new ReadingRecordGateway(core.owner as never);
@@ -389,13 +391,13 @@ test('historical confirmed duration never accumulates again when Core has advanc
 });
 
 test('overflow legacy durations keep a durable untransferred suffix through first dispatch', async () => {
-  prefData.clear(); flushInterceptor = undefined;
+  resetStrictHarmonyPreferences(); flushInterceptor = undefined;
   const facts = Array.from({length:131},(_,i)=>({acceptanceId:'id-'+i,bookName:'book-'+i,elapsedMillis:1,readAt:i}));
-  prefData.set('delta-pending-v1',JSON.stringify(facts));
-  prefData.set('device-id','device');
+  prefData().set('delta-pending-v1',JSON.stringify(facts));
+  prefData().set('device-id','device');
   let remainder: string | undefined;
   const core = createFakeCoreRuntime({onAccumulate:() => {
-    if (remainder === undefined) remainder=String(prefData.get('delta-pending-v1'));
+    if (remainder === undefined) remainder=String(prefData().get('delta-pending-v1'));
     return 'ok';
   }});
   currentOwnerRef=core.owner;
@@ -408,14 +410,14 @@ test('overflow legacy durations keep a durable untransferred suffix through firs
 
 for (const bad of ['duplicate','incomplete'] as const) {
   test('invalid v2 '+bad+' is retained and never issued a fresh sequence', async () => {
-    prefData.clear(); flushInterceptor = undefined;
+    resetStrictHarmonyPreferences(); flushInterceptor = undefined;
     const a={acceptanceId:'one',bookName:'old',elapsedMillis:2,readAt:8};
     const raw=JSON.stringify({version:2,active:bad==='duplicate'?a:{...a,sequence:1},tail:bad==='duplicate'?[a]:[]});
-    prefData.set('delta-outbox-v2',raw);
+    prefData().set('delta-outbox-v2',raw);
     const core=createFakeCoreRuntime(); currentOwnerRef=core.owner;
     const g=new ReadingRecordGateway(core.owner as never);
     await g.recover(); g.stopBackground();
     assert.equal(core.getAccumulateCalls(),0);
-    assert.equal(prefData.get('delta-outbox-v2'),raw);
+    assert.equal(prefData().get('delta-outbox-v2'),raw);
   });
 }

@@ -5,7 +5,6 @@ import { registerRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderR
 import { MangaDownloadActionsGateway } from '../../entry/src/main/ets/features/manga/application/MangaDownloadActionsGateway.ts';
 import type { MangaDownloadSnapshot } from '../../entry/src/main/ets/common/MangaDownloadContracts.ts';
 import {
-  STRICT_CORE_HARMONY_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
@@ -55,7 +54,6 @@ const fsModule = `export default {
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': fsModule,
-    '@reader/core-harmony': STRICT_CORE_HARMONY_STUB,
   },
 });
 const { MangaSwitchOperations } = await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');

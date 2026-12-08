@@ -13,8 +13,6 @@ const shim = new Map([
     } };`],
   ['@ohos.util', `import { randomUUID } from 'node:crypto'; export default { generateRandomUUID: randomUUID };`],
   ['@kit.PerformanceAnalysisKit', 'export const hilog = { warn() {}, info() {}, error() {} };'],
-  ['@reader/core-harmony', `export class ReaderCoreRequestError extends Error {}
-    export function isReaderCoreTransactionPendingError() { return false; }`],
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }'],
   ['../../../common/diagnostics/ReaderPublicFixtureScope', 'export function readerHostFilesDirectory(path) { return path; }'],
   ['../../../app/ReaderAtomicSnapshotFile', `import { open, rename } from 'node:fs/promises';

@@ -8,6 +8,15 @@ import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../.
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { isReaderLocalBookFileName } from '../../../app/ReaderLocalBookFormatAdmission';
 import {
+  clearQuarantinedSystemMigrationManifest,
+  hasQuarantinedSystemMigrationManifest,
+  systemMigrationPendingDirectory,
+} from '../../../backup/ReaderSystemMigrationFiles';
+import {
+  applicationFilesDirOf,
+  openAndStatReadOnly,
+} from '../../../platform/storage/ReaderSandboxTopology';
+import {
   detectRecoveryFileFormat, LOCAL_RECOVERY_MAX_BYTES, LocalRecoveryFileError, openPlainRecoveryFile,
   openRecoveryFile, recoveryCopyBytes, recoveryDigest, recoveryHashFile, recoveryOutput, recoveryRead,
   recoveryReserve, recoveryText, recoveryUtf8, recoveryVisitFile, recoveryWithFile, sealPlainRecoveryFile,
@@ -85,6 +94,7 @@ interface Journal extends Preview {
   rollbackSha256: string;
   rollbackLiveDb?: LocalRecoveryLiveDatabaseProof;
   rollbackRequested?: boolean;
+  rollbackDispatched?: true;
   origin?: 'system';
   unprotected?: true;
 }
@@ -127,6 +137,8 @@ export class LocalRecoveryGateway {
   private readonly runtime: ReaderRuntimeOwner | undefined;
   private readonly exportPort: LocalRecoveryExportPort | undefined;
   private readonly liveDatabaseObserver: LocalRecoveryLiveDatabaseObserver | undefined;
+  private readonly filesDir: string;
+  private readonly applicationFilesDir: string;
   private readonly directory: string;
 
   constructor(runtime?: ReaderRuntimeOwner, exportPort?: LocalRecoveryExportPort,
@@ -134,8 +146,44 @@ export class LocalRecoveryGateway {
     this.exportPort = exportPort;
     this.liveDatabaseObserver = liveDatabaseObserver;
     this.runtime = exportPort === undefined ? runtime ?? ReaderRuntimeOwner.current() : undefined;
-    const directory = exportPort?.filesDir ?? readerHostFilesDirectory(this.requireRuntime().getUIAbilityContext().filesDir);
+    const abilityContext = exportPort === undefined ? this.requireRuntime().getUIAbilityContext() : undefined;
+    this.filesDir = exportPort?.filesDir ?? abilityContext!.filesDir;
+    this.applicationFilesDir = exportPort?.filesDir ?? applicationFilesDirOf(abilityContext!);
+    const directory = exportPort?.filesDir ?? readerHostFilesDirectory(this.filesDir);
     this.directory = `${directory}/reader-local-recovery`;
+  }
+
+  hasQuarantinedSystemMigration(): Promise<boolean> {
+    return hasQuarantinedSystemMigrationManifest(systemMigrationPendingDirectory(this.applicationFilesDir));
+  }
+
+  discardQuarantinedSystemMigration(): Promise<boolean> {
+    return clearQuarantinedSystemMigrationManifest(systemMigrationPendingDirectory(this.applicationFilesDir));
+  }
+
+  async hasQuarantinedRecoveryJournal(): Promise<boolean> {
+    if (await this.pending()) return false;
+    return this.hasQuarantinedJournal();
+  }
+
+  async discardQuarantinedRecoveryJournal(): Promise<void> {
+    if (await this.pending()) return;
+    let removed = false;
+    try {
+      for (const entry of await fileIo.listFile(this.directory)) {
+        if (!entry.startsWith('restore.json.corrupt-')) continue;
+        await this.unlink(`${this.directory}/${entry}`);
+        removed = true;
+      }
+    } catch (error) {
+      if (!this.isMissingFile(error)) throw error;
+    }
+    if (removed) {
+      await this.unlink(this.candidatePath());
+      await this.unlink(this.packagePath());
+      await this.unlink(this.rollbackPath());
+      await this.syncDirectory();
+    }
   }
 
   private pending(): Promise<boolean> { return fileIo.access(this.journalPath()); }
@@ -245,10 +293,15 @@ export class LocalRecoveryGateway {
   }
 
   private async archiveSize(path: string): Promise<number> {
-    const stat = await fileIo.stat(path);
-    if (!Number.isSafeInteger(stat.size) || stat.size <= 0) this.reject();
-    if (stat.size > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
-    return stat.size;
+    return openAndStatReadOnly(
+      path,
+      async (_file, stat): Promise<number> => {
+        if (!Number.isSafeInteger(stat.size) || stat.size <= 0) this.reject();
+        if (stat.size > LOCAL_RECOVERY_MAX_BYTES) throw new LocalRecoveryFileError('tooLarge');
+        return stat.size;
+      },
+      () => new LocalRecoveryFileError('rejected'),
+    );
   }
 
   private async writeArchive(path: string, archive: Archive, password: string, stagingMultiplier: number,
@@ -448,8 +501,23 @@ export class LocalRecoveryGateway {
     portable?: Archive): Promise<LocalRecoveryOutcome> {
     if (journal.rollbackKind === 'physical') {
       await admit?.();
+      if (journal.rollbackDispatched === true) {
+        const currentProof = this.validLiveDatabaseProof(journal.rollbackLiveDb) ?
+          await this.observeLiveDatabaseProof() : undefined;
+        const status = currentProof !== undefined && this.validLiveDatabaseProof(journal.rollbackLiveDb) &&
+          this.sameLiveDatabaseProof(journal.rollbackLiveDb, currentProof) ?
+          await this.parentStatus(journal.operationId, journal.packageSha256) : undefined;
+        if (status === 'missing') {
+          await this.finishJournal();
+          return { state: 'rolledBack' };
+        }
+      }
       if (!(await this.canAuthorizePhysicalRollback(journal))) {
         return { state: 'interrupted' };
+      }
+      if (journal.rollbackDispatched !== true) {
+        journal.rollbackDispatched = true;
+        await this.saveJournal(journal);
       }
       const receipt = await this.request('runtime.storage.backup.restore', {
         backupId: journal.rollbackId, expectedSha256: journal.rollbackSha256,
@@ -818,6 +886,7 @@ export class LocalRecoveryGateway {
       (journal.origin === undefined || journal.origin === 'system' &&
         journal.operationId === systemRecoveryOperationId(journal.bundleSha256)) &&
       (journal.rollbackRequested === undefined || journal.rollbackRequested === true) &&
+      (journal.rollbackDispatched === undefined || journal.rollbackDispatched === true) &&
       (journal.unprotected === undefined || journal.unprotected === true) &&
       (journal.rollbackLiveDb === undefined || this.validLiveDatabaseProof(journal.rollbackLiveDb)) &&
       (journal.rollbackKind === 'portable' || journal.rollbackKind === 'physical' &&
@@ -853,11 +922,17 @@ export class LocalRecoveryGateway {
     if (journal.rollbackKind !== 'physical') return true;
     if (!this.validLiveDatabaseProof(journal.rollbackLiveDb)) return false;
     const currentProof = await this.observeLiveDatabaseProof();
-    if (currentProof === undefined || !this.sameLiveDatabaseProof(journal.rollbackLiveDb, currentProof)) {
-      return false;
-    }
+    if (currentProof === undefined) return false;
     const status = await this.parentStatus(journal.operationId, journal.packageSha256);
-    return status === 'missing';
+    if (status === 'committedCurrent') {
+      return currentProof.schemaVersion === 1 &&
+        currentProof.databaseIdentity === journal.rollbackLiveDb.databaseIdentity &&
+        currentProof.libraryId === journal.rollbackLiveDb.libraryId;
+    }
+    if (status === 'missing') {
+      return this.sameLiveDatabaseProof(journal.rollbackLiveDb, currentProof);
+    }
+    return false;
   }
 
   private async syncDirectory(): Promise<void> {

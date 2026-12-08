@@ -1,5 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { SourceGateway, type BookSource } from '../../source/application/SourceGateway';
@@ -113,6 +114,17 @@ export class DiscoverOrchestrator {
     this.sourceGateway = new SourceGateway(owner);
     this.emit = emit;
     this.isCurrent = isCurrent;
+    registerLibraryActivationCacheReset((): void => {
+      this.presentation = EMPTY_DISCOVER_PRESENTATION;
+      this.pendingRead = undefined;
+      this.retryQueued = false;
+      this.session += 1;
+      try {
+        this.emit(this.presentation);
+      } catch (_) {
+        // Projection listeners may already be retired during reset.
+      }
+    });
   }
   owns(owner: ReaderRuntimeOwner): boolean { return this.owner === owner; }
 

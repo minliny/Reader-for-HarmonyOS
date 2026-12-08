@@ -15,7 +15,6 @@ const shim = new Map([
     static parseURL(raw, base) { return new HarmonyURL(raw, base); }
   }
   export default { URL: HarmonyURL };`],
-  ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}'],
   ['@ohos.file.fs', `import { open, readFile, stat, unlink, rmdir } from 'node:fs/promises';
     export default {
       OpenMode: { READ_ONLY: 1 },
@@ -76,7 +75,7 @@ const shim = new Map([
         const method = descriptor.method;
         const url = new URL(descriptor.url);
         const key = url.pathname;
-        if (method === 'PROPFIND') return { status: 207, bytes: new TextEncoder().encode(JSON.stringify([...globalThis.__webdavDedup.remoteFiles.keys()].filter(p => p.startsWith(key) && !p.slice(key.length).includes('/')).map(href=>({href, contentLength: globalThis.__webdavDedup.remoteFiles.get(href)?.length})))), headers: {}, finalUrl: descriptor.url };
+        if (method === 'PROPFIND') return { status: 207, bytes: new TextEncoder().encode(JSON.stringify([...globalThis.__webdavDedup.remoteFiles.keys()].filter(p => p.startsWith(key) && !p.slice(key.length).includes('/')).map(href=>({href, contentLength: globalThis.__webdavDedup.remoteFiles.get(href)?.length, lastModified: globalThis.__webdavDedup.remoteMtimes?.get(href)})))), headers: {}, finalUrl: descriptor.url };
         if (method === 'HEAD') {
           const bytes = globalThis.__webdavDedup.remoteFiles.get(key);
           return bytes === undefined
@@ -207,4 +206,61 @@ test('WebDavLibraryBackup keeps immutable originals across interrupted upload an
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
+});
+
+test('N07e WebDavLibraryBackup accepts UTC Z and legacy backup names and sorts ties by lastModified', async () => {
+  remoteFiles.clear();
+  getRequests.length = 0;
+  putRequests.length = 0;
+  const remoteMtimes = new Map<string, string | number>();
+  (globalThis as Record<string, unknown>).__webdavDedup = {
+    remoteFiles,
+    remoteMtimes,
+    getRequests,
+    putRequests,
+  };
+
+  const runtime = {
+    request: async (cmd: string, args: Record<string, unknown>) =>
+      cmd === 'sync.webdav.directory.list.plan'
+        ? {
+          data: {
+            request: {
+              method: 'PROPFIND',
+              url: `${args.baseUrl ?? 'https://dav.invalid'}${args.directory === '/' ? '' : (args.directory ?? '')}/`,
+            },
+          },
+        }
+        : { data: { resources: JSON.parse((args as { response: { body: string } }).response.body) } },
+  };
+  const backup = new WebDavLibraryBackup(
+    runtime as never,
+    { url: 'https://dav.invalid', directory: '/ReaderBackup' },
+    undefined,
+    async () => {},
+    () => false,
+  );
+
+  // Use same nominal UTC second with _000Z vs no-ms Z broken by lastModified, plus older UTC Z.
+  const newerByMtime = '/ReaderBackup/backups/reader-backup-2026-12-08_10-00-00_000Z.zip';
+  const sameTsOlderMtime = '/ReaderBackup/backups/reader-backup-2026-12-08_10-00-00Z.zip';
+  const legacyNoZ = '/ReaderBackup/backups/reader-backup-2025-11-08_09-00-00.zip';
+  const zipBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2]);
+  remoteFiles.set(sameTsOlderMtime, zipBytes);
+  remoteMtimes.set(sameTsOlderMtime, '2026-12-08T10:00:01Z');
+  remoteFiles.set(newerByMtime, zipBytes);
+  remoteMtimes.set(newerByMtime, '2026-12-08T10:00:09Z');
+  remoteFiles.set(legacyNoZ, zipBytes);
+  remoteMtimes.set(legacyNoZ, 1762592400000);
+
+  const archives = await backup.listArchives();
+  assert.deepEqual(
+    archives.map((row) => ({ fileName: row.fileName, canDelete: row.canDelete })),
+    [
+      { fileName: 'reader-backup-2026-12-08_10-00-00_000Z.zip', canDelete: false },
+      { fileName: 'reader-backup-2026-12-08_10-00-00Z.zip', canDelete: true },
+      { fileName: 'reader-backup-2025-11-08_09-00-00.zip', canDelete: true },
+    ],
+  );
+  delete ((globalThis as Record<string, unknown>).__webdavDedup as Record<string, unknown>).remoteMtimes;
 });

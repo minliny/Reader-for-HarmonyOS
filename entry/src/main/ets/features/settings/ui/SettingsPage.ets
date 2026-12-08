@@ -528,8 +528,10 @@ export struct SettingsPage {
           onChange: (value: boolean): void => this.onToggle('developerMode', value) });
         if (this.snapshot.developerMode) {
           ReaderFormRow({ label: '关闭并隐藏开发者模式', kind: 'danger', onAction: (): void => {
-            this.developerToolsUnlocked = false;
-            this.onToggle('developerMode', false);
+            this.confirm('关闭开发者模式', '关闭后将隐藏开发工具入口，可再次连击版本号重新开启。', '关闭并隐藏', (): void => {
+              this.developerToolsUnlocked = false;
+              this.onToggle('developerMode', false);
+            });
           } });
         }
       }

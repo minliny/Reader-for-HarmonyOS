@@ -62,6 +62,30 @@ function main() {
         throw new Error(`architecture ratchet failed: ${ratchet.violations.join('; ')}`);
       }
     }
+    const checksMessageEntrypoints = nonDocument.some(path =>
+      path.startsWith('entry/src/main/ets/') ||
+      path === 'tools/message-entrypoints.json' ||
+      path === 'tools/check-message-entrypoints.mjs');
+    if (checksMessageEntrypoints) {
+      const msgOutcome = spawnSync(process.execPath, ['tools/check-message-entrypoints.mjs', '--check'],
+        { cwd: root, stdio: 'inherit' });
+      if (msgOutcome.error) throw msgOutcome.error;
+      if (msgOutcome.status !== 0) {
+        throw new Error(msgOutcome.signal ? `message-entrypoints received ${msgOutcome.signal}` : `message-entrypoints exit ${msgOutcome.status}`);
+      }
+    }
+    const checksCppBookturn = nonDocument.some(path =>
+      path.startsWith('entry/src/main/cpp/') ||
+      path.startsWith('tests/cpp-bookturn/') ||
+      path === 'scripts/test-cpp-bookturn.mjs');
+    if (checksCppBookturn) {
+      const cppOutcome = spawnSync(process.execPath, ['scripts/test-cpp-bookturn.mjs'],
+        { cwd: root, stdio: 'inherit' });
+      if (cppOutcome.error) throw cppOutcome.error;
+      if (cppOutcome.status !== 0) {
+        throw new Error(cppOutcome.signal ? `cpp-bookturn received ${cppOutcome.signal}` : `cpp-bookturn exit ${cppOutcome.status}`);
+      }
+    }
     if (designContractChanged) {
       console.log('NOTICE: Design contract / R12 budget modified — confirm approved design spec before merging.');
     }

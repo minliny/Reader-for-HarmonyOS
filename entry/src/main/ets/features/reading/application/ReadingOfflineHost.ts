@@ -2,6 +2,7 @@ import type { CacheClearOperationIntentStore, ReadingOperationPendingError } fro
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
@@ -97,7 +98,18 @@ export class ReadingOfflineHost {
   private mangaUpdate: MangaChapterUpdate | undefined;
   private mangaActionActive: boolean = false;
 
-  constructor(dependencies: ReadingOfflineDependencies) { this.dependencies = dependencies; }
+  constructor(dependencies: ReadingOfflineDependencies) {
+    this.dependencies = dependencies;
+    registerLibraryActivationCacheReset((): void => {
+      this.active = false;
+      this.pendingRead = undefined;
+      this.operation = undefined;
+      this.mangaUpdate = undefined;
+      this.mangaActionActive = false;
+      this.generation += 1;
+      this.readGeneration += 1;
+    });
+  }
   busy(): boolean { return this.active || this.mangaActionActive; }
   snapshot(): ReadingOfflineOperation | undefined { return this.operation; }
 

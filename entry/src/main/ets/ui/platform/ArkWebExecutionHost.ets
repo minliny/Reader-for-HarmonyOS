@@ -14,6 +14,7 @@ import { ReaderActionAccessibility } from '../controls/ReaderActionAccessibility
 import { consumeReaderControlKeyboardBack } from '../foundation/ReaderKeyboardBack';
 import { ReaderTransientFeedback } from '../feedback/ReaderTransientFeedback';
 import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
+import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from './ReaderNativeAlertOwner';
 import { requireArkWebExecutionHost, type ArkWebInteractiveNavigation, type ArkWebLoginClearOutcome,
   type ArkWebPresentation, type ArkWebSurface } from '../../common/network/ArkWebExecutionPort';
 import { httpUrlHostname, redactedHttpUrl } from '../../common/network/HttpUrlSanitizer';
@@ -102,6 +103,7 @@ export struct ArkWebExecutionHost {
   private lastClearOutcome: ArkWebLoginClearOutcome | undefined = undefined;
   private clearOutcome: ArkWebLoginClearOutcome | undefined = undefined;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
+  private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly surfaceListener = (surface: ArkWebSurface | undefined): void => {
     this.transientFeedback.reset();
     this.currentSurface = surface;
@@ -159,6 +161,7 @@ export struct ArkWebExecutionHost {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.alertOwner.retire();
     this.hostArea = undefined;
     this.onBackBridge(undefined);
     this.interactiveBackSurface = undefined;
@@ -209,8 +212,30 @@ export struct ArkWebExecutionHost {
   }
 
   private clearSession(surface: ArkWebSurface): void {
-    if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
-    this.clearing = requireArkWebExecutionHost().requestInteractiveSessionClear(surface);
+    const isCurrent = (): boolean => this.mounted && this.interactive && !this.clearing && this.currentSurface === surface;
+    if (!isCurrent()) return;
+    try {
+      this.alertOwner.present(
+        (options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
+        'confirmation-cancelable',
+        {
+          title: '清除登录态',
+          message: '清除当前书源的网页 Cookie 与登录状态？',
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: '清除',
+            style: DialogButtonStyle.HIGHLIGHT,
+            action: (): void => {
+              if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
+              this.clearing = requireArkWebExecutionHost().requestInteractiveSessionClear(surface);
+            },
+          },
+        },
+        isCurrent,
+      );
+    } catch (_) {
+      /* UIContext may already be retired. */
+    }
   }
 
   private showClearFeedback(surface: ArkWebSurface): void {

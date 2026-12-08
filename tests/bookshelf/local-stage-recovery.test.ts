@@ -8,11 +8,14 @@ import { test } from 'node:test';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
+  STRICT_CORE_NAPI_HOST_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
+  createRealCoreHarmonyIndexResolver,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
+  resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
   specifiers: {
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
     '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
@@ -35,18 +38,7 @@ const hooks = registerStrictHarmonyHooks({
     `,
     '@ohos.file.fileuri': 'export default { FileUri: class { constructor(uri) { this.name = uri.split("/").pop() || ""; } } };',
     '@ohos.file.picker': 'export default { DocumentSelectOptions: class {}, DocumentViewPicker: class {} };',
-    '@reader/core-harmony': `
-      export class ReaderCoreRequestError extends Error {
-        constructor(event, method) {
-          super(event?.error?.message ?? 'ReaderCoreRequestError');
-          this.event = event;
-          this.method = method;
-        }
-      }
-      export async function createReaderCoreRuntimeAsync() { throw new Error('unexpected runtime create'); }
-      export async function probeReaderCoreStorageAsync() { throw new Error('unexpected probe'); }
-      export function encodeSharedText(text) { return new globalThis.TextEncoder().encode(text); }
-    `,
+    'libreader_core_napi.so': STRICT_CORE_NAPI_HOST_STUB,
     '../platform/reading-resources/MangaImagePlatform': 'export class MangaImageTransferHost { static instance = { inspect: async () => ({}) }; }',
     '../platform/reading-resources/ReadingBodyImageHost': 'export class ReadingBodyImageHost { static instance = { setMangaMetadataInspector() {} }; }',
     '@kit.RemoteCommunicationKit': 'export const rcp = {};',
@@ -108,7 +100,10 @@ test('R33: active .book stage survives concurrent Core reconciliation while orph
     };
 
     const stagingPromise = assets.prepareSystemLocalBookInput(`file://${activeSrc}`);
-    await copyEntered;
+    await Promise.race([
+      copyEntered,
+      stagingPromise.then(() => { throw new Error('staging finished before pause hook'); }),
+    ]);
     // Run concurrent reconciliation while the active `.book` file is mid-copy!
     await assets.reconcileAbandonedStagesWithCore(async (bookId: string) => bookId === `local:${acceptedHash}`);
     releaseCopy();

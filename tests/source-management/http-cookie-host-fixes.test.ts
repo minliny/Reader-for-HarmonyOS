@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import {
+  STRICT_CORE_NAPI_HOST_STUB,
+  createRealCoreHarmonyIndexResolver,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const portModules = new Map<string, string>([
   ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
@@ -24,15 +28,12 @@ const portModules = new Map<string, string>([
     };
   `],
   ['@ohos.net.http', 'export default { RequestMethod: { GET: "GET", POST: "POST", HEAD: "HEAD", OPTIONS: "OPTIONS", PUT: "PUT", DELETE: "DELETE", TRACE: "TRACE", CONNECT: "CONNECT" } };'],
-  ['@reader/core-harmony', 'export function encodeSharedText() { throw new Error("unexpected encodeSharedText"); }'],
+  ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
 ]);
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const port = portModules.get(specifier);
-    return port === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-  },
+const hooks = registerStrictHarmonyHooks({
+  specifiers: portModules,
+  resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
 });
 
 const { buildResponse } = await import('../../entry/src/main/ets/platform/network/HttpExecuteCodec.ts');

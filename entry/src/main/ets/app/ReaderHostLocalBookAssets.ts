@@ -23,6 +23,7 @@ import { READER_LOCAL_BOOK_PICKER_FILTER, isReaderLocalBookFileName } from './Re
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
 import { registerLibraryActivationCacheReset } from './ReaderLibraryActivationFence';
 import { ensureReaderHostDirectory, readBoundedUtf8Document, requireSelectedDocumentFileName, writeReaderAtomicUtf8File } from './ReaderHostJsonDocuments';
+import { openAndStatReadOnly } from '../platform/storage/ReaderSandboxTopology';
 
 const LOG_DOMAIN = 0x5244;
 
@@ -475,23 +476,20 @@ export class ReaderHostLocalBookAssets {
   }
 
   private async copyAndHashLocalBook(uri: string, stagePath: string): Promise<string> {
-    const stat = await fileIo.stat(uri);
-    if (!Number.isSafeInteger(stat.size) || stat.size <= 0) {
-      throw new Error('Selected document has invalid file size');
-    }
-    if (stat.size > ReaderHostLocalBookAssets.LocalBookLimitBytes) { throw new Error('Local book exceeds 64 MiB limit'); }
-    const freeBytes = await statvfs.getFreeSize(this.context.filesDir);
-    const reserved = ReaderHostLocalBookAssets.stagingReservations.get(this.context.filesDir) ?? 0;
-    if (freeBytes < stat.size + reserved + ReaderHostLocalBookAssets.StageSpaceReserveBytes) {
-      throw new Error('Insufficient space for local book import');
-    }
-    ReaderHostLocalBookAssets.stagingReservations.set(this.context.filesDir, reserved + stat.size);
-    try {
-      const digest = cryptoFramework.createMd('SHA256');
-      const buffer = new ArrayBuffer(ReaderHostLocalBookAssets.HashChunkBytes);
-      const source = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
-      let copied = false;
+    return openAndStatReadOnly(uri, async (source: fileIo.File, stat: fileIo.Stat): Promise<string> => {
+      if (!Number.isSafeInteger(stat.size) || stat.size <= 0) {
+        throw new Error('Selected document has invalid file size');
+      }
+      if (stat.size > ReaderHostLocalBookAssets.LocalBookLimitBytes) { throw new Error('Local book exceeds 64 MiB limit'); }
+      const freeBytes = await statvfs.getFreeSize(this.context.filesDir);
+      const reserved = ReaderHostLocalBookAssets.stagingReservations.get(this.context.filesDir) ?? 0;
+      if (freeBytes < stat.size + reserved + ReaderHostLocalBookAssets.StageSpaceReserveBytes) {
+        throw new Error('Insufficient space for local book import');
+      }
+      ReaderHostLocalBookAssets.stagingReservations.set(this.context.filesDir, reserved + stat.size);
       try {
+        const digest = cryptoFramework.createMd('SHA256');
+        const buffer = new ArrayBuffer(ReaderHostLocalBookAssets.HashChunkBytes);
         const destination = await fileIo.open(
           stagePath,
           fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC,
@@ -529,17 +527,13 @@ export class ReaderHostLocalBookAssets {
           try { await fileIo.close(destination); }
           catch (error) { if (written) throw error; }
         }
-        copied = true;
+        const output = await digest.digest();
+        return this.digestToHex(output.data);
       } finally {
-        try { await fileIo.close(source); }
-        catch (error) { if (copied) throw error; }
+        const currentReserved = ReaderHostLocalBookAssets.stagingReservations.get(this.context.filesDir) ?? 0;
+        ReaderHostLocalBookAssets.stagingReservations.set(this.context.filesDir, Math.max(0, currentReserved - stat.size));
       }
-      const output = await digest.digest();
-      return this.digestToHex(output.data);
-    } finally {
-      const currentReserved = ReaderHostLocalBookAssets.stagingReservations.get(this.context.filesDir) ?? 0;
-      ReaderHostLocalBookAssets.stagingReservations.set(this.context.filesDir, Math.max(0, currentReserved - stat.size));
-    }
+    });
   }
 
   /**

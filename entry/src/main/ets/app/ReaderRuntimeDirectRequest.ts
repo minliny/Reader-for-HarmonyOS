@@ -63,7 +63,8 @@ export class ReaderRuntimeDirectExecutor {
         throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
       }
       if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||
-        preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' || preparationEffect === 'source.switch.begin' ||
+        preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' ||
+        preparationEffect === 'manga.sourceSwitch.commit.v2' || preparationEffect === 'source.switch.begin' ||
         preparationEffect === 'source.switch.commit' || preparationEffect === 'source.switch.abort' ||
         preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore' ||
         preparationEffect === 'runtime.storage.backup.restore' || preparationEffect === 'library.package.restore.apply') {

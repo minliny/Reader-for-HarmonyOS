@@ -6,6 +6,7 @@ import type { JsonObject } from '@reader/core-harmony';
 import util from '@ohos.util';
 import url from '@ohos.url';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { buildResponse } from '../../../platform/network/HttpExecuteCodec';
 import { HttpExecuteHost } from '../../../platform/network/HttpExecuteHost';
 import { LocalRecoveryGateway } from '../../bookshelf/application/LocalRecoveryGateway';
@@ -92,6 +93,10 @@ export class SyncGateway {
     this.credentials = credentials;
     this.hostConfiguration = hostConfiguration;
     this.library = new SyncLibraryBackupCoordinator(runtimeOwner, credentials);
+    registerLibraryActivationCacheReset((): void => {
+      this.pendingRestoreTransactionId = '';
+      this.pendingRestoreConfig = undefined;
+    });
   }
 
   runAutoLibraryBackup(trigger: 'foreground' | 'background',

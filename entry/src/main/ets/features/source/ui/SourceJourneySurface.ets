@@ -1,6 +1,6 @@
 import type { AnimatorResult } from '@ohos.animator';
 import { LengthMetrics } from '@kit.ArkUI';
-import type { ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
+import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
@@ -288,6 +288,7 @@ struct SourceGroupsPane {
   onOpenGroupDetail: (groupId: string) => void = (): void => {};
   @State private groupDraft: string = '';
   @State private editingGroup: string | undefined = undefined;
+  private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
 
   aboutToAppear(): void {
     this.onRegisterBack((): boolean => {
@@ -298,7 +299,34 @@ struct SourceGroupsPane {
   }
 
   aboutToDisappear(): void {
+    this.alertOwner.retire();
     this.onRegisterBack(undefined);
+  }
+
+  private confirmDeleteGroup(group: SourceGroupRecord): void {
+    const isCurrent = (): boolean => !this.busy && this.acceptsAction();
+    if (!isCurrent()) return;
+    try {
+      this.alertOwner.present(
+        (options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
+        'confirmation-cancelable',
+        {
+          title: '删除分组',
+          message: `确认删除“${group.name}”？分组内书源将保留为未分组。`,
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: '删除',
+            style: DialogButtonStyle.HIGHLIGHT,
+            action: (): void => {
+              if (this.acceptsAction()) this.onMutateGroup('delete', group.groupId);
+            },
+          },
+        },
+        isCurrent,
+      );
+    } catch (_) {
+      /* UIContext may already be retired. */
+    }
   }
 
   private groupCount(groupId: string): number {
@@ -403,7 +431,7 @@ struct SourceGroupsPane {
               onAction: (): void => this.onMutateGroup('assign', group.groupId) });
             SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
               variant: 'danger', acceptsAction: this.acceptsAction,
-              onAction: (): void => this.onMutateGroup('delete', group.groupId) });
+              onAction: (): void => this.confirmDeleteGroup(group) });
           }.width('100%');
         }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
@@ -744,6 +772,39 @@ struct SourceSubscriptionsPane {
   @State private url: string = '';
   @State private replacementSubscription: boolean = false;
   @State private subscription: ManagedRuleSubscription | undefined = undefined;
+  private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
+
+  aboutToDisappear(): void {
+    this.alertOwner.retire();
+  }
+
+  private confirmDeleteSubscription(sub: ManagedRuleSubscription): void {
+    const isCurrent = (): boolean => !this.busy && !this.blocked && this.acceptsAction();
+    if (!isCurrent()) return;
+    try {
+      this.alertOwner.present(
+        (options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
+        'confirmation-cancelable',
+        {
+          title: '删除订阅',
+          message: `确认删除“${sub.name}”？`,
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: '删除',
+            style: DialogButtonStyle.HIGHLIGHT,
+            action: (): void => {
+              if (this.acceptsAction() && !this.blocked) {
+                void this.runTask((host): Promise<void> => host.deleteSubscription(this.identity, sub.id));
+              }
+            },
+          },
+        },
+        isCurrent,
+      );
+    } catch (_) {
+      /* UIContext may already be retired. */
+    }
+  }
 
   private async saveSubscription(orchestrator: SourceOrchestrator): Promise<void> {
     const original = this.subscription;
@@ -793,7 +854,7 @@ struct SourceSubscriptionsPane {
               onAction: (): void => { this.subscription = sub; this.name = sub.name; this.url = sub.url; } });
             SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'danger',
               acceptsAction: this.acceptsAction,
-              onAction: (): void => { void this.runTask((host): Promise<void> => host.deleteSubscription(this.identity, sub.id)); } });
+              onAction: (): void => this.confirmDeleteSubscription(sub) });
           }.width('100%');
         }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))

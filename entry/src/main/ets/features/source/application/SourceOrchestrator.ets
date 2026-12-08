@@ -4,6 +4,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { errorMessageOf } from '../../../common/ErrorMessage';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
 import type { SourceLoginSubmission } from '../../../common/SourceLoginContracts';
 import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupCatalogData, type SourceGroupMutateParams,
@@ -78,6 +79,23 @@ export class SourceOrchestrator {
     this.owner = owner;
     this.gateway = new SourceGateway(owner);
     this.rules = new RulesManagementGateway(owner);
+    registerLibraryActivationCacheReset((): void => {
+      this.resetLibraryScopedState();
+    });
+  }
+
+  private resetLibraryScopedState(): void {
+    this.prewarmRead = undefined;
+    this.prewarmRevision = -1;
+    this.pendingImport = undefined;
+    this.snapshot = EMPTY_SOURCE_MANAGEMENT;
+    this.readGeneration += 1;
+    if (this.scheduledRefresh >= 0) {
+      clearTimeout(this.scheduledRefresh);
+      this.scheduledRefresh = -1;
+    }
+    this.loginSession.retire();
+    this.lease?.emit(this.snapshot);
   }
 
   static forRuntime(owner: ReaderRuntimeOwner): SourceOrchestrator | undefined {

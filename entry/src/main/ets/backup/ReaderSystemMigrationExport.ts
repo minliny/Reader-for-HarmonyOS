@@ -9,7 +9,11 @@ import { replaceReaderAtomicSnapshot } from '../app/ReaderAtomicSnapshotFile';
 import { recoveryReserve } from '../platform/backup/LocalRecoveryFile';
 import { copySystemMigrationPayload, ensureSystemMigrationDirectory, systemMigrationPayload } from './ReaderSystemMigrationFiles';
 import {
-  READER_SYSTEM_MIGRATION_DIRECTORY, READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY,
+  applicationSystemMigrationExportDirectory,
+  moduleCoreDataDirectory,
+} from '../platform/storage/ReaderSandboxTopology';
+import {
+  READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY,
   READER_SYSTEM_MIGRATION_MANIFEST, type ReaderSystemMigrationManifest,
 } from './ReaderSystemMigrationPolicy';
 
@@ -25,9 +29,10 @@ async function requireSnapshotIdentity(context: common.Context, probe: ReaderCor
 }
 
 export async function createReaderSystemMigrationArchive(context: common.Context, applicationFilesDir: string,
-  includeOriginals: boolean, current: () => boolean): Promise<void> {
-  const dataDirectory = `${applicationFilesDir}/reader-core`;
-  const directory = `${applicationFilesDir}/${READER_SYSTEM_MIGRATION_DIRECTORY}`;
+  includeOriginals: boolean, current: () => boolean, moduleFilesDir?: string): Promise<void> {
+  const effectiveModuleFilesDir = moduleFilesDir ?? (context as { filesDir: string }).filesDir;
+  const dataDirectory = moduleCoreDataDirectory(effectiveModuleFilesDir);
+  const directory = applicationSystemMigrationExportDirectory(applicationFilesDir);
   await ensureSystemMigrationDirectory(directory);
   const manifestPath = `${directory}/${READER_SYSTEM_MIGRATION_MANIFEST}`;
   const payloadPath = systemMigrationPayload(directory);
@@ -40,9 +45,9 @@ export async function createReaderSystemMigrationArchive(context: common.Context
   await requireSnapshotIdentity(context, probe);
   if (probe.observation.freshStorage) return;
   const secret = (util.generateRandomUUID(false) + util.generateRandomUUID(false)).replace(/-/g, '');
-  const source = new ReaderLocalRecoveryExportPort(applicationFilesDir);
+  const source = new ReaderLocalRecoveryExportPort(effectiveModuleFilesDir);
   const port: LocalRecoveryExportPort = {
-    filesDir: `${context.filesDir}/${READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY}`,
+    filesDir: `${effectiveModuleFilesDir}/${READER_SYSTEM_MIGRATION_EXPORT_WORK_DIRECTORY}`,
     capture: (passphrase: string) => exportReaderCoreLibraryReadOnlyAsync(dataDirectory, passphrase, current),
     retainedLocalBookSourcePath: (bookId: string, live: () => boolean): Promise<string | undefined> =>
       source.retainedLocalBookSourcePath(bookId, live),

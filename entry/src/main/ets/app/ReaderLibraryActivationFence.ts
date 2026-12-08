@@ -8,6 +8,13 @@ import {
   type LibraryActivationReadResult,
 } from '../common/ReaderRuntimeOwnerPort';
 import { quarantineCorruptSnapshotFile } from './ReaderAtomicSnapshotFile';
+import {
+  flushRegisteredLibraryCaches,
+  ReaderLibraryActivationScope,
+  registerLibraryActivationCacheReset,
+} from './ReaderLibraryActivationRegistry';
+
+export { ReaderLibraryActivationScope, registerLibraryActivationCacheReset };
 
 const LOG_DOMAIN = 0x5244;
 
@@ -22,26 +29,10 @@ export const READER_LIBRARY_SCOPED_INTENT_PATHS: ReadonlyArray<string> = [
   'reader-rules-journey-v1.json',
   'reader-source-cookie-cleanup-v1.json',
   'reader-offline/storage-cleanup-journal-v1.json',
+  'reader-progress-pending-v1.json',
+  'reader-import/pending-finalize-v1.json',
+  'reader-restore-defaults-v1.json',
 ];
-
-const cacheResetCallbacks: Set<() => void> = new Set<() => void>();
-
-export function registerLibraryActivationCacheReset(callback: () => void): () => void {
-  cacheResetCallbacks.add(callback);
-  return (): void => {
-    cacheResetCallbacks.delete(callback);
-  };
-}
-
-function flushRegisteredLibraryCaches(): void {
-  for (const callback of Array.from(cacheResetCallbacks)) {
-    try {
-      callback();
-    } catch (error) {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
-    }
-  }
-}
 
 function isMissingFileError(error: unknown): boolean {
   return (error as { code?: number } | undefined)?.code === 13900002;
@@ -60,6 +51,17 @@ function extractSavedActivation(record: Record<string, unknown>): { libraryId?: 
 function parentDirectoryOf(filePath: string): string {
   const index = filePath.lastIndexOf('/');
   return index <= 0 ? '/' : filePath.slice(0, index);
+}
+
+function recordMismatchesActivation(
+  record: Record<string, unknown>,
+  currentState: LibraryActivationReadResult,
+  quarantineUnscopedOnRestore: boolean,
+): boolean {
+  if (hasSavedActivationFields(record) || quarantineUnscopedOnRestore) {
+    return matchesLibraryActivation(extractSavedActivation(record), currentState) === 'mismatch';
+  }
+  return false;
 }
 
 /** Reconcile all library-scoped Host sidecars against the verified Core activation identity.
@@ -81,9 +83,10 @@ export async function reconcileLibraryScopedIntents(
       raw = await fileIo.readText(fullPath);
     } catch (error) {
       if (isMissingFileError(error)) continue;
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Activation fence read warning path=%{private}s err=%{private}s',
-        relativePath, errorMessageOf(error));
-      continue;
+      const err = error instanceof Error ? error : new Error(errorMessageOf(error));
+      hilog.error(LOG_DOMAIN, 'Reader', 'Activation fence read failure path=%{private}s err=%{private}s',
+        relativePath, err.message);
+      throw err;
     }
     if (raw.trim().length === 0) continue;
 
@@ -91,9 +94,26 @@ export async function reconcileLibraryScopedIntents(
     try {
       const parsed: unknown = JSON.parse(raw);
       if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const record = parsed as Record<string, unknown>;
-        if (hasSavedActivationFields(record) || quarantineUnscopedOnRestore) {
-          shouldQuarantine = matchesLibraryActivation(extractSavedActivation(record), currentState) === 'mismatch';
+        shouldQuarantine = recordMismatchesActivation(
+          parsed as Record<string, unknown>,
+          currentState,
+          quarantineUnscopedOnRestore,
+        );
+      } else if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+            if (recordMismatchesActivation(
+              item as Record<string, unknown>,
+              currentState,
+              quarantineUnscopedOnRestore,
+            )) {
+              shouldQuarantine = true;
+              break;
+            }
+          } else if (quarantineUnscopedOnRestore) {
+            shouldQuarantine = true;
+            break;
+          }
         }
       } else if (quarantineUnscopedOnRestore) {
         shouldQuarantine = true;
@@ -111,7 +131,9 @@ export async function reconcileLibraryScopedIntents(
   }
 
   if (quarantined.length > 0 || quarantineUnscopedOnRestore) {
-    flushRegisteredLibraryCaches();
+    flushRegisteredLibraryCaches((error: unknown): void => {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
+    });
   }
   return quarantined;
 }

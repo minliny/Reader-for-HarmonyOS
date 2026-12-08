@@ -1,6 +1,7 @@
 import { SyncGateway, DEFAULT_SYNC_SNAPSHOT, syncFailureMessage, type SyncSnapshot, type SyncRestoreResult, type SyncHistoryEntry, type SyncBackupReceipt, type SyncRestoreConflict } from './SyncGateway';
 import { SyncWriteObservation, type SyncOperationAction, type SyncOperationProjection, type SyncPresentationFacts } from './SyncOperationProjection';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { projectOperationFacts, projectCommitReadback, type OperationFacts, type CommitConfirmationKind, type CommitReadbackPhase } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt } from '../../../app/ReaderPersistedReceiptProjection';
 
@@ -70,6 +71,13 @@ export class SyncOrchestrator {
   private constructor(owner: ReaderRuntimeOwner) {
     this.gateway = new SyncGateway(owner);
     this.owner = owner;
+    registerLibraryActivationCacheReset((): void => {
+      this.lastSnapshot = undefined;
+      this.transientStatusMessage = '';
+      this.latestOperation = undefined;
+      this.requestFacts = undefined;
+      this.session += 1;
+    });
   }
 
   /** Index physical callbacks must carry their original attachment identity. */

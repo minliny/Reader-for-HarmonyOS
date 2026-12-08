@@ -1,10 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_HARMONY_PREFERENCES_STUB,
+  persistedPreferenceMap,
+  resetStrictHarmonyPreferences,
+} from '../helpers/strict-harmony-preferences-stub.ts';
 
-const prefData = new Map<string, string | number | boolean>();
+const FILES_DIR = '/tmp/webdav-cross-version';
+const PREF_STORE_NAME = 'reader_webdav_local_v1';
 const fsFiles = new Map<string, string>();
 let currentOwnerRef: object | undefined;
+
+function prefData(): Map<string, unknown> {
+  return persistedPreferenceMap(FILES_DIR, PREF_STORE_NAME);
+}
 
 const hooks = registerStrictHarmonyHooks({
   suffixes: {
@@ -28,7 +38,6 @@ const hooks = registerStrictHarmonyHooks({
     ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
     ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
     ['@ohos.url', 'export default { URL };'],
-    ['@reader/core-harmony', 'export {};'],
     ['@ohos.file.fs', `
       export default {
         async readText(path) {
@@ -42,16 +51,7 @@ const hooks = registerStrictHarmonyHooks({
         },
       };
     `],
-    ['@ohos.data.preferences', `
-      const makeStore = () => ({
-        async has(k) { return globalThis.__wvPrefs.has(k); },
-        async get(k, d) { return globalThis.__wvPrefs.has(k) ? globalThis.__wvPrefs.get(k) : d; },
-        async put(k, v) { globalThis.__wvPrefs.set(k, v); },
-        async delete(k) { globalThis.__wvPrefs.delete(k); },
-        async flush() {},
-      });
-      export default { async getPreferences() { return makeStore(); }, async removePreferencesFromCache() {} };
-    `],
+    ['@ohos.data.preferences', STRICT_HARMONY_PREFERENCES_STUB],
     ['@ohos.security.asset', `
       export default {
         Tag: { ALIAS: 1, SECRET: 2, ACCESSIBILITY: 3, CONFLICT_RESOLUTION: 4, RETURN_TYPE: 5 },
@@ -72,7 +72,6 @@ const hooks = registerStrictHarmonyHooks({
 });
 
 const globals = globalThis as Record<string, unknown>;
-globals['__wvPrefs'] = prefData;
 globals['__wvFs'] = fsFiles;
 
 const { WebDavConfiguration } =
@@ -85,7 +84,6 @@ const { SyncHostConfigurationGateway } =
   await import('../../entry/src/main/ets/features/sync/application/SyncHostConfiguration.ts');
 hooks.deregister();
 
-const FILES_DIR = '/tmp/webdav-cross-version';
 const ANCHOR_FILE = `${FILES_DIR}/reader-webdav-restore-anchor-v1.json`;
 
 function createCoreReceiptsRuntime(receipts: Map<string, { present: boolean; checksum: string; hostConfig?: Record<string, unknown> }>) {
@@ -120,7 +118,7 @@ function createCoreReceiptsRuntime(receipts: Map<string, { present: boolean; che
 }
 
 test('WebDAV cross-version flow: New initiates A -> Old settles A & changes settings -> Old queues B -> New recovers B without reviving A', async () => {
-  prefData.clear();
+  resetStrictHarmonyPreferences();
   fsFiles.clear();
   const receipts = new Map<string, { present: boolean; checksum: string }>([
     ['restore-A', { present: true, checksum: 'a'.repeat(64) }],
@@ -132,25 +130,25 @@ test('WebDAV cross-version flow: New initiates A -> Old settles A & changes sett
   const context = { filesDir: FILES_DIR } as never;
   credStore.attachContext(context);
   viewModeStore.attachContext(context);
-  prefData.set('bookshelfViewMode', 'cover');
-  prefData.set('bookshelfConfigVersion', 1);
+  prefData().set('bookshelfViewMode', 'cover');
+  prefData().set('bookshelfConfigVersion', 1);
 
   // 1. New build initiates A -> written solely to Preferences webdavRestoreJournal (never writes atomic file).
   const anchorA = { version: 1, operationId: 'restore-A', checksum: 'a'.repeat(64) };
   await credStore.saveRestoreJournal(anchorA);
-  assert.equal(prefData.get('webdavRestoreJournal'), JSON.stringify(anchorA));
+  assert.equal(prefData().get('webdavRestoreJournal'), JSON.stringify(anchorA));
   assert.equal(fsFiles.has(ANCHOR_FILE), false);
 
   // 2. Old build (which only understands Preferences) settles A, deletes webdavRestoreJournal,
   //    then user changes settings on Old build (bookshelfViewMode -> 'list'),
   //    then Old build leaves pending restore B in Preferences.
-  prefData.delete('webdavRestoreJournal');
+  prefData().delete('webdavRestoreJournal');
   receipts.get('restore-A')!.present = false;
   await viewModeStore.save('list');
   assert.equal(await viewModeStore.load(), 'list');
 
   const anchorB = { version: 1, operationId: 'restore-B', checksum: 'b'.repeat(64) };
-  prefData.set('webdavRestoreJournal', JSON.stringify(anchorB));
+  prefData().set('webdavRestoreJournal', JSON.stringify(anchorB));
 
   // 3. Upgrade back to New build -> startup recovery runs recoverInterruptedRestore().
   const core = createCoreReceiptsRuntime(receipts);
@@ -161,7 +159,7 @@ test('WebDAV cross-version flow: New initiates A -> Old settles A & changes sett
 
   assert.equal(recovered, true);
   assert.deepEqual(core.committed, ['restore-B']);
-  assert.equal(prefData.has('webdavRestoreJournal'), false);
+  assert.equal(prefData().has('webdavRestoreJournal'), false);
   // Old build's user setting ('list') stayed intact and writes are unblocked!
   assert.equal(await viewModeStore.load(), 'list');
   await viewModeStore.save('cover');
@@ -169,7 +167,7 @@ test('WebDAV cross-version flow: New initiates A -> Old settles A & changes sett
 });
 
 test('WebDAV residual file anchor A is retired via Core receipt without reviving A or dropping Preferences B', async () => {
-  prefData.clear();
+  resetStrictHarmonyPreferences();
   fsFiles.clear();
   const anchorA = { version: 1, operationId: 'restore-A-file', checksum: 'a'.repeat(64) };
   const anchorB = { version: 1, operationId: 'restore-B-pref', checksum: 'b'.repeat(64) };
@@ -177,9 +175,9 @@ test('WebDAV residual file anchor A is retired via Core receipt without reviving
   // Suppose a prior candidate left file anchor A on disk, Old settled A in Core & Preferences,
   // changed settings to 'list', and left pending Preferences B.
   fsFiles.set(ANCHOR_FILE, JSON.stringify(anchorA));
-  prefData.set('bookshelfViewMode', 'list');
-  prefData.set('bookshelfConfigVersion', 1);
-  prefData.set('webdavRestoreJournal', JSON.stringify(anchorB));
+  prefData().set('bookshelfViewMode', 'list');
+  prefData().set('bookshelfConfigVersion', 1);
+  prefData().set('webdavRestoreJournal', JSON.stringify(anchorB));
 
   const receipts = new Map<string, { present: boolean; checksum: string }>([
     ['restore-A-file', { present: false, checksum: anchorA.checksum }],
@@ -202,7 +200,7 @@ test('WebDAV residual file anchor A is retired via Core receipt without reviving
   assert.deepEqual(core.aborted, ['restore-A-file']);
   assert.deepEqual(core.committed, ['restore-B-pref']);
   assert.equal(fsFiles.get(ANCHOR_FILE), '');
-  assert.equal(prefData.has('webdavRestoreJournal'), false);
+  assert.equal(prefData().has('webdavRestoreJournal'), false);
   assert.equal(await viewModeStore.load(), 'list');
 });
 
@@ -213,18 +211,18 @@ const hostSelection = { version: 1, bookshelfViewMode: 'cover', themeSelection: 
 
 for (const scenario of ['file only', 'different preferences', 'same preferences', 'delivered preferences'] as const) {
   test('retained Core restore receipt and ' + scenario, async () => {
-    prefData.clear(); fsFiles.clear();
+    resetStrictHarmonyPreferences(); fsFiles.clear();
     const themes: string[] = [];
     globals['__wvThemes'] = themes;
     globals['AppStorage'] = { setOrCreate() {} };
     const a = {version: 1, operationId: 'A', checksum: 'a'.repeat(64)};
     const b = {version: 1, operationId: 'B', checksum: 'b'.repeat(64)};
     fsFiles.set(ANCHOR_FILE, JSON.stringify(a));
-    prefData.set('bookshelfConfigVersion', 1);
-    prefData.set('bookshelfViewMode', 'list');
-    if (scenario === 'different preferences') prefData.set('webdavRestoreJournal', JSON.stringify(b));
-    if (scenario === 'same preferences') prefData.set('webdavRestoreJournal', JSON.stringify(a));
-    if (scenario === 'delivered preferences') prefData.set('webdavRestoreJournal', JSON.stringify({...a, hostDelivered: true}));
+    prefData().set('bookshelfConfigVersion', 1);
+    prefData().set('bookshelfViewMode', 'list');
+    if (scenario === 'different preferences') prefData().set('webdavRestoreJournal', JSON.stringify(b));
+    if (scenario === 'same preferences') prefData().set('webdavRestoreJournal', JSON.stringify(a));
+    if (scenario === 'delivered preferences') prefData().set('webdavRestoreJournal', JSON.stringify({...a, hostDelivered: true}));
     const core = createCoreReceiptsRuntime(new Map([
       ['A', {present: true, checksum: a.checksum, hostConfig: hostSelection}],
       ['B', {present: true, checksum: b.checksum}],
@@ -245,7 +243,7 @@ for (const scenario of ['file only', 'different preferences', 'same preferences'
 }
 
 test('BookshelfViewModePreferences performs one-time legacy fallback read when unset and enforces restoreOperationId fence', async () => {
-  prefData.clear();
+  resetStrictHarmonyPreferences();
   fsFiles.clear();
   globals['__wvThemes'] = [];
   globals['AppStorage'] = { setOrCreate() {} };
@@ -270,8 +268,8 @@ test('BookshelfViewModePreferences performs one-time legacy fallback read when u
   // First load reads legacy WebDavConfiguration once and persists it locally.
   assert.equal(await viewModeStore.load(), 'cover');
   assert.equal(legacyCalls, 1);
-  assert.equal(prefData.get('bookshelfViewMode'), 'cover');
-  assert.equal(prefData.get('bookshelfConfigVersion'), 1);
+  assert.equal(prefData().get('bookshelfViewMode'), 'cover');
+  assert.equal(prefData().get('bookshelfConfigVersion'), 1);
 
   // Subsequent reload uses persisted preference without re-reading legacy WebDAV config.
   viewModeStore.attachContext({ filesDir: FILES_DIR } as never);
@@ -280,17 +278,17 @@ test('BookshelfViewModePreferences performs one-time legacy fallback read when u
 
   // Pending restore blocks mismatched restoreOperationId while allowing matching restoreOperationId via SyncHostConfigurationGateway.
   const pendingAnchor = { version: 1, operationId: 'restore-fence-1', checksum: 'f'.repeat(64) };
-  prefData.set('webdavRestoreJournal', JSON.stringify(pendingAnchor));
+  prefData().set('webdavRestoreJournal', JSON.stringify(pendingAnchor));
   const hostConfig = new SyncHostConfigurationGateway(viewModeStore);
   await assert.rejects(
     () => hostConfig.apply(hostSelection as never, 'wrong-restore-id'),
     /本机配置恢复未完成，回退失败/,
   );
-  assert.equal(prefData.get('bookshelfViewMode'), 'cover');
+  assert.equal(prefData().get('bookshelfViewMode'), 'cover');
 
   await hostConfig.apply({
     ...hostSelection,
     bookshelfViewMode: 'list',
   } as never, 'restore-fence-1');
-  assert.equal(prefData.get('bookshelfViewMode'), 'list');
+  assert.equal(prefData().get('bookshelfViewMode'), 'list');
 });

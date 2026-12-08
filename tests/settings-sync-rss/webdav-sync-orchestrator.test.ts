@@ -20,7 +20,6 @@ const shim = new Map([
     static parseURL(raw, base) { return new HarmonyURL(raw, base); }
   }
   export default { URL: HarmonyURL };`],
-  ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}'],
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }'],
   ['../../../app/ReaderThemeHost', `export class ReaderThemeHost {
     static async prepareUserChange() {}

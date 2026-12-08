@@ -1,9 +1,9 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  163803aec8e4950c75a7f1d214f3724d296ee782c9395e20391e0015a5cd774b
-//   protocol/reader-event.schema.json  2cc92bfb38e2f1505288fb52a26bd81bb7ad08fa73236a58af173670168c64aa
-//   protocol/reader-runtime-config.schema.json  7f80c3a548f71ab2b5d4415af83579f03c725cb0bec0fc72a1e7dc6e91368afa
+//   protocol/reader-command.schema.json  6b7680bc12f6ab54a2209679d9c446d465c3352e20c2e907a3cd80d30552df20
+//   protocol/reader-event.schema.json  38310808aefecf69258d1403aa1bc5e45838e52c43d0eaca59582c48536ccd86
+//   protocol/reader-runtime-config.schema.json  0f84ff614cfacb4a41bd3f0ed872c4f86277b0be5a857f91c08cd44deca5f19d
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
 //   protocol/reader-m2-sources.schema.json  9c18d4b3f6f9d69fa1bfbc2652afca6d247b1f4660dce8a9afc766d041786e60
@@ -900,10 +900,12 @@ export type ReaderEventEnvelope = ReaderResultEvent | ReaderErrorEvent | ReaderH
 
 /** Storage format selection for a fresh runtime directory. */
 export type ReaderFreshStorageFormat =
-  | "library47";
+  | "library47"
+  | "library48";
 
 export const READER_FRESH_STORAGE_FORMATS: readonly ReaderFreshStorageFormat[] = [
   "library47",
+  "library48",
 ];
 
 export interface ReaderStorageMigration {

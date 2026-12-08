@@ -1,4 +1,5 @@
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { BookshelfCatalogOwner, BookshelfFlowGateway, type BookshelfFilter, BookshelfOperationOwner } from './BookshelfFlowGateway';
 import { BookshelfManagementOrchestrator } from './BookshelfManagementOrchestrator';
 
@@ -10,12 +11,22 @@ class ShelfRuntime {
 
 export class BookshelfHost {
   private static readonly runtimes = new WeakMap<ReaderRuntimeOwner, ShelfRuntime>();
+  private static readonly activeSessions = new Set<ShelfRuntime>();
+
+  static resetLibraryCaches(): void {
+    for (const session of BookshelfHost.activeSessions) {
+      session.catalog = undefined;
+      session.operation = undefined;
+      session.management = undefined;
+    }
+  }
 
   private runtime(owner: ReaderRuntimeOwner): ShelfRuntime {
     let session = BookshelfHost.runtimes.get(owner);
     if (session === undefined) {
       session = new ShelfRuntime();
       BookshelfHost.runtimes.set(owner, session);
+      BookshelfHost.activeSessions.add(session);
     }
     return session;
   }
@@ -40,3 +51,7 @@ export class BookshelfHost {
     return runtime.management;
   }
 }
+
+registerLibraryActivationCacheReset((): void => {
+  BookshelfHost.resetLibraryCaches();
+});

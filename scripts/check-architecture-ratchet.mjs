@@ -17,6 +17,9 @@ const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import[ \t]+['"](\.[^'"]+)['"]/g;
 const BUILD_PROFILE_TARGET_RE = /(?:^|\/)build\/default\/generated\/profile\/default\/BuildProfile(?:\.(?:e)?ts)?$/;
 const BARE_EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
 const READING_CTX_CONTROLLERS_RE = /\bthis\.ctx\.controllers\./g;
+const ARKTS_STATIC_BLOCK_RE = /(?:^|\n)[ \t]*static[ \t]*\{/;
+const NON_ARKTS_RUNTIME_GLOBALS_RE = /\b(?:AbortController|structuredClone)\b/;
+const RAW_FILE_URI_STAT_RE = /\bfileIo\.(?:lstat|stat)\(\s*(?:uri|fileUri|documentUri|sourceUri)\b/;
 
 function countLines(text) {
   if (text.length === 0) return 0;
@@ -153,6 +156,9 @@ export function scanArchitectureMetrics(repoRoot) {
   const mutableStaticFiles = new Set();
   const nonComponentUiFiles = new Set();
   const preferencesFiles = new Set();
+  const arktsStaticInitBlocks = new Set();
+  const domOrNodeGlobalsInArkTS = new Set();
+  const rawFileUriStatCalls = new Set();
   const readingCtxControllersByFile = new Map();
   let readingCtxControllersTotal = 0;
 
@@ -264,6 +270,15 @@ export function scanArchitectureMetrics(repoRoot) {
     }
 
     const codeText = stripComments(text);
+    if (ARKTS_STATIC_BLOCK_RE.test(codeText)) {
+      arktsStaticInitBlocks.add(rel);
+    }
+    if (NON_ARKTS_RUNTIME_GLOBALS_RE.test(codeText)) {
+      domOrNodeGlobalsInArkTS.add(rel);
+    }
+    if (RAW_FILE_URI_STAT_RE.test(codeText)) {
+      rawFileUriStatCalls.add(rel);
+    }
     if (rel.startsWith('features/reading/ui/')) {
       const ctxMatches = codeText.match(READING_CTX_CONTROLLERS_RE);
       if (ctxMatches && ctxMatches.length > 0) {
@@ -352,6 +367,9 @@ export function scanArchitectureMetrics(repoRoot) {
   const sortedDuplicateImports = [...duplicateImportEntries].sort((a, b) => a.localeCompare(b));
   const sortedBuildProfileFiles = [...directBuildProfileFiles].sort((a, b) => a.localeCompare(b));
   const sortedUiEdges = [...uiToPlatformOrGatewayEdges].sort((a, b) => a.localeCompare(b));
+  const sortedStaticInitBlocks = [...arktsStaticInitBlocks].sort((a, b) => a.localeCompare(b));
+  const sortedDomOrNodeGlobals = [...domOrNodeGlobalsInArkTS].sort((a, b) => a.localeCompare(b));
+  const sortedRawFileUriStatCalls = [...rawFileUriStatCalls].sort((a, b) => a.localeCompare(b));
 
   return {
     schemaVersion: 2,
@@ -404,6 +422,18 @@ export function scanArchitectureMetrics(repoRoot) {
       runtimeValueCycles: {
         count: runtimeValueCycles.length,
         cycles: runtimeValueCycles,
+      },
+      arktsStaticInitBlocks: {
+        count: sortedStaticInitBlocks.length,
+        files: sortedStaticInitBlocks,
+      },
+      domOrNodeGlobalsInArkTS: {
+        count: sortedDomOrNodeGlobals.length,
+        files: sortedDomOrNodeGlobals,
+      },
+      rawFileUriStatCalls: {
+        count: sortedRawFileUriStatCalls.length,
+        files: sortedRawFileUriStatCalls,
       },
       observedMaxProdFileLines: observedMaxLines,
       observedMaxImportsPerFile: observedMaxImports,
@@ -504,6 +534,21 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
     inv.runtimeValueCycles.count,
     inv.runtimeValueCycles.cycles.map(c => c.join(' <-> ')).join('; '),
   );
+  checkZeroInvariant(
+    'arktsStaticInitBlocks',
+    inv.arktsStaticInitBlocks.count,
+    inv.arktsStaticInitBlocks.files.join(', '),
+  );
+  checkZeroInvariant(
+    'domOrNodeGlobalsInArkTS',
+    inv.domOrNodeGlobalsInArkTS.count,
+    inv.domOrNodeGlobalsInArkTS.files.join(', '),
+  );
+  checkZeroInvariant(
+    'rawFileUriStatCalls',
+    inv.rawFileUriStatCalls.count,
+    inv.rawFileUriStatCalls.files.join(', '),
+  );
 
   const crossTotalCurrent = Object.values(metrics.crossFeatureEdges).reduce((a, b) => a + b, 0);
   const crossTotalBaseline = Object.values(baselineCross).reduce((a, b) => a + b, 0);
@@ -534,6 +579,9 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
         duplicateImports: inv.duplicateImports.count,
         directBuildProfileImports: inv.directBuildProfileImports.count,
         runtimeValueCycles: inv.runtimeValueCycles.count,
+        arktsStaticInitBlocks: inv.arktsStaticInitBlocks.count,
+        domOrNodeGlobalsInArkTS: inv.domOrNodeGlobalsInArkTS.count,
+        rawFileUriStatCalls: inv.rawFileUriStatCalls.count,
         observedMaxProdFileLines: inv.observedMaxProdFileLines,
         observedMaxImportsPerFile: inv.observedMaxImportsPerFile,
       },
@@ -583,6 +631,9 @@ function main() {
         duplicateImports: metrics.invariants.duplicateImports.count,
         directBuildProfileImports: metrics.invariants.directBuildProfileImports.count,
         runtimeValueCycles: metrics.invariants.runtimeValueCycles.count,
+        arktsStaticInitBlocks: metrics.invariants.arktsStaticInitBlocks.count,
+        domOrNodeGlobalsInArkTS: metrics.invariants.domOrNodeGlobalsInArkTS.count,
+        rawFileUriStatCalls: metrics.invariants.rawFileUriStatCalls.count,
         observedMaxLines: metrics.invariants.observedMaxProdFileLines,
       },
     }));

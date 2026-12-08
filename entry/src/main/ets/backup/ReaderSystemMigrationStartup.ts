@@ -1,9 +1,10 @@
 import type { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import { LocalRecoveryGateway } from '../features/bookshelf/application/LocalRecoveryGateway';
 import {
-  copySystemMigrationPayload, finishSystemMigration, hasQuarantinedSystemMigrationManifest,
-  quarantineCorruptSystemMigrationManifest, readerSystemMigrationNeedsRecovery, readSystemMigrationManifest,
-  systemMigrationPendingDirectory, systemMigrationPendingPayload,
+  clearQuarantinedSystemMigrationManifest, copySystemMigrationPayload, finishSystemMigration,
+  hasQuarantinedSystemMigrationManifest, quarantineCorruptSystemMigrationManifest,
+  readerSystemMigrationNeedsRecovery, readSystemMigrationManifest, systemMigrationPendingDirectory,
+  systemMigrationPendingPayload,
 } from './ReaderSystemMigrationFiles';
 export { readerSystemMigrationNeedsRecovery };
 import type { ReaderSystemMigrationManifest } from './ReaderSystemMigrationPolicy';
@@ -40,4 +41,27 @@ export async function resumeReaderSystemMigration(applicationFilesDir: string, o
     await finishSystemMigration(directory, resolved);
     return 'restored';
   } catch (_) { return 'interrupted'; }
+}
+
+export async function hasQuarantinedReaderSystemMigration(applicationFilesDir: string): Promise<boolean> {
+  return hasQuarantinedSystemMigrationManifest(systemMigrationPendingDirectory(applicationFilesDir));
+}
+
+export async function discardQuarantinedReaderSystemMigration(applicationFilesDir: string): Promise<boolean> {
+  const directory = systemMigrationPendingDirectory(applicationFilesDir);
+  if (await hasQuarantinedSystemMigrationManifest(directory)) {
+    return clearQuarantinedSystemMigrationManifest(directory);
+  }
+  try {
+    await readSystemMigrationManifest(directory);
+    return false;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof SyntaxError || message.includes('SYSTEM_MIGRATION_MANIFEST') ||
+      message.includes('SYSTEM_MIGRATION_DIRECTORY') || message.includes('JSON')) {
+      await quarantineCorruptSystemMigrationManifest(directory);
+      return clearQuarantinedSystemMigrationManifest(directory);
+    }
+    throw error as Error;
+  }
 }

@@ -9,6 +9,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { sha256Hex } from '../../../app/BundledBookSourceSupply';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 
 export type BookshelfManagementMethod = 'book-group.create' | 'book-group.update' | 'book-group.delete' | 'bookshelf.group.assign' | 'bookshelf.remove' | 'bookshelf.removeBatch';
@@ -52,7 +53,12 @@ export class BookshelfManagementIntentStore {
   };
 
   private readonly owner: ReaderRuntimeOwner;
-  constructor(owner: ReaderRuntimeOwner) { this.owner = owner; }
+  constructor(owner: ReaderRuntimeOwner) {
+    this.owner = owner;
+    registerLibraryActivationCacheReset((): void => {
+      this.state = { confirmation: 'undispatched', blocked: false, canContinueOriginal: false, message: '' };
+    });
+  }
   snapshot(): BookshelfManagementMutationState {
     return JSON.parse(JSON.stringify(this.state)) as BookshelfManagementMutationState;
   }

@@ -1,4 +1,5 @@
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderCoreErrorEvent } from '@reader/core-harmony';
@@ -84,6 +85,17 @@ export class ReadingSessionProgressOwner {
   constructor(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
     serialize: (operation: () => Promise<void>) => Promise<void>) {
     this.runtime = runtime; this.sourceId = sourceId; this.bookId = bookId; this.serialize = serialize;
+    registerLibraryActivationCacheReset((): void => {
+      this.active = undefined;
+      this.tail = undefined;
+      this.latest = undefined;
+      this.restoration = undefined;
+      this.backgroundAttempts = 0;
+      if (this.backgroundTimer >= 0) {
+        clearTimeout(this.backgroundTimer);
+        this.backgroundTimer = -1;
+      }
+    });
   }
 
   /** Called by the finite gateway adapter; cold records never retain a UI. */

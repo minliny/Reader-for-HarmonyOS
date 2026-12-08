@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   classifyStartupStorageFailure,
+  shouldRethrowStartupFailure,
   startupStorageFailurePresentation,
 } from '../../entry/src/main/ets/app/ReaderStartupStorageFailure';
 import { ReaderStartupContentOwner, type ReaderStartupContentState } from '../../entry/src/main/ets/app/ReaderStartupContentOwner';
@@ -163,4 +164,12 @@ test('requireCoreStorageFormat admits library48 alongside library47 and rejects 
     () => requireCoreStorageFormat({ format: 'library49', portableSnapshotSupported: true }),
     /invalid storage format capability/,
   );
+});
+
+test('N07b shouldRethrowStartupFailure propagates any failure before Core finishes starting and preserves non-storage post-start behavior', () => {
+  assert.equal(shouldRethrowStartupFailure(false, false, new Error('unexpected NAPI init failure')), true);
+  assert.equal(shouldRethrowStartupFailure(true, false, new Error('network timeout')), false);
+  assert.equal(shouldRethrowStartupFailure(true, true, new Error('network timeout')), true);
+  assert.equal(shouldRethrowStartupFailure(true, false, new Error('STORAGE_BOOTSTRAP_IDENTITY_MISMATCH')), true);
+  assert.equal(classifyStartupStorageFailure(new Error('STORAGE_OPEN_FAILED'))?.reason, 'storage-open-failed');
 });

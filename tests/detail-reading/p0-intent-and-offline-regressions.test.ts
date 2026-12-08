@@ -97,15 +97,6 @@ const portModules = new Map<string, string>([
       async close() {},
     };
   `],
-  ['@reader/core-harmony', `
-    export class ReaderCoreRequestError extends Error {
-      constructor(message = 'CORE_ERROR', code = 'INTERNAL_ERROR') {
-        super(message);
-        this.event = { error: { code, message } };
-      }
-    }
-    export function isReaderCoreTransactionPendingError() { return false; }
-  `],
 ]);
 
 const hooks = registerStrictHarmonyHooks({

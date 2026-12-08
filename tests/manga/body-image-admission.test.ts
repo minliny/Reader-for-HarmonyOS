@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_CORE_NAPI_HOST_STUB, createRealCoreHarmonyIndexResolver, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 type SourceFixture = { width: number; height: number; frames: number; sizeReady: Promise<void> };
 const platform = globalThis as typeof globalThis & {
@@ -49,9 +49,12 @@ const portModules = new Map<string, string>([
     export default { createMd: () => { const hash = createHash('sha256'); return { update: ({ data }) => hash.update(data),
       digest: () => ({ data: hash.digest() }) }; } };`],
   ['@kit.RemoteCommunicationKit', 'export const rcp = {};'],
-  ['@reader/core-harmony', 'export function encodeSharedText() { throw Error("decode validation has no Core or transport call"); }'],
+  ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
 ]);
-const hooks = registerStrictHarmonyHooks({ specifiers: portModules });
+const hooks = registerStrictHarmonyHooks({
+  specifiers: portModules,
+  resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
+});
 const { ReadingBodyImageHost, ReadingImagePresentationPolicyError } =
   await import('../../entry/src/main/ets/platform/reading-resources/ReadingBodyImageHost.ts');
 const { bindMangaAtomicPayloadReader } =

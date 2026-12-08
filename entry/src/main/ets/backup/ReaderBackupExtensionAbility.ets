@@ -44,7 +44,7 @@ export default class ReaderBackupExtensionAbility extends BackupExtensionAbility
     const includeOriginals = await readerSystemMigrationIncludesOriginals(application);
     if (this.generation !== generation) return;
     await createReaderSystemMigrationArchive(this.context, application.filesDir, includeOriginals,
-      (): boolean => this.generation === generation);
+      (): boolean => this.generation === generation, this.context.filesDir);
   }
 
   async onRestoreEx(_version: BundleVersion, _restoreInfo: string): Promise<string> {

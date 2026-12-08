@@ -23,6 +23,7 @@ import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
 import { MangaImageTransferHost } from '../platform/reading-resources/MangaImagePlatform';
 import { ReadingBodyImageHost, type MangaImageMetadataProof } from '../platform/reading-resources/ReadingBodyImageHost';
 import { readerSystemMigrationNeedsRecovery } from '../backup/ReaderSystemMigrationFiles';
+import { applicationFilesDirOf } from '../platform/storage/ReaderSandboxTopology';
 
 const LOG_DOMAIN = 0x5244;
 // Deferred local-import cleanup is best-effort during startup. A malformed or
@@ -235,7 +236,10 @@ export async function recoverPendingLocalImportFinalizes(
       pending.length, finalized, deferred);
   }
   if (!isReady() || deferred > 0) return;
-  const filesDir = (host as { getContext?: () => { filesDir?: string } | undefined }).getContext?.()?.filesDir;
+  const hostContext = (host as { getContext?: () => { filesDir?: string; getApplicationContext?: () => { filesDir?: string } } | undefined }).getContext?.();
+  const filesDir = hostContext !== undefined
+    ? (hostContext.getApplicationContext ? applicationFilesDirOf(hostContext as never) : hostContext.filesDir)
+    : undefined;
   if (typeof filesDir === 'string' && filesDir.length > 0 && await readerSystemMigrationNeedsRecovery(filesDir)) {
     hilog.info(LOG_DOMAIN, 'Reader', 'Deferring local-book stage reconciliation while system migration recovery is pending');
     return;

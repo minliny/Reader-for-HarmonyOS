@@ -15,6 +15,7 @@ import type {
   RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { DownloadCore, downloadChapterKey, downloadKey, type DownloadChapterIdentity, type DownloadControl } from './DownloadCore';
 
 export type SharedDownloadAction = ReadingDownloadAction;
@@ -96,6 +97,23 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         if (params === undefined) return Promise.reject(new Error('下载请求缺少身份'));
         return this.core.requestExact(method, params, options);
       });
+    registerLibraryActivationCacheReset((): void => {
+      this.resetLibraryScopedState();
+    });
+  }
+
+  private resetLibraryScopedState(): void {
+    this.core.resetLibraryCache();
+    this.recoveringChapters.clear();
+    for (const item of this.work.values()) {
+      item.stopped = true;
+      item.remaining.length = 0;
+    }
+    this.work.clear();
+    this.restoreWork = undefined;
+    this.restoring = false;
+    this.error = '';
+    this.publish();
   }
 
   books(): ShelfBook[] { return Array.from(this.work.values()).map(item => item.job.book); }

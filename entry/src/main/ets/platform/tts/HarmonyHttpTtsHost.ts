@@ -177,25 +177,65 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
     this.currentRequestId = request.requestId;
     this.startReported = false;
     try {
+      const isActive = (): boolean =>
+        !this.closed &&
+        generation === this.speakGeneration &&
+        this.player === player &&
+        this.currentRequestId === request.requestId;
+
+      const waitForPlayerState = (targetState: media.AVPlayerState): Promise<void> => {
+        if (player.state === targetState) {
+          return Promise.resolve();
+        }
+        return new Promise<void>((resolve: () => void, reject: (reason?: Error) => void): void => {
+          let settled = false;
+          const finish = (err?: Error): void => {
+            if (settled) return;
+            settled = true;
+            player.off('stateChange', onState);
+            player.off('error', onError);
+            if (err !== undefined) reject(err);
+            else resolve();
+          };
+          const onState = (state: media.AVPlayerState): void => {
+            if (!isActive()) {
+              finish(new Error('Reader HttpTTS playback cancelled before reaching ' + targetState));
+              return;
+            }
+            if (state === targetState) {
+              finish();
+            } else if (state === 'error' || state === 'released' || state === 'stopped') {
+              finish(new Error(`Reader HttpTTS AVPlayer entered ${state} while awaiting ${targetState}`));
+            }
+          };
+          const onError = (error: Error): void => {
+            finish(error);
+          };
+          player.on('stateChange', onState);
+          player.on('error', onError);
+        });
+      };
+
       player.on('stateChange', (state: media.AVPlayerState): void => {
         this.handlePlayerState(player, request.requestId, state);
       });
       player.on('error', (error: Error): void => {
-        if (this.closed || generation !== this.speakGeneration ||
-          this.player !== player || this.currentRequestId !== request.requestId) return;
+        if (!isActive()) return;
         this.emit({ type: 'error', requestId: request.requestId, message: error.message });
       });
       this.audioBytes = bytes;
+      const initialized = waitForPlayerState('initialized');
       player.dataSrc = this.createDataSource(bytes);
-      if (this.player !== player || this.currentRequestId !== request.requestId ||
-        generation !== this.speakGeneration) return;
+      await initialized;
+      if (!isActive()) return;
       player.audioRendererInfo = {
         usage: audio.StreamUsage.STREAM_USAGE_AUDIOBOOK,
         rendererFlags: 0,
       };
+      const prepared = waitForPlayerState('prepared');
       await player.prepare();
-      if (this.closed || generation !== this.speakGeneration ||
-        this.player !== player || this.currentRequestId !== request.requestId) return;
+      await prepared;
+      if (!isActive()) return;
       await player.play();
     } catch (error) {
       if (this.player === player && this.currentRequestId === request.requestId) {

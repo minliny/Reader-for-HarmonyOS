@@ -75,6 +75,11 @@ export function classifyStartupStorageFailure(error: unknown): ReaderStartupStor
     return PRESENTATION_MIGRATION_BACKUP_FAILED;
   }
   if (category === 'STORAGE_FAILURE' ||
+    category === 'STORAGE_OPEN_FAILED' ||
+    category === 'STORAGE_BOOTSTRAP_FAILED' ||
+    category === 'STORAGE_MIGRATION_FAILED' ||
+    message.includes('STORAGE_OPEN_FAILED') ||
+    message.includes('STORAGE_BOOTSTRAP_') ||
     message.includes('failed to open Core SQLite database') ||
     message.includes('failed to create Core data directory') ||
     message.includes('storageLayout.') ||
@@ -82,6 +87,14 @@ export function classifyStartupStorageFailure(error: unknown): ReaderStartupStor
     return PRESENTATION_STORAGE_OPEN_FAILED;
   }
   return undefined;
+}
+
+export function shouldRethrowStartupFailure(
+  coreStarted: boolean,
+  requiresFixtureSeed: boolean,
+  error: unknown,
+): boolean {
+  return !coreStarted || requiresFixtureSeed || classifyStartupStorageFailure(error) !== undefined;
 }
 
 export function startupStorageFailurePresentation(reason: string): ReaderStartupStorageFailurePresentation | undefined {

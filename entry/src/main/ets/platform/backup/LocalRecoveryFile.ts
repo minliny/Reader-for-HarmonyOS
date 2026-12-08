@@ -12,6 +12,7 @@ import {
   classifyRecoveryFileHeaderBytes,
   type LocalRecoveryFileFormat,
 } from '../../common/LocalRecoveryFormat';
+import { openAndStatReadOnly } from '../storage/ReaderSandboxTopology';
 
 export const LOCAL_RECOVERY_MAX_BYTES = 512 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
@@ -140,8 +141,7 @@ export async function recoveryHashFile(path: string): Promise<string> {
 
 export async function recoveryVisitFile(path: string, emit: ChunkSink, current: () => boolean,
   expectedSize?: number): Promise<string> {
-  return recoveryWithRegularSource(path, async (file): Promise<string> => {
-    const size = (await fileIo.stat(file.fd)).size;
+  return recoveryWithRegularSource(path, async (file, size): Promise<string> => {
     if (!Number.isSafeInteger(size) || size <= 0 || size > LOCAL_RECOVERY_MAX_BYTES) {
       throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
     }
@@ -225,22 +225,12 @@ async function unlinkQuietly(path: string): Promise<void> {
   }
 }
 
-async function assertSafeRegularRecoveryPath(path: string): Promise<void> {
-  const linkInfo = await fileIo.lstat(path);
-  if (linkInfo.isSymbolicLink() || (typeof linkInfo.isFile === 'function' && !linkInfo.isFile())) {
-    throw new LocalRecoveryFileError('rejected');
-  }
-}
-
 async function recoveryWithRegularSource<T>(path: string, work: (source: fileIo.File, size: number) => Promise<T>): Promise<T> {
-  await assertSafeRegularRecoveryPath(path);
-  return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<T> => {
-    const info = await fileIo.stat(source.fd);
-    if (typeof info.isFile === 'function' && !info.isFile()) {
-      throw new LocalRecoveryFileError('rejected');
-    }
-    return work(source, info.size);
-  });
+  return openAndStatReadOnly(
+    path,
+    async (source, info): Promise<T> => work(source, info.size),
+    () => new LocalRecoveryFileError('rejected'),
+  );
 }
 
 async function withCheckedRegularRecoverySource<T>(path: string, minSize: number,

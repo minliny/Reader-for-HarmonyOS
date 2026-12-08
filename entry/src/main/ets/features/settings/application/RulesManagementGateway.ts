@@ -4,6 +4,7 @@ import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPubl
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
@@ -103,7 +104,25 @@ export class RulesMutationOwner {
   private persistedJourneyActive: boolean = false;
   private state: RulesMutationSnapshot = { generation: 0, busy: false, confirmation: 'undispatched',
     label: '', method: '', message: '', blocked: false, canRetryOriginal: false, writeStage: 'intent' };
-  private constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
+  private constructor(runtime: ReadingGatewayRuntime) {
+    this.runtime = runtime;
+    registerLibraryActivationCacheReset((): void => {
+      this.pending = undefined;
+      this.persistedRecoveryLoad = undefined;
+      this.persistedJourneyActive = false;
+      this.state = {
+        generation: this.state.generation + 1,
+        busy: false,
+        confirmation: 'undispatched',
+        label: '',
+        method: '',
+        message: '',
+        blocked: false,
+        canRetryOriginal: false,
+        writeStage: 'intent',
+      };
+    });
+  }
   snapshot(): RulesMutationSnapshot { return JSON.parse(JSON.stringify(this.state)) as RulesMutationSnapshot; }
 
   /** Only the original delete identity, pending subscription recovery proof, or multi-step

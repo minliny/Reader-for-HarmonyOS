@@ -19,7 +19,6 @@ let currentSnapshot = {
 let phase1Request: Record<string, unknown> | undefined;
 
 const shim = new Map([
-  ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}'],
   ['../../../app/ReaderRuntimeOwner', `export class ReaderRuntimeOwner {
     static isCurrent(owner) { return Boolean(owner?.__current); }
   }`],

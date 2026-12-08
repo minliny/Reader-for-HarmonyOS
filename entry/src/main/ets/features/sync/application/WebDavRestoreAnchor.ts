@@ -14,6 +14,7 @@ export interface WebDavRestoreAnchor {
 }
 
 interface RestoreAnchorStore {
+  has?(key: string): Promise<boolean>;
   get(key: string, fallback: string): Promise<unknown>;
   put(key: string, value: string): Promise<void>;
   delete(key: string): Promise<void>;
@@ -61,12 +62,27 @@ export class WebDavRestoreAnchorCorruptError extends Error {
 
 export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, onCorrupt?: (detail: string) => void,
   onFlushError?: () => void): Promise<WebDavRestoreAnchor | undefined> {
+  const hasEntry = typeof store.has === 'function' ? await store.has(RESTORE_ANCHOR_PREFERENCES_KEY) : undefined;
   const raw = await store.get(RESTORE_ANCHOR_PREFERENCES_KEY, '');
-  try { return decode(raw); } catch (error) {
+  if (hasEntry === false) return undefined;
+  try {
+    if (hasEntry === true && raw === '') throw new Error('恢复记录为空');
+    return decode(raw);
+  } catch (error) {
     const detail = errorMessageOf(error);
     hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt %{public}s: %{public}s',
       RESTORE_ANCHOR_PREFERENCES_KEY, detail);
     onCorrupt?.(detail);
+    try {
+      const preserved = JSON.stringify({
+        quarantinedAt: Date.now(),
+        raw: typeof raw === 'string' ? raw.slice(0, 1024) : String(raw).slice(0, 1024),
+      });
+      await store.put(`${RESTORE_ANCHOR_PREFERENCES_KEY}.corrupt`, preserved);
+    } catch (preserveError) {
+      onFlushError?.();
+      throw preserveError;
+    }
     await update(store, undefined, onFlushError);
     throw new WebDavRestoreAnchorCorruptError();
   }

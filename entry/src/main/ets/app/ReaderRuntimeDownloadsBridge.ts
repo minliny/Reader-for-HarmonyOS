@@ -2,6 +2,7 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { ShelfBook } from './ReaderCoreGatewayTypes';
 import type { BookRequestOptions } from './BookRequestScheduler';
 import type { ReaderWriteEvidence } from './ReaderWriteEvidence';
+import { registerLibraryActivationCacheReset } from './ReaderLibraryActivationRegistry';
 import { SharedDownloadCoordinator } from '../features/downloads/application/SharedDownloadCoordinator';
 import {
   SharedDownloadStorageGateway,
@@ -35,6 +36,10 @@ export class ReaderRuntimeDownloadsBridge {
 
   constructor(ports: ReaderRuntimeDownloadsPorts) {
     this.ports = ports;
+    registerLibraryActivationCacheReset((): void => {
+      this.downloadReadingProtection = undefined;
+      this.downloadProtectionRevision += 1;
+    });
   }
 
   currentStorageGateway(): SharedDownloadStorageGateway | undefined {

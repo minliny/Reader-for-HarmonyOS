@@ -24,7 +24,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import { errorMessageOf, localReadFailureSummary } from '../common/ErrorMessage';
 import { ReaderStartupContentOwner } from '../app/ReaderStartupContentOwner';
-import { classifyStartupStorageFailure } from '../app/ReaderStartupStorageFailure';
+import { shouldRethrowStartupFailure } from '../app/ReaderStartupStorageFailure';
 import { installMangaAtomicPayloadReader } from '../platform/reading-resources/MangaAtomicPayloadReader';
 import { ReaderSystemFileOpenHost } from '../app/composition/system-open/ReaderSystemFileOpenHost';
 import { ReaderAppShortcutHost } from '../app/composition/ReaderAppShortcutHost';
@@ -210,7 +210,11 @@ export default class EntryAbility extends UIAbility {
       if (storageFailurePreview !== undefined) {
         return Promise.reject(syntheticStartupStoragePreviewError(storageFailurePreview));
       }
-      const attemptCoreReady = trace.measure('startup.core', (): Promise<void> => owner.start());
+      let coreStarted = false;
+      const attemptCoreReady = trace.measure('startup.core', (): Promise<void> => owner.start())
+        .then((): void => {
+          coreStarted = true;
+        });
       const systemMigrationReady = Promise.all([attemptCoreReady, this.themeReady, this.bookshelfModeReady]).then(async (): Promise<void> => {
         const current = (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner);
         if (!current()) return;
@@ -266,6 +270,7 @@ export default class EntryAbility extends UIAbility {
       return Promise.all([this.themeReady, this.bookshelfModeReady, coverFailureCacheReady, dataReady])
         .then(async (): Promise<void> => {
           if (this.runtimeOwner === owner) {
+            owner.startPostRecoveryBackgroundTasks();
             owner.startPostStartupDownloadRestore();
             // Reader-only fonts can prepare after confirmed recovery without
             // withholding the bookshelf. The reader still checks the native
@@ -285,7 +290,7 @@ export default class EntryAbility extends UIAbility {
           // so user data stays untouched; post-open recovery failures still allow UI retry.
           hilog.error(DOMAIN, 'Reader', 'Core or confirmed restore recovery failed summary=%{public}s detail=%{private}s',
             localReadFailureSummary(error), errorMessageOf(error));
-          if (requiresFixtureSeed || classifyStartupStorageFailure(error) !== undefined) throw error;
+          if (shouldRethrowStartupFailure(coreStarted, requiresFixtureSeed, error)) throw error;
         });
     };
     void ReaderControlPlacementPreferences.install(this.context,

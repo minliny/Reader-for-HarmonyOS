@@ -121,6 +121,18 @@
       "count": 0,
       "cycles": []
     },
+    "arktsStaticInitBlocks": {
+      "count": 0,
+      "files": []
+    },
+    "domOrNodeGlobalsInArkTS": {
+      "count": 0,
+      "files": []
+    },
+    "rawFileUriStatCalls": {
+      "count": 0,
+      "files": []
+    },
     "observedMaxProdFileLines": 2473,
     "observedMaxImportsPerFile": 67
   }

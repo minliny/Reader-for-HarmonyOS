@@ -6,6 +6,7 @@ import {
 } from './ReadingOperationIntents';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { CommitReadbackPhase } from '../../../app/ReaderOperationFacts';
 import type { LocalReadingPositionBookmarkInput, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -138,7 +139,21 @@ export class ReaderDirectoryHost {
   private pendingBookmarkBook: ReadingOperationContext | undefined;
   private currentBook: ReadingBookDetail | undefined;
 
-  constructor(dependencies: ReaderDirectoryDependencies) { this.dependencies = dependencies; }
+  constructor(dependencies: ReaderDirectoryDependencies) {
+    this.dependencies = dependencies;
+    registerLibraryActivationCacheReset((): void => {
+      this.active = false;
+      this.pendingRead = undefined;
+      this.operation = undefined;
+      this.bookmarkProjectionStale = false;
+      this.pendingBookmarkIntent = undefined;
+      this.pendingBookmarkBook = undefined;
+      this.originalBookmarkIntent = undefined;
+      this.originalBookmarkState = undefined;
+      this.generation += 1;
+      this.readGeneration += 1;
+    });
+  }
 
   static currentForRuntime(runtime: ReadingGatewayRuntime): ReaderDirectoryHost | undefined {
     return ReaderDirectoryHost.retainedHosts.get(runtime);

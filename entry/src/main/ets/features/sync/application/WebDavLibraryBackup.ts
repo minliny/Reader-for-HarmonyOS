@@ -12,7 +12,7 @@ import { HttpExecuteHost, type HttpBytesResponse } from '../../../platform/netwo
 export const WEBDAV_META_ARCHIVE_MAX_BYTES = 1 * 1024 * 1024;
 export const WEBDAV_BOOK_CHUNK_BYTES = 1 * 1024 * 1024;
 
-const META_FILE_PATTERN = /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?\.zip$/;
+const META_FILE_PATTERN = /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?(Z)?\.zip$/;
 const BOOK_MANIFEST_FORMAT = 'reader.webdav.book';
 const SHA256 = /^[0-9a-f]{64}$/;
 const MAX_BOOK_MANIFEST_BYTES = 512 * 1024;
@@ -93,7 +93,7 @@ interface RemoteObject {
   etag?: string;
 }
 
-interface ListingEntry { name: string; createdAt: number; }
+interface ListingEntry { name: string; createdAt: number; lastModified: number; }
 
 function object(value: unknown): JsonObject {
   if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -140,9 +140,18 @@ function padDigits(value: number, width: number = 2): string {
 
 function formatBackupFileName(createdAt: number, suffixMs?: number): string {
   const d = new Date(createdAt);
-  const base = `reader-backup-${d.getFullYear()}-${padDigits(d.getMonth() + 1)}-${padDigits(d.getDate())}_` +
-    `${padDigits(d.getHours())}-${padDigits(d.getMinutes())}-${padDigits(d.getSeconds())}`;
-  return suffixMs === undefined ? `${base}.zip` : `${base}_${padDigits(suffixMs, 3)}.zip`;
+  const base = `reader-backup-${d.getUTCFullYear()}-${padDigits(d.getUTCMonth() + 1)}-${padDigits(d.getUTCDate())}_` +
+    `${padDigits(d.getUTCHours())}-${padDigits(d.getUTCMinutes())}-${padDigits(d.getUTCSeconds())}`;
+  return suffixMs === undefined ? `${base}Z.zip` : `${base}_${padDigits(suffixMs, 3)}Z.zip`;
+}
+
+function parseLastModified(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return 0;
 }
 
 function parseBackupFileTimestamp(name: string): number | undefined {
@@ -155,12 +164,19 @@ function parseBackupFileTimestamp(name: string): number | undefined {
   const minute = Number(match[5]);
   const second = Number(match[6]);
   const ms = match[7] !== undefined ? Number(match[7]) : 0;
+  const isUtc = match[8] === 'Z';
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59 || ms > 999) {
     return undefined;
   }
-  const date = new Date(year, month - 1, day, hour, minute, second, ms);
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day ||
-    date.getHours() !== hour || date.getMinutes() !== minute || date.getSeconds() !== second) {
+  const date = isUtc
+    ? new Date(Date.UTC(year, month - 1, day, hour, minute, second, ms))
+    : new Date(year, month - 1, day, hour, minute, second, ms);
+  const valid = isUtc
+    ? date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day &&
+      date.getUTCHours() === hour && date.getUTCMinutes() === minute && date.getUTCSeconds() === second
+    : date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day &&
+      date.getHours() === hour && date.getMinutes() === minute && date.getSeconds() === second;
+  if (!valid) {
     return undefined;
   }
   const ts = date.getTime();
@@ -451,7 +467,8 @@ export class WebDavLibraryBackup {
     if (response['status'] !== 207) throw new WebDavLibraryBackupError('failed');
     const resources = await this.parseListing(response);
     const entries = this.parseMetaListings(resources);
-    entries.sort((a: ListingEntry, b: ListingEntry): number => b.createdAt - a.createdAt || b.name.localeCompare(a.name, 'en'));
+    entries.sort((a: ListingEntry, b: ListingEntry): number =>
+      b.createdAt - a.createdAt || b.lastModified - a.lastModified || b.name.localeCompare(a.name, 'en'));
     return entries.map((entry: ListingEntry, index: number): WebDavArchiveRow =>
       ({ fileName: entry.name, canDelete: index > 0 }));
   }
@@ -711,7 +728,7 @@ export class WebDavLibraryBackup {
       const name = candidate.pathname.slice(backupsCollection.pathname.length);
       const createdAt = parseBackupFileTimestamp(name);
       if (createdAt === undefined) continue;
-      entries.set(name, { name, createdAt });
+      entries.set(name, { name, createdAt, lastModified: parseLastModified(item['lastModified']) });
     }
     return Array.from(entries.values());
   }

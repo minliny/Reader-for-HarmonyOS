@@ -1,6 +1,7 @@
 import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import type { MangaDisplaySessionScope, ReadingGatewayImage, ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type { MangaChapterWindow, MangaPreparedEntry, MangaChapterIdentity, MangaChapterResult, MangaLocation, MangaManifest, MangaManifestPage, MangaResourceRequest, MangaProgressState, MangaProgressToken, MangaProgressMapping, MangaAnchorMapping, MangaChapterAnchor } from '../../../common/MangaContracts';
@@ -462,6 +463,14 @@ export class MangaChapterPreparationCoordinator {
     this.runtime = runtime;
     this.gateway = new MangaSessionGateway(runtime);
     this.resources = new MangaResourceGateway(runtime);
+    registerLibraryActivationCacheReset((): void => {
+      this.history = [];
+      this.active = undefined;
+      this.runtimeEpoch = undefined;
+      this.sessionEpoch = 0;
+      this.generation += 1;
+      this.cacheJobs.clear();
+    });
   }
 
   async activate(chapter: MangaChapterResult, total: number, contentCurrent: () => boolean,
@@ -680,6 +689,10 @@ export class MangaSessionController {
     this.preparation = runtime.requestBook === undefined ? undefined : MangaChapterPreparationCoordinator.forRuntime(runtime);
     this.retained = new MangaRetainedTileCache((tile: MangaTile): void => {
       if (tile.image !== undefined) this.resources.release(tile.image);
+    });
+    registerLibraryActivationCacheReset((): void => {
+      this.releaseView();
+      MangaRetainedTileCache.trimUnprotectedAll();
     });
   }
 

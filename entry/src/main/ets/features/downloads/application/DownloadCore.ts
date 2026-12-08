@@ -3,6 +3,7 @@ import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import util from '@ohos.util';
 import { LocalReadingFlowGateway } from '../../reading/application/ReadingSessionGateway';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { MangaSessionGateway as MangaSessionClient } from '../../manga/application/MangaSession';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { readCacheBookStatus, type CacheBookStatus } from '../../../common/reading/RemoteReadingContract';
@@ -65,7 +66,18 @@ export class DownloadCore {
   private readonly completedPrefetch: Map<string, Receipt> = new Map();
   private readonly materialized: Map<string, Set<string>> = new Map();
 
-  constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
+  constructor(runtime: ReadingGatewayRuntime) {
+    this.runtime = runtime;
+    registerLibraryActivationCacheReset((): void => {
+      this.resetLibraryCache();
+    });
+  }
+
+  resetLibraryCache(): void {
+    this.inFlight.clear();
+    this.completedPrefetch.clear();
+    this.materialized.clear();
+  }
 
   status(book: DownloadIdentity, current: () => boolean): Promise<CacheBookStatus> {
     const options: BookRequestOptions = { shouldCancel: (): boolean => !current() };

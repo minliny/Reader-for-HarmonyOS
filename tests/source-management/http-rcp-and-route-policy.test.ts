@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import {
+  STRICT_CORE_NAPI_HOST_STUB,
+  createRealCoreHarmonyIndexResolver,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 type MockRcpSession = {
   id: number;
@@ -100,7 +104,7 @@ const stubModules = new Map<string, string>([
     };
   `],
   ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
-  ['@reader/core-harmony', 'export function encodeSharedText(text) { return new globalThis.TextEncoder().encode(text); }'],
+  ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
   ['@ohos.net.http', `
     export default {
       RequestMethod: { GET: 'GET', POST: 'POST', HEAD: 'HEAD', OPTIONS: 'OPTIONS', PUT: 'PUT', DELETE: 'DELETE', TRACE: 'TRACE', CONNECT: 'CONNECT' },
@@ -215,13 +219,9 @@ const stubModules = new Map<string, string>([
   `],
 ]);
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const stub = stubModules.get(specifier);
-    return stub === undefined
-      ? nextResolve(specifier, context)
-      : { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true };
-  },
+const hooks = registerStrictHarmonyHooks({
+  specifiers: stubModules,
+  resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
 });
 
 const { HttpExecuteHost } = await import('../../entry/src/main/ets/platform/network/HttpExecuteHost.ts');

@@ -114,3 +114,24 @@ test('behavioral L1 host tests do not mock internal recovery barriers as noops o
     `Behavioral tests must not stub ReaderThemeHost.prepareUserChange() as a noop: ${barrierStubOffenders.join(', ')}`,
   );
 });
+
+const CORE_HARMONY_STUB_KEY_RE = /['"]@reader\/core-harmony['"]\s*[,:]/;
+const CORE_HARMONY_RESOLVE_STUB_RE = /specifier\s*===\s*['"]@reader\/core-harmony['"][\s\S]{0,200}?(?:dataModule|data:text\/javascript)/;
+const INLINE_PREFERENCES_STUB_RE = /['"]@ohos\.data\.preferences['"]\s*[,:](?!\s*STRICT_HARMONY_PREFERENCES_STUB\b)/;
+
+test('no HarmonyOS host test stubs @reader/core-harmony or writes inline @ohos.data.preferences fakes', () => {
+  const coreStubOffenders: string[] = [];
+  const prefStubOffenders: string[] = [];
+  for (const file of collectTestFiles(TESTS_ROOT)) {
+    const relFromTests = relative(TESTS_ROOT, file).replace(/\\/g, '/');
+    const content = readFileSync(file, 'utf8');
+    if (CORE_HARMONY_STUB_KEY_RE.test(content) || CORE_HARMONY_RESOLVE_STUB_RE.test(content)) {
+      coreStubOffenders.push(relFromTests);
+    }
+    if (INLINE_PREFERENCES_STUB_RE.test(content)) {
+      prefStubOffenders.push(relFromTests);
+    }
+  }
+  assert.deepEqual(coreStubOffenders, [], `Found forbidden @reader/core-harmony stub in: ${coreStubOffenders.join(', ')}`);
+  assert.deepEqual(prefStubOffenders, [], `Use STRICT_HARMONY_PREFERENCES_STUB instead of inline @ohos.data.preferences stub in: ${prefStubOffenders.join(', ')}`);
+});
