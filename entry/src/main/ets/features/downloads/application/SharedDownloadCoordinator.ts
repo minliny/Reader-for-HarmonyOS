@@ -72,6 +72,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private readonly work: Map<string, Work> = new Map();
   private readonly listeners: Set<(state: SharedDownloadCoordinatorSnapshot) => void> = new Set();
   private readonly mutations: Map<string, Promise<void>> = new Map();
+  private readonly recoveringChapters: Map<string, { sourceId: string; bookId: string; chapterIndex: number }> = new Map();
   private restoreWork?: Promise<void>;
   private active: number = 0;
   private revision: number = 0;
@@ -159,6 +160,60 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     }
   }
 
+  /** Inspects queued, downloading, recovering, and unsettled Core prefetch chapters without awaiting `restore()`. */
+  async captureProtectionFacts(): Promise<{
+    retainedChapters: Array<{ sourceId: string; bookId: string; chapterIndex: number }>;
+    protectedChapters: Array<{ sourceId: string; bookId: string; chapterIndex: number }>;
+  }> {
+    const retainedMap = new Map<string, { sourceId: string; bookId: string; chapterIndex: number }>();
+    const protectedMap = new Map<string, { sourceId: string; bookId: string; chapterIndex: number }>();
+    const addChapter = (
+      target: Map<string, { sourceId: string; bookId: string; chapterIndex: number }>,
+      sourceId: string,
+      bookId: string,
+      chapterIndex: number,
+    ): void => {
+      const key = `${sourceId}\0${bookId}\0${chapterIndex}`;
+      if (!target.has(key)) target.set(key, { sourceId, bookId, chapterIndex });
+    };
+    for (const job of this.jobs()) {
+      if (job.book.contentKind !== 'manga') {
+        for (const chapterIndex of job.retainedIndexes) {
+          addChapter(retainedMap, job.sourceId, job.bookId, chapterIndex);
+        }
+      }
+      if (job.status === 'queued' || job.status === 'downloading') {
+        for (const chapterIndex of job.requestedIndexes) {
+          addChapter(protectedMap, job.sourceId, job.bookId, chapterIndex);
+        }
+      }
+    }
+    for (const chapter of this.recoveringChapters.values()) {
+      addChapter(protectedMap, chapter.sourceId, chapter.bookId, chapter.chapterIndex);
+    }
+    const current = (): boolean => this.current();
+    if (current()) {
+      const candidates = new Map((await this.shelf(current)).concat(this.books())
+        .map(book => [downloadKey(book.sourceId, book.bookId), book]));
+      const books = Array.from(candidates.values()).filter(book =>
+        book.sourceId !== 'local' && book.contentKind !== 'manga' && book.contentKind !== 'audio');
+      for (let offset = 0; offset < books.length && current(); offset += 4) {
+        const batch = await Promise.all(
+          books.slice(offset, offset + 4).map(book => this.core.pendingTextPrefetchChapters(book, current)),
+        );
+        for (const chapters of batch) {
+          for (const chapter of chapters) {
+            addChapter(protectedMap, chapter.sourceId, chapter.bookId, chapter.chapterIndex);
+          }
+        }
+      }
+    }
+    return {
+      retainedChapters: Array.from(retainedMap.values()),
+      protectedChapters: Array.from(protectedMap.values()),
+    };
+  }
+
   private async recover(book: ShelfBook, current: () => boolean): Promise<void> {
     await this.core.recoverTextPrefetch(book, async (data): Promise<void> => {
       this.assertCurrent();
@@ -166,13 +221,19 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (!Array.isArray(range) || range.length !== 2 || typeof range[0] !== 'number' || range[1] !== range[0] + 1)
         throw new Error('下载回执缺少原章节');
       const index = range[0];
-      const session = await this.resolve(book, true);
-      // A prior failure reply may have reached Core before the process stopped.
-      // Use its code to submit the original lease token and require Core to
-      // confirm the disposition. The mutable queue row supplies no completion.
-      const status = await this.core.status(book, current);
-      const previous = status.chapters.find(chapter => chapter.index === index && chapter.state === 'failed');
-      await this.offline.recoverSelectedChapter(session, data, index, current, previous?.lastError);
+      const recoveryKey = `${book.sourceId}\0${book.bookId}\0${index}`;
+      this.recoveringChapters.set(recoveryKey, { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: index });
+      try {
+        const session = await this.resolve(book, true);
+        // A prior failure reply may have reached Core before the process stopped.
+        // Use its code to submit the original lease token and require Core to
+        // confirm the disposition. The mutable queue row supplies no completion.
+        const status = await this.core.status(book, current);
+        const previous = status.chapters.find(chapter => chapter.index === index && chapter.state === 'failed');
+        await this.offline.recoverSelectedChapter(session, data, index, current, previous?.lastError);
+      } finally {
+        this.recoveringChapters.delete(recoveryKey);
+      }
     });
   }
 

@@ -106,21 +106,7 @@ export class ReaderRuntimeDownloadsBridge {
 
   async readDownloadStorageBindings(): Promise<SharedDownloadStorageBindings> {
     const coordinator = this.getDownloadCoordinator();
-    await coordinator.restore();
-    const retainedChapters: ReadingTextStorageChapter[] = [];
-    const protectedChapters: ReadingTextStorageChapter[] = [];
-    for (const job of coordinator.jobs()) {
-      if (job.book.contentKind !== 'manga') {
-        for (const chapterIndex of job.retainedIndexes) {
-          retainedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
-        }
-      }
-      if (job.status === 'queued' || job.status === 'downloading') {
-        for (const chapterIndex of job.requestedIndexes) {
-          protectedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
-        }
-      }
-    }
+    const { retainedChapters, protectedChapters } = await coordinator.captureProtectionFacts();
     const reading = this.downloadReadingProtection;
     if (reading !== undefined) {
       if (reading.chapterIndex !== undefined) {

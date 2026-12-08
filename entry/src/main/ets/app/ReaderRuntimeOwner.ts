@@ -177,18 +177,46 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.bookCoordinator?.backgroundReadingProgressConfirmed(sourceId, bookId);
   }
 
+  private trackBackgroundTask(task: Promise<void>): void {
+    const tracked = task.finally((): void => { this.activeBackgroundTasks.delete(tracked); });
+    this.activeBackgroundTasks.add(tracked);
+  }
+
+  private recoverReadingRecordInBackground(): void {
+    this.trackBackgroundTask(this.getReadingRecordGateway().recover().catch((error: Error): void => {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Reading record recovery: %{private}s', errorMessageOf(error));
+    }));
+  }
+
   private recoverReadingProgressInBackground(): void {
+    if (this.readingProgressRecoveryTask !== undefined) return;
     const task = recoverReadingProgress(this).catch((error: Error): void => {
       hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress recovery: %{private}s', error.message);
+    }).finally((): void => {
+      if (this.readingProgressRecoveryTask === task) this.readingProgressRecoveryTask = undefined;
     });
-    this.backgroundStartupTasks.push(task);
+    this.readingProgressRecoveryTask = task;
+    this.trackBackgroundTask(task);
+  }
+
+  private maintainMangaExpiryInBackground(): void {
+    if (this.mangaExpiryMaintenanceTask !== undefined) return;
+    const task = this.images.storage.maintainMangaStorage('expiry').catch((error: Error): void => {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Manga cache maintenance: %{private}s', error.message);
+    }).finally((): void => {
+      if (this.mangaExpiryMaintenanceTask === task) this.mangaExpiryMaintenanceTask = undefined;
+    });
+    this.mangaExpiryMaintenanceTask = task;
+    this.trackBackgroundTask(task);
   }
 
   supportsCoreCapability(capability: string): boolean { return this.coreCapabilities.has(capability); }
 
   /** Deferred migration is not a failed current SQLite store or a completed import. */
   legacySnapshotMigrationRecovery(): ReaderLegacySnapshotRecovery { return this.legacySnapshotRecovery; }
-  private backgroundStartupTasks: Promise<void>[] = [];
+  private readonly activeBackgroundTasks = new Set<Promise<void>>();
+  private readingProgressRecoveryTask: Promise<void> | undefined;
+  private mangaExpiryMaintenanceTask: Promise<void> | undefined;
   private bookCoordinator: BookAcquisitionCoordinator | undefined = undefined;
   private entryPreparations: ReadingEntryPreparation | undefined = undefined;
   private preparationNetwork: ReaderPreparationNetworkHost | undefined;
@@ -576,12 +604,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     if (changed) MangaChapterPreparationCoordinator.forRuntime(this).networkChanged();
     this.bookCoordinator?.visibilityChanged();
     this.wakeReadingPreparations();
-    if (foreground && this.state === 'ready') {
-      void this.getReadingRecordGateway().recover();
+    if (changed && foreground && this.state === 'ready') {
+      this.recoverReadingRecordInBackground();
       this.recoverReadingProgressInBackground();
-      void this.images.storage.maintainMangaStorage('expiry').catch((error: Error): void => {
-        hilog.warn(LOG_DOMAIN, 'Reader', 'Manga cache maintenance: %{private}s', error.message);
-      });
+      this.maintainMangaExpiryInBackground();
     }
   }
 
@@ -996,8 +1022,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       // current local Core request. Wait for that request before closing Core.
       const drained = await Promise.allSettled([this.sourceSupplyTask, this.importFinalizeTask, this.images.waitForIdle(),
         MangaChapterPreparationCoordinator.forRuntime(this).close(), this.downloads.closeCoordinator(),
-        this.downloads.waitForDownloadStorageIdle(), ...this.backgroundStartupTasks]);
-      this.backgroundStartupTasks = [];
+        this.downloads.waitForDownloadStorageIdle(), ...Array.from(this.activeBackgroundTasks)]);
+      this.activeBackgroundTasks.clear();
+      this.readingProgressRecoveryTask = undefined;
+      this.mangaExpiryMaintenanceTask = undefined;
       for (const result of drained) if (result.status === 'rejected')
         hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Runtime teardown drain failed: ${errorMessageOf(result.reason)}`);
       // A foreground/background flush that began before `closing` must finish
@@ -1067,9 +1095,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.legacySnapshotRecovery = started.legacySnapshotRecovery;
     this.runtime = started.runtime;
     this.state = 'ready';
-    this.backgroundStartupTasks.push(this.getReadingRecordGateway().recover().catch((error: Error): void => {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Reading record recovery: %{private}s', errorMessageOf(error));
-    }));
+    this.recoverReadingRecordInBackground();
     this.recoverReadingProgressInBackground();
     ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
     // Legacy completed queue rows carry ambiguous old intent. Persist their

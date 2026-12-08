@@ -901,9 +901,11 @@ export class ReadingEntryHost {
     }
   }
 
-  preparePersisted(context: ReadingPreparationContext, shared?: ReadingSharedShelfSeeds): void {
+  preparePersisted(context: ReadingPreparationContext, shared?: ReadingSharedShelfSeeds, syncContext: boolean = true): void {
     if (!this.runtimeCurrent() || !context.isCurrent()) return;
-    this.runtime.setReadingPreparationContext(context.foreground(), !context.readingActive() && context.shelfVisible());
+    if (syncContext) {
+      this.runtime.setReadingPreparationContext(context.foreground(), !context.readingActive() && context.shelfVisible());
+    }
     const revision = context.revision();
     const generation = this.preparationGeneration;
     if (revision === undefined || revision.length === 0) return;
@@ -936,7 +938,7 @@ export class ReadingEntryHost {
     if (!this.runtimeCurrent() || !context.isCurrent()) return;
     this.runtime.setReadingPreparationContext(context.foreground(), !context.readingActive() && context.shelfVisible());
     this.runtime.readingEntryPreparations().setPaused(!context.shelfVisible() || !context.foreground());
-    this.preparePersisted(context, shared);
+    this.preparePersisted(context, shared, false);
   }
 
   prepareVisible(books: ShelfBook[], context: ReadingPreparationContext, shared?: ReadingSharedShelfSeeds): void {

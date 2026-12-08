@@ -147,6 +147,29 @@ export class DownloadCore {
       { sourceId: book.sourceId, bookId: book.bookId, chapterIndex, now: Date.now() })).data;
   }
 
+  /** Read-only query for unsettled prefetch chapters without running `chapter.content` materialization. */
+  async pendingTextPrefetchChapters(book: DownloadIdentity,
+    current: () => boolean): Promise<Array<{ sourceId: string; bookId: string; chapterIndex: number }>> {
+    if (!current()) return [];
+    const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
+    const head = (await this.query(scope)).head;
+    if (!current() || head === undefined) return [];
+    const prior = (await this.query(scope, head.operationId)).receipt;
+    if (!current() || prior === undefined || prior.phase === 'settled' || prior.data === undefined) return [];
+    const range = prior.data['chapterRange'];
+    if (!Array.isArray(range) || range.length !== 2) return [];
+    const start = range[0], end = range[1];
+    if (typeof start !== 'number' || typeof end !== 'number' ||
+      !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) {
+      return [];
+    }
+    const chapters: Array<{ sourceId: string; bookId: string; chapterIndex: number }> = [];
+    for (let chapterIndex = start; chapterIndex < end && chapters.length < 10000; chapterIndex += 1) {
+      chapters.push({ sourceId: book.sourceId, bookId: book.bookId, chapterIndex });
+    }
+    return chapters;
+  }
+
   async recoverTextPrefetch(book: DownloadIdentity, materialize: (data: JsonObject) => Promise<void>): Promise<void> {
     if (await this.finishWithdrawnPrefetch(book)) return;
     const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };

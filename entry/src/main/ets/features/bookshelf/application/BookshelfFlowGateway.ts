@@ -541,6 +541,7 @@ export class BookshelfOperationOwner {
   private observer?: BookshelfOperationObserver;
   private readonly tasks = new Map<string, ReadableAdmissionTask>();
   private admissionGeneration = 0;
+  private pendingImportBookIds: string[] = [];
   private readonly gateway: ReaderCoreGateway;
   private readonly owner: ReaderRuntimeOwner;
   private readonly ledger: BookshelfManagementIntentStore;
@@ -630,8 +631,9 @@ export class BookshelfOperationOwner {
     this.begin('import', filter);
     this.showImport(dropped === undefined ? 'pickerOpening' : 'importing', '');
     const gateway = new BookshelfFlowGateway(this.owner, filter), evidence = new ReaderWriteEvidence();
+    let selections: LocalBookPreparation[] = [];
     try {
-      const selections = dropped === undefined ?
+      selections = dropped === undefined ?
         await gateway.localImport.selectLocalBookInputs((): boolean => current() && this.active((): boolean => this.importLease?.canOpenPicker() === true)) :
         await gateway.localImport.prepareDroppedBookInputs(dropped, current);
       if (!current()) { await gateway.localImport.releaseUnusedSelections(selections); return undefined; }
@@ -640,6 +642,15 @@ export class BookshelfOperationOwner {
       const result = await gateway.importPreparedSelections(selections, (): void => evidence.dispatched(), dropped !== undefined);
       result.receipt.facts.generation = this.state.generation;
       this.state.receipt = result.receipt;
+      if (result.receipt.receipt.confirmation === 'unknown') {
+        const matched = selections.filter((selection: LocalBookPreparation, index: number): boolean =>
+          selection.state !== 'failed' && result.batch.items[index]?.failure?.code === 'recoveryPending');
+        const pending = matched.length > 0 ? matched :
+          selections.filter((selection: LocalBookPreparation): boolean => selection.state !== 'failed');
+        this.pendingImportBookIds = pending.map((selection: LocalBookPreparation): string => selection.input.bookId);
+      } else {
+        this.pendingImportBookIds = [];
+      }
       if (current()) this.showImport(result.batch.state === 'cancelled' ? 'fileSelection' : 'result',
         result.receipt.refreshError ?? '', result.batch);
       return result;
@@ -647,8 +658,13 @@ export class BookshelfOperationOwner {
       const unknown = evidence.hasDispatched();
       const message = !unknown && error instanceof LocalBookSelectionFailure ? error.message :
         unknown ? '导入结果待核对；已成功保存的书籍会保留' : '导入未完成，请重试；已成功保存的书籍会保留';
-      if (unknown) this.state.receipt = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle',
-        generation: this.state.generation, canRetry: true, message });
+      if (unknown) {
+        this.pendingImportBookIds = selections
+          .filter((selection: LocalBookPreparation): boolean => selection.state !== 'failed')
+          .map((selection: LocalBookPreparation): string => selection.input.bookId);
+        this.state.receipt = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle',
+          generation: this.state.generation, canRetry: true, message });
+      }
       if (current()) this.showImport('fileSelection', message);
       return undefined;
     } finally { this.finish(); }
@@ -703,6 +719,21 @@ export class BookshelfOperationOwner {
         } else if (cold) return undefined;
       }
       if (original === undefined) return undefined;
+      if (!cold && s.action === 'import' && original.receipt.confirmation === 'unknown' && this.pendingImportBookIds.length > 0) {
+        const settled = await flow.localImport.reconcilePendingImport(this.pendingImportBookIds, current);
+        if (!current()) return undefined;
+        if (settled !== 'unknown') {
+          this.pendingImportBookIds = [];
+          original = projectPersistedReceipt({
+            confirmation: settled,
+            readback: 'idle',
+            value: s.receipt?.value,
+            generation,
+            canRetry: false,
+            message: settled === 'confirmed' ? undefined : '上次导入未写入书架，可重新导入',
+          });
+        }
+      }
       const read = await flow.reconcile(original, generation, current);
       if (!current()) return undefined;
       if (cold && (s.action !== 'remove' || s.receipt === undefined)) {
@@ -719,6 +750,7 @@ export class BookshelfOperationOwner {
 
   private begin(action: 'import' | 'remove', filter: BookshelfFilter): void {
     this.state.generation = ++nextOperationGeneration;
+    this.pendingImportBookIds = [];
     this.state.action = action;
     this.state.filter = filter;
     this.state.busy = true;
