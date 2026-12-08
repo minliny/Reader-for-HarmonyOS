@@ -56,6 +56,7 @@ std::string StripComments(const std::string& source)
         if (inBlockComment) {
             if (ch == '*' && next == '/') {
                 inBlockComment = false;
+                cleaned.push_back(' ');
                 ++i;
             } else if (ch == '\n') {
                 cleaned.push_back('\n');

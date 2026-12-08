@@ -445,7 +445,8 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
                   }
                 }
                 if (cleared.length > 0) {
-                  await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, cleared);
+                  const prefix = cleared.splice(0);
+                  await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, prefix);
                 }
               }
             }

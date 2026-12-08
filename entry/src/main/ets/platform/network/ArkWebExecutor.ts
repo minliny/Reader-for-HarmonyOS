@@ -280,7 +280,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (!this.isSurfaceCurrent(surface)) return true;
     const job = this.active;
     const host = httpUrlHostname(value);
-    if (host === undefined || isPrivateNetworkTarget(host)) return true;
+    if (host === undefined || isPrivateNetworkTarget(host) ||
+      host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
     if (job?.interactive === true) {
       if (job.pinnedHosts.has(host)) {
         if (mainFrame) job.observedHosts.add(host);

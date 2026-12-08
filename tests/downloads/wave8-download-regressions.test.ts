@@ -262,3 +262,146 @@ test('H-4163-12 & H-4163-13: SharedDownloadCoordinator admits null bookSourceTyp
   assert.deepEqual(clearedCoreChapters, [0, 1]);
   assert.deepEqual(releasedLegacy, [{ sourceId: 'src-null-type', bookId: 'b1', indexes: [0] }]);
 });
+
+test('SharedDownloadStorageGateway tracked cleanup preserves full pendingHostFiles for settle equality and resumes multi-page/recovered batches', async () => {
+  const ch1 = { sourceId: 's', bookId: 'b', chapterIndex: 1 };
+  const ch2 = { sourceId: 's', bookId: 'b', chapterIndex: 2 };
+  const f1 = { owners: [], live: false, external: false, path: '/files/ch1.webp', physicalKey: '1:1', mtime: '1', size: 10, textOwner: ch1 };
+  const f2 = { owners: [], live: false, external: false, path: '/files/ch2.webp', physicalKey: '1:2', mtime: '1', size: 10, textOwner: ch2 };
+  const journalPath = '/files/reader-offline/storage-cleanup-journal-v1.json';
+  const base = {
+    totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0,
+    protectedChapters: [], removedChapters: [], completedQueueChapters: [], completedQueueHasMore: false,
+  };
+
+  // Scenario 1 & 2: single batch [ch1, ch2] with ch1 failing host delete & hasMore=true -> reconcile settles page 1 with FULL [ch1, ch2] hostFiles and continues page 2 [ch3].
+  fsFiles.clear();
+  const ch3 = { sourceId: 's', bookId: 'b', chapterIndex: 3 };
+  const f3 = { owners: [], live: false, external: false, path: '/files/ch3.webp', physicalKey: '1:3', mtime: '1', size: 10, textOwner: ch3 };
+  let ch1Protected = true;
+  let coreSeq = 0;
+  const operations = new Map<string, { sequence: number; removedChapters: Array<Record<string, unknown>>; hostFiles: unknown[]; settled: boolean; removedBytes: number }>();
+  const diskCleared: number[] = [];
+
+  const trackedGateway = new SharedDownloadStorageGateway({
+    getUIAbilityContext: () => ({ filesDir: '/files' }),
+    supportsCoreCapability: (cap: string) => cap === 'cache.storage.cleanup.operation.v1',
+    protectsDownloadStorageChapter: (chapter: { chapterIndex: number }) => chapter.chapterIndex === 1 && ch1Protected,
+    async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
+    async request(method: string, params: Record<string, unknown> = {}) {
+      if (method === 'cache.storage.summary') return { data: base };
+      if (method === 'cache.storage.cleanup') {
+        coreSeq += 1;
+        const opId = String(params['operationId']);
+        const inputChapters = (params['hostImageChapters'] as Array<{ chapterIndex: number; fileTokens?: string[] }>) ?? [];
+        if (coreSeq === 1) {
+          const opHostFiles = [
+            { chapter: ch1, fileTokens: inputChapters.find((c) => c.chapterIndex === 1)?.fileTokens ?? [] },
+            { chapter: ch2, fileTokens: inputChapters.find((c) => c.chapterIndex === 2)?.fileTokens ?? [] },
+          ];
+          operations.set(opId, { sequence: 1, removedChapters: [ch1, ch2], hostFiles: opHostFiles, settled: false, removedBytes: 20 });
+          return { data: { ...base, hasMore: true, removedChapters: [ch1, ch2], removedContentBytes: 20 } };
+        }
+        const opHostFiles = [
+          { chapter: ch3, fileTokens: inputChapters.find((c) => c.chapterIndex === 3)?.fileTokens ?? [] },
+        ];
+        operations.set(opId, { sequence: coreSeq, removedChapters: [ch3], hostFiles: opHostFiles, settled: false, removedBytes: 10 });
+        return { data: { ...base, hasMore: false, removedChapters: [ch3], removedContentBytes: 10 } };
+      }
+      if (method === 'cache.storage.cleanup.operation.settle') {
+        const op = operations.get(String(params['operationId']));
+        assert.ok(op !== undefined);
+        assert.equal(params['sequence'], op.sequence);
+        assert.deepEqual(params['acknowledgedHostFiles'], op.hostFiles, 'settle must receive full exact operation hostFiles');
+        op.settled = true;
+        return { data: { settled: true } };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  } as never, {
+    setStorageLimits() {},
+    mangaStorageCapacity: async () => ({ freeBytes: 64 * 1024 * 1024, cacheBudgetBytes: 1024, systemReserveBytes: 0 }),
+    captureReadingStorageInventory: async () => ({ files: [f1, f2, f3], writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: [[f1], [f2], [f3]], availableBytes: 64 * 1024 * 1024, mangaClass: () => undefined }),
+    isReadingStorageInventoryCurrent: () => true,
+    clearChapter: async (_s: string, _b: string, idx: number) => {
+      diskCleared.push(idx);
+    },
+    readingStorageCleanupReceipt: async () => ({ deletedFiles: diskCleared.length, deletedBytes: diskCleared.length * 10 }),
+  } as never);
+
+  const first = await trackedGateway.cleanupSettingsText(new ReaderWriteEvidence(), () => true);
+  assert.equal(first.cleanupError, 'TEXT_CACHE_CLEANUP_PARTIAL');
+  assert.deepEqual(diskCleared, [2], 'ch1 stays protected while ch2 is deleted');
+
+  ch1Protected = false;
+  const resumed = await trackedGateway.reconcileSettingsTextCleanup(() => true, true);
+  assert.equal(resumed?.cleanupError, undefined);
+  assert.equal(resumed?.removedContentBytes, 30);
+  assert.deepEqual(diskCleared, [2, 1, 3], 'reconcile retries ch1 then runs page 2 (ch3)');
+  assert.ok(Array.from(operations.values()).every((op) => op.settled), 'every tracked Core op settled cleanly');
+
+  // Scenario 3 (P1-1): unsettled cursor.activeOperationId recovered with host failure preserves non-empty beforeTextFiles.
+  fsFiles.clear();
+  diskCleared.length = 0;
+  ch1Protected = true;
+  const unsettledOpId = 'recovered-op-1/1';
+  const expectedOpFiles = [{ chapter: ch1, fileTokens: ['1:1'] }];
+  let recoveredSettled = false;
+  fsFiles.set(journalPath, JSON.stringify({
+    version: 1,
+    lastSequence: 1,
+    activeOperationId: unsettledOpId,
+  }));
+
+  const recoveredGateway = new SharedDownloadStorageGateway({
+    getUIAbilityContext: () => ({ filesDir: '/files' }),
+    supportsCoreCapability: (cap: string) => cap === 'cache.storage.cleanup.operation.v1',
+    protectsDownloadStorageChapter: (chapter: { chapterIndex: number }) => chapter.chapterIndex === 1 && ch1Protected,
+    async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
+    async request(method: string, params: Record<string, unknown> = {}) {
+      if (method === 'cache.storage.summary') return { data: base };
+      if (method === 'cache.storage.cleanup.operation.query' && params['operationId'] === unsettledOpId) {
+        return {
+          data: {
+            sequence: 1,
+            phase: 'committed',
+            removedContentBytes: 10,
+            removedChapters: [ch1],
+            pendingHostFiles: expectedOpFiles,
+          },
+        };
+      }
+      if (method === 'cache.storage.cleanup.operation.settle' && params['operationId'] === unsettledOpId) {
+        assert.deepEqual(params['acknowledgedHostFiles'], expectedOpFiles);
+        recoveredSettled = true;
+        return { data: { settled: true } };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  } as never, {
+    setStorageLimits() {},
+    mangaStorageCapacity: async () => ({ freeBytes: 64 * 1024 * 1024, cacheBudgetBytes: 1024, systemReserveBytes: 0 }),
+    captureReadingStorageInventory: async () => ({ files: [f1], writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: [[f1]], availableBytes: 64 * 1024 * 1024, mangaClass: () => undefined }),
+    isReadingStorageInventoryCurrent: () => true,
+    clearChapter: async (_s: string, _b: string, idx: number) => {
+      diskCleared.push(idx);
+    },
+    readingStorageCleanupReceipt: async () => ({ deletedFiles: diskCleared.length, deletedBytes: diskCleared.length * 10 }),
+  } as never);
+
+  const partialRecovery = await recoveredGateway.cleanupSettingsText(new ReaderWriteEvidence(), () => true);
+  assert.equal(partialRecovery.cleanupError, 'TEXT_CACHE_CLEANUP_PARTIAL');
+  const persistedJournal = JSON.parse(fsFiles.get(journalPath) ?? '{}') as {
+    settings?: { beforeTextFiles?: unknown[]; operationId?: string };
+  };
+  assert.equal(persistedJournal.settings?.operationId, unsettledOpId);
+  assert.equal(persistedJournal.settings?.beforeTextFiles?.length, 1, 'beforeTextFiles must be populated from recovered inventory');
+
+  ch1Protected = false;
+  const settledRecovery = await recoveredGateway.reconcileSettingsTextCleanup(() => true, true);
+  assert.equal(settledRecovery?.cleanupError, undefined);
+  assert.deepEqual(diskCleared, [1], 'retry must delete ch1 host files rather than returning early on empty beforeTextFiles');
+  assert.equal(recoveredSettled, true);
+});

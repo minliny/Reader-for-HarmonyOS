@@ -109,11 +109,7 @@ export class WebDavCredentialStore {
       // prove which remaining aliases still belong to the prior configuration.
       if (sweepOrphans) {
         for (let index = 0; index < MAX_CHUNKS; index += 1) {
-          const chunkName = this.chunkAlias(alias, index);
-          const present = await this.query(chunkName);
-          if (present !== undefined) {
-            await this.removeAlias(chunkName);
-          }
+          await this.removeAlias(this.chunkAlias(alias, index));
         }
       } else {
         for (let index = 0; index < chunks; index += 1) await this.removeAlias(this.chunkAlias(alias, index));

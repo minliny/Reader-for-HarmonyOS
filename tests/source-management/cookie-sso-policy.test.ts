@@ -190,6 +190,8 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
       assert.ok(freeSurface !== undefined);
       assert.equal(freeExecutor.blockNetworkUrl('https://public-cdn.example/challenge.js', freeSurface as never, false), false);
       assert.equal(freeExecutor.blockNetworkUrl('http://127.0.0.1/private.js', freeSurface as never, false), true);
+      assert.equal(freeExecutor.blockNetworkUrl('http://localhost/secret.js', freeSurface as never, false), true);
+      assert.equal(freeExecutor.blockNetworkUrl('https://sub.localhost/x.js', freeSurface as never, false), true);
       // DNS lookup failure for unpinned main-frame redirect rejects the active job and must NOT poison setHostIpCalls.
       const freeRejection = assert.rejects(freePromise, /DNS_FAILED/);
       (state as { dnsFailures?: Set<string> }).dnsFailures = new Set(['fail.partner.example']);
