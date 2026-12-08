@@ -37,7 +37,7 @@ type LegacyCoreStorageCapabilities = {
 };
 
 export type LegacyCoreStorageFormat = {
-  format: 'legacy' | 'library47';
+  format: 'legacy' | 'library47' | 'library48';
   portableSnapshotSupported: boolean;
   capabilities?: LegacyCoreStorageCapabilities;
 };
@@ -115,15 +115,16 @@ export function requireCoreStorageFormat(value: unknown): LegacyCoreStorageForma
   const fields = value as Record<string, unknown>;
   const format = fields['format'];
   const portable = fields['portableSnapshotSupported'];
-  if ((format !== 'legacy' && format !== 'library47') || typeof portable !== 'boolean' ||
+  if ((format !== 'legacy' && format !== 'library47' && format !== 'library48') || typeof portable !== 'boolean' ||
     Object.keys(fields).some((key: string): boolean => !['format', 'portableSnapshotSupported', 'capabilities'].includes(key))) {
     throw new Error('core.info returned invalid storage format capability');
   }
   if (fields['capabilities'] === undefined) return { format, portableSnapshotSupported: portable };
   const capabilities = requireCoreStorageCapabilities(fields['capabilities']);
+  const isManagedLibrary = format === 'library47' || format === 'library48';
   if (portable !== (capabilities.logicalExport && capabilities.logicalRestore && capabilities.legacyHostImport) ||
-    (format === 'library47' && !capabilities.logicalRestoreRequiresCompleteCoverage) ||
-    (format !== 'library47' && (capabilities.physicalBackup || capabilities.physicalRestore))) {
+    (isManagedLibrary && !capabilities.logicalRestoreRequiresCompleteCoverage) ||
+    (!isManagedLibrary && (capabilities.physicalBackup || capabilities.physicalRestore))) {
     throw new Error('core.info returned invalid storage format capability');
   }
   return { format, portableSnapshotSupported: portable, capabilities };

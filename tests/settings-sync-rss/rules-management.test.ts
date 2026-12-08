@@ -158,3 +158,79 @@ test('an exact source deletion survives cold restart until the named cookie clea
     assert.equal(requests.filter(m => m === 'rules.mutation.apply').length, 1);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('RulesManagementGateway.importReplaceRuleDocument rejects JSON injection and safely normalizes valid replace rules', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-replace-bundle-'));
+  const captured: { method: string; params: JsonObject }[] = [];
+  const port = {
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1',
+    async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+      captured.push({ method, params });
+      reqOpts?.onDispatch?.();
+      if (method === 'rules.mutation.query') {
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: 1,
+          data: { head: null, receipt: null },
+        } as unknown as ReaderCoreResultEvent;
+      }
+      if (method === 'rules.mutation.apply') {
+        const mutation = params['mutation'] as JsonObject;
+        return {
+          type: 'result',
+          protocolVersion: 1,
+          requestId: 2,
+          data: {
+            ackFingerprint: 'b'.repeat(64),
+            binding: {
+              operationId: params['operationId'],
+              payloadFingerprint: 'a'.repeat(64),
+              sequence: params['sequence'],
+            },
+            method: mutation['method'],
+            outcome: 'applied',
+            data: {
+              schemaVersion: 1,
+              replaceExisting: false,
+              counts: { replaceRules: 1, dictRules: 0, txtTocRules: 0, ruleSubscriptions: 0 },
+            },
+          },
+        } as unknown as ReaderCoreResultEvent;
+      }
+      throw new Error(`unexpected method: ${method}`);
+    },
+  } as unknown as ReaderRuntimeRequestPort;
+  registerRuntimeRequestPort(() => port, (candidate) => candidate === port);
+  const gateway = new RulesManagementGateway(port as unknown as ReadingGatewayRuntime);
+
+  try {
+    await assert.rejects(
+      gateway.importReplaceRuleDocument('{"name":"x"},"dictRules":[{"hack":1}]'),
+      /无效 JSON/,
+    );
+    await assert.rejects(
+      gateway.importReplaceRuleDocument('{"name":"x"//comment\n}'),
+      /无效 JSON/,
+    );
+
+    const summary = await gateway.importReplaceRuleDocument('{"name":"Clean","pattern":"foo","replacement":"bar"}');
+    assert.match(summary, /1/);
+    const apply = captured.find((item) => item.method === 'rules.mutation.apply');
+    assert.ok(apply);
+    const mutation = apply.params['mutation'] as JsonObject;
+    assert.equal(mutation['method'], 'rule-bundle.import');
+    const bundle = JSON.parse((mutation['params'] as JsonObject)['json'] as string) as {
+      schemaVersion: number;
+      replaceRules: Array<{ name: string }>;
+      dictRules: unknown[];
+    };
+    assert.equal(bundle.schemaVersion, 1);
+    assert.equal(bundle.replaceRules.length, 1);
+    assert.equal(bundle.replaceRules[0].name, 'Clean');
+    assert.deepEqual(bundle.dictRules, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

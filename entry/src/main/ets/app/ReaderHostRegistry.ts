@@ -293,7 +293,7 @@ export class ReaderHostRegistry {
       this.mangaOfflineProbe?.beforeCoreHttp(event.requestId);
       if (this.responseAssetBridge !== undefined && event.params['responseAsset'] === true) {
         return HttpExecuteHost.instance.executeForCore(
-          event.params,
+          this.injectSourceLoginHeaders(event.params),
           event.requestId,
           event.operationId,
           this.responseAssetBridge,

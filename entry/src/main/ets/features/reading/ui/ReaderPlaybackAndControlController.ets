@@ -1390,18 +1390,20 @@ export class ReaderPlaybackAndControlController {
   onSourceSwitchPagePresented(revision: number, continuous: boolean = false): void {
     const completion = this.ctx.route.sourceSwitchCompletion();
     if (completion === undefined || !this.ctx.route.sourceSwitchCompletionVisible()) return;
+    const selection = this.ctx.route.chapterSelectionToken();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+    if (this.sourceSwitchReveal.pendingAt(selection, lifecycle)) {
+      this.sourceSwitchReveal.present(revision, selection, continuous);
+    }
     if (!this.sourceSwitchReveal.matches(
       completion,
-      this.ctx.route.chapterSelectionToken(),
-      this.ctx.renderState.published.lifecycleGeneration,
+      selection,
+      lifecycle,
       revision,
       continuous,
     )) {
       return;
     }
-    this.sourceSwitchReveal.present(revision, this.ctx.route.chapterSelectionToken(), continuous);
-    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
-    const selection = this.ctx.route.chapterSelectionToken();
     const key = this.sourceSwitchReveal.key(completion);
     try {
       this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), {

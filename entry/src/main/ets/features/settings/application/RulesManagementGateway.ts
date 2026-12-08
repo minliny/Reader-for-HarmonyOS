@@ -630,7 +630,23 @@ export class RulesManagementGateway {
   private replaceBundle(raw: string): string {
     const text = raw.trim();
     if (!text.startsWith('[') && !text.startsWith('{')) throw new Error('替换规则订阅必须包含 JSON 对象或数组');
-    return `{"schemaVersion":1,"replaceRules":${text.startsWith('{') ? `[${text}]` : text},"dictRules":[],"txtTocRules":[],"ruleSubscriptions":[]}`;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (_error) {
+      throw new Error('替换规则订阅包含无效 JSON');
+    }
+    if (typeof parsed !== 'object' || parsed === null) {
+      throw new Error('替换规则订阅必须包含 JSON 对象或数组');
+    }
+    const replaceRules: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
+    return JSON.stringify({
+      schemaVersion: 1,
+      replaceRules,
+      dictRules: [],
+      txtTocRules: [],
+      ruleSubscriptions: [],
+    });
   }
   private subscription(row: JsonObject): ManagedRuleSubscription {
     return { id: field<number>(row, 'id', 'number'), name: field<string>(row, 'name', 'string'),

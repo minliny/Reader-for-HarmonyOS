@@ -216,6 +216,15 @@ export async function sealRecoveryFile(path: string, passphrase: string,
 }
 
 /** Decryption writes only into private quarantine. No caller can read it until the tag verifies. */
+async function unlinkQuietly(path: string): Promise<void> {
+  try {
+    await fileIo.unlink(path);
+  } catch (error) {
+    // Cleanup is best-effort after an unauthenticated or failed write.
+    void error;
+  }
+}
+
 export async function openRecoveryFile(path: string, plaintext: string, passphrase: string,
   current: () => boolean): Promise<void> {
   if (passphrase.length === 0) throw new LocalRecoveryFileError('rejected');
@@ -236,16 +245,21 @@ export async function openRecoveryFile(path: string, plaintext: string, passphra
     const tag = await recoveryRead(source.fd, TAG_BYTES);
     await fileIo.lseek(source.fd, headerBytes, fileIo.WhenceType.SEEK_SET);
     const gcm = await cipher(passphrase, header, tag);
-    await recoveryOutput(plaintext, async (emit): Promise<void> => {
-      await recoveryCopyBytes(source.fd, size - headerBytes - TAG_BYTES, async (bytes): Promise<void> => {
-        const result = await gcm.update({ data: bytes });
-        if (result !== null) await emit(result.data);
-      }, current);
-      let final: crypto.DataBlob | null;
-      try { final = await gcm.doFinal(null); }
-      catch (_) { throw new LocalRecoveryFileError('rejected'); }
-      if (final !== null) await emit(final.data);
-    });
+    try {
+      await recoveryOutput(plaintext, async (emit): Promise<void> => {
+        await recoveryCopyBytes(source.fd, size - headerBytes - TAG_BYTES, async (bytes): Promise<void> => {
+          const result = await gcm.update({ data: bytes });
+          if (result !== null) await emit(result.data);
+        }, current);
+        let final: crypto.DataBlob | null;
+        try { final = await gcm.doFinal(null); }
+        catch (_) { throw new LocalRecoveryFileError('rejected'); }
+        if (final !== null) await emit(final.data);
+      });
+    } catch (error) {
+      await unlinkQuietly(plaintext);
+      throw error as Error;
+    }
   });
 }
 
@@ -303,16 +317,21 @@ export async function openPlainRecoveryFile(path: string, plaintext: string,
     await fileIo.lseek(source.fd, headerBytes, fileIo.WhenceType.SEEK_SET);
     const md = crypto.createMd('SHA256');
     await md.update({ data: header });
-    await recoveryOutput(plaintext, async (emit): Promise<void> => {
-      await recoveryCopyBytes(source.fd, size - headerBytes - PLAIN_DIGEST_BYTES, async (bytes): Promise<void> => {
-        await md.update({ data: bytes });
-        await emit(bytes);
-      }, current);
-    });
-    const actualDigest = (await md.digest()).data;
-    if (actualDigest.length !== expectedDigest.length) throw new LocalRecoveryFileError('rejected');
-    for (let index = 0; index < actualDigest.length; index++) {
-      if (actualDigest[index] !== expectedDigest[index]) throw new LocalRecoveryFileError('rejected');
+    try {
+      await recoveryOutput(plaintext, async (emit): Promise<void> => {
+        await recoveryCopyBytes(source.fd, size - headerBytes - PLAIN_DIGEST_BYTES, async (bytes): Promise<void> => {
+          await md.update({ data: bytes });
+          await emit(bytes);
+        }, current);
+      });
+      const actualDigest = (await md.digest()).data;
+      if (actualDigest.length !== expectedDigest.length) throw new LocalRecoveryFileError('rejected');
+      for (let index = 0; index < actualDigest.length; index++) {
+        if (actualDigest[index] !== expectedDigest[index]) throw new LocalRecoveryFileError('rejected');
+      }
+    } catch (error) {
+      await unlinkQuietly(plaintext);
+      throw error as Error;
     }
   });
 }

@@ -6,6 +6,11 @@ import {
 } from '../../entry/src/main/ets/app/ReaderStartupStorageFailure';
 import { ReaderStartupContentOwner, type ReaderStartupContentState } from '../../entry/src/main/ets/app/ReaderStartupContentOwner';
 import { readerStartupStorageFailurePreview } from '../../entry/src/main/ets/app/ReaderControlVerificationLaunch';
+import { registerStrictHarmonyHooks, READING_COMMON_SPECIFIERS } from '../helpers/strict-harmony-hooks.ts';
+
+const admissionHooks = registerStrictHarmonyHooks({ specifiers: READING_COMMON_SPECIFIERS });
+const { requireCoreStorageFormat } = await import('../../entry/src/main/ets/app/ReaderCoreStartupAdmission.ts');
+admissionHooks.deregister();
 
 function flushAsync(): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, 0));
@@ -126,4 +131,36 @@ test('readerStartupStorageFailurePreview admits exact debug tokens and rejects r
   assert.equal(readerStartupStorageFailurePreview(true, 'debug', 'unknown'), undefined);
   assert.equal(readerStartupStorageFailurePreview(false, 'debug', 'storage-schema-too-new'), undefined);
   assert.equal(readerStartupStorageFailurePreview(true, 'release', 'storage-schema-too-new'), undefined);
+});
+
+test('requireCoreStorageFormat admits library48 alongside library47 and rejects unknown formats', () => {
+  assert.deepEqual(
+    requireCoreStorageFormat({ format: 'library48', portableSnapshotSupported: true }),
+    { format: 'library48', portableSnapshotSupported: true },
+  );
+  const fullCaps = {
+    logicalExport: true,
+    logicalRestore: true,
+    legacyHostImport: true,
+    physicalBackup: true,
+    physicalRestore: true,
+    webdavConfigRestore: true,
+    activeLibrarySync: false,
+    logicalExportRequiresDataPreflight: true,
+    logicalRestoreRequiresCompleteCoverage: true,
+    resourceEvidenceOnly: true,
+    externalFilesIncluded: false,
+  };
+  assert.equal(
+    requireCoreStorageFormat({
+      format: 'library48',
+      portableSnapshotSupported: true,
+      capabilities: fullCaps,
+    })?.format,
+    'library48',
+  );
+  assert.throws(
+    () => requireCoreStorageFormat({ format: 'library49', portableSnapshotSupported: true }),
+    /invalid storage format capability/,
+  );
 });

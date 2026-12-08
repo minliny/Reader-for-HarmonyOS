@@ -35,6 +35,7 @@ import type {
 import type { ReaderQuoteCardAction, ReaderQuoteCardCopy, ReaderShareResult } from '../application/ReaderShareActions';
 import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
 import { ReadingAuxiliaryFlowBridge } from '../application/ReadingAuxiliaryFlowBridge';
+import { ReaderDirectoryJumpProof } from '../application/ReaderDirectoryJumpProof';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
@@ -873,11 +874,14 @@ export struct ReadingExperience {
     this.transientFeedback,
   );
 
+  private readonly directoryJumpProof: ReaderDirectoryJumpProof = new ReaderDirectoryJumpProof();
+
   private readonly controllers: ReadingSessionControllers = {} as ReadingSessionControllers;
 
   private readonly shared: ReadingSessionSharedActors = {
     transientFeedback: this.transientFeedback,
     auxiliaryFlows: this.auxiliaryFlows,
+    directoryJumpProof: this.directoryJumpProof,
     quickSearchPublication: this.quickSearchPublication,
     replaceRuntime: this.replaceRuntime,
     readingRecordGateway: this.readingRecordGateway,

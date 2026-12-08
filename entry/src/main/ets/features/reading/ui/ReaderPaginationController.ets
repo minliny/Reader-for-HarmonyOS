@@ -1504,9 +1504,25 @@ export class ReaderPaginationController {
       matchesAnchor: (stored: LocalReadingProgress): boolean =>
         stored.chapterIndex === first.chapter.chapterIndex && stored.chapterOffset === first.page.startScalar,
       admitSavedProgress: (stored: LocalReadingProgress): void => {
+        if (anchor.directoryTargetProof !== undefined) {
+          this.ctx.shared.directoryJumpProof.acknowledge(
+            first.selectionToken,
+            anchor.directoryTargetProof,
+            stored.bookId,
+            stored.chapterIndex,
+          );
+        }
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
       },
       present: (stored: LocalReadingProgress): void => {
+        if (anchor.directoryTargetProof !== undefined) {
+          this.ctx.shared.directoryJumpProof.acknowledge(
+            first.selectionToken,
+            anchor.directoryTargetProof,
+            stored.bookId,
+            stored.chapterIndex,
+          );
+        }
         this.publishMeasuredFirstPage(first.page, first.chapter, first.selectionToken);
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
         this.ctx.shared.directoryOps.completeAfterCommit(stored, first.page, first.selectionToken, first.lifecycleToken);
@@ -1539,7 +1555,16 @@ export class ReaderPaginationController {
   }
 
   private coreAnchor(first: ReaderMeasuredFirstPage): CoreReadingAnchor {
-    return CoreReadingAnchor.fromChapter(first.chapter, first.page.startScalar, first.progress);
+    const proof = this.ctx.shared.directoryJumpProof.forProgress(first.chapter, first.selectionToken) ??
+      first.chapter.directoryTargetProof;
+    return new CoreReadingAnchor(
+      first.chapter.chapterIndex,
+      first.page.startScalar,
+      first.progress,
+      first.chapter.bodyVersion,
+      first.chapter.processingVersion,
+      proof,
+    );
   }
 
   private coreLayout(): CoreReadingLayout {
@@ -1555,11 +1580,12 @@ export class ReaderPaginationController {
 
   private async persistOrdinaryFirstPage(first: ReaderMeasuredFirstPage): Promise<void> {
     const gateway = this.ctx.controllers.chapterSession.progressGateway();
+    const anchor = this.coreAnchor(first);
     const intent: ReaderProgressProducerIntent = {
       sourceId: this.ctx.route.sourceId(),
       bookId: this.ctx.route.bookId(),
       title: first.chapter.chapterTitle,
-      anchor: this.coreAnchor(first),
+      anchor,
       layout: this.coreLayout(),
       gateway,
       isOwner: (): boolean =>
@@ -1571,6 +1597,14 @@ export class ReaderPaginationController {
         first.selectionToken === this.ctx.route.chapterSelectionToken(),
       committed: (): ReadingCommit | undefined => this.ctx.shared.exitProgress.committed,
       publish: (stored: LocalReadingProgress): void => {
+        if (anchor.directoryTargetProof !== undefined) {
+          this.ctx.shared.directoryJumpProof.acknowledge(
+            first.selectionToken,
+            anchor.directoryTargetProof,
+            stored.bookId,
+            stored.chapterIndex,
+          );
+        }
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
       },
     };

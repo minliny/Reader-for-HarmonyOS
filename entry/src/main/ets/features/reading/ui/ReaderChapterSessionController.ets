@@ -34,7 +34,6 @@ import {
   retainConfirmedReadingPage,
 } from '../presentation/ReaderRetainedPresentationHost';
 import type { ReaderTtsFollowLease } from '../presentation/ReaderReadingFollowTypes';
-import { ReaderDirectoryJumpProof } from '../application/ReaderDirectoryJumpProof';
 import { readingChapterWindowOrder, type ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import { validateContentMetricsAgainstToc, LocalReadingContentMetricIndex } from '../application/LocalReadingWholeBookProgress';
 import { ReadingCommit } from '../application/ReadingCommit';
@@ -79,7 +78,6 @@ interface ReadingSessionDeadlineTimer {
 export class ReaderChapterSessionController {
   private readonly ctx: ReadingSessionContext;
   private readonly hydration: ReadingEntryHydrationCoordinator;
-  private readonly directoryJumpProof: ReaderDirectoryJumpProof = new ReaderDirectoryJumpProof();
   private catalogNavigationValue: ReadingEntryNavigation | undefined = undefined;
 
   private gateway: ReadingSessionGateway | undefined = undefined;
@@ -1078,7 +1076,11 @@ export class ReaderChapterSessionController {
         },
         admit: (chapter: ReadingSessionChapter, projection: ReadingChapterMeasurementProjection): void => {
           if (!isCurrent()) return;
-          const admittedChapter = this.directoryJumpProof.admit(chapter, selectionToken, positionContext?.directoryTargetProof);
+          const admittedChapter = this.ctx.shared.directoryJumpProof.admit(
+            chapter,
+            selectionToken,
+            positionContext?.directoryTargetProof,
+          );
           this.ctx.shared.chapterWindow.setCurrent(admittedChapter);
           this.activeChapterIndexValue = admittedChapter.chapterIndex;
           this.activeChapterTitleValue = admittedChapter.chapterTitle;
@@ -1246,7 +1248,7 @@ export class ReaderChapterSessionController {
     const map = readingChapterLayoutMap(chapter);
     const count = Math.max(1, map.scalarCount());
     const selection = this.ctx.route.chapterSelectionToken();
-    const proof = this.directoryJumpProof.forProgress(chapter, selection) ?? chapter.directoryTargetProof;
+    const proof = this.ctx.shared.directoryJumpProof.forProgress(chapter, selection) ?? chapter.directoryTargetProof;
     const anchor = new CoreReadingAnchor(chapter.chapterIndex, scalar, Math.max(0, Math.min(1, scalar / count)),
       chapter.bodyVersion, chapter.processingVersion, proof);
     const intent: ReaderProgressProducerIntent = this.ctx.shared.exitProgress.intent(
@@ -1259,7 +1261,7 @@ export class ReaderChapterSessionController {
       (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
       (stored: LocalReadingProgress): void => {
         if (proof !== undefined) {
-          this.directoryJumpProof.acknowledge(selection, proof, stored.bookId, stored.chapterIndex);
+          this.ctx.shared.directoryJumpProof.acknowledge(selection, proof, stored.bookId, stored.chapterIndex);
         }
         this.recordCommittedProgress(stored);
       },
