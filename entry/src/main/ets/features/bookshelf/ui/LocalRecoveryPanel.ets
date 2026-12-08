@@ -133,7 +133,6 @@ export struct LocalRecoveryPanel {
     try {
       await this.gateway.discardQuarantinedSystemMigration();
       if (!current()) return;
-      AppStorage.setOrCreate('readerSystemMigrationState', 'none');
       await this.readPending(generation);
     } catch (_) {
       if (current()) {

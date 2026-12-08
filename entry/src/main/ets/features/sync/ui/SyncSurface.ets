@@ -372,6 +372,9 @@ struct SyncPage {
     if (identity !== this.appliedSnapshotIdentity || acknowledged > this.acknowledgedSaveGeneration) {
       this.appliedSnapshotIdentity = identity;
       this.acknowledgedSaveGeneration = Math.max(acknowledged, this.acknowledgedSaveGeneration);
+      this.urlDraft = undefined;
+      this.userDraft = undefined;
+      this.pathDraft = undefined;
       this.allowInsecureTlsDraft = undefined;
       this.webdavPass = '';
       this.backupPass = '';

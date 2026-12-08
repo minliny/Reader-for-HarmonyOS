@@ -2252,6 +2252,33 @@ export struct SourceJourneySurface {
     });
   }
 
+  @Builder
+  private loginDialog($$: SourceDialogBounds) {
+    SourceLoginOverlay({
+      state: this.login!,
+      containerWidthVp: $$.width,
+      reduceMotion: this.reduceMotion,
+      inputEnabled: this.current() && !this.busy,
+      errorMessage: this.error,
+      onCancel: (): void => this.closeLogin(),
+      onValueChange: (name: string, value: string): void => {
+        const snapshot = this.login, host = this.host();
+        if (this.current() && snapshot !== undefined && host !== undefined) this.login = host.loginValue(snapshot, name, value);
+      },
+      onSubmit: (action?: string, hasCountdown?: boolean): void => {
+        void this.run(async (host): Promise<void> => {
+          const snapshot = this.login;
+          if (snapshot === undefined) return;
+          const result = await host.submitLogin(this.identity, snapshot, action);
+          if (result === undefined || this.host() !== host || hasCountdown) return;
+          const isFinalSubmit = action === undefined ||
+            result.updatedLoginHeader !== undefined || result.updatedLoginInfo !== undefined;
+          if (isFinalSubmit) this.closeLogin();
+        });
+      },
+    });
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column({ space: 10 }) {
@@ -2334,17 +2361,16 @@ export struct SourceJourneySurface {
           } });
       }
       if (this.login !== undefined) {
-        SourceLoginOverlay({ state: this.login, reduceMotion: this.reduceMotion, inputEnabled: this.current() && !this.busy,
-          errorMessage: this.error, onCancel: (): void => this.closeLogin(),
-          onValueChange: (name: string, value: string): void => {
-            const snapshot = this.login, host = this.host();
-            if (this.current() && snapshot !== undefined && host !== undefined) this.login = host.loginValue(snapshot, name, value);
+        ReaderDialogHost({
+          transitionSubject: 'source-login',
+          dismissible: !this.busy,
+          overlayChromeToken: `source-login:${this.identity}`,
+          overlayChromeOwner: 'source-journey',
+          onDismiss: (): void => this.closeLogin(),
+          content: (width: number, height: number): void => {
+            this.loginDialog({ width, height });
           },
-          onSubmit: (action?: string): void => { void this.run(async (host): Promise<void> => {
-            const snapshot = this.login;
-            if (snapshot !== undefined && await host.submitLogin(this.identity, snapshot, action) !== undefined &&
-              this.host() === host) this.closeLogin();
-          }); } });
+        });
       }
     }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
   }
@@ -2457,11 +2483,12 @@ struct SourceLoginFieldRow {
 struct SourceLoginOverlay {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop @Watch('onStateChanged') state: SourceLoginFormState;
+  @Prop containerWidthVp: number = 0;
   @Prop reduceMotion: boolean = false;
   @Prop inputEnabled: boolean = true;
   @Prop errorMessage: string = '';
   onValueChange: (name: string, value: string) => void = (_name: string, _value: string): void => {};
-  onSubmit: (action?: string) => void = (_action?: string): void => {};
+  onSubmit: (action?: string, hasCountdown?: boolean) => void = (_action?: string, _hasCountdown?: boolean): void => {};
   onCancel: () => void = (): void => {};
   @State private countdowns: Record<string, number> = {};
   private countdownTimers: Map<string, number> = new Map<string, number>();
@@ -2520,49 +2547,52 @@ struct SourceLoginOverlay {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column() {
-        Row() {
-          Text('登录书源').fontSize(18).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
-          Button('取消', { type: ButtonType.Normal, stateEffect: false })
-            .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-            .onClick((): void => this.onCancel());
-        }.width('100%').margin({ bottom: 14 });
-        if (this.errorMessage.trim().length > 0) {
-          Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
-            .width('100%').margin({ bottom: 10 });
-        }
-        Scroll() {
-          Column() {
-            ForEach(this.state.fields, (field: SourceLoginField): void => {
-              SourceLoginFieldRow({
-                field,
-                value: this.value(field),
-                appThemeScheme: this.appThemeScheme,
-                inputEnabled: this.inputEnabled,
-                submitting: this.state.submitting,
-                reduceMotion: this.reduceMotion,
-                sourceId: this.state.sourceId,
-                generation: this.state.generation,
-                countdowns: $countdowns,
-                onValueChange: (name: string, value: string): void => this.onValueChange(name, value),
-                onTriggerButton: (target: SourceLoginField): void => {
-                  if (target.countdown !== undefined && target.countdown > 0) {
-                    this.startCountdown(target.name, target.countdown);
-                  }
-                  this.onSubmit(target.action);
-                },
-              });
-            }, (field: SourceLoginField): string => `${field.name}:${field.type}`);
-          }.width('100%');
-        }.width('100%').constraintSize({ maxHeight: '70%' }).scrollBar(BarState.Auto);
-        if (!this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button')) {
-          ReaderButton({ label: '提交', variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
-            actionEnabled: this.inputEnabled && !this.state.submitting,
-            onAction: (): void => this.onSubmit(undefined) });
-        }
-      }.width('92%').padding(18).backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
-        .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) }).borderRadius(14);
-    }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_SURFACE_TRANSLUCENT', this.appThemeScheme));
+    Column() {
+      Row() {
+        Text('登录书源').fontSize(18).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
+        Button('取消', { type: ButtonType.Normal, stateEffect: false })
+          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+          .onClick((): void => this.onCancel());
+      }.width('100%').margin({ bottom: 14 });
+      if (this.errorMessage.trim().length > 0) {
+        Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
+          .width('100%').margin({ bottom: 10 });
+      }
+      Scroll() {
+        Column() {
+          ForEach(this.state.fields, (field: SourceLoginField): void => {
+            SourceLoginFieldRow({
+              field,
+              value: this.value(field),
+              appThemeScheme: this.appThemeScheme,
+              inputEnabled: this.inputEnabled,
+              submitting: this.state.submitting,
+              reduceMotion: this.reduceMotion,
+              sourceId: this.state.sourceId,
+              generation: this.state.generation,
+              countdowns: $countdowns,
+              onValueChange: (name: string, value: string): void => this.onValueChange(name, value),
+              onTriggerButton: (target: SourceLoginField): void => {
+                const hasCountdown = target.countdown !== undefined && target.countdown > 0;
+                if (hasCountdown) {
+                  this.startCountdown(target.name, target.countdown!);
+                }
+                this.onSubmit(target.action, hasCountdown);
+              },
+            });
+          }, (field: SourceLoginField): string => `${field.name}:${field.type}`);
+        }.width('100%');
+      }.width('100%').constraintSize({ maxHeight: '70%' }).scrollBar(BarState.Auto);
+      if (!this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button')) {
+        ReaderButton({ label: '提交', variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
+          actionEnabled: this.inputEnabled && !this.state.submitting,
+          onAction: (): void => this.onSubmit(undefined, false) });
+      }
+    }.width(this.containerWidthVp > 0 ? Math.min(460, Math.max(240, this.containerWidthVp * 0.92)) : '92%')
+      .constraintSize({ maxWidth: 460 })
+      .padding(18)
+      .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
+      .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) })
+      .borderRadius(14);
   }
 }

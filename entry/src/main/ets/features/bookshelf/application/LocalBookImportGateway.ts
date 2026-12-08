@@ -197,6 +197,8 @@ export class LocalBookImportGateway {
         continue;
       }
       if (status === 'readable') {
+        // R31: settling readable targets (including existedBeforeImport) and narrowing
+        // mixed batches avoids permanent `canMutate() === false` bookshelf deadlocks.
         confirmedCount += 1;
       } else {
         absentCount += 1;

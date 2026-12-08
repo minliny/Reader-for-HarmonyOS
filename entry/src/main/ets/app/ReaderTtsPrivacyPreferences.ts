@@ -11,6 +11,7 @@ export const TTS_HIDE_LOCK_SCREEN_TITLE_KEY = 'readerTtsHideLockScreenTitle';
 
 class ReaderTtsPrivacyPreferencesState {
   generation: number = 0;
+  context: common.UIAbilityContext | undefined = undefined;
   store: Promise<preferences.Preferences> | undefined = undefined;
   readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
   readonly listeners: Set<(hidden: boolean) => void> = new Set();
@@ -35,11 +36,22 @@ export class ReaderTtsPrivacyPreferences {
     };
   }
 
+  private static openStore(context: common.UIAbilityContext): Promise<preferences.Preferences> {
+    const store = preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME))
+      .catch((error: Error): never => {
+        if (ReaderTtsPrivacyPreferences.state.store === store) ReaderTtsPrivacyPreferences.state.store = undefined;
+        throw error;
+      });
+    ReaderTtsPrivacyPreferences.state.store = store;
+    return store;
+  }
+
   static attach(context: common.UIAbilityContext): void {
     const generation = ++ReaderTtsPrivacyPreferences.state.generation;
+    ReaderTtsPrivacyPreferences.state.context = context;
     AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, false);
     const store = ReaderTtsPrivacyPreferences.state.ioLane.enqueue((): Promise<preferences.Preferences> =>
-      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)))
+      ReaderTtsPrivacyPreferences.openStore(context))
       .catch((error: Error): never => {
         if (ReaderTtsPrivacyPreferences.state.store === store) ReaderTtsPrivacyPreferences.state.store = undefined;
         throw error;
@@ -57,6 +69,7 @@ export class ReaderTtsPrivacyPreferences {
 
   static detach(): void {
     ReaderTtsPrivacyPreferences.state.generation += 1;
+    ReaderTtsPrivacyPreferences.state.context = undefined;
     ReaderTtsPrivacyPreferences.state.store = undefined;
   }
 
@@ -81,7 +94,6 @@ export class ReaderTtsPrivacyPreferences {
 
   private static write(hidden: boolean, current: () => boolean, required: boolean): Promise<void> {
     const generation = ReaderTtsPrivacyPreferences.state.generation;
-    const store = ReaderTtsPrivacyPreferences.state.store;
     const admitted = (): boolean => {
       if (generation === ReaderTtsPrivacyPreferences.state.generation && current()) return true;
       if (required) throw new Error('TTS_PRIVACY_PREFERENCES_RETIRED');
@@ -89,7 +101,12 @@ export class ReaderTtsPrivacyPreferences {
     };
     return ReaderTtsPrivacyPreferences.state.ioLane.enqueue(async (): Promise<void> => {
       if (!admitted()) return;
-      if (store === undefined) throw new Error('TTS_PRIVACY_PREFERENCES_UNAVAILABLE');
+      let store = ReaderTtsPrivacyPreferences.state.store;
+      if (store === undefined) {
+        const context = ReaderTtsPrivacyPreferences.state.context;
+        if (context === undefined) throw new Error('TTS_PRIVACY_PREFERENCES_UNAVAILABLE');
+        store = ReaderTtsPrivacyPreferences.openStore(context);
+      }
       const owner = await store;
       if (!admitted()) return;
       await owner.put(PREFERENCE_KEY, hidden);

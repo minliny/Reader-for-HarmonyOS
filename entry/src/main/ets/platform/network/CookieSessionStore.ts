@@ -245,21 +245,29 @@ export class CookieSessionStore {
       throw new Error('cookie.set requires url or cookie.domain');
     }
     const domain = rawDomain === null ? parsedUrl!.hostname.toLowerCase() : this.normalizeDomain(rawDomain);
-    if (parsedUrl !== null && !isExactCookieDomainScope(parsedUrl.hostname, domain)) {
-      throw new Error('cookie.set domain must exactly match url host');
-    }
     const rawPath = typeof record['path'] === 'string' ? record['path'] : null;
     const path = rawPath === null ? this.defaultPath(parsedUrl?.pathname ?? '/') : this.normalizePath(rawPath);
     const expiresAtMs = this.parseWireExpiry(record['expiresAt']);
+    const isRemoval = expiresAtMs !== null && expiresAtMs <= Date.now();
+    if (parsedUrl !== null && !(isRemoval ? this.domainMatches(parsedUrl.hostname, domain) : isExactCookieDomainScope(parsedUrl.hostname, domain))) {
+      throw new Error('cookie.set domain must exactly match url host');
+    }
+    if (record['httpOnly'] === true) {
+      throw new Error('cookie.set cannot create HttpOnly credentials from script');
+    }
+    if (isRemoval) {
+      const removedPersistent = this.removeCapabilityCookies(sessionId, name, domain, path);
+      if (removedPersistent) {
+        await this.schedulePersist(true);
+      }
+      return { stored: true };
+    }
     const secure = record['secure'] === true;
     if (secure && (parsedUrl === null || parsedUrl.protocol.toLowerCase() !== 'https:')) {
       throw new Error('cookie.set rejects Secure cookies from non-HTTPS URLs');
     }
     const sameSite = this.normalizeSameSite(record['sameSite']);
     const hostOnly = true;
-    if (record['httpOnly'] === true) {
-      throw new Error('cookie.set cannot create HttpOnly credentials from script');
-    }
     if (sameSite === 'None' && !secure) {
       throw new Error('cookie.set rejects SameSite=None without Secure');
     }
@@ -835,6 +843,29 @@ export class CookieSessionStore {
     this.totalCookieBytes = Math.max(0, this.totalCookieBytes - this.cookieBytes(removed));
     this.cookies.splice(index, 1);
     this.removeCookieFromSessionBucket(removed);
+  }
+
+  private removeCapabilityCookies(sessionId: string, name: string, domain: string, path: string): boolean {
+    let persistentChanged = false;
+    for (;;) {
+      const bucket = this.cookiesBySession.get(sessionId);
+      const existing = bucket?.find((candidate: StoredCookie): boolean => {
+        return !candidate.httpOnly && candidate.name === name && candidate.domain === domain && candidate.path === path;
+      });
+      if (existing === undefined) {
+        return persistentChanged;
+      }
+      if (existing.expiresAtMs !== null) {
+        persistentChanged = true;
+      }
+      const globalIndex = this.cookies.indexOf(existing);
+      if (globalIndex >= 0) {
+        this.removeCookieAt(globalIndex);
+      } else {
+        this.totalCookieBytes = Math.max(0, this.totalCookieBytes - this.cookieBytes(existing));
+        this.removeCookieFromSessionBucket(existing);
+      }
+    }
   }
 
   /** Returns true when persisted state changed. */

@@ -147,6 +147,14 @@ export struct ReaderSelectPanel {
   private closingOptions: string[] = [];
   private closingSelectedIndex: number = -1;
   private closeFinish: (() => void) | undefined = undefined;
+  private closeFailsafeTimer: number = -1;
+
+  private clearCloseFailsafe(): void {
+    if (this.closeFailsafeTimer >= 0) {
+      clearTimeout(this.closeFailsafeTimer);
+      this.closeFailsafeTimer = -1;
+    }
+  }
 
   private renderedValue(): string {
     if (this.closeInFlight) return this.closingValue;
@@ -195,11 +203,14 @@ export struct ReaderSelectPanel {
   aboutToDisappear(): void {
     this.mounted = false;
     this.generation += 1;
+    this.clearCloseFailsafe();
+    this.closeInFlight = false;
     this.closeFinish = undefined;
   }
 
   private onIdentityChanged(): void {
     this.generation += 1;
+    this.clearCloseFailsafe();
     this.closeInFlight = false;
     this.closeFinish = undefined;
     this.syncOptionDataSource();
@@ -243,9 +254,13 @@ export struct ReaderSelectPanel {
   private finishCollapse(generation: number, deferParent: boolean = false): void {
     if (!this.mounted || generation !== this.generation || !this.closeInFlight) return;
     if (deferParent) {
-      this.getUIContext().postFrameCallback(new ReaderSelectParentFrame((): void => this.finishCollapse(generation)));
-      return;
+      try {
+        this.getUIContext().postFrameCallback(new ReaderSelectParentFrame((): void => this.finishCollapse(generation)));
+        return;
+      } catch (_) { /* Detached UIContext finishes collapse directly below. */ }
     }
+    this.clearCloseFailsafe();
+    this.closeInFlight = false;
     const finish = this.closeFinish;
     this.closeFinish = undefined;
     finish?.();
@@ -505,21 +520,42 @@ export struct ReaderSelectPanel {
     this.closeFinish = onFinish;
     this.syncOptionDataSource();
     const generation = ++this.generation;
-    if (onCommit !== undefined) onCommit();
-    if (!this.mounted || generation !== this.generation) return;
+    this.clearCloseFailsafe();
+    this.closeFailsafeTimer = setTimeout((): void => {
+      this.finishCollapse(generation, deferParent);
+    }, 400);
+    if (onCommit !== undefined) {
+      try {
+        onCommit();
+      } catch (_) {
+        /* Commit failure must still allow the panel collapse and closeFinish to settle. */
+      }
+    }
+    if (!this.mounted || generation !== this.generation) {
+      if (!this.mounted) {
+        this.clearCloseFailsafe();
+        this.closeInFlight = false;
+        this.closeFinish = undefined;
+      }
+      return;
+    }
     if (this.reduceMotion) {
       this.fadePanelOut(generation, deferParent);
       return;
     }
-    this.getUIContext().animateTo(
-      motionAnimateParam('dropdown.menu.collapse', (): void => {
-        this.finishCollapse(generation);
-      }),
-      (): void => {
-        this.expandedHeight = OPTION_H;
-        this.chevronAngle = 0;
-      },
-    );
+    try {
+      this.getUIContext().animateTo(
+        motionAnimateParam('dropdown.menu.collapse', (): void => {
+          this.finishCollapse(generation);
+        }),
+        (): void => {
+          this.expandedHeight = OPTION_H;
+          this.chevronAngle = 0;
+        },
+      );
+    } catch (_) {
+      this.finishCollapse(generation);
+    }
   }
 
   private fullPanelHeight(): number {

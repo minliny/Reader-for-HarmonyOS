@@ -181,11 +181,16 @@ export class SettingsPresentation {
       receipt: projectPersistedReceipt({ generation: ++this.revision, confirmation, readback, value: this.snapshot,
         refreshError: message, canRetry: canRetryOperation }) };
   }
-  resumeInterruptedRestoreDefaults(identity: string): Promise<CommitReadbackSummary | undefined> {
+  async resumeInterruptedRestoreDefaults(identity: string): Promise<CommitReadbackSummary | undefined> {
     const opening = this.opening;
     const gateway = this.gateway;
     if (opening === undefined || gateway === undefined || !this.isCurrent(identity) || this.resetting || this.retrying) {
-      return Promise.resolve(undefined);
+      return undefined;
+    }
+    const cursor = new SettingsRestoreDefaultsCursor(opening.owner.getUIAbilityContext());
+    const pending = await cursor.read();
+    if (pending === undefined || this.opening !== opening || !this.isCurrent(identity) || this.resetting || this.retrying) {
+      return undefined;
     }
     return this.runRestoreDefaults(opening, gateway, identity, 'resume');
   }
@@ -209,13 +214,13 @@ export class SettingsPresentation {
       const cursor = new SettingsRestoreDefaultsCursor(opening.owner.getUIAbilityContext());
       try {
         if (this.opening !== opening || !this.isCurrent(identity)) return undefined;
-        await ReaderThemeHost.prepareUserChange();
-        await awaitPendingRestoreDefaultsRecovery(opening.owner);
-        if (this.opening !== opening || !this.isCurrent(identity)) return undefined;
         if (mode === 'resume') {
           const pending = await cursor.read();
           if (pending === undefined || this.opening !== opening || !this.isCurrent(identity)) return undefined;
         }
+        await ReaderThemeHost.prepareUserChange();
+        await awaitPendingRestoreDefaultsRecovery(opening.owner);
+        if (this.opening !== opening || !this.isCurrent(identity)) return undefined;
         const write = ++this.write;
         this.operation = { action: 'reset' };
         await this.save(opening, write, 'reset', async (accepted: ReaderWriteEvidence): Promise<SettingsSnapshot> => {
@@ -233,7 +238,7 @@ export class SettingsPresentation {
         });
       } catch (error) {
         if (this.isCurrent(identity)) {
-          this.project('reset', mode === 'resume' ? 'unknown' : 'undispatched', 'failed', (error as Error).message);
+          this.project('reset', mode === 'explicit' ? 'undispatched' : 'unknown', 'failed', (error as Error).message);
         }
       } finally {
         this.resetting = false;

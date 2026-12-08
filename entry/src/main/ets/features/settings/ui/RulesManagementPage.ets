@@ -656,9 +656,10 @@ export struct RulesManagementPage {
     let failure: string | undefined;
     try {
       if (this.tab === 'replace') {
+        const emptyClear = this.original?.replace?.id !== undefined ? '' : undefined;
         const draft: ReplaceRuleDraft = { id: this.original?.replace?.id, name, pattern: this.detail, replacement: this.output,
-          isRegex: this.regex, isEnabled: this.draftEnabled, order, timeoutMillisecond: timeout, group: this.group.trim() || undefined,
-          scope: this.scope.trim() || undefined, excludeScope: this.exclude.trim() || undefined, scopeTitle: this.titleScope,
+          isRegex: this.regex, isEnabled: this.draftEnabled, order, timeoutMillisecond: timeout, group: this.group.trim() || emptyClear,
+          scope: this.scope.trim() || emptyClear, excludeScope: this.exclude.trim() || emptyClear, scopeTitle: this.titleScope,
           scopeSource: this.sourceScope, scopeContent: this.chapterScope };
         failure = await actions.saveReplaceRule(draft, this.identity);
       } else if (this.tab === 'txt') {

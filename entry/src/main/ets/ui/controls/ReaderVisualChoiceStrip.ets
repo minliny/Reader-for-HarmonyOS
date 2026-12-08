@@ -74,7 +74,7 @@ export struct ReaderVisualChoiceStrip {
         Row({ space: 10 }) {
           ForEach(this.options, (option: ReaderVisualChoiceOption, index: number): void => {
             this.optionCard(option, index, identity);
-          }, (option: ReaderVisualChoiceOption): string => `${identity}:${option.id}`);
+          }, (option: ReaderVisualChoiceOption, index: number): string => `${identity}:${index}:${option.id}`);
         }.width('100%');
       }, (identity: string): string => identity);
     }.width('100%').padding(TOK_SPACE_SM);
@@ -129,7 +129,10 @@ export struct ReaderVisualChoiceStrip {
       .accessibilitySelected(option.id === this.selectedId)
       .accessibilityText(option.label)
       .onClick((): void => {
-        if (this.canAct(identity, option.id)) this.onSelect(index, option.id);
+        if (this.canAct(identity, option.id)) {
+          const liveIndex = this.options.findIndex((item: ReaderVisualChoiceOption): boolean => item.id === option.id);
+          this.onSelect(liveIndex >= 0 ? liveIndex : index, option.id);
+        }
       });
   }
 

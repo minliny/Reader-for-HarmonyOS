@@ -223,7 +223,9 @@ export class DiscoverOrchestrator {
       }
       const previousId = this.currentSource()?.sourceId;
       const previousIndex = sources.findIndex((source: DiscoverSource): boolean => source.sourceId === previousId);
-      await this.loadSource(session, previousIndex < 0 ? 0 : previousIndex, sources);
+      const activeSourceIndex = previousIndex < 0 ? 0 : previousIndex;
+      this.publish({ sources, activeSourceIndex, kinds: [], activeKindIndex: 0 });
+      await this.loadSource(session, activeSourceIndex, sources);
     } catch (error) { this.fail(session, generation, '发现书源读取失败', error as Error); }
   }
 
@@ -231,6 +233,7 @@ export class DiscoverOrchestrator {
     sources: DiscoverSource[] = this.presentation.sources): Promise<void> {
     const source = sources[sourceIndex];
     if (source === undefined || !this.isCurrentSession(session)) return;
+    this.publish({ sources, activeSourceIndex: sourceIndex, kinds: [], activeKindIndex: 0 });
     const generation = this.beginRead({ kind: 'source', sourceIndex, sourceId: source.sourceId, sources } as DiscoverSourceRead,
       `正在读取 ${source.name} 的分类…`);
     try {
@@ -250,6 +253,7 @@ export class DiscoverOrchestrator {
         }
         return;
       }
+      this.publish({ sources, activeSourceIndex: sourceIndex, kinds, activeKindIndex: 0 });
       await this.loadPage(session, 0, 1, false, { sources, sourceIndex, kinds }, generation, invalidKinds);
     } catch (error) { this.fail(session, generation, '发现分类读取失败', error as Error); }
   }

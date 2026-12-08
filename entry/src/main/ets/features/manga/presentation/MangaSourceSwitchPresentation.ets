@@ -691,3 +691,8 @@ export class MangaPositionHydrator {
     }
   }
 }
+
+export function publishMangaPresentationRevision(): void {
+  try { AppStorage.setOrCreate('readerMangaPresentationRevision', MangaBookPresentation.revision); }
+  catch (_) { /* Optional UI publication cannot change the saved position. */ }
+}

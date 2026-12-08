@@ -822,6 +822,22 @@ export class BookshelfMutationPresentation {
     if (book !== undefined && this.isCurrent(identity)) this.operateReadable(book, true);
   }
 
+  canContinueDetailRemoval(): boolean {
+    const book = this.scope.detailBook();
+    return book !== undefined && this.scope.route() === 'detail' && this.matchesRemoval(book) &&
+      this.canContinueRemoval();
+  }
+
+  async continueDetailRemoval(expected: number, identity: string): Promise<void> {
+    const owner = this.owner, book = this.scope.detailBook();
+    if (!this.isCurrent(identity) || owner === undefined || book === undefined ||
+      expected !== this.snapshot.generation || !this.canContinueDetailRemoval()) return;
+    const admitted = this.detailAdmission(owner, book);
+    const current = (): boolean => this.isCurrent(identity) && admitted() && expected === this.snapshot.generation;
+    const read = await this.operation?.continueRemoval(expected, this.scope.filter(), current);
+    if (current() && read?.value !== undefined) this.scope.apply(read.value);
+  }
+
   async reconcileDetail(expected: number, identity: string): Promise<void> {
     const owner = this.owner, book = this.scope.detailBook();
     if (!this.isCurrent(identity) || owner === undefined || book === undefined || !this.hasUnknownWrite() ||

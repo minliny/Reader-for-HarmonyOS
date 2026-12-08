@@ -414,7 +414,11 @@ export class MangaSwitchOperations {
         matchesLibraryActivation(record, activation) === 'match');
       if (matched.length !== records.length) {
         if (matched.length === 0) {
-          await quarantineCorruptSnapshotFile(this.path(), this.directory(), 'library-mismatch').catch((): void => {});
+          try {
+            await quarantineCorruptSnapshotFile(this.path(), this.directory(), 'library-mismatch');
+          } catch (_) {
+            throw new MangaSwitchRecoveryError('漫画换源原请求隔离失败，原文件已保留');
+          }
         } else {
           await this.save(matched);
         }

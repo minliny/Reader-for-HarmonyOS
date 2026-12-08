@@ -157,8 +157,14 @@ export class LocalRecoveryGateway {
     return hasQuarantinedSystemMigrationManifest(systemMigrationPendingDirectory(this.applicationFilesDir));
   }
 
-  discardQuarantinedSystemMigration(): Promise<boolean> {
-    return clearQuarantinedSystemMigrationManifest(systemMigrationPendingDirectory(this.applicationFilesDir));
+  async discardQuarantinedSystemMigration(): Promise<boolean> {
+    const cleared = await clearQuarantinedSystemMigrationManifest(systemMigrationPendingDirectory(this.applicationFilesDir));
+    try {
+      AppStorage.setOrCreate('readerSystemMigrationState', 'none');
+    } catch (_) {
+      /* Non-ArkUI host tests do not mount AppStorage. */
+    }
+    return cleared;
   }
 
   async hasQuarantinedRecoveryJournal(): Promise<boolean> {

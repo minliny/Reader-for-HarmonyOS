@@ -606,8 +606,13 @@ export struct BookshelfSettingsPage {
       }
       ReaderRecoveryNotice({ view: readerRecoveryView(this.viewModeStatus.receipt, this.viewModeStatus.readFacts), actionLabel: '核对',
         onReconcile: (generation: number): void => {
-          const allowed = (): boolean => this.mounted && this.inputAllowed(this.navigationGeneration);
-          void this.modes.reconcile(generation, allowed).catch((): void => { /* View-mode reconcile failure updates status receipt. */ });
+          const navGen = this.navigationGeneration;
+          const allowed = (): boolean => this.mounted && this.inputAllowed(navGen);
+          void this.modes.reconcile(generation, allowed).then((res: BookshelfViewModeSnapshot | undefined): void => {
+            if (!this.mounted || navGen !== this.navigationGeneration || res === undefined) return;
+            this.viewModeStatus = res;
+            if (res.canonical !== undefined) this.mode = res.canonical;
+          }).catch((): void => { /* View-mode reconcile failure updates status receipt. */ });
         } });
       ReaderRecoveryNotice({ view: readerRecoveryView(this.operation.receipt, this.operation.readFacts), actionLabel: '核对',
         secondaryActionLabel: this.operation.canRetryAccepted === true ? '重试原操作' : '',

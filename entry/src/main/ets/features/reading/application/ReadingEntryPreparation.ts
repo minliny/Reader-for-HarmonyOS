@@ -73,8 +73,9 @@ function persistentPreparationComplete(data: JsonObject, seed: ReadingEntrySeed,
     if ((reason === 'catalogMissing' && index === null) || (reason === 'contentMissing' && hasIndex)) return false;
   }
   if (kind === 'deferred' &&
-    (((reason === 'sourceSwitchPending' || reason === 'catalogUnavailableOrOversize' || reason === 'catalogChanged' || reason === 'preparationInterrupted' || reason === 'localStyleChanged') && index === null) ||
-      ((reason === 'bodyOversize' || reason === 'publicationBudget') && hasIndex))) return false;
+    (((reason === 'catalogUnavailableOrOversize' || reason === 'catalogChanged' || reason === 'preparationInterrupted' || reason === 'localStyleChanged') && index === null) ||
+      (reason === 'sourceSwitchPending' && (index === null || hasIndex)) ||
+      ((reason === 'bodyOversize' || reason === 'publicationBudget' || reason === 'contentChanged') && hasIndex))) return false;
   if (kind === 'blocked' && (((reason === 'catalogInvalid' || reason === 'catalogResourceLimit') && index === null) ||
     ((reason === 'bodyResourceLimit' || reason === 'publicationCapacity') && hasIndex))) return false;
   throw new Error('READING_ENTRY_PREPARATION_INVALID_RESULT');

@@ -2,6 +2,7 @@ import { ReaderPaperMaterial } from '../foundation/ReaderPaperMaterial';
 import { triggerReaderTouchHaptic } from './ReaderTouchHaptic';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
+import { appendReaderToggleFocusTrace } from '../foundation/ReaderTransitionSignals';
 
 import { FrameCallback } from '@kit.ArkUI';
 import { accessibility } from '@kit.AccessibilityKit';
@@ -272,9 +273,7 @@ export struct ReaderToggle {
       enabled: this.actionEnabled, busy: this.isBusy,
     });
     if (mode === 'buffered') {
-      const events = AppStorage.get<string[]>('readerToggleFocusBuffer') ?? [];
-      events.push(event);
-      AppStorage.setOrCreate('readerToggleFocusBuffer', events.slice(-64));
+      appendReaderToggleFocusTrace(event);
     } else hilog.info(0x5244, 'ReaderToggleFocus', 'READER_TOGGLE_FOCUS %{public}s', event);
   }
 

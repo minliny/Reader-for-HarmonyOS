@@ -198,6 +198,9 @@ export class BookshelfManagementOrchestrator {
     return this.queue(async (session: number): Promise<void> => {
       const batch: BookshelfBatchGroupResult[] = [];
       let read = false;
+      let failedCount = 0;
+      let firstFailure: string | undefined;
+      let hadUnknown = false;
       for (const change of changes) {
         if (!this.active(session) || this.blocked()) break;
         const evidence = new ReaderWriteEvidence();
@@ -207,7 +210,13 @@ export class BookshelfManagementOrchestrator {
         if (!this.active(session)) return;
         const state = this.gateway.mutationSnapshot();
         const confirmation = state.blocked ? state.confirmation : evidence.confirmation();
-        const readback: CommitReadbackPhase = failure === undefined || confirmation === 'confirmed' ? 'reading' : 'failed';
+        const failed = failure !== undefined && confirmation !== 'confirmed';
+        if (failed) {
+          failedCount += 1;
+          firstFailure = firstFailure ?? failure;
+          if (confirmation === 'unknown') hadUnknown = true;
+        }
+        const readback: CommitReadbackPhase = !failed ? 'reading' : 'failed';
         this.snapshot.managementMutation = state;
         this.receipt(confirmation, readback, failure);
         read = read || readback === 'reading';
@@ -215,11 +224,25 @@ export class BookshelfManagementOrchestrator {
         if (book !== undefined) batch.push({ sourceId: book.sourceId, bookId: book.bookId, title: book.title, confirmation, readback });
       }
       if (!this.active(session)) return;
-      const readback = read && await this.reload(session) ? 'succeeded' : 'failed';
+      const reloaded = read && await this.reload(session);
+      const readback: CommitReadbackPhase = reloaded ? 'succeeded' : 'failed';
       if (!this.active(session)) return;
       for (const result of batch) if (result.readback === 'reading') result.readback = readback;
       this.snapshot.batchGroupResults = batch;
-      this.publish();
+      if (failedCount > 0) {
+        const failureSummary = firstFailure !== undefined && firstFailure.trim().length > 0
+          ? `部分操作未完成（失败 ${failedCount} 项）：${firstFailure}`
+          : `部分操作未完成（失败 ${failedCount} 项）`;
+        if (reloaded) {
+          this.receipt(hadUnknown ? 'unknown' : 'undispatched', 'succeeded', failureSummary);
+        } else if (this.snapshot.receipt !== undefined) {
+          this.receipt(hadUnknown ? 'unknown' : this.snapshot.receipt.receipt.confirmation, 'failed', failureSummary);
+        } else {
+          this.publish();
+        }
+      } else {
+        this.publish();
+      }
     }, true);
   }
   private async reload(session: number): Promise<boolean> {

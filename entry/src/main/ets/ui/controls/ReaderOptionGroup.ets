@@ -180,12 +180,17 @@ export struct ReaderOptionGroup {
       : choice.label;
   }
 
+  private choiceKey(choice: ReaderOptionChoice, index: number): string {
+    return `${index}:${choice.id}:${choice.label}:${choice.accessibilityLabel ?? ''}:${choice.controlId ?? ''}`;
+  }
+
   private selectChoice(choice: ReaderOptionChoice): void {
     if (!this.actionEnabled) return;
-    if (choice.id !== this.selectedId) {
+    const liveChoice = this.choices.find((item: ReaderOptionChoice): boolean => item.id === choice.id) ?? choice;
+    if (liveChoice.id !== this.selectedId) {
       triggerReaderHaptic('tick', this.reduceMotion);
     }
-    this.onSelect(choice.id);
+    this.onSelect(liveChoice.id);
   }
 
   @Builder
@@ -254,7 +259,7 @@ export struct ReaderOptionGroup {
       }) {
         ForEach(this.choices, (choice: ReaderOptionChoice): void => {
           this.chipButton(choice, true);
-        }, (choice: ReaderOptionChoice): string => choice.id);
+        }, (choice: ReaderOptionChoice, index: number): string => this.choiceKey(choice, index));
       }
       .width(this.controlWidth > 0 ? this.controlWidth : '100%')
       .accessibilityGroup(true)
@@ -263,7 +268,7 @@ export struct ReaderOptionGroup {
       Row({ space: 6 }) {
         ForEach(this.choices, (choice: ReaderOptionChoice): void => {
           this.chipButton(choice, false);
-        }, (choice: ReaderOptionChoice): string => choice.id);
+        }, (choice: ReaderOptionChoice, index: number): string => this.choiceKey(choice, index));
       }
       .width(this.controlWidth > 0 ? this.controlWidth : '100%')
       .alignItems(VerticalAlign.Center)
@@ -397,7 +402,7 @@ export struct ReaderOptionGroup {
           .accessibilitySelected(choice.id === this.selectedId)
           .accessibilityText(this.choiceAccessibility(choice))
           .onClick((): void => this.selectChoice(choice));
-        }, (choice: ReaderOptionChoice): string => choice.id);
+        }, (choice: ReaderOptionChoice, index: number): string => this.choiceKey(choice, index));
       }
       .width('100%')
       .height(this.grooveHeight())

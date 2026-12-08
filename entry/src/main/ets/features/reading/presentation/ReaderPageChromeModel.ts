@@ -52,6 +52,14 @@ export class ReaderPageOrdinal {
   }
 }
 
+export function setReaderTopInfoSuppressed(suppressed: boolean): void {
+  try {
+    AppStorage.setOrCreate<boolean>('readerTopInfoSuppressed', suppressed);
+  } catch (_) {
+    /* Non-ArkUI host tests do not mount AppStorage. */
+  }
+}
+
 export function formatReaderPageProgress(percent: number): string {
   return `${Number.isFinite(percent) ? Math.round(Math.max(0, Math.min(100, percent))) : 0}%`;
 }

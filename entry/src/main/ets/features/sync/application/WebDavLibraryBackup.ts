@@ -614,7 +614,7 @@ export class WebDavLibraryBackup {
       const existing = await this.listResponse(currentDir);
       if (existing['status'] === 207) continue;
       if (existing['status'] !== 404) throw new WebDavLibraryBackupError('readOnly');
-      const created = await this.request({ method: 'MKCOL', url: `${this.baseUrl}${currentDir}/` }, MAX_BOOK_MANIFEST_BYTES);
+      const created = await this.request({ method: 'MKCOL', url: `${this.baseUrl}${currentDir}/` }, MAX_BOOK_MANIFEST_BYTES, undefined, true);
       if (![200, 201, 204, 405].includes(created.status)) {
         if (created.status === 409 || created.status === 403) throw new WebDavLibraryBackupError('missing');
         throw new WebDavLibraryBackupError('readOnly');
@@ -757,7 +757,7 @@ export class WebDavLibraryBackup {
     return buffer;
   }
 
-  private async request(descriptor: JsonObject, limit: number, binaryBody?: Uint8Array): Promise<HttpBytesResponse> {
+  private async request(descriptor: JsonObject, limit: number, binaryBody?: Uint8Array, allowForbidden: boolean = false): Promise<HttpBytesResponse> {
     await this.assertCurrent();
     const source = descriptor['headers'];
     const headers: JsonObject = {};
@@ -783,7 +783,7 @@ export class WebDavLibraryBackup {
     await this.assertCurrent();
     const status = response.status;
     if (status === 401) throw new WebDavLibraryBackupError('authentication');
-    if (status === 403) {
+    if (status === 403 && !allowForbidden) {
       const method = descriptor['method'];
       throw new WebDavLibraryBackupError(method === 'GET' || method === 'PROPFIND' ? 'authentication' : 'readOnly');
     }

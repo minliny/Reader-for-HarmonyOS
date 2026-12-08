@@ -137,8 +137,11 @@ export class SearchGateway {
         throw new Error('Core search source identity changed');
       }
       const rawBooks = data['books'];
-      if (!Array.isArray(rawBooks) || (category === 'comic' && data['contentKind'] !== 'manga') ||
-        (category === 'novel' && data['contentKind'] !== undefined && data['contentKind'] !== 'text')) {
+      const contentKind = data['contentKind'];
+      const validComicKind = contentKind === 'manga' ||
+        (contentKind === undefined && Array.isArray(rawBooks) && rawBooks.length === 0);
+      if (!Array.isArray(rawBooks) || (category === 'comic' && !validComicKind) ||
+        (category === 'novel' && contentKind !== undefined && contentKind !== 'text')) {
         throw new Error('invalid Core search books');
       }
       const pageReceipt = negotiated ? readBookSearchPageReceipt(data['pageReceipt'], source.sourceId, source.sourceVersion, keyword, page) : undefined;

@@ -12,6 +12,7 @@ const STATE_KEY = 'readerSmartGestureSettings';
 
 class ReaderSmartGesturePreferencesState {
   generation: number = 0;
+  context: common.UIAbilityContext | undefined = undefined;
   store: Promise<preferences.Preferences> | undefined = undefined;
   readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
 }
@@ -20,11 +21,22 @@ class ReaderSmartGesturePreferencesState {
 export class ReaderSmartGesturePreferences {
   private static readonly state: ReaderSmartGesturePreferencesState = new ReaderSmartGesturePreferencesState();
 
+  private static openStore(context: common.UIAbilityContext): Promise<preferences.Preferences> {
+    const store = preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME))
+      .catch((error: Error): never => {
+        if (ReaderSmartGesturePreferences.state.store === store) ReaderSmartGesturePreferences.state.store = undefined;
+        throw error;
+      });
+    ReaderSmartGesturePreferences.state.store = store;
+    return store;
+  }
+
   static attach(context: common.UIAbilityContext): void {
     const generation = ++ReaderSmartGesturePreferences.state.generation;
+    ReaderSmartGesturePreferences.state.context = context;
     AppStorage.setOrCreate(STATE_KEY, DEFAULT_READER_SMART_GESTURES);
     const store = ReaderSmartGesturePreferences.state.ioLane.enqueue((): Promise<preferences.Preferences> =>
-      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)))
+      ReaderSmartGesturePreferences.openStore(context))
       .catch((error: Error): never => {
         if (ReaderSmartGesturePreferences.state.store === store) ReaderSmartGesturePreferences.state.store = undefined;
         throw error;
@@ -41,6 +53,7 @@ export class ReaderSmartGesturePreferences {
 
   static detach(): void {
     ReaderSmartGesturePreferences.state.generation += 1;
+    ReaderSmartGesturePreferences.state.context = undefined;
     ReaderSmartGesturePreferences.state.store = undefined;
   }
 
@@ -56,7 +69,6 @@ export class ReaderSmartGesturePreferences {
 
   private static write(settings: ReaderSmartGestureSettings, current: () => boolean, required: boolean): Promise<void> {
     const generation = ReaderSmartGesturePreferences.state.generation;
-    const store = ReaderSmartGesturePreferences.state.store;
     const admitted = (): boolean => {
       if (generation === ReaderSmartGesturePreferences.state.generation && current()) return true;
       if (required) throw new Error('SMART_GESTURE_PREFERENCES_RETIRED');
@@ -64,7 +76,12 @@ export class ReaderSmartGesturePreferences {
     };
     return ReaderSmartGesturePreferences.state.ioLane.enqueue(async (): Promise<void> => {
       if (!admitted()) return;
-      if (store === undefined) throw new Error('SMART_GESTURE_PREFERENCES_UNAVAILABLE');
+      let store = ReaderSmartGesturePreferences.state.store;
+      if (store === undefined) {
+        const context = ReaderSmartGesturePreferences.state.context;
+        if (context === undefined) throw new Error('SMART_GESTURE_PREFERENCES_UNAVAILABLE');
+        store = ReaderSmartGesturePreferences.openStore(context);
+      }
       const owner = await store;
       if (!admitted()) return;
       await owner.put(PREFERENCE_KEY, JSON.stringify(settings));

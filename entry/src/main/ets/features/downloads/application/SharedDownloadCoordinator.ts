@@ -413,26 +413,52 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           if (action !== 'delete') this.publish(item);
         }
         if (action === 'delete') {
+          const cleared: number[] = [];
           try {
             const current = (): boolean => this.current();
             if (session.contentKind === 'manga') {
               const result = await this.manga.deleteSelectedDownloads(session,
                 target.chapterIndexes === undefined ? undefined : selected, target.expectedChapters, current);
               if (result.protectedVersions > 0) throw new SharedDownloadAdmissionError('受保护的漫画下载已保留');
+              if (item !== undefined) {
+                item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
+                selected.forEach(index => item.completed.delete(index));
+                item.job.completedChapters = item.completed.size;
+              }
             } else {
-              if (target.chapterIndexes === undefined) await this.offline.clearBook(session, current);
-              else for (const index of selected) await this.offline.clearChapter(session, index, current);
-              await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId,
-                target.chapterIndexes === undefined ? undefined : selected);
+              if (target.chapterIndexes === undefined) {
+                await this.offline.clearBook(session, current);
+                await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, undefined);
+                if (item !== undefined) {
+                  item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
+                  selected.forEach(index => item.completed.delete(index));
+                  item.job.completedChapters = item.completed.size;
+                }
+              } else {
+                for (const index of selected) {
+                  await this.offline.clearChapter(session, index, current);
+                  cleared.push(index);
+                  if (item !== undefined) {
+                    item.job.retainedIndexes = item.job.retainedIndexes.filter(retained => retained !== index);
+                    item.completed.delete(index);
+                    item.job.completedChapters = item.completed.size;
+                  }
+                }
+              }
             }
           } catch (error) {
+            if (session.contentKind !== 'manga' && target.chapterIndexes !== undefined && cleared.length > 0) {
+              await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, cleared).catch((): void => {
+                /* Best-effort legacy protection release for already-deleted chapter prefix. */
+              });
+            }
             if (item !== undefined) this.publish(item);
             throw error;
           }
+          if (session.contentKind !== 'manga' && target.chapterIndexes !== undefined && cleared.length > 0) {
+            await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, cleared);
+          }
           if (item !== undefined) {
-            item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
-            selected.forEach(index => item.completed.delete(index));
-            item.job.completedChapters = item.completed.size;
             if (target.chapterIndexes === undefined ||
               (item.remaining.length === 0 && item.job.pausedIndexes.length === 0 &&
                 item.job.retainedIndexes.length === 0 && item.job.completedChapters === 0)) {
@@ -573,9 +599,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const source = data['sources'][0] as Record<string, unknown>;
     const rules = source['bookSource'] as Record<string, unknown> | undefined;
     const kind = rules?.['bookSourceType'];
-    if (source['sourceId'] !== sourceId || (typeof kind !== 'string' && typeof kind !== 'number'))
+    const normalizedKind = kind === undefined || kind === null ? 0 : kind;
+    if (source['sourceId'] !== sourceId || (typeof normalizedKind !== 'string' && typeof normalizedKind !== 'number'))
       throw new SharedDownloadAdmissionError('下载内容类型需要重新确认');
-    const category = classifyReaderSource({ sourceId, bookSourceType: kind,
+    const category = classifyReaderSource({ sourceId, bookSourceType: normalizedKind,
       name: typeof source['name'] === 'string' ? source['name'] : undefined,
       baseUrl: typeof source['baseUrl'] === 'string' ? source['baseUrl'] : undefined,
       group: typeof rules?.['bookSourceGroup'] === 'string' ? rules['bookSourceGroup'] as string : undefined });

@@ -1344,7 +1344,15 @@ export struct BookshelfDetailNotice {
         ForEach([JSON.stringify([this.presentation.identity(), this.presentation.operationGeneration()])], (key: string): void => {
           ReaderRecoveryNotice({ grouped: this.grouped, follows: this.follows || this.presentation.addRecovery() !== undefined,
             layoutWidthVp: this.layoutWidthVp, tag: '书架', view: this.presentation.removalRecovery()!, actionLabel: '核对原操作',
+            secondaryActionLabel: !this.presentation.canContinueDetailRemoval() ? '' :
+              this.presentation.snapshot.removalMutation?.confirmation === 'confirmed' ? '完成原删除清理' : '继续原删除操作',
             busy: this.presentation.reconciliationBusy(),
+            onSecondaryAction: (generation: number): void => {
+              const identity = this.presentation.identity();
+              if (this.canInteract() && key === JSON.stringify([identity, generation])) {
+                void this.presentation.continueDetailRemoval(generation, identity);
+              }
+            },
             onReconcile: (): void => {
               const identity = this.presentation.identity(), generation = this.presentation.operationGeneration();
               if (this.canInteract() && key === JSON.stringify([identity, generation])) {
