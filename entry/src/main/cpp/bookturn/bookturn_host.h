@@ -122,8 +122,8 @@ private:
     bool ProcessChaseFrame(float frameSeconds, int64_t frameTimeNs, uint64_t surfaceSerial);
     bool ProcessSettlementFrame(float frameSeconds, int64_t frameTimeNs, uint64_t surfaceSerial);
     void ResetAutomaticStart();
-    void UpdateFrameLoopWanted();
-    void RequestFrameIfWanted();
+    void UpdateFrameLoopWanted(std::unique_lock<std::mutex>& lock);
+    void RequestFrameIfWanted(std::unique_lock<std::mutex>& lock);
     void EmitFrameDiag();
     void RecordFrameDiag(float solveMs, float drawMs);
     BookTurnInput ProgrammaticInput(uint64_t generation, Direction direction) const;

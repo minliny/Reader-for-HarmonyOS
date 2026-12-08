@@ -80,7 +80,14 @@ export class ReadingPositionGateway {
     if (!found && data['progress'] !== null)
       this.fail(remote, 'invalidResponse', command + ' returned progress for a missing row', command);
     const version = revision === undefined ? {} : { progressRevision: revision };
-    if (!found) return { kind: 'missing', ...version };
+    const pendingRestore = data['pendingRestore'];
+    const pendingRestoreUnverified = pendingRestore !== null && typeof pendingRestore === 'object' && !Array.isArray(pendingRestore) &&
+      (pendingRestore as JsonObject)['currentProgressUnverified'] === true;
+    if (!found) {
+      return pendingRestoreUnverified
+        ? { kind: 'missing', ...version, pendingRestoreUnverified: true }
+        : { kind: 'missing', ...version };
+    }
     return { kind: 'restored', ...version, progress: { ...this.decodeProgress(data['progress'], identity, command), ...version } };
   }
 

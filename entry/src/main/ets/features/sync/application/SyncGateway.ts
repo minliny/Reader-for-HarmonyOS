@@ -451,6 +451,9 @@ export class SyncGateway {
         path: completed.remotePath,
       };
     } catch (error) {
+      if (error instanceof WebDavPutUndispatchedError) {
+        return { ok: false, error: syncFailureMessage(error) };
+      }
       // This qualification comes from the real HTTP dispatch counter, not
       // the kind/message of the error. Never discard a maybe-sent publisher.
       const undispatched = actual.write.dispatchedCount === 0;
@@ -668,6 +671,14 @@ export class SyncGateway {
   ): Promise<JsonObject> {
     const outgoing: JsonObject = {};
     for (const key of Object.keys(request)) outgoing[key] = request[key];
+    if (typeof outgoing['method'] === 'string' &&
+      ['MKCOL', 'PROPFIND'].includes((outgoing['method'] as string).toUpperCase()) &&
+      typeof outgoing['url'] === 'string') {
+      const targetUrl = outgoing['url'] as string;
+      if (targetUrl.length > 0 && !targetUrl.endsWith('/') && !targetUrl.includes('?') && !targetUrl.includes('#')) {
+        outgoing['url'] = `${targetUrl}/`;
+      }
+    }
     outgoing['headers'] = headers;
     const resp = await HttpExecuteHost.instance.executeWebDav(
       config.url,
@@ -751,9 +762,24 @@ export class SyncGateway {
           const response = await this.executeWebDavJson(activeConfig, request, headers, admitted);
           this.assertAdmission(admitted);
           if (response['status'] === 401 || response['status'] === 403) throw new Error(WEBDAV_AUTH_FAILED);
+          const responseStatus = typeof response['status'] === 'number' ? response['status'] as number : 0;
+          if (typeof method === 'string' && method.toUpperCase() === 'MKCOL' &&
+            ![200, 201, 204, 405].includes(responseStatus)) {
+            throw new Error(`WebDAV 目录创建失败 (HTTP ${String(response['status'])})`);
+          }
           if (publication !== undefined) {
             const checked = await this.queryBackupReceipt(publication, true, admitted);
-            if (!checked.receipt.uploadQualified || !checked.receipt.durable) throw new Error(WEBDAV_READBACK_FAILED);
+            if (!checked.receipt.uploadQualified || !checked.receipt.durable) {
+              if (responseStatus >= 400 && checked.response?.['status'] === 404 && !checked.receipt.uploadQualified) {
+                const aborted = await this.abortBestEffort(current.transactionId, true);
+                if (aborted) {
+                  await this.credentials.clearBackupJournal(current.transactionId);
+                  throw new WebDavPutUndispatchedError(`WebDAV 上传失败 (HTTP ${responseStatus})`);
+                }
+                throw new Error(`WebDAV 上传失败 (HTTP ${responseStatus})`);
+              }
+              throw new Error(WEBDAV_READBACK_FAILED);
+            }
           }
           if (mutable && observation !== undefined && typeof response['status'] === 'number' &&
             (response['status'] as number) >= 200 && (response['status'] as number) < 300) observation.remoteConfirmedCount += 1;
@@ -904,5 +930,12 @@ export class SyncGateway {
       }
     }
     return true;
+  }
+}
+
+class WebDavPutUndispatchedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WebDavPutUndispatchedError';
   }
 }

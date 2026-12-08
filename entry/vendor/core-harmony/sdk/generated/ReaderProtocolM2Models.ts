@@ -1,14 +1,14 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  6b7680bc12f6ab54a2209679d9c446d465c3352e20c2e907a3cd80d30552df20
-//   protocol/reader-event.schema.json  38310808aefecf69258d1403aa1bc5e45838e52c43d0eaca59582c48536ccd86
+//   protocol/reader-command.schema.json  0736ad3974586a7b66425ff1339954faffb91df78990bd5d6d709434bf000385
+//   protocol/reader-event.schema.json  827cde3b298b19f5fa3687967eebbd497b2edd9ecbf13ab9f9ec6294a4c521b1
 //   protocol/reader-runtime-config.schema.json  0f84ff614cfacb4a41bd3f0ed872c4f86277b0be5a857f91c08cd44deca5f19d
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98
 //   protocol/reader-m2-sources.schema.json  9c18d4b3f6f9d69fa1bfbc2652afca6d247b1f4660dce8a9afc766d041786e60
 //   protocol/reader-m2-source-receipts.schema.json  ec7eb3696e653992272bd7cbf8117fa525704a73ec384e2183dbec716aa786cc
-//   protocol/reader-m2-search.schema.json  64f69b9b22522f5af679db85e0510f7779cffcfddbd294b7c52408bde5accd81
+//   protocol/reader-m2-search.schema.json  a7cfa0e3494ad59b2c42210d54c46c0778019de39ef3b16b1fad95c52bd83461
 //   protocol/reader-m2-download.schema.json  ad1dcd655280eff33ad53c099fa5a8d4a670e76306f0472243465408cf108554
 //   protocol/reader-m2-reading.schema.json  fbb56ca5ca79008b89175303053b185366a23aa0f25cd58b4c8f9374418b554d
 //   protocol/reader-m3-bindings.schema.json  57bab07360efa8c8d4b8034ac250d50e3da30058256c7c83d6c926a270ee5bc0
@@ -1095,8 +1095,6 @@ export interface M2SourceSwitchCommitParams {
 export interface M2SourceSwitchBookKey {
   readonly sourceId: string;
   readonly bookId: string;
-  readonly includeGlobalStats?: boolean;
-  readonly includeChapterStates?: boolean;
 }
 
 export interface M2SourceSwitchTargetBookData {
@@ -1677,6 +1675,8 @@ export interface M2BookSearchParams {
   readonly source?: JsonObject | null;
   readonly keyword?: string | null;
   readonly page?: number | null;
+  readonly pageReceipt?: boolean | null;
+  readonly expectedSourceVersion?: string | null;
 }
 
 export interface M2BookSearchData {
@@ -1686,6 +1686,7 @@ export interface M2BookSearchData {
   readonly books: readonly M2BookSearchBookData[];
   readonly http?: M2RemoteHttpDiagnosticsData;
   readonly contentKind?: M2BookSearchDataContentKind | null;
+  readonly pageReceipt?: M2BookSearchPageReceiptData;
 }
 
 export interface M2BookSearchDataSearchTiming {
@@ -1712,6 +1713,21 @@ export interface M2BookSearchBookData {
 }
 
 export type M2BookSearchDataContentKind = "text" | "manga" | "audio";
+
+export interface M2BookSearchPageReceiptData {
+  readonly sourceId: string;
+  readonly sourceVersion?: string;
+  readonly query: string;
+  readonly requestedPage: number;
+  readonly state: M2BookSearchPageReceiptDataState;
+  readonly nextPage?: number;
+  readonly requestFingerprint?: string;
+  readonly responseFingerprint: string;
+  readonly candidateFingerprint: string;
+  readonly reason?: string;
+}
+
+export type M2BookSearchPageReceiptDataState = "next" | "end" | "unknown";
 
 export interface M2SearchBookPutParams {
   readonly bookUrl: string;

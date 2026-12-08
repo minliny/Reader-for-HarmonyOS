@@ -109,20 +109,38 @@ export class MangaSourceSwitchGateway {
     entry: RemoteReadingTocEntry, previous: MangaProgressState, current: () => boolean,
     directoryTargetProof?: ReaderDirectoryTargetProof): Promise<MangaSwitchProposal> {
     const sessions = new MangaSessionGateway(this.runtime);
-    const chapter = await sessions.chapter(target.identity.sourceId, target.identity.bookId, entry.index, 'cacheFirst', current,
+    let chapter = await sessions.chapter(target.identity.sourceId, target.identity.bookId, entry.index, 'cacheFirst', current,
       undefined, undefined, undefined, directoryTargetProof);
     if (chapter.manifest.sourceRuleVersion !== target.sourceVersion) throw new Error('MANGA_SWITCH_SOURCE_CHANGED');
     if (chapter.manifest.chapter.chapterId !== entry.url) throw new Error('MANGA_SWITCH_CATALOG_CHANGED');
     const targetProgress = await sessions.progress(target.identity.sourceId, target.identity.bookId, current);
-    const first = chapter.manifest.pages[0];
-    const binding = chapter.resources.find(row => row.resourceRef === first.resourceRef)?.request;
     const resources = new MangaResourceGateway(this.runtime);
-    const page: MangaResourcePage = { url: binding?.url ?? first.resourceRef, requestRule: binding?.requestRule,
-      referrer: binding?.referrer, headers: binding?.headers, resourceRef: first.resourceRef };
-    const image = await resources.loadPage({ sourceId: target.identity.sourceId, bookId: target.identity.bookId,
-      sourceRuleVersion: chapter.manifest.sourceRuleVersion, decodeRevision: chapter.manifest.decodeRevision, chapterIndex: entry.index,
-      chapterUrl: chapter.manifest.chapter.chapterId, contentVersion: chapter.manifest.manifestVersion },
-      page, binding !== undefined, current, 0);
+    const loadFirstForChapter = async (resolvedChapter: typeof chapter): Promise<Awaited<ReturnType<MangaResourceGateway['loadPage']>>> => {
+      const first = resolvedChapter.manifest.pages[0];
+      const binding = resolvedChapter.resources.find(row => row.resourceRef === first.resourceRef)?.request;
+      const page: MangaResourcePage = { url: binding?.url ?? first.resourceRef, requestRule: binding?.requestRule,
+        referrer: binding?.referrer, headers: binding?.headers, resourceRef: first.resourceRef };
+      return resources.loadPage({ sourceId: target.identity.sourceId, bookId: target.identity.bookId,
+        sourceRuleVersion: resolvedChapter.manifest.sourceRuleVersion, decodeRevision: resolvedChapter.manifest.decodeRevision,
+        chapterIndex: entry.index, chapterUrl: resolvedChapter.manifest.chapter.chapterId,
+        contentVersion: resolvedChapter.manifest.manifestVersion },
+        page, binding !== undefined, current, 0);
+    };
+    let image: Awaited<ReturnType<MangaResourceGateway['loadPage']>>;
+    try {
+      image = await loadFirstForChapter(chapter);
+    } catch (error) {
+      if (!current() || !chapter.cached || chapter.resources.length > 0 ||
+        chapter.manifest.sourceRuleVersion !== target.sourceVersion) {
+        throw error;
+      }
+      chapter = await sessions.chapter(target.identity.sourceId, target.identity.bookId, entry.index, 'refresh', current,
+        chapter.manifest.manifestVersion, undefined, undefined, directoryTargetProof);
+      if (chapter.manifest.sourceRuleVersion !== target.sourceVersion) throw new Error('MANGA_SWITCH_SOURCE_CHANGED');
+      if (chapter.manifest.chapter.chapterId !== entry.url) throw new Error('MANGA_SWITCH_CATALOG_CHANGED');
+      image = await loadFirstForChapter(chapter);
+    }
+    const first = chapter.manifest.pages[0];
     try {
       if (!current()) throw new Error('MANGA_SWITCH_CANCELLED');
       return { fromSourceId, fromBookId, expectedFrom: previous.token, expectedTarget: targetProgress.token,

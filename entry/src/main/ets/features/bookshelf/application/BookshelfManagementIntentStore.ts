@@ -269,9 +269,13 @@ export class BookshelfManagementIntentStore {
     this.check();
     await replaceReaderAtomicSnapshot(this.path(), this.directory(), '');
     if (await fileIo.readText(this.path()) !== '') throw new Error('原书架记录尚未清除');
-    this.state.blocked = false;
-    this.state.canContinueOriginal = false;
-    this.state.message = '';
+    const outcome = original.terminal?.['outcome'];
+    this.state = {
+      confirmation: outcome === 'applied' ? 'confirmed' : 'undispatched',
+      blocked: false,
+      canContinueOriginal: false,
+      message: '',
+    };
   }
   private raw(original: BookshelfManagementIntent, fingerprint: boolean): string {
     return JSON.stringify({ version: original.version, operationId: original.operationId, sequence: original.sequence,

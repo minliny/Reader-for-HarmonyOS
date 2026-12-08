@@ -716,6 +716,8 @@ export class WebDavLibraryBackup {
   private parseMetaListings(resources: unknown[]): ListingEntry[] {
     const entries: Map<string, ListingEntry> = new Map();
     const backupsCollection = checkedUrl(`${this.collection}/${BACKUPS_DIR}/`);
+    const decodedCollection = safeDecodePathname(backupsCollection.pathname);
+    if (decodedCollection === undefined) return [];
     for (const raw of resources) {
       const item = object(raw);
       const href = item['href'];
@@ -723,9 +725,11 @@ export class WebDavLibraryBackup {
       let candidate: url.URL;
       try { candidate = url.URL.parseURL(href, backupsCollection.toString()); }
       catch (_) { continue; }
-      if (candidate.protocol !== backupsCollection.protocol || candidate.host !== backupsCollection.host ||
-        !candidate.pathname.startsWith(backupsCollection.pathname)) continue;
-      const name = candidate.pathname.slice(backupsCollection.pathname.length);
+      if (candidate.protocol !== backupsCollection.protocol || candidate.host !== backupsCollection.host) continue;
+      const decodedCandidate = safeDecodePathname(candidate.pathname);
+      if (decodedCandidate === undefined || !decodedCandidate.startsWith(decodedCollection)) continue;
+      const name = decodedCandidate.slice(decodedCollection.length);
+      if (name.includes('/')) continue;
       const createdAt = parseBackupFileTimestamp(name);
       if (createdAt === undefined) continue;
       entries.set(name, { name, createdAt, lastModified: parseLastModified(item['lastModified']) });
@@ -792,5 +796,13 @@ export class WebDavLibraryBackup {
 
   private async rmdirQuietly(path: string): Promise<void> {
     try { await fileIo.rmdir(path); } catch (_) { /* Temp directory may be absent or non-empty; quiet cleanup by contract. */ }
+  }
+}
+
+function safeDecodePathname(pathname: string): string | undefined {
+  try {
+    return pathname.split('/').map((segment: string): string => decodeURIComponent(segment)).join('/');
+  } catch (_) {
+    return undefined;
   }
 }

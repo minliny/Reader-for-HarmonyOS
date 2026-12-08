@@ -22,6 +22,8 @@ void SetSwapFailureCount(int count);
 void SetGlError(unsigned int error);
 std::vector<Entry> Log();
 void Record(const char* name, int64_t a, int64_t b);
+int InvalidUniformCount();
+int NonFiniteUniformCount();
 
 }  // namespace glmock
 

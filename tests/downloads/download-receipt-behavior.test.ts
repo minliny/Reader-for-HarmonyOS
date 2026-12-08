@@ -544,8 +544,8 @@ function mangaDownloadDeletionFixture() {
       if (method === 'manga.retention.list') return { data: { retentions: [{ chapter: owner, manifestVersion: 'retained-v0', retainedAt: 1 }] } };
       if (method === 'manga.retention.set') {
         assert.deepEqual(params.chapter, owner);
-        assert.equal(params.retain, false);
-        return { data: { retention: null } };
+        assert.equal(typeof params.retain, 'boolean');
+        return { data: { retention: params.retain ? { chapter: owner, manifestVersion: 'retained-v0', retainedAt: params.retainedAt ?? 1 } : null } };
       }
       if (method === query) return { data: { head: null, receipt: null, canResumeOriginal: false } };
       throw new Error('unexpected operation ' + method);

@@ -61,7 +61,7 @@ const shim = new Map([
     constructor(owner) { this.owner = owner; }
     originalMutationSnapshot() { return globalThis.__sourceOrchTest.snapshot(); }
     async loadSources() { return [{ sourceId: 'src-1', name: 'Source 1', enabled: true, group: '', hasExplore: false }]; }
-    async loadSourceGroupCatalog() { return { revision: 1, groups: [] }; }
+    async loadSourceGroupCatalog() { return globalThis.__sourceOrchTest.nextCatalog?.() ?? { revision: 1, groups: [] }; }
     async recoverOriginalSource(_current, retry) {
       globalThis.__sourceOrchTest.sourceCalls.push('recover:' + String(retry));
       globalThis.__sourceOrchTest.clearBlocked();
@@ -216,4 +216,45 @@ test('SourceOrchestrator routes type=2 replaceRule subscriptions through Core pr
   assert.equal(rulesCalls.includes('recover:false'), true);
   assert.deepEqual(sourceCalls, []);
   orch.detach('id-r72');
+});
+
+test('H20: SourceOrchestrator.refreshCatalog accepts lower post-restore revision and drops out-of-order stale responses', async () => {
+  const owner = createOwner();
+  let catalogResult: { revision: number; groups: unknown[] } = { revision: 10, groups: [{ groupId: 1, groupName: 'G10', order: 1, show: true }] };
+  (globalThis as Record<string, unknown>).__sourceOrchTest = {
+    ...(globalThis as Record<string, unknown>).__sourceOrchTest as Record<string, unknown>,
+    nextCatalog: () => catalogResult,
+  };
+  const orch = new SourceOrchestrator(owner as never);
+  orch.attach('id-h20', () => true, () => {});
+  await orch.refreshCatalog('id-h20');
+  assert.equal(orch.current().catalog?.revision, 10);
+
+  // Simulate post-restore lower revision (e.g. revision = 2 < 10): must still update!
+  catalogResult = { revision: 2, groups: [{ groupId: 2, groupName: 'G2', order: 1, show: true }] };
+  await orch.refreshCatalog('id-h20');
+  assert.equal(orch.current().catalog?.revision, 2);
+  assert.equal(orch.current().catalog?.groups[0]?.groupName, 'G2');
+
+  // Out-of-order concurrent refresh: slower earlier call resolves after newer call -> ignored!
+  let resolveSlow!: (v: unknown) => void;
+  let resolveFast!: (v: unknown) => void;
+  let callIndex = 0;
+  (globalThis as Record<string, unknown>).__sourceOrchTest = {
+    ...(globalThis as Record<string, unknown>).__sourceOrchTest as Record<string, unknown>,
+    nextCatalog: () => new Promise(resolve => {
+      callIndex += 1;
+      if (callIndex === 1) resolveSlow = resolve;
+      else resolveFast = resolve;
+    }),
+  };
+  const pSlow = orch.refreshCatalog('id-h20');
+  const pFast = orch.refreshCatalog('id-h20');
+  resolveFast({ revision: 5, groups: [{ groupId: 5, groupName: 'Newer', order: 1, show: true }] });
+  await pFast;
+  resolveSlow({ revision: 99, groups: [{ groupId: 99, groupName: 'StaleSlow', order: 1, show: true }] });
+  await pSlow;
+  assert.equal(orch.current().catalog?.revision, 5);
+  assert.equal(orch.current().catalog?.groups[0]?.groupName, 'Newer');
+  orch.detach('id-h20');
 });

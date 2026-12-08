@@ -489,6 +489,18 @@ test('R38: rolled-back, undispatched, or activation-mismatched foreign switch se
     assert.equal(await store.settleTerminalInBackground(() => true), 'libraryMismatch');
     assert.equal(queries, queriesBefore);
     assert.equal(await store.load(), undefined);
+
+    // H17 residual: resetAllWarmRecoveryState clears snapshot/context/targetSession completely.
+    const host3 = SourceSwitchHost.forRuntime(runtime as never);
+    host3.open(contextB as never, { isCurrent: () => true, changed() {}, effect() {} });
+    SourceSwitchHost.resetAllWarmRecoveryState();
+    const cleanSnap = host3.current();
+    assert.equal(cleanSnap.visible, false);
+    assert.equal(cleanSnap.pending, undefined);
+    assert.equal(cleanSnap.write, undefined);
+    assert.equal(cleanSnap.failureMessage, '');
+    assert.equal(cleanSnap.rollbackInFlight, false);
+    assert.deepEqual(cleanSnap.state, { kind: 'discovering' });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

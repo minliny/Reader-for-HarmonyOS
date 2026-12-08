@@ -3,7 +3,11 @@ import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryA
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderCoreErrorEvent } from '@reader/core-harmony';
-import type { ReadingProgressCheckpoint, ReadingProgressCheckpointIntent } from './ReadingProgressJournal';
+import {
+  ReadingProgressJournalCorruptError,
+  type ReadingProgressCheckpoint,
+  type ReadingProgressCheckpointIntent,
+} from './ReadingProgressJournal';
 
 interface ProgressWriteFailure {
   name?: string;
@@ -105,7 +109,14 @@ export class ReadingSessionProgressOwner {
     const journal = this.runtime.getReadingProgressJournal?.();
     if (journal === undefined) return Promise.resolve();
     const operation = (async (): Promise<void> => {
-      const record = await journal.read(this.sourceId, this.bookId);
+      let record: ReadingProgressCheckpoint | undefined;
+      try {
+        record = await journal.read(this.sourceId, this.bookId);
+      } catch (error) {
+        if (!(error instanceof ReadingProgressJournalCorruptError)) throw error;
+        await journal.recoverAfterCorrupt();
+        return;
+      }
       if (record === undefined) return;
       const valid = this.runtime.captureReadingContentValidity?.(this.sourceId, this.bookId) ?? ((): boolean => true);
       const revived = (saved: ReadingProgressCheckpointIntent): PresentedProgressIntent => {
@@ -170,12 +181,21 @@ export class ReadingSessionProgressOwner {
   private async checkpoint(): Promise<void> {
     const journal = this.runtime.getReadingProgressJournal?.();
     if (journal === undefined) return;
-    const active = this.checkpointIntent(this.active), tail = this.checkpointIntent(this.tail);
-    if (active === undefined && tail === undefined) await journal.clear(this.sourceId, this.bookId, this.sequence);
-    else {
-      const record: ReadingProgressCheckpoint = { sourceId: this.sourceId, bookId: this.bookId,
-        sequence: this.sequence, active, tail };
-      await journal.put(record);
+    const writeCheckpoint = async (): Promise<void> => {
+      const active = this.checkpointIntent(this.active), tail = this.checkpointIntent(this.tail);
+      if (active === undefined && tail === undefined) await journal.clear(this.sourceId, this.bookId, this.sequence);
+      else {
+        const record: ReadingProgressCheckpoint = { sourceId: this.sourceId, bookId: this.bookId,
+          sequence: this.sequence, active, tail };
+        await journal.put(record);
+      }
+    };
+    try {
+      await writeCheckpoint();
+    } catch (error) {
+      if (!(error instanceof ReadingProgressJournalCorruptError)) throw error;
+      await journal.recoverAfterCorrupt();
+      await writeCheckpoint();
     }
   }
 

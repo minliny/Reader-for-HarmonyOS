@@ -29,11 +29,11 @@ test('Legado source action intents route through the transient feedback host sea
   assert.match(discover, /this\.refresh\(\)/);
 });
 
-test('source action and interactive capabilities preserve nullable source identity fallbacks', () => {
+test('source action and interactive capabilities delegate through strict Core DTO adapters', () => {
   assert.match(hostRegistry, /sourceIdValue !== undefined && sourceIdValue !== null/);
-  assert.match(hostRegistry, /profileIdValue === undefined \|\| profileIdValue === null \? event\.params\['sourceId'\] : profileIdValue/);
-  assert.match(hostRegistry, /browser\.interactive requires url and profileId/);
-  assert.match(hostRegistry, /captcha\.verify requires imageUrl and profileId/);
+  assert.match(hostRegistry, /executeBrowserInteractiveCapability\(/);
+  assert.match(hostRegistry, /executeCaptchaVerifyCapability\(/);
+  assert.match(hostRegistry, /ArkWebExecutor\.instance\.cancel\(event\.requestId\)/);
 });
 
 test('interactive browser presentation is published before navigation starts', () => {

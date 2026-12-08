@@ -96,6 +96,7 @@ export class ReaderChapterSessionController {
   private activeChapterIndexValue: number = -1;
   private activeChapterTitleValue: string = '';
   private lastRestoredProgress: LocalReadingProgressState | undefined = undefined;
+  private suppressInitialUnverifiedPersist: boolean = false;
   private lastRequestedBookmark: ReaderBookmarkAnchorRequest | undefined = undefined;
   private entryPresentation: ReaderRetainedPresentation | undefined = undefined;
   private remoteSessionSubscription: (() => void) | undefined = undefined;
@@ -443,6 +444,7 @@ export class ReaderChapterSessionController {
     this.lifecycleToken += 1;
     this.mountedState = true;
     this.exitingState = false;
+    this.suppressInitialUnverifiedPersist = false;
     this.ctx.shared.exitProgress.resetExitDelivery();
     this.readyState = false;
     this.sessionOpenedAtMs = Date.now();
@@ -554,6 +556,7 @@ export class ReaderChapterSessionController {
     this.ctx.shared.exitProgress.invalidateWrite();
     this.ctx.shared.exitProgress.resetExitDelivery();
     this.lastRestoredProgress = undefined;
+    this.suppressInitialUnverifiedPersist = false;
     this.lastRequestedBookmark = undefined;
     this.entryPresentation = undefined;
     this.catalogNavigationValue = undefined;
@@ -593,7 +596,13 @@ export class ReaderChapterSessionController {
     const pagination = this.ctx.controllers.pagination;
     const viewport = this.ctx.controllers.viewportAndPrefs;
     const chrome = this.ctx.controllers.pageChromeAndContinuous;
-    const chapter = pagination.currentChapterMaybe();
+    const publishedChapter = pagination.currentChapterMaybe();
+    const spokenMatchesIdentity = spoken !== undefined &&
+      spoken.chapter.sourceId === identity.sourceId && spoken.chapter.bookId === identity.bookId;
+    const spokenChapter = spokenMatchesIdentity && publishedChapter?.chapterIndex === spoken.chapter.chapterIndex
+      ? publishedChapter
+      : (spokenMatchesIdentity ? this.ctx.shared.chapterWindow.get(spoken.chapter.chapterIndex) : undefined);
+    const chapter = spokenChapter ?? publishedChapter;
     this.ctx.shared.exitProgress.handoff(gateway, spoken, () => {
       if (chapter === undefined || chapter.sourceId !== identity.sourceId || chapter.bookId !== identity.bookId) return undefined;
       return {
@@ -904,6 +913,7 @@ export class ReaderChapterSessionController {
       opening: {
         restoreProgress: (progress: LocalReadingProgressState | undefined): void => {
           this.lastRestoredProgress = progress;
+          this.suppressInitialUnverifiedPersist = progress?.kind === 'missing' && progress.pendingRestoreUnverified === true;
         },
         openInitialChapter: (request: InitialReadingOpenRequest): Promise<void> =>
           this.openInitialChapter(request, lifecycleToken),
@@ -947,12 +957,13 @@ export class ReaderChapterSessionController {
 
   openChapterByIndex(chapterIndex: number, offset: number = 0, source: string = 'navigation'): void {
     if (!this.mountedState) return;
+    if (source !== 'tts') this.suppressInitialUnverifiedPersist = false;
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
       const deferred = new ReaderDeferredChapterSelection(
         chapterIndex,
         offset,
         offset <= 0,
-        true,
+        source !== 'tts',
         undefined,
         this.ctx.renderState.chrome.controlOpenRevision,
         true,
@@ -974,6 +985,7 @@ export class ReaderChapterSessionController {
   }
 
   applyDeferredChapterSelection(selection: ReaderDeferredChapterSelection): void {
+    if (selection.stopTts) this.suppressInitialUnverifiedPersist = false;
     this.ctx.shared.directoryOps.selectAnchor(
       selection.chapterIndex,
       selection.chapterOffset,
@@ -1221,7 +1233,12 @@ export class ReaderChapterSessionController {
     this.ctx.route.onChapterCommitted(chapterIndex, chapterTitle);
   }
 
+  shouldSuppressInitialProgressPersist(): boolean {
+    return this.suppressInitialUnverifiedPersist;
+  }
+
   recordCommittedProgress(stored: LocalReadingProgress): void {
+    this.suppressInitialUnverifiedPersist = false;
     const identity: ReadingProgressIdentity = {
       sourceId: this.ctx.route.sourceId(),
       bookId: this.ctx.route.bookId(),

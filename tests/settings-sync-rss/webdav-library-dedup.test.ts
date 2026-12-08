@@ -264,3 +264,54 @@ test('N07e WebDavLibraryBackup accepts UTC Z and legacy backup names and sorts t
   );
   delete ((globalThis as Record<string, unknown>).__webdavDedup as Record<string, unknown>).remoteMtimes;
 });
+
+test('WebDavLibraryBackup listArchives matches UTF-8 and lowercase percent-encoded collection paths', async () => {
+  remoteFiles.clear();
+  getRequests.length = 0;
+  putRequests.length = 0;
+
+  const runtime = {
+    request: async (cmd: string, args: Record<string, unknown>) =>
+      cmd === 'sync.webdav.directory.list.plan'
+        ? {
+          data: {
+            request: {
+              method: 'PROPFIND',
+              url: `${args.baseUrl ?? 'https://dav.invalid'}${args.directory ?? ''}/`,
+            },
+          },
+        }
+        : { data: { resources: JSON.parse((args as { response: { body: string } }).response.body) } },
+  };
+  const backup = new WebDavLibraryBackup(
+    runtime as never,
+    { url: 'https://dav.invalid', directory: '/ReaderBackup/中文' },
+    undefined,
+    async () => {},
+    () => false,
+  );
+  const archiveName = 'reader-backup-2026-12-08_11-00-00Z.zip';
+  const lowercaseHref = `/ReaderBackup/%e4%b8%ad%e6%96%87/backups/${archiveName}`;
+  remoteFiles.set(lowercaseHref, new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2]));
+  // Ensure mock PROPFIND includes lowercase-percent-encoded key for /ReaderBackup/中文/backups/.
+  const prevOnPropfind = (globalThis as Record<string, unknown>).__webdavDedup;
+  assert.ok(prevOnPropfind);
+  remoteFiles.set(`/ReaderBackup/中文/backups/${archiveName}`, new Uint8Array([0x50, 0x4b, 0x03, 0x04, 1, 2]));
+  // Test parsing via direct runtime multistatus response containing lowercase %e4%b8%ad%e6%96%87.
+  const utf8Runtime = {
+    request: async (cmd: string, args: Record<string, unknown>) =>
+      cmd === 'sync.webdav.directory.list.plan'
+        ? { data: { request: { method: 'PROPFIND', url: `${args.baseUrl ?? 'https://dav.invalid'}/ReaderBackup/中文/backups/` } } }
+        : { data: { resources: [{ href: lowercaseHref, contentLength: 6 }] } },
+  };
+  const utf8Backup = new WebDavLibraryBackup(
+    utf8Runtime as never,
+    { url: 'https://dav.invalid', directory: '/ReaderBackup/中文' },
+    undefined,
+    async () => {},
+    () => false,
+  );
+  const archives = await utf8Backup.listArchives();
+  assert.equal(archives.length, 1);
+  assert.equal(archives[0].fileName, archiveName);
+});

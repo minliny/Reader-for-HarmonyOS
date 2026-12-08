@@ -1465,9 +1465,10 @@ export class ReaderPaginationController {
   }
 
   private buildFirstPagePlan(first: ReaderMeasuredFirstPage, _measuredLayoutSignature: string): ReaderFirstPagePlan {
+    const chapterSession = this.ctx.controllers.chapterSession;
     if (this.canPresentOrdinaryPage(first.chapter) &&
       this.ctx.shared.directoryOps.selection.ticket === undefined &&
-      !this.ctx.controllers.chapterSession.progressGateway().hasPendingSourceSwitch()) {
+      !chapterSession.progressGateway().hasPendingSourceSwitch()) {
       return {
         kind: 'ordinary',
         present: async (): Promise<void> => {
@@ -1479,7 +1480,10 @@ export class ReaderPaginationController {
             first.selectionToken,
             first.lifecycleToken,
           );
-          await this.persistOrdinaryFirstPage(first);
+          if (!chapterSession.shouldSuppressInitialProgressPersist() ||
+            first.chapter.chapterIndex !== 0 || first.page.startScalar !== 0) {
+            await this.persistOrdinaryFirstPage(first);
+          }
         },
       };
     }

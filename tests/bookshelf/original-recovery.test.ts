@@ -177,6 +177,12 @@ test('the Host reserves one durable original before dispatch and reconciles a lo
   const outcome = await restarted.recover(verify, current);
   assert.equal(outcome.confirmation, 'confirmed');
   assert.equal(outcome.blocked, false);
+  assert.equal(outcome.operationId, undefined);
+  assert.equal(outcome.method, undefined);
+  assert.equal(outcome.sequence, undefined);
+  assert.equal(outcome.sourceId, undefined);
+  assert.equal(outcome.bookId, undefined);
+  assert.equal(outcome.group, undefined);
   assert.equal(await readFile(path, 'utf8'), '');
   assert.equal(dispatches, 1, 'recovery must query the original instead of applying it again');
   lostReply = false;

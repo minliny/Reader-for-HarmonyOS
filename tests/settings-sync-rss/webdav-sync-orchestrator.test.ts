@@ -303,3 +303,110 @@ test('SyncGateway resets allowInsecureTls when URL changes and gates retention D
   }
   assert.deepEqual(httpDeleteCalls, []);
 });
+
+test('SyncGateway normalizes MKCOL/PROPFIND trailing slash, aborts failed MKCOL/404 PUT cleanly, and accepts MKCOL 204', async () => {
+  tlsCalls.length = 0;
+  let storedBackupJournal: unknown = undefined;
+  const abortedCalls: Array<{ id: string; undispatched?: boolean }> = [];
+  let mkcolStatus = 409;
+  let putStatus = 201;
+  let readbackGetStatus = 200;
+  let txPhase: 'backupUpload' | 'completed' = 'backupUpload';
+  let currentTxId = '';
+
+  (globalThis as Record<string, unknown>).__syncTest.backupJournal = () => storedBackupJournal;
+  (globalThis as Record<string, unknown>).__syncTest.setBackupJournal = (j: unknown) => { storedBackupJournal = j; };
+  (globalThis as Record<string, unknown>).__syncTest.onHttp = (req: { method?: string; url?: string }) => {
+    if (req.method === 'MKCOL') return { status: mkcolStatus, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
+    if (req.method === 'PUT') return { status: putStatus, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
+    if (req.method === 'GET') return { status: readbackGetStatus, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
+    return { status: 207, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
+  };
+
+  mockStateResult = () => ({
+    config: {
+      url: 'https://dav.invalid', user: 'u', password: 'p', backupPassword: 'bp',
+      directory: '/ReaderBackup/Sub', allowInsecureTls: false,
+    },
+    saveOperationId: 'op-sync-mkcol',
+    savePayloadHash: 'f'.repeat(64),
+  });
+
+  const owner = {
+    __current: true,
+    request: async (method: string, params: Record<string, unknown>) => {
+      if (method === 'sync.webdav.transaction.start') {
+        currentTxId = String(params.operationId);
+        txPhase = 'backupUpload';
+        return {
+          data: {
+            transactionId: currentTxId,
+            status: 'hostRequired',
+            phase: 'backupUpload',
+            backupId: 'reader-storage-1700000001234-abcdef123456',
+            remotePath: '/ReaderBackup/Sub/reader-storage-1700000001234-abcdef123456.reader-backup.json',
+            requests: [
+              { method: 'MKCOL', url: 'https://dav.invalid/ReaderBackup' },
+              { method: 'PUT', url: 'https://dav.invalid/ReaderBackup/Sub/reader-storage-1700000001234-abcdef123456.reader-backup.json', body: 'cipher' },
+            ],
+          },
+        };
+      }
+      if (method === 'sync.webdav.transaction.advance') {
+        return {
+          data: {
+            transactionId: currentTxId,
+            status: 'completed',
+            phase: 'backupCompleted',
+            contentBytes: 6,
+            remotePath: '/ReaderBackup/Sub/reader-storage-1700000001234-abcdef123456.reader-backup.json',
+          },
+        };
+      }
+      if (method === 'sync.webdav.transaction.abort') {
+        abortedCalls.push({ id: String(params.transactionId), undispatched: params.publisherUndispatched as boolean | undefined });
+        return { data: {} };
+      }
+      if (method === 'sync.webdav.backup.receipt.query') {
+        const hasResp = params.response !== undefined;
+        return {
+          data: {
+            transactionId: String(params.transactionId),
+            receiptState: 'prepared',
+            uploadQualified: false,
+            retentionCompleted: false,
+            retentionSkipped: false,
+            undispatched: false,
+            durable: true,
+            ...(hasResp ? {} : { request: { method: 'GET', url: 'https://dav.invalid/ReaderBackup/Sub/reader-storage-1700000001234-abcdef123456.reader-backup.json' } }),
+          },
+        };
+      }
+      return { data: { request: { method: 'PROPFIND', url: 'https://dav.invalid/ReaderBackup/Sub' } } };
+    },
+  };
+  const gateway = new SyncGateway(owner as never);
+
+  // 1. PROPFIND trailing slash normalized in executeWebDavJson.
+  await gateway.testConnection('https://dav.invalid', 'u', 'p', '/ReaderBackup/Sub', () => true, false);
+  assert.equal((tlsCalls.at(-1) as { url?: string })?.url, 'https://dav.invalid/ReaderBackup/Sub/');
+
+  // 2. MKCOL 409 fails BEFORE PUT / mayDispatch and cleans up journal as undispatched.
+  const mkcolFail = await gateway.triggerBackup();
+  assert.equal(mkcolFail.ok, false);
+  assert.equal(tlsCalls.some((c) => (c as { httpMethod?: string }).httpMethod === 'PUT'), false);
+  assert.equal((tlsCalls.at(-1) as { httpMethod?: string; url?: string })?.httpMethod, 'MKCOL');
+  assert.equal((tlsCalls.at(-1) as { url?: string })?.url, 'https://dav.invalid/ReaderBackup/');
+  assert.equal(abortedCalls.at(-1)?.undispatched, true);
+  assert.equal(storedBackupJournal, undefined);
+
+  // 3. MKCOL 204 succeeds into PUT; PUT 507 + readback GET 404 aborts as undispatched & clears journal (no deadlock).
+  mkcolStatus = 204;
+  putStatus = 507;
+  readbackGetStatus = 404;
+  const putFail = await gateway.triggerBackup();
+  assert.equal(putFail.ok, false);
+  assert.equal(tlsCalls.some((c) => (c as { httpMethod?: string }).httpMethod === 'PUT'), true);
+  assert.equal(abortedCalls.at(-1)?.undispatched, true);
+  assert.equal(storedBackupJournal, undefined);
+});

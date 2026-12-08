@@ -654,7 +654,7 @@ export class ReaderPageChromeAndContinuousController {
         this.ctx.controllers.pageTurn.drain();
       },
       failed: (error: Error): void => {
-        throw error;
+        hilog.warn(0x5244, 'Reader', 'Continuous scroll progress persist warning: %{public}s', errorMessageOf(error));
       },
     });
   }

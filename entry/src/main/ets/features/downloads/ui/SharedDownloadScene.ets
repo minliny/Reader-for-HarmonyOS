@@ -206,7 +206,7 @@ export struct SharedDownloadScene {
   private consumeBack(): boolean {
     if (!this.current()) return false;
     if (this.sheet !== '') { this.sheet = ''; return true; }
-    if (this.selecting) { this.selecting = false; this.selectedBooks = []; return true; }
+    if (this.selecting) { this.selecting = false; this.selectedBooks = []; this.targetBook = ''; this.selected = []; return true; }
     if (this.view.detailKey.length === 0) return false;
     this.saveView();
     const next = this.assignView({ detailKey: '', chapterScroll: 0 });
@@ -300,6 +300,8 @@ export struct SharedDownloadScene {
     this.sheet = '';
     this.selecting = false;
     this.selectedBooks = [];
+    this.targetBook = '';
+    this.selected = [];
     if (books.length > 0) void this.presentation.operate(this.identity, action, books, chapters, this.onFeedback);
   }
 
@@ -558,11 +560,15 @@ export struct SharedDownloadScene {
             isCurrent: (): boolean => this.current(), onAction: (): void => {
               this.selecting = false;
               this.selectedBooks = [];
+              this.targetBook = '';
+              this.selected = [];
             } });
         }
       } else {
         SharedDownloadActionButton({ label: '管理', controlId: 'reader-download:manage',
           isCurrent: (): boolean => this.current(), onAction: (): void => {
+            this.targetBook = '';
+            this.selected = [];
             this.selecting = true;
           } });
       }

@@ -365,16 +365,28 @@ export class ReaderPageTurnController {
 
   private async persistPresentedPrepared(prepared: PreparedReaderPageTurn, lifecycle: number): Promise<void> {
     const gateway = this.ctx.controllers.chapterSession.progressGateway();
-    await gateway.persistPresentedProgress(
+    const anchor = this.preparedAnchor(prepared);
+    const isAdmitted = (): boolean =>
+      this.ctx.renderState.published.mounted &&
+      lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
+      this.ctx.controllers.chapterSession.isCurrentIdentity(prepared.key.sourceId, prepared.key.bookId);
+    const stored = await gateway.persistPresentedProgress(
       prepared.key.bookId,
       prepared.context.chapter.chapterTitle,
-      this.preparedAnchor(prepared),
+      anchor,
       this.coreLayout(),
-      (): boolean =>
-        this.ctx.renderState.published.mounted &&
-        lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
-        this.ctx.controllers.chapterSession.isCurrentIdentity(prepared.key.sourceId, prepared.key.bookId),
+      isAdmitted,
     );
+    if (!isAdmitted()) return;
+    if (anchor.directoryTargetProof !== undefined) {
+      this.ctx.shared.directoryJumpProof.acknowledge(
+        this.ctx.route.chapterSelectionToken(),
+        anchor.directoryTargetProof,
+        stored.bookId,
+        stored.chapterIndex,
+      );
+    }
+    this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
   }
 
   // ---- Native bridge & style queries ----

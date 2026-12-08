@@ -36,10 +36,26 @@ struct EventPayload {
 
 struct CallbackBridge {
     std::atomic<bool> active { true };
+    std::mutex mutex;
     napi_threadsafe_function function = nullptr;
+
+    void Close()
+    {
+        active.store(false, std::memory_order_release);
+        napi_threadsafe_function fn = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            fn = function;
+            function = nullptr;
+        }
+        if (fn != nullptr) {
+            napi_release_threadsafe_function(fn, napi_tsfn_abort);
+        }
+    }
+
     ~CallbackBridge()
     {
-        if (function != nullptr) napi_release_threadsafe_function(function, napi_tsfn_abort);
+        Close();
     }
 };
 
@@ -243,11 +259,20 @@ bool ReadPixelMap(OH_PixelmapNative* pixelMap, TexturePayload& payload)
     success = success && supportedFormat;
     const uint32_t sourceBytes = format == PIXEL_FORMAT_RGB_565 ? 2U :
         (format == PIXEL_FORMAT_RGB_888 ? 3U : 4U);
-    if (rowStride == 0) rowStride = width * sourceBytes;
+    if (width == 0 || height == 0 || width > 16384U || height > 16384U) {
+        success = false;
+    }
+    const uint64_t minRowStride = static_cast<uint64_t>(width) * sourceBytes;
+    if (rowStride == 0 && success) {
+        rowStride = static_cast<uint32_t>(minRowStride);
+    }
     const uint64_t pixelCount = static_cast<uint64_t>(width) * height;
-    if (success && width > 0 && height > 0 && pixelCount <= kMaximumTexturePixels &&
-        rowStride >= width * sourceBytes) {
-        payload.pixels.resize(static_cast<size_t>(rowStride) * height);
+    const uint64_t bufferBytes64 = static_cast<uint64_t>(rowStride) * height;
+    if (success && pixelCount <= kMaximumTexturePixels &&
+        static_cast<uint64_t>(rowStride) >= minRowStride &&
+        bufferBytes64 > 0 &&
+        bufferBytes64 <= kMaximumTexturePixels * 8ULL) {
+        payload.pixels.resize(static_cast<size_t>(bufferBytes64));
         size_t bufferSize = payload.pixels.size();
         success = OH_PixelmapNative_ReadPixels(pixelMap, payload.pixels.data(), &bufferSize) == IMAGE_SUCCESS &&
             bufferSize >= payload.pixels.size();
@@ -281,6 +306,11 @@ void CallJsEvent(napi_env env, napi_value jsCallback, void*, void* data)
     napi_create_double(env, static_cast<double>(payload->generation), &arguments[1]);
     napi_create_int32(env, payload->detail, &arguments[2]);
     napi_call_function(env, undefined, jsCallback, 3, arguments, nullptr);
+    bool pendingException = false;
+    if (napi_is_exception_pending(env, &pendingException) == napi_ok && pendingException) {
+        napi_value exception = nullptr;
+        napi_get_and_clear_last_exception(env, &exception);
+    }
 }
 
 napi_value Configure(napi_env env, napi_callback_info info)
@@ -689,26 +719,47 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
         nullptr, nullptr, nullptr, CallJsEvent, &bridge->function) != napi_ok) {
         return Boolean(env, false);
     }
-    std::lock_guard<std::mutex> lock(g_registryMutex);
-    auto& host = g_hosts[id];
-    const bool createdHost = (host == nullptr);
-    if (createdHost) host = std::make_shared<BookTurnHost>();
-    const auto previous = g_callbacks.find(id);
-    if (previous != g_callbacks.end()) previous->second->active.store(false, std::memory_order_release);
-    g_callbacks[id] = bridge;
+    napi_unref_threadsafe_function(env, bridge->function);
+    std::shared_ptr<CallbackBridge> previousBridge;
+    std::shared_ptr<BookTurnHost> host;
+    bool createdHost = false;
+    SurfaceInstance earlySurfaceCopy;
+    bool hasEarlySurface = false;
+    {
+        std::lock_guard<std::mutex> lock(g_registryMutex);
+        auto& slot = g_hosts[id];
+        createdHost = (slot == nullptr);
+        if (createdHost) slot = std::make_shared<BookTurnHost>();
+        host = slot;
+        const auto previous = g_callbacks.find(id);
+        if (previous != g_callbacks.end()) {
+            previousBridge = std::move(previous->second);
+            previousBridge->active.store(false, std::memory_order_release);
+        }
+        g_callbacks[id] = bridge;
+        if (createdHost) {
+            const auto earlySurface = g_surfaces.find(id);
+            if (earlySurface != g_surfaces.end()) {
+                earlySurfaceCopy = earlySurface->second;
+                hasEarlySurface = true;
+            }
+        }
+    }
     const std::weak_ptr<BookTurnHost> weakHost = host;
     host->SetEventCallback([bridge, weakHost](HostEvent event, uint64_t generation, int32_t detail, uint64_t surfaceEpoch) {
         if (!bridge->active.load(std::memory_order_acquire)) return;
+        std::lock_guard<std::mutex> bridgeLock(bridge->mutex);
+        if (!bridge->active.load(std::memory_order_acquire) || bridge->function == nullptr) return;
         auto payload = std::make_unique<EventPayload>(EventPayload { event, generation, detail, surfaceEpoch, weakHost, bridge });
         if (napi_call_threadsafe_function(bridge->function, payload.get(), napi_tsfn_nonblocking) == napi_ok) {
             payload.release();
         }
     });
-    if (createdHost) {
-        const auto earlySurface = g_surfaces.find(id);
-        if (earlySurface != g_surfaces.end()) {
-            host->AttachSurface(earlySurface->second.retainedWindow, earlySurface->second.width, earlySurface->second.height);
-        }
+    if (previousBridge != nullptr) {
+        previousBridge->Close();
+    }
+    if (hasEarlySurface) {
+        host->AttachSurface(earlySurfaceCopy.retainedWindow, earlySurfaceCopy.width, earlySurfaceCopy.height);
     }
     return Boolean(env, true);
 }
@@ -721,11 +772,13 @@ napi_value ReleaseHost(napi_env env, napi_callback_info info)
     std::string id;
     if (count != 1 || !GetString(env, argument, id)) return Boolean(env, false);
     std::shared_ptr<BookTurnHost> host;
+    std::shared_ptr<CallbackBridge> previousBridge;
     {
         std::lock_guard<std::mutex> lock(g_registryMutex);
         const auto callback = g_callbacks.find(id);
         if (callback != g_callbacks.end()) {
-            callback->second->active.store(false, std::memory_order_release);
+            previousBridge = std::move(callback->second);
+            previousBridge->active.store(false, std::memory_order_release);
             g_callbacks.erase(callback);
         }
         g_surfaces.erase(id);
@@ -741,6 +794,9 @@ napi_value ReleaseHost(napi_env env, napi_callback_info info)
     if (host != nullptr) {
         host->SetEventCallback({});
         host->Shutdown();
+    }
+    if (previousBridge != nullptr) {
+        previousBridge->Close();
     }
     return Boolean(env, true);
 }

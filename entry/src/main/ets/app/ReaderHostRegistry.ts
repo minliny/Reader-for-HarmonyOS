@@ -33,6 +33,10 @@ import {
   type JsonImportDocument,
 } from './ReaderHostJsonDocuments';
 import {
+  executeBrowserInteractiveCapability,
+  executeCaptchaVerifyCapability,
+} from './InteractiveHostCapabilityAdapter';
+import {
   ReaderHostLocalBookAssets,
   type LocalBookAssetCommit,
   type LocalBookInput,
@@ -331,46 +335,26 @@ export class ReaderHostRegistry {
       });
     router.register('browser.interactive',
       (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
-        const url = event.params['url'];
-        const profileIdValue = event.params['profileId'];
-        const profileId = profileIdValue === undefined || profileIdValue === null ? event.params['sourceId'] : profileIdValue;
-        const title = event.params['title'];
-        if (typeof url !== 'string' || typeof profileId !== 'string') {
-          return Promise.reject(new Error('browser.interactive requires url and profileId'));
-        }
-        return ArkWebExecutor.instance.openInteractive(
-          url,
-          profileId,
-          typeof title === 'string' ? title : '书源登录 / 验证',
-          undefined,
-          undefined,
+        return executeBrowserInteractiveCapability(
+          event.params,
           event.requestId,
+          (targetUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(targetUrl, profileId, title, undefined, undefined, reqId),
+          (targetUrl: string): string => url.URL.parseURL(targetUrl).hostname,
         );
       },
       (event: ReaderCoreHostRequestEvent): void => {
         ArkWebExecutor.instance.cancel(event.requestId);
       });
     router.register('captcha.verify',
-      async (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
-        const imageUrl = event.params['imageUrl'] ?? event.params['url'];
-        const profileIdValue = event.params['profileId'];
-        const profileId = profileIdValue === undefined || profileIdValue === null ? event.params['sourceId'] : profileIdValue;
-        if (typeof imageUrl !== 'string' || typeof profileId !== 'string') {
-          throw new Error('captcha.verify requires imageUrl and profileId');
-        }
-        const result = await ArkWebExecutor.instance.openInteractive(
-          imageUrl,
-          profileId,
-          '验证码',
-          undefined,
-          undefined,
+      (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
+        return executeCaptchaVerifyCapability(
+          event.params,
           event.requestId,
+          (imageUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId),
+          (imageUrl: string): string => url.URL.parseURL(imageUrl).hostname,
         );
-        const response: JsonObject = {
-          value: typeof result['value'] === 'string' ? result['value'] : '',
-        };
-        if (typeof result['finalUrl'] === 'string') response['finalUrl'] = result['finalUrl'];
-        return response;
       },
       (event: ReaderCoreHostRequestEvent): void => {
         ArkWebExecutor.instance.cancel(event.requestId);

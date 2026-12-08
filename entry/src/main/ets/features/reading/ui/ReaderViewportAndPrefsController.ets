@@ -890,6 +890,10 @@ export class ReaderViewportAndPrefsController {
       aux.finish();
       playback.autoPageCoordinator.pause('background');
       playback.pauseTtsForBackground();
+      if (this.ctx.controllers.pageChromeAndContinuous.continuousActive()) {
+        this.ctx.controllers.pageChromeAndContinuous.onContinuousScrollStopped();
+      }
+      this.ctx.controllers.chapterSession.handoffPendingProgress();
       this.ctx.shared.brightnessSession.restore();
       this.ctx.controllers.pageTurn.backgroundBookmark();
     }

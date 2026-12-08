@@ -171,3 +171,50 @@ test('refreshChapter clears/avoids stale pendingReplacement when replace() fails
     assert.equal(controller.replacementRecoveryRequired, false);
   } finally { await controller.close(); }
 });
+
+test('H15: MangaSessionController renews empty resources once on cache miss without looping', async () => {
+  const ref = 'manga:mp1:' + 'e'.repeat(64);
+  const entry: MangaPreparedEntry = {
+    chapter: {
+      chapterIndex: 0, chapterTitle: 'chapter', cached: true, pageStart: 0, totalPages: 1,
+      manifest: { chapter: { sourceId: 'source', bookId: 'book', chapterId: 'chapter' },
+        sourceRuleVersion: 'source-v1', manifestVersion: 'manifest-v1', decodeRevision: 'identity-v1',
+        pages: [{ pageId: `mp1:${'e'.repeat(64)}`, ordinal: 0, resourceRef: ref }] },
+      resources: [],
+    },
+    progress: { token: { epoch: 1, revision: 0 }, location: null }, targetOrdinal: 0, recoveryRequired: false,
+  };
+  let refreshCount = 0;
+  let stillFailsAfterRefresh = false;
+  const controller = new MangaSessionController({
+    supportsCoreCapability: () => true,
+    request: async (method, params: Record<string, unknown>) => {
+      if (method === 'manga.chapter.get' && params.policy === 'refresh') {
+        refreshCount += 1;
+        return {
+          data: {
+            ...entry.chapter,
+            resources: [{ resourceRef: ref, request: { url: 'https://fixture.invalid/renewed.png' } }],
+          },
+        } as never;
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+    loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
+      if (!allowNetwork || stillFailsAfterRefresh) throw new Error('CACHE_MISS');
+      return { pixelMap: undefined, fileUri: 'file:///renewed.png', width: 600, height: 600, revision: 'r1' };
+    },
+    releaseReadingImage: () => {},
+  });
+  try {
+    await controller.openPrepared(entry, false);
+    assert.equal(refreshCount, 1);
+    assert.equal(controller.tile(0, 0)?.image?.fileUri, 'file:///renewed.png');
+
+    // Bounded: a second open with failing post-refresh load does at most one refresh per chapter view and fails cleanly without looping.
+    stillFailsAfterRefresh = true;
+    await controller.openPrepared(entry, false);
+    assert.equal(refreshCount, 2);
+    assert.equal(controller.tile(0, 0)?.error, 'CACHE_MISS');
+  } finally { await controller.close(); }
+});

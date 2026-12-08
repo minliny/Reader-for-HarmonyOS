@@ -68,6 +68,7 @@ export class SourceOrchestrator {
   private lease: SourceLease | undefined;
   private unsubscribe: (() => void) | undefined;
   private readGeneration: number = 0;
+  private catalogGeneration: number = 0;
   private snapshot: SourceManagementSnapshot = EMPTY_SOURCE_MANAGEMENT;
   private pendingImport: PendingGroupedImport | undefined;
   private prewarmRead: Promise<BookSource[]> | undefined;
@@ -90,6 +91,7 @@ export class SourceOrchestrator {
     this.pendingImport = undefined;
     this.snapshot = EMPTY_SOURCE_MANAGEMENT;
     this.readGeneration += 1;
+    this.catalogGeneration += 1;
     if (this.scheduledRefresh >= 0) {
       clearTimeout(this.scheduledRefresh);
       this.scheduledRefresh = -1;
@@ -153,6 +155,7 @@ export class SourceOrchestrator {
     this.scheduledRefresh = -1;
     this.loginSession.retire();
     ++this.readGeneration;
+    ++this.catalogGeneration;
   }
 
   isCurrent(identity: string): boolean {
@@ -188,11 +191,12 @@ export class SourceOrchestrator {
   }
 
   async refreshCatalog(identity: string): Promise<void> {
-    const current = (): boolean => this.isCurrent(identity);
+    const generation = ++this.catalogGeneration;
+    const current = (): boolean => this.isCurrent(identity) && this.catalogGeneration === generation;
     if (!current()) return;
     try {
       const catalog = await this.gateway.loadSourceGroupCatalog(current);
-      if (current() && catalog.revision >= (this.snapshot.catalog?.revision ?? 0)) {
+      if (current()) {
         this.snapshot = this.withCatalog(catalog);
         this.lease?.emit(this.snapshot);
       }

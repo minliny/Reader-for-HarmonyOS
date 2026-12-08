@@ -56,7 +56,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.file.fs': fsModule,
   },
 });
-const { MangaSwitchOperations } = await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
+const { MangaSourceSwitchGateway, MangaSwitchOperations } = await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
 const { MangaSessionGateway } = await import('../../entry/src/main/ets/features/manga/application/MangaSession.ts');
 hooks.deregister();
 
@@ -92,4 +92,104 @@ test('MangaSessionGateway and MangaDownloadActionsGateway reject malformed non-o
   await assert.rejects(downloadGateway.snapshot({
     identity: { sourceId, bookId }, contentKind: 'manga', sourceVersion: 'v1', book: { title: 'b', author: 'a' }, entries: [],
   } as never), /漫画下载状态需要重新读取/);
+});
+
+test('H14: MangaSourceSwitchGateway.prepare renews empty resources once on cached manifest', async () => {
+  const ref = 'manga:mp1:' + 'd'.repeat(64);
+  const policies: string[] = [];
+  const loadCalls: Array<boolean> = [];
+  const gateway = new MangaSourceSwitchGateway({
+    supportsCoreCapability: () => true,
+    request: async (method, params: Record<string, unknown>) => {
+      if (method === 'reading.progress.get') {
+        return { data: { token: { epoch: 1, revision: 0 }, location: null } } as never;
+      }
+      if (method === 'manga.chapter.get') {
+        policies.push(String(params.policy));
+        const renewed = params.policy === 'refresh';
+        return {
+          data: {
+            chapterIndex: 0,
+            chapterTitle: 'Chapter 1',
+            cached: true,
+            pageStart: 0,
+            totalPages: 1,
+            manifest: {
+              chapter: { sourceId: 'target-src', bookId: 'target-book', chapterId: 'ch-0' },
+              sourceRuleVersion: 'v1',
+              manifestVersion: 'm1',
+              decodeRevision: 'identity-v1',
+              pages: [{ pageId: `mp1:${'d'.repeat(64)}`, ordinal: 0, resourceRef: ref }],
+            },
+            resources: renewed ? [{ resourceRef: ref, request: { url: 'https://fixture.invalid/p0.png' } }] : [],
+          },
+        } as never;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+    loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
+      loadCalls.push(allowNetwork);
+      if (!allowNetwork) throw new Error('CACHE_MISS');
+      return { pixelMap: undefined, fileUri: 'file:///p0.png', width: 500, height: 800, revision: 'rev-1' };
+    },
+    releaseReadingImage: () => {},
+  });
+  const proposal = await gateway.prepare('old-src', 'old-book', {
+    identity: { sourceId: 'target-src', bookId: 'target-book' },
+    contentKind: 'manga',
+    sourceVersion: 'v1',
+    book: { title: 'b', author: 'a' },
+    entries: [{ index: 0, title: 'Chapter 1', url: 'ch-0', navigable: true }],
+  } as never, 'Chapter 1', 0, () => true);
+  assert.deepEqual(policies, ['cacheFirst', 'refresh']);
+  assert.deepEqual(loadCalls, [false, true]);
+  assert.equal(proposal.firstImage.resourceRef, ref);
+});
+
+test('H16: MangaDownloadActionsGateway restores retention when deleteMangaDownload reports protected', async () => {
+  const retentionCalls: Array<{ retain: boolean; retainedAt?: number }> = [];
+  const gateway = new MangaDownloadActionsGateway({
+    supportsCoreCapability: () => true,
+    listMangaDownloadChapters: async () => [chapter],
+    listMangaDownloadVersions: async () => ['old-edition'],
+    deleteMangaDownload: async () => false,
+    request: async (method, params: Record<string, unknown>) => {
+      if (method === 'cache.book.status') {
+        return {
+          data: {
+            sourceId,
+            bookId,
+            chapters: [{
+              chapterIndex: 2,
+              url: 'chapter-2',
+              state: 'completed',
+              attempts: 1,
+              maxAttempts: 3,
+              mangaManifestVersion: 'old-edition',
+            }],
+          },
+        } as never;
+      }
+      if (method === 'manga.retention.list') {
+        return { data: { retentions: [{ chapter, manifestVersion: 'old-edition', retainedAt: 12345 }] } } as never;
+      }
+      if (method === 'manga.retention.set') {
+        retentionCalls.push({ retain: Boolean(params.retain), retainedAt: params.retainedAt as number | undefined });
+        return { data: { retention: params.retain ? { chapter, manifestVersion: 'old-edition', retainedAt: params.retainedAt } : null } } as never;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  const outcome = await gateway.deleteSelectedDownloads({
+    identity: { sourceId, bookId },
+    contentKind: 'manga',
+    sourceVersion: 'v1',
+    book: { title: 'b', author: 'a' },
+    entries: [{ index: 2, title: 'Ch 2', url: 'chapter-2', navigable: true }],
+  } as never, [2], undefined, () => true);
+  assert.deepEqual(outcome, { removedVersions: 0, protectedVersions: 1 });
+  assert.deepEqual(retentionCalls, [
+    { retain: false, retainedAt: undefined },
+    { retain: true, retainedAt: 12345 },
+  ]);
 });

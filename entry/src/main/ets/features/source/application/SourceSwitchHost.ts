@@ -1100,9 +1100,20 @@ export class SourceSwitchHost {
       host.fixedIntent = undefined;
       host.confirmedIntent = undefined;
       host.recoveredTransaction = undefined;
+      host.targetSession = undefined;
+      host.context = undefined;
+      host.lastFailure = undefined;
+      host.mangaIntents = undefined;
       host.failedCandidate = undefined;
       host.failedIdentity = undefined;
       host.retire();
+      host.snapshot = {
+        scopeId: ++host.scopeGeneration,
+        visible: false,
+        state: { kind: 'discovering' },
+        failureMessage: '',
+        rollbackInFlight: false,
+      };
     }
   }
 }

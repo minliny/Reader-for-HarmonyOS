@@ -126,7 +126,7 @@ export type ReadingProgressOperationQueryResult = {
 };
 
 export type LocalReadingProgressState =
-  | { kind: 'missing'; progressRevision?: string }
+  | { kind: 'missing'; progressRevision?: string; pendingRestoreUnverified?: boolean }
   | { kind: 'restored'; progress: LocalReadingProgress;
       progressRevision?: string;
       /** In-process displayed intent only; locationRevision/updatedAt are not a durable receipt. */

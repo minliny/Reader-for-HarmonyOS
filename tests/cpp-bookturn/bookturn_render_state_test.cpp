@@ -87,6 +87,8 @@ void AssertFrameState(const char* context)
     // any new renderer use of them fails to link; the runtime check guards the
     // one MSAA capability that shares glEnable.
     Check((prefix + " no MSAA enable").c_str(), !HasPair("glEnable", GL_MULTISAMPLE, 0));
+    Check((prefix + " valid uniforms").c_str(), glmock::InvalidUniformCount() == 0);
+    Check((prefix + " finite uniforms").c_str(), glmock::NonFiniteUniformCount() == 0);
 }
 
 void AssertRendererLifecycleReset()
@@ -366,6 +368,69 @@ int main()
         Check("clearSurface fails bounded on GL_CONTEXT_LOST", !lostRenderer.ClearSurface());
         glmock::SetGlError(0);
         lostRenderer.Shutdown();
+    }
+
+    // Wave 2 hardening: invalid TexturePayload bounds, non-finite SetThemePaper,
+    // zero/NaN poses, and >64 dynamic highlights must never emit invalid or non-finite GL state.
+    {
+        TexturePayload zeroPayload = MakePayload(TextureSlot::STAGING, "zero");
+        zeroPayload.width = 0;
+        Check("upload rejects zero width", !renderer.Upload(std::move(zeroPayload)));
+
+        TexturePayload shortRow = MakePayload(TextureSlot::STAGING, "short-row");
+        shortRow.rowStride = 4;
+        Check("upload rejects rowStride smaller than width * bpp", !renderer.Upload(std::move(shortRow)));
+
+        TexturePayload truncated = MakePayload(TextureSlot::STAGING, "truncated");
+        truncated.pixels.pop_back();
+        Check("upload rejects pixel buffer size mismatch", !renderer.Upload(std::move(truncated)));
+
+        BookTurnPose zeroPose;
+        zeroPose.width = 0.0F;
+        zeroPose.height = kHeight;
+        glmock::Reset();
+        Check("draw rejects zero width pose", !renderer.Draw(zeroPose));
+        Check("zero width draw emits no draws", CountName("glDrawArrays") == 0 && CountName("glDrawElements") == 0);
+
+        BookTurnPose nanPose;
+        nanPose.width = kWidth;
+        nanPose.height = kHeight;
+        nanPose.radius = std::nanf("");
+        glmock::Reset();
+        Check("draw rejects non-finite pose", !renderer.Draw(nanPose));
+        Check("non-finite draw emits no draws", CountName("glDrawArrays") == 0 && CountName("glDrawElements") == 0);
+
+        renderer.SetThemePaper(std::nanf(""), 0.9F, 0.9F);
+        BookTurnInput validInput;
+        validInput.generation = generation++;
+        validInput.direction = Direction::NEXT;
+        validInput.width = kWidth;
+        validInput.height = kHeight;
+        validInput.edge = { 0.5F * kWidth, 0.5F * kHeight };
+        const auto validPose = BookTurnSolver::Solve(validInput);
+        glmock::Reset();
+        Check("nan theme paper safely disables fallback instead of emitting NaN", renderer.Draw(validPose));
+        AssertFrameState("nan-theme-paper");
+
+        DynamicHighlights oversized;
+        oversized.identity = "page-current-refreshed";
+        for (int i = 0; i < 80; ++i) {
+            oversized.rects.push_back({0.1F, 0.2F, 0.8F, 0.25F});
+            oversized.colors.push_back({0.3F, 0.2F, 0.1F, -0.2F});
+        }
+        renderer.SetDynamicHighlights(std::move(oversized));
+        glmock::Reset();
+        Check("oversized highlights clamp and draw cleanly", renderer.Draw(validPose));
+        Check("clamped highlight count is 64", CountName("glUniform4fv") == 2);
+        bool sawCount64 = false;
+        for (const glmock::Entry& entry : glmock::Log()) {
+            if (std::strcmp(entry.name, "glUniform1i") == 0 && entry.b == 64) {
+                sawCount64 = true;
+                break;
+            }
+        }
+        Check("clamped uniform count == 64", sawCount64);
+        AssertFrameState("oversized-highlights");
     }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

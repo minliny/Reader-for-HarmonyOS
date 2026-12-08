@@ -138,7 +138,11 @@ export class ReaderProgressProducerHost {
     } catch (error) {
       if (!current()) return;
       if (error instanceof Error && error.message === 'READING_PRESENTED_PROGRESS_SUPERSEDED') return;
-      dependencies.failed(error as Error);
+      try {
+        dependencies.failed(error as Error);
+      } catch (_) {
+        /* Callback failure must not skip pendingReceipt reconciliation. */
+      }
       if (!attemptedWrite) {
         if (intent.isOwner()) throw error;
         return;

@@ -809,11 +809,18 @@ export class ReaderPlaybackAndControlController {
   }
 
   private async commitTtsProgress(progress: ReaderTtsProgressCommit, active: () => boolean): Promise<void> {
-    const chapter = this.ctx.renderState.published.currentChapter;
+    const publishedChapter = this.ctx.renderState.published.currentChapter;
     const selection = this.ctx.route.chapterSelectionToken();
     const identity = progress.chapter;
-    const current = (): boolean => active() && this.ctx.route.chapterSelectionToken() === selection &&
-      this.ctx.renderState.published.currentChapter === chapter;
+    const chapter = publishedChapter?.chapterIndex === identity.chapterIndex
+      ? publishedChapter
+      : this.ctx.shared.chapterWindow.get(identity.chapterIndex);
+    const isPublishedChapter = chapter !== undefined && publishedChapter === chapter;
+    const current = (): boolean => active() && (
+      isPublishedChapter
+        ? (this.ctx.route.chapterSelectionToken() === selection && this.ctx.renderState.published.currentChapter === chapter)
+        : (this.ctx.renderState.session.ttsState.chapterIndex === identity.chapterIndex)
+    );
     if (chapter === undefined || !current() || chapter.sourceId !== identity.sourceId || chapter.bookId !== identity.bookId ||
       chapter.chapterIndex !== identity.chapterIndex || chapter.bodyVersion !== identity.bodyVersion ||
       chapter.processingVersion !== identity.processingVersion) return;

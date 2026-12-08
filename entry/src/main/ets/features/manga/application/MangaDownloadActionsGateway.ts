@@ -146,19 +146,37 @@ export class MangaDownloadActionsGateway {
       const chapters = await this.chapterStatuses(session, current);
       this.removalTargets({ ...snapshot, chapters }, session, indexes, proof);
     }
+    const retentionByChapter = new Map(snapshot.retentions.map(row => [row.chapter.chapterId, row]));
     let removedVersions = 0, protectedVersions = 0;
     for (const entry of prepared) {
+      const previousRetention = retentionByChapter.get(entry.chapter.chapterId);
       await this.release(entry.chapter, current);
-      for (const version of entry.versions) {
-        if (current?.() === false) throw new Error('CANCELLED');
-        const removed = await this.runtime.deleteMangaDownload?.(entry.chapter, version, current);
-        if (current?.() === false || typeof removed !== 'boolean') throw new Error(INVALID);
-        if (removed) {
-          removedVersions++;
-          this.runtime.invalidateMangaStorageClassifications?.(entry.chapter);
-        } else {
-          protectedVersions++;
+      let entryProtected = false;
+      try {
+        for (const version of entry.versions) {
+          if (current?.() === false) throw new Error('CANCELLED');
+          const removed = await this.runtime.deleteMangaDownload?.(entry.chapter, version, current);
+          if (current?.() === false || typeof removed !== 'boolean') throw new Error(INVALID);
+          if (removed) {
+            removedVersions++;
+            this.runtime.invalidateMangaStorageClassifications?.(entry.chapter);
+          } else {
+            protectedVersions++;
+            entryProtected = true;
+          }
         }
+        if (entryProtected && previousRetention !== undefined) {
+          await this.retain(entry.chapter, previousRetention.retainedAt, current);
+        }
+      } catch (error) {
+        if (previousRetention !== undefined && current?.() !== false) {
+          try {
+            await this.retain(entry.chapter, previousRetention.retainedAt, current);
+          } catch (restoreError) {
+            console.warn('[MangaDownloadActionsGateway] best-effort retention rollback failed:', restoreError);
+          }
+        }
+        throw error;
       }
     }
     return { removedVersions, protectedVersions };
@@ -167,6 +185,13 @@ export class MangaDownloadActionsGateway {
   private async release(chapter: MangaChapterIdentity, current?: () => boolean): Promise<void> {
     const outcome = await this.request('manga.retention.set', { chapter: chapter as unknown as JsonObject, retain: false }, current);
     if (outcome['retention'] !== null) throw new Error(INVALID);
+    this.runtime.invalidateMangaStorageClassifications?.(chapter);
+  }
+
+  private async retain(chapter: MangaChapterIdentity, retainedAt: number, current?: () => boolean): Promise<void> {
+    const outcome = await this.request('manga.retention.set',
+      { chapter: chapter as unknown as JsonObject, retain: true, retainedAt }, current);
+    if (outcome['retention'] === null) throw new Error(INVALID);
     this.runtime.invalidateMangaStorageClassifications?.(chapter);
   }
   private removalTargets(snapshot: MangaDownloadSnapshot, session: RemoteReadingSession, indexes?: number[],
