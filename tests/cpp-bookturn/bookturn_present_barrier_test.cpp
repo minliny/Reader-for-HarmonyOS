@@ -1108,6 +1108,45 @@ void ScenarioReaderHostReleasesQueuedVsync()
     Check("late VSync does not reactivate a retired reader", bookturntest::RequestCount() == requests);
 }
 
+void ScenarioSharedDisplaySurvivesShutdownAndWindowUnrefsAfterEglTeardown()
+{
+    glmock::Reset();
+    bookturntest::ResetVsync();
+    std::vector<std::string> lifecycleEvents;
+    std::mutex eventsMutex;
+    {
+        BookTurnHost host;
+        auto window = std::shared_ptr<void>(reinterpret_cast<void*>(0x42), [&](void*) {
+            std::lock_guard<std::mutex> lock(eventsMutex);
+            lifecycleEvents.push_back("window_unref");
+        });
+        host.AttachSurface(window, 390, 780);
+        window.reset();
+        Check("AttachSurface keeps surface ready", PollUntil([&]() { return host.IsReady(); }, 5000));
+        host.DetachSurface();
+        const auto log = glmock::Log();
+        int destroySurfaceCount = 0;
+        int terminateCount = 0;
+        for (const auto& entry : log) {
+            if (std::string(entry.name) == "eglDestroySurface") ++destroySurfaceCount;
+            if (std::string(entry.name) == "eglTerminate") ++terminateCount;
+        }
+        Check("DetachSurface destroyed EGL surface", destroySurfaceCount == 1);
+        Check("DetachSurface/Shutdown never calls eglTerminate on shared default display", terminateCount == 0);
+        {
+            std::lock_guard<std::mutex> lock(eventsMutex);
+            Check("window custom deleter ran on detach", lifecycleEvents.size() == 1);
+        }
+        host.Shutdown();
+    }
+    const auto finalLog = glmock::Log();
+    int terminateAfterShutdown = 0;
+    for (const auto& entry : finalLog) {
+        if (std::string(entry.name) == "eglTerminate") ++terminateAfterShutdown;
+    }
+    Check("Host Shutdown never terminates shared EGL display", terminateAfterShutdown == 0);
+}
+
 int main()
 {
     // Shrink the retain-timeout watchdog for the whole process; every scenario
@@ -1138,6 +1177,7 @@ int main()
     ScenarioDetachDropsStaleMailbox();
     ScenarioWindowReflow();
     ScenarioReaderHostReleasesQueuedVsync();
+    ScenarioSharedDisplaySurvivesShutdownAndWindowUnrefsAfterEglTeardown();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

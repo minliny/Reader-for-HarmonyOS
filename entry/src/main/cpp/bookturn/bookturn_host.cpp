@@ -127,9 +127,14 @@ void BookTurnHost::Shutdown()
 
 void BookTurnHost::AttachSurface(void* nativeWindow, uint64_t width, uint64_t height)
 {
+    AttachSurface(std::shared_ptr<void>(nativeWindow, [](void*) {}), width, height);
+}
+
+void BookTurnHost::AttachSurface(std::shared_ptr<void> nativeWindow, uint64_t width, uint64_t height)
+{
     std::lock_guard<std::mutex> lock(mutex_);
     if (stop_) return;
-    pendingWindow_ = nativeWindow;
+    pendingWindow_ = std::move(nativeWindow);
     pendingSurfaceWidth_ = width;
     pendingSurfaceHeight_ = height;
     pendingAttachSerial_ = ++surfaceRequestSerial_;
@@ -525,7 +530,7 @@ void BookTurnHost::Run()
             // initialized only after SURFACE_LOST has been published.
             const bool preserveAttach = attachRequested_ &&
                 pendingAttachSerial_ > serial;
-            void* replacementWindow = preserveAttach ? pendingWindow_ : nullptr;
+            std::shared_ptr<void> replacementWindow = preserveAttach ? std::move(pendingWindow_) : nullptr;
             const uint64_t replacementWidth = preserveAttach ? pendingSurfaceWidth_ : 0;
             const uint64_t replacementHeight = preserveAttach ? pendingSurfaceHeight_ : 0;
             const uint64_t replacementAttachSerial = preserveAttach ? pendingAttachSerial_ : 0;
@@ -533,7 +538,7 @@ void BookTurnHost::Run()
             detachRequested_ = false;
             attachRequested_ = false;
             resizeRequested_ = false;
-            pendingWindow_ = nullptr;
+            pendingWindow_.reset();
             pendingSurfaceWidth_ = 0;
             pendingSurfaceHeight_ = 0;
             pendingAttachSerial_ = 0;
@@ -561,7 +566,7 @@ void BookTurnHost::Run()
             pendingClearSurfaceGeneration_ = 0;
 
             if (preserveAttach) {
-                pendingWindow_ = replacementWindow;
+                pendingWindow_ = std::move(replacementWindow);
                 pendingSurfaceWidth_ = replacementWidth;
                 pendingSurfaceHeight_ = replacementHeight;
                 pendingAttachSerial_ = replacementAttachSerial;
@@ -575,6 +580,7 @@ void BookTurnHost::Run()
             vsyncTickPostedAt_ = std::chrono::steady_clock::time_point {};
             fingerDown_ = false;
             renderer_.Shutdown();
+            attachedWindow_.reset();
             rendererReady_.store(false, std::memory_order_release);
             readyMask_.store(0, std::memory_order_release);
             active_ = false;
@@ -630,7 +636,7 @@ void BookTurnHost::Run()
         }
 
         if (attachRequested_) {
-            void* window = pendingWindow_;
+            std::shared_ptr<void> window = std::move(pendingWindow_);
             const uint64_t width = pendingSurfaceWidth_;
             const uint64_t height = pendingSurfaceHeight_;
             const uint64_t lifecycleSerial = pendingAttachSerial_;
@@ -638,8 +644,9 @@ void BookTurnHost::Run()
             pendingAttachSerial_ = 0;
             lastFrameTimestampNs_ = 0;
             lock.unlock();
-            const bool initialized = renderer_.Initialize(window, width, height);
+            const bool initialized = renderer_.Initialize(window.get(), width, height);
             lock.lock();
+            attachedWindow_ = std::move(window);
             // A detach/new attach may have superseded this initialization
             // while EGL was being created.  Do not publish the old result;
             // the next loop iteration owns the current lifecycle.
@@ -1087,6 +1094,8 @@ void BookTurnHost::Run()
     rendererReady_.store(false, std::memory_order_release);
     readyMask_.store(0, std::memory_order_release);
     lock.lock();
+    attachedWindow_.reset();
+    pendingWindow_.reset();
     renderStopped_ = true;
     surfaceCondition_.notify_all();
 }

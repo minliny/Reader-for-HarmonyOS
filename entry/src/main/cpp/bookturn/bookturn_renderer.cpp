@@ -404,18 +404,16 @@ void BookTurnRenderer::Shutdown()
 {
     dynamicHighlights_ = {};
     if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
-        eglMakeCurrent(display_, surface_, surface_, context_);
-        DestroyGl();
-        eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (eglMakeCurrent(display_, surface_, surface_, context_) == EGL_TRUE) {
+            DestroyGl();
+            eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        }
     }
     if (display_ != EGL_NO_DISPLAY && surface_ != EGL_NO_SURFACE) {
         eglDestroySurface(display_, surface_);
     }
     if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
         eglDestroyContext(display_, context_);
-    }
-    if (display_ != EGL_NO_DISPLAY) {
-        eglTerminate(display_);
     }
     display_ = EGL_NO_DISPLAY;
     surface_ = EGL_NO_SURFACE;
@@ -448,6 +446,7 @@ bool BookTurnRenderer::Upload(TexturePayload&& payload)
     if (context_ == EGL_NO_CONTEXT || !CompactRgb8(payload)) {
         return false;
     }
+    while (glGetError() != GL_NO_ERROR) {}
     TextureState& staging = Slot(TextureSlot::STAGING);
     glBindTexture(GL_TEXTURE_2D, staging.handle);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -567,6 +566,7 @@ bool BookTurnRenderer::ClearSurface()
     sheetVisible_ = true;
     terminalSlot_ = TextureSlot::CURRENT;
     if (context_ == EGL_NO_CONTEXT) return false;
+    while (glGetError() != GL_NO_ERROR) {}
     glDisable(GL_DEPTH_TEST);
     glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

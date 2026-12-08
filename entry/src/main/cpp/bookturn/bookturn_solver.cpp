@@ -1,6 +1,7 @@
 #include "bookturn_solver.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace reader::bookturn {
@@ -8,7 +9,7 @@ namespace {
 
 // §12 A/B fixture override; negative = kConeApexDistRatioDefault (host never
 // sets it), 0 = A-grade cylinder, >0 = apex distance as a width ratio.
-float g_coneApexDistCalibration = -1.0F;
+std::atomic<float> g_coneApexDistCalibration { -1.0F };
 
 constexpr float kPi = 3.14159265358979323846F;
 constexpr float kHalfPi = 0.5F * kPi;
@@ -277,7 +278,7 @@ void ResolveSheet(BookTurnPose& pose, const BookTurnInput& input, float xNorm)
 
 void SetConeApexDist(float ratio)
 {
-    g_coneApexDistCalibration = ratio;
+    g_coneApexDistCalibration.store(ratio, std::memory_order_relaxed);
 }
 
 BookTurnPose BookTurnSolver::Solve(const BookTurnInput& input, const BookTurnPose* previous)
@@ -358,8 +359,9 @@ BookTurnPose BookTurnSolver::Solve(const BookTurnInput& input, const BookTurnPos
     pose.beta = beta;
     pose.radius = pose.rollRadius * scale;
     pose.stage = StageFromTau(pose.tau);
-    const float apexRatio = g_coneApexDistCalibration >= 0.0F ?
-        g_coneApexDistCalibration : kConeApexDistRatioDefault;
+    const float calibration = g_coneApexDistCalibration.load(std::memory_order_relaxed);
+    const float apexRatio = calibration >= 0.0F ?
+        calibration : kConeApexDistRatioDefault;
     pose.apexDist = apexRatio > kEpsilon ? apexRatio * input.width : 0.0F;
 
     ResolveSheet(pose, canonical, xNorm);

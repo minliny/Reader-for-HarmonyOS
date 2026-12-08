@@ -118,16 +118,19 @@ EGLBoolean eglSwapInterval(EGLDisplay, EGLint)
 
 EGLBoolean eglDestroySurface(EGLDisplay, EGLSurface)
 {
+    Record("eglDestroySurface", 0, 0);
     return EGL_TRUE;
 }
 
 EGLBoolean eglDestroyContext(EGLDisplay, EGLContext)
 {
+    Record("eglDestroyContext", 0, 0);
     return EGL_TRUE;
 }
 
 EGLBoolean eglTerminate(EGLDisplay)
 {
+    Record("eglTerminate", 0, 0);
     return EGL_TRUE;
 }
 
