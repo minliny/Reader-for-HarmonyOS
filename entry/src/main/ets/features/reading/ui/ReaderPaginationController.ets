@@ -1504,25 +1504,11 @@ export class ReaderPaginationController {
       matchesAnchor: (stored: LocalReadingProgress): boolean =>
         stored.chapterIndex === first.chapter.chapterIndex && stored.chapterOffset === first.page.startScalar,
       admitSavedProgress: (stored: LocalReadingProgress): void => {
-        if (anchor.directoryTargetProof !== undefined) {
-          this.ctx.shared.directoryJumpProof.acknowledge(
-            first.selectionToken,
-            anchor.directoryTargetProof,
-            stored.bookId,
-            stored.chapterIndex,
-          );
-        }
+        this.acknowledgeDirectoryJumpProof(first.selectionToken, anchor.directoryTargetProof, stored);
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
       },
       present: (stored: LocalReadingProgress): void => {
-        if (anchor.directoryTargetProof !== undefined) {
-          this.ctx.shared.directoryJumpProof.acknowledge(
-            first.selectionToken,
-            anchor.directoryTargetProof,
-            stored.bookId,
-            stored.chapterIndex,
-          );
-        }
+        this.acknowledgeDirectoryJumpProof(first.selectionToken, anchor.directoryTargetProof, stored);
         this.publishMeasuredFirstPage(first.page, first.chapter, first.selectionToken);
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
         this.ctx.shared.directoryOps.completeAfterCommit(stored, first.page, first.selectionToken, first.lifecycleToken);
@@ -1552,6 +1538,21 @@ export class ReaderPaginationController {
     pageTurn.schedulePreparation();
     pageTurn.drain();
     pageTurn.scheduleBookTurnTextures();
+  }
+
+  private acknowledgeDirectoryJumpProof(
+    selectionToken: number,
+    proof: ReaderDirectoryTargetProof | undefined,
+    stored: LocalReadingProgress,
+  ): void {
+    if (proof !== undefined) {
+      this.ctx.shared.directoryJumpProof.acknowledge(
+        selectionToken,
+        proof,
+        stored.bookId,
+        stored.chapterIndex,
+      );
+    }
   }
 
   private coreAnchor(first: ReaderMeasuredFirstPage): CoreReadingAnchor {
@@ -1597,14 +1598,7 @@ export class ReaderPaginationController {
         first.selectionToken === this.ctx.route.chapterSelectionToken(),
       committed: (): ReadingCommit | undefined => this.ctx.shared.exitProgress.committed,
       publish: (stored: LocalReadingProgress): void => {
-        if (anchor.directoryTargetProof !== undefined) {
-          this.ctx.shared.directoryJumpProof.acknowledge(
-            first.selectionToken,
-            anchor.directoryTargetProof,
-            stored.bookId,
-            stored.chapterIndex,
-          );
-        }
+        this.acknowledgeDirectoryJumpProof(first.selectionToken, anchor.directoryTargetProof, stored);
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
       },
     };

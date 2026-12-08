@@ -9,6 +9,7 @@ import {
 } from '@reader/core-harmony';
 import { errorMessageOf } from '../common/ErrorMessage';
 import {
+  isManagedLibraryStorageFormat,
   requireCoreBuildIdentity,
   requireCoreStorageFormat,
   requireSourceSwitchRecoveryCount,
@@ -134,7 +135,7 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
       const operation = storageFormat?.capabilities;
       if (operation === undefined || storageFormat?.format !== 'legacy' || !operation.legacyHostImport) {
         legacySnapshotRecovery = operation === undefined ? 'storageCapabilityUnavailable' :
-          (storageFormat?.format === 'library47' || storageFormat?.format === 'library48')
+          isManagedLibraryStorageFormat(storageFormat?.format)
             ? 'automaticImportDeferred' : 'unsupportedStorageFormat';
         hilog.warn(LOG_DOMAIN, 'Reader', 'Legacy snapshot migration deferred: %{public}s', legacySnapshotRecovery);
       } else {

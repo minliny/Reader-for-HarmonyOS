@@ -15,7 +15,7 @@ import type {
   RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
-import { DownloadCore, downloadKey, type DownloadControl } from './DownloadCore';
+import { DownloadCore, downloadChapterKey, downloadKey, type DownloadChapterIdentity, type DownloadControl } from './DownloadCore';
 
 export type SharedDownloadAction = ReadingDownloadAction;
 export type SharedDownloadExpectedChapter = ReadingDownloadExpectedChapter;
@@ -72,7 +72,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private readonly work: Map<string, Work> = new Map();
   private readonly listeners: Set<(state: SharedDownloadCoordinatorSnapshot) => void> = new Set();
   private readonly mutations: Map<string, Promise<void>> = new Map();
-  private readonly recoveringChapters: Map<string, { sourceId: string; bookId: string; chapterIndex: number }> = new Map();
+  private readonly recoveringChapters: Map<string, DownloadChapterIdentity> = new Map();
   private restoreWork?: Promise<void>;
   private active: number = 0;
   private revision: number = 0;
@@ -160,36 +160,37 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     }
   }
 
-  /** Inspects queued, downloading, recovering, and unsettled Core prefetch chapters without awaiting `restore()`. */
+  /**
+   * Inspects in-memory job retention plus active recovery and unsettled Core
+   * prefetch receipts without awaiting `restore()`. Core's `download_storage`
+   * inventory independently queries SQLite `list_chapter_downloads` to protect
+   * already-persisted Completed/Pending/InProgress/Paused chapters even before
+   * `restore()` finishes.
+   */
   async captureProtectionFacts(): Promise<{
-    retainedChapters: Array<{ sourceId: string; bookId: string; chapterIndex: number }>;
-    protectedChapters: Array<{ sourceId: string; bookId: string; chapterIndex: number }>;
+    retainedChapters: DownloadChapterIdentity[];
+    protectedChapters: DownloadChapterIdentity[];
   }> {
-    const retainedMap = new Map<string, { sourceId: string; bookId: string; chapterIndex: number }>();
-    const protectedMap = new Map<string, { sourceId: string; bookId: string; chapterIndex: number }>();
-    const addChapter = (
-      target: Map<string, { sourceId: string; bookId: string; chapterIndex: number }>,
-      sourceId: string,
-      bookId: string,
-      chapterIndex: number,
-    ): void => {
-      const key = `${sourceId}\0${bookId}\0${chapterIndex}`;
-      if (!target.has(key)) target.set(key, { sourceId, bookId, chapterIndex });
+    const retainedMap = new Map<string, DownloadChapterIdentity>();
+    const protectedMap = new Map<string, DownloadChapterIdentity>();
+    const addChapter = (target: Map<string, DownloadChapterIdentity>, chapter: DownloadChapterIdentity): void => {
+      const key = downloadChapterKey(chapter);
+      if (!target.has(key)) target.set(key, chapter);
     };
     for (const job of this.jobs()) {
       if (job.book.contentKind !== 'manga') {
         for (const chapterIndex of job.retainedIndexes) {
-          addChapter(retainedMap, job.sourceId, job.bookId, chapterIndex);
+          addChapter(retainedMap, { sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
         }
       }
       if (job.status === 'queued' || job.status === 'downloading') {
         for (const chapterIndex of job.requestedIndexes) {
-          addChapter(protectedMap, job.sourceId, job.bookId, chapterIndex);
+          addChapter(protectedMap, { sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
         }
       }
     }
     for (const chapter of this.recoveringChapters.values()) {
-      addChapter(protectedMap, chapter.sourceId, chapter.bookId, chapter.chapterIndex);
+      addChapter(protectedMap, chapter);
     }
     const current = (): boolean => this.current();
     if (current()) {
@@ -203,7 +204,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         );
         for (const chapters of batch) {
           for (const chapter of chapters) {
-            addChapter(protectedMap, chapter.sourceId, chapter.bookId, chapter.chapterIndex);
+            addChapter(protectedMap, chapter);
           }
         }
       }
@@ -221,8 +222,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (!Array.isArray(range) || range.length !== 2 || typeof range[0] !== 'number' || range[1] !== range[0] + 1)
         throw new Error('下载回执缺少原章节');
       const index = range[0];
-      const recoveryKey = `${book.sourceId}\0${book.bookId}\0${index}`;
-      this.recoveringChapters.set(recoveryKey, { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: index });
+      const chapter: DownloadChapterIdentity = { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: index };
+      const recoveryKey = downloadChapterKey(chapter);
+      this.recoveringChapters.set(recoveryKey, chapter);
       try {
         const session = await this.resolve(book, true);
         // A prior failure reply may have reached Core before the process stopped.

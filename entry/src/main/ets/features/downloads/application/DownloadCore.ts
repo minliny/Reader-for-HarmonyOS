@@ -11,6 +11,10 @@ import type { LocalReadingDownloadState } from '../../../common/reading/LocalRea
 type ReceiptAction = 'prefetch' | 'pause' | 'resume' | 'cancel' | 'report';
 export type DownloadControl = 'pause' | 'resume' | 'cancel';
 export interface DownloadIdentity { sourceId: string; bookId: string; }
+export interface DownloadChapterIdentity extends DownloadIdentity { chapterIndex: number; }
+export function downloadChapterKey(chapter: DownloadChapterIdentity): string {
+  return `${chapter.sourceId}\0${chapter.bookId}\0${chapter.chapterIndex}`;
+}
 interface OperationScope extends DownloadIdentity { action: ReceiptAction; chapterIndex?: number; }
 interface ReceiptBinding { operationId: string; sequence: number; payloadFingerprint: string; }
 interface Receipt {
@@ -148,8 +152,7 @@ export class DownloadCore {
   }
 
   /** Read-only query for unsettled prefetch chapters without running `chapter.content` materialization. */
-  async pendingTextPrefetchChapters(book: DownloadIdentity,
-    current: () => boolean): Promise<Array<{ sourceId: string; bookId: string; chapterIndex: number }>> {
+  async pendingTextPrefetchChapters(book: DownloadIdentity, current: () => boolean): Promise<DownloadChapterIdentity[]> {
     if (!current()) return [];
     const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
     const head = (await this.query(scope)).head;
@@ -163,7 +166,7 @@ export class DownloadCore {
       !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) {
       return [];
     }
-    const chapters: Array<{ sourceId: string; bookId: string; chapterIndex: number }> = [];
+    const chapters: DownloadChapterIdentity[] = [];
     for (let chapterIndex = start; chapterIndex < end && chapters.length < 10000; chapterIndex += 1) {
       chapters.push({ sourceId: book.sourceId, bookId: book.bookId, chapterIndex });
     }

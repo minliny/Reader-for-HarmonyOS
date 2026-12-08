@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   READING_COMMON_SPECIFIERS,
@@ -10,12 +14,20 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '@ohos.file.fs': `
+      import { readFile, unlink } from 'node:fs/promises';
       export default {
         OpenMode: { READ_ONLY: 0 },
-        async open() { throw new Error('stubbed fs'); },
+        async open() { throw new Error('stubbed fs open'); },
         async read() { return 0; },
         async close() {},
-        async readText() { const e = new Error('ENOENT'); e.code = 13900002; throw e; },
+        async readText(path) {
+          try { return await readFile(path, 'utf8'); }
+          catch (error) { throw error.code === 'ENOENT' ? { code: 13900002 } : error; }
+        },
+        async unlink(path) {
+          try { await unlink(path); }
+          catch (error) { throw error.code === 'ENOENT' ? { code: 13900002 } : error; }
+        },
       };
     `,
     '@ohos.util': `
@@ -34,7 +46,17 @@ const hooks = registerStrictHarmonyHooks({
     '/BookshelfViewModePreferences': 'export class BookshelfViewModePreferences { static instance = {}; }',
     '/ReaderThemeHost': 'export class ReaderThemeHost {}',
     '/ReaderPublicFixtureScope': 'export function readerHostFilesDirectory(p) { return p; }',
-    '/ReaderAtomicSnapshotFile': 'export async function replaceReaderAtomicSnapshot() {}',
+    '/ReaderAtomicSnapshotFile': `
+      import { open, rename } from 'node:fs/promises';
+      export async function replaceReaderAtomicSnapshot(path, parent, raw) {
+        const next = path + '.staged';
+        const file = await open(next, 'w');
+        try { await file.writeFile(raw); await file.sync(); } finally { await file.close(); }
+        await rename(next, path);
+        const dir = await open(parent);
+        try { await dir.sync(); } finally { await dir.close(); }
+      }
+    `,
     '/BundledBookSourceSupply': 'export async function sha256Hex() { return "0".repeat(64); }',
     '/ReadingSessionGateway': `
       export class LocalReadingFlowGateway {
@@ -52,40 +74,56 @@ hooks.deregister();
 
 const defaultFilter = { readingState: 'all', sourceKind: 'all' };
 
+function makeShelfBook(bookId: string, title: string) {
+  return {
+    sourceId: 'local',
+    bookId,
+    title,
+    author: 'Test Author',
+    addedAt: 100,
+    sortIndex: 0,
+    localOriginalMissing: false,
+  };
+}
+
 function createMockImportRuntime(options: {
-  shelfBook: Record<string, unknown> | undefined | (() => Promise<Record<string, unknown> | undefined>);
-  tocEntries: Array<{ index: number; title: string; navigable?: boolean }>;
+  filesDir: string;
+  selections?: Array<{ bookId: string; fileName: string }>;
+  getShelfBook: (bookId: string) => Promise<Record<string, unknown> | undefined> | Record<string, unknown> | undefined;
+  listShelfBooks?: () => Promise<Array<Record<string, unknown>>> | Array<Record<string, unknown>>;
+  tocForBook: (bookId: string) => Array<{ index: number; title: string; navigable?: boolean }>;
+  failAddFor?: (bookId: string) => boolean;
 }) {
   let persistCalls = 0;
+  const inputs = options.selections ?? [{ bookId: 'local-lost-ack-1', fileName: 'lost-ack-book.txt' }];
 
-  const runtime = {
+  return {
     __current: true,
     persistCalls: () => persistCalls,
-    getUIAbilityContext: () => ({ filesDir: '/tmp/nonexistent-bookshelf-ledger-dir' }),
-    storageDirectory: () => '/tmp/nonexistent-bookshelf-ledger-dir',
+    getUIAbilityContext: () => ({ filesDir: options.filesDir }),
+    storageDirectory: () => options.filesDir,
     supportsCoreCapability: () => false,
     async selectLocalBookInputs() {
-      return [{
+      return inputs.map(item => ({
         state: 'ready',
-        fileName: 'lost-ack-book.txt',
+        fileName: item.fileName,
         input: {
-          bookId: 'local-lost-ack-1',
-          stagedPath: '/tmp/staged/lost-ack-book.txt',
-          fileName: 'lost-ack-book.txt',
+          bookId: item.bookId,
+          stagedPath: `/tmp/staged/${item.fileName}`,
+          fileName: item.fileName,
         },
-      }];
+      }));
     },
-    async commitLocalBookInput() {
-      return { path: '/tmp/committed/lost-ack-book.txt' };
+    async commitLocalBookInput(input: { fileName: string }) {
+      return { path: `/tmp/committed/${input.fileName}` };
     },
     async discardLocalBookInput() {},
     async rollbackLocalBookAsset() {},
     async enqueuePendingLocalImportFinalize() {},
     async __testLoadToc(bookId: string) {
-      assert.equal(bookId, 'local-lost-ack-1');
-      return { bookId, entries: options.tocEntries };
+      return { bookId, entries: options.tocForBook(bookId) };
     },
-    async request(method: string, _params: Record<string, unknown> = {}) {
+    async request(method: string, params: Record<string, unknown> = {}) {
       if (method === 'import.parse') {
         return {
           data: {
@@ -95,15 +133,18 @@ function createMockImportRuntime(options: {
       }
       if (method === 'import.persist') {
         persistCalls += 1;
+        const parsedInput = (params['parsed'] as Record<string, unknown> | undefined) ?? {};
+        const bookId = inputs[Math.min(persistCalls - 1, inputs.length - 1)]?.bookId ?? 'local-lost-ack-1';
+        void parsedInput;
         return {
           data: {
-            rollbackToken: { id: 'rb-1' },
+            rollbackToken: { id: `rb-${persistCalls}` },
             persisted: {
               kind: 'localBook',
               data: {
                 book: {
-                  bookId: 'local-lost-ack-1',
-                  title: 'Lost ACK Book',
+                  bookId,
+                  title: `Book ${bookId}`,
                   author: 'Test Author',
                 },
               },
@@ -112,15 +153,18 @@ function createMockImportRuntime(options: {
         };
       }
       if (method === 'bookshelf.add' || method === 'bookshelf.upsert') {
-        throw new Error('RPC_TIMEOUT_ACK_LOST');
+        const bid = String(params['bookId'] ?? '');
+        if (options.failAddFor === undefined || options.failAddFor(bid)) {
+          throw new Error('RPC_TIMEOUT_ACK_LOST');
+        }
+        return { data: { sourceId: 'local', bookId: bid, created: true } };
       }
       if (method === 'bookshelf.get') {
-        const resolved = typeof options.shelfBook === 'function' ? await options.shelfBook() : options.shelfBook;
+        const resolved = await options.getShelfBook(String(params['bookId'] ?? ''));
         return { data: { book: resolved ?? null } };
       }
       if (method === 'bookshelf.list') {
-        const resolved = typeof options.shelfBook === 'function' ? await options.shelfBook() : options.shelfBook;
-        const books = resolved === undefined ? [] : [resolved];
+        const books = options.listShelfBooks ? await options.listShelfBooks() : [];
         return {
           data: {
             books,
@@ -138,89 +182,139 @@ function createMockImportRuntime(options: {
       throw new Error(`unexpected RPC ${method}`);
     },
   };
-
-  return runtime;
 }
 
-test('R31: lost-ACK import settles to confirmed and restores canMutate without re-importing when Core book and TOC exist', async () => {
-  const persistedBook = {
-    sourceId: 'local',
-    bookId: 'local-lost-ack-1',
-    title: 'Lost ACK Book',
-    author: 'Test Author',
-    addedAt: 100,
-    sortIndex: 0,
-    localOriginalMissing: false,
-  };
-  let committedOnShelf: Record<string, unknown> | undefined;
-  const runtime = createMockImportRuntime({
-    shelfBook: () => Promise.resolve(committedOnShelf),
-    tocEntries: [{ index: 0, title: 'Chapter 1', navigable: true }],
-  });
+test('R31: lost-ACK import settles to confirmed, restores canMutate, and removes persisted intent without re-importing', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r31-confirmed-'));
+  try {
+    let committedOnShelf: Record<string, unknown> | undefined;
+    const runtime = createMockImportRuntime({
+      filesDir: dir,
+      getShelfBook: () => committedOnShelf,
+      listShelfBooks: () => (committedOnShelf === undefined ? [] : [committedOnShelf]),
+      tocForBook: () => [{ index: 0, title: 'Chapter 1', navigable: true }],
+    });
 
-  // During initial shelf.add throw, book wasn't on shelf response yet, but Core committed it before ACK drop.
-  const owner = new BookshelfOperationOwner(runtime as unknown as ReaderRuntimeOwner);
-  owner.observe(1, () => {});
-  owner.presentImport(1, () => true, () => true);
+    const owner = new BookshelfOperationOwner(runtime as unknown as ReaderRuntimeOwner);
+    owner.observe(1, () => {});
+    owner.presentImport(1, () => true, () => true);
 
-  committedOnShelf = persistedBook;
-  const outcome = await owner.importFiles(defaultFilter, () => true);
+    await owner.importFiles(defaultFilter, () => true);
+    assert.equal(owner.current().receipt?.receipt.confirmation, 'unknown');
+    assert.equal(owner.canMutate(), false);
+    const intentPath = join(dir, 'reader-bookshelf-local-import-intent-v1.json');
+    assert.equal(existsSync(intentPath), true);
 
-  assert.equal(
-    owner.current().receipt?.receipt.confirmation,
-    'unknown',
-    `outcome=${JSON.stringify(outcome)} snapshot=${JSON.stringify(owner.current())}`,
-  );
-  assert.equal(owner.canMutate(), false);
-  const generation = owner.current().generation;
-
-  const reconciled = await owner.reconcile(generation, defaultFilter, () => true);
-  assert.equal(reconciled?.receipt.confirmation, 'confirmed');
-  assert.equal(reconciled?.facts.canRetry, false);
-  assert.equal(owner.current().receipt?.receipt.confirmation, 'confirmed');
-  assert.equal(owner.canMutate(), true);
-  assert.equal(runtime.persistCalls(), 1, 'reconciliation must not trigger a duplicate import.persist');
+    committedOnShelf = makeShelfBook('local-lost-ack-1', 'Lost ACK Book');
+    const reconciled = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
+    assert.equal(reconciled?.receipt.confirmation, 'confirmed');
+    assert.equal(reconciled?.facts.canRetry, false);
+    assert.equal(owner.canMutate(), true);
+    assert.equal(runtime.persistCalls(), 1);
+    assert.equal(existsSync(intentPath), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
-test('R31: lost-ACK import settles to undispatched and unlocks mutations when Core never wrote the book', async () => {
-  const runtime = createMockImportRuntime({
-    shelfBook: undefined,
-    tocEntries: [],
-  });
-  const owner = new BookshelfOperationOwner(runtime as unknown as ReaderRuntimeOwner);
-  owner.observe(1, () => {});
-  owner.presentImport(1, () => true, () => true);
+test('R31: lost-ACK import settles to undispatched and removes intent file when Core never wrote the book', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r31-undispatched-'));
+  try {
+    const runtime = createMockImportRuntime({
+      filesDir: dir,
+      getShelfBook: () => undefined,
+      tocForBook: () => [],
+    });
+    const owner = new BookshelfOperationOwner(runtime as unknown as ReaderRuntimeOwner);
+    owner.observe(1, () => {});
+    owner.presentImport(1, () => true, () => true);
 
-  await owner.importFiles(defaultFilter, () => true);
-  assert.equal(owner.current().receipt?.receipt.confirmation, 'unknown');
-  assert.equal(owner.canMutate(), false);
+    await owner.importFiles(defaultFilter, () => true);
+    assert.equal(owner.current().receipt?.receipt.confirmation, 'unknown');
+    assert.equal(owner.canMutate(), false);
 
-  const reconciled = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
-  assert.equal(reconciled?.receipt.confirmation, 'undispatched');
-  assert.equal(reconciled?.facts.canRetry, false);
-  assert.equal(owner.canMutate(), true);
+    const reconciled = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
+    assert.equal(reconciled?.receipt.confirmation, 'undispatched');
+    assert.equal(reconciled?.facts.canRetry, false);
+    assert.equal(owner.canMutate(), true);
+    assert.equal(existsSync(join(dir, 'reader-bookshelf-local-import-intent-v1.json')), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
-test('R31: lost-ACK import stays unknown and retryable if Core readback fails during reconcile', async () => {
-  let failShelfRead = false;
-  const runtime = createMockImportRuntime({
-    shelfBook: async () => {
-      if (failShelfRead) throw new Error('SQLITE_BUSY');
-      return undefined;
-    },
-    tocEntries: [],
-  });
-  const owner = new BookshelfOperationOwner(runtime as unknown as ReaderRuntimeOwner);
-  owner.observe(1, () => {});
-  owner.presentImport(1, () => true, () => true);
+test('R31: Core readback failure and partial multi-book batch both stay unknown instead of falsely confirming', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r31-partial-'));
+  try {
+    let failShelfRead = false;
+    const shelfBooks = new Map<string, Record<string, unknown>>();
+    const runtime = createMockImportRuntime({
+      filesDir: dir,
+      selections: [
+        { bookId: 'batch-book-1', fileName: 'b1.txt' },
+        { bookId: 'batch-book-2', fileName: 'b2.txt' },
+      ],
+      getShelfBook: (bookId) => {
+        if (failShelfRead) throw new Error('SQLITE_BUSY');
+        return shelfBooks.get(bookId);
+      },
+      listShelfBooks: () => Array.from(shelfBooks.values()),
+      tocForBook: () => [{ index: 0, title: 'Chapter 1', navigable: true }],
+    });
 
-  await owner.importFiles(defaultFilter, () => true);
-  assert.equal(owner.current().receipt?.receipt.confirmation, 'unknown');
-  assert.equal(owner.canMutate(), false);
+    const owner = new BookshelfOperationOwner(runtime as unknown as ReaderRuntimeOwner);
+    owner.observe(1, () => {});
+    owner.presentImport(1, () => true, () => true);
+    await owner.importFiles(defaultFilter, () => true);
+    assert.equal(owner.current().receipt?.receipt.confirmation, 'unknown');
 
-  failShelfRead = true;
-  const reconciled = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
-  assert.equal(reconciled?.receipt.confirmation, 'unknown');
-  assert.equal(reconciled?.facts.canRetry, true);
-  assert.equal(owner.canMutate(), false);
+    // Case A: readback error -> stays unknown.
+    failShelfRead = true;
+    const readbackErr = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
+    assert.equal(readbackErr?.receipt.confirmation, 'unknown');
+    assert.equal(readbackErr?.facts.canRetry, true);
+    assert.equal(owner.canMutate(), false);
+
+    // Case B: only 1 of 2 pending books is present -> partial batch must NOT falsely claim confirmed.
+    failShelfRead = false;
+    shelfBooks.set('batch-book-1', makeShelfBook('batch-book-1', 'Book 1'));
+    const partial = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
+    assert.equal(partial?.receipt.confirmation, 'unknown');
+    assert.equal(owner.canMutate(), false);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R31: cold restart recovers persisted local import intent from disk via recoverRemoval and settles cleanly', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r31-cold-'));
+  try {
+    const bookId = 'local-cold-recover-1';
+    const intentPath = join(dir, 'reader-bookshelf-local-import-intent-v1.json');
+    await writeFile(
+      intentPath,
+      JSON.stringify({ version: 1, targets: [{ bookId, existedBeforeImport: false }] }),
+      'utf8',
+    );
+    const savedBook = makeShelfBook(bookId, 'Recovered Cold Book');
+    const freshRuntime = createMockImportRuntime({
+      filesDir: dir,
+      getShelfBook: (id) => (id === bookId ? savedBook : undefined),
+      listShelfBooks: () => [savedBook],
+      tocForBook: (id) => (id === bookId ? [{ index: 0, title: 'Ch 1', navigable: true }] : []),
+    });
+
+    const freshOwner = new BookshelfOperationOwner(freshRuntime as unknown as ReaderRuntimeOwner);
+    freshOwner.observe(1, () => {});
+    await freshOwner.recoverRemoval(defaultFilter, () => true);
+
+    assert.equal(freshOwner.current().action, 'import');
+    assert.equal(freshOwner.current().receipt?.receipt.confirmation, 'confirmed');
+    assert.equal(freshOwner.canMutate(), true);
+    assert.equal(existsSync(intentPath), false);
+    const persisted = await readFile(intentPath, 'utf8').catch(() => undefined);
+    assert.equal(persisted, undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -12,8 +12,12 @@ import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import { type LocalImportBatch, LocalBookImportGateway } from './LocalBookImportGateway';
+import { type LocalImportBatch, LocalBookImportGateway, type PendingLocalImportTarget } from './LocalBookImportGateway';
 import type { LocalBookPreparation } from '../../../app/ReaderHostRegistry';
+import fileIo from '@ohos.file.fs';
+import type { BusinessError } from '@ohos.base';
+import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { type JsonObject, ReaderCoreRequestError } from '@reader/core-harmony';
 import {
   BookshelfManagementIntentStore,
@@ -541,7 +545,7 @@ export class BookshelfOperationOwner {
   private observer?: BookshelfOperationObserver;
   private readonly tasks = new Map<string, ReadableAdmissionTask>();
   private admissionGeneration = 0;
-  private pendingImportBookIds: string[] = [];
+  private pendingImportTargets: PendingLocalImportTarget[] = [];
   private readonly gateway: ReaderCoreGateway;
   private readonly owner: ReaderRuntimeOwner;
   private readonly ledger: BookshelfManagementIntentStore;
@@ -631,25 +635,40 @@ export class BookshelfOperationOwner {
     this.begin('import', filter);
     this.showImport(dropped === undefined ? 'pickerOpening' : 'importing', '');
     const gateway = new BookshelfFlowGateway(this.owner, filter), evidence = new ReaderWriteEvidence();
-    let selections: LocalBookPreparation[] = [];
+    let targets: PendingLocalImportTarget[] = [];
     try {
-      selections = dropped === undefined ?
+      const selections = dropped === undefined ?
         await gateway.localImport.selectLocalBookInputs((): boolean => current() && this.active((): boolean => this.importLease?.canOpenPicker() === true)) :
         await gateway.localImport.prepareDroppedBookInputs(dropped, current);
       if (!current()) { await gateway.localImport.releaseUnusedSelections(selections); return undefined; }
       if (selections.length === 0) { this.showImport('fileSelection'); return undefined; }
+      for (const selection of selections) {
+        if (selection.state === 'failed') continue;
+        let existedBeforeImport = false;
+        try { existedBeforeImport = await gateway.localImport.hasBookOnShelf(selection.input.bookId); }
+        catch (_) { existedBeforeImport = false; }
+        targets.push({ bookId: selection.input.bookId, existedBeforeImport });
+      }
+      this.pendingImportTargets = targets;
+      await this.savePendingImportTargets(targets);
       this.showImport('importing');
       const result = await gateway.importPreparedSelections(selections, (): void => evidence.dispatched(), dropped !== undefined);
       result.receipt.facts.generation = this.state.generation;
       this.state.receipt = result.receipt;
       if (result.receipt.receipt.confirmation === 'unknown') {
-        const matched = selections.filter((selection: LocalBookPreparation, index: number): boolean =>
-          selection.state !== 'failed' && result.batch.items[index]?.failure?.code === 'recoveryPending');
-        const pending = matched.length > 0 ? matched :
-          selections.filter((selection: LocalBookPreparation): boolean => selection.state !== 'failed');
-        this.pendingImportBookIds = pending.map((selection: LocalBookPreparation): string => selection.input.bookId);
+        const byBookId = new Map<string, PendingLocalImportTarget>(
+          targets.map((target: PendingLocalImportTarget): [string, PendingLocalImportTarget] => [target.bookId, target]),
+        );
+        const matched = selections
+          .filter((selection: LocalBookPreparation, index: number): boolean =>
+            selection.state !== 'failed' && result.batch.items[index]?.failure?.code === 'recoveryPending')
+          .map((selection: LocalBookPreparation): PendingLocalImportTarget =>
+            byBookId.get(selection.input.bookId) ?? { bookId: selection.input.bookId, existedBeforeImport: false });
+        this.pendingImportTargets = matched.length > 0 ? matched : targets;
+        await this.savePendingImportTargets(this.pendingImportTargets);
       } else {
-        this.pendingImportBookIds = [];
+        this.pendingImportTargets = [];
+        await this.clearPendingImportTargets();
       }
       if (current()) this.showImport(result.batch.state === 'cancelled' ? 'fileSelection' : 'result',
         result.receipt.refreshError ?? '', result.batch);
@@ -659,11 +678,13 @@ export class BookshelfOperationOwner {
       const message = !unknown && error instanceof LocalBookSelectionFailure ? error.message :
         unknown ? '导入结果待核对；已成功保存的书籍会保留' : '导入未完成，请重试；已成功保存的书籍会保留';
       if (unknown) {
-        this.pendingImportBookIds = selections
-          .filter((selection: LocalBookPreparation): boolean => selection.state !== 'failed')
-          .map((selection: LocalBookPreparation): string => selection.input.bookId);
+        this.pendingImportTargets = targets;
+        await this.savePendingImportTargets(targets);
         this.state.receipt = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle',
           generation: this.state.generation, canRetry: true, message });
+      } else {
+        this.pendingImportTargets = [];
+        await this.clearPendingImportTargets();
       }
       if (current()) this.showImport('fileSelection', message);
       return undefined;
@@ -703,6 +724,7 @@ export class BookshelfOperationOwner {
     try {
       const flow = new BookshelfFlowGateway(this.owner, filter);
       let original = s.receipt;
+      let recoveredColdImport = false;
       if (cold || continuation !== undefined || s.action === 'remove') {
         let exact: BookshelfManagementMutationState;
         try { exact = await flow.recoverRemoval(current, continuation); }
@@ -716,27 +738,44 @@ export class BookshelfOperationOwner {
           if (cold && s.action === 'import' && s.receipt?.receipt.confirmation === 'unknown') return undefined;
           original = projectPersistedReceipt({ confirmation: exact.confirmation, readback: 'idle', value: s.receipt?.value,
             generation, canRetry: exact.blocked || exact.confirmation === 'unknown', message: exact.message || undefined });
-        } else if (cold) return undefined;
+        } else if (cold) {
+          const persistedImport = await this.loadPersistedPendingImportTargets();
+          if (!current() || persistedImport.length === 0) return undefined;
+          this.pendingImportTargets = persistedImport;
+          recoveredColdImport = true;
+          original = projectPersistedReceipt({ confirmation: 'unknown', readback: 'idle', value: s.receipt?.value,
+            generation, canRetry: true, message: '导入结果待核对；已成功保存的书籍会保留' });
+        }
       }
       if (original === undefined) return undefined;
-      if (!cold && s.action === 'import' && original.receipt.confirmation === 'unknown' && this.pendingImportBookIds.length > 0) {
-        const settled = await flow.localImport.reconcilePendingImport(this.pendingImportBookIds, current);
-        if (!current()) return undefined;
-        if (settled !== 'unknown') {
-          this.pendingImportBookIds = [];
-          original = projectPersistedReceipt({
-            confirmation: settled,
-            readback: 'idle',
-            value: s.receipt?.value,
-            generation,
-            canRetry: false,
-            message: settled === 'confirmed' ? undefined : '上次导入未写入书架，可重新导入',
-          });
+      if ((recoveredColdImport || (!cold && s.action === 'import')) && original.receipt.confirmation === 'unknown') {
+        if (this.pendingImportTargets.length === 0) {
+          this.pendingImportTargets = await this.loadPersistedPendingImportTargets();
+          if (!current()) return undefined;
+        }
+        if (this.pendingImportTargets.length > 0) {
+          const settled = await flow.localImport.reconcilePendingImport(this.pendingImportTargets, current);
+          if (!current()) return undefined;
+          if (settled !== 'unknown') {
+            this.pendingImportTargets = [];
+            await this.clearPendingImportTargets();
+            original = projectPersistedReceipt({
+              confirmation: settled,
+              readback: 'idle',
+              value: s.receipt?.value,
+              generation,
+              canRetry: false,
+              message: settled === 'confirmed' ? undefined : '上次导入未写入书架，可重新导入',
+            });
+          }
         }
       }
       const read = await flow.reconcile(original, generation, current);
       if (!current()) return undefined;
-      if (cold && (s.action !== 'remove' || s.receipt === undefined)) {
+      if (recoveredColdImport) {
+        s.action = 'import';
+        s.generation = ++nextOperationGeneration;
+      } else if (cold && (s.action !== 'remove' || s.receipt === undefined)) {
         s.action = 'remove';
         s.generation = ++nextOperationGeneration;
       }
@@ -748,9 +787,70 @@ export class BookshelfOperationOwner {
     } finally { s.reconcileBusy = false; this.publish(); this.resumeRecovery(); }
   }
 
+  private pendingImportDirectory(): string | undefined {
+    const context = (this.owner as { getUIAbilityContext?: () => { filesDir?: string } | undefined }).getUIAbilityContext?.();
+    if (typeof context?.filesDir !== 'string' || context.filesDir.length === 0) return undefined;
+    return readerHostFilesDirectory(context.filesDir);
+  }
+  private pendingImportIntentPath(): string | undefined {
+    const dir = this.pendingImportDirectory();
+    return dir === undefined ? undefined : `${dir}/reader-bookshelf-local-import-intent-v1.json`;
+  }
+  private async loadPersistedPendingImportTargets(): Promise<PendingLocalImportTarget[]> {
+    const path = this.pendingImportIntentPath();
+    if (path === undefined) return [];
+    let raw: string;
+    try { raw = await fileIo.readText(path); }
+    catch (error) {
+      if ((error as BusinessError).code === 13900002) return [];
+      hilog.warn(0x5244, 'Reader', 'Local import intent read failed: %{private}s', errorMessageOf(error));
+      return [];
+    }
+    if (raw.trim().length === 0) return [];
+    try {
+      const parsed = JSON.parse(raw) as { version?: unknown; targets?: unknown };
+      if (parsed?.version !== 1 || !Array.isArray(parsed.targets)) return [];
+      const valid: PendingLocalImportTarget[] = [];
+      for (const item of parsed.targets) {
+        if (typeof item === 'object' && item !== null &&
+          typeof (item as { bookId?: unknown }).bookId === 'string' &&
+          typeof (item as { existedBeforeImport?: unknown }).existedBeforeImport === 'boolean') {
+          valid.push({
+            bookId: (item as PendingLocalImportTarget).bookId,
+            existedBeforeImport: (item as PendingLocalImportTarget).existedBeforeImport,
+          });
+        }
+      }
+      return valid;
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'Local import intent parse failed: %{private}s', errorMessageOf(error));
+      return [];
+    }
+  }
+  private async savePendingImportTargets(targets: PendingLocalImportTarget[]): Promise<void> {
+    const dir = this.pendingImportDirectory();
+    const path = this.pendingImportIntentPath();
+    if (dir === undefined || path === undefined || targets.length === 0) return;
+    try {
+      await replaceReaderAtomicSnapshot(path, dir, JSON.stringify({ version: 1, targets }));
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'Local import intent save failed: %{private}s', errorMessageOf(error));
+    }
+  }
+  private async clearPendingImportTargets(): Promise<void> {
+    const path = this.pendingImportIntentPath();
+    if (path === undefined) return;
+    try { await fileIo.unlink(path); }
+    catch (error) {
+      if ((error as BusinessError).code !== 13900002) {
+        hilog.warn(0x5244, 'Reader', 'Local import intent unlink failed: %{private}s', errorMessageOf(error));
+      }
+    }
+  }
+
   private begin(action: 'import' | 'remove', filter: BookshelfFilter): void {
     this.state.generation = ++nextOperationGeneration;
-    this.pendingImportBookIds = [];
+    this.pendingImportTargets = [];
     this.state.action = action;
     this.state.filter = filter;
     this.state.busy = true;

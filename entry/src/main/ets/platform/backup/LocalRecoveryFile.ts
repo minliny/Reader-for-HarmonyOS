@@ -225,20 +225,33 @@ async function unlinkQuietly(path: string): Promise<void> {
   }
 }
 
+async function withCheckedRegularRecoverySource<T>(path: string, minSize: number,
+  work: (source: fileIo.File, size: number) => Promise<T>): Promise<T> {
+  const lstat = (fileIo as unknown as { lstat?: (p: string) => Promise<{ isSymbolicLink?: () => boolean }> }).lstat;
+  if (typeof lstat === 'function') {
+    const linkInfo = await lstat(path);
+    if (typeof linkInfo.isSymbolicLink === 'function' && linkInfo.isSymbolicLink()) {
+      throw new LocalRecoveryFileError('rejected');
+    }
+  }
+  return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<T> => {
+    const info = await fileIo.stat(source.fd);
+    if (typeof info.isFile === 'function' && !info.isFile()) {
+      throw new LocalRecoveryFileError('rejected');
+    }
+    const size = info.size;
+    if (!Number.isSafeInteger(size) || size <= minSize || size > LOCAL_RECOVERY_MAX_BYTES) {
+      throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
+    }
+    return work(source, size);
+  });
+}
+
 export async function openRecoveryFile(path: string, plaintext: string, passphrase: string,
   current: () => boolean): Promise<void> {
   if (passphrase.length === 0) throw new LocalRecoveryFileError('rejected');
   const headerBytes = MAGIC.length + SALT_BYTES + IV_BYTES;
-  let size: number;
-  try {
-    size = (await fileIo.stat(path)).size;
-  } catch (error) {
-    throw error as Error;
-  }
-  if (size <= headerBytes + TAG_BYTES || size > LOCAL_RECOVERY_MAX_BYTES) {
-    throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
-  }
-  await recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<void> => {
+  await withCheckedRegularRecoverySource(path, headerBytes + TAG_BYTES, async (source, size): Promise<void> => {
     const header = await recoveryRead(source.fd, headerBytes);
     if (classifyRecoveryFileHeaderBytes(header) !== 'encrypted') throw new LocalRecoveryFileError('rejected');
     await fileIo.lseek(source.fd, -TAG_BYTES, fileIo.WhenceType.SEEK_END);
@@ -300,16 +313,7 @@ export async function sealPlainRecoveryFile(path: string,
 export async function openPlainRecoveryFile(path: string, plaintext: string,
   current: () => boolean): Promise<void> {
   const headerBytes = PLAIN_MAGIC.length;
-  let size: number;
-  try {
-    size = (await fileIo.stat(path)).size;
-  } catch (error) {
-    throw error as Error;
-  }
-  if (!Number.isSafeInteger(size) || size <= headerBytes + PLAIN_DIGEST_BYTES || size > LOCAL_RECOVERY_MAX_BYTES) {
-    throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
-  }
-  await recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<void> => {
+  await withCheckedRegularRecoverySource(path, headerBytes + PLAIN_DIGEST_BYTES, async (source, size): Promise<void> => {
     const header = await recoveryRead(source.fd, headerBytes);
     if (classifyRecoveryFileHeaderBytes(header) !== 'plain') throw new LocalRecoveryFileError('rejected');
     await fileIo.lseek(source.fd, -PLAIN_DIGEST_BYTES, fileIo.WhenceType.SEEK_END);

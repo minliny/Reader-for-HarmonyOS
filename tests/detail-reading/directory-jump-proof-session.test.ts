@@ -25,12 +25,12 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '../../../app/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator { static metrics() { return { width: 400, height: 800 }; } }',
-    '../application/ReaderReadingImageResources': 'export class ReaderReadingImageResources {} export function sameReadingImageChapter() { return false; }',
+    '../application/ReaderReadingImageResources': 'export class ReaderReadingImageResources { indexChapter() {} close() {} } export function sameReadingImageChapter() { return false; }',
     '../application/ReadingPageTurnCoordinator': 'export class ReadingPageTurnCoordinator {}',
     './ReaderPageTurnStage': 'export class ReaderPageTurnRenderPage {}',
     './ReaderPageTurnSurface': 'export {}',
-    './ReaderNativeParagraph': 'export class ReaderNativeParagraphResources {}',
-    './ReaderPhysicalPaginationOwner': 'export class ReaderPhysicalPaginationOwner {}',
+    './ReaderNativeParagraph': 'export class ReaderNativeParagraphResources { retain() {} close() {} }',
+    './ReaderPhysicalPaginationOwner': 'export class ReaderPhysicalPaginationOwner { reset() {} }',
     './ReaderReadingMeasurementNative': 'export class ReaderReadingMeasurementNative {}',
     './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback {}',
     '@kit.ArkUI': 'export class FrameCallback {}',
@@ -79,11 +79,21 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
       bookId: () => 'book-1',
       sourceId: () => 'src-1',
       chapterSelectionToken: () => 77,
+      isReaderIdentityCurrent: () => true,
     },
     renderState: {
-      published: { mounted: true, lifecycleGeneration: 3 },
+      published: { mounted: true, lifecycleGeneration: 3, continuousRenderContent: false },
+      pageTurn: {
+        pageTurnSettlementActive: false,
+        visibleFragments: [],
+        pageTurnRenderRevision: 0,
+        promotePageTurnSlot: () => {},
+      },
       chrome: {
         appearanceSnapshot: { fontSize: 18, lineHeightMultiplier: 1.5 },
+        readerSettingsSnapshot: { navigationMode: 'simulation' },
+        chapterTitle: '',
+        showChapterTitle: true,
       },
     },
     shared: {
@@ -127,8 +137,13 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
       pageChromeAndContinuous: {
         observeRetainedChapterCommit: () => {},
         finishRetainedChapterPresentation: () => {},
+        updatePageChrome: () => {},
+      },
+      playbackAndControl: {
+        syncAfterPagePublished: () => {},
       },
       pageTurn: {
+        usesNoAnimationPageTurnRuntime: () => false,
         schedulePreparation: () => {},
         drain: () => {},
         scheduleBookTurnTextures: () => {},
@@ -137,32 +152,11 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
   };
 
   const pagination = new ReaderPaginationController(ctx as never);
-  (pagination as unknown as {
-    publishPageRenderState: () => void;
-    buildFirstPagePlan: (first: unknown, sig: string) => {
-      kind: string;
-      persist: (admitted: () => boolean) => Promise<LocalReadingProgress>;
-      present: (p: LocalReadingProgress) => void;
-    };
-  }).publishPageRenderState = () => {};
-  const first = {
-    page: { startScalar: 0, endScalar: 10 },
-    chapter: admittedChapter,
-    progress: 0,
-    selectionToken: 77,
-    lifecycleToken: 3,
-  };
-  const plan = (pagination as unknown as {
-    buildFirstPagePlan: (first: unknown, sig: string) => {
-      kind: string;
-      persist: (admitted: () => boolean) => Promise<LocalReadingProgress>;
-      present: (p: LocalReadingProgress) => void;
-    };
-  }).buildFirstPagePlan(first, 'sig-1');
-  assert.equal(plan.kind, 'durable');
-  const committed = await plan.persist(() => true);
+  const page = { startScalar: 0, endScalar: 10, fragments: [] };
+  pagination.publishPageRenderState(page as never, admittedChapter, 77);
+  await pagination.completeFirstPage(page as never, pagination.measurementGeneration(), 77, 3);
+
   assert.equal(persistedAnchors.length, 1);
   assert.equal(persistedAnchors[0].directoryTargetProof, proof);
-  plan.present(committed);
   assert.equal(jumpProof.forProgress(admittedChapter, 77), undefined);
 });

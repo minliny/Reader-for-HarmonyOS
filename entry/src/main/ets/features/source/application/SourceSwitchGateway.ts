@@ -299,15 +299,10 @@ export class SourceSwitchGateway {
         } while (cursor !== undefined);
         return records;
       } catch (error) {
-        const failure = error as Record<string, unknown>;
-        const eventError = (failure['event'] as Record<string, unknown> | undefined)?.['error'] as
-          Record<string, unknown> | undefined;
-        const details = (
-          error instanceof ReaderCoreRequestError
-            ? error.event.error.details
-            : (eventError?.['details'] ?? failure['details'])
-        ) as Record<string, unknown> | undefined;
-        if (attempt === 0 && details?.['reason'] === 'CURSOR_STALE' && isCurrent?.() !== false) continue;
+        const reason = error instanceof ReaderCoreRequestError
+          ? ((error as { reason?: string }).reason ?? (error.event.error.details?.['reason'] as string | undefined))
+          : undefined;
+        if (attempt === 0 && reason === 'CURSOR_STALE' && isCurrent?.() !== false) continue;
         throw error;
       }
     }

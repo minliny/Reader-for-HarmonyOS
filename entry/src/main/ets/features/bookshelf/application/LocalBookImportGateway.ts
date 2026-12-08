@@ -14,6 +14,7 @@ import { LocalReadingFlowGateway } from '../../reading/application/ReadingSessio
 import { isLocalBookPositionMigrationRequiredError } from '../../../common/reading/RemoteContentAdmission';
 import { uniformTypeDescriptor, type unifiedDataChannel, type uniformDataStruct } from '@kit.ArkData';
 export type { LocalImportBatch, LocalImportItem };
+export interface PendingLocalImportTarget { bookId: string; existedBeforeImport: boolean; }
 
 const DOMAIN = 0x5244;
 
@@ -152,41 +153,64 @@ export class LocalBookImportGateway {
     }
   }
 
-  async reconcilePendingImport(bookIds: string[], current?: () => boolean): Promise<'confirmed' | 'undispatched' | 'unknown'> {
-    const unique = Array.from(new Set(bookIds.map((id: string): string => id.trim()).filter((id: string): boolean => id.length > 0)));
-    if (unique.length === 0) return 'unknown';
-    let confirmedCount = 0;
-    for (const bookId of unique) {
-      if (current !== undefined && !current()) return 'unknown';
-      let existing: Awaited<ReturnType<ReaderCoreGateway['loadShelfBook']>>;
-      try {
-        existing = await this.bookshelf.loadShelfBook('local', bookId);
-      } catch (error) {
-        hilog.warn(DOMAIN, 'Reader', 'Pending import shelf check failed: %{private}s', errorMessageOf(error));
-        return 'unknown';
-      }
-      if (existing === undefined) continue;
-      if (existing.localOriginalMissing === true) return 'unknown';
-      try {
-        const toc = await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(bookId);
-        if (toc.entries.length === 0) return 'unknown';
-        confirmedCount += 1;
-      } catch (error) {
-        hilog.warn(DOMAIN, 'Reader', 'Pending import TOC check failed: %{private}s', errorMessageOf(error));
-        return 'unknown';
+  async hasBookOnShelf(bookId: string): Promise<boolean> {
+    return (await this.bookshelf.loadShelfBook('local', bookId)) !== undefined;
+  }
+
+  async reconcilePendingImport(targets: PendingLocalImportTarget[],
+    current?: () => boolean): Promise<'confirmed' | 'undispatched' | 'unknown'> {
+    const byId = new Map<string, PendingLocalImportTarget>();
+    for (const target of targets) {
+      const bookId = target.bookId.trim();
+      if (bookId.length > 0 && !byId.has(bookId)) {
+        byId.set(bookId, { bookId, existedBeforeImport: target.existedBeforeImport });
       }
     }
-    return confirmedCount > 0 ? 'confirmed' : 'undispatched';
+    if (byId.size === 0) return 'unknown';
+    let confirmedCount = 0;
+    let absentCount = 0;
+    for (const target of byId.values()) {
+      if (current !== undefined && !current()) return 'unknown';
+      const status = await this.inspectLocalBookReadability(target.bookId);
+      if (status === 'io_error' || status === 'unreadable') return 'unknown';
+      if (status === 'readable') {
+        if (target.existedBeforeImport) return 'unknown';
+        confirmedCount += 1;
+      } else {
+        absentCount += 1;
+      }
+    }
+    if (confirmedCount === byId.size) return 'confirmed';
+    if (absentCount === byId.size) return 'undispatched';
+    return 'unknown';
+  }
+
+  private async hasReadableToc(bookId: string): Promise<'readable' | 'empty' | 'error'> {
+    try {
+      return (await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(bookId)).entries.length > 0 ? 'readable' : 'empty';
+    } catch (error) {
+      hilog.warn(DOMAIN, 'Reader', 'Readable original TOC check failed: %{private}s', errorMessageOf(error));
+      return 'error';
+    }
+  }
+
+  private async inspectLocalBookReadability(bookId: string): Promise<'readable' | 'absent' | 'unreadable' | 'io_error'> {
+    let existing: Awaited<ReturnType<ReaderCoreGateway['loadShelfBook']>>;
+    try {
+      existing = await this.bookshelf.loadShelfBook('local', bookId);
+    } catch (error) {
+      hilog.warn(DOMAIN, 'Reader', 'Pending import shelf check failed: %{private}s', errorMessageOf(error));
+      return 'io_error';
+    }
+    if (existing === undefined) return 'absent';
+    if (existing.localOriginalMissing === true) return 'unreadable';
+    return (await this.hasReadableToc(bookId)) === 'readable' ? 'readable' : 'unreadable';
   }
 
   private async readableOriginal(bookId: string): Promise<boolean> {
     const existing = await this.bookshelf.loadShelfBook('local', bookId);
     if (existing === undefined || existing.localOriginalMissing === true) return false;
-    try { return (await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(bookId)).entries.length > 0; }
-    catch (error) {
-      hilog.warn(DOMAIN, 'Reader', 'Readable original TOC check failed: %{private}s', errorMessageOf(error));
-      return false;
-    }
+    return (await this.hasReadableToc(bookId)) === 'readable';
   }
   private async finalizeCommittedImport(rollbackToken: JsonObject): Promise<boolean> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
