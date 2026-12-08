@@ -10,6 +10,22 @@
 namespace reader::bookturn {
 namespace {
 
+constexpr GLenum kGlContextLost = 0x0507;
+
+bool DrainGlErrors(int maxIterations = 16)
+{
+    for (int i = 0; i < maxIterations; ++i) {
+        const GLenum error = glGetError();
+        if (error == GL_NO_ERROR) {
+            return true;
+        }
+        if (error == kGlContextLost) {
+            return false;
+        }
+    }
+    return glGetError() == GL_NO_ERROR;
+}
+
 constexpr char kBottomVertexShader[] = R"glsl(#version 300 es
 precision highp float;
 layout(location = 0) in vec2 aPosition;
@@ -446,7 +462,9 @@ bool BookTurnRenderer::Upload(TexturePayload&& payload)
     if (context_ == EGL_NO_CONTEXT || !CompactRgb8(payload)) {
         return false;
     }
-    while (glGetError() != GL_NO_ERROR) {}
+    if (!DrainGlErrors()) {
+        return false;
+    }
     TextureState& staging = Slot(TextureSlot::STAGING);
     glBindTexture(GL_TEXTURE_2D, staging.handle);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -566,7 +584,7 @@ bool BookTurnRenderer::ClearSurface()
     sheetVisible_ = true;
     terminalSlot_ = TextureSlot::CURRENT;
     if (context_ == EGL_NO_CONTEXT) return false;
-    while (glGetError() != GL_NO_ERROR) {}
+    if (!DrainGlErrors()) return false;
     glDisable(GL_DEPTH_TEST);
     glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);

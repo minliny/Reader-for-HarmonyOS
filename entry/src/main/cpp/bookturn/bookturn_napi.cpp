@@ -692,12 +692,6 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
     auto& host = g_hosts[id];
     const bool createdHost = (host == nullptr);
     if (createdHost) host = std::make_shared<BookTurnHost>();
-    if (createdHost) {
-        const auto earlySurface = g_surfaces.find(id);
-        if (earlySurface != g_surfaces.end()) {
-            host->AttachSurface(earlySurface->second.retainedWindow, earlySurface->second.width, earlySurface->second.height);
-        }
-    }
     const auto previous = g_callbacks.find(id);
     if (previous != g_callbacks.end()) previous->second->active.store(false, std::memory_order_release);
     g_callbacks[id] = bridge;
@@ -709,6 +703,12 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
             payload.release();
         }
     });
+    if (createdHost) {
+        const auto earlySurface = g_surfaces.find(id);
+        if (earlySurface != g_surfaces.end()) {
+            host->AttachSurface(earlySurface->second.retainedWindow, earlySurface->second.width, earlySurface->second.height);
+        }
+    }
     return Boolean(env, true);
 }
 

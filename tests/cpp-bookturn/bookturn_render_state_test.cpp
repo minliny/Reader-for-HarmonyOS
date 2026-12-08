@@ -356,6 +356,18 @@ int main()
 
     AssertRendererLifecycleReset();
 
+    {
+        // Bounded GL error drain: persistent GL_CONTEXT_LOST (0x0507) must
+        // fail cleanly instead of spinning indefinitely in Upload / ClearSurface.
+        BookTurnRenderer lostRenderer;
+        Check("lost renderer initializes", lostRenderer.Initialize((void*)0x5, 390, 780));
+        glmock::SetGlError(0x0507);
+        Check("upload fails bounded on GL_CONTEXT_LOST", !lostRenderer.Upload(MakePayload(TextureSlot::NEXT, "lost-ctx")));
+        Check("clearSurface fails bounded on GL_CONTEXT_LOST", !lostRenderer.ClearSurface());
+        glmock::SetGlError(0);
+        lostRenderer.Shutdown();
+    }
+
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

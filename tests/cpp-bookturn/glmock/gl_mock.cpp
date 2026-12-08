@@ -19,6 +19,13 @@ bool g_blendEnabled = false;
 bool g_depthMaskOn = true;
 std::function<void()> g_textureUploadHook;
 int g_swapFailureCount = 0;
+GLenum g_glError = GL_NO_ERROR;
+
+void SetGlError(unsigned int error)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_glError = static_cast<GLenum>(error);
+}
 
 void SetSwapFailureCount(int count)
 {
@@ -47,6 +54,7 @@ void Reset()
     g_blendEnabled = false;
     g_depthMaskOn = true;
     g_swapFailureCount = 0;
+    g_glError = GL_NO_ERROR;
 }
 
 std::vector<Entry> Log()
@@ -325,7 +333,8 @@ void glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum,
 
 GLenum glGetError()
 {
-    return GL_NO_ERROR;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_glError;
 }
 
 void glDrawArrays(GLenum mode, GLint first, GLsizei count)
