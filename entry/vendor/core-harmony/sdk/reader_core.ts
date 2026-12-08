@@ -110,7 +110,7 @@ export type SourceGroupedImportData = { version: 1; revision: number; importedCo
 
 export type ReaderCoreStorageMigration = { sourceSchemaVersion: number; targetSchemaVersion: number };
 export type ReaderCoreRuntimeConfig = JsonObject & {
-  dataDirectory?: string; cacheDirectory?: string; storageMigration?: ReaderCoreStorageMigration;
+  dataDirectory?: string; cacheDirectory?: string; freshStorageFormat?: "library47" | "library48"; storageMigration?: ReaderCoreStorageMigration;
 };
 
 /** Core-owned local recovery only. No path, nonce or remote URL is accepted. */
@@ -119,8 +119,8 @@ export type RuntimeStorageBackupCreateData = {
   backupId: string;
   sha256: string;
   bytes: number;
-  format: "library47";
-  schemaUserVersion: 47;
+  format: "library47" | "library48";
+  schemaUserVersion: 47 | 48;
 };
 export type RuntimeStorageBackupRestoreParams = {
   backupId: string;
@@ -130,8 +130,8 @@ export type RuntimeStorageBackupRestoreData = {
   restored: boolean;
   backupId: string;
   sha256: string;
-  format: "library47";
-  schemaUserVersion: 47;
+  format: "library47" | "library48";
+  schemaUserVersion: 47 | 48;
   revokedResourceGrants: number;
   resourceEvidenceRequiringValidation: number;
 };
@@ -153,7 +153,7 @@ export type CoreStorageCapabilities = {
 };
 /** Missing matrix is an old declaration, not permission for new operations. */
 export type CoreStorageFormatInfo = {
-  format: "legacy" | "library47";
+  format: "legacy" | "library47" | "library48";
   /** Equals logicalExport && logicalRestore && legacyHostImport when matrix is present. */
   portableSnapshotSupported: boolean;
   capabilities?: CoreStorageCapabilities;
@@ -1428,6 +1428,12 @@ export class ReaderCoreRequestError extends Error {
 
   get transactionPendingDetails(): ReaderCoreTransactionPendingDetails | undefined {
     return readTransactionPendingDetails(this.event.error);
+  }
+
+  get reason(): string | undefined {
+    const details = this.event.error.details;
+    const reason = details?.["reason"] ?? details?.["storageReason"];
+    return typeof reason === "string" && reason.length > 0 ? reason : undefined;
   }
 }
 
