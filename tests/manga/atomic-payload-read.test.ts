@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, truncate, writeFile, readdir, link } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const harmonyPorts = new Map<string, string>([
-  ['@ohos.app.ability.common', 'export default {};'],
   ['@ohos.file.fs', `
     import { access, mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
     const filesByFd = new Map();
@@ -36,7 +35,6 @@ const harmonyPorts = new Map<string, string>([
       async close(handle) { filesByFd.delete(handle.fd); await handle.close(); },
       AtomicFile: class { readFully() { throw Error('SYNCHRONOUS_ATOMIC_READ'); } } };
   `],
-  ['@ohos.file.statvfs', 'export default {};'],
   ['@ohos.security.cryptoFramework', `
     import { createHash } from 'node:crypto';
     export default { createMd: () => {
@@ -53,13 +51,7 @@ const harmonyPorts = new Map<string, string>([
       } } };
   `],
 ]);
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const port = harmonyPorts.get(specifier);
-    return port === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-  },
-});
+const hooks = registerStrictHarmonyHooks({ specifiers: harmonyPorts });
 const { ReadingImageDiskCache, bindMangaAtomicPayloadReader } =
   await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
 hooks.deregister();

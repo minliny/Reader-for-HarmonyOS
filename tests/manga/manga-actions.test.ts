@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { registerRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderRuntimePort.ts';
 import { MangaDownloadActionsGateway } from '../../entry/src/main/ets/features/manga/application/MangaDownloadActionsGateway.ts';
 import type { MangaDownloadSnapshot } from '../../entry/src/main/ets/common/MangaDownloadContracts.ts';
+import {
+  STRICT_CORE_HARMONY_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const sourceId = 'source', bookId = 'book';
 const chapter = { sourceId, bookId, chapterId: 'chapter-2' };
@@ -49,12 +52,10 @@ const fsModule = `export default {
   },
   AtomicFile: class { constructor() { throw new Error('an unsupported receipt must leave original bytes untouched'); } }
 };`;
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const module = specifier === '@ohos.file.fs' ? fsModule : specifier === '@ohos.util' ? 'export default {};' :
-      specifier === '@reader/core-harmony' ? 'export class ReaderCoreRequestError extends Error {}; export const isReaderCoreTransactionPendingError = () => false;' :
-      undefined;
-    return module === undefined ? nextResolve(specifier, context) : { url: `data:text/javascript,${encodeURIComponent(module)}`, shortCircuit: true };
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.file.fs': fsModule,
+    '@reader/core-harmony': STRICT_CORE_HARMONY_STUB,
   },
 });
 const { MangaSwitchOperations } = await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');

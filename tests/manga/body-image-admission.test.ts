@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 type SourceFixture = { width: number; height: number; frames: number; sizeReady: Promise<void> };
 const platform = globalThis as typeof globalThis & {
@@ -36,7 +36,6 @@ const imageModule = `
 const portModules = new Map<string, string>([
   ['@kit.ImageKit', imageModule],
   ['@kit.PerformanceAnalysisKit', 'export const hilog = {};'],
-  ['@ohos.hilog', 'export default {};'],
   ['@ohos.util', `export default { LRUCache: class extends Map { constructor() { super(); } put(key, value) { this.set(key, value); } },
     TextEncoder: class { encodeInto(text) { return new globalThis.TextEncoder().encode(text); } },
     TextDecoder: { create: () => ({ decodeToString: value => new globalThis.TextDecoder().decode(value) }) } };`],
@@ -46,25 +45,13 @@ const portModules = new Map<string, string>([
       stat: async path => { try { return await fs.stat(path); } catch (error) { if (error.code === 'ENOENT') error.message = 'ENOENT'; throw error; } },
       open: async path => { const fd = await fs.open(path, 'w'); return { fd }; }, write: async (fd, bytes) => (await fd.write(new Uint8Array(bytes))).bytesWritten,
       fsync: fd => fd.sync(), close: file => file.fd.close() };`],
-  ['@ohos.file.statvfs', 'export default {};'],
   ['@ohos.security.cryptoFramework', `import { createHash } from 'node:crypto';
     export default { createMd: () => { const hash = createHash('sha256'); return { update: ({ data }) => hash.update(data),
       digest: () => ({ data: hash.digest() }) }; } };`],
-  ['@ohos.net.http', 'export default {};'],
   ['@kit.RemoteCommunicationKit', 'export const rcp = {};'],
-  ['@ohos.net.connection', 'export default {};'],
-  ['@ohos.url', 'export default {};'],
-  ['@ohos.security.asset', 'export default {};'],
-  ['@ohos.xml', 'export default {};'],
   ['@reader/core-harmony', 'export function encodeSharedText() { throw Error("decode validation has no Core or transport call"); }'],
 ]);
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const port = portModules.get(specifier);
-    return port === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-  },
-});
+const hooks = registerStrictHarmonyHooks({ specifiers: portModules });
 const { ReadingBodyImageHost, ReadingImagePresentationPolicyError } =
   await import('../../entry/src/main/ets/platform/reading-resources/ReadingBodyImageHost.ts');
 const { bindMangaAtomicPayloadReader } =

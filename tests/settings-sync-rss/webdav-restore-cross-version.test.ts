@@ -1,116 +1,74 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const prefData = new Map<string, string | number | boolean>();
 const fsFiles = new Map<string, string>();
 let currentOwnerRef: object | undefined;
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.endsWith('/ReaderAtomicSnapshotFile') || specifier.endsWith('/ReaderAtomicSnapshotFile.ts')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(
-          'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__wvFs?.set(path, content); }',
-        )}`,
-        shortCircuit: true,
-      };
-    }
-    if (specifier.endsWith('/ReaderRuntimeOwner') || specifier.endsWith('/ReaderRuntimeOwner.ts')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(
-          'export class ReaderRuntimeOwner { static current() { return globalThis.__wvOwner; } static isCurrent(c) { return c === globalThis.__wvOwner; } }',
-        )}`,
-        shortCircuit: true,
-      };
-    }
-    if (specifier.endsWith('/ReaderThemeHost') || specifier.endsWith('/ReaderThemeHost.ts')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(
-          `export class ReaderThemeHost {
-            static async durableBackup() { return { appMode: 'day', reader: { id: 'day', scheme: 'day' }, defaultDayReaderId: 'day', defaultNightReaderId: 'night' }; }
-            static observedSystemScheme() { return 'day'; }
-            static async restore(v) { globalThis.__wvThemes.push(v.appMode); return ''; }
-          }`,
-        )}`,
-        shortCircuit: true,
-      };
-    }
-    if (specifier.endsWith('/ReaderThemeSelection') || specifier.endsWith('/ReaderThemeSelection.ts')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(
-          'export function migrateLegacyReaderThemeSelection(v) { return v; } export function restoreReaderThemeSelection(v) { return v; }',
-        )}`,
-        shortCircuit: true,
-      };
-    }
-    if (specifier.endsWith('/HttpExecuteHost') || specifier.endsWith('/HttpExecuteHost.ts')) {
-      return { url: 'data:text/javascript,export class HttpExecuteHost {}', shortCircuit: true };
-    }
-    if (specifier.endsWith('/HttpExecuteCodec') || specifier.endsWith('/HttpExecuteCodec.ts')) {
-      return { url: 'data:text/javascript,export function buildResponse() { return {}; }', shortCircuit: true };
-    }
-    if (specifier.endsWith('/LocalRecoveryGateway') || specifier.endsWith('/LocalRecoveryGateway.ts')) {
-      return { url: 'data:text/javascript,export class LocalRecoveryGateway {} export class LocalRecoveryClient extends LocalRecoveryGateway {}', shortCircuit: true };
-    }
-    if (specifier.endsWith('/SyncLibraryBackupCoordinator') || specifier.endsWith('/SyncLibraryBackupCoordinator.ts')) {
-      return {
-        url: 'data:text/javascript,export class SyncLibraryBackupCoordinator { constructor() {} }',
-        shortCircuit: true,
-      };
-    }
-    const stubMap = new Map<string, string>([
-      ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
-      ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
-      ['@ohos.app.ability.common', 'export default {};'],
-      ['@ohos.url', 'export default { URL };'],
-      ['@reader/core-harmony', 'export {};'],
-      ['@ohos.file.fs', `
-        export default {
-          async readText(path) {
-            const store = globalThis.__wvFs;
-            if (!store || !store.has(path)) { const err = new Error('ENOENT'); err.code = 13900002; throw err; }
-            return store.get(path);
-          },
-          async rename(from, to) {
-            const store = globalThis.__wvFs;
-            if (store && store.has(from)) { const v = store.get(from); store.delete(from); store.set(to, v); }
-          },
-        };
-      `],
-      ['@ohos.data.preferences', `
-        const makeStore = () => ({
-          async has(k) { return globalThis.__wvPrefs.has(k); },
-          async get(k, d) { return globalThis.__wvPrefs.has(k) ? globalThis.__wvPrefs.get(k) : d; },
-          async put(k, v) { globalThis.__wvPrefs.set(k, v); },
-          async delete(k) { globalThis.__wvPrefs.delete(k); },
-          async flush() {},
-        });
-        export default { async getPreferences() { return makeStore(); }, async removePreferencesFromCache() {} };
-      `],
-      ['@ohos.security.asset', `
-        export default {
-          Tag: { ALIAS: 1, SECRET: 2, ACCESSIBILITY: 3, CONFLICT_RESOLUTION: 4, RETURN_TYPE: 5 },
-          Accessibility: { DEVICE_POWERED_ON: 0 }, ConflictResolution: { THROW_ERROR: 0 }, ReturnType: { ALL: 0 },
-          ErrorCode: { NOT_FOUND: 24000002, DUPLICATED: 24000003 },
-          async query() { const err = new Error('NOT_FOUND'); err.code = 24000002; throw err; },
-          async add() {}, async remove() { const err = new Error('NOT_FOUND'); err.code = 24000002; throw err; },
-        };
-      `],
-      ['@ohos.security.cryptoFramework', 'export default { createMd() { return { async update() {}, async digest() { return { data: new Uint8Array(32) }; } }; } };'],
-      ['@ohos.util', `
-        export default {
-          TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-          TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-        };
-      `],
-    ]);
-    const port = stubMap.get(specifier);
-    if (port !== undefined) {
-      return { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
+const hooks = registerStrictHarmonyHooks({
+  suffixes: {
+    '/ReaderAtomicSnapshotFile':
+      'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__wvFs?.set(path, content); }',
+    '/ReaderRuntimeOwner':
+      'export class ReaderRuntimeOwner { static current() { return globalThis.__wvOwner; } static isCurrent(c) { return c === globalThis.__wvOwner; } }',
+    '/ReaderThemeHost': `export class ReaderThemeHost {
+      static async durableBackup() { return { appMode: 'day', reader: { id: 'day', scheme: 'day' }, defaultDayReaderId: 'day', defaultNightReaderId: 'night' }; }
+      static observedSystemScheme() { return 'day'; }
+      static async restore(v) { globalThis.__wvThemes.push(v.appMode); return ''; }
+    }`,
+    '/ReaderThemeSelection':
+      'export function migrateLegacyReaderThemeSelection(v) { return v; } export function restoreReaderThemeSelection(v) { return v; }',
+    '/HttpExecuteHost': 'export class HttpExecuteHost {}',
+    '/HttpExecuteCodec': 'export function buildResponse() { return {}; }',
+    '/LocalRecoveryGateway': 'export class LocalRecoveryGateway {} export class LocalRecoveryClient extends LocalRecoveryGateway {}',
+    '/SyncLibraryBackupCoordinator': 'export class SyncLibraryBackupCoordinator { constructor() {} }',
   },
+  specifiers: new Map<string, string>([
+    ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
+    ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
+    ['@ohos.url', 'export default { URL };'],
+    ['@reader/core-harmony', 'export {};'],
+    ['@ohos.file.fs', `
+      export default {
+        async readText(path) {
+          const store = globalThis.__wvFs;
+          if (!store || !store.has(path)) { const err = new Error('ENOENT'); err.code = 13900002; throw err; }
+          return store.get(path);
+        },
+        async rename(from, to) {
+          const store = globalThis.__wvFs;
+          if (store && store.has(from)) { const v = store.get(from); store.delete(from); store.set(to, v); }
+        },
+      };
+    `],
+    ['@ohos.data.preferences', `
+      const makeStore = () => ({
+        async has(k) { return globalThis.__wvPrefs.has(k); },
+        async get(k, d) { return globalThis.__wvPrefs.has(k) ? globalThis.__wvPrefs.get(k) : d; },
+        async put(k, v) { globalThis.__wvPrefs.set(k, v); },
+        async delete(k) { globalThis.__wvPrefs.delete(k); },
+        async flush() {},
+      });
+      export default { async getPreferences() { return makeStore(); }, async removePreferencesFromCache() {} };
+    `],
+    ['@ohos.security.asset', `
+      export default {
+        Tag: { ALIAS: 1, SECRET: 2, ACCESSIBILITY: 3, CONFLICT_RESOLUTION: 4, RETURN_TYPE: 5 },
+        Accessibility: { DEVICE_POWERED_ON: 0 }, ConflictResolution: { THROW_ERROR: 0 }, ReturnType: { ALL: 0 },
+        ErrorCode: { NOT_FOUND: 24000002, DUPLICATED: 24000003 },
+        async query() { const err = new Error('NOT_FOUND'); err.code = 24000002; throw err; },
+        async add() {}, async remove() { const err = new Error('NOT_FOUND'); err.code = 24000002; throw err; },
+      };
+    `],
+    ['@ohos.security.cryptoFramework', 'export default { createMd() { return { async update() {}, async digest() { return { data: new Uint8Array(32) }; } }; } };'],
+    ['@ohos.util', `
+      export default {
+        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+        TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
+      };
+    `],
+  ]),
 });
 
 const globals = globalThis as Record<string, unknown>;

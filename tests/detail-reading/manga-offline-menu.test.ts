@@ -1,20 +1,19 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import type { MangaChapterIdentity } from '../../entry/src/main/ets/common/MangaContracts.ts';
 import type { LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { RemoteReadingSession } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
 import type { ReaderDirectoryScene } from '../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts';
+import {
+  STRICT_CORE_HARMONY_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const stub = specifier === '@reader/core-harmony' ?
-      'export class ReaderCoreRequestError extends Error {}; export const isReaderCoreTransactionPendingError = () => false;' :
-      specifier === '@kit.PerformanceAnalysisKit' ?
-        'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };' :
-        specifier.startsWith('@ohos.') || specifier.startsWith('@kit.') ? 'export default {};' : undefined;
-    return stub === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true };
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@reader/core-harmony': STRICT_CORE_HARMONY_STUB,
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
 });
 const { ReaderDirectoryOperations } = await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');

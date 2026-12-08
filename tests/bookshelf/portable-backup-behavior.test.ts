@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const filesystemPort = `
   import { access, mkdir, mkdtemp, readdir, readFile, rm, stat, unlink } from 'node:fs/promises';
@@ -19,12 +19,13 @@ const filesystemPort = `
   };
 `;
 
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    let source: string | undefined;
-    if (specifier === '@ohos.file.fs') source = filesystemPort;
-    else if (specifier.endsWith('/LocalRecoveryFile')) {
-      source = `export const recoveryUtf8 = text => new TextEncoder().encode(text);
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.file.fs': filesystemPort,
+    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {} };',
+  },
+  suffixes: {
+    '/LocalRecoveryFile': `export const recoveryUtf8 = text => new TextEncoder().encode(text);
         export class LocalRecoveryFileError extends Error {
           constructor(reason) { super(reason); this.reason = reason; }
         }
@@ -34,16 +35,8 @@ const hooks = registerHooks({
           recoveryCopyBytes = unused, recoveryDigest = unused, recoveryHashFile = unused, recoveryOutput = unused,
           recoveryRead = unused, recoveryReserve = unused, recoveryText = unused, recoveryVisitFile = unused,
           sealPlainRecoveryFile = unused, sealRecoveryFile = unused, selectRecoveryDocument = unused;
-        export const recoveryWithFile = async (_path, _mode, action) => action({ fd: 0 });`;
-    } else if (specifier === '@kit.PerformanceAnalysisKit') {
-      source = 'export const hilog = { warn() {} };';
-    } else if (specifier.endsWith('/ReaderRuntimeOwner')) {
-      source = 'export class ReaderRuntimeOwner {}';
-    } else if (specifier.startsWith('@ohos.')) {
-      source = 'export default {};';
-    }
-    return source === undefined ? next(specifier, context) :
-      { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(source)}` };
+        export const recoveryWithFile = async (_path, _mode, action) => action({ fd: 0 });`,
+    '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner {}',
   },
 });
 const { LocalRecoveryGateway } = await import('../../entry/src/main/ets/features/bookshelf/application/LocalRecoveryGateway.ts');

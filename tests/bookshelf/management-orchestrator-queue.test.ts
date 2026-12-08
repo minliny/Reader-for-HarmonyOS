@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
@@ -8,18 +7,16 @@ import type { BookGroup, BookshelfManagementData, BookshelfManagementPort } from
 import type { BookshelfManagementMethod, BookshelfManagementMutationState } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
 import type { BookshelfManagementSnapshot } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts';
 import type { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const adapter = new Map([
-      ['@kit.PerformanceAnalysisKit', 'export const hilog = { warn() {} };'],
-      ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner {}'],
-      ['../../../app/ReaderCoreGateway', 'export class ReaderCoreGateway {}'],
-      ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {}'],
-      ['../../../app/BundledBookSourceSupply', 'export function sha256Hex() { throw new Error("Queue test uses its injected port"); }'],
-    ]).get(specifier) ?? (specifier.startsWith('@ohos.') ? 'export default {};' : undefined);
-    return adapter === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(adapter)}`, shortCircuit: true };
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {} };',
+    '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner {}',
+    '../../../app/ReaderCoreGateway': 'export class ReaderCoreGateway {}',
+    '../../../app/BookRequestScheduler': 'export class BookRequestNotDispatchedError extends Error {}',
+    '../../../app/BundledBookSourceSupply':
+      'export function sha256Hex() { throw new Error("Queue test uses its injected port"); }',
   },
 });
 const { BookshelfManagementOrchestrator } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts');

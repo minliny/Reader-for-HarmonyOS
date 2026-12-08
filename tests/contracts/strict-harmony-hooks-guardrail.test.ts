@@ -11,6 +11,9 @@ const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const TESTS_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const NOOP_PROXY_PATTERN = new RegExp('noop' + 'Proxy');
 const INLINE_NOOP_PROXY_PATTERN = new RegExp('new\\s+Proxy\\s*\\(\\s*\\(\\)\\s*=>\\s*no' + 'op\\b');
+const WILDCARD_EMPTY_KIT_FALLBACK_PATTERN = new RegExp(
+  "startsWith\\(\\s*['\"]@(?:ohos|kit|hms)\\.['\"]\\s*\\)[\\s\\S]{0,160}?export\\s+default\\s+\\{\\s*\\}",
+);
 
 function collectTestFiles(dir: string): string[] {
   const results: string[] = [];
@@ -26,15 +29,19 @@ function collectTestFiles(dir: string): string[] {
   return results.sort();
 }
 
-test('no HarmonyOS host test uses silent noop proxy fallbacks', () => {
+test('no HarmonyOS host test uses silent noop proxy or wildcard empty kit fallbacks', () => {
   const offenders: string[] = [];
   for (const file of collectTestFiles(TESTS_ROOT)) {
     const content = readFileSync(file, 'utf8');
-    if (NOOP_PROXY_PATTERN.test(content) || INLINE_NOOP_PROXY_PATTERN.test(content)) {
+    if (
+      NOOP_PROXY_PATTERN.test(content) ||
+      INLINE_NOOP_PROXY_PATTERN.test(content) ||
+      WILDCARD_EMPTY_KIT_FALLBACK_PATTERN.test(content)
+    ) {
       offenders.push(relative(TESTS_ROOT, file));
     }
   }
-  assert.deepEqual(offenders, [], `Found forbidden silent noop proxy fallback in: ${offenders.join(', ')}`);
+  assert.deepEqual(offenders, [], `Found forbidden silent kit fallback in: ${offenders.join(', ')}`);
 });
 
 test('registerStrictHarmonyHooks throws on property access or invocation of unstubbed HarmonyOS kits', async () => {

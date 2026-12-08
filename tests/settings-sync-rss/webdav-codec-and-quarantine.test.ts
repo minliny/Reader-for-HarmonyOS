@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const prefData = new Map<string, string | number | boolean>();
 const fsFiles = new Map<string, string>();
@@ -16,94 +16,81 @@ function assetError(code: number): Error {
   return Object.assign(new Error('AssetStore fixture'), { code });
 }
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.endsWith('/ReaderAtomicSnapshotFile') || specifier.endsWith('/ReaderAtomicSnapshotFile.ts')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(
-          'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__testWriteSnapshot(path, content); }',
-        )}`,
-        shortCircuit: true,
-      };
-    }
-    const stubMap = new Map<string, string>([
-      ['@kit.PerformanceAnalysisKit', `
-        export const hilog = {
-          info() {},
-          warn(_d, _t, fmt, ...args) { globalThis.__testWarnings?.push(String(fmt) + ':' + args.join('|')); },
-          error() {},
-          debug() {},
-        };
-      `],
-      ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
-      ['@ohos.url', `class HarmonyURL extends URL { static parseURL(raw, base) { return new HarmonyURL(raw, base); } } export default { URL: HarmonyURL };`],
-      ['@ohos.app.ability.common', 'export default {};'],
-      ['@ohos.file.fs', `
-        export default {
-          async readText(path) {
-            const store = globalThis.__testFs;
-            if (!store || !store.has(path)) {
-              const err = new Error('ENOENT');
-              err.code = 13900002;
-              throw err;
-            }
-            return store.get(path);
-          },
-          async rename(from, to) {
-            const store = globalThis.__testFs;
-            globalThis.__testRenamed?.push({ from, to });
-            if (store && store.has(from)) {
-              const value = store.get(from);
-              store.delete(from);
-              store.set(to, value);
-            }
-          },
-        };
-      `],
-      ['@ohos.data.preferences', `
-        const makeStore = () => ({
-          async has(k) { return globalThis.__testPrefs.has(k); },
-          async get(k, d) { return globalThis.__testPrefs.has(k) ? globalThis.__testPrefs.get(k) : d; },
-          async put(k, v) { globalThis.__testPrefs.set(k, v); },
-          async delete(k) { globalThis.__testPrefs.delete(k); },
-          async flush() {},
-        });
-        export default {
-          async getPreferences() { return makeStore(); },
-          async removePreferencesFromCache() {},
-        };
-      `],
-      ['@ohos.security.asset', `
-        export default {
-          Tag: { ALIAS: 1, SECRET: 2, ACCESSIBILITY: 3, CONFLICT_RESOLUTION: 4, RETURN_TYPE: 5 },
-          Accessibility: { DEVICE_POWERED_ON: 0 },
-          ConflictResolution: { THROW_ERROR: 0 },
-          ReturnType: { ALL: 0 },
-          ErrorCode: { NOT_FOUND: 24000002, DUPLICATED: 24000003 },
-          async query(tags) { return globalThis.__testAsset.query(tags); },
-          async add(tags) { globalThis.__testAsset.add(tags); },
-          async remove(tags) { globalThis.__testAsset.remove(tags); },
-        };
-      `],
-      ['@ohos.security.cryptoFramework', `export default { createMd() {
-        let bytes;
-        return { async update(input) { bytes = input.data; },
-          async digest() { return { data: globalThis.__testAsset.sha256(bytes) }; } };
-      } };`],
-      ['@ohos.util', `
-        export default {
-          TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-          TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-        };
-      `],
-      ['@ohos.url', `class HarmonyURL extends URL { static parseURL(raw, base) { return new HarmonyURL(raw, base); } } export default { URL: HarmonyURL };`],
-    ]);
-    const port = stubMap.get(specifier);
-    if (port !== undefined) {
-      return { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
+const hooks = registerStrictHarmonyHooks({
+  suffixes: {
+    '/ReaderAtomicSnapshotFile':
+      'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__testWriteSnapshot(path, content); }',
   },
+  specifiers: new Map<string, string>([
+    ['@kit.PerformanceAnalysisKit', `
+      export const hilog = {
+        info() {},
+        warn(_d, _t, fmt, ...args) { globalThis.__testWarnings?.push(String(fmt) + ':' + args.join('|')); },
+        error() {},
+        debug() {},
+      };
+    `],
+    ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
+    ['@ohos.url', `class HarmonyURL extends URL { static parseURL(raw, base) { return new HarmonyURL(raw, base); } } export default { URL: HarmonyURL };`],
+    ['@ohos.file.fs', `
+      export default {
+        async readText(path) {
+          const store = globalThis.__testFs;
+          if (!store || !store.has(path)) {
+            const err = new Error('ENOENT');
+            err.code = 13900002;
+            throw err;
+          }
+          return store.get(path);
+        },
+        async rename(from, to) {
+          const store = globalThis.__testFs;
+          globalThis.__testRenamed?.push({ from, to });
+          if (store && store.has(from)) {
+            const value = store.get(from);
+            store.delete(from);
+            store.set(to, value);
+          }
+        },
+      };
+    `],
+    ['@ohos.data.preferences', `
+      const makeStore = () => ({
+        async has(k) { return globalThis.__testPrefs.has(k); },
+        async get(k, d) { return globalThis.__testPrefs.has(k) ? globalThis.__testPrefs.get(k) : d; },
+        async put(k, v) { globalThis.__testPrefs.set(k, v); },
+        async delete(k) { globalThis.__testPrefs.delete(k); },
+        async flush() {},
+      });
+      export default {
+        async getPreferences() { return makeStore(); },
+        async removePreferencesFromCache() {},
+      };
+    `],
+    ['@ohos.security.asset', `
+      export default {
+        Tag: { ALIAS: 1, SECRET: 2, ACCESSIBILITY: 3, CONFLICT_RESOLUTION: 4, RETURN_TYPE: 5 },
+        Accessibility: { DEVICE_POWERED_ON: 0 },
+        ConflictResolution: { THROW_ERROR: 0 },
+        ReturnType: { ALL: 0 },
+        ErrorCode: { NOT_FOUND: 24000002, DUPLICATED: 24000003 },
+        async query(tags) { return globalThis.__testAsset.query(tags); },
+        async add(tags) { globalThis.__testAsset.add(tags); },
+        async remove(tags) { globalThis.__testAsset.remove(tags); },
+      };
+    `],
+    ['@ohos.security.cryptoFramework', `export default { createMd() {
+      let bytes;
+      return { async update(input) { bytes = input.data; },
+        async digest() { return { data: globalThis.__testAsset.sha256(bytes) }; } };
+    } };`],
+    ['@ohos.util', `
+      export default {
+        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+        TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
+      };
+    `],
+  ]),
 });
 
 const globals = globalThis as Record<string, unknown>;
