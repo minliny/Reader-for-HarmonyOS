@@ -1,24 +1,16 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import type { InitialReadingOpenRequest, ReadingInitialChapterPorts } from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
+import {
+  READING_COMMON_SPECIFIERS,
+  READING_COMMON_SUFFIXES,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
-const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop });';
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.endsWith('/SourceGateway') || specifier.endsWith('/SourceGateway.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class SourceGateway {}')}`, shortCircuit: true };
-    if (specifier.endsWith('/BookshelfFlowGateway') || specifier.endsWith('/BookshelfFlowGateway.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class BookshelfFlowGateway {}')}`, shortCircuit: true };
-    if (specifier.endsWith('/ReaderRuntimeOwner') || specifier.endsWith('/ReaderRuntimeOwner.ts')) return { url: `data:text/javascript,${encodeURIComponent('export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }')}`, shortCircuit: true };
-    if (specifier === '@reader/core-harmony') return { url: `data:text/javascript,${encodeURIComponent('export class ReaderCoreRequestError extends Error {}\nexport function isReaderCoreTransactionPendingError() { return false; }')}`, shortCircuit: true };
-    if (specifier === '@kit.PerformanceAnalysisKit') return { url: `data:text/javascript,${encodeURIComponent('export const hilog = { info() {}, warn() {}, error() {}, debug() {} };')}`, shortCircuit: true };
-    if (specifier === '@kit.ArkData') return { url: `data:text/javascript,${encodeURIComponent('export const uniformTypeDescriptor = { getUniformDataTypeByFilenameExtension: () => "" };')}`, shortCircuit: true };
-    if (specifier === '@kit.ImageKit') return { url: `data:text/javascript,${encodeURIComponent('export const image = {};')}`, shortCircuit: true };
-    if (specifier === '@kit.ArkTS') return { url: `data:text/javascript,${encodeURIComponent(`export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`)}`, shortCircuit: true };
-    if (specifier === '@ohos.util') return { url: `data:text/javascript,${encodeURIComponent(`export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`)}`, shortCircuit: true };
-    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) return { url: `data:text/javascript,${encodeURIComponent(`${noopProxy} export default noop;`)}`, shortCircuit: true };
-    return nextResolve(specifier, context);
-  },
+const hooks = registerStrictHarmonyHooks({
+  specifiers: READING_COMMON_SPECIFIERS,
+  suffixes: READING_COMMON_SUFFIXES,
 });
 const { loadInitialReading, restartPreparedReadingEntry } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
 hooks.deregister();

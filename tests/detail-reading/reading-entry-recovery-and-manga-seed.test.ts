@@ -1,39 +1,14 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import {
+  READING_COMMON_SPECIFIERS,
+  READING_COMMON_SUFFIXES,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
-const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop });';
-
-const portModules = new Map<string, string>([
-  ['@kit.ArkData', 'export const uniformTypeDescriptor = { getUniformDataTypeByFilenameExtension: () => "" };'],
-  ['@kit.ImageKit', 'export const image = {};'],
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
-  ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
-  ['@reader/core-harmony', 'export class ReaderCoreRequestError extends Error {}\nexport function isReaderCoreTransactionPendingError() { return false; }'],
-  ['@kit.ArkTS', `export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`],
-  ['@ohos.util', `export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } }, generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' };`],
-]);
-
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier.endsWith('/SourceGateway') || specifier.endsWith('/SourceGateway.ts')) {
-      return { url: `data:text/javascript,${encodeURIComponent('export class SourceGateway {}')}`, shortCircuit: true };
-    }
-    if (specifier.endsWith('/BookshelfFlowGateway') || specifier.endsWith('/BookshelfFlowGateway.ts')) {
-      return { url: `data:text/javascript,${encodeURIComponent('export class BookshelfFlowGateway {}')}`, shortCircuit: true };
-    }
-    if (specifier.endsWith('/ReaderRuntimeOwner') || specifier.endsWith('/ReaderRuntimeOwner.ts')) {
-      return { url: `data:text/javascript,${encodeURIComponent('export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }')}`, shortCircuit: true };
-    }
-    const port = portModules.get(specifier);
-    if (port !== undefined) {
-      return { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-    }
-    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) {
-      return { url: `data:text/javascript,${encodeURIComponent(`${noopProxy} export default noop;`)}`, shortCircuit: true };
-    }
-    return nextResolve(specifier, context);
-  },
+const hooks = registerStrictHarmonyHooks({
+  specifiers: READING_COMMON_SPECIFIERS,
+  suffixes: READING_COMMON_SUFFIXES,
 });
 
 const {

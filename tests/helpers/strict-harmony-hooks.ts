@@ -1,0 +1,113 @@
+import { registerHooks } from 'node:module';
+
+export type HookResolveFn = (
+  specifier: string,
+  context: unknown,
+  nextResolve: (specifier: string, context?: unknown) => unknown,
+) => { url: string; shortCircuit: true } | undefined;
+
+export interface StrictHarmonyHooksOptions {
+  specifiers?: Record<string, string> | Map<string, string>;
+  suffixes?: Record<string, string>;
+  resolve?: HookResolveFn;
+  strictPrefixFallbacks?: boolean;
+}
+
+export const STRICT_CORE_HARMONY_STUB =
+  'export class ReaderCoreRequestError extends Error {}\nexport function isReaderCoreTransactionPendingError() { return false; }';
+
+export const STRICT_HILOG_STUB =
+  'export default { info() {}, warn() {}, error() {}, debug() {} };';
+
+export const STRICT_PERFORMANCE_KIT_STUB =
+  'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };';
+
+export const STRICT_ARKDATA_STUB =
+  'export const uniformTypeDescriptor = { getUniformDataTypeByFilenameExtension: () => "" };';
+
+export const STRICT_IMAGEKIT_STUB = 'export const image = {};';
+
+const UTIL_BODY = `{
+  TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+  TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
+  generateRandomUUID: () => '00000000-0000-4000-8000-000000000001',
+}`;
+
+export const STRICT_ARKTS_UTIL_STUB = `export const util = ${UTIL_BODY};`;
+export const STRICT_OHOS_UTIL_STUB = `export default ${UTIL_BODY};`;
+
+export const READING_COMMON_SPECIFIERS: Readonly<Record<string, string>> = {
+  '@reader/core-harmony': STRICT_CORE_HARMONY_STUB,
+  '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+  '@ohos.hilog': STRICT_HILOG_STUB,
+  '@kit.ArkData': STRICT_ARKDATA_STUB,
+  '@kit.ImageKit': STRICT_IMAGEKIT_STUB,
+  '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
+  '@ohos.util': STRICT_OHOS_UTIL_STUB,
+};
+
+export const READING_COMMON_SUFFIXES: Readonly<Record<string, string>> = {
+  '/SourceGateway': 'export class SourceGateway {}',
+  '/BookshelfFlowGateway': 'export class BookshelfFlowGateway {}',
+  '/ReaderRuntimeOwner':
+    'export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }',
+};
+
+export function dataModule(source: string): { url: string; shortCircuit: true } {
+  return { url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true };
+}
+
+function strictKitFallbackSource(specifier: string): string {
+  return `
+function fail(op, prop) {
+  const suffix = prop === undefined ? '' : '.' + String(prop);
+  throw new Error('[StrictHarmonyHooks] Unstubbed HarmonyOS module access: ' + ${JSON.stringify(specifier)} + suffix + ' (' + op + ')');
+}
+const strictKit = new Proxy(function () {}, {
+  get(_target, prop) {
+    if (prop === 'then' || prop === '__esModule') return undefined;
+    if (prop === Symbol.toStringTag) return 'StrictUnstubbedHarmonyModule';
+    fail('get', prop);
+  },
+  apply() {
+    fail('call');
+  },
+  construct() {
+    fail('construct');
+  },
+});
+export default strictKit;
+`;
+}
+
+export function registerStrictHarmonyHooks(options: StrictHarmonyHooksOptions = {}) {
+  const specifierMap = options.specifiers instanceof Map
+    ? options.specifiers
+    : new Map(Object.entries(options.specifiers ?? {}));
+  const suffixEntries = Object.entries(options.suffixes ?? {});
+  const strictPrefixFallbacks = options.strictPrefixFallbacks ?? true;
+
+  return registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (options.resolve) {
+        const custom = options.resolve(specifier, context, nextResolve);
+        if (custom !== undefined) return custom;
+      }
+
+      const exact = specifierMap.get(specifier);
+      if (exact !== undefined) return dataModule(exact);
+
+      for (const [suffix, source] of suffixEntries) {
+        if (specifier === suffix || specifier.endsWith(suffix) || specifier.endsWith(`${suffix}.ts`)) {
+          return dataModule(source);
+        }
+      }
+
+      if (strictPrefixFallbacks && (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.') || specifier.startsWith('@hms.'))) {
+        return dataModule(strictKitFallbackSource(specifier));
+      }
+
+      return nextResolve(specifier, context);
+    },
+  });
+}

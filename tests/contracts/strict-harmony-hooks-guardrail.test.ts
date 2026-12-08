@@ -1,0 +1,55 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+
+const TESTS_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const NOOP_PROXY_PATTERN = new RegExp('noop' + 'Proxy');
+const INLINE_NOOP_PROXY_PATTERN = new RegExp('new\\s+Proxy\\s*\\(\\s*\\(\\)\\s*=>\\s*no' + 'op\\b');
+
+function collectTestFiles(dir: string): string[] {
+  const results: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'helpers') continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectTestFiles(full));
+    } else if (entry.name.endsWith('.test.ts')) {
+      results.push(full);
+    }
+  }
+  return results.sort();
+}
+
+test('no HarmonyOS host test uses silent noop proxy fallbacks', () => {
+  const offenders: string[] = [];
+  for (const file of collectTestFiles(TESTS_ROOT)) {
+    const content = readFileSync(file, 'utf8');
+    if (NOOP_PROXY_PATTERN.test(content) || INLINE_NOOP_PROXY_PATTERN.test(content)) {
+      offenders.push(relative(TESTS_ROOT, file));
+    }
+  }
+  assert.deepEqual(offenders, [], `Found forbidden silent noop proxy fallback in: ${offenders.join(', ')}`);
+});
+
+test('registerStrictHarmonyHooks throws on property access or invocation of unstubbed HarmonyOS kits', async () => {
+  const hooks = registerStrictHarmonyHooks();
+  try {
+    const mod = await import('@ohos.test_unstubbed_strict_probe');
+    const kit = mod.default as Record<string, unknown> & (() => unknown);
+    assert.throws(
+      () => {
+        void kit.unexpectedMethod;
+      },
+      /\[StrictHarmonyHooks\] Unstubbed HarmonyOS module access: @ohos\.test_unstubbed_strict_probe\.unexpectedMethod \(get\)/,
+    );
+    assert.throws(
+      () => kit(),
+      /\[StrictHarmonyHooks\] Unstubbed HarmonyOS module access: @ohos\.test_unstubbed_strict_probe \(call\)/,
+    );
+  } finally {
+    hooks.deregister();
+  }
+});

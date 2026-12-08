@@ -1,33 +1,17 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import {
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_HILOG_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
-const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop });';
-const portModules = new Map<string, string>([
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
-  ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
-  ['@ohos.util', `
-    export default {
-      TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-      generateRandomUUID: () => '00000000-0000-4000-8000-000000000001',
-    };
-  `],
-]);
-
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const port = portModules.get(specifier);
-    if (port !== undefined) {
-      return { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-    }
-    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(`${noopProxy} export default noop;`)}`,
-        shortCircuit: true,
-      };
-    }
-    return nextResolve(specifier, context);
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@ohos.hilog': STRICT_HILOG_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },
 });
 

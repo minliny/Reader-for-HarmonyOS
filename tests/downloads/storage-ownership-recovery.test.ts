@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import {
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const files = new Map<string, { size: number; mtimeNs: bigint; inode: bigint }>();
 const textFiles = new Map<string, string>();
@@ -60,33 +63,17 @@ const fsStub = `
   };
 `;
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (specifier === '@ohos.file.fs') {
-      return { url: `data:text/javascript,${encodeURIComponent(fsStub)}`, shortCircuit: true };
-    }
-    if (specifier === '@ohos.util') {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(`
-          export default {
-            LRUCache: class extends Map { constructor() { super(); } remove(key) { this.delete(key); } },
-            TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-            TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-          };
-        `)}`,
-        shortCircuit: true,
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.file.fs': fsStub,
+    '@ohos.util': `
+      export default {
+        LRUCache: class extends Map { constructor() { super(); } remove(key) { this.delete(key); } },
+        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+        TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
       };
-    }
-    if (specifier === '@kit.PerformanceAnalysisKit') {
-      return { url: `data:text/javascript,${encodeURIComponent('export const hilog = { info() {}, warn() {}, error() {}, debug() {} };')}`, shortCircuit: true };
-    }
-    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent('const noop = new Proxy(() => noop, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop }); export default noop;')}`,
-        shortCircuit: true,
-      };
-    }
-    return nextResolve(specifier, context);
+    `,
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
 });
 

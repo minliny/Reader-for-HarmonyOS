@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import {
+  STRICT_HILOG_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 type MockFsState = {
   files: Map<string, string>;
@@ -18,10 +22,9 @@ const fsMock: MockFsState = {
 
 (globalThis as Record<string, unknown>)['__p0RegressionsFsMock'] = fsMock;
 
-const noopProxy = 'const fn = () => noop; const noop = new Proxy(fn, { get: (_t, k) => k === "then" ? undefined : noop, construct: () => noop });';
 const portModules = new Map<string, string>([
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
-  ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
+  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
+  ['@ohos.hilog', STRICT_HILOG_STUB],
   ['@ohos.url', `
     export default {
       URL: {
@@ -105,25 +108,11 @@ const portModules = new Map<string, string>([
   `],
 ]);
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const port = portModules.get(specifier);
-    if (port !== undefined) {
-      return { url: `data:text/javascript,${encodeURIComponent(port)}`, shortCircuit: true };
-    }
-    if (specifier.endsWith('/ReaderRuntimeOwner') || specifier.endsWith('/ReaderRuntimeOwner.ts')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent('export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }')}`,
-        shortCircuit: true,
-      };
-    }
-    if (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.')) {
-      return {
-        url: `data:text/javascript,${encodeURIComponent(`${noopProxy} export default noop;`)}`,
-        shortCircuit: true,
-      };
-    }
-    return nextResolve(specifier, context);
+const hooks = registerStrictHarmonyHooks({
+  specifiers: portModules,
+  suffixes: {
+    '/ReaderRuntimeOwner':
+      'export class ReaderRuntimeOwner { static current() { return new ReaderRuntimeOwner(); } static isCurrent() { return true; } }',
   },
 });
 
