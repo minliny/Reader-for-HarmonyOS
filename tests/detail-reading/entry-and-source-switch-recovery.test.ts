@@ -30,6 +30,7 @@ const { SourceSwitchHost } =
   await import('../../entry/src/main/ets/features/source/application/SourceSwitchHost.ts');
 const { RemoteReadingSourceError } =
   await import('../../entry/src/main/ets/common/reading/RemoteContentAdmission.ts');
+const { ReaderCoreRequestError } = await import('@reader/core-harmony');
 hooks.deregister();
 
 test('ReadingEntryHost runs at most one local rematerialize and one deferred directory projection per open', async () => {
@@ -78,13 +79,33 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
         };
       }
       if (method === 'local_book.toc') {
-        throw new Error('local_book_not_materialized');
+        throw new ReaderCoreRequestError({
+          protocolVersion: 1,
+          requestId: 1,
+          type: 'error',
+          error: {
+            code: 'NOT_FOUND',
+            message: 'local_book_not_materialized',
+            retryable: false,
+            details: { reason: 'local_book_not_materialized' },
+          },
+        });
       }
       if (method === 'import.parse') {
         parseCount += 1;
-        throw new Error('local_book_position_migration_required: existing progress and bookmarks were preserved');
+        throw new ReaderCoreRequestError({
+          protocolVersion: 1,
+          requestId: 2,
+          type: 'error',
+          error: {
+            code: 'INVALID_PARAMS',
+            message: 'local_book_position_migration_required: existing progress and bookmarks were preserved',
+            retryable: false,
+            details: { reason: 'local_book_position_migration_required' },
+          },
+        });
       }
-      if (method === 'bookmark.list' || method === 'bookmark.load' || method === 'bookmarks.list') {
+      if (method === 'bookmark.list') {
         bookmarkQueryCount += 1;
         return { data: { items: [], stale: false } };
       }

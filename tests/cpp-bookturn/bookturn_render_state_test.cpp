@@ -453,6 +453,44 @@ int main()
         glUniform1f(testLoc, std::nanf(""));
         Check("gl_mock sets GL_INVALID_VALUE on non-finite uniform", glGetError() == 0x0501);
         glmock::Reset();
+
+        // H-4165-7: verify LastUniformFloatValues + shader compile / program link gates.
+        GLuint goodShader = glCreateShader(0x8B30);
+        const GLchar* goodSrc = "uniform float uAlpha;\nvoid main() { }\n";
+        glShaderSource(goodShader, 1, &goodSrc, nullptr);
+        glCompileShader(goodShader);
+        GLint status = 0;
+        glGetShaderiv(goodShader, 0x8B81, &status);
+        Check("glCompileShader marks valid GLSL compiled", status == 1);
+
+        GLuint goodProg = glCreateProgram();
+        glAttachShader(goodProg, goodShader);
+        glLinkProgram(goodProg);
+        glGetProgramiv(goodProg, 0x8B82, &status);
+        Check("glLinkProgram links when attached shaders compile", status == 1);
+        glUseProgram(goodProg);
+        const GLint alphaLoc = glGetUniformLocation(goodProg, "uAlpha");
+        glUniform1f(alphaLoc, 0.75F);
+        const auto lastVals = glmock::LastUniformFloatValues(alphaLoc);
+        Check("LastUniformFloatValues records scalar float", lastVals.size() == 1 && lastVals[0] == 0.75F);
+        glDeleteProgram(goodProg);
+        glDeleteShader(goodShader);
+
+        glmock::SetForceShaderCompileFail(true);
+        GLuint failShader = glCreateShader(0x8B30);
+        glShaderSource(failShader, 1, &goodSrc, nullptr);
+        glCompileShader(failShader);
+        glGetShaderiv(failShader, 0x8B81, &status);
+        Check("SetForceShaderCompileFail rejects compilation", status == 0);
+        GLuint badProg = glCreateProgram();
+        glAttachShader(badProg, failShader);
+        glLinkProgram(badProg);
+        glGetProgramiv(badProg, 0x8B82, &status);
+        Check("glLinkProgram fails when attached shader did not compile", status == 0);
+        glDeleteProgram(badProg);
+        glDeleteShader(failShader);
+
+        glmock::Reset();
     }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

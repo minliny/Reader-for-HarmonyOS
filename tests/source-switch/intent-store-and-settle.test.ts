@@ -335,6 +335,9 @@ test('R38: rolled-back, undispatched, or activation-mismatched foreign switch se
         if (method === 'search-book.related') {
           return {
             data: {
+              snapshotRevision: 'rev-1',
+              complete: true,
+              sourceVersions: [{ sourceId: 'src-b', sourceVersion: '1', enabled: true }],
               books: [{
                 origin: 'src-b',
                 bookUrl: 'book-b-target',

@@ -20,6 +20,8 @@ namespace glmock {
 
 constexpr GLenum kGlInvalidValue = 0x0501;
 constexpr GLenum kGlInvalidOperation = 0x0502;
+constexpr GLenum kGlCompileStatus = 0x8B81;
+constexpr GLenum kGlLinkStatus = 0x8B82;
 
 std::mutex g_mutex;
 std::vector<Entry> g_log;
@@ -31,11 +33,17 @@ int g_swapFailureCount = 0;
 GLenum g_glError = GL_NO_ERROR;
 int g_invalidUniformCount = 0;
 int g_nonFiniteUniformCount = 0;
+bool g_forceShaderCompileFail = false;
+bool g_forceProgramLinkFail = false;
 GLuint g_currentProgram = 0;
 std::unordered_map<GLuint, std::unordered_set<std::string>> g_shaderUniforms;
+std::unordered_map<GLuint, std::string> g_shaderSources;
+std::unordered_map<GLuint, GLint> g_shaderCompileStatus;
 std::unordered_map<GLuint, std::vector<GLuint>> g_programShaders;
+std::unordered_map<GLuint, GLint> g_programLinkStatus;
 std::unordered_map<GLuint, std::unordered_set<std::string>> g_programUniforms;
 std::unordered_map<GLint, GLuint> g_uniformLocationToProgram;
+std::unordered_map<GLint, std::vector<float>> g_uniformFloatValues;
 
 std::string StripLineComments(const std::string& source)
 {
@@ -100,18 +108,44 @@ std::string NormalizeUniformLookupName(const GLchar* name)
     return lookup;
 }
 
-void ValidateUniformCallLocked(GLint location, std::initializer_list<GLfloat> values)
+bool HasBalancedBracesAndContent(const std::string& source)
+{
+    const std::string cleaned = StripLineComments(source);
+    bool hasCode = false;
+    int depth = 0;
+    for (const char ch : cleaned) {
+        if (!std::isspace(static_cast<unsigned char>(ch))) {
+            hasCode = true;
+        }
+        if (ch == '{') {
+            ++depth;
+        } else if (ch == '}') {
+            --depth;
+            if (depth < 0) return false;
+        }
+    }
+    return hasCode && depth == 0;
+}
+
+void ValidateUniformCallLocked(GLint location, const GLfloat* values, size_t count)
 {
     const auto owner = g_uniformLocationToProgram.find(location);
     if (location < 0 || owner == g_uniformLocationToProgram.end() || owner->second != g_currentProgram) {
         ++g_invalidUniformCount;
         g_glError = kGlInvalidOperation;
     }
-    for (const GLfloat value : values) {
-        if (!std::isfinite(value)) {
-            ++g_nonFiniteUniformCount;
-            g_glError = kGlInvalidValue;
+    if (values != nullptr) {
+        std::vector<float> recorded;
+        recorded.reserve(count);
+        for (size_t index = 0; index < count; ++index) {
+            const GLfloat value = values[index];
+            recorded.push_back(value);
+            if (!std::isfinite(value)) {
+                ++g_nonFiniteUniformCount;
+                g_glError = kGlInvalidValue;
+            }
         }
+        g_uniformFloatValues[location] = std::move(recorded);
     }
 }
 
@@ -119,6 +153,18 @@ void SetGlError(unsigned int error)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_glError = static_cast<GLenum>(error);
+}
+
+void SetForceShaderCompileFail(bool force)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_forceShaderCompileFail = force;
+}
+
+void SetForceProgramLinkFail(bool force)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_forceProgramLinkFail = force;
 }
 
 void SetSwapFailureCount(int count)
@@ -150,7 +196,10 @@ void Reset()
     g_glError = GL_NO_ERROR;
     g_invalidUniformCount = 0;
     g_nonFiniteUniformCount = 0;
+    g_forceShaderCompileFail = false;
+    g_forceProgramLinkFail = false;
     g_currentProgram = 0;
+    g_uniformFloatValues.clear();
 }
 
 int InvalidUniformCount()
@@ -163,6 +212,14 @@ int NonFiniteUniformCount()
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     return g_nonFiniteUniformCount;
+}
+
+std::vector<float> LastUniformFloatValues(int location)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const auto it = g_uniformFloatValues.find(location);
+    if (it == g_uniformFloatValues.end()) return {};
+    return it->second;
 }
 
 std::vector<Entry> Log()
@@ -316,49 +373,44 @@ void glBindTexture(GLenum target, GLuint texture)
 
 void glUniform4fv(GLint location, GLsizei count, const GLfloat* values)
 {
-    {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        ValidateUniformCallLocked(location, {});
-        if (count < 0) {
-            ++g_invalidUniformCount;
-            g_glError = kGlInvalidValue;
-        } else if (values != nullptr) {
-            const size_t floatCount = static_cast<size_t>(count) * 4U;
-            for (size_t index = 0; index < floatCount; ++index) {
-                if (!std::isfinite(values[index])) {
-                    ++g_nonFiniteUniformCount;
-                }
-            }
-        }
-        g_log.push_back({ "glUniform4fv", location, count });
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (count < 0) {
+        ValidateUniformCallLocked(location, nullptr, 0);
+        ++g_invalidUniformCount;
+        g_glError = kGlInvalidValue;
+    } else {
+        ValidateUniformCallLocked(location, values, static_cast<size_t>(count) * 4U);
     }
+    g_log.push_back({ "glUniform4fv", location, count });
 }
 
 void glUniform1i(GLint location, GLint value)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    ValidateUniformCallLocked(location, {});
+    ValidateUniformCallLocked(location, nullptr, 0);
     g_log.push_back({ "glUniform1i", location, value });
 }
 
 void glUniform1f(GLint location, GLfloat value)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    ValidateUniformCallLocked(location, { value });
+    ValidateUniformCallLocked(location, &value, 1);
     g_log.push_back({ "glUniform1f", location, 0 });
 }
 
 void glUniform2f(GLint location, GLfloat x, GLfloat y)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    ValidateUniformCallLocked(location, { x, y });
+    const GLfloat vals[2] = { x, y };
+    ValidateUniformCallLocked(location, vals, 2);
     g_log.push_back({ "glUniform2f", location, (int64_t)(x * 100.0F) * 10000 + (int64_t)(y * 100.0F) });
 }
 
 void glUniform3f(GLint location, GLfloat x, GLfloat y, GLfloat z)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    ValidateUniformCallLocked(location, { x, y, z });
+    const GLfloat vals[3] = { x, y, z };
+    ValidateUniformCallLocked(location, vals, 3);
     g_log.push_back({ "glUniform3f", location, 0 });
 }
 
@@ -383,6 +435,8 @@ GLuint glCreateShader(GLenum type)
     std::lock_guard<std::mutex> lock(g_mutex);
     const GLuint shader = (GLuint)(g_nextHandle++ * 10 + (type == GL_VERTEX_SHADER ? 1 : 2));
     g_shaderUniforms[shader] = {};
+    g_shaderSources[shader] = {};
+    g_shaderCompileStatus[shader] = GL_FALSE;
     return shader;
 }
 
@@ -390,6 +444,8 @@ void glDeleteShader(GLuint shader)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_shaderUniforms.erase(shader);
+    g_shaderSources.erase(shader);
+    g_shaderCompileStatus.erase(shader);
 }
 
 void glShaderSource(GLuint shader, GLsizei count, const GLchar* const* strings, const GLint* lengths)
@@ -406,13 +462,29 @@ void glShaderSource(GLuint shader, GLsizei count, const GLchar* const* strings, 
         combined.push_back('\n');
     }
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_shaderSources[shader] = combined;
     g_shaderUniforms[shader] = ExtractDeclaredUniforms(combined);
+    g_shaderCompileStatus[shader] = GL_FALSE;
 }
 
-void glCompileShader(GLuint) {}
-
-void glGetShaderiv(GLuint, GLenum, GLint* value)
+void glCompileShader(GLuint shader)
 {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const auto srcIt = g_shaderSources.find(shader);
+    const bool ok = !g_forceShaderCompileFail && srcIt != g_shaderSources.end() &&
+        HasBalancedBracesAndContent(srcIt->second);
+    g_shaderCompileStatus[shader] = ok ? GL_TRUE : GL_FALSE;
+}
+
+void glGetShaderiv(GLuint shader, GLenum pname, GLint* value)
+{
+    if (value == nullptr) return;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (pname == kGlCompileStatus) {
+        const auto it = g_shaderCompileStatus.find(shader);
+        *value = (it != g_shaderCompileStatus.end()) ? it->second : GL_FALSE;
+        return;
+    }
     *value = GL_TRUE;
 }
 
@@ -421,6 +493,7 @@ GLuint glCreateProgram()
     std::lock_guard<std::mutex> lock(g_mutex);
     const GLuint program = (GLuint)g_nextHandle++;
     g_programShaders[program] = {};
+    g_programLinkStatus[program] = GL_FALSE;
     return program;
 }
 
@@ -435,17 +508,39 @@ void glLinkProgram(GLuint program)
     std::lock_guard<std::mutex> lock(g_mutex);
     auto& uniforms = g_programUniforms[program];
     uniforms.clear();
-    const auto attached = g_programShaders.find(program);
-    if (attached == g_programShaders.end()) return;
-    for (const GLuint shader : attached->second) {
-        const auto shaderEntry = g_shaderUniforms.find(shader);
-        if (shaderEntry == g_shaderUniforms.end()) continue;
-        uniforms.insert(shaderEntry->second.begin(), shaderEntry->second.end());
+    if (g_forceProgramLinkFail) {
+        g_programLinkStatus[program] = GL_FALSE;
+        return;
     }
+    const auto attached = g_programShaders.find(program);
+    if (attached == g_programShaders.end() || attached->second.empty()) {
+        g_programLinkStatus[program] = GL_FALSE;
+        return;
+    }
+    for (const GLuint shader : attached->second) {
+        const auto compileIt = g_shaderCompileStatus.find(shader);
+        if (compileIt == g_shaderCompileStatus.end() || compileIt->second != GL_TRUE) {
+            g_programLinkStatus[program] = GL_FALSE;
+            uniforms.clear();
+            return;
+        }
+        const auto shaderEntry = g_shaderUniforms.find(shader);
+        if (shaderEntry != g_shaderUniforms.end()) {
+            uniforms.insert(shaderEntry->second.begin(), shaderEntry->second.end());
+        }
+    }
+    g_programLinkStatus[program] = GL_TRUE;
 }
 
-void glGetProgramiv(GLuint, GLenum, GLint* value)
+void glGetProgramiv(GLuint program, GLenum pname, GLint* value)
 {
+    if (value == nullptr) return;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (pname == kGlLinkStatus) {
+        const auto it = g_programLinkStatus.find(program);
+        *value = (it != g_programLinkStatus.end()) ? it->second : GL_FALSE;
+        return;
+    }
     *value = GL_TRUE;
 }
 
@@ -453,6 +548,7 @@ void glDeleteProgram(GLuint program)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_programShaders.erase(program);
+    g_programLinkStatus.erase(program);
     g_programUniforms.erase(program);
     for (auto it = g_uniformLocationToProgram.begin(); it != g_uniformLocationToProgram.end();) {
         if (it->second == program) {

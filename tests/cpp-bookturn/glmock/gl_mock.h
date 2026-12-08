@@ -20,10 +20,13 @@ void Reset();
 void SetTextureUploadHook(std::function<void()> hook);
 void SetSwapFailureCount(int count);
 void SetGlError(unsigned int error);
+void SetForceShaderCompileFail(bool force);
+void SetForceProgramLinkFail(bool force);
 std::vector<Entry> Log();
 void Record(const char* name, int64_t a, int64_t b);
 int InvalidUniformCount();
 int NonFiniteUniformCount();
+std::vector<float> LastUniformFloatValues(int location);
 
 }  // namespace glmock
 

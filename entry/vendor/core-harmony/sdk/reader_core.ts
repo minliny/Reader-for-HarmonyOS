@@ -1555,10 +1555,13 @@ function isCoreErrorCode(code: string): boolean {
     case "UNKNOWN_METHOD":
     case "INVALID_PARAMS":
     case "INVALID_PROTOCOL_VERSION":
+    case "BUSY":
+    case "RESOURCE_EXHAUSTED":
     case "CANCELLED":
     case "TIMEOUT":
     case "INVALID_MESSAGE":
     case "INTERNAL":
+    case "BOOK_ALREADY_ON_SHELF":
     case "TRANSACTION_PENDING":
       return true;
     default:
