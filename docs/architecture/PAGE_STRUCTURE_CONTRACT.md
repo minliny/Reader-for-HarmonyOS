@@ -105,13 +105,13 @@ Builder slot 中依赖可变状态的 UI 控制流须放入具名 `@Builder`，�
 
 | 平面 | 契约 ID | 事实源/owner | 状态 | 与 RPSCM 的关系 |
 |---|---|---|---|---|
-| P0 产品与范围 | `product` | [ReaderProductScope.ts](../../entry/src/main/ets/app/ReaderProductScope.ts)、[PAGES_AND_STATES.md](../ui-design/cross-platform-reference/PAGES_AND_STATES.md) §1 | 部分 | 只引用可见路由集合；不定义能力开关或灰度 |
+| P0 产品与范围 | `product` | [ReaderProductScope.ts](../../entry/src/main/ets/app/ReaderProductScope.ts)、[PAGES_AND_STATES.md](../history/cross-platform-reference/PAGES_AND_STATES.md) §1 | 部分 | 只引用可见路由集合；不定义能力开关或灰度 |
 | P1 导航与路由 | `route` | [navigation-comparison.md](interaction-wiring-20261019/navigation-comparison.md)；`navigation-registry.json` | 部分 | 层 1 引用 `routeId`；不复制返回逻辑 |
 | P1 启动与恢复 | `startup` | `PAGES_AND_STATES.md` §4、`ReaderStartupRecovery.ets`、`ReaderSystemFileOpenHost.ts` | 部分 | 层 1/10 引用启动、恢复和外部打开事实 |
 | P2 页面骨架 | `page-frame` | [ui-page-framework-20261014.md](ui-page-framework-20261014.md)、`ReaderPageShell`/`ReaderPageScaffold` | 成熟 | 层 2/4/5 引用 |
 | P2 参数/几何 | `geometry` | [ui-parameter-contract-20261025.md](ui-parameter-contract-20261025.md)、`ReaderPageGeometry`/`ReaderMeasurementStore` | 成熟 | 层 4/5/13/15 引用 |
 | P2 表面/材质 | `surface` | [ui-surface-role-contract-20261028.md](ui-surface-role-contract-20261028.md)、`ReaderSurfaceSpecs` | 成熟（demo/设备待验） | 层 9/11/13 引用 |
-| P3 视觉表达 | `expression` | `Reader-UI/theme/registry.json`、`ReaderTypography`、`SVG_PROVENANCE`、`MotionSpec`、[STYLE_AND_MOTION.md](../ui-design/cross-platform-reference/STYLE_AND_MOTION.md) | 成熟 | 层 11/12/13 引用 token/spec |
+| P3 视觉表达 | `expression` | `Reader-UI/theme/registry.json`、`ReaderTypography`、`SVG_PROVENANCE`、`MotionSpec`、[STYLE_AND_MOTION.md](../history/cross-platform-reference/STYLE_AND_MOTION.md) | 成熟 | 层 11/12/13 引用 token/spec |
 | P3 控件与状态 | `control` | [ReaderControlSpecs.ets](../../entry/src/main/ets/ui/controls/ReaderControlSpecs.ets)、`ReaderButton`/`ReaderFormField`/`ReaderChoiceRow`；`control-registry.json` | 部分 | 层 6/8/12/14 引用 `controlId` |
 | P3 消息 | `message` | [FRAMEWORK.md](../message-ui/FRAMEWORK.md)、[message-entrypoints.json](../../tools/message-entrypoints.json) | 成熟 | 层 9/10 引用 `entryId` |
 | P4 操作与投影 | `operation` | [ReaderOperationFacts.ts](../../entry/src/main/ets/app/ReaderOperationFacts.ts)、Hosts/Orchestrators/Projection | 部分 | 层 10/16 引用 `operationId` |

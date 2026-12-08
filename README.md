@@ -21,10 +21,10 @@ Reader 的 HarmonyOS 原生客户端，使用 **ArkUI / ArkTS** 构建界面与�
 - **在线小说与书源管理**：支持书源导入/分组/订阅、多源搜索（单源异常隔离）、详情入架、目录更新、换源、章节预缓存与离线下载。
 - **漫画阅读**：支持独立漫画图片清单、缓存与归一化阅读位置管理。
 - **阅读与听书体验**：支持自定义排版主题、阅读控制栏与目录/书签工具、系统文本朗读（TTS）及后台音频播控（AVSession）。
-- **多形态界面适配**：覆盖手机、平板与 2in1 宽屏布局；界面规范参考见 [跨平台界面参考](docs/ui-design/cross-platform-reference/README.md)。
+- **多形态界面适配**：覆盖手机、平板与 2in1 宽屏布局；历史界面参考见 [跨平台界面参考](docs/history/cross-platform-reference/README.md)。
 
 ### 开发中扩展模块
-- 仓库内同时包含 `RSS`、`Discover`、`Sync`（自备 WebDAV 配置备份等）扩展页面代码，目前处于开发态，不代表已进入首版发布范围。
+- 仓库内保留 `Discover` 与 `Sync`（自备 WebDAV 配置备份等）扩展代码（`RSS` 资讯订阅模块已裁撤），未准入页面继续受产品范围门禁控制，不代表已进入首版发布范围。
 - 本项目为个人维护客户端，不提供自营在线账号或托管同步服务。
 
 ## 架构与多仓关系
@@ -102,7 +102,7 @@ node scripts/test-host.mjs --all
   - `push` / `pull_request` 根据所变更的领域运行 Host 测试，并扫描新增的仿真和源码布局检查。
   - 受信任任务核对锁定 Core 与 Host 的样例字节。API 26 构建无签名 HAP，API 23 和 API 24 按手动选择执行 Core Native 编译。
 - **Host Explicit Checks**（[`.github/workflows/contracts.yml`](.github/workflows/contracts.yml)）支持手动选择单个 Host 测试域或全套。
-- 运行期布局和输入恢复通过远程 VM 的七条原生旅程验证，入口为 `node scripts/vm-journeys.mjs --help`。
+- 运行期布局和输入恢复通过远程 VM 的核心原生旅程（`J1–J4`、`J9–J13`）验证，入口为 `node scripts/vm-journeys.mjs --help`。
 
 更多说明见 [`docs/ci.md`](docs/ci.md)。
 
@@ -111,7 +111,7 @@ node scripts/test-host.mjs --all
 - [构建与交付脚本说明](scripts/README.md)
 - [应用版本与构建身份合同](docs/build-version-identity.md)
 - [消息 UI 框架规范](docs/message-ui/FRAMEWORK.md)
-- [跨平台界面与交互参考](docs/ui-design/cross-platform-reference/README.md)
+- [跨平台界面与交互历史参考](docs/history/cross-platform-reference/README.md)
 - [HarmonyOS 准发布核验清单](docs/release/HARMONYOS_PRE_RELEASE_CHECKLIST.md)
 
 ## 致谢与第三方资源
