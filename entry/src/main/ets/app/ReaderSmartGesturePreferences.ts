@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import preferences from '@ohos.data.preferences';
 import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { ReaderThemeHost } from './ReaderThemeHost';
 import { DEFAULT_READER_SMART_GESTURES, normalizeReaderSmartGestureSettings,
   type ReaderSmartGestureSettings } from '../features/reading/application/ReaderSmartGesturePolicy';
 
@@ -47,7 +48,9 @@ export class ReaderSmartGesturePreferences {
     return this.write(DEFAULT_READER_SMART_GESTURES, current, true);
   }
 
-  static select(settings: ReaderSmartGestureSettings, current: () => boolean): Promise<void> {
+  static async select(settings: ReaderSmartGestureSettings, current: () => boolean): Promise<void> {
+    if (!current()) return;
+    await ReaderThemeHost.prepareUserChange();
     return this.write(settings, current, false);
   }
 

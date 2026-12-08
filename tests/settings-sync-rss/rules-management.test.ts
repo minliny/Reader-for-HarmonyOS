@@ -1,15 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { registerHooks } from 'node:module';
+import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
+import { ReaderCoreRequestError } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
 import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderRuntimePort.ts';
+import { readerRuleMutationEffects } from '../../entry/src/main/ets/app/ReaderRuleMutationEffects.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
+import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
+import { registerStrictHarmonyHooks, STRICT_PERFORMANCE_KIT_STUB } from '../helpers/strict-harmony-hooks.ts';
 
 interface CoreWireFixture { commands: { method: string; params: JsonObject }[]; events: ReaderCoreResultEvent[]; }
 // Captured through reader-cli with an isolated SQLite workspace. The transport
@@ -17,16 +23,29 @@ interface CoreWireFixture { commands: { method: string; params: JsonObject }[]; 
 const wire = JSON.parse(readFileSync(new URL('./fixtures/rules-core-wire.json', import.meta.url), 'utf8')) as CoreWireFixture;
 const original = wire.commands[1].params;
 const delta = original['mutation'] as JsonObject;
-const options = registerHooks({ resolve(specifier, context, next) {
-  if (specifier === '@ohos.file.fs') return { url: 'data:text/javascript,' + encodeURIComponent(
-    "import {readFile} from 'node:fs/promises';export default {async readText(p){try{return await readFile(p,'utf8')}catch(e){if(e.code==='ENOENT')e.code=13900002;throw e}}}"), shortCircuit:true };
-  if (specifier === '../../../app/ReaderAtomicSnapshotFile') return { url: 'data:text/javascript,' + encodeURIComponent(
-    "import {writeFile,rename} from 'node:fs/promises';export async function replaceReaderAtomicSnapshot(p,dir,text){await writeFile(p+'.staged',text); await rename(p+'.staged',p)}"), shortCircuit:true };
-  if (specifier !== '@ohos.util') return next(specifier, context);
-  return { url: 'data:text/javascript,export default {generateRandomUUID(){return "12345678-1234-4234-8123-123456789abc"}}', shortCircuit: true };
-} });
+(globalThis as { __r12UuidSeq?: number }).__r12UuidSeq = 0;
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
+    '@ohos.util': `
+      export default {
+        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
+        generateRandomUUID: () => '12345678-1234-4234-8123-123456789abc',
+      };
+    `,
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+  },
+  load(url, context, nextLoad) {
+    if (url.endsWith('.ets')) {
+      const source = readFileSync(fileURLToPath(url), 'utf8');
+      const stripped = stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: url });
+      return { format: 'module', source: stripped, shortCircuit: true };
+    }
+    return nextLoad(url, context);
+  },
+});
 const { RulesManagementGateway, RulesMutationOwner } = await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
-options.deregister();
+hooks.deregister();
 
 function runtime(results: (method: string, params: JsonObject) => ReaderCoreResultEvent) {
   const calls: { method: string; params: JsonObject }[] = [];
@@ -230,6 +249,433 @@ test('RulesManagementGateway.importReplaceRuleDocument rejects JSON injection an
     assert.equal(bundle.replaceRules.length, 1);
     assert.equal(bundle.replaceRules[0].name, 'Clean');
     assert.deepEqual(bundle.dictRules, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R72 (real Core): replace-rule subscription uses 3-way merge base, rejects conflict/drift, and recovers dropped apply ACK', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r72-real-'));
+  const dataDir = join(dir, 'core-data');
+  const filesDir = join(dir, 'host-files');
+  await Promise.all([mkdir(dataDir, { recursive: true }), mkdir(filesDir, { recursive: true })]);
+
+  try {
+    let dropNextApplyAck = false;
+    let applyCount = 0;
+    const cli = await createRealCoreCliRuntime({
+      dataDirectory: dataDir,
+      filesDir,
+      ErrorClass: ReaderCoreRequestError as never,
+      onResult(method) {
+        if (method === 'rules.mutation.apply') {
+          applyCount += 1;
+          if (dropNextApplyAck) {
+            dropNextApplyAck = false;
+            throw new Error('process interrupted after Core apply commit');
+          }
+        }
+      },
+    });
+
+    const makeGateway = () => {
+      const port = {
+        getUIAbilityContext: () => ({ filesDir }),
+        supportsCoreCapability: (cap: string) =>
+          cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
+        request: (method: string, params: JsonObject, reqOpts?: BookRequestOptions) =>
+          cli.request(method, params, reqOpts),
+      } as unknown as ReaderRuntimeRequestPort;
+      registerRuntimeRequestPort(() => port, candidate => candidate === port);
+      return {
+        port,
+        gateway: new RulesManagementGateway(port as unknown as ReadingGatewayRuntime),
+        owner: RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime),
+      };
+    };
+
+    const { gateway } = makeGateway();
+    const sub = await gateway.saveRuleSubscription({
+      id: 44,
+      name: 'ReplaceSub',
+      url: 'https://example.test/r.json',
+      type: 2,
+      autoUpdate: false,
+      customOrder: 0,
+    });
+
+    // 1. Apply v1 baseline via preview + apply.
+    const v1Json = JSON.stringify([
+      { id: 7, name: 'RuleA', pattern: 'alpha', replacement: 'base-v1', isRegex: false },
+    ]);
+    const expected1 = await gateway.captureSourceSubscription(sub, () => true);
+    const preview1 = await gateway.previewReplaceRuleSubscription(sub.id, v1Json, expected1, () => true);
+    assert.equal(preview1.targetKind, 'replaceRule');
+    assert.deepEqual(preview1.changes.map(c => c.kind), ['added']);
+    const applied1 = await gateway.applyReplaceRuleSubscription(preview1, ['RuleA\u001falpha'], () => true);
+    assert.deepEqual(applied1, ['RuleA\u001falpha']);
+    const reloadSub = async () => {
+      const latest = (await gateway.listRuleSubscriptions(() => true)).find(row => row.id === sub.id);
+      assert.ok(latest);
+      return latest;
+    };
+
+    // 2. Post-preview local edit fails CAS cleanly when applying stale preview2.
+    const v2Json = JSON.stringify([
+      { id: 7, name: 'RuleA', pattern: 'alpha', replacement: 'remote-v2', isRegex: false },
+    ]);
+    const subAfter1 = await reloadSub();
+    const expected2 = await gateway.captureSourceSubscription(subAfter1, () => true);
+    const preview2 = await gateway.previewReplaceRuleSubscription(subAfter1.id, v2Json, expected2, () => true);
+    assert.deepEqual(preview2.changes.map(c => c.kind), ['update']);
+
+    const rulesBeforeEdit = await gateway.listReplaceRules(() => true);
+    assert.equal(rulesBeforeEdit.length, 1);
+    await gateway.saveReplaceRule({
+      id: rulesBeforeEdit[0].id,
+      name: rulesBeforeEdit[0].name,
+      pattern: rulesBeforeEdit[0].pattern,
+      replacement: 'local-user-edit',
+      isRegex: rulesBeforeEdit[0].isRegex,
+      isEnabled: rulesBeforeEdit[0].isEnabled,
+      order: rulesBeforeEdit[0].order,
+    });
+
+    await assert.rejects(
+      gateway.applyReplaceRuleSubscription(preview2, ['RuleA\u001falpha'], () => true),
+      /rules mutation admission rejected/,
+    );
+    const afterReject = await gateway.listReplaceRules(() => true);
+    assert.equal(afterReject[0].replacement, 'local-user-edit');
+
+    // 3. Pre-preview local edit + new remote v2 classifies as 'conflict' and cannot be selected.
+    const subAfter2 = await reloadSub();
+    const expectedConflict = await gateway.captureSourceSubscription(subAfter2, () => true);
+    const conflictPreview = await gateway.previewReplaceRuleSubscription(subAfter2.id, v2Json, expectedConflict, () => true);
+    assert.deepEqual(conflictPreview.changes.map(c => c.kind), ['conflict']);
+    await assert.rejects(
+      gateway.applyReplaceRuleSubscription(conflictPreview, ['RuleA\u001falpha'], () => true),
+      /请重新核对订阅更新预览/,
+    );
+
+    // 4. Clean new rule apply with dropped apply ACK reconciles on cold restart without re-applying.
+    const v3Json = JSON.stringify([
+      { id: 7, name: 'RuleA', pattern: 'alpha', replacement: 'remote-v2', isRegex: false },
+      { id: 8, name: 'RuleB', pattern: 'beta', replacement: 'remote-b-v1', isRegex: false },
+    ]);
+    const expected3 = await gateway.captureSourceSubscription(subAfter2, () => true);
+    const preview3 = await gateway.previewReplaceRuleSubscription(subAfter2.id, v3Json, expected3, () => true);
+    assert.equal(preview3.changes.find(c => c.sourceId === 'RuleB\u001fbeta')?.kind, 'added');
+    dropNextApplyAck = true;
+    const countBeforeCrash = applyCount;
+    await assert.rejects(
+      gateway.applyReplaceRuleSubscription(preview3, ['RuleB\u001fbeta'], () => true),
+      /process interrupted after Core apply commit/,
+    );
+    assert.equal(applyCount, countBeforeCrash + 1);
+
+    const restarted = makeGateway();
+    assert.equal(await restarted.gateway.hasPendingPersistedRecovery(), true);
+    const recovered = await restarted.gateway.recoverMutation(() => true, false);
+    assert.equal(recovered.confirmation, 'confirmed');
+    assert.equal(recovered.blocked, false);
+    assert.equal(applyCount, countBeforeCrash + 1, 'recovery must reconcile via query without re-applying');
+    const finalRules = await restarted.gateway.listReplaceRules(() => true);
+    assert.equal(finalRules.length, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R12: runSubscription preserves original failure even if persisted journey cleanup fails in catch', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r12-catch-'));
+  const port = {
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
+    async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+      if (method === 'rules.mutation.query') {
+        return { type: 'result', protocolVersion: 1, requestId: 1, data: { head: null, receipt: null } } as unknown as ReaderCoreResultEvent;
+      }
+      if (method === 'rules.mutation.apply') {
+        assert.ok(params['operationId']);
+        // Intentionally omit reqOpts.onDispatch() so confirmation stays undispatched -> catch invokes writePersistedJourney(undefined).
+        throw new Error('ORIGINAL_APPLY_FAILURE');
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  } as unknown as ReaderRuntimeRequestPort;
+  registerRuntimeRequestPort(() => port, candidate => candidate === port);
+  const owner = RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime);
+  try {
+    // Wait: remove directory write permissions or swap journey path? On tmpdir chmod/mkdir works, or remove journey dir during cleanup?
+    // Even simpler: simulate prepare throwing or remove parent dir is hard before prepare; instead chmod 0o500 on `dir` AFTER prepare via `onDispatch`? No, undispatched!
+    // We can remove write permissions on `dir` right inside `request('rules.mutation.apply')` by testing the catch cleanup guard directly:
+    const { chmod } = await import('node:fs/promises');
+    const origRequest = (port as unknown as { request: (m: string, p: JsonObject, o?: BookRequestOptions) => Promise<ReaderCoreResultEvent> }).request;
+    (port as unknown as { request: (m: string, p: JsonObject, o?: BookRequestOptions) => Promise<ReaderCoreResultEvent> }).request =
+      async (m: string, p: JsonObject, o?: BookRequestOptions) => {
+        if (m === 'rules.mutation.apply') {
+          await chmod(dir, 0o555);
+        }
+        return origRequest(m, p, o);
+      };
+    await assert.rejects(
+      owner.runSubscription(3, [{ method: 'source.import', params: { batch: 1 } }], [], () => true, () => {}),
+      /ORIGINAL_APPLY_FAILURE/,
+    );
+    await chmod(dir, 0o755);
+  } finally {
+    await import('node:fs/promises').then(fs => fs.chmod(dir, 0o755).catch(() => {}));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R12: multi-step RulesJourney persists cursor across process restart and resumes remaining steps without repeating step 0', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r12-journey-'));
+  const appliedOps: Array<{ operationId: string; sequence: number; method: string }> = [];
+  const committed = new Map<string, JsonObject>();
+  let head: JsonObject | null = null;
+  let seq = 0;
+  let dropOnSeq = 1; // simulate crash/disconnect while advancing step 1 after step 0 confirms
+
+  const makeOwner = () => {
+    const port = {
+      getUIAbilityContext: () => ({ filesDir: dir }),
+      supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
+      async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+        reqOpts?.onDispatch?.();
+        if (method === 'rules.mutation.query') {
+          const opId = params['operationId'] as string | undefined;
+          const receipt = opId !== undefined ? (committed.get(opId) ?? null) : null;
+          return { type: 'result', protocolVersion: 1, requestId: 1, data: { head, receipt } } as unknown as ReaderCoreResultEvent;
+        }
+        if (method === 'rules.mutation.apply') {
+          const mutation = params['mutation'] as JsonObject;
+          const opId = params['operationId'] as string;
+          const reqSeq = params['sequence'] as number;
+          if (reqSeq === dropOnSeq) {
+            // Simulate step 0 committing in Core right before transport drops ACK.
+            seq = reqSeq;
+            head = { operationId: opId, sequence: reqSeq, payloadFingerprint: 'a'.repeat(64) };
+            const receiptData = {
+              ackFingerprint: 'b'.repeat(64),
+              binding: head,
+              method: mutation['method'],
+              outcome: 'applied',
+              data: { count: 1 },
+            };
+            committed.set(opId, receiptData);
+            appliedOps.push({ operationId: opId, sequence: reqSeq, method: mutation['method'] as string });
+            throw new Error('process dropped ACK on step 0');
+          }
+          seq = reqSeq;
+          head = { operationId: opId, sequence: reqSeq, payloadFingerprint: 'a'.repeat(64) };
+          const receiptData = {
+            ackFingerprint: 'b'.repeat(64),
+            binding: head,
+            method: mutation['method'],
+            outcome: 'applied',
+            data: { count: 1 },
+          };
+          committed.set(opId, receiptData);
+          appliedOps.push({ operationId: opId, sequence: reqSeq, method: mutation['method'] as string });
+          return { type: 'result', protocolVersion: 1, requestId: 2, data: receiptData } as unknown as ReaderCoreResultEvent;
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    } as unknown as ReaderRuntimeRequestPort;
+    registerRuntimeRequestPort(() => port, candidate => candidate === port);
+    return RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime);
+  };
+
+  try {
+    const firstOwner = makeOwner();
+    await assert.rejects(firstOwner.runSubscription(3, [
+      { method: 'source.import', params: { batch: 1 } },
+      { method: 'source.import', params: { batch: 2 } },
+    ], [], () => true, () => {}));
+    assert.equal(appliedOps.length, 1);
+
+    // Cold restart with a brand new runtime + RulesMutationOwner sharing the same filesDir.
+    dropOnSeq = -1;
+    const qualifiedBatches: number[] = [];
+    const coldOwner = makeOwner();
+    const recovered = await coldOwner.recoverOriginal(
+      () => true,
+      (_m, params) => { qualifiedBatches.push(Number(params['batch'])); },
+      true,
+      'source-management',
+    );
+    assert.equal(recovered.confirmation, 'confirmed');
+    assert.equal(recovered.blocked, false);
+    assert.deepEqual(qualifiedBatches, [1, 2]);
+    // Step 0 was reconciled via query, NOT re-dispatched; step 1 executed once as sequence 2.
+    assert.equal(appliedOps.length, 2);
+    assert.equal(appliedOps[0].sequence, 1);
+    assert.equal(appliedOps[1].sequence, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R12: dual-file recovery, cleanup blocked flag, sequence drift release, targetKind guard, and replaceRule effect mapping', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r12-convergence-'));
+  try {
+    // 1. ReaderRuleMutationEffects maps replaceRule subscription apply to replace.persist, keeping bookSource as source.import.
+    const replaceEffect = readerRuleMutationEffects('rules.mutation.apply', {
+      operationId: '12345678-1234-4234-8123-000000000001/1',
+      sequence: 1,
+      mutation: {
+        method: 'rule-sub.update.apply.v1',
+        params: { planId: '44:abc', sourceIds: ['r1'], targetKind: 'replaceRule' },
+      },
+    });
+    assert.equal(replaceEffect.method, 'replace.persist');
+    const sourceEffect = readerRuleMutationEffects('rules.mutation.apply', {
+      operationId: '12345678-1234-4234-8123-000000000002/2',
+      sequence: 2,
+      mutation: {
+        method: 'rule-sub.update.apply.v1',
+        params: { planId: '10:abc', sourceIds: ['s1'], targetKind: 'bookSource' },
+      },
+    });
+    assert.equal(sourceEffect.method, 'source.import');
+
+    // 2. Dual persisted files: cookie cleanup (seq 1) + journey (seq 2) do not shadow each other.
+    const receipts = new Map<string, JsonObject>();
+    const makePort = (headSeq: number) => {
+      const port = {
+        getUIAbilityContext: () => ({ filesDir: dir }),
+        supportsCoreCapability: (cap: string) =>
+          cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
+        async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+          reqOpts?.onDispatch?.();
+          if (method === 'rules.mutation.query') {
+            const opId = params['operationId'] as string | undefined;
+            const receipt = opId !== undefined ? (receipts.get(opId) ?? null) : null;
+            const head = receipt !== null
+              ? (receipt['binding'] as JsonObject)
+              : (headSeq > 0 ? { operationId: `head/${headSeq}`, sequence: headSeq, payloadFingerprint: 'a'.repeat(64) } : null);
+            return { type: 'result', protocolVersion: 1, requestId: 1, data: { head, receipt } } as unknown as ReaderCoreResultEvent;
+          }
+          if (method === 'rule-sub.update.preview.v1') {
+            return {
+              type: 'result',
+              protocolVersion: 1,
+              requestId: 2,
+              data: {
+                subscriptionId: 44,
+                planId: '44:xyz',
+                remoteDigest: 'c'.repeat(64),
+                expiresAt: Date.now() + 60_000,
+                targetKind: 'bookSource',
+                changes: [{ sourceId: 'r1', name: 'Rule1', kind: 'added' }],
+              },
+            } as unknown as ReaderCoreResultEvent;
+          }
+          throw new Error(`unexpected ${method}`);
+        },
+      } as unknown as ReaderRuntimeRequestPort;
+      registerRuntimeRequestPort(() => port, c => c === port);
+      return {
+        port,
+        gateway: new RulesManagementGateway(port as unknown as ReadingGatewayRuntime),
+        owner: RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime),
+      };
+    };
+
+    const opCookie = '12345678-1234-4234-8123-000000000011/1';
+    const opJourney = '12345678-1234-4234-8123-000000000012/2';
+    receipts.set(opCookie, {
+      ackFingerprint: 'b'.repeat(64),
+      binding: { operationId: opCookie, sequence: 1, payloadFingerprint: 'a'.repeat(64) },
+      method: 'source.delete',
+      outcome: 'applied',
+      data: { deleted: 1 },
+    });
+    receipts.set(opJourney, {
+      ackFingerprint: 'b'.repeat(64),
+      binding: { operationId: opJourney, sequence: 2, payloadFingerprint: 'a'.repeat(64) },
+      method: 'rule-sub.update.apply.v1',
+      outcome: 'applied',
+      data: { subscriptionId: 44, remoteDigest: 'c'.repeat(64), appliedSourceIds: ['r1'], skippedSourceIds: [], updatedAt: 123, targetKind: 'replaceRule' },
+    });
+
+    await writeFile(join(dir, 'reader-source-cookie-cleanup-v1.json'), JSON.stringify({
+      operationId: opCookie,
+      sequence: 1,
+      method: 'source.delete',
+      sourceIds: ['src-del'],
+    }));
+    await writeFile(join(dir, 'reader-rules-journey-v1.json'), JSON.stringify({
+      version: 1,
+      operationId: opJourney,
+      sequence: 2,
+      delta: { method: 'rule-sub.update.apply.v1', params: { planId: '44:xyz', sourceIds: ['r1'], targetKind: 'replaceRule' } },
+    }));
+
+    // Cleanup failure sets blocked=true and canRetryOriginal=true.
+    const boot1 = makePort(2);
+    assert.equal(await boot1.gateway.hasPendingPersistedRecovery(), true);
+    const cleanupBlocked = await boot1.owner.recoverOriginal(
+      () => true,
+      () => {},
+      false,
+      'source-management',
+      async () => false,
+    );
+    assert.equal(cleanupBlocked.blocked, true);
+    assert.equal(cleanupBlocked.canRetryOriginal, true);
+
+    // Succeed cleanup on retry -> cookie file clears AND next hasPendingPersistedRecovery() surfaces journey!
+    const cleanupDone = await boot1.owner.recoverOriginal(
+      () => true,
+      () => {},
+      true,
+      'source-management',
+      async () => true,
+    );
+    assert.equal(cleanupDone.blocked, false);
+    assert.equal(await boot1.gateway.hasPendingPersistedRecovery(), true);
+    assert.equal(boot1.gateway.mutationSnapshot().operationId, opJourney);
+
+    const journeyDone = await boot1.gateway.recoverMutation(() => true, false);
+    assert.equal(journeyDone.blocked, false);
+    assert.equal(journeyDone.confirmation, 'confirmed');
+    assert.equal(await boot1.gateway.hasPendingPersistedRecovery(), false);
+
+    // 3. Sequence-drift release: when receipt is null and Core sequence >= original.sequence, recoverOriginal releases stale file instead of deadlocking.
+    const staleOp = '12345678-1234-4234-8123-000000000099/5';
+    await writeFile(join(dir, 'reader-rules-journey-v1.json'), JSON.stringify({
+      version: 1,
+      operationId: staleOp,
+      sequence: 5,
+      delta: { method: 'rule-sub.update.apply.v1', params: { planId: '44:old', sourceIds: ['r1'], targetKind: 'replaceRule' } },
+    }));
+    const bootDrift = makePort(6);
+    const driftResolved = await bootDrift.gateway.recoverMutation(() => true, false);
+    assert.equal(driftResolved.blocked, false);
+    assert.equal(driftResolved.confirmation, 'undispatched');
+    assert.equal(await bootDrift.gateway.hasPendingPersistedRecovery(), false);
+
+    // 4. targetKind mismatch in preview/apply rejects loudly.
+    const sub44 = { id: 44, name: 'ReplaceSub', url: 'https://example.test/r.json', type: 2 as const, autoUpdate: false, customOrder: 0, update: 100 };
+    const expected = await bootDrift.gateway.captureSourceSubscription(sub44, () => true);
+    await assert.rejects(
+      bootDrift.gateway.previewReplaceRuleSubscription(44, '[]', expected, () => true),
+      /订阅预览目标类型不符/,
+    );
+    await assert.rejects(
+      bootDrift.gateway.applyReplaceRuleSubscription({
+        subscriptionId: 44,
+        planId: '44:xyz',
+        remoteDigest: 'c'.repeat(64),
+        expiresAt: Date.now() + 60_000,
+        targetKind: 'bookSource',
+        changes: [{ sourceId: 'r1', name: 'Rule1', kind: 'added' }],
+      }, ['r1'], () => true),
+      /订阅应用目标类型不符/,
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

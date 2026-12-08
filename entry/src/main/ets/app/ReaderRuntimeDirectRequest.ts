@@ -25,6 +25,7 @@ export interface ReaderDirectRequestPorts {
   readonly advancePreparationIntentEpoch: () => void;
   readonly wakeReadingPreparations: () => void;
   readonly notifySourceManagementChanged: () => void;
+  readonly reconcileLibraryActivationFence?: (quarantineUnscopedOnRestore?: boolean) => Promise<void>;
 }
 
 /**
@@ -64,14 +65,16 @@ export class ReaderRuntimeDirectExecutor {
       if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||
         preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' || preparationEffect === 'source.switch.begin' ||
         preparationEffect === 'source.switch.commit' || preparationEffect === 'source.switch.abort' ||
-        preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore') {
+        preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore' ||
+        preparationEffect === 'runtime.storage.backup.restore' || preparationEffect === 'library.package.restore.apply') {
         this.ports.advancePreparationIntentEpoch();
       }
       invalidatesPreparation = preparations.beginRequest(method, params);
       // Content mutation revokes aliases before physical cache maintenance or
       // restore can wait for live display files. Ordinary progress stays valid.
       this.ports.images.retireInvalidDisplaySessions();
-      if (preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore') {
+      if (preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore' ||
+        preparationEffect === 'runtime.storage.backup.restore' || preparationEffect === 'library.package.restore.apply') {
         // Content validity was invalidated synchronously upon dispatch admission.
         // Finish the old display and eviction owners before Core replaces
         // their tokens, then reconcile Host's pending physical removals.
@@ -79,9 +82,11 @@ export class ReaderRuntimeDirectExecutor {
         await this.ports.images.waitForIdle();
         dispatched = true;
         options.onDispatch?.();
-        return await this.ports.images.storage.withMangaStorageRestore(() => runtime.request(method, params, {
+        const result = await this.ports.images.storage.withMangaStorageRestore(() => runtime.request(method, params, {
           ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs,
         }));
+        await this.ports.reconcileLibraryActivationFence?.(true);
+        return result;
       }
       dispatched = true;
       options.onDispatch?.();

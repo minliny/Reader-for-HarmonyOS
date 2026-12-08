@@ -275,12 +275,29 @@ test('R31: Core readback failure and partial multi-book batch both stay unknown 
     assert.equal(readbackErr?.facts.canRetry, true);
     assert.equal(owner.canMutate(), false);
 
-    // Case B: only 1 of 2 pending books is present -> partial batch must NOT falsely claim confirmed.
+    // Case B: only 1 of 2 pending books is present -> pass 1 returns unknown while narrowing remaining targets,
+    // and pass 2 settles the remaining absent book to undispatched cleanly without permanent unknown lock.
     failShelfRead = false;
     shelfBooks.set('batch-book-1', makeShelfBook('batch-book-1', 'Book 1'));
     const partial = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
     assert.equal(partial?.receipt.confirmation, 'unknown');
     assert.equal(owner.canMutate(), false);
+    const settledRemaining = await owner.reconcile(owner.current().generation, defaultFilter, () => true);
+    assert.equal(settledRemaining?.receipt.confirmation, 'undispatched');
+    assert.equal(owner.canMutate(), true);
+
+    // Case C: existedBeforeImport=true settles to confirmed when readable on shelf without permanent unknown lock.
+    const existedBookId = 'existed-book-1';
+    const existedBook = makeShelfBook(existedBookId, 'Existing Book');
+    await writeFile(
+      join(dir, 'reader-bookshelf-local-import-intent-v1.json'),
+      JSON.stringify({ version: 1, targets: [{ bookId: existedBookId, existedBeforeImport: true }] }),
+      'utf8',
+    );
+    shelfBooks.set(existedBookId, existedBook);
+    await owner.recoverRemoval(defaultFilter, () => true);
+    assert.equal(owner.current().receipt?.receipt.confirmation, 'confirmed');
+    assert.equal(owner.canMutate(), true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

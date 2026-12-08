@@ -158,7 +158,10 @@ export class DownloadCore {
     const head = (await this.query(scope)).head;
     if (!current() || head === undefined) return [];
     const prior = (await this.query(scope, head.operationId)).receipt;
-    if (!current() || prior === undefined || prior.phase === 'settled' || prior.data === undefined) return [];
+    if (!current()) return [];
+    if (prior === undefined) throw new DownloadReceiptPending();
+    if (prior.phase === 'settled') return [];
+    if (prior.data === undefined) throw new DownloadReceiptPending();
     const range = prior.data['chapterRange'];
     if (!Array.isArray(range) || range.length !== 2) return [];
     const start = range[0], end = range[1];

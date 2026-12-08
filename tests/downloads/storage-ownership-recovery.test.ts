@@ -189,12 +189,12 @@ test('paginated cleanupSettingsText preserves page 1 host failure and continuePe
   // Now simulate a pending v2 journal and verify reconcile(false) rejects while reconcile(true) completes and settles.
   ch1Protected = false;
   page = 1; // single page on continuation
-  const journalPath = '/files/reader-settings-text-cleanup-v2.json';
-  textFiles.set(journalPath, JSON.stringify({ version: 2, scope: 'text', phase: 'pending' }));
+  const journalPath = '/files/reader-offline/storage-cleanup-journal-v1.json';
+  textFiles.set(journalPath, JSON.stringify({ version: 1, lastSequence: 0, settings: { version: 2, scope: 'text', phase: 'pending' } }));
   await assert.rejects(gateway.reconcileSettingsTextCleanup(() => true, false), /TEXT_CACHE_CLEANUP_UNCONFIRMED/);
   const continued = await gateway.reconcileSettingsTextCleanup(() => true, true);
   assert.equal(continued?.cleanupError, undefined);
   assert.equal(continued?.removedContentBytes, 10);
-  const settled = JSON.parse(textFiles.get(journalPath) ?? '{}') as { phase?: string };
-  assert.equal(settled.phase, 'confirmed');
+  const settled = JSON.parse(textFiles.get(journalPath) ?? '{}') as { settings?: { phase?: string } };
+  assert.equal(settled.settings?.phase, 'confirmed');
 });

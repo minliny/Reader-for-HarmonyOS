@@ -283,7 +283,8 @@ export class ReaderDirectoryOperations {
       emitOperation: (operation: ReadingOfflineOperation): void => this.publishOffline({ action: operation.action,
         sourceId: operation.sourceId, bookId: operation.bookId, chapterIndex: operation.chapterIndex, generation: operation.generation,
         materialization: operation.materialization, materializationFailure: operation.materializationFailure,
-        operationFailure: operation.operationFailure, canContinueOriginal: operation.canContinueOriginal, recoveryAction: operation.recoveryAction, blockingClear: operation.blockingClear,
+        operationFailure: operation.operationFailure, canContinueOriginal: operation.canContinueOriginal,
+        canDiscardOriginal: operation.canDiscardOriginal, recoveryAction: operation.recoveryAction, blockingClear: operation.blockingClear,
         progress: operation.progress, projection: operation.projection }, operation.materialization === 'running'),
       onProgress: (progress: ReadingOfflineBookProgress, finished: boolean): void => {
         if (finished && current()) this.ports.feedback(offlineDownloadFeedback(session, progress));
@@ -398,6 +399,7 @@ export class ReaderDirectoryOperations {
     void attempt.then((admitted: boolean): void => {
       if (!admitted) return;
       if (discarding && host.snapshot() === undefined) {
+        if (binding.current()) this.ports.publishBookmarks(undefined);
         if (current()) this.ports.feedback('已清除阻塞的旧书签记录');
       } else report();
     }, report);
@@ -416,8 +418,18 @@ export class ReaderDirectoryOperations {
       this.recoveryFeedback(operation, generation, '离线', operation?.materialization === 'failed' ?
         '离线操作已确认，缓存清理尚未完成' : '离线操作已确认');
     };
-    const attempt = continueOriginal ? host.continueOriginal(generation, binding) : host.reconcile(generation, binding);
-    void attempt.then((admitted: boolean): void => { if (admitted) report(); }, report);
+    const snapshot = host.snapshot();
+    const discarding = continueOriginal && snapshot?.canContinueOriginal !== true && snapshot?.canDiscardOriginal === true;
+    const attempt = continueOriginal ?
+      (discarding ? host.discardBlockedClear(generation, binding) : host.continueOriginal(generation, binding)) :
+      host.reconcile(generation, binding);
+    void attempt.then((admitted: boolean): void => {
+      if (!admitted) return;
+      if (discarding && host.snapshot() === undefined) {
+        if (binding.current()) this.publishOffline(undefined, host.busy());
+        if (this.feedbackCurrent(identity, binding.current)) this.ports.feedback('已清除阻塞的旧离线清理记录');
+      } else report();
+    }, report);
   }
 
   loadDirectory(): void {

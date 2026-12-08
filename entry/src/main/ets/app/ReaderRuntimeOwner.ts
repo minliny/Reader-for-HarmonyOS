@@ -2,7 +2,8 @@ import type { ShelfBook } from './ReaderCoreGatewayTypes';
 import { ReaderCoreGateway } from './ReaderCoreGateway';
 import { registerRuntimeOwnerAccessors } from './ReaderRuntimeIdentity';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from './ReaderRuntimePort';
-import type { ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
+import { readLibraryActivationState, type ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
+import { reconcileLibraryScopedIntents } from './ReaderLibraryActivationFence';
 import { ReaderRuntimeImageResources, type MangaImagePriority } from './ReaderRuntimeImageResources';
 import { ReaderBundledBookSourceInstaller, type BundledSourceInstallSummary } from './ReaderBundledBookSourceInstaller';
 import { BookAcquisitionCoordinator } from '../features/reading/application/BookAcquisitionCoordinator';
@@ -293,6 +294,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       advancePreparationIntentEpoch: (): void => { this.preparationIntentEpoch += 1; },
       wakeReadingPreparations: (): void => this.wakeReadingPreparations(),
       notifySourceManagementChanged: (): void => this.notifySourceManagementChanged(),
+      reconcileLibraryActivationFence: async (quarantineUnscopedOnRestore?: boolean): Promise<void> => {
+        await this.reconcileLibraryActivationFence(quarantineUnscopedOnRestore === true);
+      },
     });
     this.mangaProbes.bindReadingBody();
   }
@@ -860,6 +864,18 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return readLibraryBackupIdentityAsync(directory, (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready');
   }
 
+  async reconcileLibraryActivationFence(quarantineUnscopedOnRestore: boolean = false): Promise<string[]> {
+    const activation = await readLibraryActivationState(this);
+    if (activation.status !== 'ok' || activation.identity === undefined) {
+      return [];
+    }
+    return reconcileLibraryScopedIntents(
+      this.host.getContext().filesDir,
+      activation.identity,
+      quarantineUnscopedOnRestore,
+    );
+  }
+
   async observeLiveDatabaseProof(): Promise<ReaderLiveDatabaseProof | undefined> {
     const filesDir = this.host.getContext().filesDir;
     const directory = this.fixtures.dataDirectory(filesDir);
@@ -1090,6 +1106,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.state = 'ready';
     this.recoverReadingRecordInBackground();
     this.recoverReadingProgressInBackground();
+    if (this.preparationForeground) {
+      this.maintainMangaExpiryInBackground();
+    }
     ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
     // Legacy completed queue rows carry ambiguous old intent. Persist their
     // protection before restoring new accepted ranges or automatic cleanup.
@@ -1125,7 +1144,13 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private scheduleDownloadRestore(): void {
     if (this.downloadRestoreScheduled || this.state !== 'ready') return;
     this.downloadRestoreScheduled = true;
-    const downloadRestoreTask = this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
+    const gateway = this.getDownloadStorageGateway();
+    const downloadRestoreTask = gateway.restoreLegacyProtection()
+      .then((): Promise<boolean> => gateway.reconcilePendingCleanup((): boolean => this.state === 'ready').catch((error: Error): boolean => {
+        if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download cleanup recovery: %{private}s', errorMessageOf(error));
+        return false;
+      }))
+      .then((): Promise<void> => this.getDownloadCoordinator().restore())
       .then((): void => {
         if (this.state !== 'ready') return;
         if (this.automaticStorageMaintenanceTimer >= 0) {
@@ -1144,10 +1169,14 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       .catch((error: Error): void => {
         if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
       });
-    this.backgroundStartupTasks.push(downloadRestoreTask);
+    this.backgroundTasks.track(downloadRestoreTask);
   }
 
   private scheduleImportFinalizeCleanup(runtime: ReaderCoreRuntime): void {
+    this.host.setLocalBookStageReconciler((): Promise<void> =>
+      this.state === 'ready'
+        ? recoverPendingLocalImportFinalizes(this.host, runtime, (): boolean => this.state === 'ready')
+        : Promise.resolve());
     // These receipts already confirmed the library commit. Removing rollback
     // journals is cleanup; it does not own the first readable storage state.
     this.importFinalizeTask = new Promise<void>((resolve): void => {

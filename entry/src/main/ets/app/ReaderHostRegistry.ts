@@ -180,9 +180,12 @@ export class ReaderHostRegistry {
   private injectSourceLoginHeaders(params: JsonObject): JsonObject {
     const sourceId = this.sourceLoginSessionId(params);
     if (sourceId === undefined) return params;
-    const headers = params['headers'];
-    if (headers === null || typeof headers !== 'object' || Array.isArray(headers)) return params;
-    return { ...params, headers: this.sourceLoginState.injectHeaders(sourceId, headers as JsonObject) };
+    const rawHeaders = params['headers'];
+    if (rawHeaders === undefined) {
+      return { ...params, headers: this.sourceLoginState.injectHeaders(sourceId, {}) };
+    }
+    if (rawHeaders === null || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders)) return params;
+    return { ...params, headers: this.sourceLoginState.injectHeaders(sourceId, rawHeaders as JsonObject) };
   }
 
   registerSourceCheck(requestId: number, onStage?: (stage: string) => void): () => void {
@@ -230,7 +233,8 @@ export class ReaderHostRegistry {
       if (typeof dataUri === 'string') return ReadingBodyImageHost.instance.readDataUriBytes(dataUri, current, maxBytes);
       this.mangaOfflineProbe?.beforeImageHttp(transferRequestId);
     }
-    const response = await HttpExecuteHost.instance.executeBytes(params, maxBytes, undefined, (): boolean => !current());
+    const effectiveParams = this.injectSourceLoginHeaders(params);
+    const response = await HttpExecuteHost.instance.executeBytes(effectiveParams, maxBytes, undefined, (): boolean => !current());
     if (!current()) throw new Error('MANGA_RESOURCE_CANCELLED');
     const status = response['status'];
     if (typeof status !== 'number' || !Number.isSafeInteger(status) || status < 200 || status >= 300) {
@@ -470,6 +474,17 @@ export class ReaderHostRegistry {
   /** Remove one cleanup entry only after Core has accepted `import.finalize`. */
   removePendingLocalImportFinalize(transactionId: string): Promise<void> {
     return this.localBooks.removePendingLocalImportFinalize(transactionId);
+  }
+
+  /** Reconcile completed staged local books only after verifying Core shelf state. */
+  reconcileAbandonedLocalBookStages(
+    isBookExpected: (bookId: string) => Promise<boolean | undefined>,
+  ): Promise<boolean> {
+    return this.localBooks.reconcileAbandonedStagesWithCore(isBookExpected);
+  }
+
+  setLocalBookStageReconciler(reconciler: (() => Promise<void>) | undefined): void {
+    this.localBooks.setCoreStageReconciler(reconciler);
   }
 }
 

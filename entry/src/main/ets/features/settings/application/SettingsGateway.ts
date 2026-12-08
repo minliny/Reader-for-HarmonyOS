@@ -1,8 +1,10 @@
 import preferences from '@ohos.data.preferences';
+import fileIo from '@ohos.file.fs';
 import type { common } from '@kit.AbilityKit';
 import type { JsonObject } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
-import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { readerHostFilesDirectory, readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -36,6 +38,189 @@ export function settingsAfterToggle(source: SettingsSnapshot, key: GeneralSettin
     reduceMotion: key === 'reduceMotion' ? value : source.reduceMotion,
     developerMode: key === 'developerMode' ? value : source.developerMode,
     wideNavigationRail: key === 'wideNavigationRail' ? value : source.wideNavigationRail };
+}
+
+export const RESTORE_DEFAULTS_STEPS = [
+  'general',
+  'readerSettings',
+  'ttsPreferences',
+  'bookshelfViewMode',
+  'themeAppearance',
+  'navigationAppearance',
+  'controlPlacement',
+  'smartGesture',
+  'ttsPrivacy',
+] as const;
+export type RestoreDefaultsStepId = typeof RESTORE_DEFAULTS_STEPS[number];
+export interface RestoreDefaultsCursorState {
+  version: 1;
+  completedSteps: RestoreDefaultsStepId[];
+}
+
+export interface RestoreDefaultsSteps {
+  general: () => Promise<void>;
+  readerSettings: () => Promise<void>;
+  ttsPreferences: () => Promise<void>;
+  bookshelfViewMode: () => Promise<void>;
+  themeAppearance: () => Promise<void>;
+  navigationAppearance: () => Promise<void>;
+  controlPlacement: () => Promise<void>;
+  smartGesture: () => Promise<void>;
+  ttsPrivacy: () => Promise<void>;
+}
+
+export interface RestoreDefaultsRunOutcome {
+  completed: RestoreDefaultsStepId[];
+  failedStep?: RestoreDefaultsStepId;
+  error?: Error;
+}
+
+export function runRestoreDefaultsStep(steps: RestoreDefaultsSteps, step: RestoreDefaultsStepId): Promise<void> {
+  switch (step) {
+    case 'general': return steps.general();
+    case 'readerSettings': return steps.readerSettings();
+    case 'ttsPreferences': return steps.ttsPreferences();
+    case 'bookshelfViewMode': return steps.bookshelfViewMode();
+    case 'themeAppearance': return steps.themeAppearance();
+    case 'navigationAppearance': return steps.navigationAppearance();
+    case 'controlPlacement': return steps.controlPlacement();
+    case 'smartGesture': return steps.smartGesture();
+    case 'ttsPrivacy': return steps.ttsPrivacy();
+  }
+}
+
+/** Durable idempotent cursor for multi-store "restore defaults" so interrupted resets resume cleanly. */
+export class SettingsRestoreDefaultsCursor {
+  private readonly context?: { filesDir?: string };
+  private readonly filesDir?: string;
+  constructor(context?: { filesDir?: string }) {
+    this.context = context;
+    this.filesDir = context?.filesDir;
+  }
+
+  private hostDir(): string | undefined {
+    return typeof this.filesDir === 'string' && this.filesDir.length > 0 ? readerHostFilesDirectory(this.filesDir) : undefined;
+  }
+  private path(): string | undefined {
+    const dir = this.hostDir();
+    return dir === undefined ? undefined : `${dir}/reader-restore-defaults-v1.json`;
+  }
+
+  private async readCursorFile(): Promise<RestoreDefaultsCursorState | undefined> {
+    const target = this.path();
+    if (target === undefined) return undefined;
+    let raw: string;
+    try { raw = await fileIo.readText(target); }
+    catch (error) { if ((error as { code?: number }).code === 13900002) return undefined; throw error; }
+    if (raw.trim().length === 0) return undefined;
+    try {
+      const parsed = JSON.parse(raw) as { version?: unknown; completedSteps?: unknown };
+      if (parsed?.version !== 1 || !Array.isArray(parsed.completedSteps)) return { version: 1, completedSteps: [] };
+      const valid = parsed.completedSteps.filter((step: unknown): step is RestoreDefaultsStepId =>
+        typeof step === 'string' && (RESTORE_DEFAULTS_STEPS as readonly string[]).includes(step));
+      return { version: 1, completedSteps: Array.from(new Set(valid)) };
+    } catch (_) {
+      // Corrupt cursor still triggers safe idempotent re-execution from step 0.
+      return { version: 1, completedSteps: [] };
+    }
+  }
+
+  async read(): Promise<RestoreDefaultsCursorState | undefined> {
+    return this.readCursorFile();
+  }
+
+  async begin(): Promise<RestoreDefaultsCursorState> {
+    const existing = await this.readCursorFile();
+    if (existing !== undefined) return existing;
+    const initial: RestoreDefaultsCursorState = { version: 1, completedSteps: [] };
+    await this.write(initial);
+    return initial;
+  }
+
+  async markCompleted(state: RestoreDefaultsCursorState, step: RestoreDefaultsStepId): Promise<RestoreDefaultsCursorState> {
+    const completedSteps = state.completedSteps.includes(step)
+      ? state.completedSteps.slice()
+      : [...state.completedSteps, step];
+    const next: RestoreDefaultsCursorState = { version: 1, completedSteps };
+    await this.write(next);
+    return next;
+  }
+
+  async clear(): Promise<void> {
+    const target = this.path();
+    const dir = this.hostDir();
+    if (target !== undefined && dir !== undefined) {
+      await replaceReaderAtomicSnapshot(target, dir, '');
+    }
+  }
+
+  async runSteps(
+    steps: RestoreDefaultsSteps,
+    current: () => boolean,
+    beforeClear?: () => Promise<void> | void,
+  ): Promise<RestoreDefaultsRunOutcome> {
+    let state = await this.begin();
+    for (const step of RESTORE_DEFAULTS_STEPS) {
+      if (state.completedSteps.includes(step)) continue;
+      if (!current()) return { completed: state.completedSteps, failedStep: step, error: new Error('设置宿主已切换') };
+      try {
+        await runRestoreDefaultsStep(steps, step);
+      } catch (error) {
+        return {
+          completed: state.completedSteps,
+          failedStep: step,
+          error: error instanceof Error ? error : new Error(String(error)),
+        };
+      }
+      state = await this.markCompleted(state, step);
+    }
+    if (!current()) {
+      return { completed: state.completedSteps, error: new Error('设置宿主已切换') };
+    }
+    try {
+      await beforeClear?.();
+    } catch (error) {
+      return {
+        completed: state.completedSteps,
+        error: error instanceof Error ? error : new Error(String(error)),
+      };
+    }
+    await this.clear();
+    return { completed: state.completedSteps };
+  }
+
+  private async write(state: RestoreDefaultsCursorState): Promise<void> {
+    const target = this.path();
+    const dir = this.hostDir();
+    if (target === undefined || dir === undefined) return;
+    await replaceReaderAtomicSnapshot(target, dir, JSON.stringify(state));
+  }
+}
+
+const restoreDefaultsRecoverySingleFlight = new WeakMap<ReaderRuntimeOwner, Promise<boolean>>();
+
+/** Coalesces concurrent startup/barrier configuration-reset recovery probes without affecting explicit user resets. */
+export async function runRestoreDefaultsRecoverySingleFlight(
+  owner: ReaderRuntimeOwner,
+  work: () => Promise<boolean>,
+): Promise<boolean> {
+  const existing = restoreDefaultsRecoverySingleFlight.get(owner);
+  if (existing !== undefined) return existing;
+  const run = work().finally((): void => {
+    if (restoreDefaultsRecoverySingleFlight.get(owner) === run) {
+      restoreDefaultsRecoverySingleFlight.delete(owner);
+    }
+  });
+  restoreDefaultsRecoverySingleFlight.set(owner, run);
+  return run;
+}
+
+/** Lets an explicit user reset settle any in-flight startup recovery probe before executing unconditionally. */
+export async function awaitPendingRestoreDefaultsRecovery(owner: ReaderRuntimeOwner): Promise<void> {
+  const existing = restoreDefaultsRecoverySingleFlight.get(owner);
+  if (existing !== undefined) {
+    try { await existing; } catch (_) { /* Caller proceeds to run the user's explicit reset or retry cleanly. */ }
+  }
 }
 
 class SettingsWriteState {
@@ -255,8 +440,21 @@ export class SettingsCacheCleanup {
     }
     if (previous.confirmation === 'undispatched' && (entry === undefined || entry.phase === 'confirmed')) return 'idle';
     if (entry === undefined) return previous.operation.fact === 'idle' ? undefined : 'idle';
-    if (entry.version !== 2 || entry.scope !== 'text' || entry.phase === 'pending')
+    if (entry.version !== 2 || entry.scope !== 'text')
       throw new CleanupOutcome('原清理暂无可核对结果', 'unknown', true);
+    if (entry.phase === 'pending') {
+      if (entry.operationId === undefined) throw new CleanupOutcome('原清理暂无可核对结果', 'unknown', true);
+      try {
+        const result = await this.owner.reconcileSettingsTextCleanup(current, false);
+        return result === undefined ? undefined : { scope: 'text', removedContentBytes: result.removedContentBytes,
+          deletedBytes: result.deletedBytes, deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };
+      } catch (error) {
+        if ((error as Error).message === 'TEXT_CACHE_CLEANUP_UNCONFIRMED') {
+          throw new CleanupOutcome('原清理暂无可核对结果', 'unknown', true);
+        }
+        throw error as Error;
+      }
+    }
     const result = entry.phase === 'confirmed' ? entry.result : await this.owner.reconcileSettingsTextCleanup(current);
     return result === undefined ? undefined : { scope: 'text', removedContentBytes: result.removedContentBytes,
       deletedBytes: result.deletedBytes, deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };

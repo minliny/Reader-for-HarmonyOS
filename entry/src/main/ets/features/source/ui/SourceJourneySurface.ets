@@ -895,11 +895,6 @@ struct SourceSubscriptionReviewPane {
             onSelect: (index: number): void => { if (this.isCurrent() && !this.busy) this.selectReview(index); },
           });
         }
-        if (this.activeReview()!.replacementDocument !== undefined) {
-          Text(this.activeReview()!.replacementDocument).maxLines(10).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE)
-            .fontColor(readerAppColor('TOK_INK', this.scheme));
-        }
         ForEach(this.activeReview()!.changes, (row: RuleSourceChange): void => {
           Row({ space: 10 }) {
             if (row.kind === 'added' || row.kind === 'update' ||
@@ -935,7 +930,7 @@ struct SourceSubscriptionReviewPane {
           label: '应用所选更新',
           scheme: this.scheme,
           busy: this.busy,
-          actionEnabled: this.reviewIds.length > 0 || this.activeReview()!.replacementDocument !== undefined,
+          actionEnabled: this.reviewIds.length > 0,
           acceptsAction: this.acceptsAction,
           onAction: (): void => {
             const review = this.activeReview();

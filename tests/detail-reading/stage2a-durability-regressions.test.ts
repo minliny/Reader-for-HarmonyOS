@@ -244,7 +244,7 @@ test('RulesManagementGateway clears pre-dispatch cookie file and persists disabl
     confirmed();
   }, undefined, async () => { cleared.push('src-1'); return true; }), /cancelled before dispatch/);
   assert.equal(fsState.files.get(cookiePath), '');
-  assert.equal(await owner.hasPendingCookieCleanup(), false);
+  assert.equal(await owner.hasPendingPersistedRecovery(), false);
 
   // 2. Confirmed source.update({ enabled: false }) whose cleanup initially fails persists cleanup intent and recovers.
   failBeforeDispatch = false;
@@ -255,7 +255,7 @@ test('RulesManagementGateway clears pre-dispatch cookie file and persists disabl
   const saved = JSON.parse(fsState.files.get(cookiePath) ?? '{}') as { method?: string; sourceIds?: string[] };
   assert.equal(saved.method, 'source.update');
   assert.deepEqual(saved.sourceIds, ['src-1']);
-  assert.equal(await owner.hasPendingCookieCleanup(), true);
+  assert.equal(await owner.hasPendingPersistedRecovery(), true);
 });
 
 test('SharedDownloadStorageGateway preserves batch-1 progress across batch-2 crash and settles via operation.query', async () => {
@@ -324,11 +324,11 @@ test('SharedDownloadStorageGateway preserves batch-1 progress across batch-2 cra
   } as never);
 
   await assert.rejects(() => gateway.cleanupSettingsText({ dispatched() {}, confirmed() {}, rejectedBeforeExecution() {}, confirmation: () => 'unknown' } as never, () => true), /TEXT_CACHE_CLEANUP_UNCONFIRMED/);
-  const pendingJournal = JSON.parse(fsState.files.get('/tmp/storage/reader-settings-text-cleanup-v2.json') ?? '{}') as {
-    priorRemovedContentBytes?: number; operationId?: string;
+  const pendingEnvelope = JSON.parse(fsState.files.get('/tmp/storage/reader-offline/storage-cleanup-journal-v1.json') ?? '{}') as {
+    settings?: { priorRemovedContentBytes?: number; operationId?: string };
   };
-  assert.equal(pendingJournal.priorRemovedContentBytes, 100);
-  assert.equal(pendingJournal.operationId, batch2OpId);
+  assert.equal(pendingEnvelope.settings?.priorRemovedContentBytes, 100);
+  assert.equal(pendingEnvelope.settings?.operationId, batch2OpId);
 
   const recovered = await gateway.reconcileSettingsTextCleanup(() => true, true);
   assert.equal(recovered?.removedContentBytes, 150);

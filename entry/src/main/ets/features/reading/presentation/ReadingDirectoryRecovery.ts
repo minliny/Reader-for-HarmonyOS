@@ -15,6 +15,7 @@ export interface ReadingDirectoryRecovery {
   canContinueBookmarks: boolean;
   canDiscardBookmarks?: boolean;
   canContinueOffline: boolean;
+  canDiscardOffline?: boolean;
   bookmarkWriteEnabled: boolean;
   /** Read-only guidance about a foreign original operation. Never grants retry. */
   bookmarkWriteBlockReason?: string;
@@ -71,20 +72,24 @@ export function readingDirectoryRecovery(presentationId: string, book: ReadingBo
     canRetry: cached.projection.facts.canRetry };
   else if (downloadProgress !== undefined && downloadProgress.failedChapters > 0) cache = { ...cache, visible: true,
     generation: cached!.generation, message: `离线下载部分完成：${downloadProgress.completedChapters}/${downloadProgress.totalChapters} 章已完成，${downloadProgress.failedChapters} 章失败` };
-  const bookmarksReadbackFailed = dir?.projection.receipt.confirmation === 'confirmed' && dir.projection.receipt.readback === 'failed';
-  const offlineReadbackFailed = cached?.projection.receipt.confirmation === 'confirmed' && cached.projection.receipt.readback === 'failed';
+  const bookmarksReadbackFailed = dir?.canDiscardOriginal !== true &&
+    dir?.projection.receipt.confirmation === 'confirmed' && dir.projection.receipt.readback === 'failed';
+  const offlineReadbackFailed = cached?.canDiscardOriginal !== true &&
+    cached?.projection.receipt.confirmation === 'confirmed' && cached.projection.receipt.readback === 'failed';
   // These are presentation channels, never a new confirmation or a retry
   // authority. Known outcomes must not inherit the pending-notice shell.
   let bookmarksKind: ReadingDirectoryMessageKind = 'none';
   if (bookmarks.visible) {
-    if (dir === undefined || dir.projection.receipt.confirmation === 'unknown' || dir.canContinueOriginal === true) bookmarksKind = 'pending';
+    if (dir === undefined || dir.projection.receipt.confirmation === 'unknown' ||
+      dir.canContinueOriginal === true || dir.canDiscardOriginal === true) bookmarksKind = 'pending';
     else if (dir.completion === 'partial' ||
       (dir.projection.receipt.confirmation === 'undispatched' && dir.projection.receipt.readback === 'failed')) bookmarksKind = 'result';
     else if (bookmarksReadbackFailed || (dir.recoveryAction !== undefined && dir.projection.receipt.readback === 'reading')) bookmarksKind = 'readback';
   }
   let offlineKind: ReadingDirectoryMessageKind = 'none';
   if (cache.visible) {
-    if (cached === undefined || cached.projection.receipt.confirmation === 'unknown' || cached.canContinueOriginal === true) offlineKind = 'pending';
+    if (cached === undefined || cached.projection.receipt.confirmation === 'unknown' ||
+      cached.canContinueOriginal === true || cached.canDiscardOriginal === true) offlineKind = 'pending';
     else if (cached.materializationFailure !== undefined || (downloadProgress?.failedChapters ?? 0) > 0 ||
       (cached.projection.receipt.confirmation === 'undispatched' && cached.projection.receipt.readback === 'failed')) offlineKind = 'result';
     else if (offlineReadbackFailed || (cached.recoveryAction !== undefined && cached.projection.receipt.readback === 'reading')) offlineKind = 'readback';
@@ -110,5 +115,180 @@ export function readingDirectoryRecovery(presentationId: string, book: ReadingBo
     canContinueBookmarks: dir?.canContinueOriginal === true,
     canDiscardBookmarks: dir?.canDiscardOriginal === true || originalBookmarks !== undefined,
     canContinueOffline: cached?.canContinueOriginal === true,
+    canDiscardOffline: cached?.canDiscardOriginal === true,
     offlineBlocked: offline?.action === 'clear' && offline.projection.receipt.confirmation === 'unknown' && offline.blockingClear?.active !== false };
+}
+
+export interface DirectoryRecoveryNoticeItem {
+  identity: string;
+  presentationId: string;
+  generation: number;
+  kind: 'originalBookmark' | 'bookmark' | 'offline';
+  tag: string;
+  view: ReaderRecoveryView;
+  busy: boolean;
+  secondaryBusy: boolean;
+  actionLabel: string;
+  secondaryActionLabel: string;
+  canReconcile: boolean;
+  canContinue: boolean;
+  canDiscard: boolean;
+}
+
+export interface DirectoryRecoveryResultItem {
+  identity: string;
+  presentationId: string;
+  generation: number;
+  kind: 'bookmark' | 'offline';
+  message: string;
+  showDismiss: boolean;
+  showReadbackRetry: boolean;
+  readbackFailed: boolean;
+  readbackRetryLabel: string;
+  busy: boolean;
+  canRetryReadback: boolean;
+}
+
+export interface DirectoryRecoverySurfaceProjection {
+  pendingItems: DirectoryRecoveryNoticeItem[];
+  resultItems: DirectoryRecoveryResultItem[];
+  readbackFailedIdentities: string[];
+}
+
+export function projectDirectoryRecoverySurface(
+  recovery: ReadingDirectoryRecovery,
+  dismissedResults: string[] = [],
+): DirectoryRecoverySurfaceProjection {
+  const pendingItems: DirectoryRecoveryNoticeItem[] = [];
+  const resultItems: DirectoryRecoveryResultItem[] = [];
+  const readbackFailedIdentities: string[] = [];
+
+  if (recovery.originalBookmarks !== undefined) {
+    const original = recovery.originalBookmarks;
+    const identity = `${recovery.presentationId}\u0000originalBookmark\u0000${original.generation}`;
+    const busy = original.busy === true;
+    const view: ReaderRecoveryView = {
+      visible: true,
+      message: original.message,
+      canRetry: !busy,
+      generation: original.generation,
+    };
+    pendingItems.push({
+      identity,
+      presentationId: recovery.presentationId,
+      generation: original.generation,
+      kind: 'originalBookmark',
+      tag: '原书签记录',
+      view,
+      busy,
+      secondaryBusy: false,
+      actionLabel: '核对原记录',
+      secondaryActionLabel: '清除旧记录',
+      canReconcile: view.canRetry,
+      canContinue: false,
+      canDiscard: true,
+    });
+  }
+
+  if (recovery.bookmarks.visible) {
+    const identity = `${recovery.presentationId}\u0000bookmark\u0000${recovery.bookmarks.generation}`;
+    const kind = recovery.bookmarksKind ?? 'pending';
+    const busyState = recovery.bookmarksBusy === true;
+    const action = recovery.bookmarksRecoveryAction;
+    const canContinue = recovery.canContinueBookmarks === true;
+    const canDiscard = recovery.canDiscardBookmarks === true && !canContinue;
+    const readbackFailed = recovery.bookmarksReadbackFailed === true && kind !== 'pending';
+    if (readbackFailed) {
+      readbackFailedIdentities.push(identity);
+    }
+    if (kind === 'pending') {
+      const secondaryActionLabel =
+        canContinue || (busyState && action === 'continue' && !canDiscard)
+          ? '继续原操作'
+          : canDiscard
+            ? '清除旧记录'
+            : '';
+      pendingItems.push({
+        identity,
+        presentationId: recovery.presentationId,
+        generation: recovery.bookmarks.generation,
+        kind: 'bookmark',
+        tag: '书签',
+        view: recovery.bookmarks,
+        busy: busyState && action !== 'continue',
+        secondaryBusy: busyState && action === 'continue',
+        actionLabel: '重新载入核对书签',
+        secondaryActionLabel,
+        canReconcile: recovery.bookmarks.canRetry,
+        canContinue,
+        canDiscard,
+      });
+    } else {
+      resultItems.push({
+        identity,
+        presentationId: recovery.presentationId,
+        generation: recovery.bookmarks.generation,
+        kind: 'bookmark',
+        message: recovery.bookmarks.message,
+        showDismiss: kind === 'result' && !dismissedResults.includes(identity),
+        showReadbackRetry: (readbackFailed || (action === 'reconcile' && busyState)) && (recovery.bookmarks.canRetry || busyState),
+        readbackFailed,
+        readbackRetryLabel: '重新读取书签',
+        busy: busyState,
+        canRetryReadback: recovery.bookmarks.canRetry,
+      });
+    }
+  }
+
+  if (recovery.offline.visible) {
+    const identity = `${recovery.presentationId}\u0000offline\u0000${recovery.offline.generation}`;
+    const kind = recovery.offlineKind ?? 'pending';
+    const busyState = recovery.offlineBusy === true;
+    const action = recovery.offlineRecoveryAction;
+    const canContinue = recovery.canContinueOffline === true;
+    const canDiscard = recovery.canDiscardOffline === true && !canContinue;
+    const readbackFailed = recovery.offlineReadbackFailed === true && kind !== 'pending';
+    if (readbackFailed) {
+      readbackFailedIdentities.push(identity);
+    }
+    if (kind === 'pending') {
+      const secondaryActionLabel =
+        canContinue || (busyState && action === 'continue' && !canDiscard)
+          ? '继续原操作'
+          : canDiscard
+            ? '清除旧记录'
+            : '';
+      pendingItems.push({
+        identity,
+        presentationId: recovery.presentationId,
+        generation: recovery.offline.generation,
+        kind: 'offline',
+        tag: '离线',
+        view: recovery.offline,
+        busy: busyState && action !== 'continue',
+        secondaryBusy: busyState && action === 'continue',
+        actionLabel: '核对离线结果',
+        secondaryActionLabel,
+        canReconcile: recovery.offline.canRetry,
+        canContinue,
+        canDiscard,
+      });
+    } else {
+      resultItems.push({
+        identity,
+        presentationId: recovery.presentationId,
+        generation: recovery.offline.generation,
+        kind: 'offline',
+        message: recovery.offline.message,
+        showDismiss: false,
+        showReadbackRetry: (readbackFailed || (action === 'reconcile' && busyState)) && (recovery.offline.canRetry || busyState),
+        readbackFailed,
+        readbackRetryLabel: '重新读取离线状态',
+        busy: busyState,
+        canRetryReadback: recovery.offline.canRetry,
+      });
+    }
+  }
+
+  return { pendingItems, resultItems, readbackFailedIdentities };
 }

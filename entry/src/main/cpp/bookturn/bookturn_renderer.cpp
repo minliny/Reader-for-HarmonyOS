@@ -422,9 +422,10 @@ void BookTurnRenderer::Shutdown()
     if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
         if (eglMakeCurrent(display_, surface_, surface_, context_) == EGL_TRUE) {
             DestroyGl();
-            eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         }
+        eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
+    ResetGlState();
     if (display_ != EGL_NO_DISPLAY && surface_ != EGL_NO_SURFACE) {
         eglDestroySurface(display_, surface_);
     }
@@ -937,22 +938,11 @@ void BookTurnRenderer::SetThemePaper(float red, float green, float blue)
     fallbackPaperEnabled_ = true;
 }
 
-void BookTurnRenderer::DestroyGl()
+void BookTurnRenderer::ResetGlState()
 {
-    std::array<GLuint, 4> handles {};
-    for (size_t index = 0; index < textures_.size(); ++index) {
-        handles[index] = textures_[index].handle;
-        textures_[index] = TextureState {};
+    for (auto& texture : textures_) {
+        texture = TextureState {};
     }
-    glDeleteTextures(static_cast<GLsizei>(handles.size()), handles.data());
-    glDeleteBuffers(1, &sheetIbo_);
-    glDeleteBuffers(1, &sheetVbo_);
-    glDeleteVertexArrays(1, &sheetVao_);
-    glDeleteBuffers(1, &bottomVbo_);
-    glDeleteVertexArrays(1, &bottomVao_);
-    glDeleteProgram(sheetProgram_);
-    glDeleteProgram(bandProgram_);
-    glDeleteProgram(bottomProgram_);
     bottomProgram_ = 0;
     bandProgram_ = 0;
     sheetProgram_ = 0;
@@ -965,6 +955,24 @@ void BookTurnRenderer::DestroyGl()
     bottomUniforms_ = BottomUniforms {};
     bandUniforms_ = BandUniforms {};
     sheetUniforms_ = SheetUniforms {};
+}
+
+void BookTurnRenderer::DestroyGl()
+{
+    std::array<GLuint, 4> handles {};
+    for (size_t index = 0; index < textures_.size(); ++index) {
+        handles[index] = textures_[index].handle;
+    }
+    glDeleteTextures(static_cast<GLsizei>(handles.size()), handles.data());
+    glDeleteBuffers(1, &sheetIbo_);
+    glDeleteBuffers(1, &sheetVbo_);
+    glDeleteVertexArrays(1, &sheetVao_);
+    glDeleteBuffers(1, &bottomVbo_);
+    glDeleteVertexArrays(1, &bottomVao_);
+    glDeleteProgram(sheetProgram_);
+    glDeleteProgram(bandProgram_);
+    glDeleteProgram(bottomProgram_);
+    ResetGlState();
 }
 
 BookTurnRenderer::TextureState& BookTurnRenderer::Slot(TextureSlot slot)

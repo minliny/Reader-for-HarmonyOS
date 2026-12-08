@@ -4,8 +4,13 @@ import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice'
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { MESSAGE_BODY } from '../../../ui/foundation/ReaderMessageStyle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery, type ReadingDirectoryMessageKind, type ReadingDirectoryRecoveryAction } from '../presentation/ReadingDirectoryRecovery';
-import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
+import {
+  EMPTY_READING_DIRECTORY_RECOVERY,
+  projectDirectoryRecoverySurface,
+  type DirectoryRecoveryNoticeItem,
+  type DirectoryRecoveryResultItem,
+  type ReadingDirectoryRecovery,
+} from '../presentation/ReadingDirectoryRecovery';
 
 import { readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
 /** The two finite directory recovery families use the existing notice/action
@@ -30,102 +35,65 @@ export struct ReaderDirectoryRecoverySurface {
 
   aboutToAppear(): void { this.feedbackMounted = true; this.notifyReadbackFailures(); }
 
-  private identities(): string[] {
-    const identities: string[] = [];
-    if (this.recovery.originalBookmarks !== undefined) identities.push(`${this.recovery.presentationId}\u0000originalBookmark\u0000${this.recovery.originalBookmarks.generation}`);
-    if (this.recovery.bookmarks.visible) identities.push(`${this.recovery.presentationId}\u0000bookmark\u0000${this.recovery.bookmarks.generation}`);
-    if (this.recovery.offline.visible) identities.push(`${this.recovery.presentationId}\u0000offline\u0000${this.recovery.offline.generation}`);
-    return identities;
+  private surfaceProjection() {
+    return projectDirectoryRecoverySurface(this.recovery, this.dismissedResults);
   }
-  private capturedGeneration(identity: string): number { return Number(identity.slice(identity.lastIndexOf('\u0000') + 1)); }
-  private capturedPresentation(identity: string): string {
-    const suffix = identity.slice(0, identity.lastIndexOf('\u0000'));
-    return suffix.slice(0, suffix.lastIndexOf('\u0000'));
+  private isCurrent(presentationId: string, generation: number, visible: boolean): boolean {
+    return this.feedbackMounted && this.presentationActive && (this.isPresentationCurrent?.() ?? true) &&
+      presentationId === this.recovery.presentationId && visible &&
+      this.currentGenerationFor(presentationId) === generation;
   }
-  private isBookmarks(identity: string): boolean {
-    const suffix = identity.slice(0, identity.lastIndexOf('\u0000'));
-    return suffix.slice(suffix.lastIndexOf('\u0000') + 1) === 'bookmark';
+  private currentGenerationFor(_presentationId: string): number {
+    return this.recovery.bookmarks.visible ? this.recovery.bookmarks.generation :
+      this.recovery.offline.visible ? this.recovery.offline.generation :
+      this.recovery.originalBookmarks?.generation ?? 0;
   }
-  private isOriginalBookmark(identity: string): boolean {
-    const suffix = identity.slice(0, identity.lastIndexOf('\u0000'));
-    return suffix.slice(suffix.lastIndexOf('\u0000') + 1) === 'originalBookmark';
+  private noticeCurrent(item: DirectoryRecoveryNoticeItem): boolean {
+    if (!this.feedbackMounted || !this.presentationActive || (this.isPresentationCurrent?.() ?? true) === false ||
+      item.presentationId !== this.recovery.presentationId || !item.view.visible) return false;
+    if (item.kind === 'originalBookmark') return this.recovery.originalBookmarks?.generation === item.generation;
+    if (item.kind === 'bookmark') return this.recovery.bookmarks.visible && this.recovery.bookmarks.generation === item.generation;
+    return this.recovery.offline.visible && this.recovery.offline.generation === item.generation;
   }
-  private view(identity: string): ReaderRecoveryView {
-    if (this.isOriginalBookmark(identity)) {
-      const original = this.recovery.originalBookmarks;
-      return { visible: original !== undefined, message: original?.message ?? '', canRetry: original?.busy === false,
-        generation: original?.generation ?? 0 };
-    }
-    return this.isBookmarks(identity) ? this.recovery.bookmarks : this.recovery.offline;
-  }
-  private kind(identity: string): ReadingDirectoryMessageKind {
-    if (this.isOriginalBookmark(identity)) return 'pending';
-    return (this.isBookmarks(identity) ? this.recovery.bookmarksKind : this.recovery.offlineKind) ?? 'pending';
-  }
-  private readbackFailed(identity: string): boolean {
-    if (this.isOriginalBookmark(identity)) return false;
-    return (this.isBookmarks(identity) ? this.recovery.bookmarksReadbackFailed : this.recovery.offlineReadbackFailed) === true;
-  }
-  private busy(identity: string): boolean {
-    if (this.isOriginalBookmark(identity)) return this.recovery.originalBookmarks?.busy === true;
-    return (this.isBookmarks(identity) ? this.recovery.bookmarksBusy : this.recovery.offlineBusy) === true;
-  }
-  private recoveryAction(identity: string): ReadingDirectoryRecoveryAction | undefined {
-    if (this.isOriginalBookmark(identity)) return this.recovery.originalBookmarks?.busy === true ? 'reconcile' : undefined;
-    return this.isBookmarks(identity) ? this.recovery.bookmarksRecoveryAction : this.recovery.offlineRecoveryAction;
+  private resultCurrent(item: DirectoryRecoveryResultItem): boolean {
+    if (!this.feedbackMounted || !this.presentationActive || (this.isPresentationCurrent?.() ?? true) === false ||
+      item.presentationId !== this.recovery.presentationId) return false;
+    if (item.kind === 'bookmark') return this.recovery.bookmarks.visible && this.recovery.bookmarks.generation === item.generation;
+    return this.recovery.offline.visible && this.recovery.offline.generation === item.generation;
   }
   private notifyReadbackFailures(): void {
     if (!this.feedbackMounted || !this.presentationActive) return;
-    const active = this.identities().filter((identity: string): boolean => this.readbackFailed(identity));
+    const projection = this.surfaceProjection();
+    const active = projection.readbackFailedIdentities;
     for (const identity of this.notifiedReadbacks) if (!active.includes(identity)) this.notifiedReadbacks.delete(identity);
-    for (const identity of active) {
-      if (this.notifiedReadbacks.has(identity)) continue;
-      if (this.transientFeedback.show(() => this.getUIContext(), { message: this.isBookmarks(identity) ?
-        '书签更新已确认，列表读取失败。' : '缓存操作已确认，离线状态读取失败。', key: identity },
-        (): boolean => this.feedbackMounted && this.isCurrent(identity))) this.notifiedReadbacks.add(identity);
+    for (const item of projection.resultItems) {
+      if (!item.readbackFailed || this.notifiedReadbacks.has(item.identity)) continue;
+      if (this.transientFeedback.show(() => this.getUIContext(), { message: item.kind === 'bookmark' ?
+        '书签更新已确认，列表读取失败。' : '缓存操作已确认，离线状态读取失败。', key: item.identity },
+        (): boolean => this.feedbackMounted && this.resultCurrent(item))) this.notifiedReadbacks.add(item.identity);
     }
   }
-  private isCurrent(identity: string): boolean {
-    return this.feedbackMounted && this.presentationActive && (this.isPresentationCurrent?.() ?? true) && this.capturedPresentation(identity) === this.recovery.presentationId && this.view(identity).visible &&
-      this.capturedGeneration(identity) === this.view(identity).generation;
-  }
-  private canContinue(identity: string): boolean {
-    if (this.isOriginalBookmark(identity)) return false;
-    return this.isCurrent(identity) && (this.isBookmarks(identity) ? this.recovery.canContinueBookmarks : this.recovery.canContinueOffline);
-  }
-  private canDiscard(identity: string): boolean {
-    if (!this.isCurrent(identity)) return false;
-    if (this.isOriginalBookmark(identity)) return true;
-    return this.isBookmarks(identity) && this.recovery.canDiscardBookmarks === true && !this.canContinue(identity);
-  }
-  private secondaryActionLabelFor(identity: string): string {
-    if (this.canContinue(identity) || (this.busy(identity) && this.recoveryAction(identity) === 'continue' && !this.canDiscard(identity))) {
-      return '继续原操作';
-    }
-    if (this.canDiscard(identity)) {
-      return '清除旧记录';
-    }
-    return '';
-  }
-  private reconcile(identity: string, continuing: boolean): void {
-    const allowed = continuing ? (this.canContinue(identity) || this.canDiscard(identity)) : this.view(identity).canRetry;
-    if (!this.isCurrent(identity) || this.busy(identity) || !allowed) return;
-    const generation = this.capturedGeneration(identity), presentation = this.capturedPresentation(identity);
-    if (this.isOriginalBookmark(identity)) {
-      if (continuing) this.onContinueBookmarks(generation, presentation); else this.onReconcileBookmarks(generation, presentation);
-    } else if (this.isBookmarks(identity)) {
-      if (continuing) this.onContinueBookmarks(generation, presentation); else this.onReconcileBookmarks(generation, presentation);
+  private reconcileNotice(item: DirectoryRecoveryNoticeItem, continuing: boolean): void {
+    const allowed = continuing ? (item.canContinue || item.canDiscard) : item.canReconcile;
+    const busy = continuing ? item.secondaryBusy : item.busy;
+    if (!this.noticeCurrent(item) || busy || !allowed) return;
+    if (item.kind === 'originalBookmark' || item.kind === 'bookmark') {
+      if (continuing) this.onContinueBookmarks(item.generation, item.presentationId);
+      else this.onReconcileBookmarks(item.generation, item.presentationId);
     } else {
-      if (continuing) this.onContinueOffline(generation, presentation); else this.onReconcileOffline(generation, presentation);
+      if (continuing) this.onContinueOffline(item.generation, item.presentationId);
+      else this.onReconcileOffline(item.generation, item.presentationId);
     }
   }
-  private pendingIdentities(): string[] {
-    return this.identities().filter((identity: string): boolean => this.kind(identity) === 'pending');
+  private reconcileResultItem(item: DirectoryRecoveryResultItem): void {
+    if (!this.resultCurrent(item) || item.busy || !item.canRetryReadback) return;
+    if (item.kind === 'bookmark') this.onReconcileBookmarks(item.generation, item.presentationId);
+    else this.onReconcileOffline(item.generation, item.presentationId);
   }
 
   build() {
     Column({ space: 8 }) {
-      if (this.pendingIdentities().length > 0) {
+      if (this.surfaceProjection().pendingItems.length > 0) {
         if (this.grouped) { this.pendingItems(); }
         else { ReaderRecoveryGroup({ content: (): void => { this.pendingItems(); } }); }
       }
@@ -135,41 +103,40 @@ export struct ReaderDirectoryRecoverySurface {
 
   @Builder
   private pendingItems() {
-    ForEach(this.pendingIdentities(), (identity: string, index: number) => {
-      ReaderRecoveryNotice({ grouped: true, follows: index > 0, view: this.view(identity),
-        tag: this.isOriginalBookmark(identity) ? '原书签记录' : this.isBookmarks(identity) ? '书签' : '离线',
-        busy: this.busy(identity) && this.recoveryAction(identity) !== 'continue',
-        secondaryBusy: this.busy(identity) && this.recoveryAction(identity) === 'continue',
-        actionLabel: this.isOriginalBookmark(identity) ? '核对原记录' : this.isBookmarks(identity) ? '重新载入核对书签' : '核对离线结果',
-        onReconcile: (): void => this.reconcile(identity, false),
-        secondaryActionLabel: this.secondaryActionLabelFor(identity),
-        onSecondaryAction: (): void => this.reconcile(identity, true) });
-    }, (identity: string): string => identity);
+    ForEach(this.surfaceProjection().pendingItems, (item: DirectoryRecoveryNoticeItem, index: number) => {
+      ReaderRecoveryNotice({ grouped: true, follows: index > 0, view: item.view,
+        tag: item.tag,
+        busy: item.busy,
+        secondaryBusy: item.secondaryBusy,
+        actionLabel: item.actionLabel,
+        onReconcile: (): void => this.reconcileNotice(item, false),
+        secondaryActionLabel: item.secondaryActionLabel,
+        onSecondaryAction: (): void => this.reconcileNotice(item, true) });
+    }, (item: DirectoryRecoveryNoticeItem): string => item.identity);
   }
 
   @Builder
   private resultItems() {
-    ForEach(this.identities().filter((identity: string): boolean => this.kind(identity) !== 'pending'), (identity: string) => {
+    ForEach(this.surfaceProjection().resultItems, (item: DirectoryRecoveryResultItem) => {
       // Known outcomes keep their original result/readback presentation.
-      if (this.kind(identity) === 'result' && this.isBookmarks(identity) && !this.dismissedResults.includes(identity)) {
+      if (item.showDismiss) {
         Row({ space: 8 }) {
-          Text(this.view(identity).message).layoutWeight(1)
+          Text(item.message).layoutWeight(1)
             .fontFamily(MESSAGE_BODY.fontFamily).fontSize(MESSAGE_BODY.fontSizeFp)
             .fontWeight(MESSAGE_BODY.fontWeight).lineHeight(readerLineHeightFp(MESSAGE_BODY.lineHeightFp, MESSAGE_BODY.fontSizeFp))
             .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appThemeScheme));
           ReaderRecoveryAction({ variant: 'text', label: '知道了', onReconcile: (): void => {
-            if (this.isCurrent(identity)) this.dismissedResults = this.dismissedResults.concat([identity]);
+            if (this.resultCurrent(item)) this.dismissedResults = this.dismissedResults.concat([item.identity]);
           } });
         }.width('100%');
       }
-      if ((this.readbackFailed(identity) || (this.recoveryAction(identity) === 'reconcile' && this.busy(identity))) &&
-        (this.view(identity).canRetry || this.busy(identity))) {
+      if (item.showReadbackRetry) {
         Row() {
-          ReaderRecoveryAction({ variant: 'text', label: this.isBookmarks(identity) ? '重新读取书签' : '重新读取离线状态',
-            generation: this.capturedGeneration(identity), isBusy: this.busy(identity), actionEnabled: !this.busy(identity),
-            onReconcile: (): void => this.reconcile(identity, false) });
+          ReaderRecoveryAction({ variant: 'text', label: item.readbackRetryLabel,
+            generation: item.generation, isBusy: item.busy, actionEnabled: !item.busy,
+            onReconcile: (): void => this.reconcileResultItem(item) });
         }.width('100%').justifyContent(FlexAlign.End);
       }
-    }, (identity: string): string => identity);
+    }, (item: DirectoryRecoveryResultItem): string => item.identity);
   }
 }

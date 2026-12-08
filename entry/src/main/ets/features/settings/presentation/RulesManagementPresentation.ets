@@ -75,12 +75,16 @@ export class RulesManagementPresentation {
   refreshRuleSubscription(subscription: ManagedRuleSubscription, identity: string): void {
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       if (subscription.type === 1) throw new Error('当前版本暂未开放 RSS 订阅');
-      const expected = subscription.type === 0 ? await opening.gateway.captureSourceSubscription(subscription, current) : undefined;
+      const expected = await opening.gateway.captureSourceSubscription(subscription, current);
       const document = await opening.owner.loadOnlineJsonDocument(subscription.url);
       if (!current()) return '';
-      if (expected === undefined) return opening.gateway.refreshSubscription(subscription, document.text, undefined, current);
-      const preview = await opening.gateway.previewSourceSubscription(subscription.id, document.text, expected, current);
-      if (current()) this.publish(true, '请选择需要更新的书源', false, opening.gateway.mutationSnapshot(), preview);
+      const preview = subscription.type === 2
+        ? await opening.gateway.previewReplaceRuleSubscription(subscription.id, document.text, expected, current)
+        : await opening.gateway.previewSourceSubscription(subscription.id, document.text, expected, current);
+      if (current()) {
+        this.publish(true, subscription.type === 2 ? '请选择需要更新的替换规则' : '请选择需要更新的书源',
+          false, opening.gateway.mutationSnapshot(), preview);
+      }
       return '';
     }, true);
   }
@@ -88,6 +92,10 @@ export class RulesManagementPresentation {
     const preview = this.snapshot.preview;
     if (preview === undefined) return;
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
+      if (preview.targetKind === 'replaceRule') {
+        const applied = await opening.gateway.applyReplaceRuleSubscription(preview, ids, current);
+        return `已更新 ${applied.length} 项替换规则`;
+      }
       const applied = await opening.gateway.applySourceSubscription(preview, ids, current);
       return `已更新 ${applied.length} 项书源`;
     }, true);

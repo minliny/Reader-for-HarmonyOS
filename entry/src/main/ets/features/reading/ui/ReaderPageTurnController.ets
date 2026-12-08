@@ -299,7 +299,17 @@ export class ReaderPageTurnController {
   private preparedAnchor(prepared: PreparedReaderPageTurn): CoreReadingAnchor {
     const length = Math.max(1, prepared.context.layoutMap.scalarCount());
     const progress = Math.max(0, Math.min(1, prepared.page.startScalar / length));
-    return CoreReadingAnchor.fromChapter(prepared.context.chapter, prepared.page.startScalar, progress);
+    const selection = this.ctx.route.chapterSelectionToken();
+    const proof = this.ctx.shared.directoryJumpProof.forProgress(prepared.context.chapter, selection) ??
+      prepared.context.chapter.directoryTargetProof;
+    return new CoreReadingAnchor(
+      prepared.context.chapter.chapterIndex,
+      prepared.page.startScalar,
+      progress,
+      prepared.context.chapter.bodyVersion,
+      prepared.context.chapter.processingVersion,
+      proof,
+    );
   }
 
   private coreLayout(): CoreReadingLayout {
@@ -315,6 +325,8 @@ export class ReaderPageTurnController {
 
   private writePrepared(prepared: PreparedReaderPageTurn, current: () => boolean): Promise<LocalReadingProgress> {
     const gateway = this.ctx.controllers.chapterSession.progressGateway();
+    const selection = this.ctx.route.chapterSelectionToken();
+    const anchor = this.preparedAnchor(prepared);
     return persistReaderMeasuredProgress(
       () => ({
         hasPendingSourceSwitch: (): boolean => gateway.hasPendingSourceSwitch(),
@@ -335,10 +347,20 @@ export class ReaderPageTurnController {
       }),
       prepared.key.bookId,
       prepared.context.chapter.chapterTitle,
-      this.preparedAnchor(prepared),
+      anchor,
       this.coreLayout(),
       current,
-    );
+    ).then((stored: LocalReadingProgress): LocalReadingProgress => {
+      if (anchor.directoryTargetProof !== undefined) {
+        this.ctx.shared.directoryJumpProof.acknowledge(
+          selection,
+          anchor.directoryTargetProof,
+          stored.bookId,
+          stored.chapterIndex,
+        );
+      }
+      return stored;
+    });
   }
 
   private async persistPresentedPrepared(prepared: PreparedReaderPageTurn, lifecycle: number): Promise<void> {

@@ -356,21 +356,21 @@ export class SearchHost {
     const generation = this.generation, session = this.session;
     const current = (): boolean => this.opened && this.run === run && this.generation === generation;
     if (sweep === 'retry') {
-      if (run.cursors !== undefined && !run.sourcesStale && run.books.size === 0 &&
+      if (run.cursors !== undefined && run.books.size === 0 &&
         !run.cursors.some((cursor: SourceCursor): boolean => cursor.failed || cursor.skipped) &&
         !run.cursors.some((cursor: SourceCursor): boolean => ready(cursor))) {
         run.cursors = undefined;
         run.localDone = run.scope !== undefined;
       }
     }
-    const refreshCursors = run.cursors === undefined || (sweep === 'retry' && run.sourcesStale);
+    const refreshCursors = run.cursors === undefined || run.sourcesStale;
     run.retrying = sweep === 'retry';
     run.pending = 1;
     this.changed();
     const online = async (): Promise<void> => {
       try {
         if (refreshCursors) {
-          const previousCursors = sweep === 'retry' ? run.cursors : undefined;
+          const previousCursors = run.cursors;
           const sources = await this.readSources(sweep === 'retry');
           if (!current()) return;
           const eligible = sources.filter((source: SearchSource): boolean => source.enabled && readerSourceCategoryIsReadable(source.category) &&
@@ -386,14 +386,17 @@ export class SearchHost {
               const nextSource = eligibleById.get(book.sourceId);
               const previousCursor = previousById.get(book.sourceId);
               if (nextSource === undefined ||
-                (previousCursor !== undefined && nextSource.sourceVersion !== previousCursor.source.sourceVersion)) {
+                (previousCursor !== undefined &&
+                  (previousCursor.source.sourceVersion === undefined ||
+                    nextSource.sourceVersion !== previousCursor.source.sourceVersion))) {
                 run.books.delete(key);
                 pruned = true;
               }
             }
             run.cursors = eligible.map((source: SearchSource, ordinal: number): SourceCursor => {
               const previous = previousById.get(source.sourceId);
-              if (previous !== undefined && previous.source.sourceVersion === source.sourceVersion) {
+              if (previous !== undefined && previous.source.sourceVersion !== undefined &&
+                previous.source.sourceVersion === source.sourceVersion) {
                 previous.source = source;
                 previous.ordinal = ordinal;
                 return previous;

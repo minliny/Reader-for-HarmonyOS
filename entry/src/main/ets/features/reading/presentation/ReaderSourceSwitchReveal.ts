@@ -19,6 +19,10 @@ export class ReaderSourceSwitchReveal {
 
   bind(completion: SourceSwitchCompletionPresentation, selection: number, lifecycle: number): string {
     const key = this.key(completion);
+    if (this.consumedKeys.has(key)) {
+      this.clearPending();
+      return key;
+    }
     if (this.pendingKey !== key) {
       this.pendingKey = key;
       this.pendingSelection = selection;
@@ -52,6 +56,7 @@ export class ReaderSourceSwitchReveal {
 
   retire(completion: SourceSwitchCompletionPresentation | undefined): void {
     if (completion !== undefined) this.consumedKeys.add(this.key(completion));
+    this.clearPending();
     this.epoch += 1;
   }
 

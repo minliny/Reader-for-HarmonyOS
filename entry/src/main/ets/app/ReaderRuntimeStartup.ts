@@ -22,6 +22,7 @@ import type { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
 import { MangaImageTransferHost } from '../platform/reading-resources/MangaImagePlatform';
 import { ReadingBodyImageHost, type MangaImageMetadataProof } from '../platform/reading-resources/ReadingBodyImageHost';
+import { readerSystemMigrationNeedsRecovery } from '../backup/ReaderSystemMigrationFiles';
 
 const LOG_DOMAIN = 0x5244;
 // Deferred local-import cleanup is best-effort during startup. A malformed or
@@ -233,6 +234,62 @@ export async function recoverPendingLocalImportFinalizes(
       'Pending local import finalize recovery: queued=%{public}d finalized=%{public}d deferred=%{public}d',
       pending.length, finalized, deferred);
   }
+  if (!isReady() || deferred > 0) return;
+  const filesDir = (host as { getContext?: () => { filesDir?: string } | undefined }).getContext?.()?.filesDir;
+  if (typeof filesDir === 'string' && filesDir.length > 0 && await readerSystemMigrationNeedsRecovery(filesDir)) {
+    hilog.info(LOG_DOMAIN, 'Reader', 'Deferring local-book stage reconciliation while system migration recovery is pending');
+    return;
+  }
+  let localBookIds: Set<string> | undefined;
+  try {
+    const shelf = await runtime.request('bookshelf.list', { sourceId: 'local' },
+      { timeoutMs: PENDING_LOCAL_IMPORT_FINALIZE_TIMEOUT_MS });
+    const books = shelf.data['books'];
+    const total = shelf.data['total'];
+    if (Array.isArray(books) && typeof total === 'number' && books.length === total) {
+      localBookIds = new Set<string>();
+      for (const row of books) {
+        if (typeof row === 'object' && row !== null && typeof (row as JsonObject)['bookId'] === 'string') {
+          localBookIds.add((row as JsonObject)['bookId'] as string);
+        }
+      }
+    }
+  } catch (_) {
+    // Unavailable or partial shelf listing leaves staged files deferred rather than risking deletion.
+  }
+  await host.reconcileAbandonedLocalBookStages(async (bookId: string): Promise<boolean | undefined> => {
+    if (!isReady() || localBookIds === undefined) return undefined;
+    if (localBookIds.has(bookId)) return true;
+    // Crash between `import.persist` and `bookshelf.upsertBook` leaves the local book
+    // committed in Core storage (`local_book.toc`) even though it is not yet on the shelf.
+    try {
+      const tocResult = await runtime.request('local_book.toc', { bookId },
+        { timeoutMs: PENDING_LOCAL_IMPORT_FINALIZE_TIMEOUT_MS });
+      return tocResult.data['sourceId'] === 'local' &&
+        tocResult.data['bookId'] === bookId &&
+        Array.isArray(tocResult.data['toc']);
+    } catch (error) {
+      if (isLocalBookNotMaterializedError(error, bookId)) return false;
+      return undefined;
+    }
+  });
+}
+
+function isLocalBookNotMaterializedError(error: unknown, bookId: string): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const event = (error as { event?: unknown })['event'];
+  if (typeof event !== 'object' || event === null) return false;
+  const structured = (event as { error?: unknown })['error'];
+  if (typeof structured !== 'object' || structured === null) return false;
+  const code = (structured as { code?: unknown })['code'];
+  const details = (structured as { details?: unknown })['details'];
+  if (code !== 'INVALID_PARAMS' || typeof details !== 'object' || details === null) {
+    return false;
+  }
+  const sourceId = (details as { sourceId?: unknown })['sourceId'];
+  const detailBookId = (details as { bookId?: unknown })['bookId'];
+  const chapterIndex = (details as { chapterIndex?: unknown })['chapterIndex'];
+  return sourceId === 'local' && detailBookId === bookId && chapterIndex === undefined;
 }
 
 function isAlreadyFinalizedLocalImportError(error: unknown): boolean {

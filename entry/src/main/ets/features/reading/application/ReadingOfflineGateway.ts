@@ -685,6 +685,10 @@ export class ReadingOfflineGateway {
   }
 
   async pendingClearOperation(): Promise<ReadingOperationIntent | undefined> { return this.clearIntents?.pending(); }
+  async discardBlockedClearOperation(expected: ReadingOperationIntent): Promise<boolean> {
+    if (this.clearIntents === undefined) return false;
+    return this.clearIntents.discardBlocked(expected);
+  }
   async reconcileClearOperation(context: ReadingOperationContext, current: () => boolean,
     evidence?: ReaderWriteEvidence, continueOriginal: boolean = false): Promise<ReadingRecoveredOperation | undefined> {
     const qualify = (data: JsonObject, intent: ReadingOperationIntent): JsonObject =>

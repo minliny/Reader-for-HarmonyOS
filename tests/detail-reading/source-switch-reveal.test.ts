@@ -95,4 +95,14 @@ test('ReaderPlaybackAndControlController.onSourceSwitchPagePresented records pre
   assert.match(shown[0].message ?? '', /Source/);
   assert.equal(overlay.sourceSwitchRevealOpacity, 1);
   assert.equal(frameCallbacks, 1);
+
+  // Subsequent page presentations (even before/after retireSourceSwitch) must NEVER repeat toast or reveal.
+  overlay.sourceSwitchRevealOpacity = 0;
+  controller.onSourceSwitchPagePresented(7, false);
+  controller.retireSourceSwitch(true);
+  (controller as unknown as { sourceSwitchReveal: ReaderSourceSwitchReveal }).sourceSwitchReveal.bind(completion, 10, 2);
+  controller.onSourceSwitchPagePresented(8, false);
+  assert.equal(shown.length, 1);
+  assert.equal(overlay.sourceSwitchRevealOpacity, 0);
+  assert.equal(frameCallbacks, 1);
 });

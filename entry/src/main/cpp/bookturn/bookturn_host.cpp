@@ -646,7 +646,7 @@ void BookTurnHost::Run()
             lock.unlock();
             const bool initialized = renderer_.Initialize(window.get(), width, height);
             lock.lock();
-            attachedWindow_ = std::move(window);
+            attachedWindow_ = initialized ? std::move(window) : nullptr;
             // A detach/new attach may have superseded this initialization
             // while EGL was being created.  Do not publish the old result;
             // the next loop iteration owns the current lifecycle.

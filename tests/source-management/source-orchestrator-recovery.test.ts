@@ -28,7 +28,27 @@ const shim = new Map([
   };`],
   ['../../settings/application/RulesManagementGateway', `export class RulesManagementGateway {
     constructor(owner) { this.owner = owner; }
+    async hasPendingPersistedRecovery() { return globalThis.__sourceOrchTest.loadPersisted(); }
     mutationSnapshot() { return globalThis.__sourceOrchTest.snapshot(); }
+    async captureSourceSubscription(sub) {
+      globalThis.__sourceOrchTest.rulesCalls.push('capture:' + sub.id + ':' + sub.type);
+      return { subscription: sub, rulesHead: null };
+    }
+    async previewReplaceRuleSubscription(id, document, expected) {
+      globalThis.__sourceOrchTest.rulesCalls.push('previewReplace:' + id);
+      return {
+        subscriptionId: id,
+        planId: id + ':plan',
+        remoteDigest: 'a'.repeat(64),
+        expiresAt: Date.now() + 60000,
+        targetKind: 'replaceRule',
+        changes: [{ sourceId: 'RuleA\\u001falpha', name: 'RuleA', kind: 'added' }],
+      };
+    }
+    async applyReplaceRuleSubscription(_plan, sourceIds) {
+      globalThis.__sourceOrchTest.rulesCalls.push('applyReplace:' + sourceIds.join(','));
+      return sourceIds;
+    }
     async recoverMutation(_current, retry) {
       globalThis.__sourceOrchTest.rulesCalls.push('recover:' + String(retry));
       globalThis.__sourceOrchTest.clearBlocked();
@@ -72,8 +92,18 @@ const shim = new Map([
   }`],
 ]);
 
+let persistedRuleSnapshot: typeof currentSnapshot | undefined;
 (globalThis as Record<string, unknown>).__sourceOrchTest = {
   snapshot: () => currentSnapshot,
+  loadPersisted: () => {
+    rulesCalls.push('hasPendingPersistedRecovery');
+    if (persistedRuleSnapshot !== undefined) {
+      currentSnapshot = persistedRuleSnapshot;
+      persistedRuleSnapshot = undefined;
+      return true;
+    }
+    return false;
+  },
   clearBlocked: () => { currentSnapshot = { ...currentSnapshot, blocked: false, message: '' }; },
   rulesCalls,
   sourceCalls,
@@ -124,7 +154,7 @@ test('SourceOrchestrator.loadOriginal routes rule subscriptions vs sources accur
   orch.attach('id-1', () => true, (snap) => { snapshots.push(snap); });
 
   await orch.loadOriginal('id-1', true);
-  assert.deepEqual(rulesCalls, ['recover:false', 'listRuleSubscriptions', 'recover:true', 'listRuleSubscriptions']);
+  assert.deepEqual(rulesCalls, ['hasPendingPersistedRecovery', 'recover:false', 'listRuleSubscriptions', 'hasPendingPersistedRecovery', 'recover:true', 'listRuleSubscriptions']);
   assert.deepEqual(sourceCalls, []);
   assert.equal(snapshots.at(-1)?.subscriptions.length, 1);
 
@@ -132,7 +162,7 @@ test('SourceOrchestrator.loadOriginal routes rule subscriptions vs sources accur
   currentSnapshot = { blocked: true, method: 'source.upsert', message: 'pending source', subscription: undefined };
   await orch.loadOriginal('id-1', true);
   assert.deepEqual(sourceCalls, ['recover:true']);
-  assert.deepEqual(rulesCalls, []);
+  assert.deepEqual(rulesCalls, ['hasPendingPersistedRecovery']);
   orch.detach('id-1');
 });
 
@@ -158,4 +188,33 @@ test('SourceOrchestrator.submitLogin forwards responseBody in phase-2 submit and
   assert.deepEqual(rememberedLogins.map((entry) => entry.header), [{ Cookie: 'stage=1' }, { Cookie: 'stage=2' }]);
   assert.deepEqual(outcome?.updatedLoginInfo, { user: 'alice' });
   orch.detach('id-2');
+});
+
+test('SourceOrchestrator routes type=2 replaceRule subscriptions through Core preview/apply and cold-start recovery', async () => {
+  rulesCalls.length = 0;
+  sourceCalls.length = 0;
+  currentSnapshot = { blocked: false, method: '', message: '', subscription: undefined };
+  phase1Request = undefined;
+  const owner = createOwner();
+  (owner as Record<string, unknown>).loadOnlineJsonDocument = async () => ({ text: '[{"id":1,"name":"RuleA","pattern":"alpha","replacement":"beta"}]' });
+  const orch = new SourceOrchestrator(owner as never);
+  orch.attach('id-r72', () => true, () => {});
+  const sub2 = { id: 44, name: 'ReplaceSub', url: 'https://example.test/r.json', type: 2 as const, autoUpdate: false, customOrder: 0, update: 1 };
+  const review = await orch.previewSubscription('id-r72', sub2);
+  assert.equal(review.changes.length, 1);
+  assert.equal(review.plan?.targetKind, 'replaceRule');
+  const applied = await orch.applySubscription('id-r72', review, ['RuleA\u001falpha']);
+  assert.equal(applied, true);
+  assert.equal(rulesCalls.includes('previewReplace:44'), true);
+  assert.equal(rulesCalls.includes('applyReplace:RuleA\u001falpha'), true);
+
+  rulesCalls.length = 0;
+  sourceCalls.length = 0;
+  currentSnapshot = { blocked: false, method: '', message: '', subscription: undefined };
+  persistedRuleSnapshot = { blocked: true, method: 'rule-sub.update.apply.v1', message: 'pending sub', subscription: undefined };
+  await orch.loadOriginal('id-r72', false);
+  assert.equal(rulesCalls.includes('hasPendingPersistedRecovery'), true);
+  assert.equal(rulesCalls.includes('recover:false'), true);
+  assert.deepEqual(sourceCalls, []);
+  orch.detach('id-r72');
 });

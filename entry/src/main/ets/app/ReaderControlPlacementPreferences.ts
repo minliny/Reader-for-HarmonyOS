@@ -2,6 +2,7 @@ import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
 import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { ReaderThemeHost } from './ReaderThemeHost';
 import { readerControlAlignment, type ReaderControlAlignment } from '../common/reading/ReaderControlPlacement';
 
 const STORAGE_KEY = 'readerControlAlignment';
@@ -60,10 +61,13 @@ export class ReaderControlPlacementPreferences {
     }
   }
 
-  static select(alignment: ReaderControlAlignment, inputCurrent: () => boolean): Promise<ReaderControlPlacementSaveResult> {
+  static async select(alignment: ReaderControlAlignment, inputCurrent: () => boolean): Promise<ReaderControlPlacementSaveResult> {
     const owner = ReaderControlPlacementPreferences.state.active;
+    if (owner === undefined || !owner.current() || !inputCurrent()) return 'ignored';
+    await ReaderThemeHost.prepareUserChange();
     return this.enqueue(async (): Promise<ReaderControlPlacementSaveResult> => {
-      if (owner === undefined || !owner.current() || !inputCurrent() || ReaderControlPlacementPreferences.state.pendingWrites.has(owner.context.filesDir)) return 'ignored';
+      if (ReaderControlPlacementPreferences.state.active !== owner || !owner.current() || !inputCurrent() ||
+        ReaderControlPlacementPreferences.state.pendingWrites.has(owner.context.filesDir)) return 'ignored';
       let store: preferences.Preferences;
       try { store = await owner.open(); }
       catch (_) { return owner.current() && inputCurrent() ? 'notDispatched' : 'ignored'; }
@@ -73,10 +77,12 @@ export class ReaderControlPlacementPreferences {
     });
   }
 
-  static retry(generation: number, inputCurrent: () => boolean): Promise<ReaderControlPlacementSaveResult> {
+  static async retry(generation: number, inputCurrent: () => boolean): Promise<ReaderControlPlacementSaveResult> {
     const owner = ReaderControlPlacementPreferences.state.active;
+    if (owner === undefined || !owner.current() || !inputCurrent()) return 'ignored';
+    await ReaderThemeHost.prepareUserChange();
     return this.enqueue(async (): Promise<ReaderControlPlacementSaveResult> => {
-      if (owner === undefined || !owner.current() || !inputCurrent()) return 'ignored';
+      if (ReaderControlPlacementPreferences.state.active !== owner || !owner.current() || !inputCurrent()) return 'ignored';
       const original = ReaderControlPlacementPreferences.state.pendingWrites.get(owner.context.filesDir);
       if (original === undefined || original.generation !== generation) return 'ignored';
       let store: preferences.Preferences;

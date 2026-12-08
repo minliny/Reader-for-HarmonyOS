@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import preferences from '@ohos.data.preferences';
 import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { ReaderThemeHost } from './ReaderThemeHost';
 
 const STORE_NAME = 'reader_tts_privacy_v1';
 const PREFERENCE_KEY = 'hideLockScreenBookTitle';
@@ -63,7 +64,9 @@ export class ReaderTtsPrivacyPreferences {
     return this.write(false, current, true);
   }
 
-  static setHidden(hidden: boolean, current: () => boolean): Promise<void> {
+  static async setHidden(hidden: boolean, current: () => boolean): Promise<void> {
+    if (!current()) return;
+    await ReaderThemeHost.prepareUserChange();
     return this.write(hidden, current, false);
   }
 

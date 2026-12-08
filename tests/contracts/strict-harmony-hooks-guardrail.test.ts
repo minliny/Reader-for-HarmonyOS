@@ -72,3 +72,45 @@ test('STATIC_HOST_TESTS registry stays valid and tests/helpers changes fan out t
   assert.ok(helperAffected.includes('contracts') && helperAffected.includes('detail-reading'));
   assert.equal(helperAffected.includes('helpers'), false);
 });
+
+const LEGACY_SOURCE_SCAN_ALLOWLIST = new Set([
+  'manga/manga-actions.test.ts',
+]);
+
+const LEGACY_BARRIER_STUB_ALLOWLIST = new Set([
+  'settings-sync-rss/webdav-sync-orchestrator.test.ts',
+]);
+
+const ETS_SOURCE_REGEX_ASSERT_RE = /readFileSync\([^\n)]*entry\/src\/main\/ets\/[^\n)]*\.ets['"`][\s\S]{0,400}?assert\.(?:match|ok)/;
+const NOOP_PREPARE_USER_CHANGE_RE = /prepareUserChange\s*\(\s*\)\s*\{\s*\}/;
+
+test('behavioral L1 host tests do not mock internal recovery barriers as noops or scan .ets source strings instead of executing runtime code', () => {
+  const sourceScanOffenders: string[] = [];
+  const barrierStubOffenders: string[] = [];
+  for (const file of collectTestFiles(TESTS_ROOT)) {
+    const relFromTests = relative(TESTS_ROOT, file).replace(/\\/g, '/');
+    const relFromRepo = `tests/${relFromTests}`;
+    if (STATIC_HOST_TESTS.has(relFromRepo)) continue;
+    const content = readFileSync(file, 'utf8');
+    if (
+      ETS_SOURCE_REGEX_ASSERT_RE.test(content) &&
+      !content.includes('stripTypeScriptTypes') &&
+      !LEGACY_SOURCE_SCAN_ALLOWLIST.has(relFromTests)
+    ) {
+      sourceScanOffenders.push(relFromTests);
+    }
+    if (NOOP_PREPARE_USER_CHANGE_RE.test(content) && !LEGACY_BARRIER_STUB_ALLOWLIST.has(relFromTests)) {
+      barrierStubOffenders.push(relFromTests);
+    }
+  }
+  assert.deepEqual(
+    sourceScanOffenders,
+    [],
+    `Behavioral tests must not substitute .ets regex assertions for execution (move to STATIC_HOST_TESTS or test real TS/presentation): ${sourceScanOffenders.join(', ')}`,
+  );
+  assert.deepEqual(
+    barrierStubOffenders,
+    [],
+    `Behavioral tests must not stub ReaderThemeHost.prepareUserChange() as a noop: ${barrierStubOffenders.join(', ')}`,
+  );
+});

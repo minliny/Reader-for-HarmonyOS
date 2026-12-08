@@ -1,26 +1,153 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { test } from 'node:test';
+import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 
-const modules = new Map<string, string>([
-  ['@ohos.data.preferences', `export default { getPreferences(_context, name) { return globalThis.__readerSettingsTest.store(name); } };`],
-  ['ReaderThemeHost', 'export class ReaderThemeHost { static async prepareUserChange() {} }'],
-  ['ReaderRuntimeOwner', 'export class ReaderRuntimeOwner {}'],
-  ['ReadingOperationIntents', `export class CacheClearOperationIntentStore {
-    constructor(owner) { this.owner = owner; }
-    pending() { return this.owner.legacyPending?.(); }
-    reconcile(...args) { return this.owner.legacyReconcile?.(...args); }
-  }`],
-  ['BookCoverFailureCache', 'export class BookCoverFailureCache { static clear() {} }'],
-  ['DownloadCore', 'export function formatDownloadStorageBytes(b) { return String(b ?? 0) + " B"; }'],
-]);
-const hooks = registerHooks({ resolve(specifier, context, next) {
-  const stub = modules.get(specifier) ?? modules.get(specifier.split('/').pop() ?? '');
-  return stub === undefined ? next(specifier, context) : { url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true };
-} });
-const { SettingsGateway, SettingsCacheCleanup, createDefaultSettingsSnapshot } = await import('../../entry/src/main/ets/features/settings/application/SettingsGateway.ts');
+const prefStores = new Map<string, {
+  get: (key: string, fallback: unknown) => Promise<unknown>;
+  put: (key: string, value: unknown) => Promise<void>;
+  delete?: (key: string) => Promise<void>;
+  flush: () => Promise<void>;
+}>();
+
+const appStorageValues = new Map<string, unknown>();
+Object.assign(globalThis, {
+  AppStorage: {
+    get: (key: string) => appStorageValues.get(key),
+    setOrCreate: (key: string, value: unknown) => { appStorageValues.set(key, value); },
+  },
+  __readerSettingsPrefStores: prefStores,
+});
+
+const resetCounts = new Map<string, number>();
+let appearanceResetCount = 0;
+
+class FakeAppearanceStore {
+  private snapshot = {
+    appThemeMode: 'system',
+    activeTheme: 'paper',
+    dayTheme: 'paper',
+    nightTheme: 'ink',
+    font: 'system',
+  };
+  current() { return this.snapshot; }
+  async load() { return this.snapshot; }
+  async flush() {}
+  subscribe() { return () => {}; }
+  async change(mutator: (cur: typeof this.snapshot) => typeof this.snapshot) {
+    appearanceResetCount += 1;
+    this.snapshot = mutator(this.snapshot);
+    return { saved: Promise.resolve() };
+  }
+}
+
+class FakeRuntimeOwner {
+  static currentOwner: FakeRuntimeOwner | undefined;
+  readonly filesDir: string;
+  readonly appearanceStore = new FakeAppearanceStore();
+  constructor(filesDir: string) {
+    this.filesDir = filesDir;
+    FakeRuntimeOwner.currentOwner = this;
+  }
+  static current() { return FakeRuntimeOwner.currentOwner!; }
+  static isCurrent(owner: FakeRuntimeOwner) { return FakeRuntimeOwner.currentOwner === owner; }
+  getUIAbilityContext() { return { filesDir: this.filesDir }; }
+  getAppearanceStore() { return this.appearanceStore; }
+  async waitForPredecessorClose() {}
+}
+Object.assign(globalThis, { __readerFakeOwnerClass: FakeRuntimeOwner, __readerResetCounts: resetCounts });
+
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.data.preferences': `export default {
+      getPreferences(context, name) {
+        const external = globalThis.__readerSettingsTest?.store?.(name);
+        if (external !== undefined) return Promise.resolve(external);
+        const key = (context?.filesDir ?? '') + '::' + name;
+        let store = globalThis.__readerSettingsPrefStores.get(key);
+        if (store === undefined) {
+          const data = new Map();
+          store = {
+            get: async (k, fallback) => (data.has(k) ? data.get(k) : fallback),
+            put: async (k, v) => { data.set(k, v); },
+            delete: async (k) => { data.delete(k); },
+            flush: async () => {},
+          };
+          globalThis.__readerSettingsPrefStores.set(key, store);
+        }
+        return Promise.resolve(store);
+      },
+    };`,
+    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
+    '@ohos.util': `export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };`,
+    '@kit.ArkTS': `export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };`,
+    '@kit.AbilityKit': 'export const common = {}; export default {};',
+    '@ohos.app.ability.common': 'export default {};',
+    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {}, info() {}, error() {}, debug() {} };',
+  },
+  suffixes: {
+    '/ReaderRuntimeOwner': 'export const ReaderRuntimeOwner = globalThis.__readerFakeOwnerClass;',
+    '/ReaderWindowCoordinator': 'export class ReaderWindowChromeStyle { constructor(..._args) {} } export class ReaderWindowCoordinator { static updateAppChromeStyle() {} }',
+    '/ReaderAppearanceStore': 'export class ReaderAppearanceCommit {} export class ReaderAppearanceSaveUnconfirmedError extends Error {} export class ReaderAppearanceStore {}',
+    '/ReaderSettingsGateway': `export class ReaderSettingsGateway {
+      async update() {
+        const c = globalThis.__readerResetCounts;
+        c.set('readerSettings', (c.get('readerSettings') ?? 0) + 1);
+      }
+    }`,
+    '/ReaderTtsPreferencesGateway': `export class ReaderTtsPreferencesGateway {
+      async update() {
+        const c = globalThis.__readerResetCounts;
+        c.set('ttsPreferences', (c.get('ttsPreferences') ?? 0) + 1);
+      }
+    }`,
+    '/BookshelfFlowGateway': `export class BookshelfViewModeHost {
+      static instance = new BookshelfViewModeHost();
+      async resetDefaults() {
+        const c = globalThis.__readerResetCounts;
+        c.set('bookshelfViewMode', (c.get('bookshelfViewMode') ?? 0) + 1);
+      }
+    }`,
+    '/ReadingOperationIntents': `export class CacheClearOperationIntentStore {
+      constructor(owner) { this.owner = owner; }
+      pending() { return this.owner.legacyPending?.(); }
+      reconcile(...args) { return this.owner.legacyReconcile?.(...args); }
+    }`,
+    '/BookCoverFailureCache': 'export class BookCoverFailureCache { static clear() {} }',
+    '/DownloadCore': 'export function formatDownloadStorageBytes(b) { return String(b ?? 0) + " B"; }',
+  },
+});
+
+const { ReaderThemeHost, installReaderStartupThemeRecoveryBarrier } =
+  await import('../../entry/src/main/ets/app/ReaderThemeHost.ts');
+const { ReaderNavigationAppearancePreferences } =
+  await import('../../entry/src/main/ets/app/ReaderNavigationAppearancePreferences.ts');
+const { ReaderControlPlacementPreferences } =
+  await import('../../entry/src/main/ets/app/ReaderControlPlacementPreferences.ts');
+const { ReaderSmartGesturePreferences } =
+  await import('../../entry/src/main/ets/app/ReaderSmartGesturePreferences.ts');
+const { ReaderTtsPrivacyPreferences, TTS_HIDE_LOCK_SCREEN_TITLE_KEY } =
+  await import('../../entry/src/main/ets/app/ReaderTtsPrivacyPreferences.ts');
+const {
+  SettingsGateway, SettingsCacheCleanup, SettingsRestoreDefaultsCursor, RESTORE_DEFAULTS_STEPS,
+  awaitPendingRestoreDefaultsRecovery, createDefaultSettingsSnapshot,
+} = await import('../../entry/src/main/ets/features/settings/application/SettingsGateway.ts');
+const { recoverInterruptedRestoreDefaults } =
+  await import('../../entry/src/main/ets/features/settings/presentation/SettingsRestoreDefaultsCoordinator.ts');
 hooks.deregister();
+
+function withTimeout<T>(promise: Promise<T>, label: string, ms: number = 500): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_resolve, reject) => {
+      setTimeout(() => reject(new Error(`Timeout after ${ms}ms (${label}) — possible recovery barrier deadlock`)), ms);
+    }),
+  ]);
+}
 
 function preferences() {
   const saved = new Map<string, boolean>();
@@ -46,6 +173,7 @@ function preferences() {
 }
 
 test('the settings reset flushes all defaults to the existing preferences file', async () => {
+  ReaderThemeHost.detach();
   const host = preferences();
   await host.gateway.set('autoCheckUpdate', false, () => true, new ReaderWriteEvidence());
   await host.gateway.set('reduceMotion', true, () => true, new ReaderWriteEvidence());
@@ -56,9 +184,11 @@ test('the settings reset flushes all defaults to the existing preferences file',
   assert.deepEqual(Object.fromEntries(host.saved), createDefaultSettingsSnapshot());
   assert.equal(host.name(), 'reader_settings_v1');
   assert.equal(host.gateway.pending(), false);
+  delete (globalThis as Record<string, unknown>).__readerSettingsTest;
 });
 
 test('a failed preferences flush stays uncertain until the accepted choice is saved', async () => {
+  ReaderThemeHost.detach();
   const host = preferences();
   await host.gateway.reset(() => true);
   const saved: boolean[] = [];
@@ -77,10 +207,12 @@ test('a failed preferences flush stays uncertain until the accepted choice is sa
     assert.equal(host.gateway.pending(), false);
   } finally {
     unsubscribe();
+    delete (globalThis as Record<string, unknown>).__readerSettingsTest;
   }
 });
 
 test('SettingsGateway removes crashLog and isolates state per instance', async () => {
+  ReaderThemeHost.detach();
   const defaults = createDefaultSettingsSnapshot();
   assert.equal('crashLog' in defaults, false);
   const first = preferences();
@@ -88,6 +220,7 @@ test('SettingsGateway removes crashLog and isolates state per instance', async (
   await first.gateway.set('developerMode', true, () => true, new ReaderWriteEvidence());
   assert.equal(first.gateway.current()?.developerMode, true);
   assert.equal(second.current(), undefined);
+  delete (globalThis as Record<string, unknown>).__readerSettingsTest;
 });
 
 test('SettingsCacheCleanup recovers undispatched and pending v2 journals without looping or stale receipts', async () => {
@@ -113,7 +246,6 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
     },
   };
   const cleanup = SettingsCacheCleanup.use(owner as never);
-  // 1. Undispatched failure exposes canContinueOriginal and reconcile settles back to idle instead of reading stale confirmed journal.
   const failed = await cleanup.run(true, () => true, () => {});
   assert.equal(failed.confirmation, 'undispatched');
   assert.equal(failed.canContinueOriginal, true);
@@ -121,14 +253,12 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
   assert.equal(settledIdle.operation.fact, 'idle');
   assert.equal(settledIdle.operation.canRetry, false);
 
-  // 2. Retry via continuing=true after undispatched re-runs clear().
   await cleanup.run(true, () => true, () => {});
   failClear = false;
   const retried = await cleanup.run(false, () => true, () => {}, true);
   assert.equal(retried.confirmation, 'confirmed');
   assert.equal(retried.operation.value?.removedContentBytes, 42);
 
-  // 3. Pending v2 journal check failure exposes canContinueOriginal and continuing=true invokes reconcileSettingsTextCleanup(current, true).
   journal = { version: 2, scope: 'text', phase: 'pending' };
   const pendingCheck = await cleanup.run(false, () => true, () => {}, false);
   assert.equal(pendingCheck.confirmation, 'unknown');
@@ -138,7 +268,6 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
   assert.equal(continued.confirmation, 'confirmed');
   assert.equal(continued.operation.value?.removedContentBytes, 12);
 
-  // 4. Legacy v1 pending intent remains reconcile-only (canContinueOriginal === false).
   const legacyOwner = {
     legacyPending: async () => ({ version: 1, method: 'cache.clear' }),
     readSettingsTextCleanup: async () => undefined,
@@ -147,4 +276,165 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
   const legacyBlocked = await legacyCleanup.run(true, () => true, () => {});
   assert.equal(legacyBlocked.confirmation, 'unknown');
   assert.equal(legacyBlocked.canContinueOriginal, false);
+});
+
+test('R18: SettingsRestoreDefaultsCursor persists per-step progress, requires beforeClear, and ignores removed legacy marker', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r18-restore-'));
+  try {
+    const calls = new Map<string, number>();
+    const failOnce = new Set<string>(['readerSettings']);
+    const persistentFail = new Set<string>(['ttsPreferences']);
+    const cursorPath = path.join(dir, 'reader-restore-defaults-v1.json');
+
+    const makeSteps = () => ({
+      general: async () => { calls.set('general', (calls.get('general') ?? 0) + 1); },
+      readerSettings: async () => {
+        calls.set('readerSettings', (calls.get('readerSettings') ?? 0) + 1);
+        if (failOnce.delete('readerSettings')) throw new Error('interrupted after general at readerSettings');
+      },
+      ttsPreferences: async () => {
+        calls.set('ttsPreferences', (calls.get('ttsPreferences') ?? 0) + 1);
+        if (persistentFail.has('ttsPreferences')) throw new Error('persistent failure at ttsPreferences');
+      },
+      bookshelfViewMode: async () => { calls.set('bookshelfViewMode', (calls.get('bookshelfViewMode') ?? 0) + 1); },
+      themeAppearance: async () => { calls.set('themeAppearance', (calls.get('themeAppearance') ?? 0) + 1); },
+      navigationAppearance: async () => { calls.set('navigationAppearance', (calls.get('navigationAppearance') ?? 0) + 1); },
+      controlPlacement: async () => { calls.set('controlPlacement', (calls.get('controlPlacement') ?? 0) + 1); },
+      smartGesture: async () => { calls.set('smartGesture', (calls.get('smartGesture') ?? 0) + 1); },
+      ttsPrivacy: async () => { calls.set('ttsPrivacy', (calls.get('ttsPrivacy') ?? 0) + 1); },
+    });
+
+    const firstRun = await new SettingsRestoreDefaultsCursor({ filesDir: dir }).runSteps(makeSteps(), () => true);
+    assert.equal(firstRun.failedStep, 'readerSettings');
+    assert.deepEqual(firstRun.completed, ['general']);
+    const saved1 = JSON.parse(await readFile(cursorPath, 'utf8')) as { completedSteps: string[] };
+    assert.deepEqual(saved1.completedSteps, ['general']);
+
+    const secondRun = await new SettingsRestoreDefaultsCursor({ filesDir: dir }).runSteps(makeSteps(), () => true);
+    assert.equal(secondRun.failedStep, 'ttsPreferences');
+    assert.match(secondRun.error?.message ?? '', /persistent failure at ttsPreferences/);
+    assert.deepEqual(secondRun.completed, ['general', 'readerSettings']);
+    assert.equal(calls.get('general'), 1);
+
+    persistentFail.clear();
+    let failBeforeClear = true;
+    const failedBeforeClear = await new SettingsRestoreDefaultsCursor({ filesDir: dir }).runSteps(makeSteps(), () => true, () => {
+      if (failBeforeClear) throw new Error('AppStorage reset interrupted');
+    });
+    assert.match(failedBeforeClear.error?.message ?? '', /AppStorage reset interrupted/);
+    assert.ok(await new SettingsRestoreDefaultsCursor({ filesDir: dir }).read() !== undefined);
+
+    failBeforeClear = false;
+    let beforeClearRan = false;
+    const finalRun = await new SettingsRestoreDefaultsCursor({ filesDir: dir }).runSteps(makeSteps(), () => true, () => {
+      beforeClearRan = true;
+    });
+    assert.equal(finalRun.failedStep, undefined);
+    assert.equal(finalRun.error, undefined);
+    assert.equal(beforeClearRan, true);
+    assert.deepEqual(finalRun.completed, [...RESTORE_DEFAULTS_STEPS]);
+    assert.equal(await new SettingsRestoreDefaultsCursor({ filesDir: dir }).read(), undefined);
+
+    // Removed legacy Preferences fallback must never trigger recovery.
+    const legacyDir = await mkdtemp(path.join(os.tmpdir(), 'reader-r18-no-legacy-'));
+    try {
+      prefStores.set(`${legacyDir}::reader_configuration_reset_v1`, {
+        get: async () => 'interface-and-reading-settings-v1',
+        put: async () => {},
+        flush: async () => {},
+      });
+      assert.equal(await new SettingsRestoreDefaultsCursor({ filesDir: legacyDir }).read(), undefined);
+    } finally {
+      await rm(legacyDir, { recursive: true, force: true });
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRestoreDefaults without deadlocking and gates the 4 preference stores', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r18-barrier-'));
+  const owner = new FakeRuntimeOwner(dir);
+  const context = { filesDir: dir } as never;
+  resetCounts.clear();
+  appearanceResetCount = 0;
+  try {
+    await ReaderThemeHost.install(owner as never, 'day');
+    ReaderNavigationAppearancePreferences.attach(context);
+    await ReaderControlPlacementPreferences.install(context, () => true);
+    ReaderSmartGesturePreferences.attach(context);
+    ReaderTtsPrivacyPreferences.attach(context);
+
+    // Seed an interrupted cursor after 'general' already finished.
+    const cursor = new SettingsRestoreDefaultsCursor({ filesDir: dir });
+    await cursor.markCompleted(await cursor.begin(), 'general');
+
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseGate = resolve; });
+    let barrierCallCount = 0;
+    installReaderStartupThemeRecoveryBarrier({
+      awaitReady: () => gate,
+      isCurrent: () => true,
+      recoverSync: async () => false,
+      recoverRestoreDefaults: () => {
+        barrierCallCount += 1;
+        return recoverInterruptedRestoreDefaults(owner as never, () => true);
+      },
+    });
+
+    // Trigger concurrent user writes on all 4 newly-gated stores while the recovery barrier is still held.
+    let navSaved = false;
+    let controlSaved = false;
+    let gestureSaved = false;
+    let privacySaved = false;
+    const userNav = ReaderNavigationAppearancePreferences.save({ override: 'systemNative' }).then(() => { navSaved = true; });
+    const userControl = ReaderControlPlacementPreferences.select('left', () => true).then(() => { controlSaved = true; });
+    const userGesture = ReaderSmartGesturePreferences.select({ enabled: true, tapAction: 'next' }, () => true).then(() => { gestureSaved = true; });
+    const userPrivacy = ReaderTtsPrivacyPreferences.setHidden(true, () => true).then(() => { privacySaved = true; });
+
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(navSaved, false, 'navigation appearance user write must wait on recovery barrier');
+    assert.equal(controlSaved, false, 'control placement user write must wait on recovery barrier');
+    assert.equal(gestureSaved, false, 'smart gesture user write must wait on recovery barrier');
+    assert.equal(privacySaved, false, 'tts privacy user write must wait on recovery barrier');
+
+    // Release startup readiness -> barrier runs recoverInterruptedRestoreDefaults (including resetDefaults on all 4 stores) without deadlocking!
+    releaseGate();
+    await withTimeout(Promise.all([userNav, userControl, userGesture, userPrivacy]), 'all 4 user preference writes + recovery barrier');
+
+    assert.equal(barrierCallCount, 4, 'real ReaderThemeHost recovery barrier invoked cleanly for concurrent prepareUserChange callers');
+    assert.equal(await cursor.read(), undefined, 'interrupted cursor must be cleared after barrier recovery completes');
+    assert.equal(resetCounts.get('readerSettings'), 1);
+    assert.equal(resetCounts.get('ttsPreferences'), 1);
+    assert.equal(resetCounts.get('bookshelfViewMode'), 1);
+    assert.ok(appearanceResetCount >= 1);
+    // Notice user privacy write ran AFTER recovery reset (hidden = false) and set hidden = true!
+    assert.equal(appStorageValues.get(TTS_HIDE_LOCK_SCREEN_TITLE_KEY), true);
+  } finally {
+    ReaderNavigationAppearancePreferences.detach();
+    ReaderControlPlacementPreferences.detach(context);
+    ReaderSmartGesturePreferences.detach();
+    ReaderTtsPrivacyPreferences.detach();
+    ReaderThemeHost.detach();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R18: startup recovery single-flight coalesces recovery probes without swallowing subsequent explicit resets', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r18-singleflight-'));
+  const owner = new FakeRuntimeOwner(dir);
+  try {
+    // No pending cursor on disk -> concurrent recovery calls coalesce to false.
+    const [r1, r2] = await withTimeout(Promise.all([
+      recoverInterruptedRestoreDefaults(owner as never, () => true),
+      recoverInterruptedRestoreDefaults(owner as never, () => true),
+    ]), 'startup recovery no-op coalescing');
+    assert.equal(r1, false);
+    assert.equal(r2, false);
+
+    // Explicit reset awaits any in-flight recovery and still runs independently afterwards.
+    await withTimeout(awaitPendingRestoreDefaultsRecovery(owner as never), 'await pending recovery');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

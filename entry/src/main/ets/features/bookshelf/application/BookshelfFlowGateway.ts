@@ -17,6 +17,12 @@ import type { LocalBookPreparation } from '../../../app/ReaderHostRegistry';
 import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import {
+  matchesLibraryActivation,
+  readLibraryActivationState,
+  type LibraryActivationFields,
+  type ReaderOperationRuntimePort,
+} from '../../../common/ReaderRuntimeOwnerPort';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { type JsonObject, ReaderCoreRequestError } from '@reader/core-harmony';
 import {
@@ -37,7 +43,11 @@ import {
 import type { RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingEntrySeed } from '../../reading/application/ReadingEntryPreparation';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { LocalBookSelectionFailure } from '../../../common/LocalBookImportContracts';
+import {
+  LocalBookSelectionFailure,
+  parsePendingLocalImportTargets,
+  READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE,
+} from '../../../common/LocalBookImportContracts';
 import { BookshelfViewModePreferences } from '../../../app/BookshelfViewModePreferences';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { DEFAULT_BOOKSHELF_VIEW, type BookshelfViewMode, type BookshelfViewModePort } from '../../../common/BookshelfViewMode.ts';
@@ -537,6 +547,13 @@ type BookshelfOperationObserver = (operation?: BookshelfOperationSnapshot, admis
 interface BookshelfImportLease { current: () => boolean; canOpenPicker: () => boolean; }
 let nextOperationGeneration: number = 0;
 
+interface SavedLocalImportTargetsEnvelope {
+  version: 1;
+  libraryId?: string;
+  writerInstanceId?: string;
+  targets: PendingLocalImportTarget[];
+}
+
 export class BookshelfOperationOwner {
   private state = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_OPERATION_SNAPSHOT)) as BookshelfOperationSnapshot;
   private pendingRecovery?: () => Promise<void>;
@@ -659,13 +676,20 @@ export class BookshelfOperationOwner {
         const byBookId = new Map<string, PendingLocalImportTarget>(
           targets.map((target: PendingLocalImportTarget): [string, PendingLocalImportTarget] => [target.bookId, target]),
         );
-        const matched = selections
-          .filter((selection: LocalBookPreparation, index: number): boolean =>
-            selection.state !== 'failed' && result.batch.items[index]?.failure?.code === 'recoveryPending')
-          .map((selection: LocalBookPreparation): PendingLocalImportTarget =>
-            byBookId.get(selection.input.bookId) ?? { bookId: selection.input.bookId, existedBeforeImport: false });
-        this.pendingImportTargets = matched.length > 0 ? matched : targets;
-        await this.savePendingImportTargets(this.pendingImportTargets);
+        const matched: PendingLocalImportTarget[] = [];
+        for (let index = 0; index < selections.length; index += 1) {
+          const selection = selections[index];
+          if (selection.state !== 'ready') continue;
+          if (result.batch.items[index]?.failure?.code === 'recoveryPending') {
+            matched.push(byBookId.get(selection.input.bookId) ?? { bookId: selection.input.bookId, existedBeforeImport: false });
+          }
+        }
+        this.pendingImportTargets = matched;
+        if (this.pendingImportTargets.length > 0) {
+          await this.savePendingImportTargets(this.pendingImportTargets);
+        } else {
+          await this.clearPendingImportTargets();
+        }
       } else {
         this.pendingImportTargets = [];
         await this.clearPendingImportTargets();
@@ -754,19 +778,22 @@ export class BookshelfOperationOwner {
           if (!current()) return undefined;
         }
         if (this.pendingImportTargets.length > 0) {
-          const settled = await flow.localImport.reconcilePendingImport(this.pendingImportTargets, current);
+          const settled = await flow.localImport.reconcilePendingImportDetailed(this.pendingImportTargets, current);
           if (!current()) return undefined;
-          if (settled !== 'unknown') {
+          if (settled.confirmation !== 'unknown') {
             this.pendingImportTargets = [];
             await this.clearPendingImportTargets();
             original = projectPersistedReceipt({
-              confirmation: settled,
+              confirmation: settled.confirmation,
               readback: 'idle',
               value: s.receipt?.value,
               generation,
               canRetry: false,
-              message: settled === 'confirmed' ? undefined : '上次导入未写入书架，可重新导入',
+              message: settled.confirmation === 'confirmed' ? undefined : '上次导入未写入书架，可重新导入',
             });
+          } else if (settled.unresolvedTargets.length > 0 && settled.unresolvedTargets.length < this.pendingImportTargets.length) {
+            this.pendingImportTargets = settled.unresolvedTargets;
+            await this.savePendingImportTargets(this.pendingImportTargets);
           }
         }
       }
@@ -794,7 +821,7 @@ export class BookshelfOperationOwner {
   }
   private pendingImportIntentPath(): string | undefined {
     const dir = this.pendingImportDirectory();
-    return dir === undefined ? undefined : `${dir}/reader-bookshelf-local-import-intent-v1.json`;
+    return dir === undefined ? undefined : `${dir}/${READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE}`;
   }
   private async loadPersistedPendingImportTargets(): Promise<PendingLocalImportTarget[]> {
     const path = this.pendingImportIntentPath();
@@ -806,33 +833,48 @@ export class BookshelfOperationOwner {
       hilog.warn(0x5244, 'Reader', 'Local import intent read failed: %{private}s', errorMessageOf(error));
       return [];
     }
-    if (raw.trim().length === 0) return [];
-    try {
-      const parsed = JSON.parse(raw) as { version?: unknown; targets?: unknown };
-      if (parsed?.version !== 1 || !Array.isArray(parsed.targets)) return [];
-      const valid: PendingLocalImportTarget[] = [];
-      for (const item of parsed.targets) {
-        if (typeof item === 'object' && item !== null &&
-          typeof (item as { bookId?: unknown }).bookId === 'string' &&
-          typeof (item as { existedBeforeImport?: unknown }).existedBeforeImport === 'boolean') {
-          valid.push({
-            bookId: (item as PendingLocalImportTarget).bookId,
-            existedBeforeImport: (item as PendingLocalImportTarget).existedBeforeImport,
-          });
-        }
-      }
-      return valid;
-    } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'Local import intent parse failed: %{private}s', errorMessageOf(error));
+    const valid = parsePendingLocalImportTargets(raw);
+    if (valid === undefined) {
+      hilog.warn(0x5244, 'Reader', 'Local import intent parse failed: invalid payload');
       return [];
     }
+    const port = this.owner as unknown as ReaderOperationRuntimePort;
+    if (port.readLibraryBackupIdentity !== undefined) {
+      const activation = await readLibraryActivationState(port);
+      if (activation.status !== 'ok') return [];
+      try {
+        const parsed = JSON.parse(raw) as LibraryActivationFields;
+        const saved: LibraryActivationFields = {
+          libraryId: typeof parsed.libraryId === 'string' ? parsed.libraryId : undefined,
+          writerInstanceId: typeof parsed.writerInstanceId === 'string' ? parsed.writerInstanceId : undefined,
+        };
+        if (matchesLibraryActivation(saved, activation) !== 'match') return [];
+      } catch (_) {
+        return [];
+      }
+    }
+    return valid;
   }
   private async savePendingImportTargets(targets: PendingLocalImportTarget[]): Promise<void> {
     const dir = this.pendingImportDirectory();
     const path = this.pendingImportIntentPath();
     if (dir === undefined || path === undefined || targets.length === 0) return;
     try {
-      await replaceReaderAtomicSnapshot(path, dir, JSON.stringify({ version: 1, targets }));
+      const port = this.owner as unknown as ReaderOperationRuntimePort;
+      if (port.readLibraryBackupIdentity !== undefined) {
+        const activation = await readLibraryActivationState(port);
+        if (activation.status !== 'ok' || activation.identity === undefined) return;
+        const envelope: SavedLocalImportTargetsEnvelope = {
+          version: 1,
+          libraryId: activation.identity.libraryId,
+          writerInstanceId: activation.identity.writerInstanceId,
+          targets,
+        };
+        await replaceReaderAtomicSnapshot(path, dir, JSON.stringify(envelope));
+        return;
+      }
+      const envelope: SavedLocalImportTargetsEnvelope = { version: 1, targets };
+      await replaceReaderAtomicSnapshot(path, dir, JSON.stringify(envelope));
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Local import intent save failed: %{private}s', errorMessageOf(error));
     }

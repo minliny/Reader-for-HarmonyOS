@@ -51,6 +51,11 @@ async function sniffLocalBookExtension(filePath: string): Promise<string> {
  * turns a Host selection into plain import state; ArkUI never sees URIs,
  * file paths, rollback tokens, or Core result envelopes.
  */
+export interface LocalImportReconcileResult {
+  confirmation: 'confirmed' | 'undispatched' | 'unknown';
+  unresolvedTargets: PendingLocalImportTarget[];
+}
+
 export class LocalBookImportGateway {
   private static readonly rematerializeInFlight = new WeakMap<ReaderRuntimeOwner, Map<string, Promise<boolean>>>();
   private readonly runtimeOwner: ReaderRuntimeOwner;
@@ -159,6 +164,11 @@ export class LocalBookImportGateway {
 
   async reconcilePendingImport(targets: PendingLocalImportTarget[],
     current?: () => boolean): Promise<'confirmed' | 'undispatched' | 'unknown'> {
+    return (await this.reconcilePendingImportDetailed(targets, current)).confirmation;
+  }
+
+  async reconcilePendingImportDetailed(targets: PendingLocalImportTarget[],
+    current?: () => boolean): Promise<LocalImportReconcileResult> {
     const byId = new Map<string, PendingLocalImportTarget>();
     for (const target of targets) {
       const bookId = target.bookId.trim();
@@ -166,23 +176,27 @@ export class LocalBookImportGateway {
         byId.set(bookId, { bookId, existedBeforeImport: target.existedBeforeImport });
       }
     }
-    if (byId.size === 0) return 'unknown';
+    if (byId.size === 0) return { confirmation: 'unknown', unresolvedTargets: [] };
     let confirmedCount = 0;
     let absentCount = 0;
+    const unresolved: PendingLocalImportTarget[] = [];
     for (const target of byId.values()) {
-      if (current !== undefined && !current()) return 'unknown';
+      if (current !== undefined && !current()) return { confirmation: 'unknown', unresolvedTargets: Array.from(byId.values()) };
       const status = await this.inspectLocalBookReadability(target.bookId);
-      if (status === 'io_error' || status === 'unreadable') return 'unknown';
+      if (status === 'io_error' || status === 'unreadable') {
+        unresolved.push(target);
+        continue;
+      }
       if (status === 'readable') {
-        if (target.existedBeforeImport) return 'unknown';
         confirmedCount += 1;
       } else {
         absentCount += 1;
+        unresolved.push(target);
       }
     }
-    if (confirmedCount === byId.size) return 'confirmed';
-    if (absentCount === byId.size) return 'undispatched';
-    return 'unknown';
+    if (confirmedCount === byId.size) return { confirmation: 'confirmed', unresolvedTargets: [] };
+    if (absentCount === byId.size) return { confirmation: 'undispatched', unresolvedTargets: [] };
+    return { confirmation: 'unknown', unresolvedTargets: unresolved.length > 0 ? unresolved : Array.from(byId.values()) };
   }
 
   private async hasReadableToc(bookId: string): Promise<'readable' | 'empty' | 'error'> {

@@ -25,7 +25,7 @@ export function readerRuleMutationEffects(method: string, params: JsonObject): R
   const sourceIds = original['sourceIds'];
   if (originalMethod === 'source.import.grouped' ||
     (originalMethod === 'rule-sub.update.apply.v1' && Array.isArray(sourceIds) && sourceIds.length > 0)) {
-    return { method: 'source.import', params: original };
+    return { method: original['targetKind'] === 'replaceRule' ? 'replace.persist' : 'source.import', params: original };
   }
   return { method: originalMethod, params: original };
 }

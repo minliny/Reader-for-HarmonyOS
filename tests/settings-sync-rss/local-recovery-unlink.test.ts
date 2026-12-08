@@ -8,6 +8,7 @@ const files = new Map<string, Uint8Array>();
 const symlinks = new Set<string>();
 const nonRegularFiles = new Set<string>();
 const unlinked: string[] = [];
+const openCalls: string[] = [];
 const handles = new Map<number, { path: string; pos: number; buf: number[] }>();
 let nextFd = 10;
 
@@ -38,7 +39,7 @@ const hooks = registerHooks({
       };
     }
     if (specifier === '@ohos.file.fs') {
-      (globalThis as Record<string, unknown>).__localRecoveryFsTest = { files, symlinks, nonRegularFiles, unlinked, handles, nextFdRef: () => nextFd++ };
+      (globalThis as Record<string, unknown>).__localRecoveryFsTest = { files, symlinks, nonRegularFiles, unlinked, openCalls, handles, nextFdRef: () => nextFd++ };
       return {
         url: 'data:text/javascript,' + encodeURIComponent(`
           const state = globalThis.__localRecoveryFsTest;
@@ -46,8 +47,11 @@ const hooks = registerHooks({
             OpenMode: { READ_ONLY: 0, WRITE_ONLY: 1, READ_WRITE: 2, CREATE: 4, TRUNC: 8 },
             WhenceType: { SEEK_SET: 0, SEEK_END: 2 },
             async lstat(p) {
-              if (!state.files.has(p) && !state.symlinks.has(p)) throw new Error('ENOENT:' + p);
-              return { isSymbolicLink: () => state.symlinks.has(p) };
+              if (!state.files.has(p) && !state.symlinks.has(p) && !state.nonRegularFiles.has(p)) throw new Error('ENOENT:' + p);
+              return {
+                isSymbolicLink: () => state.symlinks.has(p),
+                isFile: () => !state.symlinks.has(p) && !state.nonRegularFiles.has(p),
+              };
             },
             async stat(fdOrPath) {
               if (typeof fdOrPath !== 'number') {
@@ -61,6 +65,7 @@ const hooks = registerHooks({
               };
             },
             async open(p, mode) {
+              state.openCalls.push(p);
               const fd = state.nextFdRef();
               if (mode === 0) {
                 const data = state.files.get(p);
@@ -144,7 +149,7 @@ const hooks = registerHooks({
   },
 });
 
-const { openRecoveryFile, openPlainRecoveryFile, LocalRecoveryFileError } =
+const { openRecoveryFile, openPlainRecoveryFile, detectRecoveryFileFormat, recoveryVisitFile, LocalRecoveryFileError } =
   await import('../../entry/src/main/ets/platform/backup/LocalRecoveryFile.ts');
 hooks.deregister();
 
@@ -190,15 +195,24 @@ test('openRecoveryFile unlinks unauthenticated plaintext when GCM authentication
   assert.equal(files.has('/tmp/enc.out.zip'), false);
 });
 
-test('N08: openPlainRecoveryFile and openRecoveryFile reject symlinks and non-regular fds without path stat', async () => {
+test('N08: all recovery file readers reject symlinks and non-regular files via lstat BEFORE open', async () => {
   files.clear();
   symlinks.clear();
   nonRegularFiles.clear();
   unlinked.length = 0;
+  openCalls.length = 0;
 
   symlinks.add('/tmp/sym.readerbackup');
   await assert.rejects(
     openPlainRecoveryFile('/tmp/sym.readerbackup', '/tmp/sym.out.zip', () => true),
+    (err: unknown) => err instanceof LocalRecoveryFileError && err.reason === 'rejected',
+  );
+  await assert.rejects(
+    detectRecoveryFileFormat('/tmp/sym.readerbackup'),
+    (err: unknown) => err instanceof LocalRecoveryFileError && err.reason === 'rejected',
+  );
+  await assert.rejects(
+    recoveryVisitFile('/tmp/sym.readerbackup', async () => {}, () => true),
     (err: unknown) => err instanceof LocalRecoveryFileError && err.reason === 'rejected',
   );
 
@@ -208,4 +222,13 @@ test('N08: openPlainRecoveryFile and openRecoveryFile reject symlinks and non-re
     openRecoveryFile('/tmp/fifo.readerbackup', '/tmp/fifo.out.zip', 'pass', () => true),
     (err: unknown) => err instanceof LocalRecoveryFileError && err.reason === 'rejected',
   );
+  await assert.rejects(
+    detectRecoveryFileFormat('/tmp/fifo.readerbackup'),
+    (err: unknown) => err instanceof LocalRecoveryFileError && err.reason === 'rejected',
+  );
+  await assert.rejects(
+    recoveryVisitFile('/tmp/fifo.readerbackup', async () => {}, () => true),
+    (err: unknown) => err instanceof LocalRecoveryFileError && err.reason === 'rejected',
+  );
+  assert.deepEqual(openCalls, []);
 });

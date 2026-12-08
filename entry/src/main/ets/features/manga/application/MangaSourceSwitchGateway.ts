@@ -10,7 +10,13 @@ import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import {
+  matchesLibraryActivation,
+  readLibraryActivationState,
+  type LibraryActivationFields,
+  type ReaderOperationRuntimePort,
+} from '../../../common/ReaderRuntimeOwnerPort';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { isCurrentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
@@ -198,7 +204,15 @@ export class MangaSourceSwitchGateway {
   }
 }
 
-interface MangaOriginalRequest { version: number; operationId: string; sequence?: number; phase?: 'prepared' | 'dispatching'; params: MangaSwitchCommitParams; }
+interface MangaOriginalRequest {
+  version: number;
+  operationId: string;
+  sequence?: number;
+  libraryId?: string;
+  writerInstanceId?: string;
+  phase?: 'prepared' | 'dispatching';
+  params: MangaSwitchCommitParams;
+}
 export interface MangaSwitchRecoveryItem {
   operationId: string; fact: 'unknown' | 'unsupported' | 'confirmed' | 'cleanupPending' | 'rejected';
 }
@@ -231,8 +245,29 @@ export class MangaSwitchOperations {
         throw new BookRequestNotDispatchedError('MANGA_SWITCH_RECEIPT_REQUIRED');
       const sequence = (await this.gateway.readHead(current)) + 1;
       if (!Number.isSafeInteger(sequence) || sequence < 1 || !current()) throw new BookRequestNotDispatchedError('MANGA_SWITCH_CANCELLED');
+      let activationFields: LibraryActivationFields | undefined;
+      const port = this.runtime as unknown as ReaderOperationRuntimePort;
+      if (port.readLibraryBackupIdentity !== undefined) {
+        const activation = await readLibraryActivationState(port);
+        if (!current()) throw new BookRequestNotDispatchedError('MANGA_SWITCH_CANCELLED');
+        if (activation.status !== 'ok' || activation.identity === undefined) {
+          throw new BookRequestNotDispatchedError('MANGA_SWITCH_ACTIVATION_UNAVAILABLE');
+        }
+        activationFields = {
+          libraryId: activation.identity.libraryId,
+          writerInstanceId: activation.identity.writerInstanceId,
+        };
+      }
       const operation: MangaSwitchOperationId = { operationId: `${util.generateRandomUUID()}/${sequence}`, sequence };
-      const original: MangaOriginalRequest = { version: 1, operationId: operation.operationId, sequence, params, phase: 'prepared' };
+      const original: MangaOriginalRequest = {
+        version: 1,
+        operationId: operation.operationId,
+        sequence,
+        libraryId: activationFields?.libraryId,
+        writerInstanceId: activationFields?.writerInstanceId,
+        params,
+        phase: 'prepared',
+      };
       try { await this.save(records.concat(original)); }
       catch (_) { throw new BookRequestNotDispatchedError('MANGA_SWITCH_ORIGINAL_REQUEST_UNCONFIRMED'); }
       let dispatched = false;
@@ -350,6 +385,23 @@ export class MangaSwitchOperations {
       new Set(records.map(record => record.operationId)).size !== records.length ||
       records.filter(record => record.sequence !== undefined).length > 1)
       throw new MangaSwitchRecoveryError('漫画换源原请求校验失败，原文件已保留');
+    const port = this.runtime as unknown as ReaderOperationRuntimePort;
+    if (records.length > 0 && port.readLibraryBackupIdentity !== undefined) {
+      const activation = await readLibraryActivationState(port);
+      if (activation.status !== 'ok') {
+        throw new MangaSwitchRecoveryError('图书馆状态校验尚未完成，原请求已保留');
+      }
+      const matched = records.filter((record: MangaOriginalRequest): boolean =>
+        matchesLibraryActivation(record, activation) === 'match');
+      if (matched.length !== records.length) {
+        if (matched.length === 0) {
+          await quarantineCorruptSnapshotFile(this.path(), this.directory(), 'library-mismatch').catch((): void => {});
+        } else {
+          await this.save(matched);
+        }
+        return matched;
+      }
+    }
     return records;
   }
 

@@ -191,3 +191,92 @@ test('R19: retry runs unstarted newly added cursor and prunes deleted/version-bu
   assert.ok(calls.includes('source-c:c-v1'));
   host.close();
 });
+
+test('R31: zero-result retry resets exhausted cursors even when sourcesStale is true, viewport refreshes stale cursors, and undefined version never short-circuits', async () => {
+  const sourceA: SearchSource = {
+    sourceId: primary.sourceId,
+    name: 'A-unversioned',
+    enabled: true,
+    bookSourceType: 0,
+  };
+  let currentSources: SearchSource[] = [sourceA];
+  let round = 0;
+  const searchCalls: string[] = [];
+
+  const hex64 = (ch: string) => ch.repeat(64);
+  const core: SearchCore = {
+    supportsCoreCapability: cap => cap === 'book.search.page-receipt.v1',
+    async request(method, params) {
+      if (method === 'source.list') return { data: { sources: currentSources } } as Awaited<ReturnType<SearchCore['request']>>;
+      if (method === 'bookshelf.list') return { data: { books: [] } } as Awaited<ReturnType<SearchCore['request']>>;
+      if (method === 'search.history.list') return { data: { keywords: [], count: 0 } } as Awaited<ReturnType<SearchCore['request']>>;
+      if (method === 'search.history.add') return { data: {} } as Awaited<ReturnType<SearchCore['request']>>;
+      if (method === 'book.search') {
+        const sid = String(params['sourceId']);
+        const reqPage = Number(params['page'] ?? 1);
+        searchCalls.push(`${sid}:r${round}`);
+        if (round === 0) {
+          return {
+            data: {
+              sourceId: sid,
+              books: [],
+              pageReceipt: {
+                sourceId: sid,
+                query: 'novel',
+                requestedPage: reqPage,
+                state: 'end',
+                requestFingerprint: hex64('a'),
+                responseFingerprint: hex64('b'),
+                candidateFingerprint: hex64('c'),
+              },
+            },
+          } as Awaited<ReturnType<SearchCore['request']>>;
+        }
+        return {
+          data: {
+            sourceId: sid,
+            ...(round === 2 ? { sourceVersion: 'd1' } : {}),
+            books: [{ bookId: `${sid}-hit-${round}`, title: `Hit ${round}`, author: 'Auth' }],
+            pageReceipt: {
+              sourceId: sid,
+              ...(round === 2 ? { sourceVersion: 'd1' } : {}),
+              query: 'novel',
+              requestedPage: reqPage,
+              state: round === 1 ? 'next' : 'end',
+              ...(round === 1 ? { nextPage: reqPage + 1 } : {}),
+              requestFingerprint: hex64(round === 1 ? '1' : '4'),
+              responseFingerprint: hex64(round === 1 ? '2' : '5'),
+              candidateFingerprint: hex64(round === 1 ? '3' : '6'),
+            },
+          },
+        } as Awaited<ReturnType<SearchCore['request']>>;
+      }
+      throw new Error(`unexpected RPC ${method}`);
+    },
+  };
+
+  const host = new SearchHost(() => core, () => true, () => {});
+  host.open();
+  host.search('novel');
+  await waitFor(() => !host.presentation().running && searchCalls.length === 1);
+  assert.equal(host.presentation().results.length, 0);
+
+  // Trigger sourcesStale = true with an unchanged-name unversioned source, then retry after 0 results.
+  round = 1;
+  currentSources = [{ ...sourceA }];
+  host.refreshSources();
+  await waitFor(() => host.sources().length === 1);
+  host.retry();
+  await waitFor(() => !host.presentation().running && host.presentation().results.some(b => b.bookId === `${sourceA.sourceId}-hit-1`));
+
+  // Now simulate source disable/swap and viewport expansion (`needMoreResults`), ensuring stale sources are refreshed.
+  round = 2;
+  const sourceD: SearchSource = { sourceId: 'source-d', sourceVersion: 'd1', name: 'D', enabled: true, bookSourceType: 0 };
+  currentSources = [sourceD];
+  host.refreshSources();
+  await waitFor(() => host.sources().some(s => s.sourceId === 'source-d'));
+  host.needMoreResults();
+  await waitFor(() => !host.presentation().running && host.presentation().results.some(b => b.bookId === 'source-d-hit-2'));
+  assert.equal(host.presentation().results.some(b => b.bookId === `${sourceA.sourceId}-hit-1`), false);
+  host.close();
+});

@@ -140,7 +140,7 @@ export async function recoveryHashFile(path: string): Promise<string> {
 
 export async function recoveryVisitFile(path: string, emit: ChunkSink, current: () => boolean,
   expectedSize?: number): Promise<string> {
-  return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (file): Promise<string> => {
+  return recoveryWithRegularSource(path, async (file): Promise<string> => {
     const size = (await fileIo.stat(file.fd)).size;
     if (!Number.isSafeInteger(size) || size <= 0 || size > LOCAL_RECOVERY_MAX_BYTES) {
       throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
@@ -225,21 +225,27 @@ async function unlinkQuietly(path: string): Promise<void> {
   }
 }
 
-async function withCheckedRegularRecoverySource<T>(path: string, minSize: number,
-  work: (source: fileIo.File, size: number) => Promise<T>): Promise<T> {
-  const lstat = (fileIo as unknown as { lstat?: (p: string) => Promise<{ isSymbolicLink?: () => boolean }> }).lstat;
-  if (typeof lstat === 'function') {
-    const linkInfo = await lstat(path);
-    if (typeof linkInfo.isSymbolicLink === 'function' && linkInfo.isSymbolicLink()) {
-      throw new LocalRecoveryFileError('rejected');
-    }
+async function assertSafeRegularRecoveryPath(path: string): Promise<void> {
+  const linkInfo = await fileIo.lstat(path);
+  if (linkInfo.isSymbolicLink() || (typeof linkInfo.isFile === 'function' && !linkInfo.isFile())) {
+    throw new LocalRecoveryFileError('rejected');
   }
+}
+
+async function recoveryWithRegularSource<T>(path: string, work: (source: fileIo.File, size: number) => Promise<T>): Promise<T> {
+  await assertSafeRegularRecoveryPath(path);
   return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<T> => {
     const info = await fileIo.stat(source.fd);
     if (typeof info.isFile === 'function' && !info.isFile()) {
       throw new LocalRecoveryFileError('rejected');
     }
-    const size = info.size;
+    return work(source, info.size);
+  });
+}
+
+async function withCheckedRegularRecoverySource<T>(path: string, minSize: number,
+  work: (source: fileIo.File, size: number) => Promise<T>): Promise<T> {
+  return recoveryWithRegularSource(path, async (source, size): Promise<T> => {
     if (!Number.isSafeInteger(size) || size <= minSize || size > LOCAL_RECOVERY_MAX_BYTES) {
       throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
     }
@@ -277,8 +283,7 @@ export async function openRecoveryFile(path: string, plaintext: string, passphra
 }
 
 export async function detectRecoveryFileFormat(path: string): Promise<LocalRecoveryFileFormat> {
-  return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (file): Promise<LocalRecoveryFileFormat> => {
-    const size = (await fileIo.stat(file.fd)).size;
+  return recoveryWithRegularSource(path, async (file, size): Promise<LocalRecoveryFileFormat> => {
     if (!Number.isSafeInteger(size) || size < MAGIC.length) return 'invalid';
     const raw = await recoveryRead(file.fd, Math.min(size, PLAIN_MAGIC.length));
     return classifyRecoveryFileHeaderBytes(raw);

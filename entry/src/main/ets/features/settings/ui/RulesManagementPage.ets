@@ -208,7 +208,8 @@ struct RulesPreviewDialog {
   onSelectSource: (id: string, enabled: boolean) => void = (_id: string, _enabled: boolean): void => {};
 
   build() {
-    ReaderDialogSurface({ specId: 'rules-subscription-preview', containerWidthVp: this.containerWidthVp, title: '确认书源订阅更新',
+    ReaderDialogSurface({ specId: 'rules-subscription-preview', containerWidthVp: this.containerWidthVp,
+      title: this.preview.targetKind === 'replaceRule' ? '确认替换规则订阅更新' : '确认书源订阅更新',
       showCloseButton: true, onClose: this.onClose,
       actions: [new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('apply', this.selected.length > 0 ? `应用（${this.selected.length} 项）` : '仅同步时间戳', 'primary', !this.busy)],

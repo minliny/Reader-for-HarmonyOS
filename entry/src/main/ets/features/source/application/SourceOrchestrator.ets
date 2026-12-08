@@ -32,7 +32,6 @@ export interface SourceSubscriptionReview {
   subscription: ManagedRuleSubscription;
   changes: RuleSourceChange[];
   plan?: RuleSourceSubscriptionPreview;
-  replacementDocument?: string;
   conflicts: SourceSubscriptionConflict[];
 }
 
@@ -382,11 +381,14 @@ export class SourceOrchestrator {
 
   async previewSubscription(identity: string, sub: ManagedRuleSubscription): Promise<SourceSubscriptionReview> {
     const current = (): boolean => this.isCurrent(identity);
-    const baseline = sub.type === 0 ? await this.rules.captureSourceSubscription(sub, current) : undefined;
+    const baseline = (sub.type === 0 || sub.type === 2) ? await this.rules.captureSourceSubscription(sub, current) : undefined;
     const document = await this.fetchDocument(identity, sub.url);
     if (document === undefined) throw new Error('订阅已关闭');
-    if (sub.type === 2) return { subscription: sub, changes: [], replacementDocument: document, conflicts: [] };
     if (baseline === undefined) throw new Error('订阅类型无效');
+    if (sub.type === 2) {
+      const plan = await this.rules.previewReplaceRuleSubscription(sub.id, document, baseline, current);
+      return { subscription: sub, plan, changes: plan.changes, conflicts: [] };
+    }
     const plan = await this.rules.previewSourceSubscription(sub.id, document, baseline, current);
     const conflicts: SourceSubscriptionConflict[] = [];
     const candidates = plan.changes.some((row: RuleSourceChange): boolean => row.kind === 'conflict')
@@ -405,11 +407,12 @@ export class SourceOrchestrator {
 
   async applySubscription(identity: string, review: SourceSubscriptionReview, sourceIds: string[]): Promise<boolean> {
     const applied = await this.mutate(identity, async (current: () => boolean): Promise<string> => {
-      if (review.replacementDocument !== undefined) {
-        return this.rules.refreshSubscription(review.subscription, review.replacementDocument, undefined, current);
-      }
       const plan = review.plan;
       if (plan === undefined) throw new Error('请重新核对订阅更新预览');
+      if (review.subscription.type === 2) {
+        const appliedIds = await this.rules.applyReplaceRuleSubscription(plan, sourceIds, current);
+        return `已应用 ${appliedIds.length} 项替换规则订阅更新`;
+      }
       const conflicts = review.conflicts.filter((row: SourceSubscriptionConflict): boolean => sourceIds.includes(row.sourceId));
       const changes = sourceIds.filter((id: string): boolean => !conflicts.some((row: SourceSubscriptionConflict): boolean => row.sourceId === id));
       const result = changes.length > 0 ? await this.rules.applySourceSubscription(plan, changes, current) : [];
@@ -439,6 +442,7 @@ export class SourceOrchestrator {
         const recovered = await this.gateway.recoverOriginalGroupedImport(captured.plan, captured.id, current, retry);
         if (recovered !== undefined) this.pendingImport = undefined;
       } else {
+        await this.rules.hasPendingPersistedRecovery?.();
         const state = this.rules.mutationSnapshot();
         const kind = state.subscription?.kind;
         const method = state.method;
@@ -450,7 +454,7 @@ export class SourceOrchestrator {
         }
       }
       if (!current()) return;
-      const after = this.gateway.originalMutationSnapshot();
+      const after = isRulesRecovery ? this.rules.mutationSnapshot() : this.gateway.originalMutationSnapshot();
       if (after?.blocked === true) {
         this.publish('warning', after.message || '');
       } else {

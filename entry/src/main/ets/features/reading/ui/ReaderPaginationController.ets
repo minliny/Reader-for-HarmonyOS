@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import {

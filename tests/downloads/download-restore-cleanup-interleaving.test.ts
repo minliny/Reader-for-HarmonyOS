@@ -276,3 +276,27 @@ test('R22: concurrent restore() paused before chapter.content never deadlocks re
   assert.equal(getPhase(), 'settled');
   await bridge.closeCoordinator();
 });
+
+test('R34: readDownloadStorageBindings fails closed with DownloadReceiptPending when prefetch head exists without readable receipt', async () => {
+  const runtimePort = {
+    async request(method: string, params: Record<string, unknown> = {}) {
+      if (method === 'cache.download.operation.query' && params['action'] === 'prefetch') {
+        const binding = { operationId: 'op-prefetch-unknown', sequence: 1, payloadFingerprint: 'fp-1' };
+        if (params['operationId'] === undefined) {
+          return { data: { head: binding, receipt: null, canResumeOriginal: false } };
+        }
+        return { data: { head: binding, receipt: null, canResumeOriginal: false } };
+      }
+      return { data: { head: null, receipt: null, canResumeOriginal: false } };
+    },
+  };
+  const bridge = new ReaderRuntimeDownloadsBridge({
+    runtime: runtimePort as never,
+    shelf: async () => [shelfBook as never],
+    storage: () => ({}) as never,
+    isCurrentReady: () => true,
+    request: runtimePort.request as never,
+  });
+  await assert.rejects(() => bridge.readDownloadStorageBindings(), /上次下载尚未取得 Core 完成回执/);
+  await bridge.closeCoordinator();
+});

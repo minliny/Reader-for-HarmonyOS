@@ -4,6 +4,7 @@ import { registerStrictHarmonyHooks, READING_COMMON_SPECIFIERS } from '../helper
 
 const capturedForCoreCalls: Array<{ params: Record<string, unknown>; requestId?: number; operationId?: number }> = [];
 const capturedNormalCalls: Array<{ params: Record<string, unknown> }> = [];
+const capturedBytesCalls: Array<{ params: Record<string, unknown> }> = [];
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
@@ -22,6 +23,10 @@ const hooks = registerStrictHarmonyHooks({
         async executeForCore(params, requestId, operationId) {
           globalThis.__hostAssetTestState.forCoreCalls.push({ params, requestId, operationId });
           return { status: 200, assetId: 'asset-1' };
+        }
+        async executeBytes(params) {
+          globalThis.__hostAssetTestState.bytesCalls.push({ params });
+          return { status: 200, headers: {}, bytes: new Uint8Array([1, 2, 3]) };
         }
         cancel() {}
       }
@@ -68,6 +73,7 @@ const hooks = registerStrictHarmonyHooks({
 (globalThis as Record<string, unknown>).__hostAssetTestState = {
   forCoreCalls: capturedForCoreCalls,
   normalCalls: capturedNormalCalls,
+  bytesCalls: capturedBytesCalls,
 };
 
 const { ReaderHostRegistry } = await import('../../entry/src/main/ets/app/ReaderHostRegistry.ts');
@@ -100,4 +106,20 @@ test('http.execute responseAsset branch injects updated source login headers', a
   assert.equal(passedHeaders['Cookie'], 'session=secret123');
   assert.equal(passedHeaders['X-Token'], 'abc');
   assert.equal(passedHeaders['Referer'], 'https://example.test/');
+});
+
+test('N11: fetchReadingImageBytes and requests omitting headers still inject source login headers', async () => {
+  capturedBytesCalls.length = 0;
+  const registry = new ReaderHostRegistry({ filesDir: '/tmp/reader-host-test' } as never);
+  registry.rememberSourceLoginState('src-login', { Cookie: 'session=imgsecret', Authorization: 'Bearer tok' }, undefined);
+
+  const bytes = await registry.fetchReadingImageBytes(
+    { sourceId: 'src-login', url: 'https://example.test/manga/1.png' },
+    () => true,
+  );
+  assert.deepEqual(Array.from(bytes), [1, 2, 3]);
+  assert.equal(capturedBytesCalls.length, 1);
+  const headers = capturedBytesCalls[0].params['headers'] as Record<string, string>;
+  assert.equal(headers['Cookie'], 'session=imgsecret');
+  assert.equal(headers['Authorization'], 'Bearer tok');
 });

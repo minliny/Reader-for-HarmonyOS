@@ -160,3 +160,13 @@ export async function quarantineCorruptSystemMigrationManifest(directory: string
     throw error as Error;
   }
 }
+
+export async function readerSystemMigrationNeedsRecovery(applicationFilesDir: string): Promise<boolean> {
+  try {
+    const directory = systemMigrationPendingDirectory(applicationFilesDir);
+    if (await hasQuarantinedSystemMigrationManifest(directory)) return true;
+    return await readSystemMigrationManifest(directory) !== undefined;
+  } catch (_) {
+    return true;
+  }
+}

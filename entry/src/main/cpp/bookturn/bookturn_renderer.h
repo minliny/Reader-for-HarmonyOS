@@ -162,6 +162,7 @@ private:
     void DrawShadowBand(const BookTurnPose& pose);
     void DrawSheet(const BookTurnPose& pose, TextureSlot slot);
     void DestroyGl();
+    void ResetGlState();
     void ResetPresentationState();
     TextureState& Slot(TextureSlot slot);
     const TextureState& Slot(TextureSlot slot) const;

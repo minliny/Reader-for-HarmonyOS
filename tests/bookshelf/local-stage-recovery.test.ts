@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
+import {
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
+
+const hooks = registerStrictHarmonyHooks({
+  specifiers: {
+    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
+    '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
+    '@ohos.security.cryptoFramework': `
+      import { createHash } from 'node:crypto';
+      export default {
+        createMd() {
+          const h = createHash('sha256');
+          return {
+            async update({ data }) {
+              if (globalThis.__readerPauseHashUpdate) {
+                await globalThis.__readerPauseHashUpdate();
+              }
+              h.update(data);
+            },
+            async digest() { return { data: new Uint8Array(h.digest()) }; },
+          };
+        },
+      };
+    `,
+    '@ohos.file.fileuri': 'export default { FileUri: class { constructor(uri) { this.name = uri.split("/").pop() || ""; } } };',
+    '@ohos.file.picker': 'export default { DocumentSelectOptions: class {}, DocumentViewPicker: class {} };',
+    '@reader/core-harmony': `
+      export class ReaderCoreRequestError extends Error {
+        constructor(event, method) {
+          super(event?.error?.message ?? 'ReaderCoreRequestError');
+          this.event = event;
+          this.method = method;
+        }
+      }
+      export async function createReaderCoreRuntimeAsync() { throw new Error('unexpected runtime create'); }
+      export async function probeReaderCoreStorageAsync() { throw new Error('unexpected probe'); }
+      export function encodeSharedText(text) { return new globalThis.TextEncoder().encode(text); }
+    `,
+    '../platform/reading-resources/MangaImagePlatform': 'export class MangaImageTransferHost { static instance = { inspect: async () => ({}) }; }',
+    '../platform/reading-resources/ReadingBodyImageHost': 'export class ReadingBodyImageHost { static instance = { setMangaMetadataInspector() {} }; }',
+    '@kit.RemoteCommunicationKit': 'export const rcp = {};',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@ohos.util': 'export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };',
+  },
+});
+
+const { ReaderHostLocalBookAssets } =
+  await import('../../entry/src/main/ets/app/ReaderHostLocalBookAssets.ts');
+const { recoverPendingLocalImportFinalizes } =
+  await import('../../entry/src/main/ets/app/ReaderRuntimeStartup.ts');
+const { ReaderCoreRequestError } = await import('@reader/core-harmony');
+hooks.deregister();
+
+function sha256Hex(payload: string): string {
+  return createHash('sha256').update(payload, 'utf8').digest('hex');
+}
+
+test('R33: active .book stage survives concurrent Core reconciliation while orphans unlink and accepted books promote', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r33-stage-'));
+  try {
+    const stageDir = path.join(dir, 'reader-import', 'staging');
+    const assetDir = path.join(dir, 'reader-import', 'books');
+    await mkdir(stageDir, { recursive: true });
+
+    const orphanContent = 'orphan unimported book bytes';
+    const orphanHash = sha256Hex(orphanContent);
+    const orphanStage = path.join(stageDir, `100-1-${orphanHash}.source`);
+    await writeFile(orphanStage, orphanContent, 'utf8');
+
+    const acceptedContent = 'core accepted book bytes';
+    const acceptedHash = sha256Hex(acceptedContent);
+    const acceptedStage = path.join(stageDir, `100-2-${acceptedHash}.source`);
+    await writeFile(acceptedStage, acceptedContent, 'utf8');
+
+    // Abandoned scratch .book must be cleaned up, while an ACTIVE concurrent .book must survive!
+    const scratchStage = path.join(stageDir, '100-3.book');
+    await writeFile(scratchStage, 'partial', 'utf8');
+
+    const activeSrc = path.join(dir, 'concurrent-pick.txt');
+    const activeContent = 'concurrent active local book bytes';
+    const activeHash = sha256Hex(activeContent);
+    await writeFile(activeSrc, activeContent, 'utf8');
+
+    const assets = new ReaderHostLocalBookAssets({ filesDir: dir } as never);
+    // Complete initial startup sweep first so prepareSystemLocalBookInput starts hashing.
+    await assets.reconcileAbandonedStagesWithCore(async () => undefined);
+    assert.equal(existsSync(scratchStage), false);
+
+    let enteredCopy!: () => void;
+    let releaseCopy!: () => void;
+    const copyEntered = new Promise<void>(r => { enteredCopy = r; });
+    const copyGate = new Promise<void>(r => { releaseCopy = r; });
+    (globalThis as Record<string, unknown>).__readerPauseHashUpdate = async () => {
+      enteredCopy();
+      (globalThis as Record<string, unknown>).__readerPauseHashUpdate = undefined;
+      await copyGate;
+    };
+
+    const stagingPromise = assets.prepareSystemLocalBookInput(`file://${activeSrc}`);
+    await copyEntered;
+    // Run concurrent reconciliation while the active `.book` file is mid-copy!
+    await assets.reconcileAbandonedStagesWithCore(async (bookId: string) => bookId === `local:${acceptedHash}`);
+    releaseCopy();
+    const prep = await stagingPromise;
+    assert.equal(prep.state, 'ready');
+    if (prep.state === 'ready') {
+      assert.equal(prep.input.bookId, `local:${activeHash}`);
+      assert.equal(existsSync(prep.input.stagedPath), true, 'active .book must survive concurrent sweep');
+      await assets.discardLocalBookInput(prep.input);
+    }
+
+    assert.equal(existsSync(orphanStage), false);
+    assert.equal(existsSync(path.join(assetDir, `${orphanHash}.source`)), false);
+    assert.equal(existsSync(acceptedStage), false);
+    assert.equal(await readFile(path.join(assetDir, `${acceptedHash}.source`), 'utf8'), acceptedContent);
+  } finally {
+    (globalThis as Record<string, unknown>).__readerPauseHashUpdate = undefined;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf books, defers during migration, unlinks orphans, and unblocks re-import', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r33-real-cli-'));
+  const dataDir = path.join(dir, 'core-data');
+  const filesDir = path.join(dir, 'host-files');
+  try {
+    const stageDir = path.join(filesDir, 'reader-import', 'staging');
+    const assetDir = path.join(filesDir, 'reader-import', 'books');
+    await Promise.all([
+      mkdir(dataDir, { recursive: true }),
+      mkdir(stageDir, { recursive: true }),
+    ]);
+
+    const cli = await createRealCoreCliRuntime({
+      dataDirectory: dataDir,
+      filesDir,
+      ErrorClass: ReaderCoreRequestError as never,
+    });
+
+    const persistedContent = '第一章 开始\n正文内容非常完整，足以确保本地书籍解析成功。';
+    const persistedHash = sha256Hex(persistedContent);
+    const persistedBookId = `local:${persistedHash}`;
+    const persistedStage = path.join(stageDir, `200-1-${persistedHash}.source`);
+    await writeFile(persistedStage, persistedContent, 'utf8');
+
+    // Persist persistedBookId into REAL Core SQLite WITHOUT calling bookshelf.upsert
+    // (simulates a crash right between import.persist and bookshelf.upsertBook).
+    const parsed = await cli.request('import.parse', {
+      kind: 'localBook',
+      input: { bookId: persistedBookId, fileName: 'persisted.txt', filePath: persistedStage },
+    });
+    await cli.request('import.persist', {
+      transactionId: `r33-real-${Date.now()}`,
+      parsed: parsed.data,
+    });
+
+    const realOrphanContent = 'true core orphan bytes not imported anywhere';
+    const realOrphanHash = sha256Hex(realOrphanContent);
+    const realOrphanStage = path.join(stageDir, `200-2-${realOrphanHash}.source`);
+    await writeFile(realOrphanStage, realOrphanContent, 'utf8');
+
+    const assets = new ReaderHostLocalBookAssets({ filesDir } as never);
+    const host = {
+      getContext: () => ({ filesDir }),
+      readPendingLocalImportFinalizes: async () => [],
+      removePendingLocalImportFinalize: async () => {},
+      reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
+        assets.reconcileAbandonedStagesWithCore(fn),
+    };
+
+    // 1. Active system migration manifest defers ALL staged files without querying Core.
+    const migDir = path.join(filesDir, 'reader-system-migration-pending-v1');
+    await mkdir(migDir, { recursive: true });
+    await writeFile(path.join(migDir, 'manifest.json'), '{}');
+    await recoverPendingLocalImportFinalizes(host as never, {
+      request: async () => { throw new Error('must not reconcile while migration pending'); },
+    } as never, () => true);
+    assert.equal(existsSync(persistedStage), true);
+    assert.equal(existsSync(realOrphanStage), true);
+    await rm(migDir, { recursive: true, force: true });
+
+    // 2. Against REAL reader-cli: empty bookshelf.list, Core local_book.toc proves persistedBookId is materialized (-> PROMOTE!)
+    // while realOrphan returns real Core INVALID_PARAMS + { sourceId: 'local', bookId } (-> UNLINK!).
+    await recoverPendingLocalImportFinalizes(host as never, cli as never, () => true);
+
+    assert.equal(existsSync(persistedStage), false);
+    assert.equal(await readFile(path.join(assetDir, `${persistedHash}.source`), 'utf8'), persistedContent);
+    assert.equal(existsSync(realOrphanStage), false);
+    assert.equal(existsSync(path.join(assetDir, `${realOrphanHash}.source`)), false);
+
+    // 3. Verify deferred-stage re-import deadlock fix: if a pre-Core deferred stage exists for reImportContent,
+    // registering coreStageReconciler resolves it cleanly instead of failing with 'awaiting stage recovery'.
+    const reImportContent = 're-imported after pre-Core deferral bytes';
+    const reImportHash = sha256Hex(reImportContent);
+    const deferredStage = path.join(stageDir, `300-1-${reImportHash}.source`);
+    await writeFile(deferredStage, reImportContent, 'utf8');
+    const reImportSourceFile = path.join(dir, 'reimport.txt');
+    await writeFile(reImportSourceFile, reImportContent, 'utf8');
+
+    const freshAssets = new ReaderHostLocalBookAssets({ filesDir } as never);
+    freshAssets.setCoreStageReconciler(() => recoverPendingLocalImportFinalizes({
+      ...host,
+      reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
+        freshAssets.reconcileAbandonedStagesWithCore(fn),
+    } as never, cli as never, () => true));
+    const rePrep = await freshAssets.prepareSystemLocalBookInput(`file://${reImportSourceFile}`);
+    assert.equal(rePrep.state, 'ready');
+    if (rePrep.state === 'ready') {
+      assert.equal(rePrep.input.bookId, `local:${reImportHash}`);
+      await freshAssets.discardLocalBookInput(rePrep.input);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

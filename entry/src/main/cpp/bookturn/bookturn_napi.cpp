@@ -87,13 +87,14 @@ std::shared_ptr<BookTurnHost> HostForId(const std::string& id)
 
 void OnSurfaceCreated(OH_NativeXComponent* component, void* window)
 {
+    if (window == nullptr) return;
     const std::string id = ComponentId(component);
     if (id.empty()) return;
     uint64_t width = 0;
     uint64_t height = 0;
     OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
     std::shared_ptr<void> retained = RetainNativeWindow(window);
-    if (window != nullptr && retained == nullptr) return;
+    if (retained == nullptr) return;
     std::lock_guard<std::mutex> lock(g_registryMutex);
     g_surfaces[id] = {component, window, retained, width, height};
     const auto entry = g_hosts.find(id);

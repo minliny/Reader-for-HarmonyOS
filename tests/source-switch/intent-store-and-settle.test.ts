@@ -24,7 +24,10 @@ const shim = new Map([
       try { await file.writeFile(raw); await file.sync(); } finally { await file.close(); }
       await rename(next, path);
     }
-    export async function quarantineCorruptSnapshotFile() {}`],
+    export async function quarantineCorruptSnapshotFile(path) {
+      try { await rename(path, path + '.corrupt-' + Date.now()); }
+      catch (err) { if (err?.code !== 'ENOENT') throw err; }
+    }`],
   ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {} export async function runBookSourceWorkers() {}'],
   ['../../../app/ReaderCoreGateway', 'export class ReaderCoreGateway { async loadShelfBook() { return undefined; } }'],
   ['../../manga/application/MangaAdmissionGateway', 'export class MangaAdmissionGateway {}'],
@@ -55,7 +58,7 @@ function makeCommitParams(bookId: string) {
   return {
     from: { sourceId: 'old-src', bookId: 'old-book' },
     target: { sourceId: 'new-src', bookId, title: 'Novel' },
-    newToc: [{ title: 'Chapter 1', url: 'https://new.example/ch1', order: 0 }],
+    newToc: [{ chapterId: 'ch-0', chapterTitle: 'Chapter 1', chapterUrl: 'https://new.example/ch1', order: 0 }],
     currentChapterIndex: 0,
     currentChapterTitle: 'Chapter 1',
     updatedAt: 1,
@@ -285,4 +288,210 @@ test('SourceSwitchHost.close succeeds after recoverIntent clears a finalized int
     assert.equal(host.current().visible, false);
     assert.equal(closedEffects, 1);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('R38: rolled-back, undispatched, or activation-mismatched foreign switch settles without navigating book B or blocking book B commit', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r38-settle-'));
+  try {
+    let activeLib = 'lib-1';
+    let activeWriter = 'w-1';
+    const committed: Array<{ operationId: string; sequence: number; matchedChapter: unknown }> = [];
+    const effects: unknown[] = [];
+    const rpcs: string[] = [];
+    const candB = {
+      sourceId: 'src-b', sourceName: 'Source B', category: 'novel' as const, bookUrl: 'book-b-target', bookName: 'Book B',
+      author: 'Author B', latestChapterTitle: 'Ch 1', latencyMs: 10, sourceVersion: '1',
+    };
+    const contextB = {
+      query: { sourceId: 'old-src', bookId: 'book-b', bookName: 'Book B', author: 'Author B', currentChapterIndex: 0, currentChapterTitle: '' },
+      inBookshelf: true, toc: [{ chapterIndex: 0, chapterTitle: 'Ch 1' }], knownCandidates: [candB],
+    };
+
+    let mode: 'rolledBackA' | 'undispatchedA' = 'rolledBackA';
+    let queries = 0;
+    let txPhaseB: 'pending' | 'finalized' = 'finalized';
+    let currentOpIdA = '';
+    let currentSeqA = 0;
+
+    const runtime = {
+      __current: true,
+      getUIAbilityContext: () => ({ filesDir: dir }),
+      readLibraryBackupIdentity: async () => ({ libraryId: activeLib, writerInstanceId: activeWriter }),
+      bookAcquisitions: () => ({
+        subscribe: () => () => undefined,
+        sourceRegistryRevision: () => 1,
+        acquireBook: async () => ({
+          identity: { sourceId: 'src-b', bookId: 'book-b-target' },
+          contentKind: 'text',
+          book: { title: 'Book B', author: 'Author B' },
+          tocUrl: 'https://b/toc',
+          continuationVariables: [],
+          entries: [{ index: 0, title: 'Ch 1', url: 'https://b/1', variables: [] }],
+        }),
+      }),
+      async request(method: string, params: Record<string, unknown>, reqOpts?: { onDispatch?: () => void }) {
+        rpcs.push(method);
+        if (method === 'source.switch.pending.list') return { data: { pending: [] } };
+        if (method === 'search-book.get') return { data: { book: null } };
+        if (method === 'search-book.batch.get') return { data: { books: [] } };
+        if (method === 'search-book.related') {
+          return {
+            data: {
+              books: [{
+                origin: 'src-b',
+                bookUrl: 'book-b-target',
+                name: 'Book B',
+                author: 'Author B',
+                latestChapterTitle: 'Ch 1',
+                time: Date.now(),
+                acquisition: { sourceVersion: '1', catalogAt: Date.now(), latencyMs: 10, latencyMeasuredAt: Date.now() },
+              }],
+            },
+          };
+        }
+        if (method === 'source.list') {
+          return { data: { sources: [{ sourceId: 'src-b', name: 'Source B', enabled: true, sourceVersion: '1', baseUrl: 'https://b', bookSource: { bookSourceType: 0 } }] } };
+        }
+        if (method === 'book.search') {
+          return {
+            data: {
+              sourceId: 'src-b',
+              sourceVersion: '1',
+              contentKind: 'text',
+              books: [{ bookId: 'book-b-target', title: 'Book B', author: 'Author B', lastChapter: 'Ch 1' }],
+            },
+          };
+        }
+        if (method === 'bookshelf.get') return { data: { book: null } };
+        if (method === 'source.switch.transaction.query') {
+          queries += 1;
+          const opId = params['operationId'] as string | undefined;
+          if (opId === currentOpIdA) {
+            if (mode === 'undispatchedA') {
+              return { data: { head: null, transaction: null } };
+            }
+            return {
+              data: {
+                head: { operationId: opId, sequence: currentSeqA, payloadFingerprint: 'a'.repeat(64) },
+                transaction: {
+                  operationId: opId, sequence: currentSeqA, payloadFingerprint: 'a'.repeat(64),
+                  from: { sourceId: 'old-src', bookId: 'old-book' },
+                  target: { sourceId: 'new-src', bookId: 'book-a-target', title: 'Novel' },
+                  phase: 'rolledBack',
+                  restoredBook: { sourceId: 'old-src', bookId: 'old-book', title: 'Novel', author: '', addedAt: 1 },
+                  commit: {
+                    transactionId: opId,
+                    book: { sourceId: 'new-src', bookId: 'book-a-target', title: 'Novel', author: '', addedAt: 1 },
+                    matchedChapter: { chapterId: 'ch-0', chapterTitle: 'Chapter 1', chapterUrl: 'https://new.example/ch1', order: 0 },
+                  },
+                },
+              },
+            };
+          }
+          const idx = committed.findIndex(item => item.operationId === opId);
+          if (idx >= 0) {
+            const entry = committed[idx];
+            return {
+              data: {
+                head: { operationId: opId, sequence: entry.sequence, payloadFingerprint: 'b'.repeat(64) },
+                transaction: {
+                  operationId: opId, sequence: entry.sequence, payloadFingerprint: 'b'.repeat(64),
+                  from: { sourceId: contextB.query.sourceId, bookId: contextB.query.bookId },
+                  target: { sourceId: 'src-b', bookId: 'book-b-target', title: 'Book B' },
+                  phase: txPhaseB,
+                  commit: {
+                    transactionId: opId,
+                    book: { sourceId: 'src-b', bookId: 'book-b-target', title: 'Book B', author: 'Author B', addedAt: 1 },
+                    matchedChapter: entry.matchedChapter,
+                  },
+                },
+              },
+            };
+          }
+          return { data: { head: currentSeqA > 0 ? { operationId: currentOpIdA, sequence: currentSeqA, payloadFingerprint: 'a'.repeat(64) } : null, transaction: null } };
+        }
+        if (method === 'source.switch.commit') {
+          reqOpts?.onDispatch?.();
+          const opId = String(params['operationId']);
+          const seq = Number(params['sequence']);
+          const matchedChapter = (params['newToc'] as unknown[])[0];
+          committed.push({ operationId: opId, sequence: seq, matchedChapter });
+          return {
+            data: {
+              phase: 'pending',
+              transactionId: opId,
+              book: { sourceId: 'src-b', bookId: 'book-b-target', title: 'Book B', author: 'Author B', addedAt: 1 },
+              matchedChapter,
+            },
+          };
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    };
+
+    // Case 1: Rolled-back Book A foreign intent -> open() shows B candidates (no navigate), pick() settles A and commits B!
+    const store = new SourceSwitchIntentStore(runtime as never, {
+      queryTransaction: async () => ({ head: undefined, transaction: undefined }),
+    } as never);
+    const intentA1 = await store.accept(makeCommitParams('book-a-target') as never, () => true);
+    currentOpIdA = intentA1.operationId;
+    currentSeqA = intentA1.sequence;
+    assert.equal(intentA1.libraryId, 'lib-1');
+    assert.equal(intentA1.writerInstanceId, 'w-1');
+
+    const host = new SourceSwitchHost(runtime as never);
+    const waitCandidates = async (h: typeof host) => {
+      for (let i = 0; i < 60; i += 1) {
+        const s = h.current().state;
+        if (s.kind === 'candidates' && s.allowCachedLatency === true) return s;
+        await new Promise((r) => setTimeout(r, 2));
+      }
+      return h.current().state;
+    };
+    host.open(contextB as never, { isCurrent: () => true, changed() {}, effect: e => effects.push(e) });
+    const state1 = await waitCandidates(host);
+    assert.equal(state1.kind, 'candidates');
+    assert.deepEqual(effects, []);
+    await host.pick((state1 as { kind: 'candidates'; candidates: Array<typeof candB> }).candidates[0] as never, host.current().scopeId);
+    assert.equal(committed.length, 1, `unexpected pick state: ${JSON.stringify(host.current())} rpcs=${JSON.stringify(rpcs)}`);
+    assert.equal((effects as Array<{ kind: string }>).some(e => e.kind === 'rollbackReady'), false);
+    assert.equal((effects as Array<{ kind: string; book?: { bookId: string } }>).some(e => e.kind === 'targetReady' && e.book?.bookId === 'book-b-target'), true);
+    assert.equal(await store.load(), undefined);
+
+    // Case 2: Pending Book A intent with tx === undefined under SAME library is NEVER silently aborted in background:
+    // settleTerminalInBackground preserves it as 'pending' and blocks Book B from committing over Book A!
+    mode = 'undispatchedA';
+    const intentA2 = await store.accept(makeCommitParams('book-a-undispatched') as never, () => true);
+    currentOpIdA = intentA2.operationId;
+    currentSeqA = intentA2.sequence;
+    assert.equal(await store.settleTerminalInBackground(() => true), 'pending');
+    assert.equal((await store.load())?.operationId, intentA2.operationId, 'pending Book A intent must be preserved when tx === undefined');
+    const host2 = new SourceSwitchHost(runtime as never);
+    host2.open(contextB as never, { isCurrent: () => true, changed() {}, effect: e => effects.push(e) });
+    const state2 = await waitCandidates(host2);
+    assert.equal(state2.kind, 'candidates');
+    await host2.pick((state2 as { kind: 'candidates'; candidates: Array<typeof candB> }).candidates[0] as never, host2.current().scopeId);
+    assert.equal(committed.length, 1, 'Book B must remain blocked while Book A pending intent lacks terminal settlement');
+    assert.equal((await store.load())?.operationId, intentA2.operationId);
+    await store.abortUndispatched(intentA2);
+
+    // Case 3: Fail-closed when readLibraryBackupIdentity becomes unavailable; same-library restore quarantines on mismatch!
+    const restoreIntent = await store.accept(makeCommitParams('restore-target') as never, () => true);
+    assert.equal(restoreIntent.libraryId, 'lib-1');
+    assert.equal(restoreIntent.writerInstanceId, 'w-1');
+    const origIdentity = runtime.readLibraryBackupIdentity;
+    runtime.readLibraryBackupIdentity = async () => undefined as never;
+    const queriesBeforeUnavailable = queries;
+    assert.equal(await store.settleTerminalInBackground(() => true), 'pending');
+    assert.equal(queries, queriesBeforeUnavailable, 'unverified activation must fail closed without touching Core or quarantining');
+    runtime.readLibraryBackupIdentity = origIdentity;
+
+    activeWriter = 'w-2';
+    const queriesBefore = queries;
+    assert.equal(await store.settleTerminalInBackground(() => true), 'libraryMismatch');
+    assert.equal(queries, queriesBefore);
+    assert.equal(await store.load(), undefined);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
