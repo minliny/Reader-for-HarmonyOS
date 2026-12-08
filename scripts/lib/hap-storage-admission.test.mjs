@@ -288,6 +288,8 @@ test('actual deployment resolution never reads live headers or logs and revalida
     collections++;
     assert.equal(context.target, target);
     assert.equal(context.serverKey, serverKey);
+    assert.equal(context.vmLocation, 'remote');
+    assert.equal(context.noLaunch, options.get('--no-launch') === true);
     assert.equal(context.candidate, artifact.storageCapability);
     const binding = { target, serverKey, bootIdSha256: readiness.bootIdSha256, bundleName,
       installedIdentitySha256: installedStorageIdentity(context.installed) };
