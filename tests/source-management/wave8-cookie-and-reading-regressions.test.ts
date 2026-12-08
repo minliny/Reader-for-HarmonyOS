@@ -97,6 +97,23 @@ test('H-4167-3: CookieSessionStore expires parent-domain non-HttpOnly cookies wi
   const after = await store.cookieHeader('session-1', 'https://sub.example.com/api');
   assert.doesNotMatch(after, /sid=abc123/);
   assert.match(after, /auth_secret=keepme/);
+
+  // H-4167-3 follow-up: HTTPS Secure cookie cannot be expired over plain HTTP, and hostOnly cookie cannot be expired from subdomain.
+  await store.reconcileArkWebCookies('session-1', [], [
+    { name: 'sec_tok', value: 'keep_https', domain: 'sub.example.com', path: '/', expiresAt: futureExpiry, secure: true, httpOnly: false, hostOnly: true },
+  ], undefined, ['sub.example.com']);
+  await store.setCapability({
+    sessionId: 'session-1',
+    url: 'http://sub.example.com/api',
+    cookie: { name: 'sec_tok', value: '', domain: 'sub.example.com', path: '/', expiresAt: '1970-01-01T00:00:00.000Z' },
+  });
+  await store.setCapability({
+    sessionId: 'session-1',
+    url: 'https://deep.sub.example.com/api',
+    cookie: { name: 'sec_tok', value: '', domain: 'sub.example.com', path: '/', expiresAt: '1970-01-01T00:00:00.000Z' },
+  });
+  const secHeader = await store.cookieHeader('session-1', 'https://sub.example.com/api');
+  assert.match(secHeader, /sec_tok=keep_https/);
 });
 
 test('H-4163-17: BookshelfManagementOrchestrator preserves partial-failure receipt after reload when a later change succeeds', async () => {

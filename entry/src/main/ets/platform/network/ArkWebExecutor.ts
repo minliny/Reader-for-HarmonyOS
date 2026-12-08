@@ -288,8 +288,9 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       }
       if (mainFrame) {
         void this.admitInteractiveRedirect(job, surface, value);
+        return true;
       }
-      return true;
+      return job.subresourceUrls !== undefined;
     }
     const disposition = arkWebUrlDisposition(value, this.active?.pinnedHost, mainFrame);
     if (disposition === 'denyPage' && this.active !== undefined) {
@@ -323,16 +324,10 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   private async pinDocumentTarget(job: ArkWebJob, value: string, observeHost: boolean = true): Promise<void> {
     this.requireHttpUrl(value);
     const host = httpUrlHostname(value)!;
-    if (observeHost || job.pinnedHost === undefined) {
-      job.pinnedHost = host;
-    }
-    job.pinnedHosts.add(host);
-    if (job.interactive && observeHost) job.observedHosts.add(host);
     // IP literals still select the system route. Otherwise a public literal
     // could accidentally bypass PAC/exclusion handling in the Web transport.
     const target = await this.waitForOperation(job, prepareNetworkTarget(value));
     this.assertCurrent(job);
-    job.route = target;
     if (target.route !== 'systemProxy' && !host.includes(':') && !/^[0-9.]+$/.test(host)) {
       const ttlSeconds = Math.max(1, Math.ceil((job.deadlineAt - Date.now()) / 1000));
       // A synchronous SDK validation failure rejects registration.
@@ -342,6 +337,14 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       if (previous?.expiryTimer !== undefined) clearTimeout(previous.expiryTimer);
       this.ownedDnsPins.set(host, pin);
       this.dnsPinExpired(pin);
+    }
+    if (observeHost || job.pinnedHost === undefined) {
+      job.pinnedHost = host;
+    }
+    job.pinnedHosts.add(host);
+    if (job.interactive && observeHost) job.observedHosts.add(host);
+    if (observeHost || job.route === undefined) {
+      job.route = target;
     }
   }
 

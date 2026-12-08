@@ -21,8 +21,17 @@ class ReaderSmartGesturePreferencesState {
 export class ReaderSmartGesturePreferences {
   private static readonly state: ReaderSmartGesturePreferencesState = new ReaderSmartGesturePreferencesState();
 
-  private static openStore(context: common.UIAbilityContext): Promise<preferences.Preferences> {
+  private static openStore(context: common.UIAbilityContext, generation: number): Promise<preferences.Preferences> {
+    if (generation !== ReaderSmartGesturePreferences.state.generation) {
+      return Promise.reject(new Error('SMART_GESTURE_PREFERENCES_RETIRED'));
+    }
     const store = preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME))
+      .then((prefs: preferences.Preferences): preferences.Preferences => {
+        if (generation !== ReaderSmartGesturePreferences.state.generation) {
+          throw new Error('SMART_GESTURE_PREFERENCES_RETIRED');
+        }
+        return prefs;
+      })
       .catch((error: Error): never => {
         if (ReaderSmartGesturePreferences.state.store === store) ReaderSmartGesturePreferences.state.store = undefined;
         throw error;
@@ -36,7 +45,7 @@ export class ReaderSmartGesturePreferences {
     ReaderSmartGesturePreferences.state.context = context;
     AppStorage.setOrCreate(STATE_KEY, DEFAULT_READER_SMART_GESTURES);
     const store = ReaderSmartGesturePreferences.state.ioLane.enqueue((): Promise<preferences.Preferences> =>
-      ReaderSmartGesturePreferences.openStore(context))
+      ReaderSmartGesturePreferences.openStore(context, generation))
       .catch((error: Error): never => {
         if (ReaderSmartGesturePreferences.state.store === store) ReaderSmartGesturePreferences.state.store = undefined;
         throw error;
@@ -80,7 +89,7 @@ export class ReaderSmartGesturePreferences {
       if (store === undefined) {
         const context = ReaderSmartGesturePreferences.state.context;
         if (context === undefined) throw new Error('SMART_GESTURE_PREFERENCES_UNAVAILABLE');
-        store = ReaderSmartGesturePreferences.openStore(context);
+        store = ReaderSmartGesturePreferences.openStore(context, generation);
       }
       const owner = await store;
       if (!admitted()) return;

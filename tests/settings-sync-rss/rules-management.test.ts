@@ -755,6 +755,24 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
     assert.equal(snap.canRetryOriginal, true);
     const retainedRaw = readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8');
     assert.ok(retainedRaw.includes(opCookie), 'cookie cleanup proof must remain intact when execution is unproven');
+
+    // Retrying with cleanup callback clears persistedCookieOnly proof even when Core receipt is unavailable.
+    const cleanedCalls: Array<{ method: string; params: JsonObject }> = [];
+    const ownerCookieRetry = makePort();
+    const retrySnap = await ownerCookieRetry.recoverOriginal(
+      () => true,
+      () => {},
+      true,
+      'source-management',
+      async (method, params) => {
+        cleanedCalls.push({ method, params });
+        return true;
+      },
+    );
+    assert.equal(retrySnap.blocked, false);
+    assert.equal(retrySnap.canRetryOriginal, false);
+    assert.deepEqual(cleanedCalls, [{ method: 'source.delete', params: { sourceIds: ['src-del'] } }]);
+    assert.equal(readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8'), '');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

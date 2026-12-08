@@ -444,6 +444,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
                     item.job.completedChapters = item.completed.size;
                   }
                 }
+                if (cleared.length > 0) {
+                  await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, cleared);
+                }
               }
             }
           } catch (error) {
@@ -454,9 +457,6 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
             }
             if (item !== undefined) this.publish(item);
             throw error;
-          }
-          if (session.contentKind !== 'manga' && target.chapterIndexes !== undefined && cleared.length > 0) {
-            await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, cleared);
           }
           if (item !== undefined) {
             if (target.chapterIndexes === undefined ||

@@ -51,6 +51,9 @@ const hooks = registerStrictHarmonyHooks({
           const err = new Error('ENOENT'); err.code = 13900002; throw err;
         },
         async unlink(path) { state.unlinked.push(path); state.fsFiles.delete(path); },
+        async rename(src, dst) {
+          if (state.fsFiles.has(src)) { state.fsFiles.set(dst, state.fsFiles.get(src)); state.fsFiles.delete(src); }
+        },
         async open() { return { fd: 1 }; },
         async fsync() {},
         async close() {},
@@ -176,9 +179,15 @@ test('H-4126-3: projectImages preserves complete per-chapter fileTokens and clea
 });
 
 test('H-4163-12 & H-4163-13: SharedDownloadCoordinator admits null bookSourceType and releases cleared-prefix legacy protection on mid-loop failure', async () => {
+  fsFiles.clear();
   const releasedLegacy: Array<{ sourceId: string; bookId: string; indexes: number[] | undefined }> = [];
+  const clearedCoreChapters: number[] = [];
+  let clearHead: Record<string, unknown> | null = null;
+  const clearReceipts = new Map<string, Record<string, unknown>>();
   const runtime = {
-    async request(method: string) {
+    getUIAbilityContext: () => ({ filesDir: '/files' }),
+    supportsCoreCapability: () => false,
+    async request(method: string, params: Record<string, unknown> = {}) {
       if (method === 'source.list') {
         return {
           data: {
@@ -191,47 +200,65 @@ test('H-4163-12 & H-4163-13: SharedDownloadCoordinator admits null bookSourceTyp
           },
         };
       }
-      if (method === 'cache.download.queue' || method === 'cache.download.status') {
+      if (method === 'cache.download.queue') {
         return { data: { queue: [], chapters: [], hasMore: false } };
+      }
+      if (method === 'cache.book.status') {
+        return {
+          data: {
+            sourceId: 'src-null-type',
+            bookId: 'b1',
+            tocAvailable: true,
+            chapters: [
+              { chapterIndex: 0, title: 'C1', url: 'https://example.test/1', navigable: true, state: 'completed' },
+              { chapterIndex: 1, title: 'C2', url: 'https://example.test/2', navigable: true, state: 'completed' },
+            ],
+          },
+        };
+      }
+      if (method === 'cache.clear.operation.query') {
+        const opId = params['operationId'] as string | undefined;
+        return { data: { head: clearHead, receipt: opId === undefined ? null : (clearReceipts.get(opId) ?? null) } };
+      }
+      if (method === 'cache.clear') {
+        clearedCoreChapters.push(Number(params['chapterIndex']));
+        const receiptResult = {
+          scope: 'chapter',
+          cacheEntriesRemoved: 1,
+          chapterEntriesRemoved: 1,
+          queueEntriesRemoved: 0,
+          removedContentBytes: 10,
+        };
+        const binding = {
+          operationId: String(params['operationId']),
+          sequence: Number(params['sequence']),
+          payloadFingerprint: 'a'.repeat(64),
+        };
+        clearHead = binding;
+        clearReceipts.set(binding.operationId, { binding, phase: 'committed', result: receiptResult });
+        return { data: receiptResult };
+      }
+      if (method === 'cache.clear.operation.settle') {
+        const opId = String(params['operationId'] ?? '');
+        const existing = clearReceipts.get(opId);
+        return { data: { binding: existing?.['binding'] ?? null, phase: 'settled' } };
       }
       throw new Error(`unexpected ${method}`);
     },
     async waitForDownloadStorageIdle() {},
+    async clearOfflineChapterImages(_sourceId: string, _bookId: string, chapterIndex: number) {
+      if (chapterIndex === 1) throw new Error('DISK_ERROR_AT_CH1');
+    },
     async releaseLegacyDownloadProtection(sourceId: string, bookId: string, indexes?: number[]) {
       releasedLegacy.push({ sourceId, bookId, indexes });
     },
   };
 
   const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
-  // H-4163-12: null bookSourceType is treated as Legado text source (0), not rejected.
-  const kind = await (coordinator as unknown as { sourceKind(sourceId: string): Promise<string> }).sourceKind('src-null-type');
-  assert.equal(kind, 'text');
-
-  // H-4163-13: mid-loop clearChapter failure still releases legacy protection for cleared prefix [0].
-  const book = { sourceId: 'src-null-type', bookId: 'b1', title: 'Book', author: 'A', addedAt: 1, contentKind: 'text' as const };
-  const session = {
-    identity: { sourceId: 'src-null-type', bookId: 'b1' },
-    contentKind: 'text',
-    entries: [
-      { index: 0, title: 'C1', url: 'https://example.test/1', navigable: true },
-      { index: 1, title: 'C2', url: 'https://example.test/2', navigable: true },
-    ],
-  };
-  const internalCoord = coordinator as unknown as {
-    restore: () => Promise<void>;
-    resolve: () => Promise<unknown>;
-    controlSelected: () => Promise<void>;
-    offline: { clearChapter: (_s: unknown, idx: number) => Promise<void> };
-  };
-  internalCoord.restore = async () => {};
-  internalCoord.resolve = async () => session;
-  internalCoord.controlSelected = async () => {};
-  internalCoord.offline = {
-    clearChapter: async (_s: unknown, idx: number) => {
-      if (idx === 1) throw new Error('DISK_ERROR_AT_CH1');
-    },
-  };
-
+  // H-4163-12 & H-4163-13: invoke real coordinator.operate('delete', ...) end-to-end through runtime ports
+  // so both sourceKind (null bookSourceType -> text) and mid-loop clearChapter failure legacy-protection release execute for real.
+  const book = { sourceId: 'src-null-type', bookId: 'b1', title: 'Book', author: 'A', addedAt: 1 };
   await assert.rejects(() => coordinator.operate('delete', { book, chapterIndexes: [0, 1] }), /DISK_ERROR_AT_CH1/);
+  assert.deepEqual(clearedCoreChapters, [0, 1]);
   assert.deepEqual(releasedLegacy, [{ sourceId: 'src-null-type', bookId: 'b1', indexes: [0] }]);
 });

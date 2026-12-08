@@ -131,7 +131,8 @@ export struct ReaderVisualChoiceStrip {
       .onClick((): void => {
         if (this.canAct(identity, option.id)) {
           const liveIndex = this.options.findIndex((item: ReaderVisualChoiceOption): boolean => item.id === option.id);
-          this.onSelect(liveIndex >= 0 ? liveIndex : index, option.id);
+          if (liveIndex < 0) return;
+          this.onSelect(liveIndex, option.id);
         }
       });
   }

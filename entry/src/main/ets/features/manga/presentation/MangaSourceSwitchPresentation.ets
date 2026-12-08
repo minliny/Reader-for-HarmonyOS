@@ -677,8 +677,7 @@ export class MangaPositionHydrator {
   }
   private publish(before: number): void {
     if (before === MangaBookPresentation.revision) return;
-    try { AppStorage.setOrCreate('readerMangaPresentationRevision', MangaBookPresentation.revision); }
-    catch (_) { /* Optional UI publication cannot change the saved position. */ }
+    publishMangaPresentationRevision();
   }
   private pump(): void {
     while (this.workers < 2 && this.queue.length > 0) {

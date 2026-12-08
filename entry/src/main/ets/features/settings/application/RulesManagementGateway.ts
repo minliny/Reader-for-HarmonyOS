@@ -441,6 +441,10 @@ export class RulesMutationOwner {
             await this.writeDeletedSources(original, true);
             await this.writePersistedJourney(undefined);
             this.finish('undispatched', '后续规则已写入，原待核对操作未执行并已释放');
+          } else if (mayRetry && cleanup !== undefined &&
+            await this.cleanup((): Promise<boolean> => cleanup(delta.method, delta.params))) {
+            await this.writeDeletedSources(original, true);
+            this.finish('confirmed', '');
           } else {
             this.state.writeStage = 'cleanup';
             this.state.blocked = true;

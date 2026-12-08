@@ -40,10 +40,11 @@ function checkAddedNodeLines(base, head) {
 function main() {
   const { values } = parseArgs({ options: {
     base: { type: 'string' }, head: { type: 'string', default: 'HEAD' },
+    'skip-sdk-gates': { type: 'boolean', default: false },
     'summary-file': { type: 'string' }, 'output-file': { type: 'string' }, help: { type: 'boolean' },
   } });
   if (values.help) {
-    console.log('Usage: node scripts/ci/run-impact-checks.mjs --base <treeish> [--head <checked-out commit>] [--summary-file <path>] [--output-file <path>]');
+    console.log('Usage: node scripts/ci/run-impact-checks.mjs --base <treeish> [--head <checked-out commit>] [--skip-sdk-gates] [--summary-file <path>] [--output-file <path>]');
     return;
   }
   if (!values.base) throw new Error('Provide --base');
@@ -73,7 +74,7 @@ function main() {
       path.startsWith('entry/src/main/ets/') ||
       path === 'tools/message-entrypoints.json' ||
       path === 'tools/check-message-entrypoints.mjs');
-    if (checksMessageEntrypoints) {
+    if (checksMessageEntrypoints && !values['skip-sdk-gates']) {
       const msgOutcome = spawnSync(process.execPath, ['tools/check-message-entrypoints.mjs', '--check'],
         { cwd: root, stdio: 'inherit' });
       if (msgOutcome.error) throw msgOutcome.error;

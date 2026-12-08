@@ -17,7 +17,7 @@ import {
   TOK_BORDER_W,
   TOK_SPACE_CONTROL_INLINE,
 } from '../foundation/ReaderTokens';
-import { motionAnimateParam } from '../foundation/MotionSpec';
+import { motionAnimateParam, motionSpecGet } from '../foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import type { ReaderSelectVariant } from './ReaderSelect';
 import {
@@ -521,14 +521,17 @@ export struct ReaderSelectPanel {
     this.syncOptionDataSource();
     const generation = ++this.generation;
     this.clearCloseFailsafe();
+    const collapseMs = motionSpecGet('dropdown.menu.collapse')?.durationMs ?? 120;
+    const watchdogMs = Math.max(collapseMs * 3, collapseMs + 120);
     this.closeFailsafeTimer = setTimeout((): void => {
       this.finishCollapse(generation, deferParent);
-    }, 400);
+    }, watchdogMs);
+    let commitError: Error | undefined = undefined;
     if (onCommit !== undefined) {
       try {
         onCommit();
-      } catch (_) {
-        /* Commit failure must still allow the panel collapse and closeFinish to settle. */
+      } catch (error) {
+        commitError = error instanceof Error ? error : new Error(String(error));
       }
     }
     if (!this.mounted || generation !== this.generation) {
@@ -537,10 +540,12 @@ export struct ReaderSelectPanel {
         this.closeInFlight = false;
         this.closeFinish = undefined;
       }
+      if (commitError !== undefined) throw commitError;
       return;
     }
     if (this.reduceMotion) {
       this.fadePanelOut(generation, deferParent);
+      if (commitError !== undefined) throw commitError;
       return;
     }
     try {
@@ -556,6 +561,7 @@ export struct ReaderSelectPanel {
     } catch (_) {
       this.finishCollapse(generation);
     }
+    if (commitError !== undefined) throw commitError;
   }
 
   private fullPanelHeight(): number {

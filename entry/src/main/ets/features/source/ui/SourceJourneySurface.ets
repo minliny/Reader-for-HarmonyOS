@@ -2271,9 +2271,7 @@ export struct SourceJourneySurface {
           if (snapshot === undefined) return;
           const result = await host.submitLogin(this.identity, snapshot, action);
           if (result === undefined || this.host() !== host || hasCountdown) return;
-          const isFinalSubmit = action === undefined ||
-            result.updatedLoginHeader !== undefined || result.updatedLoginInfo !== undefined;
-          if (isFinalSubmit) this.closeLogin();
+          this.closeLogin();
         });
       },
     });

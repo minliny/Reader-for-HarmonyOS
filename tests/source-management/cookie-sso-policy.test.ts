@@ -69,6 +69,7 @@ const hooks = registerStrictHarmonyHooks({
       }
       export async function prepareNetworkTarget(rawUrl) {
         const host = new URL(rawUrl).hostname;
+        if (s.dnsFailures?.has(host)) throw new NetworkEnvironmentError('dns', 'DNS_FAILED');
         const custom = s.dnsTargets.get(host);
         if (custom !== undefined) return custom;
         return { route: 'direct', host, port: 443, addresses: ['93.184.216.34'] };
@@ -162,6 +163,43 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
     assert.ok(state.clearHostIpCalls.includes('login.jjwxc.net'));
     assert.ok(state.clearHostIpCalls.includes('cdn.captcha.example'));
     assert.ok(state.clearHostIpCalls.includes('sso.partner.example'));
+
+    // 4. Default interactive mode (no subresourceUrls) admits unpinned public third-party CDN subresources,
+    // while DNS failure does NOT poison pinnedHosts or route.
+    state.setHostIpCalls.length = 0;
+    state.loadUrlCalls.length = 0;
+    const freeExecutor = new ArkWebExecutor();
+    let freeSurface: { id: number; requestId: number; controller: unknown } | undefined;
+    const freeListener = (surface?: { id: number; requestId: number; controller: unknown }) => {
+      if (surface !== undefined) {
+        freeSurface = surface;
+        freeExecutor.attachController(surface as never);
+      }
+    };
+    freeExecutor.attachSurfaceHost(freeListener as never);
+    try {
+      const freePromise = freeExecutor.openInteractive(
+        'https://login.jjwxc.net/auth',
+        'profile-free',
+        'Login',
+        () => true,
+      );
+      while (state.loadUrlCalls.length === 0) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.ok(freeSurface !== undefined);
+      assert.equal(freeExecutor.blockNetworkUrl('https://public-cdn.example/challenge.js', freeSurface as never, false), false);
+      assert.equal(freeExecutor.blockNetworkUrl('http://127.0.0.1/private.js', freeSurface as never, false), true);
+      // DNS lookup failure for unpinned main-frame redirect rejects the active job and must NOT poison setHostIpCalls.
+      const freeRejection = assert.rejects(freePromise, /DNS_FAILED/);
+      (state as { dnsFailures?: Set<string> }).dnsFailures = new Set(['fail.partner.example']);
+      assert.equal(freeExecutor.blockNetworkUrl('https://fail.partner.example/oauth', freeSurface as never, true), true);
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(state.setHostIpCalls.some((c) => c.host === 'fail.partner.example'), false);
+      await freeRejection;
+    } finally {
+      freeExecutor.detachSurfaceHost(freeListener as never);
+    }
   } finally {
     if (finishTimer !== undefined) clearTimeout(finishTimer);
     executor.detachSurfaceHost(surfaceListener as never);

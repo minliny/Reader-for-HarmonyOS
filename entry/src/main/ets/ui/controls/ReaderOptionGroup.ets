@@ -186,7 +186,8 @@ export struct ReaderOptionGroup {
 
   private selectChoice(choice: ReaderOptionChoice): void {
     if (!this.actionEnabled) return;
-    const liveChoice = this.choices.find((item: ReaderOptionChoice): boolean => item.id === choice.id) ?? choice;
+    const liveChoice = this.choices.find((item: ReaderOptionChoice): boolean => item.id === choice.id);
+    if (liveChoice === undefined) return;
     if (liveChoice.id !== this.selectedId) {
       triggerReaderHaptic('tick', this.reduceMotion);
     }

@@ -71,6 +71,10 @@ interface SettingsTextCleanupResumeState {
   hostFailed: boolean;
   partial: boolean;
   sequence: number;
+  unsettledOperationId?: string;
+  unsettledSequence?: number;
+  failedHostChapters?: ReadingTextStorageChapter[];
+  failedPendingHostFiles?: JsonObject[];
 }
 type Cleanup = 'clear' | 'capacity' | 'expiry';
 interface ImageChapter extends ReadingTextStorageChapter { contentBytes: number; cachedAtSeconds: number; fileTokens?: string[]; }
@@ -223,9 +227,7 @@ export class SharedDownloadStorageGateway {
     const work = async (): Promise<ReadingTextStorageChapter[]> => {
       const all = new Map<string, ReadingTextStorageChapter>();
       let after: ReadingTextStorageChapter | undefined;
-      const failedHostChapters = new Map<string, ReadingTextStorageChapter>();
-    const failedPendingHostFiles = new Map<string, JsonObject>();
-    for (;;) {
+      for (;;) {
         const params: JsonObject = {};
         if (after !== undefined) params['completedQueueAfter'] = { sourceId: after.sourceId, bookId: after.bookId, chapterIndex: after.chapterIndex };
         const data = (await this.runtime.request('cache.storage.summary', params, { timeoutMs: 30000 })).data;
@@ -350,9 +352,7 @@ export class SharedDownloadStorageGateway {
         if (!recovered.settled) throw new Error(CLEANUP_PARTIAL);
       }
       let tokenOverflowDeferred = false;
-      const failedHostChapters = new Map<string, ReadingTextStorageChapter>();
-    const failedPendingHostFiles = new Map<string, JsonObject>();
-    for (;;) {
+      for (;;) {
         const view = await this.storageView(this.runtime.captureDownloadStorageValidity?.());
         let capacity = policy.capacityBytes;
         if (reason === 'capacity') {
@@ -368,13 +368,13 @@ export class SharedDownloadStorageGateway {
         tokenOverflowDeferred = packed.tokenOverflowDeferred;
         if (tracked) {
           const dispatched = await this.dispatchTrackedCleanup(view, reason, policy.expiryDays, capacity, undefined, cursor.lastSequence,
-            undefined, (partialBytes: number): void => { removed = this.sum(removed, partialBytes); });
+            undefined, (partialBytes: number): void => { removed = this.sum(removed, partialBytes); }, packed.params);
           data = dispatched.data;
           cursor = { version: 1, lastSequence: dispatched.sequence, activeOperationId: dispatched.operationId };
           removed = this.sum(removed, dispatched.recoveredBytes);
           activeOp = { operationId: dispatched.operationId, sequence: dispatched.sequence };
         } else {
-          data = await this.cleanupCore(view, reason, policy.expiryDays, capacity);
+          data = await this.cleanupCore(view, reason, policy.expiryDays, capacity, undefined, undefined, undefined, packed.params);
         }
         removed = this.sum(removed, data['removedContentBytes']);
         const chapters = this.chapters(data['removedChapters']);
@@ -454,6 +454,10 @@ export class SharedDownloadStorageGateway {
               hostFailed: recovered.hostFailed,
               partial: recovered.partial,
               sequence: recovered.sequence,
+              unsettledOperationId: recovered.unsettledOperationId,
+              unsettledSequence: recovered.unsettledSequence,
+              failedHostChapters: recovered.failedHostChapters,
+              failedPendingHostFiles: recovered.failedPendingHostFiles,
             });
           }
         }
@@ -513,6 +517,9 @@ export class SharedDownloadStorageGateway {
     needMore: boolean;
     cleanupFailure?: string;
     unsettledOperationId?: string;
+    unsettledSequence?: number;
+    failedHostChapters: ReadingTextStorageChapter[];
+    failedPendingHostFiles: JsonObject[];
   }> {
     let removed = journal.priorRemovedContentBytes === undefined ? 0 : this.bytes(journal.priorRemovedContentBytes);
     const accumulated = (journal.priorBeforeTextFiles ?? []).slice();
@@ -561,6 +568,14 @@ export class SharedDownloadStorageGateway {
     this.acknowledged = undefined;
     const finished = await this.finishSettingsFiles(checkpoint);
     if (finished.hostFailed) hostFailed = true;
+    const failedChapters = finished.hostFailed ? (finished.journal.pendingHostChapters ?? []) : [];
+    const failedKeys = new Set(failedChapters.map(chapter => this.key(chapter)));
+    const failedFiles = failedChapters.length > 0
+      ? pendingHostFiles.filter(entry => {
+          const ch = entry['chapter'] as ReadingTextStorageChapter | undefined;
+          return ch !== undefined && failedKeys.has(this.key(ch));
+        })
+      : [];
     let unsettledOperationId = receiptPhase !== 'settled' ? journal.operationId : undefined;
     if (journal.operationId !== undefined && receiptPhase !== 'settled' && !finished.hostFailed) {
       await this.settleCoreCleanupOperation(journal.operationId, receiptSeq, pendingHostFiles);
@@ -570,6 +585,7 @@ export class SharedDownloadStorageGateway {
       });
       unsettledOperationId = undefined;
     }
+    const unsettledSequence = unsettledOperationId !== undefined ? receiptSeq : undefined;
     const cleanupFailure = hostFailed || partial || (finalizeIfNonTerminal && hasMore)
       ? (receiptError ?? CLEANUP_PARTIAL)
       : undefined;
@@ -583,6 +599,9 @@ export class SharedDownloadStorageGateway {
       needMore,
       cleanupFailure,
       unsettledOperationId,
+      unsettledSequence,
+      failedHostChapters: failedChapters,
+      failedPendingHostFiles: failedFiles,
     };
   }
 
@@ -615,6 +634,10 @@ export class SharedDownloadStorageGateway {
           hostFailed: applied.hostFailed,
           partial: applied.partial,
           sequence: applied.sequence,
+          unsettledOperationId: applied.unsettledOperationId,
+          unsettledSequence: applied.unsettledSequence,
+          failedHostChapters: applied.failedHostChapters,
+          failedPendingHostFiles: applied.failedPendingHostFiles,
         });
       }
     }
@@ -658,10 +681,21 @@ export class SharedDownloadStorageGateway {
     let removed = resume?.removed ?? 0;
     let hostFailure: string | undefined = resume?.hostFailed ? CLEANUP_PARTIAL : undefined;
     let partial = resume?.partial ?? false;
-    let unsettledOperationId: string | undefined;
+    let unsettledOperationId: string | undefined = resume?.unsettledOperationId;
+    let unsettledSequence: number | undefined = resume?.unsettledSequence;
     const trackOperation = this.supportsCleanupOperation();
     const cursor = trackOperation ? await this.readCleanupCursor() : { version: 1 as const, lastSequence: 0 };
     let sequence = Math.max(resume?.sequence ?? 0, prior?.lastSequence ?? 0, cursor.lastSequence);
+    const failedHostChapters = new Map<string, ReadingTextStorageChapter>(
+      (resume?.failedHostChapters ?? []).map(chapter => [this.key(chapter), chapter]),
+    );
+    const failedPendingHostFiles = new Map<string, JsonObject>();
+    for (const entry of resume?.failedPendingHostFiles ?? []) {
+      const ch = entry['chapter'] as ReadingTextStorageChapter | undefined;
+      if (ch !== undefined && failedHostChapters.has(this.key(ch))) {
+        failedPendingHostFiles.set(this.key(ch), entry);
+      }
+    }
     if (trackOperation && cursor.activeOperationId !== undefined && resume === undefined) {
       const owned = this.runtime.captureDownloadStorageValidity?.();
       const view = await this.storageView((): boolean => current() && owned?.() !== false);
@@ -672,13 +706,25 @@ export class SharedDownloadStorageGateway {
       if (!recovered.settled) {
         hostFailure = CLEANUP_PARTIAL;
         unsettledOperationId = cursor.activeOperationId;
+        unsettledSequence = recovered.sequence;
+        for (const failed of recovered.failedChapters) {
+          failedHostChapters.set(this.key(failed), failed);
+        }
+        for (const entry of recovered.failedPendingHostFiles) {
+          const ch = entry['chapter'] as ReadingTextStorageChapter | undefined;
+          if (ch !== undefined && failedHostChapters.has(this.key(ch))) {
+            failedPendingHostFiles.set(this.key(ch), entry);
+          }
+        }
       }
       await this.writeCleanupCursor({ version: 1, lastSequence: sequence,
         activeOperationId: recovered.settled ? undefined : cursor.activeOperationId });
     }
-    const failedHostChapters = new Map<string, ReadingTextStorageChapter>();
-    const failedPendingHostFiles = new Map<string, JsonObject>();
     for (;;) {
+      if (trackOperation && unsettledOperationId !== undefined) {
+        partial = true;
+        break;
+      }
       const owned = this.runtime.captureDownloadStorageValidity?.();
       const view = await this.storageView((): boolean => current() && owned?.() !== false);
       if (!view.current()) {
@@ -690,6 +736,7 @@ export class SharedDownloadStorageGateway {
       view.bindings.protectedChapters = this.unique(
         (packed.params['protectedChapters'] as ReadingTextStorageChapter[]).concat(Array.from(held.values())),
       );
+      packed.params['protectedChapters'] = view.bindings.protectedChapters;
       let operationId: string | undefined;
       let batchSequence: number | undefined;
       let data: JsonObject;
@@ -702,7 +749,7 @@ export class SharedDownloadStorageGateway {
                 priorRemovedContentBytes: removed, priorBeforeTextFiles: accumulated.slice(),
                 priorRemovedChapters: Array.from(held.values()), priorHostFailed: hostFailure !== undefined,
               }, { activeOperationId: opId });
-            });
+            }, undefined, packed.params);
           operationId = dispatched.operationId;
           batchSequence = dispatched.sequence;
           sequence = dispatched.sequence;
@@ -715,7 +762,7 @@ export class SharedDownloadStorageGateway {
             priorRemovedContentBytes: removed, priorBeforeTextFiles: accumulated.slice(),
             priorRemovedChapters: Array.from(held.values()), priorHostFailed: hostFailure !== undefined,
           });
-          data = await this.cleanupCore(view, 'clear', policy.expiryDays, policy.capacityBytes, evidence);
+          data = await this.cleanupCore(view, 'clear', policy.expiryDays, policy.capacityBytes, evidence, undefined, undefined, packed.params);
         }
       } catch (error) {
         if (evidence.confirmation() === 'unknown') throw new Error('TEXT_CACHE_CLEANUP_UNCONFIRMED');
@@ -752,7 +799,10 @@ export class SharedDownloadStorageGateway {
       const finished = await this.finishSettingsFiles(checkpoint);
       if (finished.hostFailed) {
         hostFailure = CLEANUP_PARTIAL;
-        if (operationId !== undefined) unsettledOperationId = operationId;
+        if (operationId !== undefined) {
+          unsettledOperationId = operationId;
+          unsettledSequence = batchSequence;
+        }
         for (const failed of finished.journal.pendingHostChapters ?? []) {
           failedHostChapters.set(this.key(failed), failed);
         }
@@ -761,6 +811,10 @@ export class SharedDownloadStorageGateway {
           if (ch !== undefined && failedHostChapters.has(this.key(ch))) {
             failedPendingHostFiles.set(this.key(ch), entry);
           }
+        }
+        if (trackOperation) {
+          if (hasMore && !blocked) partial = true;
+          break;
         }
       } else if (operationId !== undefined && batchSequence !== undefined && trackOperation) {
         await this.settleCoreCleanupOperation(operationId, batchSequence, pendingHostFiles);
@@ -778,7 +832,7 @@ export class SharedDownloadStorageGateway {
         scope: 'text',
         phase: 'core_confirmed',
         operationId: unsettledOperationId,
-        sequence: sequence > 0 ? sequence : undefined,
+        sequence: unsettledOperationId !== undefined ? unsettledSequence : undefined,
         removedContentBytes: removed,
         beforeTextFiles: accumulated.slice(),
         pendingHostChapters: Array.from(failedHostChapters.values()),
@@ -900,31 +954,50 @@ export class SharedDownloadStorageGateway {
     await this.writeUnifiedJournal(next);
   }
   private async recoverTrackedCleanup(operationId: string, view: StorageView, current: () => boolean):
-    Promise<{ sequence: number; removedBytes: number; removedChapters: ReadingTextStorageChapter[]; settled: boolean }> {
+    Promise<{
+      sequence: number;
+      removedBytes: number;
+      removedChapters: ReadingTextStorageChapter[];
+      failedChapters: ReadingTextStorageChapter[];
+      failedPendingHostFiles: JsonObject[];
+      settled: boolean;
+    }> {
     const receipt = await this.queryCoreCleanupOperation(operationId, current);
-    if (receipt === undefined) return { sequence: 0, removedBytes: 0, removedChapters: [], settled: true };
+    if (receipt === undefined) {
+      return { sequence: 0, removedBytes: 0, removedChapters: [], failedChapters: [], failedPendingHostFiles: [], settled: true };
+    }
     const sequence = this.bytes(receipt['sequence']);
     const removedBytes = this.bytes(receipt['removedContentBytes']);
     const removedChapters = this.chapters(receipt['removedChapters']);
-    if (receipt['phase'] === 'settled') return { sequence, removedBytes, removedChapters, settled: true };
+    if (receipt['phase'] === 'settled') {
+      return { sequence, removedBytes, removedChapters, failedChapters: [], failedPendingHostFiles: [], settled: true };
+    }
     const pendingHostFiles = Array.isArray(receipt['pendingHostFiles']) ? receipt['pendingHostFiles'] as JsonObject[] : undefined;
     const hold = this.holdSet(view);
     const tokenMap = this.tokenMapFromPendingHostFiles(pendingHostFiles);
-    let hostFailed = false;
+    const failedChapters: ReadingTextStorageChapter[] = [];
     for (const chapter of removedChapters) {
       const allowed = tokenMap !== undefined
         ? (tokenMap.get(this.key(chapter)) ?? new Set<string>())
         : undefined;
-      if (!await this.releaseFiles(view.inventory.files, chapter, view.current, hold, allowed)) hostFailed = true;
+      if (!await this.releaseFiles(view.inventory.files, chapter, view.current, hold, allowed)) failedChapters.push(chapter);
     }
-    if (hostFailed) return { sequence, removedBytes, removedChapters, settled: false };
+    if (failedChapters.length > 0) {
+      const failedKeys = new Set(failedChapters.map(chapter => this.key(chapter)));
+      const failedFiles = (pendingHostFiles ?? []).filter(entry => {
+        const ch = entry['chapter'] as ReadingTextStorageChapter | undefined;
+        return ch !== undefined && failedKeys.has(this.key(ch));
+      });
+      return { sequence, removedBytes, removedChapters, failedChapters, failedPendingHostFiles: failedFiles, settled: false };
+    }
     await this.settleCoreCleanupOperation(operationId, sequence, pendingHostFiles ?? []);
-    return { sequence, removedBytes, removedChapters, settled: true };
+    return { sequence, removedBytes, removedChapters, failedChapters: [], failedPendingHostFiles: [], settled: true };
   }
   private async dispatchTrackedCleanup(view: StorageView, reason: Cleanup, expiryDays: number, capacityBytes: number,
     evidence: ReaderWriteEvidence | undefined, startSequence: number,
     beforeDispatch?: (operationId: string, sequence: number) => Promise<void>,
-    onPartialRecovery?: (removedBytes: number) => void):
+    onPartialRecovery?: (removedBytes: number) => void,
+    prepackedParams?: JsonObject):
     Promise<{ operationId: string; sequence: number; data: JsonObject; recoveredBytes: number; recoveredChapters: ReadingTextStorageChapter[] }> {
     let baseSeq = startSequence;
     let recoveredBytes = 0;
@@ -935,7 +1008,7 @@ export class SharedDownloadStorageGateway {
       if (beforeDispatch !== undefined) await beforeDispatch(opId, seq);
       else await this.writeCleanupCursor({ version: 1, lastSequence: baseSeq, activeOperationId: opId });
       try {
-        const data = await this.cleanupCore(view, reason, expiryDays, capacityBytes, evidence, opId, seq);
+        const data = await this.cleanupCore(view, reason, expiryDays, capacityBytes, evidence, opId, seq, prepackedParams);
         return { operationId: opId, sequence: seq, data, recoveredBytes, recoveredChapters };
       } catch (error) {
         const details = error instanceof ReaderCoreRequestError ? error.event.error.details : undefined;
@@ -1116,9 +1189,9 @@ export class SharedDownloadStorageGateway {
   }
 
   private async cleanupCore(view: StorageView, reason: Cleanup, expiryDays: number, capacityBytes: number,
-    evidence?: ReaderWriteEvidence, operationId?: string, sequence?: number): Promise<JsonObject> {
+    evidence?: ReaderWriteEvidence, operationId?: string, sequence?: number, prepackedParams?: JsonObject): Promise<JsonObject> {
     const canDispatch = (): boolean => view.current() && this.disk.isReadingStorageInventoryCurrent(view.inventory);
-    const params = this.params(view, true);
+    const params = prepackedParams ?? this.params(view, true);
     params['reason'] = reason;
     params['nowSeconds'] = Math.floor(Date.now() / 1000);
     params['ttlSeconds'] = expiryDays * 86400;

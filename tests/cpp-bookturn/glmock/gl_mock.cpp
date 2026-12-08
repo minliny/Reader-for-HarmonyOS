@@ -45,19 +45,38 @@ std::unordered_map<GLuint, std::unordered_set<std::string>> g_programUniforms;
 std::unordered_map<GLint, GLuint> g_uniformLocationToProgram;
 std::unordered_map<GLint, std::vector<float>> g_uniformFloatValues;
 
-std::string StripLineComments(const std::string& source)
+std::string StripComments(const std::string& source)
 {
     std::string cleaned;
     cleaned.reserve(source.size());
-    std::istringstream lines(source);
-    std::string line;
-    while (std::getline(lines, line)) {
-        const size_t commentPos = line.find("//");
-        if (commentPos != std::string::npos) {
-            line.erase(commentPos);
+    bool inBlockComment = false;
+    for (size_t i = 0; i < source.size(); ++i) {
+        const char ch = source[i];
+        const char next = (i + 1 < source.size()) ? source[i + 1] : '\0';
+        if (inBlockComment) {
+            if (ch == '*' && next == '/') {
+                inBlockComment = false;
+                ++i;
+            } else if (ch == '\n') {
+                cleaned.push_back('\n');
+            }
+            continue;
         }
-        cleaned.append(line);
-        cleaned.push_back('\n');
+        if (ch == '/' && next == '*') {
+            inBlockComment = true;
+            ++i;
+            continue;
+        }
+        if (ch == '/' && next == '/') {
+            while (i < source.size() && source[i] != '\n') {
+                ++i;
+            }
+            if (i < source.size() && source[i] == '\n') {
+                cleaned.push_back('\n');
+            }
+            continue;
+        }
+        cleaned.push_back(ch);
     }
     return cleaned;
 }
@@ -65,7 +84,7 @@ std::string StripLineComments(const std::string& source)
 std::unordered_set<std::string> ExtractDeclaredUniforms(const std::string& source)
 {
     std::unordered_set<std::string> names;
-    const std::string cleaned = StripLineComments(source);
+    const std::string cleaned = StripComments(source);
     size_t pos = 0;
     while (pos < cleaned.size()) {
         const size_t delim = cleaned.find_first_of(";{}", pos);
@@ -110,7 +129,7 @@ std::string NormalizeUniformLookupName(const GLchar* name)
 
 bool HasBalancedBracesAndContent(const std::string& source)
 {
-    const std::string cleaned = StripLineComments(source);
+    const std::string cleaned = StripComments(source);
     bool hasCode = false;
     int depth = 0;
     for (const char ch : cleaned) {

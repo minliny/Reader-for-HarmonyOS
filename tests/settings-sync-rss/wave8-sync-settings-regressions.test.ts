@@ -24,19 +24,7 @@ const removedAliases: string[] = [];
 (globalThis as Record<string, unknown>).__wave8Secrets = secrets;
 (globalThis as Record<string, unknown>).__wave8RemovedAliases = removedAliases;
 
-let cursorReadCalls = 0;
 let barrierCalls = 0;
-
-class FakeCursor {
-  static mode: 'none' | 'fail' = 'none';
-  async read() {
-    cursorReadCalls += 1;
-    return undefined;
-  }
-  async runSteps() {
-    throw new Error('RESTORE_STEPS_FAILED');
-  }
-}
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
@@ -67,6 +55,8 @@ const hooks = registerStrictHarmonyHooks({
           globalThis.__wave8Secrets.set(alias, tags.get('SECRET'));
         },
         async remove(tags) {
+          const forcedErr = globalThis.__wave8AssetRemoveError;
+          if (forcedErr) throw forcedErr;
           const alias = new globalThis.TextDecoder().decode(tags.get('ALIAS'));
           globalThis.__wave8RemovedAliases.push(alias);
           globalThis.__wave8Secrets.delete(alias);
@@ -138,8 +128,6 @@ const { SettingsPresentation } = await import('../../entry/src/main/ets/features
 const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
 hooks.deregister();
 etsHooks.deregister();
-void FakeCursor;
-void cursorReadCalls;
 void barrierCalls;
 
 test('H-4171-3: WebDavLibraryBackup treats MKCOL 403 as missing rather than readOnly', async () => {
@@ -165,18 +153,26 @@ test('H-4171-3: WebDavLibraryBackup treats MKCOL 403 as missing rather than read
   });
 });
 
-test('H-4171-10: WebDavCredentialStore.remove sweeps orphaned chunk aliases when manifest is missing or corrupt', async () => {
+test('H-4171-10: WebDavCredentialStore.remove sweeps sparse orphaned chunks across full MAX_CHUNKS and surfaces non-NOT_FOUND asset errors', async () => {
   secrets.clear();
   removedAliases.length = 0;
   const store = new WebDavCredentialStore((alias) => `scoped.${alias}`);
   secrets.set('scoped.webdav.cfg.chunk.0', webDavUtf8('deadbeef'));
-  secrets.set('scoped.webdav.cfg.chunk.1', webDavUtf8('cafebabe'));
+  secrets.set('scoped.webdav.cfg.chunk.5', webDavUtf8('cafebabe'));
   secrets.set('scoped.webdav.cfg', webDavUtf8('{corrupt-json'));
 
   await store.remove('webdav.cfg');
   assert.equal(secrets.size, 0);
   assert.ok(removedAliases.includes('scoped.webdav.cfg.chunk.0'));
-  assert.ok(removedAliases.includes('scoped.webdav.cfg.chunk.1'));
+  assert.ok(removedAliases.includes('scoped.webdav.cfg.chunk.5'));
+
+  const nonNotFound = Object.assign(new Error('ASSET_LOCKED'), { code: 24000010 });
+  (globalThis as Record<string, unknown>).__wave8AssetRemoveError = nonNotFound;
+  try {
+    await assert.rejects(() => store.remove('webdav.cfg'), /ASSET_LOCKED/);
+  } finally {
+    delete (globalThis as Record<string, unknown>).__wave8AssetRemoveError;
+  }
 });
 
 test('H-4167-6: ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences lazily recover store on write after transient attach failure', async () => {
@@ -199,6 +195,15 @@ test('H-4167-6: ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences la
 
   ReaderSmartGesturePreferences.detach();
   ReaderTtsPrivacyPreferences.detach();
+
+  // Detach while openStore is in flight must not resurrect store after detach().
+  ReaderSmartGesturePreferences.attach(ctx as never);
+  ReaderSmartGesturePreferences.detach();
+  await new Promise((r) => setTimeout(r, 20));
+  await assert.rejects(
+    () => ReaderSmartGesturePreferences.resetDefaults(() => true),
+    /SMART_GESTURE_PREFERENCES_(?:RETIRED|UNAVAILABLE)/,
+  );
 });
 
 test('H-4122-4: SettingsPresentation.resumeInterruptedRestoreDefaults fast-paths cursor absence and retry never classifies failure as undispatched', async () => {

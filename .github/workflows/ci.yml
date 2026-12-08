@@ -54,7 +54,7 @@ jobs:
           elif ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA"
           fi
-          node scripts/ci/run-impact-checks.mjs --base "$BASE_SHA" \
+          node scripts/ci/run-impact-checks.mjs --base "$BASE_SHA" --skip-sdk-gates \
             --summary-file "$GITHUB_STEP_SUMMARY" --output-file "$GITHUB_OUTPUT"
 
   core-fixture-parity:

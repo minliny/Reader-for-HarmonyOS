@@ -853,8 +853,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
           await runtime.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
         }
       } finally {
-        if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
-        await CookieSessionStore.instance.flushPendingPersist();
+        try {
+          if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
+        } finally {
+          await CookieSessionStore.instance.flushPendingPersist();
+        }
       }
     } finally {
       if (releaseFlush !== undefined) {

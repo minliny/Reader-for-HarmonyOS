@@ -256,7 +256,9 @@ export class CookieSessionStore {
       throw new Error('cookie.set cannot create HttpOnly credentials from script');
     }
     if (isRemoval) {
-      const removedPersistent = this.removeCapabilityCookies(sessionId, name, domain, path);
+      const requestHost = parsedUrl === null ? null : parsedUrl.hostname.toLowerCase();
+      const isHttps = parsedUrl !== null && parsedUrl.protocol.toLowerCase() === 'https:';
+      const removedPersistent = this.removeCapabilityCookies(sessionId, name, domain, path, requestHost, isHttps);
       if (removedPersistent) {
         await this.schedulePersist(true);
       }
@@ -845,12 +847,14 @@ export class CookieSessionStore {
     this.removeCookieFromSessionBucket(removed);
   }
 
-  private removeCapabilityCookies(sessionId: string, name: string, domain: string, path: string): boolean {
+  private removeCapabilityCookies(sessionId: string, name: string, domain: string, path: string,
+    requestHost: string | null, isHttps: boolean): boolean {
     let persistentChanged = false;
     for (;;) {
       const bucket = this.cookiesBySession.get(sessionId);
       const existing = bucket?.find((candidate: StoredCookie): boolean => {
-        return !candidate.httpOnly && candidate.name === name && candidate.domain === domain && candidate.path === path;
+        return !candidate.httpOnly && candidate.name === name && candidate.domain === domain && candidate.path === path &&
+          (!candidate.secure || isHttps) && (!candidate.hostOnly || requestHost === null || candidate.domain === requestHost);
       });
       if (existing === undefined) {
         return persistentChanged;

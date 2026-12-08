@@ -108,16 +108,11 @@ export class WebDavCredentialStore {
       // Keep the manifest until each owned chunk is gone. Retrying can then
       // prove which remaining aliases still belong to the prior configuration.
       if (sweepOrphans) {
-        let consecutiveAbsent = 0;
         for (let index = 0; index < MAX_CHUNKS; index += 1) {
           const chunkName = this.chunkAlias(alias, index);
-          const present = await this.query(chunkName).catch((): Uint8Array => new Uint8Array(0));
+          const present = await this.query(chunkName);
           if (present !== undefined) {
-            consecutiveAbsent = 0;
             await this.removeAlias(chunkName);
-          } else {
-            consecutiveAbsent += 1;
-            if (consecutiveAbsent >= 2) break;
           }
         }
       } else {

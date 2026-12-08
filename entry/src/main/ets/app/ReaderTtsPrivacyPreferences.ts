@@ -36,8 +36,17 @@ export class ReaderTtsPrivacyPreferences {
     };
   }
 
-  private static openStore(context: common.UIAbilityContext): Promise<preferences.Preferences> {
+  private static openStore(context: common.UIAbilityContext, generation: number): Promise<preferences.Preferences> {
+    if (generation !== ReaderTtsPrivacyPreferences.state.generation) {
+      return Promise.reject(new Error('TTS_PRIVACY_PREFERENCES_RETIRED'));
+    }
     const store = preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME))
+      .then((prefs: preferences.Preferences): preferences.Preferences => {
+        if (generation !== ReaderTtsPrivacyPreferences.state.generation) {
+          throw new Error('TTS_PRIVACY_PREFERENCES_RETIRED');
+        }
+        return prefs;
+      })
       .catch((error: Error): never => {
         if (ReaderTtsPrivacyPreferences.state.store === store) ReaderTtsPrivacyPreferences.state.store = undefined;
         throw error;
@@ -51,7 +60,7 @@ export class ReaderTtsPrivacyPreferences {
     ReaderTtsPrivacyPreferences.state.context = context;
     AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, false);
     const store = ReaderTtsPrivacyPreferences.state.ioLane.enqueue((): Promise<preferences.Preferences> =>
-      ReaderTtsPrivacyPreferences.openStore(context))
+      ReaderTtsPrivacyPreferences.openStore(context, generation))
       .catch((error: Error): never => {
         if (ReaderTtsPrivacyPreferences.state.store === store) ReaderTtsPrivacyPreferences.state.store = undefined;
         throw error;
@@ -105,7 +114,7 @@ export class ReaderTtsPrivacyPreferences {
       if (store === undefined) {
         const context = ReaderTtsPrivacyPreferences.state.context;
         if (context === undefined) throw new Error('TTS_PRIVACY_PREFERENCES_UNAVAILABLE');
-        store = ReaderTtsPrivacyPreferences.openStore(context);
+        store = ReaderTtsPrivacyPreferences.openStore(context, generation);
       }
       const owner = await store;
       if (!admitted()) return;

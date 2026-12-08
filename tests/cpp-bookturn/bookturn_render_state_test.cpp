@@ -454,42 +454,34 @@ int main()
         Check("gl_mock sets GL_INVALID_VALUE on non-finite uniform", glGetError() == 0x0501);
         glmock::Reset();
 
-        // H-4165-7: verify LastUniformFloatValues + shader compile / program link gates.
-        GLuint goodShader = glCreateShader(0x8B30);
-        const GLchar* goodSrc = "uniform float uAlpha;\nvoid main() { }\n";
-        glShaderSource(goodShader, 1, &goodSrc, nullptr);
-        glCompileShader(goodShader);
-        GLint status = 0;
-        glGetShaderiv(goodShader, 0x8B81, &status);
-        Check("glCompileShader marks valid GLSL compiled", status == 1);
-
-        GLuint goodProg = glCreateProgram();
-        glAttachShader(goodProg, goodShader);
-        glLinkProgram(goodProg);
-        glGetProgramiv(goodProg, 0x8B82, &status);
-        Check("glLinkProgram links when attached shaders compile", status == 1);
-        glUseProgram(goodProg);
-        const GLint alphaLoc = glGetUniformLocation(goodProg, "uAlpha");
-        glUniform1f(alphaLoc, 0.75F);
-        const auto lastVals = glmock::LastUniformFloatValues(alphaLoc);
-        Check("LastUniformFloatValues records scalar float", lastVals.size() == 1 && lastVals[0] == 0.75F);
-        glDeleteProgram(goodProg);
-        glDeleteShader(goodShader);
-
+        // H-4165-7: drive real BookTurnRenderer through shader compile failure & LastUniformFloatValues check.
         glmock::SetForceShaderCompileFail(true);
-        GLuint failShader = glCreateShader(0x8B30);
-        glShaderSource(failShader, 1, &goodSrc, nullptr);
-        glCompileShader(failShader);
-        glGetShaderiv(failShader, 0x8B81, &status);
-        Check("SetForceShaderCompileFail rejects compilation", status == 0);
-        GLuint badProg = glCreateProgram();
-        glAttachShader(badProg, failShader);
-        glLinkProgram(badProg);
-        glGetProgramiv(badProg, 0x8B82, &status);
-        Check("glLinkProgram fails when attached shader did not compile", status == 0);
-        glDeleteProgram(badProg);
-        glDeleteShader(failShader);
-
+        {
+            BookTurnRenderer failRenderer;
+            Check("BookTurnRenderer::Initialize fails when shader compilation fails",
+                !failRenderer.Initialize((void*)0x5, 390, 780));
+        }
+        glmock::Reset();
+        {
+            BookTurnRenderer realRenderer;
+            Check("BookTurnRenderer::Initialize succeeds after Reset",
+                realRenderer.Initialize((void*)0x6, 390, 780));
+            GLint pageSizeLoc = -1;
+            for (const glmock::Entry& entry : glmock::Log()) {
+                if (std::strcmp(entry.name, "glGetUniformLocation") == 0) {
+                    pageSizeLoc = static_cast<GLint>(entry.b);
+                    break;
+                }
+            }
+            Check("BookTurnRenderer resolved bottom uPageSize uniform location", pageSizeLoc >= 0);
+            Check("BookTurnRenderer::Upload CURRENT succeeds", realRenderer.Upload(MakePayload(TextureSlot::CURRENT, "u-current")));
+            Check("BookTurnRenderer::Upload NEXT succeeds", realRenderer.Upload(MakePayload(TextureSlot::NEXT, "u-next")));
+            glmock::Reset();
+            Check("BookTurnRenderer::Draw succeeds for uniform inspection", realRenderer.Draw(validPose));
+            const auto pageSizeVals = glmock::LastUniformFloatValues(pageSizeLoc);
+            Check("LastUniformFloatValues captures real BookTurnRenderer uPageSize upload",
+                pageSizeVals.size() == 2 && pageSizeVals[0] == 390.0F && pageSizeVals[1] == 780.0F);
+        }
         glmock::Reset();
     }
 

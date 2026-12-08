@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,8 +39,12 @@ const shim = new Map([
       const dir = await open(parent);
       try { await dir.sync(); } finally { await dir.close(); }
     }
-    export async function quarantineCorruptSnapshotFile(path, parent, raw) {
-      return replaceReaderAtomicSnapshot(path, parent, raw);
+    export async function quarantineCorruptSnapshotFile(path, _parent) {
+      try {
+        await rename(path, path + '.corrupt-test');
+      } catch (err) {
+        if ((err)?.code !== 'ENOENT') throw err;
+      }
     }`],
 ]);
 const hooks = registerHooks({
@@ -365,5 +369,7 @@ test('H-4122-2: BookshelfManagementIntentStore binds libraryId/writerInstanceId 
   const ownerB = new BookshelfManagementIntentStore(runtime);
   const recovered = await ownerB.recover(() => undefined, current);
   assert.equal(recovered.blocked, false);
-  assert.equal(await readFile(path, 'utf8'), '');
+  const filesAfter = await readdir(dir);
+  assert.ok(!filesAfter.includes('reader-bookshelf-management-intent-v1.json'), 'original foreign intent path should be quarantined');
+  assert.ok(filesAfter.some((name) => name.startsWith('reader-bookshelf-management-intent-v1.json.corrupt-')));
 });
