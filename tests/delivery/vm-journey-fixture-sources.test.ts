@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import {
+  READING_COMMON_SPECIFIERS,
+  READING_COMMON_SUFFIXES,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 type SourceRecord = {
   sourceId: string;
@@ -19,47 +23,44 @@ const state: {
 
 (globalThis as Record<string, unknown>).__vmFixtureTestState = state;
 
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    let source: string | undefined;
-    if (specifier === '../ReaderCoreGateway') {
-      source = `export class ReaderCoreGateway {
-        async loadBookshelf() { return { total: 0, books: [] }; }
-      }`;
-    } else if (specifier === '../../features/source/application/SourceGateway') {
-      source = `const st = globalThis.__vmFixtureTestState;
-      export class SourceGateway {
-        async loadSources() {
-          return st.sources.map(row => ({ sourceId: row.sourceId }));
+const hooks = registerStrictHarmonyHooks({
+  specifiers: READING_COMMON_SPECIFIERS,
+  suffixes: {
+    '/ReaderCoreGateway': `export class ReaderCoreGateway {
+      async loadBookshelf() { return { total: 0, books: [] }; }
+    }`,
+    '/ReaderRuntimeOwner': READING_COMMON_SUFFIXES['/ReaderRuntimeOwner'],
+    '/SourceSwitchGateway':
+      'export async function listPendingSwitches() { return []; }\nexport async function rollbackSwitch() {}',
+    '/ReadingSessionGateway':
+      'export class ReadingSessionGateway { static async loadRemoteChapter() {} }',
+    '/SourceGateway': `const st = globalThis.__vmFixtureTestState;
+    export class SourceGateway {
+      async loadSources() {
+        return st.sources.map(row => ({ sourceId: row.sourceId, enabled: true }));
+      }
+      async updateSource() {}
+      async importBookSourceDocument(doc) {
+        const parsed = JSON.parse(doc);
+        st.importedBatches.push(parsed);
+        for (const item of parsed) {
+          st.sources.push({ sourceId: String(item.bookSourceUrl), definition: item });
         }
-        async importBookSourceDocument(doc) {
-          const parsed = JSON.parse(doc);
-          st.importedBatches.push(parsed);
-          for (const item of parsed) {
-            st.sources.push({ sourceId: String(item.bookSourceUrl), definition: item });
-          }
-          return { importedCount: parsed.length, failedCount: 0 };
-        }
-        async readSourceDefinition(id) {
-          const found = st.sources.find(row => row.sourceId === id);
-          return found ? { hasRawBookSource: true, text: JSON.stringify(found.definition) } : undefined;
-        }
-        async deleteSources() { return { deletedCount: 0, cookieCleanupFailures: 0 }; }
-      }`;
-    } else if (specifier === './ReaderPublicLongBook') {
-      source = `export async function prepareReaderPublicLongBook() {}`;
-    } else if (specifier === '../BundledBookSourceSupply') {
-      source = `export function canonicalRulePayloadJson(obj) { return JSON.stringify(obj); }`;
-    } else if (specifier === '../../features/bookshelf/application/BookshelfFlowGateway') {
-      source = `export class BookshelfFlowGateway {
-        async recoverRemoval() { return { blocked: false, canContinueOriginal: false }; }
-      }`;
-    } else if (specifier === '../../features/bookshelf/application/BookshelfManagementIntentStore') {
-      source = `export function isBookshelfRemovalMethod() { return false; }`;
-    }
-    return source === undefined
-      ? next(specifier, context)
-      : { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent(source)}` };
+        return { importedCount: parsed.length, failedCount: 0 };
+      }
+      async readSourceDefinition(id) {
+        const found = st.sources.find(row => row.sourceId === id);
+        return found ? { hasRawBookSource: true, text: JSON.stringify(found.definition) } : undefined;
+      }
+      async deleteSources() { return { deletedCount: 0, cookieCleanupFailures: 0 }; }
+    }`,
+    '/ReaderPublicLongBook': 'export async function prepareReaderPublicLongBook() {}',
+    '/BundledBookSourceSupply': 'export function canonicalRulePayloadJson(obj) { return JSON.stringify(obj); }',
+    '/BookshelfFlowGateway': `export class BookshelfFlowGateway {
+      async recoverRemoval() { return { blocked: false, canContinueOriginal: false }; }
+    }`,
+    '/BookshelfManagementIntentStore':
+      'export function isBookshelfRemovalMethod() { return false; }',
   },
 });
 

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STATIC_HOST_TESTS, affectedHostDomains } from '../../scripts/test-host.mjs';
+
+const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 const TESTS_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const NOOP_PROXY_PATTERN = new RegExp('noop' + 'Proxy');
@@ -52,4 +55,13 @@ test('registerStrictHarmonyHooks throws on property access or invocation of unst
   } finally {
     hooks.deregister();
   }
+});
+
+test('STATIC_HOST_TESTS registry stays valid and tests/helpers changes fan out to all domains', () => {
+  for (const relPath of STATIC_HOST_TESTS) {
+    assert.equal(existsSync(join(REPO_ROOT, relPath)), true, `Missing static host test: ${relPath}`);
+  }
+  const helperAffected = affectedHostDomains(['tests/helpers/strict-harmony-hooks.ts']);
+  assert.ok(helperAffected.includes('contracts') && helperAffected.includes('detail-reading'));
+  assert.equal(helperAffected.includes('helpers'), false);
 });
