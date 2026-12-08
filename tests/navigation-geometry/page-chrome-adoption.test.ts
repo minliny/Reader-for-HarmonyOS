@@ -407,7 +407,7 @@ test('Batch C: structural ArkTS hygiene, dead backdrop removal, and remaining Sa
   assert.match(indexSource, /AppPrimaryRouteSurface\(\{[\s\S]*?headerTopSafeInset:\s*this\.chromePolicy\(route\)\.headerTopSafeInset/);
 
   const primarySurface = readEts('pages/AppPrimaryRouteSurface.ets');
-  assert.match(primarySurface, /ReaderLibrarySearchSurface\(\{[\s\S]*?headerTopSafeInset:\s*input\.headerTopSafeInset/);
+  assert.match(primarySurface, /ReaderLibrarySearchSurface\(\{[\s\S]*?headerTopSafeInset:\s*(?:\$\$|input)\.headerTopSafeInset/);
   assert.match(primarySurface, /BookshelfDetailScene\(\{[\s\S]*?headerTopSafeInset:\s*\$\$\.headerTopSafeInset/);
   assert.match(primarySurface, /DetailDirectoryScene\(\{[\s\S]*?headerTopSafeInset:\s*\$\$\.headerTopSafeInset/);
 

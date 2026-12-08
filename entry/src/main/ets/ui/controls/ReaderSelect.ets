@@ -90,12 +90,14 @@ export struct ReaderSelect {
         .lineHeight(readerLineHeightFp(TYPE_SELECT_DEFAULT_VALUE.lineHeightFp, TYPE_SELECT_DEFAULT_VALUE.fontSizeFp)).halfLeading(true)
         .fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).textAlign(TextAlign.Start)
         .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-      Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
-        .width(CHEVRON_W).height(CHEVRON_H).flexShrink(0)
-        .rotate({ angle: this.isOpen ? 180 : 0 })
-        .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
-          typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined)
-        .animation(this.dropdownAnimation()).accessibilityLevel('no');
+      Stack({ alignContent: Alignment.Center }) {
+        Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
+          .width(CHEVRON_W).height(CHEVRON_H)
+          .rotate({ angle: this.isOpen ? 180 : 0 })
+          .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
+            typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined)
+          .animation(this.dropdownAnimation()).accessibilityLevel('no');
+      }.width(CHEVRON_W).height(CHEVRON_H).flexShrink(0);
     }
     .width('100%').height(this.triggerHeight())
     .padding({ left: SELECT_PAD, right: SELECT_PAD })

@@ -1,7 +1,9 @@
 import type { JsonObject } from '@reader/core-harmony';
 import { ReaderCoreGateway } from '../ReaderCoreGateway';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
+import { ReadingSessionGateway } from '../../features/reading/application/ReadingSessionGateway';
 import { SourceGateway } from '../../features/source/application/SourceGateway';
+import { listPendingSwitches, rollbackSwitch } from '../../features/source/application/SourceSwitchGateway';
 import { canonicalRulePayloadJson } from '../BundledBookSourceSupply';
 import { prepareReaderPublicLongBook } from './ReaderPublicLongBook';
 import type { ReaderPublicFixtureScope } from '../../common/diagnostics/ReaderPublicFixtureScope';
@@ -21,12 +23,6 @@ export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
   const bookshelf = new ReaderCoreGateway(owner);
   const source = new SourceGateway(owner);
   const expected = readerVmJourneySources();
-  const before = await bookshelf.loadBookshelf({ limit: 32 }, current);
-  requireCurrent();
-  if (before.books.length !== before.total || before.books.some(book => book.sourceId === 'local' ?
-    book.title !== READER_VM_LOCAL_TITLE : readerVmJourneyTitle(book.sourceId, book.bookId) !== book.title)) {
-    throw new Error('VM_JOURNEY_FIXTURE_UNEXPECTED_BOOKSHELF');
-  }
   let imported = await source.loadSources(undefined, true, current);
   requireCurrent();
   if (imported.some(row => row.sourceId !== READER_VM_IMPORT_SOURCE &&
@@ -53,12 +49,33 @@ export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
   if (imported.length !== expected.length) {
     throw new Error('VM_JOURNEY_FIXTURE_MISSING_SOURCE');
   }
+  for (const row of imported) {
+    if (!row.enabled) {
+      await source.updateSource(row.sourceId, { enabled: true }, current);
+      requireCurrent();
+    }
+  }
   for (const definition of expected) {
     const row = await source.readSourceDefinition(String(definition['bookSourceUrl']), current);
     requireCurrent();
     if (row?.hasRawBookSource !== true || canonicalRulePayloadJson(JSON.parse(row.text) as JsonObject) !== canonicalRulePayloadJson(definition)) {
       throw new Error('VM_JOURNEY_SOURCE_DEFINITION_MISMATCH');
     }
+  }
+  const expectedSourceIds = new Set<string>(expected.map((definition): string => String(definition['bookSourceUrl'])));
+  const pendingSwitches = await listPendingSwitches(owner, current);
+  requireCurrent();
+  for (const item of pendingSwitches) {
+    if (expectedSourceIds.has(item.fromSourceId) || expectedSourceIds.has(item.targetSourceId)) {
+      await rollbackSwitch(owner, item.transactionId, current);
+      requireCurrent();
+    }
+  }
+  const before = await bookshelf.loadBookshelf({ limit: 32 }, current);
+  requireCurrent();
+  if (before.books.length !== before.total || before.books.some(book => book.sourceId === 'local' ?
+    book.title !== READER_VM_LOCAL_TITLE : readerVmJourneyTitle(book.sourceId, book.bookId) !== book.title)) {
+    throw new Error('VM_JOURNEY_FIXTURE_UNEXPECTED_BOOKSHELF');
   }
   await prepareReaderPublicLongBook(owner, fixture);
   const bookId = readerVmJourneyBookId(READER_VM_SHELF_SOURCE, READER_VM_SHELF_TITLE);
@@ -112,4 +129,20 @@ export async function prepareReaderVmJourneyFixture(owner: ReaderRuntimeOwner,
     bookId, detailUrl: bookId, title: READER_VM_SHELF_TITLE, author: READER_VM_AUTHOR, contentKind: 'text' }, { isCurrent: current });
   requireCurrent();
   if (session.entries.length !== 2) throw new Error('VM_JOURNEY_FIXTURE_CATALOG_NOT_READY');
+  const altSourceId = 'https://novel-b.reader-journeys.invalid';
+  const altBookId = readerVmJourneyBookId(altSourceId, READER_VM_SHELF_TITLE);
+  const altProgress = await owner.request('reading.progress.get', { sourceId: altSourceId, bookId: altBookId },
+    { canDispatch: current, canContinue: current });
+  requireCurrent();
+  if (altProgress.data['found'] === true) {
+    const altSession = await owner.bookAcquisitions().acquireBook({ sourceId: altSourceId,
+      bookId: altBookId, detailUrl: altBookId, title: READER_VM_SHELF_TITLE, author: READER_VM_AUTHOR,
+      contentKind: 'text' }, { isCurrent: current });
+    requireCurrent();
+    const rawChapterIndex = altProgress.data['chapterIndex'];
+    const chapterIndex = typeof rawChapterIndex === 'number' && Number.isInteger(rawChapterIndex) &&
+      rawChapterIndex >= 0 && rawChapterIndex < altSession.entries.length ? rawChapterIndex : 0;
+    await ReadingSessionGateway.loadRemoteChapter(owner, altSession, chapterIndex, current);
+    requireCurrent();
+  }
 }

@@ -83,8 +83,9 @@ test('option and button text uses fp lineHeight units and avoids hard maxFontSiz
   assert.equal(buttonSrc.includes('.lineHeight(`${text.lineHeightFp}fp`)'), true);
 
   const directorySrc = readEts('entry/src/main/ets/features/reading/ui/ReaderControlDirectoryContent.ets');
-  assert.match(directorySrc, /ReaderButton\(\{ label: '目录'[^;]*selectionSemantic: true, primary: this\.tab === 'directory'/);
-  assert.match(directorySrc, /ReaderButton\(\{ label: '书签'[^;]*selectionSemantic: true, primary: this\.tab === 'bookmarks'/);
+  assert.match(directorySrc, /id\('reader-control-directory-tab-' \+ tab\)/);
+  assert.match(directorySrc, /accessibilitySelected\(this\.tab === tab\)/);
+  assert.match(directorySrc, /\.lineHeight\('18fp'\)/);
   assert.doesNotMatch(directorySrc, /\.lineHeight\(TYPE_READER_DIRECTORY_SHEET_TAB/);
 
   const optionGroupSrc = readEts('entry/src/main/ets/ui/controls/ReaderOptionGroup.ets');

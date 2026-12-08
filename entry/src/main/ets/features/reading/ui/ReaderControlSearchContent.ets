@@ -1,6 +1,9 @@
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
@@ -46,17 +49,20 @@ struct ReaderControlSearchResultRow {
     ListItem() {
       Button({ type: ButtonType.Normal, stateEffect: true }) {
         Column({ space: 4 }) {
-          Text(searchResultTitle(this.row)).fontSize(15).fontWeight(FontWeight.Medium)
+          Text(searchResultTitle(this.row)).fontSize(14.5).lineHeight('20fp').fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
           Text() {
             Span(this.snippet().prefix).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
             Span(this.snippet().match).fontWeight(FontWeight.Bold).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
             Span(this.snippet().suffix).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme))
-          }.fontSize(13).maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+          }.fontSize(12.5).lineHeight('17fp').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
-      }.id(`reader-control-search-result:${this.scope}:${this.index}`).width('100%').height(SEARCH_ROW_HEIGHT)
-        .backgroundColor(Color.Transparent).padding({ left: 8, right: 8 })
+      }.id(`reader-control-search-result:${this.scope}:${this.index}`).width('100%').constraintSize({ minHeight: SEARCH_ROW_HEIGHT })
+        .borderRadius(12)
+        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
+        .padding({ left: 12, right: 12, top: 8, bottom: 8 }).margin({ bottom: 6 })
         .accessibilityText(`${searchResultTitle(this.row)}，搜索结果`).enabled(this.actionable)
         .onClick((): void => this.onSelect(this.row, this.index, this.scope))
     }
@@ -226,9 +232,17 @@ export struct ReaderControlSearchContent {
   private SearchBar() {
     Row({ space: 6 }) {
       if (this.motionProgress === 0) {
-        Button('返回').enabled(this.actionable())
-          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-          .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          Image($r(`app.media.${this.appScheme === 'night' ? 'book_detail_back_theme_night' : 'book_detail_back'}`))
+            .width(16).height(16).objectFit(ImageFit.Contain)
+            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.appScheme)))
+            .accessibilityLevel('no');
+        }
+          .width(36).height(36).padding(0).borderRadius(18)
+          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
+          .enabled(this.actionable()).accessibilityText('返回')
           .onClick((): void => { if (this.actionable()) this.onBack(); })
       }
       ReaderFormField({
@@ -241,16 +255,29 @@ export struct ReaderControlSearchContent {
         onEditingChange: (editing: boolean): void => this.editingChanged(editing), onSubmit: (): void => this.submit(),
       }).layoutWeight(1).id('reader-control-search-field')
       if (this.query.length > 0) {
-        Button('×').accessibilityText('清空正文搜索').enabled(this.editorCurrent())
-          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-          .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          Image($r(`app.media.${this.appScheme === 'night' ? 'source_switch_close_theme_night' : 'source_switch_close'}`))
+            .width(12).height(12).objectFit(ImageFit.Contain)
+            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.appScheme)))
+            .accessibilityLevel('no');
+        }
+          .width(32).height(32).padding(0).borderRadius(16)
+          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
+          .accessibilityText('清空正文搜索').enabled(this.editorCurrent())
           .onClick((): void => { if (this.editorCurrent()) this.onQueryChange(''); })
       }
       Button('搜索').id('reader-control-search-submit').accessibilityText('搜索正文')
-        .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
+        .height(36).padding({ left: 14, right: 14 }).borderRadius(18)
+        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).fontWeight(FontWeight.Medium)
+        .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appScheme))
+        .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+        .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
         .enabled(this.canSubmit()).onClick((): void => this.submit())
-    }.width('100%')
+    }.width('100%').padding(6).borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
   }
 
   build() {

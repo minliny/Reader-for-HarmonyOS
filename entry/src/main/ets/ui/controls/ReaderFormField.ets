@@ -1,4 +1,6 @@
+import { FrameCallback } from '@kit.ArkUI';
 import { ReaderFormFieldSpecId, resolveReaderFormFieldSpec } from './ReaderControlSpecs';
+import { ReaderFormFieldTextSync } from '../../common/ReaderFormFieldTextSync';
 import { readerActionTouchRegion } from './ReaderActionAccessibility';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerLineHeightFp } from '../foundation/ReaderTypography';
@@ -72,13 +74,21 @@ class ReaderContentSearchNaturalFrame implements AttributeModifier<TextInputAttr
     if (Number.isFinite(this.heightVp) && this.heightVp > 0) instance.height(this.heightVp);
   }
 }
+class ReaderFormFieldSyncFrame extends FrameCallback {
+  private action: () => void;
+  constructor(action: () => void) { super(); this.action = action; }
+  onFrame(): void { this.action(); }
+  onIdle(): void {}
+}
+
 @Component
 export struct ReaderFormField {
+  @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') @Watch('editingGeometryChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
-  @Prop scheme: string = 'day';
+  @Prop scheme: string = 'auto';
   @Prop specId: ReaderFormFieldSpecId = 'rules-input';
-  @Prop text: string = '';
+  @Prop @Watch('onExternalTextChange') text: string = '';
   @Prop placeholder: string = '';
   @Prop isEditable: boolean = true;
   @Prop password: boolean = false;
@@ -94,9 +104,17 @@ export struct ReaderFormField {
   onEditingChange: (editing: boolean) => void = (_editing: boolean): void => {};
   onSubmit: () => void = (): void => {};
   onTextChange: (value: string) => void = (_value: string): void => {};
+  private latestText: string = '';
+  @State private externalSyncRevision: number = 0;
+  private readonly textSync: ReaderFormFieldTextSync = new ReaderFormFieldTextSync();
   private mounted: boolean = false;
-  aboutToAppear(): void { this.mounted = true; this.bindEditingTarget(); }
-  aboutToDisappear(): void { this.mounted = false; this.editingTarget.unmount(); }
+  private syncTicket: number = 0;
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.latestText = this.textSync.reset(this.text);
+    this.bindEditingTarget();
+  }
+  aboutToDisappear(): void { this.mounted = false; this.syncTicket += 1; this.editingTarget.unmount(); }
   private nativeInputId(): string {
     // Only content search has an existing external native-focus API. Other
     // draft identities were never native IDs and may repeat in retained pages.
@@ -114,6 +132,34 @@ export struct ReaderFormField {
       this.editingContext === undefined ? undefined : (field: ReaderRectVp): ReaderRectVp | undefined => this.editingContext?.(field));
   }
   private editingGeometryChanged(): void { this.editingTarget.changed(); }
+  private onExternalTextChange(): void {
+    this.syncTicket += 1;
+    if (!this.textSync.reconcileExternalText(this.text)) return;
+    this.latestText = this.text;
+    this.externalSyncRevision += 1;
+  }
+  private scheduleSettledExternalSync(): void {
+    if (!this.mounted || !this.textSync.hasPendingEchoes()) return;
+    const ticket = ++this.syncTicket;
+    try {
+      this.getUIContext().postFrameCallback(new ReaderFormFieldSyncFrame((): void => {
+        if (!this.mounted || ticket !== this.syncTicket || !this.textSync.hasPendingEchoes()) return;
+        this.getUIContext().postFrameCallback(new ReaderFormFieldSyncFrame((): void => {
+          if (!this.mounted || ticket !== this.syncTicket) return;
+          if (this.textSync.reconcileSettledExternalText(this.text)) {
+            this.latestText = this.text;
+            this.externalSyncRevision += 1;
+          }
+        }));
+      }));
+    } catch (_) { /* Unattached test hosts settle synchronously via @Watch. */ }
+  }
+  private effectiveScheme(): string {
+    return this.scheme === 'auto' || this.scheme.length === 0 ? this.appScheme : this.scheme;
+  }
+  private boundText(): string {
+    return this.externalSyncRevision >= 0 ? this.latestText : '';
+  }
   private textChangeHandler(): (value: string) => void {
     const id = this.nativeInputId();
     return (value: string): void => { if (this.editingTarget.nativeCurrent(id)) this.change(value); };
@@ -124,46 +170,46 @@ export struct ReaderFormField {
   }
   build() {
     if (resolveReaderFormFieldSpec(this.specId).multiline) {
-      TextArea({ text: this.text, placeholder: this.placeholder, controller: this.nativeAreaController })
+      TextArea({ text: this.boundText(), placeholder: this.placeholder, controller: this.nativeAreaController })
         .attributeModifier(new ReaderEditableAreaModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing)))
-        .attributeModifier(new ReaderFormAreaModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
+        .attributeModifier(new ReaderFormAreaModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
         .enabled(this.isEditable).onChange(this.textChangeHandler());
     } else if (this.specId === 'reader-content-search') {
-      TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
+      TextInput({ text: this.boundText(), placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing)))
         .enableKeyboardOnFocus(true).maxLines(1).enterKeyType(EnterKeyType.Search).halfLeading(true)
-        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
+        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
         .attributeModifier(new ReaderContentSearchNaturalFrame(this.naturalInputHeightVp))
         .responseRegion(readerActionTouchRegion('100%', this.naturalInputHeightVp > 0 ? this.naturalInputHeightVp : 14))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
     } else if (this.specId === 'directory-rule-level') {
-      TextInput({ text: this.text, controller: this.inputController ?? this.nativeInputController })
-        .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing))).attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
+      TextInput({ text: this.boundText(), controller: this.inputController ?? this.nativeInputController })
+        .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing))).attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
     } else if (resolveReaderFormFieldSpec(this.specId).numberInput) {
-      TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
+      TextInput({ text: this.boundText(), placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing))).type(InputType.Number)
-        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
+        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
     } else if (this.password) {
-      TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
+      TextInput({ text: this.boundText(), placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing))).type(InputType.Password)
-        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
+        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
     } else if (this.specId === 'form-url') {
-      TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
+      TextInput({ text: this.boundText(), placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing)))
-        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
+        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
     } else {
-      TextInput({ text: this.text, placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
+      TextInput({ text: this.boundText(), placeholder: this.placeholder, controller: this.inputController ?? this.nativeInputController })
         .attributeModifier(new ReaderEditableInputModifier(this.editingTarget, this.nativeInputId(), (editing: boolean): void => this.editChanged(editing)))
-        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.scheme, this.fieldAccessibilityLabel, this.fontScale()))
+        .attributeModifier(new ReaderFormFieldModifier(this.specId, this.effectiveScheme(), this.fieldAccessibilityLabel, this.fontScale()))
         .enabled(this.isEditable).onChange(this.textChangeHandler())
         .onSubmit(this.submitHandler());
     }
@@ -176,5 +222,11 @@ export struct ReaderFormField {
     if (this.mounted && this.isEditable) this.onEditingChange(editing);
   }
   private submit(): void { if (this.mounted && this.isEditable) this.onSubmit(); }
-  private change(value: string): void { if (this.mounted && this.isEditable) this.onTextChange(value); }
+  private change(value: string): void {
+    if (this.mounted && this.isEditable && this.textSync.acceptNativeChange(value)) {
+      this.latestText = value;
+      this.onTextChange(value);
+      this.scheduleSettledExternalSync();
+    }
+  }
 }

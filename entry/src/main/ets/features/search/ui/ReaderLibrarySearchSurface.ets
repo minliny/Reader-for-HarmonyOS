@@ -1,11 +1,22 @@
 import inputMethod from '@ohos.inputMethod';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
-import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderSearchField, type ReaderSearchEditorEvent, type ReaderSearchEditorObservation } from '../../../ui/controls/ReaderSearchField';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
+import { readerPaperActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { consumeReaderControlKeyboardBack, hideReaderControlKeyboard, type ReaderControlKeyboardHost } from '../../../ui/foundation/ReaderKeyboardBack';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import {
+  TYPE_APP_HOME_TITLE,
+  TYPE_APP_PRIMARY_ACTION,
+  TYPE_APP_ROW_DETAIL,
+  TYPE_APP_SECTION_LABEL,
+  TYPE_SEARCH_HISTORY_KEYWORD,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerInteractiveSafeLeft, readerInteractiveSafeRight, readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderFixedHeaderHost } from '../../../ui/layout/ReaderFixedHeaderHost';
@@ -40,6 +51,7 @@ interface HeaderEvidence {
 
 @Component
 struct LibrarySearchSubmitButton {
+  @StorageProp('readerAppScheme') private scheme: string = 'day';
   @ObjectLink presentation: LibrarySearchPresentation;
   @Prop mode: LibrarySearchMode = 'idle';
   @Prop interactive: boolean = true;
@@ -51,14 +63,42 @@ struct LibrarySearchSubmitButton {
     return this.mode === 'results' && this.presentation.host.presentation().running;
   }
 
+  private enabledState(): boolean {
+    return this.interactive && (this.isRunning() || this.hasDraft);
+  }
+
   build() {
-    ReaderButton({ specId: 'search-primary', label: this.isRunning() ? '停止' : '搜索',
-      focusId: 'reader-bookshelf-search-submit', primary: true,
-      actionEnabled: this.interactive && this.hasDraft,
-      layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-        ? { role: 'key-control', id: 'library-search-submit', unavailable: !(this.interactive && this.hasDraft) } as LayoutInvariantTag
-        : undefined,
-      onAction: (): void => this.onSubmit() });
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row() {
+        Text(this.isRunning() ? '停止' : '搜索')
+          .fontFamily(TYPE_APP_PRIMARY_ACTION.fontFamily)
+          .fontWeight(TYPE_APP_PRIMARY_ACTION.fontWeight)
+          .fontSize(TYPE_APP_PRIMARY_ACTION.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_APP_PRIMARY_ACTION.lineHeightFp, TYPE_APP_PRIMARY_ACTION.fontSizeFp))
+          .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }
+      .height(36)
+      .constraintSize({ minWidth: 56 })
+      .padding({ left: 14, right: 14 })
+      .borderRadius(18)
+      .alignItems(VerticalAlign.Center)
+      .justifyContent(FlexAlign.Center)
+      .opacity(this.enabledState() ? 1 : 0.45)
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_DARK', this.scheme), this.scheme, 18, 18, this.enabledState()))
+      .hitTestBehavior(HitTestMode.None);
+    }
+    .height(44)
+    .constraintSize({ minWidth: 56 })
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(0)
+    .id('reader-bookshelf-search-submit')
+    .enabled(this.enabledState())
+    .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+      ? { role: 'key-control', id: 'library-search-submit', unavailable: !this.enabledState() } as LayoutInvariantTag
+      : undefined)
+    .onClick((): void => { if (this.enabledState()) this.onSubmit(); });
   }
 }
 
@@ -145,22 +185,67 @@ struct LibrarySearchHistoryBody {
         ReaderPageState({ variant: 'inline', title: '暂无搜索历史', message: '可输入书名或作者搜索本地与在线书籍' });
       }
       if (this.historyCount > 0) {
-        Row() {
-          Text('搜索历史').fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme));
+        Row({ space: 8 }) {
+          Text('最近搜索')
+            .fontFamily(TYPE_APP_SECTION_LABEL.fontFamily)
+            .fontWeight(FontWeight.Medium)
+            .fontSize(13).lineHeight('18fp')
+            .fontColor(readerAppColor('TOK_INK', this.scheme));
           Blank();
-          ReaderButton({ specId: 'search-secondary', label: '清空',
-            onAction: (): void => { if (this.eligible()) this.presentation.host.clearHistory(); } });
-        }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false) });
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Row({ space: 4 }) {
+              Image(readerPaperActionIcon('trash', this.scheme))
+                .width(13).height(13).opacity(0.65).objectFit(ImageFit.Contain).accessibilityLevel('no');
+              Text('清空')
+                .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+                .fontWeight(FontWeight.Medium)
+                .fontSize(12).lineHeight('16fp')
+                .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+            }.alignItems(VerticalAlign.Center);
+          }.height(32).padding({ left: 8, right: 4 }).borderRadius(16)
+            .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+            .backgroundColor(Color.Transparent)
+            .accessibilityText('清空搜索历史')
+            .onClick((): void => { if (this.eligible()) this.presentation.host.clearHistory(); });
+        }.width('100%').padding({ left: this.horizontal(true), right: this.horizontal(false), top: 8, bottom: 6 });
         List() {
           LazyForEach(this.historyRows, (word: string, index: number): void => {
             ListItem() {
-              Row({ space: 12 }) {
-                ReaderButton({ specId: 'search-history-keyword', label: word,
-                  focusId: `reader-search-history-item-${index}`,
-                  onAction: (): void => this.onSubmitHistory(word) }).layoutWeight(1);
-                ReaderButton({ specId: 'search-secondary', label: '删除', actionAccessibilityLabel: `删除搜索历史 ${word}`,
-                  focusId: `reader-search-history-delete-${index}`,
-                  onAction: (): void => { if (this.eligible()) void this.presentation.host.deleteHistory(word); } });
+              Column() {
+                Row({ space: 8 }) {
+                  Button({ type: ButtonType.Normal, stateEffect: false }) {
+                    Row({ space: 8 }) {
+                      Image(this.scheme === 'night' ?
+                        $r('app.media.reader_auto_full_clock_theme_night') : $r('app.media.reader_auto_full_clock'))
+                        .width(14).height(14).opacity(0.55).objectFit(ImageFit.Contain).accessibilityLevel('no');
+                      Text(word)
+                        .fontFamily(TYPE_SEARCH_HISTORY_KEYWORD.fontFamily)
+                        .fontWeight(TYPE_SEARCH_HISTORY_KEYWORD.fontWeight)
+                        .fontSize(TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp)
+                        .lineHeight(readerLineHeightFp(TYPE_SEARCH_HISTORY_KEYWORD.lineHeightFp, TYPE_SEARCH_HISTORY_KEYWORD.fontSizeFp))
+                        .fontColor(readerAppColor('TOK_INK', this.scheme))
+                        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .layoutWeight(1);
+                    }.width('100%').height(44).alignItems(VerticalAlign.Center);
+                  }.layoutWeight(1).height(44).padding(0).backgroundColor(Color.Transparent)
+                    .id(`reader-search-history-item-${index}`)
+                    .onClick((): void => this.onSubmitHistory(word));
+
+                  Button({ type: ButtonType.Normal, stateEffect: false }) {
+                    Image(readerPaperActionIcon('close', this.scheme))
+                      .width(13).height(13).opacity(0.6).objectFit(ImageFit.Contain).accessibilityLevel('no');
+                  }.width(32).height(44).padding(0).borderRadius(16)
+                    .responseRegion({ x: -6, y: 0, width: 44, height: 44 })
+                    .backgroundColor(Color.Transparent)
+                    .accessibilityText(`删除搜索历史 ${word}`)
+                    .id(`reader-search-history-delete-${index}`)
+                    .onClick((): void => { if (this.eligible()) void this.presentation.host.deleteHistory(word); });
+                }.width('100%').height(44).alignItems(VerticalAlign.Center);
+                if (index < this.historyCount - 1) {
+                  Column().width('100%').height(TOK_BORDER_W)
+                    .backgroundColor(readerAppColor('TOK_LINE', this.scheme))
+                    .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+                }
               }.width('100%');
             }
           }, (word: string, index: number): string => `${index}:${word}`);
@@ -318,33 +403,60 @@ export struct ReaderLibrarySearchSurface {
 
   @Builder
   private libraryBar() {
-    Row({ space: 12 }) {
-      Text('书架').fontSize(28).fontWeight(FontWeight.Bold).fontColor(readerAppColor('TOK_INK', this.scheme))
+    Row({ space: 4 }) {
+      Text('书架')
+        .fontFamily(TYPE_APP_HOME_TITLE.fontFamily)
+        .fontWeight(TYPE_APP_HOME_TITLE.fontWeight)
+        .fontSize(TYPE_APP_HOME_TITLE.fontSizeFp)
+        .lineHeight(readerLineHeightFp(TYPE_APP_HOME_TITLE.lineHeightFp, TYPE_APP_HOME_TITLE.fontSizeFp))
+        .fontColor(readerAppColor('TOK_INK', this.scheme))
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
           ? { role: 'header-content', id: 'bookshelf-title' } as LayoutInvariantTag : undefined);
       Blank();
-      ReaderButton({ specId: 'shelf-action', label: '搜索', focusId: 'reader-bookshelf-search-entry',
-        actionEnabled: this.interactive,
-        layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-          ? { role: 'key-control', id: 'bookshelf-search-entry' } as LayoutInvariantTag : undefined,
-        onAction: (): void => this.onOpen(this.identity, this.navigationGeneration, this.mounting) });
-      ReaderButton({ specId: 'shelf-action', label: '更多', focusId: this.moreIdentity,
-        actionEnabled: this.interactive && this.moreIdentity.length > 0,
-        layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.moreIdentity.length > 0
-          ? { role: 'key-control', id: 'bookshelf-more' } as LayoutInvariantTag : undefined,
-        onAction: (): void => this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity) });
-    }.width('100%').constraintSize({ minHeight: 56 }).padding({ left: this.horizontal(true), right: this.horizontal(false) })
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        Image(this.scheme === 'night' ? $r('app.media.search_mag_theme_night') : $r('app.media.search_mag'))
+          .width(20).height(20).objectFit(ImageFit.Contain).accessibilityLevel('no');
+      }
+      .width(44).height(44).padding(0).borderRadius(22)
+      .id('reader-bookshelf-search-entry')
+      .attributeModifier(new ReaderActionAccessibility('搜索书籍', this.interactive, false, true,
+        new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.interactive), 'nativeButton'))
       .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-        ? { role: 'fixed-header', id: 'bookshelf-search-header', scope: 'bookshelf', expectedHeightVp: 56, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined);
+        ? { role: 'key-control', id: 'bookshelf-search-entry' } as LayoutInvariantTag : undefined)
+      .onClick((): void => { if (this.interactive) this.onOpen(this.identity, this.navigationGeneration, this.mounting); });
+
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        Image(this.scheme === 'night' ? $r('app.media.rc_dots_theme_night') : $r('app.media.rc_dots'))
+          .width(20).height(20).objectFit(ImageFit.Contain).accessibilityLevel('no');
+      }
+      .width(44).height(44).padding(0).borderRadius(22)
+      .id(this.moreIdentity)
+      .attributeModifier(new ReaderActionAccessibility('更多操作', this.interactive && this.moreIdentity.length > 0, false, true,
+        new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.interactive && this.moreIdentity.length > 0), 'nativeButton'))
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.moreIdentity.length > 0
+        ? { role: 'key-control', id: 'bookshelf-more' } as LayoutInvariantTag : undefined)
+      .onClick((): void => {
+        if (this.interactive && this.moreIdentity.length > 0) this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity);
+      });
+    }.width('100%').constraintSize({ minHeight: 54 }).padding({ left: this.horizontal(true), right: this.horizontal(false) })
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'fixed-header', id: 'bookshelf-search-header', scope: 'bookshelf', expectedHeightVp: 54, expectedTopGapVp: 0 } as LayoutInvariantTag : undefined);
   }
 
   @Builder
   private searchBar() {
     Row({ space: 8 }) {
-      ReaderButton({ specId: 'search-secondary', label: '返回', focusId: 'reader-library-search-back',
-        layoutInvariantTag: typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-          ? { role: 'key-control', id: 'library-search-back' } as LayoutInvariantTag : undefined,
-        onAction: (): void => this.onBack(this.identity, this.navigationGeneration, this.mounting) });
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        Image(this.scheme === 'night' ? $r('app.media.book_detail_back_theme_night') : $r('app.media.book_detail_back'))
+          .width(20).height(20).objectFit(ImageFit.Contain).accessibilityLevel('no');
+      }
+      .width(44).height(44).padding(0).borderRadius(22)
+      .id('reader-library-search-back')
+      .attributeModifier(new ReaderActionAccessibility('返回', true, false, true,
+        new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, true), 'nativeButton'))
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'key-control', id: 'library-search-back' } as LayoutInvariantTag : undefined)
+      .onClick((): void => this.onBack(this.identity, this.navigationGeneration, this.mounting));
       Row() {
         ForEach([this.scopeKey], (key: string): void => {
           ReaderSearchField({

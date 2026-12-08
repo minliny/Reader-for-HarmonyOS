@@ -1,4 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import type { UIContext } from '@ohos.arkui.UIContext';
 import { ReaderReadingSystemEventHost } from '../../../app/ReaderReadingSystemEventHost';
 import {
   ReaderWindowChromeStyle,
@@ -10,6 +11,7 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import {
   copyReaderSettingsSnapshot,
+  readerPageTurnStyle,
   setReaderPageTurnStyle,
   setReaderScreenDirection,
   setReaderScreenTimeout,
@@ -29,12 +31,9 @@ import {
   copyReaderAppearanceSnapshot,
   sameReaderAppearanceFont,
   setReaderAppearanceAlignment,
-  setReaderAppearanceDayTheme,
   setReaderAppearanceFont,
   setReaderAppearanceFontOrder,
   setReaderAppearanceIndent,
-  setReaderAppearanceNightTheme,
-  setReaderAppearanceTheme,
   stepReaderAppearanceMetric,
   type ReaderAppearanceAlignment,
   type ReaderAppearanceFont,
@@ -85,6 +84,9 @@ export class ReaderViewportAndPrefsController {
   private screenAwakeLease: boolean = false;
   private settingsMutationGeneration: number = 0;
   private windowPolicyGeneration: number = 0;
+  private appearanceGeneration: number = 0;
+  private pageStyleChangeGeneration: number = 0;
+  private conversionMutationGeneration: number = 0;
   private screenLockObserved: boolean = false;
   private systemEvents: ReaderReadingSystemEventHost | undefined = undefined;
   private readonly smartGesture: HarmonySmartGestureHost = new HarmonySmartGestureHost();
@@ -107,6 +109,10 @@ export class ReaderViewportAndPrefsController {
       this.settingsGatewayValue = new ReaderSettingsGateway(this.ctx.shared.replaceRuntime);
     }
     return this.settingsGatewayValue;
+  }
+
+  private playbackController() {
+    return this.ctx.controllers.playbackAndControl;
   }
 
   // ---- Viewport & Layout ----
@@ -393,18 +399,25 @@ export class ReaderViewportAndPrefsController {
   }
 
   changeAppearanceTheme(theme: ReaderAppearanceTheme): void {
-    void this.commitAppearanceMutation((cur: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
-      setReaderAppearanceTheme(cur, theme));
+    void this.commitAppearanceRunner((current: () => boolean): Promise<ReaderAppearanceCommit> =>
+      this.appearanceGateway().selectReaderTheme(theme, current));
   }
 
   changeAppearanceDayTheme(theme: ReaderAppearanceTheme): void {
-    void this.commitAppearanceMutation((cur: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
-      setReaderAppearanceDayTheme(cur, theme));
+    if (readerThemeDefinition(theme).scheme === 'day') {
+      this.changeAppearanceDefaultTheme(theme);
+    }
   }
 
   changeAppearanceNightTheme(theme: ReaderAppearanceTheme): void {
-    void this.commitAppearanceMutation((cur: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
-      setReaderAppearanceNightTheme(cur, theme));
+    if (readerThemeDefinition(theme).scheme === 'night') {
+      this.changeAppearanceDefaultTheme(theme);
+    }
+  }
+
+  private changeAppearanceDefaultTheme(theme: ReaderAppearanceTheme): void {
+    void this.commitAppearanceRunner((current: () => boolean): Promise<ReaderAppearanceCommit> =>
+      this.appearanceGateway().selectReaderDefaultTheme(theme, current));
   }
 
   changeAppearanceFont(font: ReaderAppearanceFont): void {
@@ -449,10 +462,9 @@ export class ReaderViewportAndPrefsController {
       setReaderAppearanceIndent(cur, indent));
   }
 
-  toggleAppearanceAlignment(current: ReaderAppearanceAlignment): void {
-    const next: ReaderAppearanceAlignment = current === 'justify' ? 'start' : 'justify';
+  toggleAppearanceAlignment(_current: ReaderAppearanceAlignment): void {
     void this.commitAppearanceMutation((cur: ReaderAppearanceSnapshot): ReaderAppearanceSnapshot =>
-      setReaderAppearanceAlignment(cur, next));
+      setReaderAppearanceAlignment(cur, cur.alignment === 'start' ? 'justify' : 'start'));
   }
 
   stepAppearanceMetric(metric: ReaderAppearanceMetric, direction: ReaderAppearanceStepDirection): void {
@@ -461,24 +473,38 @@ export class ReaderViewportAndPrefsController {
   }
 
   private async commitAppearanceMutation(change: ReaderAppearanceChange): Promise<ReaderAppearanceSnapshot | undefined> {
+    const gateway = this.appearanceGateway();
+    return this.commitAppearanceRunner(async (current: () => boolean): Promise<ReaderAppearanceCommit | undefined> => {
+      await gateway.prepareThemeChange();
+      return current() ? gateway.update(change, current) : undefined;
+    });
+  }
+
+  private async commitAppearanceRunner(
+    commitChange: (current: () => boolean) => Promise<ReaderAppearanceCommit | undefined>,
+  ): Promise<ReaderAppearanceSnapshot | undefined> {
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const guard = this.beginAppearanceMutation(lifecycle);
     const gateway = this.appearanceGateway();
-    return commitReadingAppearance(gateway, (): Promise<ReaderAppearanceCommit | undefined> => gateway.update(change, guard), {
+    return commitReadingAppearance(gateway, commitChange, {
       sessionCurrent: guard,
       mutationCurrent: guard,
       prepareFont: (snapshot: ReaderAppearanceSnapshot): Promise<void> =>
         prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot)),
       admit: (snapshot: ReaderAppearanceSnapshot): void => this.admitAppearanceSnapshot(snapshot),
       observeSave: (saved: Promise<void>): void => this.observeAppearanceSave(saved, lifecycle),
-      mutationFailed: (error: Error): void => this.showAppearanceFailure('外观设置保存失败', error),
+      mutationFailed: (error: Error): void => this.showAppearanceFailure('外观设置暂时无法修改，请重试', error),
     });
   }
 
-  private beginAppearanceMutation(lifecycleToken: number): (cur?: ReaderAppearanceSnapshot) => boolean {
+  private beginAppearanceMutation(lifecycleToken: number): () => boolean {
+    this.appearanceGeneration = this.appearanceGeneration >= Number.MAX_SAFE_INTEGER ?
+      1 : this.appearanceGeneration + 1;
+    const generation = this.appearanceGeneration;
     return (): boolean =>
       this.ctx.renderState.published.mounted &&
-      lifecycleToken === this.ctx.renderState.published.lifecycleGeneration;
+      lifecycleToken === this.ctx.renderState.published.lifecycleGeneration &&
+      generation === this.appearanceGeneration;
   }
 
   private observeAppearanceSave(saved: Promise<void>, lifecycleToken: number): void {
@@ -524,6 +550,16 @@ export class ReaderViewportAndPrefsController {
 
   private showAppearanceFailure(message: string, error: Error): void {
     hilog.warn(0x5244, 'Reader', '%{public}s: %{public}s', message, errorMessageOf(error));
+    try {
+      const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+      this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), { message }, (): boolean =>
+        this.ctx.renderState.published.mounted &&
+        lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
+        this.ctx.route.appForeground() &&
+        this.ctx.route.windowChromeActive());
+    } catch (toastError) {
+      hilog.warn(0x5244, 'Reader', 'Appearance failure toast warning: %{public}s', errorMessageOf(toastError as Error));
+    }
   }
 
   // ---- Reader Settings, Brightness, Window Policy, Smart Gestures & Keys ----
@@ -544,7 +580,7 @@ export class ReaderViewportAndPrefsController {
     this.syncVolumeKeyPolicy(snapshot);
     this.updateScreenAwakeLease(snapshot);
     this.systemEvents?.setScreenOffHandler(snapshot.stopTtsOnScreenOff ?
-      (): void => this.ctx.controllers.playbackAndControl.stopTtsForScreenOff() : undefined);
+      (): void => this.playbackController().stopTtsForScreenOff() : undefined);
     this.updateSmartGestureMonitor();
   }
 
@@ -568,8 +604,43 @@ export class ReaderViewportAndPrefsController {
     this.commitReaderWindowSettings(next);
   }
 
-  changeReaderPageTurnStyle(style: ReaderPageTurnStyle, _continuousSaved: boolean = false): void {
-    const next = setReaderPageTurnStyle(this.deferredWindowSettings ?? this.settingsSnapshot(), style);
+  changeReaderPageTurnStyle(style: ReaderPageTurnStyle, continuousSaved: boolean = false): void {
+    const changeGeneration = ++this.pageStyleChangeGeneration;
+    const currentSettings = this.deferredWindowSettings ?? this.settingsSnapshot();
+    if (!continuousSaved && currentSettings.navigationMode === 'continuous' && style !== 'scroll') {
+      const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+      void this.ctx.controllers.pageChromeAndContinuous.sampleAndCommitContinuous().then((): void => {
+        if (changeGeneration !== this.pageStyleChangeGeneration ||
+          !this.ctx.renderState.published.mounted ||
+          lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
+          return;
+        }
+        this.changeReaderPageTurnStyle(style, true);
+      }).catch((error: Error): void => {
+        if (changeGeneration !== this.pageStyleChangeGeneration ||
+          !this.ctx.renderState.published.mounted ||
+          lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
+          return;
+        }
+        hilog.warn(0x5244, 'Reader', 'Continuous pre-switch save failed: %{public}s', errorMessageOf(error));
+        try {
+          this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), {
+            message: '进度保存失败，请重试切换翻页效果',
+          }, (): boolean => changeGeneration === this.pageStyleChangeGeneration &&
+            this.ctx.renderState.published.mounted &&
+            lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
+            this.ctx.route.appForeground() && this.ctx.route.windowChromeActive());
+        } catch (toastError) {
+          hilog.warn(0x5244, 'Reader', 'Page style toast warning: %{public}s', errorMessageOf(toastError as Error));
+        }
+      });
+      return;
+    }
+    const previous = currentSettings;
+    const next = setReaderPageTurnStyle(currentSettings, style);
+    if (readerPageTurnStyle(next) !== readerPageTurnStyle(previous) && style === 'simulation') {
+      this.ctx.renderState.pageTurn.bookTurnRuntimeFailed = false;
+    }
     this.commitReaderWindowSettings(next);
   }
 
@@ -624,7 +695,7 @@ export class ReaderViewportAndPrefsController {
       finishPolicyRequest: (): void => {
         if (this.windowPolicyGeneration !== generation) return;
         this.ctx.renderState.chrome.readerWindowPolicyPending = false;
-        if (admitted()) this.ctx.controllers.playbackAndControl.resumeAutomatic();
+        if (admitted()) this.playbackController().resumeAutomatic();
       },
     });
   }
@@ -806,12 +877,19 @@ export class ReaderViewportAndPrefsController {
   onAppForegroundChanged(): void {
     if (!this.ctx.renderState.published.mounted) return;
     this.ctx.controllers.chapterSession.syncReadingRecordClock();
+    const playback = this.playbackController();
     if (this.ctx.route.appForeground()) {
       this.ctx.shared.brightnessSession.refresh();
       this.requestReaderWindowChrome();
+      playback.scheduleTtsFollow();
     } else {
-      this.ctx.controllers.playbackAndControl.autoPageCoordinator.pause('background');
-      this.ctx.controllers.playbackAndControl.stopReaderTtsAudition();
+      const aux = this.ctx.controllers.auxiliarySession;
+      this.ctx.controllers.pageTurn.cancelAutomaticPageStart();
+      playback.stopReaderTtsAudition();
+      aux.rememberBackgroundCapsuleOrigin();
+      aux.finish();
+      playback.autoPageCoordinator.pause('background');
+      playback.pauseTtsForBackground();
       this.ctx.shared.brightnessSession.restore();
       this.ctx.controllers.pageTurn.backgroundBookmark();
     }
@@ -819,7 +897,7 @@ export class ReaderViewportAndPrefsController {
     this.syncVolumeKeyPolicy();
     this.updateSmartGestureMonitor();
     this.applyWindowPolicyForChromeOwner();
-    this.ctx.controllers.playbackAndControl.observePrefetchActivity();
+    playback.observePrefetchActivity();
   }
 
   onWindowChromeActiveChanged(): void {
@@ -846,10 +924,11 @@ export class ReaderViewportAndPrefsController {
       if (this.systemEvents !== host) return;
       this.screenLockObserved = locked;
       this.ctx.renderState.published.screenLocked = locked;
-      if (locked) this.ctx.controllers.playbackAndControl.autoPageCoordinator.pause('background');
+      const playback = this.playbackController();
+      if (locked) playback.autoPageCoordinator.pause('background');
       this.rearmScreenAwake();
       this.syncVolumeKeyPolicy();
-      this.ctx.controllers.playbackAndControl.observePrefetchActivity();
+      playback.observePrefetchActivity();
     });
     this.syncSystemPreferences(this.settingsSnapshot());
     this.updateSmartGestureMonitor();
@@ -869,7 +948,7 @@ export class ReaderViewportAndPrefsController {
 
   syncVolumeKeyPolicy(snapshot: ReaderSettingsSnapshot = this.settingsSnapshot()): void {
     const available = snapshot.volumeKeysTurnPage && this.ctx.renderState.published.ready && !this.screenLockObserved &&
-      this.ctx.controllers.playbackAndControl.isReaderPageInteractionEnabled() && !this.ctx.route.windowChromeOverlayActive() &&
+      this.playbackController().isReaderPageInteractionEnabled() && !this.ctx.route.windowChromeOverlayActive() &&
       this.ctx.renderState.overlay.sessionLaunch === undefined && !ReaderNativeAlertWindow.isPresented();
     this.systemEvents?.setVolumeKeyHandler(available ? (direction: ReaderPageTurnDirection): void => this.onVolumeKeyPageTurn(direction) : undefined);
   }
@@ -884,7 +963,7 @@ export class ReaderViewportAndPrefsController {
     this.smartGesture.attach(this.ctx.route.uiContext(), {
       decide: (gesture: ReaderSmartGesture): ReaderSmartGestureAction => this.smartGestureDecision(gesture),
       dispatch: (action: ReaderSmartGestureAction): void => {
-        const controls = this.ctx.controllers.playbackAndControl;
+        const controls = this.playbackController();
         if (action === 'back') controls.requestBack();
         else if (action === 'toggleControls') controls.openControl();
         else if (action === 'pageNext') this.ctx.controllers.pageTurn.request('next');
@@ -894,7 +973,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   private smartGestureDecision(gesture: ReaderSmartGesture): ReaderSmartGestureAction {
-    const playback = this.ctx.controllers.playbackAndControl;
+    const playback = this.playbackController();
     const controls = readerControlContentLocation(playback.controlMotionSession());
     const chrome = this.ctx.controllers.pageChromeAndContinuous;
     const route = this.ctx.route;
@@ -916,7 +995,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   onVolumeKeyPageTurn(direction: ReaderPageTurnDirection): void {
-    if (!this.ctx.controllers.playbackAndControl.isReaderPageInteractionEnabled() || this.screenLockObserved) return;
+    if (!this.playbackController().isReaderPageInteractionEnabled() || this.screenLockObserved) return;
     this.rearmScreenAwake();
     this.ctx.controllers.pageTurn.request(direction);
   }
@@ -957,30 +1036,58 @@ export class ReaderViewportAndPrefsController {
     }
   }
 
-  private changeChineseConversionMode(mode: ReaderChineseConversionMode, operationId: string): void {
+  private changeChineseConversionMode(mode: ReaderChineseConversionMode, _operationId: string): void {
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const gateway = new ReaderChineseConversionGateway(this.ctx.shared.replaceRuntime as ReadingGatewayRuntime);
-    void gateway.putMode(mode, (): boolean =>
+    const original = gateway.snapshot();
+    if (original.busy) return;
+    const recovering = original.blocked && original.method === 'reader.chinese-conversion.put';
+    if (mode === this.ctx.renderState.chrome.chineseConversionMode && !recovering) return;
+    const generation = this.conversionMutationGeneration >= Number.MAX_SAFE_INTEGER ?
+      1 : this.conversionMutationGeneration + 1;
+    this.conversionMutationGeneration = generation;
+    const isCurrent = (): boolean =>
       this.ctx.renderState.published.mounted &&
       lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
-      this.ctx.renderState.chrome.chineseConversionOperationId === operationId)
-      .then((updated: ReaderChineseConversionMode): void => {
-        if (!this.ctx.renderState.published.mounted ||
-          lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
-          this.ctx.renderState.chrome.chineseConversionOperationId !== operationId) {
-          return;
-        }
-        this.ctx.renderState.chrome.chineseConversionMode = updated;
-        this.ctx.controllers.chapterSession.reloadCurrentChapter('conversion');
-      })
-      .catch((error: Error): void => {
-        if (!this.ctx.renderState.published.mounted ||
-          lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
-          this.ctx.renderState.chrome.chineseConversionOperationId !== operationId) {
-          return;
-        }
-        hilog.warn(0x5244, 'Reader', 'Chinese conversion save failed: %{public}s', errorMessageOf(error));
-      });
+      generation === this.conversionMutationGeneration;
+    const barrier = recovering ? Promise.resolve(isCurrent) : this.persistBeforeContentMutation();
+    void barrier.then((positionCurrent: () => boolean): Promise<ReaderChineseConversionMode> => {
+      if (!positionCurrent() || !isCurrent()) throw new Error('READING_CONTENT_MUTATION_SUPERSEDED');
+      const admitted = (): boolean => positionCurrent() && isCurrent();
+      if (recovering) {
+        return gateway.recoverOriginal(admitted, true).then((settled): Promise<ReaderChineseConversionMode> => {
+          if (settled.blocked) throw new Error(settled.message);
+          return gateway.getMode(admitted);
+        });
+      }
+      return gateway.putMode(mode, admitted);
+    }).then((updated: ReaderChineseConversionMode): void => {
+      if (!isCurrent()) return;
+      const settled = gateway.snapshot();
+      this.ctx.renderState.chrome.chineseConversionOperationId = settled.blocked ? settled.operationId ?? '' : '';
+      this.ctx.renderState.chrome.chineseConversionMode = updated;
+      this.conversionLoaded = true;
+      const playback = this.playbackController();
+      playback.stopTts();
+      playback.autoPageCoordinator.pause('touch');
+      this.ctx.controllers.chapterSession.reloadCurrentChapter('conversion');
+    }).catch((error: Error): void => {
+      if (!isCurrent()) return;
+      const fact = gateway.snapshot();
+      this.ctx.renderState.chrome.chineseConversionOperationId =
+        fact.blocked && fact.method === 'reader.chinese-conversion.put' ? fact.operationId ?? '' : '';
+      hilog.warn(0x5244, 'Reader', 'Chinese conversion save failed: %{public}s', errorMessageOf(error));
+      const message = fact.confirmation === 'unknown' || fact.blocked ?
+        '转换原操作尚未确认，已保留原内容；再次选择只会核对/继续原操作' :
+        fact.confirmation === 'confirmed' ? '转换已保存，当前内容刷新尚未完成，请重试阅读' :
+          '转换未能执行，请稍后重试；原内容已保留';
+      try {
+        this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), { message }, (): boolean =>
+          isCurrent() && this.ctx.route.appForeground() && this.ctx.route.windowChromeActive());
+      } catch (toastError) {
+        hilog.warn(0x5244, 'Reader', 'Conversion toast warning: %{public}s', errorMessageOf(toastError as Error));
+      }
+    });
   }
 
   async persistBeforeContentMutation(): Promise<() => boolean> {

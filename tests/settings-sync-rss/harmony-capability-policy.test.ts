@@ -357,10 +357,12 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
     'PageBackBar must keep fixed frosted bars shadowless and route raised/floating frosted bars through fill:false readerFrostedSurfaceElevation with .clip(false)');
 
   const manga = readFileSync(join(etsRoot, 'features/manga/ui/MangaReadingSurface.ets'), 'utf8');
-  const mangaTools = manga.slice(manga.indexOf('private tools()'), manga.indexOf('private downloadPopup()'));
+  const mangaTools = manga.slice(manga.indexOf('private tools()'), manga.indexOf('private moreMenuRow('));
   assert.match(mangaTools, /\.padding\(\{[^\n]*top: this\.insets\(this\.metrics\)\.top/);
-  assert.match(mangaTools, /\.backgroundColor\(this\.paper\(\)\)/);
+  assert.match(mangaTools, /ReaderReadingTopBar\(\{\s*variant:\s*'manga'/);
   assert.doesNotMatch(mangaTools, /\.backgroundEffect\(|\.shadow\(/);
+  assert.match(manga, /\.backgroundColor\(this\.paper\(\)\)/);
+  assert.match(manga, /readerFloatingHudShadow\(/);
 
   const panelFrame = readFileSync(join(etsRoot, 'ui/surfaces/ReaderPanelFrame.ets'), 'utf8');
   assert.equal(/\.shadow\(shadow\)/.test(panelFrame), false,

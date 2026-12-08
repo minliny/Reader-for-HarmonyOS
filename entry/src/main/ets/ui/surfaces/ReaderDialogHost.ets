@@ -1,7 +1,7 @@
 import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../foundation/ReaderLayoutInvariantSignals';
+import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY, ReaderLayoutOverlayRoot } from '../foundation/ReaderLayoutInvariantSignals';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import type { LayoutInvariantTag } from '../layout/LayoutInvariantEvaluator';
 import { ReaderDialogViewport } from './ReaderDialogViewport';
@@ -45,6 +45,7 @@ export struct ReaderDialogHost {
 
   private mounted: boolean = false;
   private chromeLease: ReaderOverlayChromeLease | undefined = undefined;
+  private readonly layoutOverlay = ReaderLayoutOverlayRoot.diagnostic('dialog-host');
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -54,6 +55,7 @@ export struct ReaderDialogHost {
   aboutToDisappear(): void {
     this.mounted = false;
     this.releaseOverlayChrome();
+    this.layoutOverlay?.unmount();
   }
 
   private resolvedScheme(): string {
@@ -126,6 +128,9 @@ export struct ReaderDialogHost {
       }).transition(this.cardTransition ?? TransitionEffect.IDENTITY);
       this.extraOverlay();
     }.width('100%').height('100%').hitTestBehavior(this.hitTest)
+      .id(this.layoutOverlay?.id() ?? '')
+      .onAppear((): void => { this.layoutOverlay?.mount(this.getUIContext()); })
+      .onDisAppear((): void => { this.layoutOverlay?.unmount(); })
       .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
         ? {
           role: 'modal-overlay',

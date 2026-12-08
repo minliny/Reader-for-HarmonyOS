@@ -50,6 +50,12 @@ const hooks = registerHooks({
       source = `export async function prepareReaderPublicLongBook() {}`;
     } else if (specifier === '../BundledBookSourceSupply') {
       source = `export function canonicalRulePayloadJson(obj) { return JSON.stringify(obj); }`;
+    } else if (specifier === '../../features/bookshelf/application/BookshelfFlowGateway') {
+      source = `export class BookshelfFlowGateway {
+        async recoverRemoval() { return { blocked: false, canContinueOriginal: false }; }
+      }`;
+    } else if (specifier === '../../features/bookshelf/application/BookshelfManagementIntentStore') {
+      source = `export function isBookshelfRemovalMethod() { return false; }`;
     }
     return source === undefined
       ? next(specifier, context)
@@ -65,6 +71,7 @@ const {
   READER_VM_SHELF_SOURCE,
   READER_VM_SHELF_TITLE,
   readerVmJourneyBookId,
+  readerVmJourneyResponse,
   readerVmJourneySources,
 } = await import('../../entry/src/main/ets/common/diagnostics/ReaderVmJourneyData.ts');
 hooks.deregister();
@@ -148,4 +155,27 @@ test('prepareReaderVmJourneyFixture still rejects foreign unexpected sources bef
   );
   assert.equal(state.importedBatches.length, 0);
   void READER_VM_LOCAL_TITLE;
+});
+
+test('readerVmJourneyResponse restricts catalogOnly sources to READER_VM_EXTRA_SHELF_TITLES', () => {
+  const novelB = readerVmJourneyResponse({
+    url: `https://novel-b.reader-journeys.invalid/search?q=${READER_VM_SHELF_TITLE}`,
+    method: 'GET',
+  });
+  assert.ok(novelB && typeof novelB['body'] === 'string');
+  assert.match(String(novelB['body']), /ReaderShelfNovel/);
+
+  const catalogShelf = readerVmJourneyResponse({
+    url: `https://catalog-alpha.reader-journeys.invalid/search?q=${READER_VM_SHELF_TITLE}`,
+    method: 'GET',
+  });
+  assert.ok(catalogShelf && typeof catalogShelf['body'] === 'string');
+  assert.equal(catalogShelf['body'], '<ul class="results"></ul>');
+
+  const catalogAlpha = readerVmJourneyResponse({
+    url: 'https://catalog-alpha.reader-journeys.invalid/search?q=ReaderCatalogAlpha',
+    method: 'GET',
+  });
+  assert.ok(catalogAlpha && typeof catalogAlpha['body'] === 'string');
+  assert.match(String(catalogAlpha['body']), /ReaderCatalogAlpha/);
 });

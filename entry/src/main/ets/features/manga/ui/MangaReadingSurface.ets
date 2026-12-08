@@ -1,9 +1,9 @@
-import { LengthMetrics } from '@kit.ArkUI';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { ReaderExitRequest } from '../../reading/presentation/ReadingEntryPresentation';
 import { ReaderDirectoryNavigationSurface } from '../../reading/ui/ReaderDirectoryNavigationSurface';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
 import { ReaderWindowCoordinator, ReaderWindowChromeStyle, ReaderWindowPolicy } from '../../../app/ReaderWindowCoordinator';
+import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
 import { RemoteReadingFlowGateway as RemoteReadingSessionClient } from '../../reading/application/ReadingSessionGateway';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
@@ -13,16 +13,28 @@ import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import { ReaderReadingTopBar } from '../../../ui/chrome/ReaderReadingTopBar';
+import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
+import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/ReaderTypography';
 import { readerInteractiveSafeInsets, type ReaderInsetsVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
+import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFloatingHudShadow, readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { MangaSessionController, MangaSessionGateway, mangaUserError, type MangaMaterializationToken, type MangaPageGeometry, type MangaTileRequest } from '../application/MangaSession';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import { ReaderMangaDownloadPopup } from './ReaderMangaDownloadPopup';
 
 interface MangaPaint { manifest: string; page: number; region: number; uri: string; }
+interface MangaMoreMenuRowInput { icon: string; label: string; enabled: boolean; action: () => void; }
+interface MangaDockFooterButtonInput { icon: string; label: string; action: () => void; }
 interface MangaViewportOffset { page: number; x: number; y: number; }
 interface MangaAdjacentPaint { previous: MangaSessionController; position: MangaViewportOffset;
   candidate: MangaSessionController; gateway: MangaSessionGateway; token: MangaMaterializationToken; timer: number; closing: boolean;
@@ -128,9 +140,16 @@ export struct MangaReadingSurface {
   @State private error: string = '';
   @State private controls: boolean = false;
   @State private more: boolean = false;
+  @State private modeSheet: boolean = false;
+  @State private settingsSheet: boolean = false;
   @State private chapterTitle: string = '';
   @State private horizontal: boolean = false;
   @State private fit: boolean = false;
+  @State private fitMode: 'source' | 'width' | 'contain' = 'source';
+  @State private showPageNumbers: boolean = true;
+  @State private refreshingChapter: boolean = false;
+  @State private boundaryPullRatio: number = 0;
+  @State private boundaryPullDir: number = 0;
   @State private viewportWidth: number = 1;
   @State private viewportHeight: number = 1;
   @State private directory: boolean = false;
@@ -166,8 +185,11 @@ export struct MangaReadingSurface {
 
   aboutToAppear(): void {
     this.mounted = true;
-    this.horizontal = this.settingsGateway?.current()?.mangaDirection === 'horizontal';
-    this.fit = this.settingsGateway?.current()?.mangaFit === 'contain';
+    const currentSettings = this.settingsGateway?.current();
+    this.horizontal = currentSettings?.mangaDirection === 'horizontal';
+    this.fitMode = currentSettings?.mangaFit ?? 'source';
+    this.fit = this.fitMode === 'contain';
+    this.showPageNumbers = currentSettings?.mangaPageNumbers ?? true;
     this.withdraw = this.onExitRequestHandler((intent?: 'navigation'): void => { void this.exit(intent); });
     this.syncWindow();
     void this.open();
@@ -212,7 +234,8 @@ export struct MangaReadingSurface {
       return;
     }
     this.ownsChrome = true;
-    const chrome = this.controls || this.directory || this.opening || this.error.length > 0 || this.windowChromeOverlayActive;
+    const chrome = this.controls || this.directory || this.modeSheet || this.settingsSheet || this.opening ||
+      this.error.length > 0 || this.windowChromeOverlayActive;
     const style = new ReaderWindowChromeStyle(this.paper(), this.scheme === 'night' ? 'light' : 'dark', this.ink(), '', !chrome);
     if (this.windowChromeOverlayActive) ReaderWindowCoordinator.requestOverlayChrome(style);
     else ReaderWindowCoordinator.requestReaderChrome(style);
@@ -610,37 +633,178 @@ export struct MangaReadingSurface {
         PanGesture({ direction: this.horizontal ? PanDirection.Horizontal : PanDirection.Vertical })
           .onActionStart((): void => {
             this.boundaryDistance = 0;
+            this.boundaryPullRatio = 0;
             this.boundaryDirection = this.horizontal || this.scroller.isAtEnd() ? 1 :
               Number(this.scroller.currentOffset().yOffset) <= 1 ? -1 : 0;
+            this.boundaryPullDir = this.boundaryDirection;
           })
           .onActionUpdate((event: GestureEvent): void => {
             this.boundaryDistance = this.horizontal ? event.offsetX : event.offsetY;
+            if (this.zoom <= 1 && this.boundaryDirection !== 0 &&
+              ((this.boundaryDirection > 0 && this.boundaryDistance < 0) ||
+                (this.boundaryDirection < 0 && this.boundaryDistance > 0))) {
+              this.boundaryPullRatio = Math.min(1, Math.abs(this.boundaryDistance) / 64);
+            } else {
+              this.boundaryPullRatio = 0;
+            }
           })
           .onActionEnd((): void => {
-            if (this.zoom > 1 || !this.canAct() || Math.abs(this.boundaryDistance) < 64) return;
-            const direction = this.boundaryDistance < 0 ? 1 : -1;
-            if (this.horizontal || direction === this.boundaryDirection) void this.turn(direction);
+            const distance = this.boundaryDistance;
+            const bDir = this.boundaryDirection;
+            this.boundaryPullRatio = 0;
+            this.boundaryPullDir = 0;
+            if (this.zoom > 1 || !this.canAct() || Math.abs(distance) < 64) return;
+            const direction = distance < 0 ? 1 : -1;
+            if (this.horizontal || direction === bDir) void this.turn(direction);
+          })
+          .onActionCancel((): void => {
+            this.boundaryPullRatio = 0;
+            this.boundaryPullDir = 0;
           })
       ));
+  }
+
+  private nextChapterEntry(): LocalReadingTocEntry | undefined {
+    const curIndex = this.controller?.chapter?.chapterIndex ?? this.directoryCurrentChapterIndex;
+    const pos = this.directoryProjection.findIndex((item: LocalReadingTocEntry): boolean => item.index === curIndex);
+    if (pos < 0) return undefined;
+    for (let i = pos + 1; i < this.directoryProjection.length; i += 1) {
+      const candidate = this.directoryProjection[i];
+      if (candidate.navigable !== false) return candidate;
+    }
+    return undefined;
+  }
+
+  private setFitMode(mode: 'source' | 'width' | 'contain'): void {
+    void this.act(async (): Promise<void> => {
+      this.fitMode = mode;
+      this.fit = mode === 'contain';
+      await this.settingsGateway?.updateMangaFit(mode);
+    }, false);
+  }
+
+  private refreshCurrentChapter(): void {
+    void this.act(async (): Promise<void> => {
+      this.refreshingChapter = true;
+      try {
+        await this.controller?.refreshChapter(this.ordinal(this.revision));
+        if (this.controller?.replacementRecoveryRequired !== true) {
+          const saved = this.controller?.savedLocation;
+          this.resetViewport(this.ordinal(this.revision), saved?.x ?? 0, saved?.y ?? 0);
+        }
+      } finally {
+        if (this.current()) this.refreshingChapter = false;
+      }
+    });
   }
 
   @Builder private tools() {
     Column({ space: 6 }) {
       ReaderReadingTopBar({ variant: 'manga', bookTitle: this.bookTitle || this.remoteSession?.book.title || '漫画阅读',
-        subtitle: this.chapterTitle, subtitleSource: this.sourceName, scheme: this.scheme,
-        inputEnabled: this.canAct(), leading: (): void => { this.topBarBack(); }, trailing: (): void => { this.topBarActions(); },
-      });
+        subtitle: this.chapterTitle, subtitleSource: this.sourceName, scheme: this.scheme, inputEnabled: this.canAct(),
+        leading: (): void => { this.topBarBack(); }, trailing: (): void => { this.topBarActions(); } });
       if (this.more) {
-        Row({ space: 6 }) {
-          Button('详情').onClick((): void => { void this.act(this.onDetail); });
-          Button(this.inBookshelf ? '移出书架' : '加入书架').onClick((): void => { void this.act(this.onToggleShelf); });
-        }.width('100%').justifyContent(FlexAlign.End);
+        this.moreMenuPopover();
       }
-      Row() {
-        Button('上一页').enabled(this.ordinal(this.revision) > 0).onClick((): void => { void this.turn(-1); });
+    }
+      .padding({ left: 8, right: 8, top: this.insets(this.metrics).top })
+      .width('100%')
+      .alignItems(HorizontalAlign.End)
+      .hitTestBehavior(HitTestMode.Transparent);
+  }
+
+  @Builder private moreMenuRow($$: MangaMoreMenuRowInput) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row({ space: 10 }) {
+        Image($r(`app.media.${this.scheme === 'night' ? `${$$.icon}_theme_night` : $$.icon}`))
+          .width(16).height(16).objectFit(ImageFit.Contain)
+          .attributeModifier(readerSvgTint(readerAppColor('TOK_INK', this.scheme)))
+          .accessibilityLevel('no');
+        Text($$.label).layoutWeight(1).fontSize(13.5).lineHeight('18fp').fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_INK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center);
+    }
+      .width('100%').height(44).padding(0).backgroundColor(Color.Transparent)
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 8, 8, $$.enabled))
+      .enabled($$.enabled)
+      .accessibilityText($$.label)
+      .onClick((): void => { this.more = false; $$.action(); });
+  }
+
+  @Builder private moreMenuPopover() {
+    Column() {
+      this.moreMenuRow({ icon: 'reader_action_info', label: '漫画详情', enabled: true,
+        action: (): void => { void this.act(this.onDetail); } });
+      Divider().color(readerAppColor('TOK_LINE', this.scheme)).strokeWidth(TOK_BORDER_W);
+      this.moreMenuRow({
+        icon: this.inBookshelf ? 'reader_control_bookmark_filled' : 'reader_control_bookmark_outline',
+        label: this.inBookshelf ? '移出书架' : '加入书架',
+        enabled: true,
+        action: (): void => { void this.act(this.onToggleShelf); },
+      });
+      Divider().color(readerAppColor('TOK_LINE', this.scheme)).strokeWidth(TOK_BORDER_W);
+      this.moreMenuRow({ icon: 'reader_action_refresh', label: '重新加载本话', enabled: !this.offline,
+        action: (): void => this.refreshCurrentChapter() });
+      if (this.downloadEnabled && !this.directory) {
+        Divider().color(readerAppColor('TOK_LINE', this.scheme)).strokeWidth(TOK_BORDER_W);
+        this.moreMenuRow({ icon: 'reader_action_download', label: '下载管理', enabled: true,
+          action: (): void => { void this.loadDownloads(); } });
+      }
+    }
+      .width(184).borderRadius(16).margin({ right: 4 }).padding({ top: 4, bottom: 4 }).clip(false)
+      .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+      .shadow(readerFloatingHudShadow(this.scheme, 'top', false))
+      .onTouch((event: TouchEvent): void => event.stopPropagation());
+  }
+
+  @Builder private dockFooterButton($$: MangaDockFooterButtonInput) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Column({ space: 4 }) {
+        Image($r(`app.media.${this.scheme === 'night' ? `${$$.icon}_theme_night` : $$.icon}`))
+          .width(20).height(20).objectFit(ImageFit.Contain)
+          .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.scheme)))
+          .accessibilityLevel('no');
+        Text($$.label)
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
+          .fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_READ_INK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }.justifyContent(FlexAlign.Center);
+    }
+      .layoutWeight(1).height(52).padding(0).borderRadius(12).backgroundColor(Color.Transparent)
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 12, 12, this.canAct()))
+      .accessibilityText($$.label)
+      .onClick((): void => { if (this.canAct()) $$.action(); });
+  }
+
+  @Builder private bottomDock() {
+    Column({ space: 8 }) {
+      Row({ space: 6 }) {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          Image($r(`app.media.${this.scheme === 'night' ? 'rc_chevron_left_theme_night' : 'rc_chevron_left'}`))
+            .width(16).height(16).objectFit(ImageFit.Contain)
+            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.scheme)))
+            .accessibilityLevel('no');
+        }
+          .width(32).height(32).padding(0).borderRadius(16)
+          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+          .backgroundColor(Color.Transparent)
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.ordinal(this.revision) > 0))
+          .enabled(this.ordinal(this.revision) > 0)
+          .opacity(this.ordinal(this.revision) > 0 ? 1 : 0.4)
+          .accessibilityText('上一页')
+          .accessibilityDescription('上一页')
+          .onClick((): void => { void this.turn(-1); });
+
         Slider({ value: this.ordinal(this.revision) + 1, min: 1, max: Math.max(2, this.count(this.revision)), step: 1 })
           .accessibilityText('漫画页码').id('reader-manga-page-slider').enabled(this.count(this.revision) > 1)
-          .layoutWeight(1).onChange((value: number, mode: SliderChangeMode): void => {
+          .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+          .blockColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+          .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.scheme))
+          .layoutWeight(1)
+          .onChange((value: number, mode: SliderChangeMode): void => {
             if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
               void this.act(async (): Promise<void> => {
                 const next = Math.min(this.count(this.revision) - 1, Math.floor(value) - 1);
@@ -653,72 +817,287 @@ export struct MangaReadingSurface {
               });
             }
           });
-        Text((this.ordinal(this.revision) + 1) + ' / ' + this.count(this.revision)).fontColor(this.ink());
-        Button('下一页').enabled(this.ordinal(this.revision) + 1 < this.count(this.revision))
+
+        Row({ space: 2 }) {
+          Text((this.ordinal(this.revision) + 1) + ' / ' + this.count(this.revision))
+            .fontSize(11).lineHeight('15fp').fontFeature('"tnum" 1').fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor('TOK_READ_INK', this.scheme));
+          Text('页').fontSize(11).lineHeight('15fp').fontColor(readerAppColor('TOK_READ_MUTED', this.scheme));
+        }.flexShrink(0).alignItems(VerticalAlign.Center);
+
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          Image($r(`app.media.${this.scheme === 'night' ? 'rc_chevron_right_theme_night' : 'rc_chevron_right'}`))
+            .width(16).height(16).objectFit(ImageFit.Contain)
+            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.scheme)))
+            .accessibilityLevel('no');
+        }
+          .width(32).height(32).padding(0).borderRadius(16)
+          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+          .backgroundColor(Color.Transparent)
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16,
+            this.ordinal(this.revision) + 1 < this.count(this.revision)))
+          .enabled(this.ordinal(this.revision) + 1 < this.count(this.revision))
+          .opacity(this.ordinal(this.revision) + 1 < this.count(this.revision) ? 1 : 0.4)
+          .accessibilityText('下一页')
+          .accessibilityDescription('下一页')
           .onClick((): void => { void this.turn(1); });
+      }.width('100%').padding({ left: 6, right: 6 }).alignItems(VerticalAlign.Center);
+
+      Divider().color(readerAppColor('TOK_LINE', this.scheme)).strokeWidth(TOK_BORDER_W);
+
+      Row({ space: 8 }) {
+        this.dockFooterButton({ icon: 'rc_list', label: '目录',
+          action: (): void => { void this.act((): void => this.toggleDirectory()); } });
+        this.dockFooterButton({ icon: 'rc_switch_horizontal', label: '阅读方式',
+          action: (): void => { this.more = false; this.modeSheet = true; this.syncWindow(); } });
+        this.dockFooterButton({ icon: 'reader_action_settings', label: '设置',
+          action: (): void => { this.more = false; this.settingsSheet = true; this.syncWindow(); } });
+      }.width('100%').alignItems(VerticalAlign.Center);
+    }
+      .width(Math.min(Math.max(260, this.viewportWidth - 24), this.viewportWidth >= 600 ? 440 : 560))
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .borderRadius(24)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
+      .shadow(readerFloatingHudShadow(this.scheme, 'bottom', false))
+      .margin({ bottom: Math.max(16, this.insets(this.metrics).bottom + 10) })
+      .onTouch((event: TouchEvent): void => event.stopPropagation());
+  }
+
+  @Builder private pageBadge() {
+    Row({ space: 6 }) {
+      Text(`${this.chapterTitle ? `${this.chapterTitle} · ` : ''}${this.ordinal(this.revision) + 1} / ${this.count(this.revision)}`)
+        .fontSize(11).lineHeight('15fp').fontFeature('"tnum" 1').fontWeight(FontWeight.Medium)
+        .fontColor(readerAppColor('TOK_READ_INK', this.scheme))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
+      .constraintSize({ maxWidth: 230 })
+      .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+      .borderRadius(999)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+      .margin({ left: Math.max(12, this.insets(this.metrics).left + 12), bottom: Math.max(16, this.insets(this.metrics).bottom + 10) })
+      .hitTestBehavior(HitTestMode.None);
+  }
+
+  @Builder private boundaryFeedbackBar() {
+    Row({ space: 8 }) {
+      Image($r(`app.media.${this.scheme === 'night' ? 'reader_chevron_down_theme_night' : 'reader_chevron_down'}`))
+        .width(14).height(14).objectFit(ImageFit.Contain)
+        .rotate({ angle: this.boundaryPullRatio >= 1 ? (this.boundaryPullDir > 0 ? 180 : 0) : (this.boundaryPullDir > 0 ? 0 : 180) })
+        .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.scheme)))
+        .accessibilityLevel('no');
+      Text(this.boundaryPullDir > 0 ?
+        (this.nextChapterEntry() !== undefined ?
+          (this.boundaryPullRatio >= 1 ? `释放进入下一话：${this.nextChapterEntry()?.displayTitle ?? this.nextChapterEntry()?.title ?? ''}` :
+            `上拉进入下一话：${this.nextChapterEntry()?.displayTitle ?? this.nextChapterEntry()?.title ?? ''}`) :
+          '已读至最新一话 · 返回继续') :
+        (this.boundaryPullRatio >= 1 ? '释放返回上一话' : '下拉返回上一话'))
+        .fontSize(12.5).lineHeight('17fp').fontWeight(FontWeight.Medium)
+        .fontColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
+      .height(44).padding({ left: 16, right: 16 }).borderRadius(22)
+      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
+      .shadow(readerSurfaceElevation('floating', this.scheme))
+      .opacity(Math.max(0.35, this.boundaryPullRatio))
+      .margin({ bottom: Math.max(20, this.insets(this.metrics).bottom + 14) })
+      .hitTestBehavior(HitTestMode.None);
+  }
+
+  @Builder private modeSheetHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'bookshelf-book-action',
+      scheme: this.scheme === 'night' ? 'night' : 'day',
+      title: '阅读方式',
+      showCloseButton: true,
+      onClose: (): void => { this.modeSheet = false; this.syncWindow(); },
+    });
+  }
+
+  @Builder private modeSheetBody() {
+    Column({ space: 14 }) {
+      Column({ space: 8 }) {
+        Text('翻页方向').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
+          .fontColor(readerAppColor('TOK_INK', this.scheme)).width('100%');
+        Row({ space: 8 }) {
+          Button('竖向连续')
+            .layoutWeight(1).height(46).borderRadius(12)
+            .fontSize(13.5).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor(!this.horizontal ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
+            .backgroundColor(readerAppColor(!this.horizontal ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme))
+            .accessibilitySelected(!this.horizontal)
+            .onClick((): void => {
+              void this.act(async (): Promise<void> => {
+                this.horizontal = false;
+                await this.settingsGateway?.updateMangaDirection(false);
+              }, false);
+            });
+          Button('横向分页')
+            .layoutWeight(1).height(46).borderRadius(12)
+            .fontSize(13.5).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor(this.horizontal ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
+            .backgroundColor(readerAppColor(this.horizontal ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme))
+            .accessibilitySelected(this.horizontal)
+            .onClick((): void => {
+              void this.act(async (): Promise<void> => {
+                this.horizontal = true;
+                await this.settingsGateway?.updateMangaDirection(true);
+              }, false);
+            });
+        }.width('100%');
       }.width('100%');
-      Flex({
-        wrap: FlexWrap.Wrap,
-        alignItems: ItemAlign.Center,
-        space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
-      }) {
-        Button('目录').onClick((): void => { void this.act((): void => this.toggleDirectory()); });
-        Button(this.horizontal ? '横向翻页' : '纵向翻页').onClick((): void => {
-          void this.act(async (): Promise<void> => {
-            this.horizontal = !this.horizontal;
-            await this.settingsGateway?.updateMangaDirection(this.horizontal);
-          }, false);
-        });
-        Button(this.fit ? '适应屏幕' : '适应宽度').onClick((): void => {
-          void this.act(async (): Promise<void> => {
-            this.fit = !this.fit;
-            await this.settingsGateway?.updateMangaFit(this.fit ? 'contain' : 'width');
-          }, false);
-        });
-        Button('刷新').enabled(!this.offline).onClick((): void => {
-          void this.act(async (): Promise<void> => {
-            await this.controller?.refreshChapter(this.ordinal(this.revision));
-            if (this.controller?.replacementRecoveryRequired !== true) {
-              const saved = this.controller?.savedLocation;
-              this.resetViewport(this.ordinal(this.revision), saved?.x ?? 0, saved?.y ?? 0);
-            }
-          });
-        });
-        if (this.downloadEnabled && !this.directory) this.downloadPopup();
+
+      Column({ space: 8 }) {
+        Text('图片适配').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
+          .fontColor(readerAppColor('TOK_INK', this.scheme)).width('100%');
+        Column({ space: 6 }) {
+          ForEach(['source', 'width', 'contain'] as ('source' | 'width' | 'contain')[],
+            (mode: 'source' | 'width' | 'contain', idx: number): void => {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Row({ space: 8 }) {
+                  Text(['跟随书源', '适合屏幕宽度', '完整图片高度'][idx])
+                    .fontSize(13.5).lineHeight('18fp').fontWeight(this.fitMode === mode ? FontWeight.Medium : FontWeight.Normal)
+                    .fontColor(readerAppColor(this.fitMode === mode ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme))
+                    .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                  if (this.fitMode === mode) {
+                    Image($r(`app.media.${this.scheme === 'night' ? 'reader_action_check_theme_night' : 'reader_action_check'}`))
+                      .width(15).height(15).objectFit(ImageFit.Contain)
+                      .attributeModifier(readerSvgTint(readerAppColor('TOK_PRIMARY_DARK', this.scheme)))
+                      .accessibilityLevel('no');
+                  }
+                }.width('100%').padding({ left: 14, right: 14 }).alignItems(VerticalAlign.Center);
+              }
+                .width('100%').height(44).padding(0).borderRadius(12)
+                .backgroundColor(readerAppColor(this.fitMode === mode ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme))
+                .border({ width: TOK_BORDER_W, color: readerAppColor(this.fitMode === mode ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
+                .accessibilitySelected(this.fitMode === mode)
+                .onClick((): void => this.setFitMode(mode));
+            }, (mode: 'source' | 'width' | 'contain'): string => mode);
+        }.width('100%');
       }.width('100%');
-    }.padding({ left: 8, right: 8, top: this.insets(this.metrics).top, bottom: 8 })
-      .backgroundColor(this.paper()).width('100%');
+    }.width('100%').padding({ left: 16, right: 16, bottom: 20 });
+  }
+
+  @Builder private settingsSheetHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'bookshelf-book-action',
+      scheme: this.scheme === 'night' ? 'night' : 'day',
+      title: '漫画阅读设置',
+      showCloseButton: true,
+      onClose: (): void => { this.settingsSheet = false; this.syncWindow(); },
+    });
+  }
+
+  @Builder private settingsSheetBody() {
+    Column({ space: 14 }) {
+      Column({ space: 8 }) {
+        Text('阅读底色（自动同步日夜）')
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
+          .fontColor(readerAppColor('TOK_INK', this.scheme)).width('100%');
+        Row({ space: 8 }) {
+          Button('暖纸')
+            .layoutWeight(1).height(48).borderRadius(14).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor(this.scheme === 'day' ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
+            .backgroundColor(readerAppColor(this.scheme === 'day' ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme))
+            .accessibilitySelected(this.scheme === 'day')
+            .onClick((): void => {
+              void ReaderThemeHost.selectManga('day', (): boolean => this.current()).catch((): void => { /* Theme selection best effort */ });
+              void this.settingsGateway?.updateMangaPreferences({ mangaBackground: 'paper' }).catch((): void => { /* Persist paper background */ });
+            });
+          Button('深墨')
+            .layoutWeight(1).height(48).borderRadius(14).fontSize(14).fontWeight(FontWeight.Medium)
+            .fontColor(readerAppColor(this.scheme === 'night' ? 'TOK_ON_PRIMARY' : 'TOK_INK', this.scheme))
+            .backgroundColor(readerAppColor(this.scheme === 'night' ? 'TOK_READ_PRIMARY' : 'TOK_SURFACE_FIELD', this.scheme))
+            .accessibilitySelected(this.scheme === 'night')
+            .onClick((): void => {
+              void ReaderThemeHost.selectManga('night', (): boolean => this.current()).catch((): void => { /* Theme selection best effort */ });
+              void this.settingsGateway?.updateMangaPreferences({ mangaBackground: 'ink' }).catch((): void => { /* Persist ink background */ });
+            });
+        }.width('100%');
+      }.width('100%');
+
+      Row({ space: 10 }) {
+        Text('常驻左下角页码').fontSize(14).lineHeight('19fp').fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_INK', this.scheme)).layoutWeight(1);
+        ReaderToggle({
+          value: this.showPageNumbers,
+          accessibilityLabel: '常驻左下角页码',
+          inputIdentity: 'reader-manga-page-numbers',
+          onToggle: (enabled: boolean): void => {
+            if (!this.canAct()) return;
+            this.showPageNumbers = enabled;
+            void this.settingsGateway?.updateMangaPreferences({ mangaPageNumbers: enabled }).catch((): void => { /* Persist page badge toggle */ });
+          },
+        });
+      }
+        .width('100%').height(48).padding({ left: 14, right: 12 }).borderRadius(14)
+        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
+
+      Button('恢复默认设置')
+        .width('100%').height(42).borderRadius(21)
+        .fontSize(13.5).fontWeight(FontWeight.Medium)
+        .fontColor(readerAppColor('TOK_INK', this.scheme))
+        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+        .onClick((): void => {
+          this.horizontal = false;
+          this.fitMode = 'source';
+          this.fit = false;
+          this.showPageNumbers = true;
+          void this.settingsGateway?.updateMangaPreferences({
+            mangaDirection: 'vertical',
+            mangaFit: 'source',
+            mangaPageNumbers: true,
+          }).catch((): void => { /* Reset manga prefs best-effort */ });
+        });
+    }.width('100%').padding({ left: 16, right: 16, bottom: 20 });
   }
 
   @Builder private topBarBack() {
-    Button({ type: ButtonType.Normal }) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
       Image(this.scheme === 'night' ? $r('app.media.book_detail_back_theme_night') : $r('app.media.book_detail_back'))
-        .width(24).height(24).accessibilityLevel('no');
+        .width(22).height(22).objectFit(ImageFit.Contain)
+        .attributeModifier(readerSvgTint(this.ink()))
+        .accessibilityLevel('no');
     }.width(36).height(44).padding(0).backgroundColor(Color.Transparent)
       .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 18, 18, this.canAct()))
       .accessibilityText('退出阅读，返回上一页').onClick((): void => { void this.exit(); });
   }
 
   @Builder private topBarActions() {
-    Row({ space: 2 }) {
-      Button({ type: ButtonType.Normal }) {
-        Row({ space: 3 }) {
+    Row({ space: 4 }) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row({ space: 4 }) {
           Image(this.scheme === 'night' ? $r('app.media.rc_switch_horizontal_theme_night') : $r('app.media.rc_switch_horizontal'))
-            .width(14).height(14).accessibilityLevel('no');
+            .width(13).height(13).objectFit(ImageFit.Contain)
+            .attributeModifier(readerSvgTint(this.ink()))
+            .accessibilityLevel('no');
           Text('换源').fontFamily(TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily)
             .fontWeight(TYPE_READER_CONTROL_SOURCE_ACTION.fontWeight).fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp)
             .lineHeight(`${TYPE_READER_CONTROL_SOURCE_ACTION.lineHeightFp}fp`).fontColor(this.ink());
-        }
-      }.constraintSize({ minWidth: 48 }).height(44).padding(0).backgroundColor(Color.Transparent)
+        }.alignItems(VerticalAlign.Center);
+      }.constraintSize({ minWidth: 48 }).height(32).padding({ left: 8, right: 10 }).borderRadius(16)
+        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+        .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.canAct()))
         .id(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source')).accessibilityText('换源')
         .onClick((): void => { void this.act((): void => this.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'manga-source'))); });
-      Button({ type: ButtonType.Normal }) {
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
         Image(this.scheme === 'night' ? $r('app.media.rc_dots_theme_night') : $r('app.media.rc_dots'))
-          .width(20).height(20).accessibilityLevel('no');
-      }.width(36).height(44).padding(0).backgroundColor(Color.Transparent)
-        .responseRegion({ x: 0, y: 0, width: 44, height: 44 })
-        .accessibilityText('更多').onClick((): void => { if (this.canAct()) this.more = !this.more; });
-    }
+          .width(18).height(18).objectFit(ImageFit.Contain)
+          .attributeModifier(readerSvgTint(this.more ? readerAppColor('TOK_READ_PRIMARY', this.scheme) : this.ink()))
+          .accessibilityLevel('no');
+      }.width(32).height(32).padding(0).borderRadius(16)
+        .backgroundColor(this.more ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme) : Color.Transparent)
+        .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16, this.canAct()))
+        .accessibilityText('更多').accessibilitySelected(this.more)
+        .onClick((): void => { if (this.canAct()) this.more = !this.more; });
+    }.alignItems(VerticalAlign.Center);
   }
 
   @Builder private downloadPopup() {
@@ -743,34 +1122,128 @@ export struct MangaReadingSurface {
     });
   }
 
-  @Builder private catalog() {
+  @Builder private catalogBody() {
     Column({ space: 8 }) {
-      Row({ space: 6 }) {
-        Button('关闭').onClick((): void => this.toggleDirectory());
-        Search({ value: this.query, placeholder: '搜索章节' }).layoutWeight(1).onChange((value: string): void => { this.query = value; });
-      }.width('100%');
-      Flex({
-        wrap: FlexWrap.Wrap,
-        alignItems: ItemAlign.Center,
-        space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
-      }) {
-        Button(this.ascending ? '正序' : '倒序').onClick((): void => { this.ascending = !this.ascending; });
-        Button('当前章').onClick((): void => { this.query = ''; this.locate++; });
-        if (this.downloadEnabled) this.downloadPopup();
-      }.width('100%');
-      ReaderDirectoryNavigationSurface({ sourceId: this.sourceId, bookId: this.bookId, mangaDisplay: true,
-        compactSheet: true, mangaQuickDisplay: true, inputCurrent: (): boolean => this.canAct() && this.directory,
-        chapterEntries: this.directoryProjection, query: this.query, ascending: this.ascending,
+      Row({ space: 8 }) {
+        ReaderSearchField({
+          variant: 'readerDirectory',
+          mode: 'live',
+          compactSheet: true,
+          readingPalette: false,
+          text: this.query,
+          placeholder: '搜索话名或序号…',
+          clearable: true,
+          submitEnabled: this.canAct() && this.directory,
+          onTextChange: (value: string): void => { this.query = value; },
+          onSubmit: (): void => {},
+        }).layoutWeight(1);
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Row({ space: 4 }) {
+            Image($r(`app.media.${this.scheme === 'night' ? 'reader_chevron_down_theme_night' : 'reader_chevron_down'}`))
+              .width(12).height(12).rotate({ angle: this.ascending ? 0 : 180 }).accessibilityLevel('no');
+            Text(this.ascending ? '正序' : '倒序')
+              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
+              .fontSize(12).lineHeight('16fp')
+              .fontColor(readerAppColor(this.ascending ? 'TOK_INK' : 'TOK_PRIMARY_DARK', this.scheme));
+          }.alignItems(VerticalAlign.Center);
+        }
+          .height(36).padding({ left: 12, right: 12 }).borderRadius(18)
+          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+          .border({ width: TOK_BORDER_W, color: readerAppColor(this.ascending ? 'TOK_LINE' : 'TOK_PRIMARY_BORDER', this.scheme) })
+          .attributeModifier(new ReaderPressFeedback(readerAppColor(this.ascending ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme),
+            this.scheme, 18, 18, this.canAct()))
+          .accessibilityText(this.ascending ? '正序排列' : '倒序排列')
+          .accessibilitySelected(!this.ascending)
+          .onClick((): void => { this.ascending = !this.ascending; });
+        if (this.downloadEnabled) {
+          Button({ type: ButtonType.Circle, stateEffect: false }) {
+            Image($r(`app.media.${this.scheme === 'night' ? 'reader_action_download_theme_night' : 'reader_action_download'}`))
+              .width(16).height(16).objectFit(ImageFit.Contain)
+              .attributeModifier(readerSvgTint(readerAppColor('TOK_INK', this.scheme)))
+              .accessibilityLevel('no');
+          }
+            .width(36).height(36).padding(0).borderRadius(18)
+            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 18, 18, this.canAct()))
+            .accessibilityText('下载管理')
+            .onClick((): void => { void this.loadDownloads(); });
+        }
+      }.width('100%').padding({ bottom: 6 }).border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) });
+
+      ReaderDirectoryNavigationSurface({
+        sourceId: this.sourceId,
+        bookId: this.bookId,
+        mangaDisplay: true,
+        compactSheet: true,
+        mangaQuickDisplay: true,
+        inputCurrent: (): boolean => this.canAct() && this.directory,
+        chapterEntries: this.directoryProjection,
+        query: this.query,
+        ascending: this.ascending,
         currentChapterIndex: this.revision >= 0 ? (this.controller?.chapter?.chapterIndex ?? this.directoryCurrentChapterIndex) : this.directoryCurrentChapterIndex,
-        locateCurrentRevision: this.locate, openRevision: this.revision >= 0 ? this.committedChapter : this.committedChapter,
-        chapterDownloadEnabled: this.downloadEnabled, chapterDownloadActionsEnabled: this.downloadEnabled,
+        locateCurrentRevision: this.locate,
+        openRevision: this.revision >= 0 ? this.committedChapter : this.committedChapter,
+        chapterDownloadEnabled: this.downloadEnabled,
+        chapterDownloadActionsEnabled: this.downloadEnabled,
         onDownloadChapter: (index: number): void => { void this.loadDownloads(index); },
         onSelectTarget: (index: number, _offset: number, _scope?: RemoteReadingPositionScope, proof?: ReaderDirectoryTargetProof): void => {
           void this.act((): void => { this.toggleDirectory(); this.onSelectDirectoryTarget(index, proof); });
         },
-      }).layoutWeight(1);
-    }.padding({ top: this.insets(this.metrics).top, bottom: this.insets(this.metrics).bottom, left: 8, right: 8 })
-      .width('100%').height('100%').backgroundColor(this.paper());
+      }).layoutWeight(1).width('100%');
+
+      Row({ space: 6 }) {
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Row({ space: 6 }) {
+            Image($r(`app.media.${this.scheme === 'night' ? 'reader_directory_list_active_theme_night' : 'reader_directory_list_active'}`))
+              .width(14).height(14).objectFit(ImageFit.Contain)
+              .attributeModifier(readerSvgTint(readerAppColor('TOK_PRIMARY_DARK', this.scheme)))
+              .accessibilityLevel('no');
+            Text(`当前话：${this.chapterTitle || '定位当前章节'}`)
+              .layoutWeight(1).fontSize(12.5).lineHeight('16fp').fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }.width('100%').padding({ left: 10, right: 10 }).alignItems(VerticalAlign.Center);
+        }
+          .layoutWeight(1).height(38).padding(0).borderRadius(19)
+          .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 19, 19, this.canAct()))
+          .onClick((): void => { this.query = ''; this.locate++; });
+      }
+        .width('100%').padding(5).borderRadius(24)
+        .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+        .shadow(readerSurfaceElevation('floating', this.scheme));
+    }.width('100%').height('100%').padding({ left: 14, right: 14, bottom: 10 });
+  }
+
+  @Builder private catalogHeader() {
+    ReaderBoundedSurfaceHeader({
+      specId: 'bookshelf-book-action',
+      scheme: this.scheme === 'night' ? 'night' : 'day',
+      title: '章节目录',
+      showCloseButton: true,
+      onClose: (): void => this.toggleDirectory(),
+    });
+  }
+
+  @Builder private catalog() {
+    if (this.viewportWidth >= 600) {
+      Stack({ alignContent: Alignment.End }) {
+        Stack().width('100%').height('100%').attributeModifier(new ReaderModalScrimModifier(defaultNavigationPreferences(),
+          this.scheme, readerAppColor(resolveSheetSpec('bookshelf-book-action').hostMaskRole, this.scheme), false))
+          .onClick((): void => this.toggleDirectory());
+        Column() {
+          this.catalogHeader();
+          Column() { this.catalogBody(); }.layoutWeight(1).width('100%');
+        }
+          .width(336).height('100%').borderRadius({ topLeft: 22, bottomLeft: 22 })
+          .backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
+          .border({ width: { left: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
+          .padding({ top: this.insets(this.metrics).top, bottom: this.insets(this.metrics).bottom })
+          .onTouch((event: TouchEvent): void => event.stopPropagation());
+      }.width('100%').height('100%');
+    }
   }
 
   build() {
@@ -790,21 +1263,112 @@ export struct MangaReadingSurface {
           },
         });
       }
+
       if (this.controls || this.error.length > 0) this.tools();
-      if (this.recoveryRequired) {
-        ReaderPageState({ message: '章节内容已更新，请确认当前位置后继续', actionLabel: '确认位置', actionEnabled: !this.busy,
-          onAction: (): void => { void this.act(async (): Promise<void> => {
-            if (this.controller?.replacementRecoveryRequired === true) {
-              await this.controller.confirmReplacement();
-              this.recoveryRequired = this.controller.recoveryRequired;
-              this.resetViewport(this.ordinal(this.revision));
-            } else {
-              await this.controller?.selectPage(this.ordinal(this.revision));
-              this.recoveryRequired = this.controller?.recoveryRequired === true;
-            }
-          }, false); } });
+
+      if ((this.controls || this.error.length > 0) && !this.directory) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          this.bottomDock();
+        }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent);
+      } else if (this.showPageNumbers && !this.controls && !this.directory && this.count(this.revision) > 0) {
+        Stack({ alignContent: Alignment.BottomStart }) {
+          this.pageBadge();
+        }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent);
       }
+
+      if (this.boundaryPullRatio > 0 && !this.directory) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          this.boundaryFeedbackBar();
+        }.width('100%').height('100%').hitTestBehavior(HitTestMode.None);
+      }
+
+      if (this.refreshingChapter) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          Row({ space: 6 }) {
+            Text('正在更新本章').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_READ_INK', this.scheme));
+          }
+            .padding({ left: 14, right: 14, top: 8, bottom: 8 }).borderRadius(18)
+            .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .margin({ bottom: Math.max(84, this.insets(this.metrics).bottom + 76) });
+        }.width('100%').height('100%').hitTestBehavior(HitTestMode.None);
+      }
+
+      if (this.recoveryRequired) {
+        Stack({ alignContent: Alignment.Top }) {
+          Row({ space: 10 }) {
+            Text('章节内容已更新，请确认当前位置后继续').layoutWeight(1)
+              .fontSize(13).lineHeight('18fp').fontColor(readerAppColor('TOK_INK', this.scheme))
+              .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+            Button('确认位置').height(34).padding({ left: 12, right: 12 }).borderRadius(17)
+              .fontSize(12.5).fontWeight(FontWeight.Medium)
+              .fontColor(readerAppColor('TOK_ON_PRIMARY', this.scheme))
+              .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+              .enabled(!this.busy)
+              .onClick((): void => { void this.act(async (): Promise<void> => {
+                if (this.controller?.replacementRecoveryRequired === true) {
+                  await this.controller.confirmReplacement();
+                  this.recoveryRequired = this.controller.recoveryRequired;
+                  this.resetViewport(this.ordinal(this.revision));
+                } else {
+                  await this.controller?.selectPage(this.ordinal(this.revision));
+                  this.recoveryRequired = this.controller?.recoveryRequired === true;
+                }
+              }, false); });
+          }
+            .width('100%').padding(12).borderRadius(14)
+            .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .shadow(readerSurfaceElevation('floating', this.scheme))
+            .margin({ top: this.insets(this.metrics).top + 56, left: 12, right: 12 });
+        }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent);
+      }
+
       if (this.directory) this.catalog();
+
+      if (this.downloadEnabled && this.downloads) this.downloadPopup();
+
+      ReaderBottomSheet({
+        visible: this.directory && this.viewportWidth < 600,
+        specId: 'bookshelf-book-action',
+        scheme: this.scheme,
+        reduceMotion: this.reduceMotion,
+        nativeId: 'reader-manga-directory-sheet',
+        maxSurfaceHeight: Math.max(360, Math.round(this.viewportHeight * 0.78)),
+        fillSurfaceHeight: true,
+        hasHeader: true,
+        scrollable: false,
+        header: (): void => { this.catalogHeader(); },
+        content: (): void => { this.catalogBody(); },
+        onRequestClose: (): void => { this.directory = false; this.syncWindow(); },
+      });
+
+      ReaderBottomSheet({
+        visible: this.modeSheet,
+        specId: 'bookshelf-book-action',
+        scheme: this.scheme,
+        reduceMotion: this.reduceMotion,
+        nativeId: 'reader-manga-mode-sheet',
+        hasHeader: true,
+        scrollable: false,
+        header: (): void => { this.modeSheetHeader(); },
+        content: (): void => { this.modeSheetBody(); },
+        onRequestClose: (): void => { this.modeSheet = false; this.syncWindow(); },
+      });
+
+      ReaderBottomSheet({
+        visible: this.settingsSheet,
+        specId: 'bookshelf-book-action',
+        scheme: this.scheme,
+        reduceMotion: this.reduceMotion,
+        nativeId: 'reader-manga-settings-sheet',
+        hasHeader: true,
+        scrollable: false,
+        header: (): void => { this.settingsSheetHeader(); },
+        content: (): void => { this.settingsSheetBody(); },
+        onRequestClose: (): void => { this.settingsSheet = false; this.syncWindow(); },
+      });
     }.width('100%').height('100%').backgroundColor(this.paper())
       .onAreaChange((_old: Area, area: Area): void => {
         this.viewportWidth = Math.max(1, readerPageAreaLength(area.width));

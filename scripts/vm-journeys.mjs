@@ -447,7 +447,29 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       }
       return { op: 'swipe', fromX: x - dx * horizontal, fromY, toX: x + dx * horizontal, toY, velocity: 500 };
     }),
+    coldRestart: async (description, outcome, applyProfile = false) => {
+      await launchFreshFixture(applyProfile);
+      await checkpoint(description, outcome);
+    },
   };
+
+  async function launchFreshFixture(applyProfile = true) {
+    processId = undefined;
+    root = undefined;
+    sample = undefined;
+    const prior = await probe.command({ op: fixture.log });
+    const oldEntries = new Set(records(prior.stdout, fixture.marker).map(entry => entry.line));
+    await probe.command({ op: 'force-stop', explicitPermit: true });
+    await probe.command({ op: fixture.start });
+    const setupDeadline = performance.now() + 30000;
+    while (processId === undefined && performance.now() < setupDeadline) {
+      const log = await probe.command({ op: fixture.log });
+      processId = records(log.stdout, fixture.marker).filter(entry => !oldEntries.has(entry.line)).at(-1)?.pid;
+      if (processId === undefined) await delay(350);
+    }
+    demand(processId !== undefined, 'No fresh isolated public fixture startup receipt');
+    if (applyProfile) await applyVmJourneyProfile(ui);
+  }
 
   try {
     await probe.ready();
@@ -460,19 +482,8 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       await delay(1000);
       assertVmLockDismissed((await probe.command({ op: 'uiContractFocusWindow' })).stdout);
     } else assertUnlockedFocus(focus, 'before-launch');
-    const prior = await probe.command({ op: fixture.log });
-    const oldEntries = new Set(records(prior.stdout, fixture.marker).map(entry => entry.line));
-    await probe.command({ op: 'force-stop', explicitPermit: true });
-    await probe.command({ op: fixture.start });
-    const setupDeadline = performance.now() + 30000;
-    while (processId === undefined && performance.now() < setupDeadline) {
-      const log = await probe.command({ op: fixture.log });
-      processId = records(log.stdout, fixture.marker).filter(entry => !oldEntries.has(entry.line)).at(-1)?.pid;
-      if (processId === undefined) await delay(350);
-    }
-    demand(processId !== undefined, 'No fresh isolated public fixture startup receipt');
+    await launchFreshFixture(true);
     canCapture = true;
-    await applyVmJourneyProfile(ui);
     await run(ui);
     assertInstalled(await probe.command({ op: 'uiContractInstalledIdentity' }), candidate);
     receipt.status = receipt.blockers?.length ? 'BLOCKED' : 'PASS';

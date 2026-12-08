@@ -202,6 +202,22 @@ test('page targets use a matching measured prefix first and require an exact phy
   assert.equal(physical.adjacentTarget('next', adjacentEvidence(window, 20, 5, 10, 9))?.chapterIndex, 30);
 });
 
+test('adjacentTarget returns undefined instead of throwing when previousChapterKey has a stale layoutSignature', () => {
+  const physical = new ReaderPhysicalPaginationOwner<never>();
+  const window = chapterWindow([10, 20], 20);
+  physical.index.recordChapter({ key: key(20), contentScalarLength: 10, pageStartScalars: [0, 5] });
+  const staleEvidence: ReaderAdjacentPageEvidence = {
+    window,
+    chapterIndex: 20,
+    startScalar: 0,
+    endScalar: 5,
+    currentKey: () => key(20),
+    chapterKey: (chapterIndex: number) => ({ ...key(chapterIndex), layoutSignature: 'stale-layout' }),
+    lastVisibleScalar: () => 9,
+  };
+  assert.equal(physical.adjacentTarget('previous', staleEvidence), undefined);
+});
+
 test('book-edge decisions distinguish exact admitted pages, unmeasured prefixes and the next chapter', () => {
   const physical = new ReaderPhysicalPaginationOwner<never>();
   const window = chapterWindow([10, 20], 10);

@@ -1,5 +1,8 @@
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
   createDefaultReaderSettingsSnapshot, isReaderPageTurnStyleAvailable, isReaderScreenDirectionAvailable,
   isReaderScreenTimeoutAvailable, isReaderSettingsToggleAvailable, readerPageTurnStyle,
@@ -39,12 +42,20 @@ struct ReaderSettingsChoiceButton {
   onChoose: () => void = (): void => {};
 
   build() {
-    Button(this.label)
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Text(this.label)
+        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+        .fontSize(12.5).lineHeight('17fp')
+        .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+        .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
       .id(this.buttonId)
-      .fontSize(13).fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
-      .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
-      .padding({ left: 8, right: 8 }).constraintSize({ minHeight: 36 })
-      .borderRadius(8).backgroundColor(this.selected ? readerAppColor('TOK_READ_ELEVATED', this.scheme) : Color.Transparent)
+      .padding({ left: 10, right: 10 }).height(34).margin({ right: 6, bottom: 6 })
+      .borderRadius(10)
+      .border({ width: TOK_BORDER_W, color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
+      .backgroundColor(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.scheme))
+      .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
       .focusable(true).accessibilitySelected(this.selected).enabled(this.actionEnabled && this.available)
       .opacity(this.available ? 1 : .45)
       .onClick((): void => { if (this.actionEnabled && this.available) this.onChoose(); })
@@ -54,6 +65,7 @@ struct ReaderSettingsChoiceButton {
 @Component
 export struct ReaderControlSettingsContent {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @Prop moreSheetMode: boolean = false;
   @Prop availableHeight: number = 190;
   @Prop interactionEnabled: boolean = true;
   @Prop snapshot: ReaderSettingsSnapshot = createDefaultReaderSettingsSnapshot();
@@ -62,6 +74,7 @@ export struct ReaderControlSettingsContent {
   @Prop pageTurnSimulationAvailable: boolean = true;
   @Prop justifyText: boolean = true;
   inputCurrent?: () => boolean;
+  onOpenMore: () => void = (): void => {};
   onScreenDirectionChange: (direction: ReaderScreenDirection) => void = (_direction: ReaderScreenDirection): void => {};
   onPageTurnStyleChange: (style: ReaderPageTurnStyle) => void = (_style: ReaderPageTurnStyle): void => {};
   onScreenTimeoutChange: (timeout: ReaderScreenTimeout) => void = (_timeout: ReaderScreenTimeout): void => {};
@@ -74,14 +87,17 @@ export struct ReaderControlSettingsContent {
 
   @Builder
   private Label(label: string) {
-    Text(label).fontSize(14).fontWeight(FontWeight.Medium)
+    Text(label)
+      .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+      .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
       .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).width('100%')
   }
 
   @Builder
   private Switch(option: SettingsSwitch) {
     Row({ space: 8 }) {
-      Text(option.label).fontSize(14).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).layoutWeight(1)
+      Text(option.label).fontSize(13.5).lineHeight('18fp')
+        .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).layoutWeight(1)
       ReaderToggle({
         value: option.key === 'justifyText' ? this.justifyText : this.snapshot[option.key],
         accessibilityLabel: option.label,
@@ -99,65 +115,108 @@ export struct ReaderControlSettingsContent {
   build() {
     Scroll() {
       Column({ space: 8 }) {
-        this.Label('屏幕方向')
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(DIRECTIONS, (direction: ReaderScreenDirection): void => {
-            ReaderSettingsChoiceButton({
-              scheme: this.appThemeScheme,
-              label: readerControlSettingsOptionLabel('direction', direction),
-              selected: this.snapshot.screenDirection === direction,
-              available: isReaderScreenDirectionAvailable(direction),
-              actionEnabled: this.actionable(),
-              onChoose: (): void => this.onScreenDirectionChange(direction),
-            })
-          }, (direction: ReaderScreenDirection): string => direction)
-        }
-        this.Label('翻页方式')
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
-            ReaderSettingsChoiceButton({
-              scheme: this.appThemeScheme,
-              label: readerControlSettingsOptionLabel('pageTurn', style),
-              selected: readerPageTurnStyle(this.snapshot) === style,
-              available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
-              actionEnabled: this.actionable(),
-              buttonId: 'reader-control-settings-pageTurn-' + style,
-              onChoose: (): void => this.onPageTurnStyleChange(style),
-            })
-          }, (style: ReaderPageTurnStyle): string => style)
-        }
-        this.Label('息屏时间')
-        Flex({ wrap: FlexWrap.Wrap }) {
-          ForEach(TIMEOUTS, (timeout: ReaderScreenTimeout): void => {
-            ReaderSettingsChoiceButton({
-              scheme: this.appThemeScheme,
-              label: readerControlSettingsOptionLabel('timeout', timeout),
-              selected: this.snapshot.screenTimeout === timeout,
-              available: isReaderScreenTimeoutAvailable(timeout),
-              actionEnabled: this.actionable(),
-              onChoose: (): void => this.onScreenTimeoutChange(timeout),
-            })
-          }, (timeout: ReaderScreenTimeout): string => timeout)
-        }
-        if (this.widePageLayoutAvailable) {
-          this.Label('宽屏布局')
+        Column({ space: 8 }) {
           Row({ space: 8 }) {
-            ReaderSettingsChoiceButton({
-              scheme: this.appThemeScheme, label: '双页', selected: this.widePageLayout === 'spread',
-              available: true, actionEnabled: this.actionable(),
-              onChoose: (): void => this.onWidePageLayoutChange('spread'),
-            })
-            ReaderSettingsChoiceButton({
-              scheme: this.appThemeScheme, label: '单页', selected: this.widePageLayout === 'single',
-              available: true, actionEnabled: this.actionable(),
-              onChoose: (): void => this.onWidePageLayoutChange('single'),
-            })
-          }.width('100%')
+            Text('翻页方式').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+              .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
+              .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme)).layoutWeight(1)
+            if (!this.moreSheetMode) {
+              Button({ type: ButtonType.Normal, stateEffect: false }) {
+                Row({ space: 2 }) {
+                  Text('更多设置').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
+                    .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
+                  Image($r(`app.media.${this.appThemeScheme === 'night' ? 'reader_chevron_right_theme_night' : 'reader_chevron_right'}`))
+                    .width(12).height(12).attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme)))
+                    .accessibilityLevel('no');
+                }.alignItems(VerticalAlign.Center);
+              }
+                .id('reader-control-settings-more')
+                .height(28).padding({ left: 10, right: 8 }).borderRadius(14)
+                .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appThemeScheme))
+                .responseRegion({ x: 0, y: -8, width: '100%', height: 44 })
+                .enabled(this.actionable())
+                .accessibilityText('更多阅读设置')
+                .onClick((): void => { if (this.actionable()) this.onOpenMore(); });
+            }
+          }.width('100%').alignItems(VerticalAlign.Center);
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
+              ReaderSettingsChoiceButton({
+                scheme: this.appThemeScheme,
+                label: readerControlSettingsOptionLabel('pageTurn', style),
+                selected: readerPageTurnStyle(this.snapshot) === style,
+                available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
+                actionEnabled: this.actionable(),
+                buttonId: 'reader-control-settings-pageTurn-' + style,
+                onChoose: (): void => this.onPageTurnStyleChange(style),
+              })
+            }, (style: ReaderPageTurnStyle): string => style)
+          }
         }
-        ForEach(SWITCHES, (option: SettingsSwitch): void => {
-          this.Switch(option)
-        }, (option: SettingsSwitch): string => option.key)
-      }.width('100%').padding({ left: 12, right: 12, top: 4, bottom: 12 })
-    }.id('reader-control-module-settings').width('100%').height(this.availableHeight).scrollBar(BarState.Auto)
+          .width('100%').padding(12).borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+
+        Column({ space: 8 }) {
+          this.Label('屏幕方向')
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(DIRECTIONS, (direction: ReaderScreenDirection): void => {
+              ReaderSettingsChoiceButton({
+                scheme: this.appThemeScheme,
+                label: readerControlSettingsOptionLabel('direction', direction),
+                selected: this.snapshot.screenDirection === direction,
+                available: isReaderScreenDirectionAvailable(direction),
+                actionEnabled: this.actionable(),
+                onChoose: (): void => this.onScreenDirectionChange(direction),
+              })
+            }, (direction: ReaderScreenDirection): string => direction)
+          }
+          this.Label('息屏时间')
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(TIMEOUTS, (timeout: ReaderScreenTimeout): void => {
+              ReaderSettingsChoiceButton({
+                scheme: this.appThemeScheme,
+                label: readerControlSettingsOptionLabel('timeout', timeout),
+                selected: this.snapshot.screenTimeout === timeout,
+                available: isReaderScreenTimeoutAvailable(timeout),
+                actionEnabled: this.actionable(),
+                onChoose: (): void => this.onScreenTimeoutChange(timeout),
+              })
+            }, (timeout: ReaderScreenTimeout): string => timeout)
+          }
+          if (this.widePageLayoutAvailable) {
+            this.Label('宽屏布局')
+            Row({ space: 8 }) {
+              ReaderSettingsChoiceButton({
+                scheme: this.appThemeScheme, label: '双页', selected: this.widePageLayout === 'spread',
+                available: true, actionEnabled: this.actionable(),
+                onChoose: (): void => this.onWidePageLayoutChange('spread'),
+              })
+              ReaderSettingsChoiceButton({
+                scheme: this.appThemeScheme, label: '单页', selected: this.widePageLayout === 'single',
+                available: true, actionEnabled: this.actionable(),
+                onChoose: (): void => this.onWidePageLayoutChange('single'),
+              })
+            }.width('100%')
+          }
+        }
+          .width('100%').padding(12).borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+
+        Column({ space: 2 }) {
+          ForEach(SWITCHES, (option: SettingsSwitch): void => {
+            this.Switch(option)
+          }, (option: SettingsSwitch): string => option.key)
+        }
+          .width('100%').padding(12).borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+      }.width('100%').padding({ left: 8, right: 8, top: 4, bottom: 12 })
+    }.id(this.moreSheetMode ? 'reader-control-module-settings-details' : 'reader-control-module-settings')
+      .width('100%')
+      .height(this.moreSheetMode ? undefined : this.availableHeight)
+      .constraintSize(this.moreSheetMode ? { maxHeight: Math.max(240, this.availableHeight) } : undefined)
+      .scrollBar(BarState.Auto)
   }
 }

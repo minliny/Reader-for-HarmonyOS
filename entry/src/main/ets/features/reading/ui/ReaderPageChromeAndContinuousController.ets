@@ -599,6 +599,11 @@ export class ReaderPageChromeAndContinuousController {
   }
 
   onContinuousScrollStopped(): void {
+    void this.sampleAndCommitContinuous().catch((error: Error): void => hilog.warn(0x5244, 'Reader',
+      'Continuous scroll progress warning: %{public}s', errorMessageOf(error)));
+  }
+
+  sampleAndCommitContinuous(): Promise<void> {
     this.continuousUserInteractionActive = false;
     this.continuousBoundaryTurnPending = false;
     const session = this.ctx.controllers.chapterSession;
@@ -607,11 +612,12 @@ export class ReaderPageChromeAndContinuousController {
     const lifecycle = session.lifecycleGeneration();
     const selection = this.ctx.route.chapterSelectionToken();
     const direction = this.ctx.controllers.pageTurn.inFlightDirection();
+    this.continuousProgrammaticScroll?.();
     const active = (): boolean => session.mounted() && session.ready() &&
       lifecycle === session.lifecycleGeneration() && this.ctx.route.isReaderIdentityCurrent() &&
       this.continuousActive() && this.continuousChapter === pagination.currentChapterMaybe() &&
       this.continuousSelection === selection;
-    void this.ctx.shared.exitProgress.commitContinuous({
+    return this.ctx.shared.exitProgress.commitContinuous({
       active,
       identity: () => ({ sourceId: this.ctx.route.sourceId(), bookId: this.ctx.route.bookId() }),
       capture: () => {
@@ -647,8 +653,9 @@ export class ReaderPageChromeAndContinuousController {
         }
         this.ctx.controllers.pageTurn.drain();
       },
-      failed: (error: Error): void => hilog.warn(0x5244, 'Reader',
-        'Continuous scroll progress warning: %{public}s', errorMessageOf(error)),
+      failed: (error: Error): void => {
+        throw error;
+      },
     });
   }
 
@@ -709,9 +716,7 @@ export class ReaderPageChromeAndContinuousController {
 
   onContinuousManualInteraction(): void {
     this.continuousUserInteractionActive = true;
-    this.ctx.controllers.playbackAndControl.invalidateSpeechFollow();
-    this.ctx.controllers.playbackAndControl.observePrefetchActivity(true, true);
-    this.ctx.controllers.viewportAndPrefs.rearmScreenAwake();
+    this.ctx.controllers.playbackAndControl.manualInteraction();
   }
 
   followContinuousScalar(scalar: number): boolean {

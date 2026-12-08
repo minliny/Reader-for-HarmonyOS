@@ -221,6 +221,7 @@ export function readerNativeScrolledHeaderDivider(scheme: string): string {
 }
 
 export const READER_GLASS_BLUR_VP = 28;
+export const READER_HEAVY_GLASS_BLUR_VP = 32;
 
 export function readerFrostedBarMaterial(scheme: string): BackgroundEffectOptions {
   if (scheme === 'night') {
@@ -282,6 +283,14 @@ export function readerFrostedSheetMaterial(scheme: string): BackgroundEffectOpti
 
 export function readerFrostedSheetBorder(scheme: string): string {
   return scheme === 'night' ? '#24FFFFFF' : '#1A1E2421';
+}
+
+export function readerFrostedTopBarBorder(scheme: string): string {
+  return scheme === 'night' ? '#30FFFFFF' : '#E6FFFFFF';
+}
+
+export function readerFrostedTopBarOutline(scheme: string): string {
+  return scheme === 'night' ? '#24FFFFFF' : '#161E2421';
 }
 
 export type ReaderFrostedInnerSurfaceKind = 'card' | 'elevated' | 'emphasis' | 'soft' | 'navBar' | 'navPill' | 'navPillBorder' | 'sheetGroup' | 'contentSheet';
@@ -390,6 +399,9 @@ export function resolveDrawerSpec(id: DrawerSpecId): DrawerSurfaceSpec { return 
  * here, not re-derived by callers.
  */
 export type DialogSpecId =
+  'source-group-editor' |
+  'source-batch-confirm' |
+  'source-subscription-transfer' |
   'rules-subscription-preview' |
   'book-removal' |
   'json-import' |
@@ -520,6 +532,9 @@ function createSourceDialogSpec(): DialogSurfaceSpec {
 
 // Confirmation and form owners retain focus, keyboard bounds and admission.
 const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
+  'source-group-editor': createSourceDialogSpec(),
+  'source-batch-confirm': createSourceDialogSpec(),
+  'source-subscription-transfer': createSourceDialogSpec(),
   'rules-subscription-preview': createSourceDialogSpec(),
   'download-confirmation': new DialogSurfaceSpec({
     maxWidth: 306, edgeGap: 24, widthPercent: 0, frameMode: 'cap', usesKeyboardSafeArea: false,
@@ -549,7 +564,7 @@ const DIALOG_SPECS: Record<DialogSpecId, DialogSurfaceSpec> = {
     headerLineHeight: 26, headerGap: 12, bodyActionsGap: 12, bodyActionsOwnMargin: 0,
     actionsLayout: 'row', actionHeight: 44, actionBorderRadius: DIALOG_ACTION_RADIUS, actionUsesPressFeedback: true,
     actionExtendsTouchRegion: false,
-    actionPrimarySurfaceRole: 'TOK_PRIMARY_SOFT', actionPrimaryLabelRole: 'TOK_PRIMARY_TEXT',
+    actionPrimarySurfaceRole: 'TOK_PRIMARY_DARK', actionPrimaryLabelRole: 'TOK_ON_PRIMARY',
   }),
   'shelf-group': new DialogSurfaceSpec({
     maxWidth: 332, edgeGap: 16, widthPercent: 0, frameMode: 'card-inset', usesKeyboardSafeArea: true,
@@ -719,7 +734,7 @@ export function resolveActionSheetSpec(_id: ActionSheetSpecId): ActionSheetSurfa
  * consumer keeps labels, icons, enabled state and callbacks; this contract
  * owns frame geometry, touch rows and visual roles.
  */
-export type PopupSpecId = 'reader-more-menu' | 'source-v9-more-menu' | 'source-switch-window' | 'tts-config-manager' | 'tts-config-picker';
+export type PopupSpecId = 'reader-more-menu' | 'source-v9-more-menu' | 'source-switch-window' | 'tts-config-manager' | 'tts-config-picker' | 'settings-select-tablet';
 
 export interface PopupSurfaceSpecInit {
   height: number;
@@ -951,6 +966,24 @@ const POPUP_SPECS: Record<PopupSpecId, PopupSurfaceSpec> = {
     pointerStrokeRole: 'app.border.readerConfig',
     actionTextRole: 'TOK_TTS_INK', dividerRole: 'app.border.readerConfig',
     actionFontFamily: 'ReaderNotoSansSCUIRegular', actionFontSize: 0, actionLineHeight: 0,
+  }),
+  'settings-select-tablet': new PopupSurfaceSpec({
+    height: 0, width: 160, pointerWidth: 0, pointerHeight: 0,
+    actionHeight: 42, actionCount: 0,
+    trailingExtension: 0, anchorOverlap: 6,
+    borderWidth: 1, borderRadius: 10,
+    shadowRadius: 24, shadowOffsetY: 8,
+    actionPaddingLeft: 14, actionPaddingRight: 14,
+    actionIconSize: 14, dividerInset: 14, dividerHeight: 1,
+    pointerPoints: [],
+    surfaceBackgroundRole: 'app.surface.menuSolid',
+    surfaceBorderRole: 'app.border.menu',
+    surfaceShadowRole: 'app.shadow.selectPanel',
+    pointerFillRole: 'app.surface.menuSolid',
+    pointerStrokeRole: 'app.border.menu',
+    actionTextRole: 'app.text.heading',
+    dividerRole: 'app.border.control',
+    actionFontFamily: 'ReaderNotoSansSCUIRegular', actionFontSize: 13, actionLineHeight: 16,
   }),
 };
 

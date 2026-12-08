@@ -13,6 +13,7 @@ import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVi
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
+import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { SyncGateway } from '../application/SyncGateway';
 import type { SyncLibraryArchiveRow, SyncLibraryBackupConfiguration, SyncLibraryBackupResult,
   SyncLibraryBackupState } from '../application/SyncWebDavCodec';
@@ -326,8 +327,13 @@ export struct ReaderWebDavLibraryPanel {
   @Builder
   private sheetContent() {
     Column() {
-      ReaderFormRow({ label: this.sheet === 'archives' ? '恢复备份' : '自动备份',
-        onAction: (): void => { this.sheetVisible = false; }, secondaryText: '关闭' });
+      ReaderBoundedSurfaceHeader({
+        specId: 'bookshelf-book-action',
+        scheme: this.scheme === 'night' ? 'night' : 'day',
+        title: this.sheet === 'archives' ? '恢复备份' : '自动备份',
+        showCloseButton: true,
+        onClose: (): void => { this.sheetVisible = false; },
+      });
       Scroll() {
         Column() {
           if (this.sheet === 'archives') {
@@ -365,7 +371,7 @@ export struct ReaderWebDavLibraryPanel {
 
   @Builder
   private summary() {
-    ReaderFormRow({ label: '服务器配置', secondaryText: this.serverLabel(), disclosure: true,
+    ReaderFormRow({ label: '服务器配置', secondaryText: this.serverLabel(), showTopDivider: false, disclosure: true,
       actionEnabled: this.canAct(), onAction: (): void => this.edit() });
     if (this.stagingPending) {
       ReaderRecoveryNotice({ tag: '本机暂存待清理', actionLabel: '重试清理',
@@ -387,8 +393,10 @@ export struct ReaderWebDavLibraryPanel {
     ReaderFormRow({ label: '恢复备份', disclosure: true, actionEnabled: this.canAct(),
       onAction: (): void => this.openSheet('archives') });
     if (!this.readOnly) {
-      ReaderButton({ scheme: this.scheme, variant: 'primary', label: '立即备份', layout: 'full',
-        actionEnabled: this.canAct(), onAction: (): void => { void this.run('export'); } }).margin(TOK_SPACE_SM);
+      Column() {
+        ReaderButton({ scheme: this.scheme, variant: 'primary', visualSize: 'large', label: '立即备份', layout: 'full',
+          actionEnabled: this.canAct(), onAction: (): void => { void this.run('export'); } });
+      }.width('100%').padding(TOK_SPACE_SM);
     }
   }
 

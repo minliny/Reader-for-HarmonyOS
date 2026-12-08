@@ -67,7 +67,7 @@ export interface AppPrimaryRouteInput {
   readonly directory: ReaderDirectoryJourney;
   readonly bottomNavigationHeight: number;
   readonly tapBottomScrollTop: boolean;
-  readonly renderSearchResults: (input: AppPrimaryRouteInput) => void;
+  readonly renderSearchResults: () => void;
 }
 
 function resultsAttached(route: ReaderRoute, search: LibrarySearchPresentation, navigation: ReaderNavigation): boolean {
@@ -127,78 +127,78 @@ struct AppPrimarySearchResultsHost {
 }
 
 @Builder
-export function AppPrimarySearchResultsSlot(input: AppPrimaryRouteInput) {
-  if (resultsAttached(input.scope.route, input.presentations.search, input.navigationOwner)) {
-    ForEach([resultIdentity(input.presentations.search, input.scope.mounting)], (key: string): void => {
+export function AppPrimarySearchResultsSlot($$: AppPrimaryRouteInput) {
+  if (resultsAttached($$.scope.route, $$.presentations.search, $$.navigationOwner)) {
+    ForEach([resultIdentity($$.presentations.search, $$.scope.mounting)], (key: string): void => {
       AppPrimarySearchResultsHost({
-        presentation: input.presentations.search,
+        presentation: $$.presentations.search,
         keyId: key,
-        presented: input.scope.route === 'search' && input.scope.foreground && !input.scope.covered,
-        reduceMotion: input.scope.reduceMotion,
-        expandedLayout: input.scope.expanded,
-        owner: input.scope.owner,
-        mounting: input.scope.mounting,
-        host: input.presentations.search.host,
-        actions: input.actions,
-        navigationOwner: input.navigationOwner,
-        libraryJourney: input.libraryJourney,
-        acquisition: input.acquisition,
+        presented: $$.scope.route === 'search' && $$.scope.foreground && !$$.scope.covered,
+        reduceMotion: $$.scope.reduceMotion,
+        expandedLayout: $$.scope.expanded,
+        owner: $$.scope.owner,
+        mounting: $$.scope.mounting,
+        host: $$.presentations.search.host,
+        actions: $$.actions,
+        navigationOwner: $$.navigationOwner,
+        libraryJourney: $$.libraryJourney,
+        acquisition: $$.acquisition,
       });
     }, (key: string): string => key);
   }
 }
 
 @Builder
-function AppPrimarySearchHeader(input: AppPrimaryRouteInput) {
+function AppPrimarySearchHeader($$: AppPrimaryRouteInput) {
   ReaderLibrarySearchSurface({
-    presentation: input.presentations.search, mode: input.presentations.search.mode, identity: input.presentations.search.identity,
-    navigationGeneration: input.scope.navigation, mounting: input.scope.mounting,
+    presentation: $$.presentations.search, mode: $$.presentations.search.mode, identity: $$.presentations.search.identity,
+    navigationGeneration: $$.scope.navigation, mounting: $$.scope.mounting,
     // Search owns an opaque material. Keep the real List position so closing
     // search or returning from detail never flashes the idle tint at mid-list.
-    headerScrolled: (input.scope.route === 'bookshelf' || (input.scope.route === 'search' && input.presentations.search.mode === 'idle')) &&
-      input.presentations.read.snapshot.visualAdmitted && input.presentations.read.headerScrolled,
-    moreIdentity: input.presentations.search.shelfMoreIdentity(input.scope.navigation, input.scope.mounting),
-    animateOnAppear: input.presentations.search.animateOnAppear, expandedLayout: input.scope.expanded,
-    interactive: input.scope.foreground && !input.scope.covered,
-    headerTopSafeInset: input.headerTopSafeInset ?? -1,
-    continueCardRect: input.presentations.search.continueCardRect(input.scope.navigation, input.scope.mounting,
-      input.presentations.read.snapshot.continueReading),
+    headerScrolled: ($$.scope.route === 'bookshelf' || ($$.scope.route === 'search' && $$.presentations.search.mode === 'idle')) &&
+      $$.presentations.read.snapshot.visualAdmitted && $$.presentations.read.headerScrolled,
+    moreIdentity: $$.presentations.search.shelfMoreIdentity($$.scope.navigation, $$.scope.mounting),
+    animateOnAppear: $$.presentations.search.animateOnAppear, expandedLayout: $$.scope.expanded,
+    interactive: $$.scope.foreground && !$$.scope.covered,
+    headerTopSafeInset: $$.headerTopSafeInset ?? -1,
+    continueCardRect: $$.presentations.search.continueCardRect($$.scope.navigation, $$.scope.mounting,
+      $$.presentations.read.snapshot.continueReading),
     onHistoryCoverageChanged: (suppressed: boolean, identity: number, generation: number, mounting: number): void =>
-      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+      $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host)
         .onHistoryCoverageChanged(suppressed, identity, generation, mounting),
-    results: (): void => input.renderSearchResults(input),
+    results: (): void => $$.renderSearchResults(),
     onOpen: (identity: number, generation: number, mounting: number): void =>
-      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+      $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host)
         .onOpen(identity, generation, mounting),
     onBack: (identity: number, generation: number, mounting: number): void =>
-      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+      $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host)
         .onBack(identity, generation, mounting),
     onInputRequested: (identity: number, generation: number, mounting: number): void =>
-      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+      $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host)
         .onInputRequested(identity, generation, mounting),
     onMore: (identity: number, generation: number, mounting: number, moreIdentity: string): void =>
-      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+      $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host)
         .onMore(identity, generation, mounting, moreIdentity),
     onHeaderBottom: (height: number, identity: number, measurement: number, generation: number, mounting: number): void =>
-      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+      $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host)
         .onHeaderBottom(height, identity, measurement, generation, mounting),
     onSettled: (mode: LibrarySearchMode, identity: number, generation: number, mounting: number): void =>
-      input.libraryJourney.headerActions(input.scope.owner, input.presentations.search.host)
+      $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host)
         .onSettled(mode, identity, generation, mounting),
-    onQuery: (keyword: string): void => input.libraryJourney.search(keyword),
-    onManageSources: input.actions.manageSourcesFromSearch,
+    onQuery: (keyword: string): void => $$.libraryJourney.search(keyword),
+    onManageSources: $$.actions.manageSourcesFromSearch,
     onStop: (): void => {
-      const current = input.actions.current();
+      const current = $$.actions.current();
       if (current.route === 'search' && current.foreground && !current.covered) {
-        input.presentations.search.host.stop();
-        input.acquisition.coordinator()?.endSearch();
+        $$.presentations.search.host.stop();
+        $$.acquisition.coordinator()?.endSearch();
       }
     },
   })
     .customProperty('readerLayoutDebugExcluded', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD &&
-      input.scope.route !== 'bookshelf' && input.scope.route !== 'search')
-    .hitTestBehavior(input.scope.route === 'search' || input.actions.bookshelfAcceptsInput ? HitTestMode.Transparent : HitTestMode.None)
-    .accessibilityLevel(input.scope.route === 'search' || input.actions.bookshelfAcceptsInput ? 'auto' : 'no-hide-descendants');
+      $$.scope.route !== 'bookshelf' && $$.scope.route !== 'search')
+    .hitTestBehavior($$.scope.route === 'search' || $$.actions.bookshelfAcceptsInput ? HitTestMode.Transparent : HitTestMode.None)
+    .accessibilityLevel($$.scope.route === 'search' || $$.actions.bookshelfAcceptsInput ? 'auto' : 'no-hide-descendants');
 }
 
 /** Paints the app routes that share bookshelf, detail, and library search presentations. */
@@ -221,7 +221,20 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
         .accessibilityLevel($$.actions.bookshelfAcceptsInput ? 'auto' : 'no-hide-descendants')
         .customProperty('readerLayoutDebugExcluded', $$.scope.route !== 'bookshelf');
     }, (mounting: number): string => mounting.toString());
-    AppPrimarySearchHeader($$);
+    AppPrimarySearchHeader({
+      paint: $$.paint,
+      scope: $$.scope,
+      headerTopSafeInset: $$.headerTopSafeInset,
+      presentations: $$.presentations,
+      actions: $$.actions,
+      navigationOwner: $$.navigationOwner,
+      libraryJourney: $$.libraryJourney,
+      acquisition: $$.acquisition,
+      directory: $$.directory,
+      bottomNavigationHeight: $$.bottomNavigationHeight,
+      tapBottomScrollTop: $$.tapBottomScrollTop,
+      renderSearchResults: $$.renderSearchResults,
+    });
   } else if ($$.paint === 'detail') {
     BookshelfDetailScene({
       entry: $$.presentations.entry, detail: $$.presentations.detail,

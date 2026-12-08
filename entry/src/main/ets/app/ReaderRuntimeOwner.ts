@@ -128,6 +128,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private sourceSupplyTask: Promise<void> = Promise.resolve();
   private importFinalizeTask: Promise<void> = Promise.resolve();
   private automaticStorageMaintenanceTimer: number = -1;
+  private downloadRestoreScheduled: boolean = false;
   private state: RuntimeState = 'new';
   private coreCapabilities: Set<string> = new Set<string>();
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
@@ -307,6 +308,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   confirmPublicSearchHttpFixture(fixture: ReaderPublicFixtureScope): void {
     this.fixtures.confirmSearchHttp(fixture);
+  }
+
+  startPostStartupDownloadRestore(): void {
+    this.scheduleDownloadRestore();
   }
 
   selectMangaOfflineProbe(sourceId: string, bookId: string, manga: boolean): void {
@@ -1070,26 +1075,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     // Legacy completed queue rows carry ambiguous old intent. Persist their
     // protection before restoring new accepted ranges or automatic cleanup.
     // This background work never gates the initial usable page.
-    const downloadRestoreTask = this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
-      .then((): void => {
-        if (this.state !== 'ready') return;
-        if (this.automaticStorageMaintenanceTimer >= 0) {
-          clearTimeout(this.automaticStorageMaintenanceTimer);
-        }
-        this.automaticStorageMaintenanceTimer = setTimeout((): void => {
-          this.automaticStorageMaintenanceTimer = -1;
-          if (this.state === 'ready') {
-            void this.getDownloadStorageGateway().maintainAutomaticStorage()
-              .catch((error: Error): void => {
-                if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
-              });
-          }
-        }, 15_000);
-      })
-      .catch((error: Error): void => {
-        if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
-      });
-    this.backgroundStartupTasks.push(downloadRestoreTask);
+    if (!this.fixtures.hasPublicFixture()) {
+      this.scheduleDownloadRestore();
+    }
     this.scheduleImportFinalizeCleanup(started.runtime);
     // A 1,951-record collection must not hold the first frame or turn a
     // single malformed/dead source into an application startup failure.
@@ -1113,6 +1101,31 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
           'Bundled source collection failed without blocking Reader: %{private}s',
           errorMessageOf(error));
       });
+  }
+
+  private scheduleDownloadRestore(): void {
+    if (this.downloadRestoreScheduled || this.state !== 'ready') return;
+    this.downloadRestoreScheduled = true;
+    const downloadRestoreTask = this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
+      .then((): void => {
+        if (this.state !== 'ready') return;
+        if (this.automaticStorageMaintenanceTimer >= 0) {
+          clearTimeout(this.automaticStorageMaintenanceTimer);
+        }
+        this.automaticStorageMaintenanceTimer = setTimeout((): void => {
+          this.automaticStorageMaintenanceTimer = -1;
+          if (this.state === 'ready') {
+            void this.getDownloadStorageGateway().maintainAutomaticStorage()
+              .catch((error: Error): void => {
+                if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
+              });
+          }
+        }, 15_000);
+      })
+      .catch((error: Error): void => {
+        if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
+      });
+    this.backgroundStartupTasks.push(downloadRestoreTask);
   }
 
   private scheduleImportFinalizeCleanup(runtime: ReaderCoreRuntime): void {

@@ -116,6 +116,7 @@ export struct SourceSwitchProgress {
               }
               .height(36)
               .padding({ left: 16, right: 16 })
+              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
               .border({ width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) })
               .attributeModifier(new ReaderPressFeedback(
                 readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme),
@@ -139,6 +140,7 @@ export struct SourceSwitchProgress {
               }
               .height(36)
               .padding({ left: 16, right: 16 })
+              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
               .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
               .attributeModifier(new ReaderPressFeedback(
                 readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme),
@@ -162,6 +164,7 @@ export struct SourceSwitchProgress {
               }
               .height(36)
               .padding({ left: 14, right: 14 })
+              .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
               .border({ width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
               .attributeModifier(new ReaderPressFeedback(
                 readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme),

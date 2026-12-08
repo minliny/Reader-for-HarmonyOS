@@ -13,7 +13,7 @@ import {
   recoveryReserve, recoveryText, recoveryUtf8, recoveryVisitFile, recoveryWithFile, sealPlainRecoveryFile,
   sealRecoveryFile, selectRecoveryDocument,
 } from '../../../platform/backup/LocalRecoveryFile';
-import { resolveCoreRecoveryPassphrase } from '../../../common/LocalRecoveryFormat';
+import { readLocalRecoveryFileErrorReason, resolveCoreRecoveryPassphrase } from '../../../common/LocalRecoveryFormat';
 export interface LocalRecoveryOutcome {
   state: 'cancelled' | 'passphraseRequired' | 'preview' | 'exported' | 'restored' | 'rolledBack' | 'interrupted' | 'rejected' | 'failed' | 'tooLarge';
   included?: number;
@@ -311,8 +311,10 @@ export class LocalRecoveryGateway {
       if (!await this.pickArchive(staged, current)) return { state: 'cancelled' };
       this.checkCurrent(current);
       const sha256 = await recoveryHashFile(staged);
-      if (await detectRecoveryFileFormat(staged) === 'encrypted') return this.publish(staged, sha256, current);
-      return this.previewArchive(staged, work, '', sha256, current);
+      const format = await detectRecoveryFileFormat(staged);
+      if (format === 'encrypted') return this.publish(staged, sha256, current);
+      if (format === 'plain') return this.previewArchive(staged, work, '', sha256, current);
+      return { state: 'rejected' };
     }, true);
   }
 
@@ -750,8 +752,16 @@ export class LocalRecoveryGateway {
       work = await fileIo.mkdtemp(`${this.directory}/work-XXXXXX`);
       return await action(work);
     } catch (error) {
-      if (error instanceof LocalRecoveryFileError) return { state: error.reason };
+      const recoveryReason = error instanceof LocalRecoveryFileError
+        ? error.reason
+        : readLocalRecoveryFileErrorReason(error);
+      if (recoveryReason !== undefined) return { state: recoveryReason };
       if (error instanceof LocalRecoveryJournalCorruptError) return { state: 'interrupted' };
+      const errObj = typeof error === 'object' && error !== null ? error as { name?: unknown; code?: unknown } : undefined;
+      const errName = typeof errObj?.name === 'string' && errObj.name.length > 0 ? errObj.name : 'Error';
+      const errCode = typeof errObj?.code === 'number' && Number.isFinite(errObj.code) ? errObj.code : -1;
+      hilog.warn(LOG_DOMAIN, 'Reader', 'LocalRecoveryGateway unexpected failure: name=%{public}s code=%{public}d',
+        errName, errCode);
       return { state: await this.pending().catch(() => true) ? 'interrupted' : 'failed' };
     } finally {
       if (work !== undefined) await this.removeWorkIfPresent(work).catch(() => {});

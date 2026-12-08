@@ -1,9 +1,23 @@
+import { LengthMetrics } from '@kit.ArkUI';
 import type { LocalImportBatch, LocalImportItem } from '../../../common/LocalBookImportContracts';
-import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
+import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { TOK_BORDER_W, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
+import {
+  TYPE_APP_ROW_DETAIL,
+  TYPE_APP_ROW_LABEL,
+  TYPE_FILE_IMPORT_BADGE,
+  TYPE_FILE_IMPORT_HINT,
+  TYPE_FILE_IMPORT_LABEL,
+  TYPE_FILE_IMPORT_NAME,
+  TYPE_FILE_IMPORT_PROGRESS,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
 import type { BookGroup } from '../application/BookshelfManagementIntentStore';
@@ -84,22 +98,79 @@ struct BookshelfGroupDialogCard {
 
   @Builder
   private choice(name: string) {
-    ReaderButton({
-      label: name === '' ? '默认' : name,
-      layout: 'full',
-      scheme: this.scheme,
-      selectionSemantic: true,
-      focusId: name === '' ? `reader-shelf-group:${this.identity}:default` : '',
-      primary: this.presentation.currentGroup() === name,
-      actionEnabled: this.current() && !this.presentation.assigning &&
-        !this.presentation.snapshot.busy && !this.presentation.snapshot.mutationBlocked,
-      onAction: (): void => { if (this.current()) void this.presentation.assignGroup(this.identity, name); },
-    });
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row({ space: TOK_SPACE_SM }) {
+        Text(name === '' ? '默认' : name)
+          .layoutWeight(1)
+          .fontFamily(TYPE_APP_ROW_LABEL.fontFamily)
+          .fontWeight(this.presentation.currentGroup() === name ? FontWeight.Medium : TYPE_APP_ROW_LABEL.fontWeight)
+          .fontSize(TYPE_APP_ROW_LABEL.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_APP_ROW_LABEL.lineHeightFp, TYPE_APP_ROW_LABEL.fontSizeFp))
+          .fontColor(readerAppColor(this.presentation.currentGroup() === name ? 'TOK_PRIMARY_TEXT' : 'TOK_INK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.presentation.currentGroup() === name) {
+            Image(readerActionIcon('check', this.scheme))
+              .width(12).height(12).objectFit(ImageFit.Contain)
+              .attributeModifier(readerSvgTint(readerAppColor('TOK_ON_PRIMARY', this.scheme)))
+              .accessibilityLevel('no');
+          }
+        }
+        .width(20).height(20).borderRadius(10)
+        .backgroundColor(readerAppColor(this.presentation.currentGroup() === name ? 'TOK_PRIMARY_DARK' : 'app.surface.transparent', this.scheme))
+        .border({
+          width: this.presentation.currentGroup() === name ? 0 : 1.5,
+          color: readerAppColor('TOK_LINE_STRONG', this.scheme),
+        })
+        .accessibilityLevel('no');
+      }
+      .width('100%')
+      .constraintSize({ minHeight: 44 })
+      .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+      .alignItems(VerticalAlign.Center)
+      .border({
+        width: this.presentation.currentGroup() === name ? 1 : TOK_BORDER_W,
+        color: readerAppColor(this.presentation.currentGroup() === name ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme),
+      })
+      .borderRadius(12)
+      .accessibilityLevel('no-hide-descendants')
+      .hitTestBehavior(HitTestMode.None);
+    }
+    .width('100%')
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .borderRadius(12)
+    .id(name === '' ? `reader-shelf-group:${this.identity}:default` : '')
+    .accessibilityRole(AccessibilityRoleType.RADIO)
+    .accessibilitySelected(this.presentation.currentGroup() === name)
+    .attributeModifier(new ReaderActionAccessibility(
+      name === '' ? '默认分组' : name,
+      this.current() && !this.presentation.assigning && !this.presentation.snapshot.busy && !this.presentation.snapshot.mutationBlocked,
+      this.presentation.currentGroup() === name,
+      true,
+      new ReaderPressFeedback(
+        readerAppColor(this.presentation.currentGroup() === name ? 'TOK_PRIMARY_SOFT' : 'TOK_SURFACE_FIELD', this.scheme),
+        this.scheme,
+        12,
+        12,
+        this.current() && !this.presentation.assigning && !this.presentation.snapshot.busy && !this.presentation.snapshot.mutationBlocked,
+      ),
+      'nativeButton',
+    ))
+    .onClick((): void => { if (this.current()) void this.presentation.assignGroup(this.identity, name); });
   }
 
   @Builder
   private choices() {
     Column({ space: TOK_SPACE_SM }) {
+      Text('选择所属书架分组')
+        .width('100%')
+        .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
+        .fontWeight(TYPE_APP_ROW_DETAIL.fontWeight)
+        .fontSize(TYPE_APP_ROW_DETAIL.fontSizeFp)
+        .lineHeight(readerLineHeightFp(TYPE_APP_ROW_DETAIL.lineHeightFp, TYPE_APP_ROW_DETAIL.fontSizeFp))
+        .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       ReaderRecoveryNotice({
         view: this.presentation.recovery(this.presentation.snapshot.receipt?.facts.generation ?? 0),
         actionLabel: '核对分组',
@@ -220,10 +291,31 @@ struct BookshelfImportDialogCard {
   }
 
   private actions(state: LocalImportDialogState): DialogActionView[] {
-    if (state === 'fileSelection') return [new DialogActionView('close', '取消'),
+    if (state === 'fileSelection') return [
       new DialogActionView('choose', '选择文件', 'primary', this.foreground && this.presentation.importBlockMessage() === '',
-        true, 'reader-local-import-file-selection')];
+        true, 'reader-local-import-file-selection'),
+      new DialogActionView('close', '取消'),
+    ];
     return state === 'result' ? [new DialogActionView('close', '完成', 'primary', true, true)] : [];
+  }
+
+  private canDropSelect(): boolean {
+    return this.foreground && this.presentation.snapshot.importIdentity === this.identity &&
+      this.currentState() === 'fileSelection' && this.presentation.importBlockMessage() === '';
+  }
+
+  @Builder
+  private formatBadge(label: string, supported: boolean) {
+    Text(label)
+      .fontFamily(TYPE_FILE_IMPORT_BADGE.fontFamily)
+      .fontWeight(TYPE_FILE_IMPORT_BADGE.fontWeight)
+      .fontSize(TYPE_FILE_IMPORT_BADGE.fontSizeFp)
+      .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_BADGE.lineHeightFp, TYPE_FILE_IMPORT_BADGE.fontSizeFp))
+      .fontColor(readerAppColor(supported ? 'TOK_GREEN' : 'TOK_MUTED', this.scheme))
+      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+      .backgroundColor(readerAppColor(supported ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor(supported ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
+      .borderRadius(6);
   }
 
   @Builder
@@ -233,17 +325,108 @@ struct BookshelfImportDialogCard {
         ReaderPageState({ variant: 'inline', padded: false, loading: true,
           message: this.currentState() === 'pickerOpening' ? '正在打开文件选择器…' : '正在导入书籍…' });
       } else if (this.currentState() === 'result' && this.currentBatch() !== undefined) {
-        Text(`已导入 ${this.currentBatch()!.imported} 本 · 未导入 ${this.currentBatch()!.failed} 本`).fontColor(readerAppColor('TOK_INK', this.scheme));
+        Text(`已导入 ${this.currentBatch()!.imported} 本 · 未导入 ${this.currentBatch()!.failed} 本`)
+          .fontFamily(TYPE_FILE_IMPORT_PROGRESS.fontFamily)
+          .fontWeight(FontWeight.Medium)
+          .fontSize(TYPE_FILE_IMPORT_PROGRESS.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_PROGRESS.lineHeightFp, TYPE_FILE_IMPORT_PROGRESS.fontSizeFp))
+          .fontColor(readerAppColor('TOK_INK', this.scheme));
         ForEach(this.currentBatch()!.items, (item: LocalImportItem): void => {
-          Column() {
-            Text(item.fileName).fontColor(readerAppColor('TOK_MUTED', this.scheme));
-            Text(item.failure?.message ?? (item.disposition === 'existing' ? '已在书架' : '新增成功'))
-              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-          }.width('100%').alignItems(HorizontalAlign.Start);
+          Row({ space: TOK_SPACE_SM }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Image(readerActionIcon(item.failure === undefined ? 'check' : 'close', this.scheme))
+                .width(12).height(12).objectFit(ImageFit.Contain)
+                .attributeModifier(readerSvgTint(readerAppColor(item.failure === undefined ? 'TOK_GREEN' : 'TOK_DANGER', this.scheme)))
+                .accessibilityLevel('no');
+            }
+            .width(24).height(24).borderRadius(12)
+            .backgroundColor(readerAppColor(item.failure === undefined ? 'TOK_PRIMARY_SOFT' : 'app.action.destructiveSoft', this.scheme))
+            .accessibilityLevel('no');
+            Column({ space: 2 }) {
+              Text(item.fileName)
+                .fontFamily(TYPE_FILE_IMPORT_NAME.fontFamily)
+                .fontWeight(TYPE_FILE_IMPORT_NAME.fontWeight)
+                .fontSize(TYPE_FILE_IMPORT_NAME.fontSizeFp)
+                .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_NAME.lineHeightFp, TYPE_FILE_IMPORT_NAME.fontSizeFp))
+                .fontColor(readerAppColor('TOK_INK', this.scheme))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              Text(item.failure?.message ?? (item.disposition === 'existing' ? '已在书架' : '新增成功'))
+                .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
+                .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
+                .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
+                .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
+                .fontColor(readerAppColor(item.failure !== undefined ? 'TOK_DANGER' :
+                  item.disposition === 'existing' ? 'TOK_MUTED' : 'TOK_GREEN', this.scheme))
+                .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+          }
+          .width('100%')
+          .padding(10)
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+          .borderRadius(12)
+          .alignItems(VerticalAlign.Center);
         }, (item: LocalImportItem, index: number): string =>
           `${index}:${item.fileName}:${item.state}:${item.disposition ?? ''}:${item.failure?.code ?? ''}`);
       } else {
-        Text('选择 TXT 或 EPUB 文件，每次最多 50 个。').fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        Button({ type: ButtonType.Normal, stateEffect: false }) {
+          Column({ space: TOK_SPACE_SM }) {
+            Stack({ alignContent: Alignment.Center }) {
+              Image(readerActionIcon('import', this.scheme))
+                .width(20).height(20).objectFit(ImageFit.Contain)
+                .attributeModifier(readerSvgTint(readerAppColor('TOK_GREEN', this.scheme)))
+                .accessibilityLevel('no');
+            }
+            .width(44).height(44).borderRadius(22)
+            .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
+            .accessibilityLevel('no');
+            Column({ space: 2 }) {
+              Text('从系统文件中选择')
+                .fontFamily(TYPE_FILE_IMPORT_LABEL.fontFamily)
+                .fontWeight(TYPE_FILE_IMPORT_LABEL.fontWeight)
+                .fontSize(TYPE_FILE_IMPORT_LABEL.fontSizeFp)
+                .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_LABEL.lineHeightFp, TYPE_FILE_IMPORT_LABEL.fontSizeFp))
+                .fontColor(readerAppColor('TOK_INK', this.scheme));
+              Text('支持 TXT / EPUB · 每次最多 50 个')
+                .fontFamily(TYPE_FILE_IMPORT_HINT.fontFamily)
+                .fontWeight(TYPE_FILE_IMPORT_HINT.fontWeight)
+                .fontSize(TYPE_FILE_IMPORT_HINT.fontSizeFp)
+                .lineHeight(readerLineHeightFp(TYPE_FILE_IMPORT_HINT.lineHeightFp, TYPE_FILE_IMPORT_HINT.fontSizeFp))
+                .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+            }.width('100%').alignItems(HorizontalAlign.Center);
+            Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Center,
+              space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+              this.formatBadge('TXT', true);
+              this.formatBadge('EPUB', true);
+              this.formatBadge('MOBI', false);
+              this.formatBadge('AZW3', false);
+            }.width('100%');
+          }
+          .width('100%')
+          .padding(18)
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .accessibilityLevel('no-hide-descendants');
+        }
+        .width('100%')
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .border({ width: 2, color: readerAppColor('TOK_LINE_STRONG', this.scheme), style: BorderStyle.Dashed })
+        .borderRadius(16)
+        .attributeModifier(new ReaderActionAccessibility(
+          '从系统文件中选择',
+          this.canDropSelect(),
+          false,
+          true,
+          new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 16, 16, this.canDropSelect()),
+          'nativeButton',
+        ))
+        .onClick((): void => {
+          if (this.canDropSelect()) {
+            void this.presentation.selectImport(this.identity, this.navigation, (): boolean => this.mounted && this.foreground &&
+              this.presentation.snapshot.importIdentity === this.identity);
+          }
+        });
       }
       if (this.presentation.snapshot.importFailureMessage !== '' || this.presentation.importBlockMessage() !== '') {
         ReaderPageState({ variant: 'inline', padded: false,

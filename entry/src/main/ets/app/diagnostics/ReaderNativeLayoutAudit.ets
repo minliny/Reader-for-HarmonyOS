@@ -95,7 +95,10 @@ const NATIVE_FEATURES: ReaderNativeFeatureSpec[] = [
     anyVisible: READER_THEME_DEFINITIONS.map((theme: ReaderThemeDefinition): string => `reader-control-theme-${theme.id}`) },
   { id: 'reader-control-quick-home', trigger: 'reader-control-motion-dock',
     absentOrHidden: ['reader-control-quick-content-surface', 'reader-control-full-content-surface',
-      'reader-control-tts-transport-toggle', 'reader-control-auto-page-transport-toggle'],
+      'reader-control-tts-transport-toggle', 'reader-control-auto-page-transport-toggle',
+      'reader-control-module-tts', 'reader-control-module-autoPage', 'reader-control-module-appearance',
+      'reader-control-module-settings', 'reader-control-module-directory', 'reader-control-module-search',
+      'reader-control-module-replace'],
     required: ['reader-control-island-grabber', 'reader-control-chapter-progress-card'] },
 ];
 

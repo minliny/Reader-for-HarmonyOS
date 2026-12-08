@@ -145,7 +145,7 @@ export function ReaderControlPanelModuleContent($$: ReaderControlPlaybackModuleP
   } else if ($$.scene.geometry.location().module === 'search') {
     ReaderControlModuleSearch({ scene: $$.scene });
   } else if ($$.scene.geometry.location().module === 'settings') {
-    ReaderControlModuleSettings({ scene: $$.scene });
+    ReaderControlModuleSettings({ scene: $$.scene, moreSheetMode: $$.moreSheetMode });
   } else if ($$.scene.geometry.location().module === 'tts') {
     ReaderControlModuleTts({ scene: $$.scene, launch: $$.launch, moreSheetMode: $$.moreSheetMode, editorDismissRevision: $$.editorDismissRevision });
   } else if ($$.scene.geometry.location().module === 'autoPage') {
@@ -153,7 +153,7 @@ export function ReaderControlPanelModuleContent($$: ReaderControlPlaybackModuleP
   } else if ($$.scene.geometry.location().module === 'replace') {
     ReaderControlModuleReplace({ scene: $$.scene });
   } else if ($$.scene.geometry.location().module === 'appearance') {
-    ReaderControlModuleAppearance({ scene: $$.scene });
+    ReaderControlModuleAppearance({ scene: $$.scene, moreSheetMode: $$.moreSheetMode });
   }
 }
 
@@ -240,6 +240,8 @@ function ReaderControlModuleSearch($$: ReaderControlPanelModuleProps) {
 @Builder
 function ReaderControlModuleSettings($$: ReaderControlPanelModuleProps) {
   ReaderControlSettingsContent({
+    moreSheetMode: $$.moreSheetMode ?? false,
+    onOpenMore: (): void => { $$.scene.input.openMore?.('settings'); },
     availableHeight: $$.scene.geometry.height(),
     interactionEnabled: $$.scene.input.active('settings'),
     inputCurrent: (): boolean => $$.scene.input.active('settings'),
@@ -279,6 +281,7 @@ function ReaderControlModuleTts($$: ReaderControlPlaybackModuleProps) {
     chapterTitle: $$.scene.facts().document.chapterTitle,
     onOpenMore: (): void => { $$.scene.input.openMore?.('tts'); },
     sourceDetached: sourceDetached($$.launch, 'tts'),
+    sourceHandoffPending: $$.launch.recovering,
     sourceTransferGeneration: $$.launch.generation,
     onMorphActorRetired: (generation: number, actorId: string): void => {
       $$.scene.dispatch({ kind: 'launchSourceRetired', generation, actorId });
@@ -387,6 +390,8 @@ function ReaderControlModuleReplace($$: ReaderControlPanelModuleProps) {
 @Builder
 function ReaderControlModuleAppearance($$: ReaderControlPanelModuleProps) {
   ReaderControlAppearanceContent({
+    moreSheetMode: $$.moreSheetMode ?? false,
+    onOpenMore: (): void => { $$.scene.input.openMore?.('appearance'); },
     expandedLayout: $$.scene.geometry.expanded(),
     availableWidth: $$.scene.geometry.width(),
     availableHeight: $$.scene.geometry.height(),

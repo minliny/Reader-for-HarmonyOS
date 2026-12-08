@@ -2,6 +2,7 @@ import { readerActionTouchRegion } from './ReaderActionAccessibility';
 import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { FrameCallback } from '@kit.ArkUI';
+import { ReaderFormFieldTextSync } from '../../common/ReaderFormFieldTextSync';
 import inputMethod from '@ohos.inputMethod';
 import hilog from '@ohos.hilog';
 import { KeyCode } from '@kit.InputKit';
@@ -103,7 +104,7 @@ export struct ReaderSearchField {
   @Prop surfaceRole: '' | 'card' = '';
   @Prop variant: ReaderSearchFieldVariant = 'bookPanel';
   @Prop mode: ReaderSearchFieldMode = 'submit';
-  @Prop @Watch('revealBookInputCaret') text: string = '';
+  @Prop @Watch('onExternalTextChange') text: string = '';
   @Prop placeholder: string = '';
   @Prop accessibilityLabel: string = '';
   @Prop expandedLayout: boolean = false;
@@ -138,6 +139,10 @@ export struct ReaderSearchField {
   private directoryKeyboardRestorePendingTicket: number = -1;
   private mounted: boolean = false;
   private focusGeneration: number = 0;
+  private latestText: string = '';
+  @State private externalSyncRevision: number = 0;
+  private readonly textSync: ReaderFormFieldTextSync = new ReaderFormFieldTextSync();
+  private syncTicket: number = 0;
   private readonly bookInputController: TextInputController = new TextInputController();
   private readonly directoryInputController: TextInputController = new TextInputController();
   private readonly editingTarget: ReaderEditableTarget = new ReaderEditableTarget();
@@ -157,6 +162,7 @@ export struct ReaderSearchField {
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.latestText = this.textSync.reset(this.text);
     if (this.observeBookEditor !== undefined) this.observedBookLength = this.text.length;
     this.bindEditingTarget();
     const generation = ++this.focusGeneration;
@@ -178,6 +184,7 @@ export struct ReaderSearchField {
       'directory-input-retired revision=%{public}d ticket=%{public}d focused=%{public}s',
       this.directoryFocusRevision, this.directoryFocusTicket, String(this.directoryNativeFocused));
     this.mounted = false;
+    this.syncTicket += 1;
     this.focusGeneration += 1;
     this.bookInputFocused = false;
     this.bookInputScrollPending = false;
@@ -462,8 +469,42 @@ export struct ReaderSearchField {
     this.revealBookInputCaret();
   }
 
+  private onExternalTextChange(): void {
+    this.syncTicket += 1;
+    if (this.textSync.reconcileExternalText(this.text)) {
+      this.latestText = this.text;
+      this.externalSyncRevision += 1;
+    }
+    this.revealBookInputCaret();
+  }
+
+  private boundText(): string {
+    return this.externalSyncRevision >= 0 ? this.latestText : '';
+  }
+
+  private scheduleSettledExternalSync(): void {
+    if (!this.mounted || !this.textSync.hasPendingEchoes()) return;
+    const ticket = ++this.syncTicket;
+    try {
+      this.getUIContext().postFrameCallback(new ReaderSearchFocusFrame((): void => {
+        if (!this.mounted || ticket !== this.syncTicket || !this.textSync.hasPendingEchoes()) return;
+        this.getUIContext().postFrameCallback(new ReaderSearchFocusFrame((): void => {
+          if (!this.mounted || ticket !== this.syncTicket) return;
+          if (this.textSync.reconcileSettledExternalText(this.text)) {
+            this.latestText = this.text;
+            this.externalSyncRevision += 1;
+          }
+        }));
+      }));
+    } catch (_) { /* Unattached test hosts settle via @Watch. */ }
+  }
+
   private changeText(value: string): void {
-    if (this.mounted) this.onTextChange(value);
+    if (this.mounted && this.textSync.acceptNativeChange(value)) {
+      this.latestText = value;
+      this.onTextChange(value);
+      this.scheduleSettledExternalSync();
+    }
   }
 
   private focusBookInput(): void {
@@ -510,7 +551,7 @@ export struct ReaderSearchField {
   @Builder
   private bookEditorLane() {
     Row() {
-      TextInput({ placeholder: this.placeholder, text: this.text, controller: this.bookInputController })
+      TextInput({ placeholder: this.placeholder, text: this.boundText(), controller: this.bookInputController })
         .id('reader-book-search-input')
         // This gates programmatic focus. Native TextInput taps still open the keyboard.
         .enableKeyboardOnFocus(this.bookKeyboardOnFocus)
@@ -561,13 +602,13 @@ export struct ReaderSearchField {
         .onAreaChange((_old: Area, _next: Area): void => { this.revealBookInputCaret(); this.editingTarget.changed(); })
         .enterKeyType(EnterKeyType.Search)
         .onSubmit((_enterKey: EnterKeyType): void => this.submit());
-      if (this.clearable && this.text.length > 0) {
+      if (this.clearable && this.boundText().length > 0) {
         this.clearButton();
       }
     }
     .width('100%')
     .height(this.fieldHeight())
-    .padding({ left: this.horizontalPadding(), right: this.clearable && this.text.length > 0 ?
+    .padding({ left: this.horizontalPadding(), right: this.clearable && this.boundText().length > 0 ?
       SEARCH_CONTROL_COMPACT_CLEAR_END_INSET : this.horizontalPadding() })
     .alignItems(VerticalAlign.Center);
   }
@@ -576,7 +617,7 @@ export struct ReaderSearchField {
   private autoLineHeightField(inputFocusId: string = this.directoryFocusId ?? '') {
     Row() {
       this.magnifier();
-      TextInput({ placeholder: this.placeholder, text: this.text, controller: this.directoryInputController })
+      TextInput({ placeholder: this.placeholder, text: this.boundText(), controller: this.directoryInputController })
         .onClick((): void => {
           if (this.variant === 'readerDirectory') this.requestDirectoryEditing(inputFocusId);
         })
@@ -657,8 +698,14 @@ export struct ReaderSearchField {
       .onClick((): void => {
         if (this.isBookField()) this.clearBookInput();
         else if (this.editingCurrent?.() !== false) {
-          if (this.onClear !== undefined) this.onClear();
-          else this.changeText('');
+          if (this.onClear !== undefined) {
+            this.syncTicket += 1;
+            this.latestText = this.textSync.reset('');
+            this.externalSyncRevision += 1;
+            this.onClear();
+          } else {
+            this.changeText('');
+          }
         }
       });
   }
@@ -776,7 +823,7 @@ export struct ReaderSearchField {
   }
 
   private autoClearButtonVisible(): boolean {
-    return this.text.length > 0;
+    return this.boundText().length > 0;
   }
 
   private resolvedClearAccessibilityLabel(): string {

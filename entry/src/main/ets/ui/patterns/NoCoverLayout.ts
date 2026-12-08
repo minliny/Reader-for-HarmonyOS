@@ -83,7 +83,7 @@ export interface NoCoverLayoutMetrics {
 }
 
 const ZERO_RECT: NoCoverRect = { x: 0, y: 0, width: 0, height: 0 };
-const LOCAL_FORMAT_PATTERN = /^(?:本地\s*)?(TXT|EPUB|MOBI|AZW3|AZW|KF8)$/i;
+const LOCAL_FORMAT_PATTERN = /^(?:本地\s*)?(TXT|EPUB|MOBI|AZW3|AZW|KF8|PDF)$/i;
 const EDITION_SUFFIX_PATTERN = /[（(][^）)]*(?:精校|全本|完结|未删减|校对|典藏|修订)[^）)]*[）)]$/i;
 
 function clamp(value: number, min: number, max: number): number {

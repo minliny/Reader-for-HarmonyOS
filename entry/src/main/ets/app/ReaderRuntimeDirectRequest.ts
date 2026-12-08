@@ -41,17 +41,8 @@ export class ReaderRuntimeDirectExecutor {
 
   async execute(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
     const preparationEffect = readerRuleMutationEffects(method, params).method;
-    if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||
-      preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' || preparationEffect === 'source.switch.begin' ||
-      preparationEffect === 'source.switch.commit' || preparationEffect === 'source.switch.abort' ||
-      preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore') {
-      this.ports.advancePreparationIntentEpoch();
-    }
     const preparations = this.ports.readingEntryPreparations();
-    const invalidatesPreparation = preparations.beginRequest(method, params);
-    // Content mutation revokes aliases before physical cache maintenance or
-    // restore can wait for live display files. Ordinary progress stays valid.
-    this.ports.images.retireInvalidDisplaySessions();
+    let invalidatesPreparation = false;
     let dispatched = false;
     try {
       await this.ports.start();
@@ -64,24 +55,36 @@ export class ReaderRuntimeDirectExecutor {
         await this.ports.waitForDownloadStorageIdle();
       }
       // Non-scheduled writes can wait on startup/preparation fences. Recheck
-      // their captured authority at the last synchronous dispatch boundary.
-      // Scheduler requests already strip these hooks after their own admission.
+      // their captured authority at the last synchronous dispatch boundary
+      // BEFORE mutating epochs, preparation fences, or live display sessions.
       if (!this.ports.isReady() ||
         options.canContinue?.() === false || options.canDispatch?.() === false) {
         throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
       }
-      dispatched = true;
-      options.onDispatch?.();
+      if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||
+        preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' || preparationEffect === 'source.switch.begin' ||
+        preparationEffect === 'source.switch.commit' || preparationEffect === 'source.switch.abort' ||
+        preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore') {
+        this.ports.advancePreparationIntentEpoch();
+      }
+      invalidatesPreparation = preparations.beginRequest(method, params);
+      // Content mutation revokes aliases before physical cache maintenance or
+      // restore can wait for live display files. Ordinary progress stays valid.
+      this.ports.images.retireInvalidDisplaySessions();
       if (preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore') {
-        // Content validity was invalidated before startup/request admission.
+        // Content validity was invalidated synchronously upon dispatch admission.
         // Finish the old display and eviction owners before Core replaces
         // their tokens, then reconcile Host's pending physical removals.
         await this.ports.closeMangaPreparation();
         await this.ports.images.waitForIdle();
+        dispatched = true;
+        options.onDispatch?.();
         return await this.ports.images.storage.withMangaStorageRestore(() => runtime.request(method, params, {
           ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs,
         }));
       }
+      dispatched = true;
+      options.onDispatch?.();
       const result = await this.dispatchToCore(runtime, method, params, options);
       if (method === 'cache.clear') {
         await this.applyCacheClearCleanup(params, result);
@@ -97,9 +100,9 @@ export class ReaderRuntimeDirectExecutor {
       if (invalidatesPreparation) preparations.finishRequest(method, params);
       const effect = readerRuleMutationEffects(method, params);
       const effectMethod = effect.method;
-      if (effectMethod === 'reading.progress.update' || effectMethod === 'bookshelf.add' || effectMethod === 'source.update' ||
+      if (dispatched && (effectMethod === 'reading.progress.update' || effectMethod === 'bookshelf.add' || effectMethod === 'source.update' ||
         effectMethod === 'source.supply' || effectMethod === 'replace.persist' || effectMethod === 'replace.undo' ||
-        effectMethod === 'reader.chinese-conversion.put') {
+        effectMethod === 'reader.chinese-conversion.put')) {
         this.ports.wakeReadingPreparations();
       }
       if (dispatched && isSourceManagementMutation(effect.method, effect.params)) {

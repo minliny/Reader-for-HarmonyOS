@@ -42,8 +42,7 @@ struct ReaderIslandPlaybackControlButton {
   private controlSize(): number { return this.kind === 'toggle' ? 42 : this.kind === 'stop' ? 28 : 26; }
 
   private controlOpacity(): number {
-    if (this.kind === 'stop') return this.idle ? 0.55 : 1;
-    return this.available ? 1 : this.kind === 'toggle' ? 0.45 : 0.36;
+    return 1;
   }
 
   build() {
@@ -54,7 +53,7 @@ struct ReaderIslandPlaybackControlButton {
             .backgroundColor(readerAppColor('TOK_READ_CLAY_SQ', this.scheme)).accessibilityLevel('no');
         } else {
           Image(this.icon()).width(this.kind === 'toggle' ? 17.5 : 14.5).height(this.kind === 'toggle' ? 17.5 : 14.5)
-            .attributeModifier(readerSvgTint(readerAppColor(this.kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_MUTED', this.scheme)))
+            .attributeModifier(readerSvgTint(readerAppColor(this.kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_INK', this.scheme)))
             .accessibilityLevel('no');
         }
       }.width(this.controlSize()).height(this.controlSize()).borderRadius(this.controlSize() / 2)
@@ -148,11 +147,20 @@ export struct ReaderIslandC1PlaybackStrip {
             .accessibilityLevel('no');
 
           Stack({ alignContent: Alignment.Center }) {
-            Image($r(`app.media.${this.badgeIconName()}`))
-              .width(16)
-              .height(16)
-              .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.scheme)))
-              .accessibilityLevel('no');
+            if (this.mode === 'tts' && this.playing) {
+              Row({ space: 2 }) {
+                Row().width(2).height(7).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
+                Row().width(2).height(13).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
+                Row().width(2).height(9).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
+                Row().width(2).height(11).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
+              }.alignItems(VerticalAlign.Bottom).accessibilityLevel('no');
+            } else {
+              Image($r(`app.media.${this.badgeIconName()}`))
+                .width(16)
+                .height(16)
+                .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.scheme)))
+                .accessibilityLevel('no');
+            }
           }
           .width(34)
           .height(34)

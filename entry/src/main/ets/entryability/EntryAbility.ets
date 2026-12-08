@@ -257,6 +257,7 @@ export default class EntryAbility extends UIAbility {
       return Promise.all([this.themeReady, this.bookshelfModeReady, coverFailureCacheReady, dataReady])
         .then(async (): Promise<void> => {
           if (this.runtimeOwner === owner) {
+            owner.startPostStartupDownloadRestore();
             // Reader-only fonts can prepare after confirmed recovery without
             // withholding the bookshelf. The reader still checks the native
             // receipt before it admits text layout.

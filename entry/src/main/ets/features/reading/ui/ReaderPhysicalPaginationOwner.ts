@@ -355,8 +355,10 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
         prefix.previousRequestForPageStart(page.startScalar) : undefined;
       return previousRequest === undefined ? undefined : new ReaderPageTurnTarget(page.chapterIndex, previousRequest);
     }
-    const previousChapterKey = containingPage.pageIndex === 0 && previousChapterIndex !== undefined ?
-      page.chapterKey(previousChapterIndex) ?? null : null;
+    const candidatePreviousKey = containingPage.pageIndex === 0 && previousChapterIndex !== undefined ?
+      page.chapterKey(previousChapterIndex) : undefined;
+    const previousChapterKey = candidatePreviousKey !== undefined &&
+      candidatePreviousKey.layoutSignature === key.layoutSignature ? candidatePreviousKey : null;
     const previous = this.index.findPreviousPage(key, page.startScalar, previousChapterKey);
     return previous.kind === 'page' ?
       new ReaderPageTurnTarget(previous.page.key.chapterIndex, previous.page.startScalar) : undefined;

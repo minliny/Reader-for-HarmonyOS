@@ -1,26 +1,51 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import type { ShelfBook } from '@reader/foundation-contracts';
+import { bookCoverDisplayUrl, bookCoverKindLabel, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
+import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfFlowGateway';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
+import { ReaderVisualChoiceOption, ReaderVisualChoiceStrip } from '../../../ui/controls/ReaderVisualChoiceStrip';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
+import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
-import { TOK_SPACE_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
+import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
+import {
+  TYPE_SHELF_LIST_AUTHOR,
+  TYPE_SHELF_LIST_STATUS,
+  TYPE_SHELF_LIST_TITLE,
+  TYPE_SHELF_MANAGEMENT_BODY,
+  TYPE_SHELF_MANAGEMENT_BOOK_TITLE,
+  TYPE_SHELF_MANAGEMENT_GROUP_TITLE,
+  TYPE_SHELF_MANAGEMENT_HEADING,
+  TYPE_SHELF_MANAGEMENT_META,
+  readerLineHeightFp,
+} from '../../../ui/foundation/ReaderTypography';
+import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
+import { ReaderCard } from '../../../ui/surfaces/ReaderCard';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { SettingsOperationProjection } from '../../settings/application/SettingsGateway';
 import type { BookGroup, ShelfReadRecord } from '../application/BookshelfManagementIntentStore';
-import { BookshelfModeControls } from './BookshelfScene';
 import { BookshelfManagementPresentation } from '../presentation/BookshelfPresentations';
+import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 function selectionKey(book: ShelfBook): string { return book.sourceId + '\u0000' + book.bookId; }
+
+const BOOKSHELF_VIEW_OPTIONS: ReaderVisualChoiceOption[] = [
+  new ReaderVisualChoiceOption('cover', '封面', 'bookshelf-cover'),
+  new ReaderVisualChoiceOption('list', '列表', 'bookshelf-list'),
+];
 
 @Component
 struct BookshelfMultiSelectRow {
@@ -28,24 +53,86 @@ struct BookshelfMultiSelectRow {
   @Prop isSelected: boolean = false;
   @Prop isPressed: boolean = false;
   @Prop scheme: string = 'day';
+  @Prop coverFailed: boolean = false;
+  onCoverError: (coverUrl: string) => void = (_coverUrl: string): void => {};
   onRowTouch: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
   onToggle: () => void = (): void => {};
 
+  private hasCover(): boolean {
+    return bookCoverDisplayUrl(this.book.coverUrl) !== undefined && !this.coverFailed;
+  }
+
   build() {
-    Row({ space: TOK_SPACE_SM }) {
-      Checkbox({ name: selectionKey(this.book), group: 'bookshelf-selection' }).select(this.isSelected)
-        .accessibilityText(this.book.title)
-        .onChange((checked: boolean): void => {
-          if (checked !== this.isSelected) this.onToggle();
-        });
-      Column({ space: TOK_SPACE_XS }) {
-        Text(this.book.title).fontColor(readerAppColor('TOK_INK', this.scheme))
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-        if (this.book.author.length > 0) Text(this.book.author).fontColor(readerAppColor('TOK_MUTED', this.scheme))
+    Row({ space: 12 }) {
+      Stack({ alignContent: Alignment.BottomEnd }) {
+        Stack() {
+          if (this.hasCover()) {
+            Image(bookCoverDisplayUrl(this.book.coverUrl) ?? '')
+              .width(54).height(76).objectFit(ImageFit.Cover).borderRadius(6)
+              .autoResize(true)
+              .sourceSize({
+                width: Math.max(1, Math.round(this.getUIContext().vp2px(54))),
+                height: Math.max(1, Math.round(this.getUIContext().vp2px(76))),
+              })
+              .onError((): void => { this.onCoverError(this.book.coverUrl ?? ''); });
+          } else {
+            NoCoverCover({
+              coverWidth: 54, coverHeight: 76, glyph: this.book.title,
+              kindLabel: bookCoverKindLabel(this.book.sourceId, this.book.contentKind, this.book.kind),
+              author: this.book.author, cornerRadius: 6,
+            });
+          }
+        }
+        .width(54).height(76)
+        .backgroundColor(readerAppColor(this.hasCover() ? 'app.cover.placeholder' :
+          (this.book.contentKind === 'manga' ? 'app.cover.comicSurfaceStart' : 'app.cover.novelSurfaceStart'), this.scheme))
+        .borderRadius(6).clip(true);
+
+        Stack({ alignContent: Alignment.Center }) {
+          if (this.isSelected) {
+            Image(readerActionIcon('check', this.scheme))
+              .width(12).height(12).objectFit(ImageFit.Contain)
+              .attributeModifier(readerSvgTint(readerAppColor('TOK_ON_PRIMARY', this.scheme)))
+              .accessibilityLevel('no');
+          }
+        }
+        .width(20).height(20).margin({ right: 3, bottom: 3 })
+        .backgroundColor(readerAppColor(this.isSelected ? 'TOK_PRIMARY_DARK' : 'TOK_SURFACE_TRANSLUCENT', this.scheme))
+        .border({ width: this.isSelected ? 0 : 1.5, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
+        .borderRadius(10).shadow(readerSurfaceElevation('control', this.scheme))
+        .accessibilityLevel('no');
+      }.width(54).height(76);
+
+      Column({ space: 3 }) {
+        Text(this.book.title)
+          .width('100%')
+          .fontFamily(TYPE_SHELF_LIST_TITLE.fontFamily).fontWeight(FontWeight.Bold)
+          .fontSize(TYPE_SHELF_LIST_TITLE.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_TITLE.lineHeightFp, TYPE_SHELF_LIST_TITLE.fontSizeFp))
+          .fontColor(readerAppColor('TOK_INK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(this.book.author.trim().length > 0 ? this.book.author : '未知作者')
+          .width('100%')
+          .fontFamily(TYPE_SHELF_LIST_AUTHOR.fontFamily).fontWeight(FontWeight.Regular)
+          .fontSize(TYPE_SHELF_LIST_AUTHOR.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_AUTHOR.lineHeightFp, TYPE_SHELF_LIST_AUTHOR.fontSizeFp))
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        Text(ShelfBookPresentation.listProgress(this.book))
+          .width('100%')
+          .fontFamily(TYPE_SHELF_LIST_STATUS.fontFamily).fontWeight(FontWeight.Medium)
+          .fontSize(TYPE_SHELF_LIST_STATUS.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_STATUS.lineHeightFp, TYPE_SHELF_LIST_STATUS.fontSizeFp))
+          .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.alignItems(HorizontalAlign.Start).layoutWeight(1);
-    }.width('100%').padding(TOK_SPACE_SM).accessibilityText(this.book.title).accessibilitySelected(this.isSelected)
-      .backgroundColor(this.isPressed ? readerAppColor('TOK_PRIMARY_SOFT', this.scheme) : Color.Transparent)
+    }.width('100%').padding(12).borderRadius(14)
+      .border({
+        width: this.isSelected ? 1 : TOK_BORDER_W,
+        color: readerAppColor(this.isSelected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme),
+      })
+      .backgroundColor(readerAppColor(this.isPressed || this.isSelected ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme))
+      .accessibilityText(this.book.title).accessibilitySelected(this.isSelected)
       .onTouch(this.onRowTouch)
       .onClick(this.onToggle);
   }
@@ -57,12 +144,15 @@ struct BookshelfManagementActionButton {
   @Prop scheme: string = 'day';
   @Prop actionEnabled: boolean = false;
   @Prop primary: boolean = false;
+  @Prop variant: 'primary' | 'tonal' | 'subtle' | 'danger' | undefined = undefined;
   onAction: () => void = (): void => {};
 
   build() {
     ReaderButton({
       label: this.label,
       scheme: this.scheme,
+      visualSize: 'small',
+      variant: this.variant ?? (this.primary ? 'primary' : 'tonal'),
       actionEnabled: this.actionEnabled,
       primary: this.primary,
       onAction: (): void => { if (this.actionEnabled) this.onAction(); },
@@ -84,6 +174,7 @@ export struct BookshelfMultiSelectPage {
   onGroupSelected: (keys: string[]) => void = (_keys: string[]): void => {};
   @State @Watch('reloadRows') private selected: string[] = [];
   @State private pressed: string = '';
+  @State private coverFailures: string[] = [];
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => { this.pressed = key; });
   private readonly rows = new ReaderArrayDataSource<ShelfBook>();
   private waitingForInitial = true;
@@ -124,17 +215,23 @@ export struct BookshelfMultiSelectPage {
     } else {
       LazyForEach(this.rows, (book: ShelfBook): void => {
         ListItem() {
-          BookshelfMultiSelectRow({
-            book,
-            isSelected: this.selected.includes(selectionKey(book)),
-            isPressed: this.pressed === selectionKey(book),
-            scheme: this.scheme,
-            onRowTouch: (event: TouchEvent): void => { this.rowPress.observe(event, selectionKey(book), this.inputAllowed()); },
-            onToggle: (): void => this.toggle(selectionKey(book)),
-          });
+          Column() {
+            BookshelfMultiSelectRow({
+              book,
+              isSelected: this.selected.includes(selectionKey(book)),
+              isPressed: this.pressed === selectionKey(book),
+              scheme: this.scheme,
+              coverFailed: this.coverFailures.includes(book.coverUrl ?? ''),
+              onCoverError: (coverUrl: string): void => {
+                this.coverFailures = rememberBookCoverFailure(this.coverFailures, coverUrl);
+              },
+              onRowTouch: (event: TouchEvent): void => { this.rowPress.observe(event, selectionKey(book), this.inputAllowed()); },
+              onToggle: (): void => this.toggle(selectionKey(book)),
+            });
+          }.width('100%').padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD, bottom: 8 });
         }
       }, (book: ShelfBook): string =>
-        `${selectionKey(book)}:${this.selected.includes(selectionKey(book)) ? 1 : 0}:${book.title}:${book.author}`);
+        `${selectionKey(book)}:${this.selected.includes(selectionKey(book)) ? 1 : 0}:${this.coverFailures.includes(book.coverUrl ?? '') ? 1 : 0}:${book.title}:${book.author}`);
     }
   }
 
@@ -146,18 +243,18 @@ export struct BookshelfMultiSelectPage {
       wrap: FlexWrap.Wrap,
       space: { main: LengthMetrics.vp(TOK_SPACE_SM), cross: LengthMetrics.vp(TOK_SPACE_XS) },
     }) {
-      ReaderButton({ specId: 'source-action', scheme: this.scheme,
+      ReaderButton({ scheme: this.scheme, variant: 'subtle',
         label: this.selected.length > 0 && this.selected.length === this.books.length ? '取消全选' : '全选',
         actionEnabled: this.inputAllowed() && this.books.length > 0, onAction: (): void => {
           if (!this.inputAllowed()) return;
           this.waitingForInitial = false;
           this.selected = this.selected.length === this.books.length ? [] : this.books.map(selectionKey);
         } });
-      ReaderButton({ specId: 'source-action', scheme: this.scheme, label: '分组',
+      ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '分组',
         focusId: 'reader-bookshelf-multiselect-group',
         actionEnabled: this.inputAllowed() && this.selected.length > 0,
         onAction: (): void => { if (this.inputAllowed()) this.onGroupSelected(this.selected.slice()); } });
-      ReaderButton({ specId: 'source-action', scheme: this.scheme, label: `移除 (${this.selected.length})`, variant: 'danger',
+      ReaderButton({ scheme: this.scheme, label: `移除 (${this.selected.length})`, variant: 'danger',
         actionEnabled: this.inputAllowed() && this.selected.length > 0,
         onAction: (): void => { if (this.inputAllowed()) this.onRemoveSelected(this.selected.slice()); } });
     }.width('100%').padding(TOK_SPACE_SM)
@@ -222,8 +319,18 @@ export struct BookshelfManagementSurface {
   }
 
   @Builder
+  private cardHeading(label: string) {
+    Text(label).width('100%')
+      .fontFamily(TYPE_SHELF_MANAGEMENT_HEADING.fontFamily)
+      .fontWeight(TYPE_SHELF_MANAGEMENT_HEADING.fontWeight)
+      .fontSize(TYPE_SHELF_MANAGEMENT_HEADING.fontSizeFp)
+      .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_HEADING.lineHeightFp, TYPE_SHELF_MANAGEMENT_HEADING.fontSizeFp))
+      .fontColor(readerAppColor('TOK_INK', this.scheme));
+  }
+
+  @Builder
   private main(identity: string) {
-    Column({ space: TOK_SPACE_SM }) {
+    Column({ space: TOK_SPACE_MD }) {
       ReaderRecoveryNotice({ view: this.presentation.recovery(),
         busy: this.presentation.snapshot.busy,
         secondaryActionLabel: this.presentation.snapshot.managementMutation?.canContinueOriginal === true ? '继续原操作' : '',
@@ -232,78 +339,158 @@ export struct BookshelfManagementSurface {
       if (this.presentation.snapshot.busy) {
         ReaderPageState({ variant: 'inline', loading: true, message: this.presentation.snapshot.statusMessage });
       }
-      Text(`${this.presentation.snapshot.data.books.length} 本书 · ${this.presentation.snapshot.data.groups.length} 个分组 · ${this.presentation.snapshot.data.records.length} 条阅读记录`)
-        .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      Text(this.readingSummary()).fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      ReaderFormField({ specId: 'shelf-native', scheme: this.scheme, editingHost: this.editing,
-        text: this.name, placeholder: '分组名', isEditable: this.inputAllowed(identity),
-        onTextChange: (value: string): void => { this.name = value; } });
-      ReaderFormField({ specId: 'shelf-order', scheme: this.scheme, editingHost: this.editing,
-        text: this.order, placeholder: '顺序', isEditable: this.inputAllowed(identity),
-        onTextChange: (value: string): void => { this.order = value; } });
-      Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) } }) {
-        BookshelfManagementActionButton({
-          label: '新建分组',
-          scheme: this.scheme,
-          actionEnabled: this.inputAllowed(identity),
-          onAction: (): void => this.edit(),
-        });
-        BookshelfManagementActionButton({
-          label: '保存分组',
-          scheme: this.scheme,
-          actionEnabled: this.inputAllowed(identity),
-          primary: true,
-          onAction: (): void => { void this.save(identity); },
-        });
-      }.width('100%');
-      ForEach(this.presentation.snapshot.data.groups, (group: BookGroup): void => {
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) } }) {
-          BookshelfManagementActionButton({
-            label: group.groupName,
-            scheme: this.scheme,
-            actionEnabled: this.inputAllowed(identity),
-            primary: this.groupId === group.groupId,
-            onAction: (): void => this.edit(group),
-          });
-          BookshelfManagementActionButton({
-            label: group.show ? '隐藏' : '显示',
-            scheme: this.scheme,
-            actionEnabled: this.inputAllowed(identity),
-            onAction: (): void => { void this.presentation.host(identity)?.toggleGroupShown(group.groupId, identity); },
-          });
-          ReaderButton({ label: '删除', scheme: this.scheme, variant: 'danger', actionEnabled: this.inputAllowed(identity),
-            onAction: (): void => {
-              if (this.inputAllowed(identity)) void this.presentation.host(identity)?.deleteGroup(group.groupId, identity);
-            } });
-        }.width('100%');
-      }, (group: BookGroup): string => JSON.stringify([group.groupId, group.groupName, group.order, group.show]));
+
+      ReaderCard({ specId: 'bordered-list-section' }) {
+        Column({ space: TOK_SPACE_XS }) {
+          this.cardHeading('书架概览');
+          Text(`${this.presentation.snapshot.data.books.length} 本书 · ${this.presentation.snapshot.data.groups.length} 个分组 · ${this.presentation.snapshot.data.records.length} 条阅读记录`)
+            .fontFamily(TYPE_SHELF_MANAGEMENT_BODY.fontFamily)
+            .fontSize(TYPE_SHELF_MANAGEMENT_BODY.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_BODY.lineHeightFp, TYPE_SHELF_MANAGEMENT_BODY.fontSizeFp))
+            .fontColor(readerAppColor('TOK_INK', this.scheme));
+          Text(this.readingSummary())
+            .fontFamily(TYPE_SHELF_MANAGEMENT_META.fontFamily)
+            .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_META.lineHeightFp, TYPE_SHELF_MANAGEMENT_META.fontSizeFp))
+            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        }.width('100%').padding(TOK_SPACE_SM).alignItems(HorizontalAlign.Start);
+      }
+
+      ReaderCard({ specId: 'bordered-list-section' }) {
+        Column({ space: TOK_SPACE_SM }) {
+          this.cardHeading('分组管理');
+          ReaderFormField({ specId: 'shelf-native', scheme: this.scheme, editingHost: this.editing,
+            text: this.name, placeholder: '分组名', isEditable: this.inputAllowed(identity),
+            onTextChange: (value: string): void => { this.name = value; } });
+          ReaderFormField({ specId: 'shelf-order', scheme: this.scheme, editingHost: this.editing,
+            text: this.order, placeholder: '顺序', isEditable: this.inputAllowed(identity),
+            onTextChange: (value: string): void => { this.order = value; } });
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(TOK_SPACE_XS), cross: LengthMetrics.vp(TOK_SPACE_XS) } }) {
+            BookshelfManagementActionButton({
+              label: '新建分组',
+              scheme: this.scheme,
+              actionEnabled: this.inputAllowed(identity),
+              onAction: (): void => this.edit(),
+            });
+            BookshelfManagementActionButton({
+              label: '保存分组',
+              scheme: this.scheme,
+              actionEnabled: this.inputAllowed(identity),
+              primary: true,
+              onAction: (): void => { void this.save(identity); },
+            });
+          }.width('100%');
+          ForEach(this.presentation.snapshot.data.groups, (group: BookGroup): void => {
+            Row({ space: TOK_SPACE_XS }) {
+              Text(group.groupName)
+                .layoutWeight(1)
+                .fontFamily(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontFamily)
+                .fontWeight(FontWeight.Medium)
+                .fontSize(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontSizeFp)
+                .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_GROUP_TITLE.lineHeightFp, TYPE_SHELF_MANAGEMENT_GROUP_TITLE.fontSizeFp))
+                .fontColor(readerAppColor('TOK_INK', this.scheme))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              BookshelfManagementActionButton({
+                label: '编辑',
+                scheme: this.scheme,
+                actionEnabled: this.inputAllowed(identity),
+                primary: this.groupId === group.groupId,
+                onAction: (): void => this.edit(group),
+              });
+              BookshelfManagementActionButton({
+                label: group.show ? '隐藏' : '显示',
+                scheme: this.scheme,
+                actionEnabled: this.inputAllowed(identity),
+                onAction: (): void => { void this.presentation.host(identity)?.toggleGroupShown(group.groupId, identity); },
+              });
+              ReaderButton({ label: '删除', scheme: this.scheme, visualSize: 'small', variant: 'danger', actionEnabled: this.inputAllowed(identity),
+                onAction: (): void => {
+                  if (this.inputAllowed(identity)) void this.presentation.host(identity)?.deleteGroup(group.groupId, identity);
+                } });
+            }.width('100%').constraintSize({ minHeight: 52 }).padding({ top: 6, bottom: 6 })
+              .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
+              .alignItems(VerticalAlign.Center);
+          }, (group: BookGroup): string => JSON.stringify([group.groupId, group.groupName, group.order, group.show]));
+        }.width('100%').padding(TOK_SPACE_SM).alignItems(HorizontalAlign.Start);
+      }
+
       if (this.presentation.snapshot.data.books.length > 0) {
-        Text('书籍分组').fontColor(readerAppColor('TOK_INK', this.scheme));
-        ForEach(this.presentation.snapshot.data.books, (book: ShelfBook): void => {
-          ReaderButton({ label: book.title, scheme: this.scheme, layout: 'full', actionEnabled: this.inputAllowed(identity),
-            primary: this.target !== undefined && selectionKey(this.target) === selectionKey(book),
-            onAction: (): void => {
-              if (this.inputAllowed(identity)) { this.target = book; this.assignment = book.group ?? ''; }
-            } });
-        }, (book: ShelfBook): string => JSON.stringify([selectionKey(book), book.title, book.group ?? '']));
-        if (this.target !== undefined) {
-          ReaderFormField({ specId: 'shelf-native', scheme: this.scheme, editingHost: this.editing, text: this.assignment,
-            placeholder: '分组名（留空则移出分组）', isEditable: this.inputAllowed(identity),
-            onTextChange: (value: string): void => { this.assignment = value; } });
-          BookshelfManagementActionButton({
-            label: '应用分组',
-            scheme: this.scheme,
-            actionEnabled: this.inputAllowed(identity),
-            onAction: (): void => {
-              if (this.target !== undefined) void this.presentation.host(identity)?.assignBookGroup(this.target, this.assignment.trim(), identity);
-            },
-          });
+        ReaderCard({ specId: 'bordered-list-section' }) {
+          Column({ space: TOK_SPACE_SM }) {
+            this.cardHeading('书籍分组');
+            ForEach(this.presentation.snapshot.data.books, (book: ShelfBook): void => {
+              Row({ space: TOK_SPACE_SM }) {
+                Column({ space: 2 }) {
+                  Text(book.title)
+                    .fontFamily(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontFamily)
+                    .fontWeight(FontWeight.Medium)
+                    .fontSize(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp)
+                    .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.lineHeightFp, TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp))
+                    .fontColor(readerAppColor('TOK_INK', this.scheme))
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                  Text(`${book.author} · ${book.group ?? '未分组'}`)
+                    .fontFamily(TYPE_SHELF_MANAGEMENT_META.fontFamily)
+                    .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp)
+                    .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_META.lineHeightFp, TYPE_SHELF_MANAGEMENT_META.fontSizeFp))
+                    .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+                    .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start);
+                ReaderButton({
+                  scheme: this.scheme, visualSize: 'small',
+                  variant: this.target !== undefined && selectionKey(this.target) === selectionKey(book) ? 'primary' : 'tonal',
+                  label: this.target !== undefined && selectionKey(this.target) === selectionKey(book) ? '已选择' : '选择',
+                  actionEnabled: this.inputAllowed(identity),
+                  onAction: (): void => {
+                    if (this.inputAllowed(identity)) { this.target = book; this.assignment = book.group ?? ''; }
+                  },
+                });
+              }.width('100%').padding({ top: 8, bottom: 8 })
+                .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
+                .alignItems(VerticalAlign.Center);
+            }, (book: ShelfBook): string => JSON.stringify([selectionKey(book), book.title, book.group ?? '']));
+            if (this.target !== undefined) {
+              ReaderFormField({ specId: 'shelf-native', scheme: this.scheme, editingHost: this.editing, text: this.assignment,
+                placeholder: '分组名（留空则移出分组）', isEditable: this.inputAllowed(identity),
+                onTextChange: (value: string): void => { this.assignment = value; } });
+              BookshelfManagementActionButton({
+                label: '应用分组',
+                scheme: this.scheme,
+                primary: true,
+                actionEnabled: this.inputAllowed(identity),
+                onAction: (): void => {
+                  if (this.target !== undefined) void this.presentation.host(identity)?.assignBookGroup(this.target, this.assignment.trim(), identity);
+                },
+              });
+            }
+          }.width('100%').padding(TOK_SPACE_SM).alignItems(HorizontalAlign.Start);
         }
       }
-      if (this.presentation.snapshot.data.records.length > 0) Text('阅读记录').fontColor(readerAppColor('TOK_INK', this.scheme));
-      ForEach(this.presentation.snapshot.data.records, (record: ShelfReadRecord): void => {
-        Text(`${record.bookName} · ${Math.floor(record.readTime / 60000)} 分钟`).fontColor(readerAppColor('TOK_MUTED', this.scheme));
-      }, (record: ShelfReadRecord): string => JSON.stringify([record.deviceId, record.bookName, record.readTime, record.lastRead]));
+
+      if (this.presentation.snapshot.data.records.length > 0) {
+        ReaderCard({ specId: 'bordered-list-section' }) {
+          Column({ space: TOK_SPACE_XS }) {
+            this.cardHeading('阅读记录');
+            ForEach(this.presentation.snapshot.data.records, (record: ShelfReadRecord): void => {
+              Column({ space: 2 }) {
+                Text(record.bookName)
+                  .fontFamily(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontFamily)
+                  .fontWeight(FontWeight.Medium)
+                  .fontSize(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp)
+                  .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_BOOK_TITLE.lineHeightFp, TYPE_SHELF_MANAGEMENT_BOOK_TITLE.fontSizeFp))
+                  .fontColor(readerAppColor('TOK_INK', this.scheme))
+                  .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
+                Text(`${Math.floor(record.readTime / 60000)} 分钟`)
+                  .fontFamily(TYPE_SHELF_MANAGEMENT_META.fontFamily)
+                  .fontSize(TYPE_SHELF_MANAGEMENT_META.fontSizeFp)
+                  .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_META.lineHeightFp, TYPE_SHELF_MANAGEMENT_META.fontSizeFp))
+                  .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+                  .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+              }.width('100%').padding({ top: 6, bottom: 6 }).alignItems(HorizontalAlign.Start)
+                .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) });
+            }, (record: ShelfReadRecord): string => JSON.stringify([record.deviceId, record.bookName, record.readTime, record.lastRead]));
+          }.width('100%').padding(TOK_SPACE_SM).alignItems(HorizontalAlign.Start);
+        }
+      }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(TOK_SPACE_MD);
   }
 
@@ -324,11 +511,35 @@ export struct BookshelfSettingsPage {
   @Prop navigationGeneration: number = 0;
   @Prop operation: SettingsOperationProjection = { action: 'load' };
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageLink('readerBookshelfViewMode') private mode: string = 'list';
+  @State private viewModeStatus: BookshelfViewModeSnapshot = { canonical: undefined };
+  private mounted: boolean = false;
+  private readonly modes = BookshelfViewModeHost.instance;
   isInputAllowed?: () => boolean = undefined;
   onRetryAccepted: (generation: number, navigation?: number) => void = (_generation: number): void => {};
   onReconcile: (generation: number, navigation?: number) => void = (_generation: number): void => {};
   onBack: () => void = (): void => {};
   onAutoCheckUpdate: (enabled: boolean) => void = (_enabled: boolean): void => {};
+  aboutToAppear(): void {
+    this.mounted = true;
+    const gen = this.navigationGeneration;
+    void this.modes.load((): boolean => this.mounted && gen === this.navigationGeneration)
+      .then((res: BookshelfViewModeSnapshot | undefined): void => {
+        if (!this.mounted || gen !== this.navigationGeneration || res === undefined) return;
+        this.viewModeStatus = res;
+        if (res.canonical !== undefined) this.mode = res.canonical;
+      }).catch((): void => { /* View-mode load failure is surfaced via status receipt. */ });
+  }
+  aboutToDisappear(): void { this.mounted = false; }
+  private selectViewMode(value: string, generation: number): void {
+    const allowed = (): boolean => this.mounted && this.inputAllowed(generation);
+    if (!allowed() || (value !== 'cover' && value !== 'list')) return;
+    void this.modes.save(value, allowed).then((res: BookshelfViewModeSnapshot | undefined): void => {
+      if (!this.mounted || generation !== this.navigationGeneration || res === undefined) return;
+      this.viewModeStatus = res;
+      if (res.canonical !== undefined) this.mode = res.canonical;
+    }).catch((): void => { /* View-mode save failure is surfaced via status receipt. */ });
+  }
   private inputAllowed(navigation: number): boolean {
     return navigation === this.navigationGeneration && (this.isInputAllowed?.() ?? true);
   }
@@ -344,14 +555,28 @@ export struct BookshelfSettingsPage {
   @Builder
   private preferences() {
     Column({ space: TOK_SPACE_MD }) {
-      BookshelfModeControls({ navigation: this.navigationGeneration, allowed: (generation: number): boolean => this.inputAllowed(generation) });
-      ReaderFormRow({ label: '自动检查书架更新', kind: 'standard', actionEnabled: !this.updating() }) {
-        ReaderToggle({ specId: 'bookshelf-update-toggle', value: this.autoCheckUpdate, actionEnabled: !this.updating(),
-          inputIdentity: `bookshelf-auto-update:${this.navigationGeneration}`,
-          accessibilityLabel: '自动检查书架更新', onToggle: (value: boolean): void => {
-            if (this.inputAllowed(this.navigationGeneration) && !this.updating()) this.onAutoCheckUpdate(value);
-          } });
+      CategorySection({ title: '书架偏好' }) {
+        ReaderVisualChoiceStrip({
+          label: '显示方式',
+          options: BOOKSHELF_VIEW_OPTIONS,
+          selectedId: this.mode === 'list' ? 'list' : 'cover',
+          inputIdentity: `bookshelf-view-mode:${this.navigationGeneration}`,
+          actionEnabled: this.inputAllowed(this.navigationGeneration),
+          onSelect: (_index: number, id: string): void => this.selectViewMode(id, this.navigationGeneration),
+        });
+        ReaderFormRow({ label: '自动检查书架更新', kind: 'standard', showTopDivider: true, actionEnabled: !this.updating() }) {
+          ReaderToggle({ specId: 'bookshelf-update-toggle', value: this.autoCheckUpdate, actionEnabled: !this.updating(),
+            inputIdentity: `bookshelf-auto-update:${this.navigationGeneration}`,
+            accessibilityLabel: '自动检查书架更新', onToggle: (value: boolean): void => {
+              if (this.inputAllowed(this.navigationGeneration) && !this.updating()) this.onAutoCheckUpdate(value);
+            } });
+        }
       }
+      ReaderRecoveryNotice({ view: readerRecoveryView(this.viewModeStatus.receipt, this.viewModeStatus.readFacts), actionLabel: '核对',
+        onReconcile: (generation: number): void => {
+          const allowed = (): boolean => this.mounted && this.inputAllowed(this.navigationGeneration);
+          void this.modes.reconcile(generation, allowed).catch((): void => { /* View-mode reconcile failure updates status receipt. */ });
+        } });
       ReaderRecoveryNotice({ view: readerRecoveryView(this.operation.receipt, this.operation.readFacts), actionLabel: '核对',
         secondaryActionLabel: this.operation.canRetryAccepted === true ? '重试原操作' : '',
         onReconcile: (generation: number): void => {

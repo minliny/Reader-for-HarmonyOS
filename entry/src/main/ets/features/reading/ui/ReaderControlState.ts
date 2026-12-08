@@ -40,7 +40,7 @@ import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentatio
 import type { ReaderSessionMorphSourceKind, ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
 
 export type ReaderControlTemporaryInputKind = '' | 'inlineEditor' | 'modal' | 'moreMenu';
-export type ReaderControlMoreSheetMode = '' | 'tts' | 'autoPage';
+export type ReaderControlMoreSheetMode = '' | 'tts' | 'autoPage' | 'appearance' | 'settings';
 export type ReaderControlLevel = 'hidden' | 'home' | 'secondary';
 export type ReaderControlForm = 'quick' | 'full';
 export type ReaderControlModule = 'directory' | 'tts' | 'appearance' | 'settings' | 'search' | 'autoPage' | 'replace';
@@ -1141,7 +1141,7 @@ export function readerControlHostCloseCommitted(session: ReaderControlSessionSta
 /** Open the secondary More detail sheet when on a matching playback island. */
 export function openReaderControlMoreSheet(
   session: ReaderControlSessionState,
-  target: 'tts' | 'autoPage',
+  target: 'tts' | 'autoPage' | 'appearance' | 'settings',
 ): ReaderControlMoreSheetMode {
   if (!readerControlHostVisible(session)) return '';
   const content = readerControlContentLocation(session);

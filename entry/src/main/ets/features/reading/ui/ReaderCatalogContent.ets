@@ -34,6 +34,12 @@ import {
   type ReaderBookmarkRowModel,
   type ReaderDirectoryChapterStartBookmarkRequest,
 } from '../presentation/ReaderBookmarkProjection';
+import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderDirectoryNavigationSurface } from './ReaderDirectoryNavigationSurface';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { LengthMetrics } from '@kit.ArkUI';
@@ -396,16 +402,19 @@ export struct ReaderCatalogContent {
     }
   }
 
-  private toolStacked(): boolean {
-    return this.compact ? readerDirectorySheetToolbarBudget(this.availableWidth, this.tab === 'directory', 38, 94).stacked :
-      readerDirectoryToolbarBudget(this.availableWidth, this.tab === 'directory', 44, 94, 0,
-        this.manga, this.onOpenCacheManagement !== undefined).stacked;
+  private currentLocateLabel(): string {
+    const active = this.entries.find((entry: LocalReadingTocEntry): boolean => entry.index === this.currentChapterIndex);
+    return active?.displayTitle ?? active?.title ?? '定位当前章节';
+  }
+
+  private currentLocateOrdinal(): string {
+    if (this.currentChapterIndex < 0 || this.entries.length === 0) return '';
+    return `${this.currentChapterIndex + 1}/${this.entries.length}`;
   }
 
   @Builder
   private catalogTools() {
-    Flex({ direction: this.toolStacked() ? FlexDirection.Column : FlexDirection.Row, alignItems: ItemAlign.Center,
-      space: { main: LengthMetrics.vp(4) } }) {
+    Row({ space: 8 }) {
       ReaderSearchField({ editingHost: this.editingHost,
         editingCurrent: (): boolean => this.editorAllowed(), variant: 'readerDirectory', mode: 'live',
         compactSheet: this.compact, readingPalette: !this.manga, text: this.query,
@@ -415,29 +424,149 @@ export struct ReaderCatalogContent {
         onDirectoryFocusChanged: (_id: string, focused: boolean): void => this.onEditorChanged(focused),
         onTextChange: (value: string): void => this.submit(value, true),
         onSubmit: (): void => this.submit(this.query, true),
-      }).width(this.toolStacked() ? '100%' : undefined).flexGrow(this.toolStacked() ? 0 : 1);
+      }).layoutWeight(1);
       if (this.tab === 'directory') {
-        Row({ space: 4 }) {
+        Row({ space: 6 }) {
           if (this.onOpenCacheManagement !== undefined) {
-            ReaderButton({ label: '缓存管理', scheme: this.scheme, actionEnabled: this.current(), controlHeight: 44,
-              onAction: (): void => { if (this.current()) this.onOpenCacheManagement?.(); } });
+            Button({ type: ButtonType.Circle, stateEffect: false }) {
+              Image(readerActionIcon('download', this.scheme))
+                .width(16).height(16).objectFit(ImageFit.Contain)
+                .attributeModifier(readerSvgTint(readerAppColor('TOK_INK', this.scheme)))
+                .accessibilityLevel('no');
+            }
+            .width(36).height(36).padding(0).borderRadius(18)
+            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+            .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme,
+              18, 18, this.current()))
+            .enabled(this.current())
+            .accessibilityText('缓存管理')
+            .onClick((): void => { if (this.current()) this.onOpenCacheManagement?.(); });
           }
-          if (!this.compact && !this.manga) {
-            ReaderButton({ label: '顶部', scheme: this.scheme, actionEnabled: this.current(), controlHeight: 44,
-              actionAccessibilityLabel: '回到目录顶部', onAction: (): void => this.scrollEdge(Edge.Top) });
-            ReaderButton({ label: '底部', scheme: this.scheme, actionEnabled: this.current(), controlHeight: 44,
-              actionAccessibilityLabel: '前往目录底部', onAction: (): void => this.scrollEdge(Edge.Bottom) });
+          Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Row({ space: 4 }) {
+              Image(this.scheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
+                .width(12).height(12).rotate({ angle: this.ascending ? 0 : 180 }).accessibilityLevel('no');
+              Text(this.ascending ? '正序' : '倒序')
+                .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
+                .fontSize(12).lineHeight('16fp')
+                .fontColor(readerAppColor(this.ascending ? 'TOK_INK' : 'TOK_PRIMARY_DARK', this.scheme));
+            }.alignItems(VerticalAlign.Center);
           }
-          ReaderButton({ label: this.ascending ? '正序' : '倒序', scheme: this.scheme, actionEnabled: this.current(),
-            actionAccessibilityLabel: this.ascending ? '按章节倒序排列' : '按章节正序排列',
-            selectionSemantic: true, primary: !this.ascending, onAction: (): void => this.sort() });
-        }.flexShrink(0).justifyContent(FlexAlign.End);
+          .height(36).padding({ left: 12, right: 12 }).borderRadius(18)
+          .responseRegion({ x: 0, y: -4, width: '100%', height: 44 })
+          .border({ width: TOK_BORDER_W, color: readerAppColor(this.ascending ? 'TOK_LINE' : 'TOK_PRIMARY_BORDER', this.scheme) })
+          .attributeModifier(new ReaderPressFeedback(
+            readerAppColor(this.ascending ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme),
+            this.scheme, 18, 18, this.current()))
+          .enabled(this.current())
+          .accessibilityText(this.ascending ? '按章节倒序排列' : '按章节正序排列')
+          .accessibilitySelected(!this.ascending)
+          .onClick((): void => this.sort());
+        }.flexShrink(0).alignItems(VerticalAlign.Center);
       }
-    }.width('100%');
+    }.width('100%').padding({ bottom: 6 })
+      .border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
+      .alignItems(VerticalAlign.Center);
+  }
+
+  @Builder
+  private quickActionDock() {
+    Row({ space: 6 }) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row({ space: 6 }) {
+          Image(this.scheme === 'night' ? $r('app.media.reader_directory_list_active_theme_night') : $r('app.media.reader_directory_list_active'))
+            .width(14).height(14).objectFit(ImageFit.Contain)
+            .attributeModifier(readerSvgTint(readerAppColor('TOK_PRIMARY_DARK', this.scheme)))
+            .accessibilityLevel('no');
+          Text(`在读：${this.currentLocateLabel()}`)
+            .layoutWeight(1).constraintSize({ minWidth: 0 })
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12.5).fontWeight(FontWeight.Medium).lineHeight('16fp')
+            .fontColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+          if (this.currentLocateOrdinal().length > 0) {
+            Text(this.currentLocateOrdinal())
+              .flexShrink(0).fontFeature('"tnum" 1')
+              .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(11).lineHeight('14fp')
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+          }
+        }.width('100%').padding({ left: 12, right: 12 }).alignItems(VerticalAlign.Center);
+      }
+      .layoutWeight(1).height(40).borderRadius(20)
+      .responseRegion({ x: 0, y: -2, width: '100%', height: 44 })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 20, 20, this.current()))
+      .enabled(this.current())
+      .onClick((): void => this.locate());
+
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        Image(this.scheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
+          .width(14).height(14).rotate({ angle: 180 }).objectFit(ImageFit.Contain).accessibilityLevel('no');
+      }
+      .width(40).height(40).padding(0).borderRadius(20)
+      .responseRegion({ x: -2, y: -2, width: 44, height: 44 })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 20, 20, this.current()))
+      .enabled(this.current())
+      .accessibilityText('回到目录顶部')
+      .onClick((): void => this.scrollEdge(Edge.Top));
+
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        Image(this.scheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
+          .width(14).height(14).objectFit(ImageFit.Contain).accessibilityLevel('no');
+      }
+      .width(40).height(40).padding(0).borderRadius(20)
+      .responseRegion({ x: -2, y: -2, width: 44, height: 44 })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 20, 20, this.current()))
+      .enabled(this.current())
+      .accessibilityText('前往目录底部')
+      .onClick((): void => this.scrollEdge(Edge.Bottom));
+    }
+    .width('100%').padding(6)
+    .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+    .borderRadius(999)
+    .shadow(readerSurfaceElevation('floating', this.scheme))
+    .margin({ bottom: 6 });
+  }
+
+  @Builder
+  private bookmarkActionDock() {
+    Row() {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        Row({ space: 6 }) {
+          Image($r(`app.media.${this.scheme === 'night' ? 'reader_control_bookmark_outline_theme_night' : 'reader_control_bookmark_outline'}`))
+            .width(15).height(15).objectFit(ImageFit.Contain)
+            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.scheme)))
+            .accessibilityLevel('no');
+          Text('添加当前页书签')
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
+            .fontSize(13).lineHeight('18fp')
+            .fontColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        }.alignItems(VerticalAlign.Center);
+      }
+      .id('reader-control-directory-add-bookmark')
+      .layoutWeight(1).height(38).padding(0).borderRadius(19)
+      .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme), this.scheme, 19, 19,
+        this.current() && this.currentChapterIndex >= 0))
+      .enabled(this.current() && this.currentChapterIndex >= 0)
+      .accessibilityText('添加当前页书签')
+      .onClick((): void => {
+        if (!this.current() || this.currentChapterIndex < 0) return;
+        this.onCreateBookmark({ chapterIndex: this.currentChapterIndex, chapterTitle: this.currentLocateLabel() });
+      });
+    }
+    .width('100%').padding(6)
+    .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
+    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+    .borderRadius(999)
+    .shadow(readerSurfaceElevation('floating', this.scheme))
+    .margin({ bottom: 6 });
   }
 
   build() {
-    Column({ space: 4 }) {
+    Column({ space: 6 }) {
       if (this.showTools) this.catalogTools();
       if (this.tab === 'directory' && !this.catalogComplete && !this.navigationActive) {
         ReaderPageState({ loading: this.catalogBusy, variant: 'inline', padded: false,
@@ -449,11 +578,13 @@ export struct ReaderCatalogContent {
         if (this.tab === 'bookmarks') this.bookmarkList();
         else this.chapterList();
       }.width('100%').layoutWeight(1);
-      if (this.showLocate && this.tab === 'directory' && this.currentChapterIndex >= 0) {
-        ReaderButton({ label: '定位当前章节', scheme: this.scheme, actionEnabled: this.current(), onAction: (): void => this.locate() });
+      if (this.showLocate && this.tab === 'directory' && this.entries.length > 0) {
+        this.quickActionDock();
+      } else if (this.tab === 'bookmarks' && this.bookmarkCreationEnabled && this.bookmarkWriteEnabled) {
+        this.bookmarkActionDock();
       }
-    }.width('100%').height('100%').padding({ left: 8, right: 8 })
-      .backgroundColor(readerAppColor('TOK_READ_SURFACE', this.scheme));
+    }.width('100%').height('100%').padding({ left: 12, right: 12 })
+      .backgroundColor(readerAppColor(this.compact ? 'TOK_READ_SURFACE' : 'app.surface.transparent', this.scheme));
   }
 }
 
@@ -476,23 +607,41 @@ export struct ReaderBookmarkRow {
   }
 
   build() {
-    Column({ space: 4 }) {
-      Row({ space: 6 }) {
-        Text(this.row.chapterTitle).layoutWeight(1).fontWeight(FontWeight.Medium)
-          .fontColor(readerAppColor('TOK_READ_INK', this.scheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        if (this.row.identityStatus === 'pendingConfirmation' || this.row.positionStatus === 'unverified') {
-          Text('待确认').fontColor(readerAppColor('TOK_READ_MUTED', this.scheme)).fontSize(11);
+    Row({ space: 0 }) {
+      Row().width(2).height('100%').borderRadius(1)
+        .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))
+        .accessibilityLevel('no');
+      Column({ space: 5 }) {
+        Row({ space: 6 }) {
+          Text(this.row.chapterTitle).layoutWeight(1)
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
+            .fontSize(13.5).lineHeight('18fp')
+            .fontColor(readerAppColor('TOK_READ_INK', this.scheme)).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          if (this.row.identityStatus === 'pendingConfirmation' || this.row.positionStatus === 'unverified') {
+            Text('待确认').fontSize(11).lineHeight('15fp').fontColor(readerAppColor('TOK_READ_MUTED', this.scheme));
+          }
+          if (this.row.positionLabel.length > 0) {
+            Text(this.row.positionLabel).fontSize(11).lineHeight('15fp').fontFeature('"tnum" 1')
+              .fontColor(readerAppColor('TOK_READ_PRIMARY', this.scheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+          if (this.row.timeLabel.length > 0) {
+            Text(this.row.timeLabel).fontSize(11).lineHeight('15fp').fontFeature('"tnum" 1')
+              .fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+        }.width('100%').alignItems(VerticalAlign.Center);
+        if (this.row.excerpt.length > 0) {
+          Text(this.row.excerpt).fontSize(12).lineHeight('17fp')
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
+            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
-        Text(this.row.positionLabel).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme)).fontSize(11);
-        Text(this.row.timeLabel).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme)).fontSize(11);
-      }.width('100%');
-      if (this.row.excerpt.length > 0) {
-        Text(this.row.excerpt).fontColor(readerAppColor('TOK_READ_MUTED', this.scheme))
-          .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
-      }
-    }.width('100%').alignItems(HorizontalAlign.Start).constraintSize({ minHeight: 44 })
-      .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-      .backgroundColor(this.pressed ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme) : Color.Transparent)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ left: 10, right: 12, top: 10, bottom: 10 });
+    }.width('100%').constraintSize({ minHeight: 68 }).borderRadius(12).clip(true)
+      .backgroundColor(this.pressed ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme) :
+        readerAppColor('TOK_READ_STRIP', this.scheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
+      .alignItems(VerticalAlign.Center)
       .responseRegion(readerActionTouchRegion('100%', '100%'))
       .attributeModifier(new ReaderActionAccessibility(this.row.chapterTitle, this.selectable(), false))
       .onTouch((event: TouchEvent): void => { this.press.observe(event, this.row.bookmarkId, this.selectable()); })

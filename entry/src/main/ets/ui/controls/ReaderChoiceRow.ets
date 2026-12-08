@@ -186,10 +186,12 @@ export struct ReaderChoiceRow {
           .attributeModifier(new ReaderChoiceLabelModifier(this.specId, this.selected, true))
           .fontColor(this.textColor());
         if (this.hasIcon()) {
-          Image(this.icon()).width(this.spec().iconWidth).height(this.spec().iconHeight).flexShrink(0)
-            .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 })
-            .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
-              typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.spec().rotateIcon ? true : undefined);
+          Stack({ alignContent: Alignment.Center }) {
+            Image(this.icon()).width(this.spec().iconWidth).height(this.spec().iconHeight)
+              .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 })
+              .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
+                typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.spec().rotateIcon ? true : undefined);
+          }.width(this.spec().iconWidth).height(this.spec().iconHeight).flexShrink(0);
         }
       }.width('100%').alignItems(VerticalAlign.Center)
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);

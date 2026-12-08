@@ -369,7 +369,7 @@ test('footer surface is owned by ReaderFooterHost without solid+frosted contradi
   assert.match(directory, /ReaderCatalogContent\(\{[\s\S]*?onOpenCacheManagement: this\.manga && this\.mangaDownloadEnabled/);
 
   const catalog = fs.readFileSync(path.join(ETS_ROOT, 'features/reading/ui/ReaderCatalogContent.ets'), 'utf8');
-  assert.match(catalog, /if \(this\.showTools\) this\.catalogTools\(\);[\s\S]*?this\.chapterList\(\)[\s\S]*?\.layoutWeight\(1\);[\s\S]*?label: '定位当前章节'/);
+  assert.match(catalog, /if \(this\.showTools\) this\.catalogTools\(\);[\s\S]*?this\.chapterList\(\)[\s\S]*?\.layoutWeight\(1\);[\s\S]*?(?:label: '定位当前章节'|this\.quickActionDock\(\))/);
   assert.doesNotMatch(catalog, /\.position\(|TOK_PAPER|\.backgroundEffect\(/,
     'catalog toolbar and locate action participate in the normal safe-area flow');
 
@@ -661,4 +661,63 @@ test('every ReaderSegmentedControl call provides explicit optionIds and inputIde
     }
   }
   assert.deepEqual(violations, [], `ReaderSegmentedControl missing required props:\n${violations.join('\n')}`);
+});
+
+test('ReaderButton follows readerAppScheme by default, bordered/surfaced unfixed specs keep horizontalPadding > 0, and island controls avoid double disabled dimming', () => {
+  const readRel = (rel: string): string => fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+
+  const buttonSource = readRel('ui/controls/ReaderButton.ets');
+  assert.match(buttonSource, /@StorageProp\('readerAppScheme'\)\s+private\s+\w+\s*:\s*string\s*=/);
+  assert.match(buttonSource, /@Prop\s+scheme\s*:\s*string\s*=\s*'auto'/);
+
+  const specsSource = readRel('ui/controls/ReaderControlSpecs.ets');
+  const sourceActionMatch = specsSource.match(/const\s+SOURCE_ACTION:\s*ReaderButtonSpec\s*=\s*\{([\s\S]*?)\};/);
+  assert.ok(sourceActionMatch, 'SOURCE_ACTION spec must exist');
+  const sourceActionBody = sourceActionMatch[1];
+  const padMatch = sourceActionBody.match(/horizontalPadding:\s*([0-9.]+)/);
+  assert.ok(padMatch && Number(padMatch[1]) > 0, 'SOURCE_ACTION must keep non-zero horizontalPadding');
+  const opacityMatch = sourceActionBody.match(/disabledOpacity:\s*([0-9.]+)/);
+  assert.ok(opacityMatch && Number(opacityMatch[1]) >= 0.8, 'SOURCE_ACTION must not compound low disabledOpacity');
+
+  const islandSource = readRel('features/reading/ui/ReaderIslandRefinedControls.ets');
+  const playbackStruct = islandSource.slice(
+    islandSource.indexOf('struct ReaderIslandPlaybackControlButton'),
+    islandSource.indexOf('export struct ReaderIslandC1PlaybackStrip'),
+  );
+  const controlOpacityMatch = playbackStruct.match(/private\s+controlOpacity\s*\(\s*\)\s*:\s*number\s*\{([\s\S]*?)\n\s*\}/);
+  assert.ok(controlOpacityMatch, 'ReaderIslandPlaybackControlButton.controlOpacity() must exist');
+  const opacityNumbers = [...controlOpacityMatch[1].matchAll(/\b0\.[0-9]+\b/g)].map(m => Number(m[0]));
+  for (const alpha of opacityNumbers) {
+    assert.ok(alpha >= 0.8, `ReaderIslandPlaybackControlButton.controlOpacity() compounds low alpha ${alpha}`);
+  }
+});
+
+test('ReaderBottomSheet clears modal state when unmounted and ReaderControlTtsContent unmounts morph actor on detach', () => {
+  const readRel = (rel: string): string => fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
+
+  const sheetSource = readRel('ui/surfaces/ReaderBottomSheet.ets');
+  assert.match(
+    sheetSource,
+    /private\s+reportLayoutModal\s*\(\s*\)\s*:\s*void\s*\{[\s\S]*?const\s+active\s*=\s*this\.mounted\s*&&\s*this\.visible;[\s\S]*?const\s+presented\s*=\s*this\.mounted\s*&&\s*\(this\.coverVisible\s*\|\|\s*this\.coverReady\s*\|\|\s*this\.nativeSheetVisible\);[\s\S]*?publishReaderLayoutModal\s*\(\s*this\.layoutModalId,\s*active,\s*presented/,
+  );
+
+  const ttsContent = readRel('features/reading/ui/ReaderControlTtsContent.ets');
+  const morphIdx = ttsContent.indexOf('private morphActorPlayback()');
+  assert.ok(morphIdx >= 0, 'ReaderControlTtsContent.morphActorPlayback must exist');
+  const morphSlice = ttsContent.slice(morphIdx, morphIdx + 900);
+  assert.match(morphSlice, /if\s*\(\s*!this\.sourceDetached\s*\)/);
+  assert.doesNotMatch(morphSlice, /\.opacity\(\s*this\.sourceDetached/);
+  assert.match(morphSlice, /else\s+if\s*\(\s*this\.sourceHandoffPending\s*\)/);
+
+  const moduleContent = readRel('features/reading/ui/ReaderControlPanelModuleContent.ets');
+  assert.match(
+    moduleContent,
+    /ReaderControlTtsContent\s*\(\s*\{[\s\S]*?sourceDetached:\s*sourceDetached\(\$\$\.launch,\s*'tts'\),[\s\S]*?sourceHandoffPending:\s*\$\$\.launch\.recovering,/,
+  );
+
+  const surfaceHost = readRel('features/reading/ui/ReaderReadingSurfaceHost.ets');
+  assert.match(
+    surfaceHost,
+    /\.id\('reader-session-launch-fade-owner'\)[\s\S]{0,200}?\.hitTestBehavior\(HitTestMode\.Transparent\)/,
+  );
 });

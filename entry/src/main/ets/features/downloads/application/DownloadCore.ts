@@ -166,6 +166,18 @@ export class DownloadCore {
       // original UUID time field. Core verifies every field before replay.
       const params: JsonObject = { sourceId: book.sourceId, bookId: book.bookId, chapterRange: range, priority: 0,
         requestedAt: Number.parseInt(timestamp[1] + timestamp[2], 16), operationId: head.operationId, sequence: head.sequence };
+      const checked = await this.query(scope, head.operationId, params);
+      if (checked.receipt?.phase === 'pending' && !checked.canResumeOriginal) {
+        const leases = checked.receipt.data?.['materializations'];
+        if (Array.isArray(leases) && leases.length > 0 && checked.receipt.data !== undefined) {
+          await materialize(checked.receipt.data);
+        }
+        await this.confirm(scope, checked.receipt);
+        this.inFlight.delete(this.receiptKey(scope));
+        this.completedPrefetch.delete(this.receiptKey(scope));
+        this.materialized.delete(downloadKey(book.sourceId, book.bookId));
+        return;
+      }
       const original: Original = { method: 'cache.book.prefetch', scope, params, operationId: head.operationId,
         sequence: head.sequence };
       const result = await this.reconcile(original, { timeoutMs: 300000 });

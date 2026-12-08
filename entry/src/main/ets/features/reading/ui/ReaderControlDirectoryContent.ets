@@ -2,7 +2,11 @@ import inputMethod from '@ohos.inputMethod';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
-import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFloatingPlateShadow } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
 import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
@@ -114,16 +118,45 @@ export struct ReaderControlDirectoryContent {
     this.onTemporaryLayerChange(false);
   }
 
+  @Builder
+  private tabSegment(tab: 'directory' | 'bookmarks', title: string) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Text(title)
+        .fontFamily(this.tab === tab ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+        .fontWeight(this.tab === tab ? FontWeight.Bold : FontWeight.Medium)
+        .fontSize(13)
+        .lineHeight('18fp')
+        .fontColor(readerAppColor(this.tab === tab ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appThemeScheme))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis });
+    }
+      .layoutWeight(1)
+      .height(32)
+      .padding(0)
+      .borderRadius(9)
+      .backgroundColor(this.tab === tab ? readerAppColor('TOK_SURFACE_PANEL', this.appThemeScheme) : Color.Transparent)
+      .shadow(this.tab === tab ? readerFloatingPlateShadow(this.appThemeScheme) : READER_NO_SHADOW)
+      .id('reader-control-directory-tab-' + tab)
+      .accessibilityText(title)
+      .accessibilitySelected(this.tab === tab)
+      .enabled(this.canAct())
+      .responseRegion({ x: 0, y: -6, width: '100%', height: 44 })
+      .onClick((): void => { if (this.canAct()) this.onTabChange(tab); });
+  }
+
   build() {
-    Column({ space: 3 }) {
-      Row({ space: 6 }) {
-        ReaderButton({ label: '目录', scheme: this.appThemeScheme, focusId: 'reader-control-directory-tab-directory',
-          selectionSemantic: true, primary: this.tab === 'directory', actionEnabled: this.canAct(),
-          onAction: (): void => { if (this.canAct()) this.onTabChange('directory'); } });
-        ReaderButton({ label: '书签', scheme: this.appThemeScheme, focusId: 'reader-control-directory-tab-bookmarks',
-          selectionSemantic: true, primary: this.tab === 'bookmarks', actionEnabled: this.canAct(),
-          onAction: (): void => { if (this.canAct()) this.onTabChange('bookmarks'); } });
-      }.width('100%').justifyContent(FlexAlign.Center);
+    Column({ space: 6 }) {
+      Row({ space: 4 }) {
+        this.tabSegment('directory', '目录');
+        this.tabSegment('bookmarks', '书签');
+      }
+        .width('100%')
+        .height(38)
+        .padding(3)
+        .borderRadius(11)
+        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+        .alignItems(VerticalAlign.Center);
       ReaderCatalogContent({
         entries: this.directoryPublication === undefined ? this.entries : [],
         ownerPublication: this.directoryPublication,

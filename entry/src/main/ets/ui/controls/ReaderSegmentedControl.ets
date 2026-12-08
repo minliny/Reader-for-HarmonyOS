@@ -34,7 +34,7 @@ interface ReaderSegmentSpec {
 }
 export const READER_APP_THEME_SEGMENT_WIDTH = 162;
 const APP_THEME_SEGMENT: ReaderSegmentSpec = {
-  width: READER_APP_THEME_SEGMENT_WIDTH, padding: 3, radius: 11, itemRadius: 8, borderWidth: 1,
+  width: READER_APP_THEME_SEGMENT_WIDTH, padding: 3, radius: 12, itemRadius: 10, borderWidth: 1,
   activeText: 'app.segment.activeText',
   inactiveText: 'TOK_MUTED',
   selectedSurface: 'app.segment.selected',

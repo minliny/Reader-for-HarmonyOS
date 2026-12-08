@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   classifyRecoveryFileHeader,
+  classifyRecoveryFileHeaderBytes,
   isLocalRecoveryDialogReady,
   LOCAL_RECOVERY_ENCRYPTED_MAGIC,
   LOCAL_RECOVERY_PLAIN_CORE_PASSPHRASE,
@@ -40,4 +41,42 @@ test('isLocalRecoveryDialogReady enforces optional export, mandatory unlock, and
   assert.equal(isLocalRecoveryDialogReady('rollback', '', '', false), true);
   assert.equal(isLocalRecoveryDialogReady('rollback', '', '', true), false);
   assert.equal(isLocalRecoveryDialogReady('rollback', 'abc', '', true), true);
+});
+
+function asciiBytes(text: string): Uint8Array {
+  const bytes = new Uint8Array(text.length);
+  for (let i = 0; i < text.length; i += 1) {
+    bytes[i] = text.charCodeAt(i);
+  }
+  return bytes;
+}
+
+test('classifyRecoveryFileHeaderBytes classifies encrypted and plain magics even with non-UTF-8 trailing bytes', () => {
+  const encMagic = asciiBytes(LOCAL_RECOVERY_ENCRYPTED_MAGIC);
+  const encWithInvalidUtf8Salt = new Uint8Array([...encMagic, 0x48, 0xcc, 0x41, 0xce, 0x00, 0xd9]);
+  assert.equal(classifyRecoveryFileHeaderBytes(encWithInvalidUtf8Salt), 'encrypted');
+
+  const encWithBomAndHighBytes = new Uint8Array([...encMagic, 0xff, 0xfe, 0x80]);
+  assert.equal(classifyRecoveryFileHeaderBytes(encWithBomAndHighBytes), 'encrypted');
+
+  const plainMagic = asciiBytes(LOCAL_RECOVERY_PLAIN_MAGIC);
+  const plainWithBinaryTail = new Uint8Array([...plainMagic, 0xff, 0xfe, 0x80]);
+  assert.equal(classifyRecoveryFileHeaderBytes(plainWithBinaryTail), 'plain');
+
+  assert.equal(classifyRecoveryFileHeaderBytes(encMagic.slice(0, -1)), 'invalid');
+  assert.equal(classifyRecoveryFileHeaderBytes(plainMagic.slice(0, -1)), 'invalid');
+  assert.equal(classifyRecoveryFileHeaderBytes(new Uint8Array([0xff, 0xfe, 0x80])), 'invalid');
+  assert.equal(classifyRecoveryFileHeaderBytes(new Uint8Array(0)), 'invalid');
+});
+
+test('LocalRecoveryFile.recoveryUtf8 guards empty strings against ArkTS TextEncoder.encodeInto undefined return', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(
+    new URL('../../entry/src/main/ets/platform/backup/LocalRecoveryFile.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(
+    source,
+    /export\s+function\s+recoveryUtf8\s*\(\s*text:\s*string\s*\)\s*:\s*Uint8Array\s*\{\s*if\s*\(\s*text\.length\s*===\s*0\s*\)\s*return\s+new\s+Uint8Array\(0\);\s*return\s+new\s+util\.TextEncoder\('utf-8'\)\.encodeInto\(text\)\s*\?\?\s*new\s+Uint8Array\(0\);/,
+  );
 });

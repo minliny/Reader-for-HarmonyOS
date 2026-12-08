@@ -91,5 +91,5 @@ test('manga catalog and drawer share Core navigation and can open chapter downlo
   assert.match(catalog, /chapterDownloadActionsEnabled: this\.manga && this\.downloadEnabled/);
   assert.match(drawer, /chapterDownloadActionsEnabled: this\.downloadEnabled/);
   assert.match(fallback, /mangaDirectoryDownloadStatusText\(entry\.downloadState, this\.downloadable\(index\)\)/);
-  assert.match(fallback, /Button\(this\.live\(index\)\?\.downloadState === 'completed' \? '已下载' : '下载'\)\s*\.height\(44\)/);
+  assert.match(fallback, /\.accessibilityText\(this\.live\(index\)\?\.downloadState === 'completed' \? '已下载' : '下载'\)/);
 });

@@ -20,6 +20,7 @@ interface JourneySource {
   id: string;
   name: string;
   manga: boolean;
+  catalogOnly?: boolean;
 }
 
 const SOURCES: JourneySource[] = [
@@ -27,16 +28,16 @@ const SOURCES: JourneySource[] = [
   { id: 'https://novel-b.reader-journeys.invalid', name: 'ReaderNovelB', manga: false },
   { id: 'https://comic-a.reader-journeys.invalid', name: 'ReaderComicA', manga: true },
   { id: 'https://comic-b.reader-journeys.invalid', name: 'ReaderComicB', manga: true },
-  { id: 'https://catalog-alpha.reader-journeys.invalid', name: 'ReaderCatalogSourceAlpha', manga: false },
-  { id: 'https://catalog-beta.reader-journeys.invalid', name: 'ReaderCatalogSourceBeta', manga: false },
-  { id: 'https://catalog-gamma.reader-journeys.invalid', name: 'ReaderCatalogSourceGamma', manga: false },
-  { id: 'https://catalog-delta.reader-journeys.invalid', name: 'ReaderCatalogSourceDelta', manga: false },
-  { id: 'https://catalog-epsilon.reader-journeys.invalid', name: 'ReaderCatalogSourceEpsilon', manga: false },
-  { id: 'https://catalog-zeta.reader-journeys.invalid', name: 'ReaderCatalogSourceZeta', manga: false },
-  { id: 'https://catalog-eta.reader-journeys.invalid', name: 'ReaderCatalogSourceEta', manga: false },
-  { id: 'https://catalog-theta.reader-journeys.invalid', name: 'ReaderCatalogSourceTheta', manga: false },
-  { id: 'https://catalog-iota.reader-journeys.invalid', name: 'ReaderCatalogSourceIota', manga: false },
-  { id: 'https://catalog-kappa.reader-journeys.invalid', name: 'ReaderCatalogSourceKappa', manga: false },
+  { id: 'https://catalog-alpha.reader-journeys.invalid', name: 'ReaderCatalogSourceAlpha', manga: false, catalogOnly: true },
+  { id: 'https://catalog-beta.reader-journeys.invalid', name: 'ReaderCatalogSourceBeta', manga: false, catalogOnly: true },
+  { id: 'https://catalog-gamma.reader-journeys.invalid', name: 'ReaderCatalogSourceGamma', manga: false, catalogOnly: true },
+  { id: 'https://catalog-delta.reader-journeys.invalid', name: 'ReaderCatalogSourceDelta', manga: false, catalogOnly: true },
+  { id: 'https://catalog-epsilon.reader-journeys.invalid', name: 'ReaderCatalogSourceEpsilon', manga: false, catalogOnly: true },
+  { id: 'https://catalog-zeta.reader-journeys.invalid', name: 'ReaderCatalogSourceZeta', manga: false, catalogOnly: true },
+  { id: 'https://catalog-eta.reader-journeys.invalid', name: 'ReaderCatalogSourceEta', manga: false, catalogOnly: true },
+  { id: 'https://catalog-theta.reader-journeys.invalid', name: 'ReaderCatalogSourceTheta', manga: false, catalogOnly: true },
+  { id: 'https://catalog-iota.reader-journeys.invalid', name: 'ReaderCatalogSourceIota', manga: false, catalogOnly: true },
+  { id: 'https://catalog-kappa.reader-journeys.invalid', name: 'ReaderCatalogSourceKappa', manga: false, catalogOnly: true },
 ];
 const IMPORT_SOURCE: JourneySource = {
   id: 'https://v9-import.reader-journeys.invalid', name: 'ReaderJourneyImportV9', manga: false,
@@ -50,9 +51,14 @@ export function readerVmJourneyBookId(sourceId: string, title: string): string {
   return `${sourceId}/book/${title}`;
 }
 
+function titlesForJourneySource(source: JourneySource): string[] {
+  if (source.manga) return MANGA_TITLES;
+  return source.catalogOnly ? READER_VM_EXTRA_SHELF_TITLES : TEXT_TITLES;
+}
+
 export function readerVmJourneyTitle(sourceId: string, bookId: string): string | undefined {
   const source = SOURCES.find(row => row.id === sourceId);
-  return source === undefined ? undefined : (source.manga ? MANGA_TITLES : TEXT_TITLES)
+  return source === undefined ? undefined : titlesForJourneySource(source)
     .find(title => readerVmJourneyBookId(sourceId, title) === bookId);
 }
 
@@ -91,7 +97,7 @@ export function readerVmJourneyResponse(params: JsonObject): JsonObject | undefi
   const source = [...SOURCES, IMPORT_SOURCE].find(row => url.startsWith(`${row.id}/`));
   if (source === undefined) return undefined;
   const path = url.slice(source.id.length);
-  const titles = source.manga ? MANGA_TITLES : TEXT_TITLES;
+  const titles = titlesForJourneySource(source);
   let body = '';
   const search = /^\/search\?q=([A-Za-z]+)$/.exec(path);
   if (search !== null) {

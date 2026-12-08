@@ -137,6 +137,8 @@ export class ReaderPaginationController {
   private renderedBookId: string = '';
   private renderedChapterIndex: number = -1;
   private renderedPageStartScalar: number = 0;
+  private publishedSelectionTokenValue: number = -1;
+  private materializedSelectionTokenValue: number = -1;
   private readonly chapterKeys: Map<number, ReadingPaginationKey> = new Map();
 
   // Working measurement state
@@ -172,6 +174,7 @@ export class ReaderPaginationController {
   private continuationRunning: boolean = false;
   private continuationScheduled: boolean = false;
   private captureInProgress: boolean = false;
+  private captureRerunNeeded: boolean = false;
   private scheduledCaptureGeneration: number = -1;
   private expandingChapter: ReadingSessionChapter | undefined;
   private pendingImage: ReadingSessionImage | undefined;
@@ -269,7 +272,12 @@ export class ReaderPaginationController {
   }
 
   existingChapterKey(chapterIndex: number): ReadingPaginationKey | undefined {
-    return this.chapterKeys.get(chapterIndex);
+    const existing = this.chapterKeys.get(chapterIndex);
+    if (existing === undefined) return undefined;
+    const currentSignature = this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(
+      this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics(),
+    );
+    return existing.layoutSignature === currentSignature ? existing : undefined;
   }
 
   chapterKey(chapterIndex: number, contentVersion: string, _layout: ReaderReadingLayoutSnapshot): ReadingPaginationKey {
@@ -291,6 +299,20 @@ export class ReaderPaginationController {
 
   preparationGeneration(): number {
     return this.activePreparationGeneration;
+  }
+
+  publishedPageSelectionToken(): number {
+    return this.publishedSelectionTokenValue;
+  }
+
+  materializedSelectionToken(): number {
+    return this.materializedSelectionTokenValue;
+  }
+
+  isPublishedSelectionCurrent(): boolean {
+    const selection = this.ctx.route.chapterSelectionToken();
+    return this.publishedSelectionTokenValue === selection &&
+      this.materializedSelectionTokenValue === selection;
   }
 
   measurementGeneration(): number {
@@ -470,6 +492,7 @@ export class ReaderPaginationController {
     page: PhysicalReadingPage,
     selectionToken: number,
   ): void {
+    this.materializedSelectionTokenValue = selectionToken;
     this.currentChapterValue = context.chapter;
     this.currentLayoutMap = context.layoutMap;
     this.currentContentVersion = context.contentVersion;
@@ -513,6 +536,7 @@ export class ReaderPaginationController {
     }
     this.currentPageValue = page;
     this.currentChapterValue = chapter;
+    this.publishedSelectionTokenValue = selectionToken;
     this.syncPublishedState();
     this.renderedBookId = this.ctx.route.bookId();
     this.renderedChapterIndex = chapter.chapterIndex;
@@ -761,6 +785,9 @@ export class ReaderPaginationController {
     hilog.warn(0x5244, 'Reader', 'Reverse chapter measurement failed: %{public}s', errorMessageOf(error));
     this.previousChapterMeasurement = undefined;
     this.activeChapter = undefined;
+    const pageTurn = this.ctx.controllers.pageTurn;
+    pageTurn.drain();
+    pageTurn.resumePendingPlayback();
   }
 
   // ---- Core measurement loop ----
@@ -866,7 +893,11 @@ export class ReaderPaginationController {
   }
 
   captureMeasurementAfterLayout(): void {
-    if (this.captureInProgress || this.activeChapter === undefined || this.expandingChapter !== undefined ||
+    if (this.captureInProgress) {
+      this.captureRerunNeeded = true;
+      return;
+    }
+    if (this.activeChapter === undefined || this.expandingChapter !== undefined ||
       this.pendingImage !== undefined || !this.nativeMeasurement.hasBatch) return;
     const generation = this.activeMeasurementGeneration;
     const selectionToken = this.activeSelectionToken;
@@ -886,13 +917,24 @@ export class ReaderPaginationController {
       },
       fail: (error: Error): void => this.failActiveMeasurement(error),
     };
+    let shouldRerun = false;
     this.captureInProgress = true;
+    this.captureRerunNeeded = false;
     try {
       this.measurementCoordinator.captureLayout(layoutHost);
     } catch (error) {
       if (layoutHost.isCurrent()) this.failActiveMeasurement(error as Error);
     } finally {
       this.captureInProgress = false;
+      if (this.captureRerunNeeded) {
+        this.captureRerunNeeded = false;
+        shouldRerun = this.activeChapter !== undefined && this.expandingChapter === undefined &&
+          this.pendingImage === undefined && this.nativeMeasurement.hasBatch;
+      }
+    }
+    if (shouldRerun) {
+      this.captureMeasurementAfterLayout();
+      return;
     }
     if (!layoutHost.isCurrent() || this.activeChapter === undefined || this.expandingChapter !== undefined ||
       this.pendingImage !== undefined || !this.nativeMeasurement.hasBatch || this.scheduledCaptureGeneration === generation) return;
@@ -1090,8 +1132,13 @@ export class ReaderPaginationController {
     }
     this.restoreMaterializedChapterContext(context, page, selectionToken);
     this.ctx.controllers.chapterSession.commitCurrentProgress(chapter, page.startScalar);
-    if (this.ctx.controllers.pageTurn.usesNoAnimationPageTurnRuntime()) {
-      this.ctx.controllers.pageTurn.completeDirectTurn('previous');
+    const pageTurn = this.ctx.controllers.pageTurn;
+    if (pageTurn.usesNoAnimationPageTurnRuntime()) {
+      pageTurn.completeDirectTurn('previous');
+    } else {
+      this.ctx.controllers.playbackAndControl.autoPageCoordinator.pageCommitted();
+      pageTurn.drain();
+      pageTurn.resumePendingPlayback();
     }
   }
 
@@ -1418,6 +1465,7 @@ export class ReaderPaginationController {
 
   private buildFirstPagePlan(first: ReaderMeasuredFirstPage, _measuredLayoutSignature: string): ReaderFirstPagePlan {
     if (this.canPresentOrdinaryPage(first.chapter) &&
+      this.ctx.shared.directoryOps.selection.ticket === undefined &&
       !this.ctx.controllers.chapterSession.progressGateway().hasPendingSourceSwitch()) {
       return {
         kind: 'ordinary',
@@ -1476,6 +1524,7 @@ export class ReaderPaginationController {
   publishMeasuredFirstPage(page: PhysicalReadingPage, chapter: ReadingSessionChapter, selection: number): void {
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const chrome = this.ctx.controllers.pageChromeAndContinuous;
+    this.materializedSelectionTokenValue = selection;
     chrome.observeRetainedChapterCommit(chapter.chapterIndex, lifecycle, selection);
     this.localPages = [page];
     this.localPageIndex = 0;
@@ -1757,6 +1806,8 @@ export class ReaderPaginationController {
     this.renderedBookId = '';
     this.renderedChapterIndex = -1;
     this.renderedPageStartScalar = 0;
+    this.publishedSelectionTokenValue = -1;
+    this.materializedSelectionTokenValue = -1;
     this.chapterKeys.clear();
     this.retainedChapterFrame = undefined;
     this.ordinarySelection = -1;

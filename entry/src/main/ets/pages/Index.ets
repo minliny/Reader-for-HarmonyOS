@@ -4,7 +4,7 @@ import { AppPrimaryRouteSurface, AppPrimarySearchResultsSlot, type AppPrimaryRou
   type AppPrimaryScope } from './AppPrimaryRouteSurface';
 import { AppReadingDetailMotion, AppReadingRouteSurface } from './AppReadingRouteSurface';
 import { AppSecondaryRouteStack, AppWideSettingsRoute, AppWideSettingsStackContent, type AppSecondaryScope,
-  type AppWideSettingsRouteInput } from './AppSecondaryRouteStack';
+  type AppWideSettingsRouteInput, type AppWideSettingsStackParams } from './AppSecondaryRouteStack';
 import type { ReaderNativeAlertOptions } from '../ui/platform/ReaderNativeAlertOwner';
 import { ReaderNativeAlertWindow } from '../ui/platform/ReaderNativeAlertWindow';
 import { readerAppColor } from '../ui/foundation/ReaderAppColors';
@@ -539,7 +539,7 @@ struct Index {
           navigationOwner: this.navigationOwner, libraryJourney: this.journeys.libraryJourney,
           acquisition: this.journeys.libraryAcquisition, directory: this.journeys.directoryJourney,
           bottomNavigationHeight: this.primaryTabFooterHeight, tapBottomScrollTop: this.settingsPresentation.snapshot.tapBottomScrollTop,
-          renderSearchResults: (input: AppPrimaryRouteInput): void => this.renderSearchResults(input),
+          renderSearchResults: (): void => this.renderSearchResults(),
         });
       } else if (route === 'settings' && this.expandedLayout()) {
         this.wideSettingsRoute();
@@ -556,13 +556,44 @@ struct Index {
   }
 
   @Builder
-  private renderSearchResults(input: AppPrimaryRouteInput) {
-    AppPrimarySearchResultsSlot(input);
+  private renderSearchResults() {
+    AppPrimarySearchResultsSlot({
+      paint: this.route,
+      scope: this.primaryScope(),
+      headerTopSafeInset: this.chromePolicy(this.route).headerTopSafeInset,
+      presentations: {
+        read: this.shelfRead,
+        mutations: this.shelfMutations,
+        search: this.librarySearch,
+        entry: this.readingEntry,
+        detail: this.detailShelf,
+      },
+      actions: {
+        current: (): AppPrimaryScope => this.primaryScope(),
+        manageSourcesFromSearch: (): void => this.journeys.sourceNavigation.manageFromSearch(),
+        openDetailSourceSwitch: (): void => this.journeys.openDetailSourceSwitch(),
+        onBack: (): boolean => this.onBackPress(),
+        shelfPreparing: this.readingEntryActions.shelfPreparing,
+        bookshelfAcceptsInput: this.bookshelfContentAcceptsInput(),
+        detailIsForeground: this.journeys.detailContentIsForeground(),
+        detailDirectoryActive: this.journeys.isDetailDirectoryRoute(),
+        bookshelfPorts: (owner: ReaderRuntimeOwner | undefined, mounting: number): BookshelfScenePorts =>
+          this.journeys.bookshelfScenePorts(owner, mounting),
+        detailPorts: (): BookshelfDetailScenePorts => this.journeys.detailScenePorts(),
+      },
+      navigationOwner: this.navigationOwner,
+      libraryJourney: this.journeys.libraryJourney,
+      acquisition: this.journeys.libraryAcquisition,
+      directory: this.journeys.directoryJourney,
+      bottomNavigationHeight: this.primaryTabFooterHeight,
+      tapBottomScrollTop: this.settingsPresentation.snapshot.tapBottomScrollTop,
+      renderSearchResults: (): void => this.renderSearchResults(),
+    });
   }
 
   @Builder
-  private renderWideSettingsStack(input: AppWideSettingsRouteInput, width: number) {
-    AppWideSettingsStackContent(input, width);
+  private renderWideSettingsStack(params: AppWideSettingsStackParams) {
+    AppWideSettingsStackContent({ input: params.input, width: params.width });
   }
 
   @Builder
@@ -583,7 +614,7 @@ struct Index {
         else if (route === 'settings-about') this.secondaryRouteSurface('settings', true, 'about');
         else this.secondaryRouteSurface(route as ReaderRoute, true);
       },
-      renderStackContent: (input: AppWideSettingsRouteInput, width: number): void => this.renderWideSettingsStack(input, width),
+      renderStackContent: (params: AppWideSettingsStackParams): void => this.renderWideSettingsStack(params),
       onBack: (): boolean => this.onBackPress(),
     });
   }

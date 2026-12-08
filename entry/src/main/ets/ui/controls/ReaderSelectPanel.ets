@@ -148,11 +148,19 @@ export struct ReaderSelectPanel {
   private closingSelectedIndex: number = -1;
   private closeFinish: (() => void) | undefined = undefined;
 
-  private renderedValue(): string { return this.closeInFlight ? this.closingValue : this.value; }
+  private renderedValue(): string {
+    if (this.closeInFlight) return this.closingValue;
+    if (this.value.length > 0) return this.value;
+    if (this.selectedIndex >= 0 && this.selectedIndex < this.options.length) {
+      return this.options[this.selectedIndex];
+    }
+    return this.options[0] ?? '';
+  }
   private renderedOptions(): string[] { return this.closeInFlight ? this.closingOptions : this.options; }
   private renderedSelectedIndex(): number {
     if (this.closeInFlight) return this.closingSelectedIndex;
-    return this.options[this.selectedIndex] === this.value ? this.selectedIndex : this.options.indexOf(this.value);
+    const activeValue = this.renderedValue();
+    return this.options[this.selectedIndex] === activeValue ? this.selectedIndex : this.options.indexOf(activeValue);
   }
 
   aboutToAppear(): void {
@@ -169,14 +177,16 @@ export struct ReaderSelectPanel {
   private syncOptionDataSource(): void {
     this.optionsRevision += 1;
     const raw = this.renderedOptions();
+    const selectedIdx = this.renderedSelectedIndex();
     const items: ReaderSelectOptionItem[] = [];
     for (let i = 0; i < raw.length; i += 1) {
+      if (i === selectedIdx) continue;
       const option = raw[i];
       items.push({
         option,
         index: i,
         key: `ropt-${i}-${option}`,
-        showDivider: false,
+        showDivider: items.length > 0,
       });
     }
     this.optionDataSource.replace(items);
@@ -368,9 +378,7 @@ export struct ReaderSelectPanel {
     ListItem() { this.selectedRow(); }
     LazyForEach(this.optionDataSource, (item: ReaderSelectOptionItem) => {
       ListItem() {
-        if (item.index !== this.renderedSelectedIndex()) {
-          this.optionRow(item.option, item.index, item.showDivider);
-        }
+        this.optionRow(item.option, item.index, item.showDivider);
       }
     }, (item: ReaderSelectOptionItem): string => this.optionDataSource.renderKeyFor(item));
   }

@@ -297,9 +297,9 @@ export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
     false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
       $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu')), 'nativeButton'))
   .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
-  .onClick($$.owner.guardAction((): void => {
+  .onClick((): void => {
     if ($$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible()) $$.owner.exitReading();
-  }));
+  });
 }
 
 @Builder
@@ -330,12 +330,12 @@ export function ReaderControlTopBarActions($$: ReaderControlTopBarSlot) {
       false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
         $$.owner.topBarInputEnabled() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook()), 'nativeButton'))
     .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
-    .onClick($$.owner.guardAction((): void => {
+    .onClick((): void => {
       // 本地书籍换源置灰不可点; 仅在线书籍可换源。
       if ($$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible() && !$$.owner.isLocalBook()) {
         $$.owner.switchSource(false);
       }
-    }));
+    });
 
     // 20vp 图标置于 36vp 布局槽内，右侧扩展至顶栏 8vp 内边距以保持 44vp 触控热区且不与「换源」重叠。
     Button({ type: ButtonType.Normal, stateEffect: false }) {
@@ -351,7 +351,7 @@ export function ReaderControlTopBarActions($$: ReaderControlTopBarSlot) {
     .attributeModifier(new ReaderActionAccessibility('更多',
       $$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), false, true,
       new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999), 'nativeButton'))
-    .onClick($$.owner.guardAction((): void => { if ($$.owner.topBarInputEnabled()) $$.owner.toggleMoreMenu(); }))
+    .onClick((): void => { if ($$.owner.topBarInputEnabled()) $$.owner.toggleMoreMenu(); })
   }.alignItems(VerticalAlign.Center).flexShrink(0);
 }
 

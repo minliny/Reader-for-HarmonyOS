@@ -67,8 +67,8 @@ export const READER_CONTROL_BRIGHTNESS_ICON_SIZE = 20;
 export const READER_CONTROL_BRIGHTNESS_ICON_TOP = 9;
 export const READER_CONTROL_BRIGHTNESS_TRACK_WIDTH = 8;
 export const READER_CONTROL_BRIGHTNESS_TRACK_HIT_WIDTH = 44;
-export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH = 44;
-export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT = 44;
+export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH;
+export const READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT = READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - 2;
 export const READER_CONTROL_BRIGHTNESS_CONTROL_GAP = 12;
 export const READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE = 20;
 export const READER_CONTROL_BRIGHTNESS_MIN_TRACK_HEIGHT = 44;
@@ -849,8 +849,12 @@ export function measureReaderControlText(
       lineHeight: style.lineHeightFp !== undefined ? `${style.lineHeightFp}fp` : undefined,
     };
     const size = measureUtils.measureTextSize(options);
-    const widthPx = typeof size.width === 'number' ? size.width : 0;
+    let widthPx = typeof size.width === 'number' ? size.width : 0;
     const heightPx = typeof size.height === 'number' ? size.height : 0;
+    if (constraintWidthVp <= 0 && typeof measureUtils.measureText === 'function') {
+      const tightWidthPx = measureUtils.measureText(options);
+      if (Number.isFinite(tightWidthPx) && tightWidthPx > 0) widthPx = tightWidthPx;
+    }
     const widthVp = typeof context.px2vp === 'function' ? context.px2vp(widthPx) : widthPx / Math.max(1, densityFallback);
     const heightVp = typeof context.px2vp === 'function' ? context.px2vp(heightPx) : heightPx / Math.max(1, densityFallback);
     if (!Number.isFinite(widthVp) || !Number.isFinite(heightVp)) return undefined;

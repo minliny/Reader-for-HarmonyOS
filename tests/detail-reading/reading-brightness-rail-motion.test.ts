@@ -129,6 +129,9 @@ function assertBrightnessRailGeometry(railHeight: number, visualAutoHeight: numb
   assert.equal(visualATop - trackBottom, READER_CONTROL_BRIGHTNESS_CONTROL_GAP);
   assert.ok(buttonTop >= trackBottom);
   assert.equal(visualACenter, railHeight - READER_CONTROL_BRIGHTNESS_RAIL_WIDTH / 2);
+  if (visualAutoHeight <= READER_CONTROL_BRIGHTNESS_RAIL_WIDTH) {
+    assert.ok(buttonTop + hitHeight <= railHeight);
+  }
 
   return { trackHeight, autoMarginTop };
 }
@@ -141,13 +144,13 @@ test('brightness rail keeps symmetric 12vp visual gaps, zero hit overlap, and ca
     READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT,
     READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE,
   );
-  assert.deepEqual(regular, { trackHeight: 116, autoMarginTop: 0 });
+  assert.deepEqual(regular, { trackHeight: 116, autoMarginTop: 4 });
 
   const compact = assertBrightnessRailGeometry(194, READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE);
-  assert.deepEqual(compact, { trackHeight: 112, autoMarginTop: 0 });
+  assert.deepEqual(compact, { trackHeight: 112, autoMarginTop: 4 });
 
   const scaledInsideHit = assertBrightnessRailGeometry(READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT, 24);
-  assert.deepEqual(scaledInsideHit, { trackHeight: 114, autoMarginTop: 2 });
+  assert.deepEqual(scaledInsideHit, { trackHeight: 114, autoMarginTop: 6 });
 
   const scaledPastHit = assertBrightnessRailGeometry(READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT, 48);
   assert.deepEqual(scaledPastHit, { trackHeight: 102, autoMarginTop: 12 });

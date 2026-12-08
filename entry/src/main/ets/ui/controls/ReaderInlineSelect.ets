@@ -24,11 +24,11 @@ const POPUP_GAP = 4;
  */
 @Component
 export struct ReaderInlineSelect {
-  @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
-  @StorageLink('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @Prop value: string = '';
   @Prop options: string[] = [];
   @Prop selectedIndex: number = 0;
@@ -78,6 +78,14 @@ export struct ReaderInlineSelect {
       this.systemScheme);
   }
 
+  private resolvedValue(): string {
+    if (this.value.length > 0) return this.value;
+    if (this.selectedIndex >= 0 && this.selectedIndex < this.options.length) {
+      return this.options[this.selectedIndex];
+    }
+    return this.options[0] ?? '';
+  }
+
   private popupRadius(): number {
     return readerSelectPanelRadius(this.variant);
   }
@@ -89,9 +97,7 @@ export struct ReaderInlineSelect {
       placement: this.popupAbove() ? Placement.Top : Placement.Bottom, targetSpace: POPUP_GAP,
       enableArrow: false, popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE,
       radius: this.popupRadius(),
-      shadow: decision.native ? READER_NO_SHADOW :
-        (decision.frosted ? readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
-          readerSurfaceElevation('popover', this.appThemeScheme)),
+      shadow: decision.native ? READER_NO_SHADOW : READER_NO_SHADOW,
       autoCancel: true, focusable: true,
       transition: this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
       onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) this.dismiss(identity); },
@@ -107,7 +113,8 @@ export struct ReaderInlineSelect {
 
   private popupAbove(): boolean {
     const viewport = this.popupViewport();
-    const rowCount = this.options[this.selectedIndex] === this.value || this.options.includes(this.value) ?
+    const activeValue = this.resolvedValue();
+    const rowCount = this.options[this.selectedIndex] === activeValue || this.options.includes(activeValue) ?
       this.options.length : this.options.length + 1;
     const natural = readerOverlayListHeight(0, readerOverlayChoiceRowHeight(44, 18, readerWindowMetrics().systemFontScale),
       rowCount, 0, 0, 0, 1, 0);
@@ -125,7 +132,7 @@ export struct ReaderInlineSelect {
   private selectPanel(identity: string, hostOwnsNativeMaterial: boolean) {
       ReaderSelectPanel({ hostBottomVp: this.popupViewportHeight(),
         hostOwnsNativeMaterial,
-        value: this.value, options: this.options, selectedIndex: this.selectedIndex,
+        value: this.resolvedValue(), options: this.options, selectedIndex: this.selectedIndex,
         variant: this.variant, controlWidth: this.controlWidth, reduceMotion: this.reduceMotion,
         menuKind: this.menuKind, auditPopupAnchor: this.anchor,
         selectionId: identity, x: 0, y: 0,
@@ -136,7 +143,7 @@ export struct ReaderInlineSelect {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderSelect({
-        value: this.value,
+        value: this.resolvedValue(),
         options: this.options,
         isOpen: this.open,
         actionEnabled: this.actionEnabled,

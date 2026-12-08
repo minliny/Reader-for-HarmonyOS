@@ -765,8 +765,20 @@ export struct ReadingExperience {
     downloadBook: (): void => this.onDownloadBook(),
     downloadChapter: (chapterIndex: number): void => this.onDownloadChapter(chapterIndex),
     clearChapterEndTimer: (): void => this.playbackAndControl.clearTtsChapterEndTimer(),
-    prepareSelection: (_request: ReaderDeferredChapterSelection): boolean => {
-      if (!this.sessionState.mounted || this.sessionState.exitRequested) return false;
+    prepareSelection: (request: ReaderDeferredChapterSelection): boolean => {
+      if (!this.sessionState.mounted || this.sessionState.exitRequested ||
+        !Number.isSafeInteger(request.chapterIndex) || request.chapterIndex < 0) {
+        return false;
+      }
+      const proof = request.positionContext?.directoryTargetProof;
+      if (proof !== undefined && !this.chapterSession.matchesDirectoryTarget(request.chapterIndex, proof)) {
+        return false;
+      }
+      const owner = request.ttsOwner;
+      if (owner !== undefined && !this.playbackAndControl.isTtsFollowCurrent(owner)) return false;
+      if (owner === undefined) this.playbackAndControl.invalidateSpeechFollow();
+      this.playbackAndControl.observePrefetchActivity(owner === undefined, true);
+      if (request.stopTts) this.playbackAndControl.retirePendingStarts();
       this.pageTurn.cancelAutomaticPageStart();
       this.pageTurn.retireBookmark();
       return true;
@@ -777,7 +789,6 @@ export struct ReadingExperience {
       return true;
     },
     interruptPlayback: (stopTts: boolean): void => {
-      this.playbackAndControl.stopAutoPage();
       if (stopTts) this.playbackAndControl.stopTts();
     },
     loadSelection: (request: ReaderDeferredChapterSelection, lifecycle: number, selection: number): void =>
@@ -795,8 +806,8 @@ export struct ReadingExperience {
     committed: (): ReadingCommit | undefined => this.exitProgress.committed,
     continuous: (): boolean => this.pageChromeAndContinuous.continuousActive(),
     visibleScalar: (): number => this.pageChromeAndContinuous.continuousVisibleScalar(),
-    pageToken: (): number => this.chapterSelectionToken,
-    materializedToken: (): number => this.chapterSelectionToken,
+    pageToken: (): number => this.pagination.publishedPageSelectionToken(),
+    materializedToken: (): number => this.pagination.materializedSelectionToken(),
     materializedCurrent: (): boolean => this.pagination.currentMaterializedContext() !== undefined,
     captureMaterialized: (): ReaderMaterializedChapterContext => this.pagination.captureMaterializedChapterContext(),
     preparationOrigin: (): ReaderMaterializedChapterContext | undefined =>
@@ -938,6 +949,7 @@ export struct ReadingExperience {
     inputRevision: (): number => this.pageTurnState.pageTurnInputRevision,
     textSelectionAllowed: (): boolean => {
       const ttsStatus = this.sessionState.ttsState.status;
+      const turnPhase = this.pageTurn.inputPhase();
       return readerTextSelectionEnabled({
         configured: this.viewportAndPrefs.settingsSnapshot().longPressSelectText,
         mounted: this.sessionState.mounted,
@@ -947,7 +959,7 @@ export struct ReadingExperience {
         controlObscured: this.controlObscured,
         interactionBlocked: !this.playbackAndControl.isReaderPageInteractionEnabled() ||
           this.playbackAndControl.recoveryRequestCurrent(),
-        pageTurnActive: this.pageTurnState.pageTurnSettlementActive || this.pageTurn.inputPhase() !== 'idle',
+        pageTurnActive: this.pageTurnState.pageTurnSettlementActive || turnPhase === 'dragging' || turnPhase === 'settling',
         autoPageActive: this.playbackAndControl.automaticState().status !== 'stopped',
         ttsActive: ttsStatus === 'preparing' || ttsStatus === 'playing' || ttsStatus === 'paused' ||
           ttsStatus === 'resuming' || ttsStatus === 'interrupted' || ttsStatus === 'stopping',
@@ -961,6 +973,7 @@ export struct ReadingExperience {
     onSwitchSource: (focusId?: string): void => this.onSwitchSource(focusId),
     onDismissSourceSwitchFailure: (scope: number): void => this.onDismissSourceSwitchFailure(scope),
     onRetryFailedSourceSwitch: (scope: number): void => this.onRetryFailedSourceSwitch(scope),
+    smartGesturesEnabled: (): boolean => this.smartGestureSettings.enabled,
     onViewportResize: (width: number, height: number): void => this.viewportAndPrefs.updateViewportSize(width, height),
     onKeyEvent: (event: KeyEvent): boolean => this.pageChromeAndContinuous.handleKeyEvent(event),
   };
@@ -1062,7 +1075,18 @@ export struct ReadingExperience {
       (): string => this.readerAppScheme,
       (): number => this.readerWindowMetricsRevision,
       (): number => this.chromeState.tocEntries.length,
-      (): number => Math.max(0, this.directoryOps.catalogPosition()),
+      (): number => {
+        const catalogPosition = this.directoryOps.catalogPosition();
+        if (catalogPosition >= 0) return catalogPosition;
+        const activeIndex = this.chapterSession.activeChapterIndex();
+        let readablePosition = 0;
+        for (const entry of this.chromeState.tocEntries) {
+          if (entry.navigable === false) continue;
+          if (entry.index === activeIndex) return readablePosition;
+          readablePosition += 1;
+        }
+        return -1;
+      },
       (): number => this.chapterSession.activeChapterIndex(),
       (): boolean =>
         this.directoryOps.selection.ticket !== undefined ||

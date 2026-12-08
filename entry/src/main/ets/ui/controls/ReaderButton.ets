@@ -32,7 +32,8 @@ class ReaderButtonLabelModifier implements AttributeModifier<TextAttribute> {
     const weight = this.primary ? (spec.selectedWeight ?? text.fontWeight) : text.fontWeight;
     if (weight !== undefined) instance.fontWeight(weight);
     instance.fontSize(text.fontSizeFp);
-    if (this.id.startsWith('search-')) {
+    if (this.id.startsWith('search-') || this.id.startsWith('source-management-') ||
+      this.id === 'source-tools-action' || this.id === 'source-tools-compact') {
       instance.minFontScale(Math.min(1, this.fontScale));
       instance.maxFontScale(Math.max(1, this.fontScale));
     }
@@ -162,9 +163,10 @@ class ReaderButtonSelectionModifier implements AttributeModifier<CommonAttribute
 }
 @Component
 export struct ReaderButton {
+  @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
-  @Prop scheme: string = 'day';
+  @Prop scheme: string = 'auto';
   @Prop specId: ReaderButtonSpecId = 'source-action';
   @Prop label: string = '';
   @Prop variant: ReaderButtonVariant | undefined = undefined;
@@ -204,39 +206,46 @@ export struct ReaderButton {
   aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
   @Builder
   private emptyLeading() {}
+  private effectiveScheme(): string {
+    return this.scheme === 'auto' || this.scheme.length === 0 ? this.appScheme : this.scheme;
+  }
   private labelModifier(fontScale: number): ReaderButtonLabelModifier {
-    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.scheme}:${fontScale}`;
+    const scheme = this.effectiveScheme();
+    const key = `${this.specId}:${this.primary ? 1 : 0}:${scheme}:${fontScale}`;
     if (this.cachedLabelModifier === undefined || this.cachedLabelModifierKey !== key) {
       this.cachedLabelModifierKey = key;
-      this.cachedLabelModifier = new ReaderButtonLabelModifier(this.specId, this.primary, this.scheme, fontScale);
+      this.cachedLabelModifier = new ReaderButtonLabelModifier(this.specId, this.primary, scheme, fontScale);
     }
     return this.cachedLabelModifier;
   }
   private frameModifier(fontScale: number): ReaderButtonFrameModifier {
-    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.actionEnabled ? 1 : 0}:${this.layout}:${this.scheme}:${this.isBusy ? 1 : 0}:${this.availableWidth}:${fontScale}:${this.selectionSemantic ? 1 : 0}`;
+    const scheme = this.effectiveScheme();
+    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.actionEnabled ? 1 : 0}:${this.layout}:${scheme}:${this.isBusy ? 1 : 0}:${this.availableWidth}:${fontScale}:${this.selectionSemantic ? 1 : 0}`;
     if (this.cachedFrameModifier === undefined || this.cachedFrameModifierKey !== key) {
       this.cachedFrameModifierKey = key;
       this.cachedFrameModifier = new ReaderButtonFrameModifier(this.specId, this.primary, this.actionEnabled, this.layout,
-        this.scheme, this.isBusy, this.availableWidth, fontScale, this.selectionSemantic);
+        scheme, this.isBusy, this.availableWidth, fontScale, this.selectionSemantic);
     }
     return this.cachedFrameModifier;
   }
   private textModifier(layout: ReaderButtonLayout, fontScale: number, pressed: boolean): ReaderButtonTextModifier {
-    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.actionEnabled ? 1 : 0}:${layout}:${this.scheme}:${this.isBusy ? 1 : 0}:${this.availableWidth}:${fontScale}:${pressed ? 1 : 0}`;
+    const scheme = this.effectiveScheme();
+    const key = `${this.specId}:${this.primary ? 1 : 0}:${this.actionEnabled ? 1 : 0}:${layout}:${scheme}:${this.isBusy ? 1 : 0}:${this.availableWidth}:${fontScale}:${pressed ? 1 : 0}`;
     if (this.cachedTextModifier === undefined || this.cachedTextModifierKey !== key) {
       this.cachedTextModifierKey = key;
       this.cachedTextModifier = new ReaderButtonTextModifier(this.specId, this.primary, this.actionEnabled, layout,
-        this.scheme, this.isBusy, this.availableWidth, fontScale, pressed);
+        scheme, this.isBusy, this.availableWidth, fontScale, pressed);
     }
     return this.cachedTextModifier;
   }
   private matrixPressModifier(pressed: boolean): ReaderPressFeedback {
     const surface = this.matrixPaint().surface;
-    const key = `${surface}:${this.scheme}:${this.actionEnabled ? 1 : 0}:${pressed ? 1 : 0}`;
+    const scheme = this.effectiveScheme();
+    const key = `${surface}:${scheme}:${this.actionEnabled ? 1 : 0}:${pressed ? 1 : 0}`;
     if (this.cachedMatrixPressModifier === undefined || this.cachedMatrixPressKey !== key) {
       this.cachedMatrixPressKey = key;
-      this.cachedMatrixPressModifier = new ReaderPressFeedback(readerAppColor(surface, this.scheme),
-        this.scheme, 999, 999, this.actionEnabled, pressed);
+      this.cachedMatrixPressModifier = new ReaderPressFeedback(readerAppColor(surface, scheme),
+        scheme, 999, 999, this.actionEnabled, pressed);
     }
     return this.cachedMatrixPressModifier;
   }
@@ -254,7 +263,7 @@ export struct ReaderButton {
     return { x: 0, y: bounds.y, width: '100%', height: bounds.height };
   }
   build() {
-    if (this.variant !== undefined || this.specId === 'form-action') {
+    if (this.variant !== undefined || this.specId === 'form-action' || this.visualSize !== 'medium') {
       this.matrixButton();
     } else if (this.specId === 'search-history-keyword') {
       // A history chip fills its packed slot. Only the vertical touch target
@@ -340,9 +349,9 @@ export struct ReaderButton {
           .lineHeight(`${this.matrixSize().lineHeight}fp`)
           .halfLeading(true)
           .fontWeight(this.matrixLabelStyle().fontWeight)
-          .fontColor(readerAppColor(this.matrixPaint().ink, this.scheme))
+          .fontColor(readerAppColor(this.matrixPaint().ink, this.effectiveScheme()))
           .minFontScale(Math.min(1, this.fontScale())).maxFontScale(Math.max(1, this.fontScale()))
-          .maxLines(resolveReaderButtonSpec(this.specId).maxLines || undefined)
+          .maxLines(resolveReaderButtonSpec(this.specId).maxLines || (this.matrixSize().height <= 34 ? 1 : undefined))
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center);
       }.width(this.layout === 'intrinsic' && this.matrixWidth() === undefined ? undefined : '100%')
@@ -383,14 +392,16 @@ export struct ReaderButton {
 
   private matrixVariant(): ReaderButtonVariant { return this.variant ?? (this.primary ? 'primary' : 'subtle'); }
   private matrixSize(): ReaderButtonMatrixSize {
-    return this.variant === undefined ? READER_DIALOG_FORM_ACTION_SIZE : resolveReaderButtonMatrixSize(this.visualSize);
+    return this.variant === undefined && this.specId === 'form-action' && this.visualSize === 'medium'
+      ? READER_DIALOG_FORM_ACTION_SIZE
+      : resolveReaderButtonMatrixSize(this.visualSize);
   }
   private matrixPaint(): ReaderButtonMatrixPaint { return resolveReaderButtonMatrixPaint(this.matrixVariant(), this.actionEnabled); }
 
   private matrixBorder(): BorderOptions {
     const border = this.matrixPaint().border;
     return { width: border === undefined ? 0 : 1,
-      color: border === undefined ? Color.Transparent : readerAppColor(border, this.scheme) };
+      color: border === undefined ? Color.Transparent : readerAppColor(border, this.effectiveScheme()) };
   }
 
   private matrixLabelStyle() {
@@ -414,7 +425,8 @@ export struct ReaderButton {
   }
 
   private matrixOpacity(): number {
-    const busyOpacity = this.isBusy ? resolveReaderButtonSpec(this.specId).busyOpacity : 1;
+    const specBusy = resolveReaderButtonSpec(this.specId).busyOpacity;
+    const busyOpacity = this.isBusy ? (specBusy < 1 ? specBusy : 0.72) : 1;
     return !this.actionEnabled && busyOpacity === 1 && this.matrixPaint().border === undefined ? 0.45 : busyOpacity;
   }
 

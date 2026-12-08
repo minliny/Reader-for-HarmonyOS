@@ -279,8 +279,9 @@ export function invalidate(
   content: boolean,
   method: string,
   imageContent: boolean,
+  notifyContent: boolean = content,
 ): void {
-  registry.onInvalidate?.(scope, content, method);
+  registry.onInvalidate?.(scope, notifyContent, method);
   const state = stateForScope(registry, scope);
   state.revision += 1;
   if (content) state.contentRevision += 1;
@@ -294,18 +295,19 @@ export function updateMutation(
   starting: boolean,
 ): void {
   const catalog = method === 'book.toc' || method === 'book.detail';
-  const content = method !== 'reading.progress.update' || params['transactionId'] !== undefined;
+  const content = method !== 'reading.progress.update';
+  const notifyContent = content || params['transactionId'] !== undefined;
   const imageContent = affectsMangaImages(method, content);
   const scopes = mutationScopes(method, params);
   const change = starting ? 1 : -1;
   for (const scope of scopes) {
     const state = stateForScope(registry, scope);
-    if (!starting) invalidate(registry, scope, content, method, imageContent);
+    if (!starting) invalidate(registry, scope, content, method, imageContent, notifyContent);
     if (catalog) state.catalogMutations = Math.max(0, state.catalogMutations + change);
     else state.mutations = Math.max(0, state.mutations + change);
     if (content) state.contentMutations = Math.max(0, state.contentMutations + change);
     if (imageContent) state.imageContentMutations = Math.max(0, state.imageContentMutations + change);
-    if (starting) invalidate(registry, scope, content, method, imageContent);
+    if (starting) invalidate(registry, scope, content, method, imageContent, notifyContent);
   }
   if (starting) return;
   discardRetiredStates(registry, method, scopes, content);

@@ -134,7 +134,7 @@ export struct ReaderDialogSurface {
   @Builder
   private header() {
     if (this.showCloseButton) {
-      Row() {
+      Row({ space: 12 }) {
         Text(this.title)
           .layoutWeight(1)
           .fontFamily(this.spec().headerFontFamily).fontWeight(this.spec().headerFontWeight)
@@ -198,11 +198,12 @@ export struct ReaderDialogSurface {
       Text(this.action(id).label)
         .fontFamily(MESSAGE_ACTION.fontFamily).fontWeight(MESSAGE_ACTION.fontWeight).fontSize(MESSAGE_ACTION.fontSizeFp)
         .lineHeight(readerLineHeightFp(MESSAGE_ACTION.lineHeightFp, MESSAGE_ACTION.fontSizeFp))
-        .fontColor(this.actionLabelColor(this.action(id)));
+        .fontColor(this.actionLabelColor(this.action(id)))
+        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center);
     }
     .width(this.spec().actionsLayout === 'stack' ? '100%' : this.fixedActionWidth(id))
     .layoutWeight(this.spec().actionsLayout === 'stack' || this.fixedActionWidth(id) !== undefined ? undefined : 1)
-    .constraintSize({ minHeight: this.actionHeight() }).padding({ top: 6, bottom: 6 })
+    .constraintSize({ minHeight: this.actionHeight() }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
     .opacity(this.action(id).enabled ? 1 : 0.45)
     .enabled(this.action(id).enabled)
     .attributeModifier(this.actionModifier(this.action(id)))

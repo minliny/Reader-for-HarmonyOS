@@ -4,7 +4,13 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { prepareReaderFontFamily } from '../../../ui/foundation/ReaderFonts';
-import { READER_FONT_INTER, READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
+import {
+  READER_FONT_INTER,
+  READER_FONT_NOTO_SANS_SC_UI_BOLD,
+  READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR,
+} from '../../../ui/foundation/ReaderFontFamilies';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
@@ -255,21 +261,28 @@ export struct ReaderControlAutoPageContent {
   private Timer(minutes: boolean) {
     Row({ space: 10 }) {
       Text(minutes ? '分钟' : '秒')
+        .fontSize(13.5).lineHeight('18fp')
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
         .layoutWeight(1);
       Button('−')
+        .width(36).height(36).padding(0).borderRadius(18)
+        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+        .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
         .enabled(this.timerReady(minutes, -1))
         .opacity(this.timerReady(minutes, -1) ? 1 : 0.45)
         .onClick((): void => this.editTimer(minutes, -1));
       Text(String(this.timerValue(minutes)))
-        .width(44)
+        .width(44).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
         .textAlign(TextAlign.Center)
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
       Button('+')
+        .width(36).height(36).padding(0).borderRadius(18)
+        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+        .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
         .enabled(this.timerReady(minutes, 1))
         .opacity(this.timerReady(minutes, 1) ? 1 : 0.45)
         .onClick((): void => this.editTimer(minutes, 1));
@@ -279,40 +292,59 @@ export struct ReaderControlAutoPageContent {
   @Builder
   private Details() {
     Scroll() {
-      Column({ space: 12 }) {
+      Column({ space: 10 }) {
         if (!this.moreSheetMode) {
           Button('返回自动翻页')
+            .height(34).padding({ left: 12, right: 12 }).borderRadius(17)
             .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-            .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
+            .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
             .onClick((): void => { this.detailsOpen = false; });
         }
-        Text(readerControlAutoPagePageTurnStyleName(this.pageTurnStyle))
-          .width('100%')
-          .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme));
+        Column({ space: 8 }) {
+          Row({ space: 8 }) {
+            Text('翻页间隔').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+              .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
+              .layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
+            Text(`${this.effectiveSpeed()} 秒`).fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
+              .fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
+          }.width('100%');
+          Text(readerControlAutoPagePageTurnStyleName(this.pageTurnStyle))
+            .fontSize(12).lineHeight('16fp').width('100%')
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme));
+          Slider({
+            value: this.effectiveSpeed(),
+            min: READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
+            max: READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
+            step: 1,
+          })
+            .width('100%')
+            .id('reader-control-auto-page-more-speed-slider')
+            .accessibilityText('自动翻页间隔')
+            .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.appScheme))
+            .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+            .enabled(this.actionable())
+            .onChange((value: number, mode: SliderChangeMode): void => this.editSpeed(value, mode));
+        }
+          .width('100%').padding(12).borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+
+        Column({ space: 6 }) {
+          Text(this.status === 'stopped' ? '定时停止' : '定时停止（停止后可调整）')
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
+            .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
+            .width('100%')
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
+          this.Timer(true);
+          this.Timer(false);
+        }
+          .width('100%').padding(12).borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+
         Row({ space: 8 }) {
-          Text('翻页间隔').layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-          Text(`${this.effectiveSpeed()} 秒`).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
-        }.width('100%');
-        Slider({
-          value: this.effectiveSpeed(),
-          min: READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
-          max: READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
-          step: 1,
-        })
-          .width('100%')
-          .id('reader-control-auto-page-more-speed-slider')
-          .accessibilityText('自动翻页间隔')
-          .trackColor(readerAppColor('TOK_LINE', this.appScheme))
-          .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-          .enabled(this.actionable())
-          .onChange((value: number, mode: SliderChangeMode): void => this.editSpeed(value, mode));
-        Text(this.status === 'stopped' ? '定时停止' : '定时停止（停止后可调整）')
-          .width('100%')
-          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-        this.Timer(true);
-        this.Timer(false);
-        Row({ space: 8 }) {
-          Text('翻页时高亮').layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
+          Text('翻页时高亮').fontSize(14).lineHeight('19fp').layoutWeight(1)
+            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
           ReaderToggle({
             value: this.followHighlight,
             actionEnabled: this.actionable(),
@@ -320,8 +352,11 @@ export struct ReaderControlAutoPageContent {
             accessibilityLabel: '翻页时高亮',
             onToggle: (enabled: boolean): void => { if (this.actionable()) this.onFollowHighlightChange(enabled); },
           });
-        }.width('100%');
-      }.width('100%').padding(12);
+        }
+          .width('100%').padding(12).borderRadius(14)
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
+      }.width('100%').padding(10);
     }
       .id(this.moreSheetMode ? 'reader-control-module-autoPage-details' : 'reader-control-module-autoPage')
       .width('100%')

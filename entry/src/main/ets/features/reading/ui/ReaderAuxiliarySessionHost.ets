@@ -125,9 +125,10 @@ export class ReaderAuxiliarySessionHost {
       this.ctx.renderState.pageTurn.pageTurnSessionCapsuleFrozen) {
       return false;
     }
-    const autoRunning = this.ctx.renderState.session.autoPageStatus === 'running';
+    const autoStatus = this.ctx.renderState.session.autoPageStatus;
+    const autoVisible = autoStatus === 'running' || autoStatus === 'paused';
     const ttsStatus = this.ctx.renderState.session.ttsState.status;
-    return autoRunning || ttsStatus === 'playing' || ttsStatus === 'paused' ||
+    return autoVisible || ttsStatus === 'playing' || ttsStatus === 'paused' ||
       ttsStatus === 'preparing' || ttsStatus === 'resuming';
   }
 
@@ -536,6 +537,14 @@ export class ReaderAuxiliarySessionHost {
     const next = this.launchController.snapshot();
     if (next !== undefined) this.ctx.renderState.overlay.sessionLaunch = next;
     this.fadeExit(generation);
+  }
+
+  rememberBackgroundCapsuleOrigin(): void {
+    const launch = this.ctx.renderState.overlay.sessionLaunch;
+    if (launch?.ownership === 'stage' && this.flightOriginLocation !== undefined &&
+      this.liveSessionCapsuleSnapshot(true)?.type === launch.geometry.type) {
+      this.rememberStaticSessionCapsuleOrigin(launch.geometry.type, this.flightOriginLocation);
+    }
   }
 
   rememberStaticSessionCapsuleOrigin(type: ReaderSessionCapsuleType, location: ReaderControlLocation): void {

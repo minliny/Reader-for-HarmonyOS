@@ -88,6 +88,83 @@ test('auditor blocks stretched download covers, oversized insets, and oversized 
   assert.ok(srcResult.violations.some(v => v.ruleId === 'sourceManagement.sourceRows'));
   assert.ok(srcResult.violations.some(v => v.ruleId === 'sourceManagement.footerButtons'));
 
+  const scrollClippedSource = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Column', 'reader-source-filter-block', [16.0, 106.9, 349.7, 224.0], [
+      node('Button', 'reader-source-status-all', [16.0, 152.0, 74.0, 180.0]),
+    ]),
+    node('List', '', [16.0, 232.0, 349.7, 714.3], [
+      node('ListItem', '', [16.0, 240.0, 349.7, 298.0], [
+        node('Column', '', [16.0, 240.0, 349.7, 298.0], [
+          node('Toggle', 'reader-toggle:source-back:1:ok:0', [291.7, 256.0, 335.7, 282.0]),
+        ]),
+      ]),
+      node('ListItem', '', [16.0, 667.7, 349.7, 714.3], [
+        node('Column', '', [16.0, 667.7, 349.7, 714.3], [
+          node('Toggle', 'reader-toggle:source-back:1:clipped:0', [291.7, 703.2, 335.7, 714.3]),
+        ]),
+      ]),
+    ]),
+    node('Button', 'source-back:1:import:footer', [187.0, 737.1, 349.7, 777.1]),
+  ]);
+  const clippedSourceResult = auditDumpLayout(scrollClippedSource, { source: 'clipped-src.json' });
+  assert.equal(clippedSourceResult.screen, 'sourceManagement');
+  assert.equal(clippedSourceResult.status, 'PASS');
+  assert.equal(clippedSourceResult.checks.find(c => c.id === 'sourceManagement.sourceRows')?.actual,
+    '333.7×58vp inset(16,16) (1)');
+
+  const crushedInteriorSource = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Column', 'reader-source-filter-block', [16.0, 106.9, 349.7, 224.0], [
+      node('Button', 'reader-source-status-all', [16.0, 152.0, 74.0, 180.0]),
+    ]),
+    node('List', '', [16.0, 232.0, 349.7, 714.3], [
+      node('ListItem', '', [16.0, 260.0, 349.7, 306.6], [
+        node('Column', '', [16.0, 260.0, 349.7, 306.6], [
+          node('Toggle', 'reader-toggle:source-back:1:crushed:0', [291.7, 270.0, 335.7, 281.1]),
+        ]),
+      ]),
+    ]),
+    node('Button', 'source-back:1:import:footer', [187.0, 737.1, 349.7, 777.1]),
+  ]);
+  const crushedResult = auditDumpLayout(crushedInteriorSource, { source: 'crushed-src.json' });
+  assert.equal(crushedResult.status, 'FAIL');
+  assert.ok(crushedResult.violations.some(v => v.ruleId === 'sourceManagement.sourceRows'));
+  assert.ok(crushedResult.violations.some(v => v.ruleId === 'sourceManagement.toggleSize'));
+
+  const topClippedShelf = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('List', 'reader.bookshelf.viewport:0', [16.0, 39.1, 349.7, 809.1], [
+      node('ListItem', '', [16.0, 39.1, 349.7, 112.9], [
+        node('Row', 'reader.bookshelf.continue-card:0:local', [16.0, 39.1, 349.7, 106.9], [
+          node('Button', '', [270.9, 39.1, 334.9, 71.1], [
+            node('Text', '', [290.9, 45.1, 314.9, 61.1], [], '阅读'),
+          ]),
+        ]),
+      ]),
+      node('ListItem', '', [16.0, 120.0, 349.7, 210.0], [
+        node('Row', '', [16.0, 120.0, 349.7, 210.0], [
+          node('Progress', '', [92.0, 180.0, 304.0, 184.0]),
+        ]),
+      ]),
+    ]),
+  ]);
+  const clippedShelfResult = auditDumpLayout(topClippedShelf, { source: 'clipped-shelf.json' });
+  assert.equal(clippedShelfResult.screen, 'bookshelf');
+  assert.equal(clippedShelfResult.status, 'PASS');
+
+  const crushedInteriorShelf = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('List', 'reader.bookshelf.viewport:0', [16.0, 39.1, 349.7, 809.1], [
+      node('ListItem', '', [16.0, 100.0, 349.7, 190.0], [
+        node('Row', 'reader.bookshelf.continue-card:0:local', [16.0, 100.0, 349.7, 184.0], [
+          node('Button', '', [270.9, 120.0, 334.9, 152.0], [
+            node('Text', '', [290.9, 126.0, 314.9, 142.0], [], '阅读'),
+          ]),
+        ]),
+      ]),
+    ]),
+  ]);
+  const crushedShelfResult = auditDumpLayout(crushedInteriorShelf, { source: 'crushed-shelf.json' });
+  assert.equal(crushedShelfResult.status, 'FAIL');
+  assert.ok(crushedShelfResult.violations.some(v => v.ruleId === 'bookshelf.continueReadButton'));
+
   const html = renderLayoutAuditHtml([dlResult, srcResult]);
   assert.ok(html.includes('Alerts (6)'));
   assert.ok(html.includes('墨纸青松 2.0'));
@@ -211,6 +288,18 @@ test('auditor handles readerControlQuick home vs quick secondary vs full panel a
   assert.equal(secondaryAudit.status, 'PASS');
   assert.deepEqual(secondaryAudit.violations, []);
 
+  const quickTtsModule = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('Stack', 'reader-control-motion-dock', [12.3, 460.3, 353.7, 790.3], [
+      node('Row', 'reader-control-island-grabber', [165.1, 471.4, 201.1, 475.4]),
+      node('Column', 'reader-control-module-tts', [25.4, 486.3, 340.0, 684.3], []),
+      node('Button', 'reader-control-entry-autoPage', [31.1, 705.4, 104.0, 769.4]),
+    ]),
+  ]);
+  const ttsAudit = auditDumpLayout(quickTtsModule, { source: 'quick-tts.json' });
+  assert.equal(ttsAudit.screen, 'readerControlQuick');
+  assert.equal(ttsAudit.status, 'PASS');
+  assert.deepEqual(ttsAudit.violations, []);
+
   const fullPanel = node('Stack', 'root', [0, 0, 365.7, 809.1], [
     node('Stack', 'reader-control-motion-dock', [12.3, 40.0, 353.7, 790.3], [
       node('Stack', 'reader-control-full-content-surface', [25.4, 80.0, 340.0, 684.3], []),
@@ -264,4 +353,41 @@ test('auditor excludes retained HitTestMode.None scenes and prioritizes active r
   assert.equal(detailAudit.screen, 'bookDetail');
   assert.equal(detailAudit.status, 'PASS');
   assert.deepEqual(detailAudit.violations, []);
+});
+
+test('auditor flags missing reader-source-filter-block on source screen and empty ReaderSelect triggers', () => {
+  const sourceWithoutFilterBlock = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    node('TextInput', 'reader-source-search', [16.0, 110.0, 349.7, 150.0]),
+    node('List', 'reader-source-content', [16.0, 160.0, 349.7, 720.0], []),
+    node('Button', 'source-back:1:import:footer', [186.0, 735.0, 349.7, 775.0]),
+  ]);
+  const missingFilterRes = auditDumpLayout(sourceWithoutFilterBlock, { source: 'source-no-filter.json' });
+  assert.equal(missingFilterRes.screen, 'sourceManagement');
+  assert.equal(missingFilterRes.status, 'FAIL');
+  assert.ok(missingFilterRes.violations.some(v => v.ruleId === 'sourceManagement.filterBlockInset'));
+
+  const blankSelectDump = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    {
+      attributes: {
+        type: 'Button', id: '', text: '', description: '已收起', accessibilityText: '',
+        bounds: '[56,560][210,714]',
+      },
+      children: [node('Text', '', [20, 162, 20, 180], [], '')],
+    },
+  ]);
+  const blankSelectRes = auditDumpLayout(blankSelectDump, { source: 'blank-select.json' });
+  assert.equal(blankSelectRes.status, 'FAIL');
+  assert.ok(blankSelectRes.violations.some(v => v.ruleId === 'structural.emptySelectTrigger'));
+
+  const populatedSelectDump = node('Stack', 'root', [0, 0, 365.7, 809.1], [
+    {
+      attributes: {
+        type: 'Button', id: '', text: '', description: '已收起', accessibilityText: '全部类型',
+        bounds: '[56,560][392,714]',
+      },
+      children: [node('Text', '', [20, 162, 76, 180], [], '全部类型')],
+    },
+  ]);
+  const populatedSelectRes = auditDumpLayout(populatedSelectDump, { source: 'populated-select.json' });
+  assert.equal(populatedSelectRes.violations.some(v => v.ruleId === 'structural.emptySelectTrigger'), false);
 });

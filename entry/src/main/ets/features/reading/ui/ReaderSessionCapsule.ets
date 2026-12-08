@@ -43,16 +43,21 @@ export function measureReaderSessionCapsule(context: UIContext, type: ReaderSess
   return readReaderSessionCapsuleMeasurement(context, type, fontScale).metrics;
 }
 
+function clampCapsuleDimension(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
 function readReaderSessionCapsuleMeasurement(context: UIContext, type: ReaderSessionCapsuleType,
   fontScale: number): ReaderSessionCapsuleMeasurement {
   const scale = Number.isFinite(fontScale) ? Math.max(1, fontScale) : 1;
   const label = measureReaderControlText(context, type === 'autoPage' ? '自动翻页' : '朗读',
-    TYPE_READER_SESSION_LABEL, 4096);
-  const countdown = type === 'autoPage' ? measureReaderControlText(context, '60', TYPE_READER_SESSION_COUNTDOWN, 4096) : undefined;
-  const labelWidth = Math.max(42, label?.singleLineWidthVp ?? 42 * scale);
-  const labelHeight = Math.max(16, label?.heightVp ?? 12.5 * scale);
-  const countdownSize = type === 'autoPage' ? Math.max(16,
-    (countdown?.singleLineWidthVp ?? 10 * scale) + 2, (countdown?.heightVp ?? 8 * scale) + 2) : 16;
+    TYPE_READER_SESSION_LABEL, 0);
+  const countdown = type === 'autoPage' ? measureReaderControlText(context, '60', TYPE_READER_SESSION_COUNTDOWN, 0) : undefined;
+  const labelWidth = clampCapsuleDimension(label?.singleLineWidthVp ?? 42 * scale, 42, 160 * scale);
+  const labelHeight = clampCapsuleDimension(label?.heightVp ?? 12.5 * scale, 16, 40 * scale);
+  const measuredCountdown = countdown === undefined ? 16 :
+    Math.max((countdown.singleLineWidthVp ?? 10 * scale) + 2, (countdown.heightVp ?? 8 * scale) + 2);
+  const countdownSize = type === 'autoPage' ? clampCapsuleDimension(measuredCountdown, 16, 36 * scale) : 16;
   const paintHeight = Math.max(READER_SESSION_CAPSULE_HEIGHT, labelHeight + 8, countdownSize + 8);
   const metrics: ReaderSessionCapsuleMetrics = {
     width: readerSessionCapsuleMinimumWidth(type) + labelWidth - 42 + countdownSize - 16,

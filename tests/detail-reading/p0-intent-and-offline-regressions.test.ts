@@ -137,6 +137,14 @@ const { ReadingOfflineGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
 const { ReadingPrefetchHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingPrefetchHost.ts');
+const { ReadingEntryPreparation } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryPreparation.ts');
+const { ReadingPositionGateway } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingPositionGateway.ts');
+const { ReadingSessionProgressOwner } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingSessionProgressOwner.ts');
+const { ReaderRuntimeDirectExecutor } =
+  await import('../../entry/src/main/ets/app/ReaderRuntimeDirectRequest.ts');
 const { registerRuntimeOwnerAccessors } = await import('../../entry/src/main/ets/app/ReaderRuntimeIdentity.ts');
 const { ReaderDirectoryOperations } =
   await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
@@ -559,17 +567,221 @@ test('post-rename sync failure reports a visible write with unconfirmed durabili
   } finally { fsMock.syncFailure = false; }
 });
 
-test('source-switch progress dispatch fences body preparation through the Core transactionId', async () => {
-  const { beginRequest, finishRequest, createReadingMutationFenceRegistry } = await import(
+test('source-switch progress dispatch notifies persistedSeeds invalidation without invalidating content or manga fences', async () => {
+  const { beginRequest, finishRequest, captureFence, createReadingMutationFenceRegistry } = await import(
     '../../entry/src/main/ets/features/reading/application/ReadingMutationFences.ts');
   const contents: boolean[] = [];
   const registry = createReadingMutationFenceRegistry((_scope, content) => contents.push(content));
+  const entryValid = captureFence(registry, 'one', 'book', 'entry');
+  const contentValid = captureFence(registry, 'one', 'book', 'content');
+  const mangaValid = captureFence(registry, 'one', 'book', 'mangaImages');
   for (const extra of [{}, { transactionId: 'switch-1' }]) {
     const params = { sourceId: 'one', bookId: 'book', ...extra };
     assert.equal(beginRequest(registry, 'reading.progress.update', params), true);
+    assert.equal(contentValid(), true);
+    assert.equal(mangaValid(), true);
     finishRequest(registry, 'reading.progress.update', params);
   }
+  assert.equal(entryValid(), false);
+  assert.equal(contentValid(), true);
+  assert.equal(mangaValid(), true);
   assert.deepEqual(contents, [false, false, true, true]);
+});
+
+test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-switch transactionId writes across foreground, retry, tail, handoff, and external mutation rejection', async () => {
+  let epochAdvances = 0;
+  let retireCalls = 0;
+  let wakeCalls = 0;
+  let notifications = 0;
+  let preparations!: InstanceType<typeof ReadingEntryPreparation>;
+  let coreHandler: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> =
+    async () => ({ stored: true });
+  const executor = new ReaderRuntimeDirectExecutor({
+    defaultTimeoutMs: 5000,
+    host: { registerSourceCheck: () => () => {} } as never,
+    images: {
+      retireInvalidDisplaySessions: () => { retireCalls += 1; },
+      closeMangaPreparation: async () => {},
+      waitForIdle: async () => {},
+      storage: { withMangaStorageRestore: async (fn: () => Promise<unknown>) => fn() },
+    } as never,
+    mangaProbes: { beginRequest: () => undefined } as never,
+    start: async () => {},
+    currentRuntime: () => ({
+      request: async (method: string, params: Record<string, unknown>) => ({ data: await coreHandler(method, params) }),
+    }) as never,
+    isReady: () => true,
+    readingEntryPreparations: () => preparations,
+    waitForDownloadStorageIdle: async () => {},
+    closeMangaPreparation: async () => {},
+    advancePreparationIntentEpoch: () => { epochAdvances += 1; },
+    wakeReadingPreparations: () => { wakeCalls += 1; },
+    notifySourceManagementChanged: () => {},
+  });
+
+  const journalRaw: { value: string } = { value: '' };
+  const journal = new ReadingProgressJournal({
+    async read() { return journalRaw.value; },
+    async write(next: string) { journalRaw.value = next; },
+  });
+  let lane: Promise<void> = Promise.resolve();
+  const serialize = (op: () => Promise<void>): Promise<void> => {
+    const run = lane.then(op);
+    lane = run.then(() => {}, () => {});
+    return run;
+  };
+  const runtime = {
+    request: (method: string, params: Record<string, unknown>, opts: Record<string, unknown>) =>
+      executor.execute(method, params as never, opts as never),
+    getReadingProgressJournal: () => journal,
+    captureReadingContentValidity: (sourceId: string, bookId: string) =>
+      preparations.captureContentValidity(sourceId, bookId),
+    supportsCoreCapability: (cap: string) => cap === 'reading.progress.compareAndSet.v1',
+    notifyBackgroundReadingProgressConfirmed: () => { notifications += 1; },
+  } as never;
+  preparations = new ReadingEntryPreparation(runtime, true);
+
+  const positions = new ReadingPositionGateway(runtime);
+  const identity = { sourceId: 'https://novel-b.invalid', bookId: 'https://novel-b.invalid/book/1' };
+  const anchor1 = { chapterIndex: 0, chapterOffset: 10, chapterProgress: 0.1, locationRevision: 'loc-1' };
+  const anchor2 = { chapterIndex: 0, chapterOffset: 20, chapterProgress: 0.2, locationRevision: 'loc-2' };
+  const layout = { viewportWidth: 360, viewportHeight: 780, fontScale: 1 };
+
+  // 1) Foreground source-switch transactionId write dispatches cleanly, including provenNonExecution retry & handoff notification.
+  let callCount = 0;
+  let coreState1: { kind: 'missing' | 'restored'; progressRevision: string; progress?: typeof anchor1 & { bookId: string; updatedAt: number; progressRevision: string } } =
+    { kind: 'missing', progressRevision: 'rev-init-1' };
+  const call1Started = Promise.withResolvers<void>();
+  const call1Release = Promise.withResolvers<void>();
+  coreHandler = async (method, params) => {
+    assert.equal(method, 'reading.progress.update');
+    assert.equal(params['transactionId'], 'tx-j2-1');
+    callCount += 1;
+    if (callCount === 1) {
+      call1Started.resolve();
+      await call1Release.promise;
+      throw {
+        nonExecution: true,
+        event: {
+          type: 'error',
+          error: {
+            code: 'TRANSACTION_PENDING',
+            details: { nonExecution: true, transactionKind: 'persistenceMutation', pendingHostOperationCount: 1, retryAfterMillis: 1 },
+          },
+        },
+      };
+    }
+    const stored = {
+      stored: true,
+      sourceId: identity.sourceId,
+      bookId: identity.bookId,
+      chapterIndex: Number(params['chapterIndex']),
+      chapterOffset: Number(params['chapterOffset']),
+      chapterProgress: Number(params['chapterProgress']),
+      updatedAt: 100 + callCount,
+      progressRevision: `rev-${callCount}`,
+      locationRevision: 'loc-1',
+      transactionId: 'tx-j2-1',
+      sourceSwitchFinalized: true,
+    };
+    coreState1 = { kind: 'restored', progressRevision: stored.progressRevision, progress: stored };
+    return stored;
+  };
+  const owner = new ReadingSessionProgressOwner(runtime, identity.sourceId, identity.bookId, serialize);
+  const access1 = (txId?: string) => ({
+    transactionId: txId,
+    requireWriteReceipt: true,
+    read: async () => coreState1,
+    write: (_t: string, a: typeof anchor1, _l: typeof layout, cur: () => boolean, _exp: string | undefined, disp?: { canDispatch?: () => boolean; onDispatch?: () => void }) =>
+      positions.write(identity, a, cur, undefined, disp, txId),
+  });
+  const firstPromise = owner.persistPresented('Ch1', anchor1, layout, access1('tx-j2-1'), () => true);
+  await call1Started.promise;
+  // Hand off to background mid-flight before callCount===1 fails with TRANSACTION_PENDING.
+  const handoffPromise = owner.handoff(() => access1('tx-j2-1'));
+  call1Release.resolve();
+  await assert.rejects(firstPromise);
+  await handoffPromise;
+  const settled = await owner.awaitPersistence();
+  assert.equal(callCount, 2);
+  assert.equal(settled?.progressRevision, 'rev-2');
+  assert.equal(notifications, 1);
+  assert.equal(await journal.read(identity.sourceId, identity.bookId), undefined);
+
+  // 2) Uncertain write failure with coalesced tail triggers immediate exact-replay reconciliation.
+  let tailCalls = 0;
+  let coreState2: { kind: 'missing' | 'restored'; progressRevision: string; progress?: typeof anchor1 & { bookId: string; updatedAt: number; progressRevision: string } } =
+    { kind: 'missing', progressRevision: 'rev-init-2' };
+  const tail1Started = Promise.withResolvers<void>();
+  const tail1Release = Promise.withResolvers<void>();
+  coreHandler = async (_m, params) => {
+    tailCalls += 1;
+    if (tailCalls === 1) {
+      tail1Started.resolve();
+      await tail1Release.promise;
+      throw new Error('TRANSIENT_TIMEOUT_UNKNOWN_OUTCOME');
+    }
+    if (tailCalls === 2) {
+      const stored = {
+        stored: true,
+        sourceId: identity.sourceId,
+        bookId: identity.bookId,
+        chapterIndex: anchor1.chapterIndex,
+        chapterOffset: anchor1.chapterOffset,
+        chapterProgress: anchor1.chapterProgress,
+        updatedAt: 201,
+        progressRevision: 'rev-tail-1',
+        locationRevision: 'loc-1',
+        transactionId: 'tx-j2-2',
+        sourceSwitchFinalized: true,
+      };
+      coreState2 = { kind: 'restored', progressRevision: stored.progressRevision, progress: stored };
+      return stored;
+    }
+    const stored = {
+      stored: true,
+      sourceId: identity.sourceId,
+      bookId: identity.bookId,
+      chapterIndex: Number(params['chapterIndex']),
+      chapterOffset: Number(params['chapterOffset']),
+      chapterProgress: Number(params['chapterProgress']),
+      updatedAt: 202,
+      progressRevision: 'rev-tail-2',
+      locationRevision: 'loc-2',
+    };
+    coreState2 = { kind: 'restored', progressRevision: stored.progressRevision, progress: stored };
+    return stored;
+  };
+  const owner2 = new ReadingSessionProgressOwner(runtime, identity.sourceId, identity.bookId, serialize);
+  const access2 = (txId?: string) => ({
+    transactionId: txId,
+    requireWriteReceipt: txId !== undefined,
+    read: async () => coreState2,
+    write: (_t: string, a: typeof anchor1, _l: typeof layout, cur: () => boolean, _exp: string | undefined, disp?: { canDispatch?: () => boolean; onDispatch?: () => void }) =>
+      positions.write(identity, a, cur, undefined, disp, txId),
+  });
+  const p1 = owner2.persistPresented('Ch1', anchor1, layout, access2('tx-j2-2'), () => true);
+  await tail1Started.promise;
+  const p2 = owner2.persistPresented('Ch1', anchor2, layout, access2(undefined), () => true);
+  tail1Release.resolve();
+  await assert.rejects(p1, /TRANSIENT_TIMEOUT_UNKNOWN_OUTCOME/);
+  const p2Result = await p2;
+  assert.equal(p2Result?.progressRevision, 'rev-tail-2');
+  assert.equal(tailCalls, 3);
+
+  // 3) Unadmitted direct request must throw BookRequestNotDispatchedError WITHOUT mutating epoch, fences, or display sessions.
+  const epochsBefore = epochAdvances;
+  const retiresBefore = retireCalls;
+  const wakesBefore = wakeCalls;
+  const contentValidBefore = preparations.captureContentValidity(identity.sourceId, identity.bookId);
+  await assert.rejects(
+    () => executor.execute('cache.clear', {}, { canDispatch: () => false }),
+    (err: unknown) => err instanceof BookRequestNotDispatchedError,
+  );
+  assert.equal(epochAdvances, epochsBefore);
+  assert.equal(retireCalls, retiresBefore);
+  assert.equal(wakeCalls, wakesBefore);
+  assert.equal(contentValidBefore(), true);
 });
 
 test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK empty-chunk contract', async () => {

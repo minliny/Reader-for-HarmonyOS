@@ -88,6 +88,7 @@ import {
   type ReaderControlLaunchSnapshot,
   type ReaderControlLaunchSource,
   type ReaderControlLocation,
+  type ReaderControlModule,
   type ReaderControlMoreSheetMode,
   type ReaderControlNativeFactDelivery,
   type ReaderControlNativeMotionMode,
@@ -249,6 +250,7 @@ export class ReaderControlPanelRuntimeHost {
   private launchSourceVisibleGeneration: number = 0;
   private launchSourceVisibleKind: ReaderSessionMorphSourceKind | undefined = undefined;
   private launchSourceReadyGeneration: number = 0;
+  private sessionMorphMeasurementRevision: number = 0;
   private lastBackdropSentAtMs: number = 0;
   private lastBackdropVisible: boolean = false;
 
@@ -692,16 +694,45 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   reportSessionMorphSource(kind: ReaderSessionMorphSourceKind, left: number, top: number, width: number, height: number): void {
+    if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) ||
+      !Number.isFinite(height) || width <= 0 || height <= 0) {
+      return;
+    }
+    if (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering) return;
+    const layout = this.host.facts().geometry.layout;
+    const frame = this.baseLayoutFrame();
+    this.host.intent({
+      kind: 'sessionLaunchShellMeasured',
+      topExit: layout.topBarTop + layout.topBarHeight,
+      dockExit: layout.viewportHeight - this.basePresentedDockTop() - frame.shell.y,
+    });
+    const localLeft = left - this.rootScreenX;
+    const localTop = top - this.rootScreenY;
+    const clipLeft = this.baseDockLeft() + frame.content.x;
+    const clipTop = this.basePresentedDockTop() + frame.content.y + frame.dock.translateY;
+    const visibleLeft = Math.max(0, clipLeft - localLeft);
+    const visibleTop = Math.max(0, clipTop - localTop);
+    const visibleRight = Math.min(width, clipLeft + frame.content.width - localLeft);
+    const visibleBottom = Math.min(height, clipTop + frame.content.height - localTop);
+    if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return;
+    this.sessionMorphMeasurementRevision += 1;
+    const cornerRadius = this.host.facts().geometry.fixedIsland || kind === 'quickAutoPage'
+      ? 12 : kind === 'fullTtsPlayback' ? 14 : 8;
     this.host.intent({
       kind: 'sessionMorphSourceMeasured',
       measurement: new ReaderSessionMorphSourceMeasurement(
         kind,
         readerSessionMorphActorId(kind),
-        this.rootScreenX + left,
-        this.rootScreenY + top,
+        localLeft,
+        localTop,
         width,
         height,
-        this.host.facts().geometry.layout.isExpanded() ? 2 : 1,
+        this.sessionMorphMeasurementRevision,
+        visibleLeft,
+        visibleTop,
+        visibleRight,
+        visibleBottom,
+        cornerRadius,
       ),
     });
   }
@@ -1178,7 +1209,8 @@ export struct ReaderControlPanel {
       (): ReaderControlIntentHandler => this.onIntent,
       {
         location: (): ReaderControlLocation => isMoreSheet
-          ? { level: 'secondary', module: this.moreSheetMode === 'autoPage' ? 'autoPage' : 'tts', directoryTab: 'directory', form: 'full' }
+          ? { level: 'secondary', module: (this.moreSheetMode === '' ? 'tts' : this.moreSheetMode) as ReaderControlModule,
+              directoryTab: 'directory', form: 'full' }
           : this.surfaceLocation(direct),
         frame: panelFrame,
         expanded: (): boolean => this.currentFacts().geometry.layout.isExpanded(),
@@ -1220,7 +1252,6 @@ export struct ReaderControlPanel {
   }
 
   private openMoreSheet(module: 'autoPage' | 'tts' | 'appearance' | 'settings'): void {
-    if (module !== 'tts' && module !== 'autoPage') return;
     const mode = openReaderControlMoreSheet(this.controlSession, module);
     const resolved: ReaderControlMoreSheetMode = mode !== '' ? mode : module;
     if (this.moreSheetMode === resolved) return;
@@ -1444,7 +1475,9 @@ export struct ReaderControlPanel {
     ReaderBoundedSurfaceHeader({
       specId: 'bookshelf-book-action',
       scheme: this.appScheme === 'night' ? 'night' : 'day',
-      title: this.moreSheetMode === 'autoPage' ? '自动翻页设置' : '朗读设置',
+      title: this.moreSheetMode === 'autoPage' ? '自动翻页设置' :
+        this.moreSheetMode === 'appearance' ? '阅读样式' :
+        this.moreSheetMode === 'settings' ? '阅读设置' : '朗读设置',
       showCloseButton: true,
       onClose: (): void => this.closeMoreSheet(),
     });
@@ -1455,7 +1488,7 @@ export struct ReaderControlPanel {
     ReaderBottomSheet({
       visible: this.moreSheetMode !== '', specId: 'bookshelf-book-action', scheme: this.appScheme,
       reduceMotion: this.currentFacts().geometry.reduceMotion,
-      nativeId: this.moreSheetMode === 'autoPage' ? 'reader-control-auto-page-more-sheet' : 'reader-control-tts-more-sheet',
+      nativeId: `reader-control-${this.moreSheetMode === 'autoPage' ? 'auto-page' : this.moreSheetMode || 'tts'}-more-sheet`,
       surfaceWidth: Math.min(this.currentFacts().geometry.layout.viewportWidth - 24, 380),
       maxSurfaceHeight: this.moreContentHeight() + 64, fillSurfaceHeight: true, hasHeader: true, scrollable: false,
       header: (): void => { this.moreDetailsHeader(); },

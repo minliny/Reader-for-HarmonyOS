@@ -176,7 +176,7 @@ export struct ReaderActionMenuSurface {
               SymbolGlyph(this.action(id).symbol!)
                 .fontSize(this.actionSheetSpec().iconSize)
                 .fontWeight(FontWeight.Medium)
-                .fontColor([Color.White])
+                .fontColor([readerAppColor('TOK_ON_PRIMARY', this.effectiveScheme())])
                 .renderingStrategy(SymbolRenderingStrategy.SINGLE)
                 .accessibilityLevel('no');
             } else {

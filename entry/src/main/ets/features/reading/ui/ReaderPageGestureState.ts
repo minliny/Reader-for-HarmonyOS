@@ -15,6 +15,7 @@ import {
 } from '../application/ReaderPageGestureModel.ts';
 
 export {
+  createIdleReaderPageGestureState,
   createReaderPageGestureState,
   type ReaderPageGestureAxis,
   type ReaderPageGestureDecision,

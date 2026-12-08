@@ -235,7 +235,9 @@ export struct ReaderFullDirectory {
     if (this.manga && this.currentPageOrdinal >= 0 && this.currentPageTotal > 0) {
       return `${this.bookTitle} · ${this.currentPageOrdinal + 1}/${this.currentPageTotal}`;
     }
-    return this.chapterTitle.length > 0 ? this.chapterTitle : this.bookTitle;
+    const unit = this.manga ? '话' : '章';
+    const base = this.bookTitle.length > 0 ? this.bookTitle : this.chapterTitle;
+    return this.entries.length > 0 ? `${base} · 共 ${this.entries.length} ${unit}` : base;
   }
 
   @Builder
@@ -322,7 +324,7 @@ export struct ReaderFullDirectory {
   @Builder
   private catalog(opening: string) {
     Column({ space: 6 }) {
-      if (!this.manga) this.tabs(opening);
+      if (!this.manga && this.catalogContext === 'reader') this.tabs(opening);
       if (this.offlineMenu && this.sourceId !== 'local') {
         Flex({
           wrap: FlexWrap.Wrap,
@@ -344,7 +346,7 @@ export struct ReaderFullDirectory {
         onReconcileOffline: this.onReconcileOffline, onContinueOffline: this.onContinueOffline });
       ReaderCatalogContent({ entries: this.entries, tab: this.tab, opening, catalogBusy: this.catalogBusy,
         catalogMessage: this.catalogMessage, manga: this.manga, sourceId: this.sourceId, bookId: this.bookId,
-        rowHeight: this.manga ? 58 : 44, bookmarkIdentity: this.bookmarkIdentity,
+        rowHeight: this.manga ? 58 : 48, bookmarkIdentity: this.bookmarkIdentity,
         bookmarkLoadFailed: this.directoryRecovery.bookmarksReadbackFailed === true,
         bookmarkLoadMessage: this.directoryRecovery.bookmarks.message,
         navigationRevision: this.rulesRevision, navigationPortFactory: this.navigationPortFactory,

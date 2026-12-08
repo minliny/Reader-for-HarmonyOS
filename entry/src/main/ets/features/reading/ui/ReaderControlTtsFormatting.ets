@@ -60,9 +60,9 @@ export function readerControlAutoPageStripStatus(status: ReaderAutoPageStatus, s
 }
 
 export function readerControlAutoPageTimerShortLabel(minutes: number, seconds: number, summaryText: string): string {
-  if (minutes === 0 && seconds === 0) return '定时：不限';
-  if (seconds === 0) return `定时：${minutes}分`;
-  return `定时：${summaryText}`;
+  if (minutes === 0 && seconds === 0) return '不限';
+  if (seconds === 0) return `${minutes}分`;
+  return summaryText;
 }
 
 export function readerControlAutoPagePageTurnStyleName(style: ReaderPageTurnStyle): string {

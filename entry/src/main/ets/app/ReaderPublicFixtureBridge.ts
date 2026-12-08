@@ -20,6 +20,10 @@ export class ReaderPublicFixtureBridge {
     return this.ownerCurrent() && this.scope === fixture;
   }
 
+  hasPublicFixture(): boolean {
+    return this.scope !== undefined;
+  }
+
   confirmSearchHttp(fixture: ReaderPublicFixtureScope): void {
     if (!this.isCurrent(fixture) || readerPublicSearchHttpFixtureMode(fixture.id) === undefined) {
       throw new Error('PUBLIC_SEARCH_HTTP_FIXTURE_NOT_CURRENT');

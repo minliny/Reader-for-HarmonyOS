@@ -19,6 +19,7 @@ const searchEntry = id('reader-bookshelf-search-entry');
 const searchSubmit = id('reader-bookshelf-search-submit');
 const shelfMore = { id: /^bookshelf-back:\d+:\d+$/, enabled: 'true' };
 const shelfMoreSheet = id('reader-bookshelf-more-sheet');
+const shelfViewport = id(/^reader\.bookshelf\.viewport:\d+$/u);
 const viewCover = id('reader-bookshelf-view-cover');
 const viewList = id('reader-bookshelf-view-list');
 const shelfFilterToggle = id('reader-bookshelf-filter-toggle');
@@ -105,6 +106,11 @@ async function reveal(ui, selector, scroll, name, direction = 'up', swipeOptions
   for (let attempt = 0; attempt < 4 && !ui.has(selector); attempt += 1) {
     await ui.swipe(`滚动${name}定位目标（${attempt + 1}）`, scroll, direction, { all: [scroll] }, swipeOptions);
   }
+}
+
+async function revealShelfItem(ui, selector, name = '书架列表') {
+  if (!ui.has(selector)) await reveal(ui, selector, shelfViewport, name, 'up');
+  if (!ui.has(selector)) await reveal(ui, selector, shelfViewport, name, 'down');
 }
 
 const BUILT_IN_FONT_SLOTS = ['system', 'serif', 'sans', 'kai', 'fangSong', 'mono', 'sourceHanSerif', 'lxgwWenKai'];
@@ -283,7 +289,14 @@ function searchRow(title) {
 
 async function coldShelf(ui) {
   await ui.wait('冷启动后显示本地与在线书架条目', {
-    route: 'bookshelf', all: [searchEntry, text(SHELF_NOVEL), text(LOCAL_TXT)], modalOpen: false,
+    route: 'bookshelf', all: [searchEntry, text(LOCAL_TXT)], modalOpen: false,
+  });
+  await revealShelfItem(ui, text(SHELF_NOVEL));
+  await ui.wait('核对冷启动后在线书架条目存在', {
+    route: 'bookshelf', all: [searchEntry, text(SHELF_NOVEL)], modalOpen: false,
+  });
+  await ui.tap('返回书架顶部以恢复工具栏与本地条目', tab('bookshelf'), {
+    route: 'bookshelf', all: [searchEntry, text(LOCAL_TXT), viewCover], modalOpen: false,
   });
 }
 
@@ -325,13 +338,32 @@ export const journeys = {
   async J1(ui) {
     await coldShelf(ui);
     await ui.tap('切换封面模式', viewCover, {
-      route: 'bookshelf', all: [text(LOCAL_TXT), text(SHELF_NOVEL)], none: [shelfRowNovelMore], screenCapture: true,
+      route: 'bookshelf', all: [text(LOCAL_TXT)], none: [shelfRowNovelMore], screenCapture: true,
+    });
+    await revealShelfItem(ui, text(SHELF_NOVEL), '书架封面');
+    await ui.wait('核对封面模式显示在线条目', {
+      route: 'bookshelf', all: [text(SHELF_NOVEL)], none: [shelfRowNovelMore],
+    });
+    await ui.coldRestart('冷重启后核对封面模式持久化', {
+      route: 'bookshelf', all: [text(LOCAL_TXT)], none: [shelfRowNovelMore], modalOpen: false,
+    });
+    await revealShelfItem(ui, text(SHELF_NOVEL), '书架封面');
+    await ui.wait('核对冷重启后封面模式在线条目', {
+      route: 'bookshelf', all: [text(SHELF_NOVEL)], none: [shelfRowNovelMore], modalOpen: false,
+    });
+    await ui.tap('返回书架顶部以恢复工具栏与列表切换', tab('bookshelf'), {
+      route: 'bookshelf', all: [searchEntry, text(LOCAL_TXT), viewList], modalOpen: false,
     });
     await ui.tap('切换列表模式', viewList, {
-      route: 'bookshelf', all: [shelfRowNovelMore, shelfRowLocalMore, localShelfProgress(shelfRowLocalCard)],
+      route: 'bookshelf', all: [shelfRowLocalMore, localShelfProgress(shelfRowLocalCard)],
       none: [{ ...text('*%'), within: localContinueCard }, { ...text('*%'), within: shelfRowLocalCard }],
       screenCapture: true,
     });
+    await revealShelfItem(ui, shelfRowNovelMore);
+    await ui.wait('核对列表模式显示在线条目', {
+      route: 'bookshelf', all: [shelfRowNovelMore],
+    });
+    await revealShelfItem(ui, shelfRowLocalMore);
     if (ui.has(localContinueCard)) {
       await ui.wait('核对继续阅读卡与本地书架条目进度一致', {
         route: 'bookshelf',
@@ -345,8 +377,13 @@ export const journeys = {
       route: 'bookshelf', all: [shelfRowLocalMore], none: [shelfRowNovelMore],
     });
     await ui.tap('恢复全部来源', shelfFilterAll, {
-      route: 'bookshelf', all: [shelfRowNovelMore, shelfRowLocalMore],
+      route: 'bookshelf', all: [shelfRowLocalMore],
     });
+    await revealShelfItem(ui, shelfRowNovelMore);
+    await ui.wait('核对恢复全部来源后显示在线条目', {
+      route: 'bookshelf', all: [shelfRowNovelMore],
+    });
+    await revealShelfItem(ui, shelfRowLocalMore);
     await ui.tap('收起书架筛选', shelfFilterToggle, {
       route: 'bookshelf', all: [shelfFilterToggle], none: [shelfFilterLocal],
     });
@@ -456,7 +493,11 @@ export const journeys = {
       route: 'search', all: [searchRow(NEW_NOVEL)], none: [{ ...text('已在书架'), within: searchRow(NEW_NOVEL) }],
     });
     await ui.key('回到书架核对新书已移除', 'Back', {
-      route: 'bookshelf', all: [text(SHELF_NOVEL), text(LOCAL_TXT)], none: [text(NEW_NOVEL)],
+      route: 'bookshelf', all: [text(LOCAL_TXT)], none: [text(NEW_NOVEL)],
+    });
+    await revealShelfItem(ui, text(SHELF_NOVEL));
+    await ui.wait('核对原书架样本保留且新书已移除', {
+      route: 'bookshelf', all: [text(SHELF_NOVEL)], none: [text(NEW_NOVEL)],
     });
   },
 
@@ -482,6 +523,11 @@ export const journeys = {
     await openReadingDirectory(ui);
     const target = ui.has(controlTitle(SECOND_LOCAL_CHAPTER)) ? THIRD_LOCAL_CHAPTER : SECOND_LOCAL_CHAPTER;
     await jumpToLocalChapter(ui, target);
+    await ui.coldRestart('冷重启后返回书架准备核对章节进度持久化', bookshelfReady);
+    await openLocalReader(ui);
+    await ui.wait('冷重启重开本地正文仍停留在目标章节', {
+      route: 'reading', all: [readingStage, { type: 'Text', text: target, within: readingStage }], modalOpen: false,
+    });
     await ui.key('退出本地阅读返回详情', 'Back', {
       route: 'detail', all: [text(LOCAL_TXT), readBook],
     });
@@ -593,7 +639,11 @@ export const journeys = {
       route: 'settings', all: [id('reader-settings-source-management'), tab('bookshelf')],
     });
     await ui.tap('切回书架并核对原条目', tab('bookshelf'), {
-      route: 'bookshelf', all: [searchEntry, text(SHELF_NOVEL), text(LOCAL_TXT)],
+      route: 'bookshelf', all: [searchEntry, text(LOCAL_TXT)],
+    });
+    await revealShelfItem(ui, text(SHELF_NOVEL));
+    await ui.wait('核对切回书架后在线条目仍在', {
+      route: 'bookshelf', all: [searchEntry, text(SHELF_NOVEL)],
     });
   },
 
@@ -654,6 +704,9 @@ export const journeys = {
     await ui.key('从书架卡片发起的阅读返回夜间书架', 'Back', {
       ...localShelf, scheme: 'night', requiredRules: ['R7'],
     });
+    await ui.coldRestart('冷重启后核对深色主题持久化', {
+      ...localShelf, scheme: 'night',
+    });
     const general = { id: 'reader-settings-general', enabled: 'true' };
     const day = action('浅色');
     await ui.tap('打开夜间设置首页', tab('settings'), {
@@ -697,11 +750,6 @@ export const journeys = {
     await ui.slideTo('调整语速并核对新读数', rate, initialRate === '2.00×' ? .25 : .95, {
       route: 'reading', all: [rate, rateValue], none: [text(initialRate)],
     });
-    await revealTts(action('15 分钟'), '朗读设置');
-    await ui.tap('选择 15 分钟定时停止，核对选中项', action('15 分钟'), {
-      route: 'reading', all: [selected(action('15 分钟'))],
-    });
-    await ui.tap('关闭定时以允许自动跨章', action('关闭'), { route: 'reading', all: [selected(action('关闭'))] });
     let availableVoice = true;
     const moreTtsButton = enabled('reader-control-tts-more-button');
     const ttsDetails = id('reader-control-module-tts-details');
@@ -710,6 +758,11 @@ export const journeys = {
     await ui.tap('打开朗读更多设置', moreTtsButton, {
       route: 'reading', all: [ttsDetails], modalOpen: true,
     });
+    await reveal(ui, action('15 分钟'), detailsScroll, '定时停止', 'up', { avoid: { type: 'Slider', within: ttsDetails } });
+    await ui.tap('选择 15 分钟定时停止，核对选中项', action('15 分钟'), {
+      route: 'reading', all: [selected(action('15 分钟'))],
+    });
+    await ui.tap('关闭定时以允许自动跨章', action('关闭'), { route: 'reading', all: [selected(action('关闭'))] });
     for (const [field, title] of [['voice', '音色选项'], ['engine', '语音引擎'], ['language', '朗读语言'],
       ['session', '音频会话'], ['failure', '不可用处理']]) {
       const trigger = choiceRow(field);
@@ -894,7 +947,7 @@ export const journeys = {
       route: 'reading', all: [{ ...statusBar, checked: shown === 'true' ? 'true' : 'false' }],
     });
     const brightness = { ...action('A'), within: id('reader-control-motion-dock') };
-    const brightnessState = automatic => ({ ...brightness, opacity: automatic ? /^1(?:\.0+)?$/u : /^0\.720*$/u });
+    const brightnessState = automatic => ({ ...brightness, selected: automatic ? 'true' : 'false' });
     await ui.key('返回阅读控制主页并核对亮度滑轨', 'Back', {
       route: 'reading', all: [moduleId('home'), brightness], none: [readerSettings],
     });
@@ -1048,7 +1101,8 @@ export const journeys = {
     const item = enabled('reader-source-batch-row:https://v9-import.reader-journeys.invalid');
     const remove = id('reader-source-batch-delete');
     const batchMode = { ...enabled(/^source-back:\d+:tools:footer$/u), type: 'Button', clickable: 'true' };
-    await ui.tap('进入批量管理以仅选择测试样本', batchMode, { route: 'source', all: [item, remove], screenCapture: true });
+    await ui.tap('进入批量管理以仅选择测试样本', batchMode, { route: 'source', all: [remove], screenCapture: true });
+    await reveal(ui, item, { ...source, type: 'List' }, '书源批量列表');
     await ui.tap('选定独立样本', item, { route: 'source', all: [selected(item), enabled(remove.id)] });
     const confirmDeleteSource = { ...action('删除'), excludingId: 'reader-source-batch-delete' };
     await ui.tap('打开删除确认，要求只有一个公开样本', enabled(remove.id), {
@@ -1089,8 +1143,8 @@ export const journeys = {
     const localRecoveryPanel = id('reader-local-recovery-panel');
     const exportAction = { ...label('立即备份'), within: localRecoveryPanel };
     const restoreAction = { ...label('恢复备份'), within: localRecoveryPanel };
-    const passphrase = id('reader-recovery-passphrase');
-    const repeated = id('reader-recovery-passphrase-confirm');
+    const passphrase = id(/^reader-editable-target:\d+:reader-recovery-passphrase$/u);
+    const repeated = id(/^reader-editable-target:\d+:reader-recovery-passphrase-confirm$/u);
     const exportConfirm = action('确认备份');
     const inspectConfirm = action('确认');
     const credentials = 'ReaderPublicJourney14';
@@ -1114,7 +1168,7 @@ export const journeys = {
     await ui.input('输入不同的公开口令用于校验失败', passphrase, 'ReaderPublicWrong14', { route: 'sync', all: [inspectConfirm] });
     await ui.tap('拒绝错误口令，禁止进入恢复预览', inspectConfirm, {
       ...openBackup, all: [restoreAction, text('恢复包未通过校验，请核对口令与文件完整性。')],
-      none: [text('恢复包校验完成')], screenCapture: true,
+      none: [text(/恢复包校验完成/u)], screenCapture: true,
     });
     await ui.key('从备份页回到设置首页', 'Back', settingsHome);
     await ui.tap('打开书架以建立恢复前差异', tab('bookshelf'), bookshelfReady);
@@ -1124,14 +1178,16 @@ export const journeys = {
     await ui.key('返回搜索并核对归档后的新状态', 'Back', {
       route: 'search', all: [{ ...text('已在书架'), within: searchRow(NEW_NOVEL) }],
     });
-    await ui.key('返回有新增样本的书架', 'Back', { ...bookshelfReady, all: [...bookshelfReady.all, text(NEW_NOVEL)] });
+    await ui.key('返回有新增样本的书架', 'Back', bookshelfReady);
+    await revealShelfItem(ui, text(NEW_NOVEL));
+    await ui.wait('核对新增样本出现在书架', { route: 'bookshelf', all: [searchEntry, text(NEW_NOVEL)] });
     await openSettings(ui);
     await reveal(ui, backup, settingsScroll, '设置首页');
     await ui.tap('重新打开备份与同步', backup, openBackup);
     await ui.tap('重新选择同一隔离归档', restoreAction, { route: 'sync', all: [passphrase] });
     await ui.input('输入正确口令到原生密码字段', passphrase, credentials, { route: 'sync', all: [inspectConfirm] });
     await ui.tap('核对正确口令能完成真实归档检验', inspectConfirm, {
-      route: 'sync', all: [text('恢复包校验完成'), action('恢复…')], screenCapture: true,
+      route: 'sync', all: [text(/恢复包校验完成/u), action('恢复…')], screenCapture: true,
     });
     const restoreConfirm = action('确认恢复');
     await ui.tap('恢复预览 → 核对替换警告', action('恢复…'), {
@@ -1141,7 +1197,20 @@ export const journeys = {
       ...openBackup, all: [restoreAction, text(/^阅读库已恢复。/u)], screenCapture: true,
     });
     await ui.key('从恢复页返回设置首页', 'Back', settingsHome);
-    await ui.tap('核对恢复后的书架已撤销归档后新增书', tab('bookshelf'), {
+    await ui.tap('从设置切回恢复后的书架', tab('bookshelf'), {
+      route: 'bookshelf', all: [searchEntry], none: [text(NEW_NOVEL)], modalOpen: false,
+    });
+    if (!ui.has(text(LOCAL_TXT))) {
+      await ui.tap('回到书架顶部核对恢复后的本地条目', tab('bookshelf'), {
+        ...bookshelfReady, none: [text(NEW_NOVEL)],
+      });
+    } else {
+      await ui.wait('核对恢复后的书架已撤销归档后新增书', {
+        ...bookshelfReady, none: [text(NEW_NOVEL)],
+      });
+    }
+    await revealShelfItem(ui, text(SHELF_NOVEL));
+    await ui.wait('核对恢复后原书架样本仍在且新增书已撤销', {
       ...bookshelfReady, all: [...bookshelfReady.all, text(SHELF_NOVEL)], none: [text(NEW_NOVEL)],
     });
     await ui.openInvalidBook('通过原生系统打开队列拒绝异常 EPUB', {

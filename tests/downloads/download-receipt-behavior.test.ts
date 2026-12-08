@@ -599,3 +599,42 @@ test('download management leaves a protected manga edition on disk and returns a
     assert.equal(fixture.calls.includes('cache.clear'), false);
   } finally { await fixture.coordinator.close(); }
 });
+
+test('cold recovery settles an unresumable pending prefetch without replaying cache.book.prefetch', async () => {
+  const binding = { operationId: '00000000-0014-7d1a-8123-123456789abc/1', sequence: 1, payloadFingerprint: fingerprint };
+  const data = { sourceId: 'source', bookId: 'book', chapterRange: [2, 3], materializations: [] };
+  const requests: string[] = [];
+  const gateway = new DownloadCore({
+    async request(method: string, params: Payload) {
+      requests.push(method);
+      if (method === query) {
+        if (params.operationId === undefined) return { data: { head: binding, receipt: null, canResumeOriginal: false } };
+        return { data: { head: binding, receipt: { action: 'prefetch', binding, phase: 'pending', data },
+          canResumeOriginal: false } };
+      }
+      if (method === settle) {
+        assert.equal(params.operationId, binding.operationId);
+        return { data: { action: 'prefetch', binding, phase: 'settled', data } };
+      }
+      throw new Error(`unexpected request ${method}`);
+    },
+  } as never);
+  let materialized = false;
+  await gateway.recoverTextPrefetch(book, async () => { materialized = true; });
+  assert.equal(materialized, false);
+  assert.equal(requests.includes('cache.book.prefetch'), false);
+  assert.equal(requests.filter(method => method === settle).length, 1);
+
+  const rejectingGateway = new DownloadCore({
+    async request(method: string, params: Payload) {
+      if (method === query) {
+        if (params.operationId === undefined) return { data: { head: binding, receipt: null, canResumeOriginal: false } };
+        return { data: { head: binding, receipt: { action: 'prefetch', binding, phase: 'pending', data },
+          canResumeOriginal: false } };
+      }
+      if (method === settle) throw new Error('original download operation still pending');
+      throw new Error(`unexpected request ${method}`);
+    },
+  } as never);
+  await assert.rejects(rejectingGateway.recoverTextPrefetch(book, async () => {}), /still pending/);
+});

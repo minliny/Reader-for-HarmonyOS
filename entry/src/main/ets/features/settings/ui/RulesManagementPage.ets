@@ -14,6 +14,7 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
@@ -103,15 +104,15 @@ struct RuleManagementRow {
   onDelete: (row: RuleRow) => void = (_row: RuleRow): void => {};
 
   build() {
-    ReaderFormRow({
-      label: this.entry.row.name,
-      secondaryText: this.entry.row.detail,
-      disclosure: true,
-      contentMinWidth: this.entry.row.sub !== undefined && this.entry.row.sub.type !== 1 ? 168 : 112,
-      actionEnabled: !this.busy,
-      onLabelAction: (): void => this.onEdit(this.entry.row),
-    }) {
-      Row({ space: 4 }) {
+    Column({ space: 6 }) {
+      ReaderFormRow({
+        label: this.entry.row.name,
+        secondaryText: this.entry.row.detail,
+        showTopDivider: false,
+        disclosure: true,
+        actionEnabled: !this.busy,
+        onLabelAction: (): void => this.onEdit(this.entry.row),
+      }) {
         ReaderToggle({
           value: this.entry.enabled,
           accessibilityLabel: this.entry.row.sub !== undefined ? `${this.entry.row.name} 自动更新` : `${this.entry.row.name} 启用`,
@@ -119,16 +120,22 @@ struct RuleManagementRow {
           actionEnabled: !this.busy,
           onToggle: (next: boolean): void => this.onToggle(this.entry.row, next),
         });
+      }
+      Row({ space: 8 }) {
         if (this.entry.row.sub !== undefined && this.entry.row.sub.type !== 1) {
-          ReaderButton({ scheme: this.scheme, label: '更新', visualSize: 'small',
+          ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '更新', visualSize: 'small',
             actionEnabled: !this.busy,
             onAction: (): void => this.onRefreshSub(this.entry.row) });
         }
-        ReaderButton({ scheme: this.scheme, label: '删除', visualSize: 'small',
+        ReaderButton({ scheme: this.scheme, variant: 'danger', label: '删除', visualSize: 'small',
           actionEnabled: !this.busy,
           onAction: (): void => this.onDelete(this.entry.row) });
-      };
-    };
+      }.width('100%').justifyContent(FlexAlign.End).padding({ left: 16, right: 16, bottom: 10 });
+    }
+      .width('100%').borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+      .margin({ bottom: 8 });
   }
 }
 
@@ -419,10 +426,11 @@ export struct RulesManagementPage {
         ReaderFormField({ scheme: this.scheme, text: this.query, placeholder: '搜索规则和订阅',
           onTextChange: (query: string): void => { if (this.current()) { this.query = query; this.refreshRows(); } } });
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
-          ReaderButton({ scheme: this.scheme, label: '导入规则包', focusId: rulesManagementImportFocus(this.identity).preferred,
+          ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '导入规则包',
+            focusId: rulesManagementImportFocus(this.identity).preferred,
             actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
             onAction: (): void => { if (this.current(true)) this.onImport(); } });
-          ReaderButton({ scheme: this.scheme, label: '导出规则包', actionEnabled: !this.snapshot.busy,
+          ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '导出规则包', actionEnabled: !this.snapshot.busy,
             onAction: (): void => { if (this.current()) this.actions()?.exportBundle(this.identity); } });
         }.width('100%');
       }.width('100%');

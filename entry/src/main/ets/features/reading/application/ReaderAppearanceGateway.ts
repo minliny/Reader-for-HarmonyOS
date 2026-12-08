@@ -6,6 +6,7 @@ import { ReaderCustomFontHost } from '../../../app/ReaderCustomFontHost';
 import {
   type ReaderCustomFontDescriptor,
   type ReaderAppearanceSnapshot,
+  type ReaderAppearanceTheme,
   setReaderAppearanceCustomFont,
 } from './ReaderAppearanceState';
 import {
@@ -106,5 +107,17 @@ export class ReaderAppearanceGateway {
 
   async flush(): Promise<void> {
     await this.store.flush();
+  }
+
+  prepareThemeChange(): Promise<void> {
+    return ReaderThemeHost.prepareUserChange();
+  }
+
+  selectReaderTheme(theme: ReaderAppearanceTheme, isInputCurrent: () => boolean): Promise<ReaderAppearanceCommit> {
+    return ReaderThemeHost.selectReader(theme, isInputCurrent);
+  }
+
+  selectReaderDefaultTheme(theme: ReaderAppearanceTheme, isInputCurrent: () => boolean): Promise<ReaderAppearanceCommit> {
+    return ReaderThemeHost.selectReaderDefault(theme, isInputCurrent);
   }
 }

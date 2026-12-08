@@ -5,6 +5,9 @@ import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
+import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
@@ -198,64 +201,105 @@ export struct ReaderControlReplaceContent {
 
   @Builder
   private controls() {
-    Flex({
-      wrap: FlexWrap.Wrap,
-      justifyContent: FlexAlign.Center,
-      alignItems: ItemAlign.Center,
-      space: { main: LengthMetrics.vp(4), cross: LengthMetrics.vp(4) },
-    }) {
-      ReaderButton({
-        label: '返回',
-        scheme: this.appThemeScheme,
-        onAction: (): void => { if (this.fullInput() || this.quickInput()) this.onBack(); },
-      });
+    Column({ space: 6 }) {
+      Row({ space: 8 }) {
+        Button({ type: ButtonType.Circle, stateEffect: false }) {
+          Image($r(`app.media.${this.appThemeScheme === 'night' ? 'book_detail_back_theme_night' : 'book_detail_back'}`))
+            .width(16).height(16).objectFit(ImageFit.Contain)
+            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.appThemeScheme)))
+            .accessibilityLevel('no');
+        }
+          .width(36).height(36).padding(0).borderRadius(18)
+          .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+          .accessibilityText('返回')
+          .onClick((): void => { if (this.fullInput() || this.quickInput()) this.onBack(); });
+
+        Row({ space: 4 }) {
+          Button('规则列表')
+            .layoutWeight(1).height(30).padding(0).borderRadius(8)
+            .fontFamily(this.layer !== 'preview' ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+            .fontSize(12.5).fontWeight(this.layer !== 'preview' ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(readerAppColor(this.layer !== 'preview' ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appThemeScheme))
+            .backgroundColor(readerAppColor(this.layer !== 'preview' ? 'TOK_READ_ELEVATED' : 'app.surface.transparent', this.appThemeScheme))
+            .accessibilitySelected(this.layer !== 'preview')
+            .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+            .onClick((): void => { if (this.layer === 'preview') this.dismissTemporaryLayer(); });
+          Button('预览效果')
+            .layoutWeight(1).height(30).padding(0).borderRadius(8)
+            .fontFamily(this.layer === 'preview' ? READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+            .fontSize(12.5).fontWeight(this.layer === 'preview' ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(readerAppColor(this.layer === 'preview' ? 'TOK_READ_PRIMARY' : 'TOK_READ_MUTED', this.appThemeScheme))
+            .backgroundColor(readerAppColor(this.layer === 'preview' ? 'TOK_READ_ELEVATED' : 'app.surface.transparent', this.appThemeScheme))
+            .accessibilitySelected(this.layer === 'preview')
+            .responseRegion({ x: 0, y: -7, width: '100%', height: 44 })
+            .enabled(this.readyInput())
+            .onClick((): void => { void this.preview(); });
+        }
+          .layoutWeight(1).height(36).padding(3).borderRadius(10)
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) });
+
+        if (!this.fullView()) {
+          ReaderButton({
+            label: '完整管理',
+            scheme: this.appThemeScheme,
+            focusId: 'reader-control-replace-expand',
+            onAction: (): void => { if (this.quickInput()) this.onExpand(); },
+          });
+        }
+      }.width('100%').alignItems(VerticalAlign.Center);
+
       if (this.fullView()) {
-        ReaderButton({
-          label: '新增规则',
-          scheme: this.appThemeScheme,
-          actionEnabled: this.readyInput(),
-          focusId: `${this.state.sessionKey}:replace-editor:add`,
-          onAction: (): void => this.openEditor(),
-        });
-        ReaderButton({
-          label: '导入',
-          scheme: this.appThemeScheme,
-          actionEnabled: this.readyInput(),
-          onAction: (): void => this.openImport(),
-        });
-        ReaderButton({
-          label: '导出',
-          scheme: this.appThemeScheme,
-          actionEnabled: this.readyInput(),
-          onAction: (): void => { if (this.readyInput()) void this.perform(this.onExport); },
-        });
-      } else {
-        ReaderButton({
-          label: '完整管理',
-          scheme: this.appThemeScheme,
-          focusId: 'reader-control-replace-expand',
-          onAction: (): void => { if (this.quickInput()) this.onExpand(); },
-        });
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.Start,
+          alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) },
+        }) {
+          ReaderButton({
+            label: '新增规则',
+            scheme: this.appThemeScheme,
+            primary: true,
+            actionEnabled: this.readyInput(),
+            focusId: `${this.state.sessionKey}:replace-editor:add`,
+            onAction: (): void => this.openEditor(),
+          });
+          ReaderButton({
+            label: '导入',
+            scheme: this.appThemeScheme,
+            actionEnabled: this.readyInput(),
+            onAction: (): void => this.openImport(),
+          });
+          ReaderButton({
+            label: '导出',
+            scheme: this.appThemeScheme,
+            actionEnabled: this.readyInput(),
+            onAction: (): void => { if (this.readyInput()) void this.perform(this.onExport); },
+          });
+        }.width('100%');
       }
-      ReaderButton({
-        label: '预览效果',
-        scheme: this.appThemeScheme,
-        actionEnabled: this.readyInput(),
-        onAction: (): void => { void this.preview(); },
-      });
-    }.width('100%');
+    }.width('100%').padding({ bottom: 4 });
   }
 
   @Builder
   private row(rule: ReaderReplaceRule) {
     Row({ space: 8 }) {
       Column({ space: 3 }) {
-        Text(rule.name).fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
+        Text(rule.name)
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
+          .fontSize(13.5).lineHeight('18fp')
+          .fontColor(readerAppColor('TOK_READ_INK', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         if (this.fullView()) {
-          Text(`${rule.pattern} → ${rule.replacement}`).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
+          Text(`${rule.pattern} → ${rule.replacement}`)
+            .fontSize(12).lineHeight('16fp')
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          Text(this.scopeSummary(rule)).fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
+          Text(this.scopeSummary(rule))
+            .fontSize(11).lineHeight('15fp')
+            .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
@@ -290,7 +334,13 @@ export struct ReaderControlReplaceContent {
           },
         });
       }
-    }.width('100%').constraintSize({ minHeight: 36 }).padding({ left: 6, right: 6 });
+    }
+      .width('100%').constraintSize({ minHeight: this.fullView() ? 64 : 46 })
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .borderRadius(14)
+      .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appThemeScheme))
+      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appThemeScheme) })
+      .margin({ bottom: 6 });
   }
 
   @Builder

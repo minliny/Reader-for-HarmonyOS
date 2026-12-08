@@ -33,6 +33,8 @@ function flattenNodes(root, density) {
       type: String(attrs.type ?? ''),
       id: String(attrs.id ?? ''),
       text: String(attrs.text ?? ''),
+      description: String(attrs.description ?? attrs.accessibilityDescription ?? ''),
+      accessibilityText: String(attrs.accessibilityText ?? ''),
       hitTestBehavior: String(attrs.hitTestBehavior ?? ''),
       visible: String(attrs.visible ?? ''),
       opacity: attrs.opacity !== undefined && attrs.opacity !== '' ? Number(attrs.opacity) : undefined,
@@ -95,6 +97,13 @@ function isClippedAtBottom(node, viewportHeightVp) {
   return Boolean(node.vp && node.vp.y2 >= viewportHeightVp - 2 && node.vp.y1 > viewportHeightVp - 80);
 }
 
+function isScrollEdgeClipped(node) {
+  if (!node?.vp) return false;
+  const scrollAncestor = node.ancestors.slice().reverse().find(a => (a.type === 'List' || a.type === 'Scroll') && a.vp);
+  if (!scrollAncestor) return false;
+  return node.vp.y1 <= scrollAncestor.vp.y1 + 2 || node.vp.y2 >= scrollAncestor.vp.y2 - 2;
+}
+
 export function detectDumpLayoutScreen(tree, explicitDensity) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, explicitDensity, contract);
@@ -104,7 +113,7 @@ export function detectDumpLayoutScreen(tree, explicitDensity) {
   if (nodes.some(n => n.id === 'reader-reading-stage')) return 'reading';
   if (nodes.some(n => n.id === 'reader.bookshelf.viewport:0' || n.id === 'reader-bookshelf-view-list')) return 'bookshelf';
   if (nodes.some(n => n.id.startsWith('reader-settings-home-group:') || n.id === 'reader-settings-general')) return 'settingsHome';
-  if (nodes.some(n => n.id === 'reader-source-filter-block')) return 'sourceManagement';
+  if (nodes.some(n => n.id === 'reader-source-filter-block' || n.id === 'reader-source-search' || n.id === 'reader-source-content')) return 'sourceManagement';
   if (nodes.some(n => n.id === 'reader-download:filter' || n.id.startsWith('reader-download:book-title:'))) return 'downloads';
   if (nodes.some(n => n.id === 'reader-detail-primary-action' || n.id.startsWith('reader-detail-preview-') || n.id.endsWith('"detail-source"]'))) return 'bookDetail';
   if (nodes.some(n => n.text === 'App 主题' || n.text === '减少动态效果')) return 'generalSettings';
@@ -115,7 +124,7 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
   const m = rule.match ?? {};
   if (m.id) return nodes.filter(n => n.id === m.id && n.vp);
   if (m.parentOfId) return nodes.filter(n => n.id === m.parentOfId && n.parent?.vp).map(n => n.parent);
-  if (m.idPrefix) return nodes.filter(n => n.id.startsWith(m.idPrefix) && n.vp && !isClippedAtBottom(n, windowHeightVp));
+  if (m.idPrefix) return nodes.filter(n => n.id.startsWith(m.idPrefix) && n.vp && !isClippedAtBottom(n, windowHeightVp) && !isScrollEdgeClipped(n));
   if (m.idIn) return nodes.filter(n => m.idIn.includes(n.id) && n.vp);
   if (m.idSuffix) return nodes.filter(n => n.id.endsWith(m.idSuffix) && (!m.type || n.type === m.type) && n.vp);
   if (m.idSuffixIn) return nodes.filter(n => m.idSuffixIn.some(s => n.id.endsWith(s)) && n.vp);
@@ -126,10 +135,10 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
         if (!m.type) return n.parent;
         return [...n.ancestors].reverse().find(a => a.type === m.type);
       })
-      .filter(n => n?.vp);
+      .filter(n => n?.vp && !isScrollEdgeClipped(n));
   }
   if (m.type) {
-    return nodes.filter(n => n.type === m.type && n.vp && (m.minYVp === undefined || n.vp.y1 >= m.minYVp) && !isClippedAtBottom(n, windowHeightVp));
+    return nodes.filter(n => n.type === m.type && n.vp && (m.minYVp === undefined || n.vp.y1 >= m.minYVp) && !isClippedAtBottom(n, windowHeightVp) && !isScrollEdgeClipped(n));
   }
   if (m.ruleKind === 'settingsHomeBadge') {
     const groups = nodes.filter(n => n.id.startsWith('reader-settings-home-group:'));
@@ -183,7 +192,9 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
         !a.id.startsWith('reader-source-') &&
         a.vp.y2 < windowHeightVp - 2,
       );
-      if (cardCol && !rows.includes(cardCol)) rows.push(cardCol);
+      if (!cardCol) continue;
+      if (isScrollEdgeClipped(cardCol)) continue;
+      if (!rows.includes(cardCol)) rows.push(cardCol);
     }
     return rows;
   }
@@ -302,6 +313,34 @@ function auditGenericStructuralInvariants(nodes, checks, violations, windowHeigh
       });
     }
   }
+
+  const selectTriggers = nodes.filter(
+    n => n.type === 'Button' && n.vp && n.vp.width > 1 && n.vp.height > 1 &&
+      (n.description === '已收起' || n.description === '已展开'),
+  );
+  if (selectTriggers.length > 0) {
+    const blankTriggers = selectTriggers.filter(n =>
+      !subtreeHas(n, x => x.type === 'Text' && x.text.trim().length > 0) && n.accessibilityText.trim().length === 0,
+    );
+    const passed = blankTriggers.length === 0;
+    checks.push({
+      id: 'structural.emptySelectTrigger',
+      label: '下拉选择触发器文本非空',
+      expected: 'non-empty label',
+      actual: passed ? `ok (${selectTriggers.length})` : blankTriggers.map(n => `${round1(n.vp.width)}×${round1(n.vp.height)}vp`).join('; '),
+      passed,
+      severity: 'BLOCK',
+    });
+    if (!passed) {
+      violations.push({
+        ruleId: 'structural.emptySelectTrigger',
+        label: '下拉选择触发器文本非空',
+        severity: 'BLOCK',
+        expected: 'non-empty label',
+        actual: blankTriggers.map(n => `${round1(n.vp.width)}×${round1(n.vp.height)}vp`).join('; '),
+      });
+    }
+  }
 }
 
 export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
@@ -347,8 +386,9 @@ export function auditDumpLayout(tree, options = {}) {
   const violations = [];
   let matchedRuleCount = 0;
   const inQuickSecondary = screen === 'readerControlQuick' &&
-    nodes.some(n => n.id === 'reader-control-quick-content-surface') &&
-    !nodes.some(n => n.id === 'reader-control-chapter-progress-card');
+    !nodes.some(n => n.id === 'reader-control-chapter-progress-card') &&
+    (nodes.some(n => n.id === 'reader-control-quick-content-surface') ||
+      nodes.some(n => /^reader-control-module-(?:tts|autoPage|appearance|settings|directory|search|replace)$/.test(n.id)));
   auditGenericStructuralInvariants(nodes, checks, violations, windowHeightVp);
 
   if (!rules || responsiveNonDefault) {

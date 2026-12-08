@@ -17,9 +17,10 @@ export struct SharedDownloadMetricLine {
 
   build() {
     Row() {
-      Text(this.label).fontSize(14).fontColor(readerAppColor('app.text.secondary', this.scheme));
+      Text(this.label).fontSize(13.5).lineHeight('18fp').fontColor(readerAppColor('app.text.secondary', this.scheme));
       Blank();
-      Text(this.value).fontSize(14).fontColor(readerAppColor('app.text.heading', this.scheme));
+      Text(this.value).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1').fontWeight(FontWeight.Medium)
+        .fontColor(readerAppColor('app.text.heading', this.scheme));
     }.width('100%').height(38);
   }
 }
@@ -30,6 +31,7 @@ export struct SharedDownloadActionButton {
   @Prop label: string = '';
   @Prop controlId: string = '';
   @Prop destructive: boolean = false;
+  @Prop selected: boolean = false;
   @Prop actionEnabled: boolean = true;
   isCurrent: () => boolean = (): boolean => true;
   onAction: () => void = (): void => {};
@@ -37,12 +39,16 @@ export struct SharedDownloadActionButton {
   build() {
     Button(this.label, { type: ButtonType.Normal })
       .id(this.controlId)
-      .constraintSize({ minHeight: 40 })
-      .borderRadius(10)
-      .fontSize(14)
+      .height(34).padding({ left: 14, right: 14 })
+      .borderRadius(999)
+      .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
+      .fontSize(12.5).fontWeight(FontWeight.Medium)
       .enabled(this.actionEnabled)
-      .fontColor(readerAppColor(this.destructive ? 'app.action.destructive' : 'TOK_PRIMARY_TEXT', this.scheme))
-      .backgroundColor(readerAppColor(this.destructive ? 'app.action.destructiveSoft' : 'TOK_PRIMARY_SOFT', this.scheme))
+      .accessibilitySelected(this.selected)
+      .fontColor(readerAppColor(this.destructive ? 'app.action.destructive' :
+        this.selected ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
+      .backgroundColor(readerAppColor(this.destructive ? 'app.action.destructiveSoft' :
+        this.selected ? 'TOK_PRIMARY_DARK' : 'TOK_PRIMARY_SOFT', this.scheme))
       .onClick((): void => { if (this.isCurrent()) this.onAction(); });
   }
 }
@@ -59,9 +65,10 @@ struct SharedDownloadFilterButton {
   build() {
     Button(this.label, { type: ButtonType.Normal })
       .id(this.controlId)
-      .constraintSize({ minHeight: 40 })
-      .borderRadius(10)
-      .fontSize(14)
+      .height(34).padding({ left: 14, right: 14 })
+      .borderRadius(999)
+      .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
+      .fontSize(12.5).fontWeight(FontWeight.Medium)
       .fontColor(readerAppColor(this.selected ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
       .backgroundColor(readerAppColor(this.selected ? 'TOK_PRIMARY_DARK' : 'TOK_PRIMARY_SOFT', this.scheme))
       .accessibilitySelected(this.selected)
@@ -128,7 +135,18 @@ export struct SharedDownloadSheetContent {
         SharedDownloadActionButton({ label: '完成', controlId: 'reader-download:filter-done',
           isCurrent: this.isCurrent, onAction: (): void => this.onDoneFilter() });
       } else if (this.sheet === 'storage') {
-        Text('存储管理').fontSize(20).fontColor(readerAppColor('app.text.heading', this.scheme));
+        Text('存储管理').fontSize(18).lineHeight('24fp').fontWeight(FontWeight.Bold)
+          .fontColor(readerAppColor('app.text.heading', this.scheme));
+        Row() {
+          Row()
+            .layoutWeight(Math.max(1, Math.round((this.storage.retainedBytes ?? 0) / 1024)))
+            .height(8).backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme));
+          Row()
+            .layoutWeight(Math.max(0, Math.round((this.storage.cleanableBytes ?? 0) / 1024)))
+            .height(8).backgroundColor(readerAppColor('TOK_ACCENT', this.scheme));
+        }
+          .width('100%').height(8).borderRadius(4).clip(true)
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
         SharedDownloadMetricLine({ label: '已用', value: formatDownloadStorageBytes(this.storage.totalBytes) });
         SharedDownloadMetricLine({ label: '保留下载', value: formatDownloadStorageBytes(this.storage.retainedBytes) });
         SharedDownloadMetricLine({ label: '可清理缓存', value: formatDownloadStorageBytes(this.storage.cleanableBytes) });
@@ -140,6 +158,7 @@ export struct SharedDownloadSheetContent {
               SharedDownloadActionButton({
                 label: size + ' MB',
                 controlId: 'reader-download:limit:' + size,
+                selected: this.policy?.capacityBytes === size * MIB,
                 actionEnabled: !this.storageBusy,
                 isCurrent: this.isCurrent,
                 onAction: (): void => {
@@ -155,6 +174,7 @@ export struct SharedDownloadSheetContent {
               SharedDownloadActionButton({
                 label: days + ' 天',
                 controlId: 'reader-download:expiry:' + days,
+                selected: this.policy?.expiryDays === days,
                 actionEnabled: !this.storageBusy,
                 isCurrent: this.isCurrent,
                 onAction: (): void => {

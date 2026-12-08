@@ -338,7 +338,7 @@ export class ReaderNativeTextWindow {
     // final baseline separation. topHeight alone would shift or clip the text.
     this.topPx = first.baseline - (originalFirst.baseline - originalFirst.topHeight);
     let bottom = last.baseline + originalLast.topHeight + originalLast.height - originalLast.baseline;
-    const auditSlice = READER_LAYOUT_DEBUG_BUILD && (firstLine !== 0 || lastLine !== this.baseLineCount - 1);
+    const auditSlice = READER_LAYOUT_DEBUG_BUILD && (firstLine !== 0 || lastLine !== this.baseLineCount - 1 || this.gapVp > 0);
     let inkLeft = Infinity, inkTop = Infinity, inkRight = -Infinity, inkBottom = -Infinity;
     const skipRects = this.originalText !== undefined && !hasPotentialFallbackGlyphRun(this.originalText);
     if (skipRects) {

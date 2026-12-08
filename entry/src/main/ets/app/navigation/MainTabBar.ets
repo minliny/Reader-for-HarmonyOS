@@ -126,14 +126,20 @@ export struct MainTabBar {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .textAlign(TextAlign.Center)
-        .fontColor(this.current === tab.key ? readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme) : readerAppColor('TOK_MUTED', this.appThemeScheme));
+        .fontColor(this.current === tab.key ?
+          readerAppColor(this.material().frosted ? 'TOK_GREEN' : 'TOK_ON_PRIMARY', this.appThemeScheme) :
+          readerAppColor('TOK_MUTED', this.appThemeScheme));
     }
     .width(vertical ? 60 : undefined)
     .layoutWeight(vertical ? 0 : 1)
     .constraintSize({ minHeight: readerMainTabItemHeight(this.navigationFontScale(), vertical) })
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(this.current === tab.key ? readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme) : Color.Transparent)
+    .backgroundColor(this.current === tab.key ?
+      (this.material().frosted ?
+        (this.appThemeScheme === 'night' ? '#387BB094' : '#261F3D31') :
+        readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme)) :
+      Color.Transparent)
     .borderRadius(this.current === tab.key ? Math.min(60,
       readerMainTabItemHeight(this.navigationFontScale(), vertical)) / 2 : 0)
     .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme,

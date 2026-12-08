@@ -9,6 +9,7 @@ import { ReaderDocumentPickerActivity } from '../ReaderDocumentPickerActivity';
 import { readerVmJourneyDocumentsEnabled, readerVmJourneyRecoveryDocument } from '../../common/diagnostics/ReaderVmJourneyDocuments';
 import {
   classifyRecoveryFileHeader, LOCAL_RECOVERY_ENCRYPTED_MAGIC, LOCAL_RECOVERY_PLAIN_MAGIC,
+  classifyRecoveryFileHeaderBytes,
   type LocalRecoveryFileFormat,
 } from '../../common/LocalRecoveryFormat';
 
@@ -25,11 +26,18 @@ const FILTER = 'Reader 本地恢复包|.readerbackup';
 type ChunkSink = (bytes: Uint8Array) => Promise<void>;
 
 export class LocalRecoveryFileError extends Error {
-  constructor(readonly reason: 'rejected' | 'tooLarge' | 'cancelled') { super(reason); }
+  readonly reason: 'rejected' | 'tooLarge' | 'cancelled';
+
+  constructor(reason: 'rejected' | 'tooLarge' | 'cancelled') {
+    super(reason);
+    this.name = 'LocalRecoveryFileError';
+    this.reason = reason;
+  }
 }
 
 export function recoveryUtf8(text: string): Uint8Array {
-  return new util.TextEncoder('utf-8').encodeInto(text);
+  if (text.length === 0) return new Uint8Array(0);
+  return new util.TextEncoder('utf-8').encodeInto(text) ?? new Uint8Array(0);
 }
 
 export function recoveryText(bytes: Uint8Array): string {
@@ -223,7 +231,7 @@ export async function openRecoveryFile(path: string, plaintext: string, passphra
   }
   await recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<void> => {
     const header = await recoveryRead(source.fd, headerBytes);
-    if (recoveryText(header.slice(0, MAGIC.length)) !== MAGIC) throw new LocalRecoveryFileError('rejected');
+    if (classifyRecoveryFileHeaderBytes(header) !== 'encrypted') throw new LocalRecoveryFileError('rejected');
     await fileIo.lseek(source.fd, -TAG_BYTES, fileIo.WhenceType.SEEK_END);
     const tag = await recoveryRead(source.fd, TAG_BYTES);
     await fileIo.lseek(source.fd, headerBytes, fileIo.WhenceType.SEEK_SET);
@@ -246,11 +254,7 @@ export async function detectRecoveryFileFormat(path: string): Promise<LocalRecov
     const size = (await fileIo.stat(file.fd)).size;
     if (!Number.isSafeInteger(size) || size < MAGIC.length) return 'invalid';
     const raw = await recoveryRead(file.fd, Math.min(size, PLAIN_MAGIC.length));
-    try {
-      return classifyRecoveryFileHeader(recoveryText(raw));
-    } catch (_) {
-      return 'invalid';
-    }
+    return classifyRecoveryFileHeaderBytes(raw);
   });
 }
 
@@ -293,11 +297,7 @@ export async function openPlainRecoveryFile(path: string, plaintext: string,
   }
   await recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<void> => {
     const header = await recoveryRead(source.fd, headerBytes);
-    try {
-      if (recoveryText(header) !== PLAIN_MAGIC) throw new LocalRecoveryFileError('rejected');
-    } catch (_) {
-      throw new LocalRecoveryFileError('rejected');
-    }
+    if (classifyRecoveryFileHeaderBytes(header) !== 'plain') throw new LocalRecoveryFileError('rejected');
     await fileIo.lseek(source.fd, -PLAIN_DIGEST_BYTES, fileIo.WhenceType.SEEK_END);
     const expectedDigest = await recoveryRead(source.fd, PLAIN_DIGEST_BYTES);
     await fileIo.lseek(source.fd, headerBytes, fileIo.WhenceType.SEEK_SET);

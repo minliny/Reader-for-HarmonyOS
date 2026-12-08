@@ -231,6 +231,7 @@
         "label": "行内「清理」胶囊高度",
         "match": { "parentOfText": "清理", "type": "Button" },
         "height": [30, 34],
+        "required": true,
         "severity": "BLOCK"
       },
       {
@@ -248,6 +249,7 @@
         "match": { "id": "reader-source-filter-block" },
         "insetX": 16,
         "insetTolerance": 1.5,
+        "required": true,
         "severity": "BLOCK"
       },
       {

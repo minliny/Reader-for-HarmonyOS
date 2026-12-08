@@ -115,11 +115,11 @@ export interface AppWideSettingsRouteInput {
   readonly toggleCollapsed: () => void;
   readonly onPane: (pane: SettingsPane) => void;
   readonly routeContent: (route: ReaderRouteSurfaceKey) => void;
-  readonly renderStackContent: (input: AppWideSettingsRouteInput, width: number) => void;
+  readonly renderStackContent: (params: AppWideSettingsStackParams) => void;
   readonly onBack: () => boolean;
 }
 
-interface AppWideSettingsStackParams {
+export interface AppWideSettingsStackParams {
   readonly input: AppWideSettingsRouteInput;
   readonly width: number;
 }
@@ -137,8 +137,8 @@ function AppWideSettingsStackInner($$: AppWideSettingsStackParams) {
 }
 
 @Builder
-export function AppWideSettingsStackContent(input: AppWideSettingsRouteInput, width: number) {
-  AppWideSettingsStackInner({ input, width });
+export function AppWideSettingsStackContent($$: AppWideSettingsStackParams) {
+  AppWideSettingsStackInner({ input: $$.input, width: $$.width });
 }
 
 @Builder
@@ -147,7 +147,7 @@ export function AppWideSettingsRoute($$: AppWideSettingsRouteInput) {
     pane: $$.pane, collapsed: $$.collapsed, interactive: $$.interactive,
     sharedBottomNavigationHeight: $$.footerHeight,
     onToggle: $$.toggleCollapsed, onPane: $$.onPane,
-    content: (width: number): void => $$.renderStackContent($$, width),
+    content: (width: number): void => $$.renderStackContent({ input: $$, width }),
   });
 }
 

@@ -18,6 +18,7 @@ import {
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
+import { ReaderSmartGestureShortcut } from '../application/ReadingPlatformBridge';
 import {
   EMPTY_READING_DIRECTORY_RECOVERY,
   type ReadingDirectoryRecovery,
@@ -41,7 +42,7 @@ import {
   type ReaderNativeControlFrameInput,
 } from './ReaderControlDirectoryHost';
 import type { ReaderControlGeometryHost } from './ReaderControlLayout';
-import type { ReaderControlIntentHandler } from './ReaderControlState';
+import { readerControlHostVisible, type ReaderControlIntentHandler } from './ReaderControlState';
 import {
   ReaderContinuousReadingStage,
   type ReaderContinuousRenderFrame,
@@ -117,6 +118,7 @@ export interface ReaderMountedReadingSceneView {
   readonly onSwitchSource: (focusId?: string) => void;
   readonly onDismissSourceSwitchFailure: (scope: number) => void;
   readonly onRetryFailedSourceSwitch: (scope: number) => void;
+  readonly smartGesturesEnabled: () => boolean;
   readonly onViewportResize: (width: number, height: number) => void;
   readonly onKeyEvent: (event: KeyEvent) => boolean;
 }
@@ -185,6 +187,29 @@ export struct ReaderMountedReadingScene {
     void this.sourceSwitchTransactionId;
     void this.sourceSwitchRollbackInFlight;
     return this.actors!.playback.shouldShowSourceSwitchPreparation();
+  }
+
+  private readingPageInteractionEnabled(): boolean {
+    void this.appForeground;
+    void this.windowChromeActive;
+    void this.interactionBlocked;
+    void this.controlObscured;
+    void this.session.mounted;
+    void this.session.exitRequested;
+    void this.overlayState.readerRecoveryRequested;
+    void readerControlHostVisible(this.chrome.controlSession);
+    return this.actors!.playback.isReaderPageInteractionEnabled();
+  }
+
+  private recoveryOverlayInputEnabled(): boolean {
+    void this.appForeground;
+    void this.windowChromeActive;
+    void this.interactionBlocked;
+    void this.controlObscured;
+    void this.session.mounted;
+    void this.session.exitRequested;
+    void this.sourceSwitchVisible;
+    return this.actors!.playback.recoveryInputIsCurrent();
   }
 
   private syncControlFrame(): number {
@@ -281,7 +306,7 @@ export struct ReaderMountedReadingScene {
         this.sourceSwitchFailureMessage.length === 0 &&
         !this.showChapterLoading() &&
         !this.showSourceSwitchPreparation() &&
-        this.actors!.playback.isReaderPageInteractionEnabled(),
+        this.readingPageInteractionEnabled(),
       ttsHighlightStart: this.session.ttsFollowHighlight
         ? this.actors!.pageChrome.continuousTtsHighlight(this.session.ttsState.utteranceGeneration)?.start : undefined,
       ttsHighlightEnd: this.session.ttsFollowHighlight
@@ -386,7 +411,7 @@ export struct ReaderMountedReadingScene {
         !this.showChapterLoading() &&
         !this.showSourceSwitchPreparation() &&
         (this.chrome.readerSettingsSnapshot.navigationMode === 'paged' || !this.hasContinuousContent()) &&
-        this.actors!.playback.isReaderPageInteractionEnabled(),
+        this.readingPageInteractionEnabled(),
       tapOnly: this.actors!.turn.tapOnlyInput(),
       currentTapOnly: (): boolean => this.actors!.turn.tapOnlyInput(),
       viewportWidth: this.chrome.viewportWidth,
@@ -400,9 +425,9 @@ export struct ReaderMountedReadingScene {
       canStartBookmark: (): boolean => this.actors!.turn.canStartBookmarkGesture(),
       onBookmarkStateChange: (state: ReaderPageGestureState): void => this.actors!.turn.updateBookmarkGesture(state),
       onBookmarkRelease: (changed: boolean): void => this.actors!.turn.releaseBookmarkGesture(changed),
-      onBookmarkUnavailable: (_reason: 'busy' | 'unavailable'): void => {},
+      onBookmarkUnavailable: (reason: 'busy' | 'unavailable'): void => this.actors!.turn.gestureUnavailable(reason),
       onOpenControl: (): void => this.actors!.playback.openControl(),
-      onManualInteraction: (): void => this.actors!.turn.clearAutomaticStart(),
+      onManualInteraction: (): void => this.actors!.playback.manualInteraction(),
       onPointerStart: (pointer: number): boolean => this.actors!.turn.acquirePointer(pointer),
       onPointerEnd: (pointer: number): void => this.actors!.turn.releasePointer(pointer),
       onDeferredSegmentStart: (): boolean => this.actors!.turn.reserveDeferred(),
@@ -539,6 +564,7 @@ export struct ReaderMountedReadingScene {
               followHighlight: this.actors!.playback.automaticConfiguration().followHighlight,
             },
             speech: {
+              chapterTitle: this.chrome.chapterTitle,
               state: this.actors!.capsule.sourceTtsState,
               timerMode: this.session.ttsTimerMode,
               timerMinutes: this.session.ttsTimerMinutes,
@@ -554,7 +580,8 @@ export struct ReaderMountedReadingScene {
         })
           .id('reader-session-launch-fade-owner')
           .opacity(this.overlayState.sessionLaunch.sourceTransfer === 'presenting' ? this.overlayState.sessionLaunchStageOpacity : 0)
-          .zIndex(8);
+          .zIndex(8)
+          .hitTestBehavior(HitTestMode.Transparent);
       }
 
       this.sourceSwitchOverlay();
@@ -592,7 +619,7 @@ export struct ReaderMountedReadingScene {
           onSwitchSource: this.sourceId !== 'local'
             ? (): void => this.view!.onSwitchSource(sourceSwitchTriggerFocusId(this.sourceId, this.bookId, 'reader-loading'))
             : undefined,
-        }).zIndex(7);
+        }).zIndex(6);
       }
 
       if (this.overlayState.sessionLaunch === undefined &&
@@ -634,7 +661,7 @@ export struct ReaderMountedReadingScene {
                 }
               }
             : undefined,
-        }).zIndex(8);
+        }).zIndex(6);
       }
 
       if (this.session.phase === 'failed' || this.sourceSwitchFailureMessage.length > 0) {
@@ -670,22 +697,22 @@ export struct ReaderMountedReadingScene {
             }
           },
           onSwitchSource: (): void => this.view!.onSwitchSource(),
-        }).zIndex(9);
+        }).zIndex(6);
       }
 
-      if (this.actors!.playback.recoveryRequestCurrent() ||
+      if (!this.sourceSwitchVisible && (this.actors!.playback.recoveryRequestCurrent() ||
         this.overlayState.readerSettingsRecovery.visible ||
         this.overlayState.appearanceSaveRecovery.visible ||
         this.overlayState.ttsPreferencesRecovery.visible ||
         this.overlayState.ttsConfigurationRecovery.visible ||
-        this.overlayState.replaceRecovery.visible) {
+        this.overlayState.replaceRecovery.visible)) {
         ReaderRecoveryOverlay({
           overlayId: `reader-recovery:${this.sourceId}:${this.bookId}`,
           widthVp: this.actors!.controlGeometry.layout(this.metricsRevision).topBarWidth,
           maxHeightVp: this.actors!.playback.recoveryOverlayMaxHeight(),
           leftVp: (this.chrome.viewportWidth - this.actors!.controlGeometry.layout(this.metricsRevision).topBarWidth) / 2,
           topVp: this.actors!.playback.recoveryOverlayTop(),
-          interactionEnabled: this.actors!.playback.recoveryInputIsCurrent(),
+          interactionEnabled: this.recoveryOverlayInputEnabled(),
           bookmarkRecovery: this.bookmarkRecovery,
           bookmarkIdentity: this.bookmarkRecovery.presentationId,
           offlineIdentity: this.bookmarkRecovery.presentationId,
@@ -719,7 +746,8 @@ export struct ReaderMountedReadingScene {
           onAppearanceNoticeAction: (gen: number): void => this.actors!.viewport.retryAppearanceSaveRecovery(gen),
           onTtsConfigurationNoticeAction: (): void => this.actors!.playback.retryTtsConfigurationRecovery(),
           onReplaceNoticeAction: (gen: number): void => this.actors!.playback.openReplaceRecovery(gen),
-        }).zIndex(9);
+        }).zIndex(12)
+          .hitTestBehavior(this.recoveryOverlayInputEnabled() ? HitTestMode.Transparent : HitTestMode.None);
       }
     }
     .width('100%')
@@ -734,6 +762,7 @@ export struct ReaderMountedReadingScene {
       this.view!.onViewportResize(w, h);
     })
     .onKeyEvent((event: KeyEvent): boolean => this.view!.onKeyEvent(event))
+    .attributeModifier(new ReaderSmartGestureShortcut(this.view!.smartGesturesEnabled()))
     .id('reader-reading-stage')
     .customProperty(READER_LAYOUT_READING_PAPER, READER_LAYOUT_DEBUG_BUILD ? this.chrome.appearanceSnapshot.activeTheme : undefined);
   }

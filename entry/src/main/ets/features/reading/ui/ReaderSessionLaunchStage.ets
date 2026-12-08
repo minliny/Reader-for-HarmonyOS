@@ -32,6 +32,7 @@ interface ReaderSessionLaunchAutomaticSource {
 }
 
 interface ReaderSessionLaunchSpeechSource {
+  readonly chapterTitle?: string;
   readonly state: ReaderTtsState;
   readonly timerMode: ReaderTtsTimerMode;
   readonly timerMinutes: number;
@@ -73,6 +74,7 @@ function ReaderSessionLaunchSharpSource($$: ReaderSessionLaunchSharpSourceInput)
         sourceOnly: $$.source.kind === 'quickTts' ? 'quick' : 'full',
         reduceMotion: $$.reduceMotion,
         form: $$.source.kind === 'quickTts' ? 'quick' : 'full',
+        chapterTitle: $$.speech.chapterTitle ?? '',
         interactionEnabled: false, frozenState: $$.speech.state,
       });
     }

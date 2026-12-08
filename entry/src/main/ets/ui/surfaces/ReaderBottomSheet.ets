@@ -180,8 +180,9 @@ export struct ReaderBottomSheet {
 
   private reportLayoutModal(): void {
     if (typeof READER_LAYOUT_DEBUG_BUILD !== 'boolean' || !READER_LAYOUT_DEBUG_BUILD) return;
-    const presented = this.coverVisible || this.coverReady || this.nativeSheetVisible;
-    publishReaderLayoutModal(this.layoutModalId, this.visible, presented, this.closeDurationMs());
+    const active = this.mounted && this.visible;
+    const presented = this.mounted && (this.coverVisible || this.coverReady || this.nativeSheetVisible);
+    publishReaderLayoutModal(this.layoutModalId, active, presented, this.closeDurationMs());
   }
 
   private closeDurationMs(): number {
