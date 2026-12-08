@@ -242,3 +242,23 @@ test('a measured image replaces its pending resource and cannot publish after th
   assert.equal(replacement.images[0].state, 'pending');
   assert.deepEqual(released, ['obsolete']);
 });
+
+test('H-4169-1: ReaderReadingImageResources.close() releases all retained resources and stays reusable for subsequent books', async () => {
+  const released: string[] = [];
+  const owner = resources(released);
+  const imgA = ready(requested(1), 'book-a-img.png');
+  const imgB = ready(requested(2), 'book-b-img.png');
+  owner.adopt(imgA);
+  assert.equal(owner.length, 1);
+
+  // Simulate ReaderPaginationController.reset() closing image resources before switching books.
+  owner.close();
+  assert.equal(owner.length, 0);
+  assert.deepEqual(released, ['book-a-img.png']);
+
+  // Instance remains usable on the next opened book without unmounting.
+  owner.adopt(imgB);
+  assert.equal(owner.length, 1);
+  owner.close();
+  assert.deepEqual(released, ['book-a-img.png', 'book-b-img.png']);
+});

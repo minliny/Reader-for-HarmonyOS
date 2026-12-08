@@ -446,9 +446,16 @@ export class ReadingSessionProgressOwner {
         throw new Error('READING_PRESENTED_PROGRESS_RETRY_CONFLICT');
       }
     } else if (!intent.writeDispatched && !intent.restored) {
-      intent.baseline = current.kind === 'restored' ?
-        { kind: 'restored', progress: { ...current.progress }, progressRevision: current.progressRevision } :
-        { kind: 'missing', progressRevision: current.progressRevision };
+      if (intent.baseline === undefined) {
+        intent.baseline = current.kind === 'restored' ?
+          { kind: 'restored', progress: { ...current.progress }, progressRevision: current.progressRevision } :
+          { kind: 'missing', progressRevision: current.progressRevision };
+      } else if (current.kind === 'restored' && current.progressRevision !== intent.baseline.progressRevision) {
+        if (this.matchesConfirmedReadback(current.progress, intent.anchor)) {
+          return { ...current.progress, progressRevision: current.progress.progressRevision ?? current.progressRevision };
+        }
+        throw new Error('READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
+      }
     }
     intent.recoveryValidated = true;
     const priorWriteUnknown = intent.writeDispatched || intent.phase === 'dispatched';

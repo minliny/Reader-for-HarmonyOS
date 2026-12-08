@@ -34,11 +34,16 @@ const hooks = registerStrictHarmonyHooks({
     './ReaderReadingMeasurementNative': 'export class ReaderReadingMeasurementNative {}',
     './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback {}',
     '@kit.ArkUI': 'export class FrameCallback {}',
+    '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner {}',
+    '../application/ReadingSessionGateway': 'export class ReadingSessionGateway {} export function recoverReadingProgress() {}',
+    './ReaderPageGestureState': 'export function readerRenderStageKind() { return "settled"; }',
   },
   suffixes: READING_COMMON_SUFFIXES,
 });
 const { ReaderPaginationController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPaginationController.ets');
+const { ReaderChapterSessionController } =
+  await import('../../entry/src/main/ets/features/reading/ui/ReaderChapterSessionController.ets');
 hooks.deregister();
 etsLoader.deregister();
 
@@ -160,4 +165,68 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
   assert.equal(persistedAnchors.length, 1);
   assert.equal(persistedAnchors[0].directoryTargetProof, proof);
   assert.equal(jumpProof.forProgress(admittedChapter, 77), undefined);
+});
+
+test('H-4169-2: ReaderChapterSessionController.commitCurrentProgress guards admitted predicate with captured lifecycleGeneration and chapterSelectionToken', () => {
+  let selectionToken = 10;
+  let capturedAdmitted: (() => boolean) | undefined;
+  const sessionCtx = {
+    route: {
+      sourceId: () => 'src-1',
+      bookId: () => 'book-1',
+      chapterSelectionToken: () => selectionToken,
+      isReaderIdentityCurrent: () => true,
+    },
+    renderState: {
+      chrome: { appearanceSnapshot: { fontSize: 18, lineHeightMultiplier: 1.5 } },
+      published: {},
+    },
+    shared: {
+      pageGeometry: { sessionLayout: () => ({ viewportWidth: 400, viewportHeight: 800 }) },
+      directoryJumpProof: { forProgress: () => undefined, acknowledge: () => {} },
+      exitProgress: {
+        intent: (
+          _chapter: unknown,
+          _anchor: unknown,
+          _layout: unknown,
+          _id: unknown,
+          _gw: unknown,
+          _valid: () => boolean,
+          admitted: () => boolean,
+        ) => {
+          capturedAdmitted = admitted;
+          return {};
+        },
+      },
+      progressProducers: { commitVisible: async () => undefined },
+    },
+    controllers: {},
+  };
+  const controller = new ReaderChapterSessionController(sessionCtx as never);
+  (controller as unknown as { mountedState: boolean }).mountedState = true;
+  const chapter: ReadingSessionChapter = {
+    sourceId: 'src-1',
+    bookId: 'book-1',
+    chapterIndex: 1,
+    chapterTitle: 'Ch 1',
+    content: 'Body text',
+    images: [],
+    extractionVia: 'rule',
+    contentVersion: 'v1',
+    bodyVersion: 'b1',
+    processingVersion: 'p1',
+  };
+  controller.commitCurrentProgress(chapter, 0);
+  assert.ok(capturedAdmitted !== undefined);
+  assert.equal(capturedAdmitted(), true);
+
+  // Advancing chapterSelectionToken invalidates the captured admitted predicate.
+  selectionToken = 11;
+  assert.equal(capturedAdmitted(), false);
+  selectionToken = 10;
+  assert.equal(capturedAdmitted(), true);
+
+  // Advancing lifecycleGeneration invalidates the captured admitted predicate.
+  (controller as unknown as { lifecycleToken: number }).lifecycleToken += 1;
+  assert.equal(capturedAdmitted(), false);
 });

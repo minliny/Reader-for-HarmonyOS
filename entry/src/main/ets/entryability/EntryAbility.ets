@@ -206,6 +206,7 @@ export default class EntryAbility extends UIAbility {
     const storageFailurePreview = this.publicFixture === undefined
       ? readerStartupStorageFailurePreview(DEBUG, BUILD_MODE_NAME, parameters?.readerStartupStorageFailurePreview)
       : undefined;
+    let startupRecoveryReady: Promise<void> = Promise.resolve();
     const runStartupAttempt = (): Promise<void> => {
       if (storageFailurePreview !== undefined) {
         return Promise.reject(syntheticStartupStoragePreviewError(storageFailurePreview));
@@ -240,6 +241,7 @@ export default class EntryAbility extends UIAbility {
           await owner.reconcileLibraryActivationFence(true);
         }
       });
+      startupRecoveryReady = systemMigrationReady;
       let dataReady = systemMigrationReady;
       if (fixture?.id === 'empty-sources' && want.parameters?.readerPublicFixtureBook === 'long-directory') {
         dataReady = systemMigrationReady.then(async (): Promise<void> => {
@@ -296,12 +298,8 @@ export default class EntryAbility extends UIAbility {
     void ReaderControlPlacementPreferences.install(this.context,
       (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner)).catch((): void => {});
     installReaderStartupThemeRecoveryBarrier({
-      awaitReady: (): Promise<void> =>
-        Promise.all([this.themeReady, this.bookshelfModeReady, owner.start()]).then((): void => {}),
+      awaitReady: (): Promise<void> => startupRecoveryReady,
       isCurrent: (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner),
-      recoverSync: (): Promise<boolean> => sync.recoverInterruptedRestore(),
-      recoverRestoreDefaults: (): Promise<boolean> =>
-        recoverInterruptedRestoreDefaults(owner, (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner)),
     });
     this.retryCoreRecovery = runStartupAttempt;
     this.recoveryReady = runStartupAttempt();

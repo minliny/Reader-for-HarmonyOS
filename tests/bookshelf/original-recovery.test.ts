@@ -38,6 +38,9 @@ const shim = new Map([
       await rename(next, path);
       const dir = await open(parent);
       try { await dir.sync(); } finally { await dir.close(); }
+    }
+    export async function quarantineCorruptSnapshotFile(path, parent, raw) {
+      return replaceReaderAtomicSnapshot(path, parent, raw);
     }`],
 ]);
 const hooks = registerHooks({
@@ -334,4 +337,33 @@ test('a cancelled recover() lease before any pending intent does not poison the 
   const store = new BookshelfManagementIntentStore(runtime);
   await assert.rejects(store.recover(() => undefined, () => false), /已退役/);
   assert.equal(store.snapshot().blocked, false);
+});
+
+test('H-4122-2: BookshelfManagementIntentStore binds libraryId/writerInstanceId and quarantines foreign-library intent on load', async context => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-original-lib-fence-'));
+  context.after(() => rm(dir, { recursive: true, force: true }));
+  let currentIdentity = { libraryId: 'lib-A', writerInstanceId: 'writer-A' };
+  let sequence = 0;
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    supportsCoreCapability: () => true,
+    readLibraryBackupIdentity: async () => currentIdentity,
+    async request(method: string) {
+      if (method.endsWith('.query')) return { data: { head: sequence === 0 ? null : { operationId: `id/${sequence}`, sequence }, receipt: null, canApplySameOriginal: false } };
+      throw new Error('transport lost after save');
+    },
+  } as unknown as ReaderRuntimeOwner;
+  const ownerA = new BookshelfManagementIntentStore(runtime);
+  await assert.rejects(ownerA.execute('book-group.create', { groupName: 'Group A' }, () => undefined, undefined, current), /transport lost/);
+  const path = join(dir, 'reader-bookshelf-management-intent-v1.json');
+  const saved = JSON.parse(await readFile(path, 'utf8')) as BookshelfManagementIntent;
+  assert.equal(saved.libraryId, 'lib-A');
+  assert.equal(saved.writerInstanceId, 'writer-A');
+
+  // Switch active library to lib-B -> load()/recover() quarantines the foreign intent instead of wedging lib-B.
+  currentIdentity = { libraryId: 'lib-B', writerInstanceId: 'writer-B' };
+  const ownerB = new BookshelfManagementIntentStore(runtime);
+  const recovered = await ownerB.recover(() => undefined, current);
+  assert.equal(recovered.blocked, false);
+  assert.equal(await readFile(path, 'utf8'), '');
 });

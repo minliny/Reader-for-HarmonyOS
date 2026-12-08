@@ -632,3 +632,41 @@ test('Variant (e): legacy v1 journal without phase upgrades and drains cleanly o
   assert.equal(final?.chapterIndex, 3);
   assert.equal(await journal.read('src-1', 'book-ve'), undefined);
 });
+
+test('H-4169-3: execute() preserves caller-supplied baseline and rejects external progressRevision advance as CAS conflict', async () => {
+  const storage = createMemoryStorage();
+  const journal = new ReadingProgressJournal(storage);
+  const fake = createFakeRuntime(journal);
+  const owner = new ReadingSessionProgressOwner(fake.runtime, 'src-1', 'book-cas', fake.serialize);
+
+  let writeCalls = 0;
+  const externalCoreState: LocalReadingProgressState = {
+    kind: 'restored',
+    progressRevision: 'rev-external-2',
+    progress: { bookId: 'book-cas', chapterIndex: 10, chapterOffset: 500, chapterProgress: 0.9, updatedAt: 500 },
+  };
+  const access: ReadingSessionProgressAccess = {
+    async read(): Promise<LocalReadingProgressState> { return externalCoreState; },
+    async write(): Promise<LocalReadingProgress> {
+      writeCalls += 1;
+      throw new Error('must not dispatch write when caller baseline mismatches');
+    },
+  };
+
+  await assert.rejects(
+    () => owner.persistPresented(
+      '第一章',
+      { chapterIndex: 1, chapterOffset: 20, chapterProgress: 0.1 },
+      { viewportWidth: 360, viewportHeight: 780 },
+      access,
+      () => true,
+      {
+        kind: 'restored',
+        progressRevision: 'rev-caller-1',
+        progress: { bookId: 'book-cas', chapterIndex: 1, chapterOffset: 0, chapterProgress: 0, updatedAt: 100 },
+      },
+    ),
+    /READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT/,
+  );
+  assert.equal(writeCalls, 0);
+});

@@ -1,8 +1,8 @@
 // GENERATED FILE — DO NOT EDIT.
 // Generator: scripts/generate-protocol-bindings.mjs
 // Inputs and SHA-256 fingerprints:
-//   protocol/reader-command.schema.json  0736ad3974586a7b66425ff1339954faffb91df78990bd5d6d709434bf000385
-//   protocol/reader-event.schema.json  827cde3b298b19f5fa3687967eebbd497b2edd9ecbf13ab9f9ec6294a4c521b1
+//   protocol/reader-command.schema.json  c78553db1a38abd225e3d7132de00c0dab6589e83c548ad7d922303bb9186b0a
+//   protocol/reader-event.schema.json  60c6f61e950db16c91f3733a2dc934f09071d3df489d343d42bbc0c761f64e26
 //   protocol/reader-runtime-config.schema.json  0f84ff614cfacb4a41bd3f0ed872c4f86277b0be5a857f91c08cd44deca5f19d
 //   protocol/reader-m2-bindings.schema.json  c0b186444af2c1e8facaa385f27393d66e6a573be1d1399ba86831be93b339aa
 //   protocol/reader-m2-host.schema.json  f74615cd4fa59a1d5b284f36cc958fa05c55432e9d9d773a1540c2114de4ea98

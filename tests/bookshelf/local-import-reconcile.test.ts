@@ -56,6 +56,9 @@ const hooks = registerStrictHarmonyHooks({
         const dir = await open(parent);
         try { await dir.sync(); } finally { await dir.close(); }
       }
+      export async function quarantineCorruptSnapshotFile(path, parent, raw) {
+        return replaceReaderAtomicSnapshot(path, parent, raw);
+      }
     `,
     '/BundledBookSourceSupply': 'export async function sha256Hex() { return "0".repeat(64); }',
     '/ReadingSessionGateway': `

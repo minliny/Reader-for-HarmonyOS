@@ -8,7 +8,7 @@ import {
 
 const portModules = new Map<string, string>([
   ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
-  ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
+  ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() { globalThis.__cookieAssetWrites = (globalThis.__cookieAssetWrites || 0) + 1; }, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
   ['@ohos.url', `export default { URL: { parseURL(raw) { return new URL(raw); } } };`],
   ['@ohos.util', `
     export default {
@@ -118,5 +118,26 @@ test('CookieSessionStore clamps non-PSL parent domains strictly to request host 
     assert.equal(siblingHeader, '');
   } finally {
     await store.clearSession(sessionId);
+  }
+});
+
+test('H-4167-2: CookieSessionStore.flushPendingPersist immediately persists debounced cookies before 1500ms timer', async () => {
+  const store = CookieSessionStore.instance;
+  const sessionId = `src-cookie-flush-${Date.now()}`;
+  const g = globalThis as { __cookieAssetWrites?: number };
+  try {
+    const writesBefore = g.__cookieAssetWrites ?? 0;
+    await store.storeResponseCookies(
+      sessionId,
+      'https://m.example.com/login',
+      ['auth=token123; Max-Age=3600; Path=/; HttpOnly'],
+    );
+    // Debounce timer has not fired yet -> no immediate AssetStore write.
+    assert.equal(g.__cookieAssetWrites ?? 0, writesBefore);
+    await store.flushPendingPersist();
+    assert.ok((g.__cookieAssetWrites ?? 0) > writesBefore);
+  } finally {
+    await store.clearSession(sessionId);
+    await store.flushPendingPersist();
   }
 });

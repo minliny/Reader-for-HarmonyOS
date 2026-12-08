@@ -227,15 +227,30 @@ class SettingsWriteState {
   accepted: SettingsSnapshot | undefined;
   revision: number = 0;
   saved: number = 0;
+  readonly lane: AsyncSerialLane = new AsyncSerialLane();
+  readonly listeners: Set<(snapshot: SettingsSnapshot) => void> = new Set();
 }
 
 /** The existing scoped Host preferences store is authoritative for platform choices. */
 export class SettingsGateway {
-  private readonly lane: AsyncSerialLane = new AsyncSerialLane();
-  private readonly listeners: Set<(snapshot: SettingsSnapshot) => void> = new Set();
-  private readonly state: SettingsWriteState = new SettingsWriteState();
+  private static readonly sharedStates: Map<string, SettingsWriteState> = new Map();
+  private static stateForStore(storeKey: string): SettingsWriteState {
+    let existing = SettingsGateway.sharedStates.get(storeKey);
+    if (existing === undefined) {
+      existing = new SettingsWriteState();
+      SettingsGateway.sharedStates.set(storeKey, existing);
+    }
+    return existing;
+  }
+  private get lane(): AsyncSerialLane { return this.state.lane; }
+  private get listeners(): Set<(snapshot: SettingsSnapshot) => void> { return this.state.listeners; }
+  private readonly state: SettingsWriteState;
   private readonly context: common.UIAbilityContext;
-  constructor(context: common.UIAbilityContext) { this.context = context; }
+  constructor(context: common.UIAbilityContext) {
+    this.context = context;
+    const storeKey = `${context.filesDir ?? ''}\u0000${readerHostPreferencesName(context.filesDir, 'reader_settings_v1')}`;
+    this.state = SettingsGateway.stateForStore(storeKey);
+  }
   current(): SettingsSnapshot | undefined { return this.state.accepted; }
   pending(): boolean { return this.state.revision !== this.state.saved; }
   subscribe(listener: (snapshot: SettingsSnapshot) => void): () => void {
@@ -259,7 +274,7 @@ export class SettingsGateway {
     await ReaderThemeHost.prepareUserChange();
     return this.lane.enqueue(async (): Promise<SettingsSnapshot> => {
       const store = await this.store();
-      const previous = this.current() ?? await this.read(store);
+      const previous = this.pending() ? (this.current() ?? await this.read(store)) : await this.read(store);
       return this.save(store, settingsAfterToggle(previous, key, value), current, evidence);
     });
   }

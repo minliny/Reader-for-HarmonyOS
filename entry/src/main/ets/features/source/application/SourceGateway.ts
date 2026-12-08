@@ -211,7 +211,7 @@ export class SourceGateway {
   async recoverDeletedSourceCookies(current: () => boolean): Promise<void> {
     if (!this.supportsOriginalSourceManagement()) return;
     const owner = RulesMutationOwner.forRuntime(this.runtimeOwner);
-    if (!await owner.hasPendingPersistedRecovery()) return;
+    if (!await owner.hasPendingCookieCleanup()) return;
     const status = await this.recoverOriginalSource(current);
     if (status?.blocked) throw new Error(status.message);
   }

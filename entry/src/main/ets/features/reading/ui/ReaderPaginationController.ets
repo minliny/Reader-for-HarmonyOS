@@ -60,6 +60,7 @@ import {
   ReaderPageTurnPreparation,
   ReaderPageTurnTarget,
 } from '../presentation/ReaderPagePresentationModels';
+import type { ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
 import { PhysicalReadingPage, ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
@@ -1790,11 +1791,18 @@ export class ReaderPaginationController {
         item.fileUri === candidate.fileUri && item.pixelMap === candidate.pixelMap));
   }
 
-  retainNativeParagraphResources(): void {
+  retainNativeParagraphResources(continuous?: ReaderContinuousRenderFrame): void {
     const recipes: ReaderNativeParagraphRecipe[] = [];
     for (const fragment of this.ctx.renderState.pageTurn.visibleFragments) {
       if (fragment.nativeParagraph !== undefined) recipes.push(fragment.nativeParagraph);
       if (fragment.nativeTitle !== undefined) recipes.push(fragment.nativeTitle);
+    }
+    if (continuous !== undefined) {
+      if (continuous.titleRecipe !== undefined) recipes.push(continuous.titleRecipe);
+      for (const fragment of continuous.fragments) {
+        if (fragment.nativeParagraph !== undefined) recipes.push(fragment.nativeParagraph);
+        if (fragment.nativeTitle !== undefined) recipes.push(fragment.nativeTitle);
+      }
     }
     const keys = new Set<string>(recipes.map((recipe: ReaderNativeParagraphRecipe): string => recipe.key));
     this.nativeParagraphResources.retain(keys);
@@ -1850,7 +1858,8 @@ export class ReaderPaginationController {
     this.ordinaryChapterIndex = -1;
     this.ordinaryPersistence = undefined;
     this.deferredImagePixels.length = 0;
-    this.imageResources.resetChapter();
+    this.imageResources.close();
+    this.nativeParagraphResources.close();
     this.ctx.renderState.pageTurn.visibleFragments = [];
     this.syncPublishedState();
   }

@@ -680,3 +680,82 @@ test('R12: dual-file recovery, cleanup blocked flag, sequence drift release, tar
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activation quarantine, and persistedCookieOnly retention', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-h4122-rules-'));
+  try {
+    let seq = 1;
+    let currentLibrary = { libraryId: 'lib-1', writerInstanceId: 'writer-1' };
+    const receipts = new Map<string, JsonObject>();
+    const makePort = () => {
+      const port = {
+        getUIAbilityContext: () => ({ filesDir: dir }),
+        supportsCoreCapability: (cap: string): boolean =>
+          cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
+        readLibraryBackupIdentity: async () => currentLibrary,
+        async request(method: string, params: JsonObject): Promise<ReaderCoreResultEvent> {
+          if (method === 'rules.mutation.query') {
+            const opId = params['operationId'] as string | undefined;
+            const receipt = opId === undefined ? null : (receipts.get(opId) ?? null);
+            return {
+              type: 'result',
+              protocolVersion: 1,
+              requestId: 1,
+              data: {
+                head: { operationId: `head/${seq}`, sequence: seq, payloadFingerprint: 'a'.repeat(64) },
+                receipt,
+              },
+            } as unknown as ReaderCoreResultEvent;
+          }
+          throw new Error(`unexpected ${method}`);
+        },
+      } as unknown as ReaderRuntimeRequestPort;
+      registerRuntimeRequestPort(() => port, (c) => c === port);
+      return RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime);
+    };
+
+    // H-4122-1: pending subscription journey only -> hasPendingCookieCleanup() must be false!
+    const opJourney = '12345678-1234-4234-8123-000000000201/1';
+    await writeFile(join(dir, 'reader-rules-journey-v1.json'), JSON.stringify({
+      version: 1,
+      operationId: opJourney,
+      sequence: 1,
+      libraryId: 'lib-1',
+      writerInstanceId: 'writer-1',
+      delta: { method: 'rule-sub.update.apply.v1', params: { planId: '44:xyz', sourceIds: ['r1'], targetKind: 'bookSource' } },
+    }));
+    const ownerJourney = makePort();
+    assert.equal(await ownerJourney.hasPendingPersistedRecovery(), true);
+    assert.equal(await ownerJourney.hasPendingCookieCleanup(), false);
+
+    // H-4122-2: switching library quarantines stale journey AND cookie cleanup files instead of wedging lib-2.
+    currentLibrary = { libraryId: 'lib-2', writerInstanceId: 'writer-2' };
+    const ownerLib2 = makePort();
+    assert.equal(await ownerLib2.hasPendingPersistedRecovery(), false);
+    assert.equal(await ownerLib2.hasPendingCookieCleanup(), false);
+
+    // H-4163-14: when persistedCookieOnly is true and Core sequence >= original.sequence with null receipt,
+    // recoverOriginal must NOT delete reader-source-cookie-cleanup-v1.json.
+    currentLibrary = { libraryId: 'lib-1', writerInstanceId: 'writer-1' };
+    seq = 5;
+    const opCookie = '12345678-1234-4234-8123-000000000202/2';
+    await writeFile(join(dir, 'reader-source-cookie-cleanup-v1.json'), JSON.stringify({
+      operationId: opCookie,
+      sequence: 2,
+      method: 'source.delete',
+      sourceIds: ['src-del'],
+      libraryId: 'lib-1',
+      writerInstanceId: 'writer-1',
+    }));
+    const ownerCookie = makePort();
+    assert.equal(await ownerCookie.hasPendingCookieCleanup(), true);
+    const snap = await ownerCookie.recoverOriginal(() => true, () => {}, false, 'source-management');
+    assert.equal(snap.blocked, true);
+    assert.equal(snap.writeStage, 'cleanup');
+    assert.equal(snap.canRetryOriginal, true);
+    const retainedRaw = readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8');
+    assert.ok(retainedRaw.includes(opCookie), 'cookie cleanup proof must remain intact when execution is unproven');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

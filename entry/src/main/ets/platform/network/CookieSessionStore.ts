@@ -495,6 +495,14 @@ export class CookieSessionStore {
     return Promise.resolve();
   }
 
+  async flushPendingPersist(): Promise<void> {
+    if (this.persistDebounceTimer >= 0) {
+      await this.schedulePersist(true);
+      return;
+    }
+    await this.writes.drain();
+  }
+
   private async persist(): Promise<void> {
     const now = Date.now();
     const persistent = this.cookies.filter((cookie: StoredCookie): boolean => {

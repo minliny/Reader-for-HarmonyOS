@@ -40,6 +40,7 @@ import {
   type ReadingTextStorageChapter,
 } from '../platform/reading-resources/ReadingImageDiskCache';
 import { ArkWebExecutor, type ArkWebLoginClearOutcome } from '../platform/network/ArkWebExecutor';
+import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { sourceLoginPageUrl } from './SourceLoginPageProjection';
 import type { SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
 import { image } from '@kit.ImageKit';
@@ -853,6 +854,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         }
       } finally {
         if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
+        await CookieSessionStore.instance.flushPendingPersist();
       }
     } finally {
       if (releaseFlush !== undefined) {
@@ -1073,6 +1075,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
       } catch (error) {
         hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Appearance teardown save failed: ${errorMessageOf(error)}`);
+      }
+      try {
+        await CookieSessionStore.instance.flushPendingPersist();
+      } catch (error) {
+        hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Cookie teardown save failed: ${errorMessageOf(error)}`);
       }
       // Host callbacks must be invalidated before Core is released, otherwise
       // a late platform completion could attempt to advance a closed queue.

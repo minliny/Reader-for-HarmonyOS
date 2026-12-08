@@ -431,3 +431,49 @@ test('R18: startup recovery single-flight coalesces recovery probes without swal
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('H-4167-5 & H-4171-6: unified barrier supports optional hooks and shared SettingsGateway state never resurrects pre-reset flags', async () => {
+  resetStrictHarmonyPreferences();
+  ReaderThemeHost.detach();
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-h4171-6-'));
+  const files: string[] = [];
+  const storeData = new Map<string, unknown>();
+  Object.assign(globalThis, {
+    __strictPrefsTest: {
+      storeOverride: () => ({
+        async get(key: string, fallback: unknown) { return storeData.has(key) ? storeData.get(key) : fallback; },
+        async put(key: string, value: unknown) { storeData.set(key, value); },
+        async flush() {},
+      }),
+    },
+  });
+  try {
+    let barrierReadyResolves = 0;
+    installReaderStartupThemeRecoveryBarrier({
+      awaitReady: async () => { barrierReadyResolves += 1; },
+      isCurrent: () => true,
+    });
+    const ctx = { filesDir: dir } as never;
+    const presentationGateway = new SettingsGateway(ctx);
+    await presentationGateway.set('reduceMotion', true, () => true, new ReaderWriteEvidence());
+    await presentationGateway.set('developerMode', true, () => true, new ReaderWriteEvidence());
+    assert.equal(barrierReadyResolves, 2);
+
+    // Simulate recoverInterruptedRestoreDefaults creating a second SettingsGateway on the same filesDir and resetting.
+    const recoveryGateway = new SettingsGateway(ctx);
+    await recoveryGateway.reset(() => true);
+    assert.equal(presentationGateway.current()?.reduceMotion, false);
+    assert.equal(presentationGateway.current()?.developerMode, false);
+
+    // Toggling one setting through presentationGateway must keep developerMode reset to false (never resurrecting true).
+    const updated = await presentationGateway.set('reduceMotion', true, () => true, new ReaderWriteEvidence());
+    assert.equal(updated.reduceMotion, true);
+    assert.equal(updated.developerMode, false);
+    assert.equal(storeData.get('developerMode'), false);
+    void files;
+  } finally {
+    ReaderThemeHost.detach();
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(dir, { recursive: true, force: true });
+  }
+});

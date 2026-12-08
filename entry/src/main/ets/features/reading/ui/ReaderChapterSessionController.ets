@@ -1265,6 +1265,7 @@ export class ReaderChapterSessionController {
     );
     const map = readingChapterLayoutMap(chapter);
     const count = Math.max(1, map.scalarCount());
+    const lifecycle = this.lifecycleGeneration();
     const selection = this.ctx.route.chapterSelectionToken();
     const proof = this.ctx.shared.directoryJumpProof.forProgress(chapter, selection) ?? chapter.directoryTargetProof;
     const anchor = new CoreReadingAnchor(chapter.chapterIndex, scalar, Math.max(0, Math.min(1, scalar / count)),
@@ -1276,7 +1277,8 @@ export class ReaderChapterSessionController {
       () => ({ sourceId: this.ctx.route.sourceId(), bookId: this.ctx.route.bookId() }),
       () => this.progressGateway(),
       (): boolean => this.mountedState,
-      (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
+      (): boolean => this.mountedState && this.lifecycleGeneration() === lifecycle &&
+        this.ctx.route.isReaderIdentityCurrent() && this.ctx.route.chapterSelectionToken() === selection,
       (stored: LocalReadingProgress): void => {
         if (proof !== undefined) {
           this.ctx.shared.directoryJumpProof.acknowledge(selection, proof, stored.bookId, stored.chapterIndex);

@@ -375,6 +375,14 @@ class ReadingDomainIntent {
         await this.quarantineCorrupt(invalidReason);
         throw new ReadingOperationPendingError('原操作记录已损坏并隔离，请核对后再试', undefined, true);
       }
+      if (disk !== undefined && disk.phase !== 'confirmed' && this.runtime.readLibraryBackupIdentity !== undefined) {
+        const activationState = await readLibraryActivationState(this.runtime);
+        if (matchesLibraryActivation(disk, activationState) === 'mismatch') {
+          await this.quarantineCorrupt('library_activation_mismatch');
+          this.setWarmIntent(undefined);
+          return undefined;
+        }
+      }
     }
     const warm = this.warmIntent();
     if (warm !== undefined && disk !== undefined && (!this.same(warm, disk) || warm.phase !== disk.phase)) throw new ReadingOperationPendingError('原操作暖态与持久标识冲突，已停止覆盖', warm, true);

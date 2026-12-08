@@ -472,7 +472,8 @@ export class ReaderPageChromeAndContinuousController {
     const layout = viewport.layoutSnapshot();
     const appearance = viewport.appearanceSnapshot();
     const ui = this.ctx.route.uiContext();
-    const measurement = this.ctx.controllers.pagination.nativeMeasurement;
+    const pagination = this.ctx.controllers.pagination;
+    const measurement = pagination.nativeMeasurement;
     const style: ReaderNativeTextStyle = {
       widthVp: layout.bodyWidth(),
       fontFamily: readerRegisteredFontFamily(ui.getFont(), readerAppearanceSnapshotFontFamily(appearance)),
@@ -528,6 +529,10 @@ export class ReaderPageChromeAndContinuousController {
     this.continuousChangedFragmentIndex = -1;
     this.continuousBoundaryTurnPending = false;
     this.ctx.renderState.pageTurn.continuousRenderRevision += 1;
+    if (previousChapter !== undefined && previousChapter !== chapter) {
+      pagination.retainNativeParagraphResources(this.continuousRenderFrame());
+      pagination.releaseUnretainedReadingImages();
+    }
   }
 
   private materializeContinuousText(

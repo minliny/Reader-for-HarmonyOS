@@ -186,8 +186,8 @@ export class ReaderThemeHost {
 export interface ReaderStartupThemeRecoveryBarrierOptions {
   awaitReady: () => Promise<void>;
   isCurrent: () => boolean;
-  recoverSync: () => Promise<boolean>;
-  recoverRestoreDefaults: () => Promise<boolean>;
+  recoverSync?: () => Promise<boolean>;
+  recoverRestoreDefaults?: () => Promise<boolean>;
 }
 
 /** Coordinates startup readiness, interrupted sync restore, and configuration reset recovery behind one non-reentrant barrier. */
@@ -197,8 +197,12 @@ export function installReaderStartupThemeRecoveryBarrier(
   ReaderThemeHost.setRecoveryBarrier(async (): Promise<void> => {
     await options.awaitReady();
     if (!options.isCurrent()) throw new Error('CONFIGURATION_OWNER_CHANGED');
-    await options.recoverSync();
-    if (!options.isCurrent()) throw new Error('CONFIGURATION_OWNER_CHANGED');
-    await options.recoverRestoreDefaults();
+    if (options.recoverSync !== undefined) {
+      await options.recoverSync();
+      if (!options.isCurrent()) throw new Error('CONFIGURATION_OWNER_CHANGED');
+    }
+    if (options.recoverRestoreDefaults !== undefined) {
+      await options.recoverRestoreDefaults();
+    }
   });
 }

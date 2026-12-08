@@ -82,6 +82,9 @@ type ArkWebJob = {
   cancelled: boolean;
   networkDenied?: boolean;
   pinnedHost?: string;
+  pinnedHosts: Set<string>;
+  pendingRedirectUrls: Set<string>;
+  subresourceUrls?: string[];
   route?: NetworkTarget;
   proxyLease?: ArkWebProxyLease;
   nativeFailure?: ArkWebHostFailure | NetworkEnvironmentError;
@@ -161,7 +164,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   private surfaceLease: ArkWebSurfaceLease | undefined = undefined;
   private nextSurfaceId: number = 1;
   private proxyLease: ArkWebProxyLease | undefined = undefined;
-  private ownedDnsPin: ArkWebDnsPin | undefined = undefined;
+  private ownedDnsPins: Map<string, ArkWebDnsPin> = new Map<string, ArkWebDnsPin>();
   private surfaceListener: ((surface: ArkWebSurface | undefined) => void) | undefined = undefined;
   private jobs: Map<number, ArkWebJob> = new Map<number, ArkWebJob>();
   private active: ArkWebJob | undefined = undefined;
@@ -277,13 +280,16 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (!this.isSurfaceCurrent(surface)) return true;
     const job = this.active;
     const host = httpUrlHostname(value);
-    if (job?.interactive === true && host !== undefined && !isPrivateNetworkTarget(host)) {
-      // A user-triggered login/browser surface may follow a public SSO
-      // redirect. Main-frame hops extend the observed set. Public child
-      // resources are allowed for CDN styles, scripts, images and challenges,
-      // but are never added to the cookie-domain observation set.
-      if (mainFrame) job.observedHosts.add(host);
-      return false;
+    if (host === undefined || isPrivateNetworkTarget(host)) return true;
+    if (job?.interactive === true) {
+      if (job.pinnedHosts.has(host)) {
+        if (mainFrame) job.observedHosts.add(host);
+        return false;
+      }
+      if (mainFrame) {
+        void this.admitInteractiveRedirect(job, surface, value);
+      }
+      return true;
     }
     const disposition = arkWebUrlDisposition(value, this.active?.pinnedHost, mainFrame);
     if (disposition === 'denyPage' && this.active !== undefined) {
@@ -294,11 +300,34 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     return disposition !== 'allow';
   }
 
-  private async pinDocumentTarget(job: ArkWebJob, value: string): Promise<void> {
+  private async admitInteractiveRedirect(job: ArkWebJob, surface: ArkWebSurface, targetUrl: string): Promise<void> {
+    if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled) return;
+    if (job.pendingRedirectUrls.has(targetUrl)) return;
+    job.pendingRedirectUrls.add(targetUrl);
+    try {
+      await this.pinDocumentTarget(job, targetUrl, true);
+      if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled) return;
+      surface.controller.loadUrl(targetUrl, job.headers);
+    } catch (error) {
+      if (this.active === job && !job.cancelled) {
+        const failure = error instanceof NetworkEnvironmentError || (error !== null && typeof error === 'object' && 'code' in error)
+          ? error as ArkWebHostFailure | NetworkEnvironmentError
+          : this.hostFailure('NETWORK_POLICY_DENIED', '书源网页重定向地址不受支持或校验失败', false, { phase: 'navigation' });
+        this.failNativeJob(job, failure);
+      }
+    } finally {
+      job.pendingRedirectUrls.delete(targetUrl);
+    }
+  }
+
+  private async pinDocumentTarget(job: ArkWebJob, value: string, observeHost: boolean = true): Promise<void> {
     this.requireHttpUrl(value);
     const host = httpUrlHostname(value)!;
-    job.pinnedHost = host;
-    if (job.interactive) job.observedHosts.add(host);
+    if (observeHost || job.pinnedHost === undefined) {
+      job.pinnedHost = host;
+    }
+    job.pinnedHosts.add(host);
+    if (job.interactive && observeHost) job.observedHosts.add(host);
     // IP literals still select the system route. Otherwise a public literal
     // could accidentally bypass PAC/exclusion handling in the Web transport.
     const target = await this.waitForOperation(job, prepareNetworkTarget(value));
@@ -308,8 +337,11 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       const ttlSeconds = Math.max(1, Math.ceil((job.deadlineAt - Date.now()) / 1000));
       // A synchronous SDK validation failure rejects registration.
       webview.WebviewController.setHostIP(host, target.addresses[0], ttlSeconds);
-      this.ownedDnsPin = { host, ttlMs: ttlSeconds * 1000 };
-      this.dnsPinExpired(this.ownedDnsPin);
+      const pin: ArkWebDnsPin = { host, ttlMs: ttlSeconds * 1000 };
+      const previous = this.ownedDnsPins.get(host);
+      if (previous?.expiryTimer !== undefined) clearTimeout(previous.expiryTimer);
+      this.ownedDnsPins.set(host, pin);
+      this.dnsPinExpired(pin);
     }
   }
 
@@ -323,8 +355,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     } catch (_) {
       if (pin.expiryTimer === undefined) {
         pin.expiryTimer = setTimeout((): void => {
-          if (this.ownedDnsPin !== pin) return;
-          this.ownedDnsPin = undefined;
+          if (this.ownedDnsPins.get(pin.host) !== pin) return;
+          this.ownedDnsPins.delete(pin.host);
           this.emitDiagnostic('dnsPinExpired', this.active);
         }, pin.ttlMs);
       }
@@ -333,22 +365,30 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   }
 
   private clearOwnedDnsPin(): void {
-    const pin = this.ownedDnsPin;
-    if (pin === undefined) return;
-    try {
-      webview.WebviewController.clearHostIP(pin.host);
-    } catch (error) {
-      // The platform has no distinct "already absent" error code. Retain
-      // ownership until a successful clear or the documented pin expiry.
-      if (!this.dnsPinExpired(pin)) {
-        this.emitDiagnostic('dnsPinClearDeferred', this.active);
-        throw NetworkEnvironmentError.fromPlatform('dns', '当前网络地址尚未恢复，请稍后重试',
-          'dns.clearHostIP', error);
+    if (this.ownedDnsPins.size === 0) return;
+    let pendingClearError: unknown;
+    for (const [host, pin] of [...this.ownedDnsPins.entries()]) {
+      try {
+        webview.WebviewController.clearHostIP(host);
+        if (pin.expiryTimer !== undefined) clearTimeout(pin.expiryTimer);
+        this.ownedDnsPins.delete(host);
+      } catch (error) {
+        // The platform has no distinct "already absent" error code. Retain
+        // ownership until a successful clear or the documented pin expiry.
+        if (!this.dnsPinExpired(pin)) {
+          this.emitDiagnostic('dnsPinClearDeferred', this.active);
+          if (pendingClearError === undefined) pendingClearError = error;
+        } else {
+          if (pin.expiryTimer !== undefined) clearTimeout(pin.expiryTimer);
+          this.ownedDnsPins.delete(host);
+          this.emitDiagnostic('dnsPinExpired', this.active);
+        }
       }
-      this.emitDiagnostic('dnsPinExpired', this.active);
     }
-    if (pin.expiryTimer !== undefined) clearTimeout(pin.expiryTimer);
-    this.ownedDnsPin = undefined;
+    if (pendingClearError !== undefined) {
+      throw NetworkEnvironmentError.fromPlatform('dns', '当前网络地址尚未恢复，请稍后重试',
+        'dns.clearHostIP', pendingClearError);
+    }
   }
 
   /** Native errors carry their originating immutable surface, just like
@@ -623,7 +663,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   }
 
   openInteractive(url: string, profileId: string, title: string, isCurrent?: () => boolean,
-    clearSession?: () => Promise<ArkWebLoginClearOutcome>, requestId?: number): Promise<JsonObject> {
+    clearSession?: () => Promise<ArkWebLoginClearOutcome>, requestId?: number,
+    subresourceUrls?: string[]): Promise<JsonObject> {
     if (this.publicFixture) return Promise.reject(new Error('PUBLIC_FIXTURE_ARKWEB_DISABLED'));
     const interactiveRequestId = requestId ?? this.nextInteractiveRequestId();
     if (this.jobs.has(interactiveRequestId)) {
@@ -639,6 +680,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     job.interactive = true;
     job.interactiveCurrent = isCurrent;
     job.clearInteractiveSession = clearSession;
+    job.subresourceUrls = subresourceUrls;
     job.presentationTitle = title.trim().length > 0 ? title : '书源登录 / 验证';
     this.jobs.set(interactiveRequestId, job);
     const scheduled = this.jobQueue.submit(true, (): Promise<JsonObject> => this.runInteractive(job, params));
@@ -673,6 +715,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       job.interactiveCurrent = previous.interactiveCurrent;
       job.clearInteractiveSession = clear;
       job.clearOutcome = outcome;
+      job.subresourceUrls = previous.subresourceUrls;
       job.presentationTitle = previous.presentationTitle;
       this.jobs.set(job.requestId, job);
     }
@@ -799,6 +842,14 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       webview.WebCookieManager.clearAllCookiesSync(true);
       const seedUrl = this.documentUrl(job.document);
       if (seedUrl !== undefined) await this.pinDocumentTarget(job, seedUrl);
+      if (job.interactive && job.subresourceUrls !== undefined) {
+        for (const subresourceUrl of job.subresourceUrls) {
+          const subHost = httpUrlHostname(subresourceUrl);
+          if (subHost !== undefined && !job.pinnedHosts.has(subHost)) {
+            await this.pinDocumentTarget(job, subresourceUrl, false);
+          }
+        }
+      }
       await this.configureProxy(job);
       if (job.profileId !== undefined && seedUrl !== undefined) {
         const allowedDomains = job.interactive ? interactiveCookieDomainScopes([...job.observedHosts]) : undefined;
@@ -1160,6 +1211,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       interactive: false,
       presentationTitle: '',
       userFinished: false,
+      pinnedHosts: new Set<string>(),
+      pendingRedirectUrls: new Set<string>(),
       observedHosts: new Set<string>(),
     };
   }

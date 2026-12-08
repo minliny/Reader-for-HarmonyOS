@@ -1,7 +1,8 @@
 import util from '@ohos.util';
 import fileIo from '@ohos.file.fs';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { replaceReaderAtomicSnapshot, quarantineCorruptSnapshotFile } from '../../../app/ReaderAtomicSnapshotFile';
+import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
@@ -26,19 +27,23 @@ interface RulesJourney {
   failed: number;
   metadataConfirmed: boolean;
 }
-interface OriginalRuleWrite { operationId: string; sequence: number; delta: RuleDelta; journey?: RulesJourney; persistedCookieOnly?: boolean; }
+interface OriginalRuleWrite { operationId: string; sequence: number; delta: RuleDelta; journey?: RulesJourney; persistedCookieOnly?: boolean; libraryId?: string; writerInstanceId?: string; }
 interface PersistedRuleJourney {
   version: 1;
   operationId: string;
   sequence: number;
   delta: RuleDelta;
   journey?: RulesJourney;
+  libraryId?: string;
+  writerInstanceId?: string;
 }
 interface DeletedSourceCookies {
   operationId: string;
   sequence: number;
   method?: 'source.delete' | 'source.update';
   sourceIds: string[];
+  libraryId?: string;
+  writerInstanceId?: string;
 }
 interface RuleReceipt { applied: boolean; data: JsonObject; }
 export interface RulesMutationSnapshot {
@@ -138,6 +143,14 @@ export class RulesMutationOwner {
     return this.pending !== undefined;
   }
 
+  async hasPendingCookieCleanup(): Promise<boolean> {
+    await this.hasPendingPersistedRecovery();
+    if (this.pending !== undefined && this.needsCleanup(this.pending.delta)) return true;
+    const dir = this.cookieDirectory();
+    if (dir === undefined) return false;
+    return (await this.readDeletedSources(dir)) !== undefined;
+  }
+
   private cookieDirectory(): string | undefined {
     const dir = this.runtime.getUIAbilityContext?.().filesDir;
     return dir === undefined ? undefined : readerHostFilesDirectory(dir);
@@ -175,10 +188,19 @@ export class RulesMutationOwner {
       (method !== 'source.delete' && method !== 'source.update') ||
       (method === 'source.update' && proof.sourceIds.length !== 1))
       throw new Error('待清理登录会话的原凭据无效，已保留');
+    if (this.runtime.readLibraryBackupIdentity !== undefined) {
+      const activation = await readLibraryActivationState(this.runtime);
+      if (matchesLibraryActivation(proof, activation) === 'mismatch') {
+        await quarantineCorruptSnapshotFile(dir + '/reader-source-cookie-cleanup-v1.json', dir, '');
+        return undefined;
+      }
+    }
     const original: OriginalRuleWrite = {
       operationId: proof.operationId,
       sequence: proof.sequence,
       persistedCookieOnly: true,
+      libraryId: proof.libraryId,
+      writerInstanceId: proof.writerInstanceId,
       delta: method === 'source.update'
         ? { method: 'source.update', params: { sourceId: proof.sourceIds[0], enabled: false } }
         : { method: 'source.delete', params: { sourceIds: proof.sourceIds } },
@@ -206,9 +228,20 @@ export class RulesMutationOwner {
       !RULES_MUTATION_METHODS.includes(delta.method)) {
       throw new Error('待恢复的订阅操作记录无效，已保留');
     }
+    if (this.runtime.readLibraryBackupIdentity !== undefined) {
+      const activation = await readLibraryActivationState(this.runtime);
+      if (matchesLibraryActivation(saved, activation) === 'mismatch') {
+        await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-v1.json', dir, '');
+        this.persistedJourneyActive = false;
+        return undefined;
+      }
+    }
     if (journey === undefined) {
       return {
-        original: { operationId: saved.operationId, sequence: saved.sequence, delta },
+        original: {
+          operationId: saved.operationId, sequence: saved.sequence, delta,
+          libraryId: saved.libraryId, writerInstanceId: saved.writerInstanceId,
+        },
         state: { generation: this.state.generation + 1, busy: false, confirmation: 'unknown',
           label: '订阅更新',
           method: delta.method, operationId: saved.operationId, sequence: saved.sequence, original: delta,
@@ -223,7 +256,10 @@ export class RulesMutationOwner {
       throw new Error('待恢复的订阅操作记录无效，已保留');
     }
     return {
-      original: { operationId: saved.operationId, sequence: saved.sequence, delta, journey },
+      original: {
+        operationId: saved.operationId, sequence: saved.sequence, delta, journey,
+        libraryId: saved.libraryId, writerInstanceId: saved.writerInstanceId,
+      },
       state: { generation: this.state.generation + 1, busy: false, confirmation: 'unknown',
         label: journey.kind === 3 ? '书源文档导入' : '订阅更新',
         method: delta.method, operationId: saved.operationId, sequence: saved.sequence, original: delta,
@@ -240,12 +276,18 @@ export class RulesMutationOwner {
       this.persistedJourneyActive = false;
       return;
     }
+    const activation = await readLibraryActivationState(this.runtime);
     const payload: PersistedRuleJourney = {
       version: 1,
       operationId: original.operationId,
       sequence: original.sequence,
       delta: original.delta,
       ...(original.journey !== undefined ? { journey: original.journey } : {}),
+      ...(activation.status === 'ok' && activation.identity !== undefined
+        ? { libraryId: activation.identity.libraryId, writerInstanceId: activation.identity.writerInstanceId }
+        : original.libraryId !== undefined && original.writerInstanceId !== undefined
+          ? { libraryId: original.libraryId, writerInstanceId: original.writerInstanceId }
+          : {}),
     };
     await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-v1.json', dir, JSON.stringify(payload));
     this.persistedJourneyActive = true;
@@ -258,11 +300,17 @@ export class RulesMutationOwner {
     const sourceIds = original.delta.method === 'source.delete'
       ? original.delta.params['sourceIds'] as string[]
       : [original.delta.params['sourceId'] as string];
+    const activation = clear ? undefined : await readLibraryActivationState(this.runtime);
     const proof: DeletedSourceCookies = {
       operationId: original.operationId,
       sequence: original.sequence,
       method: original.delta.method as 'source.delete' | 'source.update',
       sourceIds,
+      ...(activation?.status === 'ok' && activation.identity !== undefined
+        ? { libraryId: activation.identity.libraryId, writerInstanceId: activation.identity.writerInstanceId }
+        : original.libraryId !== undefined && original.writerInstanceId !== undefined
+          ? { libraryId: original.libraryId, writerInstanceId: original.writerInstanceId }
+          : {}),
     };
     await replaceReaderAtomicSnapshot(dir + '/reader-source-cookie-cleanup-v1.json', dir, clear ? '' : JSON.stringify(proof));
   }
@@ -389,9 +437,16 @@ export class RulesMutationOwner {
         let receipt = query.receipt;
         this.state.canRetryOriginal = owns && (receipt !== undefined || query.sequence === original.sequence - 1);
         if (receipt === undefined && !this.state.canRetryOriginal && owns && !inspectOnly) {
-          await this.writeDeletedSources(original, true);
-          if (!original.persistedCookieOnly) await this.writePersistedJourney(undefined);
-          this.finish('undispatched', '后续规则已写入，原待核对操作未执行并已释放');
+          if (!original.persistedCookieOnly) {
+            await this.writeDeletedSources(original, true);
+            await this.writePersistedJourney(undefined);
+            this.finish('undispatched', '后续规则已写入，原待核对操作未执行并已释放');
+          } else {
+            this.state.writeStage = 'cleanup';
+            this.state.blocked = true;
+            this.state.canRetryOriginal = true;
+            this.state.message = '后续规则已写入，原书源登录会话清理尚未确认，请继续清理';
+          }
           return this.snapshot();
         }
         if (receipt === undefined && this.state.canRetryOriginal && mayRetry) {

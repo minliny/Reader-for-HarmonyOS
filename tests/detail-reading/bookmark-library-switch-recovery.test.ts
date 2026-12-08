@@ -386,6 +386,36 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
     fenceCli = cliNew;
     await reconcileLibraryScopedIntents(filesDir2, fenceRuntime as never, true);
     assert.equal(await fenceStore.pending(), undefined);
+
+    // H-4122-3: direct load() (even without calling reconcileLibraryScopedIntents first) quarantines foreign-library intent.
+    const filesDir3 = path.join(dir, 'host-files-3');
+    await mkdir(filesDir3, { recursive: true });
+    let directCli = cliOldFail;
+    const directRuntime = {
+      getUIAbilityContext: () => ({ filesDir: filesDir3 }),
+      readLibraryBackupIdentity: async () => {
+        const id = await directCli.readLibraryBackupIdentity();
+        return { libraryId: id.libraryId, writerInstanceId: id.writerInstanceId };
+      },
+      request: (method: string, params: Record<string, unknown>, options?: unknown) =>
+        directCli.request(method, params, options as never),
+    };
+    const directStoreOld = new BookmarkOperationIntentStore(directRuntime as never, () => true);
+    await assert.rejects(
+      directStoreOld.execute('bookmark.create', {
+        bookName: 'Book Old',
+        bookAuthor: 'Author Old',
+        chapterIndex: 0,
+        chapterPos: 5,
+        chapterName: 'Ch 1',
+        bookText: 'Old excerpt',
+        content: '',
+      }, createContext, (d) => d, undefined, () => true),
+      /connection lost before dispatch/,
+    );
+    directCli = cliNew;
+    const directStoreNew = new BookmarkOperationIntentStore(directRuntime as never, () => true);
+    assert.equal(await directStoreNew.pending(), undefined);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
