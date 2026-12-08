@@ -1466,7 +1466,9 @@ export class ReaderPaginationController {
 
   private buildFirstPagePlan(first: ReaderMeasuredFirstPage, _measuredLayoutSignature: string): ReaderFirstPagePlan {
     const chapterSession = this.ctx.controllers.chapterSession;
-    if (this.canPresentOrdinaryPage(first.chapter) &&
+    const suppressUnverified = chapterSession.shouldSuppressInitialProgressPersist() &&
+      first.chapter.chapterIndex === 0 && first.page.startScalar === 0;
+    if ((this.canPresentOrdinaryPage(first.chapter) || suppressUnverified) &&
       this.ctx.shared.directoryOps.selection.ticket === undefined &&
       !chapterSession.progressGateway().hasPendingSourceSwitch()) {
       return {

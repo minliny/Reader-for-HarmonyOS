@@ -131,6 +131,7 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
           },
         }),
         recordCommittedProgress: () => {},
+        shouldSuppressInitialProgressPersist: () => false,
         markReadingReady: () => {},
         onMeasurementFailed: (err: Error) => { throw err; },
       },

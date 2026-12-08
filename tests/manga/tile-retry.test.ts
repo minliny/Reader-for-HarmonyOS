@@ -218,3 +218,48 @@ test('H15: MangaSessionController renews empty resources once on cache miss with
     assert.equal(controller.tile(0, 0)?.error, 'CACHE_MISS');
   } finally { await controller.close(); }
 });
+
+test('H15: retryTile succeeds after an initial refresh failure recovers instead of poisoning the chapter generation', async () => {
+  const ref = 'manga:mp1:' + 'f'.repeat(64);
+  const entry: MangaPreparedEntry = {
+    chapter: {
+      chapterIndex: 0, chapterTitle: 'chapter', cached: true, pageStart: 0, totalPages: 1,
+      manifest: { chapter: { sourceId: 'source', bookId: 'book', chapterId: 'chapter' },
+        sourceRuleVersion: 'source-v1', manifestVersion: 'manifest-v1', decodeRevision: 'identity-v1',
+        pages: [{ pageId: `mp1:${'f'.repeat(64)}`, ordinal: 0, resourceRef: ref }] },
+      resources: [],
+    },
+    progress: { token: { epoch: 1, revision: 0 }, location: null }, targetOrdinal: 0, recoveryRequired: false,
+  };
+  let refreshAttempt = 0;
+  const controller = new MangaSessionController({
+    supportsCoreCapability: () => true,
+    request: async (method, params: Record<string, unknown>) => {
+      if (method === 'manga.chapter.get' && params.policy === 'refresh') {
+        refreshAttempt += 1;
+        if (refreshAttempt === 1) throw new Error('TEMPORARY_OFFLINE');
+        return {
+          data: {
+            ...entry.chapter,
+            resources: [{ resourceRef: ref, request: { url: 'https://fixture.invalid/recovered.png' } }],
+          },
+        } as never;
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+    loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
+      if (!allowNetwork) throw new Error('CACHE_MISS');
+      return { pixelMap: undefined, fileUri: 'file:///recovered.png', width: 600, height: 600, revision: 'r2' };
+    },
+    releaseReadingImage: () => {},
+  });
+  try {
+    await controller.openPrepared(entry, false);
+    assert.equal(refreshAttempt, 1);
+    assert.equal(controller.tile(0, 0)?.error, 'TEMPORARY_OFFLINE');
+
+    await controller.retryTile(0, 0);
+    assert.equal(refreshAttempt, 2);
+    assert.equal(controller.tile(0, 0)?.image?.fileUri, 'file:///recovered.png');
+  } finally { await controller.close(); }
+});

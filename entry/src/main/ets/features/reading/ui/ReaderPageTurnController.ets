@@ -366,6 +366,7 @@ export class ReaderPageTurnController {
   private async persistPresentedPrepared(prepared: PreparedReaderPageTurn, lifecycle: number): Promise<void> {
     const gateway = this.ctx.controllers.chapterSession.progressGateway();
     const anchor = this.preparedAnchor(prepared);
+    const selection = this.ctx.route.chapterSelectionToken();
     const isAdmitted = (): boolean =>
       this.ctx.renderState.published.mounted &&
       lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
@@ -380,7 +381,7 @@ export class ReaderPageTurnController {
     if (!isAdmitted()) return;
     if (anchor.directoryTargetProof !== undefined) {
       this.ctx.shared.directoryJumpProof.acknowledge(
-        this.ctx.route.chapterSelectionToken(),
+        selection,
         anchor.directoryTargetProof,
         stored.bookId,
         stored.chapterIndex,

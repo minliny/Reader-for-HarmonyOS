@@ -609,6 +609,7 @@ export class ReaderChapterSessionController {
         chapter,
         identity,
         continuous: chrome.continuousActive(),
+        suppressInitialUnverifiedPersist: this.suppressInitialUnverifiedPersist,
         ttsOwnsPosition: (): boolean => this.ctx.controllers.playbackAndControl.ttsFollowActive(),
         visibleCurrent: (): boolean => pagination.hasPages(),
         visibleScalar: (): number => pagination.visiblePageStartScalar(),

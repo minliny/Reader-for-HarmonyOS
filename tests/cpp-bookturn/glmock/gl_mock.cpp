@@ -110,6 +110,7 @@ void ValidateUniformCallLocked(GLint location, std::initializer_list<GLfloat> va
     for (const GLfloat value : values) {
         if (!std::isfinite(value)) {
             ++g_nonFiniteUniformCount;
+            g_glError = kGlInvalidValue;
         }
     }
 }

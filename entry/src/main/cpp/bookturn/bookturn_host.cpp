@@ -994,7 +994,7 @@ void BookTurnHost::Run()
                     lock.unlock();
                     const bool cleared = renderer_.ClearSurface();
                     lock.lock();
-                    if (!IsSurfaceLifecycleCurrent(lifecycleSerial)) {
+                    if (!IsSurfaceLifecycleCurrent(lifecycleSerial) || detachRequested_ || stop_) {
                         continue;
                     }
                     if (cleared) {

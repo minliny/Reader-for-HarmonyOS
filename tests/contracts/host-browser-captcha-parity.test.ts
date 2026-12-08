@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import {
   executeBrowserInteractiveCapability,
   executeCaptchaVerifyCapability,
   resolveInteractiveProfileId,
 } from '../../entry/src/main/ets/app/InteractiveHostCapabilityAdapter.ts';
+import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
+import { SearchGateway, type SearchSource } from '../../entry/src/main/ets/features/search/application/SearchGateway.ts';
+
+const fixture = JSON.parse(readFileSync(new URL('./rpc-projections.json', import.meta.url), 'utf8'));
 
 test('resolveInteractiveProfileId falls back from profileId -> sourceId -> hostname -> interactive-default', () => {
   assert.equal(
@@ -27,38 +32,46 @@ test('resolveInteractiveProfileId falls back from profileId -> sourceId -> hostn
   );
 });
 
-test('browser.interactive accepts Core request without profileId and returns strict HostBrowserInteractiveResponse shape', async () => {
+test('browser.interactive consumes Core authoritative request and returns strict HostBrowserInteractiveResponse shape', async () => {
+  const coreBrowser = fixture.hostCapabilities.browserInteractive;
   const calls: Array<{ url: string; profileId: string; title: string; requestId?: number }> = [];
   const response = await executeBrowserInteractiveCapability(
-    {
-      url: 'https://books.example.test/verify',
-      title: '完成验证',
-      awaitCompletion: true,
-      refetchAfterSuccess: true,
-    },
+    coreBrowser.params,
     42,
     async (targetUrl, profileId, title, requestId) => {
       calls.push({ url: targetUrl, profileId, title, requestId });
       return {
         value: '<html>ok</html>',
         title: 'Ignored Title',
-        finalUrl: 'https://books.example.test/done',
+        finalUrl: coreBrowser.response.finalUrl,
       };
     },
     (raw) => new URL(raw).hostname,
   );
 
   assert.deepEqual(calls, [{
-    url: 'https://books.example.test/verify',
-    profileId: 'interactive:books.example.test',
-    title: '完成验证',
+    url: coreBrowser.params.url,
+    profileId: coreBrowser.params.profileId,
+    title: coreBrowser.params.title,
     requestId: 42,
   }]);
-  assert.deepEqual(response, {
-    accepted: true,
-    completed: true,
-    finalUrl: 'https://books.example.test/done',
-  });
+  assert.deepEqual(response, coreBrowser.response);
+
+  // URL without profileId is trimmed once and derives fallback profile.
+  const untrimmedCalls: Array<{ url: string; profileId: string }> = [];
+  await executeBrowserInteractiveCapability(
+    { url: '  https://books.example.test/verify  ', title: '验证' },
+    43,
+    async (targetUrl, profileId) => {
+      untrimmedCalls.push({ url: targetUrl, profileId });
+      return { finalUrl: 'https://books.example.test/done' };
+    },
+    (raw) => new URL(raw).hostname,
+  );
+  assert.deepEqual(untrimmedCalls, [{
+    url: 'https://books.example.test/verify',
+    profileId: 'interactive:books.example.test',
+  }]);
 });
 
 test('browser.interactive rejects blank url', async () => {
@@ -68,15 +81,16 @@ test('browser.interactive rejects blank url', async () => {
   );
 });
 
-test('captcha.verify accepts Core imageUrl without profileId, returns strict { code }, and rejects empty code', async () => {
+test('captcha.verify consumes Core authoritative imageUrl, returns strict { code }, and rejects outerHTML-only value', async () => {
+  const coreCaptcha = fixture.hostCapabilities.captchaVerify;
   const calls: Array<{ url: string; profileId: string; title: string; requestId?: number }> = [];
   const response = await executeCaptchaVerifyCapability(
-    { imageUrl: 'https://captcha.example.test/challenge.png' },
+    coreCaptcha.params,
     99,
     async (imageUrl, profileId, title, requestId) => {
       calls.push({ url: imageUrl, profileId, title, requestId });
       return {
-        value: '  ab12  ',
+        code: `  ${coreCaptcha.response.code}  `,
         finalUrl: 'https://captcha.example.test/done',
       };
     },
@@ -84,19 +98,59 @@ test('captcha.verify accepts Core imageUrl without profileId, returns strict { c
   );
 
   assert.deepEqual(calls, [{
-    url: 'https://captcha.example.test/challenge.png',
-    profileId: 'interactive:captcha.example.test',
+    url: coreCaptcha.params.imageUrl,
+    profileId: coreCaptcha.params.profileId,
     title: '验证码',
     requestId: 99,
   }]);
-  assert.deepEqual(response, { code: 'ab12' });
+  assert.deepEqual(response, coreCaptcha.response);
 
+  // Must reject ArkWeb outerHTML responses that omit an explicit `code` string.
   await assert.rejects(
     () => executeCaptchaVerifyCapability(
-      { imageUrl: 'https://captcha.example.test/challenge.png' },
+      { imageUrl: '  https://captcha.example.test/challenge.png  ' },
       100,
-      async () => ({ value: '   ', finalUrl: 'https://captcha.example.test/challenge.png' }),
+      async () => ({ value: '<html><body>captcha</body></html>', finalUrl: 'https://captcha.example.test/challenge.png' }),
     ),
-    /captcha\.verify returned empty code/,
+    /captcha\.verify requires explicit user code input/,
   );
+});
+
+test('SearchGateway decodes Core authoritative searchPageReceipt payload cleanly', async () => {
+  const rawSearch = fixture.searchPageReceipt;
+  const source: SearchSource = {
+    sourceId: rawSearch.sourceId,
+    sourceVersion: rawSearch.sourceVersion,
+    name: rawSearch.sourceId,
+    enabled: true,
+    category: 'novel',
+  };
+  const owner = {
+    async request(method: string, params: Record<string, unknown>) {
+      assert.equal(method, 'book.search');
+      assert.equal(params.pageReceipt, true);
+      assert.equal(params.expectedSourceVersion, rawSearch.sourceVersion);
+      return { data: rawSearch };
+    },
+    supportsCoreCapability(capability: string) {
+      return capability === 'book.search.page-receipt.v1';
+    },
+  } as unknown as ReaderRuntimeOwner;
+  const outcome = await new SearchGateway(owner).searchBySource(source, 'Fixture novel', () => true, 'fixture-query');
+  assert.equal(outcome.ok, true);
+  if (outcome.ok) {
+    assert.equal(outcome.results.length, 1);
+    assert.deepEqual(outcome.pageReceipt, {
+      sourceId: rawSearch.sourceId,
+      sourceVersion: rawSearch.sourceVersion,
+      query: 'Fixture novel',
+      requestedPage: 1,
+      state: 'next',
+      nextPage: 2,
+      reason: undefined,
+      requestFingerprint: rawSearch.pageReceipt.requestFingerprint,
+      responseFingerprint: rawSearch.pageReceipt.responseFingerprint,
+      candidateFingerprint: rawSearch.pageReceipt.candidateFingerprint,
+    });
+  }
 });

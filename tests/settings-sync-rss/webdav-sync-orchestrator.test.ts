@@ -410,3 +410,95 @@ test('SyncGateway normalizes MKCOL/PROPFIND trailing slash, aborts failed MKCOL/
   assert.equal(abortedCalls.at(-1)?.undispatched, true);
   assert.equal(storedBackupJournal, undefined);
 });
+
+test('H12: SyncGateway retention ownership matches lowercase percent-encoded non-ASCII collection URLs', async () => {
+  tlsCalls.length = 0;
+  const h12DeleteCalls: string[] = [];
+  const lowercaseTarget = 'https://dav.invalid/dav/%e4%b8%ad%e6%96%87/ReaderBackup/%e6%88%91%e7%9a%84/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json';
+  let h12BackupJournal: unknown = undefined;
+  (globalThis as Record<string, unknown>).__syncTest.backupJournal = () => h12BackupJournal;
+  (globalThis as Record<string, unknown>).__syncTest.setBackupJournal = (j: unknown) => { h12BackupJournal = j; };
+  (globalThis as Record<string, unknown>).__syncTest.onHttp = (req: { method?: string; url?: string }) => {
+    if (req.method === 'DELETE') {
+      h12DeleteCalls.push(String(req.url ?? ''));
+      return { status: 204, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
+    }
+    return { status: 200, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
+  };
+
+  mockStateResult = () => ({
+    config: {
+      url: 'https://dav.invalid/dav/中文', user: 'u', password: 'p', backupPassword: 'bp',
+      directory: '/ReaderBackup/我的', allowInsecureTls: false,
+    },
+    saveOperationId: 'op-sync-non-ascii',
+    savePayloadHash: 'f'.repeat(64),
+  });
+
+  let phase = 'backupUpload';
+  let currentTxId = 'tx-non-ascii';
+  const owner = {
+    __current: true,
+    request: async (method: string, params: Record<string, unknown> = {}) => {
+      if (method === 'sync.webdav.transaction.start') {
+        phase = 'backupUpload';
+        currentTxId = String(params.operationId ?? 'tx-non-ascii');
+        return {
+          data: {
+            transactionId: currentTxId,
+            status: 'hostRequired',
+            phase,
+            backupId: 'reader-storage-1700000009999-ffffffffffff',
+            remotePath: '/dav/%E4%B8%AD%E6%96%87/ReaderBackup/%E6%88%91%E7%9A%84/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
+            requests: [{
+              method: 'PUT',
+              url: 'https://dav.invalid/dav/%E4%B8%AD%E6%96%87/ReaderBackup/%E6%88%91%E7%9A%84/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
+              body: 'cipher',
+            }],
+          },
+        };
+      }
+      if (method === 'sync.webdav.transaction.advance') {
+        if (phase === 'backupUpload') {
+          phase = 'backupRetentionDelete';
+          return {
+            data: {
+              transactionId: currentTxId,
+              status: 'hostRequired',
+              phase,
+              backupId: 'reader-storage-1700000009999-ffffffffffff',
+              remotePath: '/dav/%E4%B8%AD%E6%96%87/ReaderBackup/%E6%88%91%E7%9A%84/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
+              requests: [{ method: 'DELETE', url: lowercaseTarget }],
+            },
+          };
+        }
+        return {
+          data: {
+            transactionId: currentTxId,
+            status: 'completed',
+            phase: 'backupCompleted',
+            contentBytes: 12,
+            deletedCount: 1,
+          },
+        };
+      }
+      if (method === 'sync.webdav.backup.receipt.query') {
+        return {
+          data: {
+            transactionId: currentTxId,
+            receiptState: 'retentionCompleted',
+            uploadQualified: true,
+            retentionCompleted: true,
+            retentionSkipped: false,
+            undispatched: false,
+            durable: true,
+          },
+        };
+      }
+      return { data: {} };
+    },
+  };
+  const outcome = await new SyncGateway(owner as never).triggerBackup();
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(h12DeleteCalls, [lowercaseTarget]);
+});

@@ -917,7 +917,21 @@ export class MangaSessionController {
                 chapter.manifest.manifestVersion);
               this.descriptorRenewalPromise = renewal;
             }
-            const renewed = await renewal;
+            let renewed: MangaChapterResult;
+            try {
+              renewed = await renewal;
+            } catch (renewalError) {
+              if (this.descriptorRenewalPromise === renewal) {
+                this.descriptorRenewalPromise = undefined;
+                if (this.descriptorRenewalGeneration === generation) {
+                  this.descriptorRenewalGeneration = -1;
+                }
+              }
+              throw renewalError;
+            }
+            if (this.descriptorRenewalPromise === renewal) {
+              this.descriptorRenewalPromise = undefined;
+            }
             if (!current() || renewed.manifest.manifestVersion !== chapter.manifest.manifestVersion) {
               throw error;
             }

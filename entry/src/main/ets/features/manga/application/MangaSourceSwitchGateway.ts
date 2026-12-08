@@ -130,7 +130,8 @@ export class MangaSourceSwitchGateway {
     try {
       image = await loadFirstForChapter(chapter);
     } catch (error) {
-      if (!current() || !chapter.cached || chapter.resources.length > 0 ||
+      if (!current() || !chapter.cached ||
+        chapter.resources.some(row => row.resourceRef === chapter.manifest.pages[0].resourceRef) ||
         chapter.manifest.sourceRuleVersion !== target.sourceVersion) {
         throw error;
       }

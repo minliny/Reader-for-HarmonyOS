@@ -255,6 +255,7 @@ export interface ReadingContinuousProgressSample {
 
 export interface ReadingContinuousProgressHost extends ReadingProgressPublication {
   readonly active: () => boolean;
+  readonly suppressInitialUnverifiedPersist?: () => boolean;
   readonly capture: () => ReadingContinuousProgressSample | undefined;
   readonly latestSample: () => ReadingSessionChapter | undefined;
   readonly revision: () => number;
@@ -274,6 +275,7 @@ export interface ReadingExitProgressSample {
   readonly identity: ReadingProgressIdentity;
   readonly chapter: ReadingSessionChapter;
   readonly continuous: boolean;
+  readonly suppressInitialUnverifiedPersist?: boolean;
   readonly continuousScalar: () => number;
   readonly visibleScalar: () => number | undefined;
   readonly visibleCurrent: () => boolean;
@@ -484,6 +486,10 @@ export class ReadingExitProgressCoordinator {
         const sample = host.capture();
         if (sample === undefined) return undefined;
         const offset = Math.max(0, Math.min(sample.scalarCount, sample.scalar));
+        if (host.suppressInitialUnverifiedPersist?.() === true &&
+          sample.chapter.chapterIndex === 0 && offset === 0) {
+          return undefined;
+        }
         const current = (): boolean => sample.ownsSample() &&
           host.revision() === sample.revision && host.visibleScalar() === offset;
         capturedSample = sample;
@@ -518,6 +524,10 @@ export class ReadingExitProgressCoordinator {
     if (scalar === undefined || (!sample.continuous && !spokenCurrent && !sample.visibleCurrent())) return;
     const count = sample.scalarCount();
     const offset = Math.max(0, Math.min(count, scalar));
+    if (sample.suppressInitialUnverifiedPersist === true && !spokenCurrent &&
+      chapter.chapterIndex === 0 && offset === 0) {
+      return;
+    }
     const committed = this.progress;
     const same = this.samePosition(identity, chapter, offset);
     const renewal = same && this.renewal();

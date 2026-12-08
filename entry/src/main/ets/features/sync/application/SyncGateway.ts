@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { SyncWriteObservation } from './SyncOperationProjection';
+import { safeDecodePathname, SyncWriteObservation } from './SyncOperationProjection';
 import { SyncHostConfigurationGateway, type SyncHostConfiguration } from './SyncHostConfiguration';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import type { JsonObject } from '@reader/core-harmony';
@@ -510,8 +510,11 @@ export class SyncGateway {
       const current = await this.credentials.loadSerializedState(); this.assertAdmission(admitted);
       if (current.config === null || journal.configSaveOperationId !== undefined && current.saveOperationId !== journal.configSaveOperationId) throw new Error('原备份凭据已变化，不能核对远端');
       const configured = url.URL.parseURL(current.config.url), target = url.URL.parseURL(request['url'] as string);
+      const configuredPath = safeDecodePathname(configured.pathname);
+      const targetPath = safeDecodePathname(target.pathname);
       if (target.protocol !== 'https:' || target.origin !== configured.origin ||
-        !target.pathname.startsWith(configured.pathname.replace(/\/$/, '') + '/')) throw new Error('备份核对地址不属于原安全配置');
+        configuredPath === undefined || targetPath === undefined ||
+        !targetPath.startsWith(configuredPath.replace(/\/$/, '') + '/')) throw new Error('备份核对地址不属于原安全配置');
       const headers = request['headers'] === undefined ? {} : requireSyncJsonObject(request['headers'], '备份核对请求头');
       const authorization = buildWebDavAuthorization(current.config); if (authorization !== undefined) headers['Authorization'] = authorization;
       const response = await this.executeWebDavJson(current.config, request, headers, admitted);
@@ -915,16 +918,20 @@ export class SyncGateway {
     } catch (_) {
       return false;
     }
+    const decodedCollectionPath = safeDecodePathname(collection.pathname);
+    const decodedTargetPath = safeDecodePathname(target.pathname);
     if (target.protocol !== collection.protocol || target.host !== collection.host ||
-      !target.pathname.startsWith(collection.pathname) || target.search.length > 0 || target.hash.length > 0) {
+      decodedCollectionPath === undefined || decodedTargetPath === undefined ||
+      !decodedTargetPath.startsWith(decodedCollectionPath) || target.search.length > 0 || target.hash.length > 0) {
       return false;
     }
-    const fileName = target.pathname.slice(collection.pathname.length);
+    const fileName = decodedTargetPath.slice(decodedCollectionPath.length);
     if (!/^reader-storage-[A-Za-z0-9._-]+\.reader-backup\.json$/.test(fileName)) return false;
     if (transaction.backupId !== undefined && fileName === `${transaction.backupId}.reader-backup.json`) return false;
     if (transaction.remotePath !== undefined) {
       try {
-        if (url.URL.parseURL(transaction.remotePath, collection.toString()).pathname === target.pathname) return false;
+        const decodedRemotePath = safeDecodePathname(url.URL.parseURL(transaction.remotePath, collection.toString()).pathname);
+        if (decodedRemotePath === undefined || decodedRemotePath === decodedTargetPath) return false;
       } catch (_) {
         return false;
       }

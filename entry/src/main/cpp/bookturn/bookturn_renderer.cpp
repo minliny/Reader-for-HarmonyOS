@@ -114,7 +114,7 @@ void main() {
         float gate = smoothstep(0.02, 0.08, uTau);
         float d = dot(vPage, uNormal) - uAxis;
         float dFree = d + (uPageSize.x - vPage.x) / max(uNormal.x, 0.5);
-        float radius = coneRadius(vPage);
+        float radius = max(coneRadius(vPage), 0.0);
         float edge = radius * sin(clamp(dFree / max(radius, 0.0001), 0.0, HALF_PI));
         contact = uBandPeak * gate * (1.0 - smoothstep(edge, edge + max(uBandWidth, 0.0001), d));
     }

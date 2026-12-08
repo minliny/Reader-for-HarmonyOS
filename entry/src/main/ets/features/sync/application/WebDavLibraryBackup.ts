@@ -1,6 +1,7 @@
 import fileIo from '@ohos.file.fs';
 import url from '@ohos.url';
 import type { JsonObject } from '@reader/core-harmony';
+import { safeDecodePathname } from './SyncOperationProjection';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
   compressToZip, decompressFromZip, LOCAL_RECOVERY_MAX_BYTES, openRecoveryFile, recoveryDigest, recoveryOutput,
@@ -796,13 +797,5 @@ export class WebDavLibraryBackup {
 
   private async rmdirQuietly(path: string): Promise<void> {
     try { await fileIo.rmdir(path); } catch (_) { /* Temp directory may be absent or non-empty; quiet cleanup by contract. */ }
-  }
-}
-
-function safeDecodePathname(pathname: string): string | undefined {
-  try {
-    return pathname.split('/').map((segment: string): string => decodeURIComponent(segment)).join('/');
-  } catch (_) {
-    return undefined;
   }
 }

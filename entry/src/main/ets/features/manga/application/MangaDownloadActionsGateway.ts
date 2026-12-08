@@ -152,6 +152,7 @@ export class MangaDownloadActionsGateway {
       const previousRetention = retentionByChapter.get(entry.chapter.chapterId);
       await this.release(entry.chapter, current);
       let entryProtected = false;
+      let retainedVersionDeleted = false;
       try {
         for (const version of entry.versions) {
           if (current?.() === false) throw new Error('CANCELLED');
@@ -159,24 +160,27 @@ export class MangaDownloadActionsGateway {
           if (current?.() === false || typeof removed !== 'boolean') throw new Error(INVALID);
           if (removed) {
             removedVersions++;
+            if (version === previousRetention?.manifestVersion) {
+              retainedVersionDeleted = true;
+            }
             this.runtime.invalidateMangaStorageClassifications?.(entry.chapter);
           } else {
             protectedVersions++;
             entryProtected = true;
           }
         }
-        if (entryProtected && previousRetention !== undefined) {
-          await this.retain(entry.chapter, previousRetention.retainedAt, current);
-        }
       } catch (error) {
-        if (previousRetention !== undefined && current?.() !== false) {
+        if (previousRetention !== undefined && !retainedVersionDeleted) {
           try {
-            await this.retain(entry.chapter, previousRetention.retainedAt, current);
+            await this.retain(entry.chapter, previousRetention.retainedAt, undefined);
           } catch (restoreError) {
             console.warn('[MangaDownloadActionsGateway] best-effort retention rollback failed:', restoreError);
           }
         }
         throw error;
+      }
+      if (entryProtected && previousRetention !== undefined && !retainedVersionDeleted) {
+        await this.retain(entry.chapter, previousRetention.retainedAt, current);
       }
     }
     return { removedVersions, protectedVersions };

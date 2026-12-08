@@ -619,6 +619,7 @@ export class ReaderPageChromeAndContinuousController {
       this.continuousSelection === selection;
     return this.ctx.shared.exitProgress.commitContinuous({
       active,
+      suppressInitialUnverifiedPersist: (): boolean => session.shouldSuppressInitialProgressPersist(),
       identity: () => ({ sourceId: this.ctx.route.sourceId(), bookId: this.ctx.route.bookId() }),
       capture: () => {
         const chapter = pagination.currentChapterMaybe();

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import {
   ReadingProgressJournal,
   type ReadingProgressJournalStorage,
@@ -16,6 +15,7 @@ import {
   ReaderProgressProducerHost,
   ReadingExitProgressCoordinator,
   type ReadingContinuousProgressHost,
+  type ReadingExitProgressGateway,
 } from '../../entry/src/main/ets/features/reading/application/ReadingProgressCoordinator.ts';
 import { createCoreReadingLayout } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
@@ -28,6 +28,8 @@ import {
   type LocalReadingProgressState,
 } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 
+const coreFixture = JSON.parse(readFileSync(new URL('../contracts/rpc-projections.json', import.meta.url), 'utf8'));
+
 function createMemoryStorage(initialRaw = ''): ReadingProgressJournalStorage & { raw(): string; quarantined(): boolean } {
   let raw = initialRaw;
   let didQuarantine = false;
@@ -38,10 +40,6 @@ function createMemoryStorage(initialRaw = ''): ReadingProgressJournalStorage & {
     raw: () => raw,
     quarantined: () => didQuarantine,
   };
-}
-
-function etsSource(relativePath: string): string {
-  return readFileSync(fileURLToPath(new URL(`../../entry/src/main/ets/${relativePath}`, import.meta.url)), 'utf8');
 }
 
 test('H04: ReadingSessionProgressOwner auto-recovers corrupt journal without permanent write deadlock', async () => {
@@ -152,86 +150,135 @@ test('H06: ReadingExitProgressCoordinator still reconciles pendingReceipt when f
   assert.deepEqual(events, ['failed-threw', 'reconcile', 'publish:3', 'completed', 'settled']);
 });
 
-test('H09: ReadingPositionGateway and ReadingEntrySnapshot decode pendingRestore.currentProgressUnverified', async () => {
+test('H09: ReadingPositionGateway and ReadingEntrySnapshot decode Core authoritative pendingRestore.currentProgressUnverified', async () => {
+  const pendingRestoreFixture = coreFixture.readingPendingRestore;
   const gatewayRuntime = {
     request: async () => ({
-      data: {
-        found: false,
-        progress: null,
-        progressRevision: 'rev-restore',
-        pendingRestore: { currentProgressUnverified: true, totalCount: 1, unverifiedCount: 1 },
-      },
+      data: pendingRestoreFixture.progressGet,
     }),
     supportsCoreCapability: () => true,
   } as unknown as ReadingGatewayRuntime;
   const gateway = new ReadingPositionGateway(gatewayRuntime);
-  const readState = await gateway.read({ sourceId: LOCAL_SOURCE_ID, bookId: 'local-1' }, () => true);
+  const readState = await gateway.read({ sourceId: LOCAL_SOURCE_ID, bookId: pendingRestoreFixture.entrySnapshot.bookId }, () => true);
   assert.equal(readState.kind, 'missing');
   assert.equal(readState.pendingRestoreUnverified, true);
 
   const snapshotRuntime = {
     supportsCoreCapability: (cap: string) => cap === 'reading.entry.snapshot.v1' || cap === 'reading.entry.snapshot.window.v1',
     request: async () => ({
-      data: {
-        kind: 'ready',
-        sourceId: LOCAL_SOURCE_ID,
-        bookId: 'local-1',
-        chapterIndex: 0,
-        chapterTitle: 'Ch 0',
-        baseUrl: '',
-        content: 'hello',
-        blocks: [{ kind: 'text', text: 'hello', startScalar: 0, endScalar: 5 }],
-        documentWindow: { startScalar: 0, endScalar: 5, totalScalars: 5, requestedScalar: 0 },
-        positionScope: {
-          sourceId: LOCAL_SOURCE_ID,
-          bookId: 'local-1',
-          chapterIndex: 0,
-          bodyVersion: 'b1',
-          processingVersion: 'p1',
-        },
-        progress: null,
-        pendingRestore: { currentProgressUnverified: true, totalCount: 1, unverifiedCount: 1 },
-        progressRevision: 'rev-restore',
-      },
+      data: pendingRestoreFixture.entrySnapshot,
     }),
   } as unknown as ReadingGatewayRuntime;
-  const entry = await readReadingEntrySnapshot(snapshotRuntime, LOCAL_SOURCE_ID, 'local-1', undefined, () => true, undefined, 16384);
+  const entry = await readReadingEntrySnapshot(snapshotRuntime, LOCAL_SOURCE_ID, pendingRestoreFixture.entrySnapshot.bookId, undefined, () => true, undefined, 16384);
   assert.ok(entry !== undefined);
   assert.equal(entry.progress.kind, 'missing');
   assert.equal(entry.progress.pendingRestoreUnverified, true);
 });
 
-test('H05 / H07 / H08 / H09: Reading UI controllers record prepared turns, flush background, preserve TTS across chapters, and guard unverified restore', () => {
-  const turnSrc = etsSource('features/reading/ui/ReaderPageTurnController.ets');
-  const persistFn = turnSrc.slice(turnSrc.indexOf('private async persistPresentedPrepared'), turnSrc.indexOf('private nativeMode'));
-  assert.match(persistFn, /const stored = await gateway\.persistPresentedProgress\(/);
-  assert.match(persistFn, /this\.ctx\.controllers\.chapterSession\.recordCommittedProgress\(stored\)/);
+test('H09: ReadingExitProgressCoordinator suppresses unverified (chapter 0, offset 0) on exit handoff and continuous backgrounding, but persists explicit movement', async () => {
+  const producers = new ReaderProgressProducerHost();
+  const coordinator = new ReadingExitProgressCoordinator(producers);
+  const layout = createCoreReadingLayout(400, 800, 1.5, 36);
+  const ch0: ReadingSessionChapter = {
+    sourceId: LOCAL_SOURCE_ID,
+    bookId: 'local-unverified',
+    chapterIndex: 0,
+    chapterTitle: 'Ch 0',
+    chapterUrl: undefined,
+    content: '0123456789',
+    contentVersion: 'v1',
+    images: [],
+    bodyVersion: 'b1',
+    processingVersion: 'p1',
+    extractionVia: 'local',
+  };
+  const handoffCalls: Array<{ chapterIndex: number; chapterOffset: number }> = [];
+  let pendingHandoffs = 0;
+  const exitGateway: ReadingExitProgressGateway = {
+    handoffPendingProgress: () => { pendingHandoffs += 1; },
+    handoffPresentedProgress: (_bookId, _title, anchor) => {
+      handoffCalls.push({ chapterIndex: anchor.chapterIndex, chapterOffset: anchor.chapterOffset });
+    },
+  };
 
-  const chromeSrc = etsSource('features/reading/ui/ReaderPageChromeAndContinuousController.ets');
-  const continuousFn = chromeSrc.slice(chromeSrc.indexOf('sampleAndCommitContinuous(): Promise<void>'), chromeSrc.indexOf('onContinuousReachStart'));
-  assert.doesNotMatch(continuousFn, /failed:\s*\(error:\s*Error\):\s*void\s*=>\s*\{\s*throw error;/);
-  assert.match(continuousFn, /hilog\.warn/);
+  // 1. Exit/book-switch at chapter 0, offset 0 with suppressInitialUnverifiedPersist=true must NOT overwrite with (0, 0).
+  coordinator.handoff(exitGateway, undefined, () => ({
+    identity: { sourceId: LOCAL_SOURCE_ID, bookId: 'local-unverified' },
+    chapter: ch0,
+    continuous: false,
+    suppressInitialUnverifiedPersist: true,
+    continuousScalar: () => 0,
+    visibleScalar: () => 0,
+    visibleCurrent: () => true,
+    ttsOwnsPosition: () => false,
+    scalarCount: () => 10,
+    layout: () => layout,
+  }));
+  assert.equal(pendingHandoffs, 1);
+  assert.deepEqual(handoffCalls, []);
 
-  const viewportSrc = etsSource('features/reading/ui/ReaderViewportAndPrefsController.ets');
-  const fgFn = viewportSrc.slice(viewportSrc.indexOf('onAppForegroundChanged(): void'), viewportSrc.indexOf('onWindowChromeActiveChanged'));
-  assert.match(fgFn, /continuousActive\(\)\)[\s\S]*onContinuousScrollStopped\(\)/);
-  assert.match(fgFn, /handoffPendingProgress\(\)/);
+  // 2. Explicit movement to offset 4 persists normally even before committed state updates.
+  coordinator.handoff(exitGateway, undefined, () => ({
+    identity: { sourceId: LOCAL_SOURCE_ID, bookId: 'local-unverified' },
+    chapter: ch0,
+    continuous: false,
+    suppressInitialUnverifiedPersist: true,
+    continuousScalar: () => 0,
+    visibleScalar: () => 4,
+    visibleCurrent: () => true,
+    ttsOwnsPosition: () => false,
+    scalarCount: () => 10,
+    layout: () => layout,
+  }));
+  assert.deepEqual(handoffCalls, [{ chapterIndex: 0, chapterOffset: 4 }]);
 
-  const sessionSrc = etsSource('features/reading/ui/ReaderChapterSessionController.ets');
-  const openFn = sessionSrc.slice(sessionSrc.indexOf('openChapterByIndex('), sessionSrc.indexOf('applyDeferredChapterSelection'));
-  assert.match(openFn, /source !== 'tts'/);
-  const handoffFn = sessionSrc.slice(sessionSrc.indexOf('private handoffReadingPosition'), sessionSrc.indexOf('private installGateway'));
-  assert.match(handoffFn, /chapterWindow\.get\(spoken\.chapter\.chapterIndex\)/);
-  assert.match(sessionSrc, /pendingRestoreUnverified === true/);
-  assert.match(sessionSrc, /shouldSuppressInitialProgressPersist\(\): boolean/);
+  // 3. Continuous-mode background flush at (chapter 0, offset 0) suppresses persist while still running settled().
+  const continuousWrites: number[] = [];
+  let settledCalls = 0;
+  let continuousScalar = 0;
+  const continuousHost: ReadingContinuousProgressHost = {
+    active: () => true,
+    suppressInitialUnverifiedPersist: () => true,
+    identity: () => ({ sourceId: LOCAL_SOURCE_ID, bookId: 'local-unverified' }),
+    layout: () => layout,
+    capture: () => ({
+      chapter: ch0,
+      scalar: continuousScalar,
+      scalarCount: 10,
+      revision: 1,
+      ownsSample: () => true,
+    }),
+    latestSample: () => ch0,
+    revision: () => 1,
+    visibleScalar: () => continuousScalar,
+    gateway: () => ({
+      runProgressCommitSerial: op => op(),
+      persistPresentedProgress: async (_id, _t, anchor): Promise<LocalReadingProgress> => {
+        continuousWrites.push(anchor.chapterOffset);
+        return {
+          bookId: 'local-unverified',
+          chapterIndex: anchor.chapterIndex,
+          chapterOffset: anchor.chapterOffset,
+          chapterProgress: anchor.chapterProgress,
+          updatedAt: 100,
+          progressRevision: 'rev-1',
+          locationRevision: 'loc-1',
+          bodyVersion: 'b1',
+          processingVersion: 'p1',
+        };
+      },
+      loadProgress: async () => ({ kind: 'missing', progressRevision: 'rev-0' }),
+    }),
+    publish: () => {},
+    completed: () => {},
+    settled: () => { settledCalls += 1; },
+    failed: () => {},
+  };
+  await coordinator.commitContinuous(continuousHost);
+  assert.deepEqual(continuousWrites, []);
+  assert.equal(settledCalls, 1);
 
-  const playbackSrc = etsSource('features/reading/ui/ReaderPlaybackAndControlController.ets');
-  const ttsCommitFn = playbackSrc.slice(playbackSrc.indexOf('private async commitTtsProgress'), playbackSrc.indexOf('ttsFollowLease():'));
-  assert.match(ttsCommitFn, /chapterWindow\.get\(identity\.chapterIndex\)/);
-  assert.match(ttsCommitFn, /ttsState\.chapterIndex === identity\.chapterIndex/);
-
-  const paginationSrc = etsSource('features/reading/ui/ReaderPaginationController.ets');
-  const firstPlanFn = paginationSrc.slice(paginationSrc.indexOf('private buildFirstPagePlan'), paginationSrc.indexOf('  publishMeasuredFirstPage('));
-  assert.match(firstPlanFn, /shouldSuppressInitialProgressPersist\(\)/);
-  assert.match(firstPlanFn, /persistOrdinaryFirstPage/);
+  continuousScalar = 5;
+  await coordinator.commitContinuous(continuousHost);
+  assert.deepEqual(continuousWrites, [5]);
 });

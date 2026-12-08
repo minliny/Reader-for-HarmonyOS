@@ -193,3 +193,73 @@ test('H16: MangaDownloadActionsGateway restores retention when deleteMangaDownlo
     { retain: true, retainedAt: 12345 },
   ]);
 });
+
+test('H16: deleteSelectedDownloads restores retention on mid-loop cancellation without re-retaining an already-deleted head version', async () => {
+  // Case A: cancellation after release still rolls back retention.
+  let isCurrent = true;
+  const rollbackRetentions: Array<boolean> = [];
+  const cancelGateway = new MangaDownloadActionsGateway({
+    supportsCoreCapability: () => true,
+    listMangaDownloadChapters: async () => [chapter],
+    listMangaDownloadVersions: async () => ['v-head'],
+    deleteMangaDownload: async () => {
+      isCurrent = false;
+      return false;
+    },
+    request: async (method, params: Record<string, unknown>) => {
+      if (method === 'cache.book.status') {
+        return { data: { sourceId, bookId, chapters: [{ chapterIndex: 2, url: 'chapter-2', state: 'completed', attempts: 1, maxAttempts: 3, mangaManifestVersion: 'v-head' }] } } as never;
+      }
+      if (method === 'manga.retention.list') {
+        return { data: { retentions: [{ chapter, manifestVersion: 'v-head', retainedAt: 99 }] } } as never;
+      }
+      if (method === 'manga.retention.set') {
+        rollbackRetentions.push(Boolean(params.retain));
+        return { data: { retention: params.retain ? { chapter, manifestVersion: 'v-head', retainedAt: 99 } : null } } as never;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  await assert.rejects(
+    () => cancelGateway.deleteSelectedDownloads({
+      identity: { sourceId, bookId },
+      contentKind: 'manga',
+      sourceVersion: 'v1',
+      book: { title: 'b', author: 'a' },
+      entries: [{ index: 2, title: 'Ch 2', url: 'chapter-2', navigable: true }],
+    } as never, [2], undefined, () => isCurrent),
+    /漫画下载状态需要重新读取/,
+  );
+  assert.deepEqual(rollbackRetentions, [false, true]);
+
+  // Case B: when retained head version WAS deleted and an older version was protected, do NOT re-retain head.
+  const multiCalls: Array<boolean> = [];
+  const multiGateway = new MangaDownloadActionsGateway({
+    supportsCoreCapability: () => true,
+    listMangaDownloadChapters: async () => [chapter],
+    listMangaDownloadVersions: async () => ['v-head', 'v-old'],
+    deleteMangaDownload: async (_c, version) => version === 'v-head',
+    request: async (method, params: Record<string, unknown>) => {
+      if (method === 'cache.book.status') {
+        return { data: { sourceId, bookId, chapters: [{ chapterIndex: 2, url: 'chapter-2', state: 'completed', attempts: 1, maxAttempts: 3, mangaManifestVersion: 'v-head' }] } } as never;
+      }
+      if (method === 'manga.retention.list') {
+        return { data: { retentions: [{ chapter, manifestVersion: 'v-head', retainedAt: 99 }] } } as never;
+      }
+      if (method === 'manga.retention.set') {
+        multiCalls.push(Boolean(params.retain));
+        return { data: { retention: params.retain ? { chapter, manifestVersion: 'v-head', retainedAt: 99 } : null } } as never;
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  });
+  const outcome = await multiGateway.deleteSelectedDownloads({
+    identity: { sourceId, bookId },
+    contentKind: 'manga',
+    sourceVersion: 'v1',
+    book: { title: 'b', author: 'a' },
+    entries: [{ index: 2, title: 'Ch 2', url: 'chapter-2', navigable: true }],
+  } as never, [2], undefined, () => true);
+  assert.deepEqual(outcome, { removedVersions: 1, protectedVersions: 1 });
+  assert.deepEqual(multiCalls, [false]);
+});

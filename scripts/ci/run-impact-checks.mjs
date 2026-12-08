@@ -14,6 +14,8 @@ const nodePaths = ['scripts', 'tests', 'tools'].flatMap(directory =>
 // Split the literal markers so the detector can also scan this file.
 const arkUI = /\bViewP[U]\b|@Build[e]r\b/;
 const layoutSourceRegex = /\\+\.(?:width|height|size|padding|margin|position|translate|offset|constraintSize|alignItems|alignContent|layoutWeight|enabled|opacity|visibility|hitTestBehavior)\b/;
+// Split regex literal to avoid matching this guard itself.
+const etsStaticSourceRead = /(?:readFileSync|ets[S]ource)\s*\([^)\n]*\.ets\b/;
 
 function checkAddedNodeLines(base, head) {
   const patch = execFileSync('git', ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
@@ -24,8 +26,13 @@ function checkAddedNodeLines(base, head) {
     if (line.startsWith('diff --git ')) inHunk = false;
     else if (line.startsWith('@@ ')) inHunk = true;
     else if (!inHunk && line.startsWith('+++ ')) file = line.slice(4);
-    else if (inHunk && line.startsWith('+') && (arkUI.test(line) || layoutSourceRegex.test(line))) {
-      throw new Error(`${file} adds an ArkUI simulation marker or a source layout regex; use pure Host state or native VM evidence`);
+    else if (inHunk && line.startsWith('+')) {
+      if (arkUI.test(line) || layoutSourceRegex.test(line)) {
+        throw new Error(`${file} adds an ArkUI simulation marker or a source layout regex; use pure Host state or native VM evidence`);
+      }
+      if (file.startsWith('b/tests/') && etsStaticSourceRead.test(line)) {
+        throw new Error(`${file} adds a static .ets source read white-box assertion; move testable state into .ts and test behavior directly`);
+      }
     }
   }
 }

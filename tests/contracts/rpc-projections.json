@@ -179,6 +179,125 @@
       "unfilteredTotal": 4
     }
   },
+  "hostCapabilities": {
+    "browserInteractive": {
+      "params": {
+        "awaitCompletion": true,
+        "profileId": "fixture-profile",
+        "refetchAfterSuccess": true,
+        "title": "登录",
+        "url": "https://books.example.test/login"
+      },
+      "response": {
+        "accepted": true,
+        "completed": true,
+        "finalUrl": "https://books.example.test/done"
+      }
+    },
+    "captchaVerify": {
+      "params": {
+        "imageUrl": "https://captcha.example.test/img.png",
+        "profileId": "fixture-profile"
+      },
+      "response": {
+        "code": "ab12"
+      }
+    }
+  },
+  "readingPendingRestore": {
+    "entrySnapshot": {
+      "baseUrl": "local://fixture-local-txt/chapter/0",
+      "blocks": [
+        {
+          "endScalar": 24,
+          "kind": "text",
+          "startScalar": 0,
+          "text": "示例书名\n\n这一段是序言内容，出现在第一章之前。"
+        }
+      ],
+      "bookId": "fixture-local-txt",
+      "chapterIndex": 0,
+      "chapterTitle": "序章",
+      "content": "示例书名\n\n这一段是序言内容，出现在第一章之前。",
+      "contentFormatVersion": 0,
+      "contentRefreshRequired": false,
+      "documentWindow": null,
+      "kind": "ready",
+      "navigation": {
+        "after": [
+          {
+            "index": 1,
+            "navigable": true,
+            "position": 1,
+            "readablePosition": 1,
+            "title": "第1章 启程"
+          },
+          {
+            "index": 2,
+            "navigable": true,
+            "position": 2,
+            "readablePosition": 2,
+            "title": "第2章 相遇"
+          },
+          {
+            "index": 3,
+            "navigable": true,
+            "position": 3,
+            "readablePosition": 3,
+            "title": "Chapter 3"
+          }
+        ],
+        "before": [],
+        "chapterCount": 4,
+        "current": {
+          "index": 0,
+          "navigable": true,
+          "position": 0,
+          "readablePosition": 0,
+          "title": "序章"
+        },
+        "readableChapterCount": 4,
+        "revision": "dir2-legacy:e388dcf4696b46889d6904cf603a8ca2977ebfc48d902bb71af6771da2c40c7d"
+      },
+      "pendingRestore": {
+        "archiveIds": [
+          "fixture-restore-archive"
+        ],
+        "bookmarkEntries": 0,
+        "currentProgressUnverified": true,
+        "highlightEntries": 0,
+        "historyEntries": 0,
+        "legacyProgressEntries": 0,
+        "progressEntries": 1
+      },
+      "positionScope": {
+        "bodyVersion": "f5ea84f2e3e932d794aad3a68d3c2da5f170402fb5db3d0f06ff263b1339706f",
+        "bookId": "fixture-local-txt",
+        "chapterIndex": 0,
+        "processingVersion": "c0c147394b686309713be98a95a21fd61702cb3ce8d4bf28db41f6438bea9771",
+        "sourceId": "local"
+      },
+      "progress": null,
+      "sourceCorrectionRequired": false,
+      "sourceId": "local"
+    },
+    "progressGet": {
+      "found": false,
+      "pendingRestore": {
+        "archiveIds": [
+          "fixture-restore-archive"
+        ],
+        "bookmarkEntries": 0,
+        "currentProgressUnverified": true,
+        "highlightEntries": 0,
+        "historyEntries": 0,
+        "legacyProgressEntries": 0,
+        "progressEntries": 1
+      },
+      "progress": null,
+      "progressRevision": "reader-progress-v1:0000000000000000000000000000000000000000000000000000000000000001"
+    }
+  },
   "schemaVersion": 1,
   "search": {
     "responses": [
@@ -219,6 +338,42 @@
         "sourceVersion": "48ff532de82bb0a0d5423ed50bfc1b6ec899b0fa7a4340b41bbed69a1ca84da8"
       }
     ]
+  },
+  "searchPageReceipt": {
+    "books": [
+      {
+        "author": "Fixture author",
+        "bookId": "https://books.example.test/fixture-novel",
+        "title": "Fixture novel"
+      }
+    ],
+    "contentKind": "text",
+    "http": {
+      "finalUrl": "https://books.example.test/search?q=Fixture%20novel&p=1",
+      "finalUrlDigest": "87d53266cacb2a3c26db8f1d8fe4499e7fc76aa3b26c509ad8f45bc67e2a2d80",
+      "responseBytes": 115,
+      "responseDigest": "bc5c1a7add8bfb502ebe44d35a4773111be7f0a02a22fd6c780e97ffe3d72a4d",
+      "status": 200
+    },
+    "pageReceipt": {
+      "candidateFingerprint": "b0a5821c4897be17655042b587cdca2990efd55614079ea8f7f1643f9d2522ef",
+      "nextPage": 2,
+      "query": "Fixture novel",
+      "requestFingerprint": "a6902487baa4d947345c6995bbd45879fdd6f7baff712668122519393f8898c9",
+      "requestedPage": 1,
+      "responseFingerprint": "bc5c1a7add8bfb502ebe44d35a4773111be7f0a02a22fd6c780e97ffe3d72a4d",
+      "sourceId": "fixture-paginated",
+      "sourceVersion": "5251816bf1c5a7c229acfa6504c453eb608a3ee38aeabbd287c57fa4f9917964",
+      "state": "next"
+    },
+    "searchTiming": {
+      "durationMs": 0,
+      "kind": "search",
+      "measuredAt": 1700000000000,
+      "sourceVersion": "5251816bf1c5a7c229acfa6504c453eb608a3ee38aeabbd287c57fa4f9917964"
+    },
+    "sourceId": "fixture-paginated",
+    "sourceVersion": "5251816bf1c5a7c229acfa6504c453eb608a3ee38aeabbd287c57fa4f9917964"
   },
   "sourceSwitch": {
     "commit": {

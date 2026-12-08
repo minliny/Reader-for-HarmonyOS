@@ -270,6 +270,7 @@ bool ReadPixelMap(OH_PixelmapNative* pixelMap, TexturePayload& payload)
     const uint64_t bufferBytes64 = static_cast<uint64_t>(rowStride) * height;
     if (success && pixelCount <= kMaximumTexturePixels &&
         static_cast<uint64_t>(rowStride) >= minRowStride &&
+        static_cast<uint64_t>(rowStride) <= minRowStride * 4ULL &&
         bufferBytes64 > 0 &&
         bufferBytes64 <= kMaximumTexturePixels * 8ULL) {
         payload.pixels.resize(static_cast<size_t>(bufferBytes64));
@@ -723,8 +724,6 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
     std::shared_ptr<CallbackBridge> previousBridge;
     std::shared_ptr<BookTurnHost> host;
     bool createdHost = false;
-    SurfaceInstance earlySurfaceCopy;
-    bool hasEarlySurface = false;
     {
         std::lock_guard<std::mutex> lock(g_registryMutex);
         auto& slot = g_hosts[id];
@@ -737,29 +736,25 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
             previousBridge->active.store(false, std::memory_order_release);
         }
         g_callbacks[id] = bridge;
+        const std::weak_ptr<BookTurnHost> weakHost = host;
+        host->SetEventCallback([bridge, weakHost](HostEvent event, uint64_t generation, int32_t detail, uint64_t surfaceEpoch) {
+            if (!bridge->active.load(std::memory_order_acquire)) return;
+            std::lock_guard<std::mutex> bridgeLock(bridge->mutex);
+            if (!bridge->active.load(std::memory_order_acquire) || bridge->function == nullptr) return;
+            auto payload = std::make_unique<EventPayload>(EventPayload { event, generation, detail, surfaceEpoch, weakHost, bridge });
+            if (napi_call_threadsafe_function(bridge->function, payload.get(), napi_tsfn_nonblocking) == napi_ok) {
+                payload.release();
+            }
+        });
         if (createdHost) {
             const auto earlySurface = g_surfaces.find(id);
             if (earlySurface != g_surfaces.end()) {
-                earlySurfaceCopy = earlySurface->second;
-                hasEarlySurface = true;
+                host->AttachSurface(earlySurface->second.retainedWindow, earlySurface->second.width, earlySurface->second.height);
             }
         }
     }
-    const std::weak_ptr<BookTurnHost> weakHost = host;
-    host->SetEventCallback([bridge, weakHost](HostEvent event, uint64_t generation, int32_t detail, uint64_t surfaceEpoch) {
-        if (!bridge->active.load(std::memory_order_acquire)) return;
-        std::lock_guard<std::mutex> bridgeLock(bridge->mutex);
-        if (!bridge->active.load(std::memory_order_acquire) || bridge->function == nullptr) return;
-        auto payload = std::make_unique<EventPayload>(EventPayload { event, generation, detail, surfaceEpoch, weakHost, bridge });
-        if (napi_call_threadsafe_function(bridge->function, payload.get(), napi_tsfn_nonblocking) == napi_ok) {
-            payload.release();
-        }
-    });
     if (previousBridge != nullptr) {
         previousBridge->Close();
-    }
-    if (hasEarlySurface) {
-        host->AttachSurface(earlySurfaceCopy.retainedWindow, earlySurfaceCopy.width, earlySurfaceCopy.height);
     }
     return Boolean(env, true);
 }

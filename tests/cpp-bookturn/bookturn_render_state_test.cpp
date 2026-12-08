@@ -431,6 +431,28 @@ int main()
         }
         Check("clamped uniform count == 64", sawCount64);
         AssertFrameState("oversized-highlights");
+
+        TexturePayload overWide = MakePayload(TextureSlot::STAGING, "over-wide");
+        overWide.width = 16385;
+        overWide.rowStride = overWide.width * 4U;
+        Check("upload rejects width > 16384", !renderer.Upload(std::move(overWide)));
+
+        DynamicHighlights mismatched;
+        mismatched.identity = "page-mismatched-colors";
+        mismatched.rects.push_back({0.1F, 0.2F, 0.8F, 0.25F});
+        mismatched.rects.push_back({0.1F, 0.5F, 0.8F, 0.55F});
+        mismatched.colors.push_back({0.3F, 0.2F, 0.1F, 0.4F});
+        renderer.SetDynamicHighlights(std::move(mismatched));
+        glmock::Reset();
+        Check("mismatched colors draw safely", renderer.Draw(validPose));
+        AssertFrameState("mismatched-highlight-colors");
+
+        glmock::Reset();
+        glmock::SetGlError(0);
+        const GLint testLoc = 1;
+        glUniform1f(testLoc, std::nanf(""));
+        Check("gl_mock sets GL_INVALID_VALUE on non-finite uniform", glGetError() == 0x0501);
+        glmock::Reset();
     }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

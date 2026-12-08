@@ -52,12 +52,13 @@ export async function executeBrowserInteractiveCapability(
   if (typeof targetUrl !== 'string' || targetUrl.trim().length === 0) {
     throw new Error('browser.interactive requires url');
   }
+  const normalizedUrl = targetUrl.trim();
   const titleValue = params['title'];
   const title = typeof titleValue === 'string' && titleValue.trim().length > 0
     ? titleValue
     : '书源登录 / 验证';
-  const profileId = resolveInteractiveProfileId(params, targetUrl, parseHostname);
-  const result = await openInteractive(targetUrl, profileId, title, requestId);
+  const profileId = resolveInteractiveProfileId(params, normalizedUrl, parseHostname);
+  const result = await openInteractive(normalizedUrl, profileId, title, requestId);
   const response: JsonObject = {
     accepted: true,
     completed: true,
@@ -79,14 +80,13 @@ export async function executeCaptchaVerifyCapability(
   if (typeof imageUrl !== 'string' || imageUrl.trim().length === 0) {
     throw new Error('captcha.verify requires imageUrl');
   }
-  const profileId = resolveInteractiveProfileId(params, imageUrl, parseHostname);
-  const result = await openInteractive(imageUrl, profileId, '验证码', requestId);
-  const rawCode = typeof result['code'] === 'string'
-    ? result['code']
-    : (typeof result['value'] === 'string' ? result['value'] : '');
+  const normalizedUrl = imageUrl.trim();
+  const profileId = resolveInteractiveProfileId(params, normalizedUrl, parseHostname);
+  const result = await openInteractive(normalizedUrl, profileId, '验证码', requestId);
+  const rawCode = typeof result['code'] === 'string' ? result['code'] : '';
   const code = rawCode.trim();
   if (code.length === 0) {
-    throw new Error('captcha.verify returned empty code');
+    throw new Error('captcha.verify requires explicit user code input');
   }
   return { code };
 }
