@@ -1,8 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from './ReaderHostPreferences';
 import { ReaderThemeHost } from './ReaderThemeHost';
 
 const STORE_NAME = 'reader_tts_privacy_v1';
@@ -12,7 +11,7 @@ export const TTS_HIDE_LOCK_SCREEN_TITLE_KEY = 'readerTtsHideLockScreenTitle';
 class ReaderTtsPrivacyPreferencesState {
   generation: number = 0;
   context: common.UIAbilityContext | undefined = undefined;
-  store: Promise<preferences.Preferences> | undefined = undefined;
+  store: Promise<ReaderHostPreferencesStore> | undefined = undefined;
   readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
   readonly listeners: Set<(hidden: boolean) => void> = new Set();
 }
@@ -36,12 +35,12 @@ export class ReaderTtsPrivacyPreferences {
     };
   }
 
-  private static openStore(context: common.UIAbilityContext, generation: number): Promise<preferences.Preferences> {
+  private static openStore(context: common.UIAbilityContext, generation: number): Promise<ReaderHostPreferencesStore> {
     if (generation !== ReaderTtsPrivacyPreferences.state.generation) {
       return Promise.reject(new Error('TTS_PRIVACY_PREFERENCES_RETIRED'));
     }
-    const store = preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME))
-      .then((prefs: preferences.Preferences): preferences.Preferences => {
+    const store = openReaderHostPreferences(context, STORE_NAME)
+      .then((prefs: ReaderHostPreferencesStore): ReaderHostPreferencesStore => {
         if (generation !== ReaderTtsPrivacyPreferences.state.generation) {
           throw new Error('TTS_PRIVACY_PREFERENCES_RETIRED');
         }
@@ -59,7 +58,7 @@ export class ReaderTtsPrivacyPreferences {
     const generation = ++ReaderTtsPrivacyPreferences.state.generation;
     ReaderTtsPrivacyPreferences.state.context = context;
     AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, false);
-    const store = ReaderTtsPrivacyPreferences.state.ioLane.enqueue((): Promise<preferences.Preferences> =>
+    const store = ReaderTtsPrivacyPreferences.state.ioLane.enqueue((): Promise<ReaderHostPreferencesStore> =>
       ReaderTtsPrivacyPreferences.openStore(context, generation))
       .catch((error: Error): never => {
         if (ReaderTtsPrivacyPreferences.state.store === store) ReaderTtsPrivacyPreferences.state.store = undefined;

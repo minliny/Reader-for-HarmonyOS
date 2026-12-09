@@ -59,15 +59,9 @@
       "count": 133
     },
     "preferencesFiles": {
-      "count": 12,
+      "count": 6,
       "files": [
-        "app/ReaderAppearancePreferences.ts",
-        "app/ReaderControlPlacementPreferences.ts",
         "app/ReaderHostPreferences.ts",
-        "app/ReaderNavigationAppearancePreferences.ts",
-        "app/ReaderSmartGesturePreferences.ts",
-        "app/ReaderSystemMigrationPreferences.ts",
-        "app/ReaderTtsPrivacyPreferences.ts",
         "features/reading/application/ReaderSettingsGateway.ts",
         "features/reading/application/ReaderTtsPreferencesGateway.ts",
         "features/reading/application/ReadingRecordGateway.ts",

@@ -1,7 +1,6 @@
-import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
 import common from '@ohos.app.ability.common';
-import preferences from '@ohos.data.preferences';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from './ReaderHostPreferences';
 import {
   createDefaultReaderAppearanceSnapshot,
   normalizeReaderAppearanceSnapshot,
@@ -19,7 +18,7 @@ class ReaderAppearancePreferencesState {
 export class ReaderAppearancePreferences implements ReaderAppearancePersistence {
   private static readonly state: ReaderAppearancePreferencesState = new ReaderAppearancePreferencesState();
   private readonly context: common.UIAbilityContext;
-  private store: preferences.Preferences | undefined = undefined;
+  private store: ReaderHostPreferencesStore | undefined = undefined;
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
@@ -32,8 +31,8 @@ export class ReaderAppearancePreferences implements ReaderAppearancePersistence 
       const store = await this.ensureStore();
       const pending = ReaderAppearancePreferences.state.unconfirmedSnapshot;
       if (pending !== undefined) return normalizeReaderAppearanceSnapshot(pending);
-      const raw = (await store.get('snapshot', '')) as string;
-      if (raw.length === 0) return createDefaultReaderAppearanceSnapshot();
+      const raw = await store.get('snapshot', '');
+      if (typeof raw !== 'string' || raw.length === 0) return createDefaultReaderAppearanceSnapshot();
       try {
         return normalizeReaderAppearanceSnapshot(JSON.parse(raw) as ReaderAppearanceSnapshot);
       } catch (_) {
@@ -62,9 +61,9 @@ export class ReaderAppearancePreferences implements ReaderAppearancePersistence 
     return ReaderAppearancePreferences.state.ioLane.enqueue(operation);
   }
 
-  private async ensureStore(): Promise<preferences.Preferences> {
+  private async ensureStore(): Promise<ReaderHostPreferencesStore> {
     if (this.store === undefined) {
-      this.store = await preferences.getPreferences(this.context, readerHostPreferencesName(this.context.filesDir, 'reader_appearance_v1'));
+      this.store = await openReaderHostPreferences(this.context, 'reader_appearance_v1');
     }
     return this.store;
   }
