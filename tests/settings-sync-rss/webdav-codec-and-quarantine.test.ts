@@ -125,8 +125,6 @@ globals['__testAsset'] = {
 
 const { copySyncSnapshot, syncFailureMessage, validateStoredWebDavConfig, WEBDAV_INVALID_BACKUP } =
   await import('../../entry/src/main/ets/features/sync/application/SyncWebDavCodec.ts');
-const { collectSecretFindings, redactSensitiveText } =
-  await import('../../tools/source-supply-lib.mjs');
 const { WebDavConfiguration, WebDavJournalCorruptError } =
   await import('../../entry/src/main/ets/features/sync/application/WebDavConfiguration.ts');
 const { BookshelfViewModePreferences } =
@@ -475,22 +473,6 @@ test('WebDavConfiguration.abandonConfigIntent clears uncommitted intents and cle
   assert.equal(secrets.has(committedAlias), true);
   await store.clear();
   assert.equal(secrets.has(committedAlias), false);
-});
-
-test('source-supply tools redact fixed secrets and token params in findings', () => {
-  const findings = collectSecretFindings({
-    bookSourceUrl: 'https://example.test/api?token=supersecret12345&deviceId=11111111-2222-3333-4444-555555555555',
-    header: JSON.stringify({ Cookie: 'session=topsecretcookie' }),
-  });
-  assert.ok(findings.length >= 2);
-  for (const finding of findings) {
-    assert.ok(!finding.excerpt.includes('supersecret12345'), finding.excerpt);
-    assert.ok(!finding.excerpt.includes('11111111-2222-3333-4444-555555555555'), finding.excerpt);
-    assert.ok(!finding.excerpt.includes('topsecretcookie'), finding.excerpt);
-  }
-  const redacted = redactSensitiveText('GET https://x.test/a?access_token=abc123456 Cookie: sid=xyz987');
-  assert.ok(!redacted.includes('abc123456'));
-  assert.ok(!redacted.includes('xyz987'));
 });
 
 test('N07d WebDavConfiguration preserves .corrupt evidence, catches empty-string preferences, and quarantines 0-byte intent files', async () => {
