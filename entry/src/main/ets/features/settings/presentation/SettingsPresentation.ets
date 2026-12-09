@@ -1,23 +1,19 @@
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
-import { ReaderNavigationAppearancePreferences } from '../../../app/ReaderNavigationAppearancePreferences';
-import { ReaderControlPlacementPreferences } from '../../../app/ReaderControlPlacementPreferences';
-import { ReaderSmartGesturePreferences } from '../../../app/ReaderSmartGesturePreferences';
-import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
-import { ReaderSettingsGateway as ReaderSettingsStore } from '../../reading/application/ReaderSettingsGateway';
-import { ReaderTtsPreferencesGateway } from '../../reading/application/ReaderTtsPreferencesGateway';
-import { BookshelfViewModeHost } from '../../bookshelf/application/BookshelfFlowGateway';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitReadbackSummary } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt } from '../../../app/ReaderPersistedReceiptProjection';
 import { effectiveReaderWideNavigationRail, isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
-import { createDefaultReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
-import { createDefaultReaderTtsPreferencesSnapshot } from '../../../common/tts/ReaderTtsPreferencesState';
 import { READER_REDUCE_MOTION_STORAGE_KEY, READER_SYSTEM_REDUCE_MOTION_STORAGE_KEY } from '../../../ui/foundation/ReaderMotionPolicy';
 import { watchReaderSystemReduceMotion } from '../../../platform/accessibility/ReaderSystemReduceMotion';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
-import { createDefaultSettingsSnapshot, settingsAfterToggle, SettingsGateway, SettingsCacheCleanup, type GeneralSettingsKey,
-  type SettingsSnapshot, type SettingsOperationProjection, type SettingsCacheCleanupSnapshot } from '../application/SettingsGateway';
+import {
+  awaitPendingRestoreDefaultsRecovery, createDefaultSettingsSnapshot, settingsAfterToggle, SettingsGateway, SettingsCacheCleanup,
+  SettingsRestoreDefaultsCursor,
+  type GeneralSettingsKey, type RestoreDefaultsRunOutcome, type RestoreDefaultsSteps,
+  type SettingsSnapshot, type SettingsOperationProjection, type SettingsCacheCleanupSnapshot,
+} from '../application/SettingsGateway';
+import { buildRestoreDefaultsSteps, resetBookshelfAppStorageFilters } from './SettingsRestoreDefaultsCoordinator';
 
 export type SettingsRoute = 'settings' | 'bookshelfSettings';
 interface SettingsOpening { owner: ReaderRuntimeOwner; route: SettingsRoute; identity: string; current: () => boolean; }
@@ -77,11 +73,16 @@ export class SettingsPresentation {
     this.opening = opening;
     this.identity = identity;
     if (freshHome && route === 'settings') this.homeScrollY = 0;
+    const write = this.write;
     if (route === 'settings') {
       this.cacheCleanup = SettingsCacheCleanup.use(owner).snapshot;
       void this.reconcileCache(identity, undefined);
+      void this.resumeInterruptedRestoreDefaults(identity).catch((error: Error): void => {
+        if (this.isCurrent(identity)) {
+          this.project('reset', 'unknown', 'failed', error.message);
+        }
+      });
     }
-    const write = this.write;
     void this.lane.enqueue((): Promise<void> => this.load(opening, write));
   }
   isCurrent(identity: string): boolean {
@@ -123,6 +124,10 @@ export class SettingsPresentation {
     if (generation !== receipt?.facts.generation && generation !== read?.generation) return;
     if (!retry) { void this.lane.enqueue((): Promise<void> => this.load(opening, this.write)); return; }
     if (!this.operation.canRetryAccepted || receipt?.facts.generation !== generation) return;
+    if (this.operation.action === 'reset') {
+      void this.runRestoreDefaults(opening, gateway, identity, 'retry');
+      return;
+    }
     this.retrying = true;
     const write = ++this.write;
     void this.lane.enqueue(async (): Promise<void> => {
@@ -170,49 +175,80 @@ export class SettingsPresentation {
   }
   private project(action: string, confirmation: 'confirmed' | 'unknown' | 'undispatched',
     readback: 'reading' | 'failed' | 'succeeded', message?: string): void {
-    this.operation = { action, readFacts: this.operation.readFacts, canRetryAccepted: action !== 'reset' && this.gateway?.pending() === true,
+    const canRetryOperation = readback !== 'reading' && (confirmation === 'unknown' || readback === 'failed');
+    this.operation = { action, readFacts: this.operation.readFacts,
+      canRetryAccepted: action === 'reset' ? canRetryOperation : this.gateway?.pending() === true,
       receipt: projectPersistedReceipt({ generation: ++this.revision, confirmation, readback, value: this.snapshot,
-        refreshError: message, canRetry: readback !== 'reading' && (confirmation === 'unknown' || readback === 'failed') }) };
+        refreshError: message, canRetry: canRetryOperation }) };
+  }
+  async resumeInterruptedRestoreDefaults(identity: string): Promise<CommitReadbackSummary | undefined> {
+    const opening = this.opening;
+    const gateway = this.gateway;
+    if (opening === undefined || gateway === undefined || !this.isCurrent(identity) || this.resetting || this.retrying) {
+      return undefined;
+    }
+    const cursor = new SettingsRestoreDefaultsCursor(opening.owner.getUIAbilityContext());
+    const pending = await cursor.read();
+    if (pending === undefined || this.opening !== opening || !this.isCurrent(identity) || this.resetting || this.retrying) {
+      return undefined;
+    }
+    return this.runRestoreDefaults(opening, gateway, identity, 'resume');
   }
   restoreDefaults(identity: string): Promise<CommitReadbackSummary | undefined> {
     const opening = this.opening;
     const gateway = this.gateway;
     if (opening === undefined || gateway === undefined || !this.isCurrent(identity) || this.resetting || this.retrying)
       return Promise.resolve(undefined);
-    this.resetting = true;
+    return this.runRestoreDefaults(opening, gateway, identity, 'explicit');
+  }
+  private runRestoreDefaults(
+    opening: SettingsOpening,
+    gateway: SettingsGateway,
+    identity: string,
+    mode: 'explicit' | 'resume' | 'retry',
+  ): Promise<CommitReadbackSummary | undefined> {
+    if (mode === 'retry') this.retrying = true;
+    else this.resetting = true;
     const current = (): boolean => ReaderRuntimeOwner.isCurrent(opening.owner);
-    const write = ++this.write;
     return this.lane.enqueue(async (): Promise<CommitReadbackSummary | undefined> => {
-      const evidence = new ReaderWriteEvidence();
+      const cursor = new SettingsRestoreDefaultsCursor(opening.owner.getUIAbilityContext());
       try {
+        if (this.opening !== opening || !this.isCurrent(identity)) return undefined;
+        if (mode === 'resume') {
+          const pending = await cursor.read();
+          if (pending === undefined || this.opening !== opening || !this.isCurrent(identity)) return undefined;
+        }
         await ReaderThemeHost.prepareUserChange();
-        if (!current()) return undefined;
+        await awaitPendingRestoreDefaultsRecovery(opening.owner);
+        if (this.opening !== opening || !this.isCurrent(identity)) return undefined;
+        const write = ++this.write;
+        this.operation = { action: 'reset' };
         await this.save(opening, write, 'reset', async (accepted: ReaderWriteEvidence): Promise<SettingsSnapshot> => {
           accepted.dispatched();
-          const snapshot = await gateway.reset(current);
-          const stores: (() => Promise<void>)[] = [
-            async (): Promise<void> => { await new ReaderSettingsStore(opening.owner).update(createDefaultReaderSettingsSnapshot(), true); },
-            async (): Promise<void> => { await new ReaderTtsPreferencesGateway(opening.owner).update(createDefaultReaderTtsPreferencesSnapshot(), true); },
-            async (): Promise<void> => { await BookshelfViewModeHost.instance.resetDefaults(opening.owner); },
-            async (): Promise<void> => { await ReaderThemeHost.resetAppearanceDefaults(); },
-            async (): Promise<void> => { await ReaderNavigationAppearancePreferences.resetDefaults(current); },
-            async (): Promise<void> => { await ReaderControlPlacementPreferences.resetDefaults(); },
-            async (): Promise<void> => { await ReaderSmartGesturePreferences.resetDefaults(current); },
-            async (): Promise<void> => { await ReaderTtsPrivacyPreferences.resetDefaults(current); },
-          ];
-          for (const reset of stores) {
-            if (!current()) throw new Error('设置宿主已切换');
-            await reset();
+          let generalSnapshot: SettingsSnapshot | undefined;
+          const steps: RestoreDefaultsSteps = buildRestoreDefaultsSteps(opening.owner, gateway, current,
+            (snapshot: SettingsSnapshot): void => { generalSnapshot = snapshot; });
+          const outcome: RestoreDefaultsRunOutcome = await cursor.runSteps(
+            steps,
+            current,
+            resetBookshelfAppStorageFilters,
+            mode === 'explicit',
+          );
+          if (outcome.error !== undefined) {
+            throw new Error(`恢复默认未完成（${outcome.failedStep ?? 'unknown'}）：${outcome.error.message}`);
           }
           if (!current()) throw new Error('设置宿主已切换');
-          AppStorage.setOrCreate('readerBookshelfSelectedGroup', '');
-          AppStorage.setOrCreate('readerBookshelfSourceFilter', 'all');
-          AppStorage.setOrCreate('readerBookshelfContentFilter', 'all');
           accepted.confirmed();
-          return snapshot;
+          return generalSnapshot ?? gateway.current() ?? await gateway.load(current);
         });
-      } catch (error) { this.project('reset', evidence.confirmation(), 'failed', (error as Error).message); }
-      finally { this.resetting = false; }
+      } catch (error) {
+        if (this.isCurrent(identity)) {
+          this.project('reset', mode === 'explicit' ? 'undispatched' : 'unknown', 'failed', (error as Error).message);
+        }
+      } finally {
+        this.resetting = false;
+        if (mode === 'retry') this.retrying = false;
+      }
       return this.isCurrent(identity) ? this.operation.receipt?.receipt : undefined;
     });
   }

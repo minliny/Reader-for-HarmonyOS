@@ -1,6 +1,18 @@
 import { execFile } from 'node:child_process';
 import { closeSync, openSync, readSync } from 'node:fs';
-import { createDiagnosticSignalScope } from './hap-diagnostic-transport.mjs';
+
+function createDiagnosticSignalScope(emitter = process) {
+  const controller = new AbortController();
+  let reason = null;
+  const handlers = Object.fromEntries(['SIGINT', 'SIGTERM'].map(name => [name, () => { reason ??= name; controller.abort(); }]));
+  for (const [name, handler] of Object.entries(handlers)) emitter.on(name, handler);
+  return {
+    signal: controller.signal,
+    get reason() { return reason; },
+    async settleSignals() { await new Promise(done => setImmediate(done)); },
+    dispose() { for (const [name, handler] of Object.entries(handlers)) emitter.removeListener(name, handler); },
+  };
+}
 
 const SIGNER_OUTPUT_LIMIT = 256 * 1024 * 1024;
 const NATIVE_MAGICS = new Set([0x7f454c46, 0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe,

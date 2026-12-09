@@ -117,8 +117,9 @@ test('late directory timestamp changes preserve the seal only with the same memb
       assert.throws(batch.assertUnchanged, /snapshot input changed before publication: selected/);
       rmSync(join(selected, 'new'));
       assert.doesNotThrow(batch.assertUnchanged);
-      rmSync(item);
-      writeFileSync(item, 'original');
+      const replacement = join(dir, 'replacement-item');
+      writeFileSync(replacement, 'original');
+      renameSync(replacement, item);
       assert.throws(batch.assertUnchanged, /snapshot input changed before publication: selected[\\/]item/);
     } finally { await batch.stop(); }
   });

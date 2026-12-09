@@ -4,7 +4,13 @@ import fileIo from '@ohos.file.fs';
 import type { BusinessError } from '@ohos.base';
 import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError, type JsonObject } from '@reader/core-harmony';
-import type { ReaderOperationRuntimePort, ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
+import {
+  matchesLibraryActivation,
+  readLibraryActivationState,
+  type ReaderOperationRuntimePort,
+  type ReaderRuntimeOwnerPort,
+} from '../../../common/ReaderRuntimeOwnerPort';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationFence';
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { isReaderSnapshotDurabilityError, quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -16,6 +22,8 @@ export interface ReadingOperationIntent {
   method: 'bookmark.create' | 'bookmark.delete' | 'cache.clear';
   params: JsonObject;
   context: ReadingOperationContext;
+  libraryId?: string;
+  writerInstanceId?: string;
   phase: 'pending' | 'confirmed' | 'notDispatched';
   binding?: ReadingOperationBinding;
   result?: JsonObject;
@@ -32,9 +40,13 @@ export class ReadingOperationPendingError extends Error {
     super(message); this.intent = intent; this.blocked = blocked; this.confirmed = confirmed;
   }
 }
-interface ReadingDomainLane { tail: Promise<void>; warm?: ReadingOperationIntent; }
-const bookmarkLane: ReadingDomainLane = { tail: Promise.resolve() };
-const cacheClearLane: ReadingDomainLane = { tail: Promise.resolve() };
+interface ReadingDomainLane { tail: Promise<void>; warmByPath: Map<string, ReadingOperationIntent>; }
+const bookmarkLane: ReadingDomainLane = { tail: Promise.resolve(), warmByPath: new Map<string, ReadingOperationIntent>() };
+const cacheClearLane: ReadingDomainLane = { tail: Promise.resolve(), warmByPath: new Map<string, ReadingOperationIntent>() };
+registerLibraryActivationCacheReset((): void => {
+  bookmarkLane.warmByPath.clear();
+  cacheClearLane.warmByPath.clear();
+});
 
 /** Exactly two named domains. Shared IO is the existing platform AtomicFile
  * adapter; each domain has one fixed local intent and one serialized IO/RPC
@@ -66,9 +78,23 @@ class ReadingDomainIntent {
       const sequence = (head?.sequence ?? 0) + 1;
       if (!Number.isSafeInteger(sequence) || sequence < 1) throw new ReadingOperationPendingError('操作流水号已达到上限，不能重置', undefined, true);
       const operationId = `${util.generateRandomUUID()}/${sequence}`;
+      let libraryId: string | undefined;
+      let writerInstanceId: string | undefined;
+      if (this.runtime.readLibraryBackupIdentity !== undefined) {
+        const activationState = await readLibraryActivationState(this.runtime);
+        this.assertCurrent(); if (!current()) throw new Error('READING_OPERATION_RETIRED_BEFORE_DISPATCH');
+        if (activationState.status !== 'ok' || activationState.identity === undefined) {
+          throw new ReadingOperationPendingError('图书馆状态校验尚未完成，请稍后重试', undefined, false);
+        }
+        libraryId = activationState.identity.libraryId;
+        writerInstanceId = activationState.identity.writerInstanceId;
+      }
       const fixed = JSON.parse(JSON.stringify(params)) as JsonObject;
       const intent: ReadingOperationIntent = { version: 1, method,
-        params: { ...fixed, operationId, sequence }, context: { ...context }, phase: 'pending' };
+        params: { ...fixed, operationId, sequence }, context: { ...context },
+        ...(libraryId !== undefined && libraryId.length > 0 ? { libraryId } : {}),
+        ...(writerInstanceId !== undefined ? { writerInstanceId } : {}),
+        phase: 'pending' };
       let published = false;
       let submitted = false;
       try {
@@ -76,11 +102,11 @@ class ReadingDomainIntent {
         try {
           await this.write(intent);
           published = true;
-          this.lane.warm = intent;
+          this.setWarmIntent(intent);
         } catch (writeError) {
           if (isReaderSnapshotDurabilityError(writeError)) {
             published = true;
-            this.lane.warm = intent;
+            this.setWarmIntent(intent);
           }
           throw writeError;
         }
@@ -139,12 +165,12 @@ class ReadingDomainIntent {
         await this.replace('');
       } catch (error) {
         if (isReaderSnapshotDurabilityError(error)) {
-          this.lane.warm = undefined;
+          this.setWarmIntent(undefined);
         }
         throw error as Error;
       }
       this.assertCurrent();
-      this.lane.warm = undefined;
+      this.setWarmIntent(undefined);
       hilog.warn(0x5244, 'Reader', 'Discarded blocked reading intent on explicit user request: domain=%{public}s', this.domain);
       return true;
     });
@@ -217,7 +243,29 @@ class ReadingDomainIntent {
     catch (error) { throw new ReadingOperationPendingError(`原操作核对不可用：${(error as Error).message}`, intent, true); }
     const head = data['head'] === null ? undefined : this.binding(data['head']);
     if (data['receipt'] === null) {
-      if (intent.phase === 'confirmed') throw new ReadingOperationPendingError('已确认操作的记录缺失，请核对后重试', intent, true, true);
+      let switched = false;
+      if (this.runtime.readLibraryBackupIdentity !== undefined) {
+        const activationState = await readLibraryActivationState(this.runtime);
+        const activationMatch = matchesLibraryActivation(intent, activationState);
+        if (activationMatch === 'unverified') {
+          throw new ReadingOperationPendingError('图书馆状态校验尚未完成，原操作记录已保留；请稍后核对', intent, true, intent.phase === 'confirmed');
+        }
+        switched = activationMatch === 'mismatch';
+      } else {
+        switched = intent.libraryId !== undefined || intent.writerInstanceId !== undefined;
+      }
+      if (intent.phase === 'confirmed') {
+        throw new ReadingOperationPendingError(
+          switched
+            ? '原操作曾在另一书库确认，当前书库找不到原回执，无法确认当前状态，请检查目标列表后清除记录'
+            : '已确认操作的记录缺失，无法确认当前状态，请核对目标列表后清除记录',
+          intent, true, true);
+      }
+      if (switched) {
+        throw new ReadingOperationPendingError(
+          '原操作属于另一书库或恢复前的实例，当前书库找不到原回执，无法确认当前状态，请核对列表后清除记录',
+          intent, true, false);
+      }
       if (head !== undefined && head.sequence >= (intent.params['sequence'] as number))
         throw new ReadingOperationPendingError('上次操作记录缺失且已有新操作，请核对列表', intent, true);
       if (intent.params['sequence'] !== (head?.sequence ?? 0) + 1)
@@ -257,10 +305,10 @@ class ReadingDomainIntent {
     this.assertCurrent(); const confirmed: ReadingOperationIntent = { ...intent, phase: 'confirmed', binding, result: data };
     try {
       await this.write(confirmed);
-      this.lane.warm = confirmed;
+      this.setWarmIntent(confirmed);
     } catch (error) {
       if (isReaderSnapshotDurabilityError(error)) {
-        this.lane.warm = confirmed;
+        this.setWarmIntent(confirmed);
       }
       throw error as Error;
     }
@@ -283,10 +331,10 @@ class ReadingDomainIntent {
     this.assertCurrent(); const aborted: ReadingOperationIntent = { ...intent, phase: 'notDispatched' };
     try {
       await this.write(aborted);
-      this.lane.warm = aborted;
+      this.setWarmIntent(aborted);
     } catch (error) {
       if (isReaderSnapshotDurabilityError(error)) {
-        this.lane.warm = aborted;
+        this.setWarmIntent(aborted);
       }
       throw error as Error;
     }
@@ -304,6 +352,8 @@ class ReadingDomainIntent {
         if (disk?.version !== 1 || (this.domain === 'bookmark' ? disk.method !== 'bookmark.create' && disk.method !== 'bookmark.delete' : disk.method !== 'cache.clear') ||
           !this.validNewId(disk.params?.['operationId'], disk.params?.['sequence']) ||
           !this.validContext(disk.context) ||
+          (disk.libraryId !== undefined && (typeof disk.libraryId !== 'string' || disk.libraryId.trim().length === 0)) ||
+          (disk.writerInstanceId !== undefined && (typeof disk.writerInstanceId !== 'string' || disk.writerInstanceId.trim().length === 0)) ||
           (disk.context.requestedCount !== undefined && (!Number.isSafeInteger(disk.context.requestedCount) || disk.context.requestedCount < 1)) ||
           (disk.context.confirmedBefore !== undefined && (!Number.isSafeInteger(disk.context.confirmedBefore) || disk.context.confirmedBefore < 0 || disk.context.requestedCount === undefined || disk.context.confirmedBefore >= disk.context.requestedCount)) ||
           (disk.phase !== 'pending' && disk.phase !== 'confirmed' && disk.phase !== 'notDispatched')) {
@@ -325,10 +375,21 @@ class ReadingDomainIntent {
         await this.quarantineCorrupt(invalidReason);
         throw new ReadingOperationPendingError('原操作记录已损坏并隔离，请核对后再试', undefined, true);
       }
+      if (disk !== undefined && disk.phase !== 'confirmed' && this.runtime.readLibraryBackupIdentity !== undefined &&
+        (disk.libraryId !== undefined || disk.writerInstanceId !== undefined)) {
+        const activationState = await readLibraryActivationState(this.runtime);
+        if (matchesLibraryActivation(disk, activationState) === 'mismatch') {
+          await this.quarantineCorrupt('library_activation_mismatch');
+          this.setWarmIntent(undefined);
+          return undefined;
+        }
+      }
     }
-    const warm = this.lane.warm;
+    const warm = this.warmIntent();
     if (warm !== undefined && disk !== undefined && (!this.same(warm, disk) || warm.phase !== disk.phase)) throw new ReadingOperationPendingError('原操作暖态与持久标识冲突，已停止覆盖', warm, true);
-    this.lane.warm = warm ?? disk; return this.lane.warm;
+    const resolved = warm ?? disk;
+    this.setWarmIntent(resolved);
+    return resolved;
   }
 
   private async quarantineCorrupt(reason: string): Promise<void> {
@@ -344,24 +405,32 @@ class ReadingDomainIntent {
   }
   private async clear(intent: ReadingOperationIntent): Promise<void> {
     this.assertCurrent();
-    if (this.lane.warm === undefined || !this.same(this.lane.warm, intent)) throw new ReadingOperationPendingError('旧状态不能清除当前操作', intent, true);
+    const warm = this.warmIntent();
+    if (warm === undefined || !this.same(warm, intent)) throw new ReadingOperationPendingError('旧状态不能清除当前操作', intent, true);
     try {
       await this.replace('');
     } catch (error) {
       if (isReaderSnapshotDurabilityError(error)) {
-        this.lane.warm = undefined;
+        this.setWarmIntent(undefined);
       }
       throw error as Error;
     }
     this.assertCurrent();
-    if (this.lane.warm === undefined || !this.same(this.lane.warm, intent)) throw new ReadingOperationPendingError('清理结果不能清除当前操作', intent, true);
-    this.lane.warm = undefined;
+    const currentWarm = this.warmIntent();
+    if (currentWarm === undefined || !this.same(currentWarm, intent)) throw new ReadingOperationPendingError('清理结果不能清除当前操作', intent, true);
+    this.setWarmIntent(undefined);
+  }
+  private warmIntent(): ReadingOperationIntent | undefined { return this.lane.warmByPath.get(this.path()); }
+  private setWarmIntent(intent: ReadingOperationIntent | undefined): void {
+    const key = this.path();
+    if (intent === undefined) this.lane.warmByPath.delete(key);
+    else this.lane.warmByPath.set(key, intent);
   }
   private async replace(raw: string): Promise<void> { const context = this.runtime.getUIAbilityContext?.(); if (context === undefined) throw new Error('READING_OPERATION_DURABLE_IO_UNAVAILABLE'); await replaceReaderAtomicSnapshot(this.path(), readerHostFilesDirectory(context.filesDir), raw); }
   private path(): string { const context = this.runtime.getUIAbilityContext?.(); if (context === undefined) throw new Error('READING_OPERATION_DURABLE_IO_UNAVAILABLE'); return `${readerHostFilesDirectory(context.filesDir)}/${this.domain === 'bookmark' ? 'reader-bookmark-intent-v1.json' : 'reader-cache-clear-intent-v1.json'}`; }
   private runtimeCurrent(): boolean { try { return this.ownsRuntime(); } catch (_) { return false; } }
   private assertCurrent(): void { if (!this.runtimeCurrent()) throw new ReadingOperationPendingError('页面会话已切换，请稍后重试'); }
-  private same(a: ReadingOperationIntent, b: ReadingOperationIntent): boolean { return a.method === b.method && JSON.stringify(a.params) === JSON.stringify(b.params) && JSON.stringify(a.context) === JSON.stringify(b.context); }
+  private same(a: ReadingOperationIntent, b: ReadingOperationIntent): boolean { return a.method === b.method && a.libraryId === b.libraryId && a.writerInstanceId === b.writerInstanceId && JSON.stringify(a.params) === JSON.stringify(b.params) && JSON.stringify(a.context) === JSON.stringify(b.context); }
   private validContext(context: ReadingOperationContext | undefined): boolean {
     return typeof context?.sourceId === 'string' && typeof context?.bookId === 'string' &&
       (context.title === undefined || typeof context.title === 'string') &&
@@ -375,8 +444,8 @@ class ReadingDomainIntent {
   private queryMethod(): string { return this.domain === 'bookmark' ? 'bookmark.operation.query' : 'cache.clear.operation.query'; }
   private settleMethod(): string { return this.domain === 'bookmark' ? 'bookmark.operation.settle' : 'cache.clear.operation.settle'; }
   private noExecution(error: unknown): boolean { return isReaderCoreTransactionPendingError(error) || (error instanceof ReaderCoreRequestError && error.event.error.details?.['nonExecution'] === true && (error.event.error.details?.['domain'] === (this.domain === 'bookmark' ? 'bookmark' : 'cacheClear') || error.event.error.details?.['domain'] === 'reading')); }
-  private object(value: unknown): JsonObject { if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new ReadingOperationPendingError('操作结果格式无效', this.lane.warm, true); return value as JsonObject; }
-  private binding(value: unknown): ReadingOperationBinding { const b = this.object(value); if (typeof b['operationId'] !== 'string' || !Number.isSafeInteger(b['sequence']) || (b['sequence'] as number) <= 0 || typeof b['payloadFingerprint'] !== 'string' || !/^[0-9a-f]{64}$/.test(b['payloadFingerprint'])) throw new ReadingOperationPendingError('操作结果标识无效', this.lane.warm, true); return { operationId: b['operationId'], sequence: b['sequence'] as number, payloadFingerprint: b['payloadFingerprint'] }; }
+  private object(value: unknown): JsonObject { if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new ReadingOperationPendingError('操作结果格式无效', this.warmIntent(), true); return value as JsonObject; }
+  private binding(value: unknown): ReadingOperationBinding { const b = this.object(value); if (typeof b['operationId'] !== 'string' || !Number.isSafeInteger(b['sequence']) || (b['sequence'] as number) <= 0 || typeof b['payloadFingerprint'] !== 'string' || !/^[0-9a-f]{64}$/.test(b['payloadFingerprint'])) throw new ReadingOperationPendingError('操作结果标识无效', this.warmIntent(), true); return { operationId: b['operationId'], sequence: b['sequence'] as number, payloadFingerprint: b['payloadFingerprint'] }; }
   private async serial<T>(work: () => Promise<T>): Promise<T> { const prior = this.lane.tail; let release: (() => void) | undefined; this.lane.tail = new Promise<void>((resolve): void => { release = resolve; }); await prior; try { return await work(); } finally { release?.(); } }
 }
 export class BookmarkOperationIntentStore extends ReadingDomainIntent { constructor(runtime: ReaderOperationRuntimePort, ownsRuntime?: () => boolean) { super(runtime, 'bookmark', ownsRuntime); } }

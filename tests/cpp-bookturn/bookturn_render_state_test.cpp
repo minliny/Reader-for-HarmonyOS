@@ -87,6 +87,8 @@ void AssertFrameState(const char* context)
     // any new renderer use of them fails to link; the runtime check guards the
     // one MSAA capability that shares glEnable.
     Check((prefix + " no MSAA enable").c_str(), !HasPair("glEnable", GL_MULTISAMPLE, 0));
+    Check((prefix + " valid uniforms").c_str(), glmock::InvalidUniformCount() == 0);
+    Check((prefix + " finite uniforms").c_str(), glmock::NonFiniteUniformCount() == 0);
 }
 
 void AssertRendererLifecycleReset()
@@ -355,6 +357,188 @@ int main()
     }
 
     AssertRendererLifecycleReset();
+
+    {
+        // Bounded GL error drain: persistent GL_CONTEXT_LOST (0x0507) must
+        // fail cleanly instead of spinning indefinitely in Upload / ClearSurface.
+        BookTurnRenderer lostRenderer;
+        Check("lost renderer initializes", lostRenderer.Initialize((void*)0x5, 390, 780));
+        glmock::Reset();
+        glmock::SetGlError(0x0507);
+        Check("upload fails bounded on GL_CONTEXT_LOST", !lostRenderer.Upload(MakePayload(TextureSlot::NEXT, "lost-ctx")));
+        Check("upload emits no glTexImage2D when context lost", CountName("glTexImage2D") == 0);
+        glmock::Reset();
+        glmock::SetGlError(0x0507);
+        Check("clearSurface fails bounded on GL_CONTEXT_LOST", !lostRenderer.ClearSurface());
+        Check("clearSurface emits no glClear when context lost", CountName("glClear") == 0);
+        glmock::SetGlError(0);
+        lostRenderer.Shutdown();
+    }
+
+    // Wave 2 hardening: invalid TexturePayload bounds, non-finite SetThemePaper,
+    // zero/NaN poses, and >64 dynamic highlights must never emit invalid or non-finite GL state.
+    {
+        TexturePayload zeroPayload = MakePayload(TextureSlot::STAGING, "zero");
+        zeroPayload.width = 0;
+        Check("upload rejects zero width", !renderer.Upload(std::move(zeroPayload)));
+
+        TexturePayload shortRow = MakePayload(TextureSlot::STAGING, "short-row");
+        shortRow.rowStride = 4;
+        Check("upload rejects rowStride smaller than width * bpp", !renderer.Upload(std::move(shortRow)));
+
+        TexturePayload truncated = MakePayload(TextureSlot::STAGING, "truncated");
+        truncated.pixels.pop_back();
+        Check("upload rejects pixel buffer size mismatch", !renderer.Upload(std::move(truncated)));
+
+        BookTurnPose zeroPose;
+        zeroPose.width = 0.0F;
+        zeroPose.height = kHeight;
+        glmock::Reset();
+        Check("draw rejects zero width pose", !renderer.Draw(zeroPose));
+        Check("zero width draw emits no draws", CountName("glDrawArrays") == 0 && CountName("glDrawElements") == 0);
+
+        BookTurnPose nanPose;
+        nanPose.width = kWidth;
+        nanPose.height = kHeight;
+        nanPose.radius = std::nanf("");
+        glmock::Reset();
+        Check("draw rejects non-finite pose", !renderer.Draw(nanPose));
+        Check("non-finite draw emits no draws", CountName("glDrawArrays") == 0 && CountName("glDrawElements") == 0);
+
+        renderer.SetThemePaper(std::nanf(""), 0.9F, 0.9F);
+        BookTurnInput validInput;
+        validInput.generation = generation++;
+        validInput.direction = Direction::NEXT;
+        validInput.width = kWidth;
+        validInput.height = kHeight;
+        validInput.edge = { 0.5F * kWidth, 0.5F * kHeight };
+        const auto validPose = BookTurnSolver::Solve(validInput);
+        glmock::Reset();
+        Check("nan theme paper safely disables fallback instead of emitting NaN", renderer.Draw(validPose));
+        AssertFrameState("nan-theme-paper");
+
+        DynamicHighlights oversized;
+        oversized.identity = "page-current-refreshed";
+        for (int i = 0; i < 80; ++i) {
+            oversized.rects.push_back({0.1F, 0.2F, 0.8F, 0.25F});
+            oversized.colors.push_back({0.3F, 0.2F, 0.1F, -0.2F});
+        }
+        renderer.SetDynamicHighlights(std::move(oversized));
+        glmock::Reset();
+        Check("oversized highlights clamp and draw cleanly", renderer.Draw(validPose));
+        Check("clamped highlight count is 64", CountName("glUniform4fv") == 2);
+        bool sawCount64 = false;
+        for (const glmock::Entry& entry : glmock::Log()) {
+            if (std::strcmp(entry.name, "glUniform1i") == 0 && entry.b == 64) {
+                sawCount64 = true;
+                break;
+            }
+        }
+        Check("clamped uniform count == 64", sawCount64);
+        AssertFrameState("oversized-highlights");
+
+        TexturePayload maxValidWide = MakePayload(TextureSlot::STAGING, "valid-max-wide");
+        maxValidWide.width = 16384;
+        maxValidWide.height = 1;
+        maxValidWide.rowStride = 16384U * 3U;
+        maxValidWide.pixels.assign(static_cast<size_t>(16384U) * 3U, 200);
+        Check("upload accepts exact max width == 16384", renderer.Upload(std::move(maxValidWide)));
+
+        TexturePayload overWide = MakePayload(TextureSlot::STAGING, "over-wide");
+        overWide.width = 16385;
+        overWide.height = 1;
+        overWide.rowStride = overWide.width * 3U;
+        overWide.pixels.assign(static_cast<size_t>(overWide.width) * 3U, 200);
+        Check("upload rejects width > 16384", !renderer.Upload(std::move(overWide)));
+
+        DynamicHighlights mismatched;
+        mismatched.identity = "page-current-refreshed";
+        mismatched.rects.push_back({0.1F, 0.2F, 0.8F, 0.25F});
+        mismatched.rects.push_back({0.1F, 0.5F, 0.8F, 0.55F});
+        mismatched.colors.push_back({0.3F, 0.2F, 0.1F, 0.4F});
+        renderer.SetDynamicHighlights(std::move(mismatched));
+        glmock::Reset();
+        Check("mismatched colors draw safely", renderer.Draw(validPose));
+        Check("mismatched colors upload 1 pair via glUniform4fv", CountName("glUniform4fv") == 2);
+        bool sawBothMismatchedCount1 = true;
+        int glUniform4fvSeen = 0;
+        for (const glmock::Entry& entry : glmock::Log()) {
+            if (std::strcmp(entry.name, "glUniform4fv") == 0) {
+                ++glUniform4fvSeen;
+                if (entry.b != 1) sawBothMismatchedCount1 = false;
+            }
+        }
+        Check("mismatched colors pass clamped count 1 to both glUniform4fv calls",
+            glUniform4fvSeen == 2 && sawBothMismatchedCount1);
+        AssertFrameState("mismatched-highlight-colors");
+
+        glmock::Reset();
+        glmock::SetGlError(0);
+        const GLint testLoc = 1;
+        glUniform1f(testLoc, std::nanf(""));
+        Check("gl_mock sets GL_INVALID_VALUE on non-finite uniform", glGetError() == 0x0501);
+        Check("glGetError clears one-shot error after read per GLES 3.0", glGetError() == 0);
+        glmock::Reset();
+
+        // H-4165-7: drive real BookTurnRenderer through shader compile failure & LastUniformFloatValues check.
+        glmock::SetForceShaderCompileFail(true);
+        {
+            BookTurnRenderer failRenderer;
+            Check("BookTurnRenderer::Initialize fails when shader compilation fails",
+                !failRenderer.Initialize((void*)0x5, 390, 780));
+        }
+        glmock::Reset();
+        {
+            BookTurnRenderer realRenderer;
+            Check("BookTurnRenderer::Initialize succeeds after Reset",
+                realRenderer.Initialize((void*)0x6, 390, 780));
+            GLint pageSizeLoc = -1;
+            for (const glmock::Entry& entry : glmock::Log()) {
+                if (std::strcmp(entry.name, "glGetUniformLocation") == 0) {
+                    pageSizeLoc = static_cast<GLint>(entry.b);
+                    break;
+                }
+            }
+            Check("BookTurnRenderer resolved bottom uPageSize uniform location", pageSizeLoc >= 0);
+            Check("BookTurnRenderer::Upload CURRENT succeeds", realRenderer.Upload(MakePayload(TextureSlot::CURRENT, "u-current")));
+            Check("BookTurnRenderer::Upload NEXT succeeds", realRenderer.Upload(MakePayload(TextureSlot::NEXT, "u-next")));
+            glmock::Reset();
+            Check("BookTurnRenderer::Draw succeeds for uniform inspection", realRenderer.Draw(validPose));
+            const auto pageSizeVals = glmock::LastUniformFloatValues(pageSizeLoc);
+            Check("LastUniformFloatValues captures real BookTurnRenderer uPageSize upload",
+                pageSizeVals.size() == 2 && pageSizeVals[0] == 390.0F && pageSizeVals[1] == 780.0F);
+            realRenderer.Shutdown();
+        }
+        glmock::Reset();
+        {
+            BookTurnRenderer paperRenderer;
+            Check("paperRenderer initializes", paperRenderer.Initialize((void*)0x7, 390, 780));
+            GLint paperFallbackLoc = -1;
+            for (const glmock::Entry& entry : glmock::Log()) {
+                if (std::strcmp(entry.name, "glGetUniformLocation") == 0) {
+                    paperFallbackLoc = static_cast<GLint>(entry.b);
+                }
+            }
+            Check("paperRenderer resolved sheet uPaperFallback uniform location", paperFallbackLoc >= 0);
+            Check("paperRenderer CURRENT upload", paperRenderer.Upload(MakePayload(TextureSlot::CURRENT, "p-current")));
+            Check("paperRenderer NEXT upload", paperRenderer.Upload(MakePayload(TextureSlot::NEXT, "p-next")));
+            paperRenderer.SetThemePaper(0.95F, 0.92F, 0.88F);
+            glmock::Reset();
+            Check("paperRenderer draws with enabled fallback", paperRenderer.Draw(validPose));
+            const auto enabledFallback = glmock::LastUniformFloatValues(paperFallbackLoc);
+            Check("uPaperFallback == 1.0F when theme paper enabled",
+                enabledFallback.size() == 1 && enabledFallback[0] == 1.0F);
+            paperRenderer.SetThemePaper(std::nanf(""), 0.9F, 0.9F);
+            glmock::Reset();
+            Check("paperRenderer draws cleanly after NaN disables fallback", paperRenderer.Draw(validPose));
+            const auto clearedFallback = glmock::LastUniformFloatValues(paperFallbackLoc);
+            Check("uPaperFallback == 0.0F after NaN theme paper clears enabled fallback",
+                clearedFallback.size() == 1 && clearedFallback[0] == 0.0F);
+            AssertFrameState("nan-theme-paper-clears-enabled");
+            paperRenderer.Shutdown();
+        }
+        glmock::Reset();
+    }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

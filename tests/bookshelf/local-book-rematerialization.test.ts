@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   STRICT_ARKDATA_STUB,
@@ -43,7 +45,7 @@ function makeRuntimeStub(options: {
     },
     async commitLocalBookInput(input: Record<string, unknown>) {
       commits += 1;
-      return { bookId: input['bookId'], assetKind: input['assetKind'], path: '/tmp/committed', created: true };
+      return { bookId: input['bookId'], assetKind: input['assetKind'], path: join(tmpdir(), 'committed'), created: true };
     },
     async discardLocalBookInput() {},
     setParseGate(promise: Promise<void>) {
@@ -145,7 +147,7 @@ test('rematerializeRetainedLocalBook deduplicates concurrent calls, runs parse/p
 test('preserveExisting fast-paths readable books but repairs unmaterialized books', async () => {
   const selection = {
     state: 'ready',
-    input: { bookId: 'book-local-1', fileName: 'Novel.txt', stagedPath: '/tmp/staged.source', assetKind: 'source' },
+    input: { bookId: 'book-local-1', fileName: 'Novel.txt', stagedPath: join(tmpdir(), 'staged.source'), assetKind: 'source' },
   } as const;
 
   const healthy = makeRuntimeStub({
@@ -194,7 +196,7 @@ test('TXT and EPUB imports publish the acknowledged shelf add before finalizing 
     const { runtime, calls, getCommits } = makeRuntimeStub({ created: true });
     const gateway = new LocalBookImportGateway(runtime as never);
     const result = await gateway.importPreparedSelections([{ state: 'ready',
-      input: { bookId: 'book-local-1', fileName, stagedPath: '/tmp/selected.source', assetKind: 'source' } } as never]);
+      input: { bookId: 'book-local-1', fileName, stagedPath: join(tmpdir(), 'selected.source'), assetKind: 'source' } } as never]);
     assert.equal(result.imported, 1);
     assert.equal(result.items[0].disposition, 'created');
     assert.equal(getCommits(), 1);
@@ -207,7 +209,7 @@ test('lost shelf-add transport leaves the staged EPUB for exact recovery and nev
   const { runtime, calls, getCommits } = makeRuntimeStub({ addError: new Error('simulated transport timeout') });
   const gateway = new LocalBookImportGateway(runtime as never);
   const result = await gateway.importPreparedSelections([{ state: 'ready',
-    input: { bookId: 'book-local-1', fileName: 'Novel.epub', stagedPath: '/tmp/selected.source', assetKind: 'source' } } as never]);
+    input: { bookId: 'book-local-1', fileName: 'Novel.epub', stagedPath: join(tmpdir(), 'selected.source'), assetKind: 'source' } } as never]);
   assert.equal(result.failed, 1);
   assert.equal(result.items[0].failure?.code, 'recoveryPending');
   assert.equal(getCommits(), 1);

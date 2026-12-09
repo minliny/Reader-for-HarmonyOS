@@ -10,7 +10,13 @@ import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { quarantineCorruptSnapshotFile, replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import {
+  matchesLibraryActivation,
+  readLibraryActivationState,
+  type LibraryActivationFields,
+  type ReaderOperationRuntimePort,
+} from '../../../common/ReaderRuntimeOwnerPort';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { isCurrentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
@@ -103,20 +109,39 @@ export class MangaSourceSwitchGateway {
     entry: RemoteReadingTocEntry, previous: MangaProgressState, current: () => boolean,
     directoryTargetProof?: ReaderDirectoryTargetProof): Promise<MangaSwitchProposal> {
     const sessions = new MangaSessionGateway(this.runtime);
-    const chapter = await sessions.chapter(target.identity.sourceId, target.identity.bookId, entry.index, 'cacheFirst', current,
+    let chapter = await sessions.chapter(target.identity.sourceId, target.identity.bookId, entry.index, 'cacheFirst', current,
       undefined, undefined, undefined, directoryTargetProof);
     if (chapter.manifest.sourceRuleVersion !== target.sourceVersion) throw new Error('MANGA_SWITCH_SOURCE_CHANGED');
     if (chapter.manifest.chapter.chapterId !== entry.url) throw new Error('MANGA_SWITCH_CATALOG_CHANGED');
     const targetProgress = await sessions.progress(target.identity.sourceId, target.identity.bookId, current);
-    const first = chapter.manifest.pages[0];
-    const binding = chapter.resources.find(row => row.resourceRef === first.resourceRef)?.request;
     const resources = new MangaResourceGateway(this.runtime);
-    const page: MangaResourcePage = { url: binding?.url ?? first.resourceRef, requestRule: binding?.requestRule,
-      referrer: binding?.referrer, headers: binding?.headers, resourceRef: first.resourceRef };
-    const image = await resources.loadPage({ sourceId: target.identity.sourceId, bookId: target.identity.bookId,
-      sourceRuleVersion: chapter.manifest.sourceRuleVersion, decodeRevision: chapter.manifest.decodeRevision, chapterIndex: entry.index,
-      chapterUrl: chapter.manifest.chapter.chapterId, contentVersion: chapter.manifest.manifestVersion },
-      page, binding !== undefined, current, 0);
+    const loadFirstForChapter = async (resolvedChapter: typeof chapter): Promise<Awaited<ReturnType<MangaResourceGateway['loadPage']>>> => {
+      const first = resolvedChapter.manifest.pages[0];
+      const binding = resolvedChapter.resources.find(row => row.resourceRef === first.resourceRef)?.request;
+      const page: MangaResourcePage = { url: binding?.url ?? first.resourceRef, requestRule: binding?.requestRule,
+        referrer: binding?.referrer, headers: binding?.headers, resourceRef: first.resourceRef };
+      return resources.loadPage({ sourceId: target.identity.sourceId, bookId: target.identity.bookId,
+        sourceRuleVersion: resolvedChapter.manifest.sourceRuleVersion, decodeRevision: resolvedChapter.manifest.decodeRevision,
+        chapterIndex: entry.index, chapterUrl: resolvedChapter.manifest.chapter.chapterId,
+        contentVersion: resolvedChapter.manifest.manifestVersion },
+        page, binding !== undefined, current, 0);
+    };
+    let image: Awaited<ReturnType<MangaResourceGateway['loadPage']>>;
+    try {
+      image = await loadFirstForChapter(chapter);
+    } catch (error) {
+      if (!current() || !chapter.cached ||
+        chapter.resources.some(row => row.resourceRef === chapter.manifest.pages[0].resourceRef) ||
+        chapter.manifest.sourceRuleVersion !== target.sourceVersion) {
+        throw error;
+      }
+      chapter = await sessions.chapter(target.identity.sourceId, target.identity.bookId, entry.index, 'refresh', current,
+        chapter.manifest.manifestVersion, undefined, undefined, directoryTargetProof);
+      if (chapter.manifest.sourceRuleVersion !== target.sourceVersion) throw new Error('MANGA_SWITCH_SOURCE_CHANGED');
+      if (chapter.manifest.chapter.chapterId !== entry.url) throw new Error('MANGA_SWITCH_CATALOG_CHANGED');
+      image = await loadFirstForChapter(chapter);
+    }
+    const first = chapter.manifest.pages[0];
     try {
       if (!current()) throw new Error('MANGA_SWITCH_CANCELLED');
       return { fromSourceId, fromBookId, expectedFrom: previous.token, expectedTarget: targetProgress.token,
@@ -198,7 +223,15 @@ export class MangaSourceSwitchGateway {
   }
 }
 
-interface MangaOriginalRequest { version: number; operationId: string; sequence?: number; phase?: 'prepared' | 'dispatching'; params: MangaSwitchCommitParams; }
+interface MangaOriginalRequest {
+  version: number;
+  operationId: string;
+  sequence?: number;
+  libraryId?: string;
+  writerInstanceId?: string;
+  phase?: 'prepared' | 'dispatching';
+  params: MangaSwitchCommitParams;
+}
 export interface MangaSwitchRecoveryItem {
   operationId: string; fact: 'unknown' | 'unsupported' | 'confirmed' | 'cleanupPending' | 'rejected';
 }
@@ -231,8 +264,29 @@ export class MangaSwitchOperations {
         throw new BookRequestNotDispatchedError('MANGA_SWITCH_RECEIPT_REQUIRED');
       const sequence = (await this.gateway.readHead(current)) + 1;
       if (!Number.isSafeInteger(sequence) || sequence < 1 || !current()) throw new BookRequestNotDispatchedError('MANGA_SWITCH_CANCELLED');
+      let activationFields: LibraryActivationFields | undefined;
+      const port = this.runtime as unknown as ReaderOperationRuntimePort;
+      if (port.readLibraryBackupIdentity !== undefined) {
+        const activation = await readLibraryActivationState(port);
+        if (!current()) throw new BookRequestNotDispatchedError('MANGA_SWITCH_CANCELLED');
+        if (activation.status !== 'ok' || activation.identity === undefined) {
+          throw new BookRequestNotDispatchedError('MANGA_SWITCH_ACTIVATION_UNAVAILABLE');
+        }
+        activationFields = {
+          libraryId: activation.identity.libraryId,
+          writerInstanceId: activation.identity.writerInstanceId,
+        };
+      }
       const operation: MangaSwitchOperationId = { operationId: `${util.generateRandomUUID()}/${sequence}`, sequence };
-      const original: MangaOriginalRequest = { version: 1, operationId: operation.operationId, sequence, params, phase: 'prepared' };
+      const original: MangaOriginalRequest = {
+        version: 1,
+        operationId: operation.operationId,
+        sequence,
+        libraryId: activationFields?.libraryId,
+        writerInstanceId: activationFields?.writerInstanceId,
+        params,
+        phase: 'prepared',
+      };
       try { await this.save(records.concat(original)); }
       catch (_) { throw new BookRequestNotDispatchedError('MANGA_SWITCH_ORIGINAL_REQUEST_UNCONFIRMED'); }
       let dispatched = false;
@@ -308,7 +362,9 @@ export class MangaSwitchOperations {
     const binding: MangaSwitchOperationId = { operationId: original.operationId, sequence: original.sequence };
     const current = (): boolean => this.current();
     let receipt = await this.gateway.readReceipt(original.params, binding, current);
-    if (receipt === undefined && replay && await this.gateway.readHead(current) === binding.sequence - 1) {
+    const hasVerifiedActivation = this.runtime.readLibraryBackupIdentity === undefined ||
+      (original.libraryId !== undefined && original.writerInstanceId !== undefined);
+    if (receipt === undefined && replay && hasVerifiedActivation && await this.gateway.readHead(current) === binding.sequence - 1) {
       original.phase = 'dispatching';
       await this.save(remaining.concat(original));
       try {
@@ -350,6 +406,28 @@ export class MangaSwitchOperations {
       new Set(records.map(record => record.operationId)).size !== records.length ||
       records.filter(record => record.sequence !== undefined).length > 1)
       throw new MangaSwitchRecoveryError('漫画换源原请求校验失败，原文件已保留');
+    const port = this.runtime as unknown as ReaderOperationRuntimePort;
+    if (records.length > 0 && port.readLibraryBackupIdentity !== undefined) {
+      const activation = await readLibraryActivationState(port);
+      if (activation.status !== 'ok') {
+        throw new MangaSwitchRecoveryError('图书馆状态校验尚未完成，原请求已保留');
+      }
+      const matched = records.filter((record: MangaOriginalRequest): boolean =>
+        (record.libraryId === undefined && record.writerInstanceId === undefined) ||
+        matchesLibraryActivation(record, activation) === 'match');
+      if (matched.length !== records.length) {
+        if (matched.length === 0) {
+          try {
+            await quarantineCorruptSnapshotFile(this.path(), this.directory(), 'library-mismatch');
+          } catch (_) {
+            throw new MangaSwitchRecoveryError('漫画换源原请求隔离失败，原文件已保留');
+          }
+        } else {
+          await this.save(matched);
+        }
+        return matched;
+      }
+    }
     return records;
   }
 

@@ -15,7 +15,8 @@ import type {
   RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
 import { classifyReaderSource } from '../../../common/ReaderSourceCategory';
-import { DownloadCore, downloadKey, type DownloadControl } from './DownloadCore';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { DownloadCore, downloadChapterKey, downloadKey, type DownloadChapterIdentity, type DownloadControl } from './DownloadCore';
 
 export type SharedDownloadAction = ReadingDownloadAction;
 export type SharedDownloadExpectedChapter = ReadingDownloadExpectedChapter;
@@ -72,7 +73,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private readonly work: Map<string, Work> = new Map();
   private readonly listeners: Set<(state: SharedDownloadCoordinatorSnapshot) => void> = new Set();
   private readonly mutations: Map<string, Promise<void>> = new Map();
+  private readonly recoveringChapters: Map<string, DownloadChapterIdentity> = new Map();
   private restoreWork?: Promise<void>;
+  private restoreEpoch: number = 0;
   private active: number = 0;
   private revision: number = 0;
   private closed: boolean = false;
@@ -95,6 +98,24 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
         if (params === undefined) return Promise.reject(new Error('下载请求缺少身份'));
         return this.core.requestExact(method, params, options);
       });
+    registerLibraryActivationCacheReset((): void => {
+      this.resetLibraryScopedState();
+    });
+  }
+
+  private resetLibraryScopedState(): void {
+    this.core.resetLibraryCache();
+    this.recoveringChapters.clear();
+    for (const item of this.work.values()) {
+      item.stopped = true;
+      item.remaining.length = 0;
+    }
+    this.work.clear();
+    this.restoreEpoch += 1;
+    this.restoreWork = undefined;
+    this.restoring = false;
+    this.error = '';
+    this.publish();
   }
 
   books(): ShelfBook[] { return Array.from(this.work.values()).map(item => item.job.book); }
@@ -119,28 +140,34 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   async reconcileReceipts(): Promise<void> {
-    const current = (): boolean => this.current();
+    const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
     const candidates = new Map((await this.shelf(current)).concat(this.books())
       .map(book => [downloadKey(book.sourceId, book.bookId), book]));
+    if (!current()) return;
     this.error = '';
     const books = Array.from(candidates.values());
     for (let offset = 0; offset < books.length && current(); offset += 4) {
       await Promise.all(books.slice(offset, offset + 4).map(book => this.restoreBook(book, current)));
     }
-    this.publish();
+    if (current()) this.publish();
   }
 
   restore(): Promise<void> {
     if (this.restoreWork !== undefined) return this.restoreWork;
+    const epoch = this.restoreEpoch;
     this.restoring = true;
     this.restoreWork = this.reconcileReceipts().then((): void => {
+      if (epoch !== this.restoreEpoch) return;
       this.restoring = false;
       this.publish();
     }, (error): never => {
-      this.restoreWork = undefined;
-      this.restoring = false;
-      this.error = '下载状态暂时无法恢复，请刷新';
-      this.publish();
+      if (epoch === this.restoreEpoch) {
+        this.restoreWork = undefined;
+        this.restoring = false;
+        this.error = '下载状态暂时无法恢复，请刷新';
+        this.publish();
+      }
       throw error;
     });
     return this.restoreWork;
@@ -159,6 +186,61 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     }
   }
 
+  /**
+   * Inspects in-memory job retention plus active recovery and unsettled Core
+   * prefetch receipts without awaiting `restore()`. Core's `download_storage`
+   * inventory independently queries SQLite `list_chapter_downloads` to protect
+   * already-persisted Completed/Pending/InProgress/Paused chapters even before
+   * `restore()` finishes.
+   */
+  async captureProtectionFacts(): Promise<{
+    retainedChapters: DownloadChapterIdentity[];
+    protectedChapters: DownloadChapterIdentity[];
+  }> {
+    const retainedMap = new Map<string, DownloadChapterIdentity>();
+    const protectedMap = new Map<string, DownloadChapterIdentity>();
+    const addChapter = (target: Map<string, DownloadChapterIdentity>, chapter: DownloadChapterIdentity): void => {
+      const key = downloadChapterKey(chapter);
+      if (!target.has(key)) target.set(key, chapter);
+    };
+    for (const job of this.jobs()) {
+      if (job.book.contentKind !== 'manga') {
+        for (const chapterIndex of job.retainedIndexes) {
+          addChapter(retainedMap, { sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
+        }
+      }
+      if (job.status === 'queued' || job.status === 'downloading') {
+        for (const chapterIndex of job.requestedIndexes) {
+          addChapter(protectedMap, { sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
+        }
+      }
+    }
+    for (const chapter of this.recoveringChapters.values()) {
+      addChapter(protectedMap, chapter);
+    }
+    const current = (): boolean => this.current();
+    if (current()) {
+      const candidates = new Map((await this.shelf(current)).concat(this.books())
+        .map(book => [downloadKey(book.sourceId, book.bookId), book]));
+      const books = Array.from(candidates.values()).filter(book =>
+        book.sourceId !== 'local' && book.contentKind !== 'manga' && book.contentKind !== 'audio');
+      for (let offset = 0; offset < books.length && current(); offset += 4) {
+        const batch = await Promise.all(
+          books.slice(offset, offset + 4).map(book => this.core.pendingTextPrefetchChapters(book, current)),
+        );
+        for (const chapters of batch) {
+          for (const chapter of chapters) {
+            addChapter(protectedMap, chapter);
+          }
+        }
+      }
+    }
+    return {
+      retainedChapters: Array.from(retainedMap.values()),
+      protectedChapters: Array.from(protectedMap.values()),
+    };
+  }
+
   private async recover(book: ShelfBook, current: () => boolean): Promise<void> {
     await this.core.recoverTextPrefetch(book, async (data): Promise<void> => {
       this.assertCurrent();
@@ -166,13 +248,20 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       if (!Array.isArray(range) || range.length !== 2 || typeof range[0] !== 'number' || range[1] !== range[0] + 1)
         throw new Error('下载回执缺少原章节');
       const index = range[0];
-      const session = await this.resolve(book, true);
-      // A prior failure reply may have reached Core before the process stopped.
-      // Use its code to submit the original lease token and require Core to
-      // confirm the disposition. The mutable queue row supplies no completion.
-      const status = await this.core.status(book, current);
-      const previous = status.chapters.find(chapter => chapter.index === index && chapter.state === 'failed');
-      await this.offline.recoverSelectedChapter(session, data, index, current, previous?.lastError);
+      const chapter: DownloadChapterIdentity = { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: index };
+      const recoveryKey = downloadChapterKey(chapter);
+      this.recoveringChapters.set(recoveryKey, chapter);
+      try {
+        const session = await this.resolve(book, true);
+        // A prior failure reply may have reached Core before the process stopped.
+        // Use its code to submit the original lease token and require Core to
+        // confirm the disposition. The mutable queue row supplies no completion.
+        const status = await this.core.status(book, current);
+        const previous = status.chapters.find(chapter => chapter.index === index && chapter.state === 'failed');
+        await this.offline.recoverSelectedChapter(session, data, index, current, previous?.lastError);
+      } finally {
+        this.recoveringChapters.delete(recoveryKey);
+      }
     });
   }
 
@@ -332,26 +421,53 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
           if (action !== 'delete') this.publish(item);
         }
         if (action === 'delete') {
+          const cleared: number[] = [];
           try {
             const current = (): boolean => this.current();
             if (session.contentKind === 'manga') {
               const result = await this.manga.deleteSelectedDownloads(session,
                 target.chapterIndexes === undefined ? undefined : selected, target.expectedChapters, current);
               if (result.protectedVersions > 0) throw new SharedDownloadAdmissionError('受保护的漫画下载已保留');
+              if (item !== undefined) {
+                item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
+                selected.forEach(index => item.completed.delete(index));
+                item.job.completedChapters = item.completed.size;
+              }
             } else {
-              if (target.chapterIndexes === undefined) await this.offline.clearBook(session, current);
-              else for (const index of selected) await this.offline.clearChapter(session, index, current);
-              await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId,
-                target.chapterIndexes === undefined ? undefined : selected);
+              if (target.chapterIndexes === undefined) {
+                await this.offline.clearBook(session, current);
+                await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, undefined);
+                if (item !== undefined) {
+                  item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
+                  selected.forEach(index => item.completed.delete(index));
+                  item.job.completedChapters = item.completed.size;
+                }
+              } else {
+                for (const index of selected) {
+                  await this.offline.clearChapter(session, index, current);
+                  cleared.push(index);
+                  if (item !== undefined) {
+                    item.job.retainedIndexes = item.job.retainedIndexes.filter(retained => retained !== index);
+                    item.completed.delete(index);
+                    item.job.completedChapters = item.completed.size;
+                  }
+                }
+                if (cleared.length > 0) {
+                  const prefix = cleared.splice(0);
+                  await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, prefix);
+                }
+              }
             }
           } catch (error) {
+            if (session.contentKind !== 'manga' && target.chapterIndexes !== undefined && cleared.length > 0) {
+              await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, cleared).catch((): void => {
+                /* Best-effort legacy protection release for already-deleted chapter prefix. */
+              });
+            }
             if (item !== undefined) this.publish(item);
             throw error;
           }
           if (item !== undefined) {
-            item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
-            selected.forEach(index => item.completed.delete(index));
-            item.job.completedChapters = item.completed.size;
             if (target.chapterIndexes === undefined ||
               (item.remaining.length === 0 && item.job.pausedIndexes.length === 0 &&
                 item.job.retainedIndexes.length === 0 && item.job.completedChapters === 0)) {
@@ -492,9 +608,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const source = data['sources'][0] as Record<string, unknown>;
     const rules = source['bookSource'] as Record<string, unknown> | undefined;
     const kind = rules?.['bookSourceType'];
-    if (source['sourceId'] !== sourceId || (typeof kind !== 'string' && typeof kind !== 'number'))
+    const normalizedKind = kind === undefined || kind === null ? 0 : kind;
+    if (source['sourceId'] !== sourceId || (typeof normalizedKind !== 'string' && typeof normalizedKind !== 'number'))
       throw new SharedDownloadAdmissionError('下载内容类型需要重新确认');
-    const category = classifyReaderSource({ sourceId, bookSourceType: kind,
+    const category = classifyReaderSource({ sourceId, bookSourceType: normalizedKind,
       name: typeof source['name'] === 'string' ? source['name'] : undefined,
       baseUrl: typeof source['baseUrl'] === 'string' ? source['baseUrl'] : undefined,
       group: typeof rules?.['bookSourceGroup'] === 'string' ? rules['bookSourceGroup'] as string : undefined });

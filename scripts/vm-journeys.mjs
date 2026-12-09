@@ -4,10 +4,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { applyVmJourneyProfile, journeys } from './lib/vm-journey-cases.mjs';
+import { applyVmJourneyProfile, journeySupportedDimensions, journeys } from './lib/vm-journey-cases.mjs';
 import { auditDumpLayout } from './lib/layout-size-budget-audit.mjs';
 import { renderVisualReview } from './lib/vm-visual-review.mjs';
-import { layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions, records, shareReports,
+import { filterProfilesForJourney, layoutReports, layoutReceiptProblem, matchesVmEnvironment, matchingTransitions, records, shareReports,
   supportedVmDimensions, transitionReceiptProblem, transitionReports, transitionWatermark, verticalSwipeLane,
   ttsAuditionReports, vmJourneyMatrix } from './lib/vm-journey-evidence.mjs';
 import { openProbe } from '../tools/ui-contract/collectors/harmonyos/transport.mjs';
@@ -262,11 +262,16 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           density,
           fontScale: observed.environment?.fontScale ?? 1,
         });
-        if (sizeAudit.status !== 'UNSUPPORTED') {
-          step.sizeAudit = sizeAudit;
-          if (sizeAudit.status === 'FAIL') {
-            sizeProblem = `尺寸预算违规: ${sizeAudit.violations.map(v => `${v.label}(${v.actual})`).join('; ')}`;
+        step.sizeAudit = sizeAudit;
+        if (sizeAudit.status === 'UNSUPPORTED') {
+          receipt.unverifiedSizeAudits ??= [];
+          const screen = sizeAudit.screen ?? null;
+          if (!receipt.unverifiedSizeAudits.some(entry => entry.step === description && entry.screen === screen)) {
+            receipt.unverifiedSizeAudits.push({ step: description, screen });
           }
+        }
+        if (sizeAudit.status === 'FAIL') {
+          sizeProblem = `尺寸预算违规: ${sizeAudit.violations.map(v => `${v.label}(${v.actual})`).join('; ')}`;
         }
         lastStep = step;
         const problems = [layoutReceiptProblem(observed, outcome), sizeProblem].filter(Boolean);
@@ -485,6 +490,12 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
     await launchFreshFixture(true);
     canCapture = true;
     await run(ui);
+    if (profile.dimensions.readingMode && receipt.readingMode !== profile.dimensions.readingMode) {
+      throw new Error(`Expected observed readingMode=${profile.dimensions.readingMode}, got ${receipt.readingMode ?? 'undefined'}`);
+    }
+    if (profile.inapplicableDimensions?.length) {
+      receipt.inapplicableDimensions = profile.inapplicableDimensions;
+    }
     assertInstalled(await probe.command({ op: 'uiContractInstalledIdentity' }), candidate);
     receipt.status = receipt.blockers?.length ? 'BLOCKED' : 'PASS';
   } catch (error) {
@@ -525,8 +536,11 @@ async function main() {
   const requested = values.all ? Object.keys(journeys) : [...new Set(values.journey)];
   demand(requested.every(id => Object.hasOwn(journeys, id)), 'Unknown journey id');
   const profiles = vmJourneyMatrix(values);
+  const journeyPlans = Object.fromEntries(
+    requested.map(id => [id, filterProfilesForJourney(profiles, journeySupportedDimensions[id])]),
+  );
   if (values['dry-run']) {
-    console.log(JSON.stringify({ status: 'NOT_RUN', journeys: requested, profiles, dimensions: supportedVmDimensions }));
+    console.log(JSON.stringify({ status: 'NOT_RUN', journeys: requested, profiles, journeyPlans, dimensions: supportedVmDimensions }));
     return;
   }
   for (const key of ['manifest', 'deployment', 'hdc', 'output-dir']) demand(isAbsolute(values[key] ?? ''), `--${key} must be absolute`);
@@ -545,8 +559,12 @@ async function main() {
   const results = [];
   const visualReceipts = [];
   let transportFailed = false;
-  for (const profile of profiles) {
-    for (const id of requested) {
+  for (const id of requested) {
+    const plan = journeyPlans[id];
+    for (const baseProfile of plan.profiles) {
+      const profile = plan.inapplicableDimensions.length > 0
+        ? { ...baseProfile, inapplicableDimensions: plan.inapplicableDimensions }
+        : baseProfile;
       const relativeDirectory = profile.id === 'observed-default' ? id : `${profile.id}/${id}`;
       if (transportFailed) {
         const skipped = { journey: id, profile, relativeDirectory, status: 'NOT_RUN' };
@@ -559,9 +577,14 @@ async function main() {
       const receipt = await runJourney(id, journeys[id], candidate, values, directory, profile, relativeDirectory);
       visualReceipts.push(receipt);
       results.push({ journey: id, profile, relativeDirectory, status: receipt.status, seconds: receipt.seconds,
-        environment: receipt.environment, readingMode: receipt.readingMode, blockers: receipt.blockers,
+        environment: receipt.environment, readingMode: receipt.readingMode,
+        inapplicableDimensions: receipt.inapplicableDimensions,
+        unverifiedSizeAudits: receipt.unverifiedSizeAudits ?? [], blockers: receipt.blockers,
         externalCoverage: receipt.externalCoverage, failure: receipt.failure });
-      console.log(`${relativeDirectory} ${receipt.status} ${receipt.seconds}s${receipt.failure ? ` ${receipt.failure.step}` : ''}`);
+      const unsupportedNote = receipt.unverifiedSizeAudits?.length
+        ? ` sizeAuditsUnsupported=${receipt.unverifiedSizeAudits.length}`
+        : '';
+      console.log(`${relativeDirectory} ${receipt.status} ${receipt.seconds}s${unsupportedNote}${receipt.failure ? ` ${receipt.failure.step}` : ''}`);
       // If package, target, or fixture ownership is lost, no later case can dispatch input.
       transportFailed = receipt.failure?.step === 'fixture setup' || !receipt.probe.clean;
     }

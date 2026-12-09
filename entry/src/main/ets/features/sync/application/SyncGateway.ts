@@ -1,11 +1,12 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { SyncWriteObservation } from './SyncOperationProjection';
+import { safeDecodePathname, SyncWriteObservation } from './SyncOperationProjection';
 import { SyncHostConfigurationGateway, type SyncHostConfiguration } from './SyncHostConfiguration';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import type { JsonObject } from '@reader/core-harmony';
 import util from '@ohos.util';
 import url from '@ohos.url';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { buildResponse } from '../../../platform/network/HttpExecuteCodec';
 import { HttpExecuteHost } from '../../../platform/network/HttpExecuteHost';
 import { LocalRecoveryGateway } from '../../bookshelf/application/LocalRecoveryGateway';
@@ -81,6 +82,7 @@ export class SyncGateway {
   readonly library: SyncLibraryBackupCoordinator;
   private pendingRestoreTransactionId: string = '';
   private pendingRestoreConfig: StoredWebDavState | undefined = undefined;
+  private disposePendingRestoreReset: (() => void) | undefined = undefined;
   private static readonly restoreRecoveries: WeakMap<ReaderRuntimeOwner, Promise<boolean>> = new WeakMap();
 
   constructor(
@@ -446,6 +448,9 @@ export class SyncGateway {
         path: completed.remotePath,
       };
     } catch (error) {
+      if (error instanceof WebDavPutUndispatchedError) {
+        return { ok: false, error: syncFailureMessage(error) };
+      }
       // This qualification comes from the real HTTP dispatch counter, not
       // the kind/message of the error. Never discard a maybe-sent publisher.
       const undispatched = actual.write.dispatchedCount === 0;
@@ -502,8 +507,11 @@ export class SyncGateway {
       const current = await this.credentials.loadSerializedState(); this.assertAdmission(admitted);
       if (current.config === null || journal.configSaveOperationId !== undefined && current.saveOperationId !== journal.configSaveOperationId) throw new Error('原备份凭据已变化，不能核对远端');
       const configured = url.URL.parseURL(current.config.url), target = url.URL.parseURL(request['url'] as string);
+      const configuredPath = safeDecodePathname(configured.pathname);
+      const targetPath = safeDecodePathname(target.pathname);
       if (target.protocol !== 'https:' || target.origin !== configured.origin ||
-        !target.pathname.startsWith(configured.pathname.replace(/\/$/, '') + '/')) throw new Error('备份核对地址不属于原安全配置');
+        configuredPath === undefined || targetPath === undefined ||
+        !targetPath.startsWith(configuredPath.replace(/\/$/, '') + '/')) throw new Error('备份核对地址不属于原安全配置');
       const headers = request['headers'] === undefined ? {} : requireSyncJsonObject(request['headers'], '备份核对请求头');
       const authorization = buildWebDavAuthorization(current.config); if (authorization !== undefined) headers['Authorization'] = authorization;
       const response = await this.executeWebDavJson(current.config, request, headers, admitted);
@@ -557,6 +565,7 @@ export class SyncGateway {
         const conflict = decodeWebDavConflict(outcome);
         this.pendingRestoreTransactionId = outcome.transactionId;
         this.pendingRestoreConfig = configState;
+        this.ensurePendingRestoreResetRegistration();
         return { ok: false, conflict, path: conflict.remotePath };
       }
       if (outcome.status !== 'completed' || outcome.phase !== 'restoreCompleted') {
@@ -628,7 +637,16 @@ export class SyncGateway {
       left.password === right.password && left.backupPassword === right.backupPassword;
   }
 
+  private ensurePendingRestoreResetRegistration(): void {
+    if (this.disposePendingRestoreReset !== undefined) return;
+    this.disposePendingRestoreReset = registerLibraryActivationCacheReset((): void => {
+      this.clearPendingRestore();
+    }, this.runtimeOwner);
+  }
+
   private clearPendingRestore(): void {
+    this.disposePendingRestoreReset?.();
+    this.disposePendingRestoreReset = undefined;
     this.pendingRestoreTransactionId = '';
     this.pendingRestoreConfig = undefined;
   }
@@ -663,6 +681,14 @@ export class SyncGateway {
   ): Promise<JsonObject> {
     const outgoing: JsonObject = {};
     for (const key of Object.keys(request)) outgoing[key] = request[key];
+    if (typeof outgoing['method'] === 'string' &&
+      ['MKCOL', 'PROPFIND'].includes((outgoing['method'] as string).toUpperCase()) &&
+      typeof outgoing['url'] === 'string') {
+      const targetUrl = outgoing['url'] as string;
+      if (targetUrl.length > 0 && !targetUrl.endsWith('/') && !targetUrl.includes('?') && !targetUrl.includes('#')) {
+        outgoing['url'] = `${targetUrl}/`;
+      }
+    }
     outgoing['headers'] = headers;
     const resp = await HttpExecuteHost.instance.executeWebDav(
       config.url,
@@ -746,9 +772,25 @@ export class SyncGateway {
           const response = await this.executeWebDavJson(activeConfig, request, headers, admitted);
           this.assertAdmission(admitted);
           if (response['status'] === 401 || response['status'] === 403) throw new Error(WEBDAV_AUTH_FAILED);
+          const responseStatus = typeof response['status'] === 'number' ? response['status'] as number : 0;
+          if (typeof method === 'string' && method.toUpperCase() === 'MKCOL' &&
+            ![200, 201, 204, 405].includes(responseStatus)) {
+            throw new Error(`WebDAV 目录创建失败 (HTTP ${String(response['status'])})`);
+          }
           if (publication !== undefined) {
             const checked = await this.queryBackupReceipt(publication, true, admitted);
-            if (!checked.receipt.uploadQualified || !checked.receipt.durable) throw new Error(WEBDAV_READBACK_FAILED);
+            if (!checked.receipt.uploadQualified || !checked.receipt.durable) {
+              if (responseStatus >= 400 && checked.response?.['status'] === 404 && !checked.receipt.uploadQualified) {
+                const aborted = await this.abortBestEffort(current.transactionId, true);
+                if (aborted) {
+                  await this.credentials.clearBackupJournal(current.transactionId);
+                  observation?.write.rejectedBeforeExecution();
+                  throw new WebDavPutUndispatchedError(`WebDAV 上传失败 (HTTP ${responseStatus})`);
+                }
+                throw new Error(`WebDAV 上传失败 (HTTP ${responseStatus})`);
+              }
+              throw new Error(WEBDAV_READBACK_FAILED);
+            }
           }
           if (mutable && observation !== undefined && typeof response['status'] === 'number' &&
             (response['status'] as number) >= 200 && (response['status'] as number) < 300) observation.remoteConfirmedCount += 1;
@@ -884,20 +926,31 @@ export class SyncGateway {
     } catch (_) {
       return false;
     }
+    const decodedCollectionPath = safeDecodePathname(collection.pathname);
+    const decodedTargetPath = safeDecodePathname(target.pathname);
     if (target.protocol !== collection.protocol || target.host !== collection.host ||
-      !target.pathname.startsWith(collection.pathname) || target.search.length > 0 || target.hash.length > 0) {
+      decodedCollectionPath === undefined || decodedTargetPath === undefined ||
+      !decodedTargetPath.startsWith(decodedCollectionPath) || target.search.length > 0 || target.hash.length > 0) {
       return false;
     }
-    const fileName = target.pathname.slice(collection.pathname.length);
+    const fileName = decodedTargetPath.slice(decodedCollectionPath.length);
     if (!/^reader-storage-[A-Za-z0-9._-]+\.reader-backup\.json$/.test(fileName)) return false;
     if (transaction.backupId !== undefined && fileName === `${transaction.backupId}.reader-backup.json`) return false;
     if (transaction.remotePath !== undefined) {
       try {
-        if (url.URL.parseURL(transaction.remotePath, collection.toString()).pathname === target.pathname) return false;
+        const decodedRemotePath = safeDecodePathname(url.URL.parseURL(transaction.remotePath, collection.toString()).pathname);
+        if (decodedRemotePath === undefined || decodedRemotePath === decodedTargetPath) return false;
       } catch (_) {
         return false;
       }
     }
     return true;
+  }
+}
+
+class WebDavPutUndispatchedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WebDavPutUndispatchedError';
   }
 }

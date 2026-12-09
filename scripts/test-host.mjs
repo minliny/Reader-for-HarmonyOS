@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { journeys } from './lib/vm-journey-cases.mjs';
 
@@ -47,8 +47,60 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/source-switch/filter-geometry.test.ts',
 ]);
 
+export const CORE_CLI_HOST_TESTS = new Set([
+  'tests/bookshelf/local-import-reconcile.test.ts',
+  'tests/bookshelf/local-stage-recovery.test.ts',
+  'tests/bookshelf/original-recovery.test.ts',
+  'tests/delivery/real-core-cli-session.test.ts',
+  'tests/detail-reading/bookmark-library-switch-recovery.test.ts',
+  'tests/detail-reading/directory-rules-protocol.test.ts',
+  'tests/detail-reading/reading-record-gateway-recovery.test.ts',
+  'tests/detail-reading/stage2a-durability-regressions.test.ts',
+  'tests/downloads/download-cleanup-operation-recovery.test.ts',
+  'tests/settings-sync-rss/rules-management.test.ts',
+]);
+
+export const CORE_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
+  'scripts/lib/foundation-contracts-har.test.mjs',
+  'scripts/lib/hap-delivery-evidence.test.mjs',
+  'scripts/lib/hap-deploy-optimizations.test.mjs',
+  'scripts/lib/hap-native-preparation.test.mjs',
+  'scripts/lib/hap-sandbox-copy.test.mjs',
+  'scripts/lib/hap-storage-admission.test.mjs',
+  'scripts/lib/regular-input-snapshot.test.mjs',
+  'scripts/lib/storage-device-evidence.test.mjs',
+]);
+
+export const SDK_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
+  'scripts/lib/check-message-entrypoints.test.mjs',
+]);
+
 export function isStaticHostTest(file) {
   return STATIC_HOST_TESTS.has(file);
+}
+
+export function isCoreCliHostTest(file) {
+  return CORE_CLI_HOST_TESTS.has(file);
+}
+
+export function isCoreDependentScriptsLibTest(file) {
+  return CORE_DEPENDENT_SCRIPTS_LIB_TESTS.has(file);
+}
+
+export function isSdkDependentScriptsLibTest(file) {
+  return SDK_DEPENDENT_SCRIPTS_LIB_TESTS.has(file);
+}
+
+export function listScriptsLibTests(tier = 'all', { skipSdkGates = false } = {}) {
+  const libDir = new URL('../scripts/lib/', import.meta.url);
+  let all = readdirSync(libDir)
+    .filter(name => name.endsWith('.test.mjs'))
+    .sort()
+    .map(name => `scripts/lib/${name}`);
+  if (skipSdkGates) all = all.filter(file => !isSdkDependentScriptsLibTest(file));
+  if (tier === 't0') return all.filter(file => !isCoreDependentScriptsLibTest(file));
+  if (tier === 't1') return all.filter(file => isCoreDependentScriptsLibTest(file));
+  return all;
 }
 
 // These features share production seams. Paths outside known features need
@@ -59,7 +111,7 @@ const featureDomains = new Map([
     vmJourneys: ['J1', 'J2', 'J3', 'J14'],
   }],
   ['discover', { hostDomains: ['search', 'bookshelf'], vmJourneys: ['J7', 'J8'] }],
-  ['downloads', { hostDomains: ['downloads', 'manga', 'navigation-geometry'], vmJourneys: ['J5'] }],
+  ['downloads', { hostDomains: ['detail-reading', 'downloads', 'manga', 'navigation-geometry'], vmJourneys: ['J5'] }],
   ['manga', {
     hostDomains: ['manga', 'detail-reading', 'source-switch', 'downloads', 'navigation-geometry'],
     vmJourneys: ['J6'],
@@ -74,7 +126,7 @@ const featureDomains = new Map([
   }],
   ['settings', { hostDomains: ['settings-sync-rss', 'navigation-geometry'], vmJourneys: ['J7', 'J8', 'J11', 'J12', 'J14'] }],
   ['source', {
-    hostDomains: ['bookshelf', 'contracts', 'search', 'source-management', 'source-switch'],
+    hostDomains: ['bookshelf', 'contracts', 'detail-reading', 'search', 'source-management', 'source-switch'],
     vmJourneys: ['J2', 'J6', 'J7', 'J12', 'J13'],
   }],
   ['sync', { hostDomains: ['settings-sync-rss'], vmJourneys: ['J7', 'J8', 'J14'] }],
@@ -139,13 +191,18 @@ export function suggestedVmJourneys(paths) {
   return Object.keys(journeys).filter(journey => selected.has(journey));
 }
 
-const usage = 'Usage: node scripts/test-host.mjs (--all | --static | --behavioral | --domain <name> | --changed-from <baseRef> [--committed]) [--static | --behavioral]';
+const usage = 'Usage: node scripts/test-host.mjs (--all | --static | --behavioral | --scripts-lib | --domain <name> | --changed-from <baseRef> [--committed]) [--static | --behavioral] [--tier <all|t0|t1>] [--skip-sdk-gates] [--no-scripts-lib] [--require-non-empty] [--report-json <path>]';
 
 function parseHostTestArgs(args) {
   let layerMode = 'all';
+  let tier;
   let selector;
   let value;
   let committed = false;
+  let skipSdkGates = false;
+  let noScriptsLib = false;
+  let requireNonEmpty = false;
+  let reportJson;
 
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
@@ -161,9 +218,24 @@ function parseHostTestArgs(args) {
       layerMode = nextLayer;
       continue;
     }
+    if (arg === '--tier') {
+      if (tier !== undefined) throw new Error(`Duplicate --tier\n${usage}`);
+      if (i + 1 >= args.length) throw new Error(usage);
+      const nextTier = args[++i];
+      if (!['all', 't0', 't1'].includes(nextTier)) {
+        throw new Error(`Invalid --tier ${nextTier}\n${usage}`);
+      }
+      tier = nextTier;
+      continue;
+    }
     if (arg === '--all') {
       if (selector) throw new Error(usage);
       selector = 'all';
+      continue;
+    }
+    if (arg === '--scripts-lib') {
+      if (selector) throw new Error(usage);
+      selector = 'scripts-lib';
       continue;
     }
     if (arg === '--domain') {
@@ -182,15 +254,53 @@ function parseHostTestArgs(args) {
       committed = true;
       continue;
     }
+    if (arg === '--skip-sdk-gates') {
+      skipSdkGates = true;
+      continue;
+    }
+    if (arg === '--no-scripts-lib') {
+      noScriptsLib = true;
+      continue;
+    }
+    if (arg === '--require-non-empty') {
+      requireNonEmpty = true;
+      continue;
+    }
+    if (arg === '--report-json') {
+      if (reportJson !== undefined || i + 1 >= args.length) throw new Error(usage);
+      reportJson = args[++i];
+      continue;
+    }
     throw new Error(`${usage}\nDomains: ${[...testsByDomain.keys()].join(', ')}`);
   }
 
+  tier ??= 'all';
   if (committed && selector !== 'changed-from') throw new Error(usage);
+  if (selector === 'scripts-lib' && layerMode !== 'all') {
+    throw new Error(`--scripts-lib cannot be combined with --static or --behavioral\n${usage}`);
+  }
   if (!selector) {
-    if (layerMode === 'all') throw new Error(`${usage}\nDomains: ${[...testsByDomain.keys()].join(', ')}`);
+    if (layerMode === 'all' && tier === 'all') throw new Error(`${usage}\nDomains: ${[...testsByDomain.keys()].join(', ')}`);
     selector = 'all';
   }
-  return { help: false, layerMode, selector, value, committed };
+  return { help: false, layerMode, tier, selector, value, committed, skipSdkGates, noScriptsLib, requireNonEmpty, reportJson };
+}
+
+function writeTestReport(reportPath, payload) {
+  if (!reportPath) return;
+  const resolved = resolve(process.cwd(), reportPath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  writeFileSync(resolved, JSON.stringify(payload, null, 2) + '\n');
+}
+
+function runNodeTestFiles(nodeArgs, testEnv) {
+  const result = spawnSync(process.execPath, nodeArgs, {
+    cwd: root,
+    stdio: 'inherit',
+    env: testEnv,
+  });
+  if (result.error) throw result.error;
+  return result.status ?? 1;
 }
 
 function main(args) {
@@ -200,39 +310,155 @@ function main(args) {
     return;
   }
   if (testsByDomain.size === 0) throw new Error('No Host tests found');
+  const compileCacheDir = process.env.NODE_COMPILE_CACHE || join(tmpdir(), 'reader-harmony-node-compile-cache');
+  const testEnv = { ...process.env, NODE_COMPILE_CACHE: compileCacheDir };
+
+  if (parsed.selector === 'scripts-lib') {
+    const libFiles = listScriptsLibTests(parsed.tier, { skipSdkGates: parsed.skipSdkGates });
+    const skippedSdkScriptsLibFiles = parsed.skipSdkGates
+      ? listScriptsLibTests(parsed.tier).filter(file => isSdkDependentScriptsLibTest(file))
+      : [];
+    if (skippedSdkScriptsLibFiles.length > 0) {
+      console.log(`Host SDK-dependent scripts/lib tests NOT_RUN (--skip-sdk-gates): ${skippedSdkScriptsLibFiles.join(', ')}`);
+    }
+    if (libFiles.length === 0) {
+      console.log(`Host scripts/lib tests NOT_RUN (tier: ${parsed.tier}, no matching test files)`);
+      writeTestReport(parsed.reportJson, {
+        tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
+        selectedDomains: [], selectedFiles: [], executedFiles: [],
+        scriptsLibFiles: [], executedScriptsLibFiles: [], skippedSdkScriptsLibFiles,
+        status: parsed.requireNonEmpty ? 'FAIL_EMPTY' : 'NOT_RUN',
+      });
+      process.exitCode = parsed.requireNonEmpty ? 1 : 0;
+      return;
+    }
+    console.log(`Host scripts/lib tests (tier: ${parsed.tier}): ${libFiles.length} files`);
+    const status = runNodeTestFiles(['--test', ...libFiles], testEnv);
+    writeTestReport(parsed.reportJson, {
+      tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
+      selectedDomains: [], selectedFiles: [], executedFiles: [],
+      scriptsLibFiles: libFiles, executedScriptsLibFiles: libFiles, skippedSdkScriptsLibFiles,
+      status: status === 0 ? 'PASS' : 'FAIL',
+    });
+    process.exitCode = status;
+    return;
+  }
+
   let domains;
+  let changedPaths = [];
   if (parsed.selector === 'all') domains = [...testsByDomain.keys()];
   else if (parsed.selector === 'domain' && parsed.value && testsByDomain.has(parsed.value)) domains = [parsed.value];
   else if (parsed.selector === 'changed-from' && parsed.value) {
-    const paths = parsed.committed ? committedHostChanges(parsed.value).paths : workingHostChanges(parsed.value);
-    domains = affectedHostDomains(paths);
+    changedPaths = parsed.committed ? committedHostChanges(parsed.value).paths : workingHostChanges(parsed.value);
+    domains = affectedHostDomains(changedPaths);
   }
   else throw new Error(`${usage}\nDomains: ${[...testsByDomain.keys()].join(', ')}`);
 
   const candidateFiles = domains.flatMap(domain => testsByDomain.get(domain) ?? []);
-  const files = parsed.layerMode === 'static'
+  const layerFiltered = parsed.layerMode === 'static'
     ? candidateFiles.filter(file => isStaticHostTest(file))
     : parsed.layerMode === 'behavioral'
       ? candidateFiles.filter(file => !isStaticHostTest(file))
       : candidateFiles;
+  const files = parsed.tier === 't0'
+    ? layerFiltered.filter(file => !isCoreCliHostTest(file))
+    : parsed.tier === 't1'
+      ? layerFiltered.filter(file => isCoreCliHostTest(file))
+      : layerFiltered;
   const staticCount = files.filter(file => isStaticHostTest(file)).length;
   const behavioralCount = files.length - staticCount;
-
-  if (files.length === 0) {
-    console.log(`Host tests NOT_RUN (mode: ${parsed.layerMode}, no matching test files)`);
-  } else {
-    console.log(`Host domains: ${domains.join(', ')}`);
-    console.log(`Host test layer: ${parsed.layerMode} (static: ${staticCount} files, behavioral: ${behavioralCount} files)`);
-    const compileCacheDir = process.env.NODE_COMPILE_CACHE || join(tmpdir(), 'reader-harmony-node-compile-cache');
-    const result = spawnSync(process.execPath, ['--import', './scripts/lib/register-reader-ts-module-loader.mjs',
-      '--test', ...files], {
-      cwd: root,
-      stdio: 'inherit',
-      env: { ...process.env, NODE_COMPILE_CACHE: compileCacheDir },
-    });
-    if (result.error) throw result.error;
-    process.exitCode = result.status ?? 1;
+  const changedToolingPaths = changedPaths.some(path =>
+    !isHostDocument(path) && (path.startsWith('scripts/') || path.startsWith('tools/')));
+  const includeScriptsLib =
+    !parsed.noScriptsLib &&
+    parsed.layerMode !== 'static' &&
+    (parsed.selector === 'all' ||
+      (parsed.selector === 'domain' && parsed.value === 'delivery') ||
+      (parsed.selector === 'changed-from' && changedToolingPaths));
+  const scriptsLibFiles = includeScriptsLib ? listScriptsLibTests(parsed.tier, { skipSdkGates: parsed.skipSdkGates }) : [];
+  const skippedSdkScriptsLibFiles = (includeScriptsLib && parsed.skipSdkGates)
+    ? listScriptsLibTests(parsed.tier).filter(file => isSdkDependentScriptsLibTest(file))
+    : [];
+  if (skippedSdkScriptsLibFiles.length > 0) {
+    console.log(`Host SDK-dependent scripts/lib tests NOT_RUN (--skip-sdk-gates): ${skippedSdkScriptsLibFiles.join(', ')}`);
   }
+
+  if (files.length === 0 && scriptsLibFiles.length === 0) {
+    const emptyIsFailure = parsed.requireNonEmpty;
+    console.log(`Host tests NOT_RUN (mode: ${parsed.layerMode}, tier: ${parsed.tier}, no matching test files)`);
+    writeTestReport(parsed.reportJson, {
+      tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
+      selectedDomains: domains, selectedFiles: [], executedFiles: [],
+      scriptsLibFiles, executedScriptsLibFiles: [], skippedSdkScriptsLibFiles,
+      status: emptyIsFailure ? 'FAIL_EMPTY' : 'NOT_RUN',
+    });
+    process.exitCode = emptyIsFailure ? 1 : 0;
+    return;
+  }
+
+  let executedFiles = [];
+  let executedScriptsLibFiles = [];
+  if (files.length > 0) {
+    console.log(`Host domains: ${domains.join(', ')}`);
+    console.log(`Host test layer: ${parsed.layerMode}, tier: ${parsed.tier} (static: ${staticCount} files, behavioral: ${behavioralCount} files)`);
+    const status = runNodeTestFiles(
+      ['--import', './scripts/lib/register-reader-ts-module-loader.mjs', '--test', ...files],
+      testEnv,
+    );
+    if (status !== 0) {
+      writeTestReport(parsed.reportJson, {
+        tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
+        selectedDomains: domains, selectedFiles: files, executedFiles: files,
+        scriptsLibFiles, executedScriptsLibFiles: [], skippedSdkScriptsLibFiles,
+        status: 'FAIL',
+      });
+      process.exitCode = status;
+      return;
+    }
+    executedFiles = files;
+  }
+  if (scriptsLibFiles.length > 0) {
+    console.log(`Host scripts/lib tests (tier: ${parsed.tier}): ${scriptsLibFiles.length} files`);
+    const libStatus = runNodeTestFiles(['--test', ...scriptsLibFiles], testEnv);
+    if (libStatus !== 0) {
+      writeTestReport(parsed.reportJson, {
+        tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
+        selectedDomains: domains, selectedFiles: files, executedFiles,
+        scriptsLibFiles, executedScriptsLibFiles: scriptsLibFiles, skippedSdkScriptsLibFiles,
+        status: 'FAIL',
+      });
+      process.exitCode = libStatus;
+      return;
+    }
+    executedScriptsLibFiles = scriptsLibFiles;
+  }
+  const changedBuildToolchain = changedPaths.some(path =>
+    !isHostDocument(path) && (
+      path === 'scripts/deveco-build.mjs' ||
+      path === 'scripts/test-toolchain-portability.mjs' ||
+      path.startsWith('tools/')
+    ));
+  if (parsed.selector === 'changed-from' && parsed.layerMode !== 'static' && parsed.tier !== 't0' && changedBuildToolchain) {
+    console.log('Host toolchain portability check: scripts/test-toolchain-portability.mjs');
+    const tcStatus = runNodeTestFiles(['scripts/test-toolchain-portability.mjs'], testEnv);
+    if (tcStatus !== 0) {
+      writeTestReport(parsed.reportJson, {
+        tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
+        selectedDomains: domains, selectedFiles: files, executedFiles,
+        scriptsLibFiles, executedScriptsLibFiles, skippedSdkScriptsLibFiles,
+        status: 'FAIL',
+      });
+      process.exitCode = tcStatus;
+      return;
+    }
+  }
+  writeTestReport(parsed.reportJson, {
+    tier: parsed.tier, layerMode: parsed.layerMode, selector: parsed.selector,
+    selectedDomains: domains, selectedFiles: files, executedFiles,
+    scriptsLibFiles, executedScriptsLibFiles, skippedSdkScriptsLibFiles,
+    status: 'PASS',
+  });
+  process.exitCode = 0;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

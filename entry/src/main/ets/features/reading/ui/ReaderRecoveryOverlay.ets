@@ -126,6 +126,7 @@ export struct ReaderRecoveryOverlay {
         offline: this.bookmarkRecovery.offline, offlineKind: this.bookmarkRecovery.offlineKind,
         offlineReadbackFailed: this.bookmarkRecovery.offlineReadbackFailed, offlineBusy: this.bookmarkRecovery.offlineBusy,
         offlineRecoveryAction: this.bookmarkRecovery.offlineRecoveryAction, canContinueOffline: this.bookmarkRecovery.canContinueOffline,
+        canDiscardOffline: this.bookmarkRecovery.canDiscardOffline,
       }, presentationActive: this.interactionEnabled,
         isPresentationCurrent: (): boolean => this.inputCurrent() && this.offlineCurrent(identity),
         onReconcileOffline: (generation: number, presentation: string): void =>

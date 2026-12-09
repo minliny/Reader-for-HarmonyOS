@@ -2,6 +2,7 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { ShelfBook } from './ReaderCoreGatewayTypes';
 import type { BookRequestOptions } from './BookRequestScheduler';
 import type { ReaderWriteEvidence } from './ReaderWriteEvidence';
+import { registerLibraryActivationCacheReset } from './ReaderLibraryActivationRegistry';
 import { SharedDownloadCoordinator } from '../features/downloads/application/SharedDownloadCoordinator';
 import {
   SharedDownloadStorageGateway,
@@ -32,9 +33,14 @@ export class ReaderRuntimeDownloadsBridge {
   private downloadStorageGateway: SharedDownloadStorageGateway | undefined;
   private downloadReadingProtection: { sourceId: string; bookId: string; chapterIndex?: number } | undefined;
   private downloadProtectionRevision: number = 0;
+  private unregisterActivationReset: (() => void) | undefined;
 
   constructor(ports: ReaderRuntimeDownloadsPorts) {
     this.ports = ports;
+    this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
+      this.downloadReadingProtection = undefined;
+      this.downloadProtectionRevision += 1;
+    });
   }
 
   currentStorageGateway(): SharedDownloadStorageGateway | undefined {
@@ -67,6 +73,8 @@ export class ReaderRuntimeDownloadsBridge {
   }
 
   closeCoordinator(): Promise<void> {
+    this.unregisterActivationReset?.();
+    this.unregisterActivationReset = undefined;
     return this.downloadCoordinator?.close() ?? Promise.resolve();
   }
 
@@ -106,21 +114,7 @@ export class ReaderRuntimeDownloadsBridge {
 
   async readDownloadStorageBindings(): Promise<SharedDownloadStorageBindings> {
     const coordinator = this.getDownloadCoordinator();
-    await coordinator.restore();
-    const retainedChapters: ReadingTextStorageChapter[] = [];
-    const protectedChapters: ReadingTextStorageChapter[] = [];
-    for (const job of coordinator.jobs()) {
-      if (job.book.contentKind !== 'manga') {
-        for (const chapterIndex of job.retainedIndexes) {
-          retainedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
-        }
-      }
-      if (job.status === 'queued' || job.status === 'downloading') {
-        for (const chapterIndex of job.requestedIndexes) {
-          protectedChapters.push({ sourceId: job.sourceId, bookId: job.bookId, chapterIndex });
-        }
-      }
-    }
+    const { retainedChapters, protectedChapters } = await coordinator.captureProtectionFacts();
     const reading = this.downloadReadingProtection;
     if (reading !== undefined) {
       if (reading.chapterIndex !== undefined) {

@@ -121,15 +121,23 @@ void BookTurnHost::Shutdown()
         }
         frameLoopWanted_.store(false, std::memory_order_release);
         if (renderThread_.joinable()) renderThread_.join();
-        if (nativeVsync_ != nullptr) OH_NativeVSync_Destroy(nativeVsync_);
+        if (nativeVsync_ != nullptr) {
+            OH_NativeVSync_Destroy(nativeVsync_);
+            nativeVsync_ = nullptr;
+        }
     });
 }
 
 void BookTurnHost::AttachSurface(void* nativeWindow, uint64_t width, uint64_t height)
 {
+    AttachSurface(std::shared_ptr<void>(nativeWindow, [](void*) {}), width, height);
+}
+
+void BookTurnHost::AttachSurface(std::shared_ptr<void> nativeWindow, uint64_t width, uint64_t height)
+{
     std::lock_guard<std::mutex> lock(mutex_);
     if (stop_) return;
-    pendingWindow_ = nativeWindow;
+    pendingWindow_ = std::move(nativeWindow);
     pendingSurfaceWidth_ = width;
     pendingSurfaceHeight_ = height;
     pendingAttachSerial_ = ++surfaceRequestSerial_;
@@ -461,17 +469,24 @@ void BookTurnHost::OnVsyncFrame(long long timestamp)
     }
 }
 
-void BookTurnHost::RequestFrameIfWanted()
+void BookTurnHost::RequestFrameIfWanted(std::unique_lock<std::mutex>& lock)
 {
     if (stop_ || vsyncFrameRequested_ || !frameLoopWanted_.load(std::memory_order_acquire)) return;
     if (nativeVsync_ == nullptr) nativeVsync_ = OH_NativeVSync_Create("reader-bookturn", 15);
-    if (nativeVsync_ != nullptr) {
-        vsyncFrameRequested_ = OH_NativeVSync_RequestFrame(nativeVsync_, VsyncEntry,
-            reinterpret_cast<void*>(vsyncCallbackId_)) == 0;
+    OH_NativeVSync* vsync = nativeVsync_;
+    const uintptr_t callbackId = vsyncCallbackId_;
+    if (vsync == nullptr) return;
+    vsyncFrameRequested_ = true;
+    lock.unlock();
+    const int status = OH_NativeVSync_RequestFrame(vsync, VsyncEntry,
+        reinterpret_cast<void*>(callbackId));
+    lock.lock();
+    if (status != 0) {
+        vsyncFrameRequested_ = false;
     }
 }
 
-void BookTurnHost::UpdateFrameLoopWanted()
+void BookTurnHost::UpdateFrameLoopWanted(std::unique_lock<std::mutex>& lock)
 {
     const bool was = frameLoopWanted_.load(std::memory_order_acquire);
     const bool wanted = (settlement_ != Settlement::NONE && automaticStart_ != AutomaticStart::WAITING) ||
@@ -486,7 +501,7 @@ void BookTurnHost::UpdateFrameLoopWanted()
     } else if (!wanted && was) {
         EmitFrameDiag();
     }
-    if (wanted) RequestFrameIfWanted();
+    if (wanted) RequestFrameIfWanted(lock);
 }
 
 void BookTurnHost::Run()
@@ -525,7 +540,7 @@ void BookTurnHost::Run()
             // initialized only after SURFACE_LOST has been published.
             const bool preserveAttach = attachRequested_ &&
                 pendingAttachSerial_ > serial;
-            void* replacementWindow = preserveAttach ? pendingWindow_ : nullptr;
+            std::shared_ptr<void> replacementWindow = preserveAttach ? std::move(pendingWindow_) : nullptr;
             const uint64_t replacementWidth = preserveAttach ? pendingSurfaceWidth_ : 0;
             const uint64_t replacementHeight = preserveAttach ? pendingSurfaceHeight_ : 0;
             const uint64_t replacementAttachSerial = preserveAttach ? pendingAttachSerial_ : 0;
@@ -533,7 +548,7 @@ void BookTurnHost::Run()
             detachRequested_ = false;
             attachRequested_ = false;
             resizeRequested_ = false;
-            pendingWindow_ = nullptr;
+            pendingWindow_.reset();
             pendingSurfaceWidth_ = 0;
             pendingSurfaceHeight_ = 0;
             pendingAttachSerial_ = 0;
@@ -561,7 +576,7 @@ void BookTurnHost::Run()
             pendingClearSurfaceGeneration_ = 0;
 
             if (preserveAttach) {
-                pendingWindow_ = replacementWindow;
+                pendingWindow_ = std::move(replacementWindow);
                 pendingSurfaceWidth_ = replacementWidth;
                 pendingSurfaceHeight_ = replacementHeight;
                 pendingAttachSerial_ = replacementAttachSerial;
@@ -575,6 +590,7 @@ void BookTurnHost::Run()
             vsyncTickPostedAt_ = std::chrono::steady_clock::time_point {};
             fingerDown_ = false;
             renderer_.Shutdown();
+            attachedWindow_.reset();
             rendererReady_.store(false, std::memory_order_release);
             readyMask_.store(0, std::memory_order_release);
             active_ = false;
@@ -630,7 +646,7 @@ void BookTurnHost::Run()
         }
 
         if (attachRequested_) {
-            void* window = pendingWindow_;
+            std::shared_ptr<void> window = std::move(pendingWindow_);
             const uint64_t width = pendingSurfaceWidth_;
             const uint64_t height = pendingSurfaceHeight_;
             const uint64_t lifecycleSerial = pendingAttachSerial_;
@@ -638,8 +654,9 @@ void BookTurnHost::Run()
             pendingAttachSerial_ = 0;
             lastFrameTimestampNs_ = 0;
             lock.unlock();
-            const bool initialized = renderer_.Initialize(window, width, height);
+            const bool initialized = renderer_.Initialize(window.get(), width, height);
             lock.lock();
+            attachedWindow_ = initialized ? std::move(window) : nullptr;
             // A detach/new attach may have superseded this initialization
             // while EGL was being created.  Do not publish the old result;
             // the next loop iteration owns the current lifecycle.
@@ -677,7 +694,7 @@ void BookTurnHost::Run()
             pendingHighlights_.reset();
             highlightFrameDirty_ = true;
             if (fingerDown_) inputFrameDirty_ = true;
-            UpdateFrameLoopWanted();
+            UpdateFrameLoopWanted(lock);
         }
 
         // At admission, any remaining off-direction upload belongs to the
@@ -808,7 +825,7 @@ void BookTurnHost::Run()
                     }
                     pose_ = BookTurnSolver::Solve(liveInput_, &pose_);
                 }
-                UpdateFrameLoopWanted();
+                UpdateFrameLoopWanted(lock);
             }
         }
 
@@ -868,7 +885,7 @@ void BookTurnHost::Run()
             settlementElapsed_ = 0.0F;
             settlementStartTheta_ = pose_.theta;
             terminalCommit_ = false;
-            UpdateFrameLoopWanted();
+            UpdateFrameLoopWanted(lock);
         }
 
         if (pendingAutomaticTimeline_) {
@@ -885,7 +902,7 @@ void BookTurnHost::Run()
                 vsyncTickPending_ = false;
                 OH_LOG_INFO(LOG_APP, "automatic timeline admitted gen=%{public}llu token=%{public}d",
                     static_cast<unsigned long long>(automaticStartGeneration_), automaticStartToken_);
-                UpdateFrameLoopWanted();
+                UpdateFrameLoopWanted(lock);
             }
         }
 
@@ -935,9 +952,7 @@ void BookTurnHost::Run()
             pendingRelease_ = false;
             pendingClearSurface_ = false;
             pendingClearSurfaceGeneration_ = 0;
-            lock.unlock();
             if (!IsSurfaceLifecycleCurrent(lifecycleSerial)) {
-                lock.lock();
                 continue;
             }
             if (retainGeneration != 0) {
@@ -955,10 +970,6 @@ void BookTurnHost::Run()
                 }
             }
             if (releaseGeneration != 0) {
-                if (!IsSurfaceLifecycleCurrent(lifecycleSerial)) {
-                    lock.lock();
-                    continue;
-                }
                 if (terminalRetainedGeneration_ == releaseGeneration) {
                     SetRetainedTerminalGeneration(0);
                     settledTerminalGeneration_ = 0;
@@ -973,10 +984,6 @@ void BookTurnHost::Run()
                 }
             }
             if (clearRequested) {
-                if (!IsSurfaceLifecycleCurrent(lifecycleSerial)) {
-                    lock.lock();
-                    continue;
-                }
                 if ((releasedTerminalGeneration_ == clearGeneration ||
                     rollbackTerminalGeneration_ == clearGeneration) &&
                     terminalRetainedGeneration_ == 0) {
@@ -984,34 +991,34 @@ void BookTurnHost::Run()
                     // already hidden the XComponent when it issues the
                     // generation-matched request, so the transparent buffer
                     // never participates in the visible composition.
+                    lock.unlock();
                     const bool cleared = renderer_.ClearSurface();
-                    if (!IsSurfaceLifecycleCurrent(lifecycleSerial)) {
-                        lock.lock();
+                    lock.lock();
+                    if (!IsSurfaceLifecycleCurrent(lifecycleSerial) || detachRequested_ || stop_) {
                         continue;
                     }
                     if (cleared) {
                         // Publish completion only after the input lease is
                         // released, so an immediate next DOWN cannot race it.
-                        lock.lock();
                         if (inputOwnerGeneration_ == clearGeneration) {
                             inputOwnerGeneration_ = 0;
                             inputOwnerGenerationAtomic_.store(0, std::memory_order_release);
                             inputEnded_ = false;
                             chaseGeneration_ = 0;
                         }
-                        completedTerminalGenerationAtomic_.store(clearGeneration, std::memory_order_release);
-                        lock.unlock();
-                    }
-                    if (cleared) {
                         releasedTerminalGeneration_ = 0;
                         settledTerminalGeneration_ = 0;
                         releasedTerminalGenerationAtomic_.store(0, std::memory_order_release);
                         rollbackTerminalGeneration_ = 0;
                         rollbackTerminalGenerationAtomic_.store(0, std::memory_order_release);
+                        completedTerminalGenerationAtomic_.store(clearGeneration, std::memory_order_release);
                     }
+                    const int32_t detail = cleared ? 0 : static_cast<int32_t>(renderer_.LastDrawRefusal());
+                    lock.unlock();
                     NotifySurfaceEvent(lifecycleSerial,
                         cleared ? HostEvent::TERMINAL_RELEASED : HostEvent::RENDER_FAILURE,
-                        clearGeneration, cleared ? 0 : static_cast<int32_t>(renderer_.LastDrawRefusal()));
+                        clearGeneration, detail);
+                    lock.lock();
                 } else {
                     OH_LOG_WARN(LOG_APP,
                         "stale hidden-surface clear gen=%{public}llu released=%{public}llu; no clear",
@@ -1020,7 +1027,6 @@ void BookTurnHost::Run()
                 }
             }
             if (IsSurfaceLifecycleCurrent(lifecycleSerial)) CheckTerminalRetainTimeout();
-            lock.lock();
         }
 
         if (vsyncTickPending_) {
@@ -1045,7 +1051,7 @@ void BookTurnHost::Run()
                     if (IsSurfaceLifecycleCurrent(lifecycleSerial)) renderer_.Draw(pose_);
                 }
                 lock.lock();
-                UpdateFrameLoopWanted();
+                UpdateFrameLoopWanted(lock);
             }
             if (settlement_ != Settlement::NONE) {
                 lock.unlock();
@@ -1059,7 +1065,7 @@ void BookTurnHost::Run()
                     ResetAutomaticStart();
                     continue;
                 }
-                UpdateFrameLoopWanted();
+                UpdateFrameLoopWanted(lock);
             } else if (fingerDown_ && inputFrameDirty_) {
                 lock.unlock();
                 const bool trackingAlive = ProcessChaseFrame(frameSeconds, timestamp, lifecycleSerial);
@@ -1072,12 +1078,12 @@ void BookTurnHost::Run()
                     continue;
                 }
                 if (!trackingAlive) fingerDown_ = false;
-                UpdateFrameLoopWanted();
+                UpdateFrameLoopWanted(lock);
             } else {
                 // §11.3: settlement ended (or was torn down) and no gesture is
                 // live — re-evaluate the gate so one-shot re-arms stop here
                 // instead of ticking the worker every VSync at idle.
-                UpdateFrameLoopWanted();
+                UpdateFrameLoopWanted(lock);
             }
         }
     }
@@ -1087,6 +1093,8 @@ void BookTurnHost::Run()
     rendererReady_.store(false, std::memory_order_release);
     readyMask_.store(0, std::memory_order_release);
     lock.lock();
+    attachedWindow_.reset();
+    pendingWindow_.reset();
     renderStopped_ = true;
     surfaceCondition_.notify_all();
 }

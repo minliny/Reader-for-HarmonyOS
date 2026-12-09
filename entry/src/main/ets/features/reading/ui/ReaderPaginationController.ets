@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
+import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import {
@@ -59,6 +60,7 @@ import {
   ReaderPageTurnPreparation,
   ReaderPageTurnTarget,
 } from '../presentation/ReaderPagePresentationModels';
+import type { ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
 import { PhysicalReadingPage, ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
@@ -1464,9 +1466,12 @@ export class ReaderPaginationController {
   }
 
   private buildFirstPagePlan(first: ReaderMeasuredFirstPage, _measuredLayoutSignature: string): ReaderFirstPagePlan {
-    if (this.canPresentOrdinaryPage(first.chapter) &&
+    const chapterSession = this.ctx.controllers.chapterSession;
+    const suppressUnverified = chapterSession.shouldSuppressInitialProgressPersist() &&
+      first.chapter.chapterIndex === 0 && first.page.startScalar === 0;
+    if ((this.canPresentOrdinaryPage(first.chapter) || suppressUnverified) &&
       this.ctx.shared.directoryOps.selection.ticket === undefined &&
-      !this.ctx.controllers.chapterSession.progressGateway().hasPendingSourceSwitch()) {
+      !chapterSession.progressGateway().hasPendingSourceSwitch()) {
       return {
         kind: 'ordinary',
         present: async (): Promise<void> => {
@@ -1478,7 +1483,10 @@ export class ReaderPaginationController {
             first.selectionToken,
             first.lifecycleToken,
           );
-          await this.persistOrdinaryFirstPage(first);
+          if (!chapterSession.shouldSuppressInitialProgressPersist() ||
+            first.chapter.chapterIndex !== 0 || first.page.startScalar !== 0) {
+            await this.persistOrdinaryFirstPage(first);
+          }
         },
       };
     }
@@ -1504,9 +1512,11 @@ export class ReaderPaginationController {
       matchesAnchor: (stored: LocalReadingProgress): boolean =>
         stored.chapterIndex === first.chapter.chapterIndex && stored.chapterOffset === first.page.startScalar,
       admitSavedProgress: (stored: LocalReadingProgress): void => {
+        this.acknowledgeDirectoryJumpProof(first.selectionToken, anchor.directoryTargetProof, stored);
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
       },
       present: (stored: LocalReadingProgress): void => {
+        this.acknowledgeDirectoryJumpProof(first.selectionToken, anchor.directoryTargetProof, stored);
         this.publishMeasuredFirstPage(first.page, first.chapter, first.selectionToken);
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
         this.ctx.shared.directoryOps.completeAfterCommit(stored, first.page, first.selectionToken, first.lifecycleToken);
@@ -1538,8 +1548,32 @@ export class ReaderPaginationController {
     pageTurn.scheduleBookTurnTextures();
   }
 
+  private acknowledgeDirectoryJumpProof(
+    selectionToken: number,
+    proof: ReaderDirectoryTargetProof | undefined,
+    stored: LocalReadingProgress,
+  ): void {
+    if (proof !== undefined) {
+      this.ctx.shared.directoryJumpProof.acknowledge(
+        selectionToken,
+        proof,
+        stored.bookId,
+        stored.chapterIndex,
+      );
+    }
+  }
+
   private coreAnchor(first: ReaderMeasuredFirstPage): CoreReadingAnchor {
-    return CoreReadingAnchor.fromChapter(first.chapter, first.page.startScalar, first.progress);
+    const proof = this.ctx.shared.directoryJumpProof.forProgress(first.chapter, first.selectionToken) ??
+      first.chapter.directoryTargetProof;
+    return new CoreReadingAnchor(
+      first.chapter.chapterIndex,
+      first.page.startScalar,
+      first.progress,
+      first.chapter.bodyVersion,
+      first.chapter.processingVersion,
+      proof,
+    );
   }
 
   private coreLayout(): CoreReadingLayout {
@@ -1555,11 +1589,12 @@ export class ReaderPaginationController {
 
   private async persistOrdinaryFirstPage(first: ReaderMeasuredFirstPage): Promise<void> {
     const gateway = this.ctx.controllers.chapterSession.progressGateway();
+    const anchor = this.coreAnchor(first);
     const intent: ReaderProgressProducerIntent = {
       sourceId: this.ctx.route.sourceId(),
       bookId: this.ctx.route.bookId(),
       title: first.chapter.chapterTitle,
-      anchor: this.coreAnchor(first),
+      anchor,
       layout: this.coreLayout(),
       gateway,
       isOwner: (): boolean =>
@@ -1571,6 +1606,7 @@ export class ReaderPaginationController {
         first.selectionToken === this.ctx.route.chapterSelectionToken(),
       committed: (): ReadingCommit | undefined => this.ctx.shared.exitProgress.committed,
       publish: (stored: LocalReadingProgress): void => {
+        this.acknowledgeDirectoryJumpProof(first.selectionToken, anchor.directoryTargetProof, stored);
         this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
       },
     };
@@ -1755,11 +1791,18 @@ export class ReaderPaginationController {
         item.fileUri === candidate.fileUri && item.pixelMap === candidate.pixelMap));
   }
 
-  retainNativeParagraphResources(): void {
+  retainNativeParagraphResources(continuous?: ReaderContinuousRenderFrame): void {
     const recipes: ReaderNativeParagraphRecipe[] = [];
     for (const fragment of this.ctx.renderState.pageTurn.visibleFragments) {
       if (fragment.nativeParagraph !== undefined) recipes.push(fragment.nativeParagraph);
       if (fragment.nativeTitle !== undefined) recipes.push(fragment.nativeTitle);
+    }
+    if (continuous !== undefined) {
+      if (continuous.titleRecipe !== undefined) recipes.push(continuous.titleRecipe);
+      for (const fragment of continuous.fragments) {
+        if (fragment.nativeParagraph !== undefined) recipes.push(fragment.nativeParagraph);
+        if (fragment.nativeTitle !== undefined) recipes.push(fragment.nativeTitle);
+      }
     }
     const keys = new Set<string>(recipes.map((recipe: ReaderNativeParagraphRecipe): string => recipe.key));
     this.nativeParagraphResources.retain(keys);
@@ -1815,7 +1858,8 @@ export class ReaderPaginationController {
     this.ordinaryChapterIndex = -1;
     this.ordinaryPersistence = undefined;
     this.deferredImagePixels.length = 0;
-    this.imageResources.resetChapter();
+    this.imageResources.close();
+    this.nativeParagraphResources.close();
     this.ctx.renderState.pageTurn.visibleFragments = [];
     this.syncPublishedState();
   }

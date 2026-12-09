@@ -32,6 +32,7 @@ import {
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
+import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderCard } from '../../../ui/surfaces/ReaderCard';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { SettingsOperationProjection } from '../../settings/application/SettingsGateway';
@@ -285,6 +286,37 @@ export struct BookshelfManagementSurface {
   @State private assignment: string = '';
   onBack: () => void = (): void => {};
   private readonly editing = new ReaderEditingVisibility();
+  private readonly alertOwner = new ReaderNativeAlertOwner();
+
+  aboutToDisappear(): void {
+    this.alertOwner.retire();
+  }
+
+  private confirmDeleteGroup(identity: string, group: BookGroup): void {
+    const isCurrent = (): boolean => this.inputAllowed(identity);
+    if (!isCurrent()) return;
+    try {
+      this.alertOwner.present(
+        (options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
+        'confirmation-cancelable',
+        {
+          title: '删除分组',
+          message: `确认删除“${group.groupName}”？组内书籍不会被删除。`,
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: '删除',
+            style: DialogButtonStyle.HIGHLIGHT,
+            action: (): void => {
+              if (this.inputAllowed(identity)) void this.presentation.host(identity)?.deleteGroup(group.groupId, identity);
+            },
+          },
+        },
+        isCurrent,
+      );
+    } catch (_) {
+      /* UIContext may already be retired. */
+    }
+  }
 
   private inputAllowed(identity: string): boolean {
     return this.presentation.host(identity) !== undefined && !this.presentation.snapshot.busy &&
@@ -405,7 +437,7 @@ export struct BookshelfManagementSurface {
               });
               ReaderButton({ label: '删除', scheme: this.scheme, visualSize: 'small', variant: 'danger', actionEnabled: this.inputAllowed(identity),
                 onAction: (): void => {
-                  if (this.inputAllowed(identity)) void this.presentation.host(identity)?.deleteGroup(group.groupId, identity);
+                  this.confirmDeleteGroup(identity, group);
                 } });
             }.width('100%').constraintSize({ minHeight: 52 }).padding({ top: 6, bottom: 6 })
               .border({ width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
@@ -574,8 +606,13 @@ export struct BookshelfSettingsPage {
       }
       ReaderRecoveryNotice({ view: readerRecoveryView(this.viewModeStatus.receipt, this.viewModeStatus.readFacts), actionLabel: '核对',
         onReconcile: (generation: number): void => {
-          const allowed = (): boolean => this.mounted && this.inputAllowed(this.navigationGeneration);
-          void this.modes.reconcile(generation, allowed).catch((): void => { /* View-mode reconcile failure updates status receipt. */ });
+          const navGen = this.navigationGeneration;
+          const allowed = (): boolean => this.mounted && this.inputAllowed(navGen);
+          void this.modes.reconcile(generation, allowed).then((res: BookshelfViewModeSnapshot | undefined): void => {
+            if (!this.mounted || navGen !== this.navigationGeneration || res === undefined) return;
+            this.viewModeStatus = res;
+            if (res.canonical !== undefined) this.mode = res.canonical;
+          }).catch((): void => { /* View-mode reconcile failure updates status receipt. */ });
         } });
       ReaderRecoveryNotice({ view: readerRecoveryView(this.operation.receipt, this.operation.readFacts), actionLabel: '核对',
         secondaryActionLabel: this.operation.canRetryAccepted === true ? '重试原操作' : '',

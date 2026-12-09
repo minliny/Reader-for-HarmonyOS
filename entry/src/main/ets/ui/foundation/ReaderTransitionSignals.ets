@@ -34,6 +34,12 @@ export function readerRouteTransitionLaneId(surface: string, lane: string): stri
   return `reader-route-transition:${surface}:${lane}`;
 }
 
+export function appendReaderToggleFocusTrace(event: string): void {
+  const events = AppStorage.get<string[]>('readerToggleFocusBuffer') ?? [];
+  events.push(event);
+  AppStorage.setOrCreate('readerToggleFocusBuffer', events.slice(-64));
+}
+
 export function readerTransitionActorX(context: UIContext, id: string): number | undefined {
   if (!readerTransitionsEnabled()) return undefined;
   try {

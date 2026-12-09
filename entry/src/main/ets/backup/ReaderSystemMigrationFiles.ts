@@ -93,7 +93,18 @@ async function stageSystemMigrationOnce(incoming: string, pending: string): Prom
   const manifest = await readSystemMigrationManifest(incoming);
   if (manifest === undefined) throw new Error('SYSTEM_MIGRATION_MANIFEST_MISSING');
   await ensureSystemMigrationDirectory(pending);
-  const existing = await readSystemMigrationManifest(pending);
+  if (await hasQuarantinedSystemMigrationManifest(pending)) throw new Error('SYSTEM_MIGRATION_QUARANTINED');
+  let existing: ReaderSystemMigrationManifest | undefined;
+  try {
+    existing = await readSystemMigrationManifest(pending);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof SyntaxError || message.includes('SYSTEM_MIGRATION_MANIFEST') || message.includes('JSON')) {
+      try { await quarantineCorruptSystemMigrationManifest(pending); } catch (_) { /* Preserve original error if rename fails. */ }
+      throw new Error('SYSTEM_MIGRATION_QUARANTINED');
+    }
+    throw error as Error;
+  }
   const target = systemMigrationPendingPayload(pending, manifest);
   if (existing !== undefined) {
     if (!sameReaderSystemMigration(existing, manifest)) throw new Error('SYSTEM_MIGRATION_ALREADY_PENDING');
@@ -158,5 +169,53 @@ export async function quarantineCorruptSystemMigrationManifest(directory: string
   } catch (error) {
     if ((error as { code?: number })?.code === 13900002) return;
     throw error as Error;
+  }
+}
+
+export async function clearQuarantinedSystemMigrationManifest(directory: string): Promise<boolean> {
+  try {
+    if (!(await fileIo.access(directory))) return false;
+    const entries = await fileIo.listFile(directory);
+    const hasActiveManifest = entries.includes(READER_SYSTEM_MIGRATION_MANIFEST);
+    const orphanPayloads: string[] = [];
+    const corruptMarkers: string[] = [];
+    for (const entry of entries) {
+      if (entry.startsWith(`${READER_SYSTEM_MIGRATION_MANIFEST}.corrupt-`)) {
+        corruptMarkers.push(entry);
+      } else if ((entry.startsWith('payload-') && entry.endsWith('.stage')) ||
+        (!hasActiveManifest && entry.endsWith('.readerbackup'))) {
+        orphanPayloads.push(entry);
+      }
+    }
+    for (const entry of orphanPayloads) {
+      try {
+        await fileIo.unlink(`${directory}/${entry}`);
+      } catch (error) {
+        if ((error as { code?: number })?.code !== 13900002) throw error as Error;
+      }
+    }
+    let removed = false;
+    for (const entry of corruptMarkers) {
+      try {
+        await fileIo.unlink(`${directory}/${entry}`);
+        removed = true;
+      } catch (error) {
+        if ((error as { code?: number })?.code !== 13900002) throw error as Error;
+      }
+    }
+    return removed;
+  } catch (error) {
+    if ((error as { code?: number })?.code === 13900002) return false;
+    throw error as Error;
+  }
+}
+
+export async function readerSystemMigrationNeedsRecovery(applicationFilesDir: string): Promise<boolean> {
+  try {
+    const directory = systemMigrationPendingDirectory(applicationFilesDir);
+    if (await hasQuarantinedSystemMigrationManifest(directory)) return true;
+    return await readSystemMigrationManifest(directory) !== undefined;
+  } catch (_) {
+    return true;
   }
 }

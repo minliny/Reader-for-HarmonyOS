@@ -1,6 +1,6 @@
 import type { AnimatorResult } from '@ohos.animator';
 import { LengthMetrics } from '@kit.ArkUI';
-import type { ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
+import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
@@ -288,6 +288,7 @@ struct SourceGroupsPane {
   onOpenGroupDetail: (groupId: string) => void = (): void => {};
   @State private groupDraft: string = '';
   @State private editingGroup: string | undefined = undefined;
+  private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
 
   aboutToAppear(): void {
     this.onRegisterBack((): boolean => {
@@ -298,7 +299,34 @@ struct SourceGroupsPane {
   }
 
   aboutToDisappear(): void {
+    this.alertOwner.retire();
     this.onRegisterBack(undefined);
+  }
+
+  private confirmDeleteGroup(group: SourceGroupRecord): void {
+    const isCurrent = (): boolean => !this.busy && this.acceptsAction();
+    if (!isCurrent()) return;
+    try {
+      this.alertOwner.present(
+        (options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
+        'confirmation-cancelable',
+        {
+          title: '删除分组',
+          message: `确认删除“${group.name}”？分组内书源将保留为未分组。`,
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: '删除',
+            style: DialogButtonStyle.HIGHLIGHT,
+            action: (): void => {
+              if (this.acceptsAction()) this.onMutateGroup('delete', group.groupId);
+            },
+          },
+        },
+        isCurrent,
+      );
+    } catch (_) {
+      /* UIContext may already be retired. */
+    }
   }
 
   private groupCount(groupId: string): number {
@@ -403,7 +431,7 @@ struct SourceGroupsPane {
               onAction: (): void => this.onMutateGroup('assign', group.groupId) });
             SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32,
               variant: 'danger', acceptsAction: this.acceptsAction,
-              onAction: (): void => this.onMutateGroup('delete', group.groupId) });
+              onAction: (): void => this.confirmDeleteGroup(group) });
           }.width('100%');
         }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
@@ -744,6 +772,39 @@ struct SourceSubscriptionsPane {
   @State private url: string = '';
   @State private replacementSubscription: boolean = false;
   @State private subscription: ManagedRuleSubscription | undefined = undefined;
+  private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
+
+  aboutToDisappear(): void {
+    this.alertOwner.retire();
+  }
+
+  private confirmDeleteSubscription(sub: ManagedRuleSubscription): void {
+    const isCurrent = (): boolean => !this.busy && !this.blocked && this.acceptsAction();
+    if (!isCurrent()) return;
+    try {
+      this.alertOwner.present(
+        (options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
+        'confirmation-cancelable',
+        {
+          title: '删除订阅',
+          message: `确认删除“${sub.name}”？`,
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: '删除',
+            style: DialogButtonStyle.HIGHLIGHT,
+            action: (): void => {
+              if (this.acceptsAction() && !this.blocked) {
+                void this.runTask((host): Promise<void> => host.deleteSubscription(this.identity, sub.id));
+              }
+            },
+          },
+        },
+        isCurrent,
+      );
+    } catch (_) {
+      /* UIContext may already be retired. */
+    }
+  }
 
   private async saveSubscription(orchestrator: SourceOrchestrator): Promise<void> {
     const original = this.subscription;
@@ -793,7 +854,7 @@ struct SourceSubscriptionsPane {
               onAction: (): void => { this.subscription = sub; this.name = sub.name; this.url = sub.url; } });
             SourceActionButton({ label: '删除', scheme: this.scheme, busy: this.busy, visualSize: 'small', controlHeight: 32, variant: 'danger',
               acceptsAction: this.acceptsAction,
-              onAction: (): void => { void this.runTask((host): Promise<void> => host.deleteSubscription(this.identity, sub.id)); } });
+              onAction: (): void => this.confirmDeleteSubscription(sub) });
           }.width('100%');
         }.width('100%').padding(12).borderRadius(14).alignItems(HorizontalAlign.Start)
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
@@ -895,11 +956,6 @@ struct SourceSubscriptionReviewPane {
             onSelect: (index: number): void => { if (this.isCurrent() && !this.busy) this.selectReview(index); },
           });
         }
-        if (this.activeReview()!.replacementDocument !== undefined) {
-          Text(this.activeReview()!.replacementDocument).maxLines(10).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .textSelectable(TextSelectableMode.SELECTABLE_UNFOCUSABLE)
-            .fontColor(readerAppColor('TOK_INK', this.scheme));
-        }
         ForEach(this.activeReview()!.changes, (row: RuleSourceChange): void => {
           Row({ space: 10 }) {
             if (row.kind === 'added' || row.kind === 'update' ||
@@ -935,7 +991,7 @@ struct SourceSubscriptionReviewPane {
           label: '应用所选更新',
           scheme: this.scheme,
           busy: this.busy,
-          actionEnabled: this.reviewIds.length > 0 || this.activeReview()!.replacementDocument !== undefined,
+          actionEnabled: this.reviewIds.length > 0,
           acceptsAction: this.acceptsAction,
           onAction: (): void => {
             const review = this.activeReview();
@@ -2196,6 +2252,31 @@ export struct SourceJourneySurface {
     });
   }
 
+  @Builder
+  private loginDialog($$: SourceDialogBounds) {
+    SourceLoginOverlay({
+      state: this.login!,
+      containerWidthVp: $$.width,
+      reduceMotion: this.reduceMotion,
+      inputEnabled: this.current() && !this.busy,
+      errorMessage: this.error,
+      onCancel: (): void => this.closeLogin(),
+      onValueChange: (name: string, value: string): void => {
+        const snapshot = this.login, host = this.host();
+        if (this.current() && snapshot !== undefined && host !== undefined) this.login = host.loginValue(snapshot, name, value);
+      },
+      onSubmit: (action?: string, hasCountdown?: boolean): void => {
+        void this.run(async (host): Promise<void> => {
+          const snapshot = this.login;
+          if (snapshot === undefined) return;
+          const result = await host.submitLogin(this.identity, snapshot, action);
+          if (result === undefined || this.host() !== host || hasCountdown) return;
+          this.closeLogin();
+        });
+      },
+    });
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
       Column({ space: 10 }) {
@@ -2278,17 +2359,16 @@ export struct SourceJourneySurface {
           } });
       }
       if (this.login !== undefined) {
-        SourceLoginOverlay({ state: this.login, reduceMotion: this.reduceMotion, inputEnabled: this.current() && !this.busy,
-          errorMessage: this.error, onCancel: (): void => this.closeLogin(),
-          onValueChange: (name: string, value: string): void => {
-            const snapshot = this.login, host = this.host();
-            if (this.current() && snapshot !== undefined && host !== undefined) this.login = host.loginValue(snapshot, name, value);
+        ReaderDialogHost({
+          transitionSubject: 'source-login',
+          dismissible: !this.busy,
+          overlayChromeToken: `source-login:${this.identity}`,
+          overlayChromeOwner: 'source-journey',
+          onDismiss: (): void => this.closeLogin(),
+          content: (width: number, height: number): void => {
+            this.loginDialog({ width, height });
           },
-          onSubmit: (action?: string): void => { void this.run(async (host): Promise<void> => {
-            const snapshot = this.login;
-            if (snapshot !== undefined && await host.submitLogin(this.identity, snapshot, action) !== undefined &&
-              this.host() === host) this.closeLogin();
-          }); } });
+        });
       }
     }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
   }
@@ -2401,11 +2481,12 @@ struct SourceLoginFieldRow {
 struct SourceLoginOverlay {
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop @Watch('onStateChanged') state: SourceLoginFormState;
+  @Prop containerWidthVp: number = 0;
   @Prop reduceMotion: boolean = false;
   @Prop inputEnabled: boolean = true;
   @Prop errorMessage: string = '';
   onValueChange: (name: string, value: string) => void = (_name: string, _value: string): void => {};
-  onSubmit: (action?: string) => void = (_action?: string): void => {};
+  onSubmit: (action?: string, hasCountdown?: boolean) => void = (_action?: string, _hasCountdown?: boolean): void => {};
   onCancel: () => void = (): void => {};
   @State private countdowns: Record<string, number> = {};
   private countdownTimers: Map<string, number> = new Map<string, number>();
@@ -2464,49 +2545,52 @@ struct SourceLoginOverlay {
   }
 
   build() {
-    Stack({ alignContent: Alignment.Center }) {
-      Column() {
-        Row() {
-          Text('登录书源').fontSize(18).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
-          Button('取消', { type: ButtonType.Normal, stateEffect: false })
-            .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-            .onClick((): void => this.onCancel());
-        }.width('100%').margin({ bottom: 14 });
-        if (this.errorMessage.trim().length > 0) {
-          Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
-            .width('100%').margin({ bottom: 10 });
-        }
-        Scroll() {
-          Column() {
-            ForEach(this.state.fields, (field: SourceLoginField): void => {
-              SourceLoginFieldRow({
-                field,
-                value: this.value(field),
-                appThemeScheme: this.appThemeScheme,
-                inputEnabled: this.inputEnabled,
-                submitting: this.state.submitting,
-                reduceMotion: this.reduceMotion,
-                sourceId: this.state.sourceId,
-                generation: this.state.generation,
-                countdowns: $countdowns,
-                onValueChange: (name: string, value: string): void => this.onValueChange(name, value),
-                onTriggerButton: (target: SourceLoginField): void => {
-                  if (target.countdown !== undefined && target.countdown > 0) {
-                    this.startCountdown(target.name, target.countdown);
-                  }
-                  this.onSubmit(target.action);
-                },
-              });
-            }, (field: SourceLoginField): string => `${field.name}:${field.type}`);
-          }.width('100%');
-        }.width('100%').constraintSize({ maxHeight: '70%' }).scrollBar(BarState.Auto);
-        if (!this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button')) {
-          ReaderButton({ label: '提交', variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
-            actionEnabled: this.inputEnabled && !this.state.submitting,
-            onAction: (): void => this.onSubmit(undefined) });
-        }
-      }.width('92%').padding(18).backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
-        .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) }).borderRadius(14);
-    }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_SURFACE_TRANSLUCENT', this.appThemeScheme));
+    Column() {
+      Row() {
+        Text('登录书源').fontSize(18).fontColor(readerAppColor('TOK_INK', this.appThemeScheme)).layoutWeight(1);
+        Button('取消', { type: ButtonType.Normal, stateEffect: false })
+          .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+          .onClick((): void => this.onCancel());
+      }.width('100%').margin({ bottom: 14 });
+      if (this.errorMessage.trim().length > 0) {
+        Text(this.errorMessage).fontSize(13).fontColor(readerAppColor('TOK_DANGER', this.appThemeScheme))
+          .width('100%').margin({ bottom: 10 });
+      }
+      Scroll() {
+        Column() {
+          ForEach(this.state.fields, (field: SourceLoginField): void => {
+            SourceLoginFieldRow({
+              field,
+              value: this.value(field),
+              appThemeScheme: this.appThemeScheme,
+              inputEnabled: this.inputEnabled,
+              submitting: this.state.submitting,
+              reduceMotion: this.reduceMotion,
+              sourceId: this.state.sourceId,
+              generation: this.state.generation,
+              countdowns: $countdowns,
+              onValueChange: (name: string, value: string): void => this.onValueChange(name, value),
+              onTriggerButton: (target: SourceLoginField): void => {
+                const hasCountdown = target.countdown !== undefined && target.countdown > 0;
+                if (hasCountdown) {
+                  this.startCountdown(target.name, target.countdown!);
+                }
+                this.onSubmit(target.action, hasCountdown);
+              },
+            });
+          }, (field: SourceLoginField): string => `${field.name}:${field.type}`);
+        }.width('100%');
+      }.width('100%').constraintSize({ maxHeight: '70%' }).scrollBar(BarState.Auto);
+      if (!this.state.fields.some((field: SourceLoginField): boolean => field.type === 'button')) {
+        ReaderButton({ label: '提交', variant: 'tonal', layout: 'full', scheme: this.appThemeScheme,
+          actionEnabled: this.inputEnabled && !this.state.submitting,
+          onAction: (): void => this.onSubmit(undefined, false) });
+      }
+    }.width(this.containerWidthVp > 0 ? Math.min(460, Math.max(240, this.containerWidthVp * 0.92)) : '92%')
+      .constraintSize({ maxWidth: 460 })
+      .padding(18)
+      .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
+      .border({ width: 1, color: readerAppColor('TOK_LINE_STRONG', this.appThemeScheme) })
+      .borderRadius(14);
   }
 }

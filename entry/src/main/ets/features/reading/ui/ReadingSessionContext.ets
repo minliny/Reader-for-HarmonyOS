@@ -16,6 +16,7 @@ import type { ReaderReadingRecordHost } from '../application/ReaderReadingRecord
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import type { ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
 import type { ReadingAuxiliaryFlowBridge } from '../application/ReadingAuxiliaryFlowBridge';
+import type { ReaderDirectoryJumpProof } from '../application/ReaderDirectoryJumpProof';
 import type { ReadingChapterWindow, ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ReadingInteractiveChapterPreparation } from '../application/ReadingInteractiveChapterPreparation';
@@ -157,6 +158,7 @@ export interface ReadingSessionRoute {
 export interface ReadingSessionSharedActors {
   readonly transientFeedback: ReaderTransientFeedback;
   readonly auxiliaryFlows: ReadingAuxiliaryFlowBridge;
+  readonly directoryJumpProof: ReaderDirectoryJumpProof;
   readonly quickSearchPublication: ReaderContentSearchPublication;
   readonly replaceRuntime: ReaderRuntimeOwner;
   readonly readingRecordGateway: ReadingRecordGateway;

@@ -13,6 +13,8 @@ import {
 test('WebDAV backup display time parses verbatim from filename without timezone shift', () => {
   assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57.zip'), '2026-11-29 01:35:57');
   assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_123.zip'), '2026-11-29 01:35:57');
+  assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57Z.zip'), '2026-11-29 01:35:57');
+  assert.equal(formatWebDavBackupDisplayTime('reader-backup-2026-11-29_01-35-57_123Z.zip'), '2026-11-29 01:35:57');
   assert.equal(formatWebDavBackupDisplayTime('invalid.zip'), 'invalid.zip');
 });
 

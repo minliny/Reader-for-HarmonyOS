@@ -15,6 +15,7 @@ import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/Read
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 
 type Action = LocalRecoveryDialogKind | 'inspect' | 'resume';
+type GatewayAction = 'inspect' | 'export' | 'unlock' | 'apply' | 'rollback' | 'resume';
 type Pending = 'restore' | 'rollback' | 'system';
 type Phase = 'loading' | 'ready' | 'failed';
 
@@ -25,6 +26,8 @@ const APPLY_CONFIRMATION: ConfirmationText = { title: '恢复本地阅读库', a
   message: '恢复包将替换当前阅读库。导入的联网书源和自动更新需重新启用。' };
 const ROLLBACK_CONFIRMATION: ConfirmationText = { title: '回退未完成的恢复', action: '确认回退',
   message: '将用恢复前的检查点替换当前阅读库。' };
+const DISCARD_SYSTEM_CORRUPT_CONFIRMATION: ConfirmationText = { title: '清除损坏迁移记录', action: '确认清除',
+  message: '将清除已隔离的损坏系统迁移记录，之后可手动恢复本地备份。' };
 
 function confirmationText(dialog: LocalRecoveryDialogKind): ConfirmationText {
   switch (dialog) {
@@ -32,6 +35,7 @@ function confirmationText(dialog: LocalRecoveryDialogKind): ConfirmationText {
     case 'unlock': return UNLOCK_CONFIRMATION;
     case 'apply': return APPLY_CONFIRMATION;
     case 'rollback': return ROLLBACK_CONFIRMATION;
+    case 'discardSystemCorrupt': return DISCARD_SYSTEM_CORRUPT_CONFIRMATION;
   }
 }
 
@@ -64,6 +68,7 @@ export struct LocalRecoveryPanel {
 
   @State private phase: Phase = 'loading';
   @State private pending?: Pending = undefined;
+  @State private systemCorrupt: boolean = false;
   @State private needsPassword: boolean = false;
   @State private preview: boolean = false;
   @State private dialog?: LocalRecoveryDialogKind = undefined;
@@ -106,20 +111,53 @@ export struct LocalRecoveryPanel {
     this.phase = 'loading';
     try {
       const status = await this.gateway.pendingRecovery();
+      const pending = status?.action ?? (this.migration === 'interrupted' ? 'system' : undefined);
+      const systemCorrupt = pending === 'system' ? await this.gateway.hasQuarantinedSystemMigration() : false;
       if (this.current(generation)) {
-        this.pending = status?.action ?? (this.migration === 'interrupted' ? 'system' : undefined);
+        this.pending = pending;
+        this.systemCorrupt = systemCorrupt;
         this.needsPassword = status?.needsPassphrase === true;
         this.phase = 'ready';
       }
     } catch (_) { if (this.current(generation)) this.phase = 'failed'; }
   }
 
+  private async discardSystemCorrupt(opening: number): Promise<void> {
+    if (!this.input(opening) || !this.systemCorrupt) return;
+    const generation = ++this.generation, navigation = this.navigationGeneration;
+    const current = (): boolean => this.current(generation) && this.navigationGeneration === navigation;
+    this.running = true;
+    this.phase = 'loading';
+    this.onBusyChange(true);
+    this.feedback.reset();
+    try {
+      await this.gateway.discardQuarantinedSystemMigration();
+      if (!current()) return;
+      await this.readPending(generation);
+    } catch (_) {
+      if (current()) {
+        this.report({ state: 'failed' }, current);
+        await this.readPending(generation);
+      }
+    } finally {
+      this.running = false;
+      if (current()) {
+        if (this.phase === 'loading') this.phase = 'ready';
+        this.onBusyChange(this.dialogVisible);
+      } else if (this.mounted) this.refresh();
+    }
+  }
+
   private request(action: Action, generation: number): void {
     if (!this.input(generation) || this.phase !== 'ready' || this.dialog !== undefined) return;
-    if (action === 'inspect' || action === 'resume') { void this.run(action, generation); return; }
-    if (action === 'export' || action === 'unlock') this.password = '';
+    if (action === 'inspect' || (action === 'resume' && this.pending !== 'rollback')) {
+      void this.run(action, generation);
+      return;
+    }
+    const targetDialog: LocalRecoveryDialogKind = action === 'resume' ? 'rollback' : action;
+    if (targetDialog === 'export' || targetDialog === 'unlock') this.password = '';
     this.generation += 1;
-    this.dialog = action;
+    this.dialog = targetDialog;
     this.dialogVisible = true;
     this.onBusyChange(true);
   }
@@ -138,14 +176,21 @@ export struct LocalRecoveryPanel {
     this.dialog = undefined;
     this.approved = false;
     this.repeat = '';
-    if (approved && this.input(generation)) { void this.run(dialog, generation); return; }
+    if (approved && this.input(generation)) {
+      if (dialog === 'discardSystemCorrupt') {
+        void this.discardSystemCorrupt(generation);
+      } else {
+        void this.run(dialog, generation);
+      }
+      return;
+    }
     if (dialog === 'unlock') void this.gateway.discardCandidate();
     if (dialog === 'apply') this.clearPreview();
     this.password = '';
     this.onBusyChange(false);
   }
 
-  private async run(action: Action, opening: number): Promise<void> {
+  private async run(action: GatewayAction, opening: number): Promise<void> {
     if (!this.input(opening) || (action === 'apply' && !this.preview) ||
       ((action === 'rollback' || action === 'resume') && this.needsPassword && this.password === '')) return;
     const generation = ++this.generation, navigation = this.navigationGeneration, password = this.password;
@@ -185,7 +230,7 @@ export struct LocalRecoveryPanel {
     }
   }
 
-  private perform(action: Action, password: string, current: () => boolean, admit: () => Promise<void>): Promise<LocalRecoveryOutcome> {
+  private perform(action: GatewayAction, password: string, current: () => boolean, admit: () => Promise<void>): Promise<LocalRecoveryOutcome> {
     switch (action) {
       case 'inspect': return this.gateway.inspectLocalFile(current);
       case 'export': return this.gateway.exportPackage(password, current);
@@ -248,8 +293,18 @@ export struct LocalRecoveryPanel {
   @Builder private actions() {
     if (this.preview || this.pending !== undefined) {
       ReaderRecoveryNotice({ view: { visible: true, canRetry: false, generation: this.generation,
-        message: this.preview ? '恢复包校验完成' : this.pending === 'system' ? '系统迁移将在下次启动继续。' :
+        message: this.preview ? '恢复包校验完成' : this.pending === 'system' ?
+          (this.systemCorrupt ? '检测到已隔离的损坏系统迁移记录。清除后可恢复本地备份。' : '系统迁移将在下次启动继续。') :
           this.pending === 'restore' ? '本地恢复未完成。' : '本地回退未完成。' } });
+      if (!this.preview && this.pending === 'system' && this.systemCorrupt) {
+        ReaderButton({
+          label: '清除损坏迁移记录',
+          scheme: this.scheme,
+          variant: 'danger',
+          actionEnabled: this.input(this.generation),
+          onAction: (): void => this.request('discardSystemCorrupt', this.generation),
+        });
+      }
     }
     if (!this.preview && this.pending !== undefined && this.pending !== 'system' && this.needsPassword) {
       this.primaryCredentialField();
@@ -332,7 +387,7 @@ export struct LocalRecoveryPanel {
         actions: [
           new DialogActionView('cancel', '取消', 'default', true, true),
           new DialogActionView('confirm', confirmationText(this.dialog).action,
-            this.dialog === 'apply' || this.dialog === 'rollback' ? 'danger' : 'primary',
+            this.dialog === 'apply' || this.dialog === 'rollback' || this.dialog === 'discardSystemCorrupt' ? 'danger' : 'primary',
             this.input(this.generation) &&
               isLocalRecoveryDialogReady(this.dialog, this.password, this.repeat, this.needsPassword)),
         ],

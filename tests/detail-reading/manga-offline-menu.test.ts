@@ -5,14 +5,12 @@ import type { LocalReadingTocEntry } from '../../entry/src/main/ets/common/readi
 import type { RemoteReadingSession } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
 import type { ReaderDirectoryScene } from '../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts';
 import {
-  STRICT_CORE_HARMONY_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@reader/core-harmony': STRICT_CORE_HARMONY_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
 });
@@ -55,10 +53,15 @@ function fixture(reading = false) {
       if (method === 'manga.retention.set') {
         const chapter = params.chapter as MangaChapterIdentity;
         assert.deepEqual(chapter, owners.find(owner => owner.chapterId === chapter.chapterId));
-        assert.equal(params.retain, false);
-        retained.delete(chapter.chapterId);
-        releases.push(chapter.chapterId);
-        return { data: { retention: null } };
+        assert.equal(typeof params.retain, 'boolean');
+        if (!params.retain) {
+          retained.delete(chapter.chapterId);
+          releases.push(chapter.chapterId);
+          return { data: { retention: null } };
+        }
+        const manifestVersion = retained.get(chapter.chapterId) ?? `${chapter.chapterId}-v1`;
+        retained.set(chapter.chapterId, manifestVersion);
+        return { data: { retention: { chapter, manifestVersion, retainedAt: params.retainedAt ?? 1 } } };
       }
       throw new Error(`unexpected request ${method}`);
     },

@@ -64,6 +64,28 @@ export function vmJourneyMatrix(values) {
   }));
 }
 
+export function filterProfilesForJourney(profiles, supportedDimensions = Object.keys(supportedVmDimensions)) {
+  const supported = new Set(supportedDimensions);
+  const inapplicableDimensions = new Set();
+  const seen = new Set();
+  const effectiveProfiles = [];
+  for (const profile of profiles) {
+    const filtered = {};
+    for (const [key, value] of Object.entries(profile.dimensions ?? {})) {
+      if (supported.has(key)) filtered[key] = value;
+      else inapplicableDimensions.add(key);
+    }
+    const id = Object.entries(filtered).map(([name, value]) => `${name}-${value}`).join('_') || 'observed-default';
+    if (seen.has(id)) continue;
+    seen.add(id);
+    effectiveProfiles.push({ id, dimensions: filtered });
+  }
+  return {
+    profiles: effectiveProfiles,
+    inapplicableDimensions: [...inapplicableDimensions].sort(),
+  };
+}
+
 export function matchesVmEnvironment(profile, report) {
   const expected = profile.dimensions;
   const environment = report.environment;

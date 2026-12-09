@@ -90,18 +90,30 @@ export class WebDavCredentialStore {
 
   async remove(alias: string, evidence?: ReaderWriteEvidence): Promise<void> {
     let chunks = 0;
+    let sweepOrphans = false;
     try {
       const payload = await this.query(alias);
-      if (payload !== undefined) chunks = this.chunkCount(this.decode(payload));
+      if (payload === undefined) {
+        sweepOrphans = true;
+      } else {
+        chunks = this.chunkCount(this.decode(payload));
+      }
     } catch (error) {
-      // A damaged manifest cannot prove ownership of any chunk.
+      // Missing or damaged manifests cannot prove chunk bounds; sweep up to MAX_CHUNKS.
       if (!(error instanceof WebDavRecordFormatError)) throw error;
+      sweepOrphans = true;
     }
     evidence?.dispatched();
     try {
       // Keep the manifest until each owned chunk is gone. Retrying can then
       // prove which remaining aliases still belong to the prior configuration.
-      for (let index = 0; index < chunks; index += 1) await this.removeAlias(this.chunkAlias(alias, index));
+      if (sweepOrphans) {
+        for (let index = 0; index < MAX_CHUNKS; index += 1) {
+          await this.removeAlias(this.chunkAlias(alias, index));
+        }
+      } else {
+        for (let index = 0; index < chunks; index += 1) await this.removeAlias(this.chunkAlias(alias, index));
+      }
       await this.removeAlias(alias);
       evidence?.confirmed();
     } catch (error) {

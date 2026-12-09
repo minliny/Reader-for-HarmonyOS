@@ -14,6 +14,7 @@ import { ReaderActionAccessibility } from '../controls/ReaderActionAccessibility
 import { consumeReaderControlKeyboardBack } from '../foundation/ReaderKeyboardBack';
 import { ReaderTransientFeedback } from '../feedback/ReaderTransientFeedback';
 import { ReaderTransientToast } from '../feedback/ReaderTransientToast';
+import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from './ReaderNativeAlertOwner';
 import { requireArkWebExecutionHost, type ArkWebInteractiveNavigation, type ArkWebLoginClearOutcome,
   type ArkWebPresentation, type ArkWebSurface } from '../../common/network/ArkWebExecutionPort';
 import { httpUrlHostname, redactedHttpUrl } from '../../common/network/HttpUrlSanitizer';
@@ -95,6 +96,8 @@ export struct ArkWebExecutionHost {
   @State private pageProgress: number = 0;
   @State private canClear: boolean = false;
   @State private clearing: boolean = false;
+  @State private requireCodeInput: boolean = false;
+  @State private captchaCodeInput: string = '';
   @State private surfaceId: number = 0;
   private currentSurface: ArkWebSurface | undefined = undefined;
   private interactiveBackSurface: ArkWebSurface | undefined = undefined;
@@ -102,6 +105,7 @@ export struct ArkWebExecutionHost {
   private lastClearOutcome: ArkWebLoginClearOutcome | undefined = undefined;
   private clearOutcome: ArkWebLoginClearOutcome | undefined = undefined;
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
+  private readonly alertOwner: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly surfaceListener = (surface: ArkWebSurface | undefined): void => {
     this.transientFeedback.reset();
     this.currentSurface = surface;
@@ -115,6 +119,8 @@ export struct ArkWebExecutionHost {
     this.pageProgress = 0;
     this.canClear = false;
     this.clearing = false;
+    this.requireCodeInput = false;
+    this.captchaCodeInput = '';
     this.feedbackHostSurface = undefined;
     this.lastClearOutcome = undefined;
     this.clearOutcome = undefined;
@@ -135,6 +141,14 @@ export struct ArkWebExecutionHost {
       }
     }
     this.title = presentation.title;
+    const nextRequireCode = presentation.requireCodeInput === true;
+    if (this.requireCodeInput !== nextRequireCode) {
+      this.requireCodeInput = nextRequireCode;
+      if (!nextRequireCode) this.captchaCodeInput = '';
+    }
+    if (!presentation.visible) {
+      this.captchaCodeInput = '';
+    }
     const surface = this.currentSurface;
     if (presentation.visible && surface !== undefined) {
       this.interactiveBackSurface = surface;
@@ -159,6 +173,7 @@ export struct ArkWebExecutionHost {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.alertOwner.retire();
     this.hostArea = undefined;
     this.onBackBridge(undefined);
     this.interactiveBackSurface = undefined;
@@ -209,8 +224,30 @@ export struct ArkWebExecutionHost {
   }
 
   private clearSession(surface: ArkWebSurface): void {
-    if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
-    this.clearing = requireArkWebExecutionHost().requestInteractiveSessionClear(surface);
+    const isCurrent = (): boolean => this.mounted && this.interactive && !this.clearing && this.currentSurface === surface;
+    if (!isCurrent()) return;
+    try {
+      this.alertOwner.present(
+        (options: ReaderNativeAlertOptions): void => this.getUIContext().showAlertDialog(options),
+        'confirmation-cancelable',
+        {
+          title: '清除登录态',
+          message: '清除当前书源的网页 Cookie 与登录状态？',
+          primaryButton: { value: '取消', action: (): void => {} },
+          secondaryButton: {
+            value: '清除',
+            style: DialogButtonStyle.HIGHLIGHT,
+            action: (): void => {
+              if (!this.interactive || this.clearing || this.currentSurface !== surface) return;
+              this.clearing = requireArkWebExecutionHost().requestInteractiveSessionClear(surface);
+            },
+          },
+        },
+        isCurrent,
+      );
+    } catch (_) {
+      /* UIContext may already be retired. */
+    }
   }
 
   private showClearFeedback(surface: ArkWebSurface): void {
@@ -286,8 +323,9 @@ export struct ArkWebExecutionHost {
   }
 
   private controlsHeight(): number {
+    const codeInputHeight = this.requireCodeInput ? 48 : 0;
     return Math.min(Math.max(0, this.safeHeight() - this.toolbarHeight()),
-      Math.max(this.measuredControlsHeight, (4 / this.controlsColumns()) * this.controlsActionHeight()));
+      Math.max(this.measuredControlsHeight, (4 / this.controlsColumns()) * this.controlsActionHeight() + codeInputHeight));
   }
 
   private controlsColumns(): number {
@@ -346,7 +384,9 @@ export struct ArkWebExecutionHost {
   private blockArkWebRequest(request: WebResourceRequest, surface: ArkWebSurface): boolean {
     let mainFrame = true;
     try { mainFrame = request.isMainFrame(); } catch (_) { /* Unknown frame keeps the conservative denial. */ }
-    return requireArkWebExecutionHost().blockNetworkUrl(request.getRequestUrl(), surface, mainFrame);
+    let method: string | undefined = undefined;
+    try { method = request.getRequestMethod(); } catch (_) { /* Unknown method keeps conservative redirect pinning. */ }
+    return requireArkWebExecutionHost().blockNetworkUrl(request.getRequestUrl(), surface, mainFrame, method);
   }
 
   build() {
@@ -503,7 +543,10 @@ export struct ArkWebExecutionHost {
               .enabled(!this.clearing).opacity(this.clearing ? 0.45 : 1)
               .attributeModifier(new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 999, 999, !this.clearing))
               .attributeModifier(new ReaderActionAccessibility('完成登录', !this.clearing, false, true, undefined, 'nativeButton'))
-              .onClick((): void => requireArkWebExecutionHost().finishInteractive(surface));
+              .onClick((): void => requireArkWebExecutionHost().finishInteractive(
+                surface,
+                this.requireCodeInput ? this.captchaCodeInput.trim() : undefined,
+              ));
           }
           .width(this.safeWidth())
           .constraintSize({ minHeight: 44 })
@@ -525,35 +568,56 @@ export struct ArkWebExecutionHost {
           }
 
           Scroll() {
-            Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
-              ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '后退',
-                actionEnabled: this.canGoBack && !this.clearing && !this.pageLoading,
-                icon: this.appThemeScheme === 'night' ? $r('app.media.rc_chevron_left_theme_night') : $r('app.media.rc_chevron_left'),
-                danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
-                onAction: (): void => this.navigate(surface, 'back') });
-              ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '前进',
-                actionEnabled: this.canGoForward && !this.clearing && !this.pageLoading,
-                icon: this.appThemeScheme === 'night' ? $r('app.media.rc_chevron_right_theme_night') : $r('app.media.rc_chevron_right'),
-                danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
-                onAction: (): void => this.navigate(surface, 'forward') });
-              if (this.pageLoading) {
-                ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '停止加载',
-                  actionEnabled: !this.clearing,
-                  icon: this.appThemeScheme === 'night' ? $r('app.media.reader_auto_full_stop_theme_night') : $r('app.media.reader_auto_full_stop'),
-                  danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
-                  onAction: (): void => this.navigate(surface, 'stop') });
-              } else {
-                ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '刷新',
-                  actionEnabled: !this.clearing,
-                  icon: this.appThemeScheme === 'night' ? $r('app.media.settings_gen_refresh_theme_night') : $r('app.media.settings_gen_refresh'),
-                  danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
-                  onAction: (): void => this.navigate(surface, 'refresh') });
+            Column({ space: 6 }) {
+              if (this.requireCodeInput) {
+                TextInput({ text: this.captchaCodeInput, placeholder: '请输入验证码' })
+                  .width('100%')
+                  .constraintSize({ minHeight: 40 })
+                  .padding({ left: 12, right: 12 })
+                  .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR)
+                  .fontSize(14)
+                  .fontColor(this.color('TOK_INK'))
+                  .placeholderColor(this.color('app.sourceUi.muted'))
+                  .backgroundColor(this.color('TOK_SURFACE_FIELD'))
+                  .borderRadius(8)
+                  .border({ width: 1, color: this.color('TOK_LINE') })
+                  .enabled(!this.clearing)
+                  .onChange((value: string): void => { this.captchaCodeInput = value; })
+                  .onSubmit((): void => requireArkWebExecutionHost().finishInteractive(
+                    surface,
+                    this.captchaCodeInput.trim(),
+                  ));
               }
-              ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '清除登录态',
-                actionEnabled: this.canClear && !this.clearing,
-                icon: readerPaperActionIcon('trash', this.appThemeScheme),
-                danger: true, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
-                onAction: (): void => this.clearSession(surface) });
+              Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
+                ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '后退',
+                  actionEnabled: this.canGoBack && !this.clearing && !this.pageLoading,
+                  icon: this.appThemeScheme === 'night' ? $r('app.media.rc_chevron_left_theme_night') : $r('app.media.rc_chevron_left'),
+                  danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
+                  onAction: (): void => this.navigate(surface, 'back') });
+                ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '前进',
+                  actionEnabled: this.canGoForward && !this.clearing && !this.pageLoading,
+                  icon: this.appThemeScheme === 'night' ? $r('app.media.rc_chevron_right_theme_night') : $r('app.media.rc_chevron_right'),
+                  danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
+                  onAction: (): void => this.navigate(surface, 'forward') });
+                if (this.pageLoading) {
+                  ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '停止加载',
+                    actionEnabled: !this.clearing,
+                    icon: this.appThemeScheme === 'night' ? $r('app.media.reader_auto_full_stop_theme_night') : $r('app.media.reader_auto_full_stop'),
+                    danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
+                    onAction: (): void => this.navigate(surface, 'stop') });
+                } else {
+                  ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '刷新',
+                    actionEnabled: !this.clearing,
+                    icon: this.appThemeScheme === 'night' ? $r('app.media.settings_gen_refresh_theme_night') : $r('app.media.settings_gen_refresh'),
+                    danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
+                    onAction: (): void => this.navigate(surface, 'refresh') });
+                }
+                ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '清除登录态',
+                  actionEnabled: this.canClear && !this.clearing,
+                  icon: readerPaperActionIcon('trash', this.appThemeScheme),
+                  danger: true, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
+                  onAction: (): void => this.clearSession(surface) });
+              }
             }
             .width(this.safeWidth()).constraintSize({ minHeight: 44 }).padding({ left: 8, right: 8 })
             .onAreaChange(this.controlsAreaHandler(surface))

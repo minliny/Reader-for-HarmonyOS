@@ -1,6 +1,7 @@
 import { SyncGateway, DEFAULT_SYNC_SNAPSHOT, syncFailureMessage, type SyncSnapshot, type SyncRestoreResult, type SyncHistoryEntry, type SyncBackupReceipt, type SyncRestoreConflict } from './SyncGateway';
 import { SyncWriteObservation, type SyncOperationAction, type SyncOperationProjection, type SyncPresentationFacts } from './SyncOperationProjection';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { projectOperationFacts, projectCommitReadback, type OperationFacts, type CommitConfirmationKind, type CommitReadbackPhase } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt } from '../../../app/ReaderPersistedReceiptProjection';
 
@@ -70,6 +71,18 @@ export class SyncOrchestrator {
   private constructor(owner: ReaderRuntimeOwner) {
     this.gateway = new SyncGateway(owner);
     this.owner = owner;
+    registerLibraryActivationCacheReset((): void => {
+      this.lastSnapshot = undefined;
+      this.transientStatusMessage = '';
+      this.latestOperation = undefined;
+      this.requestFacts = undefined;
+      this.readFacts = projectOperationFacts<boolean>({ phase: 'idle' });
+      const session = ++this.session;
+      if (this.presentation !== undefined && !this.operationInFlight) {
+        this.publishRead(session, 'loading', '正在读取安全配置…');
+        this.operationChain = this.operationChain.then((): Promise<void> => this.load(session));
+      }
+    }, owner);
   }
 
   /** Index physical callbacks must carry their original attachment identity. */
@@ -504,4 +517,36 @@ export class SyncOrchestrator {
     const d = new Date(); const pad = (n: number): string => n < 10 ? `0${n}` : `${n}`;
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
+}
+
+export interface SyncDraftResetDecision {
+  reset: boolean;
+  appliedSnapshotIdentity: string;
+  acknowledgedSaveGeneration: number;
+}
+
+/** Reset Sync form drafts only when snapshot identity changes or a confirmed save readback completes. */
+export function resolveSyncDraftReset(
+  snapshot: SyncSnapshot,
+  appliedSnapshotIdentity: string,
+  acknowledgedSaveGeneration: number,
+): SyncDraftResetDecision {
+  const identity = `${snapshot.webdavUrl}\n${snapshot.webdavUser}\n${snapshot.webdavPath}\n${snapshot.allowInsecureTls === true ? '1' : '0'}`;
+  const operation = snapshot.facts?.operation;
+  const confirmedReadbackGeneration =
+    operation?.action === 'saveConfig' &&
+    operation.completed &&
+    operation.projection.receipt.confirmation === 'confirmed' &&
+    operation.projection.receipt.readback === 'succeeded' &&
+    snapshot.facts?.read.fact === 'current'
+      ? operation.writeGeneration
+      : 0;
+  const reset = identity !== appliedSnapshotIdentity || confirmedReadbackGeneration > acknowledgedSaveGeneration;
+  return {
+    reset,
+    appliedSnapshotIdentity: reset ? identity : appliedSnapshotIdentity,
+    acknowledgedSaveGeneration: reset
+      ? Math.max(confirmedReadbackGeneration, acknowledgedSaveGeneration)
+      : acknowledgedSaveGeneration,
+  };
 }

@@ -9,11 +9,13 @@ import {
   recordLocalBookRematerializeFailureMessage, type LocalImportBatch, type LocalImportItem,
 } from '../../../common/LocalBookImportContracts';
 import type { LocalBookAssetCommit, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { LocalReadingFlowGateway } from '../../reading/application/ReadingSessionGateway';
 import { isLocalBookPositionMigrationRequiredError } from '../../../common/reading/RemoteContentAdmission';
 import { uniformTypeDescriptor, type unifiedDataChannel, type uniformDataStruct } from '@kit.ArkData';
 export type { LocalImportBatch, LocalImportItem };
+export interface PendingLocalImportTarget { bookId: string; existedBeforeImport: boolean; }
 
 const DOMAIN = 0x5244;
 
@@ -50,8 +52,21 @@ async function sniffLocalBookExtension(filePath: string): Promise<string> {
  * turns a Host selection into plain import state; ArkUI never sees URIs,
  * file paths, rollback tokens, or Core result envelopes.
  */
+export interface LocalImportReconcileResult {
+  confirmation: 'confirmed' | 'undispatched' | 'unknown';
+  unresolvedTargets: PendingLocalImportTarget[];
+}
+
 export class LocalBookImportGateway {
   private static readonly rematerializeInFlight = new WeakMap<ReaderRuntimeOwner, Map<string, Promise<boolean>>>();
+  private static readonly activeRematerializeMaps = new Set<Map<string, Promise<boolean>>>();
+
+  static resetLibraryCaches(): void {
+    for (const map of LocalBookImportGateway.activeRematerializeMaps) {
+      map.clear();
+    }
+  }
+
   private readonly runtimeOwner: ReaderRuntimeOwner;
   private readonly bookshelf: ReaderCoreGateway;
   private transactionSequence: number = 0;
@@ -137,7 +152,9 @@ export class LocalBookImportGateway {
       // Lost admission or add replies leave the source bytes and journal owned by Core recovery.
       let recoveryPending = ((persistenceStarted && rollbackToken === undefined) || shelfAddStarted) &&
         !this.isDeterministicCoreRejection(error);
-      if (!recoveryPending) {
+      if (recoveryPending && assetCommit === undefined) {
+        this.runtimeOwner.releaseActiveLocalBookStage?.(selection.input);
+      } else if (!recoveryPending) {
         try {
           if (rollbackToken !== undefined) await this.runtimeOwner.request('import.rollback', { rollbackToken });
           if (assetCommit === undefined) await this.runtimeOwner.discardLocalBookInput(selection.input);
@@ -145,6 +162,9 @@ export class LocalBookImportGateway {
         } catch (rollbackError) {
           hilog.warn(DOMAIN, 'Reader', 'Local import rollback failed: %{private}s', errorMessageOf(rollbackError));
           recoveryPending = true;
+          if (assetCommit === undefined) {
+            this.runtimeOwner.releaseActiveLocalBookStage?.(selection.input);
+          }
         }
       }
       hilog.error(DOMAIN, 'Reader', 'Local import failed: %{private}s', localImportFailure(message).code);
@@ -152,14 +172,77 @@ export class LocalBookImportGateway {
     }
   }
 
+  async hasBookOnShelf(bookId: string): Promise<boolean> {
+    return (await this.bookshelf.loadShelfBook('local', bookId)) !== undefined;
+  }
+
+  async reconcilePendingImport(targets: PendingLocalImportTarget[],
+    current?: () => boolean): Promise<'confirmed' | 'undispatched' | 'unknown'> {
+    return (await this.reconcilePendingImportDetailed(targets, current)).confirmation;
+  }
+
+  async reconcilePendingImportDetailed(targets: PendingLocalImportTarget[],
+    current?: () => boolean): Promise<LocalImportReconcileResult> {
+    const byId = new Map<string, PendingLocalImportTarget>();
+    for (const target of targets) {
+      const bookId = target.bookId.trim();
+      if (bookId.length > 0 && !byId.has(bookId)) {
+        byId.set(bookId, { bookId, existedBeforeImport: target.existedBeforeImport });
+      }
+    }
+    if (byId.size === 0) return { confirmation: 'unknown', unresolvedTargets: [] };
+    let confirmedCount = 0;
+    let absentCount = 0;
+    const unresolved: PendingLocalImportTarget[] = [];
+    for (const target of byId.values()) {
+      if (current !== undefined && !current()) return { confirmation: 'unknown', unresolvedTargets: Array.from(byId.values()) };
+      const status = await this.inspectLocalBookReadability(target.bookId);
+      if (status === 'io_error' || (status === 'unreadable' && !target.existedBeforeImport)) {
+        unresolved.push(target);
+        continue;
+      }
+      if (status === 'readable') {
+        // R31: settling readable targets (including existedBeforeImport) and narrowing
+        // mixed batches avoids permanent `canMutate() === false` bookshelf deadlocks.
+        confirmedCount += 1;
+      } else {
+        absentCount += 1;
+        unresolved.push(target);
+      }
+    }
+    if (confirmedCount === byId.size) return { confirmation: 'confirmed', unresolvedTargets: [] };
+    if (absentCount === byId.size) return { confirmation: 'undispatched', unresolvedTargets: [] };
+    return { confirmation: 'unknown', unresolvedTargets: unresolved.length > 0 ? unresolved : Array.from(byId.values()) };
+  }
+
+  private async hasReadableToc(bookId: string): Promise<'readable' | 'empty' | 'error'> {
+    try {
+      return (await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(bookId)).entries.length > 0 ? 'readable' : 'empty';
+    } catch (error) {
+      hilog.warn(DOMAIN, 'Reader', 'Readable original TOC check failed: %{private}s', errorMessageOf(error));
+      return 'error';
+    }
+  }
+
+  private async inspectLocalBookReadability(bookId: string): Promise<'readable' | 'absent' | 'unreadable' | 'io_error'> {
+    let existing: Awaited<ReturnType<ReaderCoreGateway['loadShelfBook']>>;
+    try {
+      existing = await this.bookshelf.loadShelfBook('local', bookId);
+    } catch (error) {
+      hilog.warn(DOMAIN, 'Reader', 'Pending import shelf check failed: %{private}s', errorMessageOf(error));
+      return 'io_error';
+    }
+    if (existing === undefined) return 'absent';
+    if (existing.localOriginalMissing === true) return 'unreadable';
+    const toc = await this.hasReadableToc(bookId);
+    if (toc === 'error') return 'io_error';
+    return toc === 'readable' ? 'readable' : 'unreadable';
+  }
+
   private async readableOriginal(bookId: string): Promise<boolean> {
     const existing = await this.bookshelf.loadShelfBook('local', bookId);
     if (existing === undefined || existing.localOriginalMissing === true) return false;
-    try { return (await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(bookId)).entries.length > 0; }
-    catch (error) {
-      hilog.warn(DOMAIN, 'Reader', 'Readable original TOC check failed: %{private}s', errorMessageOf(error));
-      return false;
-    }
+    return (await this.hasReadableToc(bookId)) === 'readable';
   }
   private async finalizeCommittedImport(rollbackToken: JsonObject): Promise<boolean> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -235,6 +318,7 @@ export class LocalBookImportGateway {
     if (ownerMap === undefined) {
       ownerMap = new Map<string, Promise<boolean>>();
       LocalBookImportGateway.rematerializeInFlight.set(this.runtimeOwner, ownerMap);
+      LocalBookImportGateway.activeRematerializeMaps.add(ownerMap);
     }
     const active = ownerMap.get(normalized);
     if (active !== undefined) return active;
@@ -282,6 +366,10 @@ export class LocalBookImportGateway {
     }
   }
 }
+
+registerLibraryActivationCacheReset((): void => {
+  LocalBookImportGateway.resetLibraryCaches();
+});
 
 export { BOOKSHELF_DROP_FILE_LIMIT };
 

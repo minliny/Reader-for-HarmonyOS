@@ -11,6 +11,7 @@ import {
 function main() {
   const { values } = parseArgs({
     options: {
+      help: { type: 'boolean', short: 'h', default: false },
       dump: { type: 'string', multiple: true },
       'dump-dir': { type: 'string' },
       density: { type: 'string' },
@@ -21,6 +22,12 @@ function main() {
     },
   });
 
+  const usage = 'Usage: node scripts/audit-ui-layout.mjs --dump <path> [--dump-dir <dir>] [--density <n>] [--screen <name>] [--html <path>] [--md <path>] [--json]';
+  if (values.help) {
+    console.log(usage);
+    return;
+  }
+
   const files = [...(values.dump ?? [])];
   if (values['dump-dir']) {
     for (const entry of readdirSync(values['dump-dir']).filter(f => f.endsWith('.json')).sort()) {
@@ -28,7 +35,7 @@ function main() {
     }
   }
   if (files.length === 0) {
-    console.error('Usage: node scripts/audit-ui-layout.mjs --dump <path> [--dump-dir <dir>] [--density <n>] [--screen <name>] [--html <path>] [--md <path>] [--json]');
+    console.error(usage);
     process.exit(2);
   }
 
@@ -57,8 +64,11 @@ function main() {
     console.log(renderLayoutAuditMarkdown(results));
   }
 
-  const hasBlock = results.some(result => result.violations.some(v => v.severity === 'BLOCK'));
-  process.exitCode = hasBlock ? 1 : 0;
+  const hasFailOrUnsupported = results.length === 0 || results.some(result =>
+    result.status === 'FAIL' ||
+    result.status === 'UNSUPPORTED' ||
+    result.violations.some(v => v.severity === 'BLOCK'));
+  process.exitCode = hasFailOrUnsupported ? 1 : 0;
 }
 
 main();

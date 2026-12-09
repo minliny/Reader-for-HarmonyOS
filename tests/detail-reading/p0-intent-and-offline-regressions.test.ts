@@ -1,111 +1,48 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_HILOG_STUB,
+  STRICT_OHOS_URL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
 type MockFsState = {
-  files: Map<string, string>;
   atomicFailCount: number;
   renameFailure?: boolean;
   syncFailure?: boolean;
-  renames: Array<{ from: string; to: string }>;
 };
 
 const fsMock: MockFsState = {
-  files: new Map<string, string>(),
   atomicFailCount: 0,
-  renames: [],
 };
 
-(globalThis as Record<string, unknown>)['__p0RegressionsFsMock'] = fsMock;
+(globalThis as Record<string, unknown>)['__p0RegressionsFsHooks'] = {
+  beforeAtomicWrite() {
+    if (fsMock.atomicFailCount > 0) {
+      fsMock.atomicFailCount -= 1;
+      throw new Error('DISK_WRITE_FAILED');
+    }
+  },
+  beforeRename() {
+    if (fsMock.renameFailure) throw Object.assign(new Error('EACCES'), { code: 13900013 });
+  },
+  beforeFsync() {
+    if (fsMock.syncFailure) throw new Error('fsync failed');
+  },
+};
 
 const portModules = new Map<string, string>([
   ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['@ohos.hilog', STRICT_HILOG_STUB],
-  ['@ohos.url', `
-    export default {
-      URL: {
-        parseURL(raw, base) {
-          const u = base !== undefined ? new globalThis.URL(raw, typeof base === 'string' ? base : base.href) : new globalThis.URL(raw);
-          return {
-            protocol: u.protocol, hostname: u.hostname, port: u.port, host: u.host,
-            pathname: u.pathname, search: u.search, hash: u.hash, href: u.href,
-            toString() { return u.toString(); },
-          };
-        },
-      },
-    };
-  `],
-  ['@ohos.util', `
-    export default {
-      TextEncoder: class { encodeInto(v) { return v === '' ? undefined : new globalThis.TextEncoder().encode(v); } },
-      TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-      generateRandomUUID: (() => { let n = 0; return () => \`00000000-0000-4000-8000-\${String(++n).padStart(12, '0')}\`; })(),
-    };
-  `],
-  ['@ohos.file.fs', `
-    const state = globalThis.__p0RegressionsFsMock;
-    class MockAtomicFile {
-      constructor(path) { this.path = path; this.pending = ''; this.onError = undefined; }
-      startWrite() {
-        const self = this;
-        return {
-          bytesWritten: 0,
-          on(ev, cb) { if (ev === 'error') self.onError = cb; },
-          end(raw, _enc, cb) {
-            if (state.atomicFailCount > 0) {
-              state.atomicFailCount -= 1;
-              if (self.onError) self.onError(new Error('DISK_WRITE_FAILED'));
-              return;
-            }
-            if (raw === '') throw new Error('EMPTY_CHUNK_FORBIDDEN');
-            const text = raw === undefined ? '' : String(raw);
-            self.pending = text;
-            this.bytesWritten = new globalThis.TextEncoder().encode(text).byteLength;
-            cb();
-          },
-        };
-      }
-      finishWrite() { state.files.set(this.path, this.pending); }
-      failWrite() {}
-    }
-    export default {
-      AtomicFile: MockAtomicFile,
-      OpenMode: { READ_WRITE: 2, READ_ONLY: 0 },
-      async readText(path) {
-        if (!state.files.has(path)) {
-          const err = new Error('ENOENT');
-          err.code = 13900002;
-          throw err;
-        }
-        return state.files.get(path);
-      },
-      async rename(from, to) {
-        if (state.renameFailure) throw Object.assign(new Error('EACCES'), { code: 13900013 });
-        state.renames.push({ from, to });
-        const existing = state.files.get(from);
-        if (existing !== undefined) {
-          state.files.delete(from);
-          state.files.set(to, existing);
-        }
-      },
-      async open() { return { fd: 1 }; },
-      async fsync() { if (state.syncFailure) throw new Error('fsync failed'); },
-      async close() {},
-    };
-  `],
-  ['@reader/core-harmony', `
-    export class ReaderCoreRequestError extends Error {
-      constructor(message = 'CORE_ERROR', code = 'INTERNAL_ERROR') {
-        super(message);
-        this.event = { error: { code, message } };
-      }
-    }
-    export function isReaderCoreTransactionPendingError() { return false; }
-  `],
+  ['@ohos.url', STRICT_OHOS_URL_STUB],
+  ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'sequence', emptyEncodeReturnsUndefined: true })],
+  ['@ohos.file.fs', createStrictHarmonyFsStub({ hooksGlobal: '__p0RegressionsFsHooks', rejectEmptyAtomicWrite: true })],
 ]);
 
 const hooks = registerStrictHarmonyHooks({
@@ -206,9 +143,10 @@ test('P0-2a: ReadingProgressJournal rolls back memory on write failure', async (
   assert.equal((await journal.all()).length, 1);
 });
 
-test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison warm cache', async () => {
-  fsMock.files.clear();
-  fsMock.renames.length = 0;
+test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison warm cache', async (t) => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'p0-manga-switch-'));
+  t.after(() => rm(filesDir, { recursive: true, force: true }));
+  t.after(() => { fsMock.atomicFailCount = 0; });
   fsMock.atomicFailCount = 0;
 
   let headSequence = 0;
@@ -216,7 +154,7 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
   let lastDispatch: Record<string, unknown> = {};
   const runtime = {
     async start() { return true; },
-    getUIAbilityContext: () => ({ filesDir: '/sandbox/manga-p0' }),
+    getUIAbilityContext: () => ({ filesDir }),
     supportsCoreCapability: (cap: string) => cap === 'manga.sourceSwitch.receipt.v1',
     async request(method: string, params: Record<string, unknown>, options?: { onDispatch?: () => void }) {
       if (method === 'manga.sourceSwitch.operation.query.v1') {
@@ -319,10 +257,10 @@ test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison 
   await intents.commit(makeMangaProposal('book-1', 'target-1') as never, () => true);
   await intents.commit(makeMangaProposal('book-2', 'target-2') as never, () => true);
   assert.equal(commitCalls, 2);
-  const [file] = [...fsMock.files.keys()].filter(key => key.endsWith('reader-manga-source-switch-intent-v1.json'));
+  const file = join(filesDir, 'reader-manga-source-switch-intent-v1.json');
   const { operationId: discardedId, sequence: discardedSequence, ...payload } = lastDispatch;
   const original = { version: 1, operationId: 'original/3', sequence: 3, phase: 'prepared', params: payload };
-  fsMock.files.set(file, JSON.stringify([original]));
+  await writeFile(file, JSON.stringify([original]), 'utf8');
   const restarted = new MangaSourceSwitchIntents(runtime as never);
   assert.equal((await restarted.inspectMangaRecovery())[0].fact, 'unknown');
   assert.equal(commitCalls, 2);
@@ -537,22 +475,27 @@ test('cold progress recovery isolates duplicated and malformed books and preserv
   assert.deepEqual(JSON.parse(raw).quarantined, [duplicate, malformed, duplicate]);
 });
 
-test('an unarchivable corrupt snapshot remains byte-for-byte available', async () => {
-  const path = '/test/corrupt';
-  fsMock.files.set(path, '{invalid');
+test('an unarchivable corrupt snapshot remains byte-for-byte available', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'p0-corrupt-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'corrupt');
+  await writeFile(path, '{invalid', 'utf8');
   fsMock.renameFailure = true;
   try {
-    await assert.rejects(() => quarantineCorruptSnapshotFile(path, '/test', ''), /EACCES/);
-    assert.equal(fsMock.files.get(path), '{invalid');
+    await assert.rejects(() => quarantineCorruptSnapshotFile(path, dir, ''), /EACCES/);
+    assert.equal(await readFile(path, 'utf8'), '{invalid');
   } finally { fsMock.renameFailure = false; }
 });
 
-test('post-rename sync failure reports a visible write with unconfirmed durability', async () => {
+test('post-rename sync failure reports a visible write with unconfirmed durability', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'p0-sync-fail-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const writtenPath = join(dir, 'written');
   fsMock.syncFailure = true;
   try {
-    await assert.rejects(() => replaceReaderAtomicSnapshot('/test/written', '/test', 'new'),
+    await assert.rejects(() => replaceReaderAtomicSnapshot(writtenPath, dir, 'new'),
       (error: Error) => error.name === 'ReaderSnapshotDurabilityError');
-    assert.equal(fsMock.files.get('/test/written'), 'new');
+    assert.equal(await readFile(writtenPath, 'utf8'), 'new');
   } finally { fsMock.syncFailure = false; }
 });
 
@@ -773,9 +716,12 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
   assert.equal(contentValidBefore(), true);
 });
 
-test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK empty-chunk contract', async () => {
-  await replaceReaderAtomicSnapshot('/test/clearable', '/test', '{"pending":1}');
-  assert.equal(fsMock.files.get('/test/clearable'), '{"pending":1}');
-  await replaceReaderAtomicSnapshot('/test/clearable', '/test', '');
-  assert.equal(fsMock.files.get('/test/clearable'), '');
+test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK empty-chunk contract', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'p0-clearable-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const clearablePath = join(dir, 'clearable');
+  await replaceReaderAtomicSnapshot(clearablePath, dir, '{"pending":1}');
+  assert.equal(await readFile(clearablePath, 'utf8'), '{"pending":1}');
+  await replaceReaderAtomicSnapshot(clearablePath, dir, '');
+  assert.equal(await readFile(clearablePath, 'utf8'), '');
 });

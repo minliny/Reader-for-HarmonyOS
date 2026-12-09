@@ -8,6 +8,7 @@ import { ReaderDocumentPickerActivity } from '../platform/ReaderDocumentPickerAc
 import { HttpExecuteHost } from '../platform/network/HttpExecuteHost';
 import type { ReaderPublicSearchHttpFixture } from './diagnostics/ReaderPublicSearchHttpFixture';
 import { readerVmJourneyImportDocument } from '../common/diagnostics/ReaderVmJourneyData';
+import { openAndStatReadOnly } from '../platform/storage/ReaderSandboxTopology';
 
 export const READER_JSON_DOCUMENT_LIMIT_BYTES = 16 * 1024 * 1024;
 const JSON_DOCUMENT_READ_CHUNK_BYTES = 64 * 1024;
@@ -96,21 +97,18 @@ export function requireSelectedDocumentFileName(uri: string): string {
 }
 
 export async function readBoundedUtf8Document(uri: string, limitBytes: number): Promise<string> {
-  const stat = await fileIo.stat(uri);
-  if (!Number.isSafeInteger(stat.size) || stat.size <= 0) {
-    throw new Error('Selected book-source document has invalid file size');
-  }
-  if (stat.size > limitBytes) {
-    throw new Error(`Selected book-source document exceeds ${limitBytes} byte limit`);
-  }
+  const bytes = await openAndStatReadOnly(uri, async (file: fileIo.File, stat: fileIo.Stat): Promise<Uint8Array> => {
+    if (!Number.isSafeInteger(stat.size) || stat.size <= 0) {
+      throw new Error('Selected book-source document has invalid file size');
+    }
+    if (stat.size > limitBytes) {
+      throw new Error(`Selected book-source document exceeds ${limitBytes} byte limit`);
+    }
 
-  const bytes = new Uint8Array(stat.size);
-  const chunkBuffer = new ArrayBuffer(
-    Math.min(JSON_DOCUMENT_READ_CHUNK_BYTES, stat.size),
-  );
-  const file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
-  let read = false;
-  try {
+    const result = new Uint8Array(stat.size);
+    const chunkBuffer = new ArrayBuffer(
+      Math.min(JSON_DOCUMENT_READ_CHUNK_BYTES, stat.size),
+    );
     let totalBytes = 0;
     while (totalBytes < stat.size) {
       const bytesRead = await fileIo.read(file.fd, chunkBuffer, {
@@ -119,7 +117,7 @@ export async function readBoundedUtf8Document(uri: string, limitBytes: number): 
       if (bytesRead === 0) {
         break;
       }
-      bytes.set(new Uint8Array(chunkBuffer, 0, bytesRead), totalBytes);
+      result.set(new Uint8Array(chunkBuffer, 0, bytesRead), totalBytes);
       totalBytes += bytesRead;
     }
     if (totalBytes !== stat.size) {
@@ -129,11 +127,8 @@ export async function readBoundedUtf8Document(uri: string, limitBytes: number): 
     if (await fileIo.read(file.fd, new ArrayBuffer(1)) !== 0) {
       throw new Error('Selected book-source document changed while being read');
     }
-    read = true;
-  } finally {
-    try { await fileIo.close(file); }
-    catch (error) { if (read) throw error; }
-  }
+    return result;
+  });
 
   try {
     return util.TextDecoder.create('utf-8', { fatal: true }).decodeToString(bytes);

@@ -7,11 +7,11 @@ import type { BookGroup, BookshelfManagementData, BookshelfManagementPort } from
 import type { BookshelfManagementMethod, BookshelfManagementMutationState } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
 import type { BookshelfManagementSnapshot } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts';
 import type { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {} };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner {}',
     '../../../app/ReaderCoreGateway': 'export class ReaderCoreGateway {}',
     '../../../app/BookRequestScheduler': 'export class BookRequestNotDispatchedError extends Error {}',

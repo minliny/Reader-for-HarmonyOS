@@ -46,6 +46,7 @@ export const DEPENDENCY_INPUTS = BUILD_INPUTS.filter(path => /(?:^|\/)oh-package
 // App identity, controller snapshots and storage proofs bind the same implementation files.
 export const HAP_PIPELINE_INPUTS = [
   'scripts/hap-pipeline.mjs',
+  'scripts/check-arkts-compiled-lowering.mjs',
   'scripts/hap-pipeline/locks-and-retention.mjs',
   'scripts/hap-pipeline/workspace-fingerprint.mjs',
   'scripts/hap-pipeline/pipeline-runtime.mjs',

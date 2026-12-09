@@ -2,6 +2,7 @@ import type { CacheClearOperationIntentStore, ReadingOperationPendingError } fro
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingOfflineGateway, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
@@ -28,6 +29,7 @@ export interface ReadingOfflineOperation {
   materializationFailure?: string;
   operationFailure?: string;
   canContinueOriginal?: boolean;
+  canDiscardOriginal?: boolean;
   recoveryAction?: 'reconcile' | 'continue';
   /** A foreign fixed intent is a capacity fact, not this book's write ACK. */
   blockingClear?: { scope: 'cache' | 'book'; active: boolean };
@@ -57,6 +59,7 @@ export interface ReadingOfflineDependencies {
   ownsRuntime: () => boolean;
   deliveryFailed?: (error: Error) => void;
   coordinator?: ReadingDownloadCoordinatorPort;
+  activationScope?: object;
 }
 
 /** Finite manual-download/cache-clear coordination. Core retains its real
@@ -79,7 +82,7 @@ export class ReadingOfflineHost {
     }
     host = new ReadingOfflineHost({ gateway: new ReadingOfflineGateway(runtime, intents),
       mangaActions: new MangaDownloadActionsGateway(runtime), ownsRuntime, deliveryFailed,
-      coordinator: runtime.getDownloadCoordinator?.() });
+      coordinator: runtime.getDownloadCoordinator?.(), activationScope: runtime });
     ReadingOfflineHost.retainedHosts.set(runtime, host);
     return host;
   }
@@ -96,7 +99,20 @@ export class ReadingOfflineHost {
   private mangaUpdate: MangaChapterUpdate | undefined;
   private mangaActionActive: boolean = false;
 
-  constructor(dependencies: ReadingOfflineDependencies) { this.dependencies = dependencies; }
+  constructor(dependencies: ReadingOfflineDependencies) {
+    this.dependencies = dependencies;
+    registerLibraryActivationCacheReset((): void => {
+      this.active = false;
+      const pendingRead = this.pendingRead;
+      this.pendingRead = undefined;
+      this.operation = undefined;
+      this.mangaUpdate = undefined;
+      this.mangaActionActive = false;
+      this.generation += 1;
+      this.readGeneration += 1;
+      pendingRead?.resolve();
+    }, dependencies.activationScope);
+  }
   busy(): boolean { return this.active || this.mangaActionActive; }
   snapshot(): ReadingOfflineOperation | undefined { return this.operation; }
 
@@ -281,6 +297,30 @@ export class ReadingOfflineHost {
     }
   }
 
+  async discardBlockedClear(generation: number, binding: ReadingOfflineBinding): Promise<boolean> {
+    if (this.busy() || !this.admitted(binding) || this.operation?.action !== 'clear' ||
+      this.operation.generation !== generation || this.operation.recoveryAction !== undefined ||
+      !this.matches(this.operation, binding) || this.operation.canDiscardOriginal !== true) return false;
+    const attempt = ++this.recoveryAttempt;
+    this.setRecoveryAction(generation, 'continue', binding);
+    this.active = true;
+    try {
+      const pending = await this.dependencies.gateway.pendingClearOperation();
+      if (pending === undefined || !await this.dependencies.gateway.discardBlockedClearOperation(pending)) {
+        return false;
+      }
+      this.operation = undefined;
+      await this.read(binding, (): boolean => this.admitted(binding)).catch((): void => {});
+      return true;
+    } catch (_error) {
+      return false;
+    } finally {
+      if (attempt === this.recoveryAttempt) this.setRecoveryAction(generation, undefined, binding);
+      this.active = false;
+      this.drainPendingRead();
+    }
+  }
+
   private setRecoveryAction(generation: number, action: ReadingOfflineOperation['recoveryAction'],
     binding: ReadingOfflineBinding): void {
     if (this.operation === undefined || this.operation.generation !== generation) return;
@@ -331,9 +371,12 @@ export class ReadingOfflineHost {
       } catch (error) {
         const issue = error as ReadingOperationPendingError;
         const confirmed = issue.confirmed === true || previous?.projection.receipt.confirmation === 'confirmed';
+        const canContinueOriginal = !confirmed && issue.blocked !== true;
         this.operation = { action: 'clear', ...context, generation, materialization: previous?.materialization ?? 'idle',
           materializationFailure: previous?.materializationFailure, operationFailure: issue.message,
-          canContinueOriginal: !confirmed && issue.blocked !== true, recoveryAction: previous?.recoveryAction,
+          canContinueOriginal,
+          canDiscardOriginal: !canContinueOriginal && (!confirmed || issue.blocked === true),
+          recoveryAction: previous?.recoveryAction,
           projection: projectPersistedReceipt({ confirmation: confirmed ? 'confirmed' : 'unknown', readback: 'failed', generation,
             message: previous?.materializationFailure ?? issue.message, blockedReason: issue.blocked ? issue.message : undefined, refreshError: issue.message, canRetry: true, stale: true }) };
         this.publish(binding); this.deliver(binding, (): void => binding.failed?.(error as Error));
@@ -437,10 +480,12 @@ export class ReadingOfflineHost {
       if (!current()) return;
       this.deliver(binding, (): void => binding.emitEntries(mergeReadingDownloadStates(binding.currentEntries(), entries)));
       if (operation !== undefined && this.operation === operation && this.matches(operation, binding)) {
+        const effectiveReadback = operation.canDiscardOriginal === true ? 'failed' : 'succeeded';
         operation.projection = projectPersistedReceipt({ confirmation: operation.projection.receipt.confirmation,
-          readback: 'succeeded', generation: operation.generation, value: entries,
+          readback: effectiveReadback, generation: operation.generation, value: entries,
+          refreshError: operation.projection.refreshError,
           message: operation.materializationFailure ?? operation.operationFailure, blockedReason: operation.projection.facts.blockedReason,
-          canRetry: operation.projection.receipt.confirmation === 'unknown' || operation.materialization === 'failed' || operation.canContinueOriginal === true });
+          canRetry: operation.projection.receipt.confirmation === 'unknown' || operation.materialization === 'failed' || operation.canContinueOriginal === true || operation.canDiscardOriginal === true });
         if (operation.action !== 'clear') operation.progress = this.progress(binding.session, entries, operation.progress);
         this.publish(binding);
       }

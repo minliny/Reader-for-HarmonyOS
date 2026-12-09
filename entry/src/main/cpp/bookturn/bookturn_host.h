@@ -64,6 +64,7 @@ public:
     BookTurnHost& operator=(const BookTurnHost&) = delete;
 
     void AttachSurface(void* nativeWindow, uint64_t width, uint64_t height);
+    void AttachSurface(std::shared_ptr<void> nativeWindow, uint64_t width, uint64_t height);
     void ResizeSurface(uint64_t width, uint64_t height);
     void DetachSurface();
     uint64_t RequestSurfaceDetach();
@@ -121,8 +122,8 @@ private:
     bool ProcessChaseFrame(float frameSeconds, int64_t frameTimeNs, uint64_t surfaceSerial);
     bool ProcessSettlementFrame(float frameSeconds, int64_t frameTimeNs, uint64_t surfaceSerial);
     void ResetAutomaticStart();
-    void UpdateFrameLoopWanted();
-    void RequestFrameIfWanted();
+    void UpdateFrameLoopWanted(std::unique_lock<std::mutex>& lock);
+    void RequestFrameIfWanted(std::unique_lock<std::mutex>& lock);
     void EmitFrameDiag();
     void RecordFrameDiag(float solveMs, float drawMs);
     BookTurnInput ProgrammaticInput(uint64_t generation, Direction direction) const;
@@ -140,7 +141,8 @@ private:
     uint64_t acceptedHighlightSurfaceSerial_ = 0;
     bool highlightFrameDirty_ = false;
 
-    void* pendingWindow_ = nullptr;
+    std::shared_ptr<void> pendingWindow_;
+    std::shared_ptr<void> attachedWindow_;
     uint64_t pendingSurfaceWidth_ = 0;
     uint64_t pendingSurfaceHeight_ = 0;
     bool attachRequested_ = false;

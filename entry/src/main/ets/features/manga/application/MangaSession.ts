@@ -1,6 +1,7 @@
 import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import type { MangaDisplaySessionScope, ReadingGatewayImage, ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import type { MangaChapterWindow, MangaPreparedEntry, MangaChapterIdentity, MangaChapterResult, MangaLocation, MangaManifest, MangaManifestPage, MangaResourceRequest, MangaProgressState, MangaProgressToken, MangaProgressMapping, MangaAnchorMapping, MangaChapterAnchor } from '../../../common/MangaContracts';
@@ -462,6 +463,14 @@ export class MangaChapterPreparationCoordinator {
     this.runtime = runtime;
     this.gateway = new MangaSessionGateway(runtime);
     this.resources = new MangaResourceGateway(runtime);
+    registerLibraryActivationCacheReset((): void => {
+      this.history = [];
+      this.active = undefined;
+      this.runtimeEpoch = undefined;
+      this.sessionEpoch = 0;
+      this.generation += 1;
+      this.cacheJobs.clear();
+    });
   }
 
   async activate(chapter: MangaChapterResult, total: number, contentCurrent: () => boolean,
@@ -545,16 +554,35 @@ export class MangaChapterPreparationCoordinator {
     };
     try {
       await ensureLease();
-      const complete = await this.gateway.fullChapter(chapter, total, current);
+      let complete = await this.gateway.fullChapter(chapter, total, current);
       const scope = mangaScope(complete);
       const identity: ReadingGatewayImageChapterIdentity = { sourceId: scope.sourceId, bookId: scope.bookId, chapterIndex: scope.chapterIndex,
         chapterId: scope.chapterUrl, contentVersion: scope.contentVersion, mangaDecodeRevision: scope.decodeRevision };
       const resources: ReadingGatewayImageCacheIdentity[] = [];
-      for (const page of complete.manifest.pages) {
+      let descriptorsRenewed = false;
+      for (let pageIndex = 0; pageIndex < complete.manifest.pages.length; pageIndex++) {
         await ensureLease();
-        const request = complete.resources.find(item => item.resourceRef === page.resourceRef);
-        const descriptor = mangaDescriptor(page, request);
-        await this.resources.prefetchPage(scope, descriptor, current, request !== undefined, intent === 'download' ? 'download' : 'chapter');
+        const page = complete.manifest.pages[pageIndex];
+        let request = complete.resources.find(item => item.resourceRef === page.resourceRef);
+        let descriptor = mangaDescriptor(page, request);
+        const mode = intent === 'download' ? 'download' : 'chapter';
+        try {
+          await this.resources.prefetchPage(scope, descriptor, current, request !== undefined, mode);
+        } catch (error) {
+          if (!current() || request !== undefined || !complete.cached || descriptorsRenewed) {
+            throw error;
+          }
+          descriptorsRenewed = true;
+          const renewed = await this.gateway.chapter(scope.sourceId, scope.bookId, scope.chapterIndex, 'refresh',
+            current, complete.manifest.manifestVersion);
+          if (renewed.manifest.manifestVersion !== complete.manifest.manifestVersion) {
+            throw new Error('MANGA_SESSION_CONTENT_CHANGED');
+          }
+          complete = await this.gateway.fullChapter(renewed, total, current);
+          request = complete.resources.find(item => item.resourceRef === page.resourceRef);
+          descriptor = mangaDescriptor(page, request);
+          await this.resources.prefetchPage(scope, descriptor, current, request !== undefined, mode);
+        }
         resources.push({ sourceId: identity.sourceId, bookId: identity.bookId, chapterIndex: identity.chapterIndex,
           chapterId: identity.chapterId, contentVersion: identity.contentVersion, mangaDecodeRevision: identity.mangaDecodeRevision,
           imageUrl: descriptor.requestRule ?? descriptor.url, baseUrl: scope.chapterUrl, resourceRef: page.resourceRef });
@@ -667,10 +695,13 @@ export class MangaSessionController {
   private progress: MangaProgressState | undefined;
   private restored: MangaLocation | null = null;
   private pendingReplacement: MangaReplacement | undefined;
+  private descriptorRenewalGeneration: number = -1;
+  private descriptorRenewalPromise: Promise<MangaChapterResult> | undefined;
   private requiresRecovery: boolean = false;
   private contentCurrent: () => boolean = (): boolean => false;
   private candidateCurrent: (() => boolean) | undefined;
   private confirmedChapter: MangaChapterResult | undefined;
+  private disposeActivationReset: (() => void) | undefined;
   onChange: (() => void) | undefined;
 
   constructor(runtime: ReadingGatewayRuntime) {
@@ -680,6 +711,10 @@ export class MangaSessionController {
     this.preparation = runtime.requestBook === undefined ? undefined : MangaChapterPreparationCoordinator.forRuntime(runtime);
     this.retained = new MangaRetainedTileCache((tile: MangaTile): void => {
       if (tile.image !== undefined) this.resources.release(tile.image);
+    });
+    this.disposeActivationReset = registerLibraryActivationCacheReset((): void => {
+      this.releaseView();
+      MangaRetainedTileCache.trimUnprotectedAll();
     });
   }
 
@@ -861,8 +896,57 @@ export class MangaSessionController {
     const scope = mangaScope(chapter);
     const pending = (async (): Promise<void> => {
       try {
-        const image = (reuse ? this.resources.tryAcquirePage(scope, page, current, position) : undefined) ??
-          await this.resources.loadPage(scope, page, this.network && descriptor !== undefined, current, position, false, reuse);
+        const cached = reuse ? this.resources.tryAcquirePage(scope, page, current, position) : undefined;
+        let image: ReadingGatewayImage;
+        if (cached !== undefined) {
+          image = cached;
+        } else {
+          try {
+            image = await this.resources.loadPage(scope, page, this.network && descriptor !== undefined, current, position, false, reuse);
+          } catch (error) {
+            if (!current() || !this.network || descriptor !== undefined || !chapter.cached) {
+              throw error;
+            }
+            let renewal = this.descriptorRenewalGeneration === generation ? this.descriptorRenewalPromise : undefined;
+            if (renewal === undefined) {
+              if (this.descriptorRenewalGeneration === generation) {
+                throw error;
+              }
+              this.descriptorRenewalGeneration = generation;
+              renewal = this.gateway.chapter(scope.sourceId, scope.bookId, scope.chapterIndex, 'refresh',
+                (): boolean => this.generation === generation && this.contentCurrent() && this.candidateCurrent?.() !== false,
+                chapter.manifest.manifestVersion);
+              this.descriptorRenewalPromise = renewal;
+            }
+            let renewed: MangaChapterResult;
+            try {
+              renewed = await renewal;
+            } catch (renewalError) {
+              if (this.descriptorRenewalPromise === renewal) {
+                this.descriptorRenewalPromise = undefined;
+                if (this.descriptorRenewalGeneration === generation) {
+                  this.descriptorRenewalGeneration = -1;
+                }
+              }
+              throw renewalError;
+            }
+            if (this.descriptorRenewalPromise === renewal) {
+              this.descriptorRenewalPromise = undefined;
+            }
+            const chapterCurrent = (): boolean =>
+              this.generation === generation && this.contentCurrent() && this.candidateCurrent?.() !== false;
+            if (!chapterCurrent() || renewed.manifest.manifestVersion !== chapter.manifest.manifestVersion) {
+              throw error;
+            }
+            this.admit(renewed);
+            if (!current()) {
+              throw error;
+            }
+            const refreshedDescriptor = this.requests.get(fact.resourceRef);
+            const refreshedPage = mangaDescriptor(fact, refreshedDescriptor);
+            image = await this.resources.loadPage(scope, refreshedPage, refreshedDescriptor !== undefined, current, position, false, reuse);
+          }
+        }
         if (!current()) { this.resources.release(image); return; }
         attempt.image = image;
         if (item.tileIndex === 0) this.geometries.set(item.ordinal,
@@ -980,6 +1064,8 @@ export class MangaSessionController {
   }
 
   async close(intent: 'exit' | 'chapter' | 'candidate' = 'exit'): Promise<void> {
+    this.disposeActivationReset?.();
+    this.disposeActivationReset = undefined;
     const chapter = this.chapterData;
     this.releaseView();
     if (chapter !== undefined && intent !== 'candidate') this.preparation?.leaveCurrent(chapter);
@@ -993,6 +1079,7 @@ export class MangaSessionController {
     this.wanted.clear(); this.native.clear(); this.resources.endDisplaySession();
     this.chapterData = undefined; this.progress = undefined; this.restored = null; this.pendingReplacement = undefined;
     this.candidateCurrent = undefined; this.confirmedChapter = undefined; this.requiresRecovery = false; this.total = 0; this.ordinal = 0;
+    this.descriptorRenewalGeneration = -1; this.descriptorRenewalPromise = undefined;
   }
 }
 

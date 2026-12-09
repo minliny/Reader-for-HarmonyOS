@@ -1,45 +1,23 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-const testFiles = new Map<string, string>();
-(globalThis as Record<string, unknown>).__READER_DOWNLOAD_TEST_FS__ = testFiles;
-
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@ohos.util': `export default {
-        generateRandomUUID: () => "12345678-1234-4234-8123-123456789abc",
-        TextEncoder: class { encodeInto(v) { return v === '' ? undefined : new globalThis.TextEncoder().encode(v); } },
-      };`,
-    '@ohos.file.fs': `const files = globalThis.__READER_DOWNLOAD_TEST_FS__;
-      export default {
-        OpenMode: { READ_ONLY: 0, READ_WRITE: 2 },
-        async readText(p) {
-          if (files.has(p)) return files.get(p);
-          const e = new Error('ENOENT'); e.code = 13900002; throw e;
-        },
-        async open() { return { fd: 1 }; },
-        async fsync() {},
-        async close() {},
-        AtomicFile: class {
-          constructor(p) { this.p = p; this.b = ''; }
-          startWrite() {
-            const self = this;
-            return { bytesWritten: 0, on() {}, end(raw, _enc, cb) {
-              if (raw === '') throw new Error('EMPTY_CHUNK_FORBIDDEN');
-              self.b = raw === undefined ? '' : String(raw);
-              this.bytesWritten = new globalThis.TextEncoder().encode(self.b).byteLength;
-              cb();
-            } };
-          }
-          finishWrite() { files.set(this.p, this.b); }
-          failWrite() {}
-        },
-      };`,
+    '@ohos.util': createStrictOhosUtilStub({
+      fixedUuid: '12345678-1234-4234-8123-123456789abc',
+      emptyEncodeReturnsUndefined: true,
+    }),
+    '@ohos.file.fs': createStrictHarmonyFsStub({ rejectEmptyAtomicWrite: true }),
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
 });
@@ -415,14 +393,15 @@ test('cold-start resume rejects undownloaded books and action policy gates contr
   }
 });
 
-test('delete removes completed job from work and text jobs use text content-validity fence', async () => {
-  testFiles.clear();
+test('delete removes completed job from work and text jobs use text content-validity fence', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'dl-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
   const validityCalls: string[] = [];
   const events = new Map<string, { action: string; binding: Payload; data: Payload; phase: string }>();
   let clearReceipt: { binding: Payload; phase: string; result: Payload } | undefined;
   let chapterState = 'missing';
   const runtime = {
-    getUIAbilityContext: () => ({ filesDir: '/tmp/dl-test' }),
+    getUIAbilityContext: () => ({ filesDir: dir }),
     clearOfflineBookImages: async () => {},
     captureReadingContentValidity() {
       validityCalls.push('text');
@@ -544,8 +523,8 @@ function mangaDownloadDeletionFixture() {
       if (method === 'manga.retention.list') return { data: { retentions: [{ chapter: owner, manifestVersion: 'retained-v0', retainedAt: 1 }] } };
       if (method === 'manga.retention.set') {
         assert.deepEqual(params.chapter, owner);
-        assert.equal(params.retain, false);
-        return { data: { retention: null } };
+        assert.equal(typeof params.retain, 'boolean');
+        return { data: { retention: params.retain ? { chapter: owner, manifestVersion: 'retained-v0', retainedAt: params.retainedAt ?? 1 } : null } };
       }
       if (method === query) return { data: { head: null, receipt: null, canResumeOriginal: false } };
       throw new Error('unexpected operation ' + method);

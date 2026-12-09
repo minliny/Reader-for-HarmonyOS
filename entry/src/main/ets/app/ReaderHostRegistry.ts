@@ -33,6 +33,10 @@ import {
   type JsonImportDocument,
 } from './ReaderHostJsonDocuments';
 import {
+  executeBrowserInteractiveCapability,
+  executeCaptchaVerifyCapability,
+} from './InteractiveHostCapabilityAdapter';
+import {
   ReaderHostLocalBookAssets,
   type LocalBookAssetCommit,
   type LocalBookInput,
@@ -180,9 +184,12 @@ export class ReaderHostRegistry {
   private injectSourceLoginHeaders(params: JsonObject): JsonObject {
     const sourceId = this.sourceLoginSessionId(params);
     if (sourceId === undefined) return params;
-    const headers = params['headers'];
-    if (headers === null || typeof headers !== 'object' || Array.isArray(headers)) return params;
-    return { ...params, headers: this.sourceLoginState.injectHeaders(sourceId, headers as JsonObject) };
+    const rawHeaders = params['headers'];
+    if (rawHeaders === undefined) {
+      return { ...params, headers: this.sourceLoginState.injectHeaders(sourceId, {}) };
+    }
+    if (rawHeaders === null || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders)) return params;
+    return { ...params, headers: this.sourceLoginState.injectHeaders(sourceId, rawHeaders as JsonObject) };
   }
 
   registerSourceCheck(requestId: number, onStage?: (stage: string) => void): () => void {
@@ -230,7 +237,8 @@ export class ReaderHostRegistry {
       if (typeof dataUri === 'string') return ReadingBodyImageHost.instance.readDataUriBytes(dataUri, current, maxBytes);
       this.mangaOfflineProbe?.beforeImageHttp(transferRequestId);
     }
-    const response = await HttpExecuteHost.instance.executeBytes(params, maxBytes, undefined, (): boolean => !current());
+    const effectiveParams = this.injectSourceLoginHeaders(params);
+    const response = await HttpExecuteHost.instance.executeBytes(effectiveParams, maxBytes, undefined, (): boolean => !current());
     if (!current()) throw new Error('MANGA_RESOURCE_CANCELLED');
     const status = response['status'];
     if (typeof status !== 'number' || !Number.isSafeInteger(status) || status < 200 || status >= 300) {
@@ -293,7 +301,7 @@ export class ReaderHostRegistry {
       this.mangaOfflineProbe?.beforeCoreHttp(event.requestId);
       if (this.responseAssetBridge !== undefined && event.params['responseAsset'] === true) {
         return HttpExecuteHost.instance.executeForCore(
-          event.params,
+          this.injectSourceLoginHeaders(event.params),
           event.requestId,
           event.operationId,
           this.responseAssetBridge,
@@ -327,46 +335,26 @@ export class ReaderHostRegistry {
       });
     router.register('browser.interactive',
       (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
-        const url = event.params['url'];
-        const profileIdValue = event.params['profileId'];
-        const profileId = profileIdValue === undefined || profileIdValue === null ? event.params['sourceId'] : profileIdValue;
-        const title = event.params['title'];
-        if (typeof url !== 'string' || typeof profileId !== 'string') {
-          return Promise.reject(new Error('browser.interactive requires url and profileId'));
-        }
-        return ArkWebExecutor.instance.openInteractive(
-          url,
-          profileId,
-          typeof title === 'string' ? title : '书源登录 / 验证',
-          undefined,
-          undefined,
+        return executeBrowserInteractiveCapability(
+          event.params,
           event.requestId,
+          (targetUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(targetUrl, profileId, title, undefined, undefined, reqId),
+          (targetUrl: string): string => url.URL.parseURL(targetUrl).hostname,
         );
       },
       (event: ReaderCoreHostRequestEvent): void => {
         ArkWebExecutor.instance.cancel(event.requestId);
       });
     router.register('captcha.verify',
-      async (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
-        const imageUrl = event.params['imageUrl'] ?? event.params['url'];
-        const profileIdValue = event.params['profileId'];
-        const profileId = profileIdValue === undefined || profileIdValue === null ? event.params['sourceId'] : profileIdValue;
-        if (typeof imageUrl !== 'string' || typeof profileId !== 'string') {
-          throw new Error('captcha.verify requires imageUrl and profileId');
-        }
-        const result = await ArkWebExecutor.instance.openInteractive(
-          imageUrl,
-          profileId,
-          '验证码',
-          undefined,
-          undefined,
+      (event: ReaderCoreHostRequestEvent): Promise<JsonObject> => {
+        return executeCaptchaVerifyCapability(
+          event.params,
           event.requestId,
+          (imageUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId, undefined, true),
+          (imageUrl: string): string => url.URL.parseURL(imageUrl).hostname,
         );
-        const response: JsonObject = {
-          value: typeof result['value'] === 'string' ? result['value'] : '',
-        };
-        if (typeof result['finalUrl'] === 'string') response['finalUrl'] = result['finalUrl'];
-        return response;
       },
       (event: ReaderCoreHostRequestEvent): void => {
         ArkWebExecutor.instance.cancel(event.requestId);
@@ -440,6 +428,10 @@ export class ReaderHostRegistry {
     return this.localBooks.discardLocalBookInput(input);
   }
 
+  releaseActiveLocalBookStage(input: LocalBookInput): void {
+    this.localBooks.releaseActiveLocalBookStage(input);
+  }
+
   rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {
     return this.localBooks.rollbackLocalBookAsset(commit);
   }
@@ -470,6 +462,17 @@ export class ReaderHostRegistry {
   /** Remove one cleanup entry only after Core has accepted `import.finalize`. */
   removePendingLocalImportFinalize(transactionId: string): Promise<void> {
     return this.localBooks.removePendingLocalImportFinalize(transactionId);
+  }
+
+  /** Reconcile completed staged local books only after verifying Core shelf state. */
+  reconcileAbandonedLocalBookStages(
+    isBookExpected: (bookId: string) => Promise<boolean | undefined>,
+  ): Promise<boolean> {
+    return this.localBooks.reconcileAbandonedStagesWithCore(isBookExpected);
+  }
+
+  setLocalBookStageReconciler(reconciler: (() => Promise<void>) | undefined): void {
+    this.localBooks.setCoreStageReconciler(reconciler);
   }
 }
 

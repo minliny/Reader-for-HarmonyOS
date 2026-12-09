@@ -30,4 +30,8 @@ export class CookiePersistenceQueue {
     }
     return required ? this.pending.completion : this.pending.bestEffort;
   }
+
+  drain(): Promise<void> {
+    return this.tail;
+  }
 }

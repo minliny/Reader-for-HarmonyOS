@@ -9,6 +9,7 @@ import fileUri from '@ohos.file.fileuri';
 import cryptoFramework from '@ohos.security.cryptoFramework';
 import { Font } from '@ohos.arkui.UIContext';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { openAndStatReadOnly } from '../platform/storage/ReaderSandboxTopology';
 import {
   ReaderCustomFontDescriptor,
   normalizeReaderCustomFontDescriptor,
@@ -45,16 +46,11 @@ export class ReaderCustomFontHost {
     const selectedUri = uris[0];
     const selectedName = new fileUri.FileUri(selectedUri).name;
     const extension = this.requireFontExtension(selectedName);
-    // Provider files can be much larger than the selected extension suggests.
-    // Check before creating private storage, then enforce the same limit while
-    // reading so a changing or inaccurate provider cannot bypass admission.
-    const selectedSize = (await fileIo.stat(selectedUri)).size;
-    this.requireFontSize(selectedSize);
     await this.ensureDirectory(this.fontDirectory());
     ReaderCustomFontHost.state.importSequence += 1;
     const temporaryPath = `${this.fontDirectory()}/.${Date.now()}-${ReaderCustomFontHost.state.importSequence}.font`;
     try {
-      await this.stageBoundedFont(selectedUri, temporaryPath, selectedSize);
+      await this.stageBoundedFont(selectedUri, temporaryPath);
       await this.validateFontFile(temporaryPath);
       const fingerprint = await this.sha256File(temporaryPath);
       const finalPath = `${this.fontDirectory()}/${fingerprint}.${extension}`;
@@ -134,9 +130,11 @@ export class ReaderCustomFontHost {
     }
   }
 
-  private async stageBoundedFont(uri: string, path: string, expectedBytes: number): Promise<void> {
+  private async stageBoundedFont(uri: string, path: string): Promise<void> {
     const buffer = new ArrayBuffer(ReaderCustomFontHost.HashChunkBytes);
-    await this.withFontFile(uri, fileIo.OpenMode.READ_ONLY, async (source: fileIo.File): Promise<void> => {
+    await openAndStatReadOnly(uri, async (source: fileIo.File, stat: fileIo.Stat): Promise<void> => {
+      const expectedBytes = stat.size;
+      this.requireFontSize(expectedBytes);
       await this.withFontFile(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC,
         async (destination: fileIo.File): Promise<void> => {
         let totalBytes = 0;

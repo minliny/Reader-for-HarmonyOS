@@ -30,6 +30,7 @@ import { defaultNavigationPreferences, ReaderModalScrimModifier } from '../../..
 import { readerFloatingHudShadow, readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { MangaSessionController, MangaSessionGateway, mangaUserError, type MangaMaterializationToken, type MangaPageGeometry, type MangaTileRequest } from '../application/MangaSession';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import { publishMangaPresentationRevision } from '../presentation/MangaSourceSwitchPresentation';
 import { ReaderMangaDownloadPopup } from './ReaderMangaDownloadPopup';
 
 interface MangaPaint { manifest: string; page: number; region: number; uri: string; }
@@ -287,7 +288,7 @@ export struct MangaReadingSurface {
         if (current()) {
           MangaBookPresentation.useOwner(this.runtime);
           MangaBookPresentation.admitEntry(this.sourceId, this.bookId, prepared);
-          AppStorage.setOrCreate('readerMangaPresentationRevision', MangaBookPresentation.revision);
+          publishMangaPresentationRevision();
         }
       }
       if (!current()) return;
@@ -473,8 +474,8 @@ export struct MangaReadingSurface {
       const location = candidate.savedLocation;
       this.resetViewport(candidate.displayedOrdinal, location?.x ?? 0, location?.y ?? 0);
     } catch (error) {
-      await candidate.close('candidate');
-      await gateway.abortMaterialization(token);
+      await candidate.close('candidate').catch((): void => { /* Candidate close is best-effort. */ });
+      await gateway.abortMaterialization(token).catch((): void => { /* Preparation lease abort is best-effort. */ });
       throw error as Error;
     }
   }

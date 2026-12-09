@@ -1,4 +1,5 @@
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 
 export interface ReadingProgressCheckpointIntent {
   sequence: number;
@@ -40,7 +41,14 @@ export class ReadingProgressJournal {
   private records: ReadingProgressCheckpoint[] | undefined;
   private corruptBlocked: boolean = false;
   private lane: Promise<void> = Promise.resolve();
-  constructor(storage: ReadingProgressJournalStorage) { this.storage = storage; }
+  constructor(storage: ReadingProgressJournalStorage, scope?: object) {
+    this.storage = storage;
+    registerLibraryActivationCacheReset((): void => {
+      this.records = undefined;
+      this.quarantined = [];
+      this.corruptBlocked = false;
+    }, scope);
+  }
 
   async all(): Promise<ReadingProgressCheckpoint[]> {
     return this.serial(async (): Promise<ReadingProgressCheckpoint[]> => {

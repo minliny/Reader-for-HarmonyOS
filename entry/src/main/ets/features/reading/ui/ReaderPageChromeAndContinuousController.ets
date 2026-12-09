@@ -472,7 +472,8 @@ export class ReaderPageChromeAndContinuousController {
     const layout = viewport.layoutSnapshot();
     const appearance = viewport.appearanceSnapshot();
     const ui = this.ctx.route.uiContext();
-    const measurement = this.ctx.controllers.pagination.nativeMeasurement;
+    const pagination = this.ctx.controllers.pagination;
+    const measurement = pagination.nativeMeasurement;
     const style: ReaderNativeTextStyle = {
       widthVp: layout.bodyWidth(),
       fontFamily: readerRegisteredFontFamily(ui.getFont(), readerAppearanceSnapshotFontFamily(appearance)),
@@ -528,6 +529,10 @@ export class ReaderPageChromeAndContinuousController {
     this.continuousChangedFragmentIndex = -1;
     this.continuousBoundaryTurnPending = false;
     this.ctx.renderState.pageTurn.continuousRenderRevision += 1;
+    if (previousChapter !== undefined && previousChapter !== chapter) {
+      pagination.retainNativeParagraphResources(this.continuousRenderFrame());
+      pagination.releaseUnretainedReadingImages();
+    }
   }
 
   private materializeContinuousText(
@@ -619,6 +624,7 @@ export class ReaderPageChromeAndContinuousController {
       this.continuousSelection === selection;
     return this.ctx.shared.exitProgress.commitContinuous({
       active,
+      suppressInitialUnverifiedPersist: (): boolean => session.shouldSuppressInitialProgressPersist(),
       identity: () => ({ sourceId: this.ctx.route.sourceId(), bookId: this.ctx.route.bookId() }),
       capture: () => {
         const chapter = pagination.currentChapterMaybe();
@@ -654,7 +660,7 @@ export class ReaderPageChromeAndContinuousController {
         this.ctx.controllers.pageTurn.drain();
       },
       failed: (error: Error): void => {
-        throw error;
+        hilog.warn(0x5244, 'Reader', 'Continuous scroll progress persist warning: %{public}s', errorMessageOf(error));
       },
     });
   }

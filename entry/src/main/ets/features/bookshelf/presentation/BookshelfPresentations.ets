@@ -4,6 +4,7 @@ import { EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT, type BookshelfManagementSnapshot, 
   type BookshelfManagementOrchestrator, uniqueBooksByIdentity } from '../application/BookshelfManagementOrchestrator';
 import type { BookGroup } from '../application/BookshelfManagementIntentStore';
 import type { ShelfBook, BookshelfState } from '../../../app/ReaderCoreGatewayTypes';
+import type { PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -822,14 +823,49 @@ export class BookshelfMutationPresentation {
     if (book !== undefined && this.isCurrent(identity)) this.operateReadable(book, true);
   }
 
+  canContinueDetailRemoval(): boolean {
+    const book = this.scope.detailBook();
+    return book !== undefined && this.scope.route() === 'detail' && this.matchesRemoval(book) &&
+      this.canContinueRemoval();
+  }
+
+  async continueDetailRemoval(expected: number, identity: string): Promise<void> {
+    if (!this.canContinueDetailRemoval()) return;
+    await this.settleDetailRemovalRead(expected, identity, (current) =>
+      this.operation?.continueRemoval(expected, this.scope.filter(), current));
+  }
+
   async reconcileDetail(expected: number, identity: string): Promise<void> {
+    const book = this.scope.detailBook();
+    if (book === undefined || !this.hasUnknownWrite() || !this.matchesRemoval(book)) return;
+    await this.settleDetailRemovalRead(expected, identity, (current) =>
+      this.operation?.reconcile(expected, this.scope.filter(), current));
+  }
+
+  private async settleDetailRemovalRead(
+    expected: number,
+    identity: string,
+    execute: (current: () => boolean) => Promise<PersistedReceiptProjection<BookshelfDataState> | undefined> | undefined,
+  ): Promise<void> {
     const owner = this.owner, book = this.scope.detailBook();
-    if (!this.isCurrent(identity) || owner === undefined || book === undefined || !this.hasUnknownWrite() ||
-      expected !== this.snapshot.generation || !this.matchesRemoval(book)) return;
+    if (!this.isCurrent(identity) || owner === undefined || book === undefined ||
+      expected !== this.snapshot.generation) return;
     const admitted = this.detailAdmission(owner, book);
     const current = (): boolean => this.isCurrent(identity) && admitted() && expected === this.snapshot.generation;
-    const read = await this.operation?.reconcile(expected, this.scope.filter(), current);
-    if (current() && read?.value !== undefined) this.scope.apply(read.value);
+    const read = await execute(current);
+    if (!current() || read === undefined) return;
+    this.projectRemovalConfirmation(read.receipt.confirmation === 'confirmed', read.value);
+  }
+
+  private projectRemovalConfirmation(confirmed: boolean, shelf: BookshelfDataState | undefined): void {
+    if (confirmed) {
+      this.scope.setMembership(false);
+      if (shelf !== undefined) {
+        this.scope.invalidate();
+        this.scope.apply(shelf);
+      } else this.scope.refreshShelf();
+      this.scope.refreshSearchMembership();
+    } else if (shelf !== undefined) this.scope.apply(shelf);
   }
 
   private key(book: ReadingBookDetail): string { return `${book.sourceId}\u0000${book.bookId}`; }
@@ -882,14 +918,7 @@ export class BookshelfMutationPresentation {
     const current = this.detailAdmission(owner, book);
     void this.operation?.remove([{ sourceId: book.sourceId, bookId: book.bookId }], false, this.scope.filter(), current).then((outcome): void => {
       if (outcome === undefined || !current()) return;
-      if (outcome.receipt.receipt.confirmation === 'confirmed') {
-        this.scope.setMembership(false);
-        if (outcome.shelf !== undefined) {
-          this.scope.invalidate();
-          this.scope.apply(outcome.shelf);
-        } else this.scope.refreshShelf();
-        this.scope.refreshSearchMembership();
-      } else if (outcome.shelf !== undefined) this.scope.apply(outcome.shelf);
+      this.projectRemovalConfirmation(outcome.receipt.receipt.confirmation === 'confirmed', outcome.shelf);
     });
   }
 }

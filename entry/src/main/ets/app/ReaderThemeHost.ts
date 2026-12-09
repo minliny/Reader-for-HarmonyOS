@@ -182,3 +182,48 @@ export class ReaderThemeHost {
       readerAppColor('app.window.foreground', scheme), '', true));
   }
 }
+
+export interface ReaderStartupThemeRecoveryBarrierOptions {
+  awaitReady: () => Promise<void>;
+  isCurrent: () => boolean;
+  recoverSync?: () => Promise<boolean>;
+  recoverRestoreDefaults?: () => Promise<boolean>;
+}
+
+/** Coalesces startup recovery attempts in flight while allowing clean single-flight retries after transient failure. */
+export function createSingleFlightRecoveryGate(run: () => Promise<void>): () => Promise<void> {
+  let completed = false;
+  let inFlight: Promise<void> | undefined = undefined;
+  return (): Promise<void> => {
+    if (completed) return Promise.resolve();
+    if (inFlight !== undefined) return inFlight;
+    const attempt = run().then(
+      (): void => {
+        completed = true;
+      },
+    ).finally((): void => {
+      if (inFlight === attempt) {
+        inFlight = undefined;
+      }
+    });
+    inFlight = attempt;
+    return attempt;
+  };
+}
+
+/** Coordinates startup readiness, interrupted sync restore, and configuration reset recovery behind one non-reentrant barrier. */
+export function installReaderStartupThemeRecoveryBarrier(
+  options: ReaderStartupThemeRecoveryBarrierOptions,
+): void {
+  ReaderThemeHost.setRecoveryBarrier(async (): Promise<void> => {
+    await options.awaitReady();
+    if (!options.isCurrent()) throw new Error('CONFIGURATION_OWNER_CHANGED');
+    if (options.recoverSync !== undefined) {
+      await options.recoverSync();
+      if (!options.isCurrent()) throw new Error('CONFIGURATION_OWNER_CHANGED');
+    }
+    if (options.recoverRestoreDefaults !== undefined) {
+      await options.recoverRestoreDefaults();
+    }
+  });
+}

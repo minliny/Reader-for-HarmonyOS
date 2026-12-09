@@ -33,7 +33,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const candidates = [configuredCli,
       resolve(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'),
       resolve(dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js')].filter(Boolean);
-    try { candidates.push(createRequire(import.meta.url).resolve('npm/bin/npm-cli.js')); } catch {}
+    try {
+      candidates.push(createRequire(import.meta.url).resolve('npm/bin/npm-cli.js'));
+    } catch (error) {
+      if (
+        error?.code !== 'MODULE_NOT_FOUND' &&
+        error?.code !== 'ERR_MODULE_NOT_FOUND' &&
+        error?.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+      ) {
+        throw error;
+      }
+    }
     const npmCli = candidates.find(candidate => existsSync(candidate));
     if (configuredCli && !existsSync(configuredCli)) throw new Error('READER_NPM_CLI / NPM_CLI_JS must identify npm-cli.js');
     if (!npmCli && process.platform === 'win32') throw new Error('npm-cli.js not found. Set READER_NPM_CLI to the Node installation npm/bin/npm-cli.js entry point.');

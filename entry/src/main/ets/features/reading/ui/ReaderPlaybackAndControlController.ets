@@ -809,18 +809,30 @@ export class ReaderPlaybackAndControlController {
   }
 
   private async commitTtsProgress(progress: ReaderTtsProgressCommit, active: () => boolean): Promise<void> {
-    const chapter = this.ctx.renderState.published.currentChapter;
+    const publishedChapter = this.ctx.renderState.published.currentChapter;
     const selection = this.ctx.route.chapterSelectionToken();
     const identity = progress.chapter;
-    const current = (): boolean => active() && this.ctx.route.chapterSelectionToken() === selection &&
-      this.ctx.renderState.published.currentChapter === chapter;
+    const chapter = publishedChapter?.chapterIndex === identity.chapterIndex
+      ? publishedChapter
+      : this.ctx.shared.chapterWindow.get(identity.chapterIndex);
+    const isPublishedChapter = chapter !== undefined && publishedChapter === chapter;
+    const current = (): boolean => {
+      const tts = this.ctx.renderState.session.ttsState;
+      return active() &&
+        (progress.sessionGeneration === undefined || tts.sessionGeneration === progress.sessionGeneration) && (
+        isPublishedChapter
+          ? (this.ctx.route.chapterSelectionToken() === selection && this.ctx.renderState.published.currentChapter === chapter)
+          : (tts.status !== 'stopping' && tts.status !== 'idle' && tts.chapterIndex === identity.chapterIndex)
+      );
+    };
     if (chapter === undefined || !current() || chapter.sourceId !== identity.sourceId || chapter.bookId !== identity.bookId ||
       chapter.chapterIndex !== identity.chapterIndex || chapter.bodyVersion !== identity.bodyVersion ||
       chapter.processingVersion !== identity.processingVersion) return;
     const scalarCount = readingChapterLayoutMap(chapter).scalarCount();
     const offset = Math.max(0, Math.min(scalarCount, progress.charEnd));
+    const proof = this.ctx.shared.directoryJumpProof.forProgress(chapter, selection) ?? chapter.directoryTargetProof;
     const anchor = new CoreReadingAnchor(chapter.chapterIndex, offset, offset / Math.max(1, scalarCount),
-      chapter.bodyVersion, chapter.processingVersion, chapter.directoryTargetProof);
+      chapter.bodyVersion, chapter.processingVersion, proof);
     const viewport = this.ctx.controllers.viewportAndPrefs;
     const layout = viewport.layoutSnapshot();
     const appearance = viewport.appearanceSnapshot();
@@ -829,6 +841,7 @@ export class ReaderPlaybackAndControlController {
       anchor,
       createCoreReadingLayout(layout.viewportWidth, layout.viewportHeight, appearance.fontSize, appearance.lineHeightMultiplier),
       current,
+      selection,
     );
   }
 
@@ -1390,19 +1403,24 @@ export class ReaderPlaybackAndControlController {
   onSourceSwitchPagePresented(revision: number, continuous: boolean = false): void {
     const completion = this.ctx.route.sourceSwitchCompletion();
     if (completion === undefined || !this.ctx.route.sourceSwitchCompletionVisible()) return;
+    const key = this.sourceSwitchReveal.key(completion);
+    if (this.sourceSwitchReveal.consumed(key)) return;
+    const selection = this.ctx.route.chapterSelectionToken();
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+    if (this.sourceSwitchReveal.pendingAt(selection, lifecycle)) {
+      this.sourceSwitchReveal.present(revision, selection, continuous);
+    }
     if (!this.sourceSwitchReveal.matches(
       completion,
-      this.ctx.route.chapterSelectionToken(),
-      this.ctx.renderState.published.lifecycleGeneration,
+      selection,
+      lifecycle,
       revision,
       continuous,
     )) {
       return;
     }
-    this.sourceSwitchReveal.present(revision, this.ctx.route.chapterSelectionToken(), continuous);
-    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
-    const selection = this.ctx.route.chapterSelectionToken();
-    const key = this.sourceSwitchReveal.key(completion);
+    const revealEpoch = this.sourceSwitchReveal.consume(key);
+    this.sourceSwitchReveal.clearPending();
     try {
       this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), {
         title: '书源已切换',
@@ -1415,14 +1433,16 @@ export class ReaderPlaybackAndControlController {
         !this.ctx.renderState.published.exiting &&
         this.ctx.route.appForeground() &&
         lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
-        selection === this.ctx.route.chapterSelectionToken());
+        selection === this.ctx.route.chapterSelectionToken() &&
+        this.sourceSwitchReveal.isEpoch(revealEpoch));
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Source switch toast warning: %{public}s', errorMessageOf(error as Error));
     }
     this.ctx.renderState.overlay.sourceSwitchRevealOpacity = 1;
     this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
       if (!this.ctx.renderState.published.mounted ||
-        lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
+        lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
+        !this.sourceSwitchReveal.isEpoch(revealEpoch)) {
         return;
       }
       this.finishSourceSwitchWash();

@@ -7,13 +7,13 @@ const featurePath = (feature: string) => `entry/src/main/ets/features/${feature}
 const featureImpact: [string, string[], string[]][] = [
   ['bookshelf', ['bookshelf', 'contracts', 'detail-reading', 'downloads', 'search'], ['J1', 'J2', 'J3', 'J14']],
   ['discover', ['bookshelf', 'search'], ['J7', 'J8']],
-  ['downloads', ['downloads', 'manga', 'navigation-geometry'], ['J5']],
+  ['downloads', ['detail-reading', 'downloads', 'manga', 'navigation-geometry'], ['J5']],
   ['manga', ['detail-reading', 'downloads', 'manga', 'navigation-geometry', 'source-switch'], ['J6']],
   ['reading', ['bookshelf', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'settings-sync-rss', 'source-switch'],
     ['J2', 'J4', 'J6', 'J8', 'J9', 'J10', 'J11', 'J12', 'J14']],
   ['search', ['bookshelf', 'contracts', 'detail-reading', 'navigation-geometry', 'search', 'source-switch'], ['J2', 'J3', 'J6', 'J8']],
   ['settings', ['navigation-geometry', 'settings-sync-rss'], ['J7', 'J8', 'J11', 'J12', 'J14']],
-  ['source', ['bookshelf', 'contracts', 'search', 'source-management', 'source-switch'], ['J2', 'J6', 'J7', 'J12', 'J13']],
+  ['source', ['bookshelf', 'contracts', 'detail-reading', 'search', 'source-management', 'source-switch'], ['J2', 'J6', 'J7', 'J12', 'J13']],
   ['sync', ['settings-sync-rss'], ['J7', 'J8', 'J14']],
 ];
 
@@ -45,6 +45,11 @@ test('combined feature and test changes keep recommendations sorted and deduplic
     'bookshelf', 'delivery', 'detail-reading', 'downloads', 'manga', 'navigation-geometry', 'settings-sync-rss', 'source-switch',
   ]);
   assert.deepEqual(suggestedVmJourneys(paths), ['J2', 'J4', 'J5', 'J6', 'J8', 'J9', 'J10', 'J11', 'J12', 'J14']);
+});
+
+test('downloads and source changes include direct detail-reading consumers', () => {
+  assert.ok(affectedHostDomains([featurePath('downloads')]).includes('detail-reading'));
+  assert.ok(affectedHostDomains([featurePath('source')]).includes('detail-reading'));
 });
 
 test('shared or unfamiliar paths select all Host domains and journeys from the VM catalog', () => {

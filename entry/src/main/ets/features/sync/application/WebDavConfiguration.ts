@@ -32,6 +32,7 @@ const ASSET_ALIAS = 'reader.webdav.config.v2';
 const CONFIG_RECORD_PREFIX = 'reader.webdav.config-save.';
 const CONFIG_HEAD_FILE = 'reader-webdav-config-head-v1.json';
 const CONFIG_INTENT_FILE = 'reader-webdav-config-intent-v1.json';
+const CONFIG_INTENT_RETIRED = JSON.stringify({ version: 1, cleared: true });
 const FORMAT_VERSION = 2;
 const MAX_CONFIG_BYTES = 64 * 1024;
 const MAX_FIELD_LENGTH = 4096;
@@ -230,12 +231,24 @@ export class WebDavConfiguration {
   }
 
   private async readBackupJournalOrQuarantine(store: ReaderHostPreferencesStore, generation: number): Promise<WebDavBackupJournal | undefined> {
+    const hasEntry = await store.has(LOCAL_BACKUP_JOURNAL_KEY);
     const raw = await store.get(LOCAL_BACKUP_JOURNAL_KEY, '');
     this.assertBackupOwner(generation);
+    if (!hasEntry) return undefined;
     try {
+      if (raw === '') throw new Error('备份记录为空');
       return this.decodeBackupJournal(raw);
     } catch (error) {
       this.logLoadFailure('corrupt_journal_' + LOCAL_BACKUP_JOURNAL_KEY, errorMessageOf(error));
+      try {
+        await store.put(`${LOCAL_BACKUP_JOURNAL_KEY}.corrupt`, JSON.stringify({
+          quarantinedAt: Date.now(),
+          raw: typeof raw === 'string' ? raw.slice(0, 1024) : String(raw).slice(0, 1024),
+        }));
+      } catch (preserveError) {
+        this.preferencesUnconfirmed();
+        throw preserveError;
+      }
       await this.writeBackupJournal(store);
       throw new WebDavJournalCorruptError('WebDAV 备份记录已损坏并隔离，请核对后再试');
     }
@@ -432,7 +445,7 @@ export class WebDavConfiguration {
       this.assertAdmission(current);
       await this.credentials.remove(this.configRecordAlias(intent.operationId));
       this.assertAdmission(current);
-      await this.writeSnapshot(path, '');
+      await this.writeSnapshot(path, CONFIG_INTENT_RETIRED);
       if (this.warmPath === path && this.warmIntent?.operationId === intent.operationId) {
         this.warmIntent = undefined;
       }
@@ -471,12 +484,17 @@ export class WebDavConfiguration {
   private async readConfigIntent(path: string = this.intentPath()): Promise<WebDavConfigIntent | undefined> {
     const raw = await this.readFile(path, 'WebDAV original intent cannot be read; retained');
     let disk: WebDavConfigIntent | undefined;
-    if (raw !== undefined && raw !== '') {
+    if (raw !== undefined) {
       try {
-        if (raw.length > 512) throw new WebDavRecordFormatError('WebDAV fixed intent metadata exceeds format capacity');
-        const value = this.decodeFile<WebDavConfigIntent>(raw, 'WebDAV original intent format invalid');
-        this.validateConfigIntent(value);
-        disk = value;
+        if (raw.length === 0 || raw.length > 512) throw new WebDavRecordFormatError('WebDAV fixed intent metadata invalid');
+        const value = this.decodeFile<WebDavConfigIntent & HeadShape>(raw, 'WebDAV original intent format invalid');
+        if (value?.version === 1 && value.cleared === true &&
+          value.operationId === undefined && value.payloadHash === undefined) {
+          disk = undefined;
+        } else {
+          this.validateConfigIntent(value);
+          disk = value;
+        }
       } catch (error) {
         if (!this.isRecoverableFormatError(error)) throw error;
         this.logLoadFailure('corrupt_config_intent', errorMessageOf(error));
@@ -546,7 +564,7 @@ export class WebDavConfiguration {
       if (previous.corrupt || state.config !== null) await this.credentials.remove(priorAlias, evidence);
     }
     this.assertAdmission(current);
-    await this.writeSnapshot(path, '', evidence);
+    await this.writeSnapshot(path, CONFIG_INTENT_RETIRED, evidence);
     if (this.warmPath !== path || this.warmIntent?.operationId !== intent.operationId) {
       throw new Error('WebDAV original cleanup identity retired');
     }

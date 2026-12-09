@@ -3,6 +3,7 @@
 
 #include <ace/xcomponent/native_interface_xcomponent.h>
 #include <multimedia/image_framework/image/pixelmap_native.h>
+#include <native_window/external_window.h>
 #include <napi/native_api.h>
 #include <node_api.h>
 
@@ -35,10 +36,26 @@ struct EventPayload {
 
 struct CallbackBridge {
     std::atomic<bool> active { true };
+    std::mutex mutex;
     napi_threadsafe_function function = nullptr;
+
+    void Close()
+    {
+        active.store(false, std::memory_order_release);
+        napi_threadsafe_function fn = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            fn = function;
+            function = nullptr;
+        }
+        if (fn != nullptr) {
+            napi_release_threadsafe_function(fn, napi_tsfn_abort);
+        }
+    }
+
     ~CallbackBridge()
     {
-        if (function != nullptr) napi_release_threadsafe_function(function, napi_tsfn_abort);
+        Close();
     }
 };
 
@@ -46,10 +63,24 @@ std::mutex g_registryMutex;
 std::unordered_map<std::string, std::shared_ptr<BookTurnHost>> g_hosts;
 std::unordered_map<std::string, std::shared_ptr<CallbackBridge>> g_callbacks;
 struct SurfaceInstance {
-    OH_NativeXComponent* component;
-    void* window;
+    OH_NativeXComponent* component = nullptr;
+    void* window = nullptr;
+    std::shared_ptr<void> retainedWindow;
+    uint64_t width = 0;
+    uint64_t height = 0;
 };
 std::unordered_map<std::string, SurfaceInstance> g_surfaces;
+
+std::shared_ptr<void> RetainNativeWindow(void* window)
+{
+    if (window == nullptr) return nullptr;
+    if (OH_NativeWindow_NativeObjectReference(window) != 0) return nullptr;
+    return std::shared_ptr<void>(window, [](void* ptr) {
+        if (ptr != nullptr) {
+            OH_NativeWindow_NativeObjectUnreference(ptr);
+        }
+    });
+}
 
 std::string ComponentId(OH_NativeXComponent* component)
 {
@@ -72,16 +103,20 @@ std::shared_ptr<BookTurnHost> HostForId(const std::string& id)
 
 void OnSurfaceCreated(OH_NativeXComponent* component, void* window)
 {
+    if (window == nullptr) return;
     const std::string id = ComponentId(component);
     if (id.empty()) return;
     uint64_t width = 0;
     uint64_t height = 0;
     OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
+    std::shared_ptr<void> retained = RetainNativeWindow(window);
+    if (retained == nullptr) return;
     std::lock_guard<std::mutex> lock(g_registryMutex);
+    g_surfaces[id] = {component, window, retained, width, height};
     const auto entry = g_hosts.find(id);
-    if (entry == g_hosts.end()) return;
-    g_surfaces[id] = {component, window};
-    entry->second->AttachSurface(window, width, height);
+    if (entry != g_hosts.end() && entry->second != nullptr) {
+        entry->second->AttachSurface(retained, width, height);
+    }
 }
 
 void OnSurfaceChanged(OH_NativeXComponent* component, void* window)
@@ -93,10 +128,14 @@ void OnSurfaceChanged(OH_NativeXComponent* component, void* window)
     OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
     std::lock_guard<std::mutex> lock(g_registryMutex);
     const auto surface = g_surfaces.find(id);
-    const auto entry = g_hosts.find(id);
-    if (surface == g_surfaces.end() || entry == g_hosts.end() ||
+    if (surface == g_surfaces.end() ||
         surface->second.component != component || surface->second.window != window) return;
-    entry->second->ResizeSurface(width, height);
+    surface->second.width = width;
+    surface->second.height = height;
+    const auto entry = g_hosts.find(id);
+    if (entry != g_hosts.end() && entry->second != nullptr) {
+        entry->second->ResizeSurface(width, height);
+    }
 }
 
 void OnSurfaceDestroyed(OH_NativeXComponent* component, void* window)
@@ -107,14 +146,18 @@ void OnSurfaceDestroyed(OH_NativeXComponent* component, void* window)
     {
         std::lock_guard<std::mutex> lock(g_registryMutex);
         const auto surface = g_surfaces.find(id);
-        const auto entry = g_hosts.find(id);
-        if (surface == g_surfaces.end() || entry == g_hosts.end() ||
+        if (surface == g_surfaces.end() ||
             surface->second.component != component || surface->second.window != window) return;
         g_surfaces.erase(surface);
-        host = entry->second;
-        serial = host->RequestSurfaceDetach();
+        const auto entry = g_hosts.find(id);
+        if (entry != g_hosts.end() && entry->second != nullptr) {
+            host = entry->second;
+            serial = host->RequestSurfaceDetach();
+        }
     }
-    host->WaitForSurfaceDetach(serial);
+    if (host != nullptr) {
+        host->WaitForSurfaceDetach(serial);
+    }
 }
 
 OH_NativeXComponent_Callback g_xcomponentCallbacks {
@@ -139,7 +182,7 @@ bool GetString(napi_env env, napi_value value, std::string& result)
 
 bool GetDouble(napi_env env, napi_value value, double& result)
 {
-    return napi_get_value_double(env, value, &result) == napi_ok;
+    return napi_get_value_double(env, value, &result) == napi_ok && std::isfinite(result);
 }
 
 bool GetInt32(napi_env env, napi_value value, int32_t& result)
@@ -216,11 +259,21 @@ bool ReadPixelMap(OH_PixelmapNative* pixelMap, TexturePayload& payload)
     success = success && supportedFormat;
     const uint32_t sourceBytes = format == PIXEL_FORMAT_RGB_565 ? 2U :
         (format == PIXEL_FORMAT_RGB_888 ? 3U : 4U);
-    if (rowStride == 0) rowStride = width * sourceBytes;
+    if (width == 0 || height == 0 || width > 16384U || height > 16384U) {
+        success = false;
+    }
+    const uint64_t minRowStride = static_cast<uint64_t>(width) * sourceBytes;
+    if (rowStride == 0 && success) {
+        rowStride = static_cast<uint32_t>(minRowStride);
+    }
     const uint64_t pixelCount = static_cast<uint64_t>(width) * height;
-    if (success && width > 0 && height > 0 && pixelCount <= kMaximumTexturePixels &&
-        rowStride >= width * sourceBytes) {
-        payload.pixels.resize(static_cast<size_t>(rowStride) * height);
+    const uint64_t bufferBytes64 = static_cast<uint64_t>(rowStride) * height;
+    if (success && pixelCount <= kMaximumTexturePixels &&
+        static_cast<uint64_t>(rowStride) >= minRowStride &&
+        static_cast<uint64_t>(rowStride) <= minRowStride * 4ULL &&
+        bufferBytes64 > 0 &&
+        bufferBytes64 <= kMaximumTexturePixels * 8ULL) {
+        payload.pixels.resize(static_cast<size_t>(bufferBytes64));
         size_t bufferSize = payload.pixels.size();
         success = OH_PixelmapNative_ReadPixels(pixelMap, payload.pixels.data(), &bufferSize) == IMAGE_SUCCESS &&
             bufferSize >= payload.pixels.size();
@@ -254,6 +307,11 @@ void CallJsEvent(napi_env env, napi_value jsCallback, void*, void* data)
     napi_create_double(env, static_cast<double>(payload->generation), &arguments[1]);
     napi_create_int32(env, payload->detail, &arguments[2]);
     napi_call_function(env, undefined, jsCallback, 3, arguments, nullptr);
+    bool pendingException = false;
+    if (napi_is_exception_pending(env, &pendingException) == napi_ok && pendingException) {
+        napi_value exception = nullptr;
+        napi_get_and_clear_last_exception(env, &exception);
+    }
 }
 
 napi_value Configure(napi_env env, napi_callback_info info)
@@ -396,28 +454,23 @@ napi_value UploadTexture(napi_env env, napi_callback_info info)
     return promise;
 }
 
-napi_value UpdateInput(napi_env env, napi_callback_info info)
+bool DecodeSample(napi_env env, const napi_value* arguments, std::string& id, BookTurnSample& sample)
 {
-    size_t count = 11;
-    napi_value arguments[11] = {};
-    napi_get_cb_info(env, info, &count, arguments, nullptr, nullptr);
-    std::string id;
     double values[8] = {};
     uint64_t generation = 0;
     int32_t direction = -1;
     bool vertical = false;
-    if (count != 11 || !GetString(env, arguments[0], id) || !GetGeneration(env, arguments[1], generation) ||
+    if (!GetString(env, arguments[0], id) || !GetGeneration(env, arguments[1], generation) ||
         !GetInt32(env, arguments[2], direction) || !GetBool(env, arguments[3], vertical)) {
-        return Boolean(env, false);
+        return false;
     }
-    for (size_t index = 4; index < count; ++index) {
-        if (!GetDouble(env, arguments[index], values[index - 3])) return Boolean(env, false);
+    for (size_t index = 4; index < 11; ++index) {
+        if (!GetDouble(env, arguments[index], values[index - 3])) return false;
     }
-    const std::shared_ptr<BookTurnHost> host = HostForId(id);
-    if (host == nullptr) return Boolean(env, false);
+    const double eventTimeNs = values[7] * 1000000.0;
+    if (!std::isfinite(eventTimeNs) || eventTimeNs < -9.0e18 || eventTimeNs > 9.0e18) return false;
     // Raw gesture sample only (contract V2 §5.3): the chased edge is native
     // state advanced on VSync, so ArkTS no longer sends edge/velocity fields.
-    BookTurnSample sample;
     sample.generation = generation;
     sample.direction = DecodeDirection(direction);
     sample.verticalPrevious = vertical;
@@ -427,7 +480,20 @@ napi_value UpdateInput(napi_env env, napi_callback_info info)
     sample.startY = static_cast<float>(values[4]);
     sample.pointerX = static_cast<float>(values[5]);
     sample.pointerY = static_cast<float>(values[6]);
-    sample.eventTimeNs = static_cast<int64_t>(values[7] * 1000000.0);
+    sample.eventTimeNs = static_cast<int64_t>(eventTimeNs);
+    return true;
+}
+
+napi_value UpdateInput(napi_env env, napi_callback_info info)
+{
+    size_t count = 11;
+    napi_value arguments[11] = {};
+    napi_get_cb_info(env, info, &count, arguments, nullptr, nullptr);
+    std::string id;
+    BookTurnSample sample;
+    if (count != 11 || !DecodeSample(env, arguments, id, sample)) return Boolean(env, false);
+    const std::shared_ptr<BookTurnHost> host = HostForId(id);
+    if (host == nullptr) return Boolean(env, false);
     return Boolean(env, host->UpdateInput(sample));
 }
 
@@ -437,34 +503,13 @@ napi_value EndGesture(napi_env env, napi_callback_info info)
     napi_value arguments[12] = {};
     napi_get_cb_info(env, info, &count, arguments, nullptr, nullptr);
     std::string id;
-    double values[8] = {};
-    uint64_t generation = 0;
-    int32_t direction = -1;
-    bool vertical = false;
-    if (count != 12 || !GetString(env, arguments[0], id) || !GetGeneration(env, arguments[1], generation) ||
-        !GetInt32(env, arguments[2], direction) || !GetBool(env, arguments[3], vertical)) {
+    BookTurnSample sample;
+    bool commit = false;
+    if (count != 12 || !DecodeSample(env, arguments, id, sample) || !GetBool(env, arguments[11], commit)) {
         return Boolean(env, false);
-    }
-    for (size_t index = 4; index < 11; ++index) {
-        if (!GetDouble(env, arguments[index], values[index - 3])) return Boolean(env, false);
     }
     const std::shared_ptr<BookTurnHost> host = HostForId(id);
     if (host == nullptr) return Boolean(env, false);
-    // Raw gesture sample only (contract V2 §5.3): the chased edge is native
-    // state advanced on VSync, so ArkTS no longer sends edge/velocity fields.
-    BookTurnSample sample;
-    sample.generation = generation;
-    sample.direction = DecodeDirection(direction);
-    sample.verticalPrevious = vertical;
-    sample.width = static_cast<float>(values[1]);
-    sample.height = static_cast<float>(values[2]);
-    sample.startX = static_cast<float>(values[3]);
-    sample.startY = static_cast<float>(values[4]);
-    sample.pointerX = static_cast<float>(values[5]);
-    sample.pointerY = static_cast<float>(values[6]);
-    sample.eventTimeNs = static_cast<int64_t>(values[7] * 1000000.0);
-    bool commit = false;
-    if (!GetBool(env, arguments[11], commit)) return Boolean(env, false);
     return Boolean(env, host->EndGesture(sample, commit));
 }
 
@@ -474,34 +519,14 @@ napi_value Regrab(napi_env env, napi_callback_info info)
     napi_value arguments[12] = {};
     napi_get_cb_info(env, info, &count, arguments, nullptr, nullptr);
     std::string id;
-    double values[8] = {};
-    uint64_t generation = 0;
-    int32_t direction = -1;
-    bool vertical = false;
-    if (count != 12 || !GetString(env, arguments[0], id) || !GetGeneration(env, arguments[1], generation) ||
-        !GetInt32(env, arguments[2], direction) || !GetBool(env, arguments[3], vertical)) {
+    BookTurnSample sample;
+    uint64_t previousGeneration = 0;
+    if (count != 12 || !DecodeSample(env, arguments, id, sample) ||
+        !GetGeneration(env, arguments[11], previousGeneration)) {
         return Undefined(env);
-    }
-    for (size_t index = 4; index < 11; ++index) {
-        if (!GetDouble(env, arguments[index], values[index - 3])) return Undefined(env);
     }
     const std::shared_ptr<BookTurnHost> host = HostForId(id);
     if (host == nullptr) return Undefined(env);
-    // Raw gesture sample only (contract V2 §5.3): the chased edge is native
-    // state advanced on VSync, so ArkTS no longer sends edge/velocity fields.
-    BookTurnSample sample;
-    sample.generation = generation;
-    sample.direction = DecodeDirection(direction);
-    sample.verticalPrevious = vertical;
-    sample.width = static_cast<float>(values[1]);
-    sample.height = static_cast<float>(values[2]);
-    sample.startX = static_cast<float>(values[3]);
-    sample.startY = static_cast<float>(values[4]);
-    sample.pointerX = static_cast<float>(values[5]);
-    sample.pointerY = static_cast<float>(values[6]);
-    sample.eventTimeNs = static_cast<int64_t>(values[7] * 1000000.0);
-    uint64_t previousGeneration = 0;
-    if (!GetGeneration(env, arguments[11], previousGeneration)) return Undefined(env);
     const auto frame = host->Regrab(sample, previousGeneration);
     if (!frame.has_value()) return Undefined(env);
     napi_value result = nullptr;
@@ -695,20 +720,42 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
         nullptr, nullptr, nullptr, CallJsEvent, &bridge->function) != napi_ok) {
         return Boolean(env, false);
     }
-    std::lock_guard<std::mutex> lock(g_registryMutex);
-    auto& host = g_hosts[id];
-    if (host == nullptr) host = std::make_shared<BookTurnHost>();
-    const auto previous = g_callbacks.find(id);
-    if (previous != g_callbacks.end()) previous->second->active.store(false, std::memory_order_release);
-    g_callbacks[id] = bridge;
-    const std::weak_ptr<BookTurnHost> weakHost = host;
-    host->SetEventCallback([bridge, weakHost](HostEvent event, uint64_t generation, int32_t detail, uint64_t surfaceEpoch) {
-        if (!bridge->active.load(std::memory_order_acquire)) return;
-        auto payload = std::make_unique<EventPayload>(EventPayload { event, generation, detail, surfaceEpoch, weakHost, bridge });
-        if (napi_call_threadsafe_function(bridge->function, payload.get(), napi_tsfn_nonblocking) == napi_ok) {
-            payload.release();
+    napi_unref_threadsafe_function(env, bridge->function);
+    std::shared_ptr<CallbackBridge> previousBridge;
+    std::shared_ptr<BookTurnHost> host;
+    bool createdHost = false;
+    {
+        std::lock_guard<std::mutex> lock(g_registryMutex);
+        auto& slot = g_hosts[id];
+        createdHost = (slot == nullptr);
+        if (createdHost) slot = std::make_shared<BookTurnHost>();
+        host = slot;
+        const auto previous = g_callbacks.find(id);
+        if (previous != g_callbacks.end()) {
+            previousBridge = std::move(previous->second);
+            previousBridge->active.store(false, std::memory_order_release);
         }
-    });
+        g_callbacks[id] = bridge;
+        const std::weak_ptr<BookTurnHost> weakHost = host;
+        host->SetEventCallback([bridge, weakHost](HostEvent event, uint64_t generation, int32_t detail, uint64_t surfaceEpoch) {
+            if (!bridge->active.load(std::memory_order_acquire)) return;
+            std::lock_guard<std::mutex> bridgeLock(bridge->mutex);
+            if (!bridge->active.load(std::memory_order_acquire) || bridge->function == nullptr) return;
+            auto payload = std::make_unique<EventPayload>(EventPayload { event, generation, detail, surfaceEpoch, weakHost, bridge });
+            if (napi_call_threadsafe_function(bridge->function, payload.get(), napi_tsfn_nonblocking) == napi_ok) {
+                payload.release();
+            }
+        });
+        if (createdHost) {
+            const auto earlySurface = g_surfaces.find(id);
+            if (earlySurface != g_surfaces.end()) {
+                host->AttachSurface(earlySurface->second.retainedWindow, earlySurface->second.width, earlySurface->second.height);
+            }
+        }
+    }
+    if (previousBridge != nullptr) {
+        previousBridge->Close();
+    }
     return Boolean(env, true);
 }
 
@@ -720,11 +767,13 @@ napi_value ReleaseHost(napi_env env, napi_callback_info info)
     std::string id;
     if (count != 1 || !GetString(env, argument, id)) return Boolean(env, false);
     std::shared_ptr<BookTurnHost> host;
+    std::shared_ptr<CallbackBridge> previousBridge;
     {
         std::lock_guard<std::mutex> lock(g_registryMutex);
         const auto callback = g_callbacks.find(id);
         if (callback != g_callbacks.end()) {
-            callback->second->active.store(false, std::memory_order_release);
+            previousBridge = std::move(callback->second);
+            previousBridge->active.store(false, std::memory_order_release);
             g_callbacks.erase(callback);
         }
         g_surfaces.erase(id);
@@ -740,6 +789,9 @@ napi_value ReleaseHost(napi_env env, napi_callback_info info)
     if (host != nullptr) {
         host->SetEventCallback({});
         host->Shutdown();
+    }
+    if (previousBridge != nullptr) {
+        previousBridge->Close();
     }
     return Boolean(env, true);
 }

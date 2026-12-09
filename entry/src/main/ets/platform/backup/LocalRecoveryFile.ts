@@ -12,6 +12,7 @@ import {
   classifyRecoveryFileHeaderBytes,
   type LocalRecoveryFileFormat,
 } from '../../common/LocalRecoveryFormat';
+import { openAndStatReadOnly } from '../storage/ReaderSandboxTopology';
 
 export const LOCAL_RECOVERY_MAX_BYTES = 512 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
@@ -140,8 +141,7 @@ export async function recoveryHashFile(path: string): Promise<string> {
 
 export async function recoveryVisitFile(path: string, emit: ChunkSink, current: () => boolean,
   expectedSize?: number): Promise<string> {
-  return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (file): Promise<string> => {
-    const size = (await fileIo.stat(file.fd)).size;
+  return recoveryWithRegularSource(path, async (file, size): Promise<string> => {
     if (!Number.isSafeInteger(size) || size <= 0 || size > LOCAL_RECOVERY_MAX_BYTES) {
       throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
     }
@@ -216,42 +216,64 @@ export async function sealRecoveryFile(path: string, passphrase: string,
 }
 
 /** Decryption writes only into private quarantine. No caller can read it until the tag verifies. */
+async function unlinkQuietly(path: string): Promise<void> {
+  try {
+    await fileIo.unlink(path);
+  } catch (error) {
+    // Cleanup is best-effort after an unauthenticated or failed write.
+    void error;
+  }
+}
+
+async function recoveryWithRegularSource<T>(path: string, work: (source: fileIo.File, size: number) => Promise<T>): Promise<T> {
+  return openAndStatReadOnly(
+    path,
+    async (source, info): Promise<T> => work(source, info.size),
+    () => new LocalRecoveryFileError('rejected'),
+  );
+}
+
+async function withCheckedRegularRecoverySource<T>(path: string, minSize: number,
+  work: (source: fileIo.File, size: number) => Promise<T>): Promise<T> {
+  return recoveryWithRegularSource(path, async (source, size): Promise<T> => {
+    if (!Number.isSafeInteger(size) || size <= minSize || size > LOCAL_RECOVERY_MAX_BYTES) {
+      throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
+    }
+    return work(source, size);
+  });
+}
+
 export async function openRecoveryFile(path: string, plaintext: string, passphrase: string,
   current: () => boolean): Promise<void> {
   if (passphrase.length === 0) throw new LocalRecoveryFileError('rejected');
   const headerBytes = MAGIC.length + SALT_BYTES + IV_BYTES;
-  let size: number;
-  try {
-    size = (await fileIo.stat(path)).size;
-  } catch (error) {
-    throw error as Error;
-  }
-  if (size <= headerBytes + TAG_BYTES || size > LOCAL_RECOVERY_MAX_BYTES) {
-    throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
-  }
-  await recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<void> => {
+  await withCheckedRegularRecoverySource(path, headerBytes + TAG_BYTES, async (source, size): Promise<void> => {
     const header = await recoveryRead(source.fd, headerBytes);
     if (classifyRecoveryFileHeaderBytes(header) !== 'encrypted') throw new LocalRecoveryFileError('rejected');
     await fileIo.lseek(source.fd, -TAG_BYTES, fileIo.WhenceType.SEEK_END);
     const tag = await recoveryRead(source.fd, TAG_BYTES);
     await fileIo.lseek(source.fd, headerBytes, fileIo.WhenceType.SEEK_SET);
     const gcm = await cipher(passphrase, header, tag);
-    await recoveryOutput(plaintext, async (emit): Promise<void> => {
-      await recoveryCopyBytes(source.fd, size - headerBytes - TAG_BYTES, async (bytes): Promise<void> => {
-        const result = await gcm.update({ data: bytes });
-        if (result !== null) await emit(result.data);
-      }, current);
-      let final: crypto.DataBlob | null;
-      try { final = await gcm.doFinal(null); }
-      catch (_) { throw new LocalRecoveryFileError('rejected'); }
-      if (final !== null) await emit(final.data);
-    });
+    try {
+      await recoveryOutput(plaintext, async (emit): Promise<void> => {
+        await recoveryCopyBytes(source.fd, size - headerBytes - TAG_BYTES, async (bytes): Promise<void> => {
+          const result = await gcm.update({ data: bytes });
+          if (result !== null) await emit(result.data);
+        }, current);
+        let final: crypto.DataBlob | null;
+        try { final = await gcm.doFinal(null); }
+        catch (_) { throw new LocalRecoveryFileError('rejected'); }
+        if (final !== null) await emit(final.data);
+      });
+    } catch (error) {
+      await unlinkQuietly(plaintext);
+      throw error as Error;
+    }
   });
 }
 
 export async function detectRecoveryFileFormat(path: string): Promise<LocalRecoveryFileFormat> {
-  return recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (file): Promise<LocalRecoveryFileFormat> => {
-    const size = (await fileIo.stat(file.fd)).size;
+  return recoveryWithRegularSource(path, async (file, size): Promise<LocalRecoveryFileFormat> => {
     if (!Number.isSafeInteger(size) || size < MAGIC.length) return 'invalid';
     const raw = await recoveryRead(file.fd, Math.min(size, PLAIN_MAGIC.length));
     return classifyRecoveryFileHeaderBytes(raw);
@@ -286,16 +308,7 @@ export async function sealPlainRecoveryFile(path: string,
 export async function openPlainRecoveryFile(path: string, plaintext: string,
   current: () => boolean): Promise<void> {
   const headerBytes = PLAIN_MAGIC.length;
-  let size: number;
-  try {
-    size = (await fileIo.stat(path)).size;
-  } catch (error) {
-    throw error as Error;
-  }
-  if (!Number.isSafeInteger(size) || size <= headerBytes + PLAIN_DIGEST_BYTES || size > LOCAL_RECOVERY_MAX_BYTES) {
-    throw new LocalRecoveryFileError(size > LOCAL_RECOVERY_MAX_BYTES ? 'tooLarge' : 'rejected');
-  }
-  await recoveryWithFile(path, fileIo.OpenMode.READ_ONLY, async (source): Promise<void> => {
+  await withCheckedRegularRecoverySource(path, headerBytes + PLAIN_DIGEST_BYTES, async (source, size): Promise<void> => {
     const header = await recoveryRead(source.fd, headerBytes);
     if (classifyRecoveryFileHeaderBytes(header) !== 'plain') throw new LocalRecoveryFileError('rejected');
     await fileIo.lseek(source.fd, -PLAIN_DIGEST_BYTES, fileIo.WhenceType.SEEK_END);
@@ -303,16 +316,21 @@ export async function openPlainRecoveryFile(path: string, plaintext: string,
     await fileIo.lseek(source.fd, headerBytes, fileIo.WhenceType.SEEK_SET);
     const md = crypto.createMd('SHA256');
     await md.update({ data: header });
-    await recoveryOutput(plaintext, async (emit): Promise<void> => {
-      await recoveryCopyBytes(source.fd, size - headerBytes - PLAIN_DIGEST_BYTES, async (bytes): Promise<void> => {
-        await md.update({ data: bytes });
-        await emit(bytes);
-      }, current);
-    });
-    const actualDigest = (await md.digest()).data;
-    if (actualDigest.length !== expectedDigest.length) throw new LocalRecoveryFileError('rejected');
-    for (let index = 0; index < actualDigest.length; index++) {
-      if (actualDigest[index] !== expectedDigest[index]) throw new LocalRecoveryFileError('rejected');
+    try {
+      await recoveryOutput(plaintext, async (emit): Promise<void> => {
+        await recoveryCopyBytes(source.fd, size - headerBytes - PLAIN_DIGEST_BYTES, async (bytes): Promise<void> => {
+          await md.update({ data: bytes });
+          await emit(bytes);
+        }, current);
+      });
+      const actualDigest = (await md.digest()).data;
+      if (actualDigest.length !== expectedDigest.length) throw new LocalRecoveryFileError('rejected');
+      for (let index = 0; index < actualDigest.length; index++) {
+        if (actualDigest[index] !== expectedDigest[index]) throw new LocalRecoveryFileError('rejected');
+      }
+    } catch (error) {
+      await unlinkQuietly(plaintext);
+      throw error as Error;
     }
   });
 }

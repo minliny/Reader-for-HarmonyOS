@@ -44,6 +44,15 @@ test('ratchet rejects new UI -> platform/* imports and cross-feature value growt
     );
     assert.equal(checkArchitectureRatchet(baselineDir, baseline).ok, true);
 
+    // `import lazy` must also be enforced by UI -> platform/* and cross-feature dependency edges.
+    writeFileSync(
+      join(baselineDir, 'entry/src/main/ets/features/manga/ui/MangaPage.ets'),
+      "import lazy { client } from '../../../platform/network/Client';\nexport const used = client;\n",
+    );
+    const lazyResult = checkArchitectureRatchet(baselineDir, baseline);
+    assert.equal(lazyResult.ok, false);
+    assert.ok(lazyResult.violations.some(v => v.includes('UI -> platform/*')));
+
     // UI -> platform/* and cross-feature value import still fail
     writeFileSync(
       join(baselineDir, 'entry/src/main/ets/features/manga/ui/MangaPage.ets'),
@@ -194,6 +203,173 @@ test('ratchet enforces monotonic reduction on features/reading/ui this.ctx.contr
     const improved = checkArchitectureRatchet(dir, baseline);
     assert.equal(improved.ok, true);
     assert.equal(improved.headroom.readingCtxControllersCalls, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ratchet detects runtime value cycles introduced via multiline import/export statements', () => {
+  const dir = makeSyntheticRepo({
+    'features/manga/application/Alpha.ts': 'export const alphaValue = 1;\n',
+    'features/manga/application/Beta.ts': [
+      'import {',
+      '  alphaValue,',
+      "} from './Alpha';",
+      'export const betaValue = alphaValue + 1;',
+      '',
+    ].join('\n'),
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(baseline.invariants.runtimeValueCycles.count, 0);
+
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/manga/application/Alpha.ts'),
+      [
+        'import {',
+        '  betaValue,',
+        '}',
+        "from './Beta';",
+        'export const alphaValue = betaValue;',
+        '',
+      ].join('\n'),
+    );
+
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('runtimeValueCycles')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ratchet detects multiline barrel re-exports in crossFeatureEdges', () => {
+  const dir = makeSyntheticRepo({
+    'features/reading/data/Other.ts': 'export const val = 1;\n',
+    'features/manga/application/Clean.ts': 'export const ok = true;\n',
+    'features/bookshelf/application/Consumer.ts': 'export const c = 1;\n',
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.deepEqual(baseline.crossFeatureEdges, {});
+
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/manga/application/Clean.ts'),
+      [
+        'export {',
+        '  val,',
+        "} from '../../reading/data/Other';",
+        '',
+      ].join('\n'),
+    );
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/bookshelf/application/Consumer.ts'),
+      "import { val } from '../../manga/application/Clean';\nexport const c = val;\n",
+    );
+
+    const scanned = scanArchitectureMetrics(dir);
+    assert.equal(scanned.crossFeatureEdges['bookshelf->reading'], 1);
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('cross-feature value') && v.includes('bookshelf->reading')));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ratchet does not swallow across export enum boundaries into barrel or runtime value edges', () => {
+  const dir = makeSyntheticRepo({
+    'features/reading/data/Other.ts': 'export type OtherType = number;\nexport const val = 1;\n',
+    'features/manga/application/NotABarrel.ts': [
+      'export enum Mode {',
+      '  A,',
+      '  B,',
+      '}',
+      "import type { OtherType } from '../../reading/data/Other';",
+      "export { val } from '../../reading/data/Other';",
+      'export type { OtherType };',
+      '',
+    ].join('\n'),
+    'features/bookshelf/application/Consumer.ts': [
+      "import { Mode } from '../../manga/application/NotABarrel';",
+      'export const m = Mode.A;',
+      '',
+    ].join('\n'),
+  });
+  try {
+    const scanned = scanArchitectureMetrics(dir);
+    // NotABarrel defines `enum Mode`, so Consumer -> NotABarrel stays bookshelf->manga (not expanded to reading),
+    // and `import type { OtherType }` inside NotABarrel is not counted as a second value edge.
+    assert.equal(scanned.crossFeatureEdges['bookshelf->manga'], 1);
+    assert.equal(scanned.crossFeatureEdges['bookshelf->reading'], undefined);
+    assert.equal(scanned.crossFeatureEdges['manga->reading'], 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ratchet does not misclassify import type preceded by export enum as a runtime value cycle', () => {
+  const dir = makeSyntheticRepo({
+    'features/manga/application/Alpha.ts': [
+      'export enum AlphaMode {',
+      '  First,',
+      '  Second,',
+      '}',
+      "import type { BetaItem } from './Beta';",
+      'export type AlphaAlias = BetaItem;',
+      '',
+    ].join('\n'),
+    'features/manga/application/Beta.ts': [
+      "import { AlphaMode } from './Alpha';",
+      'export interface BetaItem { mode: AlphaMode; }',
+      '',
+    ].join('\n'),
+  });
+  try {
+    const scanned = scanArchitectureMetrics(dir);
+    assert.equal(scanned.invariants.runtimeValueCycles.count, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('ratchet does not swallow side-effect platform import between export const and from clause', () => {
+  const dir = makeSyntheticRepo({
+    'platform/SecretSideEffect.ts': 'export const side = 1;\n',
+    'ui/Local.ts': 'export const Local = 1;\n',
+    'ui/DemoWidget.ets': 'export const helper = 1;\n',
+    'features/demo/ui/DemoPage.ets': 'export const helper = 1;\n',
+  });
+  try {
+    const baseline = scanArchitectureMetrics(dir);
+    assert.equal(baseline.invariants.uiToPlatform.count, 0);
+    assert.equal(baseline.featureUiToPlatform.count, 0);
+
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/ui/DemoWidget.ets'),
+      [
+        'export const ok = 1;',
+        "import '../platform/SecretSideEffect';",
+        "import { Local } from './Local';",
+        'export const v = ok + Local;',
+        '',
+      ].join('\n'),
+    );
+    writeFileSync(
+      join(dir, 'entry/src/main/ets/features/demo/ui/DemoPage.ets'),
+      [
+        'export const ok = 1;',
+        "import '../../../platform/SecretSideEffect';",
+        "import { Local } from './Local';",
+        'export const v = ok + Local;',
+        '',
+      ].join('\n'),
+    );
+
+    const regressed = checkArchitectureRatchet(dir, baseline);
+    assert.equal(regressed.ok, false);
+    assert.ok(regressed.violations.some(v => v.includes('uiToPlatform')));
+    assert.ok(regressed.violations.some(v => v.includes('UI -> platform/*')));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

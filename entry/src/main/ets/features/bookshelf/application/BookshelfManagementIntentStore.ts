@@ -6,9 +6,11 @@ import util from '@ohos.util';
 import type { JsonObject } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { replaceReaderAtomicSnapshot, quarantineCorruptSnapshotFile } from '../../../app/ReaderAtomicSnapshotFile';
 import { sha256Hex } from '../../../app/BundledBookSourceSupply';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
+import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 
 export type BookshelfManagementMethod = 'book-group.create' | 'book-group.update' | 'book-group.delete' | 'bookshelf.group.assign' | 'bookshelf.remove' | 'bookshelf.removeBatch';
@@ -20,6 +22,8 @@ export interface BookshelfManagementIntent {
   mutation: { method: BookshelfManagementMethod; params: JsonObject };
   terminal?: JsonObject;
   recordFingerprint?: string;
+  libraryId?: string;
+  writerInstanceId?: string;
 }
 export interface BookshelfManagementMutationState {
   confirmation: 'undispatched' | 'unknown' | 'confirmed';
@@ -52,7 +56,12 @@ export class BookshelfManagementIntentStore {
   };
 
   private readonly owner: ReaderRuntimeOwner;
-  constructor(owner: ReaderRuntimeOwner) { this.owner = owner; }
+  constructor(owner: ReaderRuntimeOwner) {
+    this.owner = owner;
+    registerLibraryActivationCacheReset((): void => {
+      this.state = { confirmation: 'undispatched', blocked: false, canContinueOriginal: false, message: '' };
+    });
+  }
   snapshot(): BookshelfManagementMutationState {
     return JSON.parse(JSON.stringify(this.state)) as BookshelfManagementMutationState;
   }
@@ -74,8 +83,12 @@ export class BookshelfManagementIntentStore {
         const sequence = ((await this.query(undefined, admitted)).head?.sequence ?? 0) + 1;
         if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error('书架管理流水号不可继续');
         this.check(admitted);
+        const activation = await readLibraryActivationState(this.owner);
         original = { version: 1, operationId: `${util.generateRandomUUID()}/${sequence}`, sequence,
-          mutation: { method, params: JSON.parse(JSON.stringify(params)) as JsonObject } };
+          mutation: { method, params: JSON.parse(JSON.stringify(params)) as JsonObject },
+          ...(activation.status === 'ok' && activation.identity !== undefined
+            ? { libraryId: activation.identity.libraryId, writerInstanceId: activation.identity.writerInstanceId }
+            : {}) };
         saveAttempted = true;
         await this.save(original);
         this.pending(original);
@@ -245,6 +258,14 @@ export class BookshelfManagementIntentStore {
       !METHODS.includes(original.mutation?.method) || !fingerprint(original.recordFingerprint) ||
       await sha256Hex(this.raw(original, false)) !== original.recordFingerprint) throw new Error('原书架记录无效，已保留');
     object(original.mutation.params);
+    if (this.owner.readLibraryBackupIdentity !== undefined) {
+      const activation = await readLibraryActivationState(this.owner);
+      if (matchesLibraryActivation(original, activation) === 'mismatch') {
+        await quarantineCorruptSnapshotFile(this.path(), this.directory(), '');
+        this.state = { confirmation: 'undispatched', blocked: false, canContinueOriginal: false, message: '' };
+        return undefined;
+      }
+    }
     if (original.terminal !== undefined) await this.qualifyReceipt(original.terminal, original);
     return original;
   }
@@ -263,13 +284,23 @@ export class BookshelfManagementIntentStore {
     this.check();
     await replaceReaderAtomicSnapshot(this.path(), this.directory(), '');
     if (await fileIo.readText(this.path()) !== '') throw new Error('原书架记录尚未清除');
-    this.state.blocked = false;
-    this.state.canContinueOriginal = false;
-    this.state.message = '';
+    const outcome = original.terminal?.['outcome'];
+    this.state = {
+      confirmation: outcome === 'applied' ? 'confirmed' : 'undispatched',
+      blocked: false,
+      canContinueOriginal: false,
+      message: '',
+    };
   }
   private raw(original: BookshelfManagementIntent, fingerprint: boolean): string {
-    return JSON.stringify({ version: original.version, operationId: original.operationId, sequence: original.sequence,
-      mutation: original.mutation, terminal: original.terminal, recordFingerprint: fingerprint ? original.recordFingerprint : undefined });
+    const payload: Record<string, unknown> = {
+      version: original.version, operationId: original.operationId, sequence: original.sequence,
+      mutation: original.mutation, terminal: original.terminal,
+      recordFingerprint: fingerprint ? original.recordFingerprint : undefined,
+    };
+    if (original.libraryId !== undefined) payload['libraryId'] = original.libraryId;
+    if (original.writerInstanceId !== undefined) payload['writerInstanceId'] = original.writerInstanceId;
+    return JSON.stringify(payload);
   }
   private params(original: BookshelfManagementIntent): JsonObject {
     return { operationId: original.operationId, sequence: original.sequence, mutation: original.mutation };

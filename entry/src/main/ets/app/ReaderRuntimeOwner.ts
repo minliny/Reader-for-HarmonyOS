@@ -2,7 +2,9 @@ import type { ShelfBook } from './ReaderCoreGatewayTypes';
 import { ReaderCoreGateway } from './ReaderCoreGateway';
 import { registerRuntimeOwnerAccessors } from './ReaderRuntimeIdentity';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from './ReaderRuntimePort';
-import type { ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
+import { readLibraryActivationState, type ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
+import { ReaderLibraryActivationScope, reconcileLibraryScopedIntents } from './ReaderLibraryActivationFence';
+import { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches } from './ReaderLibraryActivationRegistry';
 import { ReaderRuntimeImageResources, type MangaImagePriority } from './ReaderRuntimeImageResources';
 import { ReaderBundledBookSourceInstaller, type BundledSourceInstallSummary } from './ReaderBundledBookSourceInstaller';
 import { BookAcquisitionCoordinator } from '../features/reading/application/BookAcquisitionCoordinator';
@@ -39,6 +41,7 @@ import {
   type ReadingTextStorageChapter,
 } from '../platform/reading-resources/ReadingImageDiskCache';
 import { ArkWebExecutor, type ArkWebLoginClearOutcome } from '../platform/network/ArkWebExecutor';
+import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { sourceLoginPageUrl } from './SourceLoginPageProjection';
 import type { SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
 import { image } from '@kit.ImageKit';
@@ -71,6 +74,7 @@ import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';
 import { ReaderRuntimeDirectExecutor } from './ReaderRuntimeDirectRequest';
+import { ReaderBackgroundTaskCoordinator } from './ReaderBackgroundTaskCoordinator';
 import {
   recoverPendingLocalImportFinalizes,
   startReaderCoreRuntime,
@@ -129,6 +133,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private importFinalizeTask: Promise<void> = Promise.resolve();
   private automaticStorageMaintenanceTimer: number = -1;
   private downloadRestoreScheduled: boolean = false;
+  private postRecoveryTasksStarted: boolean = false;
+  private readonly activationScope: ReaderLibraryActivationScope = new ReaderLibraryActivationScope();
   private state: RuntimeState = 'new';
   private coreCapabilities: Set<string> = new Set<string>();
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
@@ -168,7 +174,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   getReadingProgressJournal(): ReadingProgressJournal {
     if (this.readingProgressJournal === undefined) this.readingProgressJournal = new ReadingProgressJournal(
       new ReadingProgressIntentFile(readerHostFilesDirectory(this.getUIAbilityContext().filesDir),
-        (): boolean => ReaderRuntimeOwner.isCurrent(this)));
+        (): boolean => ReaderRuntimeOwner.isCurrent(this)),
+      this,
+    );
     return this.readingProgressJournal;
   }
 
@@ -177,18 +185,41 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.bookCoordinator?.backgroundReadingProgressConfirmed(sourceId, bookId);
   }
 
+  private recoverReadingRecordInBackground(): void {
+    this.backgroundTasks.runSingleFlight(
+      'readingRecord',
+      (): Promise<void> => this.getReadingRecordGateway().recover(),
+      (error: Error): void => {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Reading record recovery: %{private}s', errorMessageOf(error));
+      },
+    );
+  }
+
   private recoverReadingProgressInBackground(): void {
-    const task = recoverReadingProgress(this).catch((error: Error): void => {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress recovery: %{private}s', error.message);
-    });
-    this.backgroundStartupTasks.push(task);
+    this.backgroundTasks.runSingleFlight(
+      'readingProgress',
+      (): Promise<void> => recoverReadingProgress(this),
+      (error: Error): void => {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress recovery: %{private}s', error.message);
+      },
+    );
+  }
+
+  private maintainMangaExpiryInBackground(): void {
+    this.backgroundTasks.runSingleFlight(
+      'mangaExpiry',
+      (): Promise<void> => this.images.storage.maintainMangaStorage('expiry'),
+      (error: Error): void => {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Manga cache maintenance: %{private}s', error.message);
+      },
+    );
   }
 
   supportsCoreCapability(capability: string): boolean { return this.coreCapabilities.has(capability); }
 
   /** Deferred migration is not a failed current SQLite store or a completed import. */
   legacySnapshotMigrationRecovery(): ReaderLegacySnapshotRecovery { return this.legacySnapshotRecovery; }
-  private backgroundStartupTasks: Promise<void>[] = [];
+  private readonly backgroundTasks: ReaderBackgroundTaskCoordinator = new ReaderBackgroundTaskCoordinator();
   private bookCoordinator: BookAcquisitionCoordinator | undefined = undefined;
   private entryPreparations: ReadingEntryPreparation | undefined = undefined;
   private preparationNetwork: ReaderPreparationNetworkHost | undefined;
@@ -269,6 +300,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       advancePreparationIntentEpoch: (): void => { this.preparationIntentEpoch += 1; },
       wakeReadingPreparations: (): void => this.wakeReadingPreparations(),
       notifySourceManagementChanged: (): void => this.notifySourceManagementChanged(),
+      reconcileLibraryActivationFence: async (quarantineUnscopedOnRestore?: boolean): Promise<void> => {
+        await this.reconcileLibraryActivationFence(quarantineUnscopedOnRestore === true);
+      },
     });
     this.mangaProbes.bindReadingBody();
   }
@@ -311,7 +345,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   startPostStartupDownloadRestore(): void {
-    this.scheduleDownloadRestore();
+    if (!this.fixtures.hasPublicFixture()) {
+      this.scheduleDownloadRestore();
+    }
   }
 
   selectMangaOfflineProbe(sourceId: string, bookId: string, manga: boolean): void {
@@ -338,7 +374,12 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
    * Loading a successor snapshot is subject to the same close boundary as
    * native startup; a rejected close never silently admits new writes. */
   async waitForPredecessorClose(): Promise<void> {
-    await this.predecessorClose;
+    try {
+      await this.predecessorClose;
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Predecessor runtime close failed before successor admission: %{private}s',
+        errorMessageOf(error));
+    }
     if (this.state === 'closing' || this.state === 'closed') {
       throw new Error('Reader Host was closed before successor admission');
     }
@@ -358,6 +399,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.startup = this.startAfterPredecessor();
     try {
       await this.startup;
+    } catch (error) {
+      if (this.state === 'starting') {
+        this.state = 'new';
+      }
+      throw error;
     } finally {
       this.startup = undefined;
     }
@@ -576,12 +622,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     if (changed) MangaChapterPreparationCoordinator.forRuntime(this).networkChanged();
     this.bookCoordinator?.visibilityChanged();
     this.wakeReadingPreparations();
-    if (foreground && this.state === 'ready') {
-      void this.getReadingRecordGateway().recover();
+    if (changed && foreground && this.state === 'ready') {
+      this.recoverReadingRecordInBackground();
       this.recoverReadingProgressInBackground();
-      void this.images.storage.maintainMangaStorage('expiry').catch((error: Error): void => {
-        hilog.warn(LOG_DOMAIN, 'Reader', 'Manga cache maintenance: %{private}s', error.message);
-      });
+      this.maintainMangaExpiryInBackground();
     }
   }
 
@@ -812,7 +856,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
           await runtime.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
         }
       } finally {
-        if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
+        try {
+          if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
+        } finally {
+          await CookieSessionStore.instance.flushPendingPersist();
+        }
       }
     } finally {
       if (releaseFlush !== undefined) {
@@ -836,6 +884,33 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     const directory = this.fixtures.dataDirectory(filesDir);
     if (directory === undefined) throw new Error('Reader library identity directory unavailable');
     return readLibraryBackupIdentityAsync(directory, (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready');
+  }
+
+  currentLibraryActivationChecker(): () => boolean {
+    return this.activationScope.current();
+  }
+
+  async reconcileLibraryActivationFence(quarantineUnscopedOnRestore: boolean = false): Promise<string[]> {
+    const activation = await readLibraryActivationState(this);
+    if (activation.status !== 'ok' || activation.identity === undefined) {
+      if (quarantineUnscopedOnRestore) {
+        flushRegisteredLibraryCaches((error: unknown): void => {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
+        });
+        this.activationScope.rotate();
+        throw new Error(`Library activation identity unavailable after restore: ${activation.reason ?? 'unknown'}`);
+      }
+      return [];
+    }
+    const quarantined = await reconcileLibraryScopedIntents(
+      this.host.getContext().filesDir,
+      activation.identity,
+      quarantineUnscopedOnRestore,
+    );
+    if (quarantined.length > 0 || quarantineUnscopedOnRestore) {
+      this.activationScope.rotate();
+    }
+    return quarantined;
   }
 
   async observeLiveDatabaseProof(): Promise<ReaderLiveDatabaseProof | undefined> {
@@ -921,6 +996,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.host.discardLocalBookInput(input);
   }
 
+  releaseActiveLocalBookStage(input: LocalBookInput): void {
+    this.host.releaseActiveLocalBookStage(input);
+  }
+
   async rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {
     return this.host.rollbackLocalBookAsset(commit);
   }
@@ -984,7 +1063,13 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     try {
       // An owner can retire before start() is called. Preserve the whole
       // predecessor chain so a third Ability cannot overtake the first one.
-      await this.predecessorClose;
+      try {
+        await this.predecessorClose;
+      } catch (error) {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Predecessor runtime close failed during closeRuntime: %{private}s',
+          errorMessageOf(error));
+      }
+      this.activationScope.rotate();
       if (this.startup !== undefined) {
         try {
           await this.startup;
@@ -996,8 +1081,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       // current local Core request. Wait for that request before closing Core.
       const drained = await Promise.allSettled([this.sourceSupplyTask, this.importFinalizeTask, this.images.waitForIdle(),
         MangaChapterPreparationCoordinator.forRuntime(this).close(), this.downloads.closeCoordinator(),
-        this.downloads.waitForDownloadStorageIdle(), ...this.backgroundStartupTasks]);
-      this.backgroundStartupTasks = [];
+        this.downloads.waitForDownloadStorageIdle(), this.backgroundTasks.drain().then((): void => {})]);
       for (const result of drained) if (result.status === 'rejected')
         hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Runtime teardown drain failed: ${errorMessageOf(result.reason)}`);
       // A foreground/background flush that began before `closing` must finish
@@ -1008,6 +1092,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         if (this.appearanceStore !== undefined) await this.appearanceStore.flush();
       } catch (error) {
         hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Appearance teardown save failed: ${errorMessageOf(error)}`);
+      }
+      try {
+        await CookieSessionStore.instance.flushPendingPersist();
+      } catch (error) {
+        hilog.warn(LOG_DOMAIN, 'Reader', '%{private}s', `Cookie teardown save failed: ${errorMessageOf(error)}`);
       }
       // Host callbacks must be invalidated before Core is released, otherwise
       // a late platform completion could attempt to advance a closed queue.
@@ -1026,6 +1115,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         }
       }
     } finally {
+      clearLibraryActivationCacheResets(this);
       this.images.retireAllDisplaySessions();
       ReadingBodyImageHost.instance.releaseAllDisplayFiles();
       // Runs even when flush throws, so a rebuilt UIAbility in the same
@@ -1066,19 +1156,25 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     }
     this.legacySnapshotRecovery = started.legacySnapshotRecovery;
     this.runtime = started.runtime;
+    this.postRecoveryTasksStarted = false;
     this.state = 'ready';
-    this.backgroundStartupTasks.push(this.getReadingRecordGateway().recover().catch((error: Error): void => {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Reading record recovery: %{private}s', errorMessageOf(error));
-    }));
-    this.recoverReadingProgressInBackground();
     ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
-    // Legacy completed queue rows carry ambiguous old intent. Persist their
-    // protection before restoring new accepted ranges or automatic cleanup.
-    // This background work never gates the initial usable page.
-    if (!this.fixtures.hasPublicFixture()) {
-      this.scheduleDownloadRestore();
+  }
+
+  /** Deferred DB writers and background reconcilers must only start after systemMigrationReady completes. */
+  startPostRecoveryBackgroundTasks(): void {
+    const runtime = this.runtime;
+    if (this.postRecoveryTasksStarted || this.state !== 'ready' || runtime === undefined ||
+      !ReaderRuntimeOwner.isCurrent(this)) {
+      return;
     }
-    this.scheduleImportFinalizeCleanup(started.runtime);
+    this.postRecoveryTasksStarted = true;
+    this.recoverReadingRecordInBackground();
+    this.recoverReadingProgressInBackground();
+    if (this.preparationForeground) {
+      this.maintainMangaExpiryInBackground();
+    }
+    this.scheduleImportFinalizeCleanup(runtime);
     // A 1,951-record collection must not hold the first frame or turn a
     // single malformed/dead source into an application startup failure.
     if (!this.fixtures.allowsBundledSources()) return;
@@ -1088,7 +1184,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       supportsCapability: (capability: string): boolean => this.supportsCoreCapability(capability),
       ready: (): boolean => this.state === 'ready',
       retired: (): boolean => this.state === 'closing' || this.state === 'closed',
-    }, BUNDLED_RAW_FILE_SHA256).install(started.runtime)
+    }, BUNDLED_RAW_FILE_SHA256).install(runtime)
       .then((summary: BundledSourceInstallSummary): void => {
         hilog.info(LOG_DOMAIN, 'Reader',
           'Bundled source collection completed: records=%{public}d unique=%{public}d ' +
@@ -1106,7 +1202,13 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private scheduleDownloadRestore(): void {
     if (this.downloadRestoreScheduled || this.state !== 'ready') return;
     this.downloadRestoreScheduled = true;
-    const downloadRestoreTask = this.getDownloadStorageGateway().restoreLegacyProtection().then(() => this.getDownloadCoordinator().restore())
+    const gateway = this.getDownloadStorageGateway();
+    const downloadRestoreTask = gateway.restoreLegacyProtection()
+      .then((): Promise<boolean> => gateway.reconcilePendingCleanup((): boolean => this.state === 'ready').catch((error: Error): boolean => {
+        if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download cleanup recovery: %{private}s', errorMessageOf(error));
+        return false;
+      }))
+      .then((): Promise<void> => this.getDownloadCoordinator().restore())
       .then((): void => {
         if (this.state !== 'ready') return;
         if (this.automaticStorageMaintenanceTimer >= 0) {
@@ -1125,10 +1227,14 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       .catch((error: Error): void => {
         if (this.state === 'ready') hilog.warn(LOG_DOMAIN, 'Reader', 'Download recovery: %{private}s', errorMessageOf(error));
       });
-    this.backgroundStartupTasks.push(downloadRestoreTask);
+    this.backgroundTasks.track(downloadRestoreTask);
   }
 
   private scheduleImportFinalizeCleanup(runtime: ReaderCoreRuntime): void {
+    this.host.setLocalBookStageReconciler((): Promise<void> =>
+      this.state === 'ready'
+        ? recoverPendingLocalImportFinalizes(this.host, runtime, (): boolean => this.state === 'ready')
+        : Promise.resolve());
     // These receipts already confirmed the library commit. Removing rollback
     // journals is cleanup; it does not own the first readable storage state.
     this.importFinalizeTask = new Promise<void>((resolve): void => {

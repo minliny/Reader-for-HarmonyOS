@@ -5,10 +5,27 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <utility>
 
 namespace reader::bookturn {
 namespace {
+
+constexpr GLenum kGlContextLost = 0x0507;
+
+bool DrainGlErrors(int maxIterations = 16)
+{
+    for (int i = 0; i < maxIterations; ++i) {
+        const GLenum error = glGetError();
+        if (error == GL_NO_ERROR) {
+            return true;
+        }
+        if (error == kGlContextLost) {
+            return false;
+        }
+    }
+    return glGetError() == GL_NO_ERROR;
+}
 
 constexpr char kBottomVertexShader[] = R"glsl(#version 300 es
 precision highp float;
@@ -51,7 +68,7 @@ uniform float uGutterWidth;
 uniform float uGutterAlpha;
 void main() {
     vec3 base = applyDynamicHighlights(texture(uTexture, vUv).rgb);
-    float gutter = (1.0 - smoothstep(0.0, uGutterWidth, vPage.x)) * uGutterAlpha;
+    float gutter = (1.0 - smoothstep(0.0, max(uGutterWidth, 0.0001), vPage.x)) * uGutterAlpha;
     outColor = vec4(base * (1.0 - gutter), 1.0);
 }
 )glsl";
@@ -97,9 +114,9 @@ void main() {
         float gate = smoothstep(0.02, 0.08, uTau);
         float d = dot(vPage, uNormal) - uAxis;
         float dFree = d + (uPageSize.x - vPage.x) / max(uNormal.x, 0.5);
-        float radius = coneRadius(vPage);
+        float radius = max(coneRadius(vPage), 0.0);
         float edge = radius * sin(clamp(dFree / max(radius, 0.0001), 0.0, HALF_PI));
-        contact = uBandPeak * gate * (1.0 - smoothstep(edge, edge + uBandWidth, d));
+        contact = uBandPeak * gate * (1.0 - smoothstep(edge, edge + max(uBandWidth, 0.0001), d));
     }
     outColor = vec4(0.0, 0.0, 0.0, contact);
 }
@@ -169,8 +186,9 @@ void main() {
     float persp = uCameraDist / max(uCameraDist - depth, 1.0);
     vec2 center = uPageSize * 0.5;
     projected = center + (projected - center) * persp;
-    vec2 ndc = vec2(2.0 * projected.x / uPageSize.x - 1.0,
-                    1.0 - 2.0 * projected.y / uPageSize.y);
+    vec2 safePageSize = max(uPageSize, vec2(1.0));
+    vec2 ndc = vec2(2.0 * projected.x / safePageSize.x - 1.0,
+                    1.0 - 2.0 * projected.y / safePageSize.y);
     // Depth sign contract 6.3: the bulge rises toward the viewer (+z), which
     // is nearer and therefore a SMALLER NDC z. Sheet base plane 0.0, static
     // bottom page 0.9; max bulge maps to -0.45.
@@ -260,11 +278,13 @@ void main() {
     float dAbs = abs(vD);
     float valleyWidth = vD < 0.0 ? uFrontStripWidth : 2.0 * vRadius;
     float valley = VALLEY_PEAK * uValleyGate *
-        (1.0 - smoothstep(0.0, valleyWidth, dAbs));
+        (valleyWidth > 0.0 ? (1.0 - smoothstep(0.0, max(valleyWidth, 0.0001), dAbs)) : 0.0);
     float backPlate = BACK_PLATE_DARK * backMix;
     color *= (1.0 - valley) * (1.0 - backPlate);
     // Curl-crest highlight, anchored at the silhouette (phi = pi/2).
-    float highlight = (1.0 - smoothstep(0.0, uHighlightPhiWidth, abs(vPhi - HALF_PI))) * 0.04;
+    float highlight = uHighlightPhiWidth > 0.0
+        ? (1.0 - smoothstep(0.0, max(uHighlightPhiWidth, 0.0001), abs(vPhi - HALF_PI))) * 0.04
+        : 0.0;
     color += highlight;
     outColor = vec4(color, 1.0);
 }
@@ -311,12 +331,18 @@ bool CompactRgb8(TexturePayload& payload)
 {
     const BookTurnTrace trace("ReaderBookTurn.ConvertPixels");
     const uint32_t sourceBytes = SourceBytesPerPixel(payload.sourceFormat);
-    const size_t sourceSize = static_cast<size_t>(payload.rowStride) * payload.height;
-    const size_t compactSize = static_cast<size_t>(payload.width) * payload.height * 3U;
     if (payload.width == 0 || payload.height == 0 ||
-        payload.rowStride < payload.width * sourceBytes || payload.pixels.size() != sourceSize) {
+        payload.width > 16384U || payload.height > 16384U) {
         return false;
     }
+    const uint64_t minRowStride = static_cast<uint64_t>(payload.width) * sourceBytes;
+    const uint64_t sourceSize64 = static_cast<uint64_t>(payload.rowStride) * payload.height;
+    const uint64_t compactSize64 = static_cast<uint64_t>(payload.width) * payload.height * 3U;
+    if (payload.rowStride < minRowStride || sourceSize64 != payload.pixels.size() ||
+        compactSize64 > static_cast<uint64_t>(std::numeric_limits<size_t>::max())) {
+        return false;
+    }
+    const size_t compactSize = static_cast<size_t>(compactSize64);
     if (payload.sourceFormat == TextureSourceFormat::RGB_565) {
         std::vector<uint8_t> rgb(compactSize);
         for (uint32_t y = 0; y < payload.height; ++y) {
@@ -404,18 +430,17 @@ void BookTurnRenderer::Shutdown()
 {
     dynamicHighlights_ = {};
     if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
-        eglMakeCurrent(display_, surface_, surface_, context_);
-        DestroyGl();
+        if (eglMakeCurrent(display_, surface_, surface_, context_) == EGL_TRUE) {
+            DestroyGl();
+        }
         eglMakeCurrent(display_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }
+    ResetGlState();
     if (display_ != EGL_NO_DISPLAY && surface_ != EGL_NO_SURFACE) {
         eglDestroySurface(display_, surface_);
     }
     if (display_ != EGL_NO_DISPLAY && context_ != EGL_NO_CONTEXT) {
         eglDestroyContext(display_, context_);
-    }
-    if (display_ != EGL_NO_DISPLAY) {
-        eglTerminate(display_);
     }
     display_ = EGL_NO_DISPLAY;
     surface_ = EGL_NO_SURFACE;
@@ -446,6 +471,9 @@ bool BookTurnRenderer::Upload(TexturePayload&& payload)
 {
     const BookTurnTrace trace("ReaderBookTurn.Upload");
     if (context_ == EGL_NO_CONTEXT || !CompactRgb8(payload)) {
+        return false;
+    }
+    if (!DrainGlErrors()) {
         return false;
     }
     TextureState& staging = Slot(TextureSlot::STAGING);
@@ -495,6 +523,16 @@ bool BookTurnRenderer::Draw(const BookTurnPose& pose)
     lastRefusal_ = DrawRefusal::NONE;
     if (context_ == EGL_NO_CONTEXT) {
         lastRefusal_ = DrawRefusal::NO_CONTEXT;
+        return false;
+    }
+    if (surfaceWidth_ == 0 || surfaceHeight_ == 0 ||
+        !std::isfinite(pose.width) || !std::isfinite(pose.height) ||
+        pose.width <= 0.0F || pose.height <= 0.0F ||
+        !std::isfinite(pose.tau) || !std::isfinite(pose.axis) ||
+        !std::isfinite(pose.radius) || !std::isfinite(pose.theta) ||
+        !std::isfinite(pose.apexDist) || !std::isfinite(pose.sigmaGrip) ||
+        !std::isfinite(pose.normal.x) || !std::isfinite(pose.normal.y) ||
+        !std::isfinite(pose.tangent.x) || !std::isfinite(pose.tangent.y)) {
         return false;
     }
     if (!sheetVisible_) {
@@ -567,6 +605,7 @@ bool BookTurnRenderer::ClearSurface()
     sheetVisible_ = true;
     terminalSlot_ = TextureSlot::CURRENT;
     if (context_ == EGL_NO_CONTEXT) return false;
+    if (!DrainGlErrors()) return false;
     glDisable(GL_DEPTH_TEST);
     glClearColor(0.0F, 0.0F, 0.0F, 0.0F);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -703,6 +742,8 @@ bool BookTurnRenderer::InitializePrograms()
     sheetUniforms_.paperFallback = glGetUniformLocation(sheetProgram_, "uPaperFallback");
 
     return bottomUniforms_.pageSize >= 0 && bottomUniforms_.texture >= 0 &&
+        bottomUniforms_.highlights.count >= 0 && bottomUniforms_.highlights.rects >= 0 &&
+        bottomUniforms_.highlights.colors >= 0 &&
         bottomUniforms_.gutterWidth >= 0 && bottomUniforms_.gutterAlpha >= 0 &&
         bandUniforms_.pageSize >= 0 && bandUniforms_.normal >= 0 && bandUniforms_.tangent >= 0 &&
         bandUniforms_.axis >= 0 && bandUniforms_.tau >= 0 && bandUniforms_.radius >= 0 &&
@@ -712,7 +753,10 @@ bool BookTurnRenderer::InitializePrograms()
         sheetUniforms_.pageSize >= 0 && sheetUniforms_.axis >= 0 && sheetUniforms_.radius >= 0 &&
         sheetUniforms_.theta >= 0 && sheetUniforms_.apexDist >= 0 && sheetUniforms_.sigmaGrip >= 0 &&
         sheetUniforms_.cameraDist >= 0 &&
-        sheetUniforms_.texture >= 0 && sheetUniforms_.highlightPhiWidth >= 0 &&
+        sheetUniforms_.texture >= 0 &&
+        sheetUniforms_.highlights.count >= 0 && sheetUniforms_.highlights.rects >= 0 &&
+        sheetUniforms_.highlights.colors >= 0 &&
+        sheetUniforms_.highlightPhiWidth >= 0 &&
         sheetUniforms_.frontStripWidth >= 0 && sheetUniforms_.valleyGate >= 0 &&
         sheetUniforms_.paperColor >= 0 && sheetUniforms_.paperFallback >= 0;
 }
@@ -900,41 +944,42 @@ void BookTurnRenderer::SetDynamicHighlights(DynamicHighlights&& highlights)
 
 void BookTurnRenderer::BindDynamicHighlights(const HighlightUniforms& uniforms, TextureSlot slot)
 {
-    const size_t count = Slot(slot).identity == dynamicHighlights_.identity ? dynamicHighlights_.rects.size() : 0;
+    const size_t rawCount = Slot(slot).identity == dynamicHighlights_.identity
+        ? std::min(dynamicHighlights_.rects.size(), dynamicHighlights_.colors.size())
+        : 0U;
+    const size_t count = std::min<size_t>(rawCount, 64U);
     glUniform1i(uniforms.count, static_cast<GLint>(count));
     if (count == 0) return;
-    glUniform4fv(uniforms.rects, static_cast<GLsizei>(count), dynamicHighlights_.rects[0].data());
-    glUniform4fv(uniforms.colors, static_cast<GLsizei>(count), dynamicHighlights_.colors[0].data());
+    std::array<float, 64 * 4> flatRects{};
+    std::array<float, 64 * 4> flatColors{};
+    for (size_t index = 0; index < count; ++index) {
+        const size_t offset = index * 4U;
+        for (size_t lane = 0; lane < 4U; ++lane) {
+            flatRects[offset + lane] = dynamicHighlights_.rects[index][lane];
+            flatColors[offset + lane] = dynamicHighlights_.colors[index][lane];
+        }
+    }
+    glUniform4fv(uniforms.rects, static_cast<GLsizei>(count), flatRects.data());
+    glUniform4fv(uniforms.colors, static_cast<GLsizei>(count), flatColors.data());
 }
 
 void BookTurnRenderer::SetThemePaper(float red, float green, float blue)
 {
-    if (blue < 0.0F) {
+    if (!std::isfinite(red) || !std::isfinite(green) || !std::isfinite(blue) || blue < 0.0F) {
         fallbackPaperEnabled_ = false;
         return;
     }
-    fallbackPaper_[0] = red;
-    fallbackPaper_[1] = green;
-    fallbackPaper_[2] = blue;
+    fallbackPaper_[0] = std::clamp(red, 0.0F, 1.0F);
+    fallbackPaper_[1] = std::clamp(green, 0.0F, 1.0F);
+    fallbackPaper_[2] = std::clamp(blue, 0.0F, 1.0F);
     fallbackPaperEnabled_ = true;
 }
 
-void BookTurnRenderer::DestroyGl()
+void BookTurnRenderer::ResetGlState()
 {
-    std::array<GLuint, 4> handles {};
-    for (size_t index = 0; index < textures_.size(); ++index) {
-        handles[index] = textures_[index].handle;
-        textures_[index] = TextureState {};
+    for (auto& texture : textures_) {
+        texture = TextureState {};
     }
-    glDeleteTextures(static_cast<GLsizei>(handles.size()), handles.data());
-    glDeleteBuffers(1, &sheetIbo_);
-    glDeleteBuffers(1, &sheetVbo_);
-    glDeleteVertexArrays(1, &sheetVao_);
-    glDeleteBuffers(1, &bottomVbo_);
-    glDeleteVertexArrays(1, &bottomVao_);
-    glDeleteProgram(sheetProgram_);
-    glDeleteProgram(bandProgram_);
-    glDeleteProgram(bottomProgram_);
     bottomProgram_ = 0;
     bandProgram_ = 0;
     sheetProgram_ = 0;
@@ -947,6 +992,24 @@ void BookTurnRenderer::DestroyGl()
     bottomUniforms_ = BottomUniforms {};
     bandUniforms_ = BandUniforms {};
     sheetUniforms_ = SheetUniforms {};
+}
+
+void BookTurnRenderer::DestroyGl()
+{
+    std::array<GLuint, 4> handles {};
+    for (size_t index = 0; index < textures_.size(); ++index) {
+        handles[index] = textures_[index].handle;
+    }
+    glDeleteTextures(static_cast<GLsizei>(handles.size()), handles.data());
+    glDeleteBuffers(1, &sheetIbo_);
+    glDeleteBuffers(1, &sheetVbo_);
+    glDeleteVertexArrays(1, &sheetVao_);
+    glDeleteBuffers(1, &bottomVbo_);
+    glDeleteVertexArrays(1, &bottomVao_);
+    glDeleteProgram(sheetProgram_);
+    glDeleteProgram(bandProgram_);
+    glDeleteProgram(bottomProgram_);
+    ResetGlState();
 }
 
 BookTurnRenderer::TextureState& BookTurnRenderer::Slot(TextureSlot slot)

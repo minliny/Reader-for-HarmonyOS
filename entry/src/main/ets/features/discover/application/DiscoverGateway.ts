@@ -33,12 +33,15 @@ export class DiscoverGateway {
       }
       const obj = item as JsonObject;
       const title = this.string(obj, 'title');
-      const url = this.string(obj, 'url');
+      const rawUrl = obj['url'];
       // Legado exploreUrl arrays commonly include group headings whose URL is
-      // intentionally blank. Core preserves those source semantics; this
-      // executable-only product list must not dispatch a heading as
-      // `source.explore`, which requires a concrete category URL.
-      if (title === undefined || url === undefined) { invalidCount += 1; continue; }
+      // absent, null, or blank. Core preserves those source semantics; this
+      // executable-only product list must not treat a heading without a URL as
+      // a malformed row or dispatch it to `source.explore`.
+      if (title === undefined) { invalidCount += 1; continue; }
+      if (rawUrl === undefined || rawUrl === null) continue;
+      const url = typeof rawUrl === 'string' ? rawUrl : undefined;
+      if (url === undefined) { invalidCount += 1; continue; }
       if (url.trim().length === 0) continue;
       kinds.push({ title, url });
     }

@@ -1,6 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationFence';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderCoreGateway, type ShelfBook } from '../../../app/ReaderCoreGateway';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -417,6 +418,12 @@ export class SourceSwitchHost {
         if (!admitted()) throw new Error('source switch aborted');
         const anchor = await this.loadAnchor(generation, restored);
         if (!admitted()) throw new Error('source switch aborted');
+        const existing = await this.intents.load();
+        if (!admitted()) throw new Error('source switch aborted');
+        if (existing !== undefined && !this.sameIdentity(identity, existing.params.from) && !this.sameIdentity(identity, existing.params.target)) {
+          await this.intents.settleTerminalInBackground(admitted);
+          if (!admitted()) throw new Error('source switch aborted');
+        }
         const accepted = await this.intents.accept(buildSourceSwitchCommitParams(identity, candidate, toc,
           anchor.chapterTitle, anchor.chapterIndex, Math.floor(Date.now() / 1000)), admitted);
         if (!admitted()) { await this.intents.abortUndispatched(accepted); throw new Error('source switch aborted'); }
@@ -1087,7 +1094,33 @@ export class SourceSwitchHost {
     this.stopDiscovery(); this.patch({ visible: false, state: { kind: 'discovering' }, failureMessage: message });
     this.publish(); this.deliver({ kind: 'acquisitionFailed', identity: this.identity(), candidate, message });
   }
+
+  static resetAllWarmRecoveryState(): void {
+    for (const host of Array.from(SourceSwitchHost.activeHosts)) {
+      host.fixedIntent = undefined;
+      host.confirmedIntent = undefined;
+      host.recoveredTransaction = undefined;
+      host.targetSession = undefined;
+      host.context = undefined;
+      host.lastFailure = undefined;
+      host.mangaIntents = undefined;
+      host.failedCandidate = undefined;
+      host.failedIdentity = undefined;
+      host.retire();
+      host.snapshot = {
+        scopeId: ++host.scopeGeneration,
+        visible: false,
+        state: { kind: 'discovering' },
+        failureMessage: '',
+        rollbackInFlight: false,
+      };
+    }
+  }
 }
+
+registerLibraryActivationCacheReset((): void => {
+  SourceSwitchHost.resetAllWarmRecoveryState();
+});
 
 function cloneContext(context: SourceSwitchContext, query: SourceSwitchProbeQuery): SourceSwitchContext {
   return { query, inBookshelf: context.inBookshelf, toc: context.toc, shelfBook: context.shelfBook,

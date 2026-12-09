@@ -1,6 +1,11 @@
 import { BookSearchPageProgress, readBookSearchPageReceipt } from '../../../app/library/BookSearchPageProgress';
 import { bookAuthorIdentity, readBookAuthorIdentity } from '../../../app/library/BookAuthorMetadata';
-import { isReaderCoreTransactionPendingError, type JsonObject, type RequestOptions } from '@reader/core-harmony';
+import {
+  ReaderCoreRequestError,
+  isReaderCoreTransactionPendingError,
+  type JsonObject,
+  type RequestOptions,
+} from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
 import { runBookSourceWorkers, type BookRequestOptions } from '../../../app/BookRequestScheduler';
@@ -294,9 +299,10 @@ export class SourceSwitchGateway {
         } while (cursor !== undefined);
         return records;
       } catch (error) {
-        const failure = error as Record<string, unknown>;
-        const details = failure['details'] as Record<string, unknown> | undefined;
-        if (attempt === 0 && details?.['reason'] === 'CURSOR_STALE' && isCurrent?.() !== false) continue;
+        const reason = error instanceof ReaderCoreRequestError
+          ? ((error as { reason?: string }).reason ?? (error.event.error.details?.['reason'] as string | undefined))
+          : undefined;
+        if (attempt === 0 && reason === 'CURSOR_STALE' && isCurrent?.() !== false) continue;
         throw error;
       }
     }

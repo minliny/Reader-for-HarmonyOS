@@ -131,5 +131,6 @@ export interface RuleSourceSubscriptionPreview {
   planId: string;
   remoteDigest: string;
   expiresAt: number;
+  targetKind?: 'bookSource' | 'replaceRule';
   changes: RuleSourceChange[];
 }

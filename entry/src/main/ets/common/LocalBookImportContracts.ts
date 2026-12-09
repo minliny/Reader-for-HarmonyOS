@@ -1,4 +1,43 @@
 export const BOOKSHELF_DROP_FILE_LIMIT = 50;
+export const READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE = 'reader-bookshelf-local-import-intent-v1.json';
+
+export interface PendingLocalImportTargetRecord {
+  bookId: string;
+  existedBeforeImport: boolean;
+}
+
+export function parsePendingLocalImportTargets(raw: string): PendingLocalImportTargetRecord[] | undefined {
+  if (raw.trim().length === 0) return [];
+  try {
+    const parsed = JSON.parse(raw) as { version?: unknown; targets?: unknown };
+    if (parsed?.version !== 1 || !Array.isArray(parsed.targets)) return undefined;
+    const valid: PendingLocalImportTargetRecord[] = [];
+    for (const item of parsed.targets) {
+      if (typeof item === 'object' && item !== null &&
+        typeof (item as { bookId?: unknown }).bookId === 'string' &&
+        (item as { bookId: string }).bookId.length > 0 &&
+        typeof (item as { existedBeforeImport?: unknown }).existedBeforeImport === 'boolean') {
+        valid.push({
+          bookId: (item as PendingLocalImportTargetRecord).bookId,
+          existedBeforeImport: (item as PendingLocalImportTargetRecord).existedBeforeImport,
+        });
+      }
+    }
+    return valid;
+  } catch (_) {
+    return undefined;
+  }
+}
+
+export function parsePendingLocalImportIntentBookIds(raw: string): Set<string> | undefined {
+  const targets = parsePendingLocalImportTargets(raw);
+  if (targets === undefined) return undefined;
+  const ids = new Set<string>();
+  for (const item of targets) {
+    ids.add(item.bookId);
+  }
+  return ids;
+}
 
 export type LocalImportFailureCode = 'positionMigration' | 'incomplete' | 'tooLarge' | 'noSpace' |
   'invalidBook' | 'unsupportedFormat' | 'readFailed' | 'recoveryPending' | 'unknown';

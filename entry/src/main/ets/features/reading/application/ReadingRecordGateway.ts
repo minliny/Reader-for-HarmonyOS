@@ -5,6 +5,7 @@ import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
 import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { requireNonNegativeInteger, requireObject, requireString } from './ReadingRpcCodec';
 
 export type ReadingRecord = { deviceId: string; bookName: string; readTime: number; lastRead: number };
@@ -72,6 +73,7 @@ export class ReadingRecordGateway {
   private legacyPending: ReadingRecordIntent[] = [];
   private legacyJournalNeedsClear: boolean = false;
   private outboxActive: ReadingRecordIntent | undefined;
+  private disposeActivationReset?: () => void;
   private outboxTail: ReadingRecordIntent[] = [];
   private readonly acceptedObjects: WeakSet<ReadingRecordIntent> = new WeakSet<ReadingRecordIntent>();
   private readonly inbox: Map<string, ReadingRecordIntent> = new Map<string, ReadingRecordIntent>();
@@ -86,6 +88,24 @@ export class ReadingRecordGateway {
   constructor(runtimeOwner: ReaderRuntimeOwnerPort = getCurrentRuntimeOwner() as ReaderRuntimeOwnerPort) {
     this.runtimeOwner = runtimeOwner;
     if (isCurrentRuntimeOwner(runtimeOwner)) ReadingRecordGateway.shared.currentReceiver = this;
+    this.disposeActivationReset = registerLibraryActivationCacheReset((): void => {
+      this.outboxLoaded = false;
+      this.outboxActive = undefined;
+      this.outboxTail = [];
+      this.inbox.clear();
+      this.legacyPending = [];
+      this.legacyPendingNeedsClear = false;
+      this.legacyJournalNeedsClear = false;
+      this.dirty = false;
+      this.lastError = '';
+      this.lastConfirmedReadAt = 0;
+      if (this.retryTimer >= 0) {
+        clearTimeout(this.retryTimer);
+        this.retryTimer = -1;
+      }
+      ReadingRecordGateway.shared.retiredMemory = [];
+      ReadingRecordGateway.shared.unconfirmedDeviceIds.clear();
+    }, runtimeOwner);
   }
 
   handoff(intent: ReadingRecordIntent): void {
@@ -151,6 +171,8 @@ export class ReadingRecordGateway {
   }
 
   stopBackground(): void {
+    this.disposeActivationReset?.();
+    this.disposeActivationReset = undefined;
     if (this.stopped) return;
     this.stopped = true;
     if (ReadingRecordGateway.shared.currentReceiver === this) ReadingRecordGateway.shared.currentReceiver = undefined;

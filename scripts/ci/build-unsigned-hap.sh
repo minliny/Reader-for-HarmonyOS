@@ -136,6 +136,7 @@ prepare_workspace() {
   cd "$workspace"
   "$READER_NODE" Reader-Core/scripts/sync-workspace.mjs --write
   "$READER_NODE" Reader-Core/scripts/sync-workspace.mjs --check
+  "$READER_NODE" "$host/tools/check-message-entrypoints.mjs" --check
   require_clean_checkout "$host"
   require_clean_checkout "$core"
 }

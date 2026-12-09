@@ -5,7 +5,7 @@ export const WEBDAV_AUTO_BACKUP_DEBOUNCE_MS = 10 * 60 * 1000;
 export const WEBDAV_AUTO_BACKUP_DAILY_MS = 24 * 60 * 60 * 1000;
 
 const WEBDAV_BACKUP_NAME_TIME_PATTERN =
-  /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?\.zip$/;
+  /^reader-backup-([0-9]{4})-([0-9]{2})-([0-9]{2})_([0-9]{2})-([0-9]{2})-([0-9]{2})(?:_([0-9]{1,3}))?(?:Z)?\.zip$/;
 
 export interface WebDavAutoBackupState {
   frequency: WebDavAutoBackupFrequency;

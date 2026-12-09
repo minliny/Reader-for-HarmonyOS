@@ -4,6 +4,7 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderUIVerificationProbe } from '../../../app/diagnostics/ReaderUIVerificationProbe';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { errorMessageOf } from '../../../common/ErrorMessage';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { SourceLoginSession, type SourceLoginFormState } from '../../../common/SourceLoginSession';
 import type { SourceLoginSubmission } from '../../../common/SourceLoginContracts';
 import { SourceGateway, type BookSource, type SourceCheckOutcome, type SourceGroupCatalogData, type SourceGroupMutateParams,
@@ -32,7 +33,6 @@ export interface SourceSubscriptionReview {
   subscription: ManagedRuleSubscription;
   changes: RuleSourceChange[];
   plan?: RuleSourceSubscriptionPreview;
-  replacementDocument?: string;
   conflicts: SourceSubscriptionConflict[];
 }
 
@@ -68,6 +68,7 @@ export class SourceOrchestrator {
   private lease: SourceLease | undefined;
   private unsubscribe: (() => void) | undefined;
   private readGeneration: number = 0;
+  private catalogGeneration: number = 0;
   private snapshot: SourceManagementSnapshot = EMPTY_SOURCE_MANAGEMENT;
   private pendingImport: PendingGroupedImport | undefined;
   private prewarmRead: Promise<BookSource[]> | undefined;
@@ -79,6 +80,24 @@ export class SourceOrchestrator {
     this.owner = owner;
     this.gateway = new SourceGateway(owner);
     this.rules = new RulesManagementGateway(owner);
+    registerLibraryActivationCacheReset((): void => {
+      this.resetLibraryScopedState();
+    }, owner);
+  }
+
+  private resetLibraryScopedState(): void {
+    this.prewarmRead = undefined;
+    this.prewarmRevision = -1;
+    this.pendingImport = undefined;
+    this.snapshot = EMPTY_SOURCE_MANAGEMENT;
+    this.readGeneration += 1;
+    this.catalogGeneration += 1;
+    if (this.scheduledRefresh >= 0) {
+      clearTimeout(this.scheduledRefresh);
+      this.scheduledRefresh = -1;
+    }
+    this.loginSession.retire();
+    this.lease?.emit(this.snapshot);
   }
 
   static forRuntime(owner: ReaderRuntimeOwner): SourceOrchestrator | undefined {
@@ -136,6 +155,7 @@ export class SourceOrchestrator {
     this.scheduledRefresh = -1;
     this.loginSession.retire();
     ++this.readGeneration;
+    ++this.catalogGeneration;
   }
 
   isCurrent(identity: string): boolean {
@@ -171,11 +191,12 @@ export class SourceOrchestrator {
   }
 
   async refreshCatalog(identity: string): Promise<void> {
-    const current = (): boolean => this.isCurrent(identity);
+    const generation = ++this.catalogGeneration;
+    const current = (): boolean => this.isCurrent(identity) && this.catalogGeneration === generation;
     if (!current()) return;
     try {
       const catalog = await this.gateway.loadSourceGroupCatalog(current);
-      if (current() && catalog.revision >= (this.snapshot.catalog?.revision ?? 0)) {
+      if (current()) {
         this.snapshot = this.withCatalog(catalog);
         this.lease?.emit(this.snapshot);
       }
@@ -382,11 +403,14 @@ export class SourceOrchestrator {
 
   async previewSubscription(identity: string, sub: ManagedRuleSubscription): Promise<SourceSubscriptionReview> {
     const current = (): boolean => this.isCurrent(identity);
-    const baseline = sub.type === 0 ? await this.rules.captureSourceSubscription(sub, current) : undefined;
+    const baseline = (sub.type === 0 || sub.type === 2) ? await this.rules.captureSourceSubscription(sub, current) : undefined;
     const document = await this.fetchDocument(identity, sub.url);
     if (document === undefined) throw new Error('订阅已关闭');
-    if (sub.type === 2) return { subscription: sub, changes: [], replacementDocument: document, conflicts: [] };
     if (baseline === undefined) throw new Error('订阅类型无效');
+    if (sub.type === 2) {
+      const plan = await this.rules.previewReplaceRuleSubscription(sub.id, document, baseline, current);
+      return { subscription: sub, plan, changes: plan.changes, conflicts: [] };
+    }
     const plan = await this.rules.previewSourceSubscription(sub.id, document, baseline, current);
     const conflicts: SourceSubscriptionConflict[] = [];
     const candidates = plan.changes.some((row: RuleSourceChange): boolean => row.kind === 'conflict')
@@ -405,11 +429,12 @@ export class SourceOrchestrator {
 
   async applySubscription(identity: string, review: SourceSubscriptionReview, sourceIds: string[]): Promise<boolean> {
     const applied = await this.mutate(identity, async (current: () => boolean): Promise<string> => {
-      if (review.replacementDocument !== undefined) {
-        return this.rules.refreshSubscription(review.subscription, review.replacementDocument, undefined, current);
-      }
       const plan = review.plan;
       if (plan === undefined) throw new Error('请重新核对订阅更新预览');
+      if (review.subscription.type === 2) {
+        const appliedIds = await this.rules.applyReplaceRuleSubscription(plan, sourceIds, current);
+        return `已应用 ${appliedIds.length} 项替换规则订阅更新`;
+      }
       const conflicts = review.conflicts.filter((row: SourceSubscriptionConflict): boolean => sourceIds.includes(row.sourceId));
       const changes = sourceIds.filter((id: string): boolean => !conflicts.some((row: SourceSubscriptionConflict): boolean => row.sourceId === id));
       const result = changes.length > 0 ? await this.rules.applySourceSubscription(plan, changes, current) : [];
@@ -439,6 +464,7 @@ export class SourceOrchestrator {
         const recovered = await this.gateway.recoverOriginalGroupedImport(captured.plan, captured.id, current, retry);
         if (recovered !== undefined) this.pendingImport = undefined;
       } else {
+        await this.rules.hasPendingPersistedRecovery?.();
         const state = this.rules.mutationSnapshot();
         const kind = state.subscription?.kind;
         const method = state.method;
@@ -450,7 +476,7 @@ export class SourceOrchestrator {
         }
       }
       if (!current()) return;
-      const after = this.gateway.originalMutationSnapshot();
+      const after = isRulesRecovery ? this.rules.mutationSnapshot() : this.gateway.originalMutationSnapshot();
       if (after?.blocked === true) {
         this.publish('warning', after.message || '');
       } else {

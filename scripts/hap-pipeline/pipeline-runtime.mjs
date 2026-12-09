@@ -15,7 +15,6 @@ export const EXPECTED_NATIVE_ENTRIES = [
   'libs/arm64-v8a/libreader_bookturn_napi.so',
   'libs/arm64-v8a/libreader_core_napi.so',
 ];
-export const LIVE_SOURCE_TIMEOUT_MS = 110_000;
 
 let activeBuildAttempt;
 let activeBuildTimings;

@@ -3,6 +3,7 @@ import common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
 import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { ReaderThemeHost } from './ReaderThemeHost';
 import {
   normalizeReaderNavigationPreferences, type ReaderNavigationPreferenceChange, type ReaderNavigationPreferences,
   type ReaderNavigationPreferencesSnapshot,
@@ -49,6 +50,7 @@ export class ReaderNavigationAppearancePreferences {
   }
 
   static async save(change: ReaderNavigationPreferenceChange): Promise<void> {
+    await ReaderThemeHost.prepareUserChange();
     const generation = ReaderNavigationAppearancePreferences.state.generation;
     return this.serialized(async (): Promise<void> => {
       this.current(generation);
@@ -60,6 +62,7 @@ export class ReaderNavigationAppearancePreferences {
   }
 
   static async retry(): Promise<void> {
+    await ReaderThemeHost.prepareUserChange();
     const generation = ReaderNavigationAppearancePreferences.state.generation;
     return this.serialized(async (): Promise<void> => {
       this.current(generation);

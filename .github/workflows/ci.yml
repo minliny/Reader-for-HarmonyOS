@@ -54,7 +54,7 @@ jobs:
           elif ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
             git fetch --no-tags --no-recurse-submodules --depth=1 origin "$BASE_SHA"
           fi
-          node scripts/ci/run-impact-checks.mjs --base "$BASE_SHA" \
+          node scripts/ci/run-impact-checks.mjs --base "$BASE_SHA" --tier t0 --skip-sdk-gates \
             --summary-file "$GITHUB_STEP_SUMMARY" --output-file "$GITHUB_OUTPUT"
 
   core-fixture-parity:
@@ -111,6 +111,93 @@ jobs:
         run: |
           cmp -- Reader-Core/fixtures/harmonyos/rpc-projections.json Reader-for-HarmonyOS/tests/contracts/rpc-projections.json
           echo 'Host contract snapshot matches the locked Core fixture.'
+
+  core-cli-contracts:
+    needs: host-fast-checks
+    if: >-
+      ${{
+        !cancelled() && github.repository == 'minliny/Reader-for-HarmonyOS' && github.actor != 'dependabot[bot]' &&
+        ((needs.host-fast-checks.result == 'success' &&
+          ((github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted) ||
+           (github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+            github.event.pull_request.head.repo.id == github.event.repository.id &&
+            needs.host-fast-checks.outputs.non_document == 'true'))) ||
+         (needs.host-fast-checks.result == 'skipped' &&
+          (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')))
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      core_commit: ${{ steps.core.outputs.commit }}
+      executed_count: ${{ steps.t1.outputs.executed_count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: Reader-for-HarmonyOS
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22.23.3
+      - name: Read the locked Core commit
+        id: core
+        shell: bash
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const dep = JSON.parse(fs.readFileSync("./Reader-for-HarmonyOS/scripts/core-dependency.json", "utf8"));
+            if (!/^[a-f0-9]{40}$/.test(dep.coreCommit)) throw new Error("invalid coreCommit");
+            if (!/^[a-f0-9]{64}$/.test(dep.coreInputFingerprint)) throw new Error("invalid coreInputFingerprint");
+            if (!/^\d+\.\d+\.\d+$/.test(dep.rustToolchain)) throw new Error("invalid rustToolchain");
+            if (!Array.isArray(dep.abis) || dep.abis.length !== 1 || !dep.abis[0]) throw new Error("invalid abis");
+            fs.appendFileSync(
+              process.env.GITHUB_OUTPUT,
+              "commit=" + dep.coreCommit + "\n" +
+                "fingerprint=" + dep.coreInputFingerprint + "\n" +
+                "rust_toolchain=" + dep.rustToolchain + "\n" +
+                "abi=" + dep.abis[0] + "\n",
+            );
+          '
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: minliny/Reader-Core
+          path: Reader-Core
+          ref: ${{ steps.core.outputs.commit }}
+          token: ${{ secrets.READER_CORE_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de
+        with:
+          toolchain: ${{ steps.core.outputs.rust_toolchain }}
+      - name: Build reader-cli and run Core-dependent T1 Host contracts
+        id: t1
+        shell: bash
+        env:
+          CORE_COMMIT: ${{ steps.core.outputs.commit }}
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path Reader-Core/Cargo.toml --locked -p reader-cli
+          report_path="$RUNNER_TEMP/t1-report.json"
+          (cd Reader-for-HarmonyOS && node scripts/test-host.mjs --tier t1 --all --require-non-empty --report-json "$report_path")
+          REPORT_PATH="$report_path" node --input-type=module <<'EOF'
+            import fs from "node:fs";
+            import { CORE_CLI_HOST_TESTS, listScriptsLibTests } from "./Reader-for-HarmonyOS/scripts/test-host.mjs";
+            const report = JSON.parse(fs.readFileSync(process.env.REPORT_PATH, "utf8"));
+            const expectedT1Host = CORE_CLI_HOST_TESTS.size;
+            const expectedT1Lib = listScriptsLibTests("t1").length;
+            if (!Array.isArray(report.executedFiles) || report.executedFiles.length !== expectedT1Host) {
+              throw new Error("Expected " + expectedT1Host + " T1 CORE_CLI_HOST_TESTS, got " + report.executedFiles?.length);
+            }
+            if (!Array.isArray(report.executedScriptsLibFiles) || report.executedScriptsLibFiles.length !== expectedT1Lib) {
+              throw new Error("Expected " + expectedT1Lib + " T1 scripts/lib tests, got " + report.executedScriptsLibFiles?.length);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "executed_count=" + report.executedFiles.length + "\n");
+            const summary = [
+              "## Core-CLI T1 Contracts (coreCommit " + process.env.CORE_COMMIT + ")",
+              "- T1 Host contracts executed (" + report.executedFiles.length + "): " + report.executedFiles.join(", "),
+              "- T1 scripts/lib tests executed (" + report.executedScriptsLibFiles.length + "): " + report.executedScriptsLibFiles.join(", "),
+              "",
+            ].join("\n");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+          EOF
 
   unsigned-hap-build:
     needs: host-fast-checks
@@ -186,6 +273,7 @@ jobs:
           df -h "$docker_root" "$RUNNER_TEMP"
           available=$(df -Pk "$docker_root" | awk 'NR == 2 { print $4 }')
           if (( available < 28 * 1024 * 1024 )); then
+            # reader-portability-allow fixed-install-root -- GitHub Actions Ubuntu runner free-disk cleanup
             sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc
             df -h "$docker_root" "$RUNNER_TEMP"
           fi
@@ -194,13 +282,6 @@ jobs:
           df -h "$docker_root" "$RUNNER_TEMP"
           printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
-      - name: Restore Core Native package cache
-        id: native-cache
-        if: matrix.sdk == 'api26r' && github.event_name != 'schedule'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: ${{ runner.temp }}/reader-core-native-cache
-          key: harmony-core-native-v1-${{ matrix.sdk }}-${{ steps.sdk.outputs.digest }}-${{ steps.core.outputs.commit }}-${{ steps.core.outputs.fingerprint }}-${{ steps.core.outputs.rust_toolchain }}-${{ steps.core.outputs.abi }}
       - name: Restore HAP build tools cache
         id: hap-tools-cache
         if: matrix.sdk == 'api26r' && github.event_name != 'schedule'
@@ -214,8 +295,7 @@ jobs:
         env:
           IMAGE: ${{ steps.sdk.outputs.image }}
           SDK: ${{ matrix.sdk }}
-          NATIVE_CACHE_ENABLED: ${{ matrix.sdk == 'api26r' && github.event_name != 'schedule' }}
-          NATIVE_CACHE_HIT: ${{ steps.native-cache.outputs.cache-hit == 'true' }}
+          HAP_TOOLS_CACHE_ENABLED: ${{ matrix.sdk == 'api26r' && github.event_name != 'schedule' }}
           HAP_TOOLS_CACHE_HIT: ${{ steps.hap-tools-cache.outputs.cache-hit == 'true' }}
         run: |
           build_temp=$(mktemp -d "$RUNNER_TEMP/reader-unsigned.XXXXXX")
@@ -231,18 +311,7 @@ jobs:
             --mount "type=bind,src=$node_home,dst=/reader-ci/node,readonly"
             --env GITHUB_SHA --env IMAGE --env SDK
           )
-          if [ "$NATIVE_CACHE_ENABLED" = true ]; then
-            native_cache="$RUNNER_TEMP/reader-core-native-cache"
-            mkdir -p "$native_cache"
-            mount_opt="type=bind,src=$native_cache,dst=/reader-ci/native-cache"
-            if [ "$NATIVE_CACHE_HIT" = true ]; then
-              mount_opt="$mount_opt,readonly"
-            fi
-            docker_args+=(
-              --mount "$mount_opt"
-              --env CORE_NATIVE_CACHE_DIR=/reader-ci/native-cache
-              --env "CORE_NATIVE_CACHE_HIT=$NATIVE_CACHE_HIT"
-            )
+          if [ "$HAP_TOOLS_CACHE_ENABLED" = true ]; then
             hap_tools_cache="$RUNNER_TEMP/reader-hap-tools-cache"
             mkdir -p "$hap_tools_cache"
             tools_mount_opt="type=bind,src=$hap_tools_cache,dst=/reader-ci/hap-tools-cache"
@@ -288,7 +357,7 @@ jobs:
     # A branch push or draft PR must not publish the required PR check.
     name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && !github.event.pull_request.draft && 'harmonyos-ci-gate' || 'harmonyos-ci-result' }}
     if: always()
-    needs: [host-fast-checks, core-fixture-parity, unsigned-hap-build]
+    needs: [host-fast-checks, core-fixture-parity, core-cli-contracts, unsigned-hap-build]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -297,6 +366,8 @@ jobs:
         env:
           HOST_RESULT: ${{ needs.host-fast-checks.result }}
           CORE_FIXTURE_RESULT: ${{ needs.core-fixture-parity.result }}
+          CORE_CLI_RESULT: ${{ needs.core-cli-contracts.result }}
+          CORE_CLI_EXECUTED: ${{ needs.core-cli-contracts.outputs.executed_count }}
           BUILD_RESULT: ${{ needs.unsigned-hap-build.result }}
           NON_DOCUMENT: ${{ needs.host-fast-checks.outputs.non_document }}
           SELECTED: ${{ needs.host-fast-checks.outputs.selected }}
@@ -331,10 +402,13 @@ jobs:
               ;;
             *) exit 1 ;;
           esac
-          printf 'Host %s (expected %s), Core fixture %s and build %s (expected %s)\n' \
-            "$HOST_RESULT" "$expected_host" "$CORE_FIXTURE_RESULT" "$BUILD_RESULT" "$expected_trusted"
+          printf 'Host %s (expected %s), Core fixture %s, Core CLI T1 %s, build %s (expected %s)\n' \
+            "$HOST_RESULT" "$expected_host" "$CORE_FIXTURE_RESULT" "$CORE_CLI_RESULT" "$BUILD_RESULT" "$expected_trusted"
           [[ "$HOST_RESULT" == "$expected_host" && "$CORE_FIXTURE_RESULT" == "$expected_trusted" &&
-            "$BUILD_RESULT" == "$expected_trusted" ]] || exit 1
+            "$CORE_CLI_RESULT" == "$expected_trusted" && "$BUILD_RESULT" == "$expected_trusted" ]] || exit 1
+          if [[ "$expected_trusted" == success ]]; then
+            [[ "$CORE_CLI_EXECUTED" =~ ^[1-9][0-9]*$ ]] || exit 1
+          fi
           if [[ "$expected_host" == success ]]; then
             [[ "$NON_DOCUMENT" == true || "$NON_DOCUMENT" == false ]] || exit 1
             [[ "$SELECTED" =~ ^(0|[1-9][0-9]*)$ && "$EXECUTED" =~ ^(0|[1-9][0-9]*)$ ]] || exit 1

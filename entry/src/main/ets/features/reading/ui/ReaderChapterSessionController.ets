@@ -34,7 +34,6 @@ import {
   retainConfirmedReadingPage,
 } from '../presentation/ReaderRetainedPresentationHost';
 import type { ReaderTtsFollowLease } from '../presentation/ReaderReadingFollowTypes';
-import { ReaderDirectoryJumpProof } from '../application/ReaderDirectoryJumpProof';
 import { readingChapterWindowOrder, type ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import { validateContentMetricsAgainstToc, LocalReadingContentMetricIndex } from '../application/LocalReadingWholeBookProgress';
 import { ReadingCommit } from '../application/ReadingCommit';
@@ -79,7 +78,6 @@ interface ReadingSessionDeadlineTimer {
 export class ReaderChapterSessionController {
   private readonly ctx: ReadingSessionContext;
   private readonly hydration: ReadingEntryHydrationCoordinator;
-  private readonly directoryJumpProof: ReaderDirectoryJumpProof = new ReaderDirectoryJumpProof();
   private catalogNavigationValue: ReadingEntryNavigation | undefined = undefined;
 
   private gateway: ReadingSessionGateway | undefined = undefined;
@@ -98,6 +96,7 @@ export class ReaderChapterSessionController {
   private activeChapterIndexValue: number = -1;
   private activeChapterTitleValue: string = '';
   private lastRestoredProgress: LocalReadingProgressState | undefined = undefined;
+  private suppressInitialUnverifiedPersist: boolean = false;
   private lastRequestedBookmark: ReaderBookmarkAnchorRequest | undefined = undefined;
   private entryPresentation: ReaderRetainedPresentation | undefined = undefined;
   private remoteSessionSubscription: (() => void) | undefined = undefined;
@@ -354,7 +353,7 @@ export class ReaderChapterSessionController {
   }
 
   retireDirectoryProof(): void {
-    this.directoryJumpProof.clear();
+    this.ctx.shared.directoryJumpProof.clear();
   }
 
   refreshCurrentChapter(): void {
@@ -445,6 +444,7 @@ export class ReaderChapterSessionController {
     this.lifecycleToken += 1;
     this.mountedState = true;
     this.exitingState = false;
+    this.suppressInitialUnverifiedPersist = false;
     this.ctx.shared.exitProgress.resetExitDelivery();
     this.readyState = false;
     this.sessionOpenedAtMs = Date.now();
@@ -501,7 +501,7 @@ export class ReaderChapterSessionController {
   onIdentityChanged(): void {
     if (!this.mountedState) return;
     this.retireReadingSession(false);
-    this.directoryJumpProof.clear();
+    this.ctx.shared.directoryJumpProof.clear();
     const aux = this.ctx.controllers.auxiliarySession;
     aux.cancel('sourceChanged');
     aux.clearStaticCapsuleOrigin();
@@ -542,7 +542,7 @@ export class ReaderChapterSessionController {
   }
 
   private retireReadingSession(closeGatewayNow: boolean = true): void {
-    this.directoryJumpProof.clear();
+    this.ctx.shared.directoryJumpProof.clear();
     this.ctx.shared.readingRecordHost.retire();
     const playback = this.playbackController();
     const speech = playback.captureExitSpeech();
@@ -556,6 +556,7 @@ export class ReaderChapterSessionController {
     this.ctx.shared.exitProgress.invalidateWrite();
     this.ctx.shared.exitProgress.resetExitDelivery();
     this.lastRestoredProgress = undefined;
+    this.suppressInitialUnverifiedPersist = false;
     this.lastRequestedBookmark = undefined;
     this.entryPresentation = undefined;
     this.catalogNavigationValue = undefined;
@@ -595,13 +596,20 @@ export class ReaderChapterSessionController {
     const pagination = this.ctx.controllers.pagination;
     const viewport = this.ctx.controllers.viewportAndPrefs;
     const chrome = this.ctx.controllers.pageChromeAndContinuous;
-    const chapter = pagination.currentChapterMaybe();
+    const publishedChapter = pagination.currentChapterMaybe();
+    const spokenMatchesIdentity = spoken !== undefined &&
+      spoken.chapter.sourceId === identity.sourceId && spoken.chapter.bookId === identity.bookId;
+    const spokenChapter = spokenMatchesIdentity && publishedChapter?.chapterIndex === spoken.chapter.chapterIndex
+      ? publishedChapter
+      : (spokenMatchesIdentity ? this.ctx.shared.chapterWindow.get(spoken.chapter.chapterIndex) : undefined);
+    const chapter = spokenChapter ?? publishedChapter;
     this.ctx.shared.exitProgress.handoff(gateway, spoken, () => {
       if (chapter === undefined || chapter.sourceId !== identity.sourceId || chapter.bookId !== identity.bookId) return undefined;
       return {
         chapter,
         identity,
         continuous: chrome.continuousActive(),
+        suppressInitialUnverifiedPersist: this.suppressInitialUnverifiedPersist,
         ttsOwnsPosition: (): boolean => this.ctx.controllers.playbackAndControl.ttsFollowActive(),
         visibleCurrent: (): boolean => pagination.hasPages(),
         visibleScalar: (): number => pagination.visiblePageStartScalar(),
@@ -769,6 +777,7 @@ export class ReaderChapterSessionController {
           const anchor = resolveReadingChapterOpeningAnchor(entry.snapshot.chapter, entry.map, entry.progress, entry.requestedScalar);
           anchorOffset = anchor.offset;
           anchorProgress = anchor.progress;
+          this.suppressInitialUnverifiedPersist = entry.progress?.kind === 'missing' && entry.progress.pendingRestoreUnverified === true;
           this.catalogPendingState = true;
           this.ctx.renderState.session.entryCatalogLoading = true;
         },
@@ -906,6 +915,7 @@ export class ReaderChapterSessionController {
       opening: {
         restoreProgress: (progress: LocalReadingProgressState | undefined): void => {
           this.lastRestoredProgress = progress;
+          this.suppressInitialUnverifiedPersist = progress?.kind === 'missing' && progress.pendingRestoreUnverified === true;
         },
         openInitialChapter: (request: InitialReadingOpenRequest): Promise<void> =>
           this.openInitialChapter(request, lifecycleToken),
@@ -949,12 +959,13 @@ export class ReaderChapterSessionController {
 
   openChapterByIndex(chapterIndex: number, offset: number = 0, source: string = 'navigation'): void {
     if (!this.mountedState) return;
+    if (source !== 'tts') this.suppressInitialUnverifiedPersist = false;
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
       const deferred = new ReaderDeferredChapterSelection(
         chapterIndex,
         offset,
         offset <= 0,
-        true,
+        source !== 'tts',
         undefined,
         this.ctx.renderState.chrome.controlOpenRevision,
         true,
@@ -976,6 +987,7 @@ export class ReaderChapterSessionController {
   }
 
   applyDeferredChapterSelection(selection: ReaderDeferredChapterSelection): void {
+    if (selection.stopTts) this.suppressInitialUnverifiedPersist = false;
     this.ctx.shared.directoryOps.selectAnchor(
       selection.chapterIndex,
       selection.chapterOffset,
@@ -1078,7 +1090,11 @@ export class ReaderChapterSessionController {
         },
         admit: (chapter: ReadingSessionChapter, projection: ReadingChapterMeasurementProjection): void => {
           if (!isCurrent()) return;
-          const admittedChapter = this.directoryJumpProof.admit(chapter, selectionToken, positionContext?.directoryTargetProof);
+          const admittedChapter = this.ctx.shared.directoryJumpProof.admit(
+            chapter,
+            selectionToken,
+            positionContext?.directoryTargetProof,
+          );
           this.ctx.shared.chapterWindow.setCurrent(admittedChapter);
           this.activeChapterIndexValue = admittedChapter.chapterIndex;
           this.activeChapterTitleValue = admittedChapter.chapterTitle;
@@ -1219,7 +1235,12 @@ export class ReaderChapterSessionController {
     this.ctx.route.onChapterCommitted(chapterIndex, chapterTitle);
   }
 
+  shouldSuppressInitialProgressPersist(): boolean {
+    return this.suppressInitialUnverifiedPersist;
+  }
+
   recordCommittedProgress(stored: LocalReadingProgress): void {
+    this.suppressInitialUnverifiedPersist = false;
     const identity: ReadingProgressIdentity = {
       sourceId: this.ctx.route.sourceId(),
       bookId: this.ctx.route.bookId(),
@@ -1245,8 +1266,9 @@ export class ReaderChapterSessionController {
     );
     const map = readingChapterLayoutMap(chapter);
     const count = Math.max(1, map.scalarCount());
+    const lifecycle = this.lifecycleGeneration();
     const selection = this.ctx.route.chapterSelectionToken();
-    const proof = this.directoryJumpProof.forProgress(chapter, selection) ?? chapter.directoryTargetProof;
+    const proof = this.ctx.shared.directoryJumpProof.forProgress(chapter, selection) ?? chapter.directoryTargetProof;
     const anchor = new CoreReadingAnchor(chapter.chapterIndex, scalar, Math.max(0, Math.min(1, scalar / count)),
       chapter.bodyVersion, chapter.processingVersion, proof);
     const intent: ReaderProgressProducerIntent = this.ctx.shared.exitProgress.intent(
@@ -1256,10 +1278,11 @@ export class ReaderChapterSessionController {
       () => ({ sourceId: this.ctx.route.sourceId(), bookId: this.ctx.route.bookId() }),
       () => this.progressGateway(),
       (): boolean => this.mountedState,
-      (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
+      (): boolean => this.mountedState && this.lifecycleGeneration() === lifecycle &&
+        this.ctx.route.isReaderIdentityCurrent() && this.ctx.route.chapterSelectionToken() === selection,
       (stored: LocalReadingProgress): void => {
         if (proof !== undefined) {
-          this.directoryJumpProof.acknowledge(selection, proof, stored.bookId, stored.chapterIndex);
+          this.ctx.shared.directoryJumpProof.acknowledge(selection, proof, stored.bookId, stored.chapterIndex);
         }
         this.recordCommittedProgress(stored);
       },
@@ -1274,6 +1297,7 @@ export class ReaderChapterSessionController {
     anchor: CoreReadingAnchor,
     layout: CoreReadingLayout,
     current: () => boolean,
+    selection: number = this.ctx.route.chapterSelectionToken(),
   ): Promise<void> {
     const intent: ReaderProgressProducerIntent = this.ctx.shared.exitProgress.intent(
       chapter,
@@ -1283,7 +1307,12 @@ export class ReaderChapterSessionController {
       () => this.progressGateway(),
       current,
       current,
-      (stored: LocalReadingProgress): void => this.recordCommittedProgress(stored),
+      (stored: LocalReadingProgress): void => {
+        if (anchor.directoryTargetProof !== undefined) {
+          this.ctx.shared.directoryJumpProof.acknowledge(selection, anchor.directoryTargetProof, stored.bookId, stored.chapterIndex);
+        }
+        this.recordCommittedProgress(stored);
+      },
     );
     await this.ctx.shared.progressProducers.commitTts(intent);
   }

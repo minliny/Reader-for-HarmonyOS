@@ -1,8 +1,13 @@
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { LocalReadingAnchor, LocalReadingLayout, LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderCoreErrorEvent } from '@reader/core-harmony';
-import type { ReadingProgressCheckpoint, ReadingProgressCheckpointIntent } from './ReadingProgressJournal';
+import {
+  ReadingProgressJournalCorruptError,
+  type ReadingProgressCheckpoint,
+  type ReadingProgressCheckpointIntent,
+} from './ReadingProgressJournal';
 
 interface ProgressWriteFailure {
   name?: string;
@@ -68,6 +73,7 @@ export class ReadingSessionProgressOwner {
   private runtime: ReadingGatewayRuntime;
   private sourceId: string;
   private bookId: string;
+  private resetEpoch: number = 0;
   private serialize: (operation: () => Promise<void>) => Promise<void>;
   private sequence: number = 0;
   private active: PresentedProgressIntent | undefined = undefined;
@@ -84,6 +90,28 @@ export class ReadingSessionProgressOwner {
   constructor(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
     serialize: (operation: () => Promise<void>) => Promise<void>) {
     this.runtime = runtime; this.sourceId = sourceId; this.bookId = bookId; this.serialize = serialize;
+    registerLibraryActivationCacheReset((): void => {
+      const pending: PresentedProgressIntent[] = [];
+      if (this.active !== undefined) pending.push(this.active);
+      if (this.tail !== undefined) pending.push(this.tail);
+      if (this.latest !== undefined && this.latest !== this.active && this.latest !== this.tail) {
+        pending.push(this.latest);
+      }
+      this.active = undefined;
+      this.tail = undefined;
+      this.latest = undefined;
+      this.restoration = undefined;
+      this.drainRequested = false;
+      this.resetEpoch += 1;
+      this.backgroundAttempts = 0;
+      if (this.backgroundTimer >= 0) {
+        clearTimeout(this.backgroundTimer);
+        this.backgroundTimer = -1;
+      }
+      for (const intent of pending) {
+        intent.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
+      }
+    }, this.runtime);
   }
 
   /** Called by the finite gateway adapter; cold records never retain a UI. */
@@ -93,7 +121,14 @@ export class ReadingSessionProgressOwner {
     const journal = this.runtime.getReadingProgressJournal?.();
     if (journal === undefined) return Promise.resolve();
     const operation = (async (): Promise<void> => {
-      const record = await journal.read(this.sourceId, this.bookId);
+      let record: ReadingProgressCheckpoint | undefined;
+      try {
+        record = await journal.read(this.sourceId, this.bookId);
+      } catch (error) {
+        if (!(error instanceof ReadingProgressJournalCorruptError)) throw error;
+        await journal.recoverAfterCorrupt();
+        return;
+      }
       if (record === undefined) return;
       const valid = this.runtime.captureReadingContentValidity?.(this.sourceId, this.bookId) ?? ((): boolean => true);
       const revived = (saved: ReadingProgressCheckpointIntent): PresentedProgressIntent => {
@@ -158,12 +193,21 @@ export class ReadingSessionProgressOwner {
   private async checkpoint(): Promise<void> {
     const journal = this.runtime.getReadingProgressJournal?.();
     if (journal === undefined) return;
-    const active = this.checkpointIntent(this.active), tail = this.checkpointIntent(this.tail);
-    if (active === undefined && tail === undefined) await journal.clear(this.sourceId, this.bookId, this.sequence);
-    else {
-      const record: ReadingProgressCheckpoint = { sourceId: this.sourceId, bookId: this.bookId,
-        sequence: this.sequence, active, tail };
-      await journal.put(record);
+    const writeCheckpoint = async (): Promise<void> => {
+      const active = this.checkpointIntent(this.active), tail = this.checkpointIntent(this.tail);
+      if (active === undefined && tail === undefined) await journal.clear(this.sourceId, this.bookId, this.sequence);
+      else {
+        const record: ReadingProgressCheckpoint = { sourceId: this.sourceId, bookId: this.bookId,
+          sequence: this.sequence, active, tail };
+        await journal.put(record);
+      }
+    };
+    try {
+      await writeCheckpoint();
+    } catch (error) {
+      if (!(error instanceof ReadingProgressJournalCorruptError)) throw error;
+      await journal.recoverAfterCorrupt();
+      await writeCheckpoint();
     }
   }
 
@@ -252,20 +296,23 @@ export class ReadingSessionProgressOwner {
   }
 
   private async drain(): Promise<LocalReadingProgress | undefined> {
+    const resetEpoch = this.resetEpoch;
     const prerequisiteActive = this.active, prerequisiteTail = this.tail;
     try {
       await this.restorePendingState();
+      if (this.resetEpoch !== resetEpoch) return undefined;
       await this.checkpoint();
+      if (this.resetEpoch !== resetEpoch) return undefined;
     } catch (error) {
       // Reject only the callers which actually owned the failed local IO.
       // A new sample arriving after their rejection must not inherit an old
       // error or be mistaken for an unlimited implicit retry request.
       prerequisiteActive?.reject(error as Error); prerequisiteTail?.reject(error as Error);
-      if (this.tail === prerequisiteTail) this.drainRequested = false;
+      if (this.resetEpoch === resetEpoch && this.tail === prerequisiteTail) this.drainRequested = false;
       throw error;
     }
     let confirmed: LocalReadingProgress | undefined = undefined;
-    while (this.active !== undefined || this.tail !== undefined) {
+    while (this.resetEpoch === resetEpoch && (this.active !== undefined || this.tail !== undefined)) {
       if (this.active === undefined) {
         this.active = this.tail;
         this.tail = undefined;
@@ -319,6 +366,7 @@ export class ReadingSessionProgressOwner {
         this.active = undefined;
         // A recovered coalesced tail may inherit only this exact predecessor's
         // acknowledged CAS row, never an unrelated fresh baseline.
+        if (this.resetEpoch !== resetEpoch) return undefined;
         if (this.tail?.restored && confirmed.progressRevision !== undefined) {
           this.tail.baseline = { kind: 'restored', progress: { ...confirmed }, progressRevision: confirmed.progressRevision };
         }
@@ -326,6 +374,7 @@ export class ReadingSessionProgressOwner {
       } catch (error) {
         intent.state = 'failed';
         intent.reject(error as Error);
+        if (this.resetEpoch !== resetEpoch) return undefined;
         if (this.tail !== undefined && intent.access.requireWriteReceipt !== true &&
           error instanceof Error && error.message === 'READING_PRESENTED_PROGRESS_RETRY_CONFLICT') {
           // Core has advanced the original CAS generation: an old delayed
@@ -358,6 +407,7 @@ export class ReadingSessionProgressOwner {
         throw error;
       }
     }
+    if (this.resetEpoch !== resetEpoch) return undefined;
     this.drainRequested = false;
     await this.checkpoint();
     return confirmed;
@@ -414,9 +464,17 @@ export class ReadingSessionProgressOwner {
         throw new Error('READING_PRESENTED_PROGRESS_RETRY_CONFLICT');
       }
     } else if (!intent.writeDispatched && !intent.restored) {
-      intent.baseline = current.kind === 'restored' ?
-        { kind: 'restored', progress: { ...current.progress }, progressRevision: current.progressRevision } :
-        { kind: 'missing', progressRevision: current.progressRevision };
+      if (intent.baseline === undefined) {
+        intent.baseline = current.kind === 'restored' ?
+          { kind: 'restored', progress: { ...current.progress }, progressRevision: current.progressRevision } :
+          { kind: 'missing', progressRevision: current.progressRevision };
+      } else if ((current.kind !== intent.baseline.kind ||
+        current.progressRevision !== intent.baseline.progressRevision)) {
+        if (current.kind === 'restored' && this.matchesConfirmedReadback(current.progress, intent.anchor)) {
+          return { ...current.progress, progressRevision: current.progress.progressRevision ?? current.progressRevision };
+        }
+        throw new Error('READING_PRESENTED_PROGRESS_RECOVERY_CONFLICT');
+      }
     }
     intent.recoveryValidated = true;
     const priorWriteUnknown = intent.writeDispatched || intent.phase === 'dispatched';

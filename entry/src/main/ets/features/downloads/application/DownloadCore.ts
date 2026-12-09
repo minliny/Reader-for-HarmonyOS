@@ -3,6 +3,7 @@ import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import util from '@ohos.util';
 import { LocalReadingFlowGateway } from '../../reading/application/ReadingSessionGateway';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { MangaSessionGateway as MangaSessionClient } from '../../manga/application/MangaSession';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { readCacheBookStatus, type CacheBookStatus } from '../../../common/reading/RemoteReadingContract';
@@ -11,6 +12,10 @@ import type { LocalReadingDownloadState } from '../../../common/reading/LocalRea
 type ReceiptAction = 'prefetch' | 'pause' | 'resume' | 'cancel' | 'report';
 export type DownloadControl = 'pause' | 'resume' | 'cancel';
 export interface DownloadIdentity { sourceId: string; bookId: string; }
+export interface DownloadChapterIdentity extends DownloadIdentity { chapterIndex: number; }
+export function downloadChapterKey(chapter: DownloadChapterIdentity): string {
+  return `${chapter.sourceId}\0${chapter.bookId}\0${chapter.chapterIndex}`;
+}
 interface OperationScope extends DownloadIdentity { action: ReceiptAction; chapterIndex?: number; }
 interface ReceiptBinding { operationId: string; sequence: number; payloadFingerprint: string; }
 interface Receipt {
@@ -61,7 +66,18 @@ export class DownloadCore {
   private readonly completedPrefetch: Map<string, Receipt> = new Map();
   private readonly materialized: Map<string, Set<string>> = new Map();
 
-  constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
+  constructor(runtime: ReadingGatewayRuntime) {
+    this.runtime = runtime;
+    registerLibraryActivationCacheReset((): void => {
+      this.resetLibraryCache();
+    });
+  }
+
+  resetLibraryCache(): void {
+    this.inFlight.clear();
+    this.completedPrefetch.clear();
+    this.materialized.clear();
+  }
 
   status(book: DownloadIdentity, current: () => boolean): Promise<CacheBookStatus> {
     const options: BookRequestOptions = { shouldCancel: (): boolean => !current() };
@@ -145,6 +161,31 @@ export class DownloadCore {
   async control(book: DownloadIdentity, chapterIndex: number, action: DownloadControl): Promise<JsonObject> {
     return (await this.requestExact(`cache.download.${action}`,
       { sourceId: book.sourceId, bookId: book.bookId, chapterIndex, now: Date.now() })).data;
+  }
+
+  /** Read-only query for unsettled prefetch chapters without running `chapter.content` materialization. */
+  async pendingTextPrefetchChapters(book: DownloadIdentity, current: () => boolean): Promise<DownloadChapterIdentity[]> {
+    if (!current()) return [];
+    const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
+    const head = (await this.query(scope)).head;
+    if (!current() || head === undefined) return [];
+    const prior = (await this.query(scope, head.operationId)).receipt;
+    if (!current()) return [];
+    if (prior === undefined) throw new DownloadReceiptPending();
+    if (prior.phase === 'settled') return [];
+    if (prior.data === undefined) throw new DownloadReceiptPending();
+    const range = prior.data['chapterRange'];
+    if (!Array.isArray(range) || range.length !== 2) return [];
+    const start = range[0], end = range[1];
+    if (typeof start !== 'number' || typeof end !== 'number' ||
+      !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) {
+      return [];
+    }
+    const chapters: DownloadChapterIdentity[] = [];
+    for (let chapterIndex = start; chapterIndex < end && chapters.length < 10000; chapterIndex += 1) {
+      chapters.push({ sourceId: book.sourceId, bookId: book.bookId, chapterIndex });
+    }
+    return chapters;
   }
 
   async recoverTextPrefetch(book: DownloadIdentity, materialize: (data: JsonObject) => Promise<void>): Promise<void> {

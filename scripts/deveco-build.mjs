@@ -13,7 +13,9 @@ Configure READER_DEVECO_HOME or HVIGORW. Delivery HAPs use scripts/hap-pipeline.
 } else {
   try {
     const compileOnly = args.includes('--compile-only');
-    if (compileOnly && args.length !== 1) throw new Error('--compile-only must be used on its own.');
+    if (compileOnly && args.length !== 1) {
+      throw new Error('--compile-only must be used on its own.');
+    }
     const hvigorArgs = !args.length || compileOnly ? [
       '--mode', 'module', '-p', 'module=entry@default', '-p', 'product=default',
       '-p', 'requiredDeviceType=phone', '-p', 'buildMode=debug',

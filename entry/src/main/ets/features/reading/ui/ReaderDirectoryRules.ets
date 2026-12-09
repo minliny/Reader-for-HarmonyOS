@@ -1,4 +1,4 @@
-import { DIRECTORY_PAGE_SIZE, ReaderDirectoryNavigationDataSource,
+import { ReaderDirectoryNavigationDataSource,
   type ReaderDirectoryNavigationItem } from './ReaderDirectoryNavigationDataSource';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
@@ -59,9 +59,8 @@ export struct ReaderDirectoryRules {
   private nextRuleId: number = 0;
   @State private message: string = '';
   private readonly previewSource: ReaderDirectoryNavigationDataSource =
-    new ReaderDirectoryNavigationDataSource((offset: number): void => this.queuePreviewPage(offset));
+    new ReaderDirectoryNavigationDataSource((_offset: number): void => {});
   @State private previewCount: number = 0;
-  @State private previewReadFailed: boolean = false;
   @State private previewReady: boolean = false;
   @State private busy: boolean = false;
   @State private loaded: boolean = false;
@@ -153,38 +152,9 @@ export struct ReaderDirectoryRules {
   private releasePreview(): void {
     if ((this.previewCount > 0 || this.previewReady || this.busy) && (!this.busy || this.gateway?.snapshot().busy !== true))
       this.message = '请重新预览当前草稿';
-    this.gateway?.releasePreview(); this.previewSource.clear(); this.previewCount=0; this.previewReadFailed=false; this.previewReady=false;
+    this.gateway?.releasePreview(); this.previewSource.clear(); this.previewCount = 0; this.previewReady = false;
   }
   private changed(): void { this.generation += 1; this.releasePreview(); this.busy = false; }
-  private queuePreviewPage(offset: number): void {
-    const view = this.previewSource.currentView();
-    void Promise.resolve().then((): void => {
-      if (view !== undefined && view === this.previewSource.currentView()) void this.loadPreviewPage(offset);
-    });
-  }
-
-  private async loadPreviewPage(offset: number): Promise<void> {
-    const gateway = this.gateway, view = this.previewSource.currentView(), generation = this.generation;
-    const current = (): boolean => this.mounted && this.previewActive && this.interactionEnabled && this.isPresentationCurrent() &&
-      gateway === this.gateway && gateway?.ownsRuntime() === true && generation === this.generation &&
-      view === this.previewSource.currentView();
-    if (gateway === undefined || view === undefined || !current()) return;
-    try {
-      const page = await gateway.previewPage(offset, current);
-      if (!current()) return;
-      this.previewSource.admit(page.offset, { viewId: page.proof.previewId, visibleTotal: page.nodeCount,
-        nodes: page.nodes, nextOffset: page.nextOffset });
-    } catch (_error) {
-      if (current()) this.previewSource.failed(offset, true);
-    }
-    if (current()) this.previewReadFailed = this.previewSource.hasFailure();
-  }
-
-  private prefetchPreview(start: number, end: number): void {
-    if (!this.previewReady || !this.previewActive || !this.interactionEnabled || end < 0) return;
-    this.previewSource.setViewport(Math.max(0, start), end);
-    this.previewSource.requestPage(Math.floor((end + 5) / DIRECTORY_PAGE_SIZE) * DIRECTORY_PAGE_SIZE);
-  }
 
   private async run(apply: boolean): Promise<void> {
     const gateway = this.gateway;
@@ -214,13 +184,11 @@ export struct ReaderDirectoryRules {
       if (!apply) {
         const preview = gateway.currentPreview();
         if (preview === undefined) throw new Error('完整预览身份缺失');
-        this.previewSource.replace({ status: 'ready', viewId: preview.proof.previewId,
-          navigationRevision: preview.proof.navigationRevision, visibleTotal: preview.nodeCount, nodes: preview.nodes,
-          identity: { sourceId: 'local', bookId, catalogRevision: preview.proof.inputRevision,
-            structureRevision: preview.proof.navigationRevision } });
-        preview.nodes = [];
-        this.previewCount = preview.nodeCount;
-        this.previewReadFailed = false;
+        this.previewSource.replace({ status: 'ready', viewId: preview.proof.navigationRevision,
+          navigationRevision: preview.proof.navigationRevision, visibleTotal: preview.nodes.length, nodes: preview.nodes.slice(),
+          identity: { sourceId: 'local', bookId, catalogRevision: preview.proof.navigationRevision,
+            structureRevision: preview.proof.structureRevision } });
+        this.previewCount = preview.nodes.length;
       } else {
         this.releasePreview();this.message='目录层级规则已应用，正文和分章保持原样';this.notifyApplied();
       }
@@ -418,13 +386,7 @@ export struct ReaderDirectoryRules {
             }
           },(item: ReaderDirectoryNavigationItem): string => `${this.previewSource.currentView()?.viewId ?? ''}::${item.key}`);
         }.height(120).width('100%').cachedCount(2).maintainVisibleContentPosition(true)
-          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-          .onScrollIndex((start: number, end: number): void => this.prefetchPreview(start, end));
-      }
-      if(this.previewReadFailed) {
-        ReaderRecoveryAction({label:'重试读取预览',generation:this.generation,
-          actionEnabled:this.previewActive && this.interactionEnabled && !this.busy,
-          onReconcile:(expected: number): void=>{if(expected===this.generation && this.previewActive && this.interactionEnabled)this.previewSource.retryFailedPage();}});
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST });
       }
     }.width('100%').padding(10).foregroundColor(readerAppColor('TOK_INK', this.scheme))
       .backgroundColor(this.transparentBackground ? Color.Transparent : readerAppColor('TOK_PAPER', this.scheme));

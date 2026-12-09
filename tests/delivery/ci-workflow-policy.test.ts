@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
@@ -40,6 +40,8 @@ function runGateScript(overrides = {}) {
     GITHUB_REF: 'refs/pull/42/merge',
     HOST_RESULT: 'success',
     CORE_FIXTURE_RESULT: 'success',
+    CORE_CLI_RESULT: 'success',
+    CORE_CLI_EXECUTED: '5',
     BUILD_RESULT: 'success',
     NON_DOCUMENT: 'true',
     SELECTED: '2',
@@ -135,7 +137,7 @@ function buildSyntheticCacheFixture(tempRoot) {
   return { cacheDir, lockPath, abi, rustTarget, pkgDir, nativeBytes, storageBytes };
 }
 
-test('ci.yml pins actions, includes ready_for_review, withholds gate on draft PRs, and uses exact-key native cache', () => {
+test('ci.yml pins actions, includes ready_for_review, withholds gate on draft PRs, omits Core native cache, and runs T1 core-cli contracts', () => {
   assert.match(ciText, /pull_request:\s*\n\s*types:\s*\[opened,\s*synchronize,\s*reopened,\s*ready_for_review\]/);
   assert.match(ciText, /!github\.event\.pull_request\.draft/);
   assert.match(
@@ -144,10 +146,9 @@ test('ci.yml pins actions, includes ready_for_review, withholds gate on draft PR
   );
   assert.match(ciText, /if:\s*matrix\.sdk == 'api26r' && github\.event_name != 'schedule'/);
   assert.match(ciText, /uses:\s*actions\/cache@[0-9a-f]{40}\b/);
-  assert.match(
-    ciText,
-    /key:\s*harmony-core-native-v1-\$\{\{\s*matrix\.sdk\s*\}\}-\$\{\{\s*steps\.sdk\.outputs\.digest\s*\}\}-\$\{\{\s*steps\.core\.outputs\.commit\s*\}\}-\$\{\{\s*steps\.core\.outputs\.fingerprint\s*\}\}-\$\{\{\s*steps\.core\.outputs\.rust_toolchain\s*\}\}-\$\{\{\s*steps\.core\.outputs\.abi\s*\}\}/,
-  );
+  assert.doesNotMatch(ciText, /harmony-core-native-v1-/);
+  assert.match(ciText, /key:\s*harmony-hap-tools-v1-/);
+  assert.match(ciText, /core-cli-contracts:/);
   assert.doesNotMatch(ciText, /restore-keys:/);
 
   for (const match of ciText.matchAll(/uses:\s*([^\s]+)/g)) {
@@ -161,22 +162,24 @@ test('ci.yml pins actions, includes ready_for_review, withholds gate on draft PR
 test('harmonyos-ci-gate script enforces draft PR, ready PR, docs-only PR, and push rules', () => {
   // Draft PR skips trusted jobs and passes when host-fast-checks passes.
   assert.equal(
-    runGateScript({ DRAFT_PR: 'true', CORE_FIXTURE_RESULT: 'skipped', BUILD_RESULT: 'skipped' }).status,
+    runGateScript({ DRAFT_PR: 'true', CORE_FIXTURE_RESULT: 'skipped', CORE_CLI_RESULT: 'skipped', CORE_CLI_EXECUTED: '', BUILD_RESULT: 'skipped' }).status,
     0,
   );
   assert.notEqual(
-    runGateScript({ DRAFT_PR: 'true', CORE_FIXTURE_RESULT: 'success', BUILD_RESULT: 'success' }).status,
+    runGateScript({ DRAFT_PR: 'true', CORE_FIXTURE_RESULT: 'success', CORE_CLI_RESULT: 'success', BUILD_RESULT: 'success' }).status,
     0,
   );
   assert.notEqual(
-    runGateScript({ DRAFT_PR: 'true', HOST_RESULT: 'failure', CORE_FIXTURE_RESULT: 'skipped', BUILD_RESULT: 'skipped' }).status,
+    runGateScript({ DRAFT_PR: 'true', HOST_RESULT: 'failure', CORE_FIXTURE_RESULT: 'skipped', CORE_CLI_RESULT: 'skipped', BUILD_RESULT: 'skipped' }).status,
     0,
   );
 
-  // Ready PR with code changes requires both host checks and trusted HAP build.
+  // Ready PR with code changes requires host checks, core-cli-contracts, and trusted HAP build.
   assert.equal(runGateScript().status, 0);
   assert.notEqual(runGateScript({ BUILD_RESULT: 'skipped' }).status, 0);
   assert.notEqual(runGateScript({ CORE_FIXTURE_RESULT: 'failure' }).status, 0);
+  assert.notEqual(runGateScript({ CORE_CLI_RESULT: 'failure' }).status, 0);
+  assert.notEqual(runGateScript({ CORE_CLI_EXECUTED: '0' }).status, 0);
 
   // Docs-only PR skips trusted jobs.
   assert.equal(
@@ -185,6 +188,8 @@ test('harmonyos-ci-gate script enforces draft PR, ready PR, docs-only PR, and pu
       SELECTED: '0',
       EXECUTED: '0',
       CORE_FIXTURE_RESULT: 'skipped',
+      CORE_CLI_RESULT: 'skipped',
+      CORE_CLI_EXECUTED: '',
       BUILD_RESULT: 'skipped',
     }).status,
     0,
@@ -200,6 +205,8 @@ test('harmonyos-ci-gate script enforces draft PR, ready PR, docs-only PR, and pu
       GITHUB_EVENT_NAME: 'push',
       GITHUB_REF: 'refs/heads/feat/example',
       CORE_FIXTURE_RESULT: 'skipped',
+      CORE_CLI_RESULT: 'skipped',
+      CORE_CLI_EXECUTED: '',
       BUILD_RESULT: 'skipped',
     }).status,
     0,
@@ -261,5 +268,43 @@ test('verifyCachedNativePackage validates exact lock/manifest/evidence and fails
     );
   } finally {
     rmSync(tempRoot, { recursive: true, force: true });
+  }
+});
+
+test('all HarmonyOS .github/workflows/*.yml enforce --tier, --skip-sdk-gates, and --require-non-empty on ubuntu runners', () => {
+  const workflowsDir = resolve(repoRoot, '.github/workflows');
+  const workflowFiles = readdirSync(workflowsDir).filter(name => /\.ya?ml$/.test(name)).sort();
+  assert.ok(workflowFiles.includes('ci.yml'));
+  assert.ok(workflowFiles.includes('contracts.yml'));
+
+  for (const fileName of workflowFiles) {
+    const content = readFileSync(join(workflowsDir, fileName), 'utf8');
+    const lines = content.split(/\r?\n/);
+    let matchedCount = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (!/node\s+(?:\.\/)?scripts\/(?:test-host|ci\/run-impact-checks)\.mjs\b/.test(line)) continue;
+      matchedCount += 1;
+      // Join backslash-continued shell commands cleanly.
+      let cmd = line.trim();
+      let j = i;
+      while (cmd.endsWith('\\') && j + 1 < lines.length) {
+        j += 1;
+        cmd = `${cmd.slice(0, -1).trim()} ${lines[j].trim()}`;
+      }
+      if (cmd.includes('scripts/test-host.mjs')) {
+        assert.match(cmd, /--tier\s+(?:t0|t1)\b/, `${fileName}:${i + 1} missing --tier t0|t1`);
+        assert.match(cmd, /--require-non-empty\b/, `${fileName}:${i + 1} missing --require-non-empty`);
+        if (!/--tier\s+t1\b/.test(cmd)) {
+          assert.match(cmd, /--skip-sdk-gates\b/, `${fileName}:${i + 1} ubuntu t0 test-host must pass --skip-sdk-gates`);
+        }
+      } else if (cmd.includes('scripts/ci/run-impact-checks.mjs')) {
+        assert.match(cmd, /--tier\s+t0\b/, `${fileName}:${i + 1} ubuntu run-impact-checks must pass --tier t0`);
+        assert.match(cmd, /--skip-sdk-gates\b/, `${fileName}:${i + 1} ubuntu run-impact-checks must pass --skip-sdk-gates`);
+      }
+    }
+    if (fileName === 'ci.yml' || fileName === 'contracts.yml') {
+      assert.ok(matchedCount > 0, `${fileName} must invoke test-host.mjs or run-impact-checks.mjs`);
+    }
   }
 });

@@ -208,7 +208,8 @@ struct RulesPreviewDialog {
   onSelectSource: (id: string, enabled: boolean) => void = (_id: string, _enabled: boolean): void => {};
 
   build() {
-    ReaderDialogSurface({ specId: 'rules-subscription-preview', containerWidthVp: this.containerWidthVp, title: '确认书源订阅更新',
+    ReaderDialogSurface({ specId: 'rules-subscription-preview', containerWidthVp: this.containerWidthVp,
+      title: this.preview.targetKind === 'replaceRule' ? '确认替换规则订阅更新' : '确认书源订阅更新',
       showCloseButton: true, onClose: this.onClose,
       actions: [new DialogActionView('cancel', '取消', 'default', true, true),
         new DialogActionView('apply', this.selected.length > 0 ? `应用（${this.selected.length} 项）` : '仅同步时间戳', 'primary', !this.busy)],
@@ -655,9 +656,10 @@ export struct RulesManagementPage {
     let failure: string | undefined;
     try {
       if (this.tab === 'replace') {
+        const emptyClear = this.original?.replace?.id !== undefined ? '' : undefined;
         const draft: ReplaceRuleDraft = { id: this.original?.replace?.id, name, pattern: this.detail, replacement: this.output,
-          isRegex: this.regex, isEnabled: this.draftEnabled, order, timeoutMillisecond: timeout, group: this.group.trim() || undefined,
-          scope: this.scope.trim() || undefined, excludeScope: this.exclude.trim() || undefined, scopeTitle: this.titleScope,
+          isRegex: this.regex, isEnabled: this.draftEnabled, order, timeoutMillisecond: timeout, group: this.group.trim() || emptyClear,
+          scope: this.scope.trim() || emptyClear, excludeScope: this.exclude.trim() || emptyClear, scopeTitle: this.titleScope,
           scopeSource: this.sourceScope, scopeContent: this.chapterScope };
         failure = await actions.saveReplaceRule(draft, this.identity);
       } else if (this.tab === 'txt') {

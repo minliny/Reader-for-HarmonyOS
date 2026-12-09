@@ -1223,3 +1223,22 @@ export const journeys = {
     ui.externalCoverage('系统分享接收方完成交付', '本旅程只在真正的系统分享面板上验证打开与取消');
   },
 };
+
+const FULL_MATRIX_DIMENSIONS = ['material', 'motion', 'scheme', 'readingMode', 'fontScale', 'window'];
+const NON_READING_MODE_DIMENSIONS = ['material', 'motion', 'scheme', 'fontScale', 'window'];
+export const journeySupportedDimensions = {
+  J1: NON_READING_MODE_DIMENSIONS,
+  J2: FULL_MATRIX_DIMENSIONS,
+  J3: NON_READING_MODE_DIMENSIONS,
+  J4: FULL_MATRIX_DIMENSIONS,
+  J5: NON_READING_MODE_DIMENSIONS,
+  J6: NON_READING_MODE_DIMENSIONS,
+  J7: NON_READING_MODE_DIMENSIONS,
+  J8: FULL_MATRIX_DIMENSIONS,
+  J9: FULL_MATRIX_DIMENSIONS,
+  J10: FULL_MATRIX_DIMENSIONS,
+  J11: FULL_MATRIX_DIMENSIONS,
+  J12: FULL_MATRIX_DIMENSIONS,
+  J13: NON_READING_MODE_DIMENSIONS,
+  J14: FULL_MATRIX_DIMENSIONS,
+};

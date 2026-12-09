@@ -1,6 +1,12 @@
-import type { BookmarkOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingOperationPendingError } from './ReadingOperationIntents';
+import {
+  ReadingOperationPendingError,
+  type BookmarkOperationIntentStore,
+  type ReadingOperationContext,
+  type ReadingOperationIntent,
+} from './ReadingOperationIntents';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
+import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { projectPersistedReceipt, type PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import type { CommitReadbackPhase } from '../../../app/ReaderOperationFacts';
 import type { LocalReadingPositionBookmarkInput, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -48,6 +54,7 @@ export interface ReaderDirectoryDependencies {
   gateway: ReadingBookmarkGateway;
   ownsRuntime: () => boolean;
   deliveryFailed?: (error: Error) => void;
+  activationScope?: object;
 }
 
 export interface ReaderControlBookmarkProjectionHost {
@@ -113,7 +120,12 @@ export class ReaderDirectoryHost {
       if (intents !== undefined) host.dependencies.gateway.installBookmarkAuthority(intents);
       return host;
     }
-    host = new ReaderDirectoryHost({ gateway: new ReadingBookmarkGateway(runtime, intents), ownsRuntime, deliveryFailed });
+    host = new ReaderDirectoryHost({
+      gateway: new ReadingBookmarkGateway(runtime, intents),
+      ownsRuntime,
+      deliveryFailed,
+      activationScope: runtime,
+    });
     ReaderDirectoryHost.retainedHosts.set(runtime, host);
     return host;
   }
@@ -133,7 +145,23 @@ export class ReaderDirectoryHost {
   private pendingBookmarkBook: ReadingOperationContext | undefined;
   private currentBook: ReadingBookDetail | undefined;
 
-  constructor(dependencies: ReaderDirectoryDependencies) { this.dependencies = dependencies; }
+  constructor(dependencies: ReaderDirectoryDependencies) {
+    this.dependencies = dependencies;
+    registerLibraryActivationCacheReset((): void => {
+      this.active = false;
+      const pendingRead = this.pendingRead;
+      this.pendingRead = undefined;
+      this.operation = undefined;
+      this.bookmarkProjectionStale = false;
+      this.pendingBookmarkIntent = undefined;
+      this.pendingBookmarkBook = undefined;
+      this.originalBookmarkIntent = undefined;
+      this.originalBookmarkState = undefined;
+      this.generation += 1;
+      this.readGeneration += 1;
+      pendingRead?.resolve();
+    }, dependencies.activationScope);
+  }
 
   static currentForRuntime(runtime: ReadingGatewayRuntime): ReaderDirectoryHost | undefined {
     return ReaderDirectoryHost.retainedHosts.get(runtime);
@@ -156,9 +184,11 @@ export class ReaderDirectoryHost {
         try { await this.refreshBookmarkProjection(binding); }
         catch (_readback) { return 'confirmedReadbackFailed'; }
         return 'confirmed';
-      } catch (_error) {
-        if (this.originalBookmarkState?.identity === identity) this.originalBookmarkState = { ...state,
-          message: '这条原书签操作尚未取得合格回执，可再次核对。当前页面未派发新的书签操作。' };
+      } catch (error) {
+        const message = error instanceof ReadingOperationPendingError && error.message.trim().length > 0
+          ? error.message
+          : '这条原书签操作尚未取得合格回执，可再次核对。当前页面未派发新的书签操作。';
+        if (this.originalBookmarkState?.identity === identity) this.originalBookmarkState = { ...state, message };
         return 'pending';
       }
     });
@@ -273,9 +303,12 @@ export class ReaderDirectoryHost {
         (this.pendingBookmarkBook.sourceId === this.currentBook.sourceId &&
           this.pendingBookmarkBook.bookId === this.currentBook.bookId)
       );
+      const currentOpUnknown = this.operation !== undefined && this.currentBook !== undefined &&
+        this.sameBook(this.operation.book, this.currentBook) &&
+        this.operation.projection.receipt.confirmation === 'unknown';
       return this.dependencies.ownsRuntime() && this.dependencies.gateway.bookmarkAuthorityAvailable?.() === true &&
         !pendingBlocksCurrentBook && !this.active &&
-        !this.bookmarkProjectionStale && this.operation?.projection.receipt.confirmation !== 'unknown';
+        !this.bookmarkProjectionStale && !currentOpUnknown;
     } catch (_error) { return false; }
   }
 
@@ -446,7 +479,7 @@ export class ReaderDirectoryHost {
         this.operation = { action: pending.context.ownerAction === 'createChapterStart' ? 'createChapterStart' : pending.method === 'bookmark.delete' ? 'delete' : 'createPosition',
           book: { ...binding.book }, generation, requestedCount, confirmedCount, completion: confirmed ? (confirmedCount === requestedCount ? 'complete' : 'partial') : 'unknown',
           canContinueOriginal,
-          canDiscardOriginal: !confirmed && !canContinueOriginal,
+          canDiscardOriginal: !canContinueOriginal && (!confirmed || issue.blocked === true),
           recoveryAction: previous?.recoveryAction,
           projection: projectPersistedReceipt({ confirmation: confirmed ? 'confirmed' : 'unknown', readback: 'failed', generation, canRetry: true,
             message: issue.message, blockedReason: issue.blocked ? issue.message : undefined, refreshError: issue.message, value: binding.currentEntries(), stale: true }) };
@@ -491,11 +524,9 @@ export class ReaderDirectoryHost {
       this.deliver(binding, (): void => binding.failed?.(new Error('书签视图尚未刷新，请先重新载入核对')));
       this.settled(binding, false); return;
     }
-    if (this.operation?.projection.receipt.confirmation === 'unknown') {
+    if (this.operation?.projection.receipt.confirmation === 'unknown' && this.sameBook(this.operation.book, binding.book)) {
       this.publishWriteAdmission(binding);
-      const message = this.sameBook(this.operation.book, binding.book) ? '书签操作结果未确认，请重新载入核对，不要重复操作' :
-        `《${this.operation.book.title}》的原书签操作尚未确认，请返回原书籍核对`;
-      this.deliver(binding, (): void => binding.failed?.(new Error(message)));
+      this.deliver(binding, (): void => binding.failed?.(new Error('书签操作结果未确认，请重新载入核对，不要重复操作')));
       this.settled(binding, false); return;
     }
     const generation = ++this.generation;
@@ -551,12 +582,18 @@ export class ReaderDirectoryHost {
   private updateReadback(binding: ReaderDirectoryBinding, readback: CommitReadbackPhase, message?: string): void {
     const operation = this.operation;
     if (operation === undefined || !this.sameBook(operation.book, binding.book)) return;
+    const effectiveReadback: CommitReadbackPhase =
+      readback === 'succeeded' && operation.canDiscardOriginal === true ? 'failed' : readback;
     operation.projection = projectPersistedReceipt({ confirmation: operation.projection.receipt.confirmation,
-      readback, generation: operation.generation, value: binding.currentEntries(),
-      refreshError: message, message: operation.completion === 'partial' ? '部分书签已更新，后续操作未派发，请重新载入核对' : message ??
-        (operation.projection.receipt.confirmation === 'unknown' ? operation.projection.facts.message : undefined),
+      readback: effectiveReadback, generation: operation.generation, value: binding.currentEntries(),
+      refreshError: message ?? operation.projection.refreshError,
+      message: operation.completion === 'partial' ? '部分书签已更新，后续操作未派发，请重新载入核对' : message ??
+        (operation.projection.facts.blockedReason ??
+        (operation.projection.receipt.confirmation === 'unknown' ? operation.projection.facts.message :
+        effectiveReadback === 'failed' ? operation.projection.facts.message : undefined)),
       blockedReason: operation.projection.facts.blockedReason,
-      canRetry: readback === 'failed' || operation.projection.receipt.confirmation === 'unknown', stale: readback === 'failed' });
+      canRetry: effectiveReadback === 'failed' || operation.projection.receipt.confirmation === 'unknown' || operation.canDiscardOriginal === true,
+      stale: readback === 'failed' });
     this.deliver(binding, (): void => binding.emitOperation?.(operation));
   }
 

@@ -9,14 +9,36 @@ const BYPASS_STORE_FILE_RE = /(?:IntentStore|IntentPreferences|IntentFile|Progre
 const UI_COMPONENT_DECORATOR_RE = /@(?:Component|ComponentV2|Builder|Entry|CustomDialog)\b/;
 const MUTABLE_STATIC_RE = /^\s*(?:public|private|protected)?\s*static\s+(?!readonly\b)(?:[A-Za-z_$][A-Za-z0-9_$]*)\s*(?::|=)/m;
 
-const IMPORT_RE = /(?:import|export)\s+(?:[\s\S]*?\bfrom\s+)?['"](\.[^'"]+)['"]/g;
-const IMPORT_FROM_STATEMENT_RE = /(?:^|\n)[ \t]*import[ \t]+([^;\n]*(?:\{[^}]*\}[^;\n]*)?)\bfrom[ \t]+['"]([^'"]+)['"]/g;
-const ALL_SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import[ \t]+['"]([^'"]+)['"]/g;
-const FROM_STATEMENT_RE = /(?:^|\n)[ \t]*(?:import|export)[ \t]+([^;\n]*(?:\{[^}]*\}[^;\n]*)?)\bfrom[ \t]+['"](\.[^'"]+)['"]/g;
-const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import[ \t]+['"](\.[^'"]+)['"]/g;
+const IDENT = '[A-Za-z_$][A-Za-z0-9_$]*';
+const NAMED_CLAUSE = '\\{[^;{}]*\\}';
+const NAMESPACE_CLAUSE = `\\*\\s+as\\s+${IDENT}`;
+const IMPORT_CLAUSE = `(?:(?:type|lazy)\\s+)?(?:${IDENT}(?:\\s*,\\s*(?:${NAMESPACE_CLAUSE}|${NAMED_CLAUSE}))?|${NAMESPACE_CLAUSE}|${NAMED_CLAUSE})`;
+const EXPORT_CLAUSE = `(?:type\\s+)?(?:\\*(?:\\s+as\\s+${IDENT})?|${NAMED_CLAUSE})`;
+
+const IMPORT_FROM_STATEMENT_RE = new RegExp(`(?:^|\\n)[ \\t]*import\\s+(${IMPORT_CLAUSE})\\s*\\bfrom\\s+['"]([^'"]+)['"]`, 'g');
+const EXPORT_FROM_STATEMENT_RE = new RegExp(`(?:^|\\n)[ \\t]*export\\s+(${EXPORT_CLAUSE})\\s*\\bfrom\\s+['"](\\.[^'"]+)['"]`, 'g');
+const ALL_SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import\s+['"]([^'"]+)['"]/g;
+const SIDE_EFFECT_IMPORT_RE = /(?:^|\n)[ \t]*import\s+['"](\.[^'"]+)['"]/g;
+
+function matchRelativeFromStatements(codeText) {
+  const results = [];
+  for (const re of [IMPORT_FROM_STATEMENT_RE, EXPORT_FROM_STATEMENT_RE]) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(codeText)) !== null) {
+      if (m[2].startsWith('.')) {
+        results.push({ clause: m[1], spec: m[2] });
+      }
+    }
+  }
+  return results;
+}
 const BUILD_PROFILE_TARGET_RE = /(?:^|\/)build\/default\/generated\/profile\/default\/BuildProfile(?:\.(?:e)?ts)?$/;
 const BARE_EMPTY_CATCH_RE = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
 const READING_CTX_CONTROLLERS_RE = /\bthis\.ctx\.controllers\./g;
+const ARKTS_STATIC_BLOCK_RE = /(?:^|\n)[ \t]*static[ \t]*\{/;
+const NON_ARKTS_RUNTIME_GLOBALS_RE = /\b(?:AbortController|structuredClone)\b/;
+const RAW_FILE_URI_STAT_RE = /\bfileIo\.(?:lstat|stat)\(\s*(?:uri|fileUri|documentUri|sourceUri)\b/;
 
 function countLines(text) {
   if (text.length === 0) return 0;
@@ -153,6 +175,9 @@ export function scanArchitectureMetrics(repoRoot) {
   const mutableStaticFiles = new Set();
   const nonComponentUiFiles = new Set();
   const preferencesFiles = new Set();
+  const arktsStaticInitBlocks = new Set();
+  const domOrNodeGlobalsInArkTS = new Set();
+  const rawFileUriStatCalls = new Set();
   const readingCtxControllersByFile = new Map();
   let readingCtxControllersTotal = 0;
 
@@ -164,7 +189,7 @@ export function scanArchitectureMetrics(repoRoot) {
   // Detect pure re-export modules (`export ... from '...'`) so `crossFeatureEdges`
   // resolves through barrel/shim chains instead of letting 1-line bridges hide edges.
   const pureReexportTargets = new Map();
-  const EXPORT_FROM_RE = /(?:^|\n)[ \t]*export[ \t]+([^;\n]*)\bfrom[ \t]+['"](\.[^'"]+)['"]\s*;?/g;
+  const EXPORT_FROM_RE = new RegExp(`(?:^|\\n)[ \\t]*export\\s+(${EXPORT_CLAUSE})\\s*\\bfrom\\s+['"](\\.[^'"]+)['"]\\s*;?`, 'g');
   for (const { rel, text } of relEntries) {
     const relDir = posix.dirname(rel);
     const code = stripComments(text);
@@ -233,10 +258,14 @@ export function scanArchitectureMetrics(repoRoot) {
       preferencesFiles.add(rel);
     }
 
-    IMPORT_RE.lastIndex = 0;
+    const codeText = stripComments(text);
+    const layerSpecs = matchRelativeFromStatements(codeText).map(item => item.spec);
+    SIDE_EFFECT_IMPORT_RE.lastIndex = 0;
     let match;
-    while ((match = IMPORT_RE.exec(text)) !== null) {
-      const spec = match[1];
+    while ((match = SIDE_EFFECT_IMPORT_RE.exec(codeText)) !== null) {
+      layerSpecs.push(match[1]);
+    }
+    for (const spec of layerSpecs) {
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (rel !== 'common/BuildProfileFacade.ets' && BUILD_PROFILE_TARGET_RE.test(target)) {
         directBuildProfileFiles.add(rel);
@@ -263,7 +292,15 @@ export function scanArchitectureMetrics(repoRoot) {
       }
     }
 
-    const codeText = stripComments(text);
+    if (ARKTS_STATIC_BLOCK_RE.test(codeText)) {
+      arktsStaticInitBlocks.add(rel);
+    }
+    if (NON_ARKTS_RUNTIME_GLOBALS_RE.test(codeText)) {
+      domOrNodeGlobalsInArkTS.add(rel);
+    }
+    if (RAW_FILE_URI_STAT_RE.test(codeText)) {
+      rawFileUriStatCalls.add(rel);
+    }
     if (rel.startsWith('features/reading/ui/')) {
       const ctxMatches = codeText.match(READING_CTX_CONTROLLERS_RE);
       if (ctxMatches && ctxMatches.length > 0) {
@@ -296,10 +333,7 @@ export function scanArchitectureMetrics(repoRoot) {
     }
 
     const valueEdges = valueAdjacency.get(rel);
-    FROM_STATEMENT_RE.lastIndex = 0;
-    while ((match = FROM_STATEMENT_RE.exec(codeText)) !== null) {
-      const clause = match[1];
-      const spec = match[2];
+    for (const { clause, spec } of matchRelativeFromStatements(codeText)) {
       if (isTypeOnlyImportClause(clause)) continue;
       const target = posix.normalize(relDir === '.' ? spec : posix.join(relDir, spec));
       if (target === '..' || target.startsWith('../')) continue;
@@ -352,6 +386,9 @@ export function scanArchitectureMetrics(repoRoot) {
   const sortedDuplicateImports = [...duplicateImportEntries].sort((a, b) => a.localeCompare(b));
   const sortedBuildProfileFiles = [...directBuildProfileFiles].sort((a, b) => a.localeCompare(b));
   const sortedUiEdges = [...uiToPlatformOrGatewayEdges].sort((a, b) => a.localeCompare(b));
+  const sortedStaticInitBlocks = [...arktsStaticInitBlocks].sort((a, b) => a.localeCompare(b));
+  const sortedDomOrNodeGlobals = [...domOrNodeGlobalsInArkTS].sort((a, b) => a.localeCompare(b));
+  const sortedRawFileUriStatCalls = [...rawFileUriStatCalls].sort((a, b) => a.localeCompare(b));
 
   return {
     schemaVersion: 2,
@@ -404,6 +441,18 @@ export function scanArchitectureMetrics(repoRoot) {
       runtimeValueCycles: {
         count: runtimeValueCycles.length,
         cycles: runtimeValueCycles,
+      },
+      arktsStaticInitBlocks: {
+        count: sortedStaticInitBlocks.length,
+        files: sortedStaticInitBlocks,
+      },
+      domOrNodeGlobalsInArkTS: {
+        count: sortedDomOrNodeGlobals.length,
+        files: sortedDomOrNodeGlobals,
+      },
+      rawFileUriStatCalls: {
+        count: sortedRawFileUriStatCalls.length,
+        files: sortedRawFileUriStatCalls,
       },
       observedMaxProdFileLines: observedMaxLines,
       observedMaxImportsPerFile: observedMaxImports,
@@ -504,6 +553,21 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
     inv.runtimeValueCycles.count,
     inv.runtimeValueCycles.cycles.map(c => c.join(' <-> ')).join('; '),
   );
+  checkZeroInvariant(
+    'arktsStaticInitBlocks',
+    inv.arktsStaticInitBlocks.count,
+    inv.arktsStaticInitBlocks.files.join(', '),
+  );
+  checkZeroInvariant(
+    'domOrNodeGlobalsInArkTS',
+    inv.domOrNodeGlobalsInArkTS.count,
+    inv.domOrNodeGlobalsInArkTS.files.join(', '),
+  );
+  checkZeroInvariant(
+    'rawFileUriStatCalls',
+    inv.rawFileUriStatCalls.count,
+    inv.rawFileUriStatCalls.files.join(', '),
+  );
 
   const crossTotalCurrent = Object.values(metrics.crossFeatureEdges).reduce((a, b) => a + b, 0);
   const crossTotalBaseline = Object.values(baselineCross).reduce((a, b) => a + b, 0);
@@ -534,6 +598,9 @@ export function checkArchitectureRatchet(repoRoot, baseline) {
         duplicateImports: inv.duplicateImports.count,
         directBuildProfileImports: inv.directBuildProfileImports.count,
         runtimeValueCycles: inv.runtimeValueCycles.count,
+        arktsStaticInitBlocks: inv.arktsStaticInitBlocks.count,
+        domOrNodeGlobalsInArkTS: inv.domOrNodeGlobalsInArkTS.count,
+        rawFileUriStatCalls: inv.rawFileUriStatCalls.count,
         observedMaxProdFileLines: inv.observedMaxProdFileLines,
         observedMaxImportsPerFile: inv.observedMaxImportsPerFile,
       },
@@ -583,6 +650,9 @@ function main() {
         duplicateImports: metrics.invariants.duplicateImports.count,
         directBuildProfileImports: metrics.invariants.directBuildProfileImports.count,
         runtimeValueCycles: metrics.invariants.runtimeValueCycles.count,
+        arktsStaticInitBlocks: metrics.invariants.arktsStaticInitBlocks.count,
+        domOrNodeGlobalsInArkTS: metrics.invariants.domOrNodeGlobalsInArkTS.count,
+        rawFileUriStatCalls: metrics.invariants.rawFileUriStatCalls.count,
         observedMaxLines: metrics.invariants.observedMaxProdFileLines,
       },
     }));

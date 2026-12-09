@@ -3,6 +3,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import preferences from '@ohos.data.preferences';
 import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { ReaderThemeHost } from './ReaderThemeHost';
 
 const STORE_NAME = 'reader_tts_privacy_v1';
 const PREFERENCE_KEY = 'hideLockScreenBookTitle';
@@ -10,6 +11,7 @@ export const TTS_HIDE_LOCK_SCREEN_TITLE_KEY = 'readerTtsHideLockScreenTitle';
 
 class ReaderTtsPrivacyPreferencesState {
   generation: number = 0;
+  context: common.UIAbilityContext | undefined = undefined;
   store: Promise<preferences.Preferences> | undefined = undefined;
   readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
   readonly listeners: Set<(hidden: boolean) => void> = new Set();
@@ -34,11 +36,31 @@ export class ReaderTtsPrivacyPreferences {
     };
   }
 
+  private static openStore(context: common.UIAbilityContext, generation: number): Promise<preferences.Preferences> {
+    if (generation !== ReaderTtsPrivacyPreferences.state.generation) {
+      return Promise.reject(new Error('TTS_PRIVACY_PREFERENCES_RETIRED'));
+    }
+    const store = preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME))
+      .then((prefs: preferences.Preferences): preferences.Preferences => {
+        if (generation !== ReaderTtsPrivacyPreferences.state.generation) {
+          throw new Error('TTS_PRIVACY_PREFERENCES_RETIRED');
+        }
+        return prefs;
+      })
+      .catch((error: Error): never => {
+        if (ReaderTtsPrivacyPreferences.state.store === store) ReaderTtsPrivacyPreferences.state.store = undefined;
+        throw error;
+      });
+    ReaderTtsPrivacyPreferences.state.store = store;
+    return store;
+  }
+
   static attach(context: common.UIAbilityContext): void {
     const generation = ++ReaderTtsPrivacyPreferences.state.generation;
+    ReaderTtsPrivacyPreferences.state.context = context;
     AppStorage.setOrCreate<boolean>(TTS_HIDE_LOCK_SCREEN_TITLE_KEY, false);
     const store = ReaderTtsPrivacyPreferences.state.ioLane.enqueue((): Promise<preferences.Preferences> =>
-      preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME)))
+      ReaderTtsPrivacyPreferences.openStore(context, generation))
       .catch((error: Error): never => {
         if (ReaderTtsPrivacyPreferences.state.store === store) ReaderTtsPrivacyPreferences.state.store = undefined;
         throw error;
@@ -56,6 +78,7 @@ export class ReaderTtsPrivacyPreferences {
 
   static detach(): void {
     ReaderTtsPrivacyPreferences.state.generation += 1;
+    ReaderTtsPrivacyPreferences.state.context = undefined;
     ReaderTtsPrivacyPreferences.state.store = undefined;
   }
 
@@ -63,7 +86,9 @@ export class ReaderTtsPrivacyPreferences {
     return this.write(false, current, true);
   }
 
-  static setHidden(hidden: boolean, current: () => boolean): Promise<void> {
+  static async setHidden(hidden: boolean, current: () => boolean): Promise<void> {
+    if (!current()) return;
+    await ReaderThemeHost.prepareUserChange();
     return this.write(hidden, current, false);
   }
 
@@ -78,7 +103,6 @@ export class ReaderTtsPrivacyPreferences {
 
   private static write(hidden: boolean, current: () => boolean, required: boolean): Promise<void> {
     const generation = ReaderTtsPrivacyPreferences.state.generation;
-    const store = ReaderTtsPrivacyPreferences.state.store;
     const admitted = (): boolean => {
       if (generation === ReaderTtsPrivacyPreferences.state.generation && current()) return true;
       if (required) throw new Error('TTS_PRIVACY_PREFERENCES_RETIRED');
@@ -86,7 +110,12 @@ export class ReaderTtsPrivacyPreferences {
     };
     return ReaderTtsPrivacyPreferences.state.ioLane.enqueue(async (): Promise<void> => {
       if (!admitted()) return;
-      if (store === undefined) throw new Error('TTS_PRIVACY_PREFERENCES_UNAVAILABLE');
+      let store = ReaderTtsPrivacyPreferences.state.store;
+      if (store === undefined) {
+        const context = ReaderTtsPrivacyPreferences.state.context;
+        if (context === undefined) throw new Error('TTS_PRIVACY_PREFERENCES_UNAVAILABLE');
+        store = ReaderTtsPrivacyPreferences.openStore(context, generation);
+      }
       const owner = await store;
       if (!admitted()) return;
       await owner.put(PREFERENCE_KEY, hidden);

@@ -26,6 +26,7 @@ import {
 } from '../../../common/reading/ReaderSettingsState';
 import { prepareReaderFontFamily, readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
+import { ReaderPageChromeSnapshot, setReaderTopInfoSuppressed } from '../presentation/ReaderPageChromeModel';
 import { ReaderAppearanceGateway } from '../application/ReaderAppearanceGateway';
 import {
   copyReaderAppearanceSnapshot,
@@ -783,8 +784,7 @@ export class ReaderViewportAndPrefsController {
       this.ctx.renderState.chrome.sessionControlClosing;
     this.ctx.renderState.chrome.windowControlsPresented = controlsPresented;
     this.syncVolumeKeyPolicy();
-    AppStorage.setOrCreate<boolean>('readerTopInfoSuppressed',
-      this.ctx.route.windowChromeActive() && controlsPresented);
+    setReaderTopInfoSuppressed(this.ctx.route.windowChromeActive() && controlsPresented);
     if (this.ctx.route.windowChromeActive() && this.ctx.route.appForeground()) {
       const stageFlying = this.ctx.controllers.auxiliarySession.sessionLaunchRenderWorkBlocked();
       void this.applyReaderWindowPolicy(this.settingsSnapshot(), controlsPresented || stageFlying)
@@ -890,6 +890,10 @@ export class ReaderViewportAndPrefsController {
       aux.finish();
       playback.autoPageCoordinator.pause('background');
       playback.pauseTtsForBackground();
+      if (this.ctx.controllers.pageChromeAndContinuous.continuousActive()) {
+        this.ctx.controllers.pageChromeAndContinuous.onContinuousScrollStopped();
+      }
+      this.ctx.controllers.chapterSession.handoffPendingProgress();
       this.ctx.shared.brightnessSession.restore();
       this.ctx.controllers.pageTurn.backgroundBookmark();
     }
@@ -1139,6 +1143,7 @@ export class ReaderViewportAndPrefsController {
     this.appearanceSaveUnsubscribe?.();
     this.appearanceSaveUnsubscribe = undefined;
     this.releaseWindowPolicyOwnership();
+    setReaderTopInfoSuppressed(false);
     this.ctx.shared.brightnessSession.cancel();
   }
 }

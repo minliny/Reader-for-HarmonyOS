@@ -163,7 +163,12 @@ function decodeEntrySnapshot(data: JsonObject, sourceId: string, bookId: string,
       throw new Error('invalid entry window resident range');
   }
   const progressRevision = typeof data['progressRevision'] === 'string' ? data['progressRevision'] as string : undefined;
-  let progress: LocalReadingProgressState = { kind: 'missing' };
+  const pendingRestore = data['pendingRestore'];
+  const pendingRestoreUnverified = pendingRestore !== null && typeof pendingRestore === 'object' && !Array.isArray(pendingRestore) &&
+    (pendingRestore as JsonObject)['currentProgressUnverified'] === true;
+  let progress: LocalReadingProgressState = pendingRestoreUnverified
+    ? { kind: 'missing', pendingRestoreUnverified: true }
+    : { kind: 'missing' };
   if (data['progress'] !== null && data['progress'] !== undefined) {
     const raw = object(data['progress']);
     if (raw['sourceId'] !== sourceId || raw['bookId'] !== bookId) throw new Error('reading entry progress identity mismatch');

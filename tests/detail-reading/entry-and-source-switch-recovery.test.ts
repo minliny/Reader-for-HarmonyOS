@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -9,15 +12,7 @@ import {
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
-    '@ohos.file.fs': `
-      export default {
-        async readText() {
-          const err = new Error('ENOENT');
-          err.code = 13900002;
-          throw err;
-        },
-      };
-    `,
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
   },
   suffixes: READING_COMMON_SUFFIXES,
 });
@@ -30,6 +25,7 @@ const { SourceSwitchHost } =
   await import('../../entry/src/main/ets/features/source/application/SourceSwitchHost.ts');
 const { RemoteReadingSourceError } =
   await import('../../entry/src/main/ets/common/reading/RemoteContentAdmission.ts');
+const { ReaderCoreRequestError } = await import('@reader/core-harmony');
 hooks.deregister();
 
 test('ReadingEntryHost runs at most one local rematerialize and one deferred directory projection per open', async () => {
@@ -41,7 +37,7 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
       return '/files/reader-import/books/migr.source';
     },
     getUIAbilityContext() {
-      return { filesDir: '/tmp/entry-host-test' };
+      return { filesDir: join(tmpdir(), 'entry-host-test') };
     },
     readingEntryPreparations() {
       return {
@@ -78,13 +74,33 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
         };
       }
       if (method === 'local_book.toc') {
-        throw new Error('local_book_not_materialized');
+        throw new ReaderCoreRequestError({
+          protocolVersion: 1,
+          requestId: 1,
+          type: 'error',
+          error: {
+            code: 'NOT_FOUND',
+            message: 'local_book_not_materialized',
+            retryable: false,
+            details: { reason: 'local_book_not_materialized' },
+          },
+        });
       }
       if (method === 'import.parse') {
         parseCount += 1;
-        throw new Error('local_book_position_migration_required: existing progress and bookmarks were preserved');
+        throw new ReaderCoreRequestError({
+          protocolVersion: 1,
+          requestId: 2,
+          type: 'error',
+          error: {
+            code: 'INVALID_PARAMS',
+            message: 'local_book_position_migration_required: existing progress and bookmarks were preserved',
+            retryable: false,
+            details: { reason: 'local_book_position_migration_required' },
+          },
+        });
       }
-      if (method === 'bookmark.list' || method === 'bookmark.load' || method === 'bookmarks.list') {
+      if (method === 'bookmark.list') {
         bookmarkQueryCount += 1;
         return { data: { items: [], stale: false } };
       }

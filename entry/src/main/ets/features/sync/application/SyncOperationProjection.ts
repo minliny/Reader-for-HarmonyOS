@@ -22,6 +22,14 @@ export class SyncWriteObservation {
   uploadQualified: boolean = false;
   retentionSkipped: boolean = false;
 }
+export function safeDecodePathname(pathname: string): string | undefined {
+  try {
+    return pathname.split('/').map((segment: string): string => decodeURIComponent(segment)).join('/');
+  } catch (_) {
+    return undefined;
+  }
+}
+
 export interface SyncOperationProjection {
   action: SyncOperationAction;
   writeGeneration: number;

@@ -5,9 +5,10 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolveEtsLoaderRoot } from './lib/tool-environment.mjs';
+import { resolveHarmonyTool } from '../scripts/lib/harmony-toolchain.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const resolveEtsLoaderRoot = (options = {}) => resolveHarmonyTool('etsLoader', { cwd: root, ...options });
 const registryPath = resolve(root, 'tools/message-entrypoints.json');
 const sourceRoot = 'entry/src/main/ets';
 const scopeBoundary = [
@@ -31,17 +32,17 @@ const owners = new Map([
 const idFor = (file, owner, member, family) => `${file}#${owner}.${member}::${family}`;
 const usage = 'node tools/check-message-entrypoints.mjs --inventory | --check [--file entry/src/main/ets/<exact-file>] [--require-retained <scope>]';
 
-function sourceFiles(directory) {
-  return readdirSync(resolve(root, directory), { withFileTypes: true }).flatMap(entry => {
+function sourceFiles(directory, rootDir = root) {
+  return readdirSync(resolve(rootDir, directory), { withFileTypes: true }).flatMap(entry => {
     const name = `${directory}/${entry.name}`;
-    return entry.isDirectory() ? sourceFiles(name) : ['.ets', '.ts'].includes(extname(name)) ? [name] : [];
+    return entry.isDirectory() ? sourceFiles(name, rootDir) : ['.ets', '.ts'].includes(extname(name)) ? [name] : [];
   }).sort();
 }
 
-export function inventoryMessageEntrypoints({ files } = {}) {
+export function inventoryMessageEntrypoints({ files, rootDir = root } = {}) {
   if (files !== undefined && (!Array.isArray(files) || files.length === 0 || new Set(files).size !== files.length)) throw new Error('Selected message files must be a nonempty unique list');
-  const selected = files ?? sourceFiles(sourceRoot);
-  for (const file of selected) if (!file.startsWith(`${sourceRoot}/`) || file.includes('..') || !['.ets', '.ts'].includes(extname(file)) || !existsSync(resolve(root,file))) throw new Error(`Invalid selected message file: ${file}`);
+  const selected = files ?? sourceFiles(sourceRoot, rootDir);
+  for (const file of selected) if (!file.startsWith(`${sourceRoot}/`) || file.includes('..') || !['.ets', '.ts'].includes(extname(file)) || !existsSync(resolve(rootDir, file))) throw new Error(`Invalid selected message file: ${file}`);
   const require = createRequire(import.meta.url), sdk = resolveEtsLoaderRoot();
   const ts = require(`${sdk}/node_modules/typescript`);
   const baseOptions = require(`${sdk}/lib/ets_checker.js`).compilerOptions;
@@ -54,7 +55,7 @@ export function inventoryMessageEntrypoints({ files } = {}) {
   };
   const entries = new Map(), declarations = [], parseErrors = [];
   for (const file of selected) {
-    const text = readFileSync(resolve(root, file), 'utf8');
+    const text = readFileSync(resolve(rootDir, file), 'utf8');
     const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true,
       extname(file) === '.ets' ? ts.ScriptKind.ETS : ts.ScriptKind.TS, compilerOptions);
     for (const diagnostic of tree.parseDiagnostics ?? []) {
@@ -250,7 +251,15 @@ export function inventoryMessageEntrypoints({ files } = {}) {
     function ownedAlertCallback(node) {
       for (let item = node; item && item !== tree; item = item.parent) {
         const parent = item.parent;
-        if (parent?.arguments?.[0] === item && resolveValue(parent.expression).has('api:shared.alert-owner')) return true;
+        if (
+          parent &&
+          ts.isCallExpression(parent) &&
+          parent.arguments?.[0] === item &&
+          (ts.isArrowFunction(item) || ts.isFunctionExpression(item)) &&
+          resolveValue(parent.expression).has('api:shared.alert-owner')
+        ) {
+          return true;
+        }
       }
       return false;
     }

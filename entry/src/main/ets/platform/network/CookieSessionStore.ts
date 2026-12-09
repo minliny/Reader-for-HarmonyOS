@@ -120,6 +120,8 @@ export class CookieSessionStore {
   private persistedChunkCount: number = 0;
   private persistedGeneration: string | undefined = undefined;
   private generationSequence: number = 0;
+  private persistentMutationVersion: number = 0;
+  private committedMutationVersion: number = 0;
   private readonly sessionGenerations: Map<string, number> = new Map();
 
   static configurePublicFixture(fixture?: ReaderPublicFixtureScope): void {
@@ -143,7 +145,7 @@ export class CookieSessionStore {
     const normalizedSessionId = this.requireSessionId(sessionId);
     const parsed = this.parseHttpUrl(requestUrl);
     const now = Date.now();
-    if (this.removeExpired(now)) void this.schedulePersist();
+    void this.notePersistentMutation(this.removeExpired(now));
     const matched = (this.cookiesBySession.get(normalizedSessionId) ?? []).filter((cookie: StoredCookie): boolean => {
       return this.cookieMatchesUrl(cookie, parsed, now);
     });
@@ -186,11 +188,9 @@ export class CookieSessionStore {
         observed.push(this.toWireCookie(parsed));
       }
     }
-    if (persistentChanged) {
-      // Serialize generation commits behind the response; secure storage can
-      // recover either complete generation after an interrupted write.
-      void this.schedulePersist();
-    }
+    // Serialize generation commits behind the response; secure storage can
+    // recover either complete generation after an interrupted write.
+    void this.notePersistentMutation(persistentChanged);
     return observed;
   }
 
@@ -245,21 +245,29 @@ export class CookieSessionStore {
       throw new Error('cookie.set requires url or cookie.domain');
     }
     const domain = rawDomain === null ? parsedUrl!.hostname.toLowerCase() : this.normalizeDomain(rawDomain);
-    if (parsedUrl !== null && !isExactCookieDomainScope(parsedUrl.hostname, domain)) {
-      throw new Error('cookie.set domain must exactly match url host');
-    }
     const rawPath = typeof record['path'] === 'string' ? record['path'] : null;
     const path = rawPath === null ? this.defaultPath(parsedUrl?.pathname ?? '/') : this.normalizePath(rawPath);
     const expiresAtMs = this.parseWireExpiry(record['expiresAt']);
+    const isRemoval = expiresAtMs !== null && expiresAtMs <= Date.now();
+    if (parsedUrl !== null && !(isRemoval ? this.domainMatches(parsedUrl.hostname, domain) : isExactCookieDomainScope(parsedUrl.hostname, domain))) {
+      throw new Error('cookie.set domain must exactly match url host');
+    }
+    if (record['httpOnly'] === true) {
+      throw new Error('cookie.set cannot create HttpOnly credentials from script');
+    }
+    if (isRemoval) {
+      const requestHost = parsedUrl === null ? null : parsedUrl.hostname.toLowerCase();
+      const isHttps = parsedUrl !== null && parsedUrl.protocol.toLowerCase() === 'https:';
+      const removedPersistent = this.removeCapabilityCookies(sessionId, name, domain, path, requestHost, isHttps);
+      await this.notePersistentMutation(removedPersistent, true);
+      return { stored: true };
+    }
     const secure = record['secure'] === true;
     if (secure && (parsedUrl === null || parsedUrl.protocol.toLowerCase() !== 'https:')) {
       throw new Error('cookie.set rejects Secure cookies from non-HTTPS URLs');
     }
     const sameSite = this.normalizeSameSite(record['sameSite']);
     const hostOnly = true;
-    if (record['httpOnly'] === true) {
-      throw new Error('cookie.set cannot create HttpOnly credentials from script');
-    }
     if (sameSite === 'None' && !secure) {
       throw new Error('cookie.set rejects SameSite=None without Secure');
     }
@@ -283,9 +291,7 @@ export class CookieSessionStore {
       createdAt: this.nextCreationSequence(),
     };
     const persistentChanged = this.upsert(cookie);
-    if (persistentChanged) {
-      await this.schedulePersist(true);
-    }
+    await this.notePersistentMutation(persistentChanged, true);
     return { stored: true };
   }
 
@@ -307,7 +313,7 @@ export class CookieSessionStore {
       }
     }
     // Clearing credentials has durable semantics even after an earlier load/write failure.
-    await this.schedulePersist(true);
+    await this.notePersistentMutation(true, true);
   }
 
   /** Seed ArkWeb's incognito jar without exposing cookies to ArkUI. */
@@ -412,9 +418,7 @@ export class CookieSessionStore {
         // row must not discard the other valid credentials from this job.
       }
     }
-    if (persistentChanged) {
-      await this.schedulePersist(true);
-    }
+    await this.notePersistentMutation(persistentChanged, true);
   }
 
   /**
@@ -478,6 +482,16 @@ export class CookieSessionStore {
     this.persistedGeneration = chunkHeader?.generation;
   }
 
+  private notePersistentMutation(changed: boolean, required: boolean = false): Promise<void> {
+    if (changed) {
+      this.persistentMutationVersion += 1;
+    }
+    if (!changed && this.committedMutationVersion >= this.persistentMutationVersion) {
+      return Promise.resolve();
+    }
+    return this.schedulePersist(required);
+  }
+
   private schedulePersist(required: boolean = false): Promise<void> {
     if (required) {
       if (this.persistDebounceTimer >= 0) {
@@ -495,7 +509,16 @@ export class CookieSessionStore {
     return Promise.resolve();
   }
 
+  async flushPendingPersist(): Promise<void> {
+    if (this.persistDebounceTimer >= 0) {
+      await this.schedulePersist(true);
+      return;
+    }
+    await this.writes.drain();
+  }
+
   private async persist(): Promise<void> {
+    const targetMutationVersion = this.persistentMutationVersion;
     const now = Date.now();
     const persistent = this.cookies.filter((cookie: StoredCookie): boolean => {
       return cookie.expiresAtMs !== null && cookie.expiresAtMs > now;
@@ -518,6 +541,7 @@ export class CookieSessionStore {
     // One Asset overwrite commits the generation, including a durable empty
     // jar. Older binaries reject format 2 instead of loading old chunk aliases.
     await this.writeRecord(ASSET_ALIAS, this.utf8(JSON.stringify(next)));
+    this.committedMutationVersion = Math.max(this.committedMutationVersion, targetMutationVersion);
     this.persistedChunkCount = chunks.length;
     this.persistedGeneration = generation;
     try { await this.recoverPendingWrite(); } catch (_) {
@@ -829,6 +853,31 @@ export class CookieSessionStore {
     this.removeCookieFromSessionBucket(removed);
   }
 
+  private removeCapabilityCookies(sessionId: string, name: string, domain: string, path: string,
+    requestHost: string | null, isHttps: boolean): boolean {
+    let persistentChanged = false;
+    for (;;) {
+      const bucket = this.cookiesBySession.get(sessionId);
+      const existing = bucket?.find((candidate: StoredCookie): boolean => {
+        return !candidate.httpOnly && candidate.name === name && candidate.domain === domain && candidate.path === path &&
+          (!candidate.secure || isHttps) && (!candidate.hostOnly || requestHost === null || candidate.domain === requestHost);
+      });
+      if (existing === undefined) {
+        return persistentChanged;
+      }
+      if (existing.expiresAtMs !== null) {
+        persistentChanged = true;
+      }
+      const globalIndex = this.cookies.indexOf(existing);
+      if (globalIndex >= 0) {
+        this.removeCookieAt(globalIndex);
+      } else {
+        this.totalCookieBytes = Math.max(0, this.totalCookieBytes - this.cookieBytes(existing));
+        this.removeCookieFromSessionBucket(existing);
+      }
+    }
+  }
+
   /** Returns true when persisted state changed. */
   private upsert(cookie: StoredCookie): boolean {
     this.assertCookieShape(cookie);
@@ -939,7 +988,7 @@ export class CookieSessionStore {
   }
 
   private async removeExpiredAndPersist(now: number): Promise<void> {
-    if (this.removeExpired(now)) await this.schedulePersist();
+    await this.notePersistentMutation(this.removeExpired(now));
   }
 
   private removeExpired(now: number): boolean {
