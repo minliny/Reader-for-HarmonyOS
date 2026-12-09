@@ -578,7 +578,7 @@ export struct ArkWebExecutionHost {
                   .fontSize(14)
                   .fontColor(this.color('TOK_INK'))
                   .placeholderColor(this.color('app.sourceUi.muted'))
-                  .backgroundColor(this.color('TOK_BG_ELEVATED'))
+                  .backgroundColor(this.color('TOK_SURFACE_FIELD'))
                   .borderRadius(8)
                   .border({ width: 1, color: this.color('TOK_LINE') })
                   .enabled(!this.clearing)
