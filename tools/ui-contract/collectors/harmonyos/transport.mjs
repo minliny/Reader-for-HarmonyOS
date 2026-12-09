@@ -4,14 +4,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EvidenceError, requireEvidence } from '../../../lib/native-ui-evidence.mjs';
+import { hdcDirectEnvironment } from '../../../reader-hdc-foreground.mjs';
 
 const probe = fileURLToPath(new URL('../../../reader-control-device-probe.mjs', import.meta.url));
 
 /** One owned probe and exactly one in-flight, bounded request. */
 export function openProbe({hdc, server, target, outputDir}) {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/^(http|https|all|socks|no)_proxy$/i.test(key)));
-  Object.assign(env, {NO_PROXY: '*', no_proxy: '*'});
+  const env = hdcDirectEnvironment(process.env);
   const args = [probe,'--hdc',hdc,'--server',server,'--target',target,'--output-dir',outputDir];
   const child = spawn(process.execPath,args,{stdio:['pipe','pipe','pipe'],env});
   const reader = createInterface({ input: child.stdout, crlfDelay: Infinity });

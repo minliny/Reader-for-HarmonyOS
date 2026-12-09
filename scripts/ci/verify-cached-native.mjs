@@ -1,9 +1,16 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { lstatSync, readdirSync } from 'node:fs';
+import { join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import {
+  assertRegularFile,
+  parseBuildEvidence,
+  parsePackageManifest,
+  readRegularFile,
+  regularFileRecord,
+  walkRegularFiles,
+} from '../lib/native-package-manifest.mjs';
 
 const REQUIRED_FILES = [
   'core-build-identity.json',
@@ -13,80 +20,8 @@ const REQUIRED_FILES = [
 ];
 const ALLOWED_TOP_LEVEL = new Set([...REQUIRED_FILES, 'package']);
 
-function sha256(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
-function assertRegularFile(path, label) {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (!stat) throw new Error(`Cached Core Native ${label} is missing: ${path}`);
-  if (!stat.isFile() || stat.isSymbolicLink()) {
-    throw new Error(`Cached Core Native ${label} must be a regular file: ${path}`);
-  }
-  return stat;
-}
-
-function readRegular(path, label, encoding) {
-  assertRegularFile(path, label);
-  return readFileSync(path, encoding);
-}
-
 function fileRecord(path, label) {
-  const bytes = readRegular(path, label);
-  return { bytes: bytes.length, sha256: sha256(bytes) };
-}
-
-function walkRegularFiles(rootDir) {
-  const rootStat = lstatSync(rootDir, { throwIfNoEntry: false });
-  if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink()) {
-    throw new Error(`Cached Core Native directory must be a real directory: ${rootDir}`);
-  }
-  const files = [];
-  const visit = (directory) => {
-    for (const name of readdirSync(directory).sort()) {
-      const entry = join(directory, name);
-      const stat = lstatSync(entry);
-      if (stat.isSymbolicLink()) {
-        throw new Error(`Cached Core Native directory must not contain symbolic links: ${entry}`);
-      }
-      if (stat.isDirectory()) {
-        visit(entry);
-      } else if (stat.isFile()) {
-        files.push(entry);
-      } else {
-        throw new Error(`Cached Core Native directory must contain only regular files and directories: ${entry}`);
-      }
-    }
-  };
-  visit(rootDir);
-  return files;
-}
-
-function parsePackageManifest(path) {
-  const content = readRegular(path, 'package manifest', 'utf8').trim();
-  if (!content) throw new Error('Cached Core Native package manifest is empty');
-  const entries = content.split('\n').map((line) => {
-    const match = line.match(/^([0-9a-f]{64})  ([0-9]+)  (.+)$/);
-    if (!match) throw new Error(`Invalid cached Core Native package manifest line: ${line}`);
-    const entryPath = match[3];
-    if (!entryPath || isAbsolute(entryPath) || entryPath.split('/').includes('..') || entryPath.startsWith('/')) {
-      throw new Error(`Unsafe package manifest path: ${entryPath}`);
-    }
-    return { sha256: match[1], bytes: Number.parseInt(match[2], 10), path: entryPath };
-  });
-  return entries;
-}
-
-function parseBuildEvidence(path) {
-  const content = readRegular(path, 'build evidence', 'utf8').trim();
-  if (!content) throw new Error('Cached Core Native build evidence is empty');
-  const values = Object.create(null);
-  for (const line of content.split('\n')) {
-    const separator = line.indexOf('=');
-    if (separator <= 0) throw new Error(`Invalid cached Core Native build evidence line: ${line}`);
-    values[line.slice(0, separator)] = line.slice(separator + 1);
-  }
-  return values;
+  return regularFileRecord(path, label, `Cached Core Native ${label}`);
 }
 
 export async function verifyCachedNativePackage({ cacheDir, lockPath, abi, rustTarget, coreRepo }) {
@@ -96,14 +31,14 @@ export async function verifyCachedNativePackage({ cacheDir, lockPath, abi, rustT
   if (!rustTarget) throw new Error('Provide rustTarget');
 
   const resolvedCache = resolve(cacheDir);
-  walkRegularFiles(resolvedCache);
+  walkRegularFiles(resolvedCache, 'Cached Core Native directory');
 
   const topEntries = readdirSync(resolvedCache).sort();
   for (const required of REQUIRED_FILES) {
     if (!topEntries.includes(required)) {
       throw new Error(`Cached Core Native directory is missing required file: ${required}`);
     }
-    assertRegularFile(join(resolvedCache, required), required);
+    assertRegularFile(join(resolvedCache, required), `Cached Core Native ${required}`);
   }
   if (!topEntries.includes('package')) {
     throw new Error('Cached Core Native directory is missing package directory');
@@ -118,14 +53,14 @@ export async function verifyCachedNativePackage({ cacheDir, lockPath, abi, rustT
     }
   }
 
-  const dependency = JSON.parse(readRegular(resolve(lockPath), 'core-dependency lock', 'utf8'));
+  const dependency = JSON.parse(readRegularFile(resolve(lockPath), 'utf8', 'Cached Core Native core-dependency lock'));
   const identityPath = join(resolvedCache, 'core-build-identity.json');
   const snapshotPath = join(resolvedCache, 'core-input-snapshot.json');
   const manifestPath = join(resolvedCache, 'harmony-package-manifest.sha256');
   const evidencePath = join(resolvedCache, 'harmony-napi-build-evidence.txt');
   const packageRoot = join(resolvedCache, 'package');
 
-  const identity = JSON.parse(readRegular(identityPath, 'core-build-identity.json', 'utf8'));
+  const identity = JSON.parse(readRegularFile(identityPath, 'utf8', 'Cached Core Native core-build-identity.json'));
   if (identity?.schemaVersion !== 1 || identity.gitDirty !== false || identity.rustProfile !== 'release') {
     throw new Error('Cached Core build identity has invalid schema, dirty state, or non-release profile');
   }
@@ -133,7 +68,7 @@ export async function verifyCachedNativePackage({ cacheDir, lockPath, abi, rustT
     throw new Error(`Cached Core build identity commit ${identity.gitCommit} does not match locked ${dependency.coreCommit}`);
   }
 
-  const snapshot = JSON.parse(readRegular(snapshotPath, 'core-input-snapshot.json', 'utf8'));
+  const snapshot = JSON.parse(readRegularFile(snapshotPath, 'utf8', 'Cached Core Native core-input-snapshot.json'));
   if (snapshot?.schemaVersion !== 1 || !Array.isArray(snapshot.files)) {
     throw new Error('Cached Core input snapshot has invalid schema');
   }
@@ -147,8 +82,12 @@ export async function verifyCachedNativePackage({ cacheDir, lockPath, abi, rustT
     snapshotModule.verifyCoreBuildSnapshot(resolve(coreRepo), snapshot);
   }
 
-  const manifestEntries = parsePackageManifest(manifestPath);
-  const actualPackageFiles = walkRegularFiles(packageRoot).map((file) => relative(packageRoot, file).split(sep).join('/'));
+  const { entries: manifestEntries } = parsePackageManifest(manifestPath, {
+    label: 'Cached Core Native package manifest',
+    validatePaths: true,
+  });
+  const actualPackageFiles = walkRegularFiles(packageRoot, 'Cached Core Native directory')
+    .map((file) => relative(packageRoot, file).split(sep).join('/'));
   const expectedSet = new Set(manifestEntries.map((entry) => entry.path));
   if (expectedSet.size !== manifestEntries.length) {
     throw new Error('Cached Core Native package manifest contains duplicate paths');
@@ -163,7 +102,7 @@ export async function verifyCachedNativePackage({ cacheDir, lockPath, abi, rustT
     }
   }
 
-  const evidence = parseBuildEvidence(evidencePath);
+  const evidence = parseBuildEvidence(evidencePath, 'Cached Core Native build evidence');
   if (evidence.ohos_arch !== abi) {
     throw new Error(`Cached Core Native arch ${evidence.ohos_arch} does not match ${abi}`);
   }

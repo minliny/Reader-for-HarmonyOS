@@ -108,40 +108,63 @@ function timestamp(text, utc) {
   if (!Number.isFinite(date.getTime()) || fields.join(',') !== text.slice(0, 19).match(/\d+/g).map(Number).join(',')) throw new Error('VM startup timestamp is invalid');
   return date.getTime();
 }
-function vmBootSample(query, now, monotonicNow) {
-  // OpenHarmony Toybox uptime.c uses sysinfo(); init's GetUptimeInMicroSeconds
-  // writes CLOCK_MONOTONIC milestones. No procfs permission change is needed.
+function bootSample(query, now, monotonicNow, {
+  label,
+  dateCommand,
+  parseEpoch,
+  parseBootTimestamp,
+  formatMilestone,
+  validateGuestWindow,
+}) {
+  // Toybox uptime uses sysinfo(); init exposes CLOCK_MONOTONIC boot milestones.
+  // Batch all nine ordered readings into one remote shell call inside the 10s budget.
   const hostStart = now(), monotonicStart = monotonicNow();
-  // One remote shell preserves the same nine ordered readings without paying
-  // a separate HDC transport/process startup for every field. The complete
-  // round trip remains inside the original ten-second sampling budget.
-  const command = ['set -e', 'date -u +%s', 'TZ=UTC uptime -s',
-    ...BOOT_MILESTONES.map(name => `param get ohos.boot.time.${name}`), 'date -u +%s'].join('\n');
+  const command = ['set -e', dateCommand, 'TZ=UTC uptime -s',
+    ...BOOT_MILESTONES.map(name => `param get ohos.boot.time.${name}`), dateCommand].join('\n');
   const response = String(query(command)).replace(/\r\n/g, '\n').replace(/\n$/, '');
   const hostEnd = now(), monotonicEnd = monotonicNow();
   const rows = response.split('\n');
-  if (rows.length !== BOOT_MILESTONES.length + 3) throw new Error('VM boot sample must contain exactly nine rows');
-  const epoch = value => {
-    const text = value.trim();
-    if (!/^\d{10,}$/.test(text) || !Number.isSafeInteger(Number(text))) throw new Error('VM guest clock is unavailable');
-    return Number(text) * 1000;
-  };
-  const guestStart = epoch(rows[0]), bootStart = timestamp(rows[1].trim(), true);
+  if (rows.length !== BOOT_MILESTONES.length + 3) throw new Error(`${label} boot sample must contain exactly nine rows`);
+  const guestStart = parseEpoch(rows[0]), bootStart = parseBootTimestamp(rows[1].trim());
   const milestones = rows.slice(2, -1).map(value => {
     const text = value.trim();
-    if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)) || Number(text) <= 0) throw new Error('VM boot milestone identity is unavailable');
-    return Number(text);
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)) || Number(text) <= 0) {
+      throw new Error(`${label} boot milestone identity is unavailable`);
+    }
+    return formatMilestone(text);
   });
-  const guestEnd = epoch(rows.at(-1));
-  if (monotonicEnd < monotonicStart || monotonicEnd - monotonicStart > 10_000) throw new Error('VM boot sampling observation budget is invalid');
-  // Guest and host wall clocks may have a fixed offset. Check elapsed time
-  // within each clock domain; the two samples below still reject guest jumps,
-  // frozen time, changed boot/milestones and SceneBoard replacement.
-  if (guestEnd < guestStart || guestEnd - guestStart > monotonicEnd - monotonicStart + 1000 ||
-    Math.abs((hostEnd - hostStart) - (monotonicEnd - monotonicStart)) > 1000) throw new Error('VM guest/host clock or observation is inconsistent');
-  if (bootStart > guestStart + 1000 || milestones.some(value => value > milestones.at(-1)) ||
-    milestones.at(-1) / 1000 > guestEnd - bootStart + 1000) throw new Error('VM boot milestone timing is inconsistent');
+  const guestEnd = parseEpoch(rows.at(-1));
+  if (monotonicEnd < monotonicStart || monotonicEnd - monotonicStart > 10_000) {
+    throw new Error(`${label} boot sampling observation budget is invalid`);
+  }
+  validateGuestWindow({ guestStart, guestEnd, hostStart, hostEnd, monotonicStart, monotonicEnd });
+  if (bootStart > guestStart + 1000 ||
+    milestones.some(value => Number(value) > Number(milestones.at(-1))) ||
+    Number(milestones.at(-1)) / 1000 > guestEnd - bootStart + 1000) {
+    throw new Error(`${label} boot milestone timing is inconsistent`);
+  }
   return { bootStart, milestones, guestStart, guestEnd, hostStart, hostEnd, monotonicStart, monotonicEnd };
+}
+
+function vmBootSample(query, now, monotonicNow) {
+  return bootSample(query, now, monotonicNow, {
+    label: 'VM',
+    dateCommand: 'date -u +%s',
+    parseEpoch: value => {
+      const text = value.trim();
+      if (!/^\d{10,}$/.test(text) || !Number.isSafeInteger(Number(text))) throw new Error('VM guest clock is unavailable');
+      return Number(text) * 1000;
+    },
+    parseBootTimestamp: text => timestamp(text, true),
+    formatMilestone: text => Number(text),
+    // Guest and host wall clocks may have a fixed offset. Check elapsed time within each clock domain.
+    validateGuestWindow: ({ guestStart, guestEnd, hostStart, hostEnd, monotonicStart, monotonicEnd }) => {
+      if (guestEnd < guestStart || guestEnd - guestStart > monotonicEnd - monotonicStart + 1000 ||
+        Math.abs((hostEnd - hostStart) - (monotonicEnd - monotonicStart)) > 1000) {
+        throw new Error('VM guest/host clock or observation is inconsistent');
+      }
+    },
+  });
 }
 function vmInstance(bytes, sample, { vmLog, targetEndpoint }) {
   const lines = bytes.toString('utf8').split(/\r?\n/);
@@ -203,42 +226,35 @@ function vmInstance(bytes, sample, { vmLog, targetEndpoint }) {
 }
 
 function physicalBootSample(query, now, monotonicNow) {
-  // Toybox uptime uses sysinfo(); init exposes CLOCK_MONOTONIC boot milestones.
-  // User-build phones can deny procfs without denying these read-only APIs.
-  const hostStart = now(), monotonicStart = monotonicNow();
-  // Batch all nine ordered readings into one remote shell call to avoid 9x
-  // wireless HDC subprocess latency inside the ten-second sampling budget.
-  const command = ['set -e', 'date -u +%s.%N', 'TZ=UTC uptime -s',
-    ...BOOT_MILESTONES.map(name => `param get ohos.boot.time.${name}`), 'date -u +%s.%N'].join('\n');
-  const response = String(query(command)).replace(/\r\n/g, '\n').replace(/\n$/, '');
-  const hostEnd = now(), monotonicEnd = monotonicNow();
-  const rows = response.split('\n');
-  if (rows.length !== BOOT_MILESTONES.length + 3) throw new Error('Physical boot sample must contain exactly nine rows');
-  const epoch = value => {
-    // Whole-second truncation can add almost a second to the apparent skew.
-    const text = String(value).trim();
-    const match = /^(\d{10,})(?:\.(\d{3,9})|\.%N)?$/.exec(text);
-    if (!match) throw new Error('Physical guest clock is unavailable');
-    const milliseconds = Number(match[1]) * 1000 + Number(match[2]?.slice(0, 3) ?? '0');
-    if (!Number.isSafeInteger(milliseconds)) throw new Error('Physical guest clock is unavailable');
-    return milliseconds;
-  };
-  const guestStart = epoch(rows[0]), startText = rows[1].trim();
-  const bootStart = Date.parse(startText.replace(' ', 'T') + 'Z');
-  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(startText) || !Number.isFinite(bootStart) ||
-    new Date(bootStart).toISOString().slice(0, 19).replace('T', ' ') !== startText) throw new Error('Physical boot timestamp is invalid');
-  const milestones = rows.slice(2, -1).map(value => {
-    const text = value.trim();
-    if (!/^\d+$/.test(text) || !Number.isSafeInteger(Number(text)) || Number(text) <= 0) throw new Error('Physical boot milestone identity is unavailable');
-    return text;
+  return bootSample(query, now, monotonicNow, {
+    label: 'Physical',
+    dateCommand: 'date -u +%s.%N',
+    parseEpoch: value => {
+      // Whole-second truncation can add almost a second to the apparent skew.
+      const text = String(value).trim();
+      const match = /^(\d{10,})(?:\.(\d{3,9})|\.%N)?$/.exec(text);
+      if (!match) throw new Error('Physical guest clock is unavailable');
+      const milliseconds = Number(match[1]) * 1000 + Number(match[2]?.slice(0, 3) ?? '0');
+      if (!Number.isSafeInteger(milliseconds)) throw new Error('Physical guest clock is unavailable');
+      return milliseconds;
+    },
+    parseBootTimestamp: startText => {
+      const bootStart = Date.parse(startText.replace(' ', 'T') + 'Z');
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(startText) || !Number.isFinite(bootStart) ||
+        new Date(bootStart).toISOString().slice(0, 19).replace('T', ' ') !== startText) {
+        throw new Error('Physical boot timestamp is invalid');
+      }
+      return bootStart;
+    },
+    formatMilestone: text => text,
+    validateGuestWindow: ({ guestStart, guestEnd, hostStart, hostEnd, monotonicStart, monotonicEnd }) => {
+      if (guestEnd < guestStart || guestStart < hostStart - 1000 || guestStart > hostEnd + 1000 ||
+        guestEnd < hostStart - 1000 || guestEnd > hostEnd + 1000 ||
+        Math.abs(hostEnd - hostStart - (monotonicEnd - monotonicStart)) > 1000) {
+        throw new Error('Physical guest/host clock or observation is inconsistent');
+      }
+    },
   });
-  const guestEnd = epoch(rows.at(-1));
-  if (monotonicEnd < monotonicStart || monotonicEnd - monotonicStart > 10_000 || guestEnd < guestStart ||
-    guestStart < hostStart - 1000 || guestStart > hostEnd + 1000 || guestEnd < hostStart - 1000 || guestEnd > hostEnd + 1000 ||
-    Math.abs(hostEnd - hostStart - (monotonicEnd - monotonicStart)) > 1000) throw new Error('Physical guest/host clock or observation is inconsistent');
-  if (bootStart > guestStart + 1000 || milestones.some(value => Number(value) > Number(milestones.at(-1))) ||
-    milestones.at(-1) / 1000 > guestEnd - bootStart + 1000) throw new Error('Physical boot milestone timing is inconsistent');
-  return { bootStart, milestones, guestStart, guestEnd, hostStart, hostEnd, monotonicStart, monotonicEnd };
 }
 
 function physicalBootStartContinuous(prior, next) {

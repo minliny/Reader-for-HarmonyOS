@@ -9,6 +9,7 @@ import { latestHapInstallReceipt, latestPublishedSignedHap } from './hap-pipelin
 import { nativeInputPaths } from './hap-pipeline/native-inputs.mjs';
 import { sha256Bytes } from './hap-pipeline/workspace-fingerprint.mjs';
 import { parseConnectedTargets } from './hap-pipeline/deploy-and-verify.mjs';
+import { parsePackageManifest } from './lib/native-package-manifest.mjs';
 import { portableSpawnSync, resolveHarmonyTool } from './lib/harmony-toolchain.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -283,15 +284,6 @@ function resolvePhysicalTarget(explicit, hostEnv, serverKey, dryRun) {
   fail('no connected physical target found; connect a device via USB/HDC or pass --physical-target <serial>');
 }
 
-function parseManifestHashes(manifestText) {
-  const map = new Map();
-  for (const line of manifestText.split(/\r?\n/)) {
-    const match = /^([a-f0-9]{64})\s+\d+\s+(.+)$/.exec(line.trim());
-    if (match) map.set(match[2].replaceAll('\\', '/'), match[1]);
-  }
-  return map;
-}
-
 function vendorMatchesNativePackage(abi, coreProfile, hostEnv) {
   try {
     const inputs = nativeInputPaths(CORE_ROOT, {
@@ -306,7 +298,7 @@ function vendorMatchesNativePackage(abi, coreProfile, hostEnv) {
         !existsSync(hostContractPath) || !existsSync(hostPkgPath)) {
       return false;
     }
-    const hashes = parseManifestHashes(readFileSync(inputs.packageManifest, 'utf8'));
+    const { map: hashes } = parsePackageManifest(inputs.packageManifest);
     const expectedSo = hashes.get(`libs/${abi}/libreader_core_napi.so`) ?? hashes.get(`package/libs/${abi}/libreader_core_napi.so`);
     const expectedContract = hashes.get('storage-contract.v1.json') ?? hashes.get('package/storage-contract.v1.json');
     if (!expectedSo || !expectedContract) return false;
