@@ -61,6 +61,7 @@ type ReaderTtsStartInput = {
 type ReaderTtsProgressCommit = {
   chapter: ReaderTtsChapterRef;
   charEnd: number;
+  sessionGeneration?: number;
 };
 
 type ReaderTtsChapterAdvanceInput = {
@@ -915,7 +916,11 @@ export class ReaderTtsSessionCoordinator {
       if (!this.current(session) || result.callbackDisposition !== 'applied') return;
       this.updateQueue(session, result.snapshot);
       if (event.type === 'complete') {
-        const progress: ReaderTtsProgressCommit = { chapter: chapter, charEnd: request.slice.charEnd };
+        const progress: ReaderTtsProgressCommit = {
+          chapter: chapter,
+          charEnd: request.slice.charEnd,
+          sessionGeneration: this.state.sessionGeneration,
+        };
         this.latestProgress = progress;
         this.voidLogged(this.progressLane.enqueue((): Promise<void> => this.progressCommit(progress)), 'progress.commit');
       }

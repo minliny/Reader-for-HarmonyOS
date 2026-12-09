@@ -152,7 +152,9 @@ export class LocalBookImportGateway {
       // Lost admission or add replies leave the source bytes and journal owned by Core recovery.
       let recoveryPending = ((persistenceStarted && rollbackToken === undefined) || shelfAddStarted) &&
         !this.isDeterministicCoreRejection(error);
-      if (!recoveryPending) {
+      if (recoveryPending && assetCommit === undefined) {
+        this.runtimeOwner.releaseActiveLocalBookStage?.(selection.input);
+      } else if (!recoveryPending) {
         try {
           if (rollbackToken !== undefined) await this.runtimeOwner.request('import.rollback', { rollbackToken });
           if (assetCommit === undefined) await this.runtimeOwner.discardLocalBookInput(selection.input);
@@ -160,6 +162,9 @@ export class LocalBookImportGateway {
         } catch (rollbackError) {
           hilog.warn(DOMAIN, 'Reader', 'Local import rollback failed: %{private}s', errorMessageOf(rollbackError));
           recoveryPending = true;
+          if (assetCommit === undefined) {
+            this.runtimeOwner.releaseActiveLocalBookStage?.(selection.input);
+          }
         }
       }
       hilog.error(DOMAIN, 'Reader', 'Local import failed: %{private}s', localImportFailure(message).code);
@@ -192,7 +197,7 @@ export class LocalBookImportGateway {
     for (const target of byId.values()) {
       if (current !== undefined && !current()) return { confirmation: 'unknown', unresolvedTargets: Array.from(byId.values()) };
       const status = await this.inspectLocalBookReadability(target.bookId);
-      if (status === 'io_error' || status === 'unreadable') {
+      if (status === 'io_error' || (status === 'unreadable' && !target.existedBeforeImport)) {
         unresolved.push(target);
         continue;
       }
@@ -229,7 +234,9 @@ export class LocalBookImportGateway {
     }
     if (existing === undefined) return 'absent';
     if (existing.localOriginalMissing === true) return 'unreadable';
-    return (await this.hasReadableToc(bookId)) === 'readable' ? 'readable' : 'unreadable';
+    const toc = await this.hasReadableToc(bookId);
+    if (toc === 'error') return 'io_error';
+    return toc === 'readable' ? 'readable' : 'unreadable';
   }
 
   private async readableOriginal(bookId: string): Promise<boolean> {

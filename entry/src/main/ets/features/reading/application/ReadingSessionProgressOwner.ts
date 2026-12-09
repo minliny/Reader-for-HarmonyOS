@@ -73,6 +73,7 @@ export class ReadingSessionProgressOwner {
   private runtime: ReadingGatewayRuntime;
   private sourceId: string;
   private bookId: string;
+  private resetEpoch: number = 0;
   private serialize: (operation: () => Promise<void>) => Promise<void>;
   private sequence: number = 0;
   private active: PresentedProgressIntent | undefined = undefined;
@@ -90,16 +91,27 @@ export class ReadingSessionProgressOwner {
     serialize: (operation: () => Promise<void>) => Promise<void>) {
     this.runtime = runtime; this.sourceId = sourceId; this.bookId = bookId; this.serialize = serialize;
     registerLibraryActivationCacheReset((): void => {
+      const pending: PresentedProgressIntent[] = [];
+      if (this.active !== undefined) pending.push(this.active);
+      if (this.tail !== undefined) pending.push(this.tail);
+      if (this.latest !== undefined && this.latest !== this.active && this.latest !== this.tail) {
+        pending.push(this.latest);
+      }
       this.active = undefined;
       this.tail = undefined;
       this.latest = undefined;
       this.restoration = undefined;
+      this.drainRequested = false;
+      this.resetEpoch += 1;
       this.backgroundAttempts = 0;
       if (this.backgroundTimer >= 0) {
         clearTimeout(this.backgroundTimer);
         this.backgroundTimer = -1;
       }
-    });
+      for (const intent of pending) {
+        intent.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
+      }
+    }, this.runtime);
   }
 
   /** Called by the finite gateway adapter; cold records never retain a UI. */
@@ -284,20 +296,23 @@ export class ReadingSessionProgressOwner {
   }
 
   private async drain(): Promise<LocalReadingProgress | undefined> {
+    const resetEpoch = this.resetEpoch;
     const prerequisiteActive = this.active, prerequisiteTail = this.tail;
     try {
       await this.restorePendingState();
+      if (this.resetEpoch !== resetEpoch) return undefined;
       await this.checkpoint();
+      if (this.resetEpoch !== resetEpoch) return undefined;
     } catch (error) {
       // Reject only the callers which actually owned the failed local IO.
       // A new sample arriving after their rejection must not inherit an old
       // error or be mistaken for an unlimited implicit retry request.
       prerequisiteActive?.reject(error as Error); prerequisiteTail?.reject(error as Error);
-      if (this.tail === prerequisiteTail) this.drainRequested = false;
+      if (this.resetEpoch === resetEpoch && this.tail === prerequisiteTail) this.drainRequested = false;
       throw error;
     }
     let confirmed: LocalReadingProgress | undefined = undefined;
-    while (this.active !== undefined || this.tail !== undefined) {
+    while (this.resetEpoch === resetEpoch && (this.active !== undefined || this.tail !== undefined)) {
       if (this.active === undefined) {
         this.active = this.tail;
         this.tail = undefined;
@@ -351,6 +366,7 @@ export class ReadingSessionProgressOwner {
         this.active = undefined;
         // A recovered coalesced tail may inherit only this exact predecessor's
         // acknowledged CAS row, never an unrelated fresh baseline.
+        if (this.resetEpoch !== resetEpoch) return undefined;
         if (this.tail?.restored && confirmed.progressRevision !== undefined) {
           this.tail.baseline = { kind: 'restored', progress: { ...confirmed }, progressRevision: confirmed.progressRevision };
         }
@@ -358,6 +374,7 @@ export class ReadingSessionProgressOwner {
       } catch (error) {
         intent.state = 'failed';
         intent.reject(error as Error);
+        if (this.resetEpoch !== resetEpoch) return undefined;
         if (this.tail !== undefined && intent.access.requireWriteReceipt !== true &&
           error instanceof Error && error.message === 'READING_PRESENTED_PROGRESS_RETRY_CONFLICT') {
           // Core has advanced the original CAS generation: an old delayed
@@ -390,6 +407,7 @@ export class ReadingSessionProgressOwner {
         throw error;
       }
     }
+    if (this.resetEpoch !== resetEpoch) return undefined;
     this.drainRequested = false;
     await this.checkpoint();
     return confirmed;

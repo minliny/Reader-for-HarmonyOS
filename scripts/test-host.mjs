@@ -48,9 +48,14 @@ export const STATIC_HOST_TESTS = new Set([
 ]);
 
 export const CORE_CLI_HOST_TESTS = new Set([
+  'tests/bookshelf/local-import-reconcile.test.ts',
   'tests/bookshelf/local-stage-recovery.test.ts',
+  'tests/bookshelf/original-recovery.test.ts',
+  'tests/delivery/real-core-cli-session.test.ts',
   'tests/detail-reading/bookmark-library-switch-recovery.test.ts',
   'tests/detail-reading/directory-rules-protocol.test.ts',
+  'tests/detail-reading/reading-record-gateway-recovery.test.ts',
+  'tests/detail-reading/stage2a-durability-regressions.test.ts',
   'tests/downloads/download-cleanup-operation-recovery.test.ts',
   'tests/settings-sync-rss/rules-management.test.ts',
 ]);

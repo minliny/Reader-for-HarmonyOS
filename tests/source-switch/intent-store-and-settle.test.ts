@@ -1,31 +1,29 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rename, rm, open as openFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import {
+  STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
+
+(globalThis as Record<string, unknown>).__switchIntentFsHooks = {
+  beforeFsync() {
+    if ((globalThis as Record<string, unknown>).__switchIntentFailReplace) {
+      throw new Error('fsync_failed');
+    }
+  },
+};
 
 const shim = new Map([
-  ['@ohos.file.fs', `import { readFile } from 'node:fs/promises';
-    export default { async readText(path) {
-      try { return await readFile(path, 'utf8'); }
-      catch (error) { throw error.code === 'ENOENT' ? { code: 13900002 } : error; }
-    } };`],
-  ['@ohos.util', `import { randomUUID } from 'node:crypto'; export default { generateRandomUUID: randomUUID };`],
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = { warn() {}, info() {}, error() {} };'],
+  ['@ohos.file.fs', createStrictHarmonyFsStub({ hooksGlobal: '__switchIntentFsHooks' })],
+  ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'random' })],
+  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }'],
   ['../../../common/diagnostics/ReaderPublicFixtureScope', 'export function readerHostFilesDirectory(path) { return path; }'],
-  ['../../../app/ReaderAtomicSnapshotFile', `import { open, rename } from 'node:fs/promises';
-    export async function replaceReaderAtomicSnapshot(path, _parent, raw) {
-      if (globalThis.__switchIntentFailReplace) throw new Error('fsync_failed');
-      const next = path + '.staged', file = await open(next, 'w');
-      try { await file.writeFile(raw); await file.sync(); } finally { await file.close(); }
-      await rename(next, path);
-    }
-    export async function quarantineCorruptSnapshotFile(path) {
-      try { await rename(path, path + '.corrupt-' + Date.now()); }
-      catch (err) { if (err?.code !== 'ENOENT') throw err; }
-    }`],
   ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {} export async function runBookSourceWorkers() {}'],
   ['../../../app/ReaderCoreGateway', 'export class ReaderCoreGateway { async loadShelfBook() { return undefined; } }'],
   ['../../manga/application/MangaAdmissionGateway', 'export class MangaAdmissionGateway {}'],

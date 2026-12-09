@@ -5,9 +5,10 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { resolveEtsLoaderRoot } from './lib/tool-environment.mjs';
+import { resolveHarmonyTool } from '../scripts/lib/harmony-toolchain.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const resolveEtsLoaderRoot = (options = {}) => resolveHarmonyTool('etsLoader', { cwd: root, ...options });
 const registryPath = resolve(root, 'tools/message-entrypoints.json');
 const sourceRoot = 'entry/src/main/ets';
 const scopeBoundary = [

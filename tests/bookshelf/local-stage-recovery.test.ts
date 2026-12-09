@@ -9,6 +9,8 @@ import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_EMPTY_RCP_STUB,
+  STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
   registerStrictHarmonyHooks,
@@ -41,9 +43,9 @@ const hooks = registerStrictHarmonyHooks({
     'libreader_core_napi.so': STRICT_CORE_NAPI_HOST_STUB,
     '../platform/reading-resources/MangaImagePlatform': 'export class MangaImageTransferHost { static instance = { inspect: async () => ({}) }; }',
     '../platform/reading-resources/ReadingBodyImageHost': 'export class ReadingBodyImageHost { static instance = { setMangaMetadataInspector() {} }; }',
-    '@kit.RemoteCommunicationKit': 'export const rcp = {};',
+    '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    '@ohos.util': 'export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };',
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },
 });
 
@@ -142,6 +144,7 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
       filesDir,
       ErrorClass: ReaderCoreRequestError as never,
     });
+    try {
 
     const persistedContent = '第一章 开始\n正文内容非常完整，足以确保本地书籍解析成功。';
     const persistedHash = sha256Hex(persistedContent);
@@ -214,6 +217,35 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     if (rePrep.state === 'ready') {
       assert.equal(rePrep.input.bookId, `local:${reImportHash}`);
       await freshAssets.discardLocalBookInput(rePrep.input);
+    }
+
+    // 4. R04: releaseActiveLocalBookStage frees active lock on recoveryPending without deleting staged bytes,
+    // allowing reconcileAbandonedStagesWithCore and subsequent re-import of the same content to succeed.
+    const r04Content = 'R04 recoveryPending staged original bytes';
+    const r04Hash = sha256Hex(r04Content);
+    const r04SourceFile = path.join(dir, 'r04-recovery-pending.txt');
+    await writeFile(r04SourceFile, r04Content, 'utf8');
+    const r04Assets = new ReaderHostLocalBookAssets({ filesDir } as never);
+    const r04Prep = await r04Assets.prepareSystemLocalBookInput(`file://${r04SourceFile}`);
+    assert.equal(r04Prep.state, 'ready');
+    if (r04Prep.state === 'ready') {
+      assert.equal(existsSync(r04Prep.input.stagedPath), true);
+      r04Assets.releaseActiveLocalBookStage(r04Prep.input);
+      assert.equal(existsSync(r04Prep.input.stagedPath), true);
+
+      // Re-import now succeeds without tripping 'Local book original is awaiting stage recovery',
+      // and reconciliation unlinks the abandoned orphan cleanly.
+      await r04Assets.reconcileAbandonedStagesWithCore(async () => false);
+      assert.equal(existsSync(r04Prep.input.stagedPath), false);
+      const r04Reimport = await r04Assets.prepareSystemLocalBookInput(`file://${r04SourceFile}`);
+      assert.equal(r04Reimport.state, 'ready');
+      if (r04Reimport.state === 'ready') {
+        assert.equal(r04Reimport.input.bookId, `local:${r04Hash}`);
+        await r04Assets.discardLocalBookInput(r04Reimport.input);
+      }
+    }
+    } finally {
+      await cli.close();
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

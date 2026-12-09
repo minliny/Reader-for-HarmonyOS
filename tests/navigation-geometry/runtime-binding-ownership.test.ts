@@ -9,6 +9,7 @@ import {
   registerStrictHarmonyHooks,
   READING_COMMON_SPECIFIERS,
   createRealCoreHarmonyIndexResolver,
+  STRICT_ABILITY_KIT_STUB,
 } from '../helpers/strict-harmony-hooks.ts';
 
 interface RuntimeOwnershipSpy {
@@ -50,7 +51,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '@ohos.app.ability.common': 'export default {}',
-    '@kit.AbilityKit': 'export default {}',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     'libreader_core_napi.so': 'export default {}',
   },
   suffixes: {

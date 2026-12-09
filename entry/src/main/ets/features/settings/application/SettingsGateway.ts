@@ -129,9 +129,11 @@ export class SettingsRestoreDefaultsCursor {
     return this.readCursorFile();
   }
 
-  async begin(): Promise<RestoreDefaultsCursorState> {
-    const existing = await this.readCursorFile();
-    if (existing !== undefined) return existing;
+  async begin(fresh: boolean = false): Promise<RestoreDefaultsCursorState> {
+    if (!fresh) {
+      const existing = await this.readCursorFile();
+      if (existing !== undefined) return existing;
+    }
     const initial: RestoreDefaultsCursorState = { version: 1, completedSteps: [] };
     await this.write(initial);
     return initial;
@@ -158,8 +160,9 @@ export class SettingsRestoreDefaultsCursor {
     steps: RestoreDefaultsSteps,
     current: () => boolean,
     beforeClear?: () => Promise<void> | void,
+    fresh: boolean = false,
   ): Promise<RestoreDefaultsRunOutcome> {
-    let state = await this.begin();
+    let state = await this.begin(fresh);
     for (const step of RESTORE_DEFAULTS_STEPS) {
       if (state.completedSteps.includes(step)) continue;
       if (!current()) return { completed: state.completedSteps, failedStep: step, error: new Error('设置宿主已切换') };
@@ -431,10 +434,30 @@ export class SettingsCacheCleanup {
     if (await this.legacy.pending() !== undefined) throw new CleanupOutcome('历史清理结果尚待核对', 'unknown', false);
     const previous = await this.owner.readSettingsTextCleanup();
     if (previous?.phase === 'pending') throw new CleanupOutcome('原清理结果尚待核对', 'unknown', true);
-    if (previous !== undefined && previous.phase !== 'confirmed') throw new CleanupOutcome('正文清理结果仍待保存', 'confirmed', false);
+    if (previous !== undefined && previous.phase !== 'confirmed') {
+      throw new CleanupOutcome('正文清理结果仍待保存', 'confirmed', previous.hasMore === true);
+    }
     const result = await this.owner.clearTextRebuildableCache(evidence, current);
     return { scope: 'text', removedContentBytes: result.removedContentBytes, deletedBytes: result.deletedBytes,
       deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };
+  }
+  private async reconcileAndProjectTextCleanup(
+    current: () => boolean,
+    continuePending: boolean,
+  ): Promise<SettingsCacheClearReport | undefined> {
+    const result = await this.owner.reconcileSettingsTextCleanup(current, continuePending);
+    if (result === undefined) return undefined;
+    const afterReconcile = await this.owner.readSettingsTextCleanup();
+    if (afterReconcile !== undefined && afterReconcile.phase !== 'confirmed' && afterReconcile.hasMore === true) {
+      throw new CleanupOutcome(result.cleanupError ?? '正文清理结果仍待保存', 'confirmed', true);
+    }
+    return {
+      scope: 'text',
+      removedContentBytes: result.removedContentBytes,
+      deletedBytes: result.deletedBytes,
+      deletedFiles: result.deletedFiles,
+      cleanupError: result.cleanupError,
+    };
   }
   private async check(current: () => boolean, continuing: boolean, evidence: ReaderWriteEvidence,
     previous: SettingsCacheCleanupSnapshot): Promise<SettingsCacheClearReport | 'idle' | undefined> {
@@ -445,10 +468,8 @@ export class SettingsCacheCleanup {
     }
     const entry = await this.owner.readSettingsTextCleanup();
     if (continuing) {
-      if (entry?.phase === 'pending') {
-        const result = await this.owner.reconcileSettingsTextCleanup(current, true);
-        return result === undefined ? undefined : { scope: 'text', removedContentBytes: result.removedContentBytes,
-          deletedBytes: result.deletedBytes, deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };
+      if (entry !== undefined && (entry.phase === 'pending' || entry.hasMore === true)) {
+        return await this.reconcileAndProjectTextCleanup(current, true);
       }
       if (previous.confirmation === 'undispatched') return this.clear(current, evidence);
       if (entry === undefined) return 'idle';
@@ -460,9 +481,7 @@ export class SettingsCacheCleanup {
     if (entry.phase === 'pending') {
       if (entry.operationId === undefined) throw new CleanupOutcome('原清理暂无可核对结果', 'unknown', true);
       try {
-        const result = await this.owner.reconcileSettingsTextCleanup(current, false);
-        return result === undefined ? undefined : { scope: 'text', removedContentBytes: result.removedContentBytes,
-          deletedBytes: result.deletedBytes, deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };
+        return await this.reconcileAndProjectTextCleanup(current, false);
       } catch (error) {
         if ((error as Error).message === 'TEXT_CACHE_CLEANUP_UNCONFIRMED') {
           throw new CleanupOutcome('原清理暂无可核对结果', 'unknown', true);
@@ -470,9 +489,16 @@ export class SettingsCacheCleanup {
         throw error as Error;
       }
     }
-    const result = entry.phase === 'confirmed' ? entry.result : await this.owner.reconcileSettingsTextCleanup(current);
-    return result === undefined ? undefined : { scope: 'text', removedContentBytes: result.removedContentBytes,
-      deletedBytes: result.deletedBytes, deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };
+    if (entry.phase === 'confirmed') {
+      return entry.result === undefined ? undefined : {
+        scope: 'text',
+        removedContentBytes: entry.result.removedContentBytes,
+        deletedBytes: entry.result.deletedBytes,
+        deletedFiles: entry.result.deletedFiles,
+        cleanupError: entry.result.cleanupError,
+      };
+    }
+    return await this.reconcileAndProjectTextCleanup(current, continuing);
   }
   private legacyReport(data: JsonObject): SettingsCacheClearReport {
     const bytes = data['removedContentBytes'];

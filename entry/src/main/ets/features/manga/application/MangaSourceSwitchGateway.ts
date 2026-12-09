@@ -362,7 +362,9 @@ export class MangaSwitchOperations {
     const binding: MangaSwitchOperationId = { operationId: original.operationId, sequence: original.sequence };
     const current = (): boolean => this.current();
     let receipt = await this.gateway.readReceipt(original.params, binding, current);
-    if (receipt === undefined && replay && await this.gateway.readHead(current) === binding.sequence - 1) {
+    const hasVerifiedActivation = this.runtime.readLibraryBackupIdentity === undefined ||
+      (original.libraryId !== undefined && original.writerInstanceId !== undefined);
+    if (receipt === undefined && replay && hasVerifiedActivation && await this.gateway.readHead(current) === binding.sequence - 1) {
       original.phase = 'dispatching';
       await this.save(remaining.concat(original));
       try {
@@ -411,6 +413,7 @@ export class MangaSwitchOperations {
         throw new MangaSwitchRecoveryError('图书馆状态校验尚未完成，原请求已保留');
       }
       const matched = records.filter((record: MangaOriginalRequest): boolean =>
+        (record.libraryId === undefined && record.writerInstanceId === undefined) ||
         matchesLibraryActivation(record, activation) === 'match');
       if (matched.length !== records.length) {
         if (matched.length === 0) {

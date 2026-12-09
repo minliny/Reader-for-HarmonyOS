@@ -41,13 +41,13 @@ export class ReadingProgressJournal {
   private records: ReadingProgressCheckpoint[] | undefined;
   private corruptBlocked: boolean = false;
   private lane: Promise<void> = Promise.resolve();
-  constructor(storage: ReadingProgressJournalStorage) {
+  constructor(storage: ReadingProgressJournalStorage, scope?: object) {
     this.storage = storage;
     registerLibraryActivationCacheReset((): void => {
       this.records = undefined;
       this.quarantined = [];
       this.corruptBlocked = false;
-    });
+    }, scope);
   }
 
   async all(): Promise<ReadingProgressCheckpoint[]> {

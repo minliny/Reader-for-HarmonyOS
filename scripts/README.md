@@ -23,8 +23,6 @@ DevEco 原生 Build/Run 会先核对当前 Core 提交、dirty 状态、输入�
 
 HAP 构建只执行产物构建与校验，嵌入式业务回归记为 `NOT_RUN`。按变更选择 Core 契约、Host 领域或远程 VM 旅程。需要完整回归时，使用变更记录明确要跑的三轨范围。历史 HAP 仍依据原 manifest 与档案内证据复验。[检查场景与入口](../../GATE_INDEX.md)
 
-普通 IDE/HAP 构建不自动扫描或修复生成的 Native 缓存。当前问题确需诊断时，用 `node scripts/lib/ide-native-cache.mjs --path '<精确的仓库相对生成 SO 路径>'` 只读检查所选文件；只有明确选择 `--repair` 才持有构建租约、先备份并移除与规范库字节完全相同的编号副本。范围仅为生成的 CMake、收集库和裁剪库目录；未知库、不同内容、缺失规范库或符号链接仍拒绝修复，不处理 `entry/libs` 等源码输入，也不放宽最终 HAP 的 Native 集合校验。
-
 ## 工具配置
 
 优先使用单项工具环境变量，再使用显式安装目录、项目 `local.properties` 中的 `sdk.dir` / `hwsdk.dir`、平台常见安装位置和 `PATH`。显式设置无效会直接报错，不会静默切换 SDK。SDK 可指向 `openharmony`、包含 `openharmony` 的目录、含 `default/openharmony` 的 SDK 安装目录，或版本化 SDK 目录。

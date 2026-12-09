@@ -33,10 +33,11 @@ export class ReaderRuntimeDownloadsBridge {
   private downloadStorageGateway: SharedDownloadStorageGateway | undefined;
   private downloadReadingProtection: { sourceId: string; bookId: string; chapterIndex?: number } | undefined;
   private downloadProtectionRevision: number = 0;
+  private unregisterActivationReset: (() => void) | undefined;
 
   constructor(ports: ReaderRuntimeDownloadsPorts) {
     this.ports = ports;
-    registerLibraryActivationCacheReset((): void => {
+    this.unregisterActivationReset = registerLibraryActivationCacheReset((): void => {
       this.downloadReadingProtection = undefined;
       this.downloadProtectionRevision += 1;
     });
@@ -72,6 +73,8 @@ export class ReaderRuntimeDownloadsBridge {
   }
 
   closeCoordinator(): Promise<void> {
+    this.unregisterActivationReset?.();
+    this.unregisterActivationReset = undefined;
     return this.downloadCoordinator?.close() ?? Promise.resolve();
   }
 

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks, READING_COMMON_SPECIFIERS } from '../helpers/strict-harmony-hooks.ts';
+import { READING_COMMON_SPECIFIERS, STRICT_OHOS_URL_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const capturedForCoreCalls: Array<{ params: Record<string, unknown>; requestId?: number; operationId?: number }> = [];
 const capturedNormalCalls: Array<{ params: Record<string, unknown> }> = [];
@@ -13,7 +13,7 @@ const hooks = registerStrictHarmonyHooks({
     ...READING_COMMON_SPECIFIERS,
     '@ohos.app.ability.common': 'export default {}',
     '@ohos.xml': 'export default {}',
-    '@ohos.url': 'export default {}',
+    '@ohos.url': STRICT_OHOS_URL_STUB,
     'libreader_core_napi.so': 'export default {}',
     '../platform/network/HttpExecuteHost': `
       export class HttpExecuteHost {

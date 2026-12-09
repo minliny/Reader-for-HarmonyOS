@@ -12,6 +12,7 @@ export type ArkWebPresentation = {
   currentUrl?: string;
   canClear?: boolean;
   clearOutcome?: ArkWebLoginClearOutcome;
+  requireCodeInput?: boolean;
 };
 
 export type ArkWebInteractiveNavigation = 'back' | 'forward' | 'refresh' | 'stop';
@@ -35,7 +36,7 @@ export interface ArkWebExecutionHostPort {
   attachController(surface: ArkWebSurface): void;
   detachController(surface: ArkWebSurface): void;
   isSurfaceCurrent(surface: ArkWebSurface): boolean;
-  blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean): boolean;
+  blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean, method?: string): boolean;
   observeDiagnosticPageBegin(url: string, surface: ArkWebSurface): void;
   onSameDocumentNavigation(url: string, surface: ArkWebSurface): void;
   onResourceLoad(url: string, surface: ArkWebSurface): void;
@@ -45,7 +46,7 @@ export interface ArkWebExecutionHostPort {
   interactiveHistory(surface: ArkWebSurface): ArkWebInteractiveHistory;
   navigateInteractive(surface: ArkWebSurface, navigation: ArkWebInteractiveNavigation): boolean;
   requestInteractiveSessionClear(surface: ArkWebSurface): boolean;
-  finishInteractive(surface: ArkWebSurface): void;
+  finishInteractive(surface: ArkWebSurface, code?: string): void;
   cancelInteractive(surface: ArkWebSurface): void;
 }
 

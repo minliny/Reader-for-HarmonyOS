@@ -1,7 +1,28 @@
-export const STRICT_HARMONY_FS_STUB = `
+export interface StrictHarmonyFsStubOptions {
+  hooksGlobal?: string;
+  forbidAtomicReadFully?: boolean;
+  rejectEmptyAtomicWrite?: boolean;
+}
+
+export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = {}): string {
+  const hooksDecl = options.hooksGlobal
+    ? `const getFsHooks = () => globalThis[${JSON.stringify(options.hooksGlobal)}];`
+    : 'const getFsHooks = () => undefined;';
+  const forbidReadFullyMethod = options.forbidAtomicReadFully
+    ? `
+      readFully() {
+        throw new Error('SYNCHRONOUS_ATOMIC_READ');
+      }`
+    : '';
+  const emptyChunkGuard = options.rejectEmptyAtomicWrite
+    ? `
+              if (raw === '') throw new Error('EMPTY_CHUNK_FORBIDDEN');`
+    : '';
+  return `
   import fs from 'node:fs/promises';
   import fsSync from 'node:fs';
   import path from 'node:path';
+  ${hooksDecl}
 
   const OPEN_MODE_READ_ONLY = 0o0;
   const OPEN_MODE_WRITE_ONLY = 0o1;
@@ -11,6 +32,7 @@ export const STRICT_HARMONY_FS_STUB = `
   const OPEN_MODE_APPEND = 0o2000;
   const OPEN_MODE_NONBLOCK = 0o4000;
   const OPEN_MODE_NOFOLLOW = 0o400000;
+  const fdPositions = new WeakMap();
 
   function isUri(target) {
     return typeof target === 'string' && target.startsWith('file://');
@@ -30,6 +52,7 @@ export const STRICT_HARMONY_FS_STUB = `
       ENOENT: 13900002,
       EACCES: 13900013,
       EEXIST: 13900015,
+      ENOTDIR: 13900018,
       EISDIR: 13900019,
       ENOSPC: 13900025,
       ENOTEMPTY: 13900034,
@@ -45,9 +68,11 @@ export const STRICT_HARMONY_FS_STUB = `
   }
 
   function makeStatResult(st) {
+    const ctimeMs = typeof st.ctimeMs === 'number' ? st.ctimeMs : st.mtimeMs;
     return {
-      size: st.size,
-      mtimeNs: BigInt(Math.floor(st.mtimeMs * 1e6)),
+      size: Number(st.size),
+      mtimeNs: typeof st.mtimeNs === 'bigint' ? st.mtimeNs : BigInt(Math.floor(st.mtimeMs * 1e6)),
+      ctimeNs: typeof st.ctimeNs === 'bigint' ? st.ctimeNs : BigInt(Math.floor(ctimeMs * 1e6)),
       ino: BigInt(st.ino || 1),
       isFile: () => st.isFile(),
       isDirectory: () => st.isDirectory(),
@@ -55,26 +80,17 @@ export const STRICT_HARMONY_FS_STUB = `
     };
   }
 
-  function openModeString(flags) {
+  function openModeFlags(flags) {
     const access = flags & 0o3;
-    const create = (flags & OPEN_MODE_CREATE) !== 0;
-    const trunc = (flags & OPEN_MODE_TRUNC) !== 0;
-    const append = (flags & OPEN_MODE_APPEND) !== 0;
-    if (access === OPEN_MODE_READ_ONLY) return 'r';
-    if (append) {
-      if (access === OPEN_MODE_WRITE_ONLY) return create ? 'a' : 'ax';
-      return create ? 'a+' : 'r+';
-    }
-    if (trunc && create) {
-      return access === OPEN_MODE_WRITE_ONLY ? 'w' : 'w+';
-    }
-    if (create) {
-      return access === OPEN_MODE_WRITE_ONLY ? 'w' : 'w+';
-    }
-    if (trunc) {
-      return access === OPEN_MODE_WRITE_ONLY ? 'w' : 'w+';
-    }
-    return access === OPEN_MODE_WRITE_ONLY ? 'r+' : 'r+';
+    let mode = access === OPEN_MODE_WRITE_ONLY
+      ? fsSync.constants.O_WRONLY
+      : access === OPEN_MODE_READ_WRITE
+        ? fsSync.constants.O_RDWR
+        : fsSync.constants.O_RDONLY;
+    if ((flags & OPEN_MODE_CREATE) !== 0) mode |= fsSync.constants.O_CREAT;
+    if ((flags & OPEN_MODE_TRUNC) !== 0) mode |= fsSync.constants.O_TRUNC;
+    if ((flags & OPEN_MODE_APPEND) !== 0) mode |= fsSync.constants.O_APPEND;
+    return mode;
   }
 
   let tempSeq = 0;
@@ -89,6 +105,11 @@ export const STRICT_HARMONY_FS_STUB = `
       APPEND: OPEN_MODE_APPEND,
       NONBLOCK: OPEN_MODE_NONBLOCK,
       NOFOLLOW: OPEN_MODE_NOFOLLOW,
+    },
+    WhenceType: {
+      SEEK_SET: 0,
+      SEEK_CUR: 1,
+      SEEK_END: 2,
     },
     AtomicFile: class {
       constructor(filePath) {
@@ -109,8 +130,12 @@ export const STRICT_HARMONY_FS_STUB = `
           on(ev, cb) {
             if (ev === 'error' && typeof cb === 'function') errorHandler = cb;
           },
-          end(raw, _enc, cb) {
+          end(raw, encOrCb, maybeCb) {
+            const cb = typeof encOrCb === 'function' ? encOrCb : maybeCb;
+            const payload = typeof raw === 'function' ? undefined : raw;
+            const effectiveCb = typeof raw === 'function' ? raw : cb;
             try {
+              getFsHooks()?.beforeAtomicWrite?.(self.filePath, payload);${emptyChunkGuard}
               const parent = path.dirname(self.filePath);
               if (!fsSync.existsSync(parent)) {
                 const err = new Error('ENOENT: parent directory does not exist for AtomicFile: ' + parent);
@@ -118,21 +143,21 @@ export const STRICT_HARMONY_FS_STUB = `
                 throw err;
               }
               let bytes;
-              if (raw === undefined) {
+              if (payload === undefined || payload === null) {
                 bytes = Buffer.alloc(0);
-              } else if (raw instanceof Uint8Array) {
-                bytes = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
-              } else if (raw instanceof ArrayBuffer) {
-                bytes = Buffer.from(raw);
+              } else if (payload instanceof Uint8Array) {
+                bytes = Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength);
+              } else if (payload instanceof ArrayBuffer) {
+                bytes = Buffer.from(payload);
               } else {
-                bytes = Buffer.from(String(raw), 'utf8');
+                bytes = Buffer.from(String(payload), 'utf8');
               }
               self.stagedBytes = bytes;
               fsSync.writeFileSync(self.tempPath, bytes);
               const fh = fsSync.openSync(self.tempPath, 'r+');
               try { fsSync.fsyncSync(fh); } finally { fsSync.closeSync(fh); }
               this.bytesWritten = bytes.byteLength;
-              if (typeof cb === 'function') cb();
+              if (typeof effectiveCb === 'function') effectiveCb();
             } catch (err) {
               if (typeof errorHandler === 'function') errorHandler(err);
               else throw err;
@@ -142,12 +167,14 @@ export const STRICT_HARMONY_FS_STUB = `
       }
       finishWrite() {
         try {
+          getFsHooks()?.beforeAtomicFinish?.(this.filePath, this.stagedBytes);
           if (!fsSync.existsSync(this.tempPath)) {
             const err = new Error('ENOENT: missing staged temp file for AtomicFile.finishWrite');
             err.code = 13900002;
             throw err;
           }
           fsSync.renameSync(this.tempPath, this.filePath);
+          getFsHooks()?.afterAtomicFinish?.(this.filePath);
         } catch (err) {
           throw mapHarmonyFsError(err);
         }
@@ -158,7 +185,7 @@ export const STRICT_HARMONY_FS_STUB = `
         } catch (err) {
           if (err?.code !== 'ENOENT') throw err;
         }
-      }
+      }${forbidReadFullyMethod}
     },
     async access(target) {
       if (isUri(target)) return false;
@@ -194,13 +221,27 @@ export const STRICT_HARMONY_FS_STUB = `
         throw mapHarmonyFsError(err);
       }
     },
-    async listFile(target) {
+    async listFile(target, opts) {
       if (isUri(target)) {
         const err = new Error('ENOENT: file:// URI rejected by listFile');
         err.code = 13900002;
         throw err;
       }
-      try { return await fs.readdir(target); } catch (err) { throw mapHarmonyFsError(err); }
+      try {
+        await getFsHooks()?.beforeListFile?.(target, opts);
+        if (opts?.recursion) {
+          const entries = await fs.readdir(target, { recursive: true, withFileTypes: true });
+          return entries
+            .filter((entry) => entry.isFile())
+            .map((entry) => {
+              const relDir = path.relative(target, entry.parentPath).split(path.sep).filter(Boolean).join('/');
+              return relDir.length > 0 ? '/' + relDir + '/' + entry.name : '/' + entry.name;
+            });
+        }
+        return await fs.readdir(target);
+      } catch (err) {
+        throw mapHarmonyFsError(err);
+      }
     },
     async lstat(target) {
       if (typeof target === 'string' && isUri(target)) {
@@ -209,18 +250,19 @@ export const STRICT_HARMONY_FS_STUB = `
         throw err;
       }
       try {
-        return makeStatResult(await fs.lstat(target));
+        return makeStatResult(await fs.lstat(target, { bigint: true }));
       } catch (err) {
         throw mapHarmonyFsError(err);
       }
     },
     async stat(target) {
+      await getFsHooks()?.beforeStat?.(target);
       if (target !== null && typeof target === 'object') {
         if (target.isDir && typeof target.dirPath === 'string') {
-          try { return makeStatResult(await fs.stat(target.dirPath)); } catch (err) { throw mapHarmonyFsError(err); }
+          try { return makeStatResult(await fs.stat(target.dirPath, { bigint: true })); } catch (err) { throw mapHarmonyFsError(err); }
         }
         if (typeof target.stat === 'function') {
-          try { return makeStatResult(await target.stat()); } catch (err) { throw mapHarmonyFsError(err); }
+          try { return makeStatResult(await target.stat({ bigint: true })); } catch (err) { throw mapHarmonyFsError(err); }
         }
       }
       if (typeof target === 'string' && isUri(target)) {
@@ -229,7 +271,7 @@ export const STRICT_HARMONY_FS_STUB = `
         throw err;
       }
       try {
-        return makeStatResult(await fs.stat(target));
+        return makeStatResult(await fs.stat(target, { bigint: true }));
       } catch (err) {
         throw mapHarmonyFsError(err);
       }
@@ -270,7 +312,7 @@ export const STRICT_HARMONY_FS_STUB = `
         }
         const parent = path.dirname(localPath);
         await fs.access(parent);
-        const mode = openModeString(flags);
+        const mode = openModeFlags(flags);
         const fh = await fs.open(localPath, mode);
         return { fd: fh, target: localPath };
       } catch (err) {
@@ -278,13 +320,30 @@ export const STRICT_HARMONY_FS_STUB = `
       }
     },
     async read(fd, buf, options) {
-      const targetBuf = Buffer.from(buf);
-      const offset = typeof options?.offset === 'number' ? options.offset : null;
+      const targetBuf = buf instanceof ArrayBuffer
+        ? Buffer.from(buf)
+        : ArrayBuffer.isView(buf)
+          ? Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength)
+          : Buffer.from(buf);
+      const explicitOffset = typeof options?.offset === 'number' ? options.offset : undefined;
       const length = typeof options?.length === 'number'
         ? Math.min(options.length, targetBuf.byteLength)
         : targetBuf.byteLength;
-      const res = await fd.read(targetBuf, 0, length, offset);
+      const position = explicitOffset ?? (fdPositions.get(fd) ?? 0);
+      const res = await fd.read(targetBuf, 0, length, position);
+      if (explicitOffset === undefined) {
+        fdPositions.set(fd, position + res.bytesRead);
+      }
       return res.bytesRead;
+    },
+    async lseek(fd, offset, whence = 0) {
+      const st = await fd.stat();
+      const size = Number(st.size);
+      const current = fdPositions.get(fd) ?? 0;
+      const base = whence === 2 ? size : whence === 1 ? current : 0;
+      const next = Math.max(0, base + offset);
+      fdPositions.set(fd, next);
+      return next;
     },
     async write(fd, buf, options) {
       const u8 = buf instanceof Uint8Array
@@ -300,6 +359,7 @@ export const STRICT_HARMONY_FS_STUB = `
       return res.bytesWritten;
     },
     async fsync(fd) {
+      await getFsHooks()?.beforeFsync?.(fd);
       if (fd && !fd.isDir && typeof fd.sync === 'function') await fd.sync();
     },
     async close(file) {
@@ -325,7 +385,12 @@ export const STRICT_HARMONY_FS_STUB = `
         err.code = 13900002;
         throw err;
       }
-      try { await fs.unlink(target); } catch (err) { throw mapHarmonyFsError(err); }
+      try {
+        await getFsHooks()?.beforeUnlink?.(target);
+        await fs.unlink(target);
+      } catch (err) {
+        throw mapHarmonyFsError(err);
+      }
     },
     async rename(from, to) {
       if (isUri(from) || isUri(to)) {
@@ -334,6 +399,7 @@ export const STRICT_HARMONY_FS_STUB = `
         throw err;
       }
       try {
+        await getFsHooks()?.beforeRename?.(from, to);
         await fs.access(path.dirname(to));
         await fs.rename(from, to);
       } catch (err) {
@@ -346,9 +412,22 @@ export const STRICT_HARMONY_FS_STUB = `
         err.code = 13900002;
         throw err;
       }
-      try { await fs.rmdir(target); } catch (err) { throw mapHarmonyFsError(err); }
+      try {
+        await getFsHooks()?.beforeRmdir?.(target);
+        const st = await fs.lstat(target);
+        if (!st.isDirectory()) {
+          const err = new Error('ENOTDIR: rmdir target is not a directory: ' + target);
+          err.code = 'ENOTDIR';
+          throw err;
+        }
+        await fs.rm(target, { recursive: true, force: false });
+      } catch (err) {
+        throw mapHarmonyFsError(err);
+      }
     },
   };
 `;
+}
 
+export const STRICT_HARMONY_FS_STUB = createStrictHarmonyFsStub();
 export const ATOMIC_FILE_FS_STUB = STRICT_HARMONY_FS_STUB;

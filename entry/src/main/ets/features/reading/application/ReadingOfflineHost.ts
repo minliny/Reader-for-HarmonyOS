@@ -59,6 +59,7 @@ export interface ReadingOfflineDependencies {
   ownsRuntime: () => boolean;
   deliveryFailed?: (error: Error) => void;
   coordinator?: ReadingDownloadCoordinatorPort;
+  activationScope?: object;
 }
 
 /** Finite manual-download/cache-clear coordination. Core retains its real
@@ -81,7 +82,7 @@ export class ReadingOfflineHost {
     }
     host = new ReadingOfflineHost({ gateway: new ReadingOfflineGateway(runtime, intents),
       mangaActions: new MangaDownloadActionsGateway(runtime), ownsRuntime, deliveryFailed,
-      coordinator: runtime.getDownloadCoordinator?.() });
+      coordinator: runtime.getDownloadCoordinator?.(), activationScope: runtime });
     ReadingOfflineHost.retainedHosts.set(runtime, host);
     return host;
   }
@@ -102,13 +103,15 @@ export class ReadingOfflineHost {
     this.dependencies = dependencies;
     registerLibraryActivationCacheReset((): void => {
       this.active = false;
+      const pendingRead = this.pendingRead;
       this.pendingRead = undefined;
       this.operation = undefined;
       this.mangaUpdate = undefined;
       this.mangaActionActive = false;
       this.generation += 1;
       this.readGeneration += 1;
-    });
+      pendingRead?.resolve();
+    }, dependencies.activationScope);
   }
   busy(): boolean { return this.active || this.mangaActionActive; }
   snapshot(): ReadingOfflineOperation | undefined { return this.operation; }

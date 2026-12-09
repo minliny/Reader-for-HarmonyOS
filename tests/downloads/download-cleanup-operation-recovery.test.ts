@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
+  STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -14,11 +15,7 @@ import {
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
-    '@ohos.util': `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      };
-    `,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
 });
@@ -58,6 +55,7 @@ test('R69 (real Core): unified activation-bound cleanup journal advances sequenc
         }
       },
     });
+    try {
     const identity = await cli.readLibraryBackupIdentity();
     assert.ok(identity !== undefined && identity.libraryId.length > 0 && identity.writerInstanceId.length > 0);
     await cli.request('source.import', {
@@ -184,6 +182,9 @@ test('R69 (real Core): unified activation-bound cleanup journal advances sequenc
       readLibraryBackupIdentity: async () => undefined,
     } as never, disk as never);
     await assert.rejects(unavailableGateway.readSettingsTextCleanup(), /DOWNLOAD_STORAGE_ACTIVATION_UNAVAILABLE/);
+    } finally {
+      await cli.close();
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -203,6 +204,7 @@ test('R69 (real Core): busy recovery filters host deletes strictly by fileTokens
       filesDir,
       ErrorClass: ReaderCoreRequestError as never,
     });
+    try {
     const identity = await cli.readLibraryBackupIdentity();
     assert.ok(identity !== undefined);
     await cli.request('source.import', {
@@ -293,6 +295,9 @@ test('R69 (real Core): busy recovery filters host deletes strictly by fileTokens
     assert.deepEqual(clearedFiles, [token1File.path]);
     const receiptAfter = (await cli.request('cache.storage.cleanup.operation.query', { operationId: unsettledOpId })).data;
     assert.equal(receiptAfter['phase'], 'settled');
+    } finally {
+      await cli.close();
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

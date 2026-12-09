@@ -95,6 +95,8 @@ interface Journal extends Preview {
   rollbackLiveDb?: LocalRecoveryLiveDatabaseProof;
   rollbackRequested?: boolean;
   rollbackDispatched?: true;
+  rollbackCompleted?: true;
+  postApplyLiveDb?: LocalRecoveryLiveDatabaseProof;
   origin?: 'system';
   unprotected?: true;
 }
@@ -507,29 +509,25 @@ export class LocalRecoveryGateway {
     portable?: Archive): Promise<LocalRecoveryOutcome> {
     if (journal.rollbackKind === 'physical') {
       await admit?.();
+      if (journal.rollbackCompleted === true) {
+        await this.finishJournal();
+        return { state: 'rolledBack' };
+      }
       if (journal.rollbackDispatched === true) {
-        const currentProof = this.validLiveDatabaseProof(journal.rollbackLiveDb) ?
-          await this.observeLiveDatabaseProof() : undefined;
-        const status = currentProof !== undefined && this.validLiveDatabaseProof(journal.rollbackLiveDb) &&
-          this.sameLiveDatabaseProof(journal.rollbackLiveDb, currentProof) ?
-          await this.parentStatus(journal.operationId, journal.packageSha256) : undefined;
-        if (status === 'missing') {
-          await this.finishJournal();
-          return { state: 'rolledBack' };
-        }
+        return { state: 'interrupted' };
       }
       if (!(await this.canAuthorizePhysicalRollback(journal))) {
         return { state: 'interrupted' };
       }
-      if (journal.rollbackDispatched !== true) {
-        journal.rollbackDispatched = true;
-        await this.saveJournal(journal);
-      }
+      journal.rollbackDispatched = true;
+      await this.saveJournal(journal);
       const receipt = await this.request('runtime.storage.backup.restore', {
         backupId: journal.rollbackId, expectedSha256: journal.rollbackSha256,
       });
       if (receipt['restored'] !== true || receipt['backupId'] !== journal.rollbackId ||
         receipt['sha256'] !== journal.rollbackSha256) return { state: 'interrupted' };
+      journal.rollbackCompleted = true;
+      await this.saveJournal(journal);
     } else {
       const archive = portable ?? await this.loadPortableRollback(journal, passphrase);
       const identity: Preview = { packageSha256: journal.rollbackSha256, bundleSha256: journal.rollbackSha256 };
@@ -557,12 +555,23 @@ export class LocalRecoveryGateway {
     admit?: Admission): Promise<LocalRecoveryOutcome> {
     const applied = await this.applyMetadata(journal.operationId, archive, passphrase, true, admit);
     if (!applied.committed) return { state: 'interrupted' };
+    if (!applied.dispatched) {
+      await this.runtime?.reconcileLibraryActivationFence?.(true);
+    }
+    if (journal.rollbackKind === 'physical' && applied.dispatched) {
+      journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
+      await this.saveJournal(journal);
+    }
     const authorize = applied.dispatched ? undefined : admit;
     for (let index = 0; index < archive.rows.length; index++) {
       const row = archive.rows[index];
       if (row.included && row.original !== null) {
         const path = this.originalPath(work, index, row.original);
-        await this.restoreOriginal(path, row.bookId, row.original, journal.operationId, journal, authorize);
+        const restored = await this.restoreOriginal(path, row.bookId, row.original, journal.operationId, journal, authorize);
+        if (restored && journal.rollbackKind === 'physical') {
+          journal.postApplyLiveDb = await this.observeLiveDatabaseProof();
+          await this.saveJournal(journal);
+        }
       }
     }
     await authorize?.();
@@ -645,14 +654,14 @@ export class LocalRecoveryGateway {
   }
 
   private async restoreOriginal(path: string, bookId: string, original: Original, parent: string,
-    identity: Preview, admit?: Admission): Promise<void> {
+    identity: Preview, admit?: Admission): Promise<boolean> {
     const childOperationId = 'resource-' + await recoveryDigest(recoveryUtf8(
       JSON.stringify([parent, 'local', bookId, original.sha256])));
     const binding: JsonObject = { schemaVersion: 1, parentOperationId: parent,
       packageSha256: identity.packageSha256, bundleSha256: identity.bundleSha256, childOperationId, bookId,
       originalSha256: original.sha256, originalBytes: original.byteLength, sourceFormat: original.sourceFormat };
     let receipt = await this.resourceStatus(binding);
-    if (receipt['status'] === 'finalized') return;
+    if (receipt['status'] === 'finalized') return false;
     // Retain and verify original bytes before Core makes the book readable.
     const runtime = this.requireRuntime();
     const materialized = await runtime.prepareSystemLocalBookInput(fileUri.getUriFromPath(path));
@@ -682,6 +691,7 @@ export class LocalRecoveryGateway {
         receipt = await this.resourceStatus(binding);
       }
       if (receipt['status'] !== 'finalized') throw new Error('Original publication is unconfirmed');
+      return true;
     } finally { await runtime.discardLocalBookInput(input).catch(() => {}); }
   }
 
@@ -893,8 +903,10 @@ export class LocalRecoveryGateway {
         journal.operationId === systemRecoveryOperationId(journal.bundleSha256)) &&
       (journal.rollbackRequested === undefined || journal.rollbackRequested === true) &&
       (journal.rollbackDispatched === undefined || journal.rollbackDispatched === true) &&
+      (journal.rollbackCompleted === undefined || journal.rollbackCompleted === true) &&
       (journal.unprotected === undefined || journal.unprotected === true) &&
       (journal.rollbackLiveDb === undefined || this.validLiveDatabaseProof(journal.rollbackLiveDb)) &&
+      (journal.postApplyLiveDb === undefined || this.validLiveDatabaseProof(journal.postApplyLiveDb)) &&
       (journal.rollbackKind === 'portable' || journal.rollbackKind === 'physical' &&
         typeof journal.rollbackId === 'string' && LIBRARY_ID.test(journal.rollbackId));
   }
@@ -931,7 +943,8 @@ export class LocalRecoveryGateway {
     if (currentProof === undefined) return false;
     const status = await this.parentStatus(journal.operationId, journal.packageSha256);
     if (status === 'committedCurrent') {
-      return currentProof.schemaVersion === 1 &&
+      return this.validLiveDatabaseProof(journal.postApplyLiveDb) &&
+        this.sameLiveDatabaseProof(journal.postApplyLiveDb, currentProof) &&
         currentProof.databaseIdentity === journal.rollbackLiveDb.databaseIdentity &&
         currentProof.libraryId === journal.rollbackLiveDb.libraryId;
     }

@@ -85,6 +85,7 @@ export class DiscoverOrchestrator {
     if (this.presentationLease?.identity !== identity) return;
     this.sourceActionUnregister?.(); this.sourceActionUnregister = undefined;
     this.presentationLease = undefined; this.session += 1;
+    this.pendingSourceIndex = undefined;
     const settled = this.copy(this.presentation);
     settled.loading = false;
     this.presentation = settled;
@@ -104,6 +105,7 @@ export class DiscoverOrchestrator {
   private operationTail: Promise<void> = Promise.resolve();
   private session: number = 0;
   private pendingRead: DiscoverPendingRead | undefined;
+  private pendingSourceIndex: number | undefined;
   private retryQueued: boolean = false;
   private sourceActionUnregister: (() => void) | undefined;
 
@@ -117,20 +119,18 @@ export class DiscoverOrchestrator {
     registerLibraryActivationCacheReset((): void => {
       this.presentation = EMPTY_DISCOVER_PRESENTATION;
       this.pendingRead = undefined;
+      this.pendingSourceIndex = undefined;
       this.retryQueued = false;
       this.session += 1;
-      try {
-        this.emit(this.presentation);
-      } catch (_) {
-        // Projection listeners may already be retired during reset.
-      }
-    });
+      this.publish({});
+    }, owner);
   }
   owns(owner: ReaderRuntimeOwner): boolean { return this.owner === owner; }
 
   open(): void {
     if (!ReaderRuntimeOwner.isCurrent(this.owner) || !this.currentPresentation()) return;
     this.session += 1;
+    this.pendingSourceIndex = undefined;
     this.retryQueued = false;
     const session = this.session;
     this.beginRead({ kind: 'sources' } as DiscoverSourcesRead, '正在读取发现书源…');
@@ -140,13 +140,16 @@ export class DiscoverOrchestrator {
   cycleSource(): void {
     if (!this.admitsIntent() || this.presentation.sources.length < 2) return;
     const session = this.session;
-    const next = (this.presentation.activeSourceIndex + 1) % this.presentation.sources.length;
+    const baseIndex = this.pendingSourceIndex ?? this.presentation.activeSourceIndex;
+    const next = (baseIndex + 1) % this.presentation.sources.length;
+    this.pendingSourceIndex = next;
     this.publish({ loading: true });
     this.enqueue(async (): Promise<void> => this.loadSource(session, next));
   }
   selectKind(index: number): void {
     if (!this.admitsIntent() || !Number.isSafeInteger(index) || index < 0 || index >= this.presentation.kinds.length) return;
     const session = this.session;
+    this.pendingSourceIndex = undefined;
     this.publish({ loading: true });
     this.enqueue(async (): Promise<void> => this.loadPage(session, index, 1, false));
   }
@@ -155,6 +158,7 @@ export class DiscoverOrchestrator {
     if (this.presentation.operation?.canRetry === true) { this.retryRead(this.presentation.operation.generation); return; }
     if (this.currentSource() === undefined || this.currentKind() === undefined) { this.open(); return; }
     const session = this.session;
+    this.pendingSourceIndex = undefined;
     this.publish({ loading: true });
     this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page, false));
   }
@@ -162,6 +166,7 @@ export class DiscoverOrchestrator {
     if (!this.admitsIntent() || !this.presentation.hasNext ||
       this.currentSource() === undefined || this.currentKind() === undefined) return;
     const session = this.session;
+    this.pendingSourceIndex = undefined;
     this.publish({ loading: true });
     this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page + 1, true));
   }
@@ -169,6 +174,7 @@ export class DiscoverOrchestrator {
     if (!this.admitsIntent() || !this.presentation.hasPrevious ||
       this.currentSource() === undefined || this.currentKind() === undefined) return;
     const session = this.session;
+    this.pendingSourceIndex = undefined;
     this.publish({ loading: true });
     this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page - 1, false));
   }
@@ -216,6 +222,7 @@ export class DiscoverOrchestrator {
         .map((source: BookSource): DiscoverSource => ({ sourceId: source.sourceId, name: source.name, category: source.category }));
       if (!this.isCurrentRead(session, generation)) return;
       if (sources.length === 0) {
+        this.pendingSourceIndex = undefined;
         this.publish({ sources, activeSourceIndex: 0, books: [], kinds: [], activeKindIndex: 0,
           page: 1, hasPrevious: false, hasNext: false, loading: false, statusMessage: '没有已启用且支持发现的书源',
           operation: projectOperationFacts({ phase: 'empty', generation, value: [] }) });
@@ -224,7 +231,9 @@ export class DiscoverOrchestrator {
       const previousId = this.currentSource()?.sourceId;
       const previousIndex = sources.findIndex((source: DiscoverSource): boolean => source.sourceId === previousId);
       const activeSourceIndex = previousIndex < 0 ? 0 : previousIndex;
-      this.publish({ sources, activeSourceIndex, kinds: [], activeKindIndex: 0 });
+      if (this.presentation.books.length === 0) {
+        this.publish({ sources, activeSourceIndex, kinds: [], activeKindIndex: 0 });
+      }
       await this.loadSource(session, activeSourceIndex, sources);
     } catch (error) { this.fail(session, generation, '发现书源读取失败', error as Error); }
   }
@@ -233,7 +242,9 @@ export class DiscoverOrchestrator {
     sources: DiscoverSource[] = this.presentation.sources): Promise<void> {
     const source = sources[sourceIndex];
     if (source === undefined || !this.isCurrentSession(session)) return;
-    this.publish({ sources, activeSourceIndex: sourceIndex, kinds: [], activeKindIndex: 0 });
+    if (this.presentation.books.length === 0) {
+      this.publish({ sources, activeSourceIndex: sourceIndex, kinds: [], activeKindIndex: 0 });
+    }
     const generation = this.beginRead({ kind: 'source', sourceIndex, sourceId: source.sourceId, sources } as DiscoverSourceRead,
       `正在读取 ${source.name} 的分类…`);
     try {
@@ -247,13 +258,16 @@ export class DiscoverOrchestrator {
             operation: projectOperationFacts({ phase: 'partial', value: this.retainedBooks(), generation, canRetry: true,
               message: '发现分类返回部分无效数据，保留当前结果' }) });
         } else {
+          this.pendingSourceIndex = undefined;
           this.publish({ sources, activeSourceIndex: sourceIndex, kinds, books: [], page: 1,
             activeKindIndex: 0, hasPrevious: false, hasNext: false, loading: false,
             statusMessage: `${source.name} 没有可执行分类`, operation: projectOperationFacts({ phase: 'empty', generation, value: [] }) });
         }
         return;
       }
-      this.publish({ sources, activeSourceIndex: sourceIndex, kinds, activeKindIndex: 0 });
+      if (this.presentation.books.length === 0) {
+        this.publish({ sources, activeSourceIndex: sourceIndex, kinds, activeKindIndex: 0 });
+      }
       await this.loadPage(session, 0, 1, false, { sources, sourceIndex, kinds }, generation, invalidKinds);
     } catch (error) { this.fail(session, generation, '发现分类读取失败', error as Error); }
   }
@@ -279,6 +293,7 @@ export class DiscoverOrchestrator {
         return;
       }
       if (probingNext && books.length === 0) {
+        this.pendingSourceIndex = undefined;
         this.publish({ loading: false, hasNext: false, statusMessage: '没有更多内容',
           operation: projectOperationFacts({ phase: 'succeeded', value: this.presentation.books, generation }) });
         return;
@@ -286,6 +301,7 @@ export class DiscoverOrchestrator {
       const partial = invalidBooks + invalidKinds;
       const message = `${source.name} · ${kind.title} · 第 ${page} 页 · ${books.length} 本` +
         (partial > 0 ? `；${partial} 项无效数据，已保留有效结果` : '');
+      this.pendingSourceIndex = undefined;
       this.publish({ sources: candidate?.sources, activeSourceIndex: candidate?.sourceIndex,
         kinds, activeKindIndex: kindIndex, books, page, hasPrevious: page > 1, hasNext: books.length > 0,
         loading: false, statusMessage: message,

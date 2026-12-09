@@ -228,7 +228,12 @@ export class SettingsPresentation {
           let generalSnapshot: SettingsSnapshot | undefined;
           const steps: RestoreDefaultsSteps = buildRestoreDefaultsSteps(opening.owner, gateway, current,
             (snapshot: SettingsSnapshot): void => { generalSnapshot = snapshot; });
-          const outcome: RestoreDefaultsRunOutcome = await cursor.runSteps(steps, current, resetBookshelfAppStorageFilters);
+          const outcome: RestoreDefaultsRunOutcome = await cursor.runSteps(
+            steps,
+            current,
+            resetBookshelfAppStorageFilters,
+            mode === 'explicit',
+          );
           if (outcome.error !== undefined) {
             throw new Error(`恢复默认未完成（${outcome.failedStep ?? 'unknown'}）：${outcome.error.message}`);
           }

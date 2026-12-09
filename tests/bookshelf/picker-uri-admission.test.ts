@@ -6,7 +6,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
+  STRICT_ABILITY_KIT_STUB,
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_EMPTY_RCP_STUB,
+  STRICT_HILOG_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
@@ -29,14 +32,14 @@ const hooks = registerStrictHarmonyHooks({
         },
       };
     `,
-    '@kit.AbilityKit': 'export const common = {}; export default {};',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@ohos.app.ability.common': 'export default {};',
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    '@ohos.hilog': 'export default { info() {}, warn() {}, error() {}, debug() {} };',
+    '@ohos.hilog': STRICT_HILOG_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@ohos.arkui.UIContext': 'export class Font {}',
     '@ohos.zlib': 'export default { async compressFile() {}, async decompressFile() {} };',
-    '@kit.RemoteCommunicationKit': 'export const rcp = {};',
+    '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
     '@ohos.security.cryptoFramework': `
       import { createHash, randomBytes } from 'node:crypto';
       export default {

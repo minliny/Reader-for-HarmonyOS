@@ -326,6 +326,14 @@ export class ReaderHostLocalBookAssets {
     }
   }
 
+  releaseActiveLocalBookStage(input: LocalBookInput): void {
+    const hash = this.requireLocalBookHash(input.bookId);
+    const stagedPath = this.requireLocalBookStagePath(input, hash);
+    const directory = this.localBookStageDirectory();
+    const stageName = stagedPath.slice(directory.length + 1);
+    ReaderHostLocalBookAssets.clearStageActive(directory, stageName);
+  }
+
   async rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {
     if (commit.created) {
       await this.unlinkIfPresent(this.requireLocalBookAssetPath(commit));

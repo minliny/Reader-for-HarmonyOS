@@ -6,6 +6,10 @@ import { readingChapterWindowOrder } from '../../entry/src/main/ets/features/rea
 import { createRequestedRemoteReadingPositionContext } from '../../entry/src/main/ets/common/reading/RemoteReadingPositionMigration.ts';
 import { projectReaderChapterBookmarkExcerpts } from '../../entry/src/main/ets/features/reading/presentation/ReaderBookmarkProjection.ts';
 import {
+  projectDirectoryRecoverySurface,
+  readingDirectoryRecovery,
+} from '../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts';
+import {
   projectReaderControlDirectoryTitles,
   readableReaderDirectoryEntries,
   readerDirectoryEntryRanks,
@@ -142,4 +146,47 @@ test('bookmark position context preserves proof-only targets, versions and scope
     'book-source', 'book', 8, 12, positionScope, { ...proof, bookId: 'other' }), /DIRECTORY_SCOPE_CHANGED/);
   assert.throws(() => createRequestedRemoteReadingPositionContext(
     'book-source', 'book', 8, 12, positionScope, proof), /READING_POSITION_SCOPE_MISMATCH/);
+});
+
+test('R20: projectDirectoryRecoverySurface rotates renderKey under unchanged identity/generation when mutable controls change', () => {
+  const baseRecovery = {
+    presentationId: 'pres-1',
+    bookmarks: { visible: true, canRetry: true, generation: 5, message: '原书签操作待确认' },
+    offline: { visible: true, canRetry: true, generation: 9, message: '离线部分失败' },
+    bookmarksKind: 'pending' as const,
+    offlineKind: 'pending' as const,
+    bookmarkWriteEnabled: true,
+    bookmarksReadbackFailed: false,
+    offlineReadbackFailed: false,
+    bookmarksBusy: false,
+    offlineBusy: false,
+    canContinueBookmarks: false,
+    canDiscardBookmarks: false,
+    canContinueOffline: false,
+    canDiscardOffline: false,
+  };
+  const initial = projectDirectoryRecoverySurface(baseRecovery);
+  const busyUpdate = projectDirectoryRecoverySurface({
+    ...baseRecovery,
+    bookmarksBusy: true,
+    bookmarksRecoveryAction: 'continue',
+    canContinueBookmarks: true,
+  });
+  assert.equal(initial.pendingItems[0]?.identity, busyUpdate.pendingItems[0]?.identity);
+  assert.notEqual(initial.pendingItems[0]?.renderKey, busyUpdate.pendingItems[0]?.renderKey);
+  assert.equal(busyUpdate.pendingItems[0]?.canContinue, true);
+
+  const resultRecovery = {
+    ...baseRecovery,
+    bookmarksKind: 'result' as const,
+    bookmarks: { visible: true, canRetry: false, generation: 5, message: '部分书签已更新' },
+    offline: { visible: false, canRetry: false, generation: 9, message: '' },
+  };
+  const withResult = projectDirectoryRecoverySurface(resultRecovery);
+  const dismissed = projectDirectoryRecoverySurface(resultRecovery, [withResult.resultItems[0]!.identity]);
+  assert.equal(withResult.resultItems[0]?.identity, dismissed.resultItems[0]?.identity);
+  assert.equal(withResult.resultItems[0]?.showDismiss, true);
+  assert.equal(dismissed.resultItems[0]?.showDismiss, false);
+  assert.notEqual(withResult.resultItems[0]?.renderKey, dismissed.resultItems[0]?.renderKey);
+  assert.equal(typeof readingDirectoryRecovery, 'function');
 });

@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import {
+  STRICT_ARKTS_UTIL_STUB,
+  STRICT_OHOS_HTTP_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import type { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import type { BookshelfManagementPort, BookshelfManagementMutationState, BookshelfManagementData, BookshelfManagementMethod } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
@@ -10,47 +19,61 @@ import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRunt
 import type { JsonObject } from '@reader/core-harmony';
 
 const quarantineState = { shouldFail: false };
-(globalThis as Record<string, unknown>).__wave8Quarantine = quarantineState;
+(globalThis as Record<string, unknown>).__wave8CookieFsHooks = {
+  beforeRename() {
+    if (quarantineState.shouldFail) {
+      throw Object.assign(new Error('EACCES'), { code: 13900013 });
+    }
+  },
+};
+
+const mismatchedIntentJson = JSON.stringify([{
+  version: 1,
+  operationId: 'op-1/1',
+  sequence: 1,
+  libraryId: 'lib-other',
+  params: {
+    fromSourceId: 's1', fromBookId: 'b1', acceptApproximate: true, targetPageOrdinal: 0,
+    expectedFrom: { epoch: 1, revision: 1 }, expectedTarget: { epoch: 1, revision: 1 },
+    firstImage: {
+      chapter: { sourceId: 's2', bookId: 'b1', chapterId: 'c0' },
+      chapterIndex: 0, manifestVersion: 'v1', sourceRuleVersion: 'r1', decodeRevision: 'd1',
+      pageId: 'p0', resourceRef: 'res0', imageRevision: 'ir0', width: 100, height: 100,
+    },
+  },
+}]);
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };',
-    '@kit.ArkTS': 'export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = "utf-8", o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } } };',
-    '@ohos.security.asset': 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(t, p) { return p in t ? t[p] : enums[p]; } });',
-    '@ohos.url': 'export default { URL: { parseURL(raw) { return new URL(raw); } } };',
-    '@ohos.util': 'export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = "utf-8", o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } } };',
-    '@ohos.net.http': 'export default { RequestMethod: { GET: "GET", POST: "POST", HEAD: "HEAD", OPTIONS: "OPTIONS", PUT: "PUT", DELETE: "DELETE" } };',
-    '@ohos.file.fs': `
-      export default {
-        OpenMode: { READ_ONLY: 0 },
-        async readText() {
-          return JSON.stringify([{
-            version: 1,
-            operationId: 'op-1/1',
-            sequence: 1,
-            libraryId: 'lib-other',
-            params: {
-              fromSourceId: 's1', fromBookId: 'b1', acceptApproximate: true, targetPageOrdinal: 0,
-              expectedFrom: { epoch: 1, revision: 1 }, expectedTarget: { epoch: 1, revision: 1 },
-              firstImage: {
-                chapter: { sourceId: 's2', bookId: 'b1', chapterId: 'c0' },
-                chapterIndex: 0, manifestVersion: 'v1', sourceRuleVersion: 'r1', decodeRevision: 'd1',
-                pageId: 'p0', resourceRef: 'res0', imageRevision: 'ir0', width: 100, height: 100
-              }
-            }
-          }]);
-        }
-      };
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
+    '@ohos.security.asset': `
+      const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) });
+      const records = new Map();
+      const aliasOf = (map) => Buffer.from(map.get('ALIAS')).toString('utf8');
+      export default new Proxy({
+        async query(map) {
+          const val = records.get(aliasOf(map));
+          if (!val) return [];
+          return [new Map([['SECRET', val]])];
+        },
+        async add(map) {
+          const ctrl = globalThis.__wave8AssetControl;
+          if (ctrl?.failWrite) throw Object.assign(new Error('ASSET_WRITE_FAILED'), { code: 24000001 });
+          records.set(aliasOf(map), new Uint8Array(map.get('SECRET')));
+        },
+        async update() {},
+        async remove(map) {
+          records.delete(aliasOf(map));
+        },
+      }, { get(t, p) { return p in t ? t[p] : enums[p]; } });
     `,
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@ohos.net.http': STRICT_OHOS_HTTP_STUB,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__wave8CookieFsHooks' }),
   },
   suffixes: {
-    '/ReaderAtomicSnapshotFile': `
-      export async function quarantineCorruptSnapshotFile() {
-        if (globalThis.__wave8Quarantine.shouldFail) throw new Error('EACCES');
-        return 'quarantined';
-      }
-      export async function replaceReaderAtomicSnapshot() {}
-    `,
     '/ReaderRuntimeOwnerPort': `
       export async function readLibraryActivationState() {
         return { status: 'ok', identity: { libraryId: 'lib-current', writerInstanceId: 'w-1' } };
@@ -146,18 +169,59 @@ test('H-4163-17: BookshelfManagementOrchestrator preserves partial-failure recei
   assert.equal(result.batchGroupResults.length, 2);
 });
 
-test('H-4122-5: MangaSwitchOperations throws MangaSwitchRecoveryError when quarantining a mismatched intent fails', async () => {
+test('Arch-2: CookieSessionStore retries uncommitted AssetStore removals on subsequent session-only operations so removed cookies never resurrect on reload', async () => {
+  const control = { failWrite: false };
+  (globalThis as Record<string, unknown>).__wave8AssetControl = control;
+  try {
+    const store1 = new CookieSessionStore();
+    const futureExpiry = new Date(Date.now() + 3600_000).toISOString();
+    await store1.reconcileArkWebCookies('arch2-session', [], [
+      { name: 'persisted_tok', value: 'v1', domain: 'arch2.example', path: '/', expiresAt: futureExpiry, secure: true, httpOnly: false, hostOnly: true },
+    ], undefined, ['arch2.example']);
+    assert.match(await store1.cookieHeader('arch2-session', 'https://arch2.example/'), /persisted_tok=v1/);
+
+    // Fail AssetStore write when removing the persistent cookie.
+    control.failWrite = true;
+    await assert.rejects(() => store1.setCapability({
+      sessionId: 'arch2-session',
+      url: 'https://arch2.example/',
+      cookie: { name: 'persisted_tok', value: '', domain: 'arch2.example', path: '/', expiresAt: '1970-01-01T00:00:00.000Z' },
+    }), /ASSET_WRITE_FAILED|AssetStore/);
+
+    // Restore AssetStore, then perform an operation with zero new persistent changes (session-only cookie).
+    // committedMutationVersion < persistentMutationVersion must still flush the pending deletion.
+    control.failWrite = false;
+    await store1.reconcileArkWebCookies('arch2-session', [], [
+      { name: 'ephemeral_only', value: 's1', domain: 'arch2.example', path: '/', secure: true, httpOnly: false, hostOnly: true },
+    ], undefined, ['arch2.example']);
+
+    // Reload a fresh CookieSessionStore backed by the same AssetStore -> removed cookie must stay gone.
+    const reloaded = new CookieSessionStore();
+    const headerAfterReload = await reloaded.cookieHeader('arch2-session', 'https://arch2.example/');
+    assert.doesNotMatch(headerAfterReload, /persisted_tok=v1/);
+  } finally {
+    delete (globalThis as Record<string, unknown>).__wave8AssetControl;
+  }
+});
+
+test('H-4122-5: MangaSwitchOperations throws MangaSwitchRecoveryError when quarantining a mismatched intent fails', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'manga-intent-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'reader-manga-source-switch-intent-v1.json'), mismatchedIntentJson, 'utf8');
   quarantineState.shouldFail = true;
-  const ops = new MangaSwitchOperations({
-    getUIAbilityContext: () => ({ filesDir: join(tmpdir(), 'manga-intent-test') }),
-    readLibraryBackupIdentity: () => ({ libraryId: 'lib-current', writerInstanceId: 'w-1' }),
-  } as never);
-  await assert.rejects(() => ops.inspectMangaRecovery(), (err: unknown) => {
-    assert.ok(err instanceof MangaSwitchRecoveryError);
-    assert.match(err.message, /隔离失败/);
-    return true;
-  });
-  quarantineState.shouldFail = false;
+  try {
+    const ops = new MangaSwitchOperations({
+      getUIAbilityContext: () => ({ filesDir: dir }),
+      readLibraryBackupIdentity: () => ({ libraryId: 'lib-current', writerInstanceId: 'w-1' }),
+    } as never);
+    await assert.rejects(() => ops.inspectMangaRecovery(), (err: unknown) => {
+      assert.ok(err instanceof MangaSwitchRecoveryError);
+      assert.match(err.message, /隔离失败/);
+      return true;
+    });
+  } finally {
+    quarantineState.shouldFail = false;
+  }
 });
 
 test('H-4169-4: ReadingEntryPreparation accepts deferred sourceSwitchPending (with/without index) and contentChanged', async () => {
@@ -180,4 +244,92 @@ test('H-4169-4: ReadingEntryPreparation accepts deferred sourceSwitchPending (wi
   // Run persisted shelf sweep: single pass probes offsets [0, 1, -1] covering all 3 responses without throwing.
   await prep.preparePersistedShelf('rev-1', async () => [seed], () => true);
   assert.equal(idx, 3);
+});
+
+test('R16: MangaSwitchOperations preserves legacy unscoped v1 record on load, settles via exact receipt, and blocks replay without activation identity', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'manga-r16-legacy-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const legacyIntent = [{
+    version: 1,
+    operationId: 'op-legacy/1',
+    sequence: 1,
+    params: {
+      fromSourceId: 's1', fromBookId: 'b1', acceptApproximate: true, targetPageOrdinal: 0,
+      expectedFrom: { epoch: 1, revision: 1 }, expectedTarget: { epoch: 1, revision: 1 },
+      firstImage: {
+        chapter: { sourceId: 's2', bookId: 'b1', chapterId: 'c0' },
+        chapterIndex: 0, manifestVersion: 'v1', sourceRuleVersion: 'r1', decodeRevision: 'd1',
+        pageId: 'p0', resourceRef: 'res0', imageRevision: 'ir0', width: 100, height: 100,
+      },
+    },
+  }];
+  await writeFile(join(dir, 'reader-manga-source-switch-intent-v1.json'), JSON.stringify(legacyIntent), 'utf8');
+
+  let hasReceipt = true;
+  let commitCalls = 0;
+  const fp = 'a'.repeat(64);
+  const runtimeBase = {
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    start: async () => {},
+    supportsCoreCapability: (cap: string) => cap === 'manga.sourceSwitch.receipt.v1',
+    readLibraryBackupIdentity: async () => ({ libraryId: 'lib-current', writerInstanceId: 'w-1' }),
+    request: async (method: string) => {
+      if (method === 'manga.sourceSwitch.operation.query.v1') {
+        return {
+          data: {
+            head: { operationId: 'op-legacy/1', sequence: 1, payloadFingerprint: fp },
+            receipt: hasReceipt ? {
+              binding: { operationId: 'op-legacy/1', sequence: 1, payloadFingerprint: fp },
+              mapping: 'approximate',
+              progress: {
+                token: { epoch: 1, revision: 2 },
+                location: {
+                  kind: 'manga',
+                  chapter: { sourceId: 's2', bookId: 'b1', chapterId: 'c0' },
+                  manifestVersion: 'v1',
+                  pageId: 'p0',
+                  pageOrdinalFallback: 0,
+                  x: 0,
+                  y: 0,
+                  progressRevision: 2,
+                },
+              },
+            } : null,
+          },
+        } as never;
+      }
+      if (method === 'manga.sourceSwitch.commit.v2') {
+        commitCalls += 1;
+        return { data: {} } as never;
+      }
+      return { data: {} } as never;
+    },
+  };
+  const ops = new MangaSwitchOperations(runtimeBase as never);
+
+  // When Core has the exact receipt, inspectMangaRecovery() preserves unscoped record and settles via receipt without replay.
+  const settled = await ops.inspectMangaRecovery();
+  assert.equal(settled.length, 1, 'legacy unscoped record must survive load() and be inspected cleanly');
+  assert.equal(settled[0]?.fact, 'confirmed');
+  assert.equal(commitCalls, 0);
+
+  // When Core lacks the receipt (head at seq - 1), retryMangaRecovery() (replay=true) is strictly forbidden without saved activation identity.
+  await writeFile(join(dir, 'reader-manga-source-switch-intent-v1.json'), JSON.stringify(legacyIntent), 'utf8');
+  hasReceipt = false;
+  const opsMissing = new MangaSwitchOperations({
+    ...runtimeBase,
+    request: async (method: string) => {
+      if (method === 'manga.sourceSwitch.operation.query.v1') {
+        return { data: { head: null, receipt: null } } as never;
+      }
+      if (method === 'manga.sourceSwitch.commit.v2') {
+        commitCalls += 1;
+        throw new Error('UNREACHABLE_REPLAY');
+      }
+      return { data: {} } as never;
+    },
+  } as never);
+  const retried = await opsMissing.retryMangaRecovery('op-legacy/1');
+  assert.equal(retried?.fact, 'unknown', 'unscoped legacy intent without Core receipt must stay unknown and refuse replay');
+  assert.equal(commitCalls, 0);
 });

@@ -4,31 +4,16 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { STRICT_OHOS_URL_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const remoteFiles = new Map<string, Uint8Array>();
 const getRequests: string[] = [];
 const putRequests: string[] = [];
 
 const shim = new Map([
-  ['@ohos.url', `class HarmonyURL extends URL {
-    static parseURL(raw, base) { return new HarmonyURL(raw, base); }
-  }
-  export default { URL: HarmonyURL };`],
-  ['@ohos.file.fs', `import { open, readFile, stat, unlink, rmdir } from 'node:fs/promises';
-    export default {
-      OpenMode: { READ_ONLY: 1 },
-      async stat(path) { return await stat(path); },
-      async open(path) { const f=await open(path, 'r'); return {fd:f}; },
-      async close(file) { await file.fd.close(); },
-      async read(fd, buffer) {
-        const buf = Buffer.from(buffer);
-        const res = await fd.read(buf, 0, buf.length, null);
-        return res.bytesRead;
-      },
-      async unlink(path) { await unlink(path); },
-      async rmdir(path) { await rmdir(path); },
-    };`],
+  ['@ohos.url', STRICT_OHOS_URL_STUB],
+  ['@ohos.file.fs', STRICT_HARMONY_FS_STUB],
   ['../../../platform/backup/LocalRecoveryFile', `import { createHash } from 'node:crypto';
     import { readFile, writeFile } from 'node:fs/promises';
     export const LOCAL_RECOVERY_MAX_BYTES = 512 * 1024 * 1024;

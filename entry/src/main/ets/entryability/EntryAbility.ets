@@ -6,7 +6,7 @@ import { ReaderCustomFontHost } from '../app/ReaderCustomFontHost';
 import { ReaderSettingsGateway } from '../features/reading/application/ReaderSettingsGateway';
 import { recoverInterruptedRestoreDefaults } from '../features/settings/presentation/SettingsRestoreDefaultsCoordinator';
 import { SyncGateway } from '../features/sync/application/SyncGateway';
-import { installReaderStartupThemeRecoveryBarrier, ReaderThemeHost } from '../app/ReaderThemeHost';
+import { createSingleFlightRecoveryGate, installReaderStartupThemeRecoveryBarrier, ReaderThemeHost } from '../app/ReaderThemeHost';
 import type { ReaderAppThemeMode, ReaderThemeScheme } from '../ui/foundation/ReaderThemeRegistry';
 import { ReaderNavigationAppearancePreferences } from '../app/ReaderNavigationAppearancePreferences';
 import { ReaderControlPlacementPreferences } from '../app/ReaderControlPlacementPreferences';
@@ -207,42 +207,40 @@ export default class EntryAbility extends UIAbility {
     const storageFailurePreview = this.publicFixture === undefined
       ? readerStartupStorageFailurePreview(DEBUG, BUILD_MODE_NAME, parameters?.readerStartupStorageFailurePreview)
       : undefined;
-    let startupRecoveryReady: Promise<void> = Promise.resolve();
-    const runStartupAttempt = (): Promise<void> => {
+    let coreStarted = false;
+    const ensureStartupRecovery = createSingleFlightRecoveryGate(async (): Promise<void> => {
       if (storageFailurePreview !== undefined) {
-        return Promise.reject(syntheticStartupStoragePreviewError(storageFailurePreview));
+        throw syntheticStartupStoragePreviewError(storageFailurePreview);
       }
-      let coreStarted = false;
-      const attemptCoreReady = trace.measure('startup.core', (): Promise<void> => owner.start())
-        .then((): void => {
-          coreStarted = true;
-        });
-      const systemMigrationReady = Promise.all([attemptCoreReady, this.themeReady, this.bookshelfModeReady]).then(async (): Promise<void> => {
-        const current = (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner);
+      await trace.measure('startup.core', (): Promise<void> => owner.start());
+      coreStarted = true;
+      await Promise.all([this.themeReady, this.bookshelfModeReady]);
+      const current = (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner);
+      if (!current()) return;
+      try {
+        const restored = await trace.measure('startup.sync-recovery', (): Promise<boolean> => sync.recoverInterruptedRestore());
         if (!current()) return;
-        try {
-          const restored = await trace.measure('startup.sync-recovery', (): Promise<boolean> => sync.recoverInterruptedRestore());
-          if (!current()) return;
-          await trace.measure('startup.activation-fence', (): Promise<string[]> =>
-            owner.reconcileLibraryActivationFence(restored));
-          if (!current()) return;
-          await trace.measure('startup.configuration-recovery', (): Promise<boolean> => recoverInterruptedRestoreDefaults(owner, current));
-        } catch (error) {
-          if (this.publicFixture === undefined && current()) {
-            const pending = await readerSystemMigrationNeedsRecovery(appContext.filesDir);
-            if (pending && current()) AppStorage.setOrCreate('readerSystemMigrationState', 'interrupted');
-          }
-          const failure = error instanceof Error ? error : new Error(errorMessageOf(error));
-          throw failure;
+        await trace.measure('startup.activation-fence', (): Promise<string[]> =>
+          owner.reconcileLibraryActivationFence(restored));
+        if (!current()) return;
+        await trace.measure('startup.configuration-recovery', (): Promise<boolean> => recoverInterruptedRestoreDefaults(owner, current));
+      } catch (error) {
+        if (this.publicFixture === undefined && current()) {
+          const pending = await readerSystemMigrationNeedsRecovery(appContext.filesDir);
+          if (pending && current()) AppStorage.setOrCreate('readerSystemMigrationState', 'interrupted');
         }
-        if (this.publicFixture !== undefined || !current()) return;
-        const state = await resumeReaderSystemMigration(appContext.filesDir, owner, current);
-        if (current()) AppStorage.setOrCreate('readerSystemMigrationState', state);
-        if (current() && state === 'restored') {
-          await owner.reconcileLibraryActivationFence(true);
-        }
-      });
-      startupRecoveryReady = systemMigrationReady;
+        const failure = error instanceof Error ? error : new Error(errorMessageOf(error));
+        throw failure;
+      }
+      if (this.publicFixture !== undefined || !current()) return;
+      const state = await resumeReaderSystemMigration(appContext.filesDir, owner, current);
+      if (current()) AppStorage.setOrCreate('readerSystemMigrationState', state);
+      if (current() && state === 'restored') {
+        await owner.reconcileLibraryActivationFence(true);
+      }
+    });
+    const runStartupAttempt = (): Promise<void> => {
+      const systemMigrationReady = ensureStartupRecovery();
       let dataReady = systemMigrationReady;
       if (fixture?.id === 'empty-sources' && want.parameters?.readerPublicFixtureBook === 'long-directory') {
         dataReady = systemMigrationReady.then(async (): Promise<void> => {
@@ -299,7 +297,7 @@ export default class EntryAbility extends UIAbility {
     void ReaderControlPlacementPreferences.install(this.context,
       (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner)).catch((): void => {});
     installReaderStartupThemeRecoveryBarrier({
-      awaitReady: (): Promise<void> => startupRecoveryReady,
+      awaitReady: (): Promise<void> => ensureStartupRecovery(),
       isCurrent: (): boolean => this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner),
     });
     this.retryCoreRecovery = runStartupAttempt;

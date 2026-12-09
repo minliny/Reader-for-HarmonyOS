@@ -5,7 +5,11 @@ import {
   resetStrictHarmonyAvPlayers,
 } from '../helpers/strict-harmony-avplayer-stub.ts';
 import {
+  STRICT_ABILITY_KIT_STUB,
   STRICT_ARKTS_UTIL_STUB,
+  STRICT_EMPTY_RCP_STUB,
+  STRICT_OHOS_HTTP_STUB,
+  STRICT_OHOS_URL_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
@@ -17,12 +21,12 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.MediaKit': STRICT_HARMONY_AVPLAYER_STUB,
     '@kit.AudioKit': 'export const audio = { StreamUsage: { STREAM_USAGE_AUDIOBOOK: 4 }, InterruptForceType: { INTERRUPT_FORCE: 0 }, InterruptHint: { INTERRUPT_HINT_PAUSE: 2 }, AudioSessionManager: class {}, getAudioManager() { return { getSessionManager() { return { async activateAudioSession() {}, async deactivateAudioSession() {}, on() {}, off() {} }; } }; } };',
-    '@kit.AbilityKit': 'export const common = {}; export default {};',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@kit.AssetStoreKit': 'export const asset = {};',
     '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
-    '@ohos.net.http': 'export default {};',
-    '@kit.RemoteCommunicationKit': 'export const rcp = {};',
-    '@ohos.url': 'export default { URL };',
+    '@ohos.net.http': STRICT_OHOS_HTTP_STUB,
+    '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
+    '@ohos.url': STRICT_OHOS_URL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },
@@ -85,6 +89,48 @@ test('HarmonyHttpTtsHost waits for AVPlayer initialized state before setting aud
     assert.ok(events.some((e) => e.type === 'start'));
     assert.ok(events.some((e) => e.type === 'complete'));
     assert.equal(events.some((e) => e.type === 'error'), false);
+  } finally {
+    host.clearEventListener('test');
+    await host.close();
+    resetStrictHarmonyAvPlayers();
+    delete (globalThis as Record<string, unknown>).__strictAvPlayers;
+  }
+});
+
+test('R27: single-slot AVPlayer waits keep playback error and state listeners active during playback', async () => {
+  events.length = 0;
+  resetStrictHarmonyAvPlayers();
+  const createdPlayers: Array<{ _emit: (event: string, ...args: unknown[]) => void }> = [];
+  (globalThis as Record<string, unknown>).__strictAvPlayers = createdPlayers;
+
+  const runtime = {
+    async request(method: string) {
+      if (method === 'http-tts.build-request') {
+        return { data: { method: 'GET', url: 'https://tts.example/speak', headers: {} } };
+      }
+      if (method === 'http-tts.get') {
+        return { data: { tts: { id: 1, name: 'Test TTS', url: 'https://tts.example/speak' } } };
+      }
+      return { data: {} };
+    },
+  };
+
+  const host = new HarmonyHttpTtsHost(runtime as never);
+  assert.equal(await host.selectEngine('http-tts:1'), true);
+  host.setEventListener((event: { type: string; message?: string }) => {
+    events.push(event);
+  }, 'test');
+
+  try {
+    await host.speak({ requestId: 'req-r27', text: '测试播放错误', rate: 1.0 });
+    assert.equal(createdPlayers.length, 1);
+    assert.ok(events.some((e) => e.type === 'start'));
+
+    createdPlayers[0]._emit('error', new Error('MID_STREAM_AUDIO_FAILURE'));
+    assert.ok(
+      events.some((e) => e.type === 'error' && e.message === 'MID_STREAM_AUDIO_FAILURE'),
+      'playback error listener must stay alive after initialized/prepared waits under single-slot AVPlayer.on',
+    );
   } finally {
     host.clearEventListener('test');
     await host.close();

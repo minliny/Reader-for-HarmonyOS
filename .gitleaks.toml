@@ -86,7 +86,7 @@ paths = [
   "^(?:\\./)?entry/src/main/ets/features/reading/application/ReadingRecordGateway\\.ts$",
 ]
 regexes = [
-  "^READING_RECORD_JOURNAL_KEY = 'delta-journal-v1'$",
+  "^(?:const )?LEGACY_JOURNAL_KEY = 'delta-journal-v1'$",
 ]
 
 [[rules.allowlists]]

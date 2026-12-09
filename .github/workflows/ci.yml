@@ -177,27 +177,27 @@ jobs:
           cargo build --manifest-path Reader-Core/Cargo.toml --locked -p reader-cli
           report_path="$RUNNER_TEMP/t1-report.json"
           (cd Reader-for-HarmonyOS && node scripts/test-host.mjs --tier t1 --all --require-non-empty --report-json "$report_path")
-          node --input-type=module -e '
+          REPORT_PATH="$report_path" node --input-type=module <<'EOF'
             import fs from "node:fs";
             import { CORE_CLI_HOST_TESTS, listScriptsLibTests } from "./Reader-for-HarmonyOS/scripts/test-host.mjs";
-            const report = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const report = JSON.parse(fs.readFileSync(process.env.REPORT_PATH, "utf8"));
             const expectedT1Host = CORE_CLI_HOST_TESTS.size;
             const expectedT1Lib = listScriptsLibTests("t1").length;
             if (!Array.isArray(report.executedFiles) || report.executedFiles.length !== expectedT1Host) {
-              throw new Error(`Expected ${expectedT1Host} T1 CORE_CLI_HOST_TESTS, got ${report.executedFiles?.length}`);
+              throw new Error("Expected " + expectedT1Host + " T1 CORE_CLI_HOST_TESTS, got " + report.executedFiles?.length);
             }
             if (!Array.isArray(report.executedScriptsLibFiles) || report.executedScriptsLibFiles.length !== expectedT1Lib) {
-              throw new Error(`Expected ${expectedT1Lib} T1 scripts/lib tests, got ${report.executedScriptsLibFiles?.length}`);
+              throw new Error("Expected " + expectedT1Lib + " T1 scripts/lib tests, got " + report.executedScriptsLibFiles?.length);
             }
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `executed_count=${report.executedFiles.length}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "executed_count=" + report.executedFiles.length + "\n");
             const summary = [
-              `## Core-CLI T1 Contracts (coreCommit \`${process.env.CORE_COMMIT}\`)`,
-              `- T1 Host contracts executed (${report.executedFiles.length}): ${report.executedFiles.join(", ")}`,
-              `- T1 scripts/lib tests executed (${report.executedScriptsLibFiles.length}): ${report.executedScriptsLibFiles.join(", ")}`,
+              "## Core-CLI T1 Contracts (coreCommit " + process.env.CORE_COMMIT + ")",
+              "- T1 Host contracts executed (" + report.executedFiles.length + "): " + report.executedFiles.join(", "),
+              "- T1 scripts/lib tests executed (" + report.executedScriptsLibFiles.length + "): " + report.executedScriptsLibFiles.join(", "),
               "",
             ].join("\n");
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-          ' "$report_path"
+          EOF
 
   unsigned-hap-build:
     needs: host-fast-checks

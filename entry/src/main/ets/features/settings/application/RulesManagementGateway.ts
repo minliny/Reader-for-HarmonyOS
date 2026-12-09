@@ -1,7 +1,11 @@
 import util from '@ohos.util';
 import fileIo from '@ohos.file.fs';
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
-import { replaceReaderAtomicSnapshot, quarantineCorruptSnapshotFile } from '../../../app/ReaderAtomicSnapshotFile';
+import {
+  isReaderSnapshotDurabilityError,
+  quarantineCorruptSnapshotFile,
+  replaceReaderAtomicSnapshot,
+} from '../../../app/ReaderAtomicSnapshotFile';
 import { matchesLibraryActivation, readLibraryActivationState } from '../../../common/ReaderRuntimeOwnerPort';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { isCurrentRuntimeRequestPort, currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
@@ -20,6 +24,7 @@ export * from '../../../common/RulesManagementContracts';
 export interface RuleSubscriptionStep { method: string; params: JsonObject; sourceIndex?: number; }
 interface RuleDelta { method: string; params: JsonObject; }
 interface RulesJourney {
+  journeyId: string;
   kind: 0 | 1 | 2 | 3;
   steps: RuleSubscriptionStep[];
   cursor: number;
@@ -27,13 +32,38 @@ interface RulesJourney {
   failed: number;
   metadataConfirmed: boolean;
 }
-interface OriginalRuleWrite { operationId: string; sequence: number; delta: RuleDelta; journey?: RulesJourney; persistedCookieOnly?: boolean; libraryId?: string; writerInstanceId?: string; }
+interface OriginalRuleWrite {
+  operationId: string;
+  sequence: number;
+  delta: RuleDelta;
+  journey?: RulesJourney;
+  persisted?: boolean;
+  persistedCookieOnly?: boolean;
+  libraryId?: string;
+  writerInstanceId?: string;
+}
+interface PersistedRulesJourneySummary {
+  kind: 0 | 1 | 2 | 3;
+  total: number;
+  cursor: number;
+  confirmed: number;
+  failed: number;
+  metadataConfirmed: boolean;
+}
+interface PersistedRulesJourneyStepsFile {
+  version: 1;
+  journeyId: string;
+  steps: RuleSubscriptionStep[];
+  libraryId?: string;
+  writerInstanceId?: string;
+}
 interface PersistedRuleJourney {
   version: 1;
   operationId: string;
   sequence: number;
   delta: RuleDelta;
-  journey?: RulesJourney;
+  journeyId?: string;
+  journey?: PersistedRulesJourneySummary;
   libraryId?: string;
   writerInstanceId?: string;
 }
@@ -107,6 +137,7 @@ export class RulesMutationOwner {
   private pending: OriginalRuleWrite | undefined;
   private persistedRecoveryLoad?: Promise<void>;
   private persistedJourneyActive: boolean = false;
+  private persistedJourneyStepsId: string | undefined = undefined;
   private state: RulesMutationSnapshot = { generation: 0, busy: false, confirmation: 'undispatched',
     label: '', method: '', message: '', blocked: false, canRetryOriginal: false, writeStage: 'intent' };
   private constructor(runtime: ReadingGatewayRuntime) {
@@ -115,6 +146,7 @@ export class RulesMutationOwner {
       this.pending = undefined;
       this.persistedRecoveryLoad = undefined;
       this.persistedJourneyActive = false;
+      this.persistedJourneyStepsId = undefined;
       this.state = {
         generation: this.state.generation + 1,
         busy: false,
@@ -188,7 +220,8 @@ export class RulesMutationOwner {
       (method !== 'source.delete' && method !== 'source.update') ||
       (method === 'source.update' && proof.sourceIds.length !== 1))
       throw new Error('待清理登录会话的原凭据无效，已保留');
-    if (this.runtime.readLibraryBackupIdentity !== undefined) {
+    if (this.runtime.readLibraryBackupIdentity !== undefined &&
+      (proof.libraryId !== undefined || proof.writerInstanceId !== undefined)) {
       const activation = await readLibraryActivationState(this.runtime);
       if (matchesLibraryActivation(proof, activation) === 'mismatch') {
         await quarantineCorruptSnapshotFile(dir + '/reader-source-cookie-cleanup-v1.json', dir, '');
@@ -232,14 +265,16 @@ export class RulesMutationOwner {
       const activation = await readLibraryActivationState(this.runtime);
       if (matchesLibraryActivation(saved, activation) === 'mismatch') {
         await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-v1.json', dir, '');
+        await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-steps-v1.json', dir, '');
         this.persistedJourneyActive = false;
+        this.persistedJourneyStepsId = undefined;
         return undefined;
       }
     }
     if (journey === undefined) {
       return {
         original: {
-          operationId: saved.operationId, sequence: saved.sequence, delta,
+          operationId: saved.operationId, sequence: saved.sequence, delta, persisted: true,
           libraryId: saved.libraryId, writerInstanceId: saved.writerInstanceId,
         },
         state: { generation: this.state.generation + 1, busy: false, confirmation: 'unknown',
@@ -249,19 +284,52 @@ export class RulesMutationOwner {
       };
     }
     if ((journey.kind !== 0 && journey.kind !== 1 && journey.kind !== 2 && journey.kind !== 3) ||
-      !Array.isArray(journey.steps) || journey.steps.length === 0 ||
-      !Number.isSafeInteger(journey.cursor) || journey.cursor < 0 || journey.cursor >= journey.steps.length ||
+      typeof saved.journeyId !== 'string' || saved.journeyId.length === 0 ||
+      !Number.isSafeInteger(journey.total) || journey.total <= 0 ||
+      !Number.isSafeInteger(journey.cursor) || journey.cursor < 0 || journey.cursor >= journey.total ||
       !Number.isSafeInteger(journey.confirmed) || journey.confirmed < 0 ||
       !Number.isSafeInteger(journey.failed) || journey.failed < 0 || typeof journey.metadataConfirmed !== 'boolean') {
       throw new Error('待恢复的订阅操作记录无效，已保留');
     }
+    let rawSteps: string;
+    try { rawSteps = await fileIo.readText(dir + '/reader-rules-journey-steps-v1.json'); }
+    catch (error) {
+      if ((error as { code?: number }).code === 13900002) throw new Error('待恢复的订阅步骤记录缺失，已保留');
+      throw error;
+    }
+    if (!rawSteps) throw new Error('待恢复的订阅步骤记录无效，已保留');
+    const savedSteps = JSON.parse(rawSteps) as PersistedRulesJourneyStepsFile;
+    if (this.runtime.readLibraryBackupIdentity !== undefined) {
+      const activation = await readLibraryActivationState(this.runtime);
+      if (matchesLibraryActivation(savedSteps, activation) === 'mismatch') {
+        await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-v1.json', dir, '');
+        await quarantineCorruptSnapshotFile(dir + '/reader-rules-journey-steps-v1.json', dir, '');
+        this.persistedJourneyActive = false;
+        this.persistedJourneyStepsId = undefined;
+        return undefined;
+      }
+    }
+    if (!savedSteps || savedSteps.version !== 1 || savedSteps.journeyId !== saved.journeyId ||
+      !Array.isArray(savedSteps.steps) || savedSteps.steps.length !== journey.total) {
+      throw new Error('待恢复的订阅步骤记录无效，已保留');
+    }
+    this.persistedJourneyStepsId = savedSteps.journeyId;
+    const restoredJourney: RulesJourney = {
+      journeyId: saved.journeyId,
+      kind: journey.kind,
+      steps: savedSteps.steps,
+      cursor: journey.cursor,
+      confirmed: journey.confirmed,
+      failed: journey.failed,
+      metadataConfirmed: journey.metadataConfirmed,
+    };
     return {
       original: {
-        operationId: saved.operationId, sequence: saved.sequence, delta, journey,
+        operationId: saved.operationId, sequence: saved.sequence, delta, journey: restoredJourney, persisted: true,
         libraryId: saved.libraryId, writerInstanceId: saved.writerInstanceId,
       },
       state: { generation: this.state.generation + 1, busy: false, confirmation: 'unknown',
-        label: journey.kind === 3 ? '书源文档导入' : '订阅更新',
+        label: restoredJourney.kind === 3 ? '书源文档导入' : '订阅更新',
         method: delta.method, operationId: saved.operationId, sequence: saved.sequence, original: delta,
         blocked: true, canRetryOriginal: true, writeStage: 'core', message: '可继续未完成的订阅更新' },
     };
@@ -271,26 +339,77 @@ export class RulesMutationOwner {
     const dir = this.cookieDirectory();
     if (dir === undefined) return;
     if (original === undefined) {
-      if (!this.persistedJourneyActive) return;
-      await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-v1.json', dir, '');
-      this.persistedJourneyActive = false;
+      if (!this.persistedJourneyActive && this.persistedJourneyStepsId === undefined) return;
+      if (this.persistedJourneyActive) {
+        try {
+          await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-v1.json', dir, '');
+          this.persistedJourneyActive = false;
+        } catch (error) {
+          if (isReaderSnapshotDurabilityError(error)) this.persistedJourneyActive = true;
+          throw error;
+        }
+      }
+      if (this.persistedJourneyStepsId !== undefined) {
+        const previousStepsId = this.persistedJourneyStepsId;
+        try {
+          await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-steps-v1.json', dir, '');
+          this.persistedJourneyStepsId = undefined;
+        } catch (error) {
+          if (isReaderSnapshotDurabilityError(error)) this.persistedJourneyStepsId = previousStepsId;
+          throw error;
+        }
+      }
       return;
     }
     const activation = await readLibraryActivationState(this.runtime);
+    const activationFields = activation.status === 'ok' && activation.identity !== undefined
+      ? { libraryId: activation.identity.libraryId, writerInstanceId: activation.identity.writerInstanceId }
+      : original.libraryId !== undefined && original.writerInstanceId !== undefined
+        ? { libraryId: original.libraryId, writerInstanceId: original.writerInstanceId }
+        : {};
+    if (original.journey !== undefined && this.persistedJourneyStepsId !== original.journey.journeyId) {
+      const stepsPayload: PersistedRulesJourneyStepsFile = {
+        version: 1,
+        journeyId: original.journey.journeyId,
+        steps: original.journey.steps,
+        ...activationFields,
+      };
+      try {
+        await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-steps-v1.json', dir, JSON.stringify(stepsPayload));
+        this.persistedJourneyStepsId = original.journey.journeyId;
+      } catch (error) {
+        if (isReaderSnapshotDurabilityError(error)) {
+          this.persistedJourneyStepsId = original.journey.journeyId;
+        }
+        throw error;
+      }
+    }
+    const journeySummary: PersistedRulesJourneySummary | undefined = original.journey === undefined ? undefined : {
+      kind: original.journey.kind,
+      total: original.journey.steps.length,
+      cursor: original.journey.cursor,
+      confirmed: original.journey.confirmed,
+      failed: original.journey.failed,
+      metadataConfirmed: original.journey.metadataConfirmed,
+    };
     const payload: PersistedRuleJourney = {
       version: 1,
       operationId: original.operationId,
       sequence: original.sequence,
       delta: original.delta,
-      ...(original.journey !== undefined ? { journey: original.journey } : {}),
-      ...(activation.status === 'ok' && activation.identity !== undefined
-        ? { libraryId: activation.identity.libraryId, writerInstanceId: activation.identity.writerInstanceId }
-        : original.libraryId !== undefined && original.writerInstanceId !== undefined
-          ? { libraryId: original.libraryId, writerInstanceId: original.writerInstanceId }
-          : {}),
+      ...(original.journey !== undefined ? { journeyId: original.journey.journeyId, journey: journeySummary } : {}),
+      ...activationFields,
     };
-    await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-v1.json', dir, JSON.stringify(payload));
-    this.persistedJourneyActive = true;
+    try {
+      await replaceReaderAtomicSnapshot(dir + '/reader-rules-journey-v1.json', dir, JSON.stringify(payload));
+      this.persistedJourneyActive = true;
+      original.persisted = true;
+    } catch (error) {
+      if (isReaderSnapshotDurabilityError(error)) {
+        this.persistedJourneyActive = true;
+      }
+      throw error;
+    }
   }
 
   private async writeDeletedSources(original: OriginalRuleWrite, clear: boolean): Promise<void> {
@@ -370,7 +489,7 @@ export class RulesMutationOwner {
       }
       if (persistRecovery && undispatched) {
         try { await this.writePersistedJourney(undefined); }
-        catch (_) { /* Keep persisted proof intact if cleanup write fails. */ }
+        catch (_) { this.persistedRecoveryLoad = undefined; }
       }
       throw this.fail(error);
     } finally { this.state.busy = false; }
@@ -390,7 +509,7 @@ export class RulesMutationOwner {
         (kind !== 3 && (steps[steps.length - 1].method !== 'rule-sub.put' ||
           this.runtime.supportsCoreCapability?.('rules.mutation.subscription.v1') !== true))) throw new Error('订阅更新方案无效');
       await prepare?.();
-      const journey: RulesJourney = { kind, steps: JSON.parse(JSON.stringify(steps)) as RuleSubscriptionStep[],
+      const journey: RulesJourney = { journeyId: util.generateRandomUUID(), kind, steps: JSON.parse(JSON.stringify(steps)) as RuleSubscriptionStep[],
         cursor: 0, confirmed: 0, failed: failures.length, metadataConfirmed: false };
       const first = journey.steps[0];
       const initial = await this.prepare(first.method, first.params, current, journey);
@@ -400,7 +519,7 @@ export class RulesMutationOwner {
       if (this.pending?.journey !== undefined &&
         (this.state.confirmation === 'undispatched' || (error instanceof BookRequestNotDispatchedError && !this.state.blocked))) {
         try { await this.writePersistedJourney(undefined); }
-        catch (_) { /* Keep original failure and retain persisted proof if cleanup fails. */ }
+        catch (_) { this.persistedRecoveryLoad = undefined; }
       }
       throw this.fail(error);
     } finally {
@@ -523,6 +642,9 @@ export class RulesMutationOwner {
           return;
         }
         if (!retry) { this.state.message = '可继续未完成的订阅更新'; return; }
+        if (original.journey !== undefined && original.persisted !== true) {
+          await this.writePersistedJourney(original);
+        }
         receipt = this.receipt((await this.apply(original, current, evidence)).data, original);
       }
       if (receipt.applied) {
@@ -546,7 +668,14 @@ export class RulesMutationOwner {
       }
       journey.cursor += 1;
       const updated = this.assign(next.method, next.params, original.sequence + 1, journey);
-      await this.writePersistedJourney(updated);
+      try {
+        await this.writePersistedJourney(updated);
+      } catch (error) {
+        this.state.blocked = true;
+        this.state.confirmation = 'unknown';
+        this.state.canRetryOriginal = true;
+        throw error;
+      }
       this.state.blocked = true;
       this.state.confirmation = 'unknown';
       if (!retry || !current()) { this.state.canRetryOriginal = true; return; }

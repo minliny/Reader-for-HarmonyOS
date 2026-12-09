@@ -4,18 +4,24 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_ARKTS_UTIL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import {
   STRICT_HARMONY_PREFERENCES_STUB,
+  persistedPreferenceMap,
   resetStrictHarmonyPreferences,
 } from '../helpers/strict-harmony-preferences-stub.ts';
 import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 
-const appStorageValues = new Map<string, unknown>();
 Object.assign(globalThis, {
   AppStorage: {
-    get: (key: string) => appStorageValues.get(key),
-    setOrCreate: (key: string, value: unknown) => { appStorageValues.set(key, value); },
+    get: () => undefined,
+    setOrCreate: () => {},
   },
 });
 
@@ -61,11 +67,11 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
-    '@ohos.util': `export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };`,
-    '@kit.ArkTS': `export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };`,
-    '@kit.AbilityKit': 'export const common = {}; export default {};',
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@ohos.app.ability.common': 'export default {};',
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {}, info() {}, error() {}, debug() {} };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
   suffixes: {
     '/ReaderRuntimeOwner': 'export const ReaderRuntimeOwner = globalThis.__readerFakeOwnerClass;',
@@ -73,6 +79,8 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderAppearanceStore': 'export class ReaderAppearanceCommit {} export class ReaderAppearanceSaveUnconfirmedError extends Error {} export class ReaderAppearanceStore {}',
     '/ReaderSettingsGateway': `export class ReaderSettingsGateway {
       async update() {
+        const latch = globalThis.__readerSettingsLatch;
+        if (typeof latch === 'function') await latch();
         const c = globalThis.__readerResetCounts;
         c.set('readerSettings', (c.get('readerSettings') ?? 0) + 1);
       }
@@ -100,7 +108,7 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
-const { ReaderThemeHost, installReaderStartupThemeRecoveryBarrier } =
+const { ReaderThemeHost, createSingleFlightRecoveryGate, installReaderStartupThemeRecoveryBarrier } =
   await import('../../entry/src/main/ets/app/ReaderThemeHost.ts');
 const { ReaderNavigationAppearancePreferences } =
   await import('../../entry/src/main/ets/app/ReaderNavigationAppearancePreferences.ts');
@@ -108,13 +116,13 @@ const { ReaderControlPlacementPreferences } =
   await import('../../entry/src/main/ets/app/ReaderControlPlacementPreferences.ts');
 const { ReaderSmartGesturePreferences } =
   await import('../../entry/src/main/ets/app/ReaderSmartGesturePreferences.ts');
-const { ReaderTtsPrivacyPreferences, TTS_HIDE_LOCK_SCREEN_TITLE_KEY } =
+const { ReaderTtsPrivacyPreferences } =
   await import('../../entry/src/main/ets/app/ReaderTtsPrivacyPreferences.ts');
 const {
   SettingsGateway, SettingsCacheCleanup, SettingsRestoreDefaultsCursor, RESTORE_DEFAULTS_STEPS,
-  awaitPendingRestoreDefaultsRecovery, createDefaultSettingsSnapshot,
+  createDefaultSettingsSnapshot,
 } = await import('../../entry/src/main/ets/features/settings/application/SettingsGateway.ts');
-const { recoverInterruptedRestoreDefaults } =
+const { recoverInterruptedRestoreDefaults, buildRestoreDefaultsSteps } =
   await import('../../entry/src/main/ets/features/settings/presentation/SettingsRestoreDefaultsCoordinator.ts');
 hooks.deregister();
 
@@ -209,10 +217,11 @@ test('SettingsGateway removes crashLog and isolates state per instance', async (
 });
 
 test('SettingsCacheCleanup recovers undispatched and pending v2 journals without looping or stale receipts', async () => {
-  let journal: { version: 2; scope: 'text'; phase: string; result?: unknown } | undefined =
+  let journal: { version: 2; scope: 'text'; phase: string; operationId?: string; hasMore?: boolean; result?: unknown } | undefined =
     { version: 2, scope: 'text', phase: 'confirmed', result: { removedContentBytes: 99, deletedBytes: 0, deletedFiles: 0 } };
   let failClear = true;
   let continueCalls = 0;
+  let passivePendingHasMore = false;
   const owner = {
     readSettingsTextCleanup: async () => journal,
     clearTextRebuildableCache: async (evidence: ReaderWriteEvidence) => {
@@ -226,6 +235,11 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
         continueCalls += 1;
         journal = { version: 2, scope: 'text', phase: 'confirmed', result: { removedContentBytes: 12, deletedBytes: 2, deletedFiles: 1 } };
         return journal.result;
+      }
+      if (passivePendingHasMore) {
+        passivePendingHasMore = false;
+        journal = { version: 2, scope: 'text', phase: 'host_completed', hasMore: true };
+        return { removedContentBytes: 10, deletedBytes: 2, deletedFiles: 1, cleanupError: 'TEXT_CACHE_CLEANUP_PARTIAL' };
       }
       return undefined;
     },
@@ -252,6 +266,17 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
   assert.equal(continueCalls, 1);
   assert.equal(continued.confirmation, 'confirmed');
   assert.equal(continued.operation.value?.removedContentBytes, 12);
+
+  // R15: passive check (continuing=false) on a pending journal whose Core receipt interrupted with hasMore=true must keep canContinueOriginal=true so batch 2 can continue.
+  journal = { version: 2, scope: 'text', phase: 'pending', operationId: 'op-r15-gw/1' };
+  passivePendingHasMore = true;
+  const partialCheck = await cleanup.run(false, () => true, () => {}, false);
+  assert.equal(partialCheck.confirmation, 'confirmed');
+  assert.equal(partialCheck.canContinueOriginal, true);
+  const continuedR15 = await cleanup.run(false, () => true, () => {}, true);
+  assert.equal(continueCalls, 2);
+  assert.equal(continuedR15.confirmation, 'confirmed');
+  assert.equal(continuedR15.canContinueOriginal, false);
 
   const legacyOwner = {
     legacyPending: async () => ({ version: 1, method: 'cache.clear' }),
@@ -402,7 +427,7 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
     assert.equal(resetCounts.get('bookshelfViewMode'), 1);
     assert.ok(appearanceResetCount >= 1);
     // Notice user privacy write ran AFTER recovery reset (hidden = false) and set hidden = true!
-    assert.equal(appStorageValues.get(TTS_HIDE_LOCK_SCREEN_TITLE_KEY), true);
+    assert.equal(persistedPreferenceMap(dir, 'reader_tts_privacy_v1').get('hideLockScreenBookTitle'), true);
   } finally {
     ReaderNavigationAppearancePreferences.detach();
     ReaderControlPlacementPreferences.detach(context);
@@ -416,18 +441,62 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
 test('R18: startup recovery single-flight coalesces recovery probes without swallowing subsequent explicit resets', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r18-singleflight-'));
   const owner = new FakeRuntimeOwner(dir);
+  const context = { filesDir: dir } as never;
+  resetCounts.clear();
   try {
-    // No pending cursor on disk -> concurrent recovery calls coalesce to false.
-    const [r1, r2] = await withTimeout(Promise.all([
-      recoverInterruptedRestoreDefaults(owner as never, () => true),
-      recoverInterruptedRestoreDefaults(owner as never, () => true),
-    ]), 'startup recovery no-op coalescing');
-    assert.equal(r1, false);
-    assert.equal(r2, false);
+    await ReaderThemeHost.install(owner as never, 'day');
+    ReaderNavigationAppearancePreferences.attach(context);
+    await ReaderControlPlacementPreferences.install(context, () => true);
+    ReaderSmartGesturePreferences.attach(context);
+    ReaderTtsPrivacyPreferences.attach(context);
 
-    // Explicit reset awaits any in-flight recovery and still runs independently afterwards.
-    await withTimeout(awaitPendingRestoreDefaultsRecovery(owner as never), 'await pending recovery');
+    // Seed an interrupted cursor so recovery runs real steps, held at readerSettings via dependency latch.
+    const cursor = new SettingsRestoreDefaultsCursor({ filesDir: dir });
+    await cursor.markCompleted(await cursor.begin(), 'general');
+    let notifyEntered!: () => void;
+    const entered = new Promise<void>(resolve => { notifyEntered = resolve; });
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let holdFirst = true;
+    Object.assign(globalThis, {
+      __readerSettingsLatch: async () => {
+        if (!holdFirst) return;
+        holdFirst = false;
+        notifyEntered();
+        await gate;
+      },
+    });
+
+    const p1 = recoverInterruptedRestoreDefaults(owner as never, () => true);
+    await entered;
+    const p2 = recoverInterruptedRestoreDefaults(owner as never, () => true);
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(resetCounts.get('readerSettings') ?? 0, 0, 'concurrent callers must wait on the single held execution');
+    releaseFirst();
+    const [r1, r2] = await withTimeout(Promise.all([p1, p2]), 'startup recovery coalescing');
+    assert.equal(r1, true);
+    assert.equal(r2, true);
+    assert.equal(resetCounts.get('readerSettings'), 1);
+    assert.equal(await cursor.read(), undefined);
+
+    // Subsequent explicit reset after recovery settles still runs independently.
+    const explicitSteps = {
+      ...buildRestoreDefaultsSteps(owner as never, {} as never, () => true),
+      general: async () => { resetCounts.set('general', (resetCounts.get('general') ?? 0) + 1); },
+    };
+    const explicitOutcome = await withTimeout(
+      new SettingsRestoreDefaultsCursor({ filesDir: dir }).runSteps(explicitSteps, () => true),
+      'explicit reset after recovery',
+    );
+    assert.equal(explicitOutcome.error, undefined);
+    assert.equal(resetCounts.get('readerSettings'), 2);
   } finally {
+    delete (globalThis as Record<string, unknown>).__readerSettingsLatch;
+    ReaderNavigationAppearancePreferences.detach();
+    ReaderControlPlacementPreferences.detach(context);
+    ReaderSmartGesturePreferences.detach();
+    ReaderTtsPrivacyPreferences.detach();
+    ReaderThemeHost.detach();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -474,6 +543,83 @@ test('H-4167-5 & H-4171-6: unified barrier supports optional hooks and shared Se
   } finally {
     ReaderThemeHost.detach();
     delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R07: createSingleFlightRecoveryGate allows clean single-flight retries after transient failure and settles permanently once succeeded', async () => {
+  ReaderThemeHost.detach();
+  let attempts = 0;
+  let failAttempt = true;
+  let releaseSecond!: () => void;
+  const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+  const gate = createSingleFlightRecoveryGate(async () => {
+    attempts += 1;
+    if (attempts === 1 && failAttempt) {
+      throw new Error('TRANSIENT_STARTUP_RECOVERY_ERROR');
+    }
+    if (attempts === 2) {
+      await secondGate;
+    }
+  });
+  installReaderStartupThemeRecoveryBarrier({
+    awaitReady: gate,
+    isCurrent: () => true,
+  });
+  try {
+    await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /TRANSIENT_STARTUP_RECOVERY_ERROR/);
+    assert.equal(attempts, 1);
+
+    failAttempt = false;
+    const p1 = ReaderThemeHost.prepareUserChange();
+    const p2 = ReaderThemeHost.prepareUserChange();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(attempts, 2, 'concurrent retries must coalesce onto a single recovery attempt');
+    releaseSecond();
+    await Promise.all([p1, p2]);
+
+    await ReaderThemeHost.prepareUserChange();
+    assert.equal(attempts, 2, 'subsequent barrier checks must not re-run completed startup recovery');
+  } finally {
+    ReaderThemeHost.detach();
+  }
+});
+
+test('M31: SettingsRestoreDefaultsCursor.runSteps preserves prior progress when fresh=false and restarts from scratch when fresh=true', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-m31-cursor-'));
+  try {
+    const cursor = new SettingsRestoreDefaultsCursor({ filesDir: dir });
+    const executed: string[] = [];
+    const buildSteps = (failOn?: string) => {
+      const steps: Record<string, () => Promise<void>> = {};
+      for (const step of RESTORE_DEFAULTS_STEPS) {
+        steps[step] = async () => {
+          executed.push(step);
+          if (step === failOn) throw new Error(`INJECTED_FAIL_${step}`);
+        };
+      }
+      return steps as never;
+    };
+
+    const failStep = RESTORE_DEFAULTS_STEPS[2];
+    const interrupted = await cursor.runSteps(buildSteps(failStep), () => true, undefined, false);
+    assert.equal(interrupted.failedStep, failStep);
+    const completedBeforeResume = executed.slice();
+
+    // Resuming (fresh=false) must NOT re-run previously completed steps.
+    executed.length = 0;
+    const resumed = await cursor.runSteps(buildSteps(), () => true, undefined, false);
+    assert.equal(resumed.error, undefined);
+    assert.deepEqual(executed, RESTORE_DEFAULTS_STEPS.slice(completedBeforeResume.length - 1));
+
+    // Seed another partial cursor, then invoke explicit fresh=true runSteps -> re-runs EVERY step from step 0.
+    const partial = await cursor.runSteps(buildSteps(failStep), () => true, undefined, false);
+    assert.equal(partial.failedStep, failStep);
+    executed.length = 0;
+    const explicitFresh = await cursor.runSteps(buildSteps(), () => true, undefined, true);
+    assert.equal(explicitFresh.error, undefined);
+    assert.deepEqual(executed, [...RESTORE_DEFAULTS_STEPS]);
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

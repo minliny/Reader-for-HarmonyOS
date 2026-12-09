@@ -18,7 +18,7 @@ import { TOK_SPACE_MD, TOK_SPACE_SM } from '../../../ui/foundation/ReaderTokens'
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { SyncPresentation } from '../presentation/SyncPresentation';
-import type { SyncOrchestrator } from '../application/SyncOrchestrator';
+import { resolveSyncDraftReset, type SyncOrchestrator } from '../application/SyncOrchestrator';
 
 @Component
 struct SyncConfigField {
@@ -365,13 +365,10 @@ struct SyncPage {
   }
 
   private onSnapshotChanged(): void {
-    const operation = this.snapshot.facts?.operation;
-    const acknowledged = operation?.action === 'saveConfig' && operation.projection.receipt.confirmation === 'confirmed' ?
-      operation.writeGeneration : 0;
-    const identity = `${this.snapshot.webdavUrl}\n${this.snapshot.webdavUser}\n${this.snapshot.webdavPath}\n${this.snapshot.allowInsecureTls === true ? '1' : '0'}`;
-    if (identity !== this.appliedSnapshotIdentity || acknowledged > this.acknowledgedSaveGeneration) {
-      this.appliedSnapshotIdentity = identity;
-      this.acknowledgedSaveGeneration = Math.max(acknowledged, this.acknowledgedSaveGeneration);
+    const decision = resolveSyncDraftReset(this.snapshot, this.appliedSnapshotIdentity, this.acknowledgedSaveGeneration);
+    if (decision.reset) {
+      this.appliedSnapshotIdentity = decision.appliedSnapshotIdentity;
+      this.acknowledgedSaveGeneration = decision.acknowledgedSaveGeneration;
       this.urlDraft = undefined;
       this.userDraft = undefined;
       this.pathDraft = undefined;

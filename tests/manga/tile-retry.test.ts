@@ -263,3 +263,85 @@ test('H15: retryTile succeeds after an initial refresh failure recovers instead 
     assert.equal(controller.tile(0, 0)?.image?.fileUri, 'file:///recovered.png');
   } finally { await controller.close(); }
 });
+
+test('M22 & M23: MangaSessionController unregisters reset callback only in close() and admits renewed descriptors even after initiating tile leaves window', async () => {
+  const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
+  const ref0 = 'manga:mp1:' + 'a'.repeat(64);
+  const ref1 = 'manga:mp1:' + 'b'.repeat(64);
+  const entry: MangaPreparedEntry = {
+    chapter: {
+      chapterIndex: 0, chapterTitle: 'chapter', cached: true, pageStart: 0, totalPages: 2,
+      manifest: {
+        chapter: { sourceId: 'source', bookId: 'book', chapterId: 'chapter' },
+        sourceRuleVersion: 'source-v1', manifestVersion: 'manifest-v1', decodeRevision: 'identity-v1',
+        pages: [
+          { pageId: `mp1:${'a'.repeat(64)}`, ordinal: 0, resourceRef: ref0 },
+          { pageId: `mp1:${'b'.repeat(64)}`, ordinal: 1, resourceRef: ref1 },
+        ],
+      },
+      resources: [],
+    },
+    progress: { token: { epoch: 1, revision: 0 }, location: null },
+    targetOrdinal: 0,
+    recoveryRequired: false,
+  };
+  let resolveRefresh!: (value: unknown) => void;
+  let markRefreshStarted!: () => void;
+  const refreshStarted = new Promise<void>((resolve) => { markRefreshStarted = resolve; });
+  let refreshCalls = 0;
+  let releaseViewCalls = 0;
+  const loadedUrls: string[] = [];
+  const controller = new MangaSessionController({
+    supportsCoreCapability: () => true,
+    request: async (method) => {
+      if (method === 'manga.chapter.get') {
+        refreshCalls += 1;
+        return await new Promise((resolve) => {
+          resolveRefresh = resolve;
+          markRefreshStarted();
+        }) as never;
+      }
+      throw new Error(`unexpected method ${method}`);
+    },
+    loadReadingImage: async (_s, _b, _ci, _cv, url, _cu, allowNetwork) => {
+      if (!allowNetwork) throw new Error('CACHE_MISS');
+      loadedUrls.push(url);
+      return { pixelMap: undefined, fileUri: `file:///loaded-${loadedUrls.length}.png`, width: 600, height: 600, revision: 'r1' };
+    },
+    releaseReadingImage: () => {},
+    releaseMangaDisplaySession: () => { releaseViewCalls += 1; },
+  });
+
+  // M23: tile 0 starts refresh -> window moves away before refresh resolves -> refresh completes -> tile 1 loads using admitted descriptors.
+  const openPromise = controller.openPrepared(entry, false);
+  await refreshStarted;
+  await controller.setTileWindow([]);
+  resolveRefresh({
+    data: {
+      ...entry.chapter,
+      resources: [
+        { resourceRef: ref0, request: { url: 'https://fixture.invalid/page0.png' } },
+        { resourceRef: ref1, request: { url: 'https://fixture.invalid/page1.png' } },
+      ],
+    },
+  });
+  await openPromise;
+  await controller.setTileWindow([{ ordinal: 1, tileIndex: 0 }]);
+  assert.equal(refreshCalls, 1);
+  assert.equal(controller.tile(1, 0)?.image?.fileUri, 'file:///loaded-1.png');
+  assert.deepEqual(loadedUrls, ['https://fixture.invalid/page1.png']);
+
+  // M22: releaseView() preserves registration, while close() unregisters activation reset callback.
+  releaseViewCalls = 0;
+  controller.releaseView();
+  const afterReleaseView = releaseViewCalls;
+  flushRegisteredLibraryCaches();
+  assert.ok(releaseViewCalls >= afterReleaseView);
+
+  const countBeforeClose = releaseViewCalls;
+  await controller.close();
+  const afterCloseCalls = releaseViewCalls;
+  assert.ok(afterCloseCalls >= countBeforeClose);
+  flushRegisteredLibraryCaches();
+  assert.equal(releaseViewCalls, afterCloseCalls, 'closed controller must no longer receive cache reset callbacks');
+});

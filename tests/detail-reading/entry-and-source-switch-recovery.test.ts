@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -11,15 +12,7 @@ import {
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
-    '@ohos.file.fs': `
-      export default {
-        async readText() {
-          const err = new Error('ENOENT');
-          err.code = 13900002;
-          throw err;
-        },
-      };
-    `,
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
   },
   suffixes: READING_COMMON_SUFFIXES,
 });

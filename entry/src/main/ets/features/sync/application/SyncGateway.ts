@@ -82,6 +82,7 @@ export class SyncGateway {
   readonly library: SyncLibraryBackupCoordinator;
   private pendingRestoreTransactionId: string = '';
   private pendingRestoreConfig: StoredWebDavState | undefined = undefined;
+  private disposePendingRestoreReset: (() => void) | undefined = undefined;
   private static readonly restoreRecoveries: WeakMap<ReaderRuntimeOwner, Promise<boolean>> = new WeakMap();
 
   constructor(
@@ -93,10 +94,6 @@ export class SyncGateway {
     this.credentials = credentials;
     this.hostConfiguration = hostConfiguration;
     this.library = new SyncLibraryBackupCoordinator(runtimeOwner, credentials);
-    registerLibraryActivationCacheReset((): void => {
-      this.pendingRestoreTransactionId = '';
-      this.pendingRestoreConfig = undefined;
-    });
   }
 
   runAutoLibraryBackup(trigger: 'foreground' | 'background',
@@ -568,6 +565,7 @@ export class SyncGateway {
         const conflict = decodeWebDavConflict(outcome);
         this.pendingRestoreTransactionId = outcome.transactionId;
         this.pendingRestoreConfig = configState;
+        this.ensurePendingRestoreResetRegistration();
         return { ok: false, conflict, path: conflict.remotePath };
       }
       if (outcome.status !== 'completed' || outcome.phase !== 'restoreCompleted') {
@@ -639,7 +637,16 @@ export class SyncGateway {
       left.password === right.password && left.backupPassword === right.backupPassword;
   }
 
+  private ensurePendingRestoreResetRegistration(): void {
+    if (this.disposePendingRestoreReset !== undefined) return;
+    this.disposePendingRestoreReset = registerLibraryActivationCacheReset((): void => {
+      this.clearPendingRestore();
+    }, this.runtimeOwner);
+  }
+
   private clearPendingRestore(): void {
+    this.disposePendingRestoreReset?.();
+    this.disposePendingRestoreReset = undefined;
     this.pendingRestoreTransactionId = '';
     this.pendingRestoreConfig = undefined;
   }
@@ -777,6 +784,7 @@ export class SyncGateway {
                 const aborted = await this.abortBestEffort(current.transactionId, true);
                 if (aborted) {
                   await this.credentials.clearBackupJournal(current.transactionId);
+                  observation?.write.rejectedBeforeExecution();
                   throw new WebDavPutUndispatchedError(`WebDAV 上传失败 (HTTP ${responseStatus})`);
                 }
                 throw new Error(`WebDAV 上传失败 (HTTP ${responseStatus})`);

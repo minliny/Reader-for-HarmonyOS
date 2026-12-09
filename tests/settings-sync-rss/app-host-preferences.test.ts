@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  registerStrictHarmonyHooks,
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+} from '../helpers/strict-harmony-hooks.ts';
 import {
   persistedPreferenceMap,
   resetStrictHarmonyPreferences,
@@ -24,8 +28,8 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
     '@ohos.app.ability.common': 'export default {};',
-    '@kit.AbilityKit': 'export const common = {}; export default {};',
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {}, info() {}, error() {}, debug() {} };',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
   suffixes: {
     '/ReaderRuntimeOwner': `

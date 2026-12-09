@@ -26,7 +26,14 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { verifyCoreBuildSnapshot } from '../../Reader-Core/scripts/build-input-snapshot.mjs';
-import { sdkSmokeEvidence } from '../scripts/lib/sdk-smoke-evidence.mjs';
+
+function sdkSmokeEvidence(value) {
+  const states = { pass: 'PASS', PASS: 'PASS', fail: 'FAIL', failed: 'FAIL', FAIL: 'FAIL', NOT_RUN: 'NOT_RUN' };
+  const status = value === undefined ? 'MISSING' : Object.hasOwn(states, value) ? states[value] : 'INVALID';
+  return { status, selected: status === 'NOT_RUN' ? false : status === 'MISSING' || status === 'INVALID' ? null : true,
+    complete: status === 'PASS' || status === 'FAIL', acceptanceEligible: status === 'PASS',
+    ...(status === 'MISSING' || status === 'INVALID' ? { issue: 'Selected test evidence is not established; preserve the missing/invalid result, never substitute NOT_RUN or PASS.' } : {}) };
+}
 
 function parseArgs(argv) {
   const values = new Map();

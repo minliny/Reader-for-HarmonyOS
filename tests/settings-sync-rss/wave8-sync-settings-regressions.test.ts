@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import {
   STRICT_HARMONY_PREFERENCES_STUB,
   resetStrictHarmonyPreferences,
@@ -18,13 +25,13 @@ const hooks = registerStrictHarmonyHooks({
   stripEtsDecorators: true,
   specifiers: {
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
-    '@ohos.file.fs': 'export default {};',
-    '@kit.AbilityKit': 'export const common = {}; export const bundleManager = {}; export default {};',
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@kit.BasicServicesKit': 'export const pasteboard = {}; export default {};',
     '@ohos.app.ability.common': 'export default {};',
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };',
-    '@ohos.url': 'class HarmonyURL extends URL { static parseURL(raw, base) { return new HarmonyURL(raw, base); } } export default { URL: HarmonyURL };',
-    '@ohos.util': 'export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = "utf-8", o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } } };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@ohos.security.asset': `
       const Tag = { ALIAS: 'ALIAS', SECRET: 'SECRET', ACCESSIBILITY: 'ACCESSIBILITY', CONFLICT_RESOLUTION: 'CONFLICT_RESOLUTION', RETURN_TYPE: 'RETURN_TYPE' };
       const ErrorCode = { NOT_FOUND: 24000002, DUPLICATED: 24000003 };
@@ -87,7 +94,7 @@ const hooks = registerStrictHarmonyHooks({
       export async function awaitPendingRestoreDefaultsRecovery() { globalThis.__wave8BarrierCalls = (globalThis.__wave8BarrierCalls || 0) + 1; }
       export class SettingsRestoreDefaultsCursor {
         async read() { globalThis.__wave8CursorReads = (globalThis.__wave8CursorReads || 0) + 1; return undefined; }
-        async runSteps() { throw new Error('unused'); }
+        async runSteps() { throw new Error('WAVE8_SENTINEL_RESET_FAIL'); }
       }
       export class SettingsGateway {
         async load() { return createDefaultSettingsSnapshot(); }
@@ -95,6 +102,7 @@ const hooks = registerStrictHarmonyHooks({
         async loadTtsSpeechRates() { return {}; }
         async loadReadingToggles() { return {}; }
         async save() {}
+        pending() { return false; }
         current() { return undefined; }
         subscribe() { return () => {}; }
         dispose() {}
@@ -223,6 +231,8 @@ test('H-4122-4: SettingsPresentation.resumeInterruptedRestoreDefaults fast-paths
   await presentation.restoreDefaults('settings-1');
   const gen = presentation.operation.receipt?.facts.generation ?? 0;
   assert.ok(gen > 0);
+  assert.equal(presentation.operation.receipt?.receipt.confirmation, 'unknown');
+  assert.match(presentation.operation.receipt?.refreshError ?? '', /WAVE8_SENTINEL_RESET_FAIL/);
   (globalThis as Record<string, unknown>).__wave8ThrowBarrier = true;
   presentation.reconcile('settings-1', gen, true);
   await new Promise((r) => setTimeout(r, 30));

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
   STRICT_PERFORMANCE_KIT_STUB,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -10,9 +13,9 @@ import {
   STRICT_HARMONY_PREFERENCES_STUB,
   persistedPreferenceMap,
   resetStrictHarmonyPreferences,
+  simulatePreferencesProcessRestart,
 } from '../helpers/strict-harmony-preferences-stub.ts';
 
-const TEST_FILES_DIR = join(tmpdir(), 'reading-record-test');
 const PREF_STORE_NAME = 'reader_read_record_host_v1';
 let currentOwnerRef: object | undefined;
 let flushInterceptor: ((data: Map<string, unknown>) => void) | undefined;
@@ -21,13 +24,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
-    '@ohos.util': `
-      let uuidCounter = 0;
-      export default {
-        generateRandomUUID() { uuidCounter += 1; return '00000000-0000-4000-8000-' + String(uuidCounter).padStart(12, '0'); },
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      };
-    `,
+    '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
   },
 });
 
@@ -38,16 +35,15 @@ globals['__strictPrefsTest'] = {
   },
 };
 
-function prefData(): Map<string, unknown> {
-  return persistedPreferenceMap(TEST_FILES_DIR, PREF_STORE_NAME);
-}
-
+const { ReaderCoreRequestError } = await import('@reader/core-harmony');
 const { registerRuntimeOwnerAccessors } =
   await import('../../entry/src/main/ets/app/ReaderRuntimeIdentity.ts');
 const { ReadingRecordGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingRecordGateway.ts');
 const { ReaderReadingRecordHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderReadingRecordHost.ts');
+const { flushRegisteredLibraryCaches } =
+  await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 registerRuntimeOwnerAccessors(
@@ -55,39 +51,73 @@ registerRuntimeOwnerAccessors(
   (candidate) => candidate === currentOwnerRef,
 );
 
-function createFakeCoreRuntime(options: {
-  initialHead?: {
-    operationId: string; sequence: number; deviceId: string; bookName: string;
-    elapsedMillis: number; readAt: number; totalMillis: number;
-  };
+type RealReadingRecordRuntimeOptions = {
+  dataDirectory: string;
+  filesDir: string;
   onReadHead?: () => void;
   onAccumulate?: (params: Record<string, unknown>, callIndex: number) => 'dropAckAfterCommit' | 'failBeforeCommit' | 'ok' | Promise<'dropAckAfterCommit' | 'failBeforeCommit' | 'ok'>;
-} = {}) {
-  let head: Record<string, unknown> | null = options.initialHead ? {
-    operationId: options.initialHead.operationId,
-    sequence: options.initialHead.sequence,
-    deviceId: options.initialHead.deviceId,
-    bookName: options.initialHead.bookName,
-    author: '',
-    elapsedMillis: options.initialHead.elapsedMillis,
-    readAt: options.initialHead.readAt,
-    record: {
-      deviceId: options.initialHead.deviceId,
-      bookName: options.initialHead.bookName,
-      readTime: options.initialHead.totalMillis,
-      lastRead: options.initialHead.readAt,
-    },
-  } : null;
-  let totalReadTime = options.initialHead?.totalMillis ?? 0;
+};
+
+async function createRealTestDirs(t: TestContext, prefix: string) {
+  const root = await mkdtemp(join(tmpdir(), prefix));
+  const filesDir = join(root, 'host-files');
+  const dataDirectory = join(root, 'core-data');
+  const clis: Array<{ close(): Promise<void> }> = [];
+  const gateways: Array<{ stopBackground(): void }> = [];
+  const cleanups: Array<() => void> = [];
+  t.after(async () => {
+    for (const fn of cleanups.splice(0).reverse()) {
+      fn();
+    }
+    for (const gw of gateways.splice(0).reverse()) {
+      gw.stopBackground();
+    }
+    flushInterceptor = undefined;
+    currentOwnerRef = undefined;
+    const sharedState = (ReadingRecordGateway as unknown as { shared?: { retiredMemory?: unknown[] } }).shared;
+    if (Array.isArray(sharedState?.retiredMemory)) {
+      sharedState.retiredMemory.length = 0;
+    }
+    resetStrictHarmonyPreferences();
+    for (const cli of clis.splice(0).reverse()) {
+      await cli.close();
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  await Promise.all([mkdir(filesDir, { recursive: true }), mkdir(dataDirectory, { recursive: true })]);
+  return {
+    root,
+    filesDir,
+    dataDirectory,
+    trackCli: (cli: { close(): Promise<void> }) => { clis.push(cli); },
+    trackGateway: (gw: { stopBackground(): void }) => { gateways.push(gw); },
+    trackCleanup: (fn: () => void) => { cleanups.push(fn); },
+  };
+}
+
+async function createRealCoreRuntime(options: RealReadingRecordRuntimeOptions) {
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory: options.dataDirectory,
+    filesDir: options.filesDir,
+    ErrorClass: ReaderCoreRequestError as never,
+  });
+  let head: Record<string, unknown> | null = null;
+  let totalReadTime = 0;
   let accumulateCalls = 0;
   const committed: Array<{ operationId: string; sequence: number; bookName: string; elapsedMillis: number }> = [];
 
   const owner = {
-    getUIAbilityContext() { return { filesDir: TEST_FILES_DIR }; },
+    getUIAbilityContext() { return { filesDir: options.filesDir }; },
     async request(method: string, params: Record<string, unknown>) {
       if (method === 'read-record.accumulate-receipt') {
         options.onReadHead?.();
-        return { data: { receipt: head } };
+        const res = await cli.request(method, params);
+        const receipt = (res.data['receipt'] as Record<string, unknown> | null) ?? null;
+        head = receipt;
+        if (receipt && typeof receipt['record'] === 'object' && receipt['record'] !== null) {
+          totalReadTime = Number((receipt['record'] as Record<string, unknown>)['readTime'] ?? 0);
+        }
+        return res;
       }
       if (method === 'read-record.accumulate') {
         accumulateCalls += 1;
@@ -95,39 +125,27 @@ function createFakeCoreRuntime(options: {
         if (action === 'failBeforeCommit') {
           throw new Error('transient core rpc error');
         }
-        totalReadTime += params['elapsedMillis'] as number;
-        const receipt = {
-          operationId: params['operationId'] as string,
-          sequence: params['sequence'] as number,
-          deviceId: params['deviceId'] as string,
-          bookName: params['bookName'] as string,
-          author: '',
-          elapsedMillis: params['elapsedMillis'] as number,
-          readAt: params['readAt'] as number,
-          record: {
-            deviceId: params['deviceId'] as string,
-            bookName: params['bookName'] as string,
-            readTime: totalReadTime,
-            lastRead: params['readAt'] as number,
-          },
-        };
+        const res = await cli.request(method, params);
+        const receipt = res.data['receipt'] as Record<string, unknown>;
         head = receipt;
+        totalReadTime = Number(((receipt['record'] as Record<string, unknown> | undefined)?.['readTime']) ?? totalReadTime);
         committed.push({
-          operationId: receipt.operationId,
-          sequence: receipt.sequence,
-          bookName: receipt.bookName,
-          elapsedMillis: receipt.elapsedMillis,
+          operationId: String(receipt['operationId']),
+          sequence: Number(receipt['sequence']),
+          bookName: String(receipt['bookName']),
+          elapsedMillis: Number(receipt['elapsedMillis']),
         });
         if (action === 'dropAckAfterCommit') {
           throw new Error('Reader-Core request timed out: 1');
         }
-        return { data: { receipt } };
+        return res;
       }
       throw new Error(`unexpected method: ${method}`);
     },
   };
   return {
     owner,
+    cli,
     committed,
     getHead: () => head,
     getTotalReadTime: () => totalReadTime,
@@ -135,29 +153,45 @@ function createFakeCoreRuntime(options: {
   };
 }
 
-function emptyOutbox(): { version: number; active?: unknown; tail: unknown[] } {
-  const raw = prefData().get('delta-outbox-v2');
+function emptyOutbox(filesDir: string): { version: number; active?: unknown; tail: unknown[] } {
+  const raw = persistedPreferenceMap(filesDir, PREF_STORE_NAME).get('delta-outbox-v2');
   return typeof raw === 'string' && raw.length > 0 ? JSON.parse(raw) as { version: number; active?: unknown; tail: unknown[] } : { version: 2, tail: [] };
 }
 
-test('Window 1: handoff immediately followed by Runtime shutdown transfers once to replacement and persists across restart', async () => {
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out after ${ms}ms waiting for ${label}`)), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
+}
+
+test('Window 1: handoff immediately followed by Runtime shutdown transfers once to replacement and persists across restart', async (t) => {
   resetStrictHarmonyPreferences();
+  const dirs = await createRealTestDirs(t, 'reading-record-w1-');
+  const prefData = () => persistedPreferenceMap(dirs.filesDir, PREF_STORE_NAME);
   prefData().set('device-id', 'dev-w1');
   flushInterceptor = undefined;
 
-  const core = createFakeCoreRuntime();
+  const core = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(core.cli);
   currentOwnerRef = core.owner;
   const dyingGateway = new ReadingRecordGateway(core.owner as never);
+  dirs.trackGateway(dyingGateway);
 
   const intent = dyingGateway.createIntent('窗口1立即关闭', 11000, 100);
   dyingGateway.handoff(intent);
   // Immediately close Runtime before stagePending/recover completes.
   dyingGateway.stopBackground();
 
-  // Hand off to a new Runtime instance and drain.
-  const nextCore = createFakeCoreRuntime();
+  // Hand off to a new Runtime instance on the same Core DB and drain.
+  const nextCore = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(nextCore.cli);
   currentOwnerRef = nextCore.owner;
   const successorGateway = new ReadingRecordGateway(nextCore.owner as never);
+  dirs.trackGateway(successorGateway);
   await successorGateway.recover();
   successorGateway.stopBackground();
 
@@ -167,27 +201,44 @@ test('Window 1: handoff immediately followed by Runtime shutdown transfers once 
   ]);
 
   // Simulate process restart with the Core receipt still at sequence=1: zero replays.
-  const restartedCore = createFakeCoreRuntime({
-    initialHead: {
-      operationId: 'dev-w1/1', sequence: 1, deviceId: 'dev-w1', bookName: '窗口1立即关闭',
-      elapsedMillis: 11000, readAt: 100, totalMillis: 11000,
-    },
-  });
+  const restartedCore = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(restartedCore.cli);
   currentOwnerRef = restartedCore.owner;
   const restartedGateway = new ReadingRecordGateway(restartedCore.owner as never);
+  dirs.trackGateway(restartedGateway);
   await restartedGateway.recover();
   restartedGateway.stopBackground();
 
   assert.deepEqual(restartedCore.committed, []);
   assert.equal(prefData().get('delta-journal-v1'), '');
-  assert.equal(emptyOutbox().active, undefined);
-  assert.equal(emptyOutbox().tail.length, 0);
+  assert.equal(emptyOutbox(dirs.filesDir).active, undefined);
+  assert.equal(emptyOutbox(dirs.filesDir).tail.length, 0);
 });
 
-test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush failure, Core commit with lost ACK, and restart', async () => {
+test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush failure, Core commit with lost ACK, and restart', async (t) => {
   resetStrictHarmonyPreferences();
+  const dirs = await createRealTestDirs(t, 'reading-record-w2-');
+  const prefData = () => persistedPreferenceMap(dirs.filesDir, PREF_STORE_NAME);
   prefData().set('device-id', 'dev-w2');
   flushInterceptor = undefined;
+
+  // Seed Core SQLite with seq=1 before testing migration & lost ACK.
+  const seedCli = await createRealCoreCliRuntime({
+    dataDirectory: dirs.dataDirectory,
+    filesDir: dirs.filesDir,
+    ErrorClass: ReaderCoreRequestError as never,
+  });
+  dirs.trackCli(seedCli);
+  await seedCli.request('read-record.accumulate', {
+    operationId: 'dev-w2/1',
+    sequence: 1,
+    deviceId: 'dev-w2',
+    bookName: '已落库待结清',
+    author: '',
+    elapsedMillis: 7000,
+    readAt: 100,
+  });
+  await seedCli.close();
 
   // Pre-seed delta-pending-v1 + delta-outbox-v2 + already-committed duplicate acc-1 in delta-journal-v1.
   const dupIntent = {
@@ -218,11 +269,9 @@ test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush fail
   };
 
   let droppedAck = false;
-  const core = createFakeCoreRuntime({
-    initialHead: {
-      operationId: 'dev-w2/1', sequence: 1, deviceId: 'dev-w2', bookName: '已落库待结清',
-      elapsedMillis: 7000, readAt: 100, totalMillis: 7000,
-    },
+  const core = await createRealCoreRuntime({
+    dataDirectory: dirs.dataDirectory,
+    filesDir: dirs.filesDir,
     onAccumulate: (params) => {
       if (params['bookName'] === '新队列遗留' && !droppedAck) {
         droppedAck = true;
@@ -231,8 +280,10 @@ test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush fail
       return 'ok';
     },
   });
+  dirs.trackCli(core.cli);
   currentOwnerRef = core.owner;
   const firstGateway = new ReadingRecordGateway(core.owner as never);
+  dirs.trackGateway(firstGateway);
 
   // Attempt 1: outbox migration flush fails; delta-pending-v1 must stay intact on disk.
   await firstGateway.recover();
@@ -249,57 +300,63 @@ test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush fail
     { operationId: 'dev-w2/3', sequence: 3, bookName: '新队列遗留', elapsedMillis: 9000 },
   ]);
 
-  // Process restarts after lost ACK: new gateway reconciles seq=3 via receipt without re-accumulating.
-  const restartedCore = createFakeCoreRuntime({
-    initialHead: {
-      operationId: 'dev-w2/3', sequence: 3, deviceId: 'dev-w2', bookName: '新队列遗留',
-      elapsedMillis: 9000, readAt: 300, totalMillis: 24000,
-    },
-  });
+  // Process restarts after lost ACK: clear in-memory retiredMemory and preferences cache so recovery proves durable cold-restart state.
+  const sharedState = (ReadingRecordGateway as unknown as { shared?: { retiredMemory?: unknown[] } }).shared;
+  if (Array.isArray(sharedState?.retiredMemory)) {
+    sharedState.retiredMemory.length = 0;
+  }
+  simulatePreferencesProcessRestart();
+  const restartedCore = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(restartedCore.cli);
   currentOwnerRef = restartedCore.owner;
   const restartedGateway = new ReadingRecordGateway(restartedCore.owner as never);
+  dirs.trackGateway(restartedGateway);
   await restartedGateway.recover();
   restartedGateway.stopBackground();
   flushInterceptor = undefined;
 
   assert.deepEqual(restartedCore.committed, []);
-  assert.equal(restartedCore.getTotalReadTime(), 24000);
+  assert.equal(restartedCore.getTotalReadTime(), 9000);
+  const w2List = await restartedCore.cli.request('read-record.list', {});
+  const w2Records = (w2List.data['records'] as Array<{ bookName: string; readTime: number }>) ?? [];
+  assert.equal(w2Records.reduce((sum, r) => sum + r.readTime, 0), 24000);
   assert.equal(prefData().get('delta-journal-v1'), '');
   assert.equal(prefData().get('delta-pending-v1'), '');
-  assert.equal(emptyOutbox().active, undefined);
-  assert.equal(emptyOutbox().tail.length, 0);
+  assert.equal(emptyOutbox(dirs.filesDir).active, undefined);
+  assert.equal(emptyOutbox(dirs.filesDir).tail.length, 0);
 });
 
-test('Window 3: interleaving new handoffs while settling and clearing older delta settles each exactly once', async () => {
+test('Window 3: interleaving new handoffs while settling and clearing older delta settles each exactly once', async (t) => {
   resetStrictHarmonyPreferences();
+  const dirs = await createRealTestDirs(t, 'reading-record-w3-');
+  const prefData = () => persistedPreferenceMap(dirs.filesDir, PREF_STORE_NAME);
   prefData().set('device-id', 'dev-w3');
   flushInterceptor = undefined;
 
   let releaseFirstAck: (() => void) | undefined;
-  const firstAckEntered = new Promise<void>((resolve) => {
-    // helper signal installed below
-    void resolve;
-  });
-  void firstAckEntered;
   let notifyFirstEntered: (() => void) | undefined;
   const onFirstEntered = new Promise<void>((resolve) => { notifyFirstEntered = resolve; });
 
-  const core = createFakeCoreRuntime({
-    onAccumulate: async (params, callIndex) => {
-      void params;
+  const core = await createRealCoreRuntime({
+    dataDirectory: dirs.dataDirectory,
+    filesDir: dirs.filesDir,
+    onAccumulate: async (_params, callIndex) => {
       if (callIndex === 1) {
         notifyFirstEntered?.();
-        await new Promise<void>((resolve) => { releaseFirstAck = resolve; });
+        await withTimeout(new Promise<void>((resolve) => { releaseFirstAck = resolve; }), 5000, 'releaseFirstAck');
       }
       return 'ok';
     },
   });
+  dirs.trackCli(core.cli);
   currentOwnerRef = core.owner;
   const gateway = new ReadingRecordGateway(core.owner as never);
+  dirs.trackGateway(gateway);
+  dirs.trackCleanup(() => { releaseFirstAck?.(); });
 
   const intentA = gateway.createIntent('同一本书', 10000, 100);
   gateway.handoff(intentA);
-  await onFirstEntered;
+  await withTimeout(onFirstEntered, 5000, 'Window 3 onFirstEntered');
 
   // Interleave same-book intent B + another-book intent C while A is in-flight / settling / clearing.
   const intentB = gateway.createIntent('同一本书', 8000, 200);
@@ -322,31 +379,36 @@ test('Window 3: interleaving new handoffs while settling and clearing older delt
     [2, '同一本书', 8000],
     [3, '另一本书', 5000],
   ]);
-  assert.equal(core.getTotalReadTime(), 23000);
+  const w3List = await core.cli.request('read-record.list', {});
+  const w3Records = (w3List.data['records'] as Array<{ bookName: string; readTime: number }>) ?? [];
+  assert.equal(w3Records.find((r) => r.bookName === '同一本书')?.readTime, 18000);
+  assert.equal(w3Records.find((r) => r.bookName === '另一本书')?.readTime, 5000);
+  assert.equal(w3Records.reduce((sum, r) => sum + r.readTime, 0), 23000);
 
   // Restart check: nothing pending, no duplicate writes.
-  const restartedCore = createFakeCoreRuntime({
-    initialHead: {
-      operationId: 'dev-w3/3', sequence: 3, deviceId: 'dev-w3', bookName: '另一本书',
-      elapsedMillis: 5000, readAt: 300, totalMillis: 23000,
-    },
-  });
+  const restartedCore = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(restartedCore.cli);
   currentOwnerRef = restartedCore.owner;
   const restartedGateway = new ReadingRecordGateway(restartedCore.owner as never);
+  dirs.trackGateway(restartedGateway);
   await restartedGateway.recover();
   restartedGateway.stopBackground();
 
   assert.deepEqual(restartedCore.committed, []);
 });
 
-test('ReaderReadingRecordHost transfers elapsed millis cleanly across retired gateway to active successor', async () => {
+test('ReaderReadingRecordHost transfers elapsed millis cleanly across retired gateway to active successor', async (t) => {
   resetStrictHarmonyPreferences();
+  const dirs = await createRealTestDirs(t, 'reading-record-host-');
+  const prefData = () => persistedPreferenceMap(dirs.filesDir, PREF_STORE_NAME);
   prefData().set('device-id', 'dev-host');
   flushInterceptor = undefined;
 
-  const deadCore = createFakeCoreRuntime();
+  const deadCore = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(deadCore.cli);
   currentOwnerRef = deadCore.owner;
   const deadGateway = new ReadingRecordGateway(deadCore.owner as never);
+  dirs.trackGateway(deadGateway);
   deadGateway.stopBackground();
 
   const logged: Error[] = [];
@@ -364,9 +426,11 @@ test('ReaderReadingRecordHost transfers elapsed millis cleanly across retired ga
   assert.equal(logged.length, 0);
   assert.equal(host.pendingMillis, 0);
 
-  const liveCore = createFakeCoreRuntime();
+  const liveCore = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(liveCore.cli);
   currentOwnerRef = liveCore.owner;
   const liveGateway = new ReadingRecordGateway(liveCore.owner as never);
+  dirs.trackGateway(liveGateway);
   await liveGateway.recover();
   liveGateway.stopBackground();
 
@@ -375,35 +439,61 @@ test('ReaderReadingRecordHost transfers elapsed millis cleanly across retired ga
   ]);
 });
 
-test('historical confirmed duration never accumulates again when Core has advanced', async () => {
+test('historical confirmed duration never accumulates again when Core has advanced', async (t) => {
   resetStrictHarmonyPreferences(); flushInterceptor = undefined;
+  const dirs = await createRealTestDirs(t, 'reading-record-hist-');
+  const prefData = () => persistedPreferenceMap(dirs.filesDir, PREF_STORE_NAME);
+  const seedCli = await createRealCoreCliRuntime({
+    dataDirectory: dirs.dataDirectory,
+    filesDir: dirs.filesDir,
+    ErrorClass: ReaderCoreRequestError as never,
+  });
+  dirs.trackCli(seedCli);
+  await seedCli.request('read-record.accumulate', {
+    operationId: 'device/1', sequence: 1, deviceId: 'device', bookName: 'old book', author: '', elapsedMillis: 5, readAt: 1,
+  });
+  await seedCli.request('read-record.accumulate', {
+    operationId: 'device/2', sequence: 2, deviceId: 'device', bookName: 'other book', author: '', elapsedMillis: 8, readAt: 2,
+  });
+  await seedCli.close();
+
   const first = {acceptanceId: 'old', bookName: 'old book', elapsedMillis: 5, readAt: 1, deviceId: 'device', sequence: 1, operationId: 'device/1'};
   const receipt = {...first, author: '', record: {deviceId: 'device', bookName: 'old book', readTime: 5, lastRead: 1}};
   prefData().set('delta-journal-v1', JSON.stringify({...first, phase:'confirmed', receipt}));
   prefData().set('delta-pending-v1',JSON.stringify([first]));
   prefData().set('device-id','device');
-  const core = createFakeCoreRuntime({ initialHead:{deviceId:'device',sequence:2,operationId:'device/2', elapsedMillis:8,readAt:2,bookName:'other book',totalMillis:13} });
+  const core = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(core.cli);
   currentOwnerRef = core.owner;
   const g = new ReadingRecordGateway(core.owner as never);
+  dirs.trackGateway(g);
   await g.recover();
   assert.equal(g.recoveryState().lastError,'');
   assert.deepEqual(core.committed,[]);
-  assert.equal(emptyOutbox().active, undefined);
+  assert.equal(emptyOutbox(dirs.filesDir).active, undefined);
   g.stopBackground();
 });
 
-test('overflow legacy durations keep a durable untransferred suffix through first dispatch', async () => {
+test('overflow legacy durations keep a durable untransferred suffix through first dispatch', async (t) => {
   resetStrictHarmonyPreferences(); flushInterceptor = undefined;
+  const dirs = await createRealTestDirs(t, 'reading-record-overflow-');
+  const prefData = () => persistedPreferenceMap(dirs.filesDir, PREF_STORE_NAME);
   const facts = Array.from({length:131},(_,i)=>({acceptanceId:'id-'+i,bookName:'book-'+i,elapsedMillis:1,readAt:i}));
   prefData().set('delta-pending-v1',JSON.stringify(facts));
   prefData().set('device-id','device');
   let remainder: string | undefined;
-  const core = createFakeCoreRuntime({onAccumulate:() => {
-    if (remainder === undefined) remainder=String(prefData().get('delta-pending-v1'));
-    return 'ok';
-  }});
+  const core = await createRealCoreRuntime({
+    dataDirectory: dirs.dataDirectory,
+    filesDir: dirs.filesDir,
+    onAccumulate:() => {
+      if (remainder === undefined) remainder=String(prefData().get('delta-pending-v1'));
+      return 'ok';
+    },
+  });
+  dirs.trackCli(core.cli);
   currentOwnerRef=core.owner;
   const g = new ReadingRecordGateway(core.owner as never);
+  dirs.trackGateway(g);
   await g.recover();
   assert.deepEqual(core.committed.map(r=>r.bookName),facts.map(r=>r.bookName));
   assert.ok(remainder && JSON.parse(remainder).some((r:{acceptanceId:string})=>r.acceptanceId==='id-130'));
@@ -411,15 +501,38 @@ test('overflow legacy durations keep a durable untransferred suffix through firs
 });
 
 for (const bad of ['duplicate','incomplete'] as const) {
-  test('invalid v2 '+bad+' is retained and never issued a fresh sequence', async () => {
+  test('invalid v2 '+bad+' is retained and never issued a fresh sequence', async (t) => {
     resetStrictHarmonyPreferences(); flushInterceptor = undefined;
+    const dirs = await createRealTestDirs(t, `reading-record-bad-${bad}-`);
+    const prefData = () => persistedPreferenceMap(dirs.filesDir, PREF_STORE_NAME);
     const a={acceptanceId:'one',bookName:'old',elapsedMillis:2,readAt:8};
     const raw=JSON.stringify({version:2,active:bad==='duplicate'?a:{...a,sequence:1},tail:bad==='duplicate'?[a]:[]});
     prefData().set('delta-outbox-v2',raw);
-    const core=createFakeCoreRuntime(); currentOwnerRef=core.owner;
+    const core = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+    dirs.trackCli(core.cli);
+    currentOwnerRef=core.owner;
     const g=new ReadingRecordGateway(core.owner as never);
+    dirs.trackGateway(g);
     await g.recover(); g.stopBackground();
     assert.equal(core.getAccumulateCalls(),0);
     assert.equal(prefData().get('delta-outbox-v2'),raw);
   });
 }
+
+test('M28: ReadingRecordGateway.stopBackground() unregisters its activation cache-reset callback cleanly', async (t) => {
+  resetStrictHarmonyPreferences(); flushInterceptor = undefined;
+  const dirs = await createRealTestDirs(t, 'reading-record-m28-');
+  const core1 = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(core1.cli);
+  currentOwnerRef = core1.owner;
+
+  const retiredGateway = new ReadingRecordGateway(core1.owner as never);
+  dirs.trackGateway(retiredGateway);
+  retiredGateway.handoff({ acceptanceId: 'm28-old', bookName: 'Old', elapsedMillis: 5000, readAt: 100 } as never);
+  retiredGateway.stopBackground();
+  assert.equal(retiredGateway.recoveryState().memoryOnlyBooks, 1);
+
+  flushRegisteredLibraryCaches();
+  // Retired gateway did NOT reset its inbox because stopBackground() disposed its registration.
+  assert.equal(retiredGateway.recoveryState().memoryOnlyBooks, 1);
+});

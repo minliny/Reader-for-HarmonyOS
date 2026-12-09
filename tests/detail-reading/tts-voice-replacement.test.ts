@@ -205,3 +205,66 @@ test('a paused native lease keeps its Core cursor, then HTTP engine activation o
     await session.dispose();
   }
 });
+
+test('R21: ReaderTtsSessionCoordinator attaches sessionGeneration to ReaderTtsProgressCommit and advances it before stop() drains', async () => {
+  const playback: ReaderTtsHostSpeakRequest[] = [];
+  let event: ((e: ReaderTtsHostEvent) => void) | undefined;
+  const commits: ReaderTtsProgressCommit[] = [];
+  const queue = { state: 'playing', chapterIndex: 6, currentSliceIndex: 0, totalSlices: 2,
+    consecutiveFailures: 0, failureLimit: 3, rate: 1, charStart: 0, charEnd: 4 };
+  const gateway = {
+    getConfig: async () => ({ defaultRate: 1, rate: 1, pitch: 1, language: 'zh-CN', person: 0,
+      pauseOnInterruption: true, allowMixing: false, backgroundPlayback: true, engine: 'system-tts:default' }),
+    slice: async () => ({ strategy: 'natural', slices: [
+      { index: 0, text: 'head', charStart: 0, charEnd: 4 },
+      { index: 1, text: 'tail', charStart: 4, charEnd: 8 },
+    ] }),
+    play: async () => ({ snapshot: queue, nextSlice: { index: 0, text: 'head', charStart: 0, charEnd: 4 } }),
+    pause: async () => queue,
+    resume: async () => ({ snapshot: queue }),
+    stop: async () => queue,
+    previous: async () => ({ snapshot: queue }),
+    seek: async () => ({ snapshot: queue }),
+    skip: async () => ({ snapshot: queue }),
+    setRate: async () => queue,
+    chapterPlan: async () => ({ snapshot: queue }),
+    reportCallback: async (_chapter, _sliceIndex, status) => {
+      if (status === 'done') queue.currentSliceIndex = 1;
+      return { callbackDisposition: 'applied' as const, snapshot: queue };
+    },
+  } as unknown as ReaderTtsCoordinatorGateway;
+  const host: ReaderTtsHost = {
+    setEventListener(handler) { event = handler; },
+    clearEventListener() { event = undefined; },
+    isAvailable: async () => true, probe: async () => ({ available: true }),
+    selectEngine: async () => true, activateAudioSession: async () => {}, deactivateAudioSession: async () => {},
+    speak: async (request) => { playback.push(request); },
+    stop: async () => {}, publishPlaybackState() {},
+  };
+  const chapter = {
+    sourceId: 'src-tts',
+    bookId: 'book-tts',
+    chapterIndex: 6,
+    chapterTitle: 'Chapter 6',
+  };
+  const session = new ReaderTtsSessionCoordinator(gateway, host, async (progress) => {
+    commits.push(progress);
+  });
+  try {
+    await session.start({ chapter, content: 'headtail', contentVersion: 'v1', scalarPosition: 0 });
+    event?.({ type: 'start', requestId: playback[0].requestId });
+    await session.whenSettled();
+    const activeGen = session.getState().sessionGeneration;
+    event?.({ type: 'complete', completion: 'audio', requestId: playback[0].requestId });
+    await session.whenSettled();
+    assert.equal(commits[0]?.sessionGeneration, activeGen);
+
+    // Stopping synchronously bumps sessionGeneration and marks status stopping before progressLane drains.
+    const stopping = session.stop('user');
+    assert.equal(session.getState().status, 'stopping');
+    assert.notEqual(session.getState().sessionGeneration, commits[0]?.sessionGeneration);
+    await stopping;
+  } finally {
+    await session.dispose();
+  }
+});

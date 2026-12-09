@@ -22,12 +22,33 @@ export class ReaderLibraryActivationScope {
 }
 
 const cacheResetCallbacks: Set<() => void> = new Set<() => void>();
+const scopedResetDisposers: WeakMap<object, Set<() => void>> = new WeakMap<object, Set<() => void>>();
 
-export function registerLibraryActivationCacheReset(callback: () => void): () => void {
+export function registerLibraryActivationCacheReset(callback: () => void, scope?: object): () => void {
   cacheResetCallbacks.add(callback);
-  return (): void => {
+  let scopeSet = scope !== undefined ? scopedResetDisposers.get(scope) : undefined;
+  if (scope !== undefined && scopeSet === undefined) {
+    scopeSet = new Set<() => void>();
+    scopedResetDisposers.set(scope, scopeSet);
+  }
+  let disposed = false;
+  const dispose = (): void => {
+    if (disposed) return;
+    disposed = true;
     cacheResetCallbacks.delete(callback);
+    scopeSet?.delete(dispose);
   };
+  scopeSet?.add(dispose);
+  return dispose;
+}
+
+export function clearLibraryActivationCacheResets(scope: object): void {
+  const scopeSet = scopedResetDisposers.get(scope);
+  if (scopeSet === undefined) return;
+  scopedResetDisposers.delete(scope);
+  for (const dispose of Array.from(scopeSet)) {
+    dispose();
+  }
 }
 
 export function flushRegisteredLibraryCaches(onError?: (error: unknown) => void): void {

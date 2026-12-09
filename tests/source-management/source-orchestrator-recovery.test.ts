@@ -245,3 +245,29 @@ test('H20: SourceOrchestrator.refreshCatalog accepts lower post-restore revision
   assert.equal(orch.current().catalog?.groups[0]?.groupName, 'Newer');
   orch.detach('id-h20');
 });
+
+test('M25: clearLibraryActivationCacheResets(owner) unregisters SourceOrchestrator cache reset callback', async () => {
+  const { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches } =
+    await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
+  const ownerA = createOwner();
+  const ownerB = createOwner();
+  (globalThis as Record<string, unknown>).__sourceOrchTest = {
+    ...(globalThis as Record<string, unknown>).__sourceOrchTest as Record<string, unknown>,
+    nextCatalog: () => ({ revision: 7, groups: [{ groupId: 7, groupName: 'G7', order: 1, show: true }] }),
+  };
+  const orchA = new SourceOrchestrator(ownerA as never);
+  const orchB = new SourceOrchestrator(ownerB as never);
+  orchA.attach('m25-a', () => true, () => {});
+  orchB.attach('m25-b', () => true, () => {});
+  await orchA.refreshCatalog('m25-a');
+  await orchB.refreshCatalog('m25-b');
+  assert.equal(orchA.current().catalog?.revision, 7);
+  assert.equal(orchB.current().catalog?.revision, 7);
+
+  clearLibraryActivationCacheResets(ownerA);
+  flushRegisteredLibraryCaches();
+  assert.equal(orchA.current().catalog?.revision, 7, 'cleared ownerA callback must not reset orchA snapshot');
+  assert.equal(orchB.current().catalog, undefined, 'live ownerB callback resets orchB snapshot');
+  orchA.detach('m25-a');
+  orchB.detach('m25-b');
+});

@@ -777,6 +777,7 @@ export class ReaderChapterSessionController {
           const anchor = resolveReadingChapterOpeningAnchor(entry.snapshot.chapter, entry.map, entry.progress, entry.requestedScalar);
           anchorOffset = anchor.offset;
           anchorProgress = anchor.progress;
+          this.suppressInitialUnverifiedPersist = entry.progress?.kind === 'missing' && entry.progress.pendingRestoreUnverified === true;
           this.catalogPendingState = true;
           this.ctx.renderState.session.entryCatalogLoading = true;
         },

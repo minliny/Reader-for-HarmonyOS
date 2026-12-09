@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  executeCaptchaVerifyCapability,
+} from '../../entry/src/main/ets/app/InteractiveHostCapabilityAdapter.ts';
+import {
   interactiveCookieDomainScopes,
   isCookieVisibleToScript,
   isInteractiveCookieDomainScope,
 } from '../../entry/src/main/ets/platform/network/CookieSecurityPolicy.ts';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_OHOS_HTTP_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -25,11 +32,11 @@ const state = {
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.security.asset': 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });',
-    '@ohos.url': 'export default { URL: { parseURL(raw) { return new URL(raw); } } };',
-    '@ohos.util': 'export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create() { return { decodeToString(b) { return new globalThis.TextDecoder().decode(b); } }; } }, Base64Helper: class { encodeToStringSync(b) { return Buffer.from(b).toString("base64"); } decodeSync(t) { return Uint8Array.from(Buffer.from(t, "base64")); } } };',
-    '@ohos.net.http': 'export default { RequestMethod: { GET: "GET", POST: "POST", HEAD: "HEAD", OPTIONS: "OPTIONS", PUT: "PUT", DELETE: "DELETE", TRACE: "TRACE", CONNECT: "CONNECT" } };',
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@ohos.net.http': STRICT_OHOS_HTTP_STUB,
     '@ohos.systemDateTime': 'export default { TimeType: { ACTIVE: 1 }, getUptime() { return 1000; } };',
     '@ohos.web.netErrorList': 'export const WebNetErrorList = { ERR_ABORTED: -3, ERR_PROXY_CONNECTION_FAILED: -130, ERR_TUNNEL_CONNECTION_FAILED: -111, ERR_PROXY_AUTH_UNSUPPORTED: -115, ERR_PROXY_AUTH_REQUESTED: -127, ERR_MANDATORY_PROXY_CONFIGURATION_FAILED: -131, ERR_PROXY_CERTIFICATE_INVALID: -136, ERR_HTTPS_PROXY_TUNNEL_RESPONSE_REDIRECT: -140, ERR_UNABLE_TO_REUSE_CONNECTION_FOR_PROXY_AUTH: -170, ERR_UNEXPECTED_PROXY_AUTH: -323, ERR_PROXY_AUTH_REQUESTED_WITH_NO_CONNECTION: -364, ERR_PROXY_HTTP_1_1_REQUIRED: -365, ERR_CERT_COMMON_NAME_INVALID: -200, ERR_CERT_END: -219, ERR_SSL_PROTOCOL_ERROR: -107, ERR_SSL_VERSION_OR_CIPHER_MISMATCH: -113, ERR_BAD_SSL_CLIENT_AUTH_CERT: -117, ERR_SSL_CLIENT_AUTH_CERT_NEEDED: -110 };',
     '@ohos.web.webview': `
@@ -202,9 +209,137 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
     } finally {
       freeExecutor.detachSurfaceHost(freeListener as never);
     }
+
+    // 5. R03: captcha.verify passes requireCodeInput=true, and finishInteractive(surface, code) forwards explicit code.
+    state.setHostIpCalls.length = 0;
+    state.loadUrlCalls.length = 0;
+    const captchaExecutor = new ArkWebExecutor();
+    let captchaSurface: { id: number; requestId: number; controller: unknown } | undefined;
+    const captchaPresentations: Array<{ visible: boolean; requireCodeInput?: boolean }> = [];
+    const captchaSurfaceListener = (surface?: { id: number; requestId: number; controller: unknown }) => {
+      if (surface !== undefined) {
+        captchaSurface = surface;
+        captchaExecutor.attachController(surface as never);
+      } else if (captchaSurface !== undefined) {
+        captchaExecutor.detachController(captchaSurface as never);
+        captchaSurface = undefined;
+      }
+    };
+    const captchaPresentationListener = (presentation: { visible: boolean; requireCodeInput?: boolean }) => {
+      captchaPresentations.push({ visible: presentation.visible, requireCodeInput: presentation.requireCodeInput });
+    };
+    captchaExecutor.attachSurfaceHost(captchaSurfaceListener as never);
+    captchaExecutor.attachPresentation(captchaPresentationListener as never);
+    try {
+      const captchaPromise = executeCaptchaVerifyCapability(
+        { imageUrl: 'https://login.jjwxc.net/captcha.png', profileId: 'profile-captcha' },
+        501,
+        (targetUrl, profileId, title, requestId) =>
+          captchaExecutor.openInteractive(targetUrl, profileId, title, () => true, undefined, requestId, undefined, true),
+        (raw) => new URL(raw).hostname,
+      );
+      while (state.loadUrlCalls.length === 0) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.ok(captchaSurface !== undefined);
+      assert.ok(captchaPresentations.some((p) => p.visible && p.requireCodeInput === true));
+      captchaExecutor.onPageEnd('https://login.jjwxc.net/captcha.png', captchaSurface as never);
+      setTimeout(() => {
+        if (captchaSurface !== undefined) captchaExecutor.finishInteractive(captchaSurface as never, '  AB12  ');
+      }, 20);
+      assert.deepEqual(await captchaPromise, { code: 'AB12' });
+
+      // Submitting blank code via finishInteractive still rejects at capability adapter boundary.
+      state.loadUrlCalls.length = 0;
+      captchaSurface = undefined;
+      const blankPromise = executeCaptchaVerifyCapability(
+        { imageUrl: 'https://login.jjwxc.net/captcha.png', profileId: 'profile-captcha' },
+        502,
+        (targetUrl, profileId, title, requestId) =>
+          captchaExecutor.openInteractive(targetUrl, profileId, title, () => true, undefined, requestId, undefined, true),
+        (raw) => new URL(raw).hostname,
+      );
+      while (state.loadUrlCalls.length === 0) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.ok(captchaSurface !== undefined);
+      captchaExecutor.onPageEnd('https://login.jjwxc.net/captcha.png', captchaSurface as never);
+      setTimeout(() => {
+        if (captchaSurface !== undefined) captchaExecutor.finishInteractive(captchaSurface as never, '   ');
+      }, 20);
+      await assert.rejects(blankPromise, /captcha\.verify requires explicit user code input/);
+    } finally {
+      captchaExecutor.detachPresentation(captchaPresentationListener as never);
+      captchaExecutor.detachSurfaceHost(captchaSurfaceListener as never);
+    }
   } finally {
     if (finishTimer !== undefined) clearTimeout(finishTimer);
     executor.detachSurfaceHost(surfaceListener as never);
     delete (globalThis as Record<string, unknown>).__arkWebPolicyState;
+  }
+});
+
+test('R28 & M39: interactive POST form submits bypass GET redirect replay, while retired surfaces abort before setHostIP', async () => {
+  state.setHostIpCalls.length = 0;
+  state.loadUrlCalls.length = 0;
+  delete (state as { dnsFailures?: Set<string> }).dnsFailures;
+  const executor = new ArkWebExecutor();
+  let activeSurface: { id: number; requestId: number; controller: unknown } | undefined;
+  const surfaceListener = (surface?: { id: number; requestId: number; controller: unknown }) => {
+    if (surface !== undefined) {
+      activeSurface = surface;
+      executor.attachController(surface as never);
+    } else if (activeSurface !== undefined) {
+      executor.detachController(activeSurface as never);
+      activeSurface = undefined;
+    }
+  };
+  executor.attachSurfaceHost(surfaceListener as never);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const loginPromise = executor.openInteractive(
+      'https://login.partner.example/form',
+      'profile-post',
+      'Login',
+      () => true,
+      undefined,
+      601,
+    );
+    while (state.loadUrlCalls.length === 0) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const surface = activeSurface!;
+    assert.ok(surface !== undefined);
+
+    // R28: Cross-origin main-frame POST must NOT be blocked or replayed via GET, while private POST targets remain denied.
+    const loadUrlBeforePost = state.loadUrlCalls.length;
+    assert.equal(executor.blockNetworkUrl('https://submit.partner.example/auth', surface as never, true, 'POST'), false);
+    assert.equal(state.loadUrlCalls.length, loadUrlBeforePost);
+    assert.equal(executor.blockNetworkUrl('http://127.0.0.1/submit', surface as never, true, 'POST'), true);
+
+    // M39: Async DNS lookup for a main-frame GET redirect whose surface detaches mid-flight must NOT call setHostIP.
+    let releaseLookup!: () => void;
+    const lookupHold = new Promise<void>((resolve) => { releaseLookup = resolve; });
+    (state.dnsTargets as Map<string, unknown>).set('slow.partner.example', {
+      then(onFulfilled: (v: DnsRecord) => void) {
+        return lookupHold.then(() => ({ route: 'direct' as const, host: 'slow.partner.example', port: 443, addresses: ['93.184.216.99'] })).then(onFulfilled);
+      },
+    });
+    const setHostIpBefore = state.setHostIpCalls.length;
+    assert.equal(executor.blockNetworkUrl('https://slow.partner.example/oauth', surface as never, true, 'GET'), true);
+    executor.detachController(surface as never);
+    releaseLookup();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(state.setHostIpCalls.some((c, idx) => idx >= setHostIpBefore && c.host === 'slow.partner.example'), false);
+
+    timer = setTimeout(() => {
+      try { executor.closeInteractive(surface as never); } catch (_) { /* already detached */ }
+    }, 5);
+    await loginPromise.catch(() => {});
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    state.dnsTargets.delete('slow.partner.example');
+    executor.detachSurfaceHost(surfaceListener as never);
   }
 });
