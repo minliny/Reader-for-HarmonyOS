@@ -428,6 +428,31 @@ test('shared STRICT_HARMONY_FS_STUB and createStrictHarmonyFsStub support recurs
 
     await fsMod.rmdir(join(dir, 'nested'));
     assert.equal(await fsMod.access(join(dir, 'nested')), false);
+
+    // M15/M16: OpenMode.CREATE without TRUNC preserves existing bytes; TRUNC without CREATE fails ENOENT on missing;
+    // WRITE_ONLY | APPEND without CREATE appends to existing file and fails ENOENT on missing.
+    const existingPath = join(dir, 'mode-existing.txt');
+    const openedCreate = await fsMod.open(existingPath, fsMod.OpenMode.READ_WRITE | fsMod.OpenMode.CREATE);
+    await fsMod.write(openedCreate.fd, 'HELLO');
+    await fsMod.close(openedCreate.fd);
+
+    const reopenCreateNoTrunc = await fsMod.open(existingPath, fsMod.OpenMode.WRITE_ONLY | fsMod.OpenMode.CREATE);
+    await fsMod.close(reopenCreateNoTrunc.fd);
+    assert.equal(await fsMod.readText(existingPath), 'HELLO');
+
+    const appendNoCreate = await fsMod.open(existingPath, fsMod.OpenMode.WRITE_ONLY | fsMod.OpenMode.APPEND);
+    await fsMod.write(appendNoCreate.fd, '-WORLD');
+    await fsMod.close(appendNoCreate.fd);
+    assert.equal(await fsMod.readText(existingPath), 'HELLO-WORLD');
+
+    await assert.rejects(
+      fsMod.open(join(dir, 'mode-missing-trunc.txt'), fsMod.OpenMode.WRITE_ONLY | fsMod.OpenMode.TRUNC),
+      (err: { code?: number }) => err?.code === 13900002,
+    );
+    await assert.rejects(
+      fsMod.open(join(dir, 'mode-missing-append.txt'), fsMod.OpenMode.WRITE_ONLY | fsMod.OpenMode.APPEND),
+      (err: { code?: number }) => err?.code === 13900002,
+    );
   } finally {
     delete (globalThis as Record<string, unknown>)[fsHookKey];
     rmSync(dir, { recursive: true, force: true });

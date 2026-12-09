@@ -656,6 +656,53 @@ test('preverifyManifestAsync and verifyManifest detect companion file tampering 
       }),
       /source snapshot identity mismatch/,
     );
+
+    // R02 TOCTOU: if manifest.json changes in place while async inspector is pending, preverifyManifestAsync
+    // must NOT bind the mutated manifest identity to the old verified result in cache.
+    writeFileSync(join(dir, 'source-snapshot.json'), snapshotBefore);
+    const { storageContract: _omittedStorageContract, ...artifactBase } = manifestObj.artifacts[0];
+    const tamperManifestObj = {
+      ...manifestObj,
+      artifacts: [{
+        ...artifactBase,
+        embeddedCoreNapi: { path: 'libs/x86_64/libreader_core_napi.so', sha256: embeddedNativeSha },
+      }],
+    };
+    const manifestBeforeTamper = JSON.stringify(tamperManifestObj);
+    const manifestDuringInspect = manifestBeforeTamper.replace('run-companion-1', 'run-companion-2');
+    assert.equal(Buffer.byteLength(manifestDuringInspect), Buffer.byteLength(manifestBeforeTamper));
+    writeFileSync(manifestPath, manifestBeforeTamper);
+    let tamperCalls = 0;
+    const staleResult = await preverifyManifestAsync(manifestPath, async (artifactPath, kind, relPath, reqRes, abi) => {
+      tamperCalls += 1;
+      if (tamperCalls === 1) {
+        writeFileSync(manifestPath, manifestDuringInspect);
+      }
+      return {
+        kind,
+        path: relPath,
+        bytes: initialHap.length,
+        sha256: hapSha,
+        abi,
+        embeddedCoreNapi: { path: 'libs/x86_64/libreader_core_napi.so', sha256: embeddedNativeSha },
+        requiredResources: reqRes,
+      };
+    });
+    assert.equal(staleResult.manifest.runId, 'run-companion-1');
+    const refreshed = await preverifyManifestAsync(manifestPath, async (artifactPath, kind, relPath, reqRes, abi) => {
+      tamperCalls += 1;
+      return {
+        kind,
+        path: relPath,
+        bytes: initialHap.length,
+        sha256: hapSha,
+        abi,
+        embeddedCoreNapi: { path: 'libs/x86_64/libreader_core_napi.so', sha256: embeddedNativeSha },
+        requiredResources: reqRes,
+      };
+    });
+    assert.equal(tamperCalls, 2);
+    assert.equal(refreshed.manifest.runId, 'run-companion-2');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

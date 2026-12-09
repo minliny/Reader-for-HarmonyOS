@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { setImmediate } from 'node:timers/promises';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
@@ -147,6 +146,13 @@ test('a reopening queues exact receipt lookup behind an interrupted cold bookshe
   } as unknown as ReaderRuntimeOwner;
   const operation = new BookshelfOperationOwner(runtime);
   const filter = { readingState: 'all', sourceKind: 'all' };
+  let notifySecondSettled!: () => void;
+  const secondSettled = new Promise<void>(resolve => {
+    notifySecondSettled = resolve;
+  });
+  const unsubscribe = operation.observe(1, snap => {
+    if (queries >= 2 && snap && !snap.reconcileBusy) notifySecondSettled();
+  });
   const cold = operation.recoverRemoval(filter, () => firstCurrent);
   try {
     await withTimeout(started, 5000, 'reopen query started');
@@ -155,12 +161,18 @@ test('a reopening queues exact receipt lookup behind an interrupted cold bookshe
   } finally {
     releaseQuery();
   }
-  await cold;
-  for (let check = 0; check < 100 && operation.current().reconcileBusy; check++) await setImmediate();
-  assert.equal(queries, 2);
-  assert.equal(operation.current().removalMutation?.operationId, original.operationId);
-  assert.equal(operation.current().removalMutation?.canContinueOriginal, true);
-  assert.notEqual(await readFile(join(env.filesDir, name), 'utf8'), '');
+  try {
+    await cold;
+    if (queries < 2 || operation.current().reconcileBusy) {
+      await withTimeout(secondSettled, 5000, 'second queued recoverRemoval settled');
+    }
+    assert.equal(queries, 2);
+    assert.equal(operation.current().removalMutation?.operationId, original.operationId);
+    assert.equal(operation.current().removalMutation?.canContinueOriginal, true);
+    assert.notEqual(await readFile(join(env.filesDir, name), 'utf8'), '');
+  } finally {
+    unsubscribe?.();
+  }
 });
 
 test('the Host reserves one durable original before dispatch and reconciles a lost ACK on a new runtime', async context => {

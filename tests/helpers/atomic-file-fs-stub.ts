@@ -79,26 +79,17 @@ export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = 
     };
   }
 
-  function openModeString(flags) {
+  function openModeFlags(flags) {
     const access = flags & 0o3;
-    const create = (flags & OPEN_MODE_CREATE) !== 0;
-    const trunc = (flags & OPEN_MODE_TRUNC) !== 0;
-    const append = (flags & OPEN_MODE_APPEND) !== 0;
-    if (access === OPEN_MODE_READ_ONLY) return 'r';
-    if (append) {
-      if (access === OPEN_MODE_WRITE_ONLY) return create ? 'a' : 'ax';
-      return create ? 'a+' : 'r+';
-    }
-    if (trunc && create) {
-      return access === OPEN_MODE_WRITE_ONLY ? 'w' : 'w+';
-    }
-    if (create) {
-      return access === OPEN_MODE_WRITE_ONLY ? 'w' : 'w+';
-    }
-    if (trunc) {
-      return access === OPEN_MODE_WRITE_ONLY ? 'w' : 'w+';
-    }
-    return access === OPEN_MODE_WRITE_ONLY ? 'r+' : 'r+';
+    let mode = access === OPEN_MODE_WRITE_ONLY
+      ? fsSync.constants.O_WRONLY
+      : access === OPEN_MODE_READ_WRITE
+        ? fsSync.constants.O_RDWR
+        : fsSync.constants.O_RDONLY;
+    if ((flags & OPEN_MODE_CREATE) !== 0) mode |= fsSync.constants.O_CREAT;
+    if ((flags & OPEN_MODE_TRUNC) !== 0) mode |= fsSync.constants.O_TRUNC;
+    if ((flags & OPEN_MODE_APPEND) !== 0) mode |= fsSync.constants.O_APPEND;
+    return mode;
   }
 
   let tempSeq = 0;
@@ -315,7 +306,7 @@ export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = 
         }
         const parent = path.dirname(localPath);
         await fs.access(parent);
-        const mode = openModeString(flags);
+        const mode = openModeFlags(flags);
         const fh = await fs.open(localPath, mode);
         return { fd: fh, target: localPath };
       } catch (err) {

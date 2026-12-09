@@ -31,6 +31,7 @@ bool g_depthMaskOn = true;
 std::function<void()> g_textureUploadHook;
 int g_swapFailureCount = 0;
 GLenum g_glError = GL_NO_ERROR;
+GLenum g_persistentGlError = GL_NO_ERROR;
 int g_invalidUniformCount = 0;
 int g_nonFiniteUniformCount = 0;
 bool g_forceShaderCompileFail = false;
@@ -172,7 +173,10 @@ void ValidateUniformCallLocked(GLint location, const GLfloat* values, size_t cou
 void SetGlError(unsigned int error)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    g_glError = static_cast<GLenum>(error);
+    g_persistentGlError = static_cast<GLenum>(error);
+    if (g_persistentGlError == GL_NO_ERROR) {
+        g_glError = GL_NO_ERROR;
+    }
 }
 
 void SetForceShaderCompileFail(bool force)
@@ -214,6 +218,7 @@ void Reset()
     g_depthMaskOn = true;
     g_swapFailureCount = 0;
     g_glError = GL_NO_ERROR;
+    g_persistentGlError = GL_NO_ERROR;
     g_invalidUniformCount = 0;
     g_nonFiniteUniformCount = 0;
     g_forceShaderCompileFail = false;
@@ -423,7 +428,7 @@ void glUniform2f(GLint location, GLfloat x, GLfloat y)
     std::lock_guard<std::mutex> lock(g_mutex);
     const GLfloat vals[2] = { x, y };
     ValidateUniformCallLocked(location, vals, 2);
-    g_log.push_back({ "glUniform2f", location, (int64_t)(x * 100.0F) * 10000 + (int64_t)(y * 100.0F) });
+    g_log.push_back({ "glUniform2f", location, 0 });
 }
 
 void glUniform3f(GLint location, GLfloat x, GLfloat y, GLfloat z)
@@ -640,7 +645,12 @@ void glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum,
 GLenum glGetError()
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-    return g_glError;
+    if (g_persistentGlError != GL_NO_ERROR) {
+        return g_persistentGlError;
+    }
+    const GLenum err = g_glError;
+    g_glError = GL_NO_ERROR;
+    return err;
 }
 
 void glDrawArrays(GLenum mode, GLint first, GLsizei count)

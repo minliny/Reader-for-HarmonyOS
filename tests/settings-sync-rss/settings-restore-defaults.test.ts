@@ -13,15 +13,15 @@ import {
 } from '../helpers/strict-harmony-hooks.ts';
 import {
   STRICT_HARMONY_PREFERENCES_STUB,
+  persistedPreferenceMap,
   resetStrictHarmonyPreferences,
 } from '../helpers/strict-harmony-preferences-stub.ts';
 import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 
-const appStorageValues = new Map<string, unknown>();
 Object.assign(globalThis, {
   AppStorage: {
-    get: (key: string) => appStorageValues.get(key),
-    setOrCreate: (key: string, value: unknown) => { appStorageValues.set(key, value); },
+    get: () => undefined,
+    setOrCreate: () => {},
   },
 });
 
@@ -79,6 +79,8 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderAppearanceStore': 'export class ReaderAppearanceCommit {} export class ReaderAppearanceSaveUnconfirmedError extends Error {} export class ReaderAppearanceStore {}',
     '/ReaderSettingsGateway': `export class ReaderSettingsGateway {
       async update() {
+        const latch = globalThis.__readerSettingsLatch;
+        if (typeof latch === 'function') await latch();
         const c = globalThis.__readerResetCounts;
         c.set('readerSettings', (c.get('readerSettings') ?? 0) + 1);
       }
@@ -114,13 +116,13 @@ const { ReaderControlPlacementPreferences } =
   await import('../../entry/src/main/ets/app/ReaderControlPlacementPreferences.ts');
 const { ReaderSmartGesturePreferences } =
   await import('../../entry/src/main/ets/app/ReaderSmartGesturePreferences.ts');
-const { ReaderTtsPrivacyPreferences, TTS_HIDE_LOCK_SCREEN_TITLE_KEY } =
+const { ReaderTtsPrivacyPreferences } =
   await import('../../entry/src/main/ets/app/ReaderTtsPrivacyPreferences.ts');
 const {
   SettingsGateway, SettingsCacheCleanup, SettingsRestoreDefaultsCursor, RESTORE_DEFAULTS_STEPS,
-  awaitPendingRestoreDefaultsRecovery, createDefaultSettingsSnapshot,
+  createDefaultSettingsSnapshot,
 } = await import('../../entry/src/main/ets/features/settings/application/SettingsGateway.ts');
-const { recoverInterruptedRestoreDefaults } =
+const { recoverInterruptedRestoreDefaults, buildRestoreDefaultsSteps } =
   await import('../../entry/src/main/ets/features/settings/presentation/SettingsRestoreDefaultsCoordinator.ts');
 hooks.deregister();
 
@@ -408,7 +410,7 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
     assert.equal(resetCounts.get('bookshelfViewMode'), 1);
     assert.ok(appearanceResetCount >= 1);
     // Notice user privacy write ran AFTER recovery reset (hidden = false) and set hidden = true!
-    assert.equal(appStorageValues.get(TTS_HIDE_LOCK_SCREEN_TITLE_KEY), true);
+    assert.equal(persistedPreferenceMap(dir, 'reader_tts_privacy_v1').get('hideLockScreenBookTitle'), true);
   } finally {
     ReaderNavigationAppearancePreferences.detach();
     ReaderControlPlacementPreferences.detach(context);
@@ -422,18 +424,62 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
 test('R18: startup recovery single-flight coalesces recovery probes without swallowing subsequent explicit resets', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r18-singleflight-'));
   const owner = new FakeRuntimeOwner(dir);
+  const context = { filesDir: dir } as never;
+  resetCounts.clear();
   try {
-    // No pending cursor on disk -> concurrent recovery calls coalesce to false.
-    const [r1, r2] = await withTimeout(Promise.all([
-      recoverInterruptedRestoreDefaults(owner as never, () => true),
-      recoverInterruptedRestoreDefaults(owner as never, () => true),
-    ]), 'startup recovery no-op coalescing');
-    assert.equal(r1, false);
-    assert.equal(r2, false);
+    await ReaderThemeHost.install(owner as never, 'day');
+    ReaderNavigationAppearancePreferences.attach(context);
+    await ReaderControlPlacementPreferences.install(context, () => true);
+    ReaderSmartGesturePreferences.attach(context);
+    ReaderTtsPrivacyPreferences.attach(context);
 
-    // Explicit reset awaits any in-flight recovery and still runs independently afterwards.
-    await withTimeout(awaitPendingRestoreDefaultsRecovery(owner as never), 'await pending recovery');
+    // Seed an interrupted cursor so recovery runs real steps, held at readerSettings via dependency latch.
+    const cursor = new SettingsRestoreDefaultsCursor({ filesDir: dir });
+    await cursor.markCompleted(await cursor.begin(), 'general');
+    let notifyEntered!: () => void;
+    const entered = new Promise<void>(resolve => { notifyEntered = resolve; });
+    let releaseFirst!: () => void;
+    const gate = new Promise<void>(resolve => { releaseFirst = resolve; });
+    let holdFirst = true;
+    Object.assign(globalThis, {
+      __readerSettingsLatch: async () => {
+        if (!holdFirst) return;
+        holdFirst = false;
+        notifyEntered();
+        await gate;
+      },
+    });
+
+    const p1 = recoverInterruptedRestoreDefaults(owner as never, () => true);
+    await entered;
+    const p2 = recoverInterruptedRestoreDefaults(owner as never, () => true);
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(resetCounts.get('readerSettings') ?? 0, 0, 'concurrent callers must wait on the single held execution');
+    releaseFirst();
+    const [r1, r2] = await withTimeout(Promise.all([p1, p2]), 'startup recovery coalescing');
+    assert.equal(r1, true);
+    assert.equal(r2, true);
+    assert.equal(resetCounts.get('readerSettings'), 1);
+    assert.equal(await cursor.read(), undefined);
+
+    // Subsequent explicit reset after recovery settles still runs independently.
+    const explicitSteps = {
+      ...buildRestoreDefaultsSteps(owner as never, {} as never, () => true),
+      general: async () => { resetCounts.set('general', (resetCounts.get('general') ?? 0) + 1); },
+    };
+    const explicitOutcome = await withTimeout(
+      new SettingsRestoreDefaultsCursor({ filesDir: dir }).runSteps(explicitSteps, () => true),
+      'explicit reset after recovery',
+    );
+    assert.equal(explicitOutcome.error, undefined);
+    assert.equal(resetCounts.get('readerSettings'), 2);
   } finally {
+    delete (globalThis as Record<string, unknown>).__readerSettingsLatch;
+    ReaderNavigationAppearancePreferences.detach();
+    ReaderControlPlacementPreferences.detach(context);
+    ReaderSmartGesturePreferences.detach();
+    ReaderTtsPrivacyPreferences.detach();
+    ReaderThemeHost.detach();
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -62,8 +62,8 @@ test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs a
 test('createRealCoreCliRuntime falls back to single-shot --json when legacy CLI rejects --session-ndjson', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'reader-cli-fallback-test-'));
   const legacyCli = join(dir, 'legacy-reader-cli');
-  const script = [
-    `#!${process.execPath}`,
+  const legacyScriptPath = join(dir, 'legacy-reader-cli.mjs');
+  const scriptBody = [
     'const args = process.argv.slice(2);',
     'if (args.includes("--session-ndjson")) {',
     '  process.stdout.write(JSON.stringify({',
@@ -79,7 +79,10 @@ test('createRealCoreCliRuntime falls back to single-shot --json when legacy CLI 
     'const data = cmd.method === "core.info" ? { capabilities: ["runtime.ping"] } : { echoMethod: cmd.method, n: cmd.params?.n ?? 0 };',
     'process.stdout.write(JSON.stringify({ type: "result", protocolVersion: 1, requestId: cmd.requestId, data }) + "\\n");',
   ].join('\n');
-  await writeFile(legacyCli, script, 'utf8');
+  const shEsc = (v: string) => "'" + v.replace(/'/g, "'\\''") + "'";
+  const wrapper = `#!/bin/sh\nexec ${shEsc(process.execPath)} ${shEsc(legacyScriptPath)} "$@"\n`;
+  await writeFile(legacyScriptPath, scriptBody, 'utf8');
+  await writeFile(legacyCli, wrapper, 'utf8');
   await chmod(legacyCli, 0o755);
 
   const runtime = await createRealCoreCliRuntime({

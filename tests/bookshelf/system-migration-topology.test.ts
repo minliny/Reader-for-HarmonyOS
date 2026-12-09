@@ -126,15 +126,14 @@ test('createReaderSystemMigrationArchive reads DB from moduleFilesDir and writes
   const exportDir = applicationSystemMigrationExportDirectory(appFilesDir);
   try {
     await mkdir(coreDataDir, { recursive: true });
-    const identityJson = await readFile(
-      new URL('../../entry/src/main/resources/rawfile/reader-core-storage-identity.v1.json', import.meta.url),
-      'utf8',
-    );
-    const identity = JSON.parse(identityJson) as {
-      buildId: string;
-      contractSha256: string;
-      coreInputFingerprint: string;
+    const identity = {
+      format: 'reader.storage-bootstrap-identity',
+      version: 1,
+      buildId: '1'.repeat(64),
+      contractSha256: '2'.repeat(64),
+      coreInputFingerprint: '3'.repeat(64),
     };
+    const identityJson = JSON.stringify(identity);
     const rawContent = JSON.stringify({ books: [], version: 1 });
     const contentHash = createHash('sha256').update(rawContent).digest('hex');
 

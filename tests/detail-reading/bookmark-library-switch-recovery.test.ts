@@ -386,7 +386,13 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
     assert.ok(await fenceStore.pending() !== undefined);
     // Switch to cliNew -> reconcileLibraryScopedIntents quarantines file AND clears warmByPath so pending() is undefined.
     fenceCli = cliNew;
-    await reconcileLibraryScopedIntents(filesDir2, fenceRuntime as never, true);
+    const switchedIdentity = await cliNew.readLibraryBackupIdentity();
+    const quarantined = await reconcileLibraryScopedIntents(
+      filesDir2,
+      { libraryId: switchedIdentity.libraryId, writerInstanceId: switchedIdentity.writerInstanceId },
+      true,
+    );
+    assert.ok(quarantined.some(item => item.endsWith('reader-bookmark-intent-v1.json')));
     assert.equal(await fenceStore.pending(), undefined);
 
     // H-4122-3: direct load() (even without calling reconcileLibraryScopedIntents first) quarantines foreign-library intent.

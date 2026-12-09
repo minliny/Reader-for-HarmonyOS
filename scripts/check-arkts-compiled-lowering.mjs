@@ -50,10 +50,24 @@ const BUILTIN_ARKUI_CONTAINERS = [
   'List', 'ListItem', 'ListItemGroup', 'Scroll', 'Grid', 'GridItem', 'WaterFlow', 'FlowItem', 'Swiper',
   'Tabs', 'TabContent', 'ForEach', 'LazyForEach', 'If', 'NavDestination',
 ];
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'in', 'of', 'typeof', 'void', 'delete', 'await', 'yield', 'else', 'new', 'do',
+]);
+
+function canStartRegex(prevChar, prevWord) {
+  if (prevWord.length > 0) return REGEX_PRECEDING_KEYWORDS.has(prevWord);
+  if (prevChar === '') return true;
+  return !')]}\'"`'.includes(prevChar) && !/[0-9]/.test(prevChar);
+}
+
 function sanitizePreservingLines(rawSource) {
   let out = '';
   let i = 0;
   let state = 'code';
+  let regexCharClass = false;
+  let identBuf = '';
+  let prevChar = '';
+  let prevWord = '';
   while (i < rawSource.length) {
     const ch = rawSource[i];
     const next = rawSource[i + 1];
@@ -78,6 +92,35 @@ function sanitizePreservingLines(rawSource) {
       }
       continue;
     }
+    if (state === 'regex') {
+      if (ch === '\\' && next !== undefined && next !== '\n') {
+        out += '  ';
+        i += 2;
+      } else if (ch === '\n') {
+        state = 'code';
+        regexCharClass = false;
+        out += '\n';
+        i += 1;
+      } else if (ch === '[' && !regexCharClass) {
+        regexCharClass = true;
+        out += ' ';
+        i += 1;
+      } else if (ch === ']' && regexCharClass) {
+        regexCharClass = false;
+        out += ' ';
+        i += 1;
+      } else if (ch === '/' && !regexCharClass) {
+        state = 'code';
+        prevChar = '/';
+        prevWord = '';
+        out += '/';
+        i += 1;
+      } else {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
     if (state === 'single' || state === 'double' || state === 'template') {
       const quote = state === 'single' ? "'" : state === 'double' ? '"' : '`';
       if (ch === '\\' && next !== undefined) {
@@ -85,6 +128,8 @@ function sanitizePreservingLines(rawSource) {
         i += 2;
       } else if (ch === quote) {
         state = 'code';
+        prevChar = quote;
+        prevWord = '';
         out += quote;
         i += 1;
       } else {
@@ -94,26 +139,54 @@ function sanitizePreservingLines(rawSource) {
       continue;
     }
     if (ch === '/' && next === '/') {
+      if (identBuf) { prevWord = identBuf; identBuf = ''; }
       state = 'line_comment';
       out += '  ';
       i += 2;
     } else if (ch === '/' && next === '*') {
+      if (identBuf) { prevWord = identBuf; identBuf = ''; }
       state = 'block_comment';
       out += '  ';
       i += 2;
+    } else if (ch === '/' && canStartRegex(identBuf ? '' : prevChar, identBuf || prevWord)) {
+      if (identBuf) { prevWord = identBuf; identBuf = ''; }
+      state = 'regex';
+      regexCharClass = false;
+      out += '/';
+      i += 1;
     } else if (ch === "'") {
+      identBuf = '';
+      prevChar = "'";
+      prevWord = '';
       state = 'single';
       out += "'";
       i += 1;
     } else if (ch === '"') {
+      identBuf = '';
+      prevChar = '"';
+      prevWord = '';
       state = 'double';
       out += '"';
       i += 1;
     } else if (ch === '`') {
+      identBuf = '';
+      prevChar = '`';
+      prevWord = '';
       state = 'template';
       out += '`';
       i += 1;
     } else {
+      if (/[A-Za-z0-9_$]/.test(ch)) {
+        identBuf += ch;
+      } else if (!/\s/.test(ch)) {
+        prevWord = identBuf;
+        identBuf = '';
+        prevChar = ch;
+      } else if (identBuf) {
+        prevWord = identBuf;
+        identBuf = '';
+        prevChar = '';
+      }
       out += ch;
       i += 1;
     }

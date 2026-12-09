@@ -363,9 +363,14 @@ int main()
         // fail cleanly instead of spinning indefinitely in Upload / ClearSurface.
         BookTurnRenderer lostRenderer;
         Check("lost renderer initializes", lostRenderer.Initialize((void*)0x5, 390, 780));
+        glmock::Reset();
         glmock::SetGlError(0x0507);
         Check("upload fails bounded on GL_CONTEXT_LOST", !lostRenderer.Upload(MakePayload(TextureSlot::NEXT, "lost-ctx")));
+        Check("upload emits no glTexImage2D when context lost", CountName("glTexImage2D") == 0);
+        glmock::Reset();
+        glmock::SetGlError(0x0507);
         Check("clearSurface fails bounded on GL_CONTEXT_LOST", !lostRenderer.ClearSurface());
+        Check("clearSurface emits no glClear when context lost", CountName("glClear") == 0);
         glmock::SetGlError(0);
         lostRenderer.Shutdown();
     }
@@ -432,19 +437,39 @@ int main()
         Check("clamped uniform count == 64", sawCount64);
         AssertFrameState("oversized-highlights");
 
+        TexturePayload maxValidWide = MakePayload(TextureSlot::STAGING, "valid-max-wide");
+        maxValidWide.width = 16384;
+        maxValidWide.height = 1;
+        maxValidWide.rowStride = 16384U * 3U;
+        maxValidWide.pixels.assign(static_cast<size_t>(16384U) * 3U, 200);
+        Check("upload accepts exact max width == 16384", renderer.Upload(std::move(maxValidWide)));
+
         TexturePayload overWide = MakePayload(TextureSlot::STAGING, "over-wide");
         overWide.width = 16385;
-        overWide.rowStride = overWide.width * 4U;
+        overWide.height = 1;
+        overWide.rowStride = overWide.width * 3U;
+        overWide.pixels.assign(static_cast<size_t>(overWide.width) * 3U, 200);
         Check("upload rejects width > 16384", !renderer.Upload(std::move(overWide)));
 
         DynamicHighlights mismatched;
-        mismatched.identity = "page-mismatched-colors";
+        mismatched.identity = "page-current-refreshed";
         mismatched.rects.push_back({0.1F, 0.2F, 0.8F, 0.25F});
         mismatched.rects.push_back({0.1F, 0.5F, 0.8F, 0.55F});
         mismatched.colors.push_back({0.3F, 0.2F, 0.1F, 0.4F});
         renderer.SetDynamicHighlights(std::move(mismatched));
         glmock::Reset();
         Check("mismatched colors draw safely", renderer.Draw(validPose));
+        Check("mismatched colors upload 1 pair via glUniform4fv", CountName("glUniform4fv") == 2);
+        bool sawBothMismatchedCount1 = true;
+        int glUniform4fvSeen = 0;
+        for (const glmock::Entry& entry : glmock::Log()) {
+            if (std::strcmp(entry.name, "glUniform4fv") == 0) {
+                ++glUniform4fvSeen;
+                if (entry.b != 1) sawBothMismatchedCount1 = false;
+            }
+        }
+        Check("mismatched colors pass clamped count 1 to both glUniform4fv calls",
+            glUniform4fvSeen == 2 && sawBothMismatchedCount1);
         AssertFrameState("mismatched-highlight-colors");
 
         glmock::Reset();
@@ -452,6 +477,7 @@ int main()
         const GLint testLoc = 1;
         glUniform1f(testLoc, std::nanf(""));
         Check("gl_mock sets GL_INVALID_VALUE on non-finite uniform", glGetError() == 0x0501);
+        Check("glGetError clears one-shot error after read per GLES 3.0", glGetError() == 0);
         glmock::Reset();
 
         // H-4165-7: drive real BookTurnRenderer through shader compile failure & LastUniformFloatValues check.
@@ -481,6 +507,35 @@ int main()
             const auto pageSizeVals = glmock::LastUniformFloatValues(pageSizeLoc);
             Check("LastUniformFloatValues captures real BookTurnRenderer uPageSize upload",
                 pageSizeVals.size() == 2 && pageSizeVals[0] == 390.0F && pageSizeVals[1] == 780.0F);
+            realRenderer.Shutdown();
+        }
+        glmock::Reset();
+        {
+            BookTurnRenderer paperRenderer;
+            Check("paperRenderer initializes", paperRenderer.Initialize((void*)0x7, 390, 780));
+            GLint paperFallbackLoc = -1;
+            for (const glmock::Entry& entry : glmock::Log()) {
+                if (std::strcmp(entry.name, "glGetUniformLocation") == 0) {
+                    paperFallbackLoc = static_cast<GLint>(entry.b);
+                }
+            }
+            Check("paperRenderer resolved sheet uPaperFallback uniform location", paperFallbackLoc >= 0);
+            Check("paperRenderer CURRENT upload", paperRenderer.Upload(MakePayload(TextureSlot::CURRENT, "p-current")));
+            Check("paperRenderer NEXT upload", paperRenderer.Upload(MakePayload(TextureSlot::NEXT, "p-next")));
+            paperRenderer.SetThemePaper(0.95F, 0.92F, 0.88F);
+            glmock::Reset();
+            Check("paperRenderer draws with enabled fallback", paperRenderer.Draw(validPose));
+            const auto enabledFallback = glmock::LastUniformFloatValues(paperFallbackLoc);
+            Check("uPaperFallback == 1.0F when theme paper enabled",
+                enabledFallback.size() == 1 && enabledFallback[0] == 1.0F);
+            paperRenderer.SetThemePaper(std::nanf(""), 0.9F, 0.9F);
+            glmock::Reset();
+            Check("paperRenderer draws cleanly after NaN disables fallback", paperRenderer.Draw(validPose));
+            const auto clearedFallback = glmock::LastUniformFloatValues(paperFallbackLoc);
+            Check("uPaperFallback == 0.0F after NaN theme paper clears enabled fallback",
+                clearedFallback.size() == 1 && clearedFallback[0] == 0.0F);
+            AssertFrameState("nan-theme-paper-clears-enabled");
+            paperRenderer.Shutdown();
         }
         glmock::Reset();
     }

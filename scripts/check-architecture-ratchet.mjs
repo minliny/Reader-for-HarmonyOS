@@ -12,7 +12,7 @@ const MUTABLE_STATIC_RE = /^\s*(?:public|private|protected)?\s*static\s+(?!reado
 const IDENT = '[A-Za-z_$][A-Za-z0-9_$]*';
 const NAMED_CLAUSE = '\\{[^;{}]*\\}';
 const NAMESPACE_CLAUSE = `\\*\\s+as\\s+${IDENT}`;
-const IMPORT_CLAUSE = `(?:type\\s+)?(?:${IDENT}(?:\\s*,\\s*(?:${NAMESPACE_CLAUSE}|${NAMED_CLAUSE}))?|${NAMESPACE_CLAUSE}|${NAMED_CLAUSE})`;
+const IMPORT_CLAUSE = `(?:(?:type|lazy)\\s+)?(?:${IDENT}(?:\\s*,\\s*(?:${NAMESPACE_CLAUSE}|${NAMED_CLAUSE}))?|${NAMESPACE_CLAUSE}|${NAMED_CLAUSE})`;
 const EXPORT_CLAUSE = `(?:type\\s+)?(?:\\*(?:\\s+as\\s+${IDENT})?|${NAMED_CLAUSE})`;
 
 const IMPORT_FROM_STATEMENT_RE = new RegExp(`(?:^|\\n)[ \\t]*import\\s+(${IMPORT_CLAUSE})\\s*\\bfrom\\s+['"]([^'"]+)['"]`, 'g');

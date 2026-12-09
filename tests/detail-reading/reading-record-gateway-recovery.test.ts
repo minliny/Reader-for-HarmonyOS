@@ -13,6 +13,7 @@ import {
   STRICT_HARMONY_PREFERENCES_STUB,
   persistedPreferenceMap,
   resetStrictHarmonyPreferences,
+  simulatePreferencesProcessRestart,
 } from '../helpers/strict-harmony-preferences-stub.ts';
 
 const PREF_STORE_NAME = 'reader_read_record_host_v1';
@@ -297,7 +298,12 @@ test('Window 2: delta-pending-v1 + delta-outbox-v2 migration survives flush fail
     { operationId: 'dev-w2/3', sequence: 3, bookName: '新队列遗留', elapsedMillis: 9000 },
   ]);
 
-  // Process restarts after lost ACK: new gateway reconciles seq=3 via real SQLite receipt without re-accumulating.
+  // Process restarts after lost ACK: clear in-memory retiredMemory and preferences cache so recovery proves durable cold-restart state.
+  const sharedState = (ReadingRecordGateway as unknown as { shared?: { retiredMemory?: unknown[] } }).shared;
+  if (Array.isArray(sharedState?.retiredMemory)) {
+    sharedState.retiredMemory.length = 0;
+  }
+  simulatePreferencesProcessRestart();
   const restartedCore = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
   dirs.trackCli(restartedCore.cli);
   currentOwnerRef = restartedCore.owner;

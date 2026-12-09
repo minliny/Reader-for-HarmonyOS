@@ -94,7 +94,7 @@ const hooks = registerStrictHarmonyHooks({
       export async function awaitPendingRestoreDefaultsRecovery() { globalThis.__wave8BarrierCalls = (globalThis.__wave8BarrierCalls || 0) + 1; }
       export class SettingsRestoreDefaultsCursor {
         async read() { globalThis.__wave8CursorReads = (globalThis.__wave8CursorReads || 0) + 1; return undefined; }
-        async runSteps() { throw new Error('unused'); }
+        async runSteps() { throw new Error('WAVE8_SENTINEL_RESET_FAIL'); }
       }
       export class SettingsGateway {
         async load() { return createDefaultSettingsSnapshot(); }
@@ -102,6 +102,7 @@ const hooks = registerStrictHarmonyHooks({
         async loadTtsSpeechRates() { return {}; }
         async loadReadingToggles() { return {}; }
         async save() {}
+        pending() { return false; }
         current() { return undefined; }
         subscribe() { return () => {}; }
         dispose() {}
@@ -230,6 +231,8 @@ test('H-4122-4: SettingsPresentation.resumeInterruptedRestoreDefaults fast-paths
   await presentation.restoreDefaults('settings-1');
   const gen = presentation.operation.receipt?.facts.generation ?? 0;
   assert.ok(gen > 0);
+  assert.equal(presentation.operation.receipt?.receipt.confirmation, 'unknown');
+  assert.match(presentation.operation.receipt?.refreshError ?? '', /WAVE8_SENTINEL_RESET_FAIL/);
   (globalThis as Record<string, unknown>).__wave8ThrowBarrier = true;
   presentation.reconcile('settings-1', gen, true);
   await new Promise((r) => setTimeout(r, 30));

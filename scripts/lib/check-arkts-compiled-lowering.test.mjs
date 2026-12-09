@@ -135,3 +135,24 @@ test('flags unlowered container call inside single/multiline ternaries while exe
     );
   });
 });
+
+test('preserves lines after regex literals containing unmatched quotes', () => {
+  withTempWorkspace((dir) => {
+    const etsDir = join(dir, 'entry/src/main/ets/pages');
+    const cacheDir = join(resolveCompiledCacheRoot(dir, 'debug'), 'pages');
+    mkdirSync(etsDir, { recursive: true });
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(join(etsDir, 'Index.ets'), '@Component struct Index { build() {} }\n');
+    writeFileSync(
+      join(cacheDir, 'Index.ts'),
+      "const tokenRe = /^[!#$%&'*+.^_`|~A-Za-z0-9-]+$/;\nColumn({ space: 4 });\n",
+    );
+
+    const report = scanCompiledArkTsLowering({ rootDir: dir, buildMode: 'debug' });
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(
+      report.findings.map(item => ({ kind: item.kind, line: item.line })),
+      [{ kind: 'unlowered-builtin', line: 2 }],
+    );
+  });
+});

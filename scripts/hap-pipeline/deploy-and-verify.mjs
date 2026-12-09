@@ -417,11 +417,17 @@ export async function preverifyManifestAsync(path, inspector = inspectHapAsync) 
   if (existing && existing.entries.every(([entryPath, expected]) => matchesFileIdentity(entryPath, expected))) {
     return existing.verified;
   }
-  const verified = await verifyManifestWithInspectorAsync(absolute, inspector);
-  preverifiedManifests.set(absolute, {
-    verified,
-    entries: buildManifestIdentityEntries(absolute, verified),
+  let preEntries;
+  const verified = await verifyManifestWithInspectorAsync(absolute, inspector, (loaded) => {
+    preEntries = buildManifestIdentityEntries(absolute, {
+      directory: loaded.directory,
+      manifest: loaded.manifest,
+      artifacts: loaded.manifest.artifacts,
+    });
   });
+  if (preEntries && preEntries.every(([entryPath, expected]) => matchesFileIdentity(entryPath, expected))) {
+    preverifiedManifests.set(absolute, { verified, entries: preEntries });
+  }
   return verified;
 }
 
@@ -566,9 +572,15 @@ export function verifyManifestWithInspector(path, inspector) {
   return finalizeVerifiedManifest(loaded, verified);
 }
 
-export async function verifyManifestWithInspectorAsync(path, inspector) {
-  const loaded = loadManifest(path);
+export async function verifyManifestWithInspectorAsync(path, inspector, onBeforeInspect = undefined) {
+  const absolute = resolve(path);
+  const manifestBefore = captureFileIdentity(absolute);
+  const loaded = loadManifest(absolute);
   const abi = validateManifestEnvelope(loaded);
+  if (!matchesFileIdentity(absolute, manifestBefore)) {
+    fail(`manifest identity changed during pre-check: ${absolute}`);
+  }
+  onBeforeInspect?.(loaded);
   const seenKinds = new Set();
   const verified = [];
   for (const artifact of loaded.manifest.artifacts) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -11,7 +11,7 @@ import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvi
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderRuntimePort.ts';
 import { readerRuleMutationEffects } from '../../entry/src/main/ets/app/ReaderRuleMutationEffects.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
-import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
@@ -27,7 +27,7 @@ const original = wire.commands[1].params;
 const delta = original['mutation'] as JsonObject;
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__rulesFsHooks' }),
     '@ohos.util': createStrictOhosUtilStub({ fixedUuid: '12345678-1234-4234-8123-123456789abc' }),
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
@@ -382,6 +382,16 @@ test('R72 (real Core): replace-rule subscription uses 3-way merge base, rejects 
 
 test('R12: runSubscription preserves original failure even if persisted journey cleanup fails in catch', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'reader-r12-catch-'));
+  let failCleanupWrite = false;
+  let cleanupFailureTriggered = false;
+  (globalThis as Record<string, unknown>).__rulesFsHooks = {
+    beforeAtomicWrite(target: string, payload: unknown) {
+      if (failCleanupWrite && target.endsWith('reader-rules-journey-v1.json') && (payload === undefined || payload === '')) {
+        cleanupFailureTriggered = true;
+        throw new Error('INJECTED_CLEANUP_WRITE_FAILURE');
+      }
+    },
+  };
   const port = {
     getUIAbilityContext: () => ({ filesDir: dir }),
     supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
@@ -391,7 +401,7 @@ test('R12: runSubscription preserves original failure even if persisted journey 
       }
       if (method === 'rules.mutation.apply') {
         assert.ok(params['operationId']);
-        await chmod(dir, 0o555);
+        failCleanupWrite = true;
         // Intentionally omit reqOpts.onDispatch() so confirmation stays undispatched -> catch invokes writePersistedJourney(undefined).
         throw new Error('ORIGINAL_APPLY_FAILURE');
       }
@@ -405,9 +415,9 @@ test('R12: runSubscription preserves original failure even if persisted journey 
       owner.runSubscription(3, [{ method: 'source.import', params: { batch: 1 } }], [], () => true, () => {}),
       /ORIGINAL_APPLY_FAILURE/,
     );
-    await chmod(dir, 0o755);
+    assert.equal(cleanupFailureTriggered, true, 'cleanup write failure must actually be triggered deterministically');
   } finally {
-    await chmod(dir, 0o755).catch(() => {});
+    delete (globalThis as Record<string, unknown>).__rulesFsHooks;
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -696,7 +706,7 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
       return RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime);
     };
 
-    // H-4122-1: pending subscription journey only -> hasPendingCookieCleanup() must be false!
+    // H-4122-1: pending subscription journey + cookie cleanup proof under lib-1 -> switching library quarantines BOTH!
     const opJourney = '12345678-1234-4234-8123-000000000201/1';
     await writeFile(join(dir, 'reader-rules-journey-v1.json'), JSON.stringify({
       version: 1,
@@ -709,6 +719,18 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
     const ownerJourney = makePort();
     assert.equal(await ownerJourney.hasPendingPersistedRecovery(), true);
     assert.equal(await ownerJourney.hasPendingCookieCleanup(), false);
+
+    // Seed cookie cleanup proof scoped to lib-1, assert visible under lib-1, then switch to lib-2 and verify both quarantine.
+    await writeFile(join(dir, 'reader-source-cookie-cleanup-v1.json'), JSON.stringify({
+      operationId: '12345678-1234-4234-8123-000000000299/1',
+      sequence: 1,
+      method: 'source.delete',
+      sourceIds: ['src-lib1'],
+      libraryId: 'lib-1',
+      writerInstanceId: 'writer-1',
+    }));
+    const ownerLib1WithCookie = makePort();
+    assert.equal(await ownerLib1WithCookie.hasPendingCookieCleanup(), true);
 
     // H-4122-2: switching library quarantines stale journey AND cookie cleanup files instead of wedging lib-2.
     currentLibrary = { libraryId: 'lib-2', writerInstanceId: 'writer-2' };

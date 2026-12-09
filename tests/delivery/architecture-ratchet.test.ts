@@ -44,6 +44,15 @@ test('ratchet rejects new UI -> platform/* imports and cross-feature value growt
     );
     assert.equal(checkArchitectureRatchet(baselineDir, baseline).ok, true);
 
+    // `import lazy` must also be enforced by UI -> platform/* and cross-feature dependency edges.
+    writeFileSync(
+      join(baselineDir, 'entry/src/main/ets/features/manga/ui/MangaPage.ets'),
+      "import lazy { client } from '../../../platform/network/Client';\nexport const used = client;\n",
+    );
+    const lazyResult = checkArchitectureRatchet(baselineDir, baseline);
+    assert.equal(lazyResult.ok, false);
+    assert.ok(lazyResult.violations.some(v => v.includes('UI -> platform/*')));
+
     // UI -> platform/* and cross-feature value import still fail
     writeFileSync(
       join(baselineDir, 'entry/src/main/ets/features/manga/ui/MangaPage.ets'),

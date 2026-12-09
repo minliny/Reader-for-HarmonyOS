@@ -950,8 +950,17 @@ void BookTurnRenderer::BindDynamicHighlights(const HighlightUniforms& uniforms, 
     const size_t count = std::min<size_t>(rawCount, 64U);
     glUniform1i(uniforms.count, static_cast<GLint>(count));
     if (count == 0) return;
-    glUniform4fv(uniforms.rects, static_cast<GLsizei>(count), dynamicHighlights_.rects[0].data());
-    glUniform4fv(uniforms.colors, static_cast<GLsizei>(count), dynamicHighlights_.colors[0].data());
+    std::array<float, 64 * 4> flatRects{};
+    std::array<float, 64 * 4> flatColors{};
+    for (size_t index = 0; index < count; ++index) {
+        const size_t offset = index * 4U;
+        for (size_t lane = 0; lane < 4U; ++lane) {
+            flatRects[offset + lane] = dynamicHighlights_.rects[index][lane];
+            flatColors[offset + lane] = dynamicHighlights_.colors[index][lane];
+        }
+    }
+    glUniform4fv(uniforms.rects, static_cast<GLsizei>(count), flatRects.data());
+    glUniform4fv(uniforms.colors, static_cast<GLsizei>(count), flatColors.data());
 }
 
 void BookTurnRenderer::SetThemePaper(float red, float green, float blue)
