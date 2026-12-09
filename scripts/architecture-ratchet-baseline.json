@@ -36,12 +36,10 @@
   },
   "subtractiveMetrics": {
     "bypassStoreFiles": {
-      "count": 5,
+      "count": 3,
       "files": [
         "app/ReaderHostSnapshotStore.ts",
         "features/bookshelf/application/BookshelfManagementIntentStore.ts",
-        "features/reading/application/ReadingProgressIntentFile.ts",
-        "features/reading/application/ReadingProgressJournal.ts",
         "features/source/application/SourceSwitchIntentStore.ts"
       ]
     },

@@ -62,7 +62,7 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
       };
     },
     getAppearanceStore() { return { async load() { return {}; } }; },
-    getReadingProgressJournal() { return { async reconcileAll() { return []; }, async all() { return []; } }; },
+    async drainLegacyReadingProgress() {},
     supportsCoreCapability() { return false; },
     async request(method: string) {
       if (method === 'bookshelf.get') {

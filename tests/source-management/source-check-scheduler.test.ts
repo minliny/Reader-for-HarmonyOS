@@ -3,7 +3,12 @@ import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import type { ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
-import { BookAcquisitionCoordinator } from '../../entry/src/main/ets/features/reading/application/BookAcquisitionCoordinator.ts';
+import { STRICT_OHOS_UTIL_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+
+const hooks = registerStrictHarmonyHooks({ specifiers: { '@ohos.util': STRICT_OHOS_UTIL_STUB } });
+const { BookAcquisitionCoordinator } =
+  await import('../../entry/src/main/ets/features/reading/application/BookAcquisitionCoordinator.ts');
+hooks.deregister();
 
 test('source checks share the background limit and retain separate terminal and stage ownership', async () => {
   const admitted: { method: string; options: BookRequestOptions; finish: () => void }[] = [];

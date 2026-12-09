@@ -149,8 +149,6 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderWriteEvidence': 'export {}',
     '/SharedDownloadStorageGateway': 'export {}',
     '/ReadingRecordGateway': 'export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
-    '/ReadingProgressJournal': 'export class ReadingProgressJournal {}',
-    '/ReadingProgressIntentFile': 'export class ReadingProgressIntentFile {}',
     '/ReaderMangaProbeRegistry': 'export class ReaderMangaProbeRegistry { network = undefined; bindReadingBody() {} }',
     '/ReaderRuntimeDownloadsBridge': 'export class ReaderRuntimeDownloadsBridge { getDownloadStorageGateway() { return {}; } currentStorageGateway() { return undefined; } closeCoordinator() { return Promise.resolve(); } waitForDownloadStorageIdle() { return Promise.resolve(); } }',
     '/ReaderRuntimeDirectRequest': 'export class ReaderRuntimeDirectExecutor { execute() { return Promise.resolve({ data: {} }); } }',

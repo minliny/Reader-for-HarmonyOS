@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_OHOS_UTIL_STUB,
   STRICT_HILOG_STUB,
@@ -12,6 +13,7 @@ const hooks = registerStrictHarmonyHooks({
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.hilog': STRICT_HILOG_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
   },
 });
 
@@ -19,8 +21,8 @@ const { mangaUserError } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSession.ts');
 const { MangaSourceSwitchGateway, MangaSwitchChapterSelectionRequired } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
-const { ReadingProgressJournal, ReadingProgressJournalCorruptError } =
-  await import('../../entry/src/main/ets/features/reading/application/ReadingProgressJournal.ts');
+const { drainLegacyReadingProgress } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingLegacyProgressDrain.ts');
 const { ReaderDirectoryHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderDirectoryHost.ts');
 const { RemoteReadingGatewayError } =
@@ -118,24 +120,30 @@ test('MangaSourceSwitchGateway allows unread manga (previous.location === null) 
   assert.equal(proposal.expectedFrom.revision, 0);
 });
 
-test('ReadingProgressJournal quarantines corrupt JSON and surfaces blocked recovery while preserving genuine read IO failures', async () => {
-  let diskRaw = '{corrupt-json';
-  const writes: string[] = [];
-  const journal = new ReadingProgressJournal({
+test('legacy progress quarantine runs once and genuine read I/O failures leave the file untouched', async () => {
+  let diskRaw: string | undefined = '{corrupt-json';
+  const preserved: string[] = [];
+  const runtime = {
+    request: () => assert.fail('unreadable or corrupt input must not dispatch progress writes'),
+  } as never;
+  const storage = {
     async read() { return diskRaw; },
-    async write(raw: string) { diskRaw = raw; writes.push(raw); },
-    async quarantine() { writes.push(diskRaw); diskRaw = ''; },
-  });
-  await assert.rejects(() => journal.all(), (err: unknown) => err instanceof ReadingProgressJournalCorruptError);
-  await assert.rejects(() => journal.all(), (err: unknown) => err instanceof ReadingProgressJournalCorruptError);
-  assert.deepEqual(writes, ['{corrupt-json']);
-  assert.equal(diskRaw, '');
+    async remove() { assert.fail('corrupt JSON must use quarantine'); },
+    async quarantine() {
+      assert.ok(diskRaw !== undefined);
+      preserved.push(diskRaw);
+      diskRaw = undefined;
+    },
+  };
+  await drainLegacyReadingProgress(runtime, storage, () => true);
+  await drainLegacyReadingProgress(runtime, storage, () => true);
+  assert.deepEqual(preserved, ['{corrupt-json']);
+  assert.equal(diskRaw, undefined);
 
-  const brokenIo = new ReadingProgressJournal({
-    async read() { throw new Error('EACCES'); },
-    async write() {},
-  });
-  await assert.rejects(() => brokenIo.all(), /EACCES/);
+  const ioFailure = Object.assign(new Error('EACCES'), { code: 13900013 });
+  const brokenIo = { ...storage, async read() { throw ioFailure; } };
+  await assert.rejects(drainLegacyReadingProgress(runtime, brokenIo, () => true), ioFailure);
+  assert.deepEqual(preserved, ['{corrupt-json']);
 });
 
 test('ReaderDirectoryHost scopes pending bookmark blocking to matching book rather than blocking unrelated books', async () => {

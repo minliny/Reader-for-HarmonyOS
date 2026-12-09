@@ -52,6 +52,20 @@ export const STRICT_IMAGEKIT_STUB = 'export const image = {};';
 export const STRICT_ABILITY_KIT_STUB =
   'export const common = {}; export const bundleManager = {}; export default {};';
 
+export const STRICT_SHA256_CRYPTO_STUB = `
+import { createHash } from 'node:crypto';
+export default {
+  createMd(algorithm) {
+    if (algorithm !== 'SHA256') throw new Error('Test crypto stub only supports SHA256');
+    const hash = createHash('sha256');
+    return {
+      async update({ data }) { hash.update(data); },
+      async digest() { return { data: new Uint8Array(hash.digest()) }; },
+    };
+  },
+};
+`;
+
 export const STRICT_EMPTY_RCP_STUB = 'export const rcp = {};';
 
 export const STRICT_OHOS_URL_STUB = `

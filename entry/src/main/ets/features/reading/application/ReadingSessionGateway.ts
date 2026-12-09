@@ -15,7 +15,6 @@ import {
   type LocalReadingLayout,
   type LocalReadingProgress,
   type LocalReadingProgressState,
-  type LocalReadingProgressUpdate,
   type LocalReadingResolvedLocation,
   type LocalReadingToc,
   type LocalReadingTocEntry,
@@ -1012,16 +1011,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     this.position = new ReadingPositionGateway(runtimeOwner);
     this.identity = { sourceId, bookId };
     this.sourceSwitchTransactionId = sourceSwitchTransactionId;
-    const position = this.position;
-    this.progressOwner = readingSessionProgressOwner(runtimeOwner, sourceId, bookId,
-      (operation: () => Promise<void>): Promise<void> => position.runSerial(operation));
-    const ordinaryAccess = this.progressAccess();
-    const receipt = this.sourceSwitchReceipt;
-    void this.progressOwner.restore((transactionId?: string): ReadingSessionProgressAccess =>
-      transactionId === undefined ? ordinaryAccess :
-        sourceCanonicalProgressAccess(runtimeOwner, sourceId, bookId, receipt, transactionId)).catch((): void => {
-          // Pending progress restore errors surface on explicit entry/loadProgress reads.
-        });
+    this.progressOwner = readingSessionProgressOwner(runtimeOwner, sourceId, bookId);
   }
 
   /** A cached document is usable before an optional remote fetch session exists. */
@@ -1029,9 +1019,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     positionContext?: RemoteReadingPositionContext, windowMode?: ReadingParagraphBoundaryMode,
     knownDownloadState?: LocalReadingDownloadState): Promise<ReadingEntrySnapshot | undefined> {
     if (this.hasPendingSourceSwitch()) return undefined;
-    await this.progressOwner.restorePendingState().catch((): void => {
-      // Unreadable pending journal still allows durable Core entry snapshot evaluation.
-    });
+    await this.runtimeOwner.drainLegacyReadingProgress?.(this.sourceId, this.bookId);
     const pending = chapterIndex === undefined ? this.progressOwner.pendingProgress() : undefined;
     if (pending?.kind === 'restored') chapterIndex = pending.progress.chapterIndex;
     let snapshot = await readReadingEntrySnapshot(this.runtimeOwner, this.sourceId, this.bookId,
@@ -1360,9 +1348,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   async loadProgress(bookId: string, isCurrent?: () => boolean): Promise<LocalReadingProgressState> {
     this.assertBook(bookId);
     if (isCurrent?.() === false) throw new Error('reading progress request was cancelled');
-    await this.progressOwner.restorePendingState().catch((): void => {
-      // Unreadable pending progress falls back to Core's canonical progress row.
-    });
+    await this.runtimeOwner.drainLegacyReadingProgress?.(this.sourceId, this.bookId);
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isCurrent);
     const pending = this.sourceSwitchTransactionId === undefined ? this.progressOwner.pendingProgress() : undefined;
     return pending ?? this.position.read(this.identity, isCurrent);
@@ -1726,7 +1712,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       }
       throw new Error('READING_PRESENTED_PROGRESS_TRANSACTION_PENDING');
     }
-    return this.progressOwner.persistPresented(chapterTitle, anchor, layout, this.progressAccess(), isAdmitted);
+    return this.progressOwner.persistPresented(chapterTitle, anchor, layout, undefined, isAdmitted);
   }
 
   handoffPresentedProgress(bookId: string, chapterTitle: string | undefined,
@@ -1736,22 +1722,14 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       this.handoffPendingProgress();
       return;
     }
-    void this.progressOwner.persistPresented(chapterTitle, anchor, layout, this.progressAccess(), undefined, baseline)
+    void this.progressOwner.persistPresented(chapterTitle, anchor, layout, undefined, undefined, baseline)
       .catch((): void => {
-        // Durable recovery owner retains pending intent for cold/foreground retry.
+        // The in-memory lane owns unresolved progress across page retirement.
       });
     this.handoffPendingProgress();
   }
 
   handoffPendingProgress(): void {
-    const owner = this.progressOwner;
-    void owner.restorePendingState().then((): void => owner.handoff()).catch((): void => {
-      // Unsettled recovery remains queued on the durable journal for next startup.
-    });
-  }
-
-  async restorePendingProgress(): Promise<void> {
-    await this.progressOwner.restorePendingState();
     this.progressOwner.handoff();
   }
 
@@ -1760,13 +1738,21 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     this.assertBook(bookId);
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isAdmitted);
     const expectedTransaction = this.sourceSwitchTransactionId;
-    const recovered = await this.progressOwner.awaitPersistence() as ReadingSessionCommittedProgress | undefined;
+    const legacy = expectedTransaction === undefined ? undefined :
+      await this.runtimeOwner.drainLegacyReadingProgress?.(this.sourceId, this.bookId);
+    const fromLegacy = legacy !== undefined && legacy.sourceSwitchTransactionId === expectedTransaction;
+    const recovered = fromLegacy ? legacy :
+      await this.progressOwner.awaitPersistence() as ReadingSessionCommittedProgress | undefined;
     if (recovered?.sourceSwitchTransactionId !== undefined && expectedTransaction === recovered.sourceSwitchTransactionId) {
       if (this.sourceSwitchTransactionId === recovered.sourceSwitchTransactionId) this.sourceSwitchTransactionId = undefined;
       if (!isAdmitted() || this.sourceSwitchTransactionId !== undefined) {
         throw new Error('READING_PRESENTED_PROGRESS_SUPERSEDED');
       }
-      if (recovered.sourceCanonicalHistorical === true) throw new Error('READING_SOURCE_CANONICAL_HISTORICAL_RECEIPT');
+      if (recovered.sourceCanonicalHistorical === true || (fromLegacy &&
+        !await this.sourceCanonicalProgressAccess(recovered.sourceSwitchTransactionId).receiptIsCurrent(recovered))) {
+        throw new Error('READING_SOURCE_CANONICAL_HISTORICAL_RECEIPT');
+      }
+      if (!isAdmitted()) throw new Error('READING_PRESENTED_PROGRESS_SUPERSEDED');
       if (recovered.bookId === bookId && recovered.chapterIndex === anchor.chapterIndex &&
         recovered.chapterOffset === anchor.chapterOffset && recovered.bodyVersion === anchor.bodyVersion &&
         recovered.processingVersion === anchor.processingVersion) return recovered;
@@ -1795,16 +1781,6 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
 
   pendingPresentedProgress(): LocalReadingProgressState | undefined {
     return this.sourceSwitchTransactionId === undefined ? this.progressOwner.pendingProgress() : undefined;
-  }
-
-  private progressAccess(): ReadingSessionProgressAccess {
-    const position = this.position;
-    const identity = this.identity;
-    return {
-      read: (current: () => boolean): Promise<LocalReadingProgressState> => position.read(identity, current),
-      write: (chapterTitle, anchor, layout, current, expectedProgressRevision, dispatch): Promise<LocalReadingProgress> =>
-        position.write(identity, progressUpdate(anchor, expectedProgressRevision), current, { chapterTitle, anchor, layout }, dispatch),
-    };
   }
 
   private assertBook(bookId: string): void {
@@ -1913,26 +1889,11 @@ export class RemoteReadingFlowGateway {
   }
 }
 
-function progressUpdate(anchor: LocalReadingAnchor, expectedProgressRevision?: string): LocalReadingProgressUpdate {
-  return {
-    chapterIndex: anchor.chapterIndex,
-    chapterOffset: anchor.chapterOffset,
-    chapterProgress: anchor.chapterProgress,
-    deviceId: anchor.deviceId,
-    directoryTargetProof: anchor.directoryTargetProof,
-    expectedProgressRevision,
-    expectedBodyVersion: anchor.bodyVersion,
-    expectedProcessingVersion: anchor.processingVersion,
-  };
-}
-
 function sourceCanonicalProgressAccess(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
   receipt: ReadingSourceSwitchReceipt, transactionId: string): ReadingSessionProgressAccess {
   const identity: RemoteReadingIdentity = { sourceId, bookId };
   const position = new ReadingPositionGateway(runtime);
   return {
-    requireWriteReceipt: true,
-    transactionId,
     receiptIsCurrent: async (stored): Promise<boolean> => {
       const current = await position.read(identity);
       const original = stored as ReadingSessionProgressReceipt;
@@ -1940,7 +1901,6 @@ function sourceCanonicalProgressAccess(runtime: ReadingGatewayRuntime, sourceId:
         current.progress.chapterIndex === stored.chapterIndex && current.progress.chapterOffset === stored.chapterOffset &&
         current.progress.bodyVersion === stored.bodyVersion && current.progress.processingVersion === stored.processingVersion;
     },
-    read: (current: () => boolean): Promise<LocalReadingProgressState> => position.read(identity, current),
     write: async (title, anchor, layout, current, expectedProgressRevision, dispatch): Promise<ReadingSessionCommittedProgress> => {
       const stored = await position.write(identity, {
         chapterIndex: anchor.chapterIndex,
@@ -1954,16 +1914,4 @@ function sourceCanonicalProgressAccess(runtime: ReadingGatewayRuntime, sourceId:
       return { ...stored, sourceSwitchTransactionId: transactionId };
     },
   };
-}
-
-/** Startup/foreground trigger only. It restores finite checkpoints and starts
- * independent owners; neither startup publication nor navigation awaits RPC. */
-export async function recoverReadingProgress(runtime: ReadingGatewayRuntime): Promise<void> {
-  const journal = runtime.getReadingProgressJournal?.();
-  if (journal === undefined) return;
-  for (const record of await journal.all()) {
-    const gateway = new ReadingSessionGateway(record.sourceId, record.bookId,
-      record.sourceId === 'local' ? { kind: 'local' } : { kind: 'remote' }, runtime);
-    await gateway.restorePendingProgress();
-  }
 }

@@ -1,13 +1,15 @@
 import type common from '@ohos.app.ability.common';
 import fileIo from '@ohos.file.fs';
 import statfs from '@ohos.file.statvfs';
-import cryptoFramework from '@ohos.security.cryptoFramework';
 import util from '@ohos.util';
 import { AsyncSerialLane } from '../../common/AsyncSerialLane';
 import { readerHostFilesDirectory } from '../../common/diagnostics/ReaderPublicFixtureScope';
 import { ReadingOfflineMaterializationError } from '../contracts/ReadingOfflineContract';
+import { sha256Bytes, sha256Text } from './ReadingContentSha256';
 import { canonicalReadingImageBaseUrl } from '../../common/ReadingImageIdentity';
 import type { ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity } from '../../common/reading/ReadingFlowTypes';
+
+export { sha256Bytes, sha256Text } from './ReadingContentSha256';
 
 const MIB = 1024 * 1024;
 export const MAX_READING_IMAGE_BYTES = 16 * MIB;
@@ -99,15 +101,6 @@ export function bindMangaAtomicPayloadReader(reader: MangaAtomicPayloadReader): 
   mangaAtomicPayloadReader = reader;
 }
 
-export async function sha256Bytes(bytes: Uint8Array): Promise<string> {
-  const hash = cryptoFramework.createMd('SHA256');
-  await hash.update({ data: bytes });
-  const alphabet = '0123456789abcdef';
-  let output = '';
-  for (const byte of (await hash.digest()).data) output += alphabet[byte >> 4] + alphabet[byte & 15];
-  return output;
-}
-export function sha256Text(text: string): Promise<string> { return sha256Bytes(new util.TextEncoder().encodeInto(text)); }
 
 export function ensureDirectory(path: string): Promise<void> {
   return fileIo.mkdir(path, true).catch(async (error: Error): Promise<void> => {
