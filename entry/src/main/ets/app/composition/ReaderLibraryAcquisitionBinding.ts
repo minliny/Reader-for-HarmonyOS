@@ -19,6 +19,11 @@ export class ReaderLibraryAcquisitionBinding {
 
   mount(owner: ReaderRuntimeOwner, ports: ReaderLibraryAcquisitionPorts): void {
     if (!ports.ownsRuntime(owner)) return;
+    const priorOwner = this.owner;
+    if (priorOwner !== undefined && priorOwner !== owner) {
+      this.disconnect();
+      priorOwner.releaseLibraryAcquisition(this);
+    }
     const previous = owner.currentLibraryAcquisition();
     const replacesSameRuntime = previous?.currentOwner() === owner;
     previous?.disconnect();

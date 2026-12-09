@@ -367,12 +367,16 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   releaseMangaOfflineProbe(): void { this.mangaProbes.network?.release('ability-background'); }
 
   installSystemFileOpen(host: ReaderSystemFileOpenHost): ReaderSystemFileOpenHost {
-    this.systemFileOpenHost?.dispose(); this.systemFileOpenHost = host; return host;
+    if (this.systemFileOpenHost === host) return host;
+    this.systemFileOpenHost?.dispose();
+    this.systemFileOpenHost = host;
+    return host;
   }
   systemFileOpen(): ReaderSystemFileOpenHost | undefined { return this.systemFileOpenHost; }
-  detachSystemFileOpen(expected?: ReaderSystemFileOpenHost): void {
-    if (expected !== undefined && this.systemFileOpenHost !== expected) return;
-    this.systemFileOpenHost?.dispose(); this.systemFileOpenHost = undefined;
+  detachSystemFileOpen(expected: ReaderSystemFileOpenHost): void {
+    if (this.systemFileOpenHost !== expected) return;
+    this.systemFileOpenHost = undefined;
+    expected.dispose();
   }
   claimSystemFileNavigation(host: ReaderSystemFileOpenNavigationHost): ReaderSystemFileOpenNavigationHost | undefined {
     const previous = this.activeSystemFileNavigation; this.activeSystemFileNavigation = host; return previous;
@@ -960,54 +964,19 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.host;
   }
 
-  async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
-    return this.liveHost().selectLocalBookInputs(canOpenPicker);
-  }
-
-  async prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation> {
-    return this.liveHost().prepareSystemLocalBookInput(uri, admitFileName);
-  }
-
-  async selectBookSourceJson(): Promise<BookSourceJsonSelection | undefined> {
-    return this.liveHost().selectBookSourceJson();
-  }
-
-  async saveBookSourceJson(text: string, suggestedFileName: string): Promise<string | undefined> {
-    return this.liveHost().saveBookSourceJson(text, suggestedFileName);
-  }
-
-  async selectRuleBundleJson(): Promise<BookSourceJsonSelection | undefined> {
-    return this.liveHost().selectRuleBundleJson();
-  }
-
-  async saveRuleBundleJson(text: string, suggestedFileName: string): Promise<string | undefined> {
-    return this.liveHost().saveRuleBundleJson(text, suggestedFileName);
-  }
-
+  async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> { return this.liveHost().selectLocalBookInputs(canOpenPicker); }
+  async prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation> { return this.liveHost().prepareSystemLocalBookInput(uri, admitFileName); }
+  async selectBookSourceJson(): Promise<BookSourceJsonSelection | undefined> { return this.liveHost().selectBookSourceJson(); }
+  async saveBookSourceJson(text: string, suggestedFileName: string): Promise<string | undefined> { return this.liveHost().saveBookSourceJson(text, suggestedFileName); }
+  async selectRuleBundleJson(): Promise<BookSourceJsonSelection | undefined> { return this.liveHost().selectRuleBundleJson(); }
+  async saveRuleBundleJson(text: string, suggestedFileName: string): Promise<string | undefined> { return this.liveHost().saveRuleBundleJson(text, suggestedFileName); }
   /** Acquire a portable JSON document from an HTTP(S) URL through Host I/O. */
-  async loadOnlineJsonDocument(onlineUrl: string): Promise<BookSourceJsonSelection> {
-    return this.liveHost().loadOnlineJsonDocument(onlineUrl);
-  }
-
-  async commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit> {
-    return this.host.commitLocalBookInput(input);
-  }
-
-  async retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined> {
-    return this.host.retainedLocalBookSourcePath(bookId, isCurrent);
-  }
-
-  async discardLocalBookInput(input: LocalBookInput): Promise<void> {
-    return this.host.discardLocalBookInput(input);
-  }
-
-  async rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {
-    return this.host.rollbackLocalBookAsset(commit);
-  }
-
-  async releaseLocalBookAsset(bookId: string): Promise<void> {
-    return this.host.releaseLocalBookAsset(bookId);
-  }
+  async loadOnlineJsonDocument(onlineUrl: string): Promise<BookSourceJsonSelection> { return this.liveHost().loadOnlineJsonDocument(onlineUrl); }
+  async commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit> { return this.host.commitLocalBookInput(input); }
+  async retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined> { return this.host.retainedLocalBookSourcePath(bookId, isCurrent); }
+  async discardLocalBookInput(input: LocalBookInput): Promise<void> { return this.host.discardLocalBookInput(input); }
+  async rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> { return this.host.rollbackLocalBookAsset(commit); }
+  async releaseLocalBookAsset(bookId: string): Promise<void> { return this.host.releaseLocalBookAsset(bookId); }
 
   /**
    * Persist an opaque local-import cleanup token after the shelf commit. This
@@ -1031,9 +1000,15 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.preparationWakeTimer = -1;
     if (this.automaticStorageMaintenanceTimer >= 0) clearTimeout(this.automaticStorageMaintenanceTimer);
     this.automaticStorageMaintenanceTimer = -1;
-    this.activeLibraryAcquisition?.dispose(); this.activeLibraryAcquisition = undefined;
-    this.activeSystemFileNavigation?.dispose(); this.activeSystemFileNavigation = undefined;
-    this.detachSystemFileOpen();
+    const libraryAcquisition = this.activeLibraryAcquisition;
+    this.activeLibraryAcquisition = undefined;
+    libraryAcquisition?.dispose();
+    const systemFileNavigation = this.activeSystemFileNavigation;
+    this.activeSystemFileNavigation = undefined;
+    systemFileNavigation?.dispose();
+    const systemFileOpen = this.systemFileOpenHost;
+    this.systemFileOpenHost = undefined;
+    systemFileOpen?.dispose();
     this.entryPreparations?.close();
     this.bookCoordinator?.close();
     this.sourceManagementObservers.clear();

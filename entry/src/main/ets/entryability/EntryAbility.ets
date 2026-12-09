@@ -631,7 +631,10 @@ export default class EntryAbility extends UIAbility {
     } else {
       ReaderControlPlacementPreferences.detach(this.context);
     }
-    owner?.detachSystemFileOpen(this.systemFileOpenHost); this.systemFileOpenHost = undefined;
+    if (this.systemFileOpenHost !== undefined) {
+      owner?.detachSystemFileOpen(this.systemFileOpenHost);
+      this.systemFileOpenHost = undefined;
+    }
     this.runtimeOwner = undefined;
     owner?.release().catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core close failed: %{private}s', error.message);
