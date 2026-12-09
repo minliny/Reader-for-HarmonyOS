@@ -46,13 +46,10 @@
       ]
     },
     "mutableStaticFiles": {
-      "count": 8,
+      "count": 5,
       "files": [
         "app/ReaderRuntimeOwner.ts",
         "app/ReaderStartupContentOwner.ts",
-        "app/composition/ReaderLibraryAcquisitionBinding.ts",
-        "app/composition/system-open/ReaderSystemFileOpenHost.ts",
-        "app/navigation/ReaderSystemFileOpenNavigationHost.ts",
         "common/ReaderStartupTrace.ts",
         "entryability/EntryAbility.ets",
         "platform/interaction/HarmonySmartGestureHost.ets"

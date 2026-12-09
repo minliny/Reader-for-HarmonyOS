@@ -13,19 +13,18 @@ export interface ReaderLibraryAcquisitionPorts {
 /** One mounted root drives acquisition visibility and the shared readbacks.
  * The runtime still owns search scheduling and preparation requests. */
 export class ReaderLibraryAcquisitionBinding {
-  private static active: ReaderLibraryAcquisitionBinding | undefined;
   private owner: ReaderRuntimeOwner | undefined;
   private ports: ReaderLibraryAcquisitionPorts | undefined;
   private unsubscribe: (() => void) | undefined;
 
   mount(owner: ReaderRuntimeOwner, ports: ReaderLibraryAcquisitionPorts): void {
     if (!ports.ownsRuntime(owner)) return;
-    const previous = ReaderLibraryAcquisitionBinding.active;
+    const previous = owner.currentLibraryAcquisition();
     const replacesSameRuntime = previous?.currentOwner() === owner;
     previous?.disconnect();
     this.owner = owner;
     this.ports = ports;
-    ReaderLibraryAcquisitionBinding.active = this;
+    owner.setLibraryAcquisition(this);
     const current = (): boolean => this.ports === ports && this.currentOwner() === owner;
     if (replacesSameRuntime) {
       owner.readingEntryPreparations().setPaused(true);
@@ -47,7 +46,7 @@ export class ReaderLibraryAcquisitionBinding {
 
   currentOwner(): ReaderRuntimeOwner | undefined {
     const owner = this.owner;
-    return ReaderLibraryAcquisitionBinding.active === this && owner !== undefined && this.ports?.ownsRuntime(owner) === true ?
+    return owner !== undefined && owner.currentLibraryAcquisition() === this && this.ports?.ownsRuntime(owner) === true ?
       owner : undefined;
   }
 
@@ -71,13 +70,12 @@ export class ReaderLibraryAcquisitionBinding {
   }
 
   dispose(): void {
-    const owner = this.currentOwner(), ports = this.ports;
+    const boundOwner = this.owner, owner = this.currentOwner(), ports = this.ports;
     this.disconnect();
-    if (ReaderLibraryAcquisitionBinding.active !== this) return;
-    ReaderLibraryAcquisitionBinding.active = undefined;
+    if (!boundOwner?.releaseLibraryAcquisition(this)) return;
     if (owner === undefined || ports === undefined) return;
     owner.readingEntryPreparations().setPaused(true);
-    if (ReaderLibraryAcquisitionBinding.active === undefined && ports.ownsRuntime(owner)) owner.bookAcquisitions().endSearch();
+    if (owner.currentLibraryAcquisition() === undefined && ports.ownsRuntime(owner)) owner.bookAcquisitions().endSearch();
   }
 
   private disconnect(): void {

@@ -74,6 +74,9 @@ import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';
 import { ReaderRuntimeDirectExecutor } from './ReaderRuntimeDirectRequest';
 import { ReaderBackgroundTaskCoordinator } from './ReaderBackgroundTaskCoordinator';
+import type { ReaderSystemFileOpenHost } from './composition/system-open/ReaderSystemFileOpenHost';
+import type { ReaderSystemFileOpenNavigationHost } from './navigation/ReaderSystemFileOpenNavigationHost';
+import type { ReaderLibraryAcquisitionBinding } from './composition/ReaderLibraryAcquisitionBinding';
 import {
   recoverPendingLocalImportFinalizes,
   startReaderCoreRuntime,
@@ -226,6 +229,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private readonly mangaNeighborMemory: MangaNeighborMemoryAdmission = new MangaNeighborMemoryAdmission();
   private preparationCatalogAllowed: boolean = false;
   private preparationIntentEpoch: number = 0;
+  private systemFileOpenHost: ReaderSystemFileOpenHost | undefined = undefined;
+  private activeSystemFileNavigation: ReaderSystemFileOpenNavigationHost | undefined = undefined;
+  private activeLibraryAcquisition: ReaderLibraryAcquisitionBinding | undefined = undefined;
   /** Number of live UIAbility instances sharing this process runtime. */
   private abilityLeases: number = 0;
   /** A successor never starts platform hosts before its predecessor is closed. */
@@ -359,6 +365,29 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
   finishMangaOfflineProbe(sourceId: string, bookId: string): void { this.mangaProbes.network?.finish(sourceId, bookId); }
   releaseMangaOfflineProbe(): void { this.mangaProbes.network?.release('ability-background'); }
+
+  installSystemFileOpen(host: ReaderSystemFileOpenHost): ReaderSystemFileOpenHost {
+    this.systemFileOpenHost?.dispose(); this.systemFileOpenHost = host; return host;
+  }
+  systemFileOpen(): ReaderSystemFileOpenHost | undefined { return this.systemFileOpenHost; }
+  detachSystemFileOpen(expected?: ReaderSystemFileOpenHost): void {
+    if (expected !== undefined && this.systemFileOpenHost !== expected) return;
+    this.systemFileOpenHost?.dispose(); this.systemFileOpenHost = undefined;
+  }
+  claimSystemFileNavigation(host: ReaderSystemFileOpenNavigationHost): ReaderSystemFileOpenNavigationHost | undefined {
+    const previous = this.activeSystemFileNavigation; this.activeSystemFileNavigation = host; return previous;
+  }
+  releaseSystemFileNavigation(host: ReaderSystemFileOpenNavigationHost): void {
+    if (this.activeSystemFileNavigation === host) this.activeSystemFileNavigation = undefined;
+  }
+  isSystemFileNavigationActive(host: ReaderSystemFileOpenNavigationHost): boolean { return this.activeSystemFileNavigation === host; }
+  currentLibraryAcquisition(): ReaderLibraryAcquisitionBinding | undefined { return this.activeLibraryAcquisition; }
+  setLibraryAcquisition(binding: ReaderLibraryAcquisitionBinding): void { this.activeLibraryAcquisition = binding; }
+  releaseLibraryAcquisition(binding: ReaderLibraryAcquisitionBinding): boolean {
+    if (this.activeLibraryAcquisition !== binding) return false;
+    this.activeLibraryAcquisition = undefined;
+    return true;
+  }
 
   static current(): ReaderRuntimeOwner {
     if (ReaderRuntimeOwner.instance === undefined) {
@@ -924,54 +953,40 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.ttsHost;
   }
 
-  async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
+  private liveHost(): ReaderHostRegistry {
     if (this.state === 'closing' || this.state === 'closed') {
       throw new Error('Reader Host is no longer available after teardown');
     }
-    return this.host.selectLocalBookInputs(canOpenPicker);
+    return this.host;
+  }
+
+  async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
+    return this.liveHost().selectLocalBookInputs(canOpenPicker);
   }
 
   async prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation> {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host is no longer available after teardown');
-    }
-    return this.host.prepareSystemLocalBookInput(uri, admitFileName);
+    return this.liveHost().prepareSystemLocalBookInput(uri, admitFileName);
   }
 
   async selectBookSourceJson(): Promise<BookSourceJsonSelection | undefined> {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host is no longer available after teardown');
-    }
-    return this.host.selectBookSourceJson();
+    return this.liveHost().selectBookSourceJson();
   }
 
   async saveBookSourceJson(text: string, suggestedFileName: string): Promise<string | undefined> {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host is no longer available after teardown');
-    }
-    return this.host.saveBookSourceJson(text, suggestedFileName);
+    return this.liveHost().saveBookSourceJson(text, suggestedFileName);
   }
 
   async selectRuleBundleJson(): Promise<BookSourceJsonSelection | undefined> {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host is no longer available after teardown');
-    }
-    return this.host.selectRuleBundleJson();
+    return this.liveHost().selectRuleBundleJson();
   }
 
   async saveRuleBundleJson(text: string, suggestedFileName: string): Promise<string | undefined> {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host is no longer available after teardown');
-    }
-    return this.host.saveRuleBundleJson(text, suggestedFileName);
+    return this.liveHost().saveRuleBundleJson(text, suggestedFileName);
   }
 
   /** Acquire a portable JSON document from an HTTP(S) URL through Host I/O. */
   async loadOnlineJsonDocument(onlineUrl: string): Promise<BookSourceJsonSelection> {
-    if (this.state === 'closing' || this.state === 'closed') {
-      throw new Error('Reader Host is no longer available after teardown');
-    }
-    return this.host.loadOnlineJsonDocument(onlineUrl);
+    return this.liveHost().loadOnlineJsonDocument(onlineUrl);
   }
 
   async commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit> {
@@ -1016,6 +1031,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.preparationWakeTimer = -1;
     if (this.automaticStorageMaintenanceTimer >= 0) clearTimeout(this.automaticStorageMaintenanceTimer);
     this.automaticStorageMaintenanceTimer = -1;
+    this.activeLibraryAcquisition?.dispose(); this.activeLibraryAcquisition = undefined;
+    this.activeSystemFileNavigation?.dispose(); this.activeSystemFileNavigation = undefined;
+    this.detachSystemFileOpen();
     this.entryPreparations?.close();
     this.bookCoordinator?.close();
     this.sourceManagementObservers.clear();

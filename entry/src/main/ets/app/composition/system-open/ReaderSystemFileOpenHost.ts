@@ -2,7 +2,7 @@ import type { Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { LocalBookImportGateway } from '../../../features/bookshelf/application/LocalBookImportGateway';
 import { ReaderCoreGateway, type ShelfBook } from '../../ReaderCoreGateway';
-import { ReaderRuntimeOwner } from '../../ReaderRuntimeOwner';
+import type { ReaderRuntimeOwner } from '../../ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../ReaderThemeHost';
 import { ReaderSystemFileOpenQueue, type ReaderSystemFileOpenOutcome,
   type ReaderSystemFileOpenResult } from './ReaderSystemFileOpenQueue';
@@ -10,12 +10,9 @@ import { extractSystemFileOpenUris } from './SystemFileOpenUriParser';
 
 /** Platform Want/URI handling remains outside ArkUI. Original files are read-only. */
 export class ReaderSystemFileOpenHost {
-  private static instance: ReaderSystemFileOpenHost | undefined = undefined;
   private readonly queue: ReaderSystemFileOpenQueue;
-  private readonly owner: ReaderRuntimeOwner;
 
-  private constructor(owner: ReaderRuntimeOwner, ready: Promise<void> | (() => Promise<void>)) {
-    this.owner = owner;
+  constructor(owner: ReaderRuntimeOwner, ready: Promise<void> | (() => Promise<void>)) {
     this.queue = new ReaderSystemFileOpenQueue(async (uri: string,
       isCurrent: () => boolean): Promise<ReaderSystemFileOpenOutcome> => {
       // Copy while the system's temporary URI grant is live; Core mutation
@@ -59,19 +56,11 @@ export class ReaderSystemFileOpenHost {
     });
   }
 
-  static install(owner: ReaderRuntimeOwner, ready: Promise<void> | (() => Promise<void>)): void {
-    ReaderSystemFileOpenHost.instance?.queue.dispose();
-    ReaderSystemFileOpenHost.instance = new ReaderSystemFileOpenHost(owner, ready);
-  }
-
-  static receive(want: Want): void {
+  receive(want: Want): void {
     if (want.action !== 'ohos.want.action.viewData') return;
-    const host = ReaderSystemFileOpenHost.instance;
-    if (host === undefined) return;
     const uris = extractSystemFileOpenUris(typeof want.uri === 'string' ? want.uri : undefined, want.parameters, 10);
     for (const uri of uris) {
-      const result = host.queue.enqueue(uri);
-      if (result === 'full') {
+      if (this.queue.enqueue(uri) === 'full') {
         // Never log the user's URI or filenames. A bounded queue prevents an
         // exported Ability from allocating unbounded private staging files.
         hilog.warn(0x5244, 'Reader', 'System file open queue is full');
@@ -80,20 +69,11 @@ export class ReaderSystemFileOpenHost {
     }
   }
 
-  static peek(): ReaderSystemFileOpenResult | undefined {
-    return ReaderSystemFileOpenHost.instance?.queue.peek();
-  }
+  peek(): ReaderSystemFileOpenResult | undefined { return this.queue.peek(); }
 
-  static subscribe(listener: () => void): () => void {
-    return ReaderSystemFileOpenHost.instance?.queue.subscribe(listener) ?? ((): void => {});
-  }
+  subscribe(listener: () => void): () => void { return this.queue.subscribe(listener); }
 
-  static acknowledge(id: number): void { ReaderSystemFileOpenHost.instance?.queue.acknowledge(id); }
+  acknowledge(id: number): void { this.queue.acknowledge(id); }
 
-  static detach(owner: ReaderRuntimeOwner | undefined): void {
-    const host = ReaderSystemFileOpenHost.instance;
-    if (host === undefined || host.owner !== owner) return;
-    host.queue.dispose();
-    ReaderSystemFileOpenHost.instance = undefined;
-  }
+  dispose(): void { this.queue.dispose(); }
 }
