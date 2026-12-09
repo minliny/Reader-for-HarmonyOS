@@ -8,7 +8,6 @@ import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resour
 import { assertWorkspaceLayout, harmonySdkContainerRoot } from '../../../Reader-Core/scripts/lib/development-environment.mjs';
 import { assertSigningMaterialAuthority, readSigningAuthority } from '../../tools/reader-signing-authority.mjs';
 import { generateBuildProvenance } from '../../tools/generate-build-provenance-manifest.mjs';
-import { selectBundledSources } from '../../tools/verify-bundled-test-book-sources-live.mjs';
 import { APP_IDENTITY_SCHEMA, assertAppVersion } from '../lib/app-build-identity.mjs';
 import { assertAppIdentityUnchanged, prepareAppIdentity } from '../lib/app-build-context.mjs';
 import { LEAN_OMITTED_FONT_FILES, currentCoreGate, leanReaderFontsSource, publishCoreGate,
@@ -25,7 +24,7 @@ import { DEFAULT_ARTIFACT_ROOT, acquireHapBuildWorkspace, applyHapRetention, pla
 import { checkNativeInputs, generateAcceptanceProvenance, nativeProvenanceArguments,
   resolveBookturnCxxSccacheLauncher, resolveCoreProfile, requireAcceptanceInputs,
   resolveStorageBootstrapIdentityPath } from './native-inputs.mjs';
-import { BUNDLE_NAME, DEFAULT_SIGNING_PROFILE, LIVE_SOURCE_TIMEOUT_MS, beginBuildTracking, buildTimingBreakdown,
+import { BUNDLE_NAME, DEFAULT_SIGNING_PROFILE, beginBuildTracking, buildTimingBreakdown,
   capture, endBuildTracking, finishBuildAttempt, getActiveBuildAttempt, getActiveBuildTimings, gitRecord,
   isCleanArkTsCompileFailure, measureBuildStep, option, prepareDuringNativePreflight, recordBuildElapsed,
   requiredOption, resolveHarmonyAbi, retentionLimit, run, runNativePreflightWorker } from './pipeline-runtime.mjs';
@@ -113,8 +112,8 @@ function admittedHvigorVersion(hvigorw, cwd, env, cache, fingerprint) {
   return version;
 }
 
-function validateBuildOptions(options, root = REPO_ROOT) {
-  const allowed = ['--class', '--channel', '--abi', '--core-profile', '--incremental', '--lean-fonts', '--signing', '--live-sources', '--live-source-ids', '--keep-runs', '--artifact-root', '--contracts-scope', '--core-gate-receipt', '--rationale'];
+function validateBuildOptions(options) {
+  const allowed = ['--class', '--channel', '--abi', '--core-profile', '--incremental', '--lean-fonts', '--signing', '--keep-runs', '--artifact-root', '--contracts-scope', '--core-gate-receipt'];
   for (const key of options.keys()) if (!allowed.includes(key)) fail(`unknown build argument: ${key}`, 2);
   if (options.has('--channel') && !['DEV', 'RC', 'REL'].includes(requiredOption(options, '--channel'))) fail('--channel must be DEV, RC or REL', 2);
   resolveHarmonyAbi(option(options, '--abi', process.env.READER_HARMONY_ABI));
@@ -128,9 +127,6 @@ function validateBuildOptions(options, root = REPO_ROOT) {
   }
   const coreProfile = resolveCoreProfile(option(options, '--core-profile', process.env.READER_HARMONY_CORE_PROFILE));
   if (buildClass === 'acceptance' && coreProfile !== 'release') fail('acceptance requires the Core release Rust profile', 2);
-  if (options.get('--live-sources') === true) fail('--live-sources no longer starts the whole collection. Use --live-source-ids with exact IDs and --rationale, or run the explicit all-source tool plan separately.', 2);
-  if (options.has('--live-source-ids') && !option(options, '--rationale', '').trim()) fail('Selected live sources require --rationale.', 2);
-  if (options.has('--live-source-ids')) selectBundledSources(JSON.parse(readFileSync(resolve(root, 'entry/src/main/resources/rawfile/reader-tested-book-source-collection.json'), 'utf8')), requiredOption(options, '--live-source-ids').split(','));
   if (option(options, '--contracts-scope', 'none') !== 'none') {
     fail('Embedded contract runs have retired. Run scripts/test-host.mjs or scripts/vm-journeys.mjs directly.', 2);
   }
@@ -310,7 +306,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       ...(buildClass === 'iteration' ? ['--allow-dirty'] : []),
     ]);
     let prepared;
-    if (buildClass === 'iteration' && !options.has('--live-source-ids')) {
+    if (buildClass === 'iteration') {
       const nativePreflightTask = Promise.resolve().then(() => {
         const started = performance.now();
         try {
@@ -347,19 +343,6 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     const workspaceContractBefore = prepared?.workspaceContract ?? readWorkspaceContract();
     const contractToolchainBefore = contentSnapshot(WORKSPACE_ROOT, []);
     console.log(JSON.stringify({ stage: 'harmonyContracts', status: 'NOT_RUN', scope: 'none', fullSuite: 'NOT_RUN' }));
-    if (options.has('--live-source-ids')) {
-      const liveStarted = performance.now();
-      console.log(JSON.stringify({ stage: 'liveBookSources', event: 'start', deadlineMs: LIVE_SOURCE_TIMEOUT_MS }));
-      try {
-        run(process.execPath, ['tools/verify-bundled-test-book-sources-live.mjs', '--source-ids', requiredOption(options, '--live-source-ids'), '--rationale', requiredOption(options, '--rationale')], {
-          cwd: REPO_ROOT, stdio: 'inherit', env: buildLease.env, timeoutMs: LIVE_SOURCE_TIMEOUT_MS,
-        });
-        console.log(JSON.stringify({ stage: 'liveBookSources', event: 'end', status: 'PASS', milliseconds: Math.ceil(performance.now() - liveStarted) }));
-      } catch (error) {
-        console.log(JSON.stringify({ stage: 'liveBookSources', event: 'end', status: 'FAIL', milliseconds: Math.ceil(performance.now() - liveStarted) }));
-        throw error;
-      }
-    }
 
     const appIdentity = prepared?.appIdentity ?? readAppIdentity();
     if (leanFonts && appIdentity.expectedVersion.channel !== 'DEV') {
@@ -673,15 +656,6 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
           fingerprint: workspaceContractBefore.fingerprint,
           fileCount: workspaceContractBefore.fileCount,
           snapshot: 'workspace-contract-snapshot.json',
-        },
-        liveBookSources: options.has('--live-source-ids') ? 'PASS' : 'NOT_RUN',
-        selectedLiveBookSourceIds: options.has('--live-source-ids') ? requiredOption(options, '--live-source-ids').split(',') : [],
-        fullLiveBookSourceCollection: 'NOT_RUN',
-        liveBookSourceEvidence: {
-          transport: 'reader-cli/ureq',
-          scope: 'Core CLI L1-L5 diagnostic',
-          harmonyHostEquivalent: false,
-          harmonyHostJourney: 'OPEN',
         },
         arktsTypeCheck: 'PASS',
         nonIncrementalBuild: incremental ? 'NOT_RUN' : 'PASS',

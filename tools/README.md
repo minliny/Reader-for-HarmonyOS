@@ -21,7 +21,6 @@
 | `reader-build-tools.mjs` | 校验 / 安装 Hvigor、OHPM、SDK 工具链 | 被 `scripts/hap-pipeline.mjs`、`scripts/ci/build-unsigned-hap.sh` 调用；`--install`、`--profile` |
 | `reader-signing-authority.mjs` | 读取并校验签名材料与证书权威 | 库模块，被 `scripts/hap-pipeline.mjs` import |
 | `generate-build-provenance-manifest.mjs` | 生成 Core/Native 构建来源清单 | 被 `scripts/hap-pipeline.mjs` 调用 |
-| `verify-bundled-test-book-sources-live.mjs` | 校验随包测试书源与在线记录一致 | 被 `scripts/hap-pipeline.mjs` import / 子进程调用 |
 | `hap-contract-evidence-policy.json` | HAP 契约证据策略输入 | 被 `scripts/hap-pipeline.mjs` 读取 |
 | `message-entrypoints.json` | 消息入口显式登记表 | 由 `check-message-entrypoints.mjs` 校验 |
 
@@ -55,7 +54,6 @@ node tools/reader-hdc-preflight.mjs \
 | `ui-contract/collectors/harmonyos/candidate-evidence.mjs` | 候选身份与 VM 就绪断言 |
 | `ui-contract/collectors/harmonyos/focus-window.mjs` | 焦点窗口分类与锁屏关闭判定 |
 | `lib/native-ui-evidence.mjs` | 候选身份、窗口边界与 SHA-256 工具 |
-| `lib/tool-environment.mjs` | SDK / 工具环境解析 |
 
 ## SVG、主题与视觉资产生成
 

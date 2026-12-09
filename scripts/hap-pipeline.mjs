@@ -87,7 +87,7 @@ function parseOptions(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (options.has(key)) fail(`duplicate argument: ${key}`, 2);
-    if (key === '--live-sources' || key === '--no-launch' || key === '--apply' || key === '--incremental' || key === '--lean-fonts' || key === '--backup-storage') {
+    if (key === '--no-launch' || key === '--apply' || key === '--incremental' || key === '--lean-fonts' || key === '--backup-storage') {
       options.set(key, true);
       continue;
     }
@@ -101,7 +101,7 @@ function parseOptions(argv) {
 function usage() {
   console.error(`Usage:
   node scripts/hap-pipeline.mjs identity [--channel DEV] [--abi arm64-v8a|x86_64] [--build-mode debug|release]
-  node scripts/hap-pipeline.mjs build [--class iteration|acceptance] [--incremental] [--lean-fonts] [--channel DEV|RC|REL] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local|unsigned] [--live-source-ids <exact IDs> --rationale <necessity>] [--keep-runs 10] [--core-gate-receipt <receipt.json>]
+  node scripts/hap-pipeline.mjs build [--class iteration|acceptance] [--incremental] [--lean-fonts] [--channel DEV|RC|REL] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local|unsigned] [--keep-runs 10] [--core-gate-receipt <receipt.json>]
   node scripts/hap-pipeline.mjs build-and-install [--class iteration] [--incremental] [--lean-fonts] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local] [--target <exact>] --target-kind vm|physical [--vm-location remote|local] [--vm-log <log>] [--backup-storage] [--no-launch] [--keep-runs 10]
   node scripts/hap-pipeline.mjs prune [--artifact-root <directory>] [--keep-runs 10] [--apply]
   node scripts/hap-pipeline.mjs sync-signing [--profile <private-local-profile.json5>]
@@ -160,7 +160,7 @@ function resolveRemoteVmDeployOptions(options) {
 
 function splitBuildAndInstallOptions(options) {
   const buildAllowed = new Set(['--class', '--channel', '--abi', '--core-profile', '--incremental', '--lean-fonts',
-    '--signing', '--live-sources', '--live-source-ids', '--keep-runs', '--artifact-root', '--contracts-scope', '--rationale']);
+    '--signing', '--keep-runs', '--artifact-root', '--contracts-scope']);
   const deployAllowed = new Set(['--target', '--target-kind', '--vm-location', '--vm-log', '--backup-storage', '--no-launch']);
   const buildOptions = new Map();
   const deployOptions = new Map([['--artifact', 'signed']]);
