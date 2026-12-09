@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
   createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
-
-const fsFiles = new Map<string, string>();
-const unlinked: string[] = [];
-(globalThis as Record<string, unknown>).__wave8DownloadFs = { fsFiles, unlinked };
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
@@ -16,65 +16,29 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.util': createStrictOhosUtilStub({
       fixedUuid: '11111111-2222-4234-8123-123456789abc',
     }),
-    '@ohos.file.fs': `
-      const state = globalThis.__wave8DownloadFs;
-      export default {
-        OpenMode: { READ_ONLY: 0, READ_WRITE: 2 },
-        AtomicFile: class {
-          constructor(path) { this.path = path; this.buf = ''; }
-          startWrite() {
-            const self = this;
-            return {
-              bytesWritten: 0,
-              on() {},
-              end(raw, _enc, cb) {
-                self.buf = raw === undefined ? '' : String(raw);
-                this.bytesWritten = new globalThis.TextEncoder().encode(self.buf).byteLength;
-                cb();
-              },
-            };
-          }
-          finishWrite() { state.fsFiles.set(this.path, this.buf); }
-          failWrite() {}
-        },
-        async access(path) { return state.fsFiles.has(path); },
-        async stat(path) {
-          if (state.fsFiles.has(path)) {
-            const text = state.fsFiles.get(path);
-            return { size: text.length, mtimeNs: 1n, ctimeNs: 1n, ino: 2n, isFile: () => true, isDirectory: () => false };
-          }
-          const err = new Error('ENOENT'); err.code = 13900002; throw err;
-        },
-        async mkdir() {},
-        async readText(path) {
-          if (state.fsFiles.has(path)) return state.fsFiles.get(path);
-          const err = new Error('ENOENT'); err.code = 13900002; throw err;
-        },
-        async unlink(path) { state.unlinked.push(path); state.fsFiles.delete(path); },
-        async rename(src, dst) {
-          if (state.fsFiles.has(src)) { state.fsFiles.set(dst, state.fsFiles.get(src)); state.fsFiles.delete(src); }
-        },
-        async open() { return { fd: 1 }; },
-        async fsync() {},
-        async close() {},
-      };
-    `,
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
   },
 });
+
+async function makeOfflineFilesDir(t: TestContext): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'wave8-download-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'reader-offline'), { recursive: true });
+  return dir;
+}
 
 const { SharedDownloadStorageGateway } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
 const { SharedDownloadCoordinator } = await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadCoordinator.ts');
 const { ReaderWriteEvidence } = await import('../../entry/src/main/ets/app/ReaderWriteEvidence.ts');
 hooks.deregister();
 
-test('H-4163-11: cleanupSettingsText keeps phase=core_confirmed on host delete failure and confirmSettings runs only after retry succeeds', async () => {
-  fsFiles.clear();
-  unlinked.length = 0;
+test('H-4163-11: cleanupSettingsText keeps phase=core_confirmed on host delete failure and confirmSettings runs only after retry succeeds', async (t) => {
+  const filesDir = await makeOfflineFilesDir(t);
 
   const ch1 = { sourceId: 's', bookId: 'b', chapterIndex: 1 };
   const ch2 = { sourceId: 's', bookId: 'b', chapterIndex: 2 };
-  const f1 = { owners: [], live: false, external: false, path: '/files/ch1.webp', physicalKey: '1:1', mtime: '1', size: 10, textOwner: ch1 };
-  const f2 = { owners: [], live: false, external: false, path: '/files/ch2.webp', physicalKey: '1:2', mtime: '1', size: 10, textOwner: ch2 };
+  const f1 = { owners: [], live: false, external: false, path: join(filesDir, 'ch1.webp'), physicalKey: '1:1', mtime: '1', size: 10, textOwner: ch1 };
+  const f2 = { owners: [], live: false, external: false, path: join(filesDir, 'ch2.webp'), physicalKey: '1:2', mtime: '1', size: 10, textOwner: ch2 };
   let ch1Protected = true;
   let page = 0;
   const base = {
@@ -83,7 +47,7 @@ test('H-4163-11: cleanupSettingsText keeps phase=core_confirmed on host delete f
   };
 
   const gateway = new SharedDownloadStorageGateway({
-    getUIAbilityContext: () => ({ filesDir: '/files' }),
+    getUIAbilityContext: () => ({ filesDir }),
     protectsDownloadStorageChapter: (chapter: { chapterIndex: number }) => chapter.chapterIndex === 1 && ch1Protected,
     async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
     async request(method: string) {
@@ -111,8 +75,8 @@ test('H-4163-11: cleanupSettingsText keeps phase=core_confirmed on host delete f
   assert.equal(initial.cleanupError, 'TEXT_CACHE_CLEANUP_PARTIAL');
   assert.equal(initial.removedContentBytes, 20);
 
-  const journalPath = '/files/reader-offline/storage-cleanup-journal-v1.json';
-  const savedAfterFailure = JSON.parse(fsFiles.get(journalPath) ?? '{}') as {
+  const journalPath = join(filesDir, 'reader-offline', 'storage-cleanup-journal-v1.json');
+  const savedAfterFailure = JSON.parse(await readFile(journalPath, 'utf8')) as {
     settings?: { phase?: string; pendingHostChapters?: Array<{ chapterIndex: number }> };
   };
   assert.equal(savedAfterFailure.settings?.phase, 'core_confirmed');
@@ -123,7 +87,7 @@ test('H-4163-11: cleanupSettingsText keeps phase=core_confirmed on host delete f
   const reconciled = await gateway.reconcileSettingsTextCleanup(() => true, true);
   assert.equal(reconciled?.cleanupError, undefined);
   assert.equal(reconciled?.removedContentBytes, 20);
-  const settled = JSON.parse(fsFiles.get(journalPath) ?? '{}') as { settings?: { phase?: string } };
+  const settled = JSON.parse(await readFile(journalPath, 'utf8')) as { settings?: { phase?: string } };
   assert.equal(settled.settings?.phase, 'confirmed');
 });
 
@@ -178,14 +142,14 @@ test('H-4126-3: projectImages preserves complete per-chapter fileTokens and clea
   assert.ok(packed.params.protectedChapters.some((c) => c.chapterIndex === 2));
 });
 
-test('H-4163-12 & H-4163-13: SharedDownloadCoordinator admits null bookSourceType and releases cleared-prefix legacy protection on mid-loop failure', async () => {
-  fsFiles.clear();
+test('H-4163-12 & H-4163-13: SharedDownloadCoordinator admits null bookSourceType and releases cleared-prefix legacy protection on mid-loop failure', async (t) => {
+  const filesDir = await makeOfflineFilesDir(t);
   const releasedLegacy: Array<{ sourceId: string; bookId: string; indexes: number[] | undefined }> = [];
   const clearedCoreChapters: number[] = [];
   let clearHead: Record<string, unknown> | null = null;
   const clearReceipts = new Map<string, Record<string, unknown>>();
   const runtime = {
-    getUIAbilityContext: () => ({ filesDir: '/files' }),
+    getUIAbilityContext: () => ({ filesDir }),
     supportsCoreCapability: () => false,
     async request(method: string, params: Record<string, unknown> = {}) {
       if (method === 'source.list') {
@@ -263,28 +227,27 @@ test('H-4163-12 & H-4163-13: SharedDownloadCoordinator admits null bookSourceTyp
   assert.deepEqual(releasedLegacy, [{ sourceId: 'src-null-type', bookId: 'b1', indexes: [0] }]);
 });
 
-test('SharedDownloadStorageGateway tracked cleanup preserves full pendingHostFiles for settle equality and resumes multi-page/recovered batches', async () => {
+test('SharedDownloadStorageGateway tracked cleanup preserves full pendingHostFiles for settle equality and resumes multi-page/recovered batches', async (t) => {
+  const filesDir1 = await makeOfflineFilesDir(t);
   const ch1 = { sourceId: 's', bookId: 'b', chapterIndex: 1 };
   const ch2 = { sourceId: 's', bookId: 'b', chapterIndex: 2 };
-  const f1 = { owners: [], live: false, external: false, path: '/files/ch1.webp', physicalKey: '1:1', mtime: '1', size: 10, textOwner: ch1 };
-  const f2 = { owners: [], live: false, external: false, path: '/files/ch2.webp', physicalKey: '1:2', mtime: '1', size: 10, textOwner: ch2 };
-  const journalPath = '/files/reader-offline/storage-cleanup-journal-v1.json';
+  const f1 = { owners: [], live: false, external: false, path: join(filesDir1, 'ch1.webp'), physicalKey: '1:1', mtime: '1', size: 10, textOwner: ch1 };
+  const f2 = { owners: [], live: false, external: false, path: join(filesDir1, 'ch2.webp'), physicalKey: '1:2', mtime: '1', size: 10, textOwner: ch2 };
   const base = {
     totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0,
     protectedChapters: [], removedChapters: [], completedQueueChapters: [], completedQueueHasMore: false,
   };
 
   // Scenario 1 & 2: single batch [ch1, ch2] with ch1 failing host delete & hasMore=true -> reconcile settles page 1 with FULL [ch1, ch2] hostFiles and continues page 2 [ch3].
-  fsFiles.clear();
   const ch3 = { sourceId: 's', bookId: 'b', chapterIndex: 3 };
-  const f3 = { owners: [], live: false, external: false, path: '/files/ch3.webp', physicalKey: '1:3', mtime: '1', size: 10, textOwner: ch3 };
+  const f3 = { owners: [], live: false, external: false, path: join(filesDir1, 'ch3.webp'), physicalKey: '1:3', mtime: '1', size: 10, textOwner: ch3 };
   let ch1Protected = true;
   let coreSeq = 0;
   const operations = new Map<string, { sequence: number; removedChapters: Array<Record<string, unknown>>; hostFiles: unknown[]; settled: boolean; removedBytes: number }>();
   const diskCleared: number[] = [];
 
   const trackedGateway = new SharedDownloadStorageGateway({
-    getUIAbilityContext: () => ({ filesDir: '/files' }),
+    getUIAbilityContext: () => ({ filesDir: filesDir1 }),
     supportsCoreCapability: (cap: string) => cap === 'cache.storage.cleanup.operation.v1',
     protectsDownloadStorageChapter: (chapter: { chapterIndex: number }) => chapter.chapterIndex === 1 && ch1Protected,
     async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
@@ -342,20 +305,22 @@ test('SharedDownloadStorageGateway tracked cleanup preserves full pendingHostFil
   assert.ok(Array.from(operations.values()).every((op) => op.settled), 'every tracked Core op settled cleanly');
 
   // Scenario 3 (P1-1): unsettled cursor.activeOperationId recovered with host failure preserves non-empty beforeTextFiles.
-  fsFiles.clear();
+  const filesDir2 = await makeOfflineFilesDir(t);
+  const journalPath2 = join(filesDir2, 'reader-offline', 'storage-cleanup-journal-v1.json');
+  const f1_2 = { ...f1, path: join(filesDir2, 'ch1.webp') };
   diskCleared.length = 0;
   ch1Protected = true;
   const unsettledOpId = 'recovered-op-1/1';
   const expectedOpFiles = [{ chapter: ch1, fileTokens: ['1:1'] }];
   let recoveredSettled = false;
-  fsFiles.set(journalPath, JSON.stringify({
+  await writeFile(journalPath2, JSON.stringify({
     version: 1,
     lastSequence: 1,
     activeOperationId: unsettledOpId,
-  }));
+  }), 'utf8');
 
   const recoveredGateway = new SharedDownloadStorageGateway({
-    getUIAbilityContext: () => ({ filesDir: '/files' }),
+    getUIAbilityContext: () => ({ filesDir: filesDir2 }),
     supportsCoreCapability: (cap: string) => cap === 'cache.storage.cleanup.operation.v1',
     protectsDownloadStorageChapter: (chapter: { chapterIndex: number }) => chapter.chapterIndex === 1 && ch1Protected,
     async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
@@ -382,8 +347,8 @@ test('SharedDownloadStorageGateway tracked cleanup preserves full pendingHostFil
   } as never, {
     setStorageLimits() {},
     mangaStorageCapacity: async () => ({ freeBytes: 64 * 1024 * 1024, cacheBudgetBytes: 1024, systemReserveBytes: 0 }),
-    captureReadingStorageInventory: async () => ({ files: [f1], writeRevision: 0 }),
-    readingStorageFacts: async () => ({ physicalFiles: [[f1]], availableBytes: 64 * 1024 * 1024, mangaClass: () => undefined }),
+    captureReadingStorageInventory: async () => ({ files: [f1_2], writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: [[f1_2]], availableBytes: 64 * 1024 * 1024, mangaClass: () => undefined }),
     isReadingStorageInventoryCurrent: () => true,
     clearChapter: async (_s: string, _b: string, idx: number) => {
       diskCleared.push(idx);
@@ -393,7 +358,7 @@ test('SharedDownloadStorageGateway tracked cleanup preserves full pendingHostFil
 
   const partialRecovery = await recoveredGateway.cleanupSettingsText(new ReaderWriteEvidence(), () => true);
   assert.equal(partialRecovery.cleanupError, 'TEXT_CACHE_CLEANUP_PARTIAL');
-  const persistedJournal = JSON.parse(fsFiles.get(journalPath) ?? '{}') as {
+  const persistedJournal = JSON.parse(await readFile(journalPath2, 'utf8')) as {
     settings?: { beforeTextFiles?: unknown[]; operationId?: string };
   };
   assert.equal(persistedJournal.settings?.operationId, unsettledOpId);

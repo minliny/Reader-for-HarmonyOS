@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_ARKTS_UTIL_STUB,
   STRICT_OHOS_HTTP_STUB,
@@ -17,7 +19,29 @@ import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRunt
 import type { JsonObject } from '@reader/core-harmony';
 
 const quarantineState = { shouldFail: false };
-(globalThis as Record<string, unknown>).__wave8Quarantine = quarantineState;
+(globalThis as Record<string, unknown>).__wave8CookieFsHooks = {
+  beforeRename() {
+    if (quarantineState.shouldFail) {
+      throw Object.assign(new Error('EACCES'), { code: 13900013 });
+    }
+  },
+};
+
+const mismatchedIntentJson = JSON.stringify([{
+  version: 1,
+  operationId: 'op-1/1',
+  sequence: 1,
+  libraryId: 'lib-other',
+  params: {
+    fromSourceId: 's1', fromBookId: 'b1', acceptApproximate: true, targetPageOrdinal: 0,
+    expectedFrom: { epoch: 1, revision: 1 }, expectedTarget: { epoch: 1, revision: 1 },
+    firstImage: {
+      chapter: { sourceId: 's2', bookId: 'b1', chapterId: 'c0' },
+      chapterIndex: 0, manifestVersion: 'v1', sourceRuleVersion: 'r1', decodeRevision: 'd1',
+      pageId: 'p0', resourceRef: 'res0', imageRevision: 'ir0', width: 100, height: 100,
+    },
+  },
+}]);
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
@@ -27,37 +51,9 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.url': STRICT_OHOS_URL_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@ohos.net.http': STRICT_OHOS_HTTP_STUB,
-    '@ohos.file.fs': `
-      export default {
-        OpenMode: { READ_ONLY: 0 },
-        async readText() {
-          return JSON.stringify([{
-            version: 1,
-            operationId: 'op-1/1',
-            sequence: 1,
-            libraryId: 'lib-other',
-            params: {
-              fromSourceId: 's1', fromBookId: 'b1', acceptApproximate: true, targetPageOrdinal: 0,
-              expectedFrom: { epoch: 1, revision: 1 }, expectedTarget: { epoch: 1, revision: 1 },
-              firstImage: {
-                chapter: { sourceId: 's2', bookId: 'b1', chapterId: 'c0' },
-                chapterIndex: 0, manifestVersion: 'v1', sourceRuleVersion: 'r1', decodeRevision: 'd1',
-                pageId: 'p0', resourceRef: 'res0', imageRevision: 'ir0', width: 100, height: 100
-              }
-            }
-          }]);
-        }
-      };
-    `,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__wave8CookieFsHooks' }),
   },
   suffixes: {
-    '/ReaderAtomicSnapshotFile': `
-      export async function quarantineCorruptSnapshotFile() {
-        if (globalThis.__wave8Quarantine.shouldFail) throw new Error('EACCES');
-        return 'quarantined';
-      }
-      export async function replaceReaderAtomicSnapshot() {}
-    `,
     '/ReaderRuntimeOwnerPort': `
       export async function readLibraryActivationState() {
         return { status: 'ok', identity: { libraryId: 'lib-current', writerInstanceId: 'w-1' } };
@@ -153,18 +149,24 @@ test('H-4163-17: BookshelfManagementOrchestrator preserves partial-failure recei
   assert.equal(result.batchGroupResults.length, 2);
 });
 
-test('H-4122-5: MangaSwitchOperations throws MangaSwitchRecoveryError when quarantining a mismatched intent fails', async () => {
+test('H-4122-5: MangaSwitchOperations throws MangaSwitchRecoveryError when quarantining a mismatched intent fails', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'manga-intent-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'reader-manga-source-switch-intent-v1.json'), mismatchedIntentJson, 'utf8');
   quarantineState.shouldFail = true;
-  const ops = new MangaSwitchOperations({
-    getUIAbilityContext: () => ({ filesDir: join(tmpdir(), 'manga-intent-test') }),
-    readLibraryBackupIdentity: () => ({ libraryId: 'lib-current', writerInstanceId: 'w-1' }),
-  } as never);
-  await assert.rejects(() => ops.inspectMangaRecovery(), (err: unknown) => {
-    assert.ok(err instanceof MangaSwitchRecoveryError);
-    assert.match(err.message, /隔离失败/);
-    return true;
-  });
-  quarantineState.shouldFail = false;
+  try {
+    const ops = new MangaSwitchOperations({
+      getUIAbilityContext: () => ({ filesDir: dir }),
+      readLibraryBackupIdentity: () => ({ libraryId: 'lib-current', writerInstanceId: 'w-1' }),
+    } as never);
+    await assert.rejects(() => ops.inspectMangaRecovery(), (err: unknown) => {
+      assert.ok(err instanceof MangaSwitchRecoveryError);
+      assert.match(err.message, /隔离失败/);
+      return true;
+    });
+  } finally {
+    quarantineState.shouldFail = false;
+  }
 });
 
 test('H-4169-4: ReadingEntryPreparation accepts deferred sourceSwitchPending (with/without index) and contentChanged', async () => {

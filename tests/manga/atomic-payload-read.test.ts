@@ -4,37 +4,28 @@ import { mkdir, mkdtemp, readFile, rm, truncate, writeFile, readdir, link } from
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { STRICT_OHOS_UTIL_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
+const counters = globalThis as typeof globalThis & { readerAtomicStatCount: number; readerAtomicListCount: number;
+  readerBeforeAtomicStat?: (path: string) => Promise<void>; readerAtomicBeforeRename?: (path: string) => Promise<void> };
+counters.readerAtomicStatCount = 0;
+counters.readerAtomicListCount = 0;
+(globalThis as Record<string, unknown>).__atomicPayloadFsHooks = {
+  async beforeStat(path: string) {
+    counters.readerAtomicStatCount++;
+    await counters.readerBeforeAtomicStat?.(path);
+  },
+  beforeListFile() {
+    counters.readerAtomicListCount++;
+  },
+  async beforeRename(_from: string, to: string) {
+    await counters.readerAtomicBeforeRename?.(to);
+  },
+};
+
 const harmonyPorts = new Map<string, string>([
-  ['@ohos.file.fs', `
-    import { access, mkdir, open, readdir, rename, stat, unlink } from 'node:fs/promises';
-    const filesByFd = new Map();
-    function mapped(error) { if (error.code === 'ENOENT') error.code = 13900002; throw error; }
-    export default { access: path => access(path).then(() => true, () => false),
-      async stat(path) {
-        globalThis.readerAtomicStatCount++;
-        await globalThis.readerBeforeAtomicStat?.(path);
-        const info = await stat(path, { bigint: true }).catch(mapped);
-        return { ino: info.ino, size: Number(info.size), mtimeNs: info.mtimeNs, ctimeNs: info.ctimeNs,
-          isFile: () => info.isFile(), isDirectory: () => info.isDirectory() };
-      },
-      listFile: async (path, options) => {
-        globalThis.readerAtomicListCount++;
-        if (!options?.recursion) return readdir(path).catch(mapped);
-        const children = await readdir(path, { recursive: true, withFileTypes: true }).catch(mapped);
-        return children.filter(file => file.isFile()).map(file => file.parentPath.slice(path.length) + '/' + file.name);
-      },
-      OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 },
-      mkdir: (path, recursive) => mkdir(path, { recursive }),
-      rename: async (from, to) => { await globalThis.readerAtomicBeforeRename?.(to); return rename(from, to); },
-      unlink: path => unlink(path).catch(mapped),
-      async open(path) { const handle = await open(path, 'w+'); filesByFd.set(handle.fd, handle); return handle; },
-      async write(fd, bytes) { return (await filesByFd.get(fd).write(Buffer.from(bytes))).bytesWritten; },
-      async fsync(fd) { await filesByFd.get(fd).sync(); },
-      async close(handle) { filesByFd.delete(handle.fd); await handle.close(); },
-      AtomicFile: class { readFully() { throw Error('SYNCHRONOUS_ATOMIC_READ'); } } };
-  `],
+  ['@ohos.file.fs', createStrictHarmonyFsStub({ hooksGlobal: '__atomicPayloadFsHooks', forbidAtomicReadFully: true })],
   ['@ohos.security.cryptoFramework', `
     import { createHash } from 'node:crypto';
     export default { createMd: () => {
@@ -49,10 +40,6 @@ const { ReadingImageDiskCache, bindMangaAtomicPayloadReader } =
   await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
 hooks.deregister();
 
-const counters = globalThis as typeof globalThis & { readerAtomicStatCount: number; readerAtomicListCount: number;
-  readerBeforeAtomicStat?: (path: string) => Promise<void>; readerAtomicBeforeRename?: (path: string) => Promise<void> };
-counters.readerAtomicStatCount = 0;
-counters.readerAtomicListCount = 0;
 const workerPaths: string[] = [];
 const largeManifestBytes = 32 * 1024 * 1024 + 1;
 bindMangaAtomicPayloadReader(async (path, expectedBytes, maximumBytes, current) => {

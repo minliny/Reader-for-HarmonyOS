@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_ARKTS_UTIL_STUB,
   STRICT_HILOG_STUB,
@@ -16,21 +16,13 @@ const fsControl = {
   durabilityErrorOnWrite: false,
   durabilityErrorOnClear: false,
 };
-(globalThis as Record<string, unknown>).__stage2aFsControl = fsControl;
-
-const wrappedFsStub = `
-  import baseFs from ${JSON.stringify(`data:text/javascript,${encodeURIComponent(STRICT_HARMONY_FS_STUB)}`)};
-  const ctrl = globalThis.__stage2aFsControl;
-  export default {
-    ...baseFs,
-    async fsync(fd) {
-      if (ctrl.durabilityErrorOnWrite || ctrl.durabilityErrorOnClear) {
-        throw new Error('EIO');
-      }
-      return await baseFs.fsync(fd);
-    },
-  };
-`;
+(globalThis as Record<string, unknown>).__stage2aFsHooks = {
+  beforeFsync() {
+    if (fsControl.durabilityErrorOnWrite || fsControl.durabilityErrorOnClear) {
+      throw new Error('EIO');
+    }
+  },
+};
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
@@ -38,7 +30,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.hilog': STRICT_HILOG_STUB,
     '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
-    '@ohos.file.fs': wrappedFsStub,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__stage2aFsHooks' }),
   },
   suffixes: {
     '/ReaderRuntimeIdentity': 'export function isCurrentRuntimeOwner(r) { return r?._alive !== false; }',

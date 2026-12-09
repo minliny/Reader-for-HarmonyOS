@@ -3,53 +3,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-const filesystemPort = `
-  import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
-  import { mkdirSync, writeFileSync } from 'node:fs';
-  import path from 'node:path';
-  export default {
-    OpenMode: { READ_ONLY: 0 },
-    AtomicFile: class {
-      constructor(filePath) { this.filePath = filePath; this.buf = ''; }
-      startWrite() {
-        const self = this;
-        return {
-          bytesWritten: 0,
-          on() {},
-          end(raw, _enc, cb) {
-            self.buf = raw === undefined ? '' : String(raw);
-            this.bytesWritten = Buffer.byteLength(self.buf);
-            cb();
-          },
-        };
-      }
-      finishWrite() {
-        mkdirSync(path.dirname(this.filePath), { recursive: true });
-        writeFileSync(this.filePath, this.buf, 'utf8');
-      }
-      failWrite() {}
-    },
-    access: p => access(p).then(() => true, e => e.code === 'ENOENT' ? false : Promise.reject(e)),
-    stat, readText: p => readFile(p, 'utf8'), listFile: readdir,
-    mkdtemp: p => mkdtemp(p.replace(/X+$/, '')),
-    mkdir: (p, recursive) => mkdir(p, { recursive }),
-    unlink, rename, moveFile: (from, to) => rename(from, to),
-    fsync: async () => {},
-    rmdir: p => rm(p, { recursive: true }),
-    async open() { return { fd: 0 }; },
-    async close() {},
-  };
-`;
-
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@ohos.file.fs': filesystemPort,
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },

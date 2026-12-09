@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import { registerRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderRuntimePort.ts';
 import { MangaDownloadActionsGateway } from '../../entry/src/main/ets/features/manga/application/MangaDownloadActionsGateway.ts';
 import { MangaSessionController } from '../../entry/src/main/ets/features/manga/application/MangaSession.ts';
@@ -34,28 +38,29 @@ const original = {
       pageId: 'first-page', resourceRef: 'manga-page-123', imageRevision: 'image-v1', width: 600, height: 900 } },
 };
 const originalContents = JSON.stringify([original]);
-const fsModule = `export default {
-  readText: async path => {
-    if (!path.endsWith('/reader-manga-source-switch-intent-v1.json')) throw new Error('unexpected request path');
-    return ${JSON.stringify(originalContents)};
+(globalThis as Record<string, unknown>).__mangaActionsFsHooks = {
+  beforeAtomicWrite() {
+    throw new Error('an unsupported receipt must leave original bytes untouched');
   },
-  AtomicFile: class { constructor() { throw new Error('an unsupported receipt must leave original bytes untouched'); } }
-};`;
+};
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@ohos.file.fs': fsModule,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__mangaActionsFsHooks' }),
   },
 });
 const { MangaSourceSwitchGateway, MangaSwitchOperations } = await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
 const { MangaSessionGateway } = await import('../../entry/src/main/ets/features/manga/application/MangaSession.ts');
 hooks.deregister();
 
-test('cold manga switch recovery preserves an original without an exact Core receipt selector', async () => {
+test('cold manga switch recovery preserves an original without an exact Core receipt selector', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-manga-actions-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'reader-manga-source-switch-intent-v1.json'), originalContents, 'utf8');
   type Runtime = ConstructorParameters<typeof MangaSwitchOperations>[0];
   const runtime = {
     start: async () => assert.fail('legacy missing-selector recovery checks admission before Core'),
     supportsCoreCapability: () => true,
-    getUIAbilityContext: () => ({ filesDir: '/manga-fixture' }),
+    getUIAbilityContext: () => ({ filesDir: dir }),
     request: async () => assert.fail('a legacy original cannot be replayed or resolved from an unrelated ledger head'),
   } as unknown as Runtime;
   registerRuntimeRequestPort(() => runtime, candidate => candidate === runtime);

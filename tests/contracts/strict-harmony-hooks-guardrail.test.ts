@@ -241,12 +241,13 @@ test('registerStrictHarmonyHooks strips ArkUI decorators and handles .ets import
 
 const CORE_HARMONY_STUB_KEY_RE = /['"]@reader\/core-harmony['"]\s*[,:]/;
 const CORE_HARMONY_RESOLVE_STUB_RE = /specifier\s*===\s*['"]@reader\/core-harmony['"][\s\S]{0,200}?(?:dataModule|data:text\/javascript)/;
-function inlineKitRule(pkg: string, pattern: RegExp, replacement: string) {
-  return { name: `@${pkg}`, pattern, replacement };
+function inlineKitRule(pkg: string, pattern: RegExp, replacement: string, allowlist: ReadonlySet<string> = new Set()) {
+  return { name: `@${pkg}`, pattern, replacement, allowlist };
 }
 
 const INLINE_KIT_STUB_RULES = [
   inlineKitRule('ohos.data.preferences', /['"]@ohos\.data\.preferences['"]\s*[,:](?!\s*STRICT_HARMONY_PREFERENCES_STUB\b)/, 'STRICT_HARMONY_PREFERENCES_STUB'),
+  inlineKitRule('ohos.file.fs', /['"]@ohos\.file\.fs['"]\s*[,:](?!\s*(?:ATOMIC_FILE_FS_STUB\b|STRICT_HARMONY_FS_STUB\b|createStrictHarmonyFsStub\s*\())/, 'STRICT_HARMONY_FS_STUB / createStrictHarmonyFsStub(...)', new Set(['settings-sync-rss/local-recovery-unlink.test.ts'])),
   inlineKitRule('ohos.hilog', /['"]@ohos\.hilog['"]\s*[,:](?!\s*STRICT_HILOG_STUB\b)/, 'STRICT_HILOG_STUB'),
   inlineKitRule('ohos.util', /['"]@ohos\.util['"]\s*[,:](?!\s*(?:STRICT_OHOS_UTIL_STUB\b|createStrictOhosUtilStub\s*\())/, 'STRICT_OHOS_UTIL_STUB / createStrictOhosUtilStub(...)'),
   inlineKitRule('ohos.url', /['"]@ohos\.url['"]\s*[,:](?!\s*STRICT_OHOS_URL_STUB\b)/, 'STRICT_OHOS_URL_STUB'),
@@ -277,7 +278,7 @@ test('no HarmonyOS host test stubs @reader/core-harmony or writes inline shared 
       coreStubOffenders.push(relFromTests);
     }
     for (const rule of INLINE_KIT_STUB_RULES) {
-      if (rule.pattern.test(content)) {
+      if (!rule.allowlist.has(relFromTests) && rule.pattern.test(content)) {
         kitStubOffenders.push(`${relFromTests} (${rule.name} -> use ${rule.replacement})`);
       }
     }
@@ -292,6 +293,10 @@ test('no HarmonyOS host test stubs @reader/core-harmony or writes inline shared 
   assert.equal(matchRule(`'${'@ohos.'}util': 'export default {};'`), true);
   assert.equal(matchRule(`'${'@ohos.'}net.http': 'export default {};'`), true);
   assert.equal(matchRule(`'${'@ohos.'}net.http': STRICT_OHOS_HTTP_STUB`), false);
+  assert.equal(matchRule(`'${'@ohos.'}file.fs': 'export default {};'`), true);
+  assert.equal(matchRule(`'${'@ohos.'}file.fs': STRICT_HARMONY_FS_STUB`), false);
+  assert.equal(matchRule(`'${'@ohos.'}file.fs': ATOMIC_FILE_FS_STUB`), false);
+  assert.equal(matchRule(`'${'@ohos.'}file.fs': createStrictHarmonyFsStub()`), false);
 });
 
 test('shared HarmonyOS url, util, and hilog stubs preserve expected runtime semantics', async () => {
