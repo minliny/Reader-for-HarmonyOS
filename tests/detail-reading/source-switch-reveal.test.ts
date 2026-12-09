@@ -1,23 +1,12 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { ReaderSourceSwitchReveal } from '../../entry/src/main/ets/features/reading/presentation/ReaderSourceSwitchReveal.ts';
 import { SourceSwitchCompletionPresentation }
   from '../../entry/src/main/ets/common/SourceSwitchCompletionPresentation.ts';
 import { registerStrictHarmonyHooks, READING_COMMON_SPECIFIERS, READING_COMMON_SUFFIXES } from '../helpers/strict-harmony-hooks.ts';
 
-const etsLoader = registerHooks({
-  load(url, context, nextLoad) {
-    if (url.endsWith('.ets')) {
-      const code = stripTypeScriptTypes(readFileSync(fileURLToPath(url), 'utf8'), { mode: 'strip' });
-      return { format: 'module', shortCircuit: true, source: code };
-    }
-    return nextLoad(url, context);
-  },
-});
 const playbackHooks = registerStrictHarmonyHooks({
+  loadEts: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '../../../app/ReaderTtsPrivacyPreferences': 'export class ReaderTtsPrivacyPreferences { static async read() { return {}; } }',
@@ -37,7 +26,6 @@ const playbackHooks = registerStrictHarmonyHooks({
 const { ReaderPlaybackAndControlController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderPlaybackAndControlController.ets');
 playbackHooks.deregister();
-etsLoader.deregister();
 
 test('a source-switch reveal follows the exact rendered selection through same-selection reflow', () => {
   const reveal = new ReaderSourceSwitchReveal();

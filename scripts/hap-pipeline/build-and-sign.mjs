@@ -14,6 +14,7 @@ import { assertAppIdentityUnchanged, prepareAppIdentity } from '../lib/app-build
 import { LEAN_OMITTED_FONT_FILES, currentCoreGate, leanReaderFontsSource, publishCoreGate,
   publishVerifiedHapRun, requiredHapResources } from '../lib/hap-delivery-evidence.mjs';
 import { assertCleanMainline } from '../lib/hap-mainline-provenance.mjs';
+import { runCompiledArkTsLoweringCheck } from '../check-arkts-compiled-lowering.mjs';
 import { hapStageReceipt } from '../lib/hap-stage-receipt.mjs';
 import { assertPrivateFilePermissions } from '../lib/private-file.cjs';
 import { resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
@@ -511,6 +512,8 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     }
     const hvigorFinished = performance.now();
     const finishedAt = new Date().toISOString();
+    measureBuildStep('arktsCompiledLowering', () =>
+      runCompiledArkTsLoweringCheck({ rootDir: sandboxRepo, buildMode: 'debug' }));
     afterSnapshots = measureBuildStep('startSourceSnapshotsAfter', () => startRegularInputSnapshots([
       { repo: sandboxRepo, inputs: BUILD_INPUTS, label: 'Isolated build inputs' },
       { repo: REPO_ROOT, inputs: BUILD_INPUTS, label: 'Host build inputs' },

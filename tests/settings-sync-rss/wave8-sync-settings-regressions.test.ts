@@ -1,32 +1,21 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 import {
   STRICT_HARMONY_PREFERENCES_STUB,
   resetStrictHarmonyPreferences,
 } from '../helpers/strict-harmony-preferences-stub.ts';
 
-const etsHooks = registerHooks({
-  load(url, context, nextLoad) {
-    if (url.endsWith('.ets')) {
-      const source = readFileSync(fileURLToPath(url), 'utf8').replace(/^@(?:Observed|Track|State)\b[^\n]*\n/gm, '');
-      return { format: 'module', source: stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: url }), shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
-});
-
 const secrets = new Map<string, Uint8Array>();
 const removedAliases: string[] = [];
 (globalThis as Record<string, unknown>).__wave8Secrets = secrets;
 (globalThis as Record<string, unknown>).__wave8RemovedAliases = removedAliases;
 
-let barrierCalls = 0;
-
 const hooks = registerStrictHarmonyHooks({
+  loadEts: true,
+  stripEtsDecorators: true,
   specifiers: {
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
     '@ohos.file.fs': 'export default {};',
@@ -127,8 +116,6 @@ const { ReaderTtsPrivacyPreferences } = await import('../../entry/src/main/ets/a
 const { SettingsPresentation } = await import('../../entry/src/main/ets/features/settings/presentation/SettingsPresentation.ets');
 const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
 hooks.deregister();
-etsHooks.deregister();
-void barrierCalls;
 
 test('H-4171-3: WebDavLibraryBackup treats MKCOL 403 as missing rather than readOnly', async () => {
   const backup = new WebDavLibraryBackup(
@@ -158,7 +145,8 @@ test('H-4171-10: WebDavCredentialStore.remove sweeps sparse orphaned chunks acro
   removedAliases.length = 0;
   const store = new WebDavCredentialStore((alias) => `scoped.${alias}`);
   secrets.set('scoped.webdav.cfg.chunk.0', webDavUtf8('deadbeef'));
-  secrets.set('scoped.webdav.cfg.chunk.5', webDavUtf8('cafebabe'));
+  // Corrupt/empty chunk alias must still be removed directly without query()-failing.
+  secrets.set('scoped.webdav.cfg.chunk.5', new Uint8Array(0));
   secrets.set('scoped.webdav.cfg', webDavUtf8('{corrupt-json'));
 
   await store.remove('webdav.cfg');
@@ -166,6 +154,8 @@ test('H-4171-10: WebDavCredentialStore.remove sweeps sparse orphaned chunks acro
   assert.ok(removedAliases.includes('scoped.webdav.cfg.chunk.0'));
   assert.ok(removedAliases.includes('scoped.webdav.cfg.chunk.5'));
 
+  // With a corrupt manifest, sweepOrphans = true removes chunk.0 first; non-NOT_FOUND asset error propagates from inside sweepOrphans.
+  secrets.set('scoped.webdav.cfg', webDavUtf8('{corrupt-json'));
   const nonNotFound = Object.assign(new Error('ASSET_LOCKED'), { code: 24000010 });
   (globalThis as Record<string, unknown>).__wave8AssetRemoveError = nonNotFound;
   try {
@@ -181,7 +171,7 @@ test('H-4167-6: ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences la
   const ctx = {
     get filesDir(): string {
       if (failPrefs) throw new Error('TRANSIENT_PREFS_ERR');
-      return '/tmp/wave8-prefs';
+      return join(tmpdir(), 'wave8-prefs');
     },
   };
 
@@ -208,7 +198,7 @@ test('H-4167-6: ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences la
 
 test('H-4122-4: SettingsPresentation.resumeInterruptedRestoreDefaults fast-paths cursor absence and retry never classifies failure as undispatched', async () => {
   const rt = {
-    getUIAbilityContext: () => ({ filesDir: '/tmp/wave8-settings' }),
+    getUIAbilityContext: () => ({ filesDir: join(tmpdir(), 'wave8-settings') }),
     getAppearanceStore: () => ({
       current: () => ({ appThemeMode: 'system', activeTheme: 'paper', dayTheme: 'paper', nightTheme: 'ink', font: 'system' }),
       subscribe: () => () => {},

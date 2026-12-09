@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const savedCalls: Array<{ allowInsecureTls?: boolean }> = [];
 const tlsCalls: Array<{ method: string; allowInsecureTls?: boolean }> = [];
@@ -20,11 +18,6 @@ const shim = new Map([
     static parseURL(raw, base) { return new HarmonyURL(raw, base); }
   }
   export default { URL: HarmonyURL };`],
-  ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }'],
-  ['../../../app/ReaderThemeHost', `export class ReaderThemeHost {
-    static async prepareUserChange() {}
-    static observedSystemScheme() { return 'day'; }
-  }`],
   ['../../bookshelf/application/LocalRecoveryGateway', 'export class LocalRecoveryGateway {} export class LocalRecoveryClient extends LocalRecoveryGateway {}'],
   ['../../../platform/network/HttpExecuteCodec', 'export function buildResponse(r) { return r; }'],
   ['../../../platform/network/HttpExecuteHost', `export class HttpExecuteHost {
@@ -82,22 +75,17 @@ let mockCanContinue: () => boolean = () => false;
   canContinue: () => mockCanContinue(),
 };
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const adapter = shim.get(specifier);
-    return adapter === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(adapter)}`, shortCircuit: true };
+const hooks = registerStrictHarmonyHooks({
+  specifiers: shim,
+  suffixes: {
+    '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }',
+    '/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator {} export class ReaderWindowChromeStyle {}',
   },
-  load(url, context, nextLoad) {
-    if (url.endsWith('.ets')) {
-      const source = readFileSync(fileURLToPath(url), 'utf8');
-      const stripped = stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: url });
-      return { format: 'module', source: stripped, shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
+  loadEts: true,
 });
 
+const { ReaderThemeHost } =
+  await import('../../entry/src/main/ets/app/ReaderThemeHost.ts');
 const { WebDavRecordFormatError } =
   await import('../../entry/src/main/ets/features/sync/application/WebDavCredentialStore.ts');
 const { SyncGateway } =
@@ -501,4 +489,84 @@ test('H12: SyncGateway retention ownership matches lowercase percent-encoded non
   const outcome = await new SyncGateway(owner as never).triggerBackup();
   assert.equal(outcome.ok, true);
   assert.deepEqual(h12DeleteCalls, [lowercaseTarget]);
+});
+
+test('SyncGateway awaits ReaderThemeHost.prepareUserChange barrier before dispatching Core transaction RPC and aborts on barrier failure', async () => {
+  mockConfigIntent = undefined;
+  mockStateResult = () => ({
+    config: {
+      url: 'https://dav.invalid', user: 'u', password: 'p', backupPassword: 'bp',
+      directory: '/ReaderBackup', allowInsecureTls: false,
+    },
+    saveOperationId: 'op-barrier',
+    savePayloadHash: 'e'.repeat(64),
+  });
+
+  const rpcMethods: string[] = [];
+  const owner = {
+    __current: true,
+    request: async (method: string, params: Record<string, unknown> = {}) => {
+      rpcMethods.push(method);
+      const txId = String(params.operationId ?? 'tx-barrier');
+      if (method === 'sync.webdav.transaction.start') {
+        return {
+          data: {
+            transactionId: txId,
+            status: 'completed',
+            phase: 'backupCompleted',
+            contentBytes: 8,
+            deletedCount: 0,
+          },
+        };
+      }
+      if (method === 'sync.webdav.backup.receipt.query') {
+        return {
+          data: {
+            transactionId: txId,
+            receiptState: 'retentionCompleted',
+            uploadQualified: true,
+            retentionCompleted: true,
+            retentionSkipped: false,
+            undispatched: false,
+            durable: true,
+          },
+        };
+      }
+      return { data: {} };
+    },
+  };
+
+  let releaseBarrier!: () => void;
+  let barrierStarted = false;
+  ReaderThemeHost.setRecoveryBarrier(() => {
+    barrierStarted = true;
+    return new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+  });
+  try {
+    const pendingBackup = new SyncGateway(owner as never).triggerBackup();
+    for (let i = 0; i < 10 && !barrierStarted; i += 1) {
+      await new Promise<void>((r) => setImmediate(r));
+    }
+    assert.equal(barrierStarted, true);
+    assert.deepEqual(rpcMethods, []);
+
+    releaseBarrier();
+    const okOutcome = await pendingBackup;
+    assert.equal(okOutcome.ok, true, okOutcome.error);
+    assert.ok(rpcMethods.includes('sync.webdav.transaction.start'));
+
+    rpcMethods.length = 0;
+    ReaderThemeHost.setRecoveryBarrier(async () => {
+      throw new Error('THEME_BARRIER_ABORTED');
+    });
+    const rejectedOutcome = await new SyncGateway(owner as never).triggerBackup();
+    assert.equal(rejectedOutcome.ok, false);
+    assert.ok(typeof rejectedOutcome.error === 'string' && rejectedOutcome.error.length > 0);
+    assert.equal(rpcMethods.includes('sync.webdav.transaction.start'), false);
+    assert.deepEqual(rpcMethods, ['sync.webdav.transaction.abort']);
+  } finally {
+    ReaderThemeHost.detach();
+  }
 });

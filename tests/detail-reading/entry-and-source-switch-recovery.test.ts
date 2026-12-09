@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   READING_COMMON_SPECIFIERS,
@@ -42,7 +44,7 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
       return '/files/reader-import/books/migr.source';
     },
     getUIAbilityContext() {
-      return { filesDir: '/tmp/entry-host-test' };
+      return { filesDir: join(tmpdir(), 'entry-host-test') };
     },
     readingEntryPreparations() {
       return {

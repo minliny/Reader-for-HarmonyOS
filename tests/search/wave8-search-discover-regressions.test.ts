@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 (globalThis as Record<string, unknown>).__wave8Discover = {
@@ -12,17 +9,8 @@ import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
   explore: async () => [],
 };
 
-const etsHooks = registerHooks({
-  load(url, context, nextLoad) {
-    if (url.endsWith('.ets')) {
-      const source = readFileSync(fileURLToPath(url), 'utf8');
-      return { format: 'module', source: stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: url }), shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
-});
-
 const hooks = registerStrictHarmonyHooks({
+  loadEts: true,
   specifiers: {
     '@kit.PerformanceAnalysisKit': 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };',
   },
@@ -55,7 +43,6 @@ const { SearchHost } = await import('../../entry/src/main/ets/features/search/ap
 const { DiscoverOrchestrator } = await import('../../entry/src/main/ets/features/discover/application/DiscoverOrchestrator.ets');
 const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
 hooks.deregister();
-etsHooks.deregister();
 
 async function settleTurns(predicate: () => boolean): Promise<void> {
   for (let i = 0; i < 300 && !predicate(); i += 1) {

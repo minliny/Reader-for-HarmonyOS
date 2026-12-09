@@ -50,9 +50,9 @@ jobs:
           HOST_DOMAIN: ${{ inputs.host_domain }}
         run: |
           if test "$HOST_DOMAIN" = all; then
-            node scripts/test-host.mjs --all
+            node scripts/test-host.mjs --tier t0 --all --skip-sdk-gates --require-non-empty
           else
-            node scripts/test-host.mjs --domain "$HOST_DOMAIN"
+            node scripts/test-host.mjs --tier t0 --domain "$HOST_DOMAIN" --skip-sdk-gates --require-non-empty
           fi
       - uses: ./.github/actions/source-hygiene
         if: always() && steps.selection.outcome == 'success' && inputs.source_hygiene

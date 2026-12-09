@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 import {
@@ -165,7 +167,7 @@ test('syncFailureMessage maps WebDAV config backup failures to WEBDAV_INVALID_BA
 test('WebDavConfiguration quarantines corrupt restore/backup journals while keeping valid pending journals', async () => {
   const store = WebDavConfiguration.instance;
   const viewModeStore = BookshelfViewModePreferences.instance;
-  const filesDir = '/tmp/webdav-journal-test';
+  const filesDir = join(tmpdir(), 'webdav-journal-test');
   const context = { filesDir } as never;
   store.attachContext(context);
   viewModeStore.attachContext(context);
@@ -199,7 +201,7 @@ test('WebDavConfiguration quarantines corrupt restore/backup journals while keep
     operationId: 'restore-op-1',
     checksum: 'a'.repeat(64),
   });
-  const anchorPath = '/tmp/webdav-journal-test/reader-webdav-restore-anchor-v1.json';
+  const anchorPath = join(filesDir, 'reader-webdav-restore-anchor-v1.json');
   prefData(filesDir).set('webdavRestoreJournal', validRestore);
   assert.deepEqual(await store.loadRestoreJournal(), { operationId: 'restore-op-1', checksum: 'a'.repeat(64) });
   assert.equal(fsFiles.has(anchorPath), false);
@@ -248,12 +250,12 @@ test('WebDavConfiguration quarantines corrupt config intent files while preservi
 
   // 1. Corrupt config intent file -> quarantined on clear()/readConfigIntent while surfacing WebDavJournalCorruptError, then unblocks.
   resetStrictHarmonyPreferences();
-  const corruptDir = '/tmp/webdav-intent-corrupt';
+  const corruptDir = join(tmpdir(), 'webdav-intent-corrupt');
   prefData(corruptDir).set('bookshelfViewMode', 'cover');
   prefData(corruptDir).set('bookshelfConfigVersion', 1);
   fsFiles.clear();
   renamedPaths.length = 0;
-  const corruptPath = `${corruptDir}/reader-webdav-config-intent-v1.json`;
+  const corruptPath = join(corruptDir, 'reader-webdav-config-intent-v1.json');
   store.attachContext({ filesDir: corruptDir } as never);
   fsFiles.set(corruptPath, '{corrupt-intent');
   await assert.rejects(() => store.clear(), (err: unknown) => err instanceof WebDavJournalCorruptError);
@@ -264,8 +266,8 @@ test('WebDavConfiguration quarantines corrupt config intent files while preservi
   await store.clear();
 
   // 2. Valid pending prepared config intent -> preserved (not quarantined) and clear() still rejects.
-  const validDir = '/tmp/webdav-intent-valid';
-  const validPath = `${validDir}/reader-webdav-config-intent-v1.json`;
+  const validDir = join(tmpdir(), 'webdav-intent-valid');
+  const validPath = join(validDir, 'reader-webdav-config-intent-v1.json');
   const validIntent = JSON.stringify({
     version: 1,
     operationId: '00000000-0000-4000-8000-000000000001',
@@ -282,7 +284,7 @@ test('a restarted WebDAV save requires the original configuration and resumes ve
   resetStrictHarmonyPreferences();
   fsFiles.clear();
   secrets.clear();
-  const filesDir = '/tmp/webdav-chunk-restart';
+  const filesDir = join(tmpdir(), 'webdav-chunk-restart');
   const initial = new WebDavConfiguration();
   initial.attachContext({ filesDir } as never);
   const id = 'aaaabbbb-0000-4000-8000-000000000001';
@@ -315,7 +317,7 @@ test('a committed WebDAV head with a lost acknowledgement is qualified on restar
   resetStrictHarmonyPreferences();
   fsFiles.clear();
   secrets.clear();
-  const filesDir = '/tmp/webdav-head-ack';
+  const filesDir = join(tmpdir(), 'webdav-head-ack');
   const current = new WebDavConfiguration();
   current.attachContext({ filesDir } as never);
   const firstId = 'aaaabbbb-0000-4000-8000-000000000002';
@@ -323,7 +325,7 @@ test('a committed WebDAV head with a lost acknowledgement is qualified on restar
   const first = { url: 'https://backup.invalid', user: '', password: '', backupPassword: 'first', directory: '/backup' };
   const next = { url: first.url, user: '', password: '', backupPassword: 'next', directory: first.directory };
   await current.save(first, undefined, undefined, firstId);
-  lostSnapshotAcknowledgement = `${filesDir}/reader-webdav-config-head-v1.json`;
+  lostSnapshotAcknowledgement = join(filesDir, 'reader-webdav-config-head-v1.json');
   await assert.rejects(() => current.save(next, undefined, undefined, nextId), /lost snapshot acknowledgement/);
   assert.deepEqual([...secrets.keys()], [
     `reader.webdav.config-save.${firstId}`, `reader.webdav.config-save.${nextId}`,
@@ -343,7 +345,7 @@ test('an interrupted previous-credential removal retains its chunk manifest unti
   resetStrictHarmonyPreferences();
   fsFiles.clear();
   secrets.clear();
-  const filesDir = '/tmp/webdav-retirement-restart';
+  const filesDir = join(tmpdir(), 'webdav-retirement-restart');
   const initial = new WebDavConfiguration();
   initial.attachContext({ filesDir } as never);
   const firstId = 'aaaabbbb-0000-4000-8000-000000000004';
@@ -402,7 +404,7 @@ test('copySyncSnapshot preserves every SyncSnapshot field including allowInsecur
 
 test('save/clear backup and restore journals quarantine corrupt JSON and surface blocked error on first read', async () => {
   const store = WebDavConfiguration.instance;
-  const filesDir = '/tmp/webdav-corrupt-write-clear';
+  const filesDir = join(tmpdir(), 'webdav-corrupt-write-clear');
   store.attachContext({ filesDir } as never);
   resetStrictHarmonyPreferences();
 
@@ -452,13 +454,13 @@ test('WebDavConfiguration.abandonConfigIntent clears uncommitted intents and cle
   resetStrictHarmonyPreferences();
   fsFiles.clear();
   secrets.clear();
-  const filesDir = '/tmp/webdav-abandon-clear';
+  const filesDir = join(tmpdir(), 'webdav-abandon-clear');
   const store = new WebDavConfiguration();
   store.attachContext({ filesDir } as never);
 
   // 1. Uncommitted config intent can be abandoned and clears staged record + intent file.
   const id = 'aaaabbbb-0000-4000-8000-000000000010';
-  const intentPath = `${filesDir}/reader-webdav-config-intent-v1.json`;
+  const intentPath = join(filesDir, 'reader-webdav-config-intent-v1.json');
   const config = { url: 'https://backup.invalid', user: 'u', password: 'p', backupPassword: 'bp', directory: '/backup' };
   fsFiles.set(intentPath, JSON.stringify({
     version: 1, operationId: id, payloadHash: 'a'.repeat(64), phase: 'prepared',
@@ -501,7 +503,7 @@ test('N07d WebDavConfiguration preserves .corrupt evidence, catches empty-string
   resetStrictHarmonyPreferences();
   fsFiles.clear();
   secrets.clear();
-  const filesDir = '/tmp/webdav-n07d-test';
+  const filesDir = join(tmpdir(), 'webdav-n07d-test');
   const store = new WebDavConfiguration();
   store.attachContext({ filesDir } as never);
 
@@ -522,7 +524,7 @@ test('N07d WebDavConfiguration preserves .corrupt evidence, catches empty-string
   assert.ok(backupCorrupt.quarantinedAt > 0);
 
   // 2. Truncated 0-byte CONFIG_INTENT_FILE is quarantined instead of masquerading as cleanly retired.
-  const intentPath = `${filesDir}/reader-webdav-config-intent-v1.json`;
+  const intentPath = join(filesDir, 'reader-webdav-config-intent-v1.json');
   fsFiles.set(intentPath, '');
   await assert.rejects(() => store.loadConfigIntent(), (err: unknown) => err instanceof WebDavJournalCorruptError);
   assert.equal(fsFiles.has(intentPath), false);

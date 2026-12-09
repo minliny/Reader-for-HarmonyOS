@@ -113,3 +113,20 @@ test('fixed host ledger does not follow READER_LOCK_DIR and scope removes only i
   emitter.emit('SIGTERM'); assert.equal(scope.signal.aborted, true); assert.equal(scope.reason, 'SIGTERM');
   scope.dispose(); assert.equal(emitter.listenerCount('SIGTERM'), 0);
 });
+test('isNativeExecutableMagic accepts ELF, PE, Mach-O, and Fat Mach-O binaries while rejecting scripts', async () => {
+  const { isNativeExecutableMagic } = await import('./hap-diagnostic-transport.mjs');
+  for (const bytes of [
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02]),
+    Buffer.from('MZ\x90\x00'),
+    Buffer.from([0xfe, 0xed, 0xfa, 0xce]),
+    Buffer.from([0xce, 0xfa, 0xed, 0xfe]),
+    Buffer.from([0xfe, 0xed, 0xfa, 0xcf]),
+    Buffer.from([0xcf, 0xfa, 0xed, 0xfe]),
+    Buffer.from([0xca, 0xfe, 0xba, 0xbe]),
+    Buffer.from([0xbe, 0xba, 0xfe, 0xca]),
+  ]) {
+    assert.equal(isNativeExecutableMagic(bytes), true);
+  }
+  assert.equal(isNativeExecutableMagic(Buffer.from('#!/bin/sh\necho hi\n')), false);
+  assert.equal(isNativeExecutableMagic(Buffer.from([0x7f, 0x45])), false);
+});

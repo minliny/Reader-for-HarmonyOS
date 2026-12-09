@@ -150,7 +150,7 @@ function preferences() {
       storeOverride: (_ctx: unknown, name: string) => platform.store(name),
     },
   });
-  const gateway = new SettingsGateway({ filesDir: '/tmp/settings-contract' } as never);
+  const gateway = new SettingsGateway({ filesDir: path.join(os.tmpdir(), 'settings-contract') } as never);
   return { gateway, saved, name: () => seenFile, interrupt: (value: boolean) => { fail = value; } };
 }
 
@@ -201,7 +201,7 @@ test('SettingsGateway removes crashLog and isolates state per instance', async (
   const defaults = createDefaultSettingsSnapshot();
   assert.equal('crashLog' in defaults, false);
   const first = preferences();
-  const second = new SettingsGateway({ filesDir: '/tmp/settings-isolated-2' } as never);
+  const second = new SettingsGateway({ filesDir: path.join(os.tmpdir(), 'settings-isolated-2') } as never);
   await first.gateway.set('developerMode', true, () => true, new ReaderWriteEvidence());
   assert.equal(first.gateway.current()?.developerMode, true);
   assert.equal(second.current(), undefined);

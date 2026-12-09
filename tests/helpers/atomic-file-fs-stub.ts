@@ -155,7 +155,9 @@ export const STRICT_HARMONY_FS_STUB = `
       failWrite() {
         try {
           if (fsSync.existsSync(this.tempPath)) fsSync.unlinkSync(this.tempPath);
-        } catch (_) {}
+        } catch (err) {
+          if (err?.code !== 'ENOENT') throw err;
+        }
       }
     },
     async access(target) {

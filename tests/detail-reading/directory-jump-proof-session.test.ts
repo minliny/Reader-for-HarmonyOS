@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { ReaderDirectoryJumpProof } from '../../entry/src/main/ets/features/reading/application/ReaderDirectoryJumpProof.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import type { LocalReadingAnchor, LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
@@ -12,16 +9,8 @@ import {
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-const etsLoader = registerHooks({
-  load(url, context, nextLoad) {
-    if (url.endsWith('.ets')) {
-      const code = stripTypeScriptTypes(readFileSync(fileURLToPath(url), 'utf8'), { mode: 'strip' });
-      return { format: 'module', shortCircuit: true, source: code };
-    }
-    return nextLoad(url, context);
-  },
-});
 const hooks = registerStrictHarmonyHooks({
+  loadEts: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '../../../app/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator { static metrics() { return { width: 400, height: 800 }; } }',
@@ -45,7 +34,6 @@ const { ReaderPaginationController } =
 const { ReaderChapterSessionController } =
   await import('../../entry/src/main/ets/features/reading/ui/ReaderChapterSessionController.ets');
 hooks.deregister();
-etsLoader.deregister();
 
 test('ReaderPaginationController passes stripped directoryJumpProof to first-page persistence and acknowledges on commit', async () => {
   const proof = {

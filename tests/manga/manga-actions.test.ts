@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { registerRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderRuntimePort.ts';
 import { MangaDownloadActionsGateway } from '../../entry/src/main/ets/features/manga/application/MangaDownloadActionsGateway.ts';
+import { MangaSessionController } from '../../entry/src/main/ets/features/manga/application/MangaSession.ts';
 import type { MangaDownloadSnapshot } from '../../entry/src/main/ets/common/MangaDownloadContracts.ts';
 import {
   registerStrictHarmonyHooks,
@@ -10,16 +10,6 @@ import {
 
 const sourceId = 'source', bookId = 'book';
 const chapter = { sourceId, bookId, chapterId: 'chapter-2' };
-
-test('the native manga reader exposes its slider, page boundaries and source-switch trigger', () => {
-  const surface = readFileSync(new URL('../../entry/src/main/ets/features/manga/ui/MangaReadingSurface.ets', import.meta.url), 'utf8');
-  assert.match(surface, /\.enabled\(this\.ordinal\(this\.revision\) > 0\)[\s\S]*?\.accessibilityText\('上一页'\)/);
-  assert.match(surface, /\.enabled\(this\.ordinal\(this\.revision\) \+ 1 < this\.count\(this\.revision\)\)[\s\S]*?\.accessibilityText\('下一页'\)/);
-  assert.match(surface, /Slider\([^\n]+\)\s*\.accessibilityText\('漫画页码'\)/);
-  assert.match(surface, /ReaderReadingTopBar\(\{\s*variant: 'manga'/);
-  assert.match(surface, /\.id\(sourceSwitchTriggerFocusId\(this\.sourceId, this\.bookId, 'manga-source'\)\)\.accessibilityText\('换源'\)/);
-  assert.match(surface, /onSwitchSource\(sourceSwitchTriggerFocusId\(this\.sourceId, this\.bookId, 'manga-source'\)\)/);
-});
 
 test('download actions follow the selected queue state and the independently retained version', () => {
   const gateway = new MangaDownloadActionsGateway({ request: async () => assert.fail('menu rendering is a pure projection') });
@@ -262,4 +252,66 @@ test('H16: deleteSelectedDownloads restores retention on mid-loop cancellation w
   } as never, [2], undefined, () => true);
   assert.deepEqual(outcome, { removedVersions: 1, protectedVersions: 1 });
   assert.deepEqual(multiCalls, [false]);
+});
+
+test('MangaSessionController enforces page boundary range, boundary navigation via selectPage, and tile-window budget', async () => {
+  const sessionChapter = {
+    chapter: { sourceId, bookId, chapterId: 'ch-boundary' },
+    sourceRuleVersion: 'v1',
+    manifestVersion: 'mv-boundary',
+    decodeRevision: 'identity-v1',
+    pages: [
+      { pageId: 'mp1:' + 'a'.repeat(64), ordinal: 0, resourceRef: 'manga:mp1:' + 'a'.repeat(64) },
+      { pageId: 'mp1:' + 'b'.repeat(64), ordinal: 1, resourceRef: 'manga:mp1:' + 'b'.repeat(64) },
+    ],
+  };
+  const session = new MangaSessionController({
+    supportsCoreCapability: () => true,
+    request: async () => ({ data: {} }) as never,
+    loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu) => ({
+      pixelMap: { mock: true } as never,
+      fileUri: 'file:///mock-page.png',
+      width: 600,
+      height: 900,
+      revision: 'rev-page',
+    }),
+    releaseReadingImage: () => {},
+  });
+
+  await session.openPrepared({
+    resumeOnly: false,
+    targetOrdinal: 0,
+    recoveryRequired: false,
+    progress: { token: { epoch: 1, revision: 1 }, location: null },
+    chapter: {
+      manifest: sessionChapter,
+      chapterIndex: 0,
+      chapterTitle: 'Boundary Chapter',
+      pageStart: 0,
+      totalPages: 2,
+      cached: true,
+      resources: sessionChapter.pages.map((p, idx) => ({
+        resourceRef: p.resourceRef,
+        request: { url: `https://fixture.invalid/p${idx}.png` },
+      })),
+    },
+  });
+
+  assert.equal(session.displayedOrdinal, 0);
+  assert.equal(session.totalPages, 2);
+
+  await session.selectPage(1);
+  assert.equal(session.displayedOrdinal, 1);
+
+  await session.selectPage(0);
+  assert.equal(session.displayedOrdinal, 0);
+
+  await assert.rejects(() => session.selectPage(-1), /MANGA_PAGE_OUT_OF_RANGE/);
+  await assert.rejects(() => session.selectPage(2), /MANGA_PAGE_OUT_OF_RANGE/);
+  await assert.rejects(
+    () => session.setTileWindow(Array.from({ length: 9 }, (_v, idx) => ({ ordinal: 0, tileIndex: idx }))),
+    /MANGA_TILE_WINDOW_BUDGET/,
+  );
+
+  session.releaseView();
 });

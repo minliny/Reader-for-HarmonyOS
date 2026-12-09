@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 import type { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
@@ -147,7 +149,7 @@ test('H-4163-17: BookshelfManagementOrchestrator preserves partial-failure recei
 test('H-4122-5: MangaSwitchOperations throws MangaSwitchRecoveryError when quarantining a mismatched intent fails', async () => {
   quarantineState.shouldFail = true;
   const ops = new MangaSwitchOperations({
-    getUIAbilityContext: () => ({ filesDir: '/tmp/manga-intent-test' }),
+    getUIAbilityContext: () => ({ filesDir: join(tmpdir(), 'manga-intent-test') }),
     readLibraryBackupIdentity: () => ({ libraryId: 'lib-current', writerInstanceId: 'w-1' }),
   } as never);
   await assert.rejects(() => ops.inspectMangaRecovery(), (err: unknown) => {

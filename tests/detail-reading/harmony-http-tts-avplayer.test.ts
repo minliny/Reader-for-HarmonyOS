@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { STRICT_HARMONY_AVPLAYER_STUB } from '../helpers/strict-harmony-avplayer-stub.ts';
+import {
+  STRICT_HARMONY_AVPLAYER_STUB,
+  resetStrictHarmonyAvPlayers,
+} from '../helpers/strict-harmony-avplayer-stub.ts';
 import {
   STRICT_ARKTS_UTIL_STUB,
   STRICT_OHOS_UTIL_STUB,
@@ -42,6 +45,7 @@ hooks.deregister();
 
 test('HarmonyHttpTtsHost waits for AVPlayer initialized state before setting audioRendererInfo and calling prepare/play', async () => {
   events.length = 0;
+  resetStrictHarmonyAvPlayers();
   const createdPlayers: Array<{ state: string; audioRendererInfo?: unknown }> = [];
   (globalThis as Record<string, unknown>).__strictAvPlayers = createdPlayers;
   (globalThis as Record<string, unknown>).__strictAvPlayerAutoCompleteMs = 10;
@@ -84,7 +88,7 @@ test('HarmonyHttpTtsHost waits for AVPlayer initialized state before setting aud
   } finally {
     host.clearEventListener('test');
     await host.close();
+    resetStrictHarmonyAvPlayers();
     delete (globalThis as Record<string, unknown>).__strictAvPlayers;
-    delete (globalThis as Record<string, unknown>).__strictAvPlayerAutoCompleteMs;
   }
 });

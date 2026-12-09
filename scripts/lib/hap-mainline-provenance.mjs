@@ -58,6 +58,7 @@ export function assertMainlineHap(verified, current, abi) {
 export function assertInstallReceipt({ receipt, manifest, artifact, observed }) {
   if (receipt?.schemaVersion !== 1 || receipt.name !== 'reader-harmonyos-deployment-receipt' ||
       receipt.runId !== manifest.runId || receipt.install !== 'PASS' || receipt.dataPolicy !== 'preserve' ||
+      (receipt.status !== undefined && receipt.status !== 'PASS') ||
       receipt.appVersionCheck !== 'PASS' || receipt.targetKind !== observed.targetKind ||
       receipt.targetRef !== observed.targetRef || receipt.hdcServer !== observed.hdcServer ||
       receipt.vmLocation !== observed.vmLocation || receipt.artifact?.kind !== 'signed' ||

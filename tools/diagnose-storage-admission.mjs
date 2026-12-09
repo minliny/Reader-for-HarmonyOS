@@ -4,6 +4,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, parse, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isNativeExecutableMagic } from '../scripts/lib/hap-diagnostic-transport.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const bundle = 'io.reader.minliny';
@@ -125,8 +126,7 @@ export async function runDiagnosticCli(argv, injected = {}) {
     if (authStat.size > 64 * 1024 || (authStat.mode & 0o077) !== 0) throw fixedError('authorization-must-be-small-private-file');
     regular(options['--manifest']); regular(options['--hdc']); regular(options['--vm-log']);
     const hdcBytes = readFileSync(options['--hdc']);
-    if (!(hdcBytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])) ||
-        hdcBytes.subarray(0, 2).equals(Buffer.from('MZ')))) throw fixedError('native-hdc-binary-required');
+    if (!isNativeExecutableMagic(hdcBytes)) throw fixedError('native-hdc-binary-required');
     const manifestBytes = readFileSync(options['--manifest']), manifest = JSON.parse(manifestBytes);
     const artifact = manifest.artifacts?.find(row => row.kind === 'signed');
     if (manifest.schemaVersion !== 2 || !artifact?.signature?.verified || !artifact.embeddedCoreNapi?.storageCompatibility ||

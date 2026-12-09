@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { test } from 'node:test';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 test('a late system lock query cannot unlock a newer screen-off event or publish after retirement', async () => {
   const inputs: Array<(locked: boolean) => void> = [];
@@ -27,11 +27,7 @@ test('a late system lock query cannot unlock a newer screen-off event or publish
     ['@kit.BasicServicesKit', 'export const commonEventManager = globalThis.readerSessionSystemTest.events'],
     ['@kit.InputKit', 'export const inputConsumer = {}; export const KeyCode = {}'],
   ]);
-  const hook = registerHooks({ resolve(name, context, next) {
-    const adapter = adapters.get(name);
-    return adapter === undefined ? next(name, context) :
-      { url: 'data:text/javascript,' + encodeURIComponent(adapter), shortCircuit: true };
-  } });
+  const hook = registerStrictHarmonyHooks({ specifiers: adapters });
   try {
     const { ReaderReadingSystemEventHost } = await import('../../entry/src/main/ets/app/ReaderReadingSystemEventHost.ts');
     const host = new ReaderReadingSystemEventHost();

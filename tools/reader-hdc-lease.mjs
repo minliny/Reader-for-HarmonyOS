@@ -168,7 +168,13 @@ async function acquireLease({ root, target, targetRefValue, lockRefValue, waitMs
       appendEvent(root, { type: 'acquire', at: now(), ...owner });
       return { lockDir };
     } catch (error) {
-      try { rmSync(staging, { recursive: true, force: true }); } catch {}
+      try {
+        rmSync(staging, { recursive: true, force: true });
+      } catch (cleanupError) {
+        if (cleanupError?.code !== 'ENOENT') {
+          console.error(`reader-hdc-lease: staging cleanup failed for ${staging}: ${cleanupError?.message ?? cleanupError}`);
+        }
+      }
       if (!['EEXIST', 'ENOTEMPTY'].includes(error?.code)) throw error;
       const previous = readOwner(lockDir);
       if (previous === null) {

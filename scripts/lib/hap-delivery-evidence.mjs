@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, mkdirSync, copyFileSync, lstatSync, rename
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest, gateInputs, validateGateReceipt } from '../../../Reader-Core/scripts/lib/gate-receipt.mjs';
-import { CORE_GATE_STAGES } from '../../../Reader-Core/scripts/lib/core-gate-stages.mjs';
+import * as coreGateStages from '../../../Reader-Core/scripts/lib/core-gate-stages.mjs';
 
 const configPath = fileURLToPath(new URL('./hap-required-resources.json', import.meta.url));
 
@@ -59,7 +59,7 @@ export function verifyRequiredHapResources(records, names, readEntry, { forbidde
 }
 export function currentCoreGate(file, coreRoot) {
   if (!file) throw new Error('acceptance requires --core-gate-receipt from the complete current Core gate; use scripts/check-development.mjs --hap');
-  return validateGateReceipt(file, { kind: 'core-development', expectedStages: CORE_GATE_STAGES, snapshot: gateInputs(coreRoot) });
+  return validateGateReceipt(file, { kind: 'core-development', expectedStages: coreGateStages.CORE_GATE_STAGES, snapshot: gateInputs(coreRoot) });
 }
 export function publishCoreGate(file, directory, coreRoot) {
   const report = currentCoreGate(file, coreRoot), destination = join(directory, 'core-gate');
@@ -76,7 +76,12 @@ export function verifyPublishedCoreGate(directory, record) {
   if (record?.status !== 'PASS' || record.path !== 'core-gate/receipt.json') throw new Error('Acceptance Core gate evidence is missing');
   const file = join(directory, record.path);
   if (digest(readFileSync(file)) !== record.sha256) throw new Error('Core gate receipt identity mismatch');
-  const report = validateGateReceipt(file, { kind: 'core-development', expectedStages: CORE_GATE_STAGES, requireCurrent: false });
+  const report = validateGateReceipt(file, {
+    kind: 'core-development',
+    expectedStages: coreGateStages.CORE_GATE_STAGES,
+    allowedHistoricalStageSets: coreGateStages.HISTORICAL_CORE_GATE_STAGE_SETS ?? [],
+    requireCurrent: false,
+  });
   if (report.inputFingerprint !== record.inputFingerprint || report.runId !== record.runId) throw new Error('Core gate binding mismatch');
   return report;
 }

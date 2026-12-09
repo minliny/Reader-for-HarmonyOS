@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const rulesCalls: string[] = [];
 const sourceCalls: string[] = [];
@@ -111,20 +109,9 @@ let persistedRuleSnapshot: typeof currentSnapshot | undefined;
   phase1Request: () => phase1Request,
 };
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const adapter = shim.get(specifier);
-    return adapter === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(adapter)}`, shortCircuit: true };
-  },
-  load(url, context, nextLoad) {
-    if (url.endsWith('.ets')) {
-      const source = readFileSync(fileURLToPath(url), 'utf8');
-      const stripped = stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: url });
-      return { format: 'module', source: stripped, shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
+const hooks = registerStrictHarmonyHooks({
+  specifiers: shim,
+  loadEts: true,
 });
 
 const { SourceOrchestrator } =

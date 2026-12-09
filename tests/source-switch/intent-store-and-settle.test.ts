@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rename, rm, open as openFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const shim = new Map([
   ['@ohos.file.fs', `import { readFile } from 'node:fs/promises';
@@ -38,13 +38,7 @@ const shim = new Map([
   ['../../../common/reading/RemoteContentAdmission', 'export function remoteReadingFailureKindOf() { return "unknown"; }'],
 ]);
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const adapter = shim.get(specifier);
-    return adapter === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(adapter)}`, shortCircuit: true };
-  },
-});
+const hooks = registerStrictHarmonyHooks({ specifiers: shim });
 
 const { SourceSwitchIntentStore, SourceSwitchIntentRecoveryError } =
   await import('../../entry/src/main/ets/features/source/application/SourceSwitchIntentStore.ts');

@@ -413,7 +413,7 @@ async function probe(options) {
 }
 
 function selfTest() {
-  const out = '/tmp/reader-vm-probe-self-test';
+  const out = resolve(tmpdir(), 'reader-vm-probe-self-test');
   const target = '127.0.0.1:5555';
   const args = ['--target', target, '--hdc', '/tool/hdc', '--server', remoteVmServer, '--output-dir', out];
   assert.deepEqual(optionsFrom(args), { target, hdc: '/tool/hdc', server: remoteVmServer, outputDir: out });

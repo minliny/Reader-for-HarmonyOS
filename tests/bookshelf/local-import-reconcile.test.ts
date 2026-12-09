@@ -116,13 +116,13 @@ function createMockImportRuntime(options: {
         fileName: item.fileName,
         input: {
           bookId: item.bookId,
-          stagedPath: `/tmp/staged/${item.fileName}`,
+          stagedPath: join(tmpdir(), 'staged', item.fileName),
           fileName: item.fileName,
         },
       }));
     },
     async commitLocalBookInput(input: { fileName: string }) {
-      return { path: `/tmp/committed/${input.fileName}` };
+      return { path: join(tmpdir(), 'committed', input.fileName) };
     },
     async discardLocalBookInput() {},
     async rollbackLocalBookAsset() {},

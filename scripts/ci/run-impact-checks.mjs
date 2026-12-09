@@ -1,12 +1,19 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { checkArchitectureRatchet, DEFAULT_BASELINE_RELATIVE } from '../check-architecture-ratchet.mjs';
 import { journeys } from '../lib/vm-journey-cases.mjs';
-import { affectedHostDomains, committedHostChanges, isHostDocument, suggestedVmJourneys } from '../test-host.mjs';
+import {
+  CORE_CLI_HOST_TESTS,
+  affectedHostDomains,
+  committedHostChanges,
+  isHostDocument,
+  suggestedVmJourneys,
+} from '../test-host.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const nodePaths = ['scripts', 'tests', 'tools'].flatMap(directory =>
@@ -18,7 +25,7 @@ const layoutSourceRegex = /\\+\.(?:width|height|size|padding|margin|position|tra
 const etsStaticSourceRead = /(?:readFileSync|ets[S]ource)\s*\([^)\n]*\.ets\b/;
 
 function checkAddedNodeLines(base, head) {
-  const patch = execFileSync('git', ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
+  const patch = execFileSync('git', ['-c', 'core.quotePath=false', 'diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames',
     '--unified=0', base, head, '--', ...nodePaths], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   let file = '';
   let inHunk = false;
@@ -40,13 +47,15 @@ function checkAddedNodeLines(base, head) {
 function main() {
   const { values } = parseArgs({ options: {
     base: { type: 'string' }, head: { type: 'string', default: 'HEAD' },
+    tier: { type: 'string', default: 'all' },
     'skip-sdk-gates': { type: 'boolean', default: false },
     'summary-file': { type: 'string' }, 'output-file': { type: 'string' }, help: { type: 'boolean' },
   } });
   if (values.help) {
-    console.log('Usage: node scripts/ci/run-impact-checks.mjs --base <treeish> [--head <checked-out commit>] [--skip-sdk-gates] [--summary-file <path>] [--output-file <path>]');
+    console.log('Usage: node scripts/ci/run-impact-checks.mjs --base <treeish> [--head <checked-out commit>] [--tier <all|t0>] [--skip-sdk-gates] [--summary-file <path>] [--output-file <path>]');
     return;
   }
+  if (!['all', 't0'].includes(values.tier)) throw new Error(`Invalid --tier ${values.tier}; expected all or t0`);
   if (!values.base) throw new Error('Provide --base');
   const { base, head, paths } = committedHostChanges(values.base, values.head);
   const nonDocument = paths.filter(path => !isHostDocument(path));
@@ -61,6 +70,7 @@ function main() {
     suggested.map(journey => `--journey ${journey}`).join(' ');
   let executed = 0;
   let failure = '';
+  let skippedSdkLibFiles = [];
   try {
     checkAddedNodeLines(base, head);
     if (nonDocument.length > 0) {
@@ -97,19 +107,74 @@ function main() {
     if (designContractChanged) {
       console.log('NOTICE: Design contract / R12 budget modified — confirm approved design spec before merging.');
     }
+    let executedFilesCount = 0;
     if (selected.length > 0) {
-      const outcome = spawnSync(process.execPath, ['scripts/test-host.mjs', '--changed-from', base, '--committed'],
-        { cwd: root, stdio: 'inherit' });
-      if (outcome.pid) executed = selected.length;
-      if (outcome.error) throw outcome.error;
-      if (outcome.status !== 0) throw new Error(outcome.signal ? `received ${outcome.signal}` : `exit ${outcome.status}`);
+      const reportDir = mkdtempSync(join(tmpdir(), 'reader-impact-report-'));
+      const reportPath = join(reportDir, 'host-report.json');
+      try {
+        const outcome = spawnSync(
+          process.execPath,
+          ['scripts/test-host.mjs', '--changed-from', base, '--committed', '--tier', values.tier,
+            '--no-scripts-lib', ...(values['skip-sdk-gates'] ? ['--skip-sdk-gates'] : []),
+            '--require-non-empty', '--report-json', reportPath],
+          { cwd: root, stdio: 'inherit' },
+        );
+        if (outcome.error) throw outcome.error;
+        let report;
+        try {
+          report = JSON.parse(readFileSync(reportPath, 'utf8'));
+        } catch {
+          report = undefined;
+        }
+        const executedDomains = new Set((report?.executedFiles ?? []).map(file => /^tests\/([^/]+)\//.exec(file)?.[1]).filter(Boolean));
+        executed = executedDomains.size;
+        executedFilesCount = (report?.executedFiles ?? []).length;
+        if (outcome.status !== 0) throw new Error(outcome.signal ? `received ${outcome.signal}` : `exit ${outcome.status}`);
+        if (executedFilesCount === 0 || executed < selected.length) {
+          throw new Error(`selected Host domains ${selected.join(', ')} executed ${executed}/${selected.length} domains (${executedFilesCount} files)`);
+        }
+      } finally {
+        rmSync(reportDir, { recursive: true, force: true });
+      }
+    }
+    if (nonDocument.length > 0) {
+      const libReportDir = mkdtempSync(join(tmpdir(), 'reader-impact-lib-report-'));
+      const libReportPath = join(libReportDir, 'scripts-lib-report.json');
+      try {
+        const libOutcome = spawnSync(
+          process.execPath,
+          ['scripts/test-host.mjs', '--scripts-lib', '--tier', values.tier,
+            ...(values['skip-sdk-gates'] ? ['--skip-sdk-gates'] : []),
+            '--require-non-empty', '--report-json', libReportPath],
+          { cwd: root, stdio: 'inherit' },
+        );
+        if (libOutcome.error) throw libOutcome.error;
+        if (libOutcome.status !== 0) {
+          throw new Error(libOutcome.signal ? `scripts-lib received ${libOutcome.signal}` : `scripts-lib exit ${libOutcome.status}`);
+        }
+        const libReport = JSON.parse(readFileSync(libReportPath, 'utf8'));
+        skippedSdkLibFiles = libReport.skippedSdkScriptsLibFiles ?? [];
+        if (!Array.isArray(libReport.executedScriptsLibFiles) || libReport.executedScriptsLibFiles.length === 0) {
+          throw new Error('scripts-lib executed 0 files under --require-non-empty');
+        }
+      } finally {
+        rmSync(libReportDir, { recursive: true, force: true });
+      }
     }
   } catch (error) { failure = error.message; }
 
   const status = failure ? 'FAIL' : executed ? 'PASS' : 'NOT_RUN';
+  const coreCliBoundary = values.tier === 't0'
+    ? `NOT_RUN (tier=t0; ${CORE_CLI_HOST_TESTS.size} files require cross-repo reader-cli)`
+    : 'INCLUDED';
+  const sdkBoundary = values['skip-sdk-gates']
+    ? `NOT_RUN (--skip-sdk-gates; skipped check-message-entrypoints${skippedSdkLibFiles.length ? ` + ${skippedSdkLibFiles.join(', ')}` : ' + SDK scripts/lib'})`
+    : 'INCLUDED';
   const report = `${status} — Host incremental checks${failure ? ` (${failure})` : ''}\n\n` +
     `Non-document paths: ${nonDocument.length}\nHost domains selected: ${selected.length}, executed: ${executed}` +
     (selected.length > 0 ? `\nSelected: ${selected.join(', ')}` : '') +
+    `\nCore-CLI T1 tests: ${coreCliBoundary}` +
+    `\nSDK-dependent checks: ${sdkBoundary}` +
     `\nDesign contract modified: ${designContractChanged}` +
     `\nSuggested VM journeys: ${suggested.join(', ') || 'none'}` +
     (journeyArgs ? `\nVM journey arguments: ${journeyArgs}` : '');

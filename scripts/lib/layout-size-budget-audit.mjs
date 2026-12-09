@@ -605,11 +605,14 @@ export function renderLayoutAuditMarkdown(results) {
 
 export function renderLayoutAuditHtml(results) {
   const alerts = results.flatMap(r => r.violations.map(v => ({ source: r.source, screen: r.screen, ...v })));
+  const unsupportedResults = results.filter(r => r.status === 'UNSUPPORTED');
   const alertHtml = alerts.length > 0
     ? `<section class="alerts"><h2>Alerts (${alerts.length})</h2><ul>${alerts.map(a =>
         `<li class="${a.severity.toLowerCase()}"><strong>[${escapeHtml(a.severity)}] ${escapeHtml(a.source)} (${escapeHtml(a.screen)})</strong> · ${escapeHtml(a.label)}: expected <code>${escapeHtml(a.expected)}</code>, actual <code>${escapeHtml(a.actual)}</code></li>`,
       ).join('')}</ul></section>`
-    : '<section class="alerts pass"><h2>No Violations</h2><p>All audited dumps satisfy design size budgets.</p></section>';
+    : (results.length === 0 || unsupportedResults.length > 0)
+      ? `<section class="alerts warn"><h2>Audit Incomplete / UNSUPPORTED (${results.length === 0 ? '0 dumps' : `${unsupportedResults.length} UNSUPPORTED`})</h2><p>${results.length === 0 ? 'No layout dumps were audited.' : `${unsupportedResults.length} dump(s) reported UNSUPPORTED and could not verify size budgets.`}</p></section>`
+      : '<section class="alerts pass"><h2>No Violations</h2><p>All audited dumps satisfy design size budgets.</p></section>';
 
   const sections = results.map(r => `
 <section class="card">

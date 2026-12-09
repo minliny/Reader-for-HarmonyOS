@@ -53,6 +53,24 @@ export function readinessProcDeniedError(command, raw, nonce) {
   return denied?.[1] === path ? new Error(`cat: ${path}: Permission denied`) : null;
 }
 
+export function isNativeExecutableMagic(bytes) {
+  if (bytes.length < 4) return false;
+  // Linux ELF (\x7fELF)
+  if (bytes.subarray(0, 4).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) return true;
+  // Windows PE (MZ)
+  if (bytes.subarray(0, 2).equals(Buffer.from('MZ'))) return true;
+  // macOS Mach-O 32/64 (big/little endian) and Universal/Fat binary (Java class shares CAFEBABE, but host tools are native binaries)
+  const magic = bytes.readUInt32BE(0);
+  return (
+    magic === 0xfeedface ||
+    magic === 0xcefaedfe ||
+    magic === 0xfeedfacf ||
+    magic === 0xcffaedfe ||
+    magic === 0xcafebabe ||
+    magic === 0xbebafeca
+  );
+}
+
 function readNative(path) {
   if (/\.(?:[cm]?js|cmd|bat)$/i.test(path)) throw Error('NATIVE_TOOL_REQUIRED');
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -62,7 +80,7 @@ function readNative(path) {
     const bytes = readFileSync(fd), after = fstatSync(fd, { bigint: true });
     const identity = s => [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].map(String).join(':');
     if (identity(before) !== identity(after) || BigInt(bytes.length) !== after.size) throw Error('TOOL_IDENTITY_CHANGED');
-    if (!(bytes.subarray(0, 4).equals(Buffer.from([127, 69, 76, 70])) || bytes.subarray(0, 2).equals(Buffer.from('MZ')))) throw Error('NATIVE_TOOL_REQUIRED');
+    if (!isNativeExecutableMagic(bytes)) throw Error('NATIVE_TOOL_REQUIRED');
     return { sha256: hash(bytes), identity: identity(after) };
   } finally { closeSync(fd); }
 }

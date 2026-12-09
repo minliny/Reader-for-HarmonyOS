@@ -1,4 +1,6 @@
-import { registerHooks } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 export type HookResolveFn = (
   specifier: string,
@@ -6,10 +8,19 @@ export type HookResolveFn = (
   nextResolve: (specifier: string, context?: unknown) => unknown,
 ) => { url: string; shortCircuit: true } | undefined;
 
+export type HookLoadFn = (
+  url: string,
+  context: unknown,
+  nextLoad: (url: string, context?: unknown) => unknown,
+) => { format: string; source: string; shortCircuit: true } | undefined;
+
 export interface StrictHarmonyHooksOptions {
   specifiers?: Record<string, string> | Map<string, string>;
   suffixes?: Record<string, string>;
   resolve?: HookResolveFn;
+  load?: HookLoadFn;
+  loadEts?: boolean;
+  stripEtsDecorators?: boolean;
   strictPrefixFallbacks?: boolean;
 }
 
@@ -111,7 +122,7 @@ export function registerStrictHarmonyHooks(options: StrictHarmonyHooksOptions = 
   const suffixEntries = Object.entries(options.suffixes ?? {});
   const strictPrefixFallbacks = options.strictPrefixFallbacks ?? true;
 
-  return registerHooks({
+  const hooksConfig: Parameters<typeof registerHooks>[0] = {
     resolve(specifier, context, nextResolve) {
       if (options.resolve) {
         const custom = options.resolve(specifier, context, nextResolve);
@@ -133,5 +144,33 @@ export function registerStrictHarmonyHooks(options: StrictHarmonyHooksOptions = 
 
       return nextResolve(specifier, context);
     },
-  });
+  };
+
+  if (options.load || options.loadEts) {
+    hooksConfig.load = (url, context, nextLoad) => {
+      if (options.load) {
+        const custom = options.load(url, context, nextLoad);
+        if (custom !== undefined) return custom;
+      }
+      if (options.loadEts) {
+        const parsedUrl = new URL(url);
+        if (parsedUrl.protocol === 'file:' && parsedUrl.pathname.endsWith('.ets')) {
+          parsedUrl.search = '';
+          parsedUrl.hash = '';
+          let source = readFileSync(fileURLToPath(parsedUrl), 'utf8');
+          if (options.stripEtsDecorators) {
+            source = source.replace(/@(?:Observed|Track|State|Prop|Link|Provide|Consume|Watch|StorageLink|StorageProp|Local|Param|Once|Event)\b(?:\([^)\n]*\))?[ \t]*(?:\r?\n)?/g, '');
+          }
+          return {
+            format: 'module',
+            source: stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: parsedUrl.href }),
+            shortCircuit: true,
+          };
+        }
+      }
+      return nextLoad(url, context);
+    };
+  }
+
+  return registerHooks(hooksConfig);
 }

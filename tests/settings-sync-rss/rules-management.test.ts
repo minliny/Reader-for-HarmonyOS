@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { stripTypeScriptTypes } from 'node:module';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { ReaderCoreRequestError } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
@@ -35,14 +33,7 @@ const hooks = registerStrictHarmonyHooks({
     `,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
-  load(url, context, nextLoad) {
-    if (url.endsWith('.ets')) {
-      const source = readFileSync(fileURLToPath(url), 'utf8');
-      const stripped = stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: url });
-      return { format: 'module', source: stripped, shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
+  loadEts: true,
 });
 const { RulesManagementGateway, RulesMutationOwner } = await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
 hooks.deregister();
@@ -392,12 +383,13 @@ test('R12: runSubscription preserves original failure even if persisted journey 
   const port = {
     getUIAbilityContext: () => ({ filesDir: dir }),
     supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
-    async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+    async request(method: string, params: JsonObject): Promise<ReaderCoreResultEvent> {
       if (method === 'rules.mutation.query') {
         return { type: 'result', protocolVersion: 1, requestId: 1, data: { head: null, receipt: null } } as unknown as ReaderCoreResultEvent;
       }
       if (method === 'rules.mutation.apply') {
         assert.ok(params['operationId']);
+        await chmod(dir, 0o555);
         // Intentionally omit reqOpts.onDispatch() so confirmation stays undispatched -> catch invokes writePersistedJourney(undefined).
         throw new Error('ORIGINAL_APPLY_FAILURE');
       }
@@ -407,25 +399,13 @@ test('R12: runSubscription preserves original failure even if persisted journey 
   registerRuntimeRequestPort(() => port, candidate => candidate === port);
   const owner = RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime);
   try {
-    // Wait: remove directory write permissions or swap journey path? On tmpdir chmod/mkdir works, or remove journey dir during cleanup?
-    // Even simpler: simulate prepare throwing or remove parent dir is hard before prepare; instead chmod 0o500 on `dir` AFTER prepare via `onDispatch`? No, undispatched!
-    // We can remove write permissions on `dir` right inside `request('rules.mutation.apply')` by testing the catch cleanup guard directly:
-    const { chmod } = await import('node:fs/promises');
-    const origRequest = (port as unknown as { request: (m: string, p: JsonObject, o?: BookRequestOptions) => Promise<ReaderCoreResultEvent> }).request;
-    (port as unknown as { request: (m: string, p: JsonObject, o?: BookRequestOptions) => Promise<ReaderCoreResultEvent> }).request =
-      async (m: string, p: JsonObject, o?: BookRequestOptions) => {
-        if (m === 'rules.mutation.apply') {
-          await chmod(dir, 0o555);
-        }
-        return origRequest(m, p, o);
-      };
     await assert.rejects(
       owner.runSubscription(3, [{ method: 'source.import', params: { batch: 1 } }], [], () => true, () => {}),
       /ORIGINAL_APPLY_FAILURE/,
     );
     await chmod(dir, 0o755);
   } finally {
-    await import('node:fs/promises').then(fs => fs.chmod(dir, 0o755).catch(() => {}));
+    await chmod(dir, 0o755).catch(() => {});
     await rm(dir, { recursive: true, force: true });
   }
 });

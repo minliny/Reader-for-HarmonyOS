@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const remoteFiles = new Map<string, Uint8Array>();
 const getRequests: string[] = [];
@@ -108,13 +108,7 @@ const shim = new Map([
   putRequests,
 };
 
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const adapter = shim.get(specifier);
-    return adapter === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(adapter)}`, shortCircuit: true };
-  },
-});
+const hooks = registerStrictHarmonyHooks({ specifiers: shim });
 
 const { WebDavLibraryBackup } =
   await import('../../entry/src/main/ets/features/sync/application/WebDavLibraryBackup.ts');

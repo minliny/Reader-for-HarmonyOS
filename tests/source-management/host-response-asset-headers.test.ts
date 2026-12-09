@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { registerStrictHarmonyHooks, READING_COMMON_SPECIFIERS } from '../helpers/strict-harmony-hooks.ts';
 
@@ -82,7 +84,7 @@ hooks.deregister();
 test('http.execute responseAsset branch injects updated source login headers', async () => {
   capturedForCoreCalls.length = 0;
   capturedNormalCalls.length = 0;
-  const registry = new ReaderHostRegistry({ filesDir: '/tmp/reader-host-test' } as never);
+  const registry = new ReaderHostRegistry({ filesDir: join(tmpdir(), 'reader-host-test') } as never);
   registry.setResponseAssetBridge({} as never);
   registry.rememberSourceLoginState('src-login', { Cookie: 'session=secret123', 'X-Token': 'abc' }, undefined);
 
@@ -110,7 +112,7 @@ test('http.execute responseAsset branch injects updated source login headers', a
 
 test('N11: fetchReadingImageBytes and requests omitting headers still inject source login headers', async () => {
   capturedBytesCalls.length = 0;
-  const registry = new ReaderHostRegistry({ filesDir: '/tmp/reader-host-test' } as never);
+  const registry = new ReaderHostRegistry({ filesDir: join(tmpdir(), 'reader-host-test') } as never);
   registry.rememberSourceLoginState('src-login', { Cookie: 'session=imgsecret', Authorization: 'Bearer tok' }, undefined);
 
   const bytes = await registry.fetchReadingImageBytes(

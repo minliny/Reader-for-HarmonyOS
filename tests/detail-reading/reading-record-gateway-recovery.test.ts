@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   registerStrictHarmonyHooks,
@@ -10,7 +12,7 @@ import {
   resetStrictHarmonyPreferences,
 } from '../helpers/strict-harmony-preferences-stub.ts';
 
-const TEST_FILES_DIR = '/tmp/reading-record-test';
+const TEST_FILES_DIR = join(tmpdir(), 'reading-record-test');
 const PREF_STORE_NAME = 'reader_read_record_host_v1';
 let currentOwnerRef: object | undefined;
 let flushInterceptor: ((data: Map<string, unknown>) => void) | undefined;
@@ -81,7 +83,7 @@ function createFakeCoreRuntime(options: {
   const committed: Array<{ operationId: string; sequence: number; bookName: string; elapsedMillis: number }> = [];
 
   const owner = {
-    getUIAbilityContext() { return { filesDir: '/tmp/reading-record-test' }; },
+    getUIAbilityContext() { return { filesDir: TEST_FILES_DIR }; },
     async request(method: string, params: Record<string, unknown>) {
       if (method === 'read-record.accumulate-receipt') {
         options.onReadHead?.();

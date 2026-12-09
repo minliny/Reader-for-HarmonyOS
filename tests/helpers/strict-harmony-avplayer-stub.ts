@@ -104,3 +104,12 @@ export const STRICT_HARMONY_AVPLAYER_STUB = `
     },
   };
 `;
+
+export function resetStrictHarmonyAvPlayers(): void {
+  const globals = globalThis as Record<string, unknown>;
+  const players = globals['__strictAvPlayers'];
+  if (Array.isArray(players)) {
+    players.length = 0;
+  }
+  delete globals['__strictAvPlayerAutoCompleteMs'];
+}

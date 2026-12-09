@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 import {
@@ -7,7 +9,7 @@ import {
   resetStrictHarmonyPreferences,
 } from '../helpers/strict-harmony-preferences-stub.ts';
 
-const FILES_DIR = '/tmp/webdav-cross-version';
+const FILES_DIR = join(tmpdir(), 'webdav-cross-version');
 const PREF_STORE_NAME = 'reader_webdav_local_v1';
 const fsFiles = new Map<string, string>();
 let currentOwnerRef: object | undefined;

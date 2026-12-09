@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
 import type { BookshelfManagementIntent } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
 
@@ -47,13 +47,7 @@ const shim = new Map([
       }
     }`],
 ]);
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const adapter = shim.get(specifier);
-    return adapter === undefined ? nextResolve(specifier, context) :
-      { url: `data:text/javascript,${encodeURIComponent(adapter)}`, shortCircuit: true };
-  },
-});
+const hooks = registerStrictHarmonyHooks({ specifiers: shim });
 const { BookshelfManagementIntentStore } =
   await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts');
 const { BookshelfOperationOwner } =

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { deploymentRoute, deploymentSigningRoute, assertInstalledDeploymentIdentity, hdcRouteEvidence,
   resolveHdcServer } from '../hap-pipeline.mjs';
-import { verifyDeviceStartupAdmission } from '../hap-pipeline/deploy-and-verify.mjs';
+import { installDeployment, resolveDeployment, verifyDeviceStartupAdmission } from '../hap-pipeline/deploy-and-verify.mjs';
 import { embeddedStorageCompatibility, readInstalledSqliteVersion, readInstalledStorageLineage, storageUpdateRoute, validateStorageTransitionProof, bindStorageTransitionTarget, storageTransitionResources, readStoppedStorageTransitionState, STORAGE_TRANSITION_CONTRACT, STORAGE_TRANSITION_CASES, LIBRARY47_OBJECT_SET_SHA256 } from './hap-storage-admission.mjs';
 import { collectStorageAdmission, installedStorageIdentity, releaseStorageAdmission, revalidateStorageAdmission,
   storageAdmissionAllowed } from './storage-deployment-admission.mjs';
@@ -306,6 +306,8 @@ test('actual deployment resolution never reads live headers or logs and revalida
   };
   const ports = { requiredOption, fail, verifyManifest: () => ({ artifacts: [artifact], directory: '/synthetic',
     manifest: { abi: manifestAbi } }), resolve, hdcBinary: () => '/synthetic/hdc',
+    captureFileIdentity: () => ({ sha256: artifact.sha256, bytes: artifact.bytes, key: 'synthetic' }),
+    matchesFileIdentity: () => true,
     assertTargetConnected: (hdc, actualTarget, actualServer) => {
       assert.deepEqual([hdc, actualTarget, actualServer], ['/synthetic/hdc', target, serverKey]);
     },
@@ -319,7 +321,7 @@ test('actual deployment resolution never reads live headers or logs and revalida
       assert.equal(collector, collectStorageDeviceEvidence);
       return collectStorageAdmission(context, collect);
     } };
-  const resolveActual = productionFunction(pipelineSource, 'resolveDeployment', 'inspectDeployment', ports);
+  const resolveActual = (opts, mode) => resolveDeployment(opts, mode, ports);
   const inspected = resolveActual(options);
   assert.equal(inspected.route.allowed, true, inspected.route.reason);
   assert.equal(inspected.storageAdmission.status, 'OBSERVED');
@@ -433,9 +435,11 @@ test('actual install checks UID before start and rejects the old missing-UID-fen
       deploymentSigningRoute, assertInstalledDeploymentIdentity,
       BUNDLE_NAME: bundleName, timestampId: () => 'synthetic', rmSync: () => calls.push('cleanup'),
       console: { log: () => {} } };
-    const install = productionFunction(source, 'installDeployment', source === legacyPipelineSource ? 'usage' : undefined, ports);
     let error;
-    try { install(options); } catch (caught) { error = caught; }
+    try {
+      if (source === pipelineSource) installDeployment(options, ports);
+      else productionFunction(source, 'installDeployment', 'usage', ports)(options);
+    } catch (caught) { error = caught; }
     return { calls, error, receipt, storageAdmission, dataRecheck, storageCandidateBinding };
   }
   const changed = invoke(pipelineSource, { changedUid: true });

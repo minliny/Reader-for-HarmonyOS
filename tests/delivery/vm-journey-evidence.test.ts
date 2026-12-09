@@ -176,3 +176,46 @@ test('expanded fixture, large-font/tablet matrix axes, and explicit truncation f
   assert.match(layoutReceiptProblem({ ...layout, frameScanTruncated: true }, {}), /截断/);
   assert.match(layoutReceiptProblem({ ...layout, violationCount: 15, violationsTruncated: true }, {}), /违规/);
 });
+
+test('layout audit refuses PASS/satisfied claims on UNSUPPORTED dumps and J6 declares readingMode inapplicable', async () => {
+  const { execFileSync, spawnSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const { auditDumpLayout, renderLayoutAuditHtml } = await import('../../scripts/lib/layout-size-budget-audit.mjs');
+
+  const unsupported = auditDumpLayout(null, { source: 'empty-dump.json' });
+  assert.equal(unsupported.status, 'UNSUPPORTED');
+  const html = renderLayoutAuditHtml([unsupported]);
+  assert.doesNotMatch(html, /All audited dumps satisfy design size budgets/);
+  assert.match(html, /UNSUPPORTED/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'layout-audit-unsupported-'));
+  try {
+    const emptyDumpPath = join(dir, 'empty.json');
+    writeFileSync(emptyDumpPath, '{}\n');
+    const cli = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL('../../scripts/audit-ui-layout.mjs', import.meta.url)), '--dump', emptyDumpPath, '--json'],
+      { encoding: 'utf8' },
+    );
+    assert.equal(cli.status, 1);
+    const parsedCli = JSON.parse(cli.stdout);
+    assert.equal(parsedCli.length, 1);
+    assert.equal(parsedCli[0].status, 'UNSUPPORTED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  const dryRunOut = execFileSync(
+    process.execPath,
+    [fileURLToPath(new URL('../../scripts/vm-journeys.mjs', import.meta.url)), '--journey', 'J6', '--journey', 'J2', '--reading-mode', 'paged,continuous', '--dry-run'],
+    { encoding: 'utf8' },
+  );
+  const dryRun = JSON.parse(dryRunOut);
+  assert.equal(dryRun.journeyPlans.J6.profiles.length, 1);
+  assert.deepEqual(dryRun.journeyPlans.J6.inapplicableDimensions, ['readingMode']);
+  assert.equal(dryRun.journeyPlans.J2.profiles.length, 2);
+  assert.deepEqual(dryRun.journeyPlans.J2.inapplicableDimensions, []);
+});

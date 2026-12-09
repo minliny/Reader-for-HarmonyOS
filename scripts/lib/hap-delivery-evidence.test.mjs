@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { digest } from '../../../Reader-Core/scripts/lib/gate-receipt.mjs';
-import { assertSameTargetBoot, targetReadiness } from './hap-delivery-evidence.mjs';
+import { GATE_SCHEMA, digest } from '../../../Reader-Core/scripts/lib/gate-receipt.mjs';
+import * as coreGateStages from '../../../Reader-Core/scripts/lib/core-gate-stages.mjs';
+import { assertSameTargetBoot, targetReadiness, verifyPublishedCoreGate } from './hap-delivery-evidence.mjs';
 
 const DEFAULT_MILESTONES = ['2623453', '8668823', '8718142', '12297933', '14781138', '24474769'];
 
@@ -364,4 +369,123 @@ test('targetReadiness physical continuation skips wait, emits one sample, and pr
     wait: () => { waited = true; },
   });
   assert.throws(() => assertSameTargetBoot(initial, shifted), /target boot changed during storage admission/);
+});
+
+test('verifyPublishedCoreGate accepts historical 18-stage receipt and rejects tampering or invalid stage lists', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'core-gate-evidence-'));
+  try {
+    const buildPublishedGate = (expectedStages, stagesOverride) => {
+      const gateDir = join(dir, 'core-gate');
+      const logDir = join(gateDir, 'logs');
+      mkdirSync(logDir, { recursive: true });
+      const files = [{ path: 'Cargo.toml', sha256: digest('cargo'), size: 5 }];
+      const inputFingerprint = digest(files.map(row => JSON.stringify(row) + '\n').join(''));
+      const stageRows = (stagesOverride ?? expectedStages).map((id) => {
+        const logRel = `logs/${id}.log`;
+        const logContent = `stage ${id} ok\n`;
+        writeFileSync(join(gateDir, logRel), logContent);
+        return { id, status: 'PASS', exitCode: 0, signal: null, log: logRel, logSha256: digest(logContent) };
+      });
+      const receipt = {
+        name: GATE_SCHEMA,
+        schemaVersion: 1,
+        kind: 'core-development',
+        runId: 'run-historical-18',
+        status: 'PASS',
+        expectedStages,
+        stages: stageRows,
+        inputs: { files, fingerprint: inputFingerprint },
+        inputFingerprint,
+      };
+      const receiptPath = join(gateDir, 'receipt.json');
+      writeFileSync(receiptPath, JSON.stringify(receipt, null, 2));
+      return {
+        record: {
+          status: 'PASS',
+          path: 'core-gate/receipt.json',
+          sha256: digest(readFileSync(receiptPath)),
+          inputFingerprint,
+          runId: 'run-historical-18',
+        },
+        receipt,
+        receiptPath,
+        gateDir,
+      };
+    };
+
+    const historical18 = [...(coreGateStages.HISTORICAL_CORE_GATE_STAGE_SETS?.[0] ?? coreGateStages.CORE_GATE_STAGES)];
+    const valid = buildPublishedGate(historical18);
+    const verified = verifyPublishedCoreGate(dir, valid.record);
+    assert.equal(verified.expectedStages.length, historical18.length);
+
+    // Tampered log must fail even with historical stages
+    writeFileSync(join(valid.gateDir, `logs/${historical18[0]}.log`), 'tampered\n');
+    assert.throws(() => verifyPublishedCoreGate(dir, valid.record), /log identity mismatch/);
+
+    // Missing stage in stages list must fail
+    rmSync(join(dir, 'core-gate'), { recursive: true, force: true });
+    const missingStage = buildPublishedGate(historical18, historical18.slice(0, 17));
+    assert.throws(() => verifyPublishedCoreGate(dir, missingStage.record), /receipt is invalid/);
+
+    // Invented or truncated expectedStages list must fail (no self-validating lists)
+    rmSync(join(dir, 'core-gate'), { recursive: true, force: true });
+    const inventedStages = buildPublishedGate(['invented-stage-1']);
+    assert.throws(() => verifyPublishedCoreGate(dir, inventedStages.record), /receipt is invalid/);
+
+    // Empty expectedStages must fail
+    rmSync(join(dir, 'core-gate'), { recursive: true, force: true });
+    const emptyStages = buildPublishedGate([], []);
+    assert.throws(() => verifyPublishedCoreGate(dir, emptyStages.record), /receipt is invalid/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('HarmonyOS tools/scripts do not use lockstep named ESM imports absent from pinned Reader-Core coreCommit', () => {
+  const repoRoot = resolve(import.meta.dirname, '../..');
+  const coreRepo = resolve(repoRoot, '../Reader-Core');
+  assert.equal(existsSync(join(coreRepo, '.git')), true, `Sibling Reader-Core repository must exist at ${coreRepo}`);
+  const coreDep = JSON.parse(readFileSync(join(repoRoot, 'scripts/core-dependency.json'), 'utf8'));
+  const coreCommit = coreDep.coreCommit;
+  const roots = ['scripts', 'tools'];
+  const scanFiles = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (/\.(?:mjs|ts|mts)$/.test(entry.name)) {
+        scanFiles.push(full);
+      }
+    }
+  };
+  for (const rel of roots) walk(resolve(repoRoot, rel));
+
+  const namedImportRe = /import\s*\{([^}]+)\}\s*from\s*['"]([^'"]*Reader-Core\/[^'"]+)['"]/g;
+  for (const file of scanFiles) {
+    const src = readFileSync(file, 'utf8');
+    namedImportRe.lastIndex = 0;
+    let m;
+    while ((m = namedImportRe.exec(src)) !== null) {
+      const targetAbs = resolve(dirname(file), m[2]).replaceAll('\\', '/');
+      const marker = '/Reader-Core/';
+      const idx = targetAbs.indexOf(marker);
+      if (idx === -1) continue;
+      const coreRel = targetAbs.slice(idx + marker.length);
+      const lockedText = execFileSync('git', ['-C', coreRepo, 'show', `${coreCommit}:${coreRel}`], { encoding: 'utf8' });
+      const symbols = m[1]
+        .split(',')
+        .map(s => s.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0].trim())
+        .filter(Boolean);
+      for (const sym of symbols) {
+        const exportRe = new RegExp(
+          `export\\s+(?:const|let|var|function|async\\s+function|class|type|interface|enum)\\s+${sym}\\b|export\\s*\\{[^}]*\\b${sym}\\b`,
+        );
+        assert.match(
+          lockedText,
+          exportRe,
+          `${file} imports { ${sym} } from Reader-Core/${coreRel}, missing at pinned coreCommit ${coreCommit}`,
+        );
+      }
+    }
+  }
 });

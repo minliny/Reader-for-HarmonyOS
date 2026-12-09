@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
@@ -422,7 +424,7 @@ test('delete removes completed job from work and text jobs use text content-vali
   let clearReceipt: { binding: Payload; phase: string; result: Payload } | undefined;
   let chapterState = 'missing';
   const runtime = {
-    getUIAbilityContext: () => ({ filesDir: '/tmp/dl-test' }),
+    getUIAbilityContext: () => ({ filesDir: join(tmpdir(), 'dl-test') }),
     clearOfflineBookImages: async () => {},
     captureReadingContentValidity() {
       validityCalls.push('text');
