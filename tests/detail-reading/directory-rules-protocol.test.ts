@@ -43,6 +43,7 @@ test('N03 ReaderDirectoryRulesGateway aligns get/prepare/preview/apply with real
         dispatched.push({ method, params });
       },
     });
+    try {
     registerRuntimeRequestPort(() => cliRuntime as never, (candidate) => candidate === cliRuntime);
 
     const text = [
@@ -110,6 +111,9 @@ test('N03 ReaderDirectoryRulesGateway aligns get/prepare/preview/apply with real
       ),
       false,
     );
+    } finally {
+      await cliRuntime.close();
+    }
   } finally {
     await rm(dataDirectory, { recursive: true, force: true });
   }

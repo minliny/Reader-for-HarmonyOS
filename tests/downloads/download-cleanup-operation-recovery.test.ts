@@ -55,6 +55,7 @@ test('R69 (real Core): unified activation-bound cleanup journal advances sequenc
         }
       },
     });
+    try {
     const identity = await cli.readLibraryBackupIdentity();
     assert.ok(identity !== undefined && identity.libraryId.length > 0 && identity.writerInstanceId.length > 0);
     await cli.request('source.import', {
@@ -181,6 +182,9 @@ test('R69 (real Core): unified activation-bound cleanup journal advances sequenc
       readLibraryBackupIdentity: async () => undefined,
     } as never, disk as never);
     await assert.rejects(unavailableGateway.readSettingsTextCleanup(), /DOWNLOAD_STORAGE_ACTIVATION_UNAVAILABLE/);
+    } finally {
+      await cli.close();
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -200,6 +204,7 @@ test('R69 (real Core): busy recovery filters host deletes strictly by fileTokens
       filesDir,
       ErrorClass: ReaderCoreRequestError as never,
     });
+    try {
     const identity = await cli.readLibraryBackupIdentity();
     assert.ok(identity !== undefined);
     await cli.request('source.import', {
@@ -290,6 +295,9 @@ test('R69 (real Core): busy recovery filters host deletes strictly by fileTokens
     assert.deepEqual(clearedFiles, [token1File.path]);
     const receiptAfter = (await cli.request('cache.storage.cleanup.operation.query', { operationId: unsettledOpId })).data;
     assert.equal(receiptAfter['phase'], 'settled');
+    } finally {
+      await cli.close();
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -144,6 +144,7 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
       filesDir,
       ErrorClass: ReaderCoreRequestError as never,
     });
+    try {
 
     const persistedContent = '第一章 开始\n正文内容非常完整，足以确保本地书籍解析成功。';
     const persistedHash = sha256Hex(persistedContent);
@@ -216,6 +217,9 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     if (rePrep.state === 'ready') {
       assert.equal(rePrep.input.bookId, `local:${reImportHash}`);
       await freshAssets.discardLocalBookInput(rePrep.input);
+    }
+    } finally {
+      await cli.close();
     }
   } finally {
     await rm(dir, { recursive: true, force: true });

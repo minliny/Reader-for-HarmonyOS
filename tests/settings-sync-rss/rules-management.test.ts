@@ -266,6 +266,7 @@ test('R72 (real Core): replace-rule subscription uses 3-way merge base, rejects 
         }
       },
     });
+    try {
 
     const makeGateway = () => {
       const port = {
@@ -371,6 +372,9 @@ test('R72 (real Core): replace-rule subscription uses 3-way merge base, rejects 
     assert.equal(applyCount, countBeforeCrash + 1, 'recovery must reconcile via query without re-applying');
     const finalRules = await restarted.gateway.listReplaceRules(() => true);
     assert.equal(finalRules.length, 2);
+    } finally {
+      await cli.close();
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

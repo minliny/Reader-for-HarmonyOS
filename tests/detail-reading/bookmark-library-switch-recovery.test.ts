@@ -55,6 +55,7 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
     mkdir(filesDir, { recursive: true }),
   ]);
 
+  const managedClis: Array<{ close(): Promise<void> }> = [];
   try {
     let failSettle = true;
     const cliOld = await createRealCoreCliRuntime({
@@ -67,11 +68,13 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
         }
       },
     });
+    managedClis.push(cliOld);
     const cliNew = await createRealCoreCliRuntime({
       dataDirectory: newDataDir,
       filesDir,
       ErrorClass: ReaderCoreRequestError as never,
     });
+    managedClis.push(cliNew);
 
     const oldIdentity = await cliOld.readLibraryBackupIdentity();
     const newIdentity = await cliNew.readLibraryBackupIdentity();
@@ -250,6 +253,7 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
         }
       },
     });
+    managedClis.push(activeCli);
     const legacyCtx = { sourceId: 'local', bookId: 'book-1', requestedCount: 1, confirmedBefore: 0, ownerAction: 'delete' as const };
     await assert.rejects(
       firstStore.execute('bookmark.delete', { time: 100 }, legacyCtx, (d) => d, undefined, () => true),
@@ -355,6 +359,7 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
         }
       },
     });
+    managedClis.push(cliOldFail);
     let fenceCli = cliOldFail;
     const fenceRuntime = {
       getUIAbilityContext: () => ({ filesDir: filesDir2 }),
@@ -414,6 +419,7 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
     const directStoreNew = new BookmarkOperationIntentStore(directRuntime as never, () => true);
     assert.equal(await directStoreNew.pending(), undefined);
   } finally {
+    await Promise.all(managedClis.map((cli) => cli.close()));
     await rm(dir, { recursive: true, force: true });
   }
 });
