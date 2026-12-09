@@ -121,6 +121,7 @@ export function readingDirectoryRecovery(presentationId: string, book: ReadingBo
 
 export interface DirectoryRecoveryNoticeItem {
   identity: string;
+  renderKey: string;
   presentationId: string;
   generation: number;
   kind: 'originalBookmark' | 'bookmark' | 'offline';
@@ -137,6 +138,7 @@ export interface DirectoryRecoveryNoticeItem {
 
 export interface DirectoryRecoveryResultItem {
   identity: string;
+  renderKey: string;
   presentationId: string;
   generation: number;
   kind: 'bookmark' | 'offline';
@@ -147,6 +149,44 @@ export interface DirectoryRecoveryResultItem {
   readbackRetryLabel: string;
   busy: boolean;
   canRetryReadback: boolean;
+}
+
+function noticeRenderKey(item: DirectoryRecoveryNoticeItem): string {
+  return [
+    item.identity,
+    item.busy ? '1' : '0',
+    item.secondaryBusy ? '1' : '0',
+    item.actionLabel,
+    item.secondaryActionLabel,
+    item.canReconcile ? '1' : '0',
+    item.canContinue ? '1' : '0',
+    item.canDiscard ? '1' : '0',
+    item.view.canRetry ? '1' : '0',
+    item.view.message,
+  ].join('\u0000');
+}
+
+function buildNoticeItem(item: DirectoryRecoveryNoticeItem): DirectoryRecoveryNoticeItem {
+  item.renderKey = noticeRenderKey(item);
+  return item;
+}
+
+function resultRenderKey(item: DirectoryRecoveryResultItem): string {
+  return [
+    item.identity,
+    item.showDismiss ? '1' : '0',
+    item.showReadbackRetry ? '1' : '0',
+    item.readbackFailed ? '1' : '0',
+    item.busy ? '1' : '0',
+    item.canRetryReadback ? '1' : '0',
+    item.readbackRetryLabel,
+    item.message,
+  ].join('\u0000');
+}
+
+function buildResultItem(item: DirectoryRecoveryResultItem): DirectoryRecoveryResultItem {
+  item.renderKey = resultRenderKey(item);
+  return item;
 }
 
 export interface DirectoryRecoverySurfaceProjection {
@@ -173,8 +213,9 @@ export function projectDirectoryRecoverySurface(
       canRetry: !busy,
       generation: original.generation,
     };
-    pendingItems.push({
+    pendingItems.push(buildNoticeItem({
       identity,
+      renderKey: '',
       presentationId: recovery.presentationId,
       generation: original.generation,
       kind: 'originalBookmark',
@@ -187,7 +228,7 @@ export function projectDirectoryRecoverySurface(
       canReconcile: view.canRetry,
       canContinue: false,
       canDiscard: true,
-    });
+    }));
   }
 
   if (recovery.bookmarks.visible) {
@@ -208,8 +249,9 @@ export function projectDirectoryRecoverySurface(
           : canDiscard
             ? '清除旧记录'
             : '';
-      pendingItems.push({
+      pendingItems.push(buildNoticeItem({
         identity,
+        renderKey: '',
         presentationId: recovery.presentationId,
         generation: recovery.bookmarks.generation,
         kind: 'bookmark',
@@ -222,10 +264,11 @@ export function projectDirectoryRecoverySurface(
         canReconcile: recovery.bookmarks.canRetry,
         canContinue,
         canDiscard,
-      });
+      }));
     } else {
-      resultItems.push({
+      resultItems.push(buildResultItem({
         identity,
+        renderKey: '',
         presentationId: recovery.presentationId,
         generation: recovery.bookmarks.generation,
         kind: 'bookmark',
@@ -236,7 +279,7 @@ export function projectDirectoryRecoverySurface(
         readbackRetryLabel: '重新读取书签',
         busy: busyState,
         canRetryReadback: recovery.bookmarks.canRetry,
-      });
+      }));
     }
   }
 
@@ -258,8 +301,9 @@ export function projectDirectoryRecoverySurface(
           : canDiscard
             ? '清除旧记录'
             : '';
-      pendingItems.push({
+      pendingItems.push(buildNoticeItem({
         identity,
+        renderKey: '',
         presentationId: recovery.presentationId,
         generation: recovery.offline.generation,
         kind: 'offline',
@@ -272,10 +316,11 @@ export function projectDirectoryRecoverySurface(
         canReconcile: recovery.offline.canRetry,
         canContinue,
         canDiscard,
-      });
+      }));
     } else {
-      resultItems.push({
+      resultItems.push(buildResultItem({
         identity,
+        renderKey: '',
         presentationId: recovery.presentationId,
         generation: recovery.offline.generation,
         kind: 'offline',
@@ -286,7 +331,7 @@ export function projectDirectoryRecoverySurface(
         readbackRetryLabel: '重新读取离线状态',
         busy: busyState,
         canRetryReadback: recovery.offline.canRetry,
-      });
+      }));
     }
   }
 

@@ -112,7 +112,7 @@ export struct ReaderDirectoryRecoverySurface {
         onReconcile: (): void => this.reconcileNotice(item, false),
         secondaryActionLabel: item.secondaryActionLabel,
         onSecondaryAction: (): void => this.reconcileNotice(item, true) });
-    }, (item: DirectoryRecoveryNoticeItem): string => item.identity);
+    }, (item: DirectoryRecoveryNoticeItem, index: number): string => `${index > 0 ? '1' : '0'}\u0000${item.renderKey}`);
   }
 
   @Builder
@@ -137,6 +137,6 @@ export struct ReaderDirectoryRecoverySurface {
             onReconcile: (): void => this.reconcileResultItem(item) });
         }.width('100%').justifyContent(FlexAlign.End);
       }
-    }, (item: DirectoryRecoveryResultItem): string => item.identity);
+    }, (item: DirectoryRecoveryResultItem): string => item.renderKey);
   }
 }

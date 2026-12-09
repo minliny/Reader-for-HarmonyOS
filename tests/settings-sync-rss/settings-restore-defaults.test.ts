@@ -217,10 +217,11 @@ test('SettingsGateway removes crashLog and isolates state per instance', async (
 });
 
 test('SettingsCacheCleanup recovers undispatched and pending v2 journals without looping or stale receipts', async () => {
-  let journal: { version: 2; scope: 'text'; phase: string; result?: unknown } | undefined =
+  let journal: { version: 2; scope: 'text'; phase: string; operationId?: string; hasMore?: boolean; result?: unknown } | undefined =
     { version: 2, scope: 'text', phase: 'confirmed', result: { removedContentBytes: 99, deletedBytes: 0, deletedFiles: 0 } };
   let failClear = true;
   let continueCalls = 0;
+  let passivePendingHasMore = false;
   const owner = {
     readSettingsTextCleanup: async () => journal,
     clearTextRebuildableCache: async (evidence: ReaderWriteEvidence) => {
@@ -234,6 +235,11 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
         continueCalls += 1;
         journal = { version: 2, scope: 'text', phase: 'confirmed', result: { removedContentBytes: 12, deletedBytes: 2, deletedFiles: 1 } };
         return journal.result;
+      }
+      if (passivePendingHasMore) {
+        passivePendingHasMore = false;
+        journal = { version: 2, scope: 'text', phase: 'host_completed', hasMore: true };
+        return { removedContentBytes: 10, deletedBytes: 2, deletedFiles: 1, cleanupError: 'TEXT_CACHE_CLEANUP_PARTIAL' };
       }
       return undefined;
     },
@@ -260,6 +266,17 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
   assert.equal(continueCalls, 1);
   assert.equal(continued.confirmation, 'confirmed');
   assert.equal(continued.operation.value?.removedContentBytes, 12);
+
+  // R15: passive check (continuing=false) on a pending journal whose Core receipt interrupted with hasMore=true must keep canContinueOriginal=true so batch 2 can continue.
+  journal = { version: 2, scope: 'text', phase: 'pending', operationId: 'op-r15-gw/1' };
+  passivePendingHasMore = true;
+  const partialCheck = await cleanup.run(false, () => true, () => {}, false);
+  assert.equal(partialCheck.confirmation, 'confirmed');
+  assert.equal(partialCheck.canContinueOriginal, true);
+  const continuedR15 = await cleanup.run(false, () => true, () => {}, true);
+  assert.equal(continueCalls, 2);
+  assert.equal(continuedR15.confirmation, 'confirmed');
+  assert.equal(continuedR15.canContinueOriginal, false);
 
   const legacyOwner = {
     legacyPending: async () => ({ version: 1, method: 'cache.clear' }),

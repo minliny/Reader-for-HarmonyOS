@@ -816,11 +816,15 @@ export class ReaderPlaybackAndControlController {
       ? publishedChapter
       : this.ctx.shared.chapterWindow.get(identity.chapterIndex);
     const isPublishedChapter = chapter !== undefined && publishedChapter === chapter;
-    const current = (): boolean => active() && (
-      isPublishedChapter
-        ? (this.ctx.route.chapterSelectionToken() === selection && this.ctx.renderState.published.currentChapter === chapter)
-        : (this.ctx.renderState.session.ttsState.chapterIndex === identity.chapterIndex)
-    );
+    const current = (): boolean => {
+      const tts = this.ctx.renderState.session.ttsState;
+      return active() &&
+        (progress.sessionGeneration === undefined || tts.sessionGeneration === progress.sessionGeneration) && (
+        isPublishedChapter
+          ? (this.ctx.route.chapterSelectionToken() === selection && this.ctx.renderState.published.currentChapter === chapter)
+          : (tts.status !== 'stopping' && tts.status !== 'idle' && tts.chapterIndex === identity.chapterIndex)
+      );
+    };
     if (chapter === undefined || !current() || chapter.sourceId !== identity.sourceId || chapter.bookId !== identity.bookId ||
       chapter.chapterIndex !== identity.chapterIndex || chapter.bodyVersion !== identity.bodyVersion ||
       chapter.processingVersion !== identity.processingVersion) return;

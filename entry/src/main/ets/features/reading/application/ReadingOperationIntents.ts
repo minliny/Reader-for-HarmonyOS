@@ -375,7 +375,8 @@ class ReadingDomainIntent {
         await this.quarantineCorrupt(invalidReason);
         throw new ReadingOperationPendingError('原操作记录已损坏并隔离，请核对后再试', undefined, true);
       }
-      if (disk !== undefined && disk.phase !== 'confirmed' && this.runtime.readLibraryBackupIdentity !== undefined) {
+      if (disk !== undefined && disk.phase !== 'confirmed' && this.runtime.readLibraryBackupIdentity !== undefined &&
+        (disk.libraryId !== undefined || disk.writerInstanceId !== undefined)) {
         const activationState = await readLibraryActivationState(this.runtime);
         if (matchesLibraryActivation(disk, activationState) === 'mismatch') {
           await this.quarantineCorrupt('library_activation_mismatch');

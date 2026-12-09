@@ -701,6 +701,7 @@ export class MangaSessionController {
   private contentCurrent: () => boolean = (): boolean => false;
   private candidateCurrent: (() => boolean) | undefined;
   private confirmedChapter: MangaChapterResult | undefined;
+  private disposeActivationReset: (() => void) | undefined;
   onChange: (() => void) | undefined;
 
   constructor(runtime: ReadingGatewayRuntime) {
@@ -711,7 +712,7 @@ export class MangaSessionController {
     this.retained = new MangaRetainedTileCache((tile: MangaTile): void => {
       if (tile.image !== undefined) this.resources.release(tile.image);
     });
-    registerLibraryActivationCacheReset((): void => {
+    this.disposeActivationReset = registerLibraryActivationCacheReset((): void => {
       this.releaseView();
       MangaRetainedTileCache.trimUnprotectedAll();
     });
@@ -932,10 +933,15 @@ export class MangaSessionController {
             if (this.descriptorRenewalPromise === renewal) {
               this.descriptorRenewalPromise = undefined;
             }
-            if (!current() || renewed.manifest.manifestVersion !== chapter.manifest.manifestVersion) {
+            const chapterCurrent = (): boolean =>
+              this.generation === generation && this.contentCurrent() && this.candidateCurrent?.() !== false;
+            if (!chapterCurrent() || renewed.manifest.manifestVersion !== chapter.manifest.manifestVersion) {
               throw error;
             }
             this.admit(renewed);
+            if (!current()) {
+              throw error;
+            }
             const refreshedDescriptor = this.requests.get(fact.resourceRef);
             const refreshedPage = mangaDescriptor(fact, refreshedDescriptor);
             image = await this.resources.loadPage(scope, refreshedPage, refreshedDescriptor !== undefined, current, position, false, reuse);
@@ -1058,6 +1064,8 @@ export class MangaSessionController {
   }
 
   async close(intent: 'exit' | 'chapter' | 'candidate' = 'exit'): Promise<void> {
+    this.disposeActivationReset?.();
+    this.disposeActivationReset = undefined;
     const chapter = this.chapterData;
     this.releaseView();
     if (chapter !== undefined && intent !== 'candidate') this.preparation?.leaveCurrent(chapter);

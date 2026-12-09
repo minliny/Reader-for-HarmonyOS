@@ -73,6 +73,7 @@ export class ReadingRecordGateway {
   private legacyPending: ReadingRecordIntent[] = [];
   private legacyJournalNeedsClear: boolean = false;
   private outboxActive: ReadingRecordIntent | undefined;
+  private disposeActivationReset?: () => void;
   private outboxTail: ReadingRecordIntent[] = [];
   private readonly acceptedObjects: WeakSet<ReadingRecordIntent> = new WeakSet<ReadingRecordIntent>();
   private readonly inbox: Map<string, ReadingRecordIntent> = new Map<string, ReadingRecordIntent>();
@@ -87,7 +88,7 @@ export class ReadingRecordGateway {
   constructor(runtimeOwner: ReaderRuntimeOwnerPort = getCurrentRuntimeOwner() as ReaderRuntimeOwnerPort) {
     this.runtimeOwner = runtimeOwner;
     if (isCurrentRuntimeOwner(runtimeOwner)) ReadingRecordGateway.shared.currentReceiver = this;
-    registerLibraryActivationCacheReset((): void => {
+    this.disposeActivationReset = registerLibraryActivationCacheReset((): void => {
       this.outboxLoaded = false;
       this.outboxActive = undefined;
       this.outboxTail = [];
@@ -104,7 +105,7 @@ export class ReadingRecordGateway {
       }
       ReadingRecordGateway.shared.retiredMemory = [];
       ReadingRecordGateway.shared.unconfirmedDeviceIds.clear();
-    });
+    }, runtimeOwner);
   }
 
   handoff(intent: ReadingRecordIntent): void {
@@ -170,6 +171,8 @@ export class ReadingRecordGateway {
   }
 
   stopBackground(): void {
+    this.disposeActivationReset?.();
+    this.disposeActivationReset = undefined;
     if (this.stopped) return;
     this.stopped = true;
     if (ReadingRecordGateway.shared.currentReceiver === this) ReadingRecordGateway.shared.currentReceiver = undefined;

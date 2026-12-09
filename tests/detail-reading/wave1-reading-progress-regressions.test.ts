@@ -21,6 +21,10 @@ import { createCoreReadingLayout } from '../../entry/src/main/ets/features/readi
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
 import {
+  clearLibraryActivationCacheResets,
+  flushRegisteredLibraryCaches,
+} from '../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts';
+import {
   LOCAL_SOURCE_ID,
   type LocalReadingAnchor,
   type LocalReadingLayout,
@@ -281,4 +285,79 @@ test('H09: ReadingExitProgressCoordinator suppresses unverified (chapter 0, offs
   continuousScalar = 5;
   await coordinator.commitContinuous(continuousHost);
   assert.deepEqual(continuousWrites, [5]);
+});
+
+test('R18 & M28: flushRegisteredLibraryCaches rejects queued ReadingSessionProgressOwner intents instead of stranding callers, and clearLibraryActivationCacheResets unregisters scoped owners & journals', async () => {
+  const scopeOwner = { id: 'r18-scope-owner' };
+  const storage = createMemoryStorage();
+  const journal = new ReadingProgressJournal(storage, scopeOwner);
+  let releasePendingRead!: () => void;
+  let writes = 0;
+
+  const runtime = {
+    getReadingProgressJournal: () => journal,
+    captureReadingContentValidity: () => () => true,
+    notifyBackgroundReadingProgressConfirmed: () => {},
+    runSerial: async <T>(_k: string, op: () => Promise<T>): Promise<T> => await op(),
+  } as unknown as ReadingGatewayRuntime;
+
+  const owner = new ReadingSessionProgressOwner(runtime, 'src-r18', 'book-r18', op => op());
+  const layout = createCoreReadingLayout(400, 800, 1.5, 36);
+  const access: ReadingSessionProgressAccess = {
+    read: async () => ({ kind: 'missing', progressRevision: 'rev-0' }),
+    write: async (_title, anchor) => {
+      writes += 1;
+      return {
+        bookId: 'book-r18',
+        chapterIndex: anchor.chapterIndex,
+        chapterOffset: anchor.chapterOffset,
+        chapterProgress: anchor.chapterProgress,
+        updatedAt: 1,
+        locationRevision: 'loc-1',
+        progressRevision: 'rev-1',
+        bodyVersion: 'b1',
+        processingVersion: 'p1',
+      };
+    },
+  };
+
+  // Pause drain in restorePendingState / checkpoint by blocking journal.read, then queue a tail intent.
+  let holdRead = true;
+  const origRead = storage.read.bind(storage);
+  storage.read = async () => {
+    if (holdRead) {
+      await new Promise<void>((resolve) => { releasePendingRead = resolve; });
+    }
+    return await origRead();
+  };
+
+  const p1 = owner.persistPresented('Ch 1', {
+    chapterIndex: 1, chapterOffset: 10, chapterProgress: 0.1, bodyVersion: 'b1', processingVersion: 'p1',
+  }, layout, access);
+  // Queue tail while drain() is awaiting restorePendingState()
+  const p2 = owner.persistPresented('Ch 1', {
+    chapterIndex: 1, chapterOffset: 20, chapterProgress: 0.2, bodyVersion: 'b1', processingVersion: 'p1',
+  }, layout, access);
+  await assert.rejects(p1, /READING_PRESENTED_PROGRESS_SUPERSEDED/);
+
+  // R18: flushRegisteredLibraryCaches() clears active/tail/latest and rejects p2 immediately.
+  flushRegisteredLibraryCaches();
+  await assert.rejects(p2, /READING_PRESENTED_PROGRESS_INVALIDATED/);
+
+  holdRead = false;
+  releasePendingRead();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(writes, 0, 'invalidated drain must not execute writes or touch new library');
+
+  // M28: clearLibraryActivationCacheResets(scopeOwner) removes scoped listeners on both owner & journal.
+  await journal.save('src-r18', 'book-r18', 1, {
+    sequence: 1, anchor: { chapterIndex: 1, chapterOffset: 10, chapterProgress: 0.1, bodyVersion: 'b1', processingVersion: 'p1' },
+    layout, writeDispatched: false,
+  });
+  assert.equal((await journal.all()).length, 1);
+  clearLibraryActivationCacheResets(scopeOwner);
+  clearLibraryActivationCacheResets(runtime);
+  flushRegisteredLibraryCaches();
+  // Journal remained populated because its scopeOwner reset callback was unregistered cleanly!
+  assert.equal((await journal.all()).length, 1);
 });

@@ -82,7 +82,7 @@ export class SourceOrchestrator {
     this.rules = new RulesManagementGateway(owner);
     registerLibraryActivationCacheReset((): void => {
       this.resetLibraryScopedState();
-    });
+    }, owner);
   }
 
   private resetLibraryScopedState(): void {

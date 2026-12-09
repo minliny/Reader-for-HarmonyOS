@@ -190,3 +190,91 @@ test('H-4169-4: ReadingEntryPreparation accepts deferred sourceSwitchPending (wi
   await prep.preparePersistedShelf('rev-1', async () => [seed], () => true);
   assert.equal(idx, 3);
 });
+
+test('R16: MangaSwitchOperations preserves legacy unscoped v1 record on load, settles via exact receipt, and blocks replay without activation identity', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'manga-r16-legacy-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const legacyIntent = [{
+    version: 1,
+    operationId: 'op-legacy/1',
+    sequence: 1,
+    params: {
+      fromSourceId: 's1', fromBookId: 'b1', acceptApproximate: true, targetPageOrdinal: 0,
+      expectedFrom: { epoch: 1, revision: 1 }, expectedTarget: { epoch: 1, revision: 1 },
+      firstImage: {
+        chapter: { sourceId: 's2', bookId: 'b1', chapterId: 'c0' },
+        chapterIndex: 0, manifestVersion: 'v1', sourceRuleVersion: 'r1', decodeRevision: 'd1',
+        pageId: 'p0', resourceRef: 'res0', imageRevision: 'ir0', width: 100, height: 100,
+      },
+    },
+  }];
+  await writeFile(join(dir, 'reader-manga-source-switch-intent-v1.json'), JSON.stringify(legacyIntent), 'utf8');
+
+  let hasReceipt = true;
+  let commitCalls = 0;
+  const fp = 'a'.repeat(64);
+  const runtimeBase = {
+    getUIAbilityContext: () => ({ filesDir: dir }),
+    start: async () => {},
+    supportsCoreCapability: (cap: string) => cap === 'manga.sourceSwitch.receipt.v1',
+    readLibraryBackupIdentity: async () => ({ libraryId: 'lib-current', writerInstanceId: 'w-1' }),
+    request: async (method: string) => {
+      if (method === 'manga.sourceSwitch.operation.query.v1') {
+        return {
+          data: {
+            head: { operationId: 'op-legacy/1', sequence: 1, payloadFingerprint: fp },
+            receipt: hasReceipt ? {
+              binding: { operationId: 'op-legacy/1', sequence: 1, payloadFingerprint: fp },
+              mapping: 'approximate',
+              progress: {
+                token: { epoch: 1, revision: 2 },
+                location: {
+                  kind: 'manga',
+                  chapter: { sourceId: 's2', bookId: 'b1', chapterId: 'c0' },
+                  manifestVersion: 'v1',
+                  pageId: 'p0',
+                  pageOrdinalFallback: 0,
+                  x: 0,
+                  y: 0,
+                  progressRevision: 2,
+                },
+              },
+            } : null,
+          },
+        } as never;
+      }
+      if (method === 'manga.sourceSwitch.commit.v2') {
+        commitCalls += 1;
+        return { data: {} } as never;
+      }
+      return { data: {} } as never;
+    },
+  };
+  const ops = new MangaSwitchOperations(runtimeBase as never);
+
+  // When Core has the exact receipt, inspectMangaRecovery() preserves unscoped record and settles via receipt without replay.
+  const settled = await ops.inspectMangaRecovery();
+  assert.equal(settled.length, 1, 'legacy unscoped record must survive load() and be inspected cleanly');
+  assert.equal(settled[0]?.fact, 'confirmed');
+  assert.equal(commitCalls, 0);
+
+  // When Core lacks the receipt (head at seq - 1), retryMangaRecovery() (replay=true) is strictly forbidden without saved activation identity.
+  await writeFile(join(dir, 'reader-manga-source-switch-intent-v1.json'), JSON.stringify(legacyIntent), 'utf8');
+  hasReceipt = false;
+  const opsMissing = new MangaSwitchOperations({
+    ...runtimeBase,
+    request: async (method: string) => {
+      if (method === 'manga.sourceSwitch.operation.query.v1') {
+        return { data: { head: null, receipt: null } } as never;
+      }
+      if (method === 'manga.sourceSwitch.commit.v2') {
+        commitCalls += 1;
+        throw new Error('UNREACHABLE_REPLAY');
+      }
+      return { data: {} } as never;
+    },
+  } as never);
+  const retried = await opsMissing.retryMangaRecovery('op-legacy/1');
+  assert.equal(retried?.fact, 'unknown', 'unscoped legacy intent without Core receipt must stay unknown and refuse replay');
+  assert.equal(commitCalls, 0);
+});

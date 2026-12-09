@@ -42,6 +42,10 @@ const {
 } = await import('../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts');
 const { reconcileLibraryScopedIntents } =
   await import('../../entry/src/main/ets/app/ReaderLibraryActivationFence.ts');
+const {
+  clearLibraryActivationCacheResets,
+  flushRegisteredLibraryCaches,
+} = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 test('R23 (real Core): cross-library & restore recovery preserves confirmed message, exposes discard UI, and resets warm cache', async () => {
@@ -428,4 +432,169 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
     await Promise.all(managedClis.map((cli) => cli.close()));
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('R17 (real Core): legacy unscoped bookmark intent survives load(), reconciles when receipt exists, and fails closed when missing', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r17-real-'));
+  const oldDataDir = path.join(dir, 'core-old');
+  const newDataDir = path.join(dir, 'core-new');
+  const filesDirLegacy = path.join(dir, 'host-files-legacy');
+  const filesDirMissing = path.join(dir, 'host-files-missing');
+  await Promise.all([
+    mkdir(oldDataDir, { recursive: true }),
+    mkdir(newDataDir, { recursive: true }),
+    mkdir(filesDirLegacy, { recursive: true }),
+    mkdir(filesDirMissing, { recursive: true }),
+  ]);
+  const managedClis: Array<{ close(): Promise<void> }> = [];
+  try {
+    const cliOld = await createRealCoreCliRuntime({
+      dataDirectory: oldDataDir,
+      filesDir: filesDirLegacy,
+      ErrorClass: ReaderCoreRequestError as never,
+    });
+    const cliNew = await createRealCoreCliRuntime({
+      dataDirectory: newDataDir,
+      filesDir: filesDirMissing,
+      ErrorClass: ReaderCoreRequestError as never,
+    });
+    managedClis.push(cliOld, cliNew);
+
+    const legacyOpId = '12345678-1234-4234-8123-000000000001/1';
+    const legacyParams = {
+      operationId: legacyOpId,
+      sequence: 1,
+      bookName: 'Book One',
+      bookAuthor: 'Author One',
+      chapterIndex: 0,
+      chapterPos: 55,
+      chapterName: 'Ch Legacy',
+      bookText: 'Legacy Quote',
+      content: '',
+    };
+    await cliOld.request('bookmark.create', legacyParams);
+    const bookOne = { sourceId: 'local', bookId: 'book-1', title: 'Book One', author: 'Author One' };
+    const { writeFile: writeFsFile } = await import('node:fs/promises');
+    const legacyRecord = {
+      version: 1,
+      method: 'bookmark.create',
+      params: legacyParams,
+      context: { ...bookOne, requestedCount: 1 },
+      phase: 'pending',
+    };
+    await writeFsFile(path.join(filesDirLegacy, 'reader-bookmark-intent-v1.json'), JSON.stringify(legacyRecord), 'utf8');
+
+    const legacyRuntime = {
+      getUIAbilityContext: () => ({ filesDir: filesDirLegacy }),
+      readLibraryBackupIdentity: async () => await cliOld.readLibraryBackupIdentity(),
+      request: (method: string, params: Record<string, unknown>, options?: unknown) =>
+        cliOld.request(method, params, options as never),
+    };
+    const createContext = { ...bookOne, requestedCount: 1, confirmedBefore: 0, ownerAction: 'createPosition' as const };
+    const legacyStore = new BookmarkOperationIntentStore(legacyRuntime as never, () => true);
+    assert.ok((await legacyStore.pending()) !== undefined, 'legacy unscoped bookmark intent must survive load()');
+    await legacyStore.reconcileResult(createContext, (d) => d, () => true);
+    assert.equal(await legacyStore.pending(), undefined, 'legacy unscoped intent settles via Core receipt');
+
+    await writeFsFile(path.join(filesDirMissing, 'reader-bookmark-intent-v1.json'), JSON.stringify(legacyRecord), 'utf8');
+    const legacyMissingRuntime = {
+      getUIAbilityContext: () => ({ filesDir: filesDirMissing }),
+      readLibraryBackupIdentity: async () => await cliNew.readLibraryBackupIdentity(),
+      request: (method: string, params: Record<string, unknown>, options?: unknown) =>
+        cliNew.request(method, params, options as never),
+    };
+    const legacyMissingStore = new BookmarkOperationIntentStore(legacyMissingRuntime as never, () => true);
+    assert.ok((await legacyMissingStore.pending()) !== undefined);
+    await assert.rejects(() => legacyMissingStore.reconcileResult(createContext, (d) => d, () => true), /找不到原回执|无法确认/);
+  } finally {
+    await Promise.all(managedClis.map((cli) => cli.close()));
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('M26 & M27: ReaderDirectoryHost and ReadingOfflineHost settle queued load() and unregister scope on close', async () => {
+  const runtimeOwner = {
+    getUIAbilityContext: () => ({ filesDir: '/tmp/unused-m26' }),
+    request: async () => ({ data: {} }),
+  };
+  const dirHost = ReaderDirectoryHost.forRuntime(runtimeOwner as never, () => true)!;
+  const offlineHost = ReadingOfflineHost.forRuntime(runtimeOwner as never, () => true)!;
+
+  const scopedRuntime = { ...runtimeOwner };
+  let dirProjectionReads = 0;
+  let dirPendingCalls = 0;
+  let dirPendingStarted!: () => void;
+  const dirPendingStartedPromise = new Promise<void>((resolve) => { dirPendingStarted = resolve; });
+  let releaseDirPending!: () => void;
+  const scopedDir = new ReaderDirectoryHost({
+    gateway: {
+      loadBookmarkProjection: async () => {
+        dirProjectionReads += 1;
+        return [];
+      },
+      pendingBookmarkOperation: async () => {
+        dirPendingCalls += 1;
+        if (dirPendingCalls === 1) {
+          dirPendingStarted();
+          await new Promise<void>((resolve) => { releaseDirPending = resolve; });
+        }
+        return undefined;
+      },
+      bookmarkAuthorityAvailable: () => false,
+    } as never,
+    ownsRuntime: () => true,
+    activationScope: scopedRuntime,
+  });
+  let offProjectionReads = 0;
+  let offPendingCalls = 0;
+  let offPendingStarted!: () => void;
+  const offPendingStartedPromise = new Promise<void>((resolve) => { offPendingStarted = resolve; });
+  let releaseOffPending!: () => void;
+  const scopedOffline = new ReadingOfflineHost({
+    gateway: {
+      loadDirectoryProjection: async () => {
+        offProjectionReads += 1;
+        return [];
+      },
+      pendingClearOperation: async () => {
+        offPendingCalls += 1;
+        if (offPendingCalls === 1) {
+          offPendingStarted();
+          await new Promise<void>((resolve) => { releaseOffPending = resolve; });
+        }
+        return undefined;
+      },
+      clearAuthorityAvailable: () => false,
+    } as never,
+    ownsRuntime: () => true,
+    activationScope: scopedRuntime,
+  });
+
+  const book = { sourceId: 's', bookId: 'b', title: 'T', author: 'A' };
+  const pActiveDir = scopedDir.load({ book, current: () => true, currentEntries: () => [], emitEntries: () => {} });
+  await dirPendingStartedPromise;
+  const pQueuedDir = scopedDir.load({ book, current: () => true, currentEntries: () => [], emitEntries: () => {} });
+
+  const session = { identity: { sourceId: 's', bookId: 'b' }, book, entries: [], contentKind: 'text' };
+  const pActiveOff = scopedOffline.load({ session: session as never, current: () => true, currentEntries: () => [], emitEntries: () => {} });
+  await offPendingStartedPromise;
+  const pQueuedOff = scopedOffline.load({ session: session as never, current: () => true, currentEntries: () => [], emitEntries: () => {} });
+
+  // M26: flushRegisteredLibraryCaches() must resolve queued load() callers immediately BEFORE active operation finishes, without replaying queued load!
+  let queuedResolvedBeforeRelease = false;
+  void Promise.all([pQueuedDir, pQueuedOff]).then(() => { queuedResolvedBeforeRelease = true; });
+  flushRegisteredLibraryCaches();
+  await Promise.all([pQueuedDir, pQueuedOff]);
+  assert.equal(queuedResolvedBeforeRelease, true);
+  releaseDirPending();
+  releaseOffPending();
+  await Promise.all([pActiveDir, pActiveOff]);
+  assert.equal(dirProjectionReads, 1, 'only the original active load ran; queued load was settled without replaying');
+  assert.equal(offProjectionReads, 1);
+
+  // M27: clearing activationScope unregisters both hosts (and forRuntime-registered hosts cleanly release too).
+  clearLibraryActivationCacheResets(scopedRuntime);
+  clearLibraryActivationCacheResets(runtimeOwner);
+  assert.equal(dirHost.busy(), false);
+  assert.equal(offlineHost.busy(), false);
 });

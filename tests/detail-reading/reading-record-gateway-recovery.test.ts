@@ -42,6 +42,8 @@ const { ReadingRecordGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingRecordGateway.ts');
 const { ReaderReadingRecordHost } =
   await import('../../entry/src/main/ets/features/reading/application/ReaderReadingRecordHost.ts');
+const { flushRegisteredLibraryCaches } =
+  await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 registerRuntimeOwnerAccessors(
@@ -516,3 +518,21 @@ for (const bad of ['duplicate','incomplete'] as const) {
     assert.equal(prefData().get('delta-outbox-v2'),raw);
   });
 }
+
+test('M28: ReadingRecordGateway.stopBackground() unregisters its activation cache-reset callback cleanly', async (t) => {
+  resetStrictHarmonyPreferences(); flushInterceptor = undefined;
+  const dirs = await createRealTestDirs(t, 'reading-record-m28-');
+  const core1 = await createRealCoreRuntime({ dataDirectory: dirs.dataDirectory, filesDir: dirs.filesDir });
+  dirs.trackCli(core1.cli);
+  currentOwnerRef = core1.owner;
+
+  const retiredGateway = new ReadingRecordGateway(core1.owner as never);
+  dirs.trackGateway(retiredGateway);
+  retiredGateway.handoff({ acceptanceId: 'm28-old', bookName: 'Old', elapsedMillis: 5000, readAt: 100 } as never);
+  retiredGateway.stopBackground();
+  assert.equal(retiredGateway.recoveryState().memoryOnlyBooks, 1);
+
+  flushRegisteredLibraryCaches();
+  // Retired gateway did NOT reset its inbox because stopBackground() disposed its registration.
+  assert.equal(retiredGateway.recoveryState().memoryOnlyBooks, 1);
+});

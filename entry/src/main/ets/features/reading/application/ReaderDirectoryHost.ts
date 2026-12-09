@@ -54,6 +54,7 @@ export interface ReaderDirectoryDependencies {
   gateway: ReadingBookmarkGateway;
   ownsRuntime: () => boolean;
   deliveryFailed?: (error: Error) => void;
+  activationScope?: object;
 }
 
 export interface ReaderControlBookmarkProjectionHost {
@@ -119,7 +120,12 @@ export class ReaderDirectoryHost {
       if (intents !== undefined) host.dependencies.gateway.installBookmarkAuthority(intents);
       return host;
     }
-    host = new ReaderDirectoryHost({ gateway: new ReadingBookmarkGateway(runtime, intents), ownsRuntime, deliveryFailed });
+    host = new ReaderDirectoryHost({
+      gateway: new ReadingBookmarkGateway(runtime, intents),
+      ownsRuntime,
+      deliveryFailed,
+      activationScope: runtime,
+    });
     ReaderDirectoryHost.retainedHosts.set(runtime, host);
     return host;
   }
@@ -143,6 +149,7 @@ export class ReaderDirectoryHost {
     this.dependencies = dependencies;
     registerLibraryActivationCacheReset((): void => {
       this.active = false;
+      const pendingRead = this.pendingRead;
       this.pendingRead = undefined;
       this.operation = undefined;
       this.bookmarkProjectionStale = false;
@@ -152,7 +159,8 @@ export class ReaderDirectoryHost {
       this.originalBookmarkState = undefined;
       this.generation += 1;
       this.readGeneration += 1;
-    });
+      pendingRead?.resolve();
+    }, dependencies.activationScope);
   }
 
   static currentForRuntime(runtime: ReadingGatewayRuntime): ReaderDirectoryHost | undefined {

@@ -174,7 +174,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   getReadingProgressJournal(): ReadingProgressJournal {
     if (this.readingProgressJournal === undefined) this.readingProgressJournal = new ReadingProgressJournal(
       new ReadingProgressIntentFile(readerHostFilesDirectory(this.getUIAbilityContext().filesDir),
-        (): boolean => ReaderRuntimeOwner.isCurrent(this)));
+        (): boolean => ReaderRuntimeOwner.isCurrent(this)),
+      this,
+    );
     return this.readingProgressJournal;
   }
 

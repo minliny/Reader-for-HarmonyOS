@@ -75,6 +75,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private readonly mutations: Map<string, Promise<void>> = new Map();
   private readonly recoveringChapters: Map<string, DownloadChapterIdentity> = new Map();
   private restoreWork?: Promise<void>;
+  private restoreEpoch: number = 0;
   private active: number = 0;
   private revision: number = 0;
   private closed: boolean = false;
@@ -110,6 +111,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item.remaining.length = 0;
     }
     this.work.clear();
+    this.restoreEpoch += 1;
     this.restoreWork = undefined;
     this.restoring = false;
     this.error = '';
@@ -138,28 +140,34 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   async reconcileReceipts(): Promise<void> {
-    const current = (): boolean => this.current();
+    const epoch = this.restoreEpoch;
+    const current = (): boolean => this.current() && epoch === this.restoreEpoch;
     const candidates = new Map((await this.shelf(current)).concat(this.books())
       .map(book => [downloadKey(book.sourceId, book.bookId), book]));
+    if (!current()) return;
     this.error = '';
     const books = Array.from(candidates.values());
     for (let offset = 0; offset < books.length && current(); offset += 4) {
       await Promise.all(books.slice(offset, offset + 4).map(book => this.restoreBook(book, current)));
     }
-    this.publish();
+    if (current()) this.publish();
   }
 
   restore(): Promise<void> {
     if (this.restoreWork !== undefined) return this.restoreWork;
+    const epoch = this.restoreEpoch;
     this.restoring = true;
     this.restoreWork = this.reconcileReceipts().then((): void => {
+      if (epoch !== this.restoreEpoch) return;
       this.restoring = false;
       this.publish();
     }, (error): never => {
-      this.restoreWork = undefined;
-      this.restoring = false;
-      this.error = '下载状态暂时无法恢复，请刷新';
-      this.publish();
+      if (epoch === this.restoreEpoch) {
+        this.restoreWork = undefined;
+        this.restoring = false;
+        this.error = '下载状态暂时无法恢复，请刷新';
+        this.publish();
+      }
       throw error;
     });
     return this.restoreWork;
