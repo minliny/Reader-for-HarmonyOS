@@ -1,7 +1,6 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
-import preferences from '@ohos.data.preferences';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import {
@@ -46,7 +45,7 @@ class ReaderSettingsGatewayState {
 
 export class ReaderSettingsGateway {
   private readonly runtimeOwner: ReaderRuntimeOwner;
-  private store: preferences.Preferences | undefined = undefined;
+  private store: ReaderHostPreferencesStore | undefined = undefined;
   private static readonly state: ReaderSettingsGatewayState = new ReaderSettingsGatewayState();
 
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
@@ -156,7 +155,7 @@ export class ReaderSettingsGateway {
     return ReaderSettingsGateway.state.writeLane.enqueue(operation);
   }
 
-  private async readSnapshot(store: preferences.Preferences, isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {
+  private async readSnapshot(store: ReaderHostPreferencesStore, isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {
     const fallback = createDefaultReaderSettingsSnapshot();
     const raw = (await store.get(READER_SETTINGS_SNAPSHOT_KEY, '')) as string;
     this.assertAdmitted(isCurrentOwner);
@@ -183,7 +182,7 @@ export class ReaderSettingsGateway {
     return copyReaderSettingsSnapshot(normalized);
   }
 
-  private async writeSnapshot(store: preferences.Preferences, snapshot: ReaderSettingsSnapshot): Promise<ReaderSettingsSnapshot> {
+  private async writeSnapshot(store: ReaderHostPreferencesStore, snapshot: ReaderSettingsSnapshot): Promise<ReaderSettingsSnapshot> {
     if (ReaderSettingsGateway.state.acceptedRevision >= Number.MAX_SAFE_INTEGER)
       throw new Error('READER_SETTINGS_REVISION_EXHAUSTED');
     const revision = ++ReaderSettingsGateway.state.acceptedRevision;
@@ -202,13 +201,13 @@ export class ReaderSettingsGateway {
     if (!this.admitted(isAdmitted)) throw new Error('READER_SETTINGS_OWNER_SUPERSEDED');
   }
 
-  private async ensureStore(): Promise<preferences.Preferences> {
+  private async ensureStore(): Promise<ReaderHostPreferencesStore> {
     if (this.store !== undefined) {
       return this.store;
     }
-    this.store = await preferences.getPreferences(
+    this.store = await openReaderHostPreferences(
       this.runtimeOwner.getUIAbilityContext(),
-      readerHostPreferencesName(this.runtimeOwner.getUIAbilityContext().filesDir, READER_SETTINGS_PREFERENCES_NAME),
+      READER_SETTINGS_PREFERENCES_NAME,
     );
     return this.store;
   }

@@ -1,4 +1,4 @@
-import common from '@ohos.app.ability.common';
+import type common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
 import {
   readerHostApplicationPreferencesName,

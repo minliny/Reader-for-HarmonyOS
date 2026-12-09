@@ -59,14 +59,9 @@
       "count": 133
     },
     "preferencesFiles": {
-      "count": 6,
+      "count": 1,
       "files": [
-        "app/ReaderHostPreferences.ts",
-        "features/reading/application/ReaderSettingsGateway.ts",
-        "features/reading/application/ReaderTtsPreferencesGateway.ts",
-        "features/reading/application/ReadingRecordGateway.ts",
-        "features/settings/application/SettingsGateway.ts",
-        "features/sync/application/WebDavAutoBackupPreferences.ts"
+        "app/ReaderHostPreferences.ts"
       ]
     },
     "readingCtxControllersCalls": {

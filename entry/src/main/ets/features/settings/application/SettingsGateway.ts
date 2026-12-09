@@ -1,10 +1,10 @@
-import preferences from '@ohos.data.preferences';
 import fileIo from '@ohos.file.fs';
 import type { common } from '@kit.AbilityKit';
 import type { JsonObject } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { readerHostFilesDirectory, readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { replaceReaderAtomicSnapshot } from '../../../app/ReaderAtomicSnapshotFile';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
@@ -290,7 +290,7 @@ export class SettingsGateway {
     return this.lane.enqueue(async (): Promise<SettingsSnapshot> =>
       this.save(await this.store(), accepted, (): boolean => current() && revision === this.state.revision, evidence));
   }
-  private async save(store: preferences.Preferences, snapshot: SettingsSnapshot, current: () => boolean,
+  private async save(store: ReaderHostPreferencesStore, snapshot: SettingsSnapshot, current: () => boolean,
     evidence?: ReaderWriteEvidence): Promise<SettingsSnapshot> {
     this.admit(current);
     if (this.state.revision >= Number.MAX_SAFE_INTEGER) throw new Error('设置版本已耗尽');
@@ -308,14 +308,14 @@ export class SettingsGateway {
     this.publish(snapshot);
     return snapshot;
   }
-  private async read(store: preferences.Preferences): Promise<SettingsSnapshot> {
+  private async read(store: ReaderHostPreferencesStore): Promise<SettingsSnapshot> {
     return { autoCheckUpdate: await this.readBoolean(store, 'autoCheckUpdate', true),
       tapBottomScrollTop: await this.readBoolean(store, 'tapBottomScrollTop', true),
       reduceMotion: await this.readBoolean(store, 'reduceMotion', false),
       developerMode: await this.readBoolean(store, 'developerMode', false),
       wideNavigationRail: await this.readBoolean(store, 'wideNavigationRail', false) };
   }
-  private async readBoolean(store: preferences.Preferences, key: GeneralSettingsKey, fallback: boolean): Promise<boolean> {
+  private async readBoolean(store: ReaderHostPreferencesStore, key: GeneralSettingsKey, fallback: boolean): Promise<boolean> {
     const value = await store.get(key, fallback);
     if (typeof value !== 'boolean') throw new Error('设置数据格式异常');
     return value;
@@ -325,8 +325,8 @@ export class SettingsGateway {
       try { listener(snapshot); } catch (_) { /* Listener failure does not change a flush result. */ }
     }
   }
-  private store(): Promise<preferences.Preferences> {
-    return preferences.getPreferences(this.context, readerHostPreferencesName(this.context.filesDir, 'reader_settings_v1'));
+  private store(): Promise<ReaderHostPreferencesStore> {
+    return openReaderHostPreferences(this.context, 'reader_settings_v1');
   }
   private admit(current: () => boolean): void { if (!current()) throw new Error('设置入口已关闭'); }
 }
