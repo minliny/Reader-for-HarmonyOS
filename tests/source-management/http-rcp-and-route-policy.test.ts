@@ -6,6 +6,7 @@ import {
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
+  createStrictOhosHttpStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
@@ -94,27 +95,7 @@ const stubModules = new Map<string, string>([
   ['@ohos.util', STRICT_OHOS_UTIL_STUB],
   ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
   ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
-  ['@ohos.net.http', `
-    export default {
-      RequestMethod: { GET: 'GET', POST: 'POST', HEAD: 'HEAD', OPTIONS: 'OPTIONS', PUT: 'PUT', DELETE: 'DELETE', TRACE: 'TRACE', CONNECT: 'CONNECT' },
-      InterceptorType: { REDIRECTION: 'REDIRECTION' },
-      HttpDataType: { ARRAY_BUFFER: 2 },
-      HttpInterceptorChain: class {
-        addChain() { return true; }
-        apply() { return true; }
-      },
-      createHttp() {
-        return {
-          async request(url, options) {
-            const st = globalThis.__testNetState;
-            st.httpRequestCalls += 1;
-            return await st.httpRequestImpl(url, options);
-          },
-          destroy() {},
-        };
-      },
-    };
-  `],
+  ['@ohos.net.http', createStrictOhosHttpStub({ stateGlobal: '__testNetState' })],
   ['@kit.RemoteCommunicationKit', `
     export const rcp = {
       Request: class {

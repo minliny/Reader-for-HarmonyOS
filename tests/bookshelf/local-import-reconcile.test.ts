@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  ATOMIC_FILE_FS_STUB,
+} from '../helpers/atomic-file-fs-stub.ts';
+import {
   READING_COMMON_SPECIFIERS,
   createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
@@ -14,23 +17,7 @@ import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRunt
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
-    '@ohos.file.fs': `
-      import { readFile, unlink } from 'node:fs/promises';
-      export default {
-        OpenMode: { READ_ONLY: 0 },
-        async open() { throw new Error('stubbed fs open'); },
-        async read() { return 0; },
-        async close() {},
-        async readText(path) {
-          try { return await readFile(path, 'utf8'); }
-          catch (error) { throw error.code === 'ENOENT' ? { code: 13900002 } : error; }
-        },
-        async unlink(path) {
-          try { await unlink(path); }
-          catch (error) { throw error.code === 'ENOENT' ? { code: 13900002 } : error; }
-        },
-      };
-    `,
+    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
     '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'random' }),
   },
   suffixes: {
@@ -44,24 +31,6 @@ const hooks = registerStrictHarmonyHooks({
     '/BookshelfViewModePreferences': 'export class BookshelfViewModePreferences { static instance = {}; }',
     '/ReaderThemeHost': 'export class ReaderThemeHost {}',
     '/ReaderPublicFixtureScope': 'export function readerHostFilesDirectory(p) { return p; }',
-    '/ReaderAtomicSnapshotFile': `
-      import { open, rename } from 'node:fs/promises';
-      export async function replaceReaderAtomicSnapshot(path, parent, raw) {
-        const next = path + '.staged';
-        const file = await open(next, 'w');
-        try { await file.writeFile(raw); await file.sync(); } finally { await file.close(); }
-        await rename(next, path);
-        const dir = await open(parent);
-        try { await dir.sync(); } finally { await dir.close(); }
-      }
-      export async function quarantineCorruptSnapshotFile(path, _parent) {
-        try {
-          await rename(path, path + '.corrupt-test');
-        } catch (err) {
-          if ((err)?.code !== 'ENOENT') throw err;
-        }
-      }
-    `,
     '/BundledBookSourceSupply': 'export async function sha256Hex() { return "0".repeat(64); }',
     '/ReadingSessionGateway': `
       export class LocalReadingFlowGateway {

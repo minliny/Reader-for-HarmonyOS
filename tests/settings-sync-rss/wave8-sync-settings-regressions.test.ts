@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_ABILITY_KIT_STUB,
   STRICT_OHOS_URL_STUB,
@@ -24,7 +25,7 @@ const hooks = registerStrictHarmonyHooks({
   stripEtsDecorators: true,
   specifiers: {
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
-    '@ohos.file.fs': 'export default {};',
+    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
     '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@kit.BasicServicesKit': 'export const pasteboard = {}; export default {};',
     '@ohos.app.ability.common': 'export default {};',

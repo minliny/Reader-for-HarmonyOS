@@ -5,8 +5,15 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  ATOMIC_FILE_FS_STUB,
+  STRICT_HARMONY_FS_STUB,
+  createStrictHarmonyFsStub,
+} from '../helpers/atomic-file-fs-stub.ts';
+import {
   STRICT_ARKTS_UTIL_STUB,
+  STRICT_OHOS_HTTP_STUB,
   STRICT_OHOS_URL_STUB,
+  createStrictOhosHttpStub,
   createStrictOhosUtilStub,
   createStrictPerformanceKitStub,
   registerStrictHarmonyHooks,
@@ -243,6 +250,7 @@ const INLINE_KIT_STUB_RULES = [
   inlineKitRule('ohos.hilog', /['"]@ohos\.hilog['"]\s*[,:](?!\s*STRICT_HILOG_STUB\b)/, 'STRICT_HILOG_STUB'),
   inlineKitRule('ohos.util', /['"]@ohos\.util['"]\s*[,:](?!\s*(?:STRICT_OHOS_UTIL_STUB\b|createStrictOhosUtilStub\s*\())/, 'STRICT_OHOS_UTIL_STUB / createStrictOhosUtilStub(...)'),
   inlineKitRule('ohos.url', /['"]@ohos\.url['"]\s*[,:](?!\s*STRICT_OHOS_URL_STUB\b)/, 'STRICT_OHOS_URL_STUB'),
+  inlineKitRule('ohos.net.http', /['"]@ohos\.net\.http['"]\s*[,:](?!\s*(?:STRICT_OHOS_HTTP_STUB\b|createStrictOhosHttpStub\s*\())/, 'STRICT_OHOS_HTTP_STUB / createStrictOhosHttpStub(...)'),
   inlineKitRule('kit.ArkData', /['"]@kit\.ArkData['"]\s*[,:](?!\s*STRICT_ARKDATA_STUB\b)/, 'STRICT_ARKDATA_STUB'),
   inlineKitRule('kit.PerformanceAnalysisKit', /['"]@kit\.PerformanceAnalysisKit['"]\s*[,:](?!\s*(?:STRICT_PERFORMANCE_KIT_STUB\b|createStrictPerformanceKitStub\s*\())/, 'STRICT_PERFORMANCE_KIT_STUB / createStrictPerformanceKitStub(...)'),
   inlineKitRule('kit.ArkTS', /['"]@kit\.ArkTS['"]\s*[,:](?!\s*STRICT_ARKTS_UTIL_STUB\b)/, 'STRICT_ARKTS_UTIL_STUB'),
@@ -282,6 +290,8 @@ test('no HarmonyOS host test stubs @reader/core-harmony or writes inline shared 
   assert.equal(matchRule(`'${'@kit.'}RemoteCommunicationKit': 'export const rcp = {};'`), true);
   assert.equal(matchRule(`'${'@kit.'}ImageKit': 'export const image = {};'`), true);
   assert.equal(matchRule(`'${'@ohos.'}util': 'export default {};'`), true);
+  assert.equal(matchRule(`'${'@ohos.'}net.http': 'export default {};'`), true);
+  assert.equal(matchRule(`'${'@ohos.'}net.http': STRICT_OHOS_HTTP_STUB`), false);
 });
 
 test('shared HarmonyOS url, util, and hilog stubs preserve expected runtime semantics', async () => {
@@ -340,5 +350,81 @@ test('shared HarmonyOS url, util, and hilog stubs preserve expected runtime sema
     assert.deepEqual((globalThis as Record<string, unknown>)[spyKey], ['msg %{public}s:ok']);
   } finally {
     delete (globalThis as Record<string, unknown>)[spyKey];
+  }
+
+  const defaultHttp = await importStub(STRICT_OHOS_HTTP_STUB);
+  assert.equal(defaultHttp.RequestMethod.GET, 'GET');
+  assert.equal(defaultHttp.HttpDataType.ARRAY_BUFFER, 2);
+  await assert.rejects(
+    () => defaultHttp.createHttp().request('https://example.test/ping', {}),
+    /Unexpected @ohos\.net\.http createHttp\(\)\.request/,
+  );
+
+  const httpStateKey = '__guardrailHttpState';
+  const httpState = {
+    httpRequestCalls: 0,
+    httpRequestImpl: async (url: string) => ({ responseCode: 200, url }),
+  };
+  try {
+    const boundHttp = await importStub(createStrictOhosHttpStub({ stateGlobal: httpStateKey }));
+    // Assign global state after import to verify lazy lookup.
+    (globalThis as Record<string, unknown>)[httpStateKey] = httpState;
+    const resp = await boundHttp.createHttp().request('https://example.test/ok', {});
+    assert.equal(resp.responseCode, 200);
+    assert.equal(httpState.httpRequestCalls, 1);
+  } finally {
+    delete (globalThis as Record<string, unknown>)[httpStateKey];
+  }
+});
+
+test('shared STRICT_HARMONY_FS_STUB and createStrictHarmonyFsStub support recursion, ctimeNs, rmdir, and hooks', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'strict-fs-guardrail-'));
+  const fsHookKey = '__guardrailFsHooks';
+  const hookEvents: string[] = [];
+  (globalThis as Record<string, unknown>)[fsHookKey] = {
+    beforeStat(target: unknown) {
+      hookEvents.push(`stat:${String(target)}`);
+    },
+    beforeListFile(target: unknown) {
+      hookEvents.push(`list:${String(target)}`);
+    },
+  };
+  try {
+    assert.equal(STRICT_HARMONY_FS_STUB, ATOMIC_FILE_FS_STUB);
+    const fsMod = (await import(
+      `data:text/javascript,${encodeURIComponent(createStrictHarmonyFsStub({
+        hooksGlobal: fsHookKey,
+        forbidAtomicReadFully: true,
+        rejectEmptyAtomicWrite: true,
+      }))}`
+    )).default;
+
+    const nestedDir = join(dir, 'nested', 'inner');
+    await fsMod.mkdir(nestedDir, true);
+    const filePath = join(nestedDir, 'payload.txt');
+    const atomic = new fsMod.AtomicFile(filePath);
+    assert.throws(() => atomic.readFully(), /SYNCHRONOUS_ATOMIC_READ/);
+    assert.throws(() => atomic.startWrite().end('', 'utf-8', () => {}), /EMPTY_CHUNK_FORBIDDEN/);
+    await new Promise<void>((onDone, reject) => {
+      const stream = atomic.startWrite();
+      stream.on('error', reject);
+      stream.end('hello', onDone);
+    });
+    atomic.finishWrite();
+
+    const st = await fsMod.stat(filePath);
+    assert.equal(st.size, 5);
+    assert.equal(typeof st.mtimeNs, 'bigint');
+    assert.equal(typeof st.ctimeNs, 'bigint');
+    assert.deepEqual((await fsMod.listFile(dir, { recursion: true })).sort(), ['/nested/inner/payload.txt']);
+    assert.deepEqual((await fsMod.listFile(`${dir}/`, { recursion: true })).sort(), ['/nested/inner/payload.txt']);
+    assert.equal(hookEvents.includes(`stat:${filePath}`), true);
+    assert.equal(hookEvents.includes(`list:${dir}`), true);
+
+    await fsMod.rmdir(join(dir, 'nested'));
+    assert.equal(await fsMod.access(join(dir, 'nested')), false);
+  } finally {
+    delete (globalThis as Record<string, unknown>)[fsHookKey];
+    rmSync(dir, { recursive: true, force: true });
   }
 });

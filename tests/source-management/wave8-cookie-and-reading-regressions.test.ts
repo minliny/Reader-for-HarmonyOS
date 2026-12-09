@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   STRICT_ARKTS_UTIL_STUB,
+  STRICT_OHOS_HTTP_STUB,
   STRICT_OHOS_URL_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
@@ -25,7 +26,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.security.asset': 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(t, p) { return p in t ? t[p] : enums[p]; } });',
     '@ohos.url': STRICT_OHOS_URL_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
-    '@ohos.net.http': 'export default { RequestMethod: { GET: "GET", POST: "POST", HEAD: "HEAD", OPTIONS: "OPTIONS", PUT: "PUT", DELETE: "DELETE" } };',
+    '@ohos.net.http': STRICT_OHOS_HTTP_STUB,
     '@ohos.file.fs': `
       export default {
         OpenMode: { READ_ONLY: 0 },

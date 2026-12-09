@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_OHOS_HTTP_STUB,
   STRICT_OHOS_URL_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
@@ -14,7 +15,7 @@ const portModules = new Map<string, string>([
   ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() { globalThis.__cookieAssetWrites = (globalThis.__cookieAssetWrites || 0) + 1; }, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
   ['@ohos.url', STRICT_OHOS_URL_STUB],
   ['@ohos.util', STRICT_OHOS_UTIL_STUB],
-  ['@ohos.net.http', 'export default { RequestMethod: { GET: "GET", POST: "POST", HEAD: "HEAD", OPTIONS: "OPTIONS", PUT: "PUT", DELETE: "DELETE", TRACE: "TRACE", CONNECT: "CONNECT" } };'],
+  ['@ohos.net.http', STRICT_OHOS_HTTP_STUB],
   ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
 ]);
 

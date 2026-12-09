@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
   createStrictOhosUtilStub,
@@ -14,11 +15,7 @@ import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRunt
 import type { BookshelfManagementIntent } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
 
 const shim = new Map([
-  ['@ohos.file.fs', `import { readFile } from 'node:fs/promises';
-    export default { async readText(path) {
-      try { return await readFile(path, 'utf8'); }
-      catch (error) { throw error.code === 'ENOENT' ? { code: 13900002 } : error; }
-    } };`],
+  ['@ohos.file.fs', ATOMIC_FILE_FS_STUB],
   ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'random' })],
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }'],
   ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {}'],
@@ -35,21 +32,6 @@ const shim = new Map([
   ['../../../common/diagnostics/ReaderPublicFixtureScope', 'export function readerHostFilesDirectory(path) { return path; }'],
   ['../../../app/BundledBookSourceSupply', `import { createHash } from 'node:crypto';
     export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`],
-  ['../../../app/ReaderAtomicSnapshotFile', `import { open, rename } from 'node:fs/promises';
-    export async function replaceReaderAtomicSnapshot(path, parent, raw) {
-      const next = path + '.staged', file = await open(next, 'w');
-      try { await file.writeFile(raw); await file.sync(); } finally { await file.close(); }
-      await rename(next, path);
-      const dir = await open(parent);
-      try { await dir.sync(); } finally { await dir.close(); }
-    }
-    export async function quarantineCorruptSnapshotFile(path, _parent) {
-      try {
-        await rename(path, path + '.corrupt-test');
-      } catch (err) {
-        if ((err)?.code !== 'ENOENT') throw err;
-      }
-    }`],
 ]);
 const hooks = registerStrictHarmonyHooks({ specifiers: shim });
 const { BookshelfManagementIntentStore } =

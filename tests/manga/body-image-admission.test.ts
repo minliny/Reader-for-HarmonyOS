@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
   STRICT_EMPTY_RCP_STUB,
@@ -44,12 +45,7 @@ const portModules = new Map<string, string>([
   ['@kit.ImageKit', imageModule],
   ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['@ohos.util', STRICT_OHOS_UTIL_STUB],
-  ['@ohos.file.fs', `import * as fs from 'node:fs/promises';
-    export default { OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 },
-      mkdir: (path, recursive) => fs.mkdir(path, { recursive }), listFile: fs.readdir, rename: fs.rename, unlink: fs.unlink,
-      stat: async path => { try { return await fs.stat(path); } catch (error) { if (error.code === 'ENOENT') error.message = 'ENOENT'; throw error; } },
-      open: async path => { const fd = await fs.open(path, 'w'); return { fd }; }, write: async (fd, bytes) => (await fd.write(new Uint8Array(bytes))).bytesWritten,
-      fsync: fd => fd.sync(), close: file => file.fd.close() };`],
+  ['@ohos.file.fs', STRICT_HARMONY_FS_STUB],
   ['@ohos.security.cryptoFramework', `import { createHash } from 'node:crypto';
     export default { createMd: () => { const hash = createHash('sha256'); return { update: ({ data }) => hash.update(data),
       digest: () => ({ data: hash.digest() }) }; } };`],

@@ -65,6 +65,52 @@ class HarmonyURL extends globalThis.URL {
 export default { URL: HarmonyURL };
 `;
 
+export interface StrictOhosHttpStubOptions {
+  stateGlobal?: string;
+}
+
+export function createStrictOhosHttpStub(options: StrictOhosHttpStubOptions = {}): string {
+  const stateLookup = options.stateGlobal
+    ? `const getState = () => globalThis[${JSON.stringify(options.stateGlobal)}];`
+    : 'const getState = () => undefined;';
+  return `
+${stateLookup}
+export default {
+  RequestMethod: {
+    GET: 'GET',
+    POST: 'POST',
+    HEAD: 'HEAD',
+    OPTIONS: 'OPTIONS',
+    PUT: 'PUT',
+    DELETE: 'DELETE',
+    TRACE: 'TRACE',
+    CONNECT: 'CONNECT',
+  },
+  InterceptorType: { REDIRECTION: 'REDIRECTION' },
+  HttpDataType: { STRING: 0, OBJECT: 1, ARRAY_BUFFER: 2 },
+  HttpInterceptorChain: class {
+    addChain() { return true; }
+    apply() { return true; }
+  },
+  createHttp() {
+    return {
+      async request(url, options) {
+        const state = getState();
+        if (!state || typeof state.httpRequestImpl !== 'function') {
+          throw new Error('[StrictHarmonyHooks] Unexpected @ohos.net.http createHttp().request(' + String(url) + ') without configured stateGlobal');
+        }
+        if (typeof state.httpRequestCalls === 'number') state.httpRequestCalls += 1;
+        return await state.httpRequestImpl(url, options);
+      },
+      destroy() {},
+    };
+  },
+};
+`;
+}
+
+export const STRICT_OHOS_HTTP_STUB = createStrictOhosHttpStub();
+
 export interface StrictOhosUtilStubOptions {
   uuidMode?: 'fixed' | 'random' | 'sequence';
   fixedUuid?: string;
