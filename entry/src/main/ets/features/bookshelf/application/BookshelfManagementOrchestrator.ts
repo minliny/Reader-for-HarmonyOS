@@ -154,8 +154,9 @@ export class BookshelfManagementOrchestrator {
     if (!this.active(session)) return;
     const removal = isBookshelfRemovalMethod(state.method);
     if (removal) state.canContinueOriginal = false;
+    const wasUnknown = this.snapshot.receipt?.receipt.confirmation === 'unknown';
     this.snapshot.managementMutation = state;
-    if (!removal && (state.operationId !== undefined || state.blocked))
+    if (!removal && (state.operationId !== undefined || state.blocked || wasUnknown || continuation !== undefined))
       this.receipt(state.confirmation, 'reading', state.message || undefined);
   }
 

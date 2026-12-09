@@ -84,6 +84,9 @@ function createRealImportRuntime(options: {
   selections?: Array<{ bookId: string; fileName: string }>;
   onShelfGet?: (bookId: string) => void;
   onBookshelfAdd?: (bookId: string, defaultCall: () => Promise<unknown>) => Promise<unknown>;
+  onImportPersist?: (defaultCall: () => Promise<unknown>) => Promise<unknown>;
+  onReleaseActiveStage?: (bookId: string) => void;
+  onLoadToc?: (bookId: string, defaultCall: () => Promise<unknown>) => Promise<unknown>;
 }) {
   let persistCalls = 0;
   const inputs = options.selections ?? [{ bookId: 'local-lost-ack-1', fileName: 'lost-ack-book.txt' }];
@@ -119,19 +122,26 @@ function createRealImportRuntime(options: {
       return { path: committedPath };
     },
     async discardLocalBookInput() {},
+    releaseActiveLocalBookStage(input: { bookId: string }) {
+      options.onReleaseActiveStage?.(input.bookId);
+    },
     async rollbackLocalBookAsset() {},
     async enqueuePendingLocalImportFinalize() {},
     async __testLoadToc(bookId: string) {
-      const res = await options.cli.request('local_book.toc', { bookId });
-      const rawEntries = (res.data['toc'] as Array<{ index?: number; title?: string; navigable?: boolean }> | undefined) ?? [];
-      return {
-        bookId,
-        entries: rawEntries.map((entry, idx) => ({
-          index: typeof entry.index === 'number' ? entry.index : idx,
-          title: typeof entry.title === 'string' ? entry.title : `Ch ${idx + 1}`,
-          navigable: entry.navigable ?? true,
-        })),
+      const defaultLoad = async () => {
+        const res = await options.cli.request('local_book.toc', { bookId });
+        const rawEntries = (res.data['toc'] as Array<{ index?: number; title?: string; navigable?: boolean }> | undefined) ?? [];
+        return {
+          bookId,
+          entries: rawEntries.map((entry, idx) => ({
+            index: typeof entry.index === 'number' ? entry.index : idx,
+            title: typeof entry.title === 'string' ? entry.title : `Ch ${idx + 1}`,
+            navigable: entry.navigable ?? true,
+          })),
+        };
       };
+      if (options.onLoadToc) return options.onLoadToc(bookId, defaultLoad);
+      return defaultLoad();
     },
     async request(method: string, params: Record<string, unknown> = {}) {
       if (method === 'import.parse') {
@@ -148,6 +158,9 @@ function createRealImportRuntime(options: {
       }
       if (method === 'import.persist') {
         persistCalls += 1;
+        if (options.onImportPersist) {
+          return options.onImportPersist(() => options.cli.request(method, params));
+        }
         return options.cli.request(method, params);
       }
       if (method === 'bookshelf.add' || method === 'bookshelf.upsert') {
@@ -369,6 +382,82 @@ test('R31: cold restart recovers persisted local import intent from disk via rec
   } finally {
     await seedCli?.close();
     await freshCli?.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R04 & R08: lost-ACK import.persist releases active stage lock, and existedBeforeImport unreadable book settles to undispatched while TOC io_error stays unknown', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-r04-r08-'));
+  const filesDir = join(dir, 'host-files');
+  const dataDirectory = join(dir, 'core-data');
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
+  try {
+    await Promise.all([mkdir(filesDir, { recursive: true }), mkdir(dataDirectory, { recursive: true })]);
+    cli = await createRealCoreCliRuntime({
+      dataDirectory,
+      filesDir,
+      ErrorClass: ReaderCoreRequestError as never,
+    });
+
+    // 1. R04: importPreparedSelections releases active stage lock when import.persist loses ACK (recoveryPending=true).
+    const releasedIds: string[] = [];
+    const importRuntime = createRealImportRuntime({
+      cli,
+      filesDir,
+      selections: [{ bookId: 'r04-persist-lost', fileName: 'r04.txt' }],
+      onImportPersist: async () => {
+        throw new Error('RPC_TIMEOUT_PERSIST_LOST');
+      },
+      onReleaseActiveStage: (bookId) => {
+        releasedIds.push(bookId);
+      },
+    });
+    const importOwner = new BookshelfOperationOwner(importRuntime as unknown as ReaderRuntimeOwner);
+    importOwner.observe(1, () => {});
+    importOwner.presentImport(1, () => true, () => true);
+    await importOwner.importFiles(defaultFilter, () => true);
+    assert.deepEqual(releasedIds, ['r04-persist-lost']);
+    assert.equal(importOwner.current().receipt?.receipt.confirmation, 'unknown');
+
+    // 2. R08: existedBeforeImport=true on existing book with empty TOC settles to undispatched (unblocking canMutate),
+    // while TOC I/O error stays unknown and keeps canMutate=false.
+    const intentPath = join(filesDir, 'reader-bookshelf-local-import-intent-v1.json');
+    const existingBookId = 'r08-existing-empty-toc';
+    await cli.request('bookshelf.add', {
+      sourceId: 'local',
+      bookId: existingBookId,
+      title: 'Missing Original Shelf Book',
+      author: 'Author',
+    });
+    let tocFail = true;
+    const r08Runtime = createRealImportRuntime({
+      cli,
+      filesDir,
+      onLoadToc: async () => {
+        if (tocFail) throw new Error('SQLITE_BUSY_TOC');
+        return { bookId: existingBookId, entries: [] };
+      },
+    });
+    await writeFile(
+      intentPath,
+      JSON.stringify({ version: 1, targets: [{ bookId: existingBookId, existedBeforeImport: true }] }),
+      'utf8',
+    );
+    const r08Owner = new BookshelfOperationOwner(r08Runtime as unknown as ReaderRuntimeOwner);
+    r08Owner.observe(1, () => {});
+
+    await r08Owner.recoverRemoval(defaultFilter, () => true);
+    assert.equal(r08Owner.current().receipt?.receipt.confirmation, 'unknown');
+    assert.equal(r08Owner.canMutate(), false);
+    assert.equal(existsSync(intentPath), true);
+
+    tocFail = false;
+    const settled = await r08Owner.reconcile(r08Owner.current().generation, defaultFilter, () => true);
+    assert.equal(settled?.receipt.confirmation, 'undispatched');
+    assert.equal(r08Owner.canMutate(), true);
+    assert.equal(existsSync(intentPath), false);
+  } finally {
+    await cli?.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

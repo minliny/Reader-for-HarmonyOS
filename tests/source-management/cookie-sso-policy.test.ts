@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  executeCaptchaVerifyCapability,
+} from '../../entry/src/main/ets/app/InteractiveHostCapabilityAdapter.ts';
+import {
   interactiveCookieDomainScopes,
   isCookieVisibleToScript,
   isInteractiveCookieDomainScope,
@@ -205,6 +208,69 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
       await freeRejection;
     } finally {
       freeExecutor.detachSurfaceHost(freeListener as never);
+    }
+
+    // 5. R03: captcha.verify passes requireCodeInput=true, and finishInteractive(surface, code) forwards explicit code.
+    state.setHostIpCalls.length = 0;
+    state.loadUrlCalls.length = 0;
+    const captchaExecutor = new ArkWebExecutor();
+    let captchaSurface: { id: number; requestId: number; controller: unknown } | undefined;
+    const captchaPresentations: Array<{ visible: boolean; requireCodeInput?: boolean }> = [];
+    const captchaSurfaceListener = (surface?: { id: number; requestId: number; controller: unknown }) => {
+      if (surface !== undefined) {
+        captchaSurface = surface;
+        captchaExecutor.attachController(surface as never);
+      } else if (captchaSurface !== undefined) {
+        captchaExecutor.detachController(captchaSurface as never);
+        captchaSurface = undefined;
+      }
+    };
+    const captchaPresentationListener = (presentation: { visible: boolean; requireCodeInput?: boolean }) => {
+      captchaPresentations.push({ visible: presentation.visible, requireCodeInput: presentation.requireCodeInput });
+    };
+    captchaExecutor.attachSurfaceHost(captchaSurfaceListener as never);
+    captchaExecutor.attachPresentation(captchaPresentationListener as never);
+    try {
+      const captchaPromise = executeCaptchaVerifyCapability(
+        { imageUrl: 'https://login.jjwxc.net/captcha.png', profileId: 'profile-captcha' },
+        501,
+        (targetUrl, profileId, title, requestId) =>
+          captchaExecutor.openInteractive(targetUrl, profileId, title, () => true, undefined, requestId, undefined, true),
+        (raw) => new URL(raw).hostname,
+      );
+      while (state.loadUrlCalls.length === 0) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.ok(captchaSurface !== undefined);
+      assert.ok(captchaPresentations.some((p) => p.visible && p.requireCodeInput === true));
+      captchaExecutor.onPageEnd('https://login.jjwxc.net/captcha.png', captchaSurface as never);
+      setTimeout(() => {
+        if (captchaSurface !== undefined) captchaExecutor.finishInteractive(captchaSurface as never, '  AB12  ');
+      }, 20);
+      assert.deepEqual(await captchaPromise, { code: 'AB12' });
+
+      // Submitting blank code via finishInteractive still rejects at capability adapter boundary.
+      state.loadUrlCalls.length = 0;
+      captchaSurface = undefined;
+      const blankPromise = executeCaptchaVerifyCapability(
+        { imageUrl: 'https://login.jjwxc.net/captcha.png', profileId: 'profile-captcha' },
+        502,
+        (targetUrl, profileId, title, requestId) =>
+          captchaExecutor.openInteractive(targetUrl, profileId, title, () => true, undefined, requestId, undefined, true),
+        (raw) => new URL(raw).hostname,
+      );
+      while (state.loadUrlCalls.length === 0) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.ok(captchaSurface !== undefined);
+      captchaExecutor.onPageEnd('https://login.jjwxc.net/captcha.png', captchaSurface as never);
+      setTimeout(() => {
+        if (captchaSurface !== undefined) captchaExecutor.finishInteractive(captchaSurface as never, '   ');
+      }, 20);
+      await assert.rejects(blankPromise, /captcha\.verify requires explicit user code input/);
+    } finally {
+      captchaExecutor.detachPresentation(captchaPresentationListener as never);
+      captchaExecutor.detachSurfaceHost(captchaSurfaceListener as never);
     }
   } finally {
     if (finishTimer !== undefined) clearTimeout(finishTimer);

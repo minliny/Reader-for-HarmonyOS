@@ -4,6 +4,7 @@ import { registerRuntimeOwnerAccessors } from './ReaderRuntimeIdentity';
 import { registerRuntimeRequestPort, type ReaderRuntimeRequestPort } from './ReaderRuntimePort';
 import { readLibraryActivationState, type ReaderRuntimeOwnerPort } from '../common/ReaderRuntimeOwnerPort';
 import { ReaderLibraryActivationScope, reconcileLibraryScopedIntents } from './ReaderLibraryActivationFence';
+import { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches } from './ReaderLibraryActivationRegistry';
 import { ReaderRuntimeImageResources, type MangaImagePriority } from './ReaderRuntimeImageResources';
 import { ReaderBundledBookSourceInstaller, type BundledSourceInstallSummary } from './ReaderBundledBookSourceInstaller';
 import { BookAcquisitionCoordinator } from '../features/reading/application/BookAcquisitionCoordinator';
@@ -890,6 +891,13 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   async reconcileLibraryActivationFence(quarantineUnscopedOnRestore: boolean = false): Promise<string[]> {
     const activation = await readLibraryActivationState(this);
     if (activation.status !== 'ok' || activation.identity === undefined) {
+      if (quarantineUnscopedOnRestore) {
+        flushRegisteredLibraryCaches((error: unknown): void => {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
+        });
+        this.activationScope.rotate();
+        throw new Error(`Library activation identity unavailable after restore: ${activation.reason ?? 'unknown'}`);
+      }
       return [];
     }
     const quarantined = await reconcileLibraryScopedIntents(
@@ -984,6 +992,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   async discardLocalBookInput(input: LocalBookInput): Promise<void> {
     return this.host.discardLocalBookInput(input);
+  }
+
+  releaseActiveLocalBookStage(input: LocalBookInput): void {
+    this.host.releaseActiveLocalBookStage(input);
   }
 
   async rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {
@@ -1101,6 +1113,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         }
       }
     } finally {
+      clearLibraryActivationCacheResets(this);
       this.images.retireAllDisplaySessions();
       ReadingBodyImageHost.instance.releaseAllDisplayFiles();
       // Runs even when flush throws, so a rebuilt UIAbility in the same

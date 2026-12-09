@@ -75,65 +75,66 @@ export async function reconcileLibraryScopedIntents(
   const baseDir = readerHostFilesDirectory(filesDir);
   const currentState: LibraryActivationReadResult = { status: 'ok', identity: current };
   const quarantined: string[] = [];
+  try {
+    for (const relativePath of READER_LIBRARY_SCOPED_INTENT_PATHS) {
+      const fullPath = `${baseDir}/${relativePath}`;
+      let raw: string;
+      try {
+        raw = await fileIo.readText(fullPath);
+      } catch (error) {
+        if (isMissingFileError(error)) continue;
+        const err = error instanceof Error ? error : new Error(errorMessageOf(error));
+        hilog.error(LOG_DOMAIN, 'Reader', 'Activation fence read failure path=%{private}s err=%{private}s',
+          relativePath, err.message);
+        throw err;
+      }
+      if (raw.trim().length === 0) continue;
 
-  for (const relativePath of READER_LIBRARY_SCOPED_INTENT_PATHS) {
-    const fullPath = `${baseDir}/${relativePath}`;
-    let raw: string;
-    try {
-      raw = await fileIo.readText(fullPath);
-    } catch (error) {
-      if (isMissingFileError(error)) continue;
-      const err = error instanceof Error ? error : new Error(errorMessageOf(error));
-      hilog.error(LOG_DOMAIN, 'Reader', 'Activation fence read failure path=%{private}s err=%{private}s',
-        relativePath, err.message);
-      throw err;
-    }
-    if (raw.trim().length === 0) continue;
-
-    let shouldQuarantine = false;
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        shouldQuarantine = recordMismatchesActivation(
-          parsed as Record<string, unknown>,
-          currentState,
-          quarantineUnscopedOnRestore,
-        );
-      } else if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
-            if (recordMismatchesActivation(
-              item as Record<string, unknown>,
-              currentState,
-              quarantineUnscopedOnRestore,
-            )) {
+      let shouldQuarantine = false;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          shouldQuarantine = recordMismatchesActivation(
+            parsed as Record<string, unknown>,
+            currentState,
+            quarantineUnscopedOnRestore,
+          );
+        } else if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+              if (recordMismatchesActivation(
+                item as Record<string, unknown>,
+                currentState,
+                quarantineUnscopedOnRestore,
+              )) {
+                shouldQuarantine = true;
+                break;
+              }
+            } else if (quarantineUnscopedOnRestore) {
               shouldQuarantine = true;
               break;
             }
-          } else if (quarantineUnscopedOnRestore) {
-            shouldQuarantine = true;
-            break;
           }
+        } else if (quarantineUnscopedOnRestore) {
+          shouldQuarantine = true;
         }
-      } else if (quarantineUnscopedOnRestore) {
-        shouldQuarantine = true;
+      } catch (_) {
+        if (quarantineUnscopedOnRestore) {
+          shouldQuarantine = true;
+        }
       }
-    } catch (_) {
-      if (quarantineUnscopedOnRestore) {
-        shouldQuarantine = true;
+
+      if (shouldQuarantine) {
+        await quarantineCorruptSnapshotFile(fullPath, parentDirectoryOf(fullPath));
+        quarantined.push(relativePath);
       }
     }
-
-    if (shouldQuarantine) {
-      await quarantineCorruptSnapshotFile(fullPath, parentDirectoryOf(fullPath));
-      quarantined.push(relativePath);
+  } finally {
+    if (quarantined.length > 0 || quarantineUnscopedOnRestore) {
+      flushRegisteredLibraryCaches((error: unknown): void => {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
+      });
     }
-  }
-
-  if (quarantined.length > 0 || quarantineUnscopedOnRestore) {
-    flushRegisteredLibraryCaches((error: unknown): void => {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
-    });
   }
   return quarantined;
 }

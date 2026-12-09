@@ -398,8 +398,18 @@ export class BookshelfCatalogOwner {
     registerLibraryActivationCacheReset((): void => {
       this.failed.clear();
       this.queued = undefined;
+      this.work = undefined;
       this.token += 1;
+      const s = this.view;
+      s.manualRunning = false;
+      s.automaticRunning = false;
+      s.done = 0;
+      s.total = 0;
+      s.readbackFailed = false;
+      s.facts = undefined;
+      s.seeds = undefined;
       BookshelfFlowGateway.resetLibraryCaches();
+      this.emit();
     });
   }
 
@@ -534,10 +544,18 @@ export class BookshelfCatalogOwner {
     const facts = this.view.facts;
     if (this.work !== undefined || !this.current(binding) || !facts?.canRetry || facts.generation !== generation || facts.value === undefined)
       return;
+    const token = this.token;
     this.work = 'readback';
     try {
-      if (await this.readback(binding, (): boolean => this.current(binding))) this.finish(facts.value, false);
-    } finally { this.work = undefined; this.emit(); }
+      if (await this.readback(binding, (): boolean => token === this.token && this.current(binding)) && token === this.token) {
+        this.finish(facts.value, false);
+      }
+    } finally {
+      if (token === this.token) {
+        this.work = undefined;
+        this.emit();
+      }
+    }
   }
 }
 
@@ -786,6 +804,9 @@ export class BookshelfOperationOwner {
         s.removalMutation = exact;
         if (isBookshelfRemovalMethod(exact.method) && exact.operationId !== undefined) {
           if (cold && s.action === 'import' && s.receipt?.receipt.confirmation === 'unknown') return undefined;
+          original = projectPersistedReceipt({ confirmation: exact.confirmation, readback: 'idle', value: s.receipt?.value,
+            generation, canRetry: exact.blocked || exact.confirmation === 'unknown', message: exact.message || undefined });
+        } else if (continuation !== undefined || (!cold && s.action === 'remove' && s.receipt?.receipt.confirmation === 'unknown')) {
           original = projectPersistedReceipt({ confirmation: exact.confirmation, readback: 'idle', value: s.receipt?.value,
             generation, canRetry: exact.blocked || exact.confirmation === 'unknown', message: exact.message || undefined });
         } else if (cold) {

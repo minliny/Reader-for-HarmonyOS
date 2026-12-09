@@ -27,6 +27,10 @@ const {
   reconcileLibraryScopedIntents,
   registerLibraryActivationCacheReset,
 } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationFence.ts');
+const {
+  clearLibraryActivationCacheResets,
+  flushRegisteredLibraryCaches,
+} = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 test('Stage 2: readLibraryActivationState and matchesLibraryActivation are strictly fail-closed', async () => {
@@ -160,5 +164,57 @@ test('Step A3: reconcileLibraryScopedIntents propagates non-ENOENT read errors i
     );
   } finally {
     await rm(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('R05: reconcileLibraryScopedIntents still flushes warm caches when a later sidecar throws after earlier quarantine', async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'reader-r05-fence-finally-'));
+  let flushed = 0;
+  const unregister = registerLibraryActivationCacheReset(() => {
+    flushed += 1;
+  });
+  try {
+    const bookmarkPath = join(baseDir, 'reader-bookmark-intent-v1.json');
+    await writeFile(bookmarkPath, JSON.stringify({ libraryId: 'lib-old', writerInstanceId: 'writer-old' }));
+    // Inject non-ENOENT EISDIR later in the loop (reader-restore-defaults-v1.json comes after reader-bookmark-intent-v1.json).
+    await mkdir(join(baseDir, 'reader-restore-defaults-v1.json'), { recursive: true });
+    await assert.rejects(
+      () => reconcileLibraryScopedIntents(baseDir, { libraryId: 'lib-1', writerInstanceId: 'writer-new' }, false),
+    );
+    assert.equal(existsSync(bookmarkPath), false, 'earlier mismatched sidecar should already be quarantined');
+    assert.equal(flushed, 1, 'warm caches must still flush even though a later sidecar threw');
+
+    // Even when no file was quarantined yet, restore mode (quarantineUnscopedOnRestore=true) still flushes on error.
+    await rm(baseDir, { recursive: true, force: true });
+    await mkdir(join(baseDir, 'reader-progress-pending-v1.json'), { recursive: true });
+    await assert.rejects(
+      () => reconcileLibraryScopedIntents(baseDir, { libraryId: 'lib-1', writerInstanceId: 'writer-new' }, true),
+    );
+    assert.equal(flushed, 2);
+  } finally {
+    unregister();
+    await rm(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('clearLibraryActivationCacheResets removes only callbacks registered under the closed scope', () => {
+  const scopeA = { id: 'owner-a' };
+  const scopeB = { id: 'owner-b' };
+  let hitsA = 0;
+  let hitsB = 0;
+  let hitsUnscoped = 0;
+  registerLibraryActivationCacheReset(() => { hitsA += 1; }, scopeA);
+  const disposeB = registerLibraryActivationCacheReset(() => { hitsB += 1; }, scopeB);
+  const disposeUnscoped = registerLibraryActivationCacheReset(() => { hitsUnscoped += 1; });
+  try {
+    flushRegisteredLibraryCaches();
+    assert.deepEqual([hitsA, hitsB, hitsUnscoped], [1, 1, 1]);
+
+    clearLibraryActivationCacheResets(scopeA);
+    flushRegisteredLibraryCaches();
+    assert.deepEqual([hitsA, hitsB, hitsUnscoped], [1, 2, 2]);
+  } finally {
+    disposeB();
+    disposeUnscoped();
   }
 });

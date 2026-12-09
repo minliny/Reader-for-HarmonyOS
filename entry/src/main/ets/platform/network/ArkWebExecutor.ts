@@ -103,6 +103,8 @@ type ArkWebJob = {
   clearOutcome?: ArkWebLoginClearOutcome;
   presentationTitle: string;
   userFinished: boolean;
+  requireCodeInput?: boolean;
+  userCode?: string;
   resourceUrlMatcherJavaScript?: string;
   resourceCapture?: ArkWebResourceCapture;
   /** Main-frame hosts observed by this one user-triggered interactive job. */
@@ -668,7 +670,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   openInteractive(url: string, profileId: string, title: string, isCurrent?: () => boolean,
     clearSession?: () => Promise<ArkWebLoginClearOutcome>, requestId?: number,
-    subresourceUrls?: string[]): Promise<JsonObject> {
+    subresourceUrls?: string[], requireCodeInput?: boolean): Promise<JsonObject> {
     if (this.publicFixture) return Promise.reject(new Error('PUBLIC_FIXTURE_ARKWEB_DISABLED'));
     const interactiveRequestId = requestId ?? this.nextInteractiveRequestId();
     if (this.jobs.has(interactiveRequestId)) {
@@ -685,6 +687,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     job.interactiveCurrent = isCurrent;
     job.clearInteractiveSession = clearSession;
     job.subresourceUrls = subresourceUrls;
+    job.requireCodeInput = requireCodeInput === true;
     job.presentationTitle = title.trim().length > 0 ? title : '书源登录 / 验证';
     this.jobs.set(interactiveRequestId, job);
     const scheduled = this.jobQueue.submit(true, (): Promise<JsonObject> => this.runInteractive(job, params));
@@ -720,6 +723,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       job.clearInteractiveSession = clear;
       job.clearOutcome = outcome;
       job.subresourceUrls = previous.subresourceUrls;
+      job.requireCodeInput = previous.requireCodeInput;
       job.presentationTitle = previous.presentationTitle;
       this.jobs.set(job.requestId, job);
     }
@@ -789,9 +793,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     return job;
   }
 
-  finishInteractive(surface: ArkWebSurface): void {
+  finishInteractive(surface: ArkWebSurface, code?: string): void {
     const job = this.interactiveActionJob(surface);
-    if (job !== undefined) job.userFinished = true;
+    if (job !== undefined) {
+      if (code !== undefined) job.userCode = code;
+      job.userFinished = true;
+    }
   }
 
   cancelInteractive(surface: ArkWebSurface): void {
@@ -942,6 +949,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       }
       if (job.httpFailure !== undefined) throw job.httpFailure;
       const result: JsonObject = { value };
+      if (job.requireCodeInput === true && job.userCode !== undefined) result['code'] = job.userCode;
       if (resourceCapture !== undefined) result['resourceUrl'] = value;
       if (finalUrl !== undefined) {
         result['finalUrl'] = finalUrl;
@@ -1301,7 +1309,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     const rawUrl = job.finalUrl ?? this.documentUrl(job.document);
     this.presentationListener?.({ visible, title, surfaceId: job.surface.id,
       currentUrl: rawUrl === undefined ? undefined : redactedHttpUrl(rawUrl),
-      canClear: job.clearInteractiveSession !== undefined, clearOutcome: job.clearOutcome });
+      canClear: job.clearInteractiveSession !== undefined, clearOutcome: job.clearOutcome,
+      requireCodeInput: job.requireCodeInput });
   }
 
   private documentUrl(document: ArkWebDocument): string | undefined {

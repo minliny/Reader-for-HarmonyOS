@@ -12,6 +12,7 @@ export type ArkWebPresentation = {
   currentUrl?: string;
   canClear?: boolean;
   clearOutcome?: ArkWebLoginClearOutcome;
+  requireCodeInput?: boolean;
 };
 
 export type ArkWebInteractiveNavigation = 'back' | 'forward' | 'refresh' | 'stop';
@@ -45,7 +46,7 @@ export interface ArkWebExecutionHostPort {
   interactiveHistory(surface: ArkWebSurface): ArkWebInteractiveHistory;
   navigateInteractive(surface: ArkWebSurface, navigation: ArkWebInteractiveNavigation): boolean;
   requestInteractiveSessionClear(surface: ArkWebSurface): boolean;
-  finishInteractive(surface: ArkWebSurface): void;
+  finishInteractive(surface: ArkWebSurface, code?: string): void;
   cancelInteractive(surface: ArkWebSurface): void;
 }
 

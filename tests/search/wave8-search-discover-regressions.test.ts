@@ -30,7 +30,7 @@ const hooks = registerStrictHarmonyHooks({
     '/DiscoverGateway': `
       export class DiscoverGateway {
         async loadExploreKinds(sourceId) { return await globalThis.__wave8Discover.exploreKinds(sourceId); }
-        async loadExplore(sourceId, url) { return await globalThis.__wave8Discover.explore(sourceId, url); }
+        async loadExplore(sourceId, url, page) { return await globalThis.__wave8Discover.explore(sourceId, url, page); }
       }
     `,
     '/BundledBookSourceSupply': 'export function sha256Hex() { return "0".repeat(64); }',
@@ -40,8 +40,9 @@ const hooks = registerStrictHarmonyHooks({
 
 const { SearchGateway } = await import('../../entry/src/main/ets/features/search/application/SearchGateway.ts');
 const { SearchHost } = await import('../../entry/src/main/ets/features/search/application/SearchHost.ts');
-const { DiscoverOrchestrator } = await import('../../entry/src/main/ets/features/discover/application/DiscoverOrchestrator.ets');
+const { DiscoverOrchestrator, EMPTY_DISCOVER_PRESENTATION } = await import('../../entry/src/main/ets/features/discover/application/DiscoverOrchestrator.ets');
 const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
+const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 async function settleTurns(predicate: () => boolean): Promise<void> {
@@ -267,4 +268,84 @@ test('H-4171-5: DiscoverOrchestrator publishes sources before kinds and kinds be
   orchestrator.selectKind(1);
   await settleTurns(() => latest.books.length === 1);
   assert.equal(latest.books[0]?.title, 'Discover Hit');
+});
+
+test('M18 & M19: DiscoverOrchestrator delivers library reset to lease listener and preserves loaded source/kind/page when switch fails', async () => {
+  const runtime = { id: 'rt-discover-m18-m19' };
+  (ReaderRuntimeOwner as unknown as { currentOwner: unknown }).currentOwner = runtime;
+  const discover = (globalThis as Record<string, unknown>).__wave8Discover as {
+    sources: () => Promise<unknown[]>;
+    exploreKinds: (sourceId: string) => Promise<unknown[]>;
+    explore: (sourceId: string, url: string, page?: number) => Promise<unknown[]>;
+  };
+
+  const pageRequests: Array<{ sourceId: string; url: string; page: number }> = [];
+  discover.sources = async () => [
+    { sourceId: 'sA', name: 'Source A', enabled: true, enabledExplore: true, category: 'novel' },
+    { sourceId: 'sB', name: 'Source B', enabled: true, enabledExplore: true, category: 'novel' },
+  ];
+  discover.exploreKinds = async (sourceId: string) => {
+    if (sourceId === 'sA') {
+      return [
+        { title: 'A Kind 0', url: 'https://sA/k0' },
+        { title: 'A Kind 1', url: 'https://sA/k1' },
+      ];
+    }
+    return [{ title: 'B Kind 0', url: 'https://sB/k0' }];
+  };
+  let failSourceB = true;
+  discover.explore = async (sourceId: string, url: string, page?: number) => {
+    pageRequests.push({ sourceId, url, page: page ?? 0 });
+    if (sourceId === 'sB' && failSourceB) throw new Error('B_PAGE1_FAILED');
+    return [{ bookId: `${sourceId}-hit`, title: `${sourceId}:${url}`, bookUrl: `${url}/book` }];
+  };
+
+  const orchestrator = DiscoverOrchestrator.forRuntime(runtime as never)!;
+  let latest = EMPTY_DISCOVER_PRESENTATION;
+  orchestrator.attachPresentation('discover-m18', (snapshot) => { latest = snapshot; }, () => true);
+
+  // Load Source A pages 1 -> 4 so books.length > 0 and page === 4.
+  orchestrator.open();
+  await settleTurns(() => !latest.loading && latest.books.length === 1);
+  assert.equal(latest.activeSourceIndex, 0);
+  assert.equal(latest.page, 1);
+
+  for (const expectedPage of [2, 3, 4]) {
+    orchestrator.nextPage();
+    await settleTurns(() => !latest.loading && latest.page === expectedPage);
+  }
+  assert.equal(latest.page, 4);
+  assert.equal(latest.hasNext, true);
+
+  // M19: Cycle to Source B whose page 1 fails while books are already loaded.
+  // Screen must retain Source A activeSourceIndex, kinds, page 4, and books (NOT flip to B while still at page 4).
+  orchestrator.cycleSource();
+  await settleTurns(() => latest.statusMessage.includes('B_PAGE1_FAILED'));
+  assert.equal(latest.activeSourceIndex, 0);
+  assert.equal(latest.kinds[0]?.url, 'https://sA/k0');
+  assert.equal(latest.page, 4);
+  assert.equal(latest.books[0]?.bookId, 'sA-hit');
+
+  // Calling nextPage() now must request Source A Page 5 (NOT Source B Page 5).
+  pageRequests.length = 0;
+  orchestrator.nextPage();
+  await settleTurns(() => !latest.loading && latest.page === 5);
+  assert.equal(latest.activeSourceIndex, 0);
+  assert.equal(latest.books[0]?.bookId, 'sA-hit');
+  assert.deepEqual(pageRequests, [{ sourceId: 'sA', url: 'https://sA/k0', page: 5 }]);
+
+  // Cycling to Source B again and then calling retryRead() when it fails still retries Source B (and succeeds when unlocked).
+  orchestrator.cycleSource();
+  await settleTurns(() => latest.statusMessage.includes('B_PAGE1_FAILED'));
+  failSourceB = false;
+  orchestrator.retryRead(latest.operation!.generation);
+  await settleTurns(() => !latest.loading && latest.activeSourceIndex === 1 && latest.page === 1);
+  assert.equal(latest.books[0]?.bookId, 'sB-hit');
+
+  // M18: flushRegisteredLibraryCaches() delivers EMPTY_DISCOVER_PRESENTATION to attachPresentation lease listener.
+  flushRegisteredLibraryCaches();
+  assert.deepEqual(latest.sources, []);
+  assert.deepEqual(latest.books, []);
+  assert.equal(latest.page, 1);
+  orchestrator.detachPresentation('discover-m18');
 });

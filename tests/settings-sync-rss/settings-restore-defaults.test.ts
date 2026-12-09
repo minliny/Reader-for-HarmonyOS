@@ -108,7 +108,7 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
-const { ReaderThemeHost, installReaderStartupThemeRecoveryBarrier } =
+const { ReaderThemeHost, createSingleFlightRecoveryGate, installReaderStartupThemeRecoveryBarrier } =
   await import('../../entry/src/main/ets/app/ReaderThemeHost.ts');
 const { ReaderNavigationAppearancePreferences } =
   await import('../../entry/src/main/ets/app/ReaderNavigationAppearancePreferences.ts');
@@ -527,5 +527,43 @@ test('H-4167-5 & H-4171-6: unified barrier supports optional hooks and shared Se
     ReaderThemeHost.detach();
     delete (globalThis as Record<string, unknown>).__strictPrefsTest;
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R07: createSingleFlightRecoveryGate allows clean single-flight retries after transient failure and settles permanently once succeeded', async () => {
+  ReaderThemeHost.detach();
+  let attempts = 0;
+  let failAttempt = true;
+  let releaseSecond!: () => void;
+  const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+  const gate = createSingleFlightRecoveryGate(async () => {
+    attempts += 1;
+    if (attempts === 1 && failAttempt) {
+      throw new Error('TRANSIENT_STARTUP_RECOVERY_ERROR');
+    }
+    if (attempts === 2) {
+      await secondGate;
+    }
+  });
+  installReaderStartupThemeRecoveryBarrier({
+    awaitReady: gate,
+    isCurrent: () => true,
+  });
+  try {
+    await assert.rejects(() => ReaderThemeHost.prepareUserChange(), /TRANSIENT_STARTUP_RECOVERY_ERROR/);
+    assert.equal(attempts, 1);
+
+    failAttempt = false;
+    const p1 = ReaderThemeHost.prepareUserChange();
+    const p2 = ReaderThemeHost.prepareUserChange();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(attempts, 2, 'concurrent retries must coalesce onto a single recovery attempt');
+    releaseSecond();
+    await Promise.all([p1, p2]);
+
+    await ReaderThemeHost.prepareUserChange();
+    assert.equal(attempts, 2, 'subsequent barrier checks must not re-run completed startup recovery');
+  } finally {
+    ReaderThemeHost.detach();
   }
 });

@@ -177,15 +177,28 @@ export async function clearQuarantinedSystemMigrationManifest(directory: string)
     if (!(await fileIo.access(directory))) return false;
     const entries = await fileIo.listFile(directory);
     const hasActiveManifest = entries.includes(READER_SYSTEM_MIGRATION_MANIFEST);
-    let removed = false;
+    const orphanPayloads: string[] = [];
+    const corruptMarkers: string[] = [];
     for (const entry of entries) {
-      const isCorruptManifest = entry.startsWith(`${READER_SYSTEM_MIGRATION_MANIFEST}.corrupt-`);
-      const isOrphanStage = entry.startsWith('payload-') && entry.endsWith('.stage');
-      const isOrphanPayload = !hasActiveManifest && entry.endsWith('.readerbackup');
-      if (!isCorruptManifest && !isOrphanStage && !isOrphanPayload) continue;
+      if (entry.startsWith(`${READER_SYSTEM_MIGRATION_MANIFEST}.corrupt-`)) {
+        corruptMarkers.push(entry);
+      } else if ((entry.startsWith('payload-') && entry.endsWith('.stage')) ||
+        (!hasActiveManifest && entry.endsWith('.readerbackup'))) {
+        orphanPayloads.push(entry);
+      }
+    }
+    for (const entry of orphanPayloads) {
       try {
         await fileIo.unlink(`${directory}/${entry}`);
-        if (isCorruptManifest) removed = true;
+      } catch (error) {
+        if ((error as { code?: number })?.code !== 13900002) throw error as Error;
+      }
+    }
+    let removed = false;
+    for (const entry of corruptMarkers) {
+      try {
+        await fileIo.unlink(`${directory}/${entry}`);
+        removed = true;
       } catch (error) {
         if ((error as { code?: number })?.code !== 13900002) throw error as Error;
       }

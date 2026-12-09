@@ -32,6 +32,7 @@ export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = 
   const OPEN_MODE_APPEND = 0o2000;
   const OPEN_MODE_NONBLOCK = 0o4000;
   const OPEN_MODE_NOFOLLOW = 0o400000;
+  const fdPositions = new WeakMap();
 
   function isUri(target) {
     return typeof target === 'string' && target.startsWith('file://');
@@ -104,6 +105,11 @@ export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = 
       APPEND: OPEN_MODE_APPEND,
       NONBLOCK: OPEN_MODE_NONBLOCK,
       NOFOLLOW: OPEN_MODE_NOFOLLOW,
+    },
+    WhenceType: {
+      SEEK_SET: 0,
+      SEEK_CUR: 1,
+      SEEK_END: 2,
     },
     AtomicFile: class {
       constructor(filePath) {
@@ -319,12 +325,25 @@ export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = 
         : ArrayBuffer.isView(buf)
           ? Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength)
           : Buffer.from(buf);
-      const offset = typeof options?.offset === 'number' ? options.offset : null;
+      const explicitOffset = typeof options?.offset === 'number' ? options.offset : undefined;
       const length = typeof options?.length === 'number'
         ? Math.min(options.length, targetBuf.byteLength)
         : targetBuf.byteLength;
-      const res = await fd.read(targetBuf, 0, length, offset);
+      const position = explicitOffset ?? (fdPositions.get(fd) ?? 0);
+      const res = await fd.read(targetBuf, 0, length, position);
+      if (explicitOffset === undefined) {
+        fdPositions.set(fd, position + res.bytesRead);
+      }
       return res.bytesRead;
+    },
+    async lseek(fd, offset, whence = 0) {
+      const st = await fd.stat();
+      const size = Number(st.size);
+      const current = fdPositions.get(fd) ?? 0;
+      const base = whence === 2 ? size : whence === 1 ? current : 0;
+      const next = Math.max(0, base + offset);
+      fdPositions.set(fd, next);
+      return next;
     },
     async write(fd, buf, options) {
       const u8 = buf instanceof Uint8Array

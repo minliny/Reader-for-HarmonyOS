@@ -218,6 +218,32 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
       assert.equal(rePrep.input.bookId, `local:${reImportHash}`);
       await freshAssets.discardLocalBookInput(rePrep.input);
     }
+
+    // 4. R04: releaseActiveLocalBookStage frees active lock on recoveryPending without deleting staged bytes,
+    // allowing reconcileAbandonedStagesWithCore and subsequent re-import of the same content to succeed.
+    const r04Content = 'R04 recoveryPending staged original bytes';
+    const r04Hash = sha256Hex(r04Content);
+    const r04SourceFile = path.join(dir, 'r04-recovery-pending.txt');
+    await writeFile(r04SourceFile, r04Content, 'utf8');
+    const r04Assets = new ReaderHostLocalBookAssets({ filesDir } as never);
+    const r04Prep = await r04Assets.prepareSystemLocalBookInput(`file://${r04SourceFile}`);
+    assert.equal(r04Prep.state, 'ready');
+    if (r04Prep.state === 'ready') {
+      assert.equal(existsSync(r04Prep.input.stagedPath), true);
+      r04Assets.releaseActiveLocalBookStage(r04Prep.input);
+      assert.equal(existsSync(r04Prep.input.stagedPath), true);
+
+      // Re-import now succeeds without tripping 'Local book original is awaiting stage recovery',
+      // and reconciliation unlinks the abandoned orphan cleanly.
+      await r04Assets.reconcileAbandonedStagesWithCore(async () => false);
+      assert.equal(existsSync(r04Prep.input.stagedPath), false);
+      const r04Reimport = await r04Assets.prepareSystemLocalBookInput(`file://${r04SourceFile}`);
+      assert.equal(r04Reimport.state, 'ready');
+      if (r04Reimport.state === 'ready') {
+        assert.equal(r04Reimport.input.bookId, `local:${r04Hash}`);
+        await r04Assets.discardLocalBookInput(r04Reimport.input);
+      }
+    }
     } finally {
       await cli.close();
     }

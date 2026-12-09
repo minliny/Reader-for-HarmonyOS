@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_ABILITY_KIT_STUB,
   STRICT_ARKTS_UTIL_STUB,
@@ -21,7 +21,7 @@ import {
 const hooks = registerStrictHarmonyHooks({
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
   specifiers: {
-    '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__topoFsHooks' }),
     '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
     '@ohos.file.fileuri': 'export default { FileUri: class { constructor(uri) { this.name = uri.split("/").pop() || ""; } } };',
     '@ohos.file.picker': 'export default { DocumentSelectOptions: class {}, DocumentViewPicker: class {} };',
@@ -116,6 +116,8 @@ const {
 const { LocalRecoveryGateway } = await import('../../entry/src/main/ets/features/bookshelf/application/LocalRecoveryGateway.ts');
 const { recoverPendingLocalImportFinalizes } = await import('../../entry/src/main/ets/app/ReaderRuntimeStartup.ts');
 const { createReaderSystemMigrationArchive } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationExport.ts');
+const { clearQuarantinedSystemMigrationManifest } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationFiles.ts');
+const { sealPlainRecoveryFile } = await import('../../entry/src/main/ets/platform/backup/LocalRecoveryFile.ts');
 hooks.deregister();
 
 test('createReaderSystemMigrationArchive reads DB from moduleFilesDir and writes export package under ApplicationContext.filesDir (Split-Brain #1)', async () => {
@@ -253,4 +255,114 @@ test('ReaderSandboxTopology derives distinct module core dir and application mig
     '/data/storage/el2/base/files/reader-system-migration-pending-v1',
   );
   assert.equal(typeof recoverPendingLocalImportFinalizes, 'function');
+});
+
+test('M12: clearQuarantinedSystemMigrationManifest unlinks orphan payloads before corrupt markers so unlink failure leaves recovery retryable', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-m12-cleanup-order-'));
+  try {
+    const dir = join(root, 'pending');
+    await mkdir(dir, { recursive: true });
+    const stagePath = join(dir, 'payload-1.stage');
+    const orphanPath = join(dir, 'stale.readerbackup');
+    const markerPath = join(dir, 'manifest.json.corrupt-555');
+    await writeFile(stagePath, 'stage-bytes', 'utf8');
+    await writeFile(orphanPath, 'backup-bytes', 'utf8');
+    await writeFile(markerPath, '{}', 'utf8');
+
+    let failStageOnce = true;
+    (globalThis as Record<string, unknown>).__topoFsHooks = {
+      beforeUnlink: async (target: string) => {
+        if (failStageOnce && target === stagePath) {
+          failStageOnce = false;
+          throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+        }
+      },
+    };
+    await assert.rejects(() => clearQuarantinedSystemMigrationManifest(dir), /EBUSY/);
+    // Marker must still exist after the failed payload unlink so recovery/discard remains visible.
+    const remainingRaw = await readFile(markerPath, 'utf8');
+    assert.equal(remainingRaw, '{}');
+
+    // Retry succeeds cleanly and deletes both remaining payloads and the corrupt marker.
+    const removed = await clearQuarantinedSystemMigrationManifest(dir);
+    assert.equal(removed, true);
+    await assert.rejects(() => readFile(stagePath, 'utf8'));
+    await assert.rejects(() => readFile(orphanPath, 'utf8'));
+    await assert.rejects(() => readFile(markerPath, 'utf8'));
+  } finally {
+    delete (globalThis as Record<string, unknown>).__topoFsHooks;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Arch-1: committedCurrent resumePackage still runs reconcileLibraryActivationFence(true) before finishing journal', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-arch1-committed-fence-'));
+  const recoveryDir = join(root, 'reader-local-recovery');
+  try {
+    await mkdir(recoveryDir, { recursive: true });
+    const metaHash = createHash('sha256').update('core-payload').digest('hex');
+    const headerBytes = new TextEncoder().encode(JSON.stringify({
+      content: 'core-payload',
+      packageSha256: metaHash,
+      rows: [],
+    }));
+    const lenPrefix = new Uint8Array(4);
+    new DataView(lenPrefix.buffer).setUint32(0, headerBytes.byteLength);
+    const packagePath = join(recoveryDir, 'pending.readerbackup');
+    await sealPlainRecoveryFile(packagePath, async (emit) => {
+      await emit(lenPrefix);
+      await emit(headerBytes);
+    });
+    const packageHash = createHash('sha256').update(await readFile(packagePath)).digest('hex');
+    const operationId = 'quarantined-v1-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    await writeFile(join(recoveryDir, 'rollback.metadata'), 'rollback-snapshot', 'utf8');
+    const rollbackHash = createHash('sha256').update(await readFile(join(recoveryDir, 'rollback.metadata'))).digest('hex');
+    await writeFile(
+      join(recoveryDir, 'restore.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        operationId,
+        packageSha256: metaHash,
+        bundleSha256: packageHash,
+        rollbackKind: 'portable',
+        rollbackSha256: rollbackHash,
+        unprotected: true,
+      }),
+      'utf8',
+    );
+
+    const fenceCalls: boolean[] = [];
+    let failFence = true;
+    const runtime = {
+      getUIAbilityContext: () => ({ filesDir: root }),
+      async reconcileLibraryActivationFence(quarantineUnscoped?: boolean) {
+        fenceCalls.push(quarantineUnscoped === true);
+        if (failFence) throw new Error('FENCE_RETRY_NEEDED');
+        return [];
+      },
+      async request(method: string) {
+        if (method === 'library.package.inspect') {
+          return { data: { packageSha256: metaHash, scope: 'coreLibraryMetadata', localOriginals: [] } };
+        }
+        if (method === 'library.package.restore.status') {
+          return { data: { operationId, packageSha256: metaHash, status: 'committedCurrent' } };
+        }
+        throw new Error(`Unexpected method ${method}`);
+      },
+    };
+    const gateway = new LocalRecoveryGateway(runtime as never);
+    // When fence fails on committedCurrent resume, journal is preserved instead of silently finished.
+    assert.deepEqual(await gateway.resumePackage(''), { state: 'interrupted' });
+    assert.deepEqual(fenceCalls, [true]);
+    assert.deepEqual(await gateway.pendingRecovery(), { action: 'restore', needsPassphrase: false });
+
+    // On retry, fence runs again with quarantineUnscopedOnRestore=true and finishes journal cleanly.
+    failFence = false;
+    const outcome = await gateway.resumePackage('');
+    assert.equal(outcome.state, 'restored');
+    assert.deepEqual(fenceCalls, [true, true]);
+    assert.equal(await gateway.pendingRecovery(), undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

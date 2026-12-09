@@ -352,7 +352,7 @@ export class ReaderHostRegistry {
           event.params,
           event.requestId,
           (imageUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
-            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId),
+            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId, undefined, true),
           (imageUrl: string): string => url.URL.parseURL(imageUrl).hostname,
         );
       },
@@ -426,6 +426,10 @@ export class ReaderHostRegistry {
 
   discardLocalBookInput(input: LocalBookInput): Promise<void> {
     return this.localBooks.discardLocalBookInput(input);
+  }
+
+  releaseActiveLocalBookStage(input: LocalBookInput): void {
+    this.localBooks.releaseActiveLocalBookStage(input);
   }
 
   rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {

@@ -37,8 +37,12 @@ const hooks = registerStrictHarmonyHooks({ specifiers: shim });
 const { ReaderCoreRequestError } = await import('@reader/core-harmony');
 const { BookshelfManagementIntentStore } =
   await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts');
-const { BookshelfOperationOwner } =
+const { BookshelfManagementOrchestrator } =
+  await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts');
+const { BookshelfCatalogOwner, BookshelfFlowGateway, BookshelfOperationOwner } =
   await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway.ts');
+const { flushRegisteredLibraryCaches } =
+  await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 const name = 'reader-bookshelf-management-intent-v1.json';
@@ -429,4 +433,181 @@ test('H-4122-2: BookshelfManagementIntentStore binds libraryId/writerInstanceId 
   const filesAfter = await readdir(filesDir);
   assert.ok(!filesAfter.includes('reader-bookshelf-management-intent-v1.json'), 'original foreign intent path should be quarantined');
   assert.ok(filesAfter.some((fileName) => fileName.startsWith('reader-bookshelf-management-intent-v1.json.corrupt-')));
+});
+
+test('R06: retiring settled lost-ACK management intent retains identity so BookshelfManagementOrchestrator reconciles to confirmed and unblocks writes', async context => {
+  const { root, filesDir, cli } = await createRealTestEnv('reader-r06-retire-identity-');
+  context.after(async () => {
+    await cli.close();
+    await rm(root, { recursive: true, force: true });
+  });
+
+  let loseReply = true;
+  const runtime = {
+    getUIAbilityContext: () => ({ filesDir }),
+    supportsCoreCapability: () => true,
+    readLibraryBackupIdentity: async () => cli.readLibraryBackupIdentity(),
+    loadBookshelf: async () => ({ groups: [], books: [], records: [], totalReadTime: 0, latestReadAt: 0 }),
+    bookAcquisitions: () => ({}),
+    async request(method: string, reqParams: Record<string, unknown>, options?: { onDispatch?: () => void }) {
+      const response = await cli.request(method, reqParams, options);
+      if (loseReply && method === 'bookshelf.management.mutation.apply') {
+        loseReply = false;
+        throw new Error('RPC_ACK_LOST');
+      }
+      return response;
+    },
+  } as unknown as ReaderRuntimeOwner;
+
+  const store = new BookshelfManagementIntentStore(runtime);
+  const portAdapter = {
+    mutationSnapshot: () => store.snapshot(),
+    recoverWrites: (admitted: () => boolean, continuation?: { operationId: string; method: never }) =>
+      store.recover(() => undefined, admitted, continuation),
+    load: async () => {
+      const groupRes = await cli.request('book-group.list', {});
+      const rawGroups = (groupRes.data['groups'] as Array<{
+        groupId: number; groupName: string; order: number; enableRefresh?: boolean; show?: boolean;
+      }> | undefined) ?? [];
+      return {
+        groups: rawGroups.map((g) => ({
+          groupId: g.groupId,
+          groupName: g.groupName,
+          order: g.order,
+          enableRefresh: g.enableRefresh ?? true,
+          show: g.show ?? true,
+        })),
+        books: [],
+        records: [],
+        totalReadTime: 0,
+        latestReadAt: 0,
+      };
+    },
+    write: (method: never, params: never, evidence: never, currentAdmitted: () => boolean) =>
+      store.execute(method, params, () => undefined, evidence, currentAdmitted),
+  };
+  const orchestrator = new BookshelfManagementOrchestrator(
+    () => {},
+    () => true,
+    runtime,
+    portAdapter as never,
+    () => true,
+  );
+  let latest = orchestrator.currentSnapshot();
+  orchestrator.attachPresentation('groups-page', (snap) => { latest = snap; }, () => true);
+
+  await orchestrator.saveGroup('R06 Group', '0', 0, 'groups-page');
+  assert.equal(latest.mutationBlocked, true);
+  assert.equal(latest.receipt?.receipt.confirmation, 'unknown');
+  const receiptGeneration = latest.receipt!.facts.generation!;
+
+  // Reconcile recovers Core applied receipt and retires the pending intent (clearing store operationId per 27e8b41df),
+  // while BookshelfManagementOrchestrator transitions receipt to confirmed and clears mutationBlocked.
+  orchestrator.reconcile(receiptGeneration, 'groups-page');
+  await withTimeout(
+    new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        if (!latest.busy && !latest.mutationBlocked && latest.receipt?.receipt.confirmation === 'confirmed' &&
+          latest.receipt?.receipt.readback === 'succeeded') {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 5);
+    }),
+    3000,
+    'R06 orchestrator reconcile',
+  );
+  assert.equal(latest.mutationBlocked, false);
+  assert.equal(latest.receipt?.receipt.confirmation, 'confirmed');
+  assert.equal(store.snapshot().operationId, undefined);
+  assert.equal(store.snapshot().blocked, false);
+
+  // open() (re-recover & reload) must NOT revive the stale unknown lock, and new writes succeed.
+  orchestrator.open('groups-page');
+  await withTimeout(
+    new Promise<void>((resolve) => {
+      const timer = setInterval(() => {
+        if (!latest.busy && latest.data.groups.some((g) => g.groupName === 'R06 Group')) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, 5);
+    }),
+    3000,
+    'R06 orchestrator reopen',
+  );
+  assert.equal(latest.mutationBlocked, false);
+  await orchestrator.saveGroup('R06 Group Two', '1', 0, 'groups-page');
+  assert.equal(latest.mutationBlocked, false);
+  assert.equal(latest.receipt?.receipt.confirmation, 'confirmed');
+  assert.ok(latest.data.groups.some((g) => g.groupName === 'R06 Group Two'));
+});
+
+test('M13: BookshelfCatalogOwner cache reset mid-check emits idle state, clears queued scan, and permits subsequent checks', async () => {
+  const snapshots: Array<{ manualRunning: boolean; automaticRunning: boolean; facts?: unknown }> = [];
+  let releaseLoad!: () => void;
+  const loadGate = new Promise<void>((resolve) => { releaseLoad = resolve; });
+  let loadCalls = 0;
+
+  const owner = {
+    bookAcquisitions: () => ({
+      sourceRegistryRevision: () => 1,
+      visibilityChanged: () => {},
+    }),
+  } as unknown as ReaderRuntimeOwner;
+  const catalogOwner = new BookshelfCatalogOwner(
+    owner,
+    () => true,
+    () => ({
+      async loadAll() {
+        loadCalls += 1;
+        if (loadCalls === 1) await loadGate;
+        return {
+          books: [],
+          total: 0,
+          projectionRevision: 'rev-1',
+          groups: [],
+          readRecords: [],
+          totalReadTime: 0,
+          latestReadAt: 0,
+        };
+      },
+    } as unknown as InstanceType<typeof BookshelfFlowGateway>),
+  );
+
+  let automaticAllowed = true;
+  const binding = {
+    identity: 'bookshelf-main',
+    current: () => true,
+    filter: () => ({ readingState: 'all' as const, sourceKind: 'all' as const }),
+    revision: () => 'rev-1',
+    automaticAllowed: () => automaticAllowed,
+    emit: (snap: { manualRunning: boolean; automaticRunning: boolean; facts?: unknown }) => { snapshots.push(snap); },
+    project: () => {},
+    diagnostic: () => {},
+  };
+  catalogOwner.attach(binding);
+  catalogOwner.automatic([], binding as never, 1000);
+  // Queue a second automatic scan while first is running.
+  catalogOwner.automatic([], binding as never, 1000);
+  assert.equal(loadCalls, 1);
+
+  flushRegisteredLibraryCaches();
+  const afterReset = snapshots.at(-1);
+  assert.ok(afterReset);
+  assert.equal(afterReset.manualRunning, false);
+  assert.equal(afterReset.automaticRunning, false);
+  assert.equal(afterReset.facts, undefined);
+
+  // Settling the aborted first load must not trigger the stale queued scan or leave work stuck.
+  releaseLoad();
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(loadCalls, 1, 'stale queued scan after cache reset must not run');
+
+  // New manual check starts and completes normally.
+  automaticAllowed = false;
+  catalogOwner.manual([], binding as never, 1000);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(loadCalls, 2);
+  assert.equal(snapshots.at(-1)?.manualRunning, false);
 });

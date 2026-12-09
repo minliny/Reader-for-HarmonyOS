@@ -41,6 +41,7 @@ const hooks = registerStrictHarmonyHooks({
 });
 
 const { ReaderRuntimeDownloadsBridge } = await import('../../entry/src/main/ets/app/ReaderRuntimeDownloadsBridge.ts');
+const { flushRegisteredLibraryCaches } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 const shelfBook = {
@@ -299,4 +300,21 @@ test('R34: readDownloadStorageBindings fails closed with DownloadReceiptPending 
   });
   await assert.rejects(() => bridge.readDownloadStorageBindings(), /上次下载尚未取得 Core 完成回执/);
   await bridge.closeCoordinator();
+});
+
+test('M11: closeCoordinator unregisters activation cache reset callback on retired downloads bridge', async () => {
+  const closed = makeRuntimeBridge({});
+  const live = makeRuntimeBridge({});
+  closed.bridge.setDownloadReadingProtection('src-1', 'book-1', 3);
+  live.bridge.setDownloadReadingProtection('src-1', 'book-1', 3);
+  const liveValidity = live.bridge.captureDownloadStorageValidity();
+
+  await closed.bridge.closeCoordinator();
+  flushRegisteredLibraryCaches();
+
+  // Closed bridge did not advance or clear its protection on cache reset, while live bridge did.
+  assert.equal(closed.bridge.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), true);
+  assert.equal(liveValidity(), false);
+  assert.equal(live.bridge.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), false);
+  await live.bridge.closeCoordinator();
 });
