@@ -1211,8 +1211,13 @@ export const journeys = {
     }
     await revealShelfItem(ui, text(SHELF_NOVEL));
     await ui.wait('核对恢复后原书架样本仍在且新增书已撤销', {
-      ...bookshelfReady, all: [...bookshelfReady.all, text(SHELF_NOVEL)], none: [text(NEW_NOVEL)],
+      route: 'bookshelf', all: [searchEntry, text(SHELF_NOVEL)], none: [text(NEW_NOVEL)], modalOpen: false,
     });
+    if (!ui.has(text(LOCAL_TXT))) {
+      await ui.tap('返回书架顶部以核对异常文件拒绝', tab('bookshelf'), {
+        ...bookshelfReady, none: [text(NEW_NOVEL)],
+      });
+    }
     await ui.openInvalidBook('通过原生系统打开队列拒绝异常 EPUB', {
       route: 'bookshelf', all: [text('文件损坏或格式不支持，请换文件')], none: [readingStage], screenCapture: true,
     });
