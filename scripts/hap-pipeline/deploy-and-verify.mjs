@@ -15,7 +15,7 @@ import { archivedContractSelection, HISTORICAL_CONTRACT_TIMEOUT_MS } from '../li
 import { assertCleanMainline } from '../lib/hap-mainline-provenance.mjs';
 import { BUNDLE_NAME, inspectHap, inspectHapAsync, measureBuildStep, option, requiredOption, resolveCoreProfile, resolveHarmonyAbi, run } from './build-and-sign.mjs';
 import { DEFAULT_ARTIFACT_ROOT, LOCK_ROOT, acquireLock, latestPublishedSignedHap, timestampId, writeJson } from './locks-and-retention.mjs';
-import { HAP_PIPELINE_INPUTS, REPO_ROOT, CONTRACT_EVIDENCE_POLICY_INPUT,
+import { REPO_ROOT, CONTRACT_EVIDENCE_POLICY_INPUT,
   controllerRequiresContractEvidence, fail, fileRecord, sha256Bytes, verifySnapshotIdentity } from './workspace-fingerprint.mjs';
 
 const HDC_LEASE_SCRIPT = resolve(REPO_ROOT, 'tools/reader-hdc-lease.mjs');

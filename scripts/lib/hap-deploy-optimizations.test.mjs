@@ -810,5 +810,6 @@ test('resolveManifestPath forwards (abi, artifactRoot) to latestPublishedSignedH
     assert.equal(resolveManifestPath('latest', undefined, root), expectedX86);
   } finally {
     if (previousAbi !== undefined) process.env.READER_HARMONY_ABI = previousAbi;
+    else delete process.env.READER_HARMONY_ABI;
   }
 });

@@ -52,7 +52,9 @@ export function walkRegularFiles(rootDir, label = 'directory') {
 }
 
 export function parsePackageManifest(path, { label = 'package manifest', validatePaths = false } = {}) {
-  const content = readRegularFile(path, 'utf8', label).trim();
+  const rawBytes = readRegularFile(path, undefined, label);
+  const record = { path, bytes: rawBytes.length, sha256: sha256Hex(rawBytes) };
+  const content = rawBytes.toString('utf8').trim();
   if (!content) throw new Error(`${label} is empty`);
   const entries = content.split(/\r?\n/).map((line) => {
     const match = line.match(/^([0-9a-f]{64})\s+([0-9]+)\s+(.+)$/);
@@ -64,11 +66,13 @@ export function parsePackageManifest(path, { label = 'package manifest', validat
     return { sha256: match[1], bytes: Number.parseInt(match[2], 10), path: entryPath };
   });
   const map = new Map(entries.map((entry) => [entry.path, entry.sha256]));
-  return { entries, map };
+  return { entries, map, record };
 }
 
-export function parseBuildEvidence(path, label = 'build evidence') {
-  const content = readRegularFile(path, 'utf8', label).trim();
+export function parseBuildEvidenceWithRecord(path, label = 'build evidence') {
+  const rawBytes = readRegularFile(path, undefined, label);
+  const record = { path, bytes: rawBytes.length, sha256: sha256Hex(rawBytes) };
+  const content = rawBytes.toString('utf8').trim();
   if (!content) throw new Error(`${label} is empty`);
   const values = Object.create(null);
   for (const line of content.split(/\r?\n/)) {
@@ -76,5 +80,9 @@ export function parseBuildEvidence(path, label = 'build evidence') {
     if (separator <= 0) throw new Error(`Invalid ${label} line: ${line}`);
     values[line.slice(0, separator)] = line.slice(separator + 1);
   }
-  return values;
+  return { record, values };
+}
+
+export function parseBuildEvidence(path, label = 'build evidence') {
+  return parseBuildEvidenceWithRecord(path, label).values;
 }

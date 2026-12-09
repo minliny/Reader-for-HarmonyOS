@@ -6,7 +6,7 @@ import { verifyStorageBuildContract } from '../../Reader-Core/scripts/storage-bu
 import { verifyStorageBootstrapIdentity, STORAGE_BOOTSTRAP_RESOURCE } from '../scripts/lib/storage-delivery-contract.mjs';
 import {
   assertRegularFile as assertSharedRegularFile,
-  parseBuildEvidence as parseSharedBuildEvidence,
+  parseBuildEvidenceWithRecord,
   parsePackageManifest as parseSharedPackageManifest,
   readRegularFile,
   regularFileRecord,
@@ -142,16 +142,6 @@ function validateCoreIdentity(identity) {
       !(identity.gitCommit === 'unknown' || /^[0-9a-f]{40,64}$/.test(identity.gitCommit))) {
     throw new Error('gitCommit is invalid');
   }
-}
-
-function parsePackageManifest(path) {
-  const { entries } = parseSharedPackageManifest(path, { label: 'NAPI package manifest' });
-  return { ...fileRecord(path), entries };
-}
-
-function parseBuildEvidence(path) {
-  const values = parseSharedBuildEvidence(path, 'Core build evidence');
-  return { ...fileRecord(path), values };
 }
 
 function treeRecord(root) {
@@ -423,7 +413,8 @@ export function generateBuildProvenance(argv, {
   const appNativeIdentity = cacheStrippedNative ? regularFileIdentity(appNativeSoPath) : undefined;
   const appNativeSo = fileRecord(appNativeSoPath);
   const identityArtifact = fileRecord(identityPath);
-  const buildEvidence = parseBuildEvidence(buildEvidencePath);
+  const parsedEvidence = parseBuildEvidenceWithRecord(buildEvidencePath, 'Core build evidence');
+  const buildEvidence = { ...parsedEvidence.record, values: parsedEvidence.values };
   if (buildEvidence.values.ohos_arch !== abi || buildEvidence.values.target !== expectedNativeTarget) {
     throw new Error('Core build evidence architecture and target do not match the selected Harmony ABI');
   }
@@ -489,7 +480,8 @@ export function generateBuildProvenance(argv, {
   if (nativeSo.sha256 !== appNativeSo.sha256 || nativeSo.bytes !== appNativeSo.bytes) {
     throw new Error('Harmony app native input does not match the NAPI package native library');
   }
-  const napiPackage = parsePackageManifest(napiManifestPath);
+  const parsedPackage = parseSharedPackageManifest(napiManifestPath, { label: 'NAPI package manifest' });
+  const napiPackage = { ...parsedPackage.record, entries: parsedPackage.entries };
   if (napiPackage.sha256 !== buildEvidence.values['package_manifest_sha256']) {
     throw new Error('Core build evidence does not bind the NAPI package manifest');
   }

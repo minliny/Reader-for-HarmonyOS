@@ -289,17 +289,18 @@ test('actual install checks UID before start and revalidates before writing', ()
         calls.push('release');
       },
       hdcRouteEvidence,
-      runTargetHdc: (hdc, actualTarget, serverOrArgs) => {
+      runTargetHdc: (hdc, actualTarget, serverOrArgs, currentArgs) => {
         assert.deepEqual([hdc, actualTarget], [resolved.hdc, target]);
-        const argv = serverOrArgs;
         assert.equal(serverOrArgs, serverKey);
-        if (argv?.[2] === 'install') {
+        const argv = currentArgs;
+        if (argv[2] === 'install') {
           assert.deepEqual(argv, ['-t', target, 'install', '-r', resolved.artifactPath]);
           calls.push('install');
           return { status: 0, stdout: 'install bundle successfully' };
         }
-        calls.push('unexpected');
-        return { status: 0, stdout: '' };
+        assert.deepEqual(argv, ['-t', target, 'shell', `aa start -a EntryAbility -b ${bundleName} -m entry`]);
+        calls.push('start');
+        return { status: 0, stdout: 'start ability successfully' };
       },
       installedMetadata: () => ({ ...before, uid: changedUid ? uid + 1 : uid, appProvisionType: 'debug', appIdSha256: hash }),
       deploymentSigningRoute,
@@ -308,19 +309,6 @@ test('actual install checks UID before start and revalidates before writing', ()
       timestampId: () => 'synthetic',
       rmSync: () => calls.push('cleanup'),
       console: { log: () => {} },
-    };
-    ports.runTargetHdc = (hdc, actualTarget, serverOrArgs, currentArgs) => {
-      assert.deepEqual([hdc, actualTarget], [resolved.hdc, target]);
-      assert.equal(serverOrArgs, serverKey);
-      const argv = currentArgs;
-      if (argv[2] === 'install') {
-        assert.deepEqual(argv, ['-t', target, 'install', '-r', resolved.artifactPath]);
-        calls.push('install');
-        return { status: 0, stdout: 'install bundle successfully' };
-      }
-      assert.deepEqual(argv, ['-t', target, 'shell', `aa start -a EntryAbility -b ${bundleName} -m entry`]);
-      calls.push('start');
-      return { status: 0, stdout: 'start ability successfully' };
     };
     let error;
     try { installDeployment(options, ports); } catch (caught) { error = caught; }
