@@ -64,6 +64,7 @@ export default class EntryAbility extends UIAbility {
   private startupContent: ReaderStartupContentOwner | undefined = undefined;
   private coldStartPage: string = 'pages/Index';
   private runtimeOwner: ReaderRuntimeOwner | undefined = undefined;
+  private systemFileOpenHost: ReaderSystemFileOpenHost | undefined = undefined;
   private themeReady: Promise<void> = Promise.resolve();
   private recoveryReady: Promise<void> = Promise.resolve();
   private retryCoreRecovery: (() => Promise<void>) | undefined = undefined;
@@ -307,9 +308,9 @@ export default class EntryAbility extends UIAbility {
     // Method-level probes may execute onCreate without private helpers; the
     // production class still owns the concrete scheduler below.
     if (this.publicFixture === undefined) this.scheduleRebuildableCacheClear?.(want, owner);
-    ReaderSystemFileOpenHost.install(owner, (): Promise<void> => this.recoveryReady);
+    this.systemFileOpenHost = owner.installSystemFileOpen(new ReaderSystemFileOpenHost(owner, (): Promise<void> => this.recoveryReady));
     if (this.publicFixture === undefined) {
-      ReaderSystemFileOpenHost.receive(want);
+      owner.systemFileOpen()?.receive(want);
       ReaderAppShortcutHost.receive(want);
       if (_launchParam.launchReason === AbilityConstant.LaunchReason.CONTINUATION ||
         want.parameters?.['readerContinuationPayload'] !== undefined) {
@@ -372,7 +373,7 @@ export default class EntryAbility extends UIAbility {
       void readerVmJourneyInvalidBookUri(this.context.cacheDir).then((uri: string): void => {
         if (owner !== undefined && this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner)) {
           const input: Want = { action: 'ohos.want.action.viewData', uri };
-          ReaderSystemFileOpenHost.receive(input);
+          owner.systemFileOpen()?.receive(input);
         }
       }).catch((): void => { hilog.error(DOMAIN, 'Reader', 'VM invalid book fixture preparation failed'); });
       return;
@@ -397,7 +398,7 @@ export default class EntryAbility extends UIAbility {
     // Never reload the window or route directly; Index saves the active
     // reading session before presenting a successfully imported file.
     this.scheduleRebuildableCacheClear?.(want, this.runtimeOwner);
-    ReaderSystemFileOpenHost.receive(want);
+    this.runtimeOwner?.systemFileOpen()?.receive(want);
     ReaderAppShortcutHost.receive(want);
     if (_launchParam.launchReason === AbilityConstant.LaunchReason.CONTINUATION ||
       want.parameters?.['readerContinuationPayload'] !== undefined) {
@@ -624,13 +625,15 @@ export default class EntryAbility extends UIAbility {
       AppStorage.setOrCreate('readerAppForeground', false);
       ReaderDocumentPickerActivity.setForeground(false);
       ReaderKnockShareHost.setForeground(false);
-      ReaderSystemFileOpenHost.detach(owner);
       ReaderKnockShareHost.clear();
       ReaderAppShortcutHost.clear();
       ReaderContinuationState.clear();
     } else {
       ReaderControlPlacementPreferences.detach(this.context);
-      ReaderSystemFileOpenHost.detach(owner);
+    }
+    if (this.systemFileOpenHost !== undefined) {
+      owner?.detachSystemFileOpen(this.systemFileOpenHost);
+      this.systemFileOpenHost = undefined;
     }
     this.runtimeOwner = undefined;
     owner?.release().catch((error: Error): void => {
