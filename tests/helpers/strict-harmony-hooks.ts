@@ -286,6 +286,16 @@ export function registerStrictHarmonyHooks(options: StrictHarmonyHooksOptions = 
         }
       }
 
+      if (
+        specifier.endsWith('/build/default/generated/profile/default/BuildProfile') ||
+        specifier.endsWith('/build/default/generated/profile/default/BuildProfile.ets') ||
+        specifier.endsWith('/build/default/generated/profile/default/BuildProfile.ts')
+      ) {
+        return dataModule(
+          "export const BUILD_MODE_NAME = 'release'; export const DEBUG = false; export default class BuildProfile { static BUILD_MODE_NAME = BUILD_MODE_NAME; static DEBUG = DEBUG; }",
+        );
+      }
+
       if (strictPrefixFallbacks && (specifier.startsWith('@ohos.') || specifier.startsWith('@kit.') || specifier.startsWith('@hms.'))) {
         return dataModule(strictKitFallbackSource(specifier));
       }

@@ -458,3 +458,18 @@ test('shared STRICT_HARMONY_FS_STUB and createStrictHarmonyFsStub support recurs
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('registerStrictHarmonyHooks stubs gitignored BuildProfile deterministically without entry/build artifacts', async () => {
+  const hooks = registerStrictHarmonyHooks({ loadEts: true });
+  try {
+    const facadeUrl = pathToFileURL(join(REPO_ROOT, 'entry/src/main/ets/common/BuildProfileFacade.ets')).href;
+    const facade = await import(`${facadeUrl}?guardrail_build_profile=1`);
+    assert.equal(facade.DEBUG, false);
+    assert.equal(facade.BUILD_MODE_NAME, 'release');
+    assert.equal(facade.READER_BUILD_DEBUG, false);
+    assert.equal(facade.READER_BUILD_MODE_NAME, 'release');
+    assert.equal(facade.isReaderDebugBuild(), false);
+  } finally {
+    hooks.deregister();
+  }
+});
