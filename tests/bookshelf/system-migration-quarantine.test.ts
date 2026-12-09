@@ -4,14 +4,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': STRICT_HARMONY_FS_STUB,
     '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
     '@ohos.file.picker': 'export default { DocumentSelectOptions: class {}, DocumentViewPicker: class {} };',
-    '@kit.AbilityKit': 'export const common = {}; export default {};',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@ohos.app.ability.common': 'export default {};',
     '@ohos.security.cryptoFramework': `
       import { createHash, randomBytes } from 'node:crypto';
@@ -24,12 +28,7 @@ const hooks = registerStrictHarmonyHooks({
       };
     `,
     '@ohos.zlib': 'export default {};',
-    '@ohos.util': `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-        TextDecoder: { create() { const d = new globalThis.TextDecoder(); return { decodeToString(b) { return d.decode(b); } }; } },
-      };
-    `,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },
   suffixes: {
     '/ReaderDocumentPickerActivity': 'export class ReaderDocumentPickerActivity { static begin() { return { finish() {} }; } }',

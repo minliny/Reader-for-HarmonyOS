@@ -2,16 +2,16 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   READING_COMMON_SPECIFIERS,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
-    '@ohos.util': `export default {
-      generateRandomUUID: () => "12345678-1234-4234-8123-123456789abc",
-      TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-    };`,
+    '@ohos.util': createStrictOhosUtilStub({
+      fixedUuid: '12345678-1234-4234-8123-123456789abc',
+    }),
   },
   suffixes: {
     '/ReaderCoreGateway': `

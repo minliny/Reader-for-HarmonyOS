@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -66,13 +67,7 @@ const fsStub = `
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': fsStub,
-    '@ohos.util': `
-      export default {
-        LRUCache: class extends Map { constructor() { super(); } remove(key) { this.delete(key); } },
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-        TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-      };
-    `,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
 });

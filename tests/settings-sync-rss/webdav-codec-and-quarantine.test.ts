@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_HILOG_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  createStrictPerformanceKitStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import {
   STRICT_HARMONY_PREFERENCES_STUB,
   persistedPreferenceMap,
@@ -32,16 +38,9 @@ const hooks = registerStrictHarmonyHooks({
       'export async function replaceReaderAtomicSnapshot(path, _dir, content) { globalThis.__testWriteSnapshot(path, content); }',
   },
   specifiers: new Map<string, string>([
-    ['@kit.PerformanceAnalysisKit', `
-      export const hilog = {
-        info() {},
-        warn(_d, _t, fmt, ...args) { globalThis.__testWarnings?.push(String(fmt) + ':' + args.join('|')); },
-        error() {},
-        debug() {},
-      };
-    `],
-    ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
-    ['@ohos.url', `class HarmonyURL extends URL { static parseURL(raw, base) { return new HarmonyURL(raw, base); } } export default { URL: HarmonyURL };`],
+    ['@kit.PerformanceAnalysisKit', createStrictPerformanceKitStub({ warnSpyGlobal: '__testWarnings' })],
+    ['@ohos.hilog', STRICT_HILOG_STUB],
+    ['@ohos.url', STRICT_OHOS_URL_STUB],
     ['@ohos.file.fs', `
       export default {
         async readText(path) {
@@ -82,12 +81,7 @@ const hooks = registerStrictHarmonyHooks({
       return { async update(input) { bytes = input.data; },
         async digest() { return { data: globalThis.__testAsset.sha256(bytes) }; } };
     } };`],
-    ['@ohos.util', `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-        TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-      };
-    `],
+    ['@ohos.util', STRICT_OHOS_UTIL_STUB],
   ]),
 });
 

@@ -4,7 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_ARKTS_UTIL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import {
   STRICT_HARMONY_PREFERENCES_STUB,
   resetStrictHarmonyPreferences,
@@ -61,11 +67,11 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
-    '@ohos.util': `export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };`,
-    '@kit.ArkTS': `export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };`,
-    '@kit.AbilityKit': 'export const common = {}; export default {};',
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@ohos.app.ability.common': 'export default {};',
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {}, info() {}, error() {}, debug() {} };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
   suffixes: {
     '/ReaderRuntimeOwner': 'export const ReaderRuntimeOwner = globalThis.__readerFakeOwnerClass;',

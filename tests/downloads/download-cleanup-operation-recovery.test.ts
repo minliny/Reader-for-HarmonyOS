@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
+  STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -14,11 +15,7 @@ import {
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
-    '@ohos.util': `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      };
-    `,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
 });

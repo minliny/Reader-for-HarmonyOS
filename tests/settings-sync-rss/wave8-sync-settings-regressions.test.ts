@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import {
   STRICT_HARMONY_PREFERENCES_STUB,
   resetStrictHarmonyPreferences,
@@ -19,12 +25,12 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
     '@ohos.file.fs': 'export default {};',
-    '@kit.AbilityKit': 'export const common = {}; export const bundleManager = {}; export default {};',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@kit.BasicServicesKit': 'export const pasteboard = {}; export default {};',
     '@ohos.app.ability.common': 'export default {};',
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };',
-    '@ohos.url': 'class HarmonyURL extends URL { static parseURL(raw, base) { return new HarmonyURL(raw, base); } } export default { URL: HarmonyURL };',
-    '@ohos.util': 'export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = "utf-8", o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } } };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@ohos.security.asset': `
       const Tag = { ALIAS: 'ALIAS', SECRET: 'SECRET', ACCESSIBILITY: 'ACCESSIBILITY', CONFLICT_RESOLUTION: 'CONFLICT_RESOLUTION', RETURN_TYPE: 'RETURN_TYPE' };
       const ErrorCode = { NOT_FOUND: 24000002, DUPLICATED: 24000003 };

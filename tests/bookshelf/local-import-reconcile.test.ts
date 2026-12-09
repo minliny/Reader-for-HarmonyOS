@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   READING_COMMON_SPECIFIERS,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
@@ -30,10 +31,7 @@ const hooks = registerStrictHarmonyHooks({
         },
       };
     `,
-    '@ohos.util': `
-      import { randomUUID } from 'node:crypto';
-      export default { generateRandomUUID: randomUUID };
-    `,
+    '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'random' }),
   },
   suffixes: {
     '/ReaderRuntimeOwner': `

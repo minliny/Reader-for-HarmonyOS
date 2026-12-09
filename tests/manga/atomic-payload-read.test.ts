@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, truncate, writeFile, readdir, link } from
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_OHOS_UTIL_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const harmonyPorts = new Map<string, string>([
   ['@ohos.file.fs', `
@@ -42,14 +42,7 @@ const harmonyPorts = new Map<string, string>([
       return { update: ({ data }) => hash.update(data), digest: () => ({ data: hash.digest() }) };
     } };
   `],
-  ['@ohos.util', `
-    export default { LRUCache: class extends Map { constructor() { super(); } remove(key) { this.delete(key); } put(key, value) { this.set(key, value); } },
-      TextEncoder: class { encodeInto(text) { return new TextEncoder().encode(text); } },
-      TextDecoder: { create: (encoding, options) => {
-        const decoder = new TextDecoder(encoding, options);
-        return { decodeToString: bytes => decoder.decode(bytes) };
-      } } };
-  `],
+  ['@ohos.util', STRICT_OHOS_UTIL_STUB],
 ]);
 const hooks = registerStrictHarmonyHooks({ specifiers: harmonyPorts });
 const { ReadingImageDiskCache, bindMangaAtomicPayloadReader } =

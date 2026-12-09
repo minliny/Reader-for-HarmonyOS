@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
@@ -12,10 +13,9 @@ const unlinked: string[] = [];
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    '@ohos.util': `export default {
-      generateRandomUUID: () => "11111111-2222-4234-8123-123456789abc",
-      TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-    };`,
+    '@ohos.util': createStrictOhosUtilStub({
+      fixedUuid: '11111111-2222-4234-8123-123456789abc',
+    }),
     '@ohos.file.fs': `
       const state = globalThis.__wave8DownloadFs;
       export default {

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   STRICT_HILOG_STUB,
+  STRICT_OHOS_URL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
@@ -25,27 +27,8 @@ const fsMock: MockFsState = {
 const portModules = new Map<string, string>([
   ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['@ohos.hilog', STRICT_HILOG_STUB],
-  ['@ohos.url', `
-    export default {
-      URL: {
-        parseURL(raw, base) {
-          const u = base !== undefined ? new globalThis.URL(raw, typeof base === 'string' ? base : base.href) : new globalThis.URL(raw);
-          return {
-            protocol: u.protocol, hostname: u.hostname, port: u.port, host: u.host,
-            pathname: u.pathname, search: u.search, hash: u.hash, href: u.href,
-            toString() { return u.toString(); },
-          };
-        },
-      },
-    };
-  `],
-  ['@ohos.util', `
-    export default {
-      TextEncoder: class { encodeInto(v) { return v === '' ? undefined : new globalThis.TextEncoder().encode(v); } },
-      TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-      generateRandomUUID: (() => { let n = 0; return () => \`00000000-0000-4000-8000-\${String(++n).padStart(12, '0')}\`; })(),
-    };
-  `],
+  ['@ohos.url', STRICT_OHOS_URL_STUB],
+  ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'sequence', emptyEncodeReturnsUndefined: true })],
   ['@ohos.file.fs', `
     const state = globalThis.__p0RegressionsFsMock;
     class MockAtomicFile {

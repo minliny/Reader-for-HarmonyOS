@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_IMAGEKIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@kit.ImageKit': 'export const image = {};',
+    '@kit.ImageKit': STRICT_IMAGEKIT_STUB,
   },
 });
 const { validateMangaGraphicsPlan } =

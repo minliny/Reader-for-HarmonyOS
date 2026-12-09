@@ -4,7 +4,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_ARKTS_UTIL_STUB,
+  STRICT_OHOS_URL_STUB,
+  createStrictOhosUtilStub,
+  createStrictPerformanceKitStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import {
   CORE_CLI_HOST_TESTS,
   SDK_DEPENDENT_SCRIPTS_LIB_TESTS,
@@ -228,21 +234,111 @@ test('registerStrictHarmonyHooks strips ArkUI decorators and handles .ets import
 
 const CORE_HARMONY_STUB_KEY_RE = /['"]@reader\/core-harmony['"]\s*[,:]/;
 const CORE_HARMONY_RESOLVE_STUB_RE = /specifier\s*===\s*['"]@reader\/core-harmony['"][\s\S]{0,200}?(?:dataModule|data:text\/javascript)/;
-const INLINE_PREFERENCES_STUB_RE = /['"]@ohos\.data\.preferences['"]\s*[,:](?!\s*STRICT_HARMONY_PREFERENCES_STUB\b)/;
+function inlineKitRule(pkg: string, pattern: RegExp, replacement: string) {
+  return { name: `@${pkg}`, pattern, replacement };
+}
 
-test('no HarmonyOS host test stubs @reader/core-harmony or writes inline @ohos.data.preferences fakes', () => {
+const INLINE_KIT_STUB_RULES = [
+  inlineKitRule('ohos.data.preferences', /['"]@ohos\.data\.preferences['"]\s*[,:](?!\s*STRICT_HARMONY_PREFERENCES_STUB\b)/, 'STRICT_HARMONY_PREFERENCES_STUB'),
+  inlineKitRule('ohos.hilog', /['"]@ohos\.hilog['"]\s*[,:](?!\s*STRICT_HILOG_STUB\b)/, 'STRICT_HILOG_STUB'),
+  inlineKitRule('ohos.util', /['"]@ohos\.util['"]\s*[,:](?!\s*(?:STRICT_OHOS_UTIL_STUB\b|createStrictOhosUtilStub\s*\())/, 'STRICT_OHOS_UTIL_STUB / createStrictOhosUtilStub(...)'),
+  inlineKitRule('ohos.url', /['"]@ohos\.url['"]\s*[,:](?!\s*STRICT_OHOS_URL_STUB\b)/, 'STRICT_OHOS_URL_STUB'),
+  inlineKitRule('kit.ArkData', /['"]@kit\.ArkData['"]\s*[,:](?!\s*STRICT_ARKDATA_STUB\b)/, 'STRICT_ARKDATA_STUB'),
+  inlineKitRule('kit.PerformanceAnalysisKit', /['"]@kit\.PerformanceAnalysisKit['"]\s*[,:](?!\s*(?:STRICT_PERFORMANCE_KIT_STUB\b|createStrictPerformanceKitStub\s*\())/, 'STRICT_PERFORMANCE_KIT_STUB / createStrictPerformanceKitStub(...)'),
+  inlineKitRule('kit.ArkTS', /['"]@kit\.ArkTS['"]\s*[,:](?!\s*STRICT_ARKTS_UTIL_STUB\b)/, 'STRICT_ARKTS_UTIL_STUB'),
+  inlineKitRule('kit.AbilityKit', /['"]@kit\.AbilityKit['"]\s*[,:](?!\s*STRICT_ABILITY_KIT_STUB\b)/, 'STRICT_ABILITY_KIT_STUB'),
+  inlineKitRule(
+    'empty @kit.ImageKit',
+    /['"]@kit\.ImageKit['"]\s*[,:]\s*[`'"][\s\S]{0,120}?(?:export\s+default\s*\{\s*\}|export\s+const\s+image\s*=\s*\{\s*\})/,
+    'STRICT_IMAGEKIT_STUB',
+  ),
+  inlineKitRule(
+    'empty @kit.RemoteCommunicationKit',
+    /['"]@kit\.RemoteCommunicationKit['"]\s*[,:]\s*[`'"][\s\S]{0,120}?(?:export\s+default\s*\{\s*\}|export\s+const\s+rcp\s*=\s*\{\s*\})/,
+    'STRICT_EMPTY_RCP_STUB',
+  ),
+];
+
+test('no HarmonyOS host test stubs @reader/core-harmony or writes inline shared HarmonyOS kit fakes', () => {
   const coreStubOffenders: string[] = [];
-  const prefStubOffenders: string[] = [];
+  const kitStubOffenders: string[] = [];
   for (const file of collectTestFiles(TESTS_ROOT)) {
     const relFromTests = relative(TESTS_ROOT, file).replace(/\\/g, '/');
     const content = readFileSync(file, 'utf8');
     if (CORE_HARMONY_STUB_KEY_RE.test(content) || CORE_HARMONY_RESOLVE_STUB_RE.test(content)) {
       coreStubOffenders.push(relFromTests);
     }
-    if (INLINE_PREFERENCES_STUB_RE.test(content)) {
-      prefStubOffenders.push(relFromTests);
+    for (const rule of INLINE_KIT_STUB_RULES) {
+      if (rule.pattern.test(content)) {
+        kitStubOffenders.push(`${relFromTests} (${rule.name} -> use ${rule.replacement})`);
+      }
     }
   }
   assert.deepEqual(coreStubOffenders, [], `Found forbidden @reader/core-harmony stub in: ${coreStubOffenders.join(', ')}`);
-  assert.deepEqual(prefStubOffenders, [], `Use STRICT_HARMONY_PREFERENCES_STUB instead of inline @ohos.data.preferences stub in: ${prefStubOffenders.join(', ')}`);
+  assert.deepEqual(kitStubOffenders, [], `Found inline shared kit stub(s): ${kitStubOffenders.join('; ')}`);
+
+  const matchRule = (sample: string) =>
+    INLINE_KIT_STUB_RULES.some(rule => rule.pattern.test(sample));
+  assert.equal(matchRule(`'${'@kit.'}RemoteCommunicationKit': 'export const rcp = {};'`), true);
+  assert.equal(matchRule(`'${'@kit.'}ImageKit': 'export const image = {};'`), true);
+  assert.equal(matchRule(`'${'@ohos.'}util': 'export default {};'`), true);
+});
+
+test('shared HarmonyOS url, util, and hilog stubs preserve expected runtime semantics', async () => {
+  const importStub = async (source: string) =>
+    (await import(`data:text/javascript,${encodeURIComponent(source)}`)).default;
+
+  const urlMod = await importStub(STRICT_OHOS_URL_STUB);
+  const resolved = urlMod.URL.parseURL('../chapter?id=2#top', 'https://example.com/book/intro');
+  assert.equal(resolved.href, 'https://example.com/chapter?id=2#top');
+  assert.equal(resolved.searchParams.get('id'), '2');
+
+  const seqUtil = await importStub(
+    createStrictOhosUtilStub({
+      uuidMode: 'sequence',
+      uuidPrefix: '99999999-1234-4234-8123-',
+      defaultFatalDecode: true,
+      emptyEncodeReturnsUndefined: true,
+    }),
+  );
+  assert.equal(seqUtil.generateRandomUUID(), '99999999-1234-4234-8123-000000000001');
+  assert.equal(seqUtil.generateRandomUUID(), '99999999-1234-4234-8123-000000000002');
+  assert.equal(new seqUtil.TextEncoder().encodeInto(''), undefined);
+
+  const lru = new seqUtil.LRUCache(2);
+  lru.put('a', 1);
+  lru.put('b', 2);
+  assert.equal(lru.get('a'), 1);
+  lru.put('c', 3);
+  assert.equal(lru.get('b'), undefined);
+  assert.equal(lru.get('a'), 1);
+  lru.remove('a');
+  assert.equal(lru.get('a'), undefined);
+
+  const b64 = new seqUtil.Base64Helper();
+  const encoded = b64.encodeToStringSync(new Uint8Array([104, 105]));
+  assert.deepEqual(Array.from(b64.decodeSync(encoded)), [104, 105]);
+
+  const arkts = (await import(`data:text/javascript,${encodeURIComponent(STRICT_ARKTS_UTIL_STUB)}`));
+  const arktsLru = new arkts.util.LRUCache(1);
+  arktsLru.put('x', 9);
+  assert.equal(arktsLru.get('x'), 9);
+
+  const decoder = seqUtil.TextDecoder.create('utf-8');
+  assert.throws(() => decoder.decodeToString(new Uint8Array([0xff])));
+
+  const randUtil = await importStub(createStrictOhosUtilStub({ uuidMode: 'random' }));
+  assert.notEqual(randUtil.generateRandomUUID(), randUtil.generateRandomUUID());
+
+  const spyKey = '__guardrailHilogWarnSpy';
+  (globalThis as Record<string, unknown>)[spyKey] = [];
+  try {
+    const perfKit = await import(
+      `data:text/javascript,${encodeURIComponent(createStrictPerformanceKitStub({ warnSpyGlobal: spyKey }))}`
+    );
+    perfKit.hilog.warn(0x0, 'Tag', 'msg %{public}s', 'ok');
+    assert.deepEqual((globalThis as Record<string, unknown>)[spyKey], ['msg %{public}s:ok']);
+  } finally {
+    delete (globalThis as Record<string, unknown>)[spyKey];
+  }
 });

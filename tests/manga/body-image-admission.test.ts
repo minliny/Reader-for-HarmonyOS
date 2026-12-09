@@ -5,7 +5,14 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { STRICT_CORE_NAPI_HOST_STUB, createRealCoreHarmonyIndexResolver, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_EMPTY_RCP_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  createRealCoreHarmonyIndexResolver,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 type SourceFixture = { width: number; height: number; frames: number; sizeReady: Promise<void> };
 const platform = globalThis as typeof globalThis & {
@@ -35,10 +42,8 @@ const imageModule = `
 `;
 const portModules = new Map<string, string>([
   ['@kit.ImageKit', imageModule],
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = {};'],
-  ['@ohos.util', `export default { LRUCache: class extends Map { constructor() { super(); } put(key, value) { this.set(key, value); } },
-    TextEncoder: class { encodeInto(text) { return new globalThis.TextEncoder().encode(text); } },
-    TextDecoder: { create: () => ({ decodeToString: value => new globalThis.TextDecoder().decode(value) }) } };`],
+  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
+  ['@ohos.util', STRICT_OHOS_UTIL_STUB],
   ['@ohos.file.fs', `import * as fs from 'node:fs/promises';
     export default { OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4 },
       mkdir: (path, recursive) => fs.mkdir(path, { recursive }), listFile: fs.readdir, rename: fs.rename, unlink: fs.unlink,
@@ -48,7 +53,7 @@ const portModules = new Map<string, string>([
   ['@ohos.security.cryptoFramework', `import { createHash } from 'node:crypto';
     export default { createMd: () => { const hash = createHash('sha256'); return { update: ({ data }) => hash.update(data),
       digest: () => ({ data: hash.digest() }) }; } };`],
-  ['@kit.RemoteCommunicationKit', 'export const rcp = {};'],
+  ['@kit.RemoteCommunicationKit', STRICT_EMPTY_RCP_STUB],
   ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
 ]);
 const hooks = registerStrictHarmonyHooks({

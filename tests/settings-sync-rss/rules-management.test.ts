@@ -13,7 +13,11 @@ import { readerRuleMutationEffects } from '../../entry/src/main/ets/app/ReaderRu
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
-import { registerStrictHarmonyHooks, STRICT_PERFORMANCE_KIT_STUB } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 interface CoreWireFixture { commands: { method: string; params: JsonObject }[]; events: ReaderCoreResultEvent[]; }
 // Captured through reader-cli with an isolated SQLite workspace. The transport
@@ -21,16 +25,10 @@ interface CoreWireFixture { commands: { method: string; params: JsonObject }[]; 
 const wire = JSON.parse(readFileSync(new URL('./fixtures/rules-core-wire.json', import.meta.url), 'utf8')) as CoreWireFixture;
 const original = wire.commands[1].params;
 const delta = original['mutation'] as JsonObject;
-(globalThis as { __r12UuidSeq?: number }).__r12UuidSeq = 0;
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
-    '@ohos.util': `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-        generateRandomUUID: () => '12345678-1234-4234-8123-123456789abc',
-      };
-    `,
+    '@ohos.util': createStrictOhosUtilStub({ fixedUuid: '12345678-1234-4234-8123-123456789abc' }),
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
   loadEts: true,

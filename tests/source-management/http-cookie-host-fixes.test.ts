@@ -2,31 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
 const portModules = new Map<string, string>([
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
+  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() { globalThis.__cookieAssetWrites = (globalThis.__cookieAssetWrites || 0) + 1; }, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
-  ['@ohos.url', `export default { URL: { parseURL(raw) { return new URL(raw); } } };`],
-  ['@ohos.util', `
-    export default {
-      TextEncoder: class {
-        encodeInto(value) { return new globalThis.TextEncoder().encode(value); }
-      },
-      TextDecoder: {
-        create(encoding = 'utf-8', options = {}) {
-          const dec = new globalThis.TextDecoder(encoding, options);
-          return { decodeToString(bytes) { return dec.decode(bytes); } };
-        },
-      },
-      Base64Helper: class {
-        encodeToStringSync(bytes) { return Buffer.from(bytes).toString('base64'); }
-        decodeSync(text) { return Uint8Array.from(Buffer.from(text, 'base64')); }
-      },
-    };
-  `],
+  ['@ohos.url', STRICT_OHOS_URL_STUB],
+  ['@ohos.util', STRICT_OHOS_UTIL_STUB],
   ['@ohos.net.http', 'export default { RequestMethod: { GET: "GET", POST: "POST", HEAD: "HEAD", OPTIONS: "OPTIONS", PUT: "PUT", DELETE: "DELETE", TRACE: "TRACE", CONNECT: "CONNECT" } };'],
   ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
 ]);

@@ -7,23 +7,20 @@ import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
-let uuidCounter = 0;
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
-    '@ohos.util': `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-        generateRandomUUID: () => '12345678-1234-4234-8123-' + String(++globalThis.__r23UuidCounter).padStart(12, '0'),
-      };
-    `,
+    '@ohos.util': createStrictOhosUtilStub({
+      uuidMode: 'sequence',
+      uuidPrefix: '12345678-1234-4234-8123-',
+    }),
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
 });
-(globalThis as { __r23UuidCounter?: number }).__r23UuidCounter = uuidCounter;
 
 const { ReaderCoreRequestError } = await import('@reader/core-harmony');
 const {

@@ -5,7 +5,10 @@ import {
   resetStrictHarmonyAvPlayers,
 } from '../helpers/strict-harmony-avplayer-stub.ts';
 import {
+  STRICT_ABILITY_KIT_STUB,
   STRICT_ARKTS_UTIL_STUB,
+  STRICT_EMPTY_RCP_STUB,
+  STRICT_OHOS_URL_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   registerStrictHarmonyHooks,
@@ -17,12 +20,12 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.MediaKit': STRICT_HARMONY_AVPLAYER_STUB,
     '@kit.AudioKit': 'export const audio = { StreamUsage: { STREAM_USAGE_AUDIOBOOK: 4 }, InterruptForceType: { INTERRUPT_FORCE: 0 }, InterruptHint: { INTERRUPT_HINT_PAUSE: 2 }, AudioSessionManager: class {}, getAudioManager() { return { getSessionManager() { return { async activateAudioSession() {}, async deactivateAudioSession() {}, on() {}, off() {} }; } }; } };',
-    '@kit.AbilityKit': 'export const common = {}; export default {};',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@kit.AssetStoreKit': 'export const asset = {};',
     '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
     '@ohos.net.http': 'export default {};',
-    '@kit.RemoteCommunicationKit': 'export const rcp = {};',
-    '@ohos.url': 'export default { URL };',
+    '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
+    '@ohos.url': STRICT_OHOS_URL_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },

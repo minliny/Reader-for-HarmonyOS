@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { LOCAL_RECOVERY_ENCRYPTED_MAGIC, LOCAL_RECOVERY_PLAIN_MAGIC } from '../../entry/src/main/ets/common/LocalRecoveryFormat.ts';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { createStrictOhosUtilStub, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const files = new Map<string, Uint8Array>();
 const symlinks = new Set<string>();
@@ -20,12 +20,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.file.picker': 'export default {}',
     '@ohos.file.statvfs': 'export default {}',
     '@ohos.zlib': 'export default {}',
-    '@ohos.util': `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-        TextDecoder: { create() { const d = new globalThis.TextDecoder('utf-8', { fatal: true }); return { decodeToString(b) { return d.decode(b); } }; } },
-      };
-    `,
+    '@ohos.util': createStrictOhosUtilStub({ defaultFatalDecode: true }),
     '../ReaderDocumentPickerActivity': 'export class ReaderDocumentPickerActivity {}',
     '../../common/diagnostics/ReaderVmJourneyDocuments': 'export function readerVmJourneyDocumentsEnabled() { return false; } export function readerVmJourneyRecoveryDocument() {}',
     '@ohos.file.fs': (() => {

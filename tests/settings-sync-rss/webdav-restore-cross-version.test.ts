@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_HILOG_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import {
   STRICT_HARMONY_PREFERENCES_STUB,
   persistedPreferenceMap,
@@ -37,9 +43,9 @@ const hooks = registerStrictHarmonyHooks({
     '/SyncLibraryBackupCoordinator': 'export class SyncLibraryBackupCoordinator { constructor() {} }',
   },
   specifiers: new Map<string, string>([
-    ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
-    ['@ohos.hilog', 'export default { info() {}, warn() {}, error() {}, debug() {} };'],
-    ['@ohos.url', 'export default { URL };'],
+    ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
+    ['@ohos.hilog', STRICT_HILOG_STUB],
+    ['@ohos.url', STRICT_OHOS_URL_STUB],
     ['@ohos.file.fs', `
       export default {
         async readText(path) {
@@ -64,12 +70,7 @@ const hooks = registerStrictHarmonyHooks({
       };
     `],
     ['@ohos.security.cryptoFramework', 'export default { createMd() { return { async update() {}, async digest() { return { data: new Uint8Array(32) }; } }; } };'],
-    ['@ohos.util', `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-        TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-      };
-    `],
+    ['@ohos.util', STRICT_OHOS_UTIL_STUB],
   ]),
 });
 

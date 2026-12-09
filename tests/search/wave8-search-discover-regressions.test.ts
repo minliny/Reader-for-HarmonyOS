@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 (globalThis as Record<string, unknown>).__wave8Discover = {
   sources: async () => [],
@@ -12,7 +12,7 @@ import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 const hooks = registerStrictHarmonyHooks({
   loadEts: true,
   specifiers: {
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
   suffixes: {
     '/ReaderRuntimeOwner': `

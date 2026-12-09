@@ -3,7 +3,11 @@ import { mkdtemp, readFile, rename, rm, open as openFile } from 'node:fs/promise
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const shim = new Map([
   ['@ohos.file.fs', `import { readFile } from 'node:fs/promises';
@@ -11,8 +15,8 @@ const shim = new Map([
       try { return await readFile(path, 'utf8'); }
       catch (error) { throw error.code === 'ENOENT' ? { code: 13900002 } : error; }
     } };`],
-  ['@ohos.util', `import { randomUUID } from 'node:crypto'; export default { generateRandomUUID: randomUUID };`],
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = { warn() {}, info() {}, error() {} };'],
+  ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'random' })],
+  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent(owner) { return Boolean(owner?.__current); } }'],
   ['../../../common/diagnostics/ReaderPublicFixtureScope', 'export function readerHostFilesDirectory(path) { return path; }'],
   ['../../../app/ReaderAtomicSnapshotFile', `import { open, rename } from 'node:fs/promises';

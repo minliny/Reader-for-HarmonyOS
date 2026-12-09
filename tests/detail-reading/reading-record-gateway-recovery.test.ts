@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
   STRICT_PERFORMANCE_KIT_STUB,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -21,13 +22,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@ohos.data.preferences': STRICT_HARMONY_PREFERENCES_STUB,
-    '@ohos.util': `
-      let uuidCounter = 0;
-      export default {
-        generateRandomUUID() { uuidCounter += 1; return '00000000-0000-4000-8000-' + String(uuidCounter).padStart(12, '0'); },
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      };
-    `,
+    '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
   },
 });
 

@@ -9,6 +9,8 @@ import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_EMPTY_RCP_STUB,
+  STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
   registerStrictHarmonyHooks,
@@ -41,9 +43,9 @@ const hooks = registerStrictHarmonyHooks({
     'libreader_core_napi.so': STRICT_CORE_NAPI_HOST_STUB,
     '../platform/reading-resources/MangaImagePlatform': 'export class MangaImageTransferHost { static instance = { inspect: async () => ({}) }; }',
     '../platform/reading-resources/ReadingBodyImageHost': 'export class ReadingBodyImageHost { static instance = { setMangaMetadataInspector() {} }; }',
-    '@kit.RemoteCommunicationKit': 'export const rcp = {};',
+    '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    '@ohos.util': 'export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } } };',
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },
 });
 

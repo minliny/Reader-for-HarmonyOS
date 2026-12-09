@@ -1,23 +1,20 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_OHOS_URL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const savedCalls: Array<{ allowInsecureTls?: boolean }> = [];
 const tlsCalls: Array<{ method: string; allowInsecureTls?: boolean }> = [];
 
 const shim = new Map([
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
+  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['@ohos.security.asset', 'export default { Tag: {}, Accessibility: {}, ConflictResolution: {}, ReturnType: {}, ErrorCode: {} };'],
-  ['@ohos.util', `import { randomUUID } from 'node:crypto';
-    export default {
-      generateRandomUUID: () => randomUUID(),
-      TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      Base64Helper: class { encodeToStringSync(b) { return Buffer.from(b).toString('base64'); } },
-    };`],
-  ['@ohos.url', `class HarmonyURL extends URL {
-    static parseURL(raw, base) { return new HarmonyURL(raw, base); }
-  }
-  export default { URL: HarmonyURL };`],
+  ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'random' })],
+  ['@ohos.url', STRICT_OHOS_URL_STUB],
   ['../../bookshelf/application/LocalRecoveryGateway', 'export class LocalRecoveryGateway {} export class LocalRecoveryClient extends LocalRecoveryGateway {}'],
   ['../../../platform/network/HttpExecuteCodec', 'export function buildResponse(r) { return r; }'],
   ['../../../platform/network/HttpExecuteHost', `export class HttpExecuteHost {

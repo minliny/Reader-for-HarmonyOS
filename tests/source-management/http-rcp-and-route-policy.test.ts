@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -86,23 +89,9 @@ function resetMockState(): void {
 (globalThis as Record<string, unknown>)['canIUse'] = () => state.rcpCapability;
 
 const stubModules = new Map<string, string>([
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };'],
-  ['@ohos.url', 'export default { URL: { parseURL(raw) { return new URL(raw); } } };'],
-  ['@ohos.util', `
-    export default {
-      TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      TextDecoder: {
-        create(encoding = 'utf-8', options = {}) {
-          const dec = new globalThis.TextDecoder(encoding, options);
-          return { decodeToString(bytes) { return dec.decode(bytes); } };
-        },
-      },
-      Base64Helper: class {
-        encodeToStringSync(bytes) { return Buffer.from(bytes).toString('base64'); }
-        decodeSync(text) { return Uint8Array.from(Buffer.from(text, 'base64')); }
-      },
-    };
-  `],
+  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
+  ['@ohos.url', STRICT_OHOS_URL_STUB],
+  ['@ohos.util', STRICT_OHOS_UTIL_STUB],
   ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
   ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
   ['@ohos.net.http', `

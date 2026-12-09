@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
@@ -13,10 +14,10 @@ const testFiles = new Map<string, string>();
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@ohos.util': `export default {
-        generateRandomUUID: () => "12345678-1234-4234-8123-123456789abc",
-        TextEncoder: class { encodeInto(v) { return v === '' ? undefined : new globalThis.TextEncoder().encode(v); } },
-      };`,
+    '@ohos.util': createStrictOhosUtilStub({
+      fixedUuid: '12345678-1234-4234-8123-123456789abc',
+      emptyEncodeReturnsUndefined: true,
+    }),
     '@ohos.file.fs': `const files = globalThis.__READER_DOWNLOAD_TEST_FS__;
       export default {
         OpenMode: { READ_ONLY: 0, READ_WRITE: 2 },

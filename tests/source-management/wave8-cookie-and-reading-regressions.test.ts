@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_ARKTS_UTIL_STUB,
+  STRICT_OHOS_URL_STUB,
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import type { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import type { BookshelfManagementPort, BookshelfManagementMutationState, BookshelfManagementData, BookshelfManagementMethod } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
@@ -14,11 +20,11 @@ const quarantineState = { shouldFail: false };
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };',
-    '@kit.ArkTS': 'export const util = { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = "utf-8", o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } } };',
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
     '@ohos.security.asset': 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(t, p) { return p in t ? t[p] : enums[p]; } });',
-    '@ohos.url': 'export default { URL: { parseURL(raw) { return new URL(raw); } } };',
-    '@ohos.util': 'export default { TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } }, TextDecoder: { create(e = "utf-8", o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } } };',
+    '@ohos.url': STRICT_OHOS_URL_STUB,
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@ohos.net.http': 'export default { RequestMethod: { GET: "GET", POST: "POST", HEAD: "HEAD", OPTIONS: "OPTIONS", PUT: "PUT", DELETE: "DELETE" } };',
     '@ohos.file.fs': `
       export default {

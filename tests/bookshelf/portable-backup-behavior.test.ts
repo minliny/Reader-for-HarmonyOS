@@ -3,7 +3,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_OHOS_UTIL_STUB,
+  STRICT_PERFORMANCE_KIT_STUB,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const filesystemPort = `
   import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
@@ -46,12 +50,8 @@ const filesystemPort = `
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@ohos.file.fs': filesystemPort,
-    '@ohos.util': `
-      export default {
-        TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      };
-    `,
-    '@kit.PerformanceAnalysisKit': 'export const hilog = { warn() {} };',
+    '@ohos.util': STRICT_OHOS_UTIL_STUB,
+    '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
   },
   suffixes: {
     '/LocalRecoveryFile': `export const recoveryUtf8 = text => new TextEncoder().encode(text);

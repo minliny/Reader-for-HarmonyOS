@@ -30,19 +30,121 @@ export const STRICT_HILOG_STUB =
 export const STRICT_PERFORMANCE_KIT_STUB =
   'export const hilog = { info() {}, warn() {}, error() {}, debug() {} };';
 
+export function createStrictPerformanceKitStub(options: { warnSpyGlobal?: string } = {}): string {
+  if (!options.warnSpyGlobal) return STRICT_PERFORMANCE_KIT_STUB;
+  const globalKey = JSON.stringify(options.warnSpyGlobal);
+  return `export const hilog = {
+  info() {},
+  warn(_d, _t, fmt, ...args) {
+    const sink = globalThis[${globalKey}];
+    if (Array.isArray(sink)) sink.push(String(fmt) + ':' + args.join('|'));
+  },
+  error() {},
+  debug() {},
+};`;
+}
+
 export const STRICT_ARKDATA_STUB =
   'export const uniformTypeDescriptor = { getUniformDataTypeByFilenameExtension: () => "" };';
 
 export const STRICT_IMAGEKIT_STUB = 'export const image = {};';
 
-const UTIL_BODY = `{
-  TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-  TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-  generateRandomUUID: () => '00000000-0000-4000-8000-000000000001',
+export const STRICT_ABILITY_KIT_STUB =
+  'export const common = {}; export const bundleManager = {}; export default {};';
+
+export const STRICT_EMPTY_RCP_STUB = 'export const rcp = {};';
+
+export const STRICT_OHOS_URL_STUB = `
+class HarmonyURL extends globalThis.URL {
+  static parseURL(raw, base) {
+    return base !== undefined
+      ? new HarmonyURL(raw, typeof base === 'string' ? base : base.href)
+      : new HarmonyURL(raw);
+  }
+}
+export default { URL: HarmonyURL };
+`;
+
+export interface StrictOhosUtilStubOptions {
+  uuidMode?: 'fixed' | 'random' | 'sequence';
+  fixedUuid?: string;
+  uuidPrefix?: string;
+  defaultFatalDecode?: boolean;
+  emptyEncodeReturnsUndefined?: boolean;
+}
+
+function createUtilModule(mode: 'default' | 'named', options: StrictOhosUtilStubOptions = {}): string {
+  const uuidMode = options.uuidMode ?? 'fixed';
+  const fixedUuid = options.fixedUuid ?? '00000000-0000-4000-8000-000000000001';
+  const uuidPrefix = options.uuidPrefix ?? '00000000-0000-4000-8000-';
+  const defaultFatalDecode = options.defaultFatalDecode ?? false;
+  const emptyEncodeReturnsUndefined = options.emptyEncodeReturnsUndefined ?? false;
+
+  const encodeImpl = emptyEncodeReturnsUndefined
+    ? `v === '' ? undefined : new globalThis.TextEncoder().encode(v)`
+    : `new globalThis.TextEncoder().encode(v)`;
+  const decodeOptsInit = defaultFatalDecode
+    ? `e = 'utf-8', o = { fatal: true }`
+    : `e = 'utf-8', o = {}`;
+  const uuidSetup = uuidMode === 'sequence'
+    ? `let __strictUtilUuidSeq = 0;\n`
+    : '';
+  const uuidImpl = uuidMode === 'random'
+    ? `() => globalThis.crypto.randomUUID()`
+    : uuidMode === 'sequence'
+      ? `() => ${JSON.stringify(uuidPrefix)} + String(++__strictUtilUuidSeq).padStart(12, '0')`
+      : `() => ${JSON.stringify(fixedUuid)}`;
+
+  const body = `{
+  TextEncoder: class { encodeInto(v) { return ${encodeImpl}; } },
+  TextDecoder: { create(${decodeOptsInit}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
+  Base64Helper: class {
+    encodeToStringSync(bytes) { return Buffer.from(bytes).toString('base64'); }
+    decodeSync(text) { return new Uint8Array(Buffer.from(String(text), 'base64')); }
+  },
+  LRUCache: class extends Map {
+    constructor(capacity = 64) {
+      super();
+      this.__capacity = capacity > 0 ? capacity : 64;
+    }
+    get(key) {
+      if (!super.has(key)) return undefined;
+      const val = super.get(key);
+      super.delete(key);
+      super.set(key, val);
+      return val;
+    }
+    put(key, value) {
+      if (super.has(key)) super.delete(key);
+      else if (this.size >= this.__capacity) {
+        const first = this.keys().next();
+        if (!first.done) super.delete(first.value);
+      }
+      super.set(key, value);
+      return value;
+    }
+    remove(key) {
+      const val = super.get(key);
+      super.delete(key);
+      return val;
+    }
+    contains(key) { return super.has(key); }
+    get length() { return this.size; }
+  },
+  generateRandomUUID: ${uuidImpl},
 }`;
 
-export const STRICT_ARKTS_UTIL_STUB = `export const util = ${UTIL_BODY};`;
-export const STRICT_OHOS_UTIL_STUB = `export default ${UTIL_BODY};`;
+  return mode === 'named'
+    ? `${uuidSetup}export const util = ${body};`
+    : `${uuidSetup}export default ${body};`;
+}
+
+export function createStrictOhosUtilStub(options: StrictOhosUtilStubOptions = {}): string {
+  return createUtilModule('default', options);
+}
+
+export const STRICT_ARKTS_UTIL_STUB = createUtilModule('named');
+export const STRICT_OHOS_UTIL_STUB = createUtilModule('default');
 
 export const READING_COMMON_SPECIFIERS: Readonly<Record<string, string>> = {
   '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,

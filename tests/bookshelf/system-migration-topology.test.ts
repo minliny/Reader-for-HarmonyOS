@@ -6,7 +6,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
+  STRICT_ABILITY_KIT_STUB,
+  STRICT_ARKTS_UTIL_STUB,
   STRICT_CORE_NAPI_HOST_STUB,
+  STRICT_EMPTY_RCP_STUB,
+  STRICT_HILOG_STUB,
   STRICT_IMAGEKIT_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
@@ -21,18 +25,14 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.file.statvfs': 'export default { async getFreeSize() { return 512 * 1024 * 1024; } };',
     '@ohos.file.fileuri': 'export default { FileUri: class { constructor(uri) { this.name = uri.split("/").pop() || ""; } } };',
     '@ohos.file.picker': 'export default { DocumentSelectOptions: class {}, DocumentViewPicker: class {} };',
-    '@kit.AbilityKit': 'export const common = {}; export default {};',
+    '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
     '@ohos.app.ability.common': 'export default {};',
     '@kit.ImageKit': STRICT_IMAGEKIT_STUB,
-    '@kit.RemoteCommunicationKit': 'export const rcp = {};',
+    '@kit.RemoteCommunicationKit': STRICT_EMPTY_RCP_STUB,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
-    '@ohos.hilog': 'export default { info() {}, warn() {}, error() {}, debug() {} };',
+    '@ohos.hilog': STRICT_HILOG_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
-    '@kit.ArkTS': `export const util = {
-      TextEncoder: class { encodeInto(v) { return new globalThis.TextEncoder().encode(v); } },
-      TextDecoder: { create(e = 'utf-8', o = {}) { const d = new globalThis.TextDecoder(e, o); return { decodeToString(b) { return d.decode(b); } }; } },
-      generateRandomUUID: () => '00000000-0000-4000-8000-000000000099',
-    };`,
+    '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
     '@ohos.zlib': 'export default { async compressFile() {}, async decompressFile() {} };',
     '@ohos.security.cryptoFramework': `
       import { createCipheriv, createHash, pbkdf2Sync, randomBytes } from 'node:crypto';

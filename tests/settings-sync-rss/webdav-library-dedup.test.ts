@@ -4,17 +4,14 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import { STRICT_OHOS_URL_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
 const remoteFiles = new Map<string, Uint8Array>();
 const getRequests: string[] = [];
 const putRequests: string[] = [];
 
 const shim = new Map([
-  ['@ohos.url', `class HarmonyURL extends URL {
-    static parseURL(raw, base) { return new HarmonyURL(raw, base); }
-  }
-  export default { URL: HarmonyURL };`],
+  ['@ohos.url', STRICT_OHOS_URL_STUB],
   ['@ohos.file.fs', `import { open, readFile, stat, unlink, rmdir } from 'node:fs/promises';
     export default {
       OpenMode: { READ_ONLY: 1 },

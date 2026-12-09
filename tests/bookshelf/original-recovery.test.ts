@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+import {
+  STRICT_PERFORMANCE_KIT_STUB,
+  createStrictOhosUtilStub,
+  registerStrictHarmonyHooks,
+} from '../helpers/strict-harmony-hooks.ts';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
 import type { BookshelfManagementIntent } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
 
@@ -15,7 +19,7 @@ const shim = new Map([
       try { return await readFile(path, 'utf8'); }
       catch (error) { throw error.code === 'ENOENT' ? { code: 13900002 } : error; }
     } };`],
-  ['@ohos.util', `import { randomUUID } from 'node:crypto'; export default { generateRandomUUID: randomUUID };`],
+  ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'random' })],
   ['../../../app/ReaderRuntimeOwner', 'export class ReaderRuntimeOwner { static isCurrent() { return true; } }'],
   ['../../../app/BookRequestScheduler', 'export class BookRequestNotDispatchedError extends Error {}'],
   ['../../../app/ReaderCoreGateway', `export class ReaderCoreGateway {
@@ -27,7 +31,7 @@ const shim = new Map([
   ['../../../app/BookshelfViewModePreferences', 'export class BookshelfViewModePreferences { static instance = {}; }'],
   ['../../../app/ReaderThemeHost', 'export class ReaderThemeHost {}'],
   ['./LocalBookImportGateway', 'export class LocalBookImportGateway {}'],
-  ['@kit.PerformanceAnalysisKit', 'export const hilog = {};'],
+  ['@kit.PerformanceAnalysisKit', STRICT_PERFORMANCE_KIT_STUB],
   ['../../../common/diagnostics/ReaderPublicFixtureScope', 'export function readerHostFilesDirectory(path) { return path; }'],
   ['../../../app/BundledBookSourceSupply', `import { createHash } from 'node:crypto';
     export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`],
