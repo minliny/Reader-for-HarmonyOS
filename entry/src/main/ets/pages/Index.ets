@@ -170,6 +170,7 @@ struct Index {
     });
     const fromReader = transition.fromReader, toReader = transition.toReader;
     const incomingDetail = transition.incomingDetail, returningFromDetail = transition.returningFromDetail;
+    ReaderWindowCoordinator.setReaderChromeAllowed(toReader);
     if (routeChanged) {
       ReaderWindowCoordinator.pruneStaleAppOverlayChrome();
       const to = snapshot.route;
@@ -295,6 +296,7 @@ struct Index {
   @State private syncPresentation: SyncPresentation = this.journeys.syncPresentation;
 
   aboutToAppear(): void {
+    ReaderWindowCoordinator.setReaderChromeAllowed(retainedReaderRoute(this.route, this.directoryReturnTarget) !== undefined);
     this.journeys.mount((): void => {
       this.arkWebCapturesInput = false;
       this.detailShelfAdmissionMount += 1;
@@ -302,6 +304,7 @@ struct Index {
   }
 
   aboutToDisappear(): void {
+    ReaderWindowCoordinator.setReaderChromeAllowed(false);
     this.journeys.retireOpening();
     this.readerParentAnimated = false;
     this.readingMotion.clear();
