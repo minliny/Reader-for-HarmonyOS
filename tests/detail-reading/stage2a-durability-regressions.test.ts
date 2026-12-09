@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_ARKTS_UTIL_STUB,
   STRICT_HILOG_STUB,
@@ -68,6 +69,11 @@ function resetFsControl() {
   fsControl.durabilityErrorOnClear = false;
 }
 
+after(() => {
+  resetFsControl();
+  delete (globalThis as Record<string, unknown>).__stage2aFsHooks;
+});
+
 test('RemoteReadingContract preserves non-fallback failure categories so cache fallback is rejected', () => {
   for (const category of [
     'LOCAL_BOOK_UNMATERIALIZED',
@@ -92,19 +98,23 @@ test('RemoteReadingContract preserves non-fallback failure categories so cache f
 
 test('ReadingOperationIntents handles durability errors, corrupt quarantine, and confirmed orphans safely', async () => {
   resetFsControl();
-  const dir = makeTempDir('reader-stage2a-intents-');
+  const root = makeTempDir('reader-stage2a-intents-');
+  const dir = join(root, 'host-files');
+  const dataDir = join(root, 'core-data');
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
   try {
-    let queryMode: 'missing' | 'settled' = 'missing';
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    cli = await createRealCoreCliRuntime({
+      dataDirectory: dataDir,
+      filesDir: dir,
+      ErrorClass: ReaderCoreRequestError as never,
+    });
     const runtime = {
       _alive: true,
       getUIAbilityContext: () => ({ filesDir: dir }),
-      request: async (method: string) => {
-        if (method === 'bookmark.operation.query') {
-          if (queryMode === 'missing') return { data: { head: null, receipt: null } };
-        }
-        if (method === 'bookmark.create') return { data: {} };
-        return { data: {} };
-      },
+      request: (method: string, params: Record<string, unknown>, opts?: unknown) =>
+        cli.request(method, params, opts as never),
     };
     const store = new BookmarkOperationIntentStore(runtime as never, () => true);
 
@@ -136,36 +146,45 @@ test('ReadingOperationIntents handles durability errors, corrupt quarantine, and
     fsControl.durabilityErrorOnClear = false;
     assert.equal(await store.pending(), undefined);
   } finally {
+    await cli?.close();
     resetFsControl();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
 test('RulesManagementGateway clears pre-dispatch cookie file and persists disabled-source cookie cleanup', async () => {
   resetFsControl();
-  const dir = makeTempDir('reader-stage2a-rules-');
+  const root = makeTempDir('reader-stage2a-rules-');
+  const dir = join(root, 'host-files');
+  const dataDir = join(root, 'core-data');
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
   try {
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    cli = await createRealCoreCliRuntime({
+      dataDirectory: dataDir,
+      filesDir: dir,
+      ErrorClass: ReaderCoreRequestError as never,
+    });
+    const activeCli = cli;
+    await activeCli.request('source.import', {
+      sourceId: 'https://reader.example',
+      bookSource: {
+        bookSourceName: 'Stage 2a Source',
+        bookSourceUrl: 'https://reader.example',
+        enabled: true,
+      },
+    });
     let failBeforeDispatch = true;
-    const cleared: string[] = [];
     const runtime = {
       _alive: true,
       getUIAbilityContext: () => ({ filesDir: dir }),
       supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.source-management.v1',
-      request: async (method: string, params: Record<string, unknown>) => {
-        if (method === 'rules.mutation.query') return { data: { head: null, receipt: null } };
+      request: async (method: string, params: Record<string, unknown>, opts?: unknown) => {
+        if (method === 'rules.mutation.query') return activeCli.request(method, params, opts as never);
         if (method === 'rules.mutation.apply') {
           if (failBeforeDispatch) throw new BookRequestNotDispatchedError('cancelled before dispatch');
-          const seq = Number((params as { sequence: number }).sequence);
-          const opId = String((params as { operationId: string }).operationId);
-          return {
-            data: {
-              binding: { operationId: opId, sequence: seq, payloadFingerprint: 'a'.repeat(64) },
-              method: 'source.update',
-              outcome: 'applied',
-              ackFingerprint: 'b'.repeat(64),
-              data: { source: { sourceId: 'src-1', enabled: false } },
-            },
-          };
+          return activeCli.request(method, params, opts as never);
         }
         throw new Error(`unexpected ${method}`);
       },
@@ -175,27 +194,30 @@ test('RulesManagementGateway clears pre-dispatch cookie file and persists disabl
 
     // 1. Pre-dispatch failure cleans up the pre-written cookie file.
     await assert.rejects(() => owner.run('禁用书源', () => true, async (req, confirmed) => {
-      await req('source.update', { sourceId: 'src-1', enabled: false });
+      await req('source.update', { sourceId: 'https://reader.example', enabled: false });
       confirmed();
-    }, undefined, async () => { cleared.push('src-1'); return true; }), /cancelled before dispatch/);
+    }, undefined, async () => true), /cancelled before dispatch/);
     assert.equal(readFileSync(cookiePath, 'utf8'), '');
     assert.equal(await owner.hasPendingPersistedRecovery(), false);
 
     // 2. Confirmed source.update({ enabled: false }) whose cleanup initially fails persists cleanup intent and recovers.
     failBeforeDispatch = false;
     await owner.run('禁用书源', () => true, async (req, confirmed) => {
-      await req('source.update', { sourceId: 'src-1', enabled: false });
+      await req('source.update', { sourceId: 'https://reader.example', enabled: false });
       confirmed();
     }, undefined, async () => false);
     const saved = JSON.parse(readFileSync(cookiePath, 'utf8')) as { method?: string; sourceIds?: string[] };
     assert.equal(saved.method, 'source.update');
-    assert.deepEqual(saved.sourceIds, ['src-1']);
+    assert.deepEqual(saved.sourceIds, ['https://reader.example']);
     assert.equal(await owner.hasPendingPersistedRecovery(), true);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await cli?.close();
+    resetFsControl();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
+// Synthetic multi-batch cleanup pagination state (hasMore: true + crash mid-batch-2); real Core cleanup is covered in tests/downloads/download-cleanup-operation-recovery.test.ts.
 test('SharedDownloadStorageGateway preserves batch-1 progress across batch-2 crash and settles via operation.query', async () => {
   resetFsControl();
   const dir = makeTempDir('reader-stage2a-storage-');
@@ -275,14 +297,26 @@ test('SharedDownloadStorageGateway preserves batch-1 progress across batch-2 cra
     assert.equal(recovered?.removedContentBytes, 150);
     assert.ok(settledCalls.some(c => c.operationId === batch2OpId && c.sequence === 2));
   } finally {
+    resetFsControl();
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
 test('MangaSourceSwitchIntents clears deterministic non-execution rejection on replay only', async () => {
   resetFsControl();
-  const dir = makeTempDir('reader-stage2a-manga-');
+  const root = makeTempDir('reader-stage2a-manga-');
+  const dir = join(root, 'host-files');
+  const dataDir = join(root, 'core-data');
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
   try {
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(dataDir, { recursive: true });
+    cli = await createRealCoreCliRuntime({
+      dataDirectory: dataDir,
+      filesDir: dir,
+      ErrorClass: ReaderCoreRequestError as never,
+    });
+    const activeCli = cli;
     const intentPath = join(dir, 'reader-manga-source-switch-intent-v1.json');
     const opId = '11111111-2222-4333-8444-000000000099/1';
     const makeRecord = () => ([{
@@ -319,15 +353,11 @@ test('MangaSourceSwitchIntents clears deterministic non-execution rejection on r
       getUIAbilityContext: () => ({ filesDir: dir }),
       start: async () => {},
       supportsCoreCapability: () => true,
-      request: async (method: string) => {
+      request: async (method: string, params: Record<string, unknown>, opts?: unknown) => {
         if (method === 'manga.sourceSwitch.operation.query.v1') {
-          return {
-            data: {
-              head: null,
-              receipt: null,
-            },
-          };
+          return activeCli.request(method, params, opts as never);
         }
+        // Fault-injection boundary: simulate pre-dispatch abort and concurrent deterministic INVALID_PARAMS non-execution rejection on commit replay.
         if (method === 'manga.sourceSwitch.commit.v2') throw commitError;
         throw new Error(`unexpected ${method}`);
       },
@@ -344,7 +374,7 @@ test('MangaSourceSwitchIntents clears deterministic non-execution rejection on r
     assert.equal((await intents.retryMangaRecovery(opId))?.fact, 'unknown');
     assert.equal(JSON.parse(readFileSync(intentPath, 'utf8')).length, 1);
 
-    // 2. Deterministic INVALID_PARAMS rejection on replay clears the deadlocked intent cleanly.
+    // 2. Deterministic INVALID_PARAMS non-execution rejection on replay clears the deadlocked intent cleanly.
     commitError = new ReaderCoreRequestError({
       protocolVersion: 1,
       requestId: 2,
@@ -354,6 +384,8 @@ test('MangaSourceSwitchIntents clears deterministic non-execution rejection on r
     assert.equal((await intents.retryMangaRecovery(opId))?.fact, 'rejected');
     assert.equal(JSON.parse(readFileSync(intentPath, 'utf8')).length, 0);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    await cli?.close();
+    resetFsControl();
+    rmSync(root, { recursive: true, force: true });
   }
 });
