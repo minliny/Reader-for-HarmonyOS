@@ -278,3 +278,68 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
     delete (globalThis as Record<string, unknown>).__arkWebPolicyState;
   }
 });
+
+test('R28 & M39: interactive POST form submits bypass GET redirect replay, while retired surfaces abort before setHostIP', async () => {
+  state.setHostIpCalls.length = 0;
+  state.loadUrlCalls.length = 0;
+  delete (state as { dnsFailures?: Set<string> }).dnsFailures;
+  const executor = new ArkWebExecutor();
+  let activeSurface: { id: number; requestId: number; controller: unknown } | undefined;
+  const surfaceListener = (surface?: { id: number; requestId: number; controller: unknown }) => {
+    if (surface !== undefined) {
+      activeSurface = surface;
+      executor.attachController(surface as never);
+    } else if (activeSurface !== undefined) {
+      executor.detachController(activeSurface as never);
+      activeSurface = undefined;
+    }
+  };
+  executor.attachSurfaceHost(surfaceListener as never);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const loginPromise = executor.openInteractive(
+      'https://login.partner.example/form',
+      'profile-post',
+      'Login',
+      () => true,
+      undefined,
+      601,
+    );
+    while (state.loadUrlCalls.length === 0) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const surface = activeSurface!;
+    assert.ok(surface !== undefined);
+
+    // R28: Cross-origin main-frame POST must NOT be blocked or replayed via GET, while private POST targets remain denied.
+    const loadUrlBeforePost = state.loadUrlCalls.length;
+    assert.equal(executor.blockNetworkUrl('https://submit.partner.example/auth', surface as never, true, 'POST'), false);
+    assert.equal(state.loadUrlCalls.length, loadUrlBeforePost);
+    assert.equal(executor.blockNetworkUrl('http://127.0.0.1/submit', surface as never, true, 'POST'), true);
+
+    // M39: Async DNS lookup for a main-frame GET redirect whose surface detaches mid-flight must NOT call setHostIP.
+    let releaseLookup!: () => void;
+    const lookupHold = new Promise<void>((resolve) => { releaseLookup = resolve; });
+    (state.dnsTargets as Map<string, unknown>).set('slow.partner.example', {
+      then(onFulfilled: (v: DnsRecord) => void) {
+        return lookupHold.then(() => ({ route: 'direct' as const, host: 'slow.partner.example', port: 443, addresses: ['93.184.216.99'] })).then(onFulfilled);
+      },
+    });
+    const setHostIpBefore = state.setHostIpCalls.length;
+    assert.equal(executor.blockNetworkUrl('https://slow.partner.example/oauth', surface as never, true, 'GET'), true);
+    executor.detachController(surface as never);
+    releaseLookup();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(state.setHostIpCalls.some((c, idx) => idx >= setHostIpBefore && c.host === 'slow.partner.example'), false);
+
+    timer = setTimeout(() => {
+      try { executor.closeInteractive(surface as never); } catch (_) { /* already detached */ }
+    }, 5);
+    await loginPromise.catch(() => {});
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    state.dnsTargets.delete('slow.partner.example');
+    executor.detachSurfaceHost(surfaceListener as never);
+  }
+});

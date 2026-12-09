@@ -514,7 +514,7 @@ test('R17 (real Core): legacy unscoped bookmark intent survives load(), reconcil
 
 test('M26 & M27: ReaderDirectoryHost and ReadingOfflineHost settle queued load() and unregister scope on close', async () => {
   const runtimeOwner = {
-    getUIAbilityContext: () => ({ filesDir: '/tmp/unused-m26' }),
+    getUIAbilityContext: () => ({ filesDir: path.join(os.tmpdir(), 'unused-m26') }),
     request: async () => ({ data: {} }),
   };
   const dirHost = ReaderDirectoryHost.forRuntime(runtimeOwner as never, () => true)!;

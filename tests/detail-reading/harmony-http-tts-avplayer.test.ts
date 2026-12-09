@@ -96,3 +96,45 @@ test('HarmonyHttpTtsHost waits for AVPlayer initialized state before setting aud
     delete (globalThis as Record<string, unknown>).__strictAvPlayers;
   }
 });
+
+test('R27: single-slot AVPlayer waits keep playback error and state listeners active during playback', async () => {
+  events.length = 0;
+  resetStrictHarmonyAvPlayers();
+  const createdPlayers: Array<{ _emit: (event: string, ...args: unknown[]) => void }> = [];
+  (globalThis as Record<string, unknown>).__strictAvPlayers = createdPlayers;
+
+  const runtime = {
+    async request(method: string) {
+      if (method === 'http-tts.build-request') {
+        return { data: { method: 'GET', url: 'https://tts.example/speak', headers: {} } };
+      }
+      if (method === 'http-tts.get') {
+        return { data: { tts: { id: 1, name: 'Test TTS', url: 'https://tts.example/speak' } } };
+      }
+      return { data: {} };
+    },
+  };
+
+  const host = new HarmonyHttpTtsHost(runtime as never);
+  assert.equal(await host.selectEngine('http-tts:1'), true);
+  host.setEventListener((event: { type: string; message?: string }) => {
+    events.push(event);
+  }, 'test');
+
+  try {
+    await host.speak({ requestId: 'req-r27', text: '测试播放错误', rate: 1.0 });
+    assert.equal(createdPlayers.length, 1);
+    assert.ok(events.some((e) => e.type === 'start'));
+
+    createdPlayers[0]._emit('error', new Error('MID_STREAM_AUDIO_FAILURE'));
+    assert.ok(
+      events.some((e) => e.type === 'error' && e.message === 'MID_STREAM_AUDIO_FAILURE'),
+      'playback error listener must stay alive after initialized/prepared waits under single-slot AVPlayer.on',
+    );
+  } finally {
+    host.clearEventListener('test');
+    await host.close();
+    resetStrictHarmonyAvPlayers();
+    delete (globalThis as Record<string, unknown>).__strictAvPlayers;
+  }
+});

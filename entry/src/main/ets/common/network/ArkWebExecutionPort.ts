@@ -36,7 +36,7 @@ export interface ArkWebExecutionHostPort {
   attachController(surface: ArkWebSurface): void;
   detachController(surface: ArkWebSurface): void;
   isSurfaceCurrent(surface: ArkWebSurface): boolean;
-  blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean): boolean;
+  blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean, method?: string): boolean;
   observeDiagnosticPageBegin(url: string, surface: ArkWebSurface): void;
   onSameDocumentNavigation(url: string, surface: ArkWebSurface): void;
   onResourceLoad(url: string, surface: ArkWebSurface): void;

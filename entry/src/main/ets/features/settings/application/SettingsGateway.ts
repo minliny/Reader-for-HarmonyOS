@@ -129,9 +129,11 @@ export class SettingsRestoreDefaultsCursor {
     return this.readCursorFile();
   }
 
-  async begin(): Promise<RestoreDefaultsCursorState> {
-    const existing = await this.readCursorFile();
-    if (existing !== undefined) return existing;
+  async begin(fresh: boolean = false): Promise<RestoreDefaultsCursorState> {
+    if (!fresh) {
+      const existing = await this.readCursorFile();
+      if (existing !== undefined) return existing;
+    }
     const initial: RestoreDefaultsCursorState = { version: 1, completedSteps: [] };
     await this.write(initial);
     return initial;
@@ -158,8 +160,9 @@ export class SettingsRestoreDefaultsCursor {
     steps: RestoreDefaultsSteps,
     current: () => boolean,
     beforeClear?: () => Promise<void> | void,
+    fresh: boolean = false,
   ): Promise<RestoreDefaultsRunOutcome> {
-    let state = await this.begin();
+    let state = await this.begin(fresh);
     for (const step of RESTORE_DEFAULTS_STEPS) {
       if (state.completedSteps.includes(step)) continue;
       if (!current()) return { completed: state.completedSteps, failedStep: step, error: new Error('设置宿主已切换') };

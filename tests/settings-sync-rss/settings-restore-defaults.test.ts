@@ -584,3 +584,42 @@ test('R07: createSingleFlightRecoveryGate allows clean single-flight retries aft
     ReaderThemeHost.detach();
   }
 });
+
+test('M31: SettingsRestoreDefaultsCursor.runSteps preserves prior progress when fresh=false and restarts from scratch when fresh=true', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-m31-cursor-'));
+  try {
+    const cursor = new SettingsRestoreDefaultsCursor({ filesDir: dir });
+    const executed: string[] = [];
+    const buildSteps = (failOn?: string) => {
+      const steps: Record<string, () => Promise<void>> = {};
+      for (const step of RESTORE_DEFAULTS_STEPS) {
+        steps[step] = async () => {
+          executed.push(step);
+          if (step === failOn) throw new Error(`INJECTED_FAIL_${step}`);
+        };
+      }
+      return steps as never;
+    };
+
+    const failStep = RESTORE_DEFAULTS_STEPS[2];
+    const interrupted = await cursor.runSteps(buildSteps(failStep), () => true, undefined, false);
+    assert.equal(interrupted.failedStep, failStep);
+    const completedBeforeResume = executed.slice();
+
+    // Resuming (fresh=false) must NOT re-run previously completed steps.
+    executed.length = 0;
+    const resumed = await cursor.runSteps(buildSteps(), () => true, undefined, false);
+    assert.equal(resumed.error, undefined);
+    assert.deepEqual(executed, RESTORE_DEFAULTS_STEPS.slice(completedBeforeResume.length - 1));
+
+    // Seed another partial cursor, then invoke explicit fresh=true runSteps -> re-runs EVERY step from step 0.
+    const partial = await cursor.runSteps(buildSteps(failStep), () => true, undefined, false);
+    assert.equal(partial.failedStep, failStep);
+    executed.length = 0;
+    const explicitFresh = await cursor.runSteps(buildSteps(), () => true, undefined, true);
+    assert.equal(explicitFresh.error, undefined);
+    assert.deepEqual(executed, [...RESTORE_DEFAULTS_STEPS]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

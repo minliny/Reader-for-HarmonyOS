@@ -39,15 +39,16 @@ export const STRICT_HARMONY_AVPLAYER_STUB = `
       this._audioRendererInfo = value;
     }
     on(event, cb) {
-      if (!this._listeners.has(event)) this._listeners.set(event, new Set());
-      this._listeners.get(event).add(cb);
+      this._listeners.set(event, cb);
     }
     off(event, cb) {
-      if (cb === undefined) this._listeners.delete(event);
-      else this._listeners.get(event)?.delete(cb);
+      if (cb === undefined || this._listeners.get(event) === cb) {
+        this._listeners.delete(event);
+      }
     }
     _emit(event, ...args) {
-      for (const cb of Array.from(this._listeners.get(event) ?? [])) {
+      const cb = this._listeners.get(event);
+      if (cb !== undefined) {
         cb(...args);
       }
     }

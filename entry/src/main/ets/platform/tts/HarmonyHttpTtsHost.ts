@@ -183,6 +183,8 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
         this.player === player &&
         this.currentRequestId === request.requestId;
 
+      let pendingStateWait:
+        { targetState: media.AVPlayerState; settle: (err?: Error) => void } | undefined = undefined;
       const waitForPlayerState = (targetState: media.AVPlayerState): Promise<void> => {
         if (player.state === targetState) {
           return Promise.resolve();
@@ -192,34 +194,32 @@ export class HarmonyHttpTtsHost implements ReaderTtsHost {
           const finish = (err?: Error): void => {
             if (settled) return;
             settled = true;
-            player.off('stateChange', onState);
-            player.off('error', onError);
+            if (pendingStateWait?.settle === finish) pendingStateWait = undefined;
             if (err !== undefined) reject(err);
             else resolve();
           };
-          const onState = (state: media.AVPlayerState): void => {
-            if (!isActive()) {
-              finish(new Error('Reader HttpTTS playback cancelled before reaching ' + targetState));
-              return;
-            }
-            if (state === targetState) {
-              finish();
-            } else if (state === 'error' || state === 'released' || state === 'stopped') {
-              finish(new Error(`Reader HttpTTS AVPlayer entered ${state} while awaiting ${targetState}`));
-            }
-          };
-          const onError = (error: Error): void => {
-            finish(error);
-          };
-          player.on('stateChange', onState);
-          player.on('error', onError);
+          pendingStateWait = { targetState, settle: finish };
         });
       };
 
       player.on('stateChange', (state: media.AVPlayerState): void => {
+        const waiter = pendingStateWait;
+        if (waiter !== undefined) {
+          if (!isActive()) {
+            waiter.settle(new Error('Reader HttpTTS playback cancelled before reaching ' + waiter.targetState));
+          } else if (state === waiter.targetState) {
+            waiter.settle();
+          } else if (state === 'error' || state === 'released' || state === 'stopped') {
+            waiter.settle(new Error(`Reader HttpTTS AVPlayer entered ${state} while awaiting ${waiter.targetState}`));
+          }
+        }
         this.handlePlayerState(player, request.requestId, state);
       });
       player.on('error', (error: Error): void => {
+        if (pendingStateWait !== undefined) {
+          pendingStateWait.settle(error);
+          return;
+        }
         if (!isActive()) return;
         this.emit({ type: 'error', requestId: request.requestId, message: error.message });
       });

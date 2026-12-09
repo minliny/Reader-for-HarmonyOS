@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -778,6 +778,213 @@ test('H-4122-1, H-4122-2 & H-4163-14: cookie cleanup separation, library activat
     assert.deepEqual(cleanedCalls, [{ method: 'source.delete', params: { sourceIds: ['src-del'] } }]);
     assert.equal(readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8'), '');
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('R22, R23, R25 & R26: split journey steps, durability fail-closed blocking, unscoped cookie cleanup preservation, and cleanup recovery cache invalidation', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-batchd-rules-'));
+  try {
+    // R25: Legacy unscoped cookie cleanup proof survives when activation identity exists.
+    await writeFile(join(dir, 'reader-source-cookie-cleanup-v1.json'), JSON.stringify({
+      operationId: '12345678-1234-4234-8123-000000000301/1',
+      sequence: 1,
+      method: 'source.delete',
+      sourceIds: ['src-legacy'],
+    }));
+    const legacyPort = {
+      getUIAbilityContext: () => ({ filesDir: dir }),
+      supportsCoreCapability: () => true,
+      readLibraryBackupIdentity: async () => ({ libraryId: 'lib-1', writerInstanceId: 'writer-1' }),
+      async request(): Promise<ReaderCoreResultEvent> {
+        return {
+          type: 'result', protocolVersion: 1, requestId: 1,
+          data: { head: null, receipt: null },
+        } as unknown as ReaderCoreResultEvent;
+      },
+    } as unknown as ReaderRuntimeRequestPort;
+    registerRuntimeRequestPort(() => legacyPort, (c) => c === legacyPort);
+    const legacyOwner = RulesMutationOwner.forRuntime(legacyPort as unknown as ReadingGatewayRuntime);
+    assert.equal(await legacyOwner.hasPendingCookieCleanup(), true);
+    assert.ok(readFileSync(join(dir, 'reader-source-cookie-cleanup-v1.json'), 'utf8').includes('src-legacy'));
+    await rm(join(dir, 'reader-source-cookie-cleanup-v1.json'), { force: true });
+
+    // R26 + R23: Multi-step journey splits steps to steps file (written once), updates summary only, fails closed if advance write fails, and quarantines both on activation switch.
+    const stepFileWrites: string[] = [];
+    const summaryWrites: string[] = [];
+    let failStep1AdvanceWrite = false;
+    let failCleanupWrite = false;
+    let currentIdentity = { libraryId: 'lib-a', writerInstanceId: 'w-a' };
+    const committed = new Map<string, JsonObject>();
+    const appliedBatches: number[] = [];
+    let head: JsonObject | null = null;
+
+    (globalThis as Record<string, unknown>).__rulesFsHooks = {
+      beforeAtomicWrite(target: string, payload: unknown) {
+        if (target.endsWith('reader-rules-journey-steps-v1.json') && typeof payload === 'string' && payload.length > 0) {
+          stepFileWrites.push(payload);
+        }
+        if (target.endsWith('reader-rules-journey-v1.json') && typeof payload === 'string' && payload.length > 0) {
+          summaryWrites.push(payload);
+          if (failStep1AdvanceWrite && summaryWrites.length >= 2) {
+            throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+          }
+        }
+        if (failCleanupWrite && target.endsWith('reader-rules-journey-v1.json') && (payload === undefined || payload === '')) {
+          throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' });
+        }
+      },
+    };
+
+    const makeSubOwner = () => {
+      const port = {
+        getUIAbilityContext: () => ({ filesDir: dir }),
+        supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
+        readLibraryBackupIdentity: async () => currentIdentity,
+        async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+          if (method === 'rules.mutation.query') {
+            const opId = params['operationId'] as string | undefined;
+            return { type: 'result', protocolVersion: 1, requestId: 1, data: { head, receipt: opId ? (committed.get(opId) ?? null) : null } } as unknown as ReaderCoreResultEvent;
+          }
+          if (method === 'rules.mutation.apply') {
+            reqOpts?.onDispatch?.();
+            const mutation = params['mutation'] as JsonObject;
+            const opId = params['operationId'] as string;
+            const reqSeq = params['sequence'] as number;
+            const batch = ((mutation['params'] as JsonObject)?.['batch'] as number | undefined) ?? -1;
+            appliedBatches.push(batch);
+            head = { operationId: opId, sequence: reqSeq, payloadFingerprint: 'a'.repeat(64) };
+            const receiptData = { ackFingerprint: 'b'.repeat(64), binding: head, method: mutation['method'], outcome: 'applied', data: { count: 1 } };
+            committed.set(opId, receiptData);
+            return { type: 'result', protocolVersion: 1, requestId: 2, data: receiptData } as unknown as ReaderCoreResultEvent;
+          }
+          throw new Error(`unexpected ${method}`);
+        },
+      } as unknown as ReaderRuntimeRequestPort;
+      registerRuntimeRequestPort(() => port, (c) => c === port);
+      return RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime);
+    };
+
+    // R23: fail advance write after step 0 confirms -> blocks without applying step 1.
+    failStep1AdvanceWrite = true;
+    const owner1 = makeSubOwner();
+    await assert.rejects(
+      owner1.runSubscription(3, [
+        { method: 'source.import', params: { batch: 10 } },
+        { method: 'source.import', params: { batch: 20 } },
+      ], [], () => true, () => {}),
+      /atomic snapshot stream write failed|ENOSPC/,
+    );
+    assert.deepEqual(appliedBatches, [10]);
+    assert.equal(owner1.snapshot().blocked, true);
+    assert.equal(owner1.snapshot().canRetryOriginal, true);
+
+    // Clear disk files cleanly and verify R26 normal split + O(1) summary updates + cold recovery.
+    failStep1AdvanceWrite = false;
+    stepFileWrites.length = 0;
+    summaryWrites.length = 0;
+    appliedBatches.length = 0;
+    committed.clear();
+    head = null;
+    await rm(join(dir, 'reader-rules-journey-v1.json'), { force: true });
+    await rm(join(dir, 'reader-rules-journey-steps-v1.json'), { force: true });
+
+    let dropStep1Reply = true;
+    const owner2Port = {
+      getUIAbilityContext: () => ({ filesDir: dir }),
+      supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
+      readLibraryBackupIdentity: async () => currentIdentity,
+      async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+        if (method === 'rules.mutation.query') {
+          const opId = params['operationId'] as string | undefined;
+          return { type: 'result', protocolVersion: 1, requestId: 1, data: { head, receipt: opId ? (committed.get(opId) ?? null) : null } } as unknown as ReaderCoreResultEvent;
+        }
+        if (method === 'rules.mutation.apply') {
+          reqOpts?.onDispatch?.();
+          const mutation = params['mutation'] as JsonObject;
+          const opId = params['operationId'] as string;
+          const reqSeq = params['sequence'] as number;
+          const batch = ((mutation['params'] as JsonObject)?.['batch'] as number | undefined) ?? -1;
+          appliedBatches.push(batch);
+          head = { operationId: opId, sequence: reqSeq, payloadFingerprint: 'a'.repeat(64) };
+          const receiptData = { ackFingerprint: 'b'.repeat(64), binding: head, method: mutation['method'], outcome: 'applied', data: { count: 1 } };
+          committed.set(opId, receiptData);
+          if (batch === 20 && dropStep1Reply) {
+            dropStep1Reply = false;
+            throw new Error('INTERRUPTED_ON_STEP_1');
+          }
+          return { type: 'result', protocolVersion: 1, requestId: 2, data: receiptData } as unknown as ReaderCoreResultEvent;
+        }
+        throw new Error(`unexpected ${method}`);
+      },
+    } as unknown as ReaderRuntimeRequestPort;
+    registerRuntimeRequestPort(() => owner2Port, (c) => c === owner2Port);
+    const owner2 = RulesMutationOwner.forRuntime(owner2Port as unknown as ReadingGatewayRuntime);
+    await assert.rejects(
+      owner2.runSubscription(0, [
+        { method: 'source.import', params: { batch: 10 } },
+        { method: 'source.import', params: { batch: 20 } },
+        { method: 'rule-sub.put', params: { batch: 30 } },
+      ], [], () => true, () => {}),
+      /INTERRUPTED_ON_STEP_1/,
+    );
+    assert.equal(stepFileWrites.length, 1, 'steps file must only be written once for the entire multi-step journey');
+    assert.ok(summaryWrites.length >= 2, 'summary file updates cursor across steps');
+    const latestSummary = JSON.parse(summaryWrites.at(-1)!) as Record<string, unknown>;
+    assert.ok(typeof latestSummary['journeyId'] === 'string' && latestSummary['journeyId'].length > 0);
+    assert.equal((latestSummary['journey'] as Record<string, unknown>)['steps'], undefined, 'summary must omit inline steps');
+    assert.equal((latestSummary['journey'] as Record<string, unknown>)['total'], 3);
+
+    // Cold recovery reassembles steps from reader-rules-journey-steps-v1.json and completes remaining step(s) without repeating step 0.
+    const coldOwner = makeSubOwner();
+    assert.equal(await coldOwner.hasPendingPersistedRecovery(), true);
+    const resumed = await coldOwner.recoverOriginal(() => true, () => {}, true, undefined);
+    assert.equal(resumed.blocked, false);
+    assert.equal(appliedBatches.filter((b) => b === 10).length, 1, 'step 0 must not replay after cold restart');
+    assert.ok(appliedBatches.includes(30), 'final rule-sub.put step must complete after step recovery');
+    assert.equal(readFileSync(join(dir, 'reader-rules-journey-v1.json'), 'utf8'), '');
+    assert.equal(readFileSync(join(dir, 'reader-rules-journey-steps-v1.json'), 'utf8'), '');
+
+    // R26 mismatch quarantines BOTH summary and steps files.
+    await writeFile(join(dir, 'reader-rules-journey-v1.json'), JSON.stringify({
+      version: 1, operationId: 'op-split/1', sequence: 1, libraryId: 'lib-a', writerInstanceId: 'w-a',
+      journeyId: 'jid-1', delta: { method: 'source.import', params: {} },
+      journey: { kind: 3, total: 1, cursor: 0, confirmed: 0, failed: 0, metadataConfirmed: false },
+    }));
+    await writeFile(join(dir, 'reader-rules-journey-steps-v1.json'), JSON.stringify({
+      version: 1, journeyId: 'jid-1', steps: [{ method: 'source.import', params: {} }], libraryId: 'lib-a', writerInstanceId: 'w-a',
+    }));
+    currentIdentity = { libraryId: 'lib-b', writerInstanceId: 'w-b' };
+    const switchOwner = makeSubOwner();
+    assert.equal(await switchOwner.hasPendingPersistedRecovery(), false);
+    assert.equal(existsSync(join(dir, 'reader-rules-journey-v1.json')), false);
+    assert.equal(existsSync(join(dir, 'reader-rules-journey-steps-v1.json')), false);
+
+    // R22: undispatched run() cleanup failure retains persistedJourneyActive and clears persistedRecoveryLoad cache.
+    currentIdentity = { libraryId: 'lib-a', writerInstanceId: 'w-a' };
+    failCleanupWrite = true;
+    const r22Port = {
+      getUIAbilityContext: () => ({ filesDir: dir }),
+      supportsCoreCapability: () => true,
+      readLibraryBackupIdentity: async () => currentIdentity,
+      async request(method: string): Promise<ReaderCoreResultEvent> {
+        if (method === 'rules.mutation.query') {
+          return { type: 'result', protocolVersion: 1, requestId: 1, data: { head: null, receipt: null } } as unknown as ReaderCoreResultEvent;
+        }
+        throw new Error('UNDISPATCHED_APPLY_FAIL');
+      },
+    } as unknown as ReaderRuntimeRequestPort;
+    registerRuntimeRequestPort(() => r22Port, (c) => c === r22Port);
+    const r22Owner = RulesMutationOwner.forRuntime(r22Port as unknown as ReadingGatewayRuntime);
+    assert.equal(await r22Owner.hasPendingPersistedRecovery(), false);
+    await assert.rejects(
+      r22Owner.run('rule-sub', () => true, async (req) => req('source.import', {}), undefined, undefined, undefined, true),
+      /UNDISPATCHED_APPLY_FAIL/,
+    );
+    assert.equal(await r22Owner.hasPendingPersistedRecovery(), true,
+      'persistedRecoveryLoad must invalidate so failed cleanup leaves retained disk proof observable');
+  } finally {
+    delete (globalThis as Record<string, unknown>).__rulesFsHooks;
     await rm(dir, { recursive: true, force: true });
   }
 });

@@ -27,6 +27,7 @@ export const READER_LIBRARY_SCOPED_INTENT_PATHS: ReadonlyArray<string> = [
   'reader-bookshelf-management-intent-v1.json',
   'reader-bookshelf-local-import-intent-v1.json',
   'reader-rules-journey-v1.json',
+  'reader-rules-journey-steps-v1.json',
   'reader-source-cookie-cleanup-v1.json',
   'reader-offline/storage-cleanup-journal-v1.json',
   'reader-progress-pending-v1.json',

@@ -47,7 +47,27 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '@kit.ArkTS': STRICT_ARKTS_UTIL_STUB,
-    '@ohos.security.asset': 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(t, p) { return p in t ? t[p] : enums[p]; } });',
+    '@ohos.security.asset': `
+      const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) });
+      const records = new Map();
+      const aliasOf = (map) => Buffer.from(map.get('ALIAS')).toString('utf8');
+      export default new Proxy({
+        async query(map) {
+          const val = records.get(aliasOf(map));
+          if (!val) return [];
+          return [new Map([['SECRET', val]])];
+        },
+        async add(map) {
+          const ctrl = globalThis.__wave8AssetControl;
+          if (ctrl?.failWrite) throw Object.assign(new Error('ASSET_WRITE_FAILED'), { code: 24000001 });
+          records.set(aliasOf(map), new Uint8Array(map.get('SECRET')));
+        },
+        async update() {},
+        async remove(map) {
+          records.delete(aliasOf(map));
+        },
+      }, { get(t, p) { return p in t ? t[p] : enums[p]; } });
+    `,
     '@ohos.url': STRICT_OHOS_URL_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
     '@ohos.net.http': STRICT_OHOS_HTTP_STUB,
@@ -147,6 +167,41 @@ test('H-4163-17: BookshelfManagementOrchestrator preserves partial-failure recei
   assert.equal(result.receipt?.receipt.confirmation, 'undispatched');
   assert.match(result.statusMessage, /DETERMINISTIC_FIRST_ITEM_FAILURE/);
   assert.equal(result.batchGroupResults.length, 2);
+});
+
+test('Arch-2: CookieSessionStore retries uncommitted AssetStore removals on subsequent session-only operations so removed cookies never resurrect on reload', async () => {
+  const control = { failWrite: false };
+  (globalThis as Record<string, unknown>).__wave8AssetControl = control;
+  try {
+    const store1 = new CookieSessionStore();
+    const futureExpiry = new Date(Date.now() + 3600_000).toISOString();
+    await store1.reconcileArkWebCookies('arch2-session', [], [
+      { name: 'persisted_tok', value: 'v1', domain: 'arch2.example', path: '/', expiresAt: futureExpiry, secure: true, httpOnly: false, hostOnly: true },
+    ], undefined, ['arch2.example']);
+    assert.match(await store1.cookieHeader('arch2-session', 'https://arch2.example/'), /persisted_tok=v1/);
+
+    // Fail AssetStore write when removing the persistent cookie.
+    control.failWrite = true;
+    await assert.rejects(() => store1.setCapability({
+      sessionId: 'arch2-session',
+      url: 'https://arch2.example/',
+      cookie: { name: 'persisted_tok', value: '', domain: 'arch2.example', path: '/', expiresAt: '1970-01-01T00:00:00.000Z' },
+    }), /ASSET_WRITE_FAILED|AssetStore/);
+
+    // Restore AssetStore, then perform an operation with zero new persistent changes (session-only cookie).
+    // committedMutationVersion < persistentMutationVersion must still flush the pending deletion.
+    control.failWrite = false;
+    await store1.reconcileArkWebCookies('arch2-session', [], [
+      { name: 'ephemeral_only', value: 's1', domain: 'arch2.example', path: '/', secure: true, httpOnly: false, hostOnly: true },
+    ], undefined, ['arch2.example']);
+
+    // Reload a fresh CookieSessionStore backed by the same AssetStore -> removed cookie must stay gone.
+    const reloaded = new CookieSessionStore();
+    const headerAfterReload = await reloaded.cookieHeader('arch2-session', 'https://arch2.example/');
+    assert.doesNotMatch(headerAfterReload, /persisted_tok=v1/);
+  } finally {
+    delete (globalThis as Record<string, unknown>).__wave8AssetControl;
+  }
 });
 
 test('H-4122-5: MangaSwitchOperations throws MangaSwitchRecoveryError when quarantining a mismatched intent fails', async (t) => {

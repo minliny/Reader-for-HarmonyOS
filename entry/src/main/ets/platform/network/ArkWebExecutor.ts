@@ -278,7 +278,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
    * Navigation and resources are same-host only, so a page cannot introduce
    * an unpinned DNS name or redirect into a different network target.
    */
-  blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean): boolean {
+  blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean, method?: string): boolean {
     if (!this.isSurfaceCurrent(surface)) return true;
     const job = this.active;
     const host = httpUrlHostname(value);
@@ -290,6 +290,13 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
         return false;
       }
       if (mainFrame) {
+        const normalizedMethod = method?.trim().toUpperCase();
+        if (normalizedMethod !== undefined && normalizedMethod.length > 0 &&
+          normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
+          // Form POST/PUT/DELETE submissions cannot be replayed via loadUrl(GET).
+          job.observedHosts.add(host);
+          return false;
+        }
         void this.admitInteractiveRedirect(job, surface, value);
         return true;
       }
@@ -309,7 +316,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     if (job.pendingRedirectUrls.has(targetUrl)) return;
     job.pendingRedirectUrls.add(targetUrl);
     try {
-      await this.pinDocumentTarget(job, targetUrl, true);
+      await this.pinDocumentTarget(job, targetUrl, true, surface);
       if (!this.isSurfaceCurrent(surface) || this.active !== job || job.cancelled) return;
       surface.controller.loadUrl(targetUrl, job.headers);
     } catch (error) {
@@ -324,13 +331,22 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     }
   }
 
-  private async pinDocumentTarget(job: ArkWebJob, value: string, observeHost: boolean = true): Promise<void> {
+  private async pinDocumentTarget(
+    job: ArkWebJob,
+    value: string,
+    observeHost: boolean = true,
+    surface?: ArkWebSurface,
+  ): Promise<void> {
     this.requireHttpUrl(value);
     const host = httpUrlHostname(value)!;
     // IP literals still select the system route. Otherwise a public literal
     // could accidentally bypass PAC/exclusion handling in the Web transport.
     const target = await this.waitForOperation(job, prepareNetworkTarget(value));
     this.assertCurrent(job);
+    if (this.active !== job || (surface !== undefined && !this.isSurfaceCurrent(surface))) {
+      throw this.hostFailure('CANCELLED', 'webview.evaluateJavaScript cancelled', false,
+        { phase: 'runtime', requestId: job.requestId });
+    }
     if (target.route !== 'systemProxy' && !host.includes(':') && !/^[0-9.]+$/.test(host)) {
       const ttlSeconds = Math.max(1, Math.ceil((job.deadlineAt - Date.now()) / 1000));
       // A synchronous SDK validation failure rejects registration.
@@ -852,12 +868,12 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       this.emitDiagnostic('start', job);
       webview.WebCookieManager.clearAllCookiesSync(true);
       const seedUrl = this.documentUrl(job.document);
-      if (seedUrl !== undefined) await this.pinDocumentTarget(job, seedUrl);
+      if (seedUrl !== undefined) await this.pinDocumentTarget(job, seedUrl, true, surface);
       if (job.interactive && job.subresourceUrls !== undefined) {
         for (const subresourceUrl of job.subresourceUrls) {
           const subHost = httpUrlHostname(subresourceUrl);
           if (subHost !== undefined && !job.pinnedHosts.has(subHost)) {
-            await this.pinDocumentTarget(job, subresourceUrl, false);
+            await this.pinDocumentTarget(job, subresourceUrl, false, surface);
           }
         }
       }

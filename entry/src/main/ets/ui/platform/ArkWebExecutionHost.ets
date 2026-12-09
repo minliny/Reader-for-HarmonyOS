@@ -384,7 +384,9 @@ export struct ArkWebExecutionHost {
   private blockArkWebRequest(request: WebResourceRequest, surface: ArkWebSurface): boolean {
     let mainFrame = true;
     try { mainFrame = request.isMainFrame(); } catch (_) { /* Unknown frame keeps the conservative denial. */ }
-    return requireArkWebExecutionHost().blockNetworkUrl(request.getRequestUrl(), surface, mainFrame);
+    let method: string | undefined = undefined;
+    try { method = request.getRequestMethod(); } catch (_) { /* Unknown method keeps conservative redirect pinning. */ }
+    return requireArkWebExecutionHost().blockNetworkUrl(request.getRequestUrl(), surface, mainFrame, method);
   }
 
   build() {
