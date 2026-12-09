@@ -6,7 +6,7 @@ import { registerReaderFonts } from '../foundation/ReaderFonts';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { READER_LAYOUT_SURFACE_HINT, ReaderLayoutOverlayRoot }
   from '../foundation/ReaderLayoutInvariantSignals';
-import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantNativeAudit';
+import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantTypes';
 import type { LayoutInvariantRect } from '../layout/LayoutInvariantEvaluator';
 import { ReaderInsetsVp, ReaderRectVp, readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../foundation/ReaderWindowMetrics';
 import { readerOverlayChoiceRowHeight, readerOverlayListHeight, readerOverlayViewport }

@@ -13,7 +13,7 @@ import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT, ReaderLayoutOverlayRoot,
   newReaderLayoutModalId } from '../foundation/ReaderLayoutInvariantSignals';
 import { readerBeginTransition, readerTransitionsEnabled } from '../foundation/ReaderTransitionSignals';
-import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantNativeAudit';
+import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantTypes';
 import type { ReaderTransitionAxis } from '../layout/TransitionInvariantEvaluator';
 import { defaultNavigationPreferences, isReaderFrostedInnerSurfaceActive, readerCustomSurfacePaint,
   READER_NO_SHADOW } from './ReaderSurfaceMaterial';

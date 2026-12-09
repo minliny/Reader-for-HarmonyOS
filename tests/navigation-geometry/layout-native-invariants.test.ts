@@ -4,11 +4,11 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { layoutReceiptProblem } from '../../scripts/lib/vm-journey-evidence.mjs';
-import { evaluateLayoutInvariants, type LayoutInvariantRect } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
-import { measureMountedTextEvidence, measuredTextReflowClips, READER_LAYOUT_IMPORT_LABEL_TEXT_ID,
+import type { LayoutInvariantNode, LayoutInvariantRect } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
+import { evaluateLayoutAndNativeInvariants, measureMountedTextEvidence, measuredTextReflowClips, READER_LAYOUT_IMPORT_LABEL_TEXT_ID,
   type LayoutInvariantNativeNode, type LayoutInvariantNativeSample,
   type LayoutInvariantSurfaceAudit }
-  from '../../entry/src/main/ets/ui/layout/LayoutInvariantNativeAudit.ts';
+  from '../../entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts';
 import { inspectReaderNativeMaterialPaint } from '../../entry/src/main/ets/ui/layout/ReaderNativeMaterialPaint.ts';
 import { ReaderNativeTextSliceAudit } from '../../entry/src/main/ets/ui/layout/ReaderNativeTextSliceAudit.ts';
 
@@ -33,7 +33,7 @@ function gate(overrides: Partial<LayoutInvariantNativeSample> = {}) {
     complete: true, dockBounds: [rect(0, 518, 320, 54)], expectDock: true, surfaces: [panel()],
     density: [{ id: 'search-lane', specId: 'library-search-lane', bounds: rect(0, 80, 320, 48), contentBounds: rect(20, 84, 280, 40) }],
     features: [{ id: 'transport', state: 'pass' as const, detail: 'toggle and peers visible' }], ...overrides };
-  return evaluateLayoutInvariants({ safeTopVp: 30, fontScale: 1, nodes: [], scanComplete: native.complete,
+  return evaluateLayoutAndNativeInvariants({ safeTopVp: 30, fontScale: 1, nodes: [], scanComplete: native.complete,
     requiresHeader: false, requiresControl: false, requiresFirstContent: false, modalOpen: true, recoveryPending: false,
     checkRecovery: false, native });
 }
@@ -331,7 +331,7 @@ test('R12 catches historical control-island, chip, inset and stretched-cover siz
 
   // Phone outer inset check does not reject centered max-width frames on wide tablet canvases (>= 600vp),
   // and fontScale 1.6 permits scaled chip growth without false failures.
-  const tabletLargeFont = evaluateLayoutInvariants({
+  const tabletLargeFont = evaluateLayoutAndNativeInvariants({
     safeTopVp: 30, fontScale: 1.6, nodes: [], scanComplete: true,
     requiresHeader: false, requiresControl: false, requiresFirstContent: false,
     modalOpen: false, recoveryPending: false, checkRecovery: false,
@@ -540,4 +540,76 @@ test('scrollClip ignores outer scroll viewport clip while still enforcing nested
   assert.equal(failNestedClip.violations.length, 1);
   assert.equal(failNestedClip.violations[0].rule, 'R13');
   assert.equal(failNestedClip.violations[0].nodeId, 'card-monogram-bad');
+});
+
+test('evaluateLayoutAndNativeInvariants handles native: undefined and combines R1-R7 with R8-R14', () => {
+  const header: LayoutInvariantNode = {
+    tag: { role: 'floating-header', id: 'header', expectedHeightVp: 52, expectedTopGapVp: 8, scope: 'shelf' },
+    bounds: rect(12, 38, 296, 52), opacity: 1,
+  };
+  const title: LayoutInvariantNode = {
+    tag: { role: 'header-content', id: 'title' }, headerId: 'header',
+    bounds: rect(64, 50, 180, 28), opacity: 1,
+  };
+  const body: LayoutInvariantNode = {
+    tag: { role: 'scroll-content', id: 'first', scope: 'shelf', expectedContentGapVp: 8 },
+    bounds: rect(16, 98, 288, 36), opacity: 1,
+  };
+  const action1: LayoutInvariantNode = {
+    tag: { role: 'key-control', id: 'more' },
+    bounds: rect(260, 42, 44, 44), opacity: 1, enabled: true,
+  };
+  const action2: LayoutInvariantNode = {
+    tag: { role: 'key-control', id: 'filter' },
+    bounds: rect(208, 42, 44, 44), opacity: 1, enabled: true,
+  };
+  const baseSample = {
+    safeTopVp: 30, fontScale: 1,
+    nodes: [header, title, body, action1, action2],
+    scanComplete: true, requiresHeader: true, requiresControl: true, requiresFirstContent: true,
+    modalOpen: false, recoveryPending: false, checkRecovery: true, mainInputEnabled: true,
+  };
+
+  const withoutNative = evaluateLayoutAndNativeInvariants(baseSample);
+  assert.deepEqual(withoutNative.violations, []);
+  assert.deepEqual(withoutNative.missing, []);
+  assert.deepEqual(withoutNative.observedRules, ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7']);
+  assert.equal(withoutNative.nativeAudit, undefined);
+  assert.equal(withoutNative.features, undefined);
+
+  const combined = evaluateLayoutAndNativeInvariants({
+    ...baseSample,
+    native: {
+      viewport, safeViewport, complete: true,
+      nodes: [leaf('Text', 'title', rect(50, 50, 120, 22)),
+        leaf('Image', 'cover-icon', rect(60, 80, 16, 16)), leaf('Button', 'done', rect(60, 200, 44, 44))],
+      dockBounds: [rect(0, 518, 320, 54)], expectDock: true, surfaces: [panel()],
+      density: [{ id: 'search-lane', specId: 'library-search-lane', bounds: rect(0, 80, 320, 48), contentBounds: rect(20, 84, 280, 40) }],
+      features: [{ id: 'transport', state: 'pass', detail: 'toggle and peers visible' }],
+    },
+  });
+  assert.deepEqual(combined.violations, []);
+  assert.deepEqual(combined.missing, []);
+  assert.deepEqual(combined.observedRules, [
+    'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12', 'R13', 'R14',
+  ]);
+  assert.deepEqual(combined.nativeAudit, { textCount: 1, imageCount: 1, interactiveCount: 1, complete: true });
+
+  const combinedViolations = evaluateLayoutAndNativeInvariants({
+    ...baseSample,
+    nodes: [
+      { ...header, bounds: rect(12, 20, 296, 52) },
+      { ...title, bounds: rect(64, 32, 180, 28) },
+      { ...body, bounds: rect(16, 80, 288, 36) },
+      action1,
+      action2,
+    ],
+    native: {
+      viewport, safeViewport, complete: true,
+      nodes: [leaf('Text', 'title', rect(50, 50, 120, 22))],
+      dockBounds: [rect(0, 530, 320, 54)], expectDock: true, surfaces: [],
+      density: [], features: [],
+    },
+  });
+  assert.deepEqual(combinedViolations.violations.map(issue => issue.rule), ['R1', 'R8']);
 });

@@ -9,7 +9,7 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_NATIVE_MATERIAL, READER_LAYOUT
   from '../foundation/ReaderLayoutInvariantSignals';
 import { readerNativeSurfaceOutline } from './ReaderSurfaceMaterial';
 import type { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
-import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantNativeAudit';
+import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantTypes';
 
 export type ReaderActionMenuVariant = 'menu' | ActionSheetSpecId;
 export type ReaderActionTone = 'default' | 'danger';

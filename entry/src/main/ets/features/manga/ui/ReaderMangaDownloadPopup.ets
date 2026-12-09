@@ -7,7 +7,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   READER_LAYOUT_SURFACE_HINT, ReaderLayoutOverlayRoot,
 } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import type { LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantNativeAudit';
+import type { LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantTypes';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderInsetsVp, ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerOverlayPanel, readerOverlayViewport } from '../../../ui/layout/ReaderOverlayGeometry';
