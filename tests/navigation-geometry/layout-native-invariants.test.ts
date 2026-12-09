@@ -166,6 +166,7 @@ test('R13 clipping evidence identifies the native node and the reason without ex
       style: { fontSize: '11.00fp', lineHeight: '16.50fp' } } });
   const result = gate({ nodes: [measuredText] });
   assert.deepEqual(result.violations.map(issue => [issue.rule, issue.nodeId]), [['R13', 'Text:1502']]);
+  assert.ok(result.nativeAudit);
   assert.deepEqual(JSON.parse(JSON.stringify(result.nativeAudit.clippingOffenders)), [{
     key: '1502', id: 'Text:1502', type: 'Text', frame, parentBounds: parent, clip, scrollClip: false,
     reasons: ['independent-text-height', 'ancestor-clips-frame'],
@@ -176,6 +177,7 @@ test('R13 clipping evidence identifies the native node and the reason without ex
     ...measuredText, id: `text:${index}`, key: `text:${index}`, parentKey: `parent:${index}`,
   })) });
   assert.equal(multiple.violations.length, 5);
+  assert.ok(multiple.nativeAudit);
   assert.equal(multiple.nativeAudit.clippingOffenderCount, 5);
   assert.equal(multiple.nativeAudit.clippingOffenders?.length, 3);
 });
@@ -594,6 +596,52 @@ test('evaluateLayoutAndNativeInvariants handles native: undefined and combines R
     'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8', 'R9', 'R10', 'R11', 'R12', 'R13', 'R14',
   ]);
   assert.deepEqual(combined.nativeAudit, { textCount: 1, imageCount: 1, interactiveCount: 1, complete: true });
+  assert.deepEqual(combined.features, [{ id: 'transport', state: 'pass', detail: 'toggle and peers visible' }]);
+
+  const combinedMissing = evaluateLayoutAndNativeInvariants({
+    ...baseSample,
+    nodes: [header, title, body, { ...action1, enabled: undefined }],
+    native: {
+      viewport, safeViewport, complete: true,
+      nodes: [leaf('Text', 'title', rect(50, 50, 120, 22))],
+      dockBounds: [], expectDock: true, surfaces: [],
+      density: [], features: [],
+    },
+  });
+  assert.deepEqual(combinedMissing.missing, ['control-enabled:more', 'R8:footer-bounds']);
+
+  const pinnedRulesSatisfied = evaluateLayoutAndNativeInvariants({
+    ...baseSample,
+    native: {
+      viewport, safeViewport, complete: true,
+      nodes: [leaf('Text', 'title', rect(50, 50, 120, 22))],
+      dockBounds: [rect(0, 518, 320, 54)], expectDock: true, surfaces: [],
+      density: [], features: [],
+      requiredRules: ['R1', 'R8'],
+    },
+  });
+  assert.deepEqual(pinnedRulesSatisfied.missing, []);
+  assert.ok(pinnedRulesSatisfied.observedRules.includes('R1'));
+  assert.ok(pinnedRulesSatisfied.observedRules.includes('R8'));
+
+  const pinnedRulesMissing = evaluateLayoutAndNativeInvariants({
+    ...baseSample,
+    safeTopVp: undefined,
+    nodes: [],
+    requiresHeader: false,
+    requiresControl: false,
+    requiresFirstContent: false,
+    checkRecovery: false,
+    native: {
+      viewport, safeViewport, complete: true,
+      nodes: [leaf('Text', 'title', rect(50, 50, 120, 22))],
+      dockBounds: [], expectDock: false, surfaces: [],
+      density: [], features: [],
+      requiredRules: ['R1', 'R8'],
+    },
+  });
+  assert.ok(pinnedRulesMissing.missing.includes('R1:no-applicable-evidence'));
+  assert.ok(pinnedRulesMissing.missing.includes('R8:no-applicable-evidence'));
 
   const combinedViolations = evaluateLayoutAndNativeInvariants({
     ...baseSample,

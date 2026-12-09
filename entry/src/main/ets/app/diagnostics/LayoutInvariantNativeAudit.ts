@@ -274,7 +274,7 @@ function add(violations: LayoutInvariantViolation[], rule: LayoutInvariantRule, 
   violations.push({ rule, nodeId, detail });
 }
 
-function checkFooters(sample: LayoutInvariantNativeSample, result: LayoutInvariantFullResult): void {
+function checkFooters(sample: LayoutInvariantNativeSample, result: LayoutInvariantResult): void {
   if (sample.dockBounds.length === 0) {
     if (sample.expectDock) result.missing.push('R8:footer-bounds');
     return;
@@ -289,7 +289,7 @@ function checkFooters(sample: LayoutInvariantNativeSample, result: LayoutInvaria
   }
 }
 
-function checkSurfaces(sample: LayoutInvariantNativeSample, result: LayoutInvariantFullResult): void {
+function checkSurfaces(sample: LayoutInvariantNativeSample, result: LayoutInvariantResult): void {
   for (const surface of sample.surfaces) {
     const panel = surface.bounds;
     const viewport = surface.viewport ?? sample.safeViewport;
@@ -339,7 +339,7 @@ function checkSurfaces(sample: LayoutInvariantNativeSample, result: LayoutInvari
   }
 }
 
-function checkContrast(sample: LayoutInvariantNativeSample, result: LayoutInvariantFullResult): void {
+function checkContrast(sample: LayoutInvariantNativeSample, result: LayoutInvariantResult): void {
   if (sample.readingPaperEvidenceMissing === true) result.missing.push('R11:reading-paper');
   if (sample.readingPaletteChecks === undefined) {
     for (const scheme of ['day', 'night']) {
@@ -364,7 +364,7 @@ function checkContrast(sample: LayoutInvariantNativeSample, result: LayoutInvari
   }
 }
 
-function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: string, result: LayoutInvariantFullResult): void {
+function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: string, result: LayoutInvariantResult): void {
   if (checks.length === 0) { result.missing.push(`R11:palette:${source}`); return; }
   if (!result.observedRules.includes('R11')) result.observedRules.push('R11');
   for (const check of checks) {
@@ -374,7 +374,7 @@ function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: strin
   }
 }
 
-function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | undefined, result: LayoutInvariantFullResult): void {
+function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | undefined, result: LayoutInvariantResult): void {
   for (const measurement of sample.density) {
     const spec = DENSITY_SPECS.find((item: LayoutDensitySpec): boolean => item.id === measurement.specId);
     const frame = measurement.bounds;
@@ -483,7 +483,7 @@ function maxSubtreeZIndex(node: LayoutInvariantNativeNode, byKey: Map<string, La
 }
 
 function checkNativeNodes(sample: LayoutInvariantNativeSample, nativeAudit: LayoutInvariantNativeCoverage,
-  result: LayoutInvariantFullResult): void {
+  result: LayoutInvariantResult): void {
   const byKey = new Map<string, LayoutInvariantNativeNode>();
   for (const node of sample.nodes) byKey.set(node.key, node);
   const siblings = new Map<string, LayoutInvariantNativeNode[]>();
@@ -594,7 +594,9 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, nativeAudit: Layo
 export function evaluateLayoutAndNativeInvariants(sample: LayoutInvariantFullSample): LayoutInvariantFullResult {
   const base = evaluateLayoutInvariants(sample);
   const native = sample.native;
-  if (native === undefined) return base;
+  if (native === undefined) {
+    return { violations: base.violations, missing: base.missing, observedRules: base.observedRules };
+  }
   const nativeAudit: LayoutInvariantNativeCoverage = { textCount: 0, imageCount: 0, interactiveCount: 0, complete: native.complete };
   const result: LayoutInvariantFullResult = { violations: [...base.violations], missing: [...base.missing],
     observedRules: [...base.observedRules], nativeAudit, features: native.features };
