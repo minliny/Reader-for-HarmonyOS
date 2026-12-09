@@ -5,7 +5,6 @@ import { canonicalServerKey, withHdcCommandSession, hdcDirectEnvironment, parseT
 import { resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
 import { sameIdentity } from '../lib/regular-input-snapshot.mjs';
 import { verifyPublishedCoreGate, readinessQueryOutput, targetReadiness } from '../lib/hap-delivery-evidence.mjs';
-import { storageUpdateRoute } from '../lib/hap-storage-admission.mjs';
 import { verifyStorageDeliveryContract } from '../lib/storage-delivery-contract.mjs';
 import { collectStorageAdmission, installedStorageIdentity, storageAdmissionAllowed, revalidateStorageAdmission,
   recordInstalledStorageCandidate, releaseStorageAdmission } from '../lib/storage-deployment-admission.mjs';
@@ -16,7 +15,7 @@ import { archivedContractSelection, HISTORICAL_CONTRACT_TIMEOUT_MS } from '../li
 import { assertCleanMainline } from '../lib/hap-mainline-provenance.mjs';
 import { BUNDLE_NAME, inspectHap, inspectHapAsync, measureBuildStep, option, requiredOption, resolveCoreProfile, resolveHarmonyAbi, run } from './build-and-sign.mjs';
 import { DEFAULT_ARTIFACT_ROOT, LOCK_ROOT, acquireLock, latestPublishedSignedHap, timestampId, writeJson } from './locks-and-retention.mjs';
-import { HAP_PIPELINE_INPUTS, REPO_ROOT, CONTRACT_EVIDENCE_POLICY_INPUT,
+import { REPO_ROOT, CONTRACT_EVIDENCE_POLICY_INPUT,
   controllerRequiresContractEvidence, fail, fileRecord, sha256Bytes, verifySnapshotIdentity } from './workspace-fingerprint.mjs';
 
 const HDC_LEASE_SCRIPT = resolve(REPO_ROOT, 'tools/reader-hdc-lease.mjs');
@@ -505,15 +504,8 @@ function validateManifestEnvelope(loaded) {
   if (loaded.manifest.deliveryEvidenceVersion === 1) {
     if (loaded.manifest.gates.requiredResourceBytes !== 'PASS') fail('Required resource evidence is missing');
     const resourceProfile = loaded.manifest.requiredResourceProfile ?? 'full';
-    if (resourceProfile !== 'full' && resourceProfile !== 'lean-iteration') {
+    if (resourceProfile !== 'full') {
       fail(`Unsupported requiredResourceProfile: ${resourceProfile}`);
-    }
-    if (resourceProfile === 'lean-iteration' && (
-      loaded.manifest.buildClass !== 'iteration' ||
-      loaded.manifest.acceptanceEligible !== false ||
-      ['RC', 'REL'].includes(loaded.manifest.expectedVersion?.channel)
-    )) {
-      fail('Lean-font HAPs are only valid for DEV iteration builds');
     }
     if (loaded.manifest.gates.coreDevelopment?.status === 'NOT_RUN' && loaded.manifest.acceptanceEligible !== false) {
       fail('Unrun Core tests cannot claim acceptance eligibility.');
@@ -661,17 +653,6 @@ export function deploymentSigningRoute({ targetKind, installed, artifact }) {
   return { allowed: true, reason: 'matching-identity-signed-update-candidate', preservesData: true };
 }
 
-export function deploymentRoute({ targetKind, installed, artifact, storageEvidence, candidateAbi }) {
-  const signature = deploymentSigningRoute({ targetKind, installed, artifact });
-  if (!signature.allowed || !installed.bundlePresent) return signature;
-  if (!['x86_64', 'arm64-v8a'].includes(candidateAbi)) return { allowed: false, reason: 'candidate-abi-unresolved' };
-  if (installed.cpuAbi !== candidateAbi) return { allowed: false, reason: 'target-candidate-abi-unresolved-or-mismatched' };
-  if (!Number.isSafeInteger(installed.uid) || installed.uid <= 0) return { allowed: false, reason: 'installed-uid-unresolved' };
-  const storage = storageUpdateRoute({ ...(storageEvidence ?? {}),
-    candidateNativeSha256: artifact.embeddedCoreNapi?.sha256, candidateHapSha256: artifact.sha256 });
-  return storage.allowed ? { ...signature, reason: storage.reason } : storage;
-}
-
 function hdcBinary() {
   return resolveHarmonyTool('hdc', { cwd: REPO_ROOT });
 }
@@ -773,8 +754,9 @@ export function discoverSingleConnectedTarget(hdc, serverKey, runner = run) {
 
 export function resolveManifestPath(rawManifest, abi, artifactRoot = DEFAULT_ARTIFACT_ROOT) {
   if (!rawManifest || rawManifest === 'latest') {
-    const found = latestPublishedSignedHap(artifactRoot, abi);
-    if (!found) fail(`No published signed HAP manifest found under ${artifactRoot}${abi ? ` for ABI ${abi}` : ''}.`, 3);
+    const targetAbi = resolveHarmonyAbi(abi ?? (process.env.READER_HARMONY_ABI || undefined));
+    const found = latestPublishedSignedHap(targetAbi, artifactRoot);
+    if (!found) fail(`No published signed HAP manifest found under ${artifactRoot} for ABI ${targetAbi}.`, 3);
     return found.path;
   }
   return resolve(rawManifest);
@@ -830,35 +812,6 @@ export async function observeInstalledHapIdentity(options) {
     return { targetKind, targetRef: targetReference(target), ...hdcRouteEvidence(route), readiness,
       installed: installedMetadata(hdc, target, route.serverKey, settings) };
   }, { preflight: true });
-}
-
-export function storageTransitionCandidate(verified, artifact) {
-  const matches = [];
-  for (const record of verified.manifest.nativeProvenanceInputs ?? []) {
-    const path = resolve(verified.directory, record.path), current = fileRecord(path, record.path);
-    if (current.sha256 !== record.sha256 || current.bytes !== record.bytes) fail('Native provenance changed before storage transition');
-    const provenance = JSON.parse(readFileSync(path, 'utf8'));
-    if (provenance.hap?.sha256 === artifact.sha256 && provenance.abi === verified.manifest.abi) matches.push(provenance);
-  }
-  if (matches.length !== 1) fail('storage transition requires exactly one matching native provenance');
-  const provenance = matches[0], identity = provenance.core?.buildIdentity;
-  if (identity?.schemaVersion !== 1 || !identity.storageCompatibility ||
-      JSON.stringify(identity.storageCompatibility) !== JSON.stringify(artifact.embeddedCoreNapi.storageCompatibility)) {
-    fail('candidate storage declaration and compiled Core provenance disagree');
-  }
-  // A new proof cannot upgrade an old controller's package contract.
-  const controller = JSON.parse(readFileSync(resolve(verified.directory, 'controller-snapshot.json'), 'utf8'));
-  for (const path of [...HAP_PIPELINE_INPUTS, 'scripts/lib/hap-storage-admission.mjs']) {
-    const recorded = controller.files.find(file => file.path === path), current = fileRecord(resolve(REPO_ROOT, path), path);
-    if (!recorded || recorded.sha256 !== current.sha256 || recorded.bytes !== current.bytes) fail('storage transition controller is not the candidate controller');
-  }
-  return { runId: verified.manifest.runId, manifestSha256: fileRecord(verified.path).sha256,
-    hapSha256: artifact.sha256, nativeSha256: artifact.embeddedCoreNapi.sha256, abi: verified.manifest.abi,
-    coreBuildId: identity.buildId, coreInputFingerprint: provenance.core.buildInputFingerprint,
-    protocolSha256: identity.protocolSha256, storageCompatibility: identity.storageCompatibility,
-    controllerFingerprint: verified.manifest.gates.controllerInputs.fingerprint,
-    coreInputSnapshotSha256: provenance.core.buildInputSnapshot.sha256,
-    coreInputSnapshotBytes: provenance.core.buildInputSnapshot.bytes };
 }
 
 function pauseSync(milliseconds) {

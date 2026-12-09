@@ -4,6 +4,15 @@ import { createRequire } from 'node:module';
 import { withHapZip } from '../scripts/lib/hap-zip-reader.mjs';
 import { verifyStorageBuildContract } from '../../Reader-Core/scripts/storage-build-contract.mjs';
 import { verifyStorageBootstrapIdentity, STORAGE_BOOTSTRAP_RESOURCE } from '../scripts/lib/storage-delivery-contract.mjs';
+import {
+  assertRegularFile as assertSharedRegularFile,
+  parseBuildEvidenceWithRecord,
+  parsePackageManifest as parseSharedPackageManifest,
+  readRegularFile,
+  regularFileRecord,
+  sha256Hex as sha256,
+  walkRegularFiles,
+} from '../scripts/lib/native-package-manifest.mjs';
 import { execFileSync } from 'node:child_process';
 import {
   closeSync,
@@ -13,9 +22,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
-  readFileSync,
   readSync,
-  readdirSync,
   rmSync,
   lstatSync,
   realpathSync,
@@ -60,22 +67,16 @@ function requireArg(args, name) {
   return resolve(value);
 }
 
-function sha256(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
 function assertRegularFile(path) {
-  if (!lstatSync(path).isFile()) throw new Error(`build input must be a regular file: ${path}`);
+  return assertSharedRegularFile(path, 'build input');
 }
 
 function readRegular(path, encoding) {
-  assertRegularFile(path);
-  return readFileSync(path, encoding);
+  return readRegularFile(path, encoding, 'build input');
 }
 
 function fileRecord(path, recordedPath = path) {
-  const bytes = readRegular(path);
-  return { path: recordedPath, bytes: bytes.length, sha256: sha256(bytes) };
+  return regularFileRecord(path, recordedPath, 'build input');
 }
 
 function writeJsonAtomic(path, value) {
@@ -143,47 +144,8 @@ function validateCoreIdentity(identity) {
   }
 }
 
-function parsePackageManifest(path) {
-  const entries = readRegular(path, 'utf8').trim().split('\n').map((line) => {
-    const match = line.match(/^([0-9a-f]{64})  ([0-9]+)  (.+)$/);
-    if (match === null) {
-      throw new Error(`invalid NAPI package manifest line: ${line}`);
-    }
-    return { sha256: match[1], bytes: Number.parseInt(match[2], 10), path: match[3] };
-  });
-  return { ...fileRecord(path), entries };
-}
-
-function parseBuildEvidence(path) {
-  const values = {};
-  for (const line of readRegular(path, 'utf8').trim().split('\n')) {
-    const separator = line.indexOf('=');
-    if (separator <= 0) {
-      throw new Error(`invalid Core build evidence line: ${line}`);
-    }
-    values[line.slice(0, separator)] = line.slice(separator + 1);
-  }
-  return { ...fileRecord(path), values };
-}
-
 function treeRecord(root) {
-  if (!lstatSync(root).isDirectory()) throw new Error('vendored SDK root must be a real directory');
-  const files = [];
-  function visit(directory) {
-    for (const name of readdirSync(directory).sort()) {
-      const path = resolve(directory, name);
-      const stat = lstatSync(path);
-      if (stat.isSymbolicLink()) throw new Error('vendored SDK must not contain symbolic links');
-      if (stat.isDirectory()) {
-        visit(path);
-      } else if (stat.isFile()) {
-        files.push(path);
-      } else {
-        throw new Error('vendored SDK must contain only regular files and directories');
-      }
-    }
-  }
-  visit(root);
+  const files = walkRegularFiles(root, 'vendored SDK');
   const hash = createHash('sha256');
   const entries = files.map((path) => {
     const bytes = readRegular(path);
@@ -451,7 +413,8 @@ export function generateBuildProvenance(argv, {
   const appNativeIdentity = cacheStrippedNative ? regularFileIdentity(appNativeSoPath) : undefined;
   const appNativeSo = fileRecord(appNativeSoPath);
   const identityArtifact = fileRecord(identityPath);
-  const buildEvidence = parseBuildEvidence(buildEvidencePath);
+  const parsedEvidence = parseBuildEvidenceWithRecord(buildEvidencePath, 'Core build evidence');
+  const buildEvidence = { ...parsedEvidence.record, values: parsedEvidence.values };
   if (buildEvidence.values.ohos_arch !== abi || buildEvidence.values.target !== expectedNativeTarget) {
     throw new Error('Core build evidence architecture and target do not match the selected Harmony ABI');
   }
@@ -517,7 +480,8 @@ export function generateBuildProvenance(argv, {
   if (nativeSo.sha256 !== appNativeSo.sha256 || nativeSo.bytes !== appNativeSo.bytes) {
     throw new Error('Harmony app native input does not match the NAPI package native library');
   }
-  const napiPackage = parsePackageManifest(napiManifestPath);
+  const parsedPackage = parseSharedPackageManifest(napiManifestPath, { label: 'NAPI package manifest' });
+  const napiPackage = { ...parsedPackage.record, entries: parsedPackage.entries };
   if (napiPackage.sha256 !== buildEvidence.values['package_manifest_sha256']) {
     throw new Error('Core build evidence does not bind the NAPI package manifest');
   }

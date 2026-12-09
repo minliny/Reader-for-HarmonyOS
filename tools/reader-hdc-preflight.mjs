@@ -29,7 +29,7 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspectListeners } from './reader-hdc-foreground.mjs';
+import { hdcDirectEnvironment, inspectListeners, PROXY_VARS } from './reader-hdc-foreground.mjs';
 import { parseTargetState } from './reader-hdc-lease.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -38,8 +38,6 @@ const DEFAULT_SERVER_KEY = '127.0.0.1:8710';
 const REMOTE_VM_SERVER_KEY = '192.168.1.10:8710';
 const TARGET_RE = /^[A-Za-z0-9._:\[\]-]{1,256}$/;
 const SERVER_RE = /^[A-Za-z0-9._:\[\]-]{1,256}$/;
-const PROXY_VARS = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'SOCKS_PROXY',
-  'http_proxy', 'https_proxy', 'all_proxy', 'socks_proxy'];
 
 const STEPS = [];
 const note = (id, severity, detail, action) => STEPS.push({ id, severity, detail, action });
@@ -70,17 +68,11 @@ function probeTcp(host, port, timeoutMs = 1500) {
   });
 }
 
-function directEnvironment() {
-  const env = { ...process.env };
-  for (const name of PROXY_VARS) delete env[name];
-  return { ...env, NO_PROXY: '*', no_proxy: '*' };
-}
-
 function runLease(hdc, target, serverKey, args, timeoutMs = 12000) {
   return spawnSync(process.execPath, [
     LEASE, '--hdc', hdc, '--target', target, '--server-key', serverKey,
     '--wait-ms', '5000', '--timeout-ms', String(timeoutMs), '--', ...args,
-  ], { encoding: 'utf8', timeout: timeoutMs + 5000, env: directEnvironment() });
+  ], { encoding: 'utf8', timeout: timeoutMs + 5000, env: hdcDirectEnvironment() });
 }
 
 function isLanAddress(host) {

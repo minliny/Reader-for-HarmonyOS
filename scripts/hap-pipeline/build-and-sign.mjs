@@ -10,8 +10,8 @@ import { assertSigningMaterialAuthority, readSigningAuthority } from '../../tool
 import { generateBuildProvenance } from '../../tools/generate-build-provenance-manifest.mjs';
 import { APP_IDENTITY_SCHEMA, assertAppVersion } from '../lib/app-build-identity.mjs';
 import { assertAppIdentityUnchanged, prepareAppIdentity } from '../lib/app-build-context.mjs';
-import { LEAN_OMITTED_FONT_FILES, currentCoreGate, leanReaderFontsSource, publishCoreGate,
-  publishVerifiedHapRun, requiredHapResources } from '../lib/hap-delivery-evidence.mjs';
+import { currentCoreGate, publishCoreGate, publishVerifiedHapRun,
+  requiredHapResources } from '../lib/hap-delivery-evidence.mjs';
 import { assertCleanMainline } from '../lib/hap-mainline-provenance.mjs';
 import { runCompiledArkTsLoweringCheck } from '../check-arkts-compiled-lowering.mjs';
 import { hapStageReceipt } from '../lib/hap-stage-receipt.mjs';
@@ -113,18 +113,13 @@ function admittedHvigorVersion(hvigorw, cwd, env, cache, fingerprint) {
 }
 
 function validateBuildOptions(options) {
-  const allowed = ['--class', '--channel', '--abi', '--core-profile', '--incremental', '--lean-fonts', '--signing', '--keep-runs', '--artifact-root', '--contracts-scope', '--core-gate-receipt'];
+  const allowed = ['--class', '--channel', '--abi', '--core-profile', '--incremental', '--signing', '--keep-runs', '--artifact-root', '--contracts-scope', '--core-gate-receipt'];
   for (const key of options.keys()) if (!allowed.includes(key)) fail(`unknown build argument: ${key}`, 2);
   if (options.has('--channel') && !['DEV', 'RC', 'REL'].includes(requiredOption(options, '--channel'))) fail('--channel must be DEV, RC or REL', 2);
   resolveHarmonyAbi(option(options, '--abi', process.env.READER_HARMONY_ABI));
   const buildClass = option(options, '--class', 'iteration');
   if (!['iteration', 'acceptance'].includes(buildClass)) fail('--class must be iteration or acceptance', 2);
   if (buildClass === 'acceptance' && options.has('--incremental')) fail('--incremental is only supported for --class iteration', 2);
-  if (options.get('--lean-fonts') === true) {
-    if (buildClass !== 'iteration') fail('--lean-fonts is only supported for --class iteration', 2);
-    const channel = option(options, '--channel', process.env.READER_APP_CHANNEL);
-    if (channel && channel !== 'DEV') fail('--lean-fonts is only supported for DEV iteration builds', 2);
-  }
   const coreProfile = resolveCoreProfile(option(options, '--core-profile', process.env.READER_HARMONY_CORE_PROFILE));
   if (buildClass === 'acceptance' && coreProfile !== 'release') fail('acceptance requires the Core release Rust profile', 2);
   if (option(options, '--contracts-scope', 'none') !== 'none') {
@@ -239,10 +234,6 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
   const abi = resolveHarmonyAbi(option(options, '--abi', process.env.READER_HARMONY_ABI));
   const coreProfile = resolveCoreProfile(option(options, '--core-profile', process.env.READER_HARMONY_CORE_PROFILE));
   const incremental = options.get('--incremental') === true;
-  const leanFonts = options.get('--lean-fonts') === true;
-  const requiredResourceProfile = leanFonts ? 'lean-iteration' : 'full';
-  const omittedLeanFontInputs = leanFonts ? LEAN_OMITTED_FONT_FILES.map(name => join('entry', 'src', 'main', 'resources', 'rawfile', name)) : [];
-  const omittedLeanFontArchiveEntries = leanFonts ? LEAN_OMITTED_FONT_FILES.map(name => `resources/rawfile/${name}`) : [];
   const nativeEnvironment = { ...process.env, READER_HARMONY_ABI: abi, READER_HARMONY_CORE_PROFILE: coreProfile };
   const { harmony: sourceGitBefore, core: coreGitBefore, source: sourceBefore, controller: harmonyGateBefore } = inputs;
   const sourceRecord = name => sourceBefore.files.find(file => file.path === name.replaceAll('\\', '/'));
@@ -285,7 +276,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     });
   }
   const requiredResources = measureBuildStep('requiredResourcesBefore', () =>
-    requiredHapResources(REPO_ROOT, { precomputedRecords: resourceRecords, leanFonts }));
+    requiredHapResources(REPO_ROOT, { precomputedRecords: resourceRecords }));
 
   const buildLease = measureBuildStep('buildWorkspace', () => acquireHapBuildWorkspace(abi, incremental));
   const sandboxRoot = buildLease.path;
@@ -299,7 +290,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
   try {
     const readAppIdentity = () => measureBuildStep('appIdentity', () => prepareAppIdentity(REPO_ROOT, APP_CONTENT_INPUTS, { abi,
       channel: option(options, '--channel', process.env.READER_APP_CHANNEL), buildClass, signed: signingMode === 'local',
-      requiredResourceProfile, precomputedRecords }));
+      precomputedRecords }));
     const readWorkspaceContract = () => measureBuildStep('workspaceContractBefore', () => workspaceContractSnapshot());
     const nativeArgs = measureBuildStep('nativePreflightArguments', () => [resolve(REPO_ROOT, 'tools/generate-build-provenance-manifest.mjs'),
       ...nativeProvenanceArguments(nativeEnvironment), '--preflight', '--output', resolve(sandboxRoot, 'native-preflight.json'),
@@ -345,10 +336,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     console.log(JSON.stringify({ stage: 'harmonyContracts', status: 'NOT_RUN', scope: 'none', fullSuite: 'NOT_RUN' }));
 
     const appIdentity = prepared?.appIdentity ?? readAppIdentity();
-    if (leanFonts && appIdentity.expectedVersion.channel !== 'DEV') {
-      fail('--lean-fonts is only supported for DEV iteration builds', 2);
-    }
-    console.log(JSON.stringify({ stage: 'appBuildIdentity', ...appIdentity.expectedVersion, requiredResourceProfile }));
+    console.log(JSON.stringify({ stage: 'appBuildIdentity', ...appIdentity.expectedVersion, requiredResourceProfile: 'full' }));
     const hvigorw = resolveHarmonyTool('hvigorw', { cwd: REPO_ROOT });
     const hvigorUserHome = resolve(sandboxRoot, 'hvigor-user-home');
     const resolvedSdkContainer = harmonySdkContainerRoot(resolveHarmonyTool('sdkHome', { cwd: REPO_ROOT }))?.containerRoot;
@@ -391,21 +379,12 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     if (abiBootstrapOverride) {
       overrides.set(bootstrapRelativePath, { bytes: abiBootstrapOverride, mode: 0o644 });
     }
-    if (leanFonts) {
-      const fontRel = 'entry/src/main/ets/ui/foundation/ReaderFonts.ets';
-      const fontRecord = sourceRecord(fontRel);
-      const fontBytes = readFileSync(resolve(REPO_ROOT, fontRel));
-      if (sha256Bytes(fontBytes) !== fontRecord.sha256) {
-        fail(`Build input changed while building ${fontRel}`);
-      }
-      overrides.set(fontRel, { bytes: Buffer.from(leanReaderFontsSource(fontBytes.toString('utf8'))), mode: fontRecord.mode });
-    }
     if (signingMode === 'local') {
       overrides.set('build-profile.json5', { bytes: Buffer.from(JSON.stringify(signingProfile, null, 2) + '\n'), mode: 0o600 });
     }
     const sandboxBefore = measureBuildStep('copySourceSandbox', () =>
       copySourceSandbox(REPO_ROOT, sandboxRepo, sandboxRoot, { before: sourceBefore, incremental,
-        overrides, omitted: [join('entry', 'libs', abi === 'arm64-v8a' ? 'x86_64' : 'arm64-v8a'), ...omittedLeanFontInputs] }));
+        overrides, omitted: [join('entry', 'libs', abi === 'arm64-v8a' ? 'x86_64' : 'arm64-v8a')] }));
     const effectiveModuleProfile = fileRecord(moduleProfilePath, 'module-build-profile.json');
     const effectiveProfile = fileRecord(resolve(sandboxRepo, 'build-profile.json5'), 'build-profile.json5');
     const identityInputPath = resolve(sandboxRepo, '.reader-app-build.json');
@@ -549,7 +528,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       try {
         inspected.set(path, await inspectBuiltHapForSeal(path,
           basename(path).endsWith('-signed.hap') ? 'signed' : 'unsigned', basename(path),
-          requiredResources, abi, appIdentity.expectedVersion, expectedBundledSources, omittedLeanFontArchiveEntries,
+          requiredResources, abi, appIdentity.expectedVersion, expectedBundledSources,
           index === 0 ? collectAfterChecks : undefined));
       } finally { recordBuildElapsed('inspectHap', started); }
     }
@@ -620,8 +599,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       buildClass,
       incremental,
       coreProfile,
-      requiredResourceProfile,
-      ...(leanFonts ? { omittedOptionalResources: [...LEAN_OMITTED_FONT_FILES] } : {}),
+      requiredResourceProfile: 'full',
       acceptanceEligible: false,
       startedAt,
       finishedAt,

@@ -9,6 +9,7 @@ import { latestHapInstallReceipt, latestPublishedSignedHap } from './hap-pipelin
 import { nativeInputPaths } from './hap-pipeline/native-inputs.mjs';
 import { sha256Bytes } from './hap-pipeline/workspace-fingerprint.mjs';
 import { parseConnectedTargets } from './hap-pipeline/deploy-and-verify.mjs';
+import { parsePackageManifest } from './lib/native-package-manifest.mjs';
 import { portableSpawnSync, resolveHarmonyTool } from './lib/harmony-toolchain.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,8 +23,7 @@ Cross-platform local HarmonyOS delivery helper (Cargo NAPI + HAP build + fused p
 Options:
   --abi <x86_64|arm64-v8a|both>   Target ABI(s) to build (default: x86_64)
   --clean                         Disable --incremental HAP build (default: incremental enabled)
-  --lean-fonts                    Use lean DEV font bundle for iteration builds
-  --fast                          DEV iteration preset: enables --lean-fonts and --core-profile smoke (unless overridden)
+  --fast                          DEV iteration preset: enables --core-profile smoke (unless overridden)
   --rebuild-core                  Rebuild Core NAPI (WSL2 on Windows; native bash on macOS/Linux), then sync-native
   --core-profile <release|smoke>  Core Cargo profile (default: release; smoke under --fast)
   --install-vm                    Install built x86_64 signed HAP onto emulator/VM preserving data
@@ -49,7 +49,6 @@ function parseArgs(argv) {
   const options = {
     abi: 'x86_64',
     incremental: true,
-    leanFonts: false,
     fast: false,
     rebuildCore: false,
     coreProfile: 'release',
@@ -75,7 +74,6 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--clean') options.incremental = false;
-    else if (arg === '--lean-fonts') options.leanFonts = true;
     else if (arg === '--fast') options.fast = true;
     else if (arg === '--rebuild-core') options.rebuildCore = true;
     else if (arg === '--install-vm') options.installVm = true;
@@ -117,7 +115,6 @@ function parseArgs(argv) {
     fail('--core-profile must be release or smoke');
   }
   if (options.fast) {
-    options.leanFonts = true;
     if (!coreProfileSet) options.coreProfile = 'smoke';
   }
   const abis = options.abi === 'both' ? ['x86_64', 'arm64-v8a'] : [options.abi];
@@ -287,15 +284,6 @@ function resolvePhysicalTarget(explicit, hostEnv, serverKey, dryRun) {
   fail('no connected physical target found; connect a device via USB/HDC or pass --physical-target <serial>');
 }
 
-function parseManifestHashes(manifestText) {
-  const map = new Map();
-  for (const line of manifestText.split(/\r?\n/)) {
-    const match = /^([a-f0-9]{64})\s+\d+\s+(.+)$/.exec(line.trim());
-    if (match) map.set(match[2].replaceAll('\\', '/'), match[1]);
-  }
-  return map;
-}
-
 function vendorMatchesNativePackage(abi, coreProfile, hostEnv) {
   try {
     const inputs = nativeInputPaths(CORE_ROOT, {
@@ -310,7 +298,7 @@ function vendorMatchesNativePackage(abi, coreProfile, hostEnv) {
         !existsSync(hostContractPath) || !existsSync(hostPkgPath)) {
       return false;
     }
-    const hashes = parseManifestHashes(readFileSync(inputs.packageManifest, 'utf8'));
+    const { map: hashes } = parsePackageManifest(inputs.packageManifest);
     const expectedSo = hashes.get(`libs/${abi}/libreader_core_napi.so`) ?? hashes.get(`package/libs/${abi}/libreader_core_napi.so`);
     const expectedContract = hashes.get('storage-contract.v1.json') ?? hashes.get('package/storage-contract.v1.json');
     if (!expectedSo || !expectedContract) return false;
@@ -421,7 +409,6 @@ function main() {
     const commonBuildArgs = [
       '--class', 'iteration',
       ...(options.incremental ? ['--incremental'] : []),
-      ...(options.leanFonts ? ['--lean-fonts'] : []),
       '--abi', abi, '--core-profile', options.coreProfile,
     ];
     if (fused) {
@@ -492,7 +479,6 @@ function main() {
       abis: options.abis,
       incremental: options.incremental,
       fast: options.fast,
-      leanFonts: options.leanFonts,
       coreProfile: options.coreProfile,
       rebuildCore: options.rebuildCore,
       installVm: options.installVm,

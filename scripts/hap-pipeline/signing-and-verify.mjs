@@ -110,12 +110,12 @@ export async function inspectHapAsync(hapPath, kind, publicPath = basename(hapPa
   return (await inspectBuiltHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion)).artifact;
 }
 
-function inspectHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, forbiddenResourceEntries = []) {
+function inspectHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources) {
   let signature;
   const archive = readHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, () => {
     signature = verifySignature(hapPath);
     checkExpectedSignature(hapPath, kind, signature);
-  }, forbiddenResourceEntries);
+  });
   return archive.seal(signature);
 }
 
@@ -125,11 +125,11 @@ function checkExpectedSignature(hapPath, kind, signature) {
 }
 
 /** Build-only path. One JVM may run while the already opened ZIP is inspected. */
-export async function inspectBuiltHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, forbiddenResourceEntries = [], onWhileSigning) {
+export async function inspectBuiltHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, onWhileSigning) {
   const java = resolveHarmonyTool('java');
   if (!canOverlapHapSignature(java)) {
     const sealed = measureBuildStep('inspectHap.synchronousSigner', () =>
-      inspectHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, forbiddenResourceEntries));
+      inspectHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources));
     if (onWhileSigning) onWhileSigning();
     return sealed;
   }
@@ -140,7 +140,7 @@ export async function inspectBuiltHapForSeal(hapPath, kind, publicPath, required
     const archive = measureBuildStep('inspectHap.archive', () => readHapForSeal(
       hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, () => {
         task = startHapSignatureProcess(java, args, REPO_ROOT);
-      }, forbiddenResourceEntries));
+      }));
     if (onWhileSigning) onWhileSigning();
     const waiting = performance.now();
     const result = await task.result;
@@ -155,7 +155,7 @@ export async function inspectBuiltHapForSeal(hapPath, kind, publicPath, required
   }
 }
 
-function readHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, admitSignature, forbiddenResourceEntries = []) {
+function readHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expectedVersion, expectedBundledSources, admitSignature) {
   if (abi !== 'arm64-v8a' && abi !== 'x86_64') fail(`unsupported HAP inspection ABI: ${abi}`);
   return withHapZip(hapPath, zip => {
     const record = (path, bytes) => ({ path, bytes: bytes.length, sha256: sha256Bytes(bytes) });
@@ -176,7 +176,7 @@ function readHapForSeal(hapPath, kind, publicPath, requiredResources, abi, expec
         const bytes = zip.read(entry);
         if (entry === storageBootstrapEntry) embeddedBootstrap = record(entry, bytes);
         return bytes;
-      }, { forbiddenEntries: forbiddenResourceEntries }));
+      }));
     if (expectedBundledSources) measureBuildStep('bundledSources', () => {
       const bundled = record(bundledSourceEntry, zip.read(bundledSourceEntry));
       if (bundled.bytes !== expectedBundledSources.bytes || bundled.sha256 !== expectedBundledSources.sha256) {

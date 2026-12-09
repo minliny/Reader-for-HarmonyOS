@@ -6,10 +6,15 @@ import { basename, resolve } from 'node:path';
 import { createConnection } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
+export const PROXY_VARS = [
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'SOCKS_PROXY',
+  'http_proxy', 'https_proxy', 'all_proxy', 'socks_proxy',
+];
+
 export function hdcDirectEnvironment(environment = process.env) {
   const direct = { ...environment };
-  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'SOCKS_PROXY']) {
-    delete direct[name]; delete direct[name.toLowerCase()];
+  for (const name of PROXY_VARS) {
+    delete direct[name];
   }
   return { ...direct, NO_PROXY: '*', no_proxy: '*' };
 }

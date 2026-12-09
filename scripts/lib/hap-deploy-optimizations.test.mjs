@@ -14,6 +14,7 @@ import {
   capturePreLaunchWatermark,
   installDeployment,
   preverifyManifestAsync,
+  resolveManifestPath,
   seedPreverifiedManifest,
   verifyDeviceStartupAdmission,
   verifyManifest,
@@ -776,4 +777,39 @@ test('buildDeploymentOutcome reports FAIL when external backup recheck fails or 
   assert.equal(failedRuntime.runtimeReady, 'FAIL');
   assert.equal(failedRuntime.evidenceBoundary.installAndLaunch, 'FAIL');
   assert.equal(failedRuntime.evidenceBoundary.dataPreserved, 'NOT_VERIFIED_EXTERNAL_BACKUP');
+});
+
+test('resolveManifestPath forwards (abi, artifactRoot) to latestPublishedSignedHap', t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-resolve-manifest-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const writeRun = (runId, abi, finishedAt) => {
+    const dir = join(root, runId);
+    mkdirSync(dir, { recursive: true });
+    const manifestPath = join(dir, 'manifest.json');
+    writeFileSync(manifestPath, JSON.stringify({
+      schemaVersion: 2,
+      name: 'reader-harmonyos-hap-run',
+      runId,
+      abi,
+      finishedAt,
+      artifacts: [{ kind: 'signed', path: 'entry-default-signed.hap' }],
+    }));
+    return manifestPath;
+  };
+  const expectedX86 = writeRun('run-x86', 'x86_64', '2026-12-09T02:00:00Z');
+  writeRun('run-arm-old', 'arm64-v8a', '2026-12-09T01:00:00Z');
+  const expectedArm = writeRun('run-arm-new', 'arm64-v8a', '2026-12-09T03:00:00Z');
+
+  assert.equal(resolveManifestPath('latest', 'arm64-v8a', root), expectedArm);
+  assert.equal(resolveManifestPath('latest', 'x86_64', root), expectedX86);
+  const previousAbi = process.env.READER_HARMONY_ABI;
+  delete process.env.READER_HARMONY_ABI;
+  try {
+    assert.equal(resolveManifestPath(undefined, undefined, root), expectedArm);
+    process.env.READER_HARMONY_ABI = 'x86_64';
+    assert.equal(resolveManifestPath('latest', undefined, root), expectedX86);
+  } finally {
+    if (previousAbi !== undefined) process.env.READER_HARMONY_ABI = previousAbi;
+    else delete process.env.READER_HARMONY_ABI;
+  }
 });
