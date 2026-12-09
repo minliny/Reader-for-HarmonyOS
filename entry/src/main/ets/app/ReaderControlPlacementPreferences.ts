@@ -1,7 +1,6 @@
 import common from '@ohos.app.ability.common';
-import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from './ReaderHostPreferences';
 import { ReaderThemeHost } from './ReaderThemeHost';
 import { readerControlAlignment, type ReaderControlAlignment } from '../common/reading/ReaderControlPlacement';
 
@@ -26,7 +25,7 @@ class ReaderControlPlacementPreferencesState {
 
 export class ReaderControlPlacementPreferences {
   private static readonly state: ReaderControlPlacementPreferencesState = new ReaderControlPlacementPreferencesState();
-  private store: preferences.Preferences | undefined;
+  private store: ReaderHostPreferencesStore | undefined;
   private readonly context: common.UIAbilityContext;
   private readonly ownerCurrent: () => boolean;
 
@@ -68,7 +67,7 @@ export class ReaderControlPlacementPreferences {
     return this.enqueue(async (): Promise<ReaderControlPlacementSaveResult> => {
       if (ReaderControlPlacementPreferences.state.active !== owner || !owner.current() || !inputCurrent() ||
         ReaderControlPlacementPreferences.state.pendingWrites.has(owner.context.filesDir)) return 'ignored';
-      let store: preferences.Preferences;
+      let store: ReaderHostPreferencesStore;
       try { store = await owner.open(); }
       catch (_) { return owner.current() && inputCurrent() ? 'notDispatched' : 'ignored'; }
       if (!owner.current() || !inputCurrent()) return 'ignored';
@@ -85,7 +84,7 @@ export class ReaderControlPlacementPreferences {
       if (ReaderControlPlacementPreferences.state.active !== owner || !owner.current() || !inputCurrent()) return 'ignored';
       const original = ReaderControlPlacementPreferences.state.pendingWrites.get(owner.context.filesDir);
       if (original === undefined || original.generation !== generation) return 'ignored';
-      let store: preferences.Preferences;
+      let store: ReaderHostPreferencesStore;
       try { store = await owner.open(); }
       catch (_) { return owner.current() && inputCurrent() ? 'pending' : 'ignored'; }
       if (!owner.current() || !inputCurrent()) return 'ignored';
@@ -104,14 +103,14 @@ export class ReaderControlPlacementPreferences {
     });
   }
 
-  private async open(): Promise<preferences.Preferences> {
+  private async open(): Promise<ReaderHostPreferencesStore> {
     if (this.store !== undefined) return this.store;
-    const store = await preferences.getPreferences(this.context, readerHostPreferencesName(this.context.filesDir, PREFERENCES_NAME));
+    const store = await openReaderHostPreferences(this.context, PREFERENCES_NAME);
     this.store = store;
     return store;
   }
 
-  private async write(store: preferences.Preferences, original: ReaderControlPlacementSave): Promise<ReaderControlPlacementSaveResult> {
+  private async write(store: ReaderHostPreferencesStore, original: ReaderControlPlacementSave): Promise<ReaderControlPlacementSaveResult> {
     const directory = this.context.filesDir;
     ReaderControlPlacementPreferences.state.pendingWrites.set(directory, original);
     try {

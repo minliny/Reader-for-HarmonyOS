@@ -1,5 +1,3 @@
-import { evaluateNativeLayoutInvariants, type LayoutInvariantFeatureAssertion, type LayoutInvariantNativeCoverage,
-  type LayoutInvariantNativeSample } from './LayoutInvariantNativeAudit';
 import type { LayoutInvariantRect, LayoutInvariantRule, LayoutInvariantViolation } from './LayoutInvariantTypes';
 
 export type { LayoutInvariantRect, LayoutInvariantRule, LayoutInvariantViolation };
@@ -48,15 +46,12 @@ export interface LayoutInvariantSample {
   checkRecovery: boolean;
   mainInputEnabled?: boolean;
   requiresNativeMainInput?: boolean;
-  native?: LayoutInvariantNativeSample;
 }
 
 export interface LayoutInvariantResult {
   violations: LayoutInvariantViolation[];
   missing: string[];
   observedRules: LayoutInvariantRule[];
-  nativeAudit?: LayoutInvariantNativeCoverage;
-  features?: LayoutInvariantFeatureAssertion[];
 }
 
 interface MeasuredControl {
@@ -247,10 +242,5 @@ export function evaluateLayoutInvariants(sample: LayoutInvariantSample): LayoutI
     }
     layer.push({ id, bounds: frame });
   }
-  const native = sample.native;
-  if (native === undefined) return { violations, missing, observedRules: [...observed].sort() };
-  const additional = evaluateNativeLayoutInvariants(native, fontScale);
-  return { violations: [...violations, ...additional.violations], missing: [...missing, ...additional.missing],
-    observedRules: [...observed, ...additional.observedRules].sort((a: LayoutInvariantRule, b: LayoutInvariantRule): number =>
-      Number(a.slice(1)) - Number(b.slice(1))), nativeAudit: additional.nativeAudit, features: additional.features };
+  return { violations, missing, observedRules: [...observed].sort() };
 }

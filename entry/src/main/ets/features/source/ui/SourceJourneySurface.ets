@@ -5,8 +5,7 @@ import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import type { LayoutInvariantRect } from '../../../ui/layout/LayoutInvariantEvaluator';
-import type { LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantNativeAudit';
+import type { LayoutInvariantRect, LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantTypes';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';

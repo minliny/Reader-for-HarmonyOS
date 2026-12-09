@@ -2,7 +2,7 @@ import { MESSAGE_ACTION } from '../foundation/ReaderMessageStyle';
 import { readerLineHeightFp } from '../foundation/ReaderTypography';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT } from '../foundation/ReaderLayoutInvariantSignals';
-import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantNativeAudit';
+import type { LayoutInvariantSurfaceHint } from '../layout/LayoutInvariantTypes';
 import { readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../foundation/ReaderWindowMetrics';
 import { SurfaceHorizontalFrame, SurfaceWidthSpec, resolveHorizontalFrame } from '../layout/SurfaceHorizontalGeometry';
 import { readerAppColor } from '../foundation/ReaderAppColors';

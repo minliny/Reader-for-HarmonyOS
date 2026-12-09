@@ -61,7 +61,7 @@ function main() {
   const nonDocument = paths.filter(path => !isHostDocument(path));
   const designContractPaths = [
     'tests/navigation-geometry/design-size-contract.json',
-    'entry/src/main/ets/ui/layout/LayoutInvariantNativeAudit.ts',
+    'entry/src/main/ets/app/diagnostics/LayoutInvariantNativeAudit.ts',
   ];
   const designContractChanged = nonDocument.some(path => designContractPaths.includes(path));
   const selected = affectedHostDomains(nonDocument);

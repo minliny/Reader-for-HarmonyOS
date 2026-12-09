@@ -6,6 +6,7 @@ import { READER_THEME_DEFINITIONS, type ReaderThemeDefinition } from '../../ui/f
 import { readerInteractiveSafeBottom, readerStableInteractiveSafeTop, readerStableInteractiveSafeBottom, type ReaderWindowMetricsSnapshot }
   from '../../ui/foundation/ReaderWindowMetrics';
 import type { LayoutInvariantNode, LayoutInvariantRect } from '../../ui/layout/LayoutInvariantEvaluator';
+import type { LayoutAuditPlacement, LayoutInvariantSurfaceHint } from '../../ui/layout/LayoutInvariantTypes';
 import { READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_FOOTER, READER_LAYOUT_NATIVE_MATERIAL,
   READER_LAYOUT_READING_PAPER, READER_LAYOUT_ROTATION_ENVELOPE, READER_LAYOUT_SURFACE_HINT }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
@@ -13,12 +14,11 @@ import { inspectReaderNativeMaterialPaint, type ReaderNativeMaterialAttributes }
 import { evaluateReaderIslandContrast, readerIslandContrastPalette } from '../../ui/layout/ReaderIslandContrastEvaluator';
 import { measureMountedTextEvidence, measuredTextReflowClips, READER_LAYOUT_IMPORT_HINT_TEXT_ID,
   READER_LAYOUT_IMPORT_LABEL_TEXT_ID, READER_LAYOUT_MOUNTED_TEXT_CONTROLLER,
-  type LayoutAuditClose, type LayoutAuditHitTest, type LayoutAuditPlacement, type LayoutInvariantDensityAudit,
+  type LayoutAuditClose, type LayoutAuditHitTest, type LayoutInvariantDensityAudit,
   type LayoutInvariantFeatureAssertion, type LayoutInvariantMountedTextDiagnostics, type LayoutInvariantMountedTextEvidence,
   type LayoutInvariantMountedTextStyle, type LayoutInvariantNativeNode, type LayoutInvariantNativeSample,
   type LayoutInvariantSurfaceAudit, type LayoutInvariantTextLineRange, type LayoutInvariantTextReflow }
-  from '../../ui/layout/LayoutInvariantNativeAudit';
-import type { LayoutInvariantSurfaceHint } from '../../ui/layout/LayoutInvariantNativeAudit';
+  from './LayoutInvariantNativeAudit';
 import { readerNativeTextSliceAudit } from '../../ui/layout/ReaderNativeTextSliceAudit';
 
 interface ReaderNativeInspectorAttributes extends ReaderNativeMaterialAttributes, LayoutInvariantMountedTextStyle {

@@ -1,7 +1,6 @@
 import { common } from '@kit.AbilityKit';
-import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from './ReaderHostPreferences';
 import { ReaderThemeHost } from './ReaderThemeHost';
 import { DEFAULT_READER_SMART_GESTURES, normalizeReaderSmartGestureSettings,
   type ReaderSmartGestureSettings } from '../features/reading/application/ReaderSmartGesturePolicy';
@@ -13,7 +12,7 @@ const STATE_KEY = 'readerSmartGestureSettings';
 class ReaderSmartGesturePreferencesState {
   generation: number = 0;
   context: common.UIAbilityContext | undefined = undefined;
-  store: Promise<preferences.Preferences> | undefined = undefined;
+  store: Promise<ReaderHostPreferencesStore> | undefined = undefined;
   readonly ioLane: AsyncSerialLane = new AsyncSerialLane();
 }
 
@@ -21,12 +20,12 @@ class ReaderSmartGesturePreferencesState {
 export class ReaderSmartGesturePreferences {
   private static readonly state: ReaderSmartGesturePreferencesState = new ReaderSmartGesturePreferencesState();
 
-  private static openStore(context: common.UIAbilityContext, generation: number): Promise<preferences.Preferences> {
+  private static openStore(context: common.UIAbilityContext, generation: number): Promise<ReaderHostPreferencesStore> {
     if (generation !== ReaderSmartGesturePreferences.state.generation) {
       return Promise.reject(new Error('SMART_GESTURE_PREFERENCES_RETIRED'));
     }
-    const store = preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, STORE_NAME))
-      .then((prefs: preferences.Preferences): preferences.Preferences => {
+    const store = openReaderHostPreferences(context, STORE_NAME)
+      .then((prefs: ReaderHostPreferencesStore): ReaderHostPreferencesStore => {
         if (generation !== ReaderSmartGesturePreferences.state.generation) {
           throw new Error('SMART_GESTURE_PREFERENCES_RETIRED');
         }
@@ -44,7 +43,7 @@ export class ReaderSmartGesturePreferences {
     const generation = ++ReaderSmartGesturePreferences.state.generation;
     ReaderSmartGesturePreferences.state.context = context;
     AppStorage.setOrCreate(STATE_KEY, DEFAULT_READER_SMART_GESTURES);
-    const store = ReaderSmartGesturePreferences.state.ioLane.enqueue((): Promise<preferences.Preferences> =>
+    const store = ReaderSmartGesturePreferences.state.ioLane.enqueue((): Promise<ReaderHostPreferencesStore> =>
       ReaderSmartGesturePreferences.openStore(context, generation))
       .catch((error: Error): never => {
         if (ReaderSmartGesturePreferences.state.store === store) ReaderSmartGesturePreferences.state.store = undefined;

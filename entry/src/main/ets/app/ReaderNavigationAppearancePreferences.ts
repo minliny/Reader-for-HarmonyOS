@@ -1,8 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import common from '@ohos.app.ability.common';
-import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../common/AsyncSerialLane';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from './ReaderHostPreferences';
 import { ReaderThemeHost } from './ReaderThemeHost';
 import {
   normalizeReaderNavigationPreferences, type ReaderNavigationPreferenceChange, type ReaderNavigationPreferences,
@@ -22,7 +21,7 @@ interface ReaderNavigationPreferenceWrite {
 
 class ReaderNavigationAppearanceState {
   context: common.UIAbilityContext | undefined = undefined;
-  store: preferences.Preferences | undefined = undefined;
+  store: ReaderHostPreferencesStore | undefined = undefined;
   readonly pendingWrites: Map<string, ReaderNavigationPreferenceWrite> = new Map();
   publishedDirectory: string | undefined = undefined;
   generation: number = 0;
@@ -133,7 +132,7 @@ export class ReaderNavigationAppearancePreferences {
     });
   }
 
-  private static async read(store: preferences.Preferences): Promise<ReaderNavigationPreferences> {
+  private static async read(store: ReaderHostPreferencesStore): Promise<ReaderNavigationPreferences> {
     const raw = await store.get(SNAPSHOT_KEY, '');
     let decoded: ReaderNavigationPreferencesSnapshot | undefined;
     if (typeof raw === 'string' && raw.length > 0) {
@@ -142,11 +141,11 @@ export class ReaderNavigationAppearancePreferences {
     return normalizeReaderNavigationPreferences(decoded);
   }
 
-  private static async open(generation: number): Promise<preferences.Preferences> {
+  private static async open(generation: number): Promise<ReaderHostPreferencesStore> {
     this.current(generation);
     if (ReaderNavigationAppearancePreferences.state.store !== undefined) return ReaderNavigationAppearancePreferences.state.store;
     const context = ReaderNavigationAppearancePreferences.state.context!;
-    const store = await preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, PREFERENCES_NAME));
+    const store = await openReaderHostPreferences(context, PREFERENCES_NAME);
     this.current(generation);
     ReaderNavigationAppearancePreferences.state.store = store;
     return store;

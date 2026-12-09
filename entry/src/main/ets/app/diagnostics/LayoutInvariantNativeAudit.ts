@@ -1,10 +1,12 @@
 import { evaluateReaderIslandContrast, readerIslandContrastPalette, type ReaderIslandContrastCheck }
-  from './ReaderIslandContrastEvaluator';
-import type { LayoutInvariantRect, LayoutInvariantRule, LayoutInvariantViolation } from './LayoutInvariantTypes';
-import type { ReaderNativeMaterialPaint } from './ReaderNativeMaterialPaint';
+  from '../../ui/layout/ReaderIslandContrastEvaluator';
+import { evaluateLayoutInvariants, type LayoutInvariantResult, type LayoutInvariantSample }
+  from '../../ui/layout/LayoutInvariantEvaluator';
+import type { LayoutAuditPlacement, LayoutInvariantRect, LayoutInvariantRule, LayoutInvariantSurfaceHint,
+  LayoutInvariantViolation } from '../../ui/layout/LayoutInvariantTypes';
+import type { ReaderNativeMaterialPaint } from '../../ui/layout/ReaderNativeMaterialPaint';
 
 export type LayoutAuditHitTest = 'none' | 'block' | 'default' | 'transparent';
-export type LayoutAuditPlacement = 'center' | 'bottom-center' | 'side-end' | 'anchor' | 'anchor-overlap';
 export type LayoutAuditClose = 'visible' | 'scroll-reachable' | 'native-dismiss' | 'absent' | 'unknown';
 export const READER_LAYOUT_IMPORT_LABEL_TEXT_ID = 'reader-local-import-file-selection-label';
 export const READER_LAYOUT_IMPORT_HINT_TEXT_ID = 'reader-local-import-selection-hint';
@@ -55,17 +57,6 @@ export interface LayoutInvariantMountedTextObservation {
   id: string;
   evidence: LayoutInvariantMountedTextEvidence;
   frame: LayoutInvariantRect;
-}
-
-export interface LayoutInvariantSurfaceHint {
-  placement: LayoutAuditPlacement;
-  anchor?: LayoutInvariantRect;
-  viewport?: LayoutInvariantRect;
-  dialog?: boolean;
-  windowEdge?: boolean;
-  contentMeasured?: boolean;
-  nativeDismiss?: boolean;
-  nativePopupBubble?: boolean;
 }
 
 export interface LayoutInvariantNativeNode {
@@ -177,12 +168,13 @@ interface LayoutInvariantNativeClippingObservation {
   ink?: LayoutInvariantRect;
 }
 
-export interface LayoutInvariantNativeResult {
-  violations: LayoutInvariantViolation[];
-  missing: string[];
-  observedRules: LayoutInvariantRule[];
-  nativeAudit: LayoutInvariantNativeCoverage;
-  features: LayoutInvariantFeatureAssertion[];
+export interface LayoutInvariantFullSample extends LayoutInvariantSample {
+  native?: LayoutInvariantNativeSample;
+}
+
+export interface LayoutInvariantFullResult extends LayoutInvariantResult {
+  nativeAudit?: LayoutInvariantNativeCoverage;
+  features?: LayoutInvariantFeatureAssertion[];
 }
 
 interface LayoutDensitySpec {
@@ -282,7 +274,7 @@ function add(violations: LayoutInvariantViolation[], rule: LayoutInvariantRule, 
   violations.push({ rule, nodeId, detail });
 }
 
-function checkFooters(sample: LayoutInvariantNativeSample, result: LayoutInvariantNativeResult): void {
+function checkFooters(sample: LayoutInvariantNativeSample, result: LayoutInvariantResult): void {
   if (sample.dockBounds.length === 0) {
     if (sample.expectDock) result.missing.push('R8:footer-bounds');
     return;
@@ -297,7 +289,7 @@ function checkFooters(sample: LayoutInvariantNativeSample, result: LayoutInvaria
   }
 }
 
-function checkSurfaces(sample: LayoutInvariantNativeSample, result: LayoutInvariantNativeResult): void {
+function checkSurfaces(sample: LayoutInvariantNativeSample, result: LayoutInvariantResult): void {
   for (const surface of sample.surfaces) {
     const panel = surface.bounds;
     const viewport = surface.viewport ?? sample.safeViewport;
@@ -347,7 +339,7 @@ function checkSurfaces(sample: LayoutInvariantNativeSample, result: LayoutInvari
   }
 }
 
-function checkContrast(sample: LayoutInvariantNativeSample, result: LayoutInvariantNativeResult): void {
+function checkContrast(sample: LayoutInvariantNativeSample, result: LayoutInvariantResult): void {
   if (sample.readingPaperEvidenceMissing === true) result.missing.push('R11:reading-paper');
   if (sample.readingPaletteChecks === undefined) {
     for (const scheme of ['day', 'night']) {
@@ -372,7 +364,7 @@ function checkContrast(sample: LayoutInvariantNativeSample, result: LayoutInvari
   }
 }
 
-function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: string, result: LayoutInvariantNativeResult): void {
+function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: string, result: LayoutInvariantResult): void {
   if (checks.length === 0) { result.missing.push(`R11:palette:${source}`); return; }
   if (!result.observedRules.includes('R11')) result.observedRules.push('R11');
   for (const check of checks) {
@@ -382,7 +374,7 @@ function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: strin
   }
 }
 
-function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | undefined, result: LayoutInvariantNativeResult): void {
+function checkDensity(sample: LayoutInvariantNativeSample, fontScale: number | undefined, result: LayoutInvariantResult): void {
   for (const measurement of sample.density) {
     const spec = DENSITY_SPECS.find((item: LayoutDensitySpec): boolean => item.id === measurement.specId);
     const frame = measurement.bounds;
@@ -490,7 +482,8 @@ function maxSubtreeZIndex(node: LayoutInvariantNativeNode, byKey: Map<string, La
   return maxZ;
 }
 
-function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInvariantNativeResult): void {
+function checkNativeNodes(sample: LayoutInvariantNativeSample, nativeAudit: LayoutInvariantNativeCoverage,
+  result: LayoutInvariantResult): void {
   const byKey = new Map<string, LayoutInvariantNativeNode>();
   for (const node of sample.nodes) byKey.set(node.key, node);
   const siblings = new Map<string, LayoutInvariantNativeNode[]>();
@@ -511,15 +504,15 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
     if (rect === undefined || !validRect(rect)) { result.missing.push(`R13:native-bounds:${node.id}`); continue; }
     if (sample.viewport !== undefined && !overlaps(sample.viewport, rect, 0)) continue;
     if (node.scrollClip && node.clip !== undefined && !overlaps(node.clip, rect, 0)) continue;
-    if (node.type === 'Text') result.nativeAudit.textCount += 1;
-    if (isImage(node)) result.nativeAudit.imageCount += 1;
-    if (node.interactive) result.nativeAudit.interactiveCount += 1;
+    if (node.type === 'Text') nativeAudit.textCount += 1;
+    if (isImage(node)) nativeAudit.imageCount += 1;
+    if (node.interactive) nativeAudit.interactiveCount += 1;
     if (!node.scrollClip && (node.interactive || node.type === 'Text')) crossLayerTargets.push(node);
     const evidence = node.mountedText;
     if (evidence !== undefined) {
-      const mountedText = result.nativeAudit.mountedText ?? [];
+      const mountedText = nativeAudit.mountedText ?? [];
       mountedText.push({ key: node.key, id: node.id, frame: rect, evidence });
-      result.nativeAudit.mountedText = mountedText;
+      nativeAudit.mountedText = mountedText;
     }
     const ink = evidence?.ink;
     if (evidence?.status === 'missing' || (evidence?.status === 'measured' && !validRect(ink))) {
@@ -545,15 +538,14 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
       reasons.push('frame-outside-parent');
     }
     if (reasons.length > 0) {
-      const coverage = result.nativeAudit;
-      coverage.clippingOffenderCount = (coverage.clippingOffenderCount ?? 0) + 1;
-      const offenders = coverage.clippingOffenders ?? [];
+      nativeAudit.clippingOffenderCount = (nativeAudit.clippingOffenderCount ?? 0) + 1;
+      const offenders = nativeAudit.clippingOffenders ?? [];
       // The layout receipt is a single bounded hilog line.
       if (offenders.length < 3) {
         offenders.push({ key: node.key, id: node.id, stableId: node.stableId, type: node.type,
           frame: rect, parentBounds: node.parentBounds, clip: clipForViolation ?? node.clip, scrollClip: node.scrollClip,
           reasons, reflow: node.textReflow, ink });
-        coverage.clippingOffenders = offenders;
+        nativeAudit.clippingOffenders = offenders;
       }
     }
     if (node.interactive && node.enabled === true && node.hitTest === 'none' && node.inputAdmissionSuppressed !== true) {
@@ -594,30 +586,37 @@ function checkNativeNodes(sample: LayoutInvariantNativeSample, result: LayoutInv
     }
   }
   if (sample.complete && sample.viewport !== undefined && validRect(sample.viewport) &&
-    result.nativeAudit.textCount + result.nativeAudit.imageCount + result.nativeAudit.interactiveCount > 0) {
+    nativeAudit.textCount + nativeAudit.imageCount + nativeAudit.interactiveCount > 0) {
     if (!mountedTextEvidenceMissing) result.observedRules.push('R13');
   } else result.missing.push('R13:native-tree');
 }
 
-export function evaluateNativeLayoutInvariants(sample: LayoutInvariantNativeSample, fontScale?: number): LayoutInvariantNativeResult {
-  const result: LayoutInvariantNativeResult = { violations: [], missing: [], observedRules: [],
-    nativeAudit: { textCount: 0, imageCount: 0, interactiveCount: 0, complete: sample.complete }, features: sample.features };
-  checkFooters(sample, result);
-  checkSurfaces(sample, result);
-  checkContrast(sample, result);
-  checkDensity(sample, fontScale, result);
-  checkNativeNodes(sample, result);
-  if (sample.features.some((feature: LayoutInvariantFeatureAssertion): boolean => feature.state !== 'missing')) result.observedRules.push('R14');
-  for (const feature of sample.features) {
+export function evaluateLayoutAndNativeInvariants(sample: LayoutInvariantFullSample): LayoutInvariantFullResult {
+  const base = evaluateLayoutInvariants(sample);
+  const native = sample.native;
+  if (native === undefined) {
+    return { violations: base.violations, missing: base.missing, observedRules: base.observedRules };
+  }
+  const nativeAudit: LayoutInvariantNativeCoverage = { textCount: 0, imageCount: 0, interactiveCount: 0, complete: native.complete };
+  const result: LayoutInvariantFullResult = { violations: [...base.violations], missing: [...base.missing],
+    observedRules: [...base.observedRules], nativeAudit, features: native.features };
+  checkFooters(native, result);
+  checkSurfaces(native, result);
+  checkContrast(native, result);
+  checkDensity(native, sample.fontScale, result);
+  checkNativeNodes(native, nativeAudit, result);
+  if (native.features.some((feature: LayoutInvariantFeatureAssertion): boolean => feature.state !== 'missing')) result.observedRules.push('R14');
+  for (const feature of native.features) {
     if (feature.state === 'fail') add(result.violations, 'R14', feature.id, feature.detail);
     if (feature.state === 'missing') result.missing.push(`R14:feature:${feature.id}`);
   }
-  for (const required of sample.requiredFeatures ?? []) {
-    if (!sample.features.some((feature: LayoutInvariantFeatureAssertion): boolean => feature.id === required) &&
+  for (const required of native.requiredFeatures ?? []) {
+    if (!native.features.some((feature: LayoutInvariantFeatureAssertion): boolean => feature.id === required) &&
       !result.missing.includes(`R14:feature:${required}`)) result.missing.push(`R14:feature:${required}`);
   }
-  for (const rule of sample.requiredRules ?? []) {
+  for (const rule of native.requiredRules ?? []) {
     if (!result.observedRules.includes(rule)) result.missing.push(`${rule}:no-applicable-evidence`);
   }
+  result.observedRules.sort((a: LayoutInvariantRule, b: LayoutInvariantRule): number => Number(a.slice(1)) - Number(b.slice(1)));
   return result;
 }

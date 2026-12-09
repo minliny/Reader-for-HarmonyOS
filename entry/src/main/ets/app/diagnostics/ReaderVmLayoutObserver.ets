@@ -10,8 +10,8 @@ import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
 import { readerFrameChildQueryRange } from '../../ui/layout/ReaderFrameChildQueryRange';
 import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
 import { READER_LAYOUT_INVARIANT_PROPERTY, readerLayoutOverlayRoots, readerOwnedLayoutModals } from '../../ui/foundation/ReaderLayoutInvariantSignals';
-import { evaluateLayoutInvariants, READER_PAGED_INPUT_SCOPE } from '../../ui/layout/LayoutInvariantEvaluator';
-import type { LayoutInvariantNode, LayoutInvariantTag, LayoutInvariantRect, LayoutInvariantResult } from '../../ui/layout/LayoutInvariantEvaluator';
+import { READER_PAGED_INPUT_SCOPE, type LayoutInvariantNode, type LayoutInvariantTag, type LayoutInvariantRect } from '../../ui/layout/LayoutInvariantEvaluator';
+import { evaluateLayoutAndNativeInvariants, type LayoutInvariantFullResult } from './LayoutInvariantNativeAudit';
 
 interface LayoutNodeVisit {
   node: FrameNode;
@@ -41,7 +41,7 @@ interface FrameScanIssue {
   lastChildIndex?: number;
 }
 
-interface LayoutInvariantReceipt extends LayoutInvariantResult {
+interface LayoutInvariantReceipt extends LayoutInvariantFullResult {
   schemaVersion: number;
   sequence: number;
   route: string;
@@ -188,7 +188,7 @@ export struct ReaderVmLayoutObserver {
     if (scanned && this.frameScanIssue === undefined) this.modalWasOpen = modalOpen;
     const recoveryPending = this.modalRecoveryAfter >= 0 && now < this.modalRecoveryAfter;
     const recovery = this.modalRecoveryAfter >= 0 && !recoveryPending;
-    const result = evaluateLayoutInvariants({ nodes: this.invariantNodes, scanComplete: scanned && this.frameScanIssue === undefined,
+    const result = evaluateLayoutAndNativeInvariants({ nodes: this.invariantNodes, scanComplete: scanned && this.frameScanIssue === undefined,
       safeTopVp: metrics.ready ? readerVisualSafeTop(metrics) : undefined,
       fontScale: metrics.ready ? metrics.systemFontScale : undefined,
       requiresHeader: this.requiresHeader, requiresControl: this.requiresControl,

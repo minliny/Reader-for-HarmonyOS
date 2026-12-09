@@ -1,6 +1,5 @@
-import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
-import preferences from '@ohos.data.preferences';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import {
@@ -39,7 +38,7 @@ const ttsPreferencesFile = new ReaderTtsPreferencesGatewayState();
 
 export class ReaderTtsPreferencesGateway {
   private readonly runtimeOwner: ReaderRuntimeOwner;
-  private store: preferences.Preferences | undefined = undefined;
+  private store: ReaderHostPreferencesStore | undefined = undefined;
 
 
   constructor(runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) { this.runtimeOwner = runtimeOwner; }
@@ -94,14 +93,14 @@ export class ReaderTtsPreferencesGateway {
       throw new Error('TTS_PREFERENCE_OWNER_SUPERSEDED');
   }
 
-  private async readSnapshot(store: preferences.Preferences): Promise<ReaderTtsPreferencesSnapshot> {
+  private async readSnapshot(store: ReaderHostPreferencesStore): Promise<ReaderTtsPreferencesSnapshot> {
     const raw = (await store.get(READER_TTS_SNAPSHOT_KEY, '')) as string;
     if (raw.length === 0) return createDefaultReaderTtsPreferencesSnapshot();
     try { return normalizeReaderTtsPreferencesSnapshot(JSON.parse(raw) as ReaderTtsPreferencesSnapshot); }
     catch (_) { return createDefaultReaderTtsPreferencesSnapshot(); }
   }
 
-  private async writeSnapshot(store: preferences.Preferences,
+  private async writeSnapshot(store: ReaderHostPreferencesStore,
     requested: ReaderTtsPreferencesSnapshot): Promise<ReaderTtsPreferencesSnapshot> {
     if (ttsPreferencesFile.acceptedRevision >= Number.MAX_SAFE_INTEGER)
       throw new Error('TTS_PREFERENCE_REVISION_EXHAUSTED');
@@ -125,10 +124,9 @@ export class ReaderTtsPreferencesGateway {
       revision === ttsPreferencesFile.acceptedRevision && isAdmitted?.() !== false);
   }
 
-  private async ensureStore(): Promise<preferences.Preferences> {
+  private async ensureStore(): Promise<ReaderHostPreferencesStore> {
     if (this.store !== undefined) return this.store;
-    const context = this.runtimeOwner.getUIAbilityContext();
-    this.store = await preferences.getPreferences(context, readerHostPreferencesName(context.filesDir, READER_TTS_PREFERENCES_NAME));
+    this.store = await openReaderHostPreferences(this.runtimeOwner.getUIAbilityContext(), READER_TTS_PREFERENCES_NAME);
     return this.store;
   }
 }

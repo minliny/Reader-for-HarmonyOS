@@ -1,9 +1,8 @@
-import { readerHostPreferencesName } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
-import preferences from '@ohos.data.preferences';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
+import { openReaderHostPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { requireNonNegativeInteger, requireObject, requireString } from './ReadingRpcCodec';
@@ -64,7 +63,7 @@ class ReadingRecordProcessState {
 /** Single durable idempotent outbox across Ability/Runtime lifetimes. */
 export class ReadingRecordGateway {
   private readonly runtimeOwner: ReaderRuntimeOwnerPort;
-  private store: preferences.Preferences | undefined = undefined;
+  private store: ReaderHostPreferencesStore | undefined = undefined;
   private deviceIdTask: Promise<string> | undefined = undefined;
   private static readonly shared: ReadingRecordProcessState = new ReadingRecordProcessState();
   private readonly outboxLane: AsyncSerialLane = new AsyncSerialLane();
@@ -325,7 +324,7 @@ export class ReadingRecordGateway {
     });
   }
 
-  private async loadOutboxAndMigrate(store: preferences.Preferences): Promise<void> {
+  private async loadOutboxAndMigrate(store: ReaderHostPreferencesStore): Promise<void> {
     const raw = await store.get(OUTBOX_KEY, '') as string;
     this.assertCurrent();
     if (typeof raw !== 'string') throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存格式无效，原记录已保留。');
@@ -355,7 +354,7 @@ export class ReadingRecordGateway {
     ReadingRecordGateway.shared.retiredMemory = [];
   }
 
-  private async migrateLegacyJournal(store: preferences.Preferences, restored: ReadingRecordIntent[]): Promise<string | undefined> {
+  private async migrateLegacyJournal(store: ReaderHostPreferencesStore, restored: ReadingRecordIntent[]): Promise<string | undefined> {
     const raw = await store.get(LEGACY_JOURNAL_KEY, '');
     this.assertCurrent();
     if (raw === '') { this.legacyJournalNeedsClear = true; return undefined; }
@@ -383,7 +382,7 @@ export class ReadingRecordGateway {
     return undefined;
   }
 
-  private async migrateLegacyPending(store: preferences.Preferences, restored: ReadingRecordIntent[], confirmed?: string): Promise<void> {
+  private async migrateLegacyPending(store: ReaderHostPreferencesStore, restored: ReadingRecordIntent[], confirmed?: string): Promise<void> {
     const raw = await store.get(LEGACY_PENDING_KEY, '');
     this.assertCurrent();
     if (raw === '') return;
@@ -540,10 +539,9 @@ export class ReadingRecordGateway {
     try { return await this.deviceIdTask; } catch (error) { this.deviceIdTask = undefined; throw error; }
   }
 
-  private async ensureStore(): Promise<preferences.Preferences> {
+  private async ensureStore(): Promise<ReaderHostPreferencesStore> {
     if (this.store === undefined) {
-      const ctx = this.runtimeOwner.getUIAbilityContext();
-      this.store = await preferences.getPreferences(ctx, readerHostPreferencesName(ctx.filesDir, PREFS_NAME));
+      this.store = await openReaderHostPreferences(this.runtimeOwner.getUIAbilityContext(), PREFS_NAME);
     }
     return this.store;
   }

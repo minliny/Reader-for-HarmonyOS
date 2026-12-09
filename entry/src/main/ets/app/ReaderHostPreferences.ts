@@ -1,6 +1,9 @@
-import common from '@ohos.app.ability.common';
+import type common from '@ohos.app.ability.common';
 import preferences from '@ohos.data.preferences';
-import { readerHostPreferencesName } from '../common/diagnostics/ReaderPublicFixtureScope';
+import {
+  readerHostApplicationPreferencesName,
+  readerHostPreferencesName,
+} from '../common/diagnostics/ReaderPublicFixtureScope';
 
 export type ReaderPreferenceScalar = string | number | boolean;
 
@@ -12,12 +15,7 @@ export interface ReaderHostPreferencesStore {
   flush(): Promise<void>;
 }
 
-export async function openReaderHostPreferences(
-  context: common.UIAbilityContext,
-  baseName: string,
-): Promise<ReaderHostPreferencesStore> {
-  const name = readerHostPreferencesName(context.filesDir, baseName);
-  const store = await preferences.getPreferences(context, name);
+function wrapReaderHostPreferencesStore(store: preferences.Preferences): ReaderHostPreferencesStore {
   return {
     has: (key: string): Promise<boolean> => store.has(key),
     get: (key: string, fallback: ReaderPreferenceScalar): Promise<unknown> => store.get(key, fallback),
@@ -25,6 +23,22 @@ export async function openReaderHostPreferences(
     delete: (key: string): Promise<void> => store.delete(key),
     flush: (): Promise<void> => store.flush(),
   };
+}
+
+export async function openReaderHostPreferences(
+  context: common.UIAbilityContext,
+  baseName: string,
+): Promise<ReaderHostPreferencesStore> {
+  const name = readerHostPreferencesName(context.filesDir, baseName);
+  return wrapReaderHostPreferencesStore(await preferences.getPreferences(context, name));
+}
+
+export async function openReaderApplicationPreferences(
+  context: common.Context,
+  baseName: string,
+): Promise<ReaderHostPreferencesStore> {
+  const name = readerHostApplicationPreferencesName(baseName);
+  return wrapReaderHostPreferencesStore(await preferences.getPreferences(context, name));
 }
 
 export async function removeReaderHostPreferencesFromCache(

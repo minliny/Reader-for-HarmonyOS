@@ -1,5 +1,4 @@
 import { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
-import { ReaderSystemFileOpenHost } from '../composition/system-open/ReaderSystemFileOpenHost';
 import type { ShelfBook } from '../ReaderCoreGatewayTypes';
 
 export interface SystemFileOpenReaderIdentity { sourceId: string; bookId: string; }
@@ -27,7 +26,6 @@ export interface SystemFileOpenNavigationAdapter {
  * A queue acknowledgement consumes a navigation result, never proves an
  * import, reader exit, transaction commit or visible frame succeeded. */
 export class ReaderSystemFileOpenNavigationHost {
-  private static active: ReaderSystemFileOpenNavigationHost | undefined;
   private mounted: boolean = false;
   private mountGeneration: number = 0;
   private unsubscribe: (() => void) | undefined;
@@ -51,13 +49,12 @@ export class ReaderSystemFileOpenNavigationHost {
     this.mounted = true;
     // Replace the previous root before subscribing. A retained queue head can
     // be delivered synchronously, including during an overlapping remount.
-    const previous = ReaderSystemFileOpenNavigationHost.active;
-    ReaderSystemFileOpenNavigationHost.active = this;
+    const previous = this.owner.claimSystemFileNavigation(this);
     previous?.dispose();
     const generation = ++this.mountGeneration;
-    const unsubscribe = ReaderSystemFileOpenHost.subscribe((): void => {
+    const unsubscribe = this.owner.systemFileOpen()?.subscribe((): void => {
       if (generation === this.mountGeneration) this.consume();
-    });
+    }) ?? ((): void => {});
     // Subscription can deliver synchronously and retire this mount.
     if (generation === this.mountGeneration) this.unsubscribe = unsubscribe;
     else unsubscribe();
@@ -65,7 +62,7 @@ export class ReaderSystemFileOpenNavigationHost {
 
   dispose(): void {
     this.mounted = false;
-    if (ReaderSystemFileOpenNavigationHost.active === this) ReaderSystemFileOpenNavigationHost.active = undefined;
+    this.owner.releaseSystemFileNavigation(this);
     this.mountGeneration += 1;
     this.checking = '';
     this.checked = '';
@@ -92,7 +89,7 @@ export class ReaderSystemFileOpenNavigationHost {
     const id = this.exitId;
     this.exitId = 0;
     this.exitReaderIdentity = '';
-    if (id > 0 && ReaderSystemFileOpenHost.peek()?.id === id) ReaderSystemFileOpenHost.acknowledge(id);
+    if (id > 0 && this.owner.systemFileOpen()?.peek()?.id === id) this.owner.systemFileOpen()?.acknowledge(id);
     return true;
   }
 
@@ -107,12 +104,12 @@ export class ReaderSystemFileOpenNavigationHost {
     if (!this.admitted() || this.applying) return;
     const view = this.currentView();
     if (view === undefined || !view.foreground) return;
-    const result = ReaderSystemFileOpenHost.peek();
+    const result = this.owner.systemFileOpen()?.peek();
     if (result === undefined) return;
     if (result.failure !== undefined || result.book === undefined) {
       this.notice(result.failure?.message ?? '文件暂时无法打开，请从文件管理器重试');
-      if (this.admitted() && ReaderSystemFileOpenHost.peek()?.id === result.id)
-        ReaderSystemFileOpenHost.acknowledge(result.id);
+      if (this.admitted() && this.owner.systemFileOpen()?.peek()?.id === result.id)
+        this.owner.systemFileOpen()?.acknowledge(result.id);
       return;
     }
     if (view.switchBlocked) {
@@ -152,8 +149,8 @@ export class ReaderSystemFileOpenNavigationHost {
             const live = this.currentView();
             if (live === undefined || !live.foreground || live.switchBlocked || live.openBlocked) return;
             this.notice('文件已保存到书架，当前阅读状态未能确认，请稍后打开');
-            if (this.admitted() && ReaderSystemFileOpenHost.peek()?.id === result.id)
-              ReaderSystemFileOpenHost.acknowledge(result.id);
+            if (this.admitted() && this.owner.systemFileOpen()?.peek()?.id === result.id)
+              this.owner.systemFileOpen()?.acknowledge(result.id);
           });
         }
         return;
@@ -173,12 +170,12 @@ export class ReaderSystemFileOpenNavigationHost {
     this.applying = true;
     try {
       const opened = this.adapter.open(result.book);
-      if (this.admitted() && ReaderSystemFileOpenHost.peek()?.id === result.id) {
-        if (opened) ReaderSystemFileOpenHost.acknowledge(result.id);
+      if (this.admitted() && this.owner.systemFileOpen()?.peek()?.id === result.id) {
+        if (opened) this.owner.systemFileOpen()?.acknowledge(result.id);
         else this.reportRejectedOpen(result.id);
       }
     } catch (_) {
-      if (this.admitted() && ReaderSystemFileOpenHost.peek()?.id === result.id)
+      if (this.admitted() && this.owner.systemFileOpen()?.peek()?.id === result.id)
         this.reportRejectedOpen(result.id);
     } finally { this.applying = false; }
   }
@@ -191,7 +188,7 @@ export class ReaderSystemFileOpenNavigationHost {
 
   private checkCurrent(identity: string, resultId: number, navigationGeneration: number, readerIdentity: string,
     sourceId: string, bookId: string): boolean {
-    if (!this.admitted() || this.checking !== identity || ReaderSystemFileOpenHost.peek()?.id !== resultId) return false;
+    if (!this.admitted() || this.checking !== identity || this.owner.systemFileOpen()?.peek()?.id !== resultId) return false;
     const view = this.currentView();
     return view !== undefined && view.reading && view.navigationGeneration === navigationGeneration && view.readerIdentity === readerIdentity &&
       view.book?.sourceId === sourceId && view.book?.bookId === bookId;
@@ -203,10 +200,10 @@ export class ReaderSystemFileOpenNavigationHost {
   private currentExit(readerIdentity: string): boolean {
     return this.admitted() && readerIdentity.length > 0 && this.exitId > 0 &&
       readerIdentity === this.exitReaderIdentity && readerIdentity === this.currentView()?.readerIdentity &&
-      ReaderSystemFileOpenHost.peek()?.id === this.exitId;
+      this.owner.systemFileOpen()?.peek()?.id === this.exitId;
   }
   private admitted(): boolean {
-    return this.mounted && ReaderSystemFileOpenNavigationHost.active === this && this.ownsRuntime();
+    return this.mounted && this.owner.isSystemFileNavigationActive(this) && this.ownsRuntime();
   }
   private ownsRuntime(): boolean {
     try { return ReaderRuntimeOwner.isCurrent(this.owner) && this.adapter.isCurrent(); }
