@@ -89,15 +89,6 @@ try {
   const smokeAcceptance = invalidAcceptance('--core-profile', 'smoke');
   assert.equal(smokeAcceptance.status, 2);
   assert.match(smokeAcceptance.stderr, /acceptance.*release|release.*acceptance/i);
-  const leanAcceptance = invalidAcceptance('--lean-fonts');
-  assert.equal(leanAcceptance.status, 2);
-  assert.match(leanAcceptance.stderr, /--lean-fonts.*--class iteration/);
-  const leanRc = portableSpawnSync(process.execPath,
-    [pipelineEntry, 'build', '--class', 'iteration', '--channel', 'RC', '--lean-fonts'], {
-      env: { ...process.env, READER_HARMONY_ABI: 'arm64-v8a', READER_HARMONY_CORE_PROFILE: 'release' }, encoding: 'utf8',
-    });
-  assert.equal(leanRc.status, 2);
-  assert.match(leanRc.stderr, /--lean-fonts.*DEV/);
   const hapOutputs = join(root, 'hap-outputs');
   put(join(hapOutputs, 'entry-default-signed.hap'));
   put(join(hapOutputs, 'entry-default-unsigned.hap'));

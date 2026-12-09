@@ -6,16 +6,6 @@ import * as coreGateStages from '../../../Reader-Core/scripts/lib/core-gate-stag
 
 const configPath = fileURLToPath(new URL('./hap-required-resources.json', import.meta.url));
 
-// Large CJK fonts have been extracted to the independent fonts-pack/ module.
-// Retain these exports as empty/pass-through so legacy callers stay compatible.
-export const LEAN_OMITTED_FONT_FILES = Object.freeze([]);
-
-export const LEAN_FONT_FALLBACK_MAP = Object.freeze({});
-
-export function leanReaderFontsSource(sourceText) {
-  return String(sourceText);
-}
-
 export function publishVerifiedHapRun(staging, published, assertInputs, recoveryMarker) {
   assertInputs();
   renameSync(staging, published);
@@ -26,12 +16,10 @@ export function publishVerifiedHapRun(staging, published, assertInputs, recovery
   }
 }
 
-export function requiredHapResources(repo, { precomputedRecords, leanFonts = false } = {}) {
+export function requiredHapResources(repo, { precomputedRecords } = {}) {
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   if (config.schemaVersion !== 1 || !config.paths.length || new Set(config.paths).size !== config.paths.length) throw new Error('Invalid required HAP resources');
-  const omitted = leanFonts ? new Set(LEAN_OMITTED_FONT_FILES) : null;
-  const selected = omitted ? config.paths.filter(path => !omitted.has(path)) : config.paths;
-  return selected.map(path => {
+  return config.paths.map(path => {
     if (path.startsWith('/') || path.split('/').some(p => !p || p === '..' || p === '.')) throw new Error('Invalid required resource path');
     const sourcePath = `entry/src/main/resources/rawfile/${path}`, file = resolve(repo, sourcePath);
     const stat = lstatSync(file);
@@ -44,12 +32,8 @@ export function requiredHapResources(repo, { precomputedRecords, leanFonts = fal
     return { path: `resources/rawfile/${path}`, sourcePath, bytes: bytes.length, sha256: digest(bytes) };
   });
 }
-export function verifyRequiredHapResources(records, names, readEntry, { forbiddenEntries = [] } = {}) {
+export function verifyRequiredHapResources(records, names, readEntry) {
   if (!Array.isArray(records) || !records.length || new Set(records.map(r => r.path)).size !== records.length) throw new Error('Required resource receipt is missing or duplicated');
-  const present = new Set(names);
-  for (const forbidden of forbiddenEntries) {
-    if (present.has(forbidden)) throw new Error(`Lean HAP resource must be omitted: ${forbidden}`);
-  }
   for (const expected of records) {
     if (!expected.path.startsWith('resources/rawfile/') || expected.path.split('/').some(p => p === '..' || !p) || names.filter(name => name === expected.path).length !== 1) throw new Error(`Required HAP resource missing/duplicated: ${expected.path}`);
     const bytes = readEntry(expected.path);

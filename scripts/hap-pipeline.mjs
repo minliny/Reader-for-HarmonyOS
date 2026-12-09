@@ -69,10 +69,8 @@ export {
   verifyManifest,
   parseBundleMetadata,
   deploymentSigningRoute,
-  deploymentRoute,
   assertHdcPreflight,
   observeInstalledHapIdentity,
-  storageTransitionCandidate,
   assertInstalledAppVersion,
   assertInstalledDeploymentIdentity,
   installDeployment,
@@ -87,7 +85,7 @@ function parseOptions(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const key = argv[index];
     if (options.has(key)) fail(`duplicate argument: ${key}`, 2);
-    if (key === '--no-launch' || key === '--apply' || key === '--incremental' || key === '--lean-fonts' || key === '--backup-storage') {
+    if (key === '--no-launch' || key === '--apply' || key === '--incremental' || key === '--backup-storage') {
       options.set(key, true);
       continue;
     }
@@ -101,8 +99,8 @@ function parseOptions(argv) {
 function usage() {
   console.error(`Usage:
   node scripts/hap-pipeline.mjs identity [--channel DEV] [--abi arm64-v8a|x86_64] [--build-mode debug|release]
-  node scripts/hap-pipeline.mjs build [--class iteration|acceptance] [--incremental] [--lean-fonts] [--channel DEV|RC|REL] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local|unsigned] [--keep-runs 10] [--core-gate-receipt <receipt.json>]
-  node scripts/hap-pipeline.mjs build-and-install [--class iteration] [--incremental] [--lean-fonts] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local] [--target <exact>] --target-kind vm|physical [--vm-location remote|local] [--vm-log <log>] [--backup-storage] [--no-launch] [--keep-runs 10]
+  node scripts/hap-pipeline.mjs build [--class iteration|acceptance] [--incremental] [--channel DEV|RC|REL] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local|unsigned] [--keep-runs 10] [--core-gate-receipt <receipt.json>]
+  node scripts/hap-pipeline.mjs build-and-install [--class iteration] [--incremental] [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [--signing auto|local] [--target <exact>] --target-kind vm|physical [--vm-location remote|local] [--vm-log <log>] [--backup-storage] [--no-launch] [--keep-runs 10]
   node scripts/hap-pipeline.mjs prune [--artifact-root <directory>] [--keep-runs 10] [--apply]
   node scripts/hap-pipeline.mjs sync-signing [--profile <private-local-profile.json5>]
   node scripts/hap-pipeline.mjs sync-native [--abi arm64-v8a|x86_64] [--core-profile release|smoke] [sync-core alias]
@@ -159,7 +157,7 @@ function resolveRemoteVmDeployOptions(options) {
 }
 
 function splitBuildAndInstallOptions(options) {
-  const buildAllowed = new Set(['--class', '--channel', '--abi', '--core-profile', '--incremental', '--lean-fonts',
+  const buildAllowed = new Set(['--class', '--channel', '--abi', '--core-profile', '--incremental',
     '--signing', '--keep-runs', '--artifact-root', '--contracts-scope']);
   const deployAllowed = new Set(['--target', '--target-kind', '--vm-location', '--vm-log', '--backup-storage', '--no-launch']);
   const buildOptions = new Map();
@@ -197,7 +195,6 @@ async function main() {
   }
   const options = parseOptions(process.argv.slice(3));
   if (!['build', 'build-and-install'].includes(command) && options.has('--incremental')) fail('--incremental applies only to build', 2);
-  if (!['build', 'build-and-install'].includes(command) && options.has('--lean-fonts')) fail('--lean-fonts applies only to build', 2);
   if (command === 'identity') {
     const session = prepareAppIdentity(REPO_ROOT, APP_CONTENT_INPUTS, {
       abi: resolveHarmonyAbi(option(options, '--abi', process.env.READER_HARMONY_ABI)),

@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { copySourceSandbox, isCleanArkTsCompileFailure, sourceSnapshot } from '../hap-pipeline.mjs';
-import { LEAN_OMITTED_FONT_FILES, leanReaderFontsSource, publishVerifiedHapRun,
-  requiredHapResources } from './hap-delivery-evidence.mjs';
+import { publishVerifiedHapRun, requiredHapResources } from './hap-delivery-evidence.mjs';
 
 const asset = 'entry/src/main/resources/base/media/font.bin';
 const profile = 'build-profile.json5';
@@ -251,5 +250,4 @@ test('ReaderFonts.ets supports sandbox file:// loading for externalized fonts wi
   assert.equal(source.includes("$rawfile('ReaderMangaSans900.otf')"), true);
   assert.equal(source.includes("$rawfile('NotoSerifSC-Regular.ttf')"), false);
   assert.equal(source.includes("$rawfile('SarasaMonoSC-Regular.ttf')"), false);
-  assert.equal(leanReaderFontsSource(source), source);
 });

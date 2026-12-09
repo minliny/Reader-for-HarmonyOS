@@ -22,8 +22,7 @@ Cross-platform local HarmonyOS delivery helper (Cargo NAPI + HAP build + fused p
 Options:
   --abi <x86_64|arm64-v8a|both>   Target ABI(s) to build (default: x86_64)
   --clean                         Disable --incremental HAP build (default: incremental enabled)
-  --lean-fonts                    Use lean DEV font bundle for iteration builds
-  --fast                          DEV iteration preset: enables --lean-fonts and --core-profile smoke (unless overridden)
+  --fast                          DEV iteration preset: enables --core-profile smoke (unless overridden)
   --rebuild-core                  Rebuild Core NAPI (WSL2 on Windows; native bash on macOS/Linux), then sync-native
   --core-profile <release|smoke>  Core Cargo profile (default: release; smoke under --fast)
   --install-vm                    Install built x86_64 signed HAP onto emulator/VM preserving data
@@ -49,7 +48,6 @@ function parseArgs(argv) {
   const options = {
     abi: 'x86_64',
     incremental: true,
-    leanFonts: false,
     fast: false,
     rebuildCore: false,
     coreProfile: 'release',
@@ -75,7 +73,6 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--help' || arg === '-h') options.help = true;
     else if (arg === '--clean') options.incremental = false;
-    else if (arg === '--lean-fonts') options.leanFonts = true;
     else if (arg === '--fast') options.fast = true;
     else if (arg === '--rebuild-core') options.rebuildCore = true;
     else if (arg === '--install-vm') options.installVm = true;
@@ -117,7 +114,6 @@ function parseArgs(argv) {
     fail('--core-profile must be release or smoke');
   }
   if (options.fast) {
-    options.leanFonts = true;
     if (!coreProfileSet) options.coreProfile = 'smoke';
   }
   const abis = options.abi === 'both' ? ['x86_64', 'arm64-v8a'] : [options.abi];
@@ -421,7 +417,6 @@ function main() {
     const commonBuildArgs = [
       '--class', 'iteration',
       ...(options.incremental ? ['--incremental'] : []),
-      ...(options.leanFonts ? ['--lean-fonts'] : []),
       '--abi', abi, '--core-profile', options.coreProfile,
     ];
     if (fused) {
@@ -492,7 +487,6 @@ function main() {
       abis: options.abis,
       incremental: options.incremental,
       fast: options.fast,
-      leanFonts: options.leanFonts,
       coreProfile: options.coreProfile,
       rebuildCore: options.rebuildCore,
       installVm: options.installVm,
