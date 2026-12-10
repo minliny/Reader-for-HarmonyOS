@@ -9,11 +9,32 @@ import {
   type ReaderPageTurnStyle, type ReaderScreenDirection, type ReaderScreenTimeout, type ReaderSettingsSnapshot,
   type ReaderSettingsToggleKey, type ReaderWidePageLayout,
 } from '../../../common/reading/ReaderSettingsState';
-import { readerControlSettingsOptionLabel } from './ReaderControlTtsFormatting';
 
 const DIRECTIONS: ReaderScreenDirection[] = ['system', 'portrait', 'landscape'];
 const TRANSITIONS: ReaderPageTurnStyle[] = ['cover', 'slide', 'simulation', 'scroll', 'none'];
 const TIMEOUTS: ReaderScreenTimeout[] = ['system', 'oneMinute', 'fiveMinutes', 'tenMinutes', 'alwaysOn'];
+
+export function readerControlPageTurnOptionLabel(style: ReaderPageTurnStyle): string {
+  if (style === 'slide') return '平移';
+  if (style === 'simulation') return '仿真';
+  if (style === 'scroll') return '滚动';
+  if (style === 'none') return '无动画';
+  return '覆盖';
+}
+
+function directionLabel(direction: ReaderScreenDirection): string {
+  if (direction === 'portrait') return '竖屏';
+  if (direction === 'landscape') return '横屏';
+  return '跟随系统';
+}
+
+function timeoutLabel(timeout: ReaderScreenTimeout): string {
+  if (timeout === 'oneMinute') return '1 分钟';
+  if (timeout === 'fiveMinutes') return '5 分钟';
+  if (timeout === 'tenMinutes') return '10 分钟';
+  if (timeout === 'alwaysOn') return '常亮';
+  return '跟随系统';
+}
 
 interface SettingsSwitch {
   key: ReaderSettingsToggleKey;
@@ -143,7 +164,7 @@ export struct ReaderControlSettingsContent {
             ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
               ReaderSettingsChoiceButton({
                 scheme: this.appThemeScheme,
-                label: readerControlSettingsOptionLabel('pageTurn', style),
+                label: readerControlPageTurnOptionLabel(style),
                 selected: readerPageTurnStyle(this.snapshot) === style,
                 available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
                 actionEnabled: this.actionable(),
@@ -163,7 +184,7 @@ export struct ReaderControlSettingsContent {
             ForEach(DIRECTIONS, (direction: ReaderScreenDirection): void => {
               ReaderSettingsChoiceButton({
                 scheme: this.appThemeScheme,
-                label: readerControlSettingsOptionLabel('direction', direction),
+                label: directionLabel(direction),
                 selected: this.snapshot.screenDirection === direction,
                 available: isReaderScreenDirectionAvailable(direction),
                 actionEnabled: this.actionable(),
@@ -176,7 +197,7 @@ export struct ReaderControlSettingsContent {
             ForEach(TIMEOUTS, (timeout: ReaderScreenTimeout): void => {
               ReaderSettingsChoiceButton({
                 scheme: this.appThemeScheme,
-                label: readerControlSettingsOptionLabel('timeout', timeout),
+                label: timeoutLabel(timeout),
                 selected: this.snapshot.screenTimeout === timeout,
                 available: isReaderScreenTimeoutAvailable(timeout),
                 actionEnabled: this.actionable(),

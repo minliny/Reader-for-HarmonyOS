@@ -8,7 +8,6 @@ import { createDefaultReaderAppearanceSnapshot } from '../../entry/src/main/ets/
 import { createReaderTtsState } from '../../entry/src/main/ets/features/reading/application/ReaderTtsState.ts';
 import { createReaderControlReplaceState } from '../../entry/src/main/ets/features/reading/presentation/ReaderControlReplaceState.ts';
 import { EMPTY_READING_DIRECTORY_RECOVERY } from '../../entry/src/main/ets/features/reading/presentation/ReadingDirectoryRecovery.ts';
-import type { ReaderControlFontOrderPresentation } from '../../entry/src/main/ets/features/reading/ui/ReaderControlAppearanceContent.ets';
 import {
   READER_CONTROL_MOTION_NAVIGATION_BOTTOM,
   READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
@@ -35,7 +34,7 @@ import {
   readerControlHostInputEnabled,
   sampleReaderControlSession,
   shouldClearTtsRatePreview,
-  type ReaderControlNativeFactDelivery,
+  type ReaderControlFontOrderPresentation,
   type ReaderControlPanelFacts,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlState.ts';
 import { createDefaultReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
@@ -169,7 +168,7 @@ test('directory dismissal leaves no opacity in the settled control dock or top b
 
   const settled = advanceReaderControlSession(nearEnd, 1, nearEnd.epoch, easingWithTail);
   const { visibilityProgress, expansionProgress } = sampleReaderControlSession(settled);
-  const frame = frameCache.sample(visibilityProgress, expansionProgress, 320, 300, 28, 190, 0, undefined, 'home');
+  const frame = frameCache.sample(visibilityProgress, expansionProgress, 320, 300, 28, 190, undefined, 'home');
   assert.equal(settled.location.level, 'hidden');
   assert.equal(settled.transition, undefined);
   assert.equal(visibilityProgress, 0);
@@ -277,7 +276,7 @@ test('control delivery advances the launch witness and layout without mutating p
       temporary: { ...before.geometry.temporary, dismissRevision: 1 },
     },
   };
-  const delivery: ReaderControlNativeFactDelivery = new ReaderControlFactDelivery();
+  const delivery = new ReaderControlFactDelivery();
   const watched: unknown[][] = [];
   delivery.deliver(before, after, event => {
     const facts = delivery.active()!;
@@ -357,9 +356,9 @@ test('ReaderControlPanelHost owns the More bottom sheet through the bounded-surf
 
 test('Plan A bottom bar geometry aligns nav inset, height, and quickToDockDeadGap across home and module islands', () => {
   const home = new ReaderControlMotionFrameCache().sample(1, 0, 364, READER_CONTROL_REGULAR_DOCK_HEIGHT, 19,
-    READER_CONTROL_REGULAR_DOCK_HEIGHT, 0, undefined, 'home', false);
+    READER_CONTROL_REGULAR_DOCK_HEIGHT, undefined, 'home', false);
   const mod = new ReaderControlMotionFrameCache().sample(1, 0, 364, READER_CONTROL_REGULAR_DOCK_HEIGHT, 19,
-    READER_CONTROL_REGULAR_DOCK_HEIGHT, 0, undefined, 'module', false);
+    READER_CONTROL_REGULAR_DOCK_HEIGHT, undefined, 'module', false);
 
   assert.equal(home.navigation.x, READER_CONTROL_MOTION_NAVIGATION_LEFT);
   assert.equal(home.navigation.width, 364 - READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET);

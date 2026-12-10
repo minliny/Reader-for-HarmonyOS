@@ -30,23 +30,20 @@ import {
   READER_TTS_TIMER_MAX_SECONDS,
   createReaderTtsState,
   type ReaderTtsState,
+  type ReaderTtsTimerMode,
 } from '../application/ReaderTtsState';
 import {
   readerControlPlaybackSourceKind,
   type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlLayout';
 import {
+  normalizeTtsRatePreview,
+  shouldClearTtsRatePreview,
   type ReaderControlForm,
   type ReaderControlIntent,
   type ReaderControlIntentHandler,
   type ReaderControlSpeechSnapshot,
 } from './ReaderControlState';
-import {
-  normalizeTtsRatePreview,
-  readerControlTtsStatusLabel,
-  readerControlTtsTimerCaption,
-  shouldClearTtsRatePreview,
-} from './ReaderControlTtsFormatting';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,
   ReaderIslandC1PlaybackStrip,
@@ -57,6 +54,27 @@ import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 
 type ReaderTtsPanelField = '' | 'voice' | 'engine' | 'language' | 'session' | 'failure' | 'manage';
+
+/** Format TTS playback status for the quick island strip. */
+function readerControlTtsStatusLabel(state: ReaderTtsState): string {
+  const status = state.status;
+  return status === 'playing' ? '朗读中' : status === 'paused' ? '已暂停' : status === 'interrupted' ? '已中断' :
+    status === 'probing' ? '正在检查朗读可用性' : status === 'preparing' || status === 'resuming' ? '准备中' :
+    status === 'completed' ? '已完成' : status === 'stopping' ? '停止中' : status === 'error' || status === 'failed' ? '播放失败' :
+    status === 'unavailable' ? '当前引擎不可用' : '未开始';
+}
+
+function twoDigits(value: number): string {
+  const normalized = Math.max(0, Math.trunc(value));
+  return normalized < 10 ? `0${normalized}` : `${normalized}`;
+}
+
+/** Format TTS timer caption for the timer section header. */
+function readerControlTtsTimerCaption(mode: ReaderTtsTimerMode, minutes: number, seconds: number): string {
+  if (mode === 'chapterEnd') return '本章结束';
+  if (mode === 'off' || (minutes === 0 && seconds === 0)) return '不开启';
+  return seconds === 0 ? `${minutes} 分钟` : `${twoDigits(minutes)}:${twoDigits(seconds)}`;
+}
 
 function readerTtsVoiceId(voice: ReaderTtsVoiceOption): string {
   return `voice:${voice.language}:${voice.person}`;

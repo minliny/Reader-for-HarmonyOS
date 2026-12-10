@@ -13,10 +13,8 @@ import {
 } from '../application/ReaderAppearanceState';
 import { readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
 import type { ReaderControlFontOrderPresentation } from './ReaderControlState';
-import { readerControlSettingsOptionLabel } from './ReaderControlTtsFormatting';
+import { readerControlPageTurnOptionLabel } from './ReaderControlSettingsContent';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
-
-export type { ReaderControlFontOrderPresentation } from './ReaderControlState';
 
 function metricLabel(metric: ReaderAppearanceMetric): string {
   if (metric === 'fontSize') return '字号';
@@ -292,7 +290,7 @@ export struct ReaderControlAppearanceContent {
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
           ReaderAppearanceChoiceButton({
-            scheme: this.appScheme, label: readerControlSettingsOptionLabel('pageTurn', style),
+            scheme: this.appScheme, label: readerControlPageTurnOptionLabel(style),
             selected: this.pageTurnStyle === style,
             available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
             actionEnabled: this.actionable(),

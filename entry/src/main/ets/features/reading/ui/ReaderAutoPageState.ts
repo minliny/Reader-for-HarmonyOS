@@ -279,14 +279,18 @@ export function createDefaultReaderAutoPageFullConfiguration(): ReaderAutoPageFu
   };
 }
 
+export function normalizeReaderAutoPageTimerValue(value: number, minutes: boolean): number {
+  return minutes
+    ? clampInteger(value, READER_AUTO_PAGE_FULL_MIN_MINUTES, READER_AUTO_PAGE_FULL_MAX_MINUTES)
+    : clampInteger(value, READER_AUTO_PAGE_FULL_MIN_SECONDS, READER_AUTO_PAGE_FULL_MAX_SECONDS);
+}
+
 export function normalizeReaderAutoPageFullConfiguration(
   value: ReaderAutoPageFullConfiguration,
 ): ReaderAutoPageFullConfiguration {
   return {
-    timerMinutes: clampInteger(value.timerMinutes,
-      READER_AUTO_PAGE_FULL_MIN_MINUTES, READER_AUTO_PAGE_FULL_MAX_MINUTES),
-    timerSeconds: clampInteger(value.timerSeconds,
-      READER_AUTO_PAGE_FULL_MIN_SECONDS, READER_AUTO_PAGE_FULL_MAX_SECONDS),
+    timerMinutes: normalizeReaderAutoPageTimerValue(value.timerMinutes, true),
+    timerSeconds: normalizeReaderAutoPageTimerValue(value.timerSeconds, false),
     speedSeconds: clampInteger(value.speedSeconds,
       READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS, READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS),
     followHighlight: value.followHighlight === true,
