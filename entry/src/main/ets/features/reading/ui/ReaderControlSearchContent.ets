@@ -14,7 +14,7 @@ import {
 } from '../presentation/ReaderContentSearchPublication';
 import { splitReaderSearchSnippet, type ReaderSearchSnippetParts } from '../presentation/ReaderSearchHighlight';
 import { ReaderContentSearchDataSource, readerContentSearchResultKey } from './ReaderContentSearchDataSource';
-import type { ReaderControlTemporaryInputKind } from './ReaderControlState';
+import type { ReaderControlTemporaryInputKind } from '../presentation/ReaderControlState';
 
 const SEARCH_ROW_HEIGHT = 68;
 let nextSearchField = 0;

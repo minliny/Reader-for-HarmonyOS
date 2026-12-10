@@ -15,7 +15,7 @@ import type {
   ReaderControlIntentResult,
   ReaderControlPanelFacts,
   ReaderControlSessionState,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
 
 /** The mounted panel owns the @State reference. Only facts that affect native

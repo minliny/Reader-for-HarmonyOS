@@ -11,7 +11,7 @@ import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferen
 import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import { ReaderControlAutoPageContent } from './ReaderControlAutoPageContent';
-import type { ReaderControlLaunchSource } from './ReaderControlState';
+import type { ReaderControlLaunchSource } from '../presentation/ReaderControlState';
 import { ReaderControlTtsContent } from './ReaderControlTtsContent';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';

@@ -16,6 +16,7 @@ import {
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
   ReaderControlGeometryHost,
   ReaderControlMotionFrameCache,
+  ReaderControlPanelLayoutGeometry,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import {
   ReaderControlFactDelivery,
@@ -31,13 +32,14 @@ import {
   normalizeTtsRatePreview,
   parseReaderReplaceDraftInt,
   readerControlAutoPageTimerEditable,
+  readerControlContentLocation,
   readerControlHostInputEnabled,
   sampleReaderControlSession,
   shouldClearTtsRatePreview,
   type ReaderControlFontOrderPresentation,
   type ReaderControlPanelFacts,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlState.ts';
-import { createDefaultReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts';
+import { ReaderControlLayoutSnapshot, createDefaultReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import {
   buildReaderSessionLaunchGeometry,
   sampleReaderSessionLaunch,
@@ -282,6 +284,16 @@ test('control delivery advances the launch witness and layout without mutating p
     const facts = delivery.active()!;
     assert.equal(facts.document.bookmarks.book, mountedBook);
     watched.push([event, facts.launch.generation, facts.launch.sourceKind, facts.geometry.reduceMotion, facts.geometry.temporary.dismissRevision]);
+    if (watched.length === 1) {
+      const nestedError = new Error('nested launch watcher');
+      assert.throws(() => delivery.deliver(after, before, nestedEvent => {
+        assert.equal(nestedEvent, 'launch');
+        assert.notEqual(delivery.active(), facts);
+        assert.equal(delivery.active()?.launch.sample, undefined);
+        throw nestedError;
+      }), { message: nestedError.message });
+      assert.equal(delivery.active(), facts);
+    }
   });
   assert.deepEqual(watched, [
     ['launch', 2, 'quickAutoPage', false, 0],
@@ -292,6 +304,50 @@ test('control delivery advances the launch witness and layout without mutating p
   assert.equal(before.launch.sample, undefined);
   assert.equal(before.geometry.reduceMotion, false);
   assert.equal(before.document.inBookshelf, true);
+  assert.equal(delivery.active(), undefined);
+});
+
+test('direct sheets retain the base island frame and take over the editing offset', () => {
+  const layout = new ReaderControlLayoutSnapshot('compact', 390, 800, 24, 364, 20, 13, 364, 88, 13, 364, 690, 300);
+  const home = openReaderControlSession(createReaderControlSessionState(), 0);
+  const directory = enterReaderControlModule(home, 'directory', 0);
+  let sheet = false;
+  const geometry = new ReaderControlPanelLayoutGeometry({
+    layout: () => layout,
+    visualVisibilityProgress: () => 1,
+    visualExpansionProgress: () => 0,
+    visualDirectSheet: () => sheet,
+    controlPresented: () => true,
+    directSheetEnabled: () => true,
+    reduceMotion: () => false,
+    dockAlignment: () => 'center',
+    directSheetTranslateY: () => 0,
+    dockTranslateY: () => 0,
+    editingOffset: () => -30,
+    contentLocation: () => readerControlContentLocation(sheet ? directory : home),
+    baseContentLocation: () => readerControlContentLocation(home),
+    rootScreenX: () => 0,
+    rootScreenY: () => 0,
+    nativeMotionActive: () => false,
+    launchActive: () => false,
+    launchFrame: () => assert.fail('unexpected launch frame'),
+  });
+  const base = geometry.baseLayoutFrame();
+  assert.equal(geometry.baseDockLeft(), 13);
+  assert.equal(base.shell.height, 330);
+  assert.equal(geometry.basePresentedDockTop(), 420);
+  assert.equal(geometry.directSheetVisible(), false);
+
+  sheet = true;
+  const direct = geometry.directSheetLayoutFrame();
+  assert.equal(geometry.directSheetVisible(), true);
+  assert.equal(geometry.baseLayoutFrame(), base);
+  assert.equal(geometry.basePresentedDockTop(), 450);
+  assert.equal(geometry.directSheetLeft(), 13);
+  assert.equal(geometry.directSheetPresentedTop(), 146);
+  assert.equal(direct.shell.height, 624);
+  assert.equal(direct.progress, 1);
+  assert.deepEqual(geometry.layoutFrame().shell, direct.shell);
 });
 
 test('unbound intents retain optional input, immediate decline and font plan, and asynchronous preview rejection', async () => {

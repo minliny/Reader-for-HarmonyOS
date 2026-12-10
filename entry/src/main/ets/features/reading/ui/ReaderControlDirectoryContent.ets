@@ -12,7 +12,7 @@ import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } f
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import { ReaderCatalogContent } from './ReaderCatalogContent';
 import type { ReaderDirectoryDataPublication } from '../../../common/reading/ReaderDirectoryDataSnapshot';
-import type { ReaderControlTemporaryInputKind } from './ReaderControlState';
+import type { ReaderControlTemporaryInputKind } from '../presentation/ReaderControlState';
 
 @Component
 export struct ReaderControlDirectoryContent {

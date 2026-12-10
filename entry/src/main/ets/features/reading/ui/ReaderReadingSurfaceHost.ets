@@ -42,7 +42,7 @@ import {
   type ReaderControlDirectorySession,
 } from './ReaderControlDirectoryHost';
 import type { ReaderControlGeometryHost } from './ReaderControlLayout';
-import { readerControlHostVisible, type ReaderControlIntentHandler } from './ReaderControlState';
+import { readerControlHostVisible, type ReaderControlIntentHandler } from '../presentation/ReaderControlState';
 import {
   ReaderContinuousReadingStage,
   type ReaderContinuousRenderFrame,

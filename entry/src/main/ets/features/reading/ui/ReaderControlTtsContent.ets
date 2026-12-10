@@ -43,7 +43,7 @@ import {
   type ReaderControlIntent,
   type ReaderControlIntentHandler,
   type ReaderControlSpeechSnapshot,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import {
   READER_ISLAND_C1_STRIP_HEIGHT,
   ReaderIslandC1PlaybackStrip,

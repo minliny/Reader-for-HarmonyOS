@@ -17,7 +17,7 @@ import {
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
 import { readerControlPlaybackSourceKind } from './ReaderControlLayout';
-import type { ReaderControlForm } from './ReaderControlState';
+import type { ReaderControlForm } from '../presentation/ReaderControlState';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
 function readerControlAutoPageStripProgress(speedSeconds: number): number {

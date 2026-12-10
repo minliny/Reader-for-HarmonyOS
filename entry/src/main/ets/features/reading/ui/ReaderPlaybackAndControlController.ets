@@ -75,7 +75,7 @@ import {
   type ReaderControlHostTiming,
   type ReaderControlPage,
   type ReaderControlSessionState,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import {
   type ReaderAutoPageFullConfiguration,
   type ReaderAutoPageState,

@@ -17,7 +17,6 @@ import {
   readerVisualSafeBottom,
   readerVisualSafeRight,
   readerVisualSafeTop,
-  type ReaderWindowMetricsSnapshot,
 } from '../../../ui/foundation/ReaderWindowMetrics.ts';
 import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass.ts';
 import { readerControlStructureKey, readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry.ts';
@@ -29,7 +28,7 @@ import {
   type ReaderControlSessionState,
   type ReaderControlTemporaryInputKind,
   type ReaderControlVisualFrame,
-} from './ReaderControlState.ts';
+} from '../presentation/ReaderControlState.ts';
 import type { ReaderControlContentBudget, ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry.ts';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState.ts';
 
@@ -161,42 +160,12 @@ export function readerControlBrightnessMinRailHeight(
     Math.max(0, visual - READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE) / 2;
 }
 
-export class ReaderControlGeometry {
-  sheetH: number;
-  sheetRadiusBottom: number;
-  moduleNavH: number;
-  moduleNavBottomGap: number;
-  moduleNavRadiusTop: number;
-
-  constructor(tablet: boolean) {
-    this.sheetH = READER_CONTROL_REGULAR_DOCK_HEIGHT;
-    this.moduleNavH = 64;
-    if (tablet) {
-      this.sheetRadiusBottom = 0;
-      this.moduleNavBottomGap = 0;
-      this.moduleNavRadiusTop = 0;
-    } else {
-      this.sheetRadiusBottom = 24;
-      this.moduleNavBottomGap = 14;
-      this.moduleNavRadiusTop = 12;
-    }
-  }
-}
-
 export interface ReaderControlMotionBounds {
   width: number;
   fullHeight: number;
   quickHeight: number;
   bottomGap: number;
   contentBudget?: ReaderControlContentBudget;
-}
-
-interface ReaderControlMotionActor {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  opacity: number;
 }
 
 interface ReaderControlVisibilityActor {
@@ -214,13 +183,13 @@ export interface ReaderControlMotionFrame {
   visibility: number;
   topBar: ReaderControlVisibilityActor;
   dock: ReaderControlVisibilityActor;
-  shell: ReaderControlMotionActor;
-  grabber: ReaderControlMotionActor;
-  header: ReaderControlMotionActor;
-  contentSurface: ReaderControlMotionActor;
-  content: ReaderControlMotionActor;
-  brightness: ReaderControlMotionActor;
-  navigation: ReaderControlMotionActor;
+  shell: ReaderControlActorFrame;
+  grabber: ReaderControlActorFrame;
+  header: ReaderControlActorFrame;
+  contentSurface: ReaderControlActorFrame;
+  content: ReaderControlActorFrame;
+  brightness: ReaderControlActorFrame;
+  navigation: ReaderControlActorFrame;
 }
 
 function positive(value: number, fallback: number): number {
@@ -253,9 +222,8 @@ export function readerControlMotionBounds(
 }
 
 function sampleReaderControlWholeVisibility(
-  visibilityProgress: number,
+  visibility: number,
 ): ReaderControlWholeVisibilityFrame {
-  const visibility = readerControlUnit(visibilityProgress);
   const hidden = 1 - visibility;
   return {
     topBar: { translateY: READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y * hidden, opacity: visibility },
@@ -374,18 +342,21 @@ export class ReaderControlMotionFrameCache {
       { visibilityProgress: visibility, expansionProgress: island === 'legacy' ? progress : 0 },
       readerControlMotionBounds(width, height, gap, island === 'legacy' ? quickHeight : height, contentBudget),
     );
-    if (island === 'module') {
+    if (island !== 'legacy') {
       const top = frame.shell.y + 26;
-      frame.header.opacity = 0;
-      frame.content = readerControlActor(frame.header.x, top, frame.header.width, Math.max(0, frame.navigation.y - top - 13), 1);
-      frame.contentSurface.opacity = 0;
-      frame.brightness.opacity = 0;
-    } else if (island === 'home') {
-      const top = frame.shell.y + 26;
-      const available = Math.max(0, frame.navigation.y - top - 13);
-      const homeHeight = available >= 194 ? available : Math.min(Math.max(frame.content.height, 194), available);
-      frame.content = readerControlActor(frame.content.x, top, frame.content.width, homeHeight, frame.content.opacity);
-      frame.brightness = readerControlActor(frame.brightness.x, top, frame.brightness.width, homeHeight, frame.brightness.opacity);
+      const height = Math.max(0, frame.navigation.y - top - 13);
+      frame.content.y = top;
+      frame.content.height = height;
+      if (island === 'module') {
+        frame.header.opacity = 0;
+        frame.content.x = frame.header.x;
+        frame.content.width = frame.header.width;
+        frame.contentSurface.opacity = 0;
+        frame.brightness.opacity = 0;
+      } else {
+        frame.brightness.y = top;
+        frame.brightness.height = height;
+      }
     }
     if (reduced) {
       frame.topBar.translateY = 0;
@@ -695,14 +666,6 @@ export interface ReaderControlGeometryScene {
   readonly controlInputEnabled: () => boolean;
   readonly motionSession: () => ReaderControlSessionState;
   readonly lifecycleToken?: () => number;
-  readonly directSheet?: () => boolean;
-  readonly resolveLayout?: (
-    viewportWidth: number,
-    viewportHeight: number,
-    expanded: boolean,
-    metrics: ReaderWindowMetricsSnapshot,
-    directSheet: boolean,
-  ) => ReaderControlLayoutSnapshot;
   readonly nowMs?: () => number;
   readonly postFrame?: (run: () => void) => void;
   readonly hideTextInput?: () => Promise<void>;
@@ -723,8 +686,8 @@ function buildFallbackControlLayout(
   viewportWidth: number,
   viewportHeight: number,
   expandedHint: boolean,
-  metrics: ReaderWindowMetricsSnapshot,
 ): ReaderControlLayoutSnapshot {
+  const metrics = readerWindowMetrics();
   const widthClass = readerWidthClassWithHint(viewportWidth, expandedHint);
   const expanded = widthClass === 'expanded';
   const width = viewportWidth > 0 ? viewportWidth : expanded ? 840 : 390;
@@ -735,9 +698,8 @@ function buildFallbackControlLayout(
   const topBarTop = Math.max(expanded ? 19 : 24, safeTop + 10);
   const topBarWidth = Math.min(expanded ? 702 : 364, Math.max(0, width - Math.max(expanded ? 29 : 13, safeHorizontal) * 2));
   const dockBottomGap = Math.max(expanded ? 20 : 19, safeBottom);
-  const fullPanelLeftGap = Math.max(expanded ? 28 : 13, safeHorizontal);
-  const fullPanelRightGap = Math.max(expanded ? 28 : 13, safeHorizontal);
-  const fullPanelWidth = Math.min(expanded ? 356 : 364, Math.max(0, width - fullPanelLeftGap - fullPanelRightGap));
+  const fullPanelSideGap = Math.max(expanded ? 28 : 13, safeHorizontal);
+  const fullPanelWidth = Math.min(expanded ? 356 : 364, Math.max(0, width - fullPanelSideGap - fullPanelSideGap));
   const fullPanelTop = Math.max(88, topBarTop + READER_CONTROL_TOP_BAR_HEIGHT + 8);
   const fullPanelHeight = Math.max(0, height - fullPanelTop - Math.max(20, dockBottomGap));
   const quickPanelHeight = Math.min(READER_CONTROL_REGULAR_DOCK_HEIGHT, fullPanelHeight);
@@ -751,11 +713,11 @@ function buildFallbackControlLayout(
     minimumPanelTop: 0,
     topBarWidth,
     dockBottomGap,
-    dockRightGap: fullPanelRightGap,
-    dockWidth: Math.min(expanded ? 356 : 364, Math.max(0, width - fullPanelLeftGap - fullPanelRightGap)),
+    dockRightGap: fullPanelSideGap,
+    dockWidth: fullPanelWidth,
     fullPanelTop,
-    fullPanelLeftGap,
-    fullPanelRightGap,
+    fullPanelLeftGap: fullPanelSideGap,
+    fullPanelRightGap: fullPanelSideGap,
     fullPanelWidth,
     fullPanelHeight,
     quickPanelHeight,
@@ -813,17 +775,12 @@ export class ReaderControlGeometryHost {
   }
 
   layout(windowMetricsRevision: number): ReaderControlLayoutSnapshot {
-    const metrics = readerWindowMetrics();
     const width = this.scene.width();
     const height = this.scene.height();
     const expanded = this.scene.expanded();
-    const directSheet = this.scene.directSheet !== undefined ? this.scene.directSheet() : false;
-    if (this.scene.resolveLayout !== undefined) {
-      return this.scene.resolveLayout(width, height, expanded, metrics, directSheet);
-    }
     if (this.fallback === undefined || width !== this.fallbackWidth || height !== this.fallbackHeight ||
       expanded !== this.fallbackExpanded || windowMetricsRevision !== this.fallbackRevision) {
-      this.fallback = buildFallbackControlLayout(width, height, expanded, metrics);
+      this.fallback = buildFallbackControlLayout(width, height, expanded);
       this.fallbackWidth = width; this.fallbackHeight = height;
       this.fallbackExpanded = expanded; this.fallbackRevision = windowMetricsRevision;
     }
@@ -1014,7 +971,10 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   baseDockLeft(): number {
-    const layout = this.env.layout();
+    return this.alignedDockLeft(this.env.layout());
+  }
+
+  private alignedDockLeft(layout: ReaderControlLayoutSnapshot): number {
     return readerControlDockLeft(
       layout.viewportWidth,
       layout.fullPanelWidth,
@@ -1026,25 +986,15 @@ export class ReaderControlPanelLayoutGeometry {
 
   baseDockTop(): number {
     const layout = this.env.layout();
-    return layout.viewportHeight - layout.dockBottomGap - this.basePanelHeight();
+    return layout.viewportHeight - layout.dockBottomGap - this.islandHeight(layout.fullPanelHeight);
   }
 
   baseLayoutFrame(): ReaderControlMotionFrame {
     if (this.env.launchActive()) return this.env.launchFrame();
     const layout = this.env.layout();
     const expansion = this.directSheetVisible() ? 0 : this.env.visualExpansionProgress();
-    const island = this.env.baseContentLocation().level === 'secondary' ? 'module' : 'home';
-    return this.baseMotionFrameCache.sample(
-      1,
-      expansion,
-      layout.fullPanelWidth,
-      this.basePanelHeight(),
-      layout.dockBottomGap,
-      this.basePanelHeight(),
-      layout.contentBudget,
-      island,
-      this.env.reduceMotion(),
-    );
+    return this.sampleIslandFrame(this.baseMotionFrameCache, layout,
+      this.env.baseContentLocation(), 1, expansion, this.islandHeight(layout.fullPanelHeight));
   }
 
   directSheetHeight(): number {
@@ -1054,7 +1004,7 @@ export class ReaderControlPanelLayoutGeometry {
   private sheetHeight(layout: ReaderControlLayoutSnapshot): number {
     const safeTop = readerVisualSafeTop(readerWindowMetrics());
     return layout.isExpanded()
-      ? Math.max(0, layout.viewportHeight - this.directSheetBottom() - Math.max(12, safeTop))
+      ? Math.max(0, layout.viewportHeight - this.sheetBottom(layout) - Math.max(12, safeTop))
       : Math.min(layout.viewportHeight * 0.78, Math.max(0, layout.viewportHeight - safeTop));
   }
 
@@ -1063,21 +1013,20 @@ export class ReaderControlPanelLayoutGeometry {
     if (layout.isExpanded()) {
       return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
     }
-    return readerControlDockLeft(
-      layout.viewportWidth,
-      layout.fullPanelWidth,
-      layout.fullPanelLeftGap,
-      layout.fullPanelRightGap,
-      this.env.dockAlignment(),
-    );
+    return this.alignedDockLeft(layout);
   }
 
   directSheetTop(): number {
-    return this.env.layout().viewportHeight - this.directSheetBottom() - this.directSheetHeight();
+    const layout = this.env.layout();
+    return layout.viewportHeight - this.sheetBottom(layout) - this.sheetHeight(layout);
   }
 
   directSheetBottom(): number {
-    return this.env.layout().isExpanded() ? Math.max(12, readerVisualSafeBottom(readerWindowMetrics())) : 0;
+    return this.sheetBottom(this.env.layout());
+  }
+
+  private sheetBottom(layout: ReaderControlLayoutSnapshot): number {
+    return layout.isExpanded() ? Math.max(12, readerVisualSafeBottom(readerWindowMetrics())) : 0;
   }
 
   directSheetVisible(): boolean {
@@ -1086,18 +1035,8 @@ export class ReaderControlPanelLayoutGeometry {
 
   directSheetLayoutFrame(): ReaderControlMotionFrame {
     const layout = this.env.layout();
-    const height = this.directSheetHeight();
-    return this.directSheetMotionFrameCache.sample(
-      1,
-      1,
-      layout.fullPanelWidth,
-      height,
-      this.directSheetBottom(),
-      this.basePanelHeight(),
-      this.directSheetBudget(layout, height),
-      'legacy',
-      this.env.reduceMotion(),
-    );
+    return this.sampleSheetFrame(this.directSheetMotionFrameCache, layout, 1,
+      this.sheetHeight(layout), this.islandHeight(layout.fullPanelHeight));
   }
 
   layoutFrame(): ReaderControlMotionFrame {
@@ -1116,34 +1055,27 @@ export class ReaderControlPanelLayoutGeometry {
   private activeFrame(visibility: number): ReaderControlMotionFrame {
     if (this.env.launchActive()) return this.env.launchFrame();
     const layout = this.env.layout();
-    const height = this.controlPanelHeight();
-    const quickHeight = this.controlQuickHeight();
-    const reduceMotion = this.env.reduceMotion();
     if (this.sheetPresentation()) {
-      return this.motionFrameCache.sample(
-        visibility,
-        1,
-        layout.fullPanelWidth,
-        height,
-        this.directSheetBottom(),
-        quickHeight,
-        this.directSheetBudget(layout, height),
-        'legacy',
-        reduceMotion,
-      );
+      const height = this.sheetHeight(layout);
+      return this.sampleSheetFrame(this.motionFrameCache, layout, visibility,
+        height, layout.quickPanelHeight ?? this.islandHeight(height));
     }
-    const island = this.env.contentLocation().level === 'secondary' ? 'module' : 'home';
-    return this.motionFrameCache.sample(
-      visibility,
-      this.env.visualExpansionProgress(),
-      layout.fullPanelWidth,
-      height,
-      layout.dockBottomGap,
-      quickHeight,
-      layout.contentBudget,
-      island,
-      reduceMotion,
-    );
+    const height = this.islandHeight(layout.fullPanelHeight);
+    return this.sampleIslandFrame(this.motionFrameCache, layout, this.env.contentLocation(), visibility,
+      this.env.visualExpansionProgress(), this.quickHeight(layout, height));
+  }
+
+  private sampleIslandFrame(cache: ReaderControlMotionFrameCache, layout: ReaderControlLayoutSnapshot,
+    location: ReaderControlLocation, visibility: number, expansion: number, quickHeight: number): ReaderControlMotionFrame {
+    return cache.sample(visibility, expansion, layout.fullPanelWidth, this.islandHeight(layout.fullPanelHeight),
+      layout.dockBottomGap, quickHeight, layout.contentBudget,
+      location.level === 'secondary' ? 'module' : 'home', this.env.reduceMotion());
+  }
+
+  private sampleSheetFrame(cache: ReaderControlMotionFrameCache, layout: ReaderControlLayoutSnapshot,
+    visibility: number, height: number, quickHeight: number): ReaderControlMotionFrame {
+    return cache.sample(visibility, 1, layout.fullPanelWidth, height, this.sheetBottom(layout),
+      quickHeight, this.directSheetBudget(layout, height), 'legacy', this.env.reduceMotion());
   }
 
   private directSheetBudget(layout: ReaderControlLayoutSnapshot, height: number): ReaderControlContentBudget | undefined {
@@ -1174,10 +1106,11 @@ export class ReaderControlPanelLayoutGeometry {
   }
 
   controlQuickHeight(): number {
-    if (!this.env.visualDirectSheet()) return this.controlPanelHeight();
-    const currentQuickHeight = this.env.layout().quickPanelHeight;
-    if (currentQuickHeight !== undefined) return currentQuickHeight;
-    return Math.min(Math.max(0, this.controlPanelHeight()), READER_CONTROL_REGULAR_DOCK_HEIGHT);
+    return this.quickHeight(this.env.layout(), this.controlPanelHeight());
+  }
+
+  private quickHeight(layout: ReaderControlLayoutSnapshot, height: number): number {
+    return this.env.visualDirectSheet() ? layout.quickPanelHeight ?? this.islandHeight(height) : height;
   }
 
   basePresentedDockTop(): number {

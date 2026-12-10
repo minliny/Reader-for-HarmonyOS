@@ -29,15 +29,15 @@ import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../applicatio
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
 import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
-import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
-import type { ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
-import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
-import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
-import type { ReaderControlBackdropRect, ReaderControlThemeStyle } from './ReaderControlLayout';
-import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
-import type { ReaderSessionLaunchSample } from './ReaderSessionLaunchPresentation';
-import type { ReaderSessionMorphSourceKind, ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
+import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from './ReaderBookmarkProjection';
+import type { ReaderContentSearchPublication } from './ReaderContentSearchPublication';
+import type { ReaderControlReplaceState } from './ReaderControlReplaceState';
+import type { ReadingDirectoryRecovery } from './ReadingDirectoryRecovery';
+import type { ReaderAutoPageStatus } from '../ui/ReaderAutoPageState';
+import type { ReaderControlBackdropRect, ReaderControlThemeStyle } from '../ui/ReaderControlLayout';
+import type { ReaderControlLayoutSnapshot } from '../ui/ReaderLayoutGeometry';
+import type { ReaderSessionLaunchSample } from '../ui/ReaderSessionLaunchPresentation';
+import type { ReaderSessionMorphSourceKind, ReaderSessionMorphSourceMeasurement } from '../ui/ReaderSessionMorphState';
 
 export type ReaderControlTemporaryInputKind = '' | 'inlineEditor' | 'modal' | 'moreMenu';
 export type ReaderControlMoreSheetMode = '' | 'tts' | 'autoPage' | 'appearance' | 'settings';
@@ -438,245 +438,85 @@ export class ReaderControlFactDelivery {
     next: ReaderControlPanelFacts,
     watch: (event: ReaderControlFactWatch) => void,
   ): void {
-    const priorGeometry = previous.geometry;
-    const geometry: {
-      directSheet: boolean;
-      fixedIsland: boolean;
-      allowsTextSelection: boolean;
-      fontScale: number;
-      theme: ReaderControlThemeStyle;
-      layout: ReaderControlLayoutSnapshot;
-      reduceMotion: boolean;
-      inputEnabled: boolean;
-      obscured: boolean;
-      openRevision: number;
-      temporary: { dismissRevision: number; retireRevision: number; layer: ReaderControlTemporaryInputKind };
-    } = {
-      directSheet: priorGeometry.directSheet,
-      fixedIsland: priorGeometry.fixedIsland,
-      allowsTextSelection: priorGeometry.allowsTextSelection,
-      fontScale: priorGeometry.fontScale,
-      theme: priorGeometry.theme,
-      layout: priorGeometry.layout,
-      reduceMotion: priorGeometry.reduceMotion,
-      inputEnabled: priorGeometry.inputEnabled,
-      obscured: priorGeometry.obscured,
-      openRevision: priorGeometry.openRevision,
-      temporary: {
-        dismissRevision: priorGeometry.temporary.dismissRevision,
-        retireRevision: priorGeometry.temporary.retireRevision,
-        layer: priorGeometry.temporary.layer,
-      },
-    };
-    const priorLaunch = previous.launch;
-    const launch: {
-      sample: ReaderSessionLaunchSample | undefined;
-      generation: number;
-      sourceKind: ReaderSessionMorphSourceKind;
-      ownsControls: boolean;
-      topBarOffsetY: number;
-      dockOffsetY: number;
-      recovering: boolean;
-    } = {
-      sample: priorLaunch.sample,
-      generation: priorLaunch.generation,
-      sourceKind: priorLaunch.sourceKind,
-      ownsControls: priorLaunch.ownsControls,
-      topBarOffsetY: priorLaunch.topBarOffsetY,
-      dockOffsetY: priorLaunch.dockOffsetY,
-      recovering: priorLaunch.recovering,
-    };
+    const geometry = { ...previous.geometry, temporary: { ...previous.geometry.temporary } };
+    const launch = { ...previous.launch };
     const priorDocument = previous.document;
-    const document: ReaderControlDocumentSnapshot = {
-      bookTitle: priorDocument.bookTitle,
-      chapterTitle: priorDocument.chapterTitle,
-      progressPercent: priorDocument.progressPercent,
-      inBookshelf: priorDocument.inBookshelf,
-      chapterSelectionPending: priorDocument.chapterSelectionPending,
-      totalChapters: priorDocument.totalChapters,
-      readableChapterPosition: priorDocument.readableChapterPosition,
-      chapterIndex: priorDocument.chapterIndex,
-      source: {
-        id: priorDocument.source.id,
-        bookId: priorDocument.source.bookId,
-        name: priorDocument.source.name,
-      },
-      bookmarks: {
-        allowChapterStart: priorDocument.bookmarks.allowChapterStart,
-        loadFailed: priorDocument.bookmarks.loadFailed,
-        message: priorDocument.bookmarks.message,
-        recovery: priorDocument.bookmarks.recovery,
-        book: priorDocument.bookmarks.book,
-        pageStatus: priorDocument.bookmarks.pageStatus,
-        pageEnabled: priorDocument.bookmarks.pageEnabled,
-      },
-      catalog: {
-        publication: priorDocument.catalog.publication,
-        revision: priorDocument.catalog.revision,
-        complete: priorDocument.catalog.complete,
-        loading: priorDocument.catalog.loading,
-        loadFailed: priorDocument.catalog.loadFailed,
-        chapterCount: priorDocument.catalog.chapterCount,
-        position: priorDocument.catalog.position,
-        defaultEntries: priorDocument.catalog.defaultEntries,
-        contentMetrics: priorDocument.catalog.contentMetrics,
-      },
-      search: {
-        query: priorDocument.search.query,
-        revision: priorDocument.search.revision,
-        publication: priorDocument.search.publication,
-        manga: priorDocument.search.manga,
-      },
-      replace: priorDocument.replace,
-      recovery: {
-        available: priorDocument.recovery.available,
-        identity: priorDocument.recovery.identity,
-      },
-      download: {
-        chapterEnabled: priorDocument.download.chapterEnabled,
-        bookEnabled: priorDocument.download.bookEnabled,
-        bookActive: priorDocument.download.bookActive,
-      },
-      allowChapterRefresh: priorDocument.allowChapterRefresh,
-    };
     const priorPreferences = previous.preferences;
+    const document: ReaderControlDocumentSnapshot = {
+      ...priorDocument,
+      inBookshelf: priorDocument.inBookshelf,
+      source: { ...priorDocument.source },
+      bookmarks: { ...priorDocument.bookmarks },
+      catalog: { ...priorDocument.catalog, contentMetrics: priorDocument.catalog.contentMetrics },
+      search: { ...priorDocument.search },
+      recovery: { ...priorDocument.recovery },
+      download: { ...priorDocument.download },
+    };
     const preferences: ReaderControlPreferencesSnapshot = {
-      brightness: {
-        percent: priorPreferences.brightness.percent,
-        automatic: priorPreferences.brightness.automatic,
-        revision: priorPreferences.brightness.revision,
-      },
-      conversion: {
-        identity: priorPreferences.conversion.identity,
-        mode: priorPreferences.conversion.mode,
-      },
-      appearance: priorPreferences.appearance,
-      settings: priorPreferences.settings,
-      widePageLayout: priorPreferences.widePageLayout,
-      pageTurnSimulationAvailable: priorPreferences.pageTurnSimulationAvailable,
+      ...priorPreferences,
+      brightness: { ...priorPreferences.brightness },
+      conversion: { ...priorPreferences.conversion },
     };
-    const current: ReaderControlPanelFacts = {
-      geometry,
-      launch,
-      document,
-      preferences,
-      playback: previous.playback,
-    };
+    // Watches can synchronously read the stage or enter another delivery.
+    // Publish each revised witness before its watch, in dependency order.
+    function update<T>(before: T, after: T, write: (value: T) => void, event: ReaderControlFactWatch): void {
+      if (before === after) return;
+      write(after);
+      watch(event);
+    }
     const outer = this.staged;
-    this.staged = current;
+    this.staged = { geometry, launch, document, preferences, playback: previous.playback };
     try {
-      if (geometry.allowsTextSelection !== next.geometry.allowsTextSelection) {
-        geometry.allowsTextSelection = next.geometry.allowsTextSelection;
-        watch('placement');
-      }
-      geometry.fontScale = next.geometry.fontScale;
-      if (launch.sample !== next.launch.sample) {
-        launch.sample = next.launch.sample;
-        watch('launch');
-      }
-      if (launch.generation !== next.launch.generation) {
-        launch.generation = next.launch.generation;
-        watch('launch');
-      }
-      if (launch.sourceKind !== next.launch.sourceKind) {
-        launch.sourceKind = next.launch.sourceKind;
-        watch('launch');
-      }
-      launch.ownsControls = next.launch.ownsControls;
-      launch.topBarOffsetY = next.launch.topBarOffsetY;
-      launch.dockOffsetY = next.launch.dockOffsetY;
-      if (launch.recovering !== next.launch.recovering) {
-        launch.recovering = next.launch.recovering;
-        watch('runtimeInput');
-      }
-      geometry.theme = next.geometry.theme;
-      if (geometry.inputEnabled !== next.geometry.inputEnabled) {
-        geometry.inputEnabled = next.geometry.inputEnabled;
-        watch('runtimeInput');
-      }
-      if (geometry.obscured !== next.geometry.obscured) {
-        geometry.obscured = next.geometry.obscured;
-        watch('runtimeInput');
-      }
-      if (geometry.openRevision !== next.geometry.openRevision) {
-        geometry.openRevision = next.geometry.openRevision;
-        watch('openRevision');
-      }
-      geometry.temporary.dismissRevision = next.geometry.temporary.dismissRevision;
-      geometry.temporary.retireRevision = next.geometry.temporary.retireRevision;
-      if (geometry.temporary.layer !== next.geometry.temporary.layer) {
-        geometry.temporary.layer = next.geometry.temporary.layer;
-        watch('temporaryLayer');
-      }
-      let layoutChanged = false;
-      if (geometry.directSheet !== next.geometry.directSheet) {
-        geometry.directSheet = next.geometry.directSheet;
-        layoutChanged = true;
-      }
-      if (geometry.fixedIsland !== next.geometry.fixedIsland) {
-        geometry.fixedIsland = next.geometry.fixedIsland;
-        layoutChanged = true;
-      }
-      if (geometry.layout !== next.geometry.layout) {
-        geometry.layout = next.geometry.layout;
-        layoutChanged = true;
-      }
-      if (geometry.reduceMotion !== next.geometry.reduceMotion) {
-        geometry.reduceMotion = next.geometry.reduceMotion;
-        layoutChanged = true;
-      }
-      if (layoutChanged) {
+      const nextGeometry = next.geometry;
+      const nextLaunch = next.launch;
+      update(geometry.allowsTextSelection, nextGeometry.allowsTextSelection,
+        value => geometry.allowsTextSelection = value, 'placement');
+      geometry.fontScale = nextGeometry.fontScale;
+      update(launch.sample, nextLaunch.sample, value => launch.sample = value, 'launch');
+      update(launch.generation, nextLaunch.generation, value => launch.generation = value, 'launch');
+      update(launch.sourceKind, nextLaunch.sourceKind, value => launch.sourceKind = value, 'launch');
+      launch.ownsControls = nextLaunch.ownsControls;
+      launch.topBarOffsetY = nextLaunch.topBarOffsetY;
+      launch.dockOffsetY = nextLaunch.dockOffsetY;
+      update(launch.recovering, nextLaunch.recovering, value => launch.recovering = value, 'runtimeInput');
+      geometry.theme = nextGeometry.theme;
+      update(geometry.inputEnabled, nextGeometry.inputEnabled, value => geometry.inputEnabled = value, 'runtimeInput');
+      update(geometry.obscured, nextGeometry.obscured, value => geometry.obscured = value, 'runtimeInput');
+      update(geometry.openRevision, nextGeometry.openRevision, value => geometry.openRevision = value, 'openRevision');
+      geometry.temporary.dismissRevision = nextGeometry.temporary.dismissRevision;
+      geometry.temporary.retireRevision = nextGeometry.temporary.retireRevision;
+      update(geometry.temporary.layer, nextGeometry.temporary.layer,
+        value => geometry.temporary.layer = value, 'temporaryLayer');
+
+      const incoming: ReaderControlPanelFacts = {
+        geometry, launch, document: next.document, preferences: next.preferences, playback: next.playback,
+      };
+      if (geometry.directSheet !== nextGeometry.directSheet || geometry.fixedIsland !== nextGeometry.fixedIsland ||
+        geometry.layout !== nextGeometry.layout || geometry.reduceMotion !== nextGeometry.reduceMotion) {
+        geometry.directSheet = nextGeometry.directSheet;
+        geometry.fixedIsland = nextGeometry.fixedIsland;
+        geometry.layout = nextGeometry.layout;
+        geometry.reduceMotion = nextGeometry.reduceMotion;
+        // Layout can act on the incoming document while the bookmark still belongs to the prior witness.
         this.staged = {
-          geometry,
-          launch,
-          document: {
-            bookTitle: next.document.bookTitle,
-            chapterTitle: next.document.chapterTitle,
-            source: next.document.source,
-            progressPercent: next.document.progressPercent,
-            inBookshelf: next.document.inBookshelf,
-            chapterSelectionPending: next.document.chapterSelectionPending,
-            totalChapters: next.document.totalChapters,
-            readableChapterPosition: next.document.readableChapterPosition,
-            chapterIndex: next.document.chapterIndex,
-            bookmarks: priorDocument.bookmarks,
-            catalog: next.document.catalog,
-            search: next.document.search,
-            replace: next.document.replace,
-            recovery: next.document.recovery,
-            download: next.document.download,
-            allowChapterRefresh: next.document.allowChapterRefresh,
-          },
-          preferences: next.preferences,
-          playback: next.playback,
+          ...incoming,
+          document: { ...incoming.document, inBookshelf: incoming.document.inBookshelf, bookmarks: priorDocument.bookmarks },
         };
         watch('layout');
       }
-      const nextCurrent: ReaderControlPanelFacts = {
-        geometry,
-        launch,
-        document: next.document,
-        preferences: next.preferences,
-        playback: next.playback,
-      };
-      this.staged = nextCurrent;
-      if (
-        priorDocument.bookmarks.pageStatus !== next.document.bookmarks.pageStatus ||
-        priorDocument.bookmarks.pageEnabled !== next.document.bookmarks.pageEnabled
-      ) {
+      this.staged = incoming;
+      if (priorDocument.bookmarks.pageStatus !== incoming.document.bookmarks.pageStatus ||
+        priorDocument.bookmarks.pageEnabled !== incoming.document.bookmarks.pageEnabled) {
         watch('bookmark');
       }
-      if (
-        priorPreferences.brightness.revision !== next.preferences.brightness.revision ||
-        priorPreferences.brightness.percent !== next.preferences.brightness.percent ||
-        priorPreferences.brightness.automatic !== next.preferences.brightness.automatic
-      ) {
+      const beforeBrightness = priorPreferences.brightness;
+      const afterBrightness = incoming.preferences.brightness;
+      if (beforeBrightness.revision !== afterBrightness.revision || beforeBrightness.percent !== afterBrightness.percent ||
+        beforeBrightness.automatic !== afterBrightness.automatic) {
         watch('brightness');
       }
-      if (
-        priorDocument.recovery.identity !== next.document.recovery.identity ||
-        priorDocument.recovery.available !== next.document.recovery.available
-      ) {
+      if (priorDocument.recovery.identity !== incoming.document.recovery.identity ||
+        priorDocument.recovery.available !== incoming.document.recovery.available) {
         watch('recovery');
       }
     } finally {
@@ -713,19 +553,13 @@ function duration(value: number): number {
 
 function copyReaderControlLocation(location: ReaderControlLocation): ReaderControlLocation {
   return {
-    level: location.level,
-    module: location.module,
-    directoryTab: location.directoryTab,
+    ...location,
     form: location.level === 'secondary' ? location.form : 'quick',
   };
 }
 
 function defaultLocation(level: ReaderControlLevel): ReaderControlLocation {
   return { level, module: 'directory', directoryTab: 'directory', form: 'quick' };
-}
-
-function copyFrame(frame: ReaderControlVisualFrame): ReaderControlVisualFrame {
-  return { expansionProgress: frame.expansionProgress, visibilityProgress: frame.visibilityProgress };
 }
 
 function endpointFrame(location: ReaderControlLocation): ReaderControlVisualFrame {
@@ -735,29 +569,18 @@ function endpointFrame(location: ReaderControlLocation): ReaderControlVisualFram
   };
 }
 
-function copyTransition(value: ReaderControlTransition): ReaderControlTransition {
-  return {
-    kind: value.kind,
-    intent: value.intent,
-    fromLocation: copyReaderControlLocation(value.fromLocation),
-    toLocation: copyReaderControlLocation(value.toLocation),
-    from: copyFrame(value.from),
-    to: copyFrame(value.to),
-    progress: value.progress,
-    targetProgress: value.targetProgress,
-    startProgress: value.startProgress,
-    elapsedMs: value.elapsedMs,
-    durationMs: value.durationMs,
-  };
-}
-
 export function copyReaderControlSessionState(state: ReaderControlSessionState): ReaderControlSessionState {
+  const transition = state.transition;
   return {
+    ...state,
     location: copyReaderControlLocation(state.location),
-    transition: state.transition === undefined ? undefined : copyTransition(state.transition),
-    heldPointerId: state.heldPointerId,
-    epoch: state.epoch,
-    closeRevision: state.closeRevision,
+    transition: transition === undefined ? undefined : {
+      ...transition,
+      fromLocation: copyReaderControlLocation(transition.fromLocation),
+      toLocation: copyReaderControlLocation(transition.toLocation),
+      from: { ...transition.from },
+      to: { ...transition.to },
+    },
   };
 }
 
@@ -825,19 +648,17 @@ function parentLocation(location: ReaderControlLocation): ReaderControlLocation 
   return defaultLocation(location.level === 'secondary' ? 'home' : 'hidden');
 }
 
-function finishIfReached(state: ReaderControlSessionState): ReaderControlSessionState {
-  const transition = state.transition;
-  if (transition === undefined || transition.progress !== transition.targetProgress) return state;
-  const next = copyReaderControlSessionState(state);
-  const target = readerControlTargetLocation(state);
+function finishIfReached(next: ReaderControlSessionState): ReaderControlSessionState {
+  const transition = next.transition;
+  if (transition === undefined || transition.progress !== transition.targetProgress) return next;
+  const target = readerControlTargetLocation(next);
+  next.transition = undefined;
   if (target.level === 'hidden') {
     next.location = defaultLocation('hidden');
-    next.transition = undefined;
     next.closeRevision += 1;
-    return next;
+  } else {
+    next.location = target;
   }
-  next.location = target;
-  next.transition = undefined;
   return next;
 }
 
@@ -920,18 +741,15 @@ export function setReaderControlDirectoryTab(state: ReaderControlSessionState, t
   return next;
 }
 
-function expandReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlSessionState {
+function morphReaderControlSession(
+  state: ReaderControlSessionState,
+  form: ReaderControlForm,
+  durationMs: number,
+): ReaderControlSessionState {
   const target = readerControlContentLocation(state);
   if (target.level !== 'secondary') return state;
-  target.form = 'full';
-  return startTransition(state, target, 'morph', 'forward', durationMs);
-}
-
-function collapseReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlSessionState {
-  const target = readerControlContentLocation(state);
-  if (target.level !== 'secondary') return state;
-  target.form = 'quick';
-  return startTransition(state, target, 'morph', 'back', durationMs);
+  target.form = form;
+  return startTransition(state, target, 'morph', form === 'full' ? 'forward' : 'back', durationMs);
 }
 
 export function dismissReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlSessionState {
@@ -962,8 +780,7 @@ export function resumeReaderControlSessionTarget(
   }
   const destination = endpointFrame(target);
   if (kind === 'dismiss') destination.expansionProgress = frame.expansionProgress;
-  const alreadyAtTarget = frame.expansionProgress === destination.expansionProgress &&
-    frame.visibilityProgress === destination.visibilityProgress;
+  const alreadyAtTarget = sameFrame(frame, destination);
   return startTransition(
     state,
     target,
@@ -1084,9 +901,9 @@ export function setReaderControlHostPage(
   );
   const full = page === 'fullTts' || page === 'fullAppearance' || page === 'fullSettings' ||
     page === 'fullSearch' || page === 'fullAutoPage';
-  if (full) return expandReaderControlSession(next, timing.morphDurationMs);
+  if (full) return morphReaderControlSession(next, 'full', timing.morphDurationMs);
   if (sameModule && location.form === 'full') {
-    return collapseReaderControlSession(next, timing.morphDurationMs);
+    return morphReaderControlSession(next, 'quick', timing.morphDurationMs);
   }
   return next;
 }

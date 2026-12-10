@@ -12,7 +12,7 @@ import {
   type ReaderAppearanceMetric, type ReaderAppearanceSnapshot, type ReaderAppearanceStepDirection, type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import { readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
-import type { ReaderControlFontOrderPresentation } from './ReaderControlState';
+import type { ReaderControlFontOrderPresentation } from '../presentation/ReaderControlState';
 import { readerControlPageTurnOptionLabel } from './ReaderControlSettingsContent';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
 

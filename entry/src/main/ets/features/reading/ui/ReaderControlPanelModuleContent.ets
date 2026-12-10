@@ -40,7 +40,7 @@ import {
   type ReaderControlLocation,
   type ReaderControlPanelFacts,
   type ReaderControlTemporaryInputKind,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import { ReaderControlTtsContent } from './ReaderControlTtsContent';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 

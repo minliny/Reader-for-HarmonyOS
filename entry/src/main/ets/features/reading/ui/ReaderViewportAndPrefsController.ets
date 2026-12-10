@@ -63,7 +63,7 @@ import {
 } from './ReaderAppearanceRenderStyle';
 import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
-import { readerControlContentLocation, readerControlHostVisible } from './ReaderControlState';
+import { readerControlContentLocation, readerControlHostVisible } from '../presentation/ReaderControlState';
 import type { ReadingSessionResources } from './ReadingSessionContext';
 
 export interface ReaderViewportEffects {

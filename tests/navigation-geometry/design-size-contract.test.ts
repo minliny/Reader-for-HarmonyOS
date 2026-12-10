@@ -12,8 +12,9 @@ import {
 } from '../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryProjection.ts';
 import {
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT,
-  READER_CONTROL_REGULAR_DOCK_HEIGHT, ReaderControlGeometry,
+  READER_CONTROL_REGULAR_DOCK_HEIGHT, ReaderControlPanelLayoutGeometry,
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
+import { resolveReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import { readerStandardPageContentFrame } from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
 import { ReaderWindowMetricsSnapshot } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { SOURCE_SWITCH_VISUAL } from '../../entry/src/main/ets/ui/patterns/SourceSwitchVisual.ts';
@@ -73,8 +74,20 @@ test('production layout tokens and geometry constants match the single-source de
   const expected = contract.constants;
   assert.equal(TOK_SCREEN_INSET, expected.TOK_SCREEN_INSET);
   assert.equal(READER_CONTROL_REGULAR_DOCK_HEIGHT, expected.READER_CONTROL_REGULAR_DOCK_HEIGHT);
-  assert.equal(new ReaderControlGeometry(false).sheetH, expected.READER_CONTROL_REGULAR_DOCK_HEIGHT);
-  assert.equal(new ReaderControlGeometry(true).sheetH, expected.READER_CONTROL_REGULAR_DOCK_HEIGHT);
+  for (const expanded of [false, true]) {
+    const layout = resolveReaderControlLayout(expanded ? 820 : 390, 844, expanded, new ReaderWindowMetricsSnapshot());
+    assert.equal(layout.isExpanded(), expanded);
+    const unused = (): never => assert.fail('base dock sizing must only read layout');
+    const geometry = new ReaderControlPanelLayoutGeometry({
+      layout: () => layout,
+      visualVisibilityProgress: unused, visualExpansionProgress: unused, visualDirectSheet: unused,
+      controlPresented: unused, directSheetEnabled: unused, reduceMotion: unused, dockAlignment: unused,
+      directSheetTranslateY: unused, dockTranslateY: unused, editingOffset: unused, contentLocation: unused,
+      baseContentLocation: unused, rootScreenX: unused, rootScreenY: unused, nativeMotionActive: unused,
+      launchActive: unused, launchFrame: unused,
+    });
+    assert.equal(geometry.basePanelHeight(), expected.READER_CONTROL_REGULAR_DOCK_HEIGHT);
+  }
   assert.equal(READER_CONTROL_BRIGHTNESS_RAIL_WIDTH, expected.READER_CONTROL_BRIGHTNESS_RAIL_WIDTH);
   assert.equal(READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT, expected.READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT);
   for (const [key, value] of Object.entries(expected.sourceSwitchVisual)) {

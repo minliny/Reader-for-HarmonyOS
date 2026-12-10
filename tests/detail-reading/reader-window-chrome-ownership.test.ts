@@ -140,7 +140,7 @@ const hooks = registerStrictHarmonyHooks({
       export function readerAppearanceChromeTone(theme) { return globalThis.__readerTestDeps.themeDef(theme).scheme === 'night' ? 'light' : 'dark'; }
       export function readerAppearanceThemeStyle(theme) { const d = globalThis.__readerTestDeps.themeDef(theme); return { paperStart: d.paperStart, ink: d.ink }; }
     `,
-    './ReaderControlState': 'export function readerControlContentLocation() { return {}; } export function readerControlHostVisible() { return false; }',
+    '../presentation/ReaderControlState': 'export function readerControlContentLocation() { return {}; } export function readerControlHostVisible() { return false; }',
   },
 });
 

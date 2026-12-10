@@ -88,7 +88,7 @@ import {
   type ReaderPageChromeLayoutSnapshot,
 } from './ReaderPageChromeLayout';
 import { firstReaderParagraphStart, type ReaderPageGeometryHost } from './ReaderPageGeometryHost';
-import { readerControlHostVisible } from './ReaderControlState';
+import { readerControlHostVisible } from '../presentation/ReaderControlState';
 import {
   createIdleReaderPageGestureState,
   readerBookTurnRuntimeSpec,

@@ -39,7 +39,7 @@ import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import {
   createReaderControlSessionState, readerControlHostInputEnabled, readerControlHostVisible, type ReaderControlLaunchSource,
   type ReaderControlSessionState, type ReaderControlTemporaryInputKind,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import { readerRenderStageKind, type ReaderPageTurnDirection } from './ReaderPageGestureState';
 import type { ReaderPageTurnSlot } from './ReaderPageTurnStage';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
