@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   READING_COMMON_SPECIFIERS,
   createStrictOhosUtilStub,
@@ -55,227 +60,143 @@ const shelfBook = {
   addedAt: 1,
 };
 
-function makeRuntimeBridge(options: {
-  settled?: boolean;
+async function makeRealRuntimeBridge(t: TestContext, options: {
   onChapterContent?: () => Promise<void>;
-  onResolveReached?: () => void;
-}) {
-  let phase: 'committed' | 'settled' = options.settled ? 'settled' : 'committed';
-  const binding = { operationId: 'op-prefetch-1', sequence: 1, payloadFingerprint: 'fp-1' };
-  let reportReceipt: Record<string, unknown> | undefined;
+  releaseChapterGate?: () => void;
+} = {}) {
+  const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-download-interleaving-'));
   const rpcCalls: string[] = [];
+  let raceArmed = false;
+  let closeCore: (() => Promise<void>) | undefined;
+  let closeBridge: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    options.releaseChapterGate?.();
+    try {
+      await closeBridge?.();
+    } finally {
+      try {
+        await closeCore?.();
+      } finally {
+        await rm(dataDirectory, { recursive: true, force: true });
+      }
+    }
+  });
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory,
+    async beforeDispatch(method) {
+      rpcCalls.push(method);
+      if (raceArmed && method === 'chapter.content') await options.onChapterContent?.();
+    },
+  });
+  closeCore = () => cli.close();
+  const { sourceId, bookId } = shelfBook;
+  await importDownloadSource(cli, sourceId);
+  await installDownloadCatalog(cli, shelfBook, 4);
+  // Seed the body before the race is armed. The cached Core body lets the
+  // prefetch issue a real materialization lease without a Host callback.
+  const chapterUrl = downloadChapterUrl(bookId, 3);
+  await cli.request('chapter.content', {
+    sourceId, bookId, chapterIndex: 3, chapterUrl, chapterTitle: 'Chapter 3',
+    chapterResponse: '<article>body</article>',
+  });
+  const operationId = '12345678-1234-4234-8123-123456789abc/1';
+  await cli.request('cache.book.prefetch', {
+    sourceId, bookId, chapterRange: [3, 4], requestedAt: 20, operationId, sequence: 1,
+  });
+  const getPhase = async () => {
+    const { data } = await cli.request('cache.download.operation.query', { sourceId, bookId, action: 'prefetch', operationId });
+    return (data.receipt as { phase: string }).phase;
+  };
+  assert.equal(await getPhase(), 'committed');
+  rpcCalls.length = 0;
+  raceArmed = true;
 
   const runtimePort = {
-    async request(method: string, params: Record<string, unknown> = {}) {
-      rpcCalls.push(method);
-      if (method === 'cache.download.operation.query') {
-        if (params['action'] === 'report') {
-          if (reportReceipt !== undefined && params['operationId'] === (reportReceipt['binding'] as Record<string, unknown>)['operationId']) {
-            return { data: { head: reportReceipt['binding'], receipt: reportReceipt, canResumeOriginal: false } };
-          }
-          return { data: { head: reportReceipt?.['binding'] ?? null, receipt: null, canResumeOriginal: false } };
-        }
-        if (params['action'] !== 'prefetch') {
-          return { data: { head: null, receipt: null, canResumeOriginal: false } };
-        }
-        if (params['operationId'] === undefined) {
-          return { data: { head: binding, receipt: null, canResumeOriginal: false } };
-        }
-        return {
-          data: {
-            head: binding,
-            canResumeOriginal: false,
-            receipt: {
-              binding,
-              action: 'prefetch',
-              phase,
-              data: {
-                sourceId: 'src-1',
-                bookId: 'book-1',
-                chapterRange: [3, 4],
-                materializations: [
-                  {
-                    chapterIndex: 3,
-                    chapterUrl: 'https://example.test/ch/3',
-                    chapterTitle: 'Chapter 3',
-                    token: 'tok-3',
-                    state: 'reserved',
-                  },
-                ],
-              },
-            },
-          },
-        };
-      }
-      if (method === 'cache.book.status') {
-        return {
-          data: {
-            sourceId: 'src-1',
-            bookId: 'book-1',
-            tocAvailable: true,
-            chapters: [
-              {
-                chapterIndex: 3,
-                title: 'Chapter 3',
-                url: 'https://example.test/ch/3',
-                navigable: true,
-                state: 'missing',
-                cachedBytes: 0,
-              },
-            ],
-          },
-        };
-      }
-      if (method === 'chapter.content') {
-        await options.onChapterContent?.();
-        return {
-          data: {
-            sourceId: 'src-1',
-            bookId: 'book-1',
-            chapterIndex: 3,
-            content: 'body',
-          },
-        };
-      }
-      if (method === 'cache.chapter.materialization.report') {
-        reportReceipt = {
-          binding: {
-            operationId: params['operationId'],
-            sequence: params['sequence'],
-            payloadFingerprint: 'fp-report-1',
-          },
-          action: 'report',
-          phase: 'committed',
-          data: {
-            sourceId: 'src-1',
-            bookId: 'book-1',
-            chapterIndex: 3,
-            state: 'completed',
-            retainedCachedBody: true,
-          },
-        };
-        return { data: reportReceipt['data'] as Record<string, unknown> };
-      }
-      if (method === 'cache.download.operation.settle') {
-        if (params['action'] === 'prefetch') phase = 'settled';
-        if (params['action'] === 'report' && reportReceipt !== undefined) reportReceipt['phase'] = 'settled';
-        return {
-          data: {
-            binding: {
-              operationId: params['operationId'],
-              sequence: params['sequence'],
-              payloadFingerprint: params['payloadFingerprint'],
-            },
-            action: params['action'],
-            phase: 'settled',
-            data: params['action'] === 'report'
-              ? { sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3, state: 'completed', retainedCachedBody: true }
-              : { sourceId: 'src-1', bookId: 'book-1', chapterRange: [3, 4] },
-          },
-        };
-      }
-      throw new Error(`unexpected RPC ${method}`);
-    },
-    async __testOpenSession(seed: { sourceId: string; bookId: string; title: string; author: string }) {
-      options.onResolveReached?.();
+    ...cli,
+    async __testOpenSession(seed: typeof shelfBook) {
       return {
-        identity: { sourceId: seed.sourceId, bookId: seed.bookId },
+        identity: { sourceId, bookId },
         contentKind: 'text',
         acquisitionMode: 'offline',
-        detailUrl: seed.bookId,
+        detailUrl: bookId,
         tocUrl: '',
         hostRequirements: [],
         continuationVariables: [],
-        book: {
-          sourceId: seed.sourceId,
-          bookId: seed.bookId,
-          title: seed.title,
-          author: seed.author,
-          coverUrl: '',
-          intro: '',
-          kind: '',
-          latestChapterTitle: 'Chapter 3',
-        },
+        book: seed,
         entries: [0, 1, 2, 3].map(index => ({
-          index,
-          title: `Chapter ${index}`,
-          url: `https://example.test/ch/${index}`,
-          navigable: true,
+          index, title: `Chapter ${index}`, url: downloadChapterUrl(bookId, index), navigable: true,
         })),
       };
     },
     async __testLoadChapter(_session: unknown, chapterIndex: number) {
-      await options.onChapterContent?.();
+      const { data } = await cli.request('chapter.content', {
+        sourceId, bookId, chapterIndex, chapterUrl, cacheOnly: true,
+      });
       return {
-        sourceId: 'src-1',
-        bookId: 'book-1',
-        chapterIndex,
-        chapterId: `https://example.test/ch/${chapterIndex}`,
-        contentVersion: `cv-${chapterIndex}`,
-        title: 'Chapter 3',
-        blocks: [{ kind: 'text', text: 'body' }],
-        images: [],
+        sourceId, bookId, chapterIndex, chapterId: chapterUrl, contentVersion: data.bodyVersion,
+        title: data.chapterTitle, blocks: data.blocks, images: [],
       };
     },
   };
+  const bridge = makeBridge(runtimePort);
+  closeBridge = () => bridge.closeCoordinator();
+  return { bridge, rpcCalls, getPhase };
+}
 
-  const bridge = new ReaderRuntimeDownloadsBridge({
+function makeBridge(runtimePort: { request: (...args: never[]) => Promise<unknown> }) {
+  return new ReaderRuntimeDownloadsBridge({
     runtime: runtimePort as never,
     shelf: async () => [shelfBook as never],
     storage: () => ({}) as never,
     isCurrentReady: () => true,
     request: runtimePort.request as never,
   });
-
-  return { bridge, rpcCalls, getPhase: () => phase };
 }
 
-test('R22: readDownloadStorageBindings inspects pending prefetch facts without calling restore() or chapter.content', async () => {
-  const { bridge, rpcCalls } = makeRuntimeBridge({});
+test('R22: readDownloadStorageBindings inspects pending prefetch facts without calling restore() or chapter.content', async (t) => {
+  const { bridge, rpcCalls } = await makeRealRuntimeBridge(t);
   const bindings = await bridge.readDownloadStorageBindings();
 
   assert.deepEqual(bindings.protectedChapters, [{ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 }]);
   assert.equal(rpcCalls.includes('chapter.content'), false);
   assert.equal(rpcCalls.includes('cache.book.status'), false);
-  await bridge.closeCoordinator();
 });
 
-test('R22: concurrent restore() paused before chapter.content never deadlocks readDownloadStorageBindings()', async () => {
-  const resolveReached = Promise.withResolvers<void>();
+test('R22: concurrent restore() paused before chapter.content never deadlocks readDownloadStorageBindings()', { timeout: 5000 }, async (t) => {
   const storageIdleGate = Promise.withResolvers<void>();
-  let chapterGateEntered = false;
+  const chapterGateEntered = Promise.withResolvers<void>();
 
-  const { bridge, rpcCalls, getPhase } = makeRuntimeBridge({
-    onResolveReached: () => resolveReached.resolve(),
+  const { bridge, rpcCalls, getPhase } = await makeRealRuntimeBridge(t, {
+    releaseChapterGate: () => storageIdleGate.resolve(),
     onChapterContent: async () => {
-      chapterGateEntered = true;
+      chapterGateEntered.resolve();
       await storageIdleGate.promise;
     },
   });
 
   const coordinator = bridge.getDownloadCoordinator();
   const restorePromise = coordinator.restore();
-  await resolveReached.promise;
-  // Let recover proceed to chapter.content blocked by storageIdleGate (representing waitForDownloadStorageIdle during cleanup).
-  for (let i = 0; i < 10 && !chapterGateEntered; i += 1) {
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
-  assert.equal(chapterGateEntered, true, `rpcCalls=${rpcCalls.join(',')} error=${coordinator.snapshot().error}`);
+  const phase = await Promise.race([
+    chapterGateEntered.promise.then(() => 'chapter.content'),
+    restorePromise.then(() => 'restore completed'),
+  ]);
+  assert.equal(phase, 'chapter.content', `rpcCalls=${rpcCalls.join(',')} error=${coordinator.snapshot().error}`);
 
   let restoreSettled = false;
   void restorePromise.then(() => { restoreSettled = true; }, () => { restoreSettled = true; });
 
   // readDownloadStorageBindings must resolve immediately without waiting for restorePromise or chapter.content.
-  const bindings = await bridge.readDownloadStorageBindings();
-  assert.equal(restoreSettled, false);
-  assert.deepEqual(bindings.protectedChapters, [{ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 }]);
+  try {
+    const bindings = await bridge.readDownloadStorageBindings();
+    assert.equal(restoreSettled, false);
+    assert.deepEqual(bindings.protectedChapters, [{ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 }]);
+  } finally {
+    storageIdleGate.resolve();
+  }
 
-  // Release storageIdleGate and verify restore() completes cleanly.
-  storageIdleGate.resolve();
   await restorePromise;
   assert.equal(coordinator.snapshot().error, '', `rpcCalls=${rpcCalls.join(',')}`);
-  assert.equal(getPhase(), 'settled');
-  await bridge.closeCoordinator();
+  assert.equal(await getPhase(), 'settled');
 });
 
 test('R34: readDownloadStorageBindings fails closed with DownloadReceiptPending when prefetch head exists without readable receipt', async () => {
@@ -303,18 +224,19 @@ test('R34: readDownloadStorageBindings fails closed with DownloadReceiptPending 
 });
 
 test('M11: closeCoordinator unregisters activation cache reset callback on retired downloads bridge', async () => {
-  const closed = makeRuntimeBridge({});
-  const live = makeRuntimeBridge({});
-  closed.bridge.setDownloadReadingProtection('src-1', 'book-1', 3);
-  live.bridge.setDownloadReadingProtection('src-1', 'book-1', 3);
-  const liveValidity = live.bridge.captureDownloadStorageValidity();
+  const runtime = { async request(): Promise<never> { throw new Error('unexpected Core RPC'); } };
+  const closed = makeBridge(runtime);
+  const live = makeBridge(runtime);
+  closed.setDownloadReadingProtection('src-1', 'book-1', 3);
+  live.setDownloadReadingProtection('src-1', 'book-1', 3);
+  const liveValidity = live.captureDownloadStorageValidity();
 
-  await closed.bridge.closeCoordinator();
+  await closed.closeCoordinator();
   flushRegisteredLibraryCaches();
 
   // Closed bridge did not advance or clear its protection on cache reset, while live bridge did.
-  assert.equal(closed.bridge.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), true);
+  assert.equal(closed.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), true);
   assert.equal(liveValidity(), false);
-  assert.equal(live.bridge.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), false);
-  await live.bridge.closeCoordinator();
+  assert.equal(live.protectsDownloadStorageChapter({ sourceId: 'src-1', bookId: 'book-1', chapterIndex: 3 } as never), false);
+  await live.closeCoordinator();
 });

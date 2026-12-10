@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import { cacheDownloadChapter, downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
@@ -35,39 +37,73 @@ const fingerprint = 'abcdef1234567890'.repeat(4);
 const query = 'cache.download.operation.query';
 const settle = 'cache.download.operation.settle';
 
-test('a lost control reply is settled and read back from the exact Core-generated pause receipt', async () => {
-  // Wire captured from actual Core RPC dispatch against a synthetic isolated
-  // library. The exact fixture determines the expected binding and outcome.
+async function openDownloadCore(t: TestContext, options: Omit<RealCoreCliRuntimeOptions, 'dataDirectory'> = {}) {
+  const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-download-receipt-'));
+  const cli = await createRealCoreCliRuntime({ ...options, dataDirectory }).catch(async (error: unknown) => {
+    await rm(dataDirectory, { recursive: true, force: true });
+    throw error;
+  });
+  t.after(async () => {
+    await cli.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  await importDownloadSource(cli, book.sourceId);
+  return cli;
+}
+
+function textSession(seed: typeof book, count: number) {
+  const entries = Array.from({ length: count }, (_, index) => ({
+    index, title: `Chapter ${index}`, url: downloadChapterUrl(seed.bookId, index), navigable: true, variables: [],
+  }));
+  return {
+    identity: { sourceId: seed.sourceId, bookId: seed.bookId }, contentKind: 'text', acquisitionMode: 'offline',
+    detailUrl: `https://example.test/${seed.bookId}`, tocUrl: '', hostRequirements: [], continuationVariables: [], book: seed, entries,
+  };
+}
+
+test('a lost control reply is settled and read back from the exact Core-generated pause receipt', async (t) => {
   const wire = JSON.parse(readFileSync(new URL('./downloads-core-wire.json', import.meta.url), 'utf8'));
-  const requests: string[] = [];
+  const requests: Array<{ method: string; params: Payload }> = [];
+  const pauseResults: Payload[] = [];
   const expected = wire.commands[2].params;
-  const gateway = new DownloadCore({
-    async request(method: string, params: Payload) {
-      requests.push(method);
-      if (method === query && params.operationId === undefined) return wire.events[0];
-      if (method === query) {
-        assert.deepEqual(params, expected);
-        return requests.includes('cache.download.pause') ? wire.events[2] : wire.events[0];
-      }
+  const cli = await openDownloadCore(t, {
+    beforeDispatch(method, params) {
+      requests.push({ method, params });
+    },
+    onResult(method, _params, event) {
       if (method === 'cache.download.pause') {
-        assert.deepEqual(params, wire.commands[1].params);
+        pauseResults.push(event.data);
         throw new Error('response lost after Core dispatched the mutation');
       }
-      if (method === settle) {
-        assert.equal(params.payloadFingerprint, wire.events[2].data.receipt.binding.payloadFingerprint);
-        assert.equal(params.operationId, expected.operationId);
-        return wire.events[3];
-      }
-      throw new Error(`unexpected request ${method}`);
     },
-  } as never);
+  });
+  await installDownloadCatalog(cli, book, 3);
+  await cacheDownloadChapter(cli, book, 2, 'Cached chapter');
+  await cli.request('cache.book.prefetch', {
+    sourceId: book.sourceId, bookId: book.bookId, chapterRange: [2, 3], requestedAt: 10,
+    operationId: 'abcd5678-1234-4234-8123-123456789abc/1', sequence: 1,
+  });
+  requests.length = 0;
+  const gateway = new DownloadCore(cli as never);
   assert.deepEqual((await gateway.requestExact('cache.download.pause', {
     sourceId: 'source', bookId: 'book', chapterIndex: 2, now: 20,
   })).data, wire.events[1].data);
-  assert.equal(requests.filter(method => method === 'cache.download.pause').length, 1);
-  assert.equal(requests.filter(method => method === settle).length, 1);
+  assert.deepEqual([...new Set(requests.map(call => call.method))].sort(), [query, settle, 'cache.download.pause'].sort());
+  assert.deepEqual(pauseResults, [wire.events[1].data]);
+  assert.deepEqual(requests.filter(call => call.method === 'cache.download.pause').map(call => call.params), [wire.commands[1].params]);
+  const exactQueries = requests.filter(call => call.method === query && call.params.operationId !== undefined);
+  assert.ok(exactQueries.length > 0);
+  for (const call of exactQueries) assert.deepEqual(call.params, expected);
+  const settlements = requests.filter(call => call.method === settle);
+  assert.equal(settlements.length, 1);
+  assert.equal(settlements[0].params.payloadFingerprint, wire.events[2].data.receipt.binding.payloadFingerprint);
+  assert.equal(settlements[0].params.operationId, expected.operationId);
+  const { data } = await cli.request(query, expected);
+  assert.equal((data.receipt as Payload).phase, 'settled');
 });
 
+// The existing CLI waits for the terminal result and cannot answer the Host
+// request needed to leave and resume an interrupted prefetch in this test.
 test('cold recovery reconstructs a single pending original and settles after the Host handoff', async () => {
   const binding = { operationId: '00000000-0014-7d1a-8123-123456789abc/1', sequence: 1, payloadFingerprint: fingerprint };
   const data = { sourceId: 'source', bookId: 'book', chapterRange: [2, 3],
@@ -105,61 +141,63 @@ test('cold recovery reconstructs a single pending original and settles after the
   assert.equal(handedOff, true);
 });
 
-test('a 48 chapter batch reports every exact materialization before settlement with one whole-book status read', { timeout: 4000 }, async () => {
-  const entries = Array.from({ length: 48 }, (_, index) => ({
-    index, title: `Chapter ${index}`, url: `https://example.test/chapter/${index}`, navigable: true, variables: [],
-  }));
-  const session = { identity: { sourceId: book.sourceId, bookId: book.bookId }, contentKind: 'text', acquisitionMode: 'offline',
-    detailUrl: 'https://example.test/book', tocUrl: '', hostRequirements: [], continuationVariables: [], book, entries };
+test('a 48 chapter batch reports every exact materialization before settlement with one whole-book status read', { timeout: 20000 }, async (t) => {
+  const originals = new Map<string, Payload>();
+  const prefetchRanges = new Map<string, number[]>();
+  const tokens = new Map<number, string>();
   const reports = new Set<number>();
-  const events = new Map<string, { action: string; original: Payload; binding: Payload; data: Payload; phase: string }>();
+  const lastSequence = new Map<string, number>();
   let wholeBookReads = 0;
-  const runtime = {
-    async request(method: string, params: Payload) {
+  const cli = await openDownloadCore(t, {
+    beforeDispatch(method, params) {
       const key = String(params.chapterIndex ?? 'book');
-      const prior = events.get(key);
-      if (method === query) {
-        if (params.expected !== undefined && prior?.binding.operationId === params.operationId)
-          assert.deepEqual((params.expected as Payload).params, prior?.original);
-        return { data: { head: prior?.binding ?? null, canResumeOriginal: false,
-          receipt: prior?.binding.operationId === params.operationId ? prior ?? null : null } };
-      }
-      if (method === settle) {
-        assert.ok(prior);
-        assert.equal(params.operationId, prior.binding.operationId);
-        if (params.action === 'prefetch') assert.ok(reports.has((prior.data.chapterRange as number[])[0]));
-        prior.phase = 'settled';
-        return { data: prior };
-      }
+      const operationKey = `${key}:${String(params.operationId)}`;
       if (method === 'cache.book.status') {
         wholeBookReads += 1;
         assert.equal(params.includeGlobalStats, false);
-        return { data: { sourceId: 'source', bookId: 'book', tocAvailable: true, chapters: entries.map(entry => ({
-          chapterIndex: entry.index, title: entry.title, url: entry.url, navigable: true, state: 'missing', cachedBytes: 0,
-        })) } };
       }
-      let data: Payload;
-      let action: string;
-      if (method === 'cache.book.prefetch') {
-        const range = params.chapterRange as number[];
-        action = 'prefetch';
-        data = { sourceId: 'source', bookId: 'book', chapterRange: range,
-          materializations: [{ chapterIndex: range[0], token: `lease-${range[0]}`, hasImages: false }] };
-      } else if (method === 'cache.chapter.materialization.report') {
-        action = 'report';
-        const chapterIndex = Number(params.chapterIndex);
-        assert.equal(params.token, `lease-${chapterIndex}`);
+      if (method === query && params.expected !== undefined) {
+        const original = originals.get(operationKey);
+        if (original !== undefined) assert.deepEqual((params.expected as Payload).params, original);
+      }
+      if (method === 'cache.book.prefetch' || method === 'cache.chapter.materialization.report') {
+        assert.equal(params.sequence, (lastSequence.get(key) ?? 0) + 1);
+        lastSequence.set(key, Number(params.sequence));
+        originals.set(operationKey, params);
+      }
+      if (method === 'cache.chapter.materialization.report') {
+        assert.equal(params.token, tokens.get(Number(params.chapterIndex)));
         assert.equal(params.outcome, 'completed');
-        reports.add(chapterIndex);
-        data = { sourceId: 'source', bookId: 'book', chapterIndex, state: 'completed', retainedCachedBody: true };
-      } else throw new Error(`unexpected request ${method}`);
-      assert.equal(params.sequence, Number(prior?.binding.sequence ?? 0) + 1);
-      events.set(key, { action, original: params, binding: { operationId: params.operationId, sequence: params.sequence,
-        payloadFingerprint: fingerprint }, data, phase: 'committed' });
-      return { data };
+      }
+      if (method === settle) {
+        const original = originals.get(operationKey);
+        assert.ok(original);
+        assert.equal(params.sequence, original.sequence);
+        if (params.action === 'prefetch') {
+          const range = prefetchRanges.get(String(params.operationId));
+          assert.ok(range);
+          for (let index = range[0]; index < range[1]; index += 1) assert.ok(reports.has(index));
+        }
+      }
     },
-  };
-  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+    onResult(method, params, event) {
+      if (method === 'cache.book.prefetch') {
+        prefetchRanges.set(String(params.operationId), event.data.chapterRange as number[]);
+        for (const lease of event.data.materializations as Array<{ chapterIndex: number; token: string }>) {
+          tokens.set(lease.chapterIndex, lease.token);
+        }
+      }
+      if (method === 'cache.chapter.materialization.report') {
+        assert.equal(event.data.state, 'completed');
+        reports.add(Number(params.chapterIndex));
+      }
+    },
+  });
+  const session = textSession(book, 48);
+  await installDownloadCatalog(cli, book, session.entries.length);
+  for (const chapter of session.entries) await cacheDownloadChapter(cli, book, chapter.index, 'Body for materialization');
+
+  const coordinator = new SharedDownloadCoordinator(cli as never, () => true);
   try {
     const terminal = new Promise((resolve) => {
       const unbind = coordinator.subscribe(snapshot => {
@@ -177,31 +215,36 @@ test('a 48 chapter batch reports every exact materialization before settlement w
   }
 });
 
-test('cleanup sends protection to Core and removes only the captured Host file of the returned chapter', async () => {
+test('cleanup sends protection to Core and removes only the captured Host file of the returned chapter', async (t) => {
   const keep = { sourceId: 'source', bookId: 'book', chapterIndex: 0 };
   const remove = { sourceId: 'source', bookId: 'book', chapterIndex: 1 };
   const captured = { owners: [], live: false, external: false, path: '/files/cached.webp', physicalKey: '1:200', mtime: '1', size: 12, textOwner: remove };
   const unrelated = { owners: [], live: false, external: false, path: '/files/keep.webp', physicalKey: '1:201', mtime: '1', size: 12, textOwner: keep };
   const files = [captured, unrelated];
-  const base = { totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0, hasMore: false,
-    protectedChapters: [], removedChapters: [], completedQueueChapters: [keep], completedQueueHasMore: false };
   const unlinked: string[] = [];
-  const gateway = new SharedDownloadStorageGateway({
-    async request(method: string, params: Payload) {
-      if (method === 'cache.storage.summary') return { data: base };
-      assert.equal(method, 'cache.storage.cleanup');
-      assert.deepEqual(params.protectedChapters, [keep]);
-      return { data: { ...base, removedChapters: [remove], removedContentBytes: 7 } };
+  const requests: Array<{ method: string; params: Payload }> = [];
+  const cli = await openDownloadCore(t, {
+    beforeDispatch(method, params) {
+      requests.push({ method, params });
     },
+  });
+  await installDownloadCatalog(cli, book, 2);
+  await cacheDownloadChapter(cli, book, keep.chapterIndex, 'keep me');
+  await cacheDownloadChapter(cli, book, remove.chapterIndex, 'discard');
+  requests.length = 0;
+  const gateway = new SharedDownloadStorageGateway({
+    ...cli,
+    supportsCoreCapability: (cap: string) => cap !== 'cache.storage.cleanup.operation.v1' && cli.supportsCoreCapability(cap),
     async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [keep] }; },
   } as never, {
     setStorageLimits() {},
     mangaStorageCapacity: async () => ({ freeBytes: 16 * 1024 * 1024, cacheBudgetBytes: 1024, systemReserveBytes: 0 }),
-    captureReadingStorageInventory: async () => ({ files, writeRevision: 0 }),
-    readingStorageFacts: async () => ({ physicalFiles: files.map(file => [file]), availableBytes: 16 * 1024 * 1024,
+    captureReadingStorageInventory: async () => ({ files: files.filter(file => !unlinked.includes(file.path)), writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: files.filter(file => !unlinked.includes(file.path)).map(file => [file]), availableBytes: 16 * 1024 * 1024,
       mangaClass: () => undefined }),
     isReadingStorageInventoryCurrent: () => true,
     clearMangaRebuildableCache: async () => {},
+    maintainMangaStorage: async () => {},
     clearChapter: async (_source: string, _book: string, index: number, candidates: typeof files) => {
       assert.equal(index, 1);
       assert.deepEqual(candidates, [captured]);
@@ -210,6 +253,11 @@ test('cleanup sends protection to Core and removes only the captured Host file o
     readingStorageCleanupReceipt: async () => ({ deletedFiles: unlinked.length, deletedBytes: 12 }),
   } as never);
   const result = await gateway.cleanup();
+  assert.deepEqual([...new Set(requests.map(call => call.method))].sort(), ['cache.storage.cleanup', 'cache.storage.summary']);
+  for (const { params } of requests.filter(call => call.method === 'cache.storage.cleanup')) {
+    assert.deepEqual(params.protectedChapters, [keep]);
+    assert.equal(params.operationId, undefined);
+  }
   assert.deepEqual(unlinked, ['/files/cached.webp']);
   assert.deepEqual([result.removedContentBytes, result.deletedFiles, result.deletedBytes], [7, 1, 12]);
 });
@@ -242,33 +290,33 @@ test('one physical image is counted once while both hardlink owners are protecte
   assert.equal(gateway.bookImageBytes('source', 'other'), 12);
 });
 
-test('an unconfirmed resume leaves no runnable job for an unrelated download to drain', async () => {
+test('an unconfirmed resume leaves no runnable job for an unrelated download to drain', async (t) => {
   const methods: string[] = [];
-  const runtime = {
-    async request(method: string, params: Payload) {
-      const bookId = String(params.bookId);
-      methods.push(`${bookId}:${method}`);
-      if (method === query) return { data: { head: null, receipt: null, canResumeOriginal: false } };
+  const paused = { ...book, bookId: 'paused' };
+  const other = { ...book, bookId: 'other' };
+  const cli = await openDownloadCore(t, {
+    beforeDispatch(method, params) {
+      methods.push(`${String(params.bookId)}:${method}`);
       if (method === 'cache.download.resume') throw new Error('Core rejected resume');
-      if (method === 'cache.book.status') return { data: {
-        sourceId: 'source', bookId, tocAvailable: true, chapters: [{
-          chapterIndex: 0, title: 'Chapter', url: 'https://example.test/chapter',
-          navigable: true, state: bookId === 'paused' ? 'paused' : 'completed', cachedBytes: 4,
-        }],
-      } };
-      throw new Error(`unexpected request ${method}`);
     },
-  };
-  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
-  const session = (bookId: string) => ({
-    identity: { sourceId: book.sourceId, bookId }, contentKind: 'text', acquisitionMode: 'offline',
-    detailUrl: 'https://example.test/book', tocUrl: '', hostRequirements: [], continuationVariables: [],
-    book, entries: [{ index: 0, title: 'Chapter', url: 'https://example.test/chapter', navigable: true }],
+  });
+  await installDownloadCatalog(cli, paused, 1);
+  await installDownloadCatalog(cli, other, 1);
+  await cacheDownloadChapter(cli, paused, 0, 'Paused chapter');
+  await cli.request('cache.book.prefetch', {
+    sourceId: paused.sourceId, bookId: paused.bookId, chapterRange: [0, 1], requestedAt: 10,
+    operationId: 'abcd5678-1234-4234-8123-123456789abc/1', sequence: 1,
+  });
+  methods.length = 0;
+  await cacheDownloadChapter(cli, other, 0, 'Other chapter');
+  const coordinator = new SharedDownloadCoordinator(cli as never, () => true);
+  await new DownloadCore(cli as never).requestExact('cache.download.pause', {
+    sourceId: paused.sourceId, bookId: paused.bookId, chapterIndex: 0, now: 20,
   });
   try {
-    await assert.rejects(coordinator.submit(session('paused') as never), /Core rejected resume/);
-    assert.equal(coordinator.job(book.sourceId, 'paused'), undefined);
-    assert.equal((await coordinator.submit(session('other') as never)).accepted, true);
+    await assert.rejects(coordinator.submit(textSession(paused, 1) as never), /Core rejected resume/);
+    assert.equal(coordinator.job(book.sourceId, paused.bookId), undefined);
+    assert.equal((await coordinator.submit(textSession(other, 1) as never)).accepted, true);
     await coordinator.close();
     assert.deepEqual(methods.filter(method => method === 'paused:cache.book.prefetch'), []);
   } finally {
@@ -349,7 +397,7 @@ test('pause fences the active chapter through Core before draining, then settles
   }
 });
 
-test('cold-start resume rejects undownloaded books and action policy gates controls and sorting', async () => {
+test('cold-start resume rejects undownloaded books and action policy gates controls and sorting', async (t) => {
   const coldBook = new DownloadBookView({ ...book, title: 'Alpha', lastReadAt: 100, addedAt: 10 });
   coldBook.ready = true;
   coldBook.chapters = [new DownloadChapter(0, 'Ch 0', 'https://example.test/0', true, 'missing', false)];
@@ -368,23 +416,9 @@ test('cold-start resume rejects undownloaded books and action policy gates contr
   assert.deepEqual(sorted.map(row => row.book.title), ['Beta', 'Alpha']);
   assert.deepEqual(sortDownloadBookViews(sorted, true).map(row => row.book.title), ['Alpha', 'Beta']);
 
-  const runtime = {
-    async request(method: string) {
-      if (method === query) return { data: { head: null, receipt: null, canResumeOriginal: false } };
-      if (method === 'cache.book.status') {
-        return { data: { sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true, chapters: [
-          { chapterIndex: 0, title: 'Ch 0', url: 'https://example.test/0', navigable: true, state: 'missing', cachedBytes: 0 },
-        ] } };
-      }
-      if (method === 'cache.book.detail') {
-        return { data: { sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true,
-          book: { title: book.title, author: book.author },
-          chapters: [{ chapterIndex: 0, title: 'Ch 0', url: 'https://example.test/0', navigable: true }] } };
-      }
-      throw new Error(`unexpected request ${method}`);
-    },
-  };
-  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  const cli = await openDownloadCore(t);
+  await installDownloadCatalog(cli, book, 1);
+  const coordinator = new SharedDownloadCoordinator(cli as never, () => true);
   try {
     await assert.rejects(coordinator.operate('resume', { book }), (err: unknown) =>
       err instanceof SharedDownloadAdmissionError && err.message === '没有可继续的下载任务');
@@ -394,14 +428,12 @@ test('cold-start resume rejects undownloaded books and action policy gates contr
 });
 
 test('delete removes completed job from work and text jobs use text content-validity fence', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'dl-test-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
   const validityCalls: string[] = [];
-  const events = new Map<string, { action: string; binding: Payload; data: Payload; phase: string }>();
-  let clearReceipt: { binding: Payload; phase: string; result: Payload } | undefined;
-  let chapterState = 'missing';
+  const cli = await openDownloadCore(t);
+  await installDownloadCatalog(cli, book, 1);
+  await cacheDownloadChapter(cli, book, 0, 'A text body!');
   const runtime = {
-    getUIAbilityContext: () => ({ filesDir: dir }),
+    ...cli,
     clearOfflineBookImages: async () => {},
     captureReadingContentValidity() {
       validityCalls.push('text');
@@ -411,67 +443,17 @@ test('delete removes completed job from work and text jobs use text content-vali
       validityCalls.push('manga');
       return () => true;
     },
-    async request(method: string, params: Payload) {
-      if (method === 'cache.clear.operation.query') {
-        return { data: {
-          head: clearReceipt?.binding ?? null,
-          receipt: params.operationId !== undefined && clearReceipt?.binding.operationId === params.operationId ? clearReceipt : null,
-        } };
-      }
-      if (method === 'cache.clear.operation.settle') {
-        assert.ok(clearReceipt);
-        clearReceipt.phase = 'settled';
-        return { data: { binding: clearReceipt.binding, phase: 'settled', result: clearReceipt.result } };
-      }
-      if (method === 'cache.clear') {
-        const result = { scope: 'book', cacheEntriesRemoved: 0, chapterEntriesRemoved: 1, queueEntriesRemoved: 0, removedContentBytes: 12 };
-        clearReceipt = { binding: { operationId: params.operationId, sequence: params.sequence, payloadFingerprint: fingerprint }, phase: 'committed', result };
-        chapterState = 'missing';
-        return { data: result };
-      }
-      const key = String(params.chapterIndex ?? 'book');
-      const prior = events.get(key);
-      if (method === query) return { data: { head: prior?.binding ?? null, canResumeOriginal: false,
-        receipt: prior?.binding.operationId === params.operationId ? prior ?? null : null } };
-      if (method === settle) {
-        assert.ok(prior);
-        prior.phase = 'settled';
-        return { data: prior };
-      }
-      if (method === 'cache.book.status') {
-        return { data: { sourceId: book.sourceId, bookId: book.bookId, tocAvailable: true, chapters: [
-          { chapterIndex: 0, title: 'Ch 0', url: 'https://example.test/0', navigable: true, state: chapterState, cachedBytes: chapterState === 'completed' ? 12 : 0 },
-        ] } };
-      }
-      let data: Payload = {};
-      let action = '';
-      if (method === 'cache.book.prefetch') {
-        action = 'prefetch';
-        data = { sourceId: book.sourceId, bookId: book.bookId, chapterRange: [0, 1],
-          materializations: [{ chapterIndex: 0, token: 'lease-0', hasImages: false }] };
-      } else if (method === 'cache.chapter.materialization.report') {
-        action = 'report';
-        chapterState = 'completed';
-        data = { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: 0, state: 'completed', retainedCachedBody: true };
-      } else throw new Error(`unexpected request ${method}`);
-      events.set(key, { action, binding: { operationId: params.operationId, sequence: params.sequence,
-        payloadFingerprint: fingerprint }, data, phase: 'committed' });
-      return { data };
-    },
   };
   const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
   try {
-    const done = new Promise<void>(resolve => {
+    const done = new Promise((resolve) => {
       const unbind = coordinator.subscribe(snapshot => {
-        if (snapshot.jobs[0]?.status === 'completed') { unbind(); resolve(); }
+        const job = snapshot.jobs[0];
+        if (job?.status === 'completed' || job?.status === 'failed') { unbind(); resolve(job.status); }
       });
     });
-    await coordinator.submit({
-      identity: { sourceId: book.sourceId, bookId: book.bookId }, contentKind: 'text', acquisitionMode: 'offline',
-      detailUrl: book.bookId, tocUrl: '', book, continuationVariables: [], hostRequirements: [],
-      entries: [{ index: 0, title: 'Ch 0', url: 'https://example.test/0', navigable: true }],
-    });
-    await done;
+    await coordinator.submit(textSession(book, 1) as never);
+    assert.equal(await done, 'completed');
     assert.equal(validityCalls[0], 'text');
     await coordinator.operate('delete', { book });
     assert.equal(coordinator.job(book.sourceId, book.bookId), undefined);
@@ -492,6 +474,8 @@ test('delete confirmation binds an exact source, chapter index, URL and manifest
   assert.notEqual(downloadDeleteIdentity([view], undefined), original);
 });
 
+// These tests exercise Host deletion around two published editions. Creating
+// either manifest requires the Host continuation that reader-cli cannot drive.
 function mangaDownloadDeletionFixture() {
   const owner = { sourceId: book.sourceId, bookId: book.bookId, chapterId: 'https://example.test/0' };
   const deleted: string[] = [], calls: string[] = [];

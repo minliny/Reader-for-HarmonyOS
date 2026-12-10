@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { cacheDownloadChapter, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_OHOS_UTIL_STUB,
@@ -94,54 +96,83 @@ test('paginated cleanupSettingsText preserves page 1 host failure and continuePe
   unlinked.length = 0;
 
   const filesDir = await mkdtemp(join(tmpdir(), 'storage-ownership-text-'));
-  t.after(() => rm(filesDir, { recursive: true, force: true }));
+  let closeCore: (() => Promise<void>) | undefined;
+  t.after(async () => {
+    try {
+      await closeCore?.();
+    } finally {
+      await rm(filesDir, { recursive: true, force: true });
+    }
+  });
   await mkdir(join(filesDir, 'reader-offline'), { recursive: true });
 
   const ch1 = { sourceId: 's', bookId: 'b', chapterIndex: 1 };
   const ch2 = { sourceId: 's', bookId: 'b', chapterIndex: 2 };
+  // Two chapters exceed the real 4096-token request budget together. Core
+  // clears the first while the Host defers the second, without fake pages.
   const f1 = { owners: [], live: false, external: false, path: join(filesDir, 'ch1.webp'), physicalKey: '1:1', mtime: '1', size: 10, textOwner: ch1 };
-  const f2 = { owners: [], live: false, external: false, path: join(filesDir, 'ch2.webp'), physicalKey: '1:2', mtime: '1', size: 10, textOwner: ch2 };
-  let page = 0;
-  let ch1Protected = true;
-  const base = { totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0,
-    protectedChapters: [], removedChapters: [], completedQueueChapters: [], completedQueueHasMore: false };
-
+  const f2 = Array.from({ length: 4096 }, (_, index) => ({
+    ...f1, path: join(filesDir, `ch2-${index}.webp`), physicalKey: `2:${index}`, textOwner: ch2,
+  }));
+  let files = [f1, ...f2];
+  let ch1Protected = false;
+  const pages: unknown[] = [];
+  const dataDirectory = join(filesDir, 'core-data');
+  await mkdir(dataDirectory);
+  const cli = await createRealCoreCliRuntime({
+    dataDirectory, filesDir,
+    onResult(method, _params, event) {
+      if (method !== 'cache.storage.cleanup') return;
+      const removed = event.data.removedChapters;
+      pages.push(removed);
+      if (pages.length === 1) ch1Protected = true;
+    },
+  });
+  closeCore = () => cli.close();
+  const book = { sourceId: 's', bookId: 'b', title: 'Two chapters', author: 'Author' };
+  await importDownloadSource(cli, book.sourceId);
+  await installDownloadCatalog(cli, book, 3);
+  await cacheDownloadChapter(cli, book, 1, '0123456789');
+  await cacheDownloadChapter(cli, book, 2, 'abcdefghij');
   const gateway = new SharedDownloadStorageGateway({
-    getUIAbilityContext: () => ({ filesDir }),
+    ...cli,
+    supportsCoreCapability: (cap: string) => cap !== 'cache.storage.cleanup.operation.v1' && cli.supportsCoreCapability(cap),
     protectsDownloadStorageChapter: (chapter: { chapterIndex: number }) => chapter.chapterIndex === 1 && ch1Protected,
     async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
-    async request(method: string) {
-      if (method === 'cache.storage.summary') return { data: base };
-      if (method === 'cache.storage.cleanup') {
-        page += 1;
-        if (page === 1) return { data: { ...base, hasMore: true, removedChapters: [ch1], removedContentBytes: 10 } };
-        return { data: { ...base, hasMore: false, removedChapters: [ch2], removedContentBytes: 10 } };
-      }
-      throw new Error(`unexpected ${method}`);
-    },
   } as never, {
     setStorageLimits() {},
     mangaStorageCapacity: async () => ({ freeBytes: 64 * 1024 * 1024, cacheBudgetBytes: 1024, systemReserveBytes: 0 }),
-    captureReadingStorageInventory: async () => ({ files: [f1, f2], writeRevision: 0 }),
-    readingStorageFacts: async () => ({ physicalFiles: [[f1], [f2]], availableBytes: 64 * 1024 * 1024, mangaClass: () => undefined }),
+    captureReadingStorageInventory: async () => ({ files, writeRevision: 0 }),
+    readingStorageFacts: async () => ({ physicalFiles: files.map(file => [file]), availableBytes: 64 * 1024 * 1024, mangaClass: () => undefined }),
     isReadingStorageInventoryCurrent: () => true,
-    clearChapter: async () => {},
+    clearChapter: async (_source: string, _book: string, index: number) => {
+      files = files.filter(file => file.textOwner.chapterIndex !== index);
+    },
     readingStorageCleanupReceipt: async () => ({ deletedFiles: 1, deletedBytes: 10 }),
   } as never);
 
   const result = await gateway.cleanupSettingsText(new ReaderWriteEvidence(), () => true);
   assert.equal(result.cleanupError, 'TEXT_CACHE_CLEANUP_PARTIAL');
   assert.equal(result.removedContentBytes, 20);
+  assert.deepEqual(pages, [[ch1], [ch2], []]);
+  assert.deepEqual(files, [f1], 'the first-page Host file stays protected');
 
   // Now simulate a pending v2 journal and verify reconcile(false) rejects while reconcile(true) completes and settles.
   ch1Protected = false;
-  page = 1; // single page on continuation
+  await cacheDownloadChapter(cli, book, 2, 'abcdefghij');
+  files = [f2[0]];
   const journalPath = join(filesDir, 'reader-offline', 'storage-cleanup-journal-v1.json');
-  await writeFile(journalPath, JSON.stringify({ version: 1, lastSequence: 0, settings: { version: 2, scope: 'text', phase: 'pending' } }), 'utf8');
+  const identity = await cli.readLibraryBackupIdentity();
+  assert.ok(identity);
+  await writeFile(journalPath, JSON.stringify({
+    version: 1, ...identity, lastSequence: 0, settings: { version: 2, scope: 'text', phase: 'pending' },
+  }), 'utf8');
   await assert.rejects(gateway.reconcileSettingsTextCleanup(() => true, false), /TEXT_CACHE_CLEANUP_UNCONFIRMED/);
+  assert.deepEqual(pages, [[ch1], [ch2], []]);
   const continued = await gateway.reconcileSettingsTextCleanup(() => true, true);
   assert.equal(continued?.cleanupError, undefined);
   assert.equal(continued?.removedContentBytes, 10);
+  assert.deepEqual(pages, [[ch1], [ch2], [], [ch2], []]);
   const settled = JSON.parse(await readFile(journalPath, 'utf8')) as { settings?: { phase?: string } };
   assert.equal(settled.settings?.phase, 'confirmed');
 });
