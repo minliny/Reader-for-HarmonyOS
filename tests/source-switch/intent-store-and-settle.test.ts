@@ -32,6 +32,7 @@ hooks.deregister();
 
 function observeSwitch(effect: SourceSwitchLease['effect'] = () => {}) {
   let listener: SourceSwitchLease['changed'] | undefined;
+  let effectListener: SourceSwitchLease['effect'] | undefined;
   let latest: SourceSwitchSnapshot | undefined;
   const lease: SourceSwitchLease = {
     isCurrent: () => true,
@@ -39,7 +40,10 @@ function observeSwitch(effect: SourceSwitchLease['effect'] = () => {}) {
       latest = snapshot;
       listener?.(snapshot);
     },
-    effect,
+    effect(value) {
+      effect(value);
+      effectListener?.(value);
+    },
   };
   function afterChange(action: () => void, matches: (snapshot: SourceSwitchSnapshot) => boolean, label: string) {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,7 +56,18 @@ function observeSwitch(effect: SourceSwitchLease['effect'] = () => {}) {
       listener = undefined;
     });
   }
-  return { lease, afterChange };
+  function afterEffect(action: () => void, matches: (effect: Parameters<SourceSwitchLease['effect']>[0]) => boolean, label: string) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    return new Promise<Parameters<SourceSwitchLease['effect']>[0]>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`Timed out waiting for ${label}`)), 5000);
+      effectListener = (effect) => { if (matches(effect)) resolve(effect); };
+      action();
+    }).finally(() => {
+      clearTimeout(timer);
+      effectListener = undefined;
+    });
+  }
+  return { lease, afterChange, afterEffect };
 }
 
 function cachedCandidates(snapshot: SourceSwitchSnapshot): boolean {
@@ -276,7 +291,7 @@ for (const retry of [false, true]) test(`the restoration drain includes switch d
     else void f.host.pick(candidate, scope);
   }, snapshot => !snapshot.visible && snapshot.write?.confirmation === 'confirmed', 'tracked switch readback');
   try {
-    await accepted.promise;
+    await Promise.race([accepted.promise, delivered]);
     assert.equal(f.trackedLibraryWork.length, before + (retry ? 1 : 2));
     const drain = Promise.all(f.trackedLibraryWork).then(() => {
       assert.equal(f.host.current().write?.confirmation, 'confirmed');
@@ -850,8 +865,19 @@ for (const retire of [true, false]) test(`the undo ID is cleared before canonica
   targetContext.knownCandidates[0].sourceVersion = origin?.['sourceVersion'] as string;
   const opening = await f.open(f.host, targetContext);
   const rejected = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const secondReadStarted = Promise.withResolvers<void>(), releaseSecondRead = Promise.withResolvers<void>();
+  let targetShelfReads = 0;
+  let allowCanonicalRead = false;
   f.intercept(async (cli, method, params, options) => {
-    if (method === 'bookshelf.get' && params['bookId'] === f.target.bookId) throw new Error('canonical shelf read temporarily unavailable');
+    if (method === 'bookshelf.get' && params['bookId'] === f.target.bookId) {
+      targetShelfReads += 1;
+      if (!allowCanonicalRead) throw new Error('canonical shelf read temporarily unavailable');
+      if (targetShelfReads === 2) {
+        secondReadStarted.resolve();
+        await releaseSecondRead.promise;
+        if (options?.shouldCancel?.() === true) throw new Error('canonical shelf read retired');
+      }
+    }
     if (method !== 'source.switch.rollback') return cli.request(method, params, options);
     await writeFirstTargetPosition(cli, f.target, 0, id);
     try { return await cli.request(method, params, options); }
@@ -871,7 +897,125 @@ for (const retire of [true, false]) test(`the undo ID is cleared before canonica
   assert.equal(await f.host.resolveTransaction(f.target, () => true), undefined);
   assert.equal(f.host.current().write?.confirmation, 'undispatched');
   assert.equal(f.host.blocksExit(f.target), false);
-  if (!retire) assert.equal(f.host.current().state.kind, 'discoveryError');
+  if (!retire) {
+    assert.equal(targetShelfReads, 1);
+    assert.equal(f.host.current().state.kind, 'discoveryError');
+    assert.equal(f.host.close(opening.scope), true);
+    const reopened = await f.view.afterChange(() => assert.equal(f.host.open(targetContext, f.view.lease), true),
+      snapshot => snapshot.visible && snapshot.state.kind === 'discoveryError', 'finalized readback reopened');
+    assert.notEqual(reopened.scopeId, opening.scope);
+    assert.equal(targetShelfReads, 1);
+    assert.equal(f.host.current().write?.confirmation, 'undispatched');
+
+    assert.equal(f.host.close(reopened.scopeId), true);
+    const other = await f.open(f.host, unrelated);
+    f.host.stop(other.scope);
+    assert.equal(f.host.close(other.scope), true);
+
+    const recovered = await f.view.afterChange(() => assert.equal(f.host.open(targetContext, f.view.lease), true),
+      snapshot => snapshot.visible && snapshot.state.kind === 'discoveryError', 'finalized readback after cross-book stop');
+    assert.notEqual(recovered.scopeId, other.scope);
+    assert.equal(targetShelfReads, 1);
+
+    allowCanonicalRead = true;
+    const discovery = f.view.afterChange(() => {},
+      snapshot => snapshot.state.kind === 'discovering' || snapshot.state.kind === 'candidates',
+      'finalized readback resumed discovery');
+    const restoredPromise = f.view.afterEffect(() => {
+      f.host.retry(recovered.scopeId);
+      f.host.retry(recovered.scopeId);
+    },
+      effect => effect.kind === 'restoredForNextChoice', 'finalized canonical readback retry');
+    await secondReadStarted.promise;
+    assert.equal(targetShelfReads, 2);
+    assert.equal(f.host.current().state.kind, 'discoveryError');
+    f.host.retry(recovered.scopeId);
+    assert.equal(targetShelfReads, 2);
+    releaseSecondRead.resolve();
+    const restored = await restoredPromise;
+    await discovery;
+    assert.equal(targetShelfReads, 2);
+    assert.equal(restored.kind, 'restoredForNextChoice');
+    if (restored.kind === 'restoredForNextChoice') {
+      assert.deepEqual({ sourceId: restored.book.sourceId, bookId: restored.book.bookId }, f.target);
+    }
+    assert.equal(f.effects.filter(effect => effect.kind === 'restoredForNextChoice').length, 1);
+    assert.deepEqual(f.calls('source.switch.rollback'), [{ transactionId: id }]);
+    assert.deepEqual(f.calls('source.switch.commit'), []);
+    assert.equal(f.host.current().write, undefined);
+    assert.equal(f.host.currentTransactionId(f.target), undefined);
+    assert.equal(await f.host.resolveTransaction(f.target, () => true), undefined);
+    assert.equal(f.host.blocksExit(f.target), false);
+  }
+});
+
+test('retiring a finalized-readback retry releases the picker for reopening', async t => {
+  const f = await fixture(t);
+  const id = await commitLegacySwitch(f);
+  const unrelated = await addUnrelatedBook(f);
+  const targetContext = { ...unrelated, query: { ...f.context.query, ...f.target },
+    knownCandidates: [{ ...unrelated.knownCandidates[0], bookName: f.context.query.bookName, sourceId: f.origin.sourceId }] };
+  await importDownloadSource(f.cli, f.origin.sourceId);
+  const registry = await f.cli.request('source.list', {});
+  const origin = (registry.data['sources'] as JsonObject[]).find(row => row['sourceId'] === f.origin.sourceId);
+  targetContext.knownCandidates[0].sourceVersion = origin?.['sourceVersion'] as string;
+  const opening = await f.open(f.host, targetContext);
+  const rejected = Promise.withResolvers<void>(), releaseRejection = Promise.withResolvers<void>();
+  const secondReadStarted = Promise.withResolvers<void>(), releaseSecondRead = Promise.withResolvers<void>();
+  let targetShelfReads = 0;
+  let allowCanonicalRead = false;
+  f.intercept(async (cli, method, params, options) => {
+    if (method === 'bookshelf.get' && params['bookId'] === f.target.bookId) {
+      targetShelfReads += 1;
+      if (!allowCanonicalRead) throw new Error('canonical shelf read temporarily unavailable');
+      if (targetShelfReads === 2) {
+        secondReadStarted.resolve();
+        await releaseSecondRead.promise;
+      }
+    }
+    if (method !== 'source.switch.rollback') return cli.request(method, params, options);
+    await writeFirstTargetPosition(cli, f.target, 0, id);
+    try { return await cli.request(method, params, options); }
+    catch (error) {
+      rejected.resolve();
+      await releaseRejection.promise;
+      throw error;
+    }
+  });
+  const picking = f.host.pick(opening.candidate, opening.scope);
+  await rejected.promise;
+  releaseRejection.resolve();
+  await picking;
+  assert.equal(f.host.current().state.kind, 'discoveryError');
+  assert.equal(f.host.close(opening.scope), true);
+  const reopened = await f.view.afterChange(() => assert.equal(f.host.open(targetContext, f.view.lease), true),
+    snapshot => snapshot.visible && snapshot.state.kind === 'discoveryError', 'finalized readback reopened before retry');
+
+  allowCanonicalRead = true;
+  f.host.retry(reopened.scopeId);
+  await secondReadStarted.promise;
+  assert.equal(f.host.current().rollbackInFlight, true);
+  f.host.retire();
+  releaseSecondRead.resolve();
+  const cleanupDeadline = Date.now() + 1000;
+  while (f.host.current().rollbackInFlight && Date.now() < cleanupDeadline) {
+    await new Promise<void>(resolve => setTimeout(resolve, 5));
+  }
+  assert.equal(f.host.current().rollbackInFlight, false);
+
+  const recovered = await f.view.afterChange(() => assert.equal(f.host.open(targetContext, f.view.lease), true),
+    snapshot => snapshot.visible && snapshot.state.kind === 'discoveryError', 'finalized readback reopened after retirement');
+  const discovery = f.view.afterChange(() => {},
+    snapshot => snapshot.state.kind === 'discovering' || snapshot.state.kind === 'candidates',
+    'finalized readback resumed after retirement');
+  const restored = f.view.afterEffect(() => f.host.retry(recovered.scopeId),
+    effect => effect.kind === 'restoredForNextChoice', 'finalized readback recovered after retirement');
+  await Promise.all([discovery, restored]);
+  assert.equal(targetShelfReads, 3);
+  assert.equal(f.effects.filter(effect => effect.kind === 'restoredForNextChoice').length, 1);
+  assert.deepEqual(f.calls('source.switch.rollback'), [{ transactionId: id }]);
+  assert.equal(f.host.current().write, undefined);
+  assert.equal(f.host.current().rollbackInFlight, false);
 });
 
 test('the exact Core rejection of a finalized legacy rollback leaves the picker closable', async t => {

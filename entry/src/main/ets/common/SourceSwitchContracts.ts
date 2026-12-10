@@ -20,7 +20,6 @@ export type SourceSwitchCandidate = {
   sourceId: string;
   sourceName?: string;
   providerFamily?: string;
-  providerFamilyCount?: number;
   category: ReaderSourceCategory;
   sourceOrder?: number;
   bookUrl: string;
@@ -37,8 +36,6 @@ export type SourceSwitchCandidate = {
   latencyKind?: 'search';
   latencyFromCache?: boolean;
   latencyMeasuredAt?: number;
-  offline?: boolean;
-  timeout?: boolean;
   isCurrent?: boolean;
 };
 
@@ -74,12 +71,6 @@ export type SourceSwitchCachedChapter = {
   index?: number;
 };
 
-export type SourceSwitchSearchSample = {
-  sourceVersion?: string;
-  latencyMs: number;
-  measuredAt: number;
-};
-
 export const readSourceSwitchSearchTiming = readBookSearchTiming;
 
 export function retainSourceSwitchSearchTiming(candidate: SourceSwitchCandidate): SourceSwitchCandidate {
@@ -91,30 +82,8 @@ export function sourceSwitchCandidateKey(sourceId: string, bookUrl: string): str
   return `${sourceId.length}:${sourceId}:${bookUrl.length}:${bookUrl}`;
 }
 
-export function sourceSwitchSourceCount(candidates: SourceSwitchCandidate[]): number {
-  const sources = new Set<string>();
-  for (const candidate of candidates) sources.add(candidate.sourceId);
-  return sources.size;
-}
-
 export function sourceSwitchIsAlternative(candidate: SourceSwitchCandidate): boolean {
   return candidate.isCurrent !== true;
-}
-
-export function deduplicateSourceSwitchCandidates(
-  candidates: SourceSwitchCandidate[],
-): SourceSwitchCandidate[] {
-  const result: SourceSwitchCandidate[] = [];
-  const seen = new Set<string>();
-  for (const candidate of candidates) {
-    const key = sourceSwitchCandidateKey(candidate.sourceId, candidate.bookUrl);
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    result.push(candidate);
-  }
-  return result;
 }
 
 export type SourceSwitchDiscoveryOutcome =
