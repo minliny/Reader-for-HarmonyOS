@@ -359,9 +359,14 @@ export class ReaderViewportAndPrefsController {
 
   async ensureSettingsLoaded(): Promise<void> {
     if (this.hasLoadedSettings) return;
-    const current = this.beginAppearanceMutation(this.ctx.renderState.published.lifecycleGeneration);
+    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
+    const generation = ++this.settingsMutationGeneration;
     const loaded = await this.settingsGateway().load();
-    if (!current()) return;
+    if (!this.ctx.renderState.published.mounted ||
+      lifecycle !== this.ctx.renderState.published.lifecycleGeneration ||
+      generation !== this.settingsMutationGeneration) {
+      return;
+    }
     this.hasLoadedSettings = true;
     this.publishLoadedReaderSettings(loaded);
   }
@@ -753,6 +758,7 @@ export class ReaderViewportAndPrefsController {
   beginWindowPolicyOwnership(lifecycle: number): void {
     this.windowPolicyOwner = new ReaderWindowPolicyOwner((): boolean =>
       this.ctx.renderState.published.mounted &&
+      !this.ctx.renderState.published.exiting &&
       lifecycle === this.ctx.renderState.published.lifecycleGeneration && this.ctx.route.isReaderIdentityCurrent() &&
       this.ctx.route.appForeground() && this.ctx.route.windowChromeActive());
   }
@@ -766,7 +772,12 @@ export class ReaderViewportAndPrefsController {
   }
 
   requestReaderWindowChrome(): void {
-    if (!this.ctx.renderState.published.mounted) return;
+    if (!this.ctx.renderState.published.mounted ||
+      this.ctx.renderState.published.exiting ||
+      !this.ctx.route.isReaderIdentityCurrent() ||
+      !this.ctx.route.windowChromeActive()) {
+      return;
+    }
     const activeTheme = this.appearanceSnapshot().activeTheme;
     const themeStyle = readerAppearanceThemeStyle(activeTheme);
     const tone = readerAppearanceChromeTone(activeTheme);

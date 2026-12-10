@@ -25,6 +25,7 @@ export class ReaderWindowChromeCoordinator<T> {
   private desiredState: ReaderWindowChromeDesiredState<T>;
   private epoch: number = 0;
   private nextLeaseId: number = 1;
+  private readerChromeAllowed: boolean = true;
   private readonly onDesiredChange: (desired: ReaderWindowChromeDesiredState<T>) => void;
 
   constructor(
@@ -107,13 +108,26 @@ export class ReaderWindowChromeCoordinator<T> {
     }
   }
 
+  setReaderChromeAllowed(allowed: boolean): void {
+    this.readerChromeAllowed = allowed;
+    if (!allowed && this.baseState.owner !== 'app') {
+      this.requestAppChrome();
+    }
+  }
+
+  isReaderChromeAllowed(): boolean {
+    return this.readerChromeAllowed;
+  }
+
   requestReaderChrome(style: T): void {
+    if (!this.readerChromeAllowed) return;
     this.baseState = { owner: 'reader', style };
     this.pruneStaleLeases();
     this.syncDesiredState();
   }
 
   requestOverlayChrome(inheritedReaderStyle: T): void {
+    if (!this.readerChromeAllowed) return;
     this.baseState = { owner: 'overlay', style: inheritedReaderStyle };
     this.pruneStaleLeases();
     this.syncDesiredState();
@@ -161,6 +175,7 @@ export class ReaderWindowChromeCoordinator<T> {
 
   detach(nextEpoch: number = this.epoch + 1): void {
     this.epoch = nextEpoch;
+    this.readerChromeAllowed = true;
     this.stack.clear();
     this.baseState = { owner: 'app', style: this.appStyle };
     this.desiredState = { owner: 'app', style: this.appStyle };

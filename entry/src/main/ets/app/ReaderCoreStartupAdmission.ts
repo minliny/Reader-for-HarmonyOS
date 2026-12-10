@@ -37,7 +37,7 @@ type LegacyCoreStorageCapabilities = {
 };
 
 export type LegacyCoreStorageFormat = {
-  format: 'legacy' | 'library47' | 'library48';
+  format: 'legacy' | 'library47' | 'library48' | 'library49';
   portableSnapshotSupported: boolean;
   capabilities?: LegacyCoreStorageCapabilities;
 };
@@ -107,8 +107,8 @@ export function requireCoreBuildIdentity(value: unknown): CoreBuildIdentity {
   return result;
 }
 
-export function isManagedLibraryStorageFormat(format: unknown): format is 'library47' | 'library48' {
-  return format === 'library47' || format === 'library48';
+export function isManagedLibraryStorageFormat(format: unknown): format is 'library47' | 'library48' | 'library49' {
+  return format === 'library47' || format === 'library48' || format === 'library49';
 }
 
 export function requireCoreStorageFormat(value: unknown): LegacyCoreStorageFormat | undefined {

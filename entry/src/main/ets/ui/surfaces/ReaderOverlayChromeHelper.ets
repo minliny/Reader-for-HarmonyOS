@@ -8,7 +8,7 @@ import { readerScrimmedOpaqueColor } from './ReaderScrimColor';
  */
 export function readerUiScrimmedStatusChrome(scheme: string, scrimColor: ResourceColor): ReaderWindowChromeStyleSpec {
   const paper = readerScrimmedOpaqueColor(readerAppColor('app.window.background', scheme), scrimColor);
-  const ink = readerScrimmedOpaqueColor(readerAppColor('app.window.foreground', scheme), scrimColor);
+  const ink = readerAppColor('app.window.foreground', scheme);
   return {
     underlayColor: paper,
     tone: scheme === 'night' ? 'light' : 'dark',
@@ -16,6 +16,6 @@ export function readerUiScrimmedStatusChrome(scheme: string, scrimColor: Resourc
     paperThemeId: '',
     transparentSystemBars: true,
     navigationUnderlayColor: '#00000000',
-    navigationContentColor: readerAppColor('app.window.foreground', scheme),
+    navigationContentColor: ink,
   };
 }

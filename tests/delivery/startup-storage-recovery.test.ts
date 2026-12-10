@@ -134,10 +134,14 @@ test('readerStartupStorageFailurePreview admits exact debug tokens and rejects r
   assert.equal(readerStartupStorageFailurePreview(true, 'release', 'storage-schema-too-new'), undefined);
 });
 
-test('requireCoreStorageFormat admits library48 alongside library47 and rejects unknown formats', () => {
+test('requireCoreStorageFormat admits library48 and library49 alongside library47 and rejects unknown formats', () => {
   assert.deepEqual(
     requireCoreStorageFormat({ format: 'library48', portableSnapshotSupported: true }),
     { format: 'library48', portableSnapshotSupported: true },
+  );
+  assert.deepEqual(
+    requireCoreStorageFormat({ format: 'library49', portableSnapshotSupported: true }),
+    { format: 'library49', portableSnapshotSupported: true },
   );
   const fullCaps = {
     logicalExport: true,
@@ -160,8 +164,16 @@ test('requireCoreStorageFormat admits library48 alongside library47 and rejects 
     })?.format,
     'library48',
   );
+  assert.equal(
+    requireCoreStorageFormat({
+      format: 'library49',
+      portableSnapshotSupported: true,
+      capabilities: fullCaps,
+    })?.format,
+    'library49',
+  );
   assert.throws(
-    () => requireCoreStorageFormat({ format: 'library49', portableSnapshotSupported: true }),
+    () => requireCoreStorageFormat({ format: 'library50', portableSnapshotSupported: true }),
     /invalid storage format capability/,
   );
 });

@@ -394,6 +394,13 @@ export class ReaderWindowCoordinator {
     ReaderWindowCoordinator.chromeCoordinator.requestAppChrome();
   }
 
+  static setReaderChromeAllowed(allowed: boolean): void {
+    ReaderWindowCoordinator.chromeCoordinator.setReaderChromeAllowed(allowed);
+    if (!allowed && ReaderWindowCoordinator.state.desiredWindowPolicyOwner === 'reader') {
+      void ReaderWindowCoordinator.requestAppWindowPolicy().catch((_error: Error): void => {});
+    }
+  }
+
   static updateAppChromeStyle(style: ReaderWindowChromeStyle): void {
     ReaderWindowCoordinator.chromeCoordinator.updateAppChromeStyle(style);
   }
@@ -425,6 +432,7 @@ export class ReaderWindowCoordinator {
    * also the final device state.
    */
   static requestReaderWindowPolicy(policy: ReaderWindowPolicy, owner?: ReaderWindowPolicyOwner): Promise<void> {
+    if (!ReaderWindowCoordinator.chromeCoordinator.isReaderChromeAllowed()) return Promise.resolve();
     if (owner !== undefined && !owner.accepts()) return Promise.resolve();
     const sameOwner = ReaderWindowCoordinator.state.desiredReaderWindowOwner === owner;
     // Opening controls can leave both visibility and geometry unchanged.
@@ -584,7 +592,8 @@ export class ReaderWindowCoordinator {
     const owner = ReaderWindowCoordinator.state.desiredReaderWindowOwner;
     return ReaderWindowCoordinator.installStillCurrent(epoch, win) &&
       revision === ReaderWindowCoordinator.state.windowPolicyRevision &&
-      (ReaderWindowCoordinator.state.desiredWindowPolicyOwner === 'app' || owner === undefined || owner.accepts());
+      (ReaderWindowCoordinator.state.desiredWindowPolicyOwner === 'app' ||
+        (ReaderWindowCoordinator.chromeCoordinator.isReaderChromeAllowed() && (owner === undefined || owner.accepts())));
   }
 
   private static enqueueWindowPolicy(

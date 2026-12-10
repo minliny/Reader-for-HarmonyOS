@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 import { ReaderOverlayChromeStack } from '../../entry/src/main/ets/app/ReaderOverlayChromeStack.ts';
 import {
   ReaderWindowChromeCoordinator,
@@ -169,4 +170,78 @@ test('ReaderWindowChromeCoordinator enforces lease isolation, reader/app interle
   newEpochLease.release();
   assert.equal(coordinator.overlayStackSize(), 0);
   assert.deepEqual(coordinator.desired(), { owner: 'app', style: 'app-default' });
+});
+
+test('setReaderChromeAllowed(false) rejects late reader/overlay chrome and reverts baseState to app', () => {
+  const coordinator = new ReaderWindowChromeCoordinator('app-night');
+  coordinator.requestReaderChrome('reader-night');
+  assert.deepEqual(coordinator.desired(), { owner: 'reader', style: 'reader-night' });
+
+  coordinator.setReaderChromeAllowed(false);
+  assert.deepEqual(coordinator.desired(), { owner: 'app', style: 'app-night' });
+
+  // Late requests from an unmounting transition scene must be ignored.
+  coordinator.requestReaderChrome('reader-night-late');
+  coordinator.requestOverlayChrome('reader-overlay-late');
+  assert.deepEqual(coordinator.desired(), { owner: 'app', style: 'app-night' });
+
+  // Subsequent App theme changes apply immediately because baseState stays 'app'.
+  coordinator.updateAppChromeStyle('app-day');
+  assert.deepEqual(coordinator.desired(), { owner: 'app', style: 'app-day' });
+
+  coordinator.setReaderChromeAllowed(true);
+  coordinator.requestReaderChrome('reader-reenter');
+  assert.deepEqual(coordinator.desired(), { owner: 'reader', style: 'reader-reenter' });
+});
+
+test('readerUiScrimmedStatusChrome keeps un-scrimmed foreground ink across day and night modal scrims', async () => {
+  const arkUiColorMetricsStub = `
+    function parseArgb(hex) {
+      const clean = String(hex).replace('#', '');
+      const full = clean.length === 6 ? 'FF' + clean : clean;
+      return {
+        a: parseInt(full.slice(0, 2), 16),
+        r: parseInt(full.slice(2, 4), 16),
+        g: parseInt(full.slice(4, 6), 16),
+        b: parseInt(full.slice(6, 8), 16),
+      };
+    }
+    class ColorValue {
+      constructor(argb) { this.red = argb.r; this.green = argb.g; this.blue = argb.b; this.alpha = argb.a; }
+      blendColor(overlay) {
+        const a = overlay.alpha / 255;
+        return new ColorValue({
+          a: 255,
+          r: Math.round(this.red * (1 - a) + overlay.red * a),
+          g: Math.round(this.green * (1 - a) + overlay.green * a),
+          b: Math.round(this.blue * (1 - a) + overlay.blue * a),
+        });
+      }
+    }
+    export const ColorMetrics = { resourceColor(color) { return new ColorValue(parseArgb(color)); } };
+  `;
+  const hooks = registerStrictHarmonyHooks({
+    loadEts: true,
+    specifiers: { '@kit.ArkUI': arkUiColorMetricsStub },
+  });
+  try {
+    const { readerUiScrimmedStatusChrome } = await import(
+      '../../entry/src/main/ets/ui/surfaces/ReaderOverlayChromeHelper.ets'
+    );
+    const night = readerUiScrimmedStatusChrome('night', '#94000000');
+    assert.equal(night.tone, 'light');
+    assert.equal(night.transparentSystemBars, true);
+    assert.equal(night.contentColor, '#FFECE8E0');
+    assert.equal(night.navigationContentColor, '#FFECE8E0');
+    assert.equal(night.underlayColor, '#FF060707');
+
+    const day = readerUiScrimmedStatusChrome('day', '#61151715');
+    assert.equal(day.tone, 'dark');
+    assert.equal(day.transparentSystemBars, true);
+    assert.equal(day.contentColor, '#FF1D1B18');
+    assert.equal(day.navigationContentColor, '#FF1D1B18');
+    assert.notEqual(day.underlayColor, '#FFECE5D8');
+  } finally {
+    hooks.deregister();
+  }
 });
