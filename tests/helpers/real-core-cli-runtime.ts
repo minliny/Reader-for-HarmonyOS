@@ -117,26 +117,36 @@ function refHandle(handle: unknown): void {
 
 const UNSUPPORTED_SESSION_OPTION =
   /^(?:error: )?(?:unknown|unrecognized|unexpected|invalid) (?:CLI )?(?:option|argument|flag)(?::\s*|\s+)['"]?--session-ndjson['"]?[.!]?$/i;
+// The CLI's 30-second response budget starts after opening the runtime.
+const STARTUP_TIMEOUT_MS = 60_000;
+const CLOSE_GRACE_MS = 500;
+
+interface PendingCliRequest {
+  requestId: number;
+  method: string;
+  resolve: (event: ReaderCoreResultEvent) => void;
+  reject: (err: Error) => void;
+  startupTimer?: ReturnType<typeof setTimeout>;
+}
 
 class PersistentCliSession {
   readonly child: ChildProcess;
   private readonly rl: ReadlineInterface;
   private readonly stderrChunks: string[] = [];
   private readonly earlyRawLines: string[] = [];
-  private readonly earlyEvents: Array<Record<string, unknown>> = [];
   private readonly exitCleanup: () => void;
-  private pending:
-    | {
-        requestId: number;
-        resolve: (event: ReaderCoreResultEvent) => void;
-        reject: (err: Error) => void;
-      }
-    | undefined;
+  private readonly startupRequestId: number;
+  private pending?: PendingCliRequest;
+  private terminalError?: Error;
+  private legacyOptionRejection?: string;
+  private stdinFailure?: Error;
+  private exitError?: Error;
   private queue: Promise<void> = Promise.resolve();
   private sessionConfirmed = false;
-  private closed = false;
   private exited = false;
-  private exitPromise: Promise<void>;
+  private terminationRequested = false;
+  private closePromise?: Promise<void>;
+  private readonly exitPromise: Promise<void>;
   private exitSummary = '';
   readonly ErrorCtor: new (event: ReaderCoreErrorEvent) => Error;
 
@@ -144,20 +154,20 @@ class PersistentCliSession {
     cliPath: string,
     configJson: string,
     ErrorCtor: new (event: ReaderCoreErrorEvent) => Error,
+    startupRequestId: number,
   ) {
     this.ErrorCtor = ErrorCtor;
+    this.startupRequestId = startupRequestId;
     this.child = spawn(cliPath, ['--session-ndjson', '--config-json', configJson], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child.stdout?.setEncoding('utf8');
     this.child.stderr?.setEncoding('utf8');
     this.child.stdin?.on('error', (err) => {
-      if (!this.closed && !this.exited) {
-        this.failPending(new Error(`reader-cli stdin error: ${err.message}`));
-      }
+      this.handleStdinError(err);
     });
     this.child.stdout?.on('error', (err) => {
-      this.failPending(new Error(`reader-cli stdout error: ${err.message}`));
+      if (!this.stdinFailure) this.failPending(new Error(`reader-cli stdout error: ${err.message}`, { cause: err }));
     });
     this.child.stderr?.on('error', () => {
       // Ignore secondary stderr pipe errors during teardown.
@@ -169,6 +179,8 @@ class PersistentCliSession {
     });
     this.rl = createInterface({ input: this.child.stdout!, crlfDelay: Infinity });
     this.rl.on('line', (line) => this.handleLine(line));
+    // Readline also forwards the stdout error handled directly above.
+    this.rl.on('error', () => {});
 
     this.exitCleanup = () => {
       if (!this.exited) {
@@ -182,30 +194,21 @@ class PersistentCliSession {
     process.once('exit', this.exitCleanup);
 
     this.exitPromise = new Promise<void>((resolveExit) => {
-      this.child.once('error', (err) => {
-        this.exited = true;
-        this.exitSummary = err.message;
-        process.removeListener('exit', this.exitCleanup);
-        this.failPending(new Error(`reader-cli session error: ${err.message}`));
-        this.rl.close();
-        resolveExit();
+      this.child.on('error', (err) => {
+        if (this.child.pid === undefined) {
+          this.exitError = new Error(`reader-cli session error: ${err.message}`, { cause: err });
+        }
       });
       this.child.once('close', (code, signal) => {
         this.exited = true;
         const stderrText = this.stderrChunks.join('').trim();
         this.exitSummary = `code=${code ?? 'null'} signal=${signal ?? 'null'} stderr=${stderrText}`;
-        process.removeListener('exit', this.exitCleanup);
-        if (this.pending) {
-          const errEvent = this.earlyEvents.find((item) => item['type'] === 'error') as
-            | ReaderCoreErrorEvent
-            | undefined;
-          if (errEvent !== undefined) {
-            this.failPending(new this.ErrorCtor(errEvent));
-          } else {
-            this.failPending(new Error(`reader-cli session exited unexpectedly (${this.exitSummary})`));
-          }
+        if ((code !== null && code !== 0) || (signal && !this.terminationRequested)) {
+          this.exitError ??= new Error(`reader-cli session exited unexpectedly (${this.exitSummary})`);
         }
+        process.removeListener('exit', this.exitCleanup);
         this.rl.close();
+        this.failOnClose(`reader-cli session exited unexpectedly (${this.exitSummary})`);
         resolveExit();
       });
     });
@@ -213,13 +216,10 @@ class PersistentCliSession {
     this.setIdleUnref(true);
   }
 
-  startupVersionError(): Error | undefined {
+  private startupVersionError(): Error | undefined {
     if (this.sessionConfirmed) return undefined;
-    const startupError = this.earlyEvents.find(event => event['type'] === 'error' && event['requestId'] === 0) as
-      | ReaderCoreErrorEvent
-      | undefined;
     const diagnostics = [
-      startupError?.error?.message,
+      this.legacyOptionRejection,
       ...this.earlyRawLines,
       ...this.stderrChunks.join('').trim().split(/\r?\n/),
     ];
@@ -238,12 +238,38 @@ class PersistentCliSession {
     fn(this.child.stderr);
   }
 
-  private failPending(err: Error): void {
+  private takePending(): PendingCliRequest | undefined {
     const current = this.pending;
     if (!current) return;
     this.pending = undefined;
+    clearTimeout(current.startupTimer);
     this.setIdleUnref(true);
-    current.reject(err);
+    return current;
+  }
+
+  private failPending(err: Error): void {
+    this.takePending()?.reject(err);
+  }
+
+  private failOnClose(message: string): void {
+    if (!this.pending) return;
+    this.failPending(this.terminalError ?? this.exitError ?? this.stdinFailure ?? new Error(message));
+  }
+
+  private handleStdinError(err: NodeJS.ErrnoException, request = this.pending): void {
+    if (!request || request !== this.pending || this.stdinFailure) return;
+    const error = new Error(`reader-cli stdin write failed (${request.method}): ${err.message}`, { cause: err });
+    if (err.code === 'EPIPE' || err.code === 'ERR_STREAM_DESTROYED') {
+      this.drainAfterStdinFailure(error, request);
+    } else {
+      this.failPending(error);
+    }
+  }
+
+  private drainAfterStdinFailure(error: Error, request: PendingCliRequest): void {
+    this.stdinFailure = error;
+    clearTimeout(request.startupTimer);
+    void this.close();
   }
 
   private handleLine(rawLine: string): void {
@@ -252,100 +278,128 @@ class PersistentCliSession {
     if (!this.sessionConfirmed && this.earlyRawLines.length < 64) {
       this.earlyRawLines.push(trimmed);
     }
-    let parsed: Record<string, unknown>;
+    let event: Record<string, unknown>;
     try {
-      parsed = JSON.parse(trimmed) as Record<string, unknown>;
+      const value: unknown = JSON.parse(trimmed);
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        throw new Error('invalid event envelope');
+      }
+      event = value as Record<string, unknown>;
     } catch (err) {
-      this.failPending(
-        new Error(
-          `reader-cli session emitted invalid JSON (${err instanceof Error ? err.message : String(err)}): ${trimmed}`,
-        ),
-      );
+      if (!this.stdinFailure) {
+        const message = err instanceof Error ? err.message : String(err);
+        this.failPending(new Error(`reader-cli session emitted invalid JSON (${message}): ${trimmed}`, { cause: err }));
+      }
       return;
-    }
-    if (!this.sessionConfirmed && this.earlyEvents.length < 64) {
-      this.earlyEvents.push(parsed);
     }
     const current = this.pending;
-    if (!current) return;
-    const type = parsed['type'];
-    const id = parsed['requestId'];
-    if (type === 'error' && (id === current.requestId || id === 0)) {
-      this.pending = undefined;
-      this.setIdleUnref(true);
-      current.reject(new this.ErrorCtor(parsed as unknown as ReaderCoreErrorEvent));
+    const expectedErrorId = this.sessionConfirmed ? current?.requestId : this.startupRequestId;
+    if (event.type === 'error' && (event.requestId === 0 || (expectedErrorId !== undefined && event.requestId === expectedErrorId))) {
+      if (!current && this.sessionConfirmed) return;
+      if (!this.sessionConfirmed && event.requestId === 0) {
+        // A CLI predating session support may use an older error envelope.
+        const message = (event.error as { message?: unknown } | undefined)?.message;
+        if (typeof message === 'string' && UNSUPPORTED_SESSION_OPTION.test(message)) {
+          this.legacyOptionRejection = message;
+        }
+      }
+      let coreEvent: ReaderCoreErrorEvent;
+      try {
+        coreEvent = parseReaderCoreEvent(trimmed) as ReaderCoreErrorEvent;
+      } catch (err) {
+        if (!this.stdinFailure) this.failPending(new Error(`reader-cli session emitted invalid error: ${trimmed}`, { cause: err }));
+        return;
+      }
+      const error = new this.ErrorCtor(coreEvent);
+      if (!this.sessionConfirmed || this.stdinFailure) this.terminalError ??= error;
+      if (!this.stdinFailure) this.failPending(error);
       return;
     }
-    if (type === 'result' && id === current.requestId) {
+    if (!this.stdinFailure && current && event.type === 'result' && event.requestId === current.requestId) {
       this.sessionConfirmed = true;
       this.earlyRawLines.length = 0;
-      this.earlyEvents.length = 0;
-      this.pending = undefined;
-      this.setIdleUnref(true);
-      current.resolve(parsed as unknown as ReaderCoreResultEvent);
+      this.terminalError = undefined;
+      this.takePending()?.resolve(event as unknown as ReaderCoreResultEvent);
     }
   }
 
   request(method: string, requestId: number, params: JsonObject): Promise<ReaderCoreResultEvent> {
-    const run = (): Promise<ReaderCoreResultEvent> => {
-      if (this.closed || this.exited || !this.child.stdin || this.child.stdin.destroyed) {
-        throw new Error(`reader-cli session is closed (${method}): ${this.exitSummary}`);
+    const run = async (): Promise<ReaderCoreResultEvent> => {
+      try {
+        return await this.send(method, requestId, params);
+      } catch (err) {
+        if (this.sessionConfirmed) throw err;
+        await this.close();
+        throw this.startupVersionError() ?? this.terminalError ?? this.exitError ?? err;
       }
-      this.setIdleUnref(false);
-      const commandJson = JSON.stringify({
-        protocolVersion: 1,
-        requestId,
-        method,
-        params,
-      });
-      return new Promise<ReaderCoreResultEvent>((resolveReq, rejectReq) => {
-        this.pending = { requestId, resolve: resolveReq, reject: rejectReq };
-        this.child.stdin!.write(`${commandJson}\n`, 'utf8', (writeErr) => {
-          if (writeErr) {
-            this.failPending(new Error(`reader-cli stdin write failed (${method}): ${writeErr.message}`));
-          }
-        });
-      });
     };
     const next = this.queue.then(run, run);
     this.queue = next.then(() => undefined, () => undefined);
     return next;
   }
 
-  async close(): Promise<void> {
-    if (this.closed) {
-      this.setIdleUnref(false);
-      await this.exitPromise;
-      return;
+  private send(method: string, requestId: number, params: JsonObject): Promise<ReaderCoreResultEvent> {
+    const stdin = this.child.stdin;
+    if (this.closePromise || this.exited || !stdin) {
+      throw this.exitError ?? new Error(`reader-cli session is closed (${method}): ${this.exitSummary}`);
     }
-    this.closed = true;
-    process.removeListener('exit', this.exitCleanup);
-    if (this.exited) {
-      this.rl.close();
-      await this.exitPromise;
-      return;
-    }
+    if (this.terminalError) throw this.terminalError;
+    const command = JSON.stringify({ protocolVersion: 1, requestId, method, params });
     this.setIdleUnref(false);
-    try {
-      this.child.stdin?.end();
-    } catch {
-      // Ignore already-ended stdin.
-    }
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<'timeout'>((resolveTimeout) => {
-      timer = setTimeout(() => resolveTimeout('timeout'), 500);
-    });
-    const winner = await Promise.race([this.exitPromise.then(() => 'exited' as const), timeout]);
-    if (timer) clearTimeout(timer);
-    if (winner === 'timeout' && !this.exited) {
-      try {
-        this.child.kill('SIGTERM');
-      } catch {
-        // Ignore termination race.
+    return new Promise<ReaderCoreResultEvent>((resolveReq, rejectReq) => {
+      const request: PendingCliRequest = { requestId, method, resolve: resolveReq, reject: rejectReq };
+      this.pending = request;
+      if (!this.sessionConfirmed) {
+        request.startupTimer = setTimeout(() => {
+          this.failPending(new Error(`reader-cli session startup timed out (${method})`));
+        }, STARTUP_TIMEOUT_MS);
       }
-      await this.exitPromise;
+      if (stdin.destroyed) {
+        this.drainAfterStdinFailure(stdin.errored ?? new Error(`reader-cli stdin is closed (${method})`), request);
+        return;
+      }
+      stdin.write(`${command}\n`, 'utf8', (err) => {
+        if (err) this.handleStdinError(err, request);
+      });
+    });
+  }
+
+  close(): Promise<void> {
+    this.closePromise ??= this.closeProcess();
+    return this.closePromise;
+  }
+
+  private async waitForClose(): Promise<boolean> {
+    if (this.exited) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<false>((resolveTimeout) => {
+      timer = setTimeout(() => resolveTimeout(false), CLOSE_GRACE_MS);
+    });
+    try {
+      return await Promise.race([this.exitPromise.then(() => true), timeout]);
+    } finally {
+      clearTimeout(timer);
     }
+  }
+
+  private async closeProcess(): Promise<void> {
+    if (this.exited) return;
+    this.setIdleUnref(false);
+    this.child.stdin?.end();
+    // Drain stdout and stderr through the real close event. A CLI that ignores
+    // EOF or termination still has a bounded shutdown.
+    for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+      if (await this.waitForClose()) return;
+      this.terminationRequested = this.child.kill(signal) || this.terminationRequested;
+    }
+    if (await this.waitForClose()) return;
+    process.removeListener('exit', this.exitCleanup);
     this.rl.close();
+    this.child.stdin?.destroy();
+    this.child.stdout?.destroy();
+    this.child.stderr?.destroy();
+    this.setIdleUnref(true);
+    this.failOnClose('reader-cli session shutdown timed out');
   }
 }
 
@@ -362,7 +416,7 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
   const configJson = JSON.stringify({ dataDirectory: options.dataDirectory });
   const maintenanceDirectory = isAbsolute(options.dataDirectory) ? options.dataDirectory : resolve(options.dataDirectory);
   const capabilities = new Set<string>(options.capabilities ?? []);
-  let session: PersistentCliSession | undefined = new PersistentCliSession(cliPath, configJson, ErrorCtor);
+  let session: PersistentCliSession | undefined = new PersistentCliSession(cliPath, configJson, ErrorCtor, nextRequestId);
 
   async function invoke(method: string, params: JsonObject = {}): Promise<ReaderCoreResultEvent> {
     await options.beforeDispatch?.(method, params);
@@ -379,7 +433,7 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
     info = await invoke('core.info');
   } catch (err) {
     await session.close();
-    throw session.startupVersionError() ?? err;
+    throw err;
   }
   const infoCaps = (info.data['capabilities'] as unknown[]) ?? [];
   for (const cap of infoCaps) {

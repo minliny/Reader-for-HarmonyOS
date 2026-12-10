@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
+import { channel as diagnosticsChannel } from 'node:diagnostics_channel';
+import { once } from 'node:events';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { setInterval } from 'node:timers/promises';
 import { ReaderCoreRequestError } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
-import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
+import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
 
 test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs and errors', async () => {
   const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-cli-session-test-'));
@@ -100,6 +104,41 @@ test('readLibraryBackupIdentity distinguishes absent, legacy, and corrupt storag
   }
 });
 
+async function writeFakeReaderCli(directory: string, name: string, source: string[]): Promise<string> {
+  const cliPath = join(directory, name);
+  const scriptPath = join(directory, name + '.mjs');
+  const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+  await writeFile(scriptPath, source.join('\n'));
+  await writeFile(cliPath, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(scriptPath)} "$@"\n`);
+  await chmod(cliPath, 0o755);
+  return cliPath;
+}
+
+async function assertStartupFailure(
+  options: RealCoreCliRuntimeOptions,
+  verify: (error: unknown) => boolean,
+): Promise<void> {
+  const spawnedProcess = diagnosticsChannel('child_process');
+  let closed: Promise<[number | null, NodeJS.Signals | null]> | undefined;
+  const observeChild = (payload: unknown) => {
+    const child = (payload as { process: ChildProcess }).process;
+    // Node publishes before assigning spawnfile. The microtask still precedes
+    // the child's asynchronous close event.
+    queueMicrotask(() => {
+      if (child.spawnfile !== options.cliPath) return;
+      closed = new Promise((resolve) => child.once('close', (code, signal) => resolve([code, signal])));
+    });
+  };
+  spawnedProcess.subscribe(observeChild);
+  try {
+    await assert.rejects(createRealCoreCliRuntime(options), verify);
+    assert.ok(closed, 'observed the exact fixture process');
+    assert.deepEqual(await closed, [2, null]);
+  } finally {
+    spawnedProcess.unsubscribe(observeChild);
+  }
+}
+
 test('createRealCoreCliRuntime rejects a legacy CLI without spawning a single-shot process', async (t) => {
   const rejection = 'unknown CLI option: --session-ndjson';
   const diagnostic = {
@@ -115,31 +154,24 @@ test('createRealCoreCliRuntime rejects a legacy CLI without spawning a single-sh
   for (const stream of ['stdout', 'stderr'] as const) {
     await t.test(stream, { timeout: 5000 }, async (fixture) => {
       const dir = await mkdtemp(join(tmpdir(), 'reader-cli-incompatible-'));
-      const legacyCli = join(dir, 'legacy-reader-cli');
-      const scriptPath = join(dir, 'legacy-reader-cli.mjs');
       const launches = join(dir, 'launches.ndjson');
       try {
-        await writeFile(scriptPath, [
+        const legacyCli = await writeFakeReaderCli(dir, 'legacy-reader-cli', [
           'import { appendFileSync } from "node:fs";',
           'const args = process.argv.slice(2);',
           `appendFileSync(${JSON.stringify(launches)}, JSON.stringify({ pid: process.pid, args }) + "\\n");`,
           'if (args[0] !== "--session-ndjson") process.exit(91);',
           `process.${stream}.write(${JSON.stringify(diagnostic[stream] + '\n')});`,
           'process.exitCode = 2;',
-        ].join('\n'));
-        const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
-        await writeFile(legacyCli, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(scriptPath)} "$@"\n`);
-        await chmod(legacyCli, 0o755);
+        ]);
 
-        await assert.rejects(async () => {
-          const runtime = await createRealCoreCliRuntime({
-            dataDirectory: dir,
-            cliPath: legacyCli,
-            // Exercise the case where the old process exits before the first stdin write.
-            beforeDispatch: stream === 'stderr' ? () => waitForLegacyExit(launches, fixture.signal) : undefined,
-          });
-          await runtime.close();
-        }, (error: Error) => {
+        await assertStartupFailure({
+          dataDirectory: dir,
+          cliPath: legacyCli,
+          // Exercise the case where the old process exits before the first stdin write.
+          beforeDispatch: stream === 'stderr' ? () => waitForCliExit(launches, fixture.signal) : undefined,
+        }, (error: unknown) => {
+          assert.ok(error instanceof Error);
           assert.match(error.message, /reader-cli version is incompatible/);
           assert.match(error.message, /code=2\b/);
           assert.ok(error.message.includes(rejection), error.message);
@@ -154,7 +186,7 @@ test('createRealCoreCliRuntime rejects a legacy CLI without spawning a single-sh
   }
 });
 
-async function waitForLegacyExit(launches: string, signal: AbortSignal): Promise<void> {
+async function waitForCliExit(launches: string, signal: AbortSignal): Promise<void> {
   for await (const _ of setInterval(10, undefined, { signal })) {
     const log = await readFile(launches, 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return '';
@@ -170,6 +202,176 @@ async function waitForLegacyExit(launches: string, signal: AbortSignal): Promise
     }
   }
 }
+
+function structuredStartupFailure(requestId: number, message = 'fixture could not initialize Core storage') {
+  const event = {
+    type: 'error',
+    protocolVersion: 1,
+    requestId,
+    error: {
+      code: 'INTERNAL',
+      message,
+      retryable: false,
+      details: { reason: 'fixtureInitFailed' },
+    },
+  };
+  return {
+    name: `structured stdout error for request ${requestId}`,
+    event,
+    diagnostics: `writeSync(1, ${JSON.stringify(JSON.stringify(event) + '\n')});`,
+    verify(error: unknown) {
+      assert.ok(error instanceof ReaderCoreRequestError, String(error));
+      assert.deepEqual(error.event, event);
+      assert.equal(error.reason, 'fixtureInitFailed');
+      return true;
+    },
+  };
+}
+
+const versionDiagnostic = 'unknown CLI option: --session-ndjson';
+const startupFailures = [
+  structuredStartupFailure(0),
+  {
+    name: 'version diagnostic on stderr',
+    diagnostics: `writeSync(2, ${JSON.stringify(versionDiagnostic + '\n')});`,
+    verify(error: unknown) {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /reader-cli version is incompatible/);
+      assert.match(error.message, /code=2\b/);
+      assert.ok(error.message.includes(versionDiagnostic), error.message);
+      assert.doesNotMatch(error.message, /write EPIPE|ERR_STREAM_DESTROYED/);
+      return true;
+    },
+  },
+];
+
+test('a CLI that writes a startup diagnostic and immediately exits preserves its diagnostic', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-cli-exit-before-request-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const failure of startupFailures) {
+    await t.test(failure.name, { timeout: 15_000 }, async () => {
+      const cliPath = await writeFakeReaderCli(dir, 'instant-cli', [
+        'import { writeSync } from "node:fs";',
+        failure.diagnostics,
+        'process.exit(2);',
+      ]);
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        await assertStartupFailure({ dataDirectory: dir, cliPath }, failure.verify);
+      }
+    });
+  }
+});
+
+test('a structured error for core.info survives the CLI exiting before dispatch', { timeout: 5000 }, async (t) => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-cli-exit-before-dispatch-'));
+  t.after(() => rm(dataDirectory, { recursive: true, force: true }));
+  const launches = join(dataDirectory, 'launches.ndjson');
+  const failure = structuredStartupFailure(1);
+  const cliPath = await writeFakeReaderCli(dataDirectory, 'exit-before-dispatch-cli', [
+    'import { writeFileSync, writeSync } from "node:fs";',
+    `writeFileSync(${JSON.stringify(launches)}, JSON.stringify({ pid: process.pid }) + "\\n");`,
+    failure.diagnostics,
+    'process.exit(2);',
+  ]);
+  await assertStartupFailure({
+    dataDirectory,
+    cliPath,
+    beforeDispatch: () => waitForCliExit(launches, t.signal),
+  }, failure.verify);
+});
+
+async function closedStdinCli(t: TestContext, diagnostics?: string) {
+  const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-cli-closed-stdin-'));
+  const pidPath = join(dataDirectory, 'cli.pid');
+  const control = createServer();
+  let channel: Socket | undefined;
+  t.after(async () => {
+    channel?.destroy();
+    await new Promise<void>((resolve) => control.close(() => resolve()));
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  control.listen(0, '127.0.0.1');
+  await once(control, 'listening', { signal: t.signal });
+  const address = control.address();
+  assert.ok(address && typeof address === 'object');
+
+  const cliPath = await writeFakeReaderCli(dataDirectory, 'closed-stdin', [
+    'import { closeSync, writeFileSync, writeSync } from "node:fs";',
+    'import { connect } from "node:net";',
+    'closeSync(0);',
+    `writeFileSync(${JSON.stringify(pidPath)}, String(process.pid));`,
+    diagnostics === undefined ? 'process.on("SIGTERM", () => {});' : '',
+    `const control = connect(${address.port}, "127.0.0.1");`,
+    ...(diagnostics === undefined ? [] : [
+      'control.once("data", () => {',
+      diagnostics,
+      '  control.destroy();',
+      '  process.exit(2);',
+      '});',
+    ]),
+  ]);
+  const ready = once(control, 'connection', { signal: t.signal });
+  return {
+    pidPath,
+    options: {
+      dataDirectory,
+      cliPath,
+      beforeDispatch: async () => {
+        [channel] = await ready as [Socket];
+        // The connection confirms fd 0 was closed. On the next turn the
+        // fixture can emit after the helper has attempted its stdin write.
+        if (diagnostics !== undefined) setImmediate(() => channel?.write('emit'));
+      },
+    },
+  };
+}
+
+test('a CLI that closes stdin keeps its startup diagnostics ahead of the pipe error', async (t) => {
+  const requestFailure = structuredStartupFailure(1, versionDiagnostic);
+  const invalidEvent = JSON.stringify({ ...requestFailure.event, protocolVersion: 2 });
+  const nonzeroExit = {
+    name: 'nonzero exit without a protocol event',
+    diagnostics: 'writeSync(2, "fixture startup failed without a valid event\\n");',
+    verify(error: unknown) {
+      assert.ok(error instanceof Error);
+      assert.ok(!(error instanceof ReaderCoreRequestError));
+      assert.match(error.message, /code=2\b/);
+      assert.match(error.message, /^reader-cli session exited unexpectedly/);
+      assert.match(error.message, /fixture startup failed without a valid event/);
+      assert.doesNotMatch(error.message, /write EPIPE|ERR_STREAM_DESTROYED/);
+      return true;
+    },
+  };
+  const failures = [
+    ...startupFailures,
+    requestFailure,
+    nonzeroExit,
+    {
+      ...nonzeroExit,
+      name: 'nonzero exit after an invalid event for core.info',
+      diagnostics: `writeSync(1, ${JSON.stringify(invalidEvent + '\n')});\n${nonzeroExit.diagnostics}`,
+    },
+  ];
+  for (const failure of failures) {
+    await t.test(failure.name, { timeout: 5000 }, async (fixture) => {
+      const { options } = await closedStdinCli(fixture, failure.diagnostics);
+      await assertStartupFailure(options, failure.verify);
+    });
+  }
+});
+
+test('a CLI that closes stdin and ignores SIGTERM does not block startup failure', { timeout: 5000 }, async (t) => {
+  const { options, pidPath } = await closedStdinCli(t);
+  await assert.rejects(createRealCoreCliRuntime(options), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /reader-cli stdin (?:write failed|error)/);
+    assert.match(error.message, /EPIPE|ERR_STREAM_DESTROYED/);
+    return true;
+  });
+  const pid = Number(await readFile(pidPath, 'utf8'));
+  assert.ok(Number.isInteger(pid) && pid > 0);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
 
 test('a supported reader-cli preserves a Core initialization error even when the path names the session flag', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'reader-cli-bad-directory-'));
