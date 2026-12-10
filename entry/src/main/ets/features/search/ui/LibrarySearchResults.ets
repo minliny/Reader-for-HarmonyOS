@@ -1,6 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
-import { isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -25,7 +25,7 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFrostedPanelMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerNativeScrolledHeaderSolid, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { SearchSnapshot } from '../application/SearchHost';
 import type { SearchBook } from '../application/SearchGateway';
 import { LibrarySearchPresentation } from '../presentation/LibrarySearchPresentation';
@@ -478,8 +478,8 @@ export struct LibrarySearchResults {
       .padding({ left: this.expandedLayout ? 24 : 16, right: this.expandedLayout ? 24 : 16, top: 8, bottom: 10 })
       .margin({ bottom: 8 })
       .border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
-      .backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
-      .backgroundEffect(isReaderRealtimeBlurEnabled(this.appearance) ? readerFrostedPanelMaterial(this.scheme) : undefined);
+      .backgroundColor(isReaderNativeChromeStyle(this.appearance)
+        ? readerNativeScrolledHeaderSolid(this.scheme) : readerAppColor('TOK_PAPER', this.scheme));
   }
 
   @Builder

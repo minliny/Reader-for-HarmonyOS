@@ -20,6 +20,7 @@ import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
@@ -309,6 +310,7 @@ export struct RulesManagementPage {
   private readonly rows: RulesRowDataSource = new RulesRowDataSource();
   private readonly alerts: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly listScroller: Scroller = new Scroller();
+  private scrollResetRequest: number = 0;
   private readonly editorScroller: Scroller = new Scroller();
   private readonly editing: ReaderEditingVisibility = new ReaderEditingVisibility();
   private readonly editorScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
@@ -319,8 +321,16 @@ export struct RulesManagementPage {
   onImport: () => void = (): void => {};
 
   aboutToAppear(): void { this.mounted = true; this.registerBackBridge(); this.onSnapshot(); }
-  aboutToDisappear(): void { this.unregisterBackBridge(); this.mounted = false; this.alerts.retire(); }
-  private identityChanged(): void { if (this.mounted) this.registerBackBridge(); }
+  aboutToDisappear(): void {
+    this.unregisterBackBridge();
+    this.mounted = false;
+    this.scrollResetRequest += 1;
+    this.alerts.retire();
+  }
+  private identityChanged(): void {
+    this.scrollResetRequest += 1;
+    if (this.mounted) this.registerBackBridge();
+  }
   private registerBackBridge(): void {
     const next = this.identity;
     if (this.registeredBridgeIdentity === next) return;
@@ -378,6 +388,8 @@ export struct RulesManagementPage {
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderStandardPage({ variant: 'management', floatingHeader: true, embeddedWide: this.embeddedWide,
         headerTopSafeInset: this.headerTopSafeInset, scrollOwner: 'native-list', scroller: this.listScroller,
+        scrollResetKey: this.tab,
+        onNativeListUserScroll: (): void => { this.scrollResetRequest += 1; },
         boundedOverlayVisible: !this.editor && this.snapshot.preview === undefined && this.hasRecovery(),
         boundedOverlayContent: (): void => { this.recoveryNotice(); },
         header: (): void => { this.pageHeader(); }, nativeListItems: (): void => { this.pageListItems(); } })
@@ -420,9 +432,18 @@ export struct RulesManagementPage {
           selectedIndex: TABS.indexOf(this.tab), inputIdentity: `rules-tab:${this.identity || 'default'}`,
           accessibilityLabel: '规则类型',
           onSelect: (index: number): void => {
-            if (!this.current() || TABS[index] === undefined) return;
-            this.tab = TABS[index];
+            const tab = TABS[index];
+            if (!this.current() || tab === undefined || tab === this.tab) return;
+            this.tab = tab;
             this.refreshRows();
+            const request = ++this.scrollResetRequest;
+            const identity = this.identity;
+            const ui = this.getUIContext();
+            ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+              if (this.current() && this.scrollResetRequest === request && this.identity === identity && this.tab === tab) {
+                this.listScroller.scrollEdge(Edge.Top);
+              }
+            }));
           } });
         ReaderFormField({ scheme: this.scheme, text: this.query, placeholder: '搜索规则和订阅',
           onTextChange: (query: string): void => { if (this.current()) { this.query = query; this.refreshRows(); } } });

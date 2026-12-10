@@ -529,7 +529,7 @@ test('keyed list diff ArkUI adapter snapshots listeners and forwards CHANGE rend
 
   const searchSurface = fs.readFileSync(path.join(ETS_ROOT, 'features/search/ui/ReaderLibrarySearchSurface.ets'), 'utf8');
   assert.match(searchSurface, /\bReaderFixedHeaderHost\s*\(/);
-  assert.match(searchSurface, /\.backgroundEffect\([^;]*?\bisReaderRealtimeBlurEnabled\(this\.appearance\)\s*\?\s*readerFrostedBarMaterial\(/);
+  assert.match(searchSurface, /return resolveReaderPageChromeFrameStyle\(\{[^}]*navigationPreferences:\s*this\.appearance,[^}]*scrolled:\s*this\.mode !== 'idle' \|\| this\.headerScrolled,[^}]*\}\)\.header/);
 });
 
 test('unbounded search, download and discover lists use LazyForEach and hot-path modifiers are memoized on fine-grained fontScale', () => {

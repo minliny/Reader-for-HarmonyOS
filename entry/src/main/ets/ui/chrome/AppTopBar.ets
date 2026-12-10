@@ -22,6 +22,34 @@ import {
   READER_NO_SHADOW,
 } from '../surfaces/ReaderSurfaceMaterial';
 
+export class ReaderClassicFloatingPillModifier implements AttributeModifier<CommonAttribute> {
+  private readonly scheme: string;
+  private readonly radius: number;
+  private readonly active: boolean;
+
+  constructor(scheme: string, radius: number, active: boolean = true) {
+    this.scheme = scheme;
+    this.radius = radius;
+    this.active = active;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    if (!this.active) {
+      instance.backgroundColor(Color.Transparent)
+        .border({ width: 0, color: Color.Transparent })
+        .borderRadius(0)
+        .clip(false)
+        .shadow(READER_NO_SHADOW);
+      return;
+    }
+    instance.backgroundColor(readerAppColor('app.navigation.floatingSurface', this.scheme))
+      .border({ width: 1, color: readerHeaderVeilBorder(this.scheme) })
+      .borderRadius(this.radius)
+      .clip(false)
+      .shadow(readerSurfaceElevation('raised', this.scheme));
+  }
+}
+
 // AppTopBar —— 首页顶部标题栏统一组件 (Figma HomeTopBar): 58 高、左右 20 + 顶部 6
 // 内边距、29px 思源黑体 UI 粗题 + 可选尾部槽。收敛 Bookshelf/Discover/Settings 三页
 // 标题栏 (此前各页复制 Row+title+按钮 结构)。RSS 例外:其 Figma 节点 (2305:26) 为
@@ -43,6 +71,10 @@ export struct AppTopBar {
   @Prop surface: 'solid' | 'transparent' = 'solid';
   /** Floating manga/shelf headers use a symmetric slot grid so the title is centered. */
   @Prop centered: boolean = false;
+  @Prop headerInvariantId: string = 'app-top-bar';
+  @Prop headerInvariantScope: string = '';
+  @Prop titleInvariantId: string = 'top-bar-title';
+  @BuilderParam leading?: () => void;
   /** 可选尾部槽 (图标钮簇);未传时不渲染。 */
   @BuilderParam trailing?: () => void;
 
@@ -64,7 +96,11 @@ export struct AppTopBar {
   build() {
     Row() {
       if (this.effectiveFloating() && this.centered) {
-        Blank().width(44).height(44);
+        if (this.leading !== undefined) {
+          this.leading();
+        } else {
+          Blank().width(44).height(44);
+        }
 
         Text(this.title)
           .layoutWeight(1)
@@ -72,7 +108,7 @@ export struct AppTopBar {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(TextAlign.Center)
           .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-        ? { role: 'header-content', id: 'top-bar-title' } as LayoutInvariantTag : undefined)
+        ? { role: 'header-content', id: this.titleInvariantId } as LayoutInvariantTag : undefined)
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
           .fontWeight(FontWeight.Bold)
           .fontSize(TYPE_PAGE_TITLE.fontSizeFp)
@@ -90,7 +126,7 @@ export struct AppTopBar {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-        ? { role: 'header-content', id: 'top-bar-title' } as LayoutInvariantTag : undefined)
+        ? { role: 'header-content', id: this.titleInvariantId } as LayoutInvariantTag : undefined)
           .fontFamily(TYPE_APP_HOME_TITLE.fontFamily)
           .fontWeight(TYPE_APP_HOME_TITLE.fontWeight)
           .fontSize(TYPE_APP_HOME_TITLE.fontSizeFp)
@@ -104,7 +140,8 @@ export struct AppTopBar {
     }
     .width('100%')
     .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-        ? { role: this.effectiveFloating() ? 'floating-header' : 'fixed-header', id: 'app-top-bar',
+        ? { role: this.effectiveFloating() ? 'floating-header' : 'fixed-header', id: this.headerInvariantId,
+          scope: this.headerInvariantScope.length > 0 ? this.headerInvariantScope : undefined,
           expectedHeightVp: this.barHeight(), expectedTopGapVp: this.effectiveFloating() ? APP_FLOATING_HEADER_TOP_GAP : 0 } as LayoutInvariantTag : undefined)
     .constraintSize({ minHeight: this.barHeight(), maxWidth: this.effectiveFloating() ? 580 : undefined })
     .padding({ left: this.effectiveFloating() ? 9 : this.leftInset(), right: this.effectiveFloating() ? 9 : this.rightInset(), top: this.effectiveFloating() ? 0 : 6 })

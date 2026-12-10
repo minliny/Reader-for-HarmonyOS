@@ -24,7 +24,7 @@ interface SearchVerification {
   emit: (kind: string, channel: ReaderUIVerificationChannel, payload: Object) => void;
 }
 interface ShelfMore { id: string; navigation: number; mounting: number; open: () => void; }
-interface ContinueCard { key: string; navigation: number; mounting: number; rect: ReaderSurfaceRect; }
+interface ContinueCard { key: string; navigation: number; mounting: number; }
 interface CardCoverage { identity: number; navigation: number; mounting: number; }
 
 export interface LibrarySearchSelectionPorts {
@@ -41,6 +41,7 @@ class LibrarySearchInput {
   verification: SearchVerification | undefined = undefined;
   keyboardBack: (() => boolean) | undefined = undefined;
   temporaryBack: (() => boolean) | undefined = undefined;
+  card: ContinueCard | undefined;
   private owner: number = 0;
 
   claim(): number { return ++this.owner; }
@@ -57,7 +58,6 @@ export class LibrarySearchPresentation {
   animateOnAppear: boolean = false;
   publicationRevision: number = 0;
   private shelfMore: ShelfMore | undefined;
-  private card: ContinueCard | undefined;
   private coverage: CardCoverage | undefined;
   private detailCandidates: SearchBook[] = [];
   private selection = 0;
@@ -107,7 +107,7 @@ export class LibrarySearchPresentation {
   dispose(): void {
     this.close();
     this.shelfMore = undefined;
-    this.card = undefined;
+    this.model.card = undefined;
     this.mounted = false;
     this.onPublication = (): void => {};
     this.host.clearShelfMembership();
@@ -181,11 +181,11 @@ export class LibrarySearchPresentation {
   measureContinueCard(rect: ReaderSurfaceRect | undefined, navigation: number, mounting: number, key: string,
     book: ShelfBook | undefined): void {
     if (key !== this.cardKey(book) || (rect !== undefined && !readerSurfaceRectValid(rect))) return;
-    this.card = rect === undefined ? undefined : { key, navigation, mounting, rect };
+    this.model.card = rect === undefined ? undefined : { key, navigation, mounting };
   }
-  continueCardRect(navigation: number, mounting: number, book: ShelfBook | undefined): ReaderSurfaceRect | undefined {
-    const card = this.card;
-    return card?.navigation === navigation && card.mounting === mounting && card.key === this.cardKey(book) ? card.rect : undefined;
+  hasContinueCard(navigation: number, mounting: number, book: ShelfBook | undefined): boolean {
+    const card = this.model.card;
+    return card !== undefined && card.navigation === navigation && card.mounting === mounting && card.key === this.cardKey(book);
   }
   setContinueCardCoverage(suppressed: boolean, identity: number, navigation: number, mounting: number): void {
     if (identity === this.identity) this.coverage = suppressed ? { identity, navigation, mounting } : undefined;

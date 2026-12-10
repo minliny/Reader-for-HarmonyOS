@@ -2,6 +2,7 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import type { ReaderAppColorRole } from '../foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
+export { readerNativeScrolledHeaderSolid } from '../layout/ReaderFrameStyle';
 
 export type ReaderSurfaceElevationKind = 'embedded' | 'fixed' | 'floating' | 'raised' | 'popover' | 'sheet' | 'card' | 'cover' | 'control' | 'dialog';
 class ReaderSurfaceElevationSpec {
@@ -193,32 +194,7 @@ export function readerHeaderVeilBorder(scheme: string): string {
   return readerAppColor(HEADER_VEIL_SPEC.borderRole, scheme);
 }
 
-export function readerNativeScrolledHeaderMaterial(scheme: string): BackgroundEffectOptions {
-  if (scheme === 'night') {
-    return {
-      radius: 26,
-      saturation: 1.10,
-      brightness: 1.0,
-      color: '#D9131514',
-      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-    };
-  }
-  return {
-    radius: 26,
-    saturation: 1.12,
-    brightness: 1.0,
-    color: '#D9F2EDE3',
-    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-  };
-}
-
-export function readerNativeScrolledHeaderSolid(scheme: string): string {
-  return readerAppColor('TOK_PAPER', scheme);
-}
-
-export function readerNativeScrolledHeaderDivider(scheme: string): string {
-  return scheme === 'night' ? '#17FFFFFF' : '#141F3D31';
-}
+export const READER_EFFECT_SYS_OPTIONS: SystemAdaptiveOptions = { disableSystemAdaptation: true };
 
 export const READER_GLASS_BLUR_VP = 28;
 export const READER_HEAVY_GLASS_BLUR_VP = 32;

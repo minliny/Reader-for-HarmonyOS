@@ -14,22 +14,12 @@ export class ReaderPageFrameModifier implements AttributeModifier<CommonAttribut
   }
 }
 
-/** The feature owns the resolved header surface; the frame only applies it. */
+/** Geometry attributes for the header host. Its backing child owns the paint. */
 export class ReaderHeaderFrameModifier implements AttributeModifier<CommonAttribute> {
   private readonly style: ReaderHeaderFrameStyle;
   constructor(style: ReaderHeaderFrameStyle) { this.style = style; }
   applyNormalAttribute(instance: CommonAttribute): void {
-    const blurred = !this.style.transparent && this.style.blurRadius > 0 && this.style.blurColor.length > 0;
-    instance.clip(this.style.clip)
-      .backgroundColor(blurred ? Color.Transparent : this.style.backgroundColor)
-      .backgroundEffect(blurred ? {
-        radius: this.style.blurRadius,
-        saturation: this.style.blurSaturation,
-        brightness: this.style.blurBrightness,
-        color: this.style.blurColor,
-        policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-      } : undefined)
-      .zIndex(10);
+    instance.clip(this.style.clip).zIndex(10);
   }
 }
 

@@ -10,6 +10,7 @@ import { BookshelfMultiSelectPage, BookshelfManagementSurface } from '../feature
 import { SyncSurface } from '../features/sync/ui/SyncSurface';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
 import type { ReaderRoute, ReaderRouteMotionKind, SettingsSection, TemporaryBackScope } from '../app/navigation/ReaderNavigation';
+import type { ReaderRouteHeaderMode } from '../app/navigation/ReaderRouteChromePolicy';
 import type { AppRouteCoordinator } from '../app/AppRouteCoordinator';
 import type { ReaderNativeAlertOptions } from '../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor } from '../ui/foundation/ReaderAppColors';
@@ -94,6 +95,7 @@ export interface AppSecondaryRouteInput {
   readonly paint: ReaderRoute;
   readonly embeddedWide: boolean;
   readonly headerTopSafeInset: number;
+  readonly headerMode?: ReaderRouteHeaderMode;
   readonly paneSection?: 'general' | 'backup' | 'about';
   readonly scope: AppSecondaryScope;
   readonly presentations: AppSecondaryPresentations;
@@ -164,6 +166,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
         initialSelectedKey: $$.presentations.selection.selection.initialKey,
         busy: $$.presentations.selection.snapshot.batchRemovalBusy || $$.presentations.selection.selectionVerifying,
         headerTopSafeInset: $$.headerTopSafeInset,
+        chromeMode: $$.headerMode === 'floatingPill' ? 'floatingPill' : $$.headerMode === 'nativeEdge' ? 'nativeEdge' : 'auto',
         isInputAllowed: (): boolean => {
           const current = $$.actions.current();
           return current.foreground && !current.covered && current.route === 'bookshelfMultiSelect' &&

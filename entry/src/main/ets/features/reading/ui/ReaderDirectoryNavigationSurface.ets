@@ -7,7 +7,7 @@ import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction'
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
-import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
+import { ReaderScrollLayout, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { mangaSheetFontsReady, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import {
@@ -1029,7 +1029,7 @@ export struct ReaderDirectoryNavigationSurface {
       if (this.mangaDisplay) {
         this.onScrollOffset(offset + (this.nativeHeaderCount() === 1 ? 0 : this.mangaContentStartOffset()));
       } else {
-        this.onScrollOffset(offset);
+        this.onScrollOffset(readerScrollDistanceFromTop(offset, readerScrollStartOffset(this.scrollLayout)));
       }
     } catch (_error) { /* An unattached native scroller has no geometry yet. */ }
   }

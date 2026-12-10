@@ -18,6 +18,7 @@ import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProb
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferenceChange,
   type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement';
+import { AppTopBar } from '../../../ui/chrome/AppTopBar';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
@@ -29,8 +30,9 @@ import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice'
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { readerAppColor, type ReaderAppThemeMode } from '../../../ui/foundation/ReaderAppColors';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
-import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { readerPageAreaLength, readerStandardPageContentEndInset } from '../../../ui/layout/ReaderPageShell';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
@@ -106,6 +108,7 @@ export struct SettingsPage {
   @Prop snapshot: SettingsSnapshot = createDefaultSettingsSnapshot();
   @Prop operation: SettingsOperationProjection = { action: 'load' };
   @Prop cacheCleanup: SettingsCacheCleanupSnapshot | undefined = undefined;
+  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerAppThemeMode') private theme: string = 'system';
@@ -270,6 +273,16 @@ export struct SettingsPage {
     return this.licensesScroller;
   }
 
+  private reservesHomeBottomNavigation(route: ReaderRouteSurfaceKey): boolean {
+    return !this.embeddedWide && route === 'settings-home' && this.sharedBottomNavigationHeight >= 0;
+  }
+
+  private homeContentEndInset(route: ReaderRouteSurfaceKey): number {
+    if (!this.reservesHomeBottomNavigation(route)) return -1;
+    this.readerWindowMetricsRevision;
+    return readerStandardPageContentEndInset('settingsHome', readerWindowMetrics(), this.sharedBottomNavigationHeight);
+  }
+
   @Builder private scene(route: ReaderRouteSurfaceKey) {
     if (route === 'settings-webdav-config') {
       ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
@@ -288,23 +301,26 @@ export struct SettingsPage {
       Column() {
         ReaderStandardPage({ variant: route === 'settings-home' ? 'settingsHome' : 'settingsGeneral', floatingHeader: true,
           embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
+          contentEndInset: this.homeContentEndInset(route),
+          auditFooterDock: !this.reservesHomeBottomNavigation(route),
           scroller: this.routeScroller(route),
           initialScrollY: route === 'settings-home' ? this.homeScrollY : 0, editingHost: this.editing,
           boundedOverlayVisible: ((route === 'settings-general' && this.activeSection === 'general') ||
             (route === 'settings-about' && this.activeSection === 'about')) && !this.saving && this.hasRecovery(route),
           boundedOverlayContent: (): void => { this.recovery(route); },
           header: (): void => { this.header(route); }, content: (): void => { this.content(route); } }).layoutWeight(1);
-        if (!this.embeddedWide && route === 'settings-home' && this.sharedBottomNavigationHeight >= 0) {
-          Row().height(this.sharedBottomNavigationHeight).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
-        }
       }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
     }
   }
   @Builder private header(route: ReaderRouteSurfaceKey) {
-    PageBackBar({ title: this.title(route), floating: true, centered: true, elevation: 'floating',
-      showBack: route === 'settings-licenses' || !this.embeddedWide && route !== 'settings-home',
-      paneOriginX: this.embeddedWide ? this.paneX : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
-      onBack: (): void => { if (this.route() === route) this.routeBack(); } });
+    if (route === 'settings-home' && !this.embeddedWide) {
+      AppTopBar({ title: this.title(route), floating: true, centered: true });
+    } else {
+      PageBackBar({ title: this.title(route), floating: true, centered: true, elevation: 'floating',
+        showBack: route === 'settings-licenses' || !this.embeddedWide && route !== 'settings-home',
+        paneOriginX: this.embeddedWide ? this.paneX : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
+        onBack: (): void => { if (this.route() === route) this.routeBack(); } });
+    }
   }
   @Builder private content(route: ReaderRouteSurfaceKey) {
     if (route === 'settings-licenses') { this.licenses(); }
@@ -352,7 +368,11 @@ export struct SettingsPage {
           void this.change(this.navigationGeneration, (): Promise<void> => ReaderNavigationAppearancePreferences.save(change), '原生外观暂未保存');
         } });
       ReaderFormRow({ label: '渲染模式',
-        secondaryText: this.navigation.renderMode === 'performance' ? '性能优先（减少动态模糊开销）' : '效果优先（启用完整纸感与模糊）',
+        secondaryText: !isReaderNativeChromeStyle(this.navigation)
+          ? '当前为经典纯色外观，开启系统原生外观后生效'
+          : this.navigation.renderMode === 'performance'
+            ? '性能优先（减少动态模糊开销）'
+            : '效果优先（启用完整纸感与模糊）',
         disclosure: true,
         actionEnabled: !this.saving && !this.navigationPending,
         onAction: (): void => {

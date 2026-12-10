@@ -18,6 +18,7 @@ import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderK
 import type { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
+import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
@@ -85,9 +86,12 @@ export struct ReaderFullDirectory {
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string) => void = (): void => {};
 
   @State private geometry: ReaderPageGeometry = new ReaderPageGeometry();
-  @State private tab: string = 'directory';
+  @State @Watch('onTabChanged') private tab: string = 'directory';
   @State private rulesOpened: boolean = false;
-  @State private rules: boolean = false;
+  @State @Watch('syncHeaderScrolled') private rules: boolean = false;
+  @State private headerScrolled: boolean = false;
+  private catalogScrolled: boolean = false;
+  private rulesScrolled: boolean = false;
   @State private rulesRevision: number = 0;
   @State private rulesRecovery: ReaderDirectoryRulesRecoveryProjection | undefined = undefined;
   @State private offlineMenu: boolean = false;
@@ -105,6 +109,7 @@ export struct ReaderFullDirectory {
   private viewportHeight: number = 0;
   private origin: number = 0;
   private headerHeight: number = 54;
+  private readonly rulesScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -122,8 +127,28 @@ export struct ReaderFullDirectory {
     this.reset();
   }
 
+  private onTabChanged(): void {
+    this.catalogScrolled = false;
+    this.syncHeaderScrolled();
+  }
+
+  private syncHeaderScrolled(): void {
+    const next = this.rules ? this.rulesScrolled : this.catalogScrolled;
+    if (next !== this.headerScrolled) this.headerScrolled = next;
+  }
+
+  private updateHeaderScrolled(offset: number, forRules: boolean): void {
+    const scrolled = Number.isFinite(offset) && offset > 4;
+    if (forRules) this.rulesScrolled = scrolled;
+    else this.catalogScrolled = scrolled;
+    this.syncHeaderScrolled();
+  }
+
   private reset(): void {
     this.leaving = false;
+    this.catalogScrolled = false;
+    this.rulesScrolled = false;
+    this.headerScrolled = false;
     this.rules = false;
     this.rulesOpened = false;
     this.rulesRevision = 0;
@@ -227,7 +252,7 @@ export struct ReaderFullDirectory {
   private frameStyle(): ReaderFrameStyle {
     const background = readerAppColor('TOK_PAPER', this.scheme);
     return resolveReaderPageChromeFrameStyle({ appThemeScheme: this.scheme, backgroundColor: background,
-      floatingHeader: true, navigationPreferences: this.navigation,
+      floatingHeader: true, navigationPreferences: this.navigation, scrolled: this.headerScrolled,
       topSafeInset: Math.max(0, this.headerTopSafeInset) });
   }
 
@@ -296,7 +321,7 @@ export struct ReaderFullDirectory {
 
   @Builder
   private ruleEditor(opening: string) {
-    Scroll() {
+    Scroll(this.rulesScroller) {
       Column({ space: 6 }) {
         if (this.rulesRecovery !== undefined && this.rulesRecovery.view.visible) {
           ReaderRecoveryNotice({ view: this.rulesRecovery.view, tag: '目录规则', busy: this.rulesRecovery.busy,
@@ -318,7 +343,11 @@ export struct ReaderFullDirectory {
             }
           } });
       }.width('100%');
-    }.width('100%').layoutWeight(1);
+    }.width('100%').layoutWeight(1)
+      .onDidScroll((): void => {
+        const offset = readReaderScrollerOffsetY(this.rulesScroller);
+        if (offset !== undefined) this.updateHeaderScrolled(offset, true);
+      });
   }
 
   @Builder
@@ -366,6 +395,7 @@ export struct ReaderFullDirectory {
           else if (this.directoryRecovery.offlineBlocked !== true) this.onDownloadChapter(index);
         },
         onDeleteBookmarks: this.onDeleteBookmarks, onCreateBookmark: this.onCreateChapterStartBookmark,
+        onScrollOffset: (offset: number): void => this.updateHeaderScrolled(offset, false),
       }).width('100%').layoutWeight(1);
     }.width('100%').layoutWeight(1);
   }

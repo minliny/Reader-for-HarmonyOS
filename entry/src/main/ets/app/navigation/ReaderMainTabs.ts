@@ -37,3 +37,9 @@ export function readerNativeMainTabIconResource(key: string, active: boolean, sc
   if (key === 'discover') return `bookshelf_compass_${suffix}`;
   return `bookshelf_settings_${suffix}`;
 }
+
+export function readerCustomTabIconResource(key: string, active: boolean, scheme: string, frosted: boolean): string {
+  return frosted
+    ? readerNativeMainTabIconResource(key, active, scheme)
+    : readerMainTabIconResource(key, active, scheme);
+}

@@ -80,15 +80,21 @@ export async function applyVmJourneyProfile(ui) {
       const themeOption = label(scheme === 'night' ? '深色' : '浅色');
       await ui.tap('设置并回读应用主题', themeOption, { route: 'settings', all: [selected(themeOption)], scheme });
     }
-    if (material && ui.environment()?.material !== material) {
-      const renderText = material === 'native' ? '效果优先' : '性能优先';
-      if (!ui.has(text(renderText))) {
-        await ui.tap('打开渲染模式选择器', action('渲染模式'), { route: 'settings', all: [label(renderText)] });
-        await ui.tap('设置并回读渲染模式', label(renderText), { route: 'settings', all: [text(renderText)] });
-      }
+    if (material) {
       const nativeToggle = rowToggle('系统原生外观');
-      if (material === 'native' && !ui.has({ ...nativeToggle, checked: 'true' })) {
-        await ui.tap('开启系统原生外观', nativeToggle, { route: 'settings', all: [{ ...nativeToggle, checked: 'true' }] });
+      const nativeEnabled = { type: nativeToggle.type, within: nativeToggle.within, checked: 'true' };
+      if (!ui.has(nativeEnabled)) {
+        await ui.wait('等待系统原生外观可操作', { route: 'settings', all: [nativeToggle] });
+        if (!ui.has(nativeEnabled)) {
+          await ui.tap('开启系统原生外观', nativeToggle, { route: 'settings', all: [nativeEnabled] });
+        }
+      }
+      const renderMode = material === 'native' ? 'quality' : 'performance';
+      const renderAction = action('渲染模式');
+      await ui.wait('等待渲染模式可操作', { route: 'settings', all: [renderAction] });
+      if (ui.environment()?.materialPolicy !== renderMode) {
+        const renderStatus = text(renderMode === 'quality' ? /^效果优先（/ : /^性能优先（/);
+        await ui.tap('设置并回读渲染模式', renderAction, { route: 'settings', all: [renderStatus], materialPolicy: renderMode });
       }
     }
     if (motion && ui.environment()?.reducedMotion !== (motion === 'reduced')) {

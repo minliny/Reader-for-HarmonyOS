@@ -6,7 +6,6 @@ import { readerOverlayChoiceRowHeight, readerOverlayListHeight, readerOverlayPan
 import { readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
 import { applyReaderPopupMaterial, defaultNavigationPreferences, READER_NO_SHADOW, readerNativeHostMaterial }
   from '../surfaces/ReaderSurfaceMaterial';
-import { readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderSelect, type ReaderSelectVariant } from './ReaderSelect';
 import { ReaderSelectPanel, readerSelectPanelRadius } from './ReaderSelectPanel';
 import { type ReaderSelectMenuKind } from '../foundation/ReaderSelectGeometry';
@@ -97,7 +96,7 @@ export struct ReaderInlineSelect {
       placement: this.popupAbove() ? Placement.Top : Placement.Bottom, targetSpace: POPUP_GAP,
       enableArrow: false, popupColor: Color.Transparent, backgroundBlurStyle: BlurStyle.NONE,
       radius: this.popupRadius(),
-      shadow: decision.native ? READER_NO_SHADOW : READER_NO_SHADOW,
+      shadow: READER_NO_SHADOW,
       autoCancel: true, focusable: true,
       transition: this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
       onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) this.dismiss(identity); },

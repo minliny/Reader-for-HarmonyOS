@@ -1,5 +1,9 @@
 import { common } from '@kit.AbilityKit';
-import { resolveSheetSpec, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation, resolveSheetSpec,
+  readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, readerCustomSurfaceBackground, readerCustomSurfaceEffect,
+  readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
@@ -104,6 +108,8 @@ export struct LocalBookDetail {
   @StorageProp('readerAppForeground') @Watch('onShareForegroundChanged') private appForeground: boolean = true;
   @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onBookChanged') book: ReadingBookDetail;
   @Prop @Watch('onTocChanged') toc: LocalReadingTocEntry[] = [];
   @Prop sourceSwitchEnabled: boolean = false;
@@ -560,56 +566,70 @@ export struct LocalBookDetail {
     }
   }
 
+  private dockPaint(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('floatingDock', this.navigationPreferences);
+  }
+
   @Builder
   private actionDock() {
     if (this.detailKindConfirmed()) {
-      Row({ space: 10 }) {
-        Button({ type: ButtonType.Capsule, stateEffect: false }) {
-          Text(this.readingActionLabel())
-            .fontFamily(TYPE_APP_PRIMARY_ACTION.fontFamily)
-            .fontWeight(TYPE_APP_PRIMARY_ACTION.fontWeight)
-            .fontSize(TYPE_APP_PRIMARY_ACTION.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_APP_PRIMARY_ACTION.lineHeightFp, TYPE_APP_PRIMARY_ACTION.fontSizeFp))
-            .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        }
-        .layoutWeight(1).height(44).padding({ left: 16, right: 16 }).borderRadius(999)
-        .id('reader-detail-primary-action')
-        .enabled(this.readingEnabledNow())
-        .opacity(this.readingEnabledNow() ? 1 : 0.48)
-        .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme), this.appThemeScheme,
-          999, 999, this.readingEnabledNow()))
-        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
-          ? { role: 'key-control', id: 'detail-read', busy: this.removing, unavailable: !this.readingEnabledNow() } as LayoutInvariantTag
-          : undefined)
-        .onClick((): void => { if (this.acceptsDetailInput() && this.readingEnabledNow()) this.onContinue(); });
+      Stack({ alignContent: Alignment.Center }) {
+        Row({ space: 10 }) {
+          Button({ type: ButtonType.Capsule, stateEffect: false }) {
+            Text(this.readingActionLabel())
+              .fontFamily(TYPE_APP_PRIMARY_ACTION.fontFamily)
+              .fontWeight(TYPE_APP_PRIMARY_ACTION.fontWeight)
+              .fontSize(TYPE_APP_PRIMARY_ACTION.fontSizeFp)
+              .lineHeight(readerLineHeightFp(TYPE_APP_PRIMARY_ACTION.lineHeightFp, TYPE_APP_PRIMARY_ACTION.fontSizeFp))
+              .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appThemeScheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+          .layoutWeight(1).height(44).padding({ left: 16, right: 16 }).borderRadius(999)
+          .id('reader-detail-primary-action')
+          .enabled(this.readingEnabledNow())
+          .opacity(this.readingEnabledNow() ? 1 : 0.48)
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme), this.appThemeScheme,
+            999, 999, this.readingEnabledNow()))
+          .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
+            ? { role: 'key-control', id: 'detail-read', busy: this.removing, unavailable: !this.readingEnabledNow() } as LayoutInvariantTag
+            : undefined)
+          .onClick((): void => { if (this.acceptsDetailInput() && this.readingEnabledNow()) this.onContinue(); });
 
-        Button({ type: ButtonType.Capsule, stateEffect: false }) {
-          Text(this.shelfActionLabel())
-            .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
-            .fontWeight(FontWeight.Medium)
-            .fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_APP_SEGMENT_LABEL.lineHeightFp, TYPE_APP_SEGMENT_LABEL.fontSizeFp))
-            .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          Button({ type: ButtonType.Capsule, stateEffect: false }) {
+            Text(this.shelfActionLabel())
+              .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
+              .fontWeight(FontWeight.Medium)
+              .fontSize(TYPE_APP_SEGMENT_LABEL.fontSizeFp)
+              .lineHeight(readerLineHeightFp(TYPE_APP_SEGMENT_LABEL.lineHeightFp, TYPE_APP_SEGMENT_LABEL.fontSizeFp))
+              .fontColor(readerAppColor('TOK_INK', this.appThemeScheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+          }
+          .constraintSize({ minWidth: 96 }).height(44).padding({ left: 18, right: 18 }).borderRadius(999)
+          .id(`reader-detail-shelf-action:${this.shelfActionLabel()}`)
+          .enabled(this.shelfActionAvailable())
+          .opacity(this.shelfActionAvailable() ? 1 : 0.45)
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme), this.appThemeScheme,
+            999, 999, this.shelfActionAvailable()))
+          .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
+            ? { role: 'key-control', id: 'detail-shelf', busy: this.shelfAction().busy, unavailable: !this.shelfActionAvailable() } as LayoutInvariantTag
+            : undefined)
+          .onClick((): void => { if (this.acceptsDetailInput()) this.commitShelfAction(this.admissionIdentity); });
         }
-        .constraintSize({ minWidth: 96 }).height(44).padding({ left: 18, right: 18 }).borderRadius(999)
-        .id(`reader-detail-shelf-action:${this.shelfActionLabel()}`)
-        .enabled(this.shelfActionAvailable())
-        .opacity(this.shelfActionAvailable() ? 1 : 0.45)
+        .width('100%').padding(6)
+        .backgroundColor(readerCustomSurfaceBackground(this.dockPaint(),
+          readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme)))
+        .backgroundEffect(readerCustomSurfaceEffect(this.dockPaint(),
+          readerFrostedBarMaterial(this.appThemeScheme)), READER_EFFECT_SYS_OPTIONS)
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-        .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme), this.appThemeScheme,
-          999, 999, this.shelfActionAvailable()))
-        .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
-          ? { role: 'key-control', id: 'detail-shelf', busy: this.shelfAction().busy, unavailable: !this.shelfActionAvailable() } as LayoutInvariantTag
-          : undefined)
-        .onClick((): void => { if (this.acceptsDetailInput()) this.commitShelfAction(this.admissionIdentity); });
+        .borderRadius(999)
+        .clip(true);
       }
-      .width('100%').padding(6)
-      .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.appThemeScheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-      .borderRadius(999)
-      .shadow(readerSurfaceElevation('floating', this.appThemeScheme))
+      .width('100%').borderRadius(999)
+      .shadow(this.dockPaint().frosted
+        ? readerFrostedSurfaceElevation('floating', this.appThemeScheme)
+        : readerSurfaceElevation('floating', this.appThemeScheme))
+      .clip(false)
       .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
         ? { role: 'primary-dock', id: 'detail-dock' } as LayoutInvariantTag : undefined);
     }

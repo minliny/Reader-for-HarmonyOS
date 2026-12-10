@@ -5,7 +5,7 @@ import { readerOverlayViewport } from '../../ui/layout/ReaderOverlayGeometry';
 import { READER_THEME_DEFINITIONS, type ReaderThemeDefinition } from '../../ui/foundation/ReaderThemeRegistry';
 import { readerInteractiveSafeBottom, readerStableInteractiveSafeTop, readerStableInteractiveSafeBottom, type ReaderWindowMetricsSnapshot }
   from '../../ui/foundation/ReaderWindowMetrics';
-import type { LayoutInvariantNode, LayoutInvariantRect } from '../../ui/layout/LayoutInvariantEvaluator';
+import type { LayoutInvariantNode, LayoutInvariantRect, LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import type { LayoutAuditPlacement, LayoutInvariantSurfaceHint } from '../../ui/layout/LayoutInvariantTypes';
 import { READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_FOOTER, READER_LAYOUT_NATIVE_MATERIAL,
   READER_LAYOUT_READING_PAPER, READER_LAYOUT_ROTATION_ENVELOPE, READER_LAYOUT_SURFACE_HINT }
@@ -312,7 +312,7 @@ export class ReaderNativeLayoutAudit {
   record(context: UIContext, node: FrameNode, nativeId: number, id: string, type: string, opacity: number,
     bounds: LayoutInvariantRect | undefined, clip: LayoutInvariantRect | undefined,
     nonScrollClip: LayoutInvariantRect | undefined,
-    parent: ReaderNativeLayoutParent | undefined, leaf: boolean): LayoutInvariantNativeNode {
+    parent: ReaderNativeLayoutParent | undefined, leaf: boolean, invariantTag?: LayoutInvariantTag): LayoutInvariantNativeNode {
     const key = nativeId > 0 ? nativeId.toString() : `anon-${++this.serial}`;
     const attrs = nativeInspector(node, nativeId);
     const interactive = INTERACTIVE_TYPES.includes(type) || bool(attrs?.clickable) === true;
@@ -346,7 +346,7 @@ export class ReaderNativeLayoutAudit {
       surfaceHint,
       nativePopupBounds: surfaceHint?.nativePopupBubble === true ? nativePopupBubbleBounds(context, node, bounds) : undefined,
       dock,
-      insideDock: dock || parent?.insideDock === true,
+      insideDock: dock || invariantTag?.role === 'primary-dock' || parent?.insideDock === true,
       nativeMaterialPaint: nativeBooleanProperty(node, READER_LAYOUT_NATIVE_MATERIAL) ?
         inspectReaderNativeMaterialPaint(attrs) : undefined,
       readingPaperTheme: id === 'reader-reading-stage' ? nativeReadingPaper(node) : undefined,

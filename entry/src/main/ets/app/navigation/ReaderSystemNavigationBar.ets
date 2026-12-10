@@ -88,16 +88,18 @@ export struct ReaderSystemNavigationBar {
   @Builder
   private rail() {
     Stack() {
-      ForEach([`${this.scheme}:${this.appearance}`], (_renderKey: string): void => {
+      ForEach([`${this.scheme}:${this.appearance}:${this.navigationAppearance.renderMode}`], (_renderKey: string): void => {
         HdsTabs({ index: this.selectedIndex() }) {
           this.tabItems();
         }.width(this.surfaceWidth).height(this.surfaceHeight)
         .vertical(true).barPosition(BarPosition.Start).barOverlap(false).barMode(BarMode.Fixed)
         .barWidth(this.surfaceWidth).barHeight(this.surfaceHeight)
-        .barBackgroundColor(Color.Transparent)
+        .barBackgroundColor(!this.railMaterial()?.native && !isReaderRealtimeBlurEnabled(this.navigationAppearance)
+          ? readerAppColor('TOK_SURFACE_SOLID', this.scheme) : Color.Transparent)
         .barBackgroundBlurStyle(this.railMaterial()?.native ? BlurStyle.NONE :
           (isReaderRealtimeBlurEnabled(this.navigationAppearance) ? BlurStyle.COMPONENT_THIN : BlurStyle.NONE),
-          { policy: BlurStyleActivePolicy.ALWAYS_ACTIVE })
+          { policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+            colorMode: this.scheme === 'night' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
         .backgroundEffect(undefined).backgroundColor(Color.Transparent)
         .border({ width: 0, color: Color.Transparent }).shadow(undefined)
         .attributeModifier(new ReaderImmersiveMaterialModifier(this.railMaterial()))

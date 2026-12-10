@@ -1,9 +1,9 @@
 import { ReaderBottomNavigation } from './ReaderBottomNavigation';
-import { readerMainTabIconResource } from './ReaderMainTabs';
+import { readerCustomTabIconResource } from './ReaderMainTabs';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRaisedSurface } from '../../ui/surfaces/ReaderRaisedSurface';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../ui/surfaces/ReaderSurfaceSpecs';
+import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences }
   from '../../common/HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
@@ -82,7 +82,7 @@ export struct MainTabBar {
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.material().frosted ?
       Color.Transparent : readerAppColor('app.navigation.floatingSurface', this.appThemeScheme))
-    .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined)
+    .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined, READER_EFFECT_SYS_OPTIONS)
     .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.appThemeScheme) })
     .borderRadius(this.railRadius())
     .clip(true)
@@ -169,6 +169,7 @@ export struct MainTabBar {
 
   @Builder
   private tabIcon(key: string) {
-    Image($r(`app.media.${readerMainTabIconResource(key, this.current === key, this.appThemeScheme)}`)).width(24).height(24);
+    Image($r(`app.media.${readerCustomTabIconResource(key, this.current === key, this.appThemeScheme, this.material().frosted)}`))
+      .width(24).height(24);
   }
 }

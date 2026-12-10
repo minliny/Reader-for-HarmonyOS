@@ -26,7 +26,8 @@ import {
 } from '../foundation/ReaderTypography';
 import { diffKeyedList } from '../foundation/ReaderKeyedListDiff';
 import { ReaderArrayDataSource } from '../foundation/ReaderKeyedListDiffArkUI';
-import { READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { READER_EFFECT_SYS_OPTIONS, READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation,
+  readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
 
 // 展开下拉面板 — popup 托管选项，选项左对齐 px10, 对齐 motion 1506:8807。
@@ -356,7 +357,7 @@ export struct ReaderSelectPanel {
       .backgroundColor(this.hostOwnsNativeMaterial || this.panelMaterial().frosted ?
         Color.Transparent : this.panelBackgroundColor())
       .backgroundEffect(!this.hostOwnsNativeMaterial && this.panelMaterial().frosted ?
-        readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined)
+        readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined, READER_EFFECT_SYS_OPTIONS)
       .border(this.hostOwnsNativeMaterial ? { width: 0, color: Color.Transparent } :
         { width: TOK_BORDER_W, color: this.panelBorderColor() })
       .borderRadius(this.panelRadius())
@@ -384,7 +385,7 @@ export struct ReaderSelectPanel {
   }
 
   private panelShadow(): ShadowOptions {
-    return readerSurfaceElevation('embedded', this.appThemeScheme);
+    return readerSurfaceElevation('popover', this.appThemeScheme);
   }
 
   @Builder

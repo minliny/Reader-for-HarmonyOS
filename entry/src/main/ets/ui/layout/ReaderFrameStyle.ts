@@ -1,3 +1,7 @@
+import { readerAppColor } from '../foundation/ReaderThemeRegistry';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences }
+  from '../../common/HarmonyCapabilityPolicy';
+
 /** Visual frame policy resolved by the feature that owns the route. The common
  * scaffold consumes only this object, so it never branches on page kinds. */
 export type ReaderFrameAlignment = 'top' | 'topStart';
@@ -6,6 +10,14 @@ export type ReaderFooterMode = 'floating' | 'floatingActionBar' | 'solid';
 
 export function isReaderSolidFooterMode(mode: ReaderFooterMode | undefined): boolean {
   return mode === 'solid';
+}
+
+export function readerNativeScrolledHeaderTint(scheme: string): string {
+  return scheme === 'night' ? '#E0242B27' : '#EBFFFDF9';
+}
+
+export function readerNativeScrolledHeaderSolid(scheme: string): string {
+  return readerAppColor('TOK_SURFACE_SOLID', scheme);
 }
 
 export class ReaderHeaderFrameStyle {
@@ -30,7 +42,7 @@ export class ReaderHeaderFrameStyle {
     topSafeInset: number = 0,
   ) {
     this.transparent = transparent;
-    this.clip = !transparent;
+    this.clip = false;
     this.backgroundColor = transparent ? '#00000000' : backgroundColor;
     this.blurRadius = transparent ? 0 : blurRadius;
     this.blurSaturation = transparent ? 1 : blurSaturation;
@@ -39,6 +51,16 @@ export class ReaderHeaderFrameStyle {
     this.bottomDividerColor = transparent ? '' : bottomDividerColor;
     this.topSafeInset = Math.max(0, topSafeInset);
   }
+}
+
+export function readerNativeHeaderFrameStyle(scheme: string, preferences: ReaderNavigationPreferences,
+  scrolled: boolean, topSafeInset: number): ReaderHeaderFrameStyle {
+  const blur = isReaderNativeChromeStyle(preferences) && isReaderRealtimeBlurEnabled(preferences);
+  const night = scheme === 'night';
+  return new ReaderHeaderFrameStyle(!scrolled, readerNativeScrolledHeaderSolid(scheme),
+    blur ? 30 : 0, blur ? readerNativeScrolledHeaderTint(scheme) : '',
+    night ? '#29FFFFFF' : '#261F3D31', blur ? (night ? 1.16 : 1.18) : 1,
+    blur ? (night ? 1.02 : 1.03) : 1, topSafeInset);
 }
 
 export class ReaderFooterFrameStyle {

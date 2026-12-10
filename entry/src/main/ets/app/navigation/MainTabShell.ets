@@ -9,7 +9,8 @@ import {
 import { ReaderBottomNavigation } from './ReaderBottomNavigation';
 import { MainNavigationOverlay } from './MainNavigationOverlay';
 import { ReaderPageScaffold } from '../../ui/layout/ReaderPageScaffold';
-import { ReaderPageGeometry, readerChromePageGeometry } from '../../ui/layout/ReaderPageGeometry';
+import { ReaderPageGeometry, applyReaderStandardFloatingHeader, ReaderPageGeometryInput,
+  readerChromePageGeometry } from '../../ui/layout/ReaderPageGeometry';
 import { readerFloatingTabOccupiedHeight } from '../../ui/layout/ReaderFloatingBarMetrics';
 import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment';
 import { readerStableContentSafeTop } from '../../ui/foundation/ReaderWindowMetrics';
@@ -94,8 +95,19 @@ export struct MainTabShell {
     return readerMainNavigationMode(this.wideNavigationRail, this.mainViewportRevision, this.readerWindowMetricsRevision);
   }
 
+  private resolvedHeaderGeometry(): ReaderPageGeometry {
+    if (this.headerVisible && this.headerKind === 'floating' &&
+      !isReaderNativeChromeStyle(this.navigationPreferences) &&
+      this.headerTop === 0 && this.headerInsetLeft === 0 && this.headerInsetRight === 0) {
+      const input = new ReaderPageGeometryInput(readerWindowMetrics());
+      applyReaderStandardFloatingHeader(input);
+      return readerChromePageGeometry(input.headerTop, input.headerInsetLeft, input.headerInsetRight);
+    }
+    return readerChromePageGeometry(this.headerTop, this.headerInsetLeft, this.headerInsetRight);
+  }
+
   private pageGeometry(): ReaderPageGeometry {
-    const geometry = readerChromePageGeometry(this.headerTop, this.headerInsetLeft, this.headerInsetRight);
+    const geometry = this.resolvedHeaderGeometry();
     geometry.footer.height = this.restingFooterHeight();
     return geometry;
   }
@@ -178,7 +190,7 @@ export struct MainTabShell {
       footer: (): void => { this.bottomNavigation(); },
       overlayContent: (): void => { this.mainOverlays(); },
       onHeaderHeightChange: (height: number, presentedKey: number): void =>
-        this.onHeaderHeightChange(readerPresentedHeaderBottom(this.headerTop, height), presentedKey),
+        this.onHeaderHeightChange(readerPresentedHeaderBottom(this.resolvedHeaderGeometry().header.top, height), presentedKey),
       onFooterHeightChange: this.footerHeightChangeHandler(this.navigationGeneration, this.footerMeasurementKey),
     }).onAreaChange((_old: Area, area: Area): void => {
       this.publishViewport(Number.parseFloat(`${area.width}`), Number.parseFloat(`${area.height}`));

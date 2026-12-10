@@ -8,15 +8,15 @@ import { ReaderStandardPageVariant, readerStandardPageSpec,
   readerPageAreaLength, readerStandardPageContentEndInset, readerStandardPageFooterBottom,
   READER_STANDARD_PAGE_CONTENT_GAP } from './ReaderPageShell';
 import { ReaderFrameStyle } from './ReaderFrameStyle';
-import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderFooterMode } from './ReaderPageChromeFrame';
+import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, isReaderPageNativeChromeActive,
+  resolveReaderPageChromeFrameStyle, type ReaderFooterMode, type ReaderPageChromeMode } from './ReaderPageChromeFrame';
 import { ReaderPageScrollHost } from './ReaderPageScrollHost';
-import { ReaderScrollLayout, readerScrollLayout } from './ReaderScrollLayout';
+import { ReaderScrollLayout, readerScrollHeaderScrolled, readerScrollLayout } from './ReaderScrollLayout';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
 import { ReaderEditingVisibility } from './ReaderEditingVisibility';
 import { ReaderEditingScrollBinding } from './ReaderEditingScrollBinding';
 import {
-  isReaderNativeChromeStyle,
   type ReaderNavigationPreferences,
 } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../surfaces/ReaderSurfaceMaterial';
@@ -31,6 +31,7 @@ export struct ReaderStandardPage {
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onLayoutInputsChanged') variant: ReaderStandardPageVariant = 'management';
   @Prop @Watch('onLayoutInputsChanged') floatingHeader: boolean = false;
+  @Prop @Watch('onLayoutInputsChanged') chromeMode: ReaderPageChromeMode = 'auto';
   @Prop @Watch('onLayoutInputsChanged') embeddedWide: boolean = false;
   @Prop @Watch('onLayoutInputsChanged') headerTopSafeInset: number = 0;
   @Prop @Watch('onLayoutInputsChanged') contentLeadingRail: number = 0;
@@ -39,6 +40,7 @@ export struct ReaderStandardPage {
   @Prop @Watch('onLayoutInputsChanged') footerMode: ReaderFooterMode = 'floating';
   @Prop auditFooterDock: boolean = true;
   @Prop scrollOwner: 'page' | 'native-list' = 'page';
+  @Prop @Watch('onScrollResetKeyChanged') scrollResetKey: string = '';
   @Prop initialScrollY: number = 0;
   @State private headerScrolled: boolean = false;
   @State private geometry: ReaderPageGeometry = new ReaderPageGeometry();
@@ -51,10 +53,14 @@ export struct ReaderStandardPage {
   private viewportWidth: number = 0;
   private viewportHeight: number = 0;
   private viewportOriginX: number = 0;
+  private reportedContentWidth: number = 0;
   private mounted: boolean = false;
+  private nativeListFirstIndex: number = 0;
   onViewportChange: (width: number, height: number) => void = (_width: number, _height: number): void => {};
-  onContentStartInsetChange: (startInset: number) => void = (_startInset: number): void => {};
+  onContentStartInsetChange: (startInset: number, contentWidth: number) => void =
+    (_startInset: number, _contentWidth: number): void => {};
   onNativeListScrollStart: () => void = (): void => {};
+  onNativeListUserScroll: () => void = (): void => {};
   scroller: Scroller = new Scroller();
   editingHost: ReaderEditingVisibility | undefined = undefined;
   private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
@@ -79,16 +85,32 @@ export struct ReaderStandardPage {
   aboutToDisappear(): void {
     this.mounted = false;
     this.headerScrolled = false;
+    this.nativeListFirstIndex = 0;
     this.measurements.clear();
     this.headerInputs = '';
     this.footerInputs = '';
     this.viewportWidth = 0;
     this.viewportHeight = 0;
     this.viewportOriginX = 0;
+    this.reportedContentWidth = 0;
   }
 
   private nativeChrome(): boolean {
-    return this.floatingHeader && isReaderNativeChromeStyle(this.navigationPreferences);
+    return isReaderPageNativeChromeActive(this.floatingHeader, this.navigationPreferences, this.chromeMode);
+  }
+
+  private onScrollResetKeyChanged(): void {
+    this.nativeListFirstIndex = 0;
+    this.headerScrolled = false;
+  }
+
+  private updateNativeListHeaderScrolled(): void {
+    if (!this.mounted) return;
+    try {
+      const offset = this.scroller.currentOffset()?.yOffset;
+      const next = readerScrollHeaderScrolled(offset, this.geometry.content.startInset, 4, this.nativeListFirstIndex);
+      if (next !== this.headerScrolled) this.headerScrolled = next;
+    } catch (_detached) { /* Scroller may be detached during teardown; header state stays unchanged. */ }
   }
 
   private effectiveFloatingHeader(): boolean {
@@ -152,6 +174,7 @@ export struct ReaderStandardPage {
     applyReaderPageChromeHeader(input, {
       floatingHeader: this.floatingHeader,
       navigationPreferences: this.navigationPreferences,
+      chromeMode: this.chromeMode,
       topSafeInset: this.resolvedHeaderTopSafeInset(),
       measuredHeaderHeight: this.headerHeight(),
       fallbackFloatingHeight: APP_FLOATING_HEADER_BAR_HEIGHT,
@@ -169,9 +192,12 @@ export struct ReaderStandardPage {
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     this.geometry = resolveReaderPageGeometry(input);
     const nextStartInset = this.geometry.content.startInset;
-    if (Math.abs(nextStartInset - this.contentStartInset) > 0.1) {
-      this.contentStartInset = nextStartInset;
-      this.onContentStartInsetChange(nextStartInset);
+    const contentWidth = this.viewportWidth > 0 ? this.geometry.content.frame.width : 0;
+    const insetChanged = Math.abs(nextStartInset - this.contentStartInset) > 0.1;
+    if (insetChanged) this.contentStartInset = nextStartInset;
+    if (insetChanged || Math.abs(contentWidth - this.reportedContentWidth) > 0.1) {
+      this.reportedContentWidth = contentWidth;
+      this.onContentStartInsetChange(nextStartInset, contentWidth);
     }
   }
 
@@ -182,6 +208,7 @@ export struct ReaderStandardPage {
       navigationPreferences: this.navigationPreferences,
       backgroundColor: pageBackground,
       floatingHeader: this.floatingHeader,
+      chromeMode: this.chromeMode,
       embeddedWide: this.embeddedWide,
       scrolled: this.headerScrolled,
       topSafeInset: this.resolvedHeaderTopSafeInset(),
@@ -259,14 +286,18 @@ export struct ReaderStandardPage {
           (): number => this.geometry.content.startInset))
         .onDisAppear((): void => this.editingScroll.unmount())
         .onAreaChange((): void => this.editingHost?.refresh())
-        .onScrollStart((): void => this.onNativeListScrollStart())
-        .onDidScroll((): void => {
-          try {
-            const offset = this.scroller.currentOffset()?.yOffset;
-            const next = typeof offset === 'number' && Number.isFinite(offset) && offset > 4;
-            if (next !== this.headerScrolled) this.headerScrolled = next;
-          } catch (_detached) { /* Scroller may be detached during teardown; header state stays unchanged. */ }
+        .onWillStartDragging((): void => this.onNativeListUserScroll())
+        .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
+          if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
+            source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) this.onNativeListUserScroll();
         })
+        .onScrollStart((): void => this.onNativeListScrollStart())
+        .onDidScroll((): void => this.updateNativeListHeaderScrolled())
+        .onScrollIndex((first: number): void => {
+          this.nativeListFirstIndex = first;
+          this.updateNativeListHeaderScrolled();
+        })
+        .onScrollStop((): void => this.updateNativeListHeaderScrolled())
         .width('100%').height('100%')
         .contentStartOffset(this.geometry.content.startInset)
         .contentEndOffset(this.geometry.content.endInset)
@@ -279,8 +310,10 @@ export struct ReaderStandardPage {
 
   @Builder private scrollContent() {
     ReaderPageScrollHost({ scroller: this.scroller, layout: this.scrollLayout(), editingHost: this.editingHost,
-      initialScrollY: this.initialScrollY,
-      onScrolledChange: (scrolled: boolean): void => { this.headerScrolled = scrolled; },
+      initialScrollY: this.initialScrollY, scrollResetKey: this.scrollResetKey,
+      onScrolledChange: (scrolled: boolean): void => {
+        if (scrolled !== this.headerScrolled) this.headerScrolled = scrolled;
+      },
       content: (): void => { this.pageContent(); } });
   }
 

@@ -244,7 +244,8 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
       const state = fresh && routeSettled && (outcome.route === undefined || observed.route === outcome.route) &&
         (outcome.modalOpen === undefined || observed.modalOpen === outcome.modalOpen) &&
         (outcome.scheme === undefined || observed.scheme === outcome.scheme) &&
-        (outcome.reducedMotion === undefined || observed.environment?.reducedMotion === outcome.reducedMotion);
+        (outcome.reducedMotion === undefined || observed.environment?.reducedMotion === outcome.reducedMotion) &&
+        (outcome.materialPolicy === undefined || observed.environment?.materialPolicy === outcome.materialPolicy);
       if (present && absent && sameText && ordered && state && observed.status === 'measured' && !observed.recoveryPending &&
           (!recoverModal || observed.observedRules?.includes('R6') === true)) {
         const step = { step: description, elapsedMs: Math.round(performance.now() - stepStart), actionSeq: input?.seq ?? null,

@@ -1,4 +1,4 @@
-import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { resolveReaderModalScrimColor, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY, ReaderLayoutOverlayRoot } from '../foundation/ReaderLayoutInvariantSignals';
@@ -16,8 +16,8 @@ import { defaultNavigationPreferences, ReaderModalScrimModifier } from './Reader
 @Component
 export struct ReaderDialogHost {
   @StorageProp('readerAppScheme') @Watch('syncOverlayChrome') private appThemeScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
-    defaultNavigationPreferences();
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('syncOverlayChrome')
+  private appearancePreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('syncOverlayChrome') scheme: string = '';
   @Prop @Watch('syncOverlayChrome') scrimRole: 'modal' | 'warmModal' = 'modal';
   @Prop @Watch('syncOverlayChrome') scrimColor: string = '';
@@ -82,7 +82,8 @@ export struct ReaderDialogHost {
       return;
     }
     const scheme = this.resolvedScheme();
-    const color = this.resolvedScrimColor();
+    const color = resolveReaderModalScrimColor(this.appearancePreferences, scheme, this.resolvedScrimColor(),
+      false, false, true, false);
     const nextLease = acquireAppOverlayChrome(
       this.overlayChromeToken,
       readerUiScrimmedStatusChrome(scheme, color),

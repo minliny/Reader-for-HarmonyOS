@@ -30,7 +30,8 @@ import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface'
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { defaultNavigationPreferences, ReaderModalScrimModifier, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFloatingHudShadow, readerFrostedPanelMaterial, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedPanelMaterial, resolveSheetSpec }
+  from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { subscribeReaderHoldingHand } from '../application/ReadingPlatformBridge';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
 import { READER_CONTROL_HEADER_TOUCH_SIZE, ReaderControlHeaderChrome,
@@ -1447,7 +1448,8 @@ export struct ReaderControlPanel {
       Stack().width('100%').height('100%').borderRadius(TOK_RADIUS_XL)
         .backgroundColor(this.surfaceMaterial('controlPanel').frosted ? Color.Transparent :
           readerAppColor($$.direct ? 'app.surface.sheetBacking' : 'TOK_READ_SURFACE', this.appScheme))
-        .backgroundEffect(this.surfaceMaterial('controlPanel').frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined)
+        .backgroundEffect(this.surfaceMaterial('controlPanel').frosted ? readerFrostedPanelMaterial(this.appScheme) : undefined,
+          READER_EFFECT_SYS_OPTIONS)
         .border({ width: 1, color: readerAppColor('app.border.sheetHighlight', this.appScheme) }).clip(true)
     }.id($$.direct ? 'reader-control-direct-sheet-shell' : 'reader-control-motion-shell')
       .width($$.frame.shell.width).height($$.frame.shell.height).position({ x: 0, y: $$.frame.shell.y })

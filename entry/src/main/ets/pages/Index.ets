@@ -719,7 +719,9 @@ struct Index {
   @Builder
   private secondaryRouteSurface(route: ReaderRoute, embeddedWide: boolean = false, paneSection?: 'general' | 'backup' | 'about') {
     AppSecondaryRouteStack({
-      paint: route, embeddedWide, paneSection, headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
+      paint: route, embeddedWide, paneSection,
+      headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
+      headerMode: this.chromePolicy(route, embeddedWide).headerMode,
       scope: this.secondaryScope(), coordinator: this.routeCoordinator,
       presentations: {
         selection: this.shelfMutations, groups: this.shelfGroupPresentation, shelfManagement: this.shelfManagement, discover: this.discoverPresentation,

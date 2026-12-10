@@ -1,4 +1,5 @@
-import { readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
+import { READER_EFFECT_SYS_OPTIONS, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial, readerFrostedSurfaceElevation,
+  readerSurfaceElevation } from './ReaderSurfaceSpecs';
 import { DIRECTORY_CHROME_VISUAL, mangaDirectoryColor } from '../foundation/ReaderDirectoryChromeVisual';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
@@ -8,7 +9,8 @@ import type { ReaderCustomSurfacePaint } from '../../common/HarmonyCapabilityPol
 import { isReaderFrostedInnerSurfaceActive, READER_NO_SHADOW } from './ReaderSurfaceMaterial';
 import { readerIslandCardPaint, readerReadingPanelPaint } from './ReaderReadingPanelPaint';
 
-export type ReaderPanelFrameId = 'reader' | 'reader-menu' | 'reader-card' | 'reader-full-card' | 'reader-soft-control' | 'floating-action-dock' |
+export type ReaderPanelFrameId = 'reader' | 'reader-menu' | 'reader-card' | 'reader-full-card' | 'reader-soft-control' |
+  'floating-action-dock' | 'floating-action-capsule' |
   'reader-island-card' | 'reader-island-emphasis' |
   'reader-quick-fill' | 'reader-full-fill' | 'manga-toolbar' | 'manga-dock' |
   'manga-directory-sheet' | 'manga-directory-rail' | 'manga-chapter-end';
@@ -82,9 +84,10 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
 
   applyNormalAttribute(instance: CommonAttribute): void {
     switch (this.id) {
-      case 'floating-action-dock': {
+      case 'floating-action-dock':
+      case 'floating-action-capsule': {
         const borderColor = readerAppColor('app.navigation.floatingBorder', this.scheme);
-        const radius = this.raisedShape?.radius ?? TOK_RADIUS_XL;
+        const radius = this.id === 'floating-action-capsule' ? 999 : (this.raisedShape?.radius ?? TOK_RADIUS_XL);
         this.applyMaterialPaint(instance, readerAppColor('app.surface.dock', this.scheme),
           { width: TOK_BORDER_W, color: borderColor });
         instance.borderRadius(radius).clip(true);
@@ -94,7 +97,7 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
         const frosted = this.material?.frosted === true;
         const paint = readerReadingPanelPaint(this.scheme, frosted);
         instance.backgroundColor(paint.surface ?? Color.Transparent)
-          .backgroundEffect(frosted ? readerFrostedPanelMaterial(this.scheme) : undefined)
+          .backgroundEffect(frosted ? readerFrostedPanelMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
           .borderRadius(TOK_RADIUS_XL);
         instance.outline({ width: paint.outlineWidth, color: paint.outline, radius: TOK_RADIUS_XL });
         return;
@@ -158,7 +161,7 @@ export class ReaderPanelFrame implements AttributeModifier<CommonAttribute> {
   private applyMaterialPaint(instance: CommonAttribute, background: ResourceColor, border: BorderOptions | undefined): void {
     if (this.material?.frosted) {
       instance.backgroundColor(Color.Transparent)
-        .backgroundEffect(readerFrostedPanelMaterial(this.scheme))
+        .backgroundEffect(readerFrostedPanelMaterial(this.scheme), READER_EFFECT_SYS_OPTIONS)
         .border(border).shadow(READER_NO_SHADOW).outline(undefined);
     } else {
       instance.backgroundEffect(undefined)

@@ -10,7 +10,7 @@ import {
   readerFrostedBarMaterial,
   readerFrostedSurfaceElevation,
   readerHeaderVeilBorder,
-  readerSurfaceElevation,
+  readerSurfaceElevation, READER_EFFECT_SYS_OPTIONS,
 } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
@@ -225,7 +225,7 @@ export struct PageBackBar {
       .backgroundColor(this.panelBackground())
       .backgroundEffect(this.nativeChrome() ? undefined :
         (this.surfaceMaterial()?.frosted === true ?
-          readerFrostedBarMaterial(this.appThemeScheme) : undefined))
+          readerFrostedBarMaterial(this.appThemeScheme) : undefined), READER_EFFECT_SYS_OPTIONS)
       .border(this.nativeChrome() ? { width: 0, color: Color.Transparent } :
         { width: !this.framed() ? 0 :
           this.variant === 'mangaDirectory' ? visual.borderWidth : 1,
