@@ -3,8 +3,9 @@ import { test } from 'node:test';
 import type { JsonObject } from '@reader/core-harmony';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import type { ReaderRuntimeOwner } from '../../entry/src/main/ets/app/ReaderRuntimeOwner.ts';
-import type { BookGroup, BookshelfManagementData, BookshelfManagementPort } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
-import type { BookshelfManagementMethod, BookshelfManagementMutationState } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementIntentStore.ts';
+import type {
+  BookGroup, BookshelfManagementData, BookshelfManagementMethod, BookshelfManagementMutationState, BookshelfManagementPort,
+} from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementGateway.ts';
 import type { BookshelfManagementSnapshot } from '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts';
 import type { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 import { STRICT_PERFORMANCE_KIT_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
@@ -14,7 +15,6 @@ const hooks = registerStrictHarmonyHooks({
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
     '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner {}',
     '../../../app/ReaderCoreGateway': 'export class ReaderCoreGateway {}',
-    '../../../app/BookRequestScheduler': 'export class BookRequestNotDispatchedError extends Error {}',
     '../../../app/BundledBookSourceSupply':
       'export function sha256Hex() { throw new Error("Queue test uses its injected port"); }',
   },
@@ -33,6 +33,7 @@ class ManagementPort implements BookshelfManagementPort {
   recover?: () => Promise<BookshelfManagementMutationState>;
   holdWrite?: () => Promise<void>;
 
+  writesBlocked(): boolean { return false; }
   mutationSnapshot(): BookshelfManagementMutationState { return NONE; }
   async recoverWrites(): Promise<BookshelfManagementMutationState> { return await this.recover?.() ?? NONE; }
   async load(): Promise<BookshelfManagementData> {

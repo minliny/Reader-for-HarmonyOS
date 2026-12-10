@@ -282,7 +282,10 @@ export function createStrictHarmonyFsStub(options: StrictHarmonyFsStubOptions = 
         err.code = 13900002;
         throw err;
       }
-      try { return await fs.readFile(target, 'utf8'); } catch (err) { throw mapHarmonyFsError(err); }
+      try {
+        await getFsHooks()?.beforeReadText?.(target);
+        return await fs.readFile(target, 'utf8');
+      } catch (err) { throw mapHarmonyFsError(err); }
     },
     async open(target, flags = 0) {
       const localPath = resolveUriToLocalPath(target);

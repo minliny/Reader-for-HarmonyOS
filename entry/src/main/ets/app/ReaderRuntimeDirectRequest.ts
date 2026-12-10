@@ -1,5 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import type { JsonObject, ReaderCoreResultEvent, ReaderCoreRuntime } from '@reader/core-harmony';
+import { isReaderCoreTransactionPendingError, ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent, type ReaderCoreRuntime } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
 import { coreAdmissionFailureSummary, httpResponseFailureSummary } from '../common/ErrorMessage';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
@@ -25,7 +25,8 @@ export interface ReaderDirectRequestPorts {
   readonly advancePreparationIntentEpoch: () => void;
   readonly wakeReadingPreparations: () => void;
   readonly notifySourceManagementChanged: () => void;
-  readonly reconcileLibraryActivationFence?: (quarantineUnscopedOnRestore?: boolean) => Promise<void>;
+  readonly withLibraryReplacement: (work: (confirm: () => Promise<void>, current: () => boolean) => Promise<ReaderCoreResultEvent>,
+    originalLibraryIsSafe: () => boolean) => Promise<ReaderCoreResultEvent>;
 }
 
 /**
@@ -41,7 +42,9 @@ export class ReaderRuntimeDirectExecutor {
   }
 
   async execute(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
-    const preparationEffect = readerRuleMutationEffects(method, params).method;
+    const effect = readerRuleMutationEffects(method, params);
+    const preparationEffect = effect.method;
+    const replacesLibrary = preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore';
     const preparations = this.ports.readingEntryPreparations();
     let invalidatesPreparation = false;
     let dispatched = false;
@@ -55,39 +58,54 @@ export class ReaderRuntimeDirectExecutor {
         method === 'reading.entry.prepare') {
         await this.ports.waitForDownloadStorageIdle();
       }
-      // Non-scheduled writes can wait on startup/preparation fences. Recheck
-      // their captured authority at the last synchronous dispatch boundary
-      // BEFORE mutating epochs, preparation fences, or live display sessions.
-      if (!this.ports.isReady() ||
-        options.canContinue?.() === false || options.canDispatch?.() === false) {
-        throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
-      }
+      const canDispatch = (): boolean => this.ports.isReady() &&
+        options.canContinue?.() !== false && options.canDispatch?.() !== false;
+      if (!canDispatch()) throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
       if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||
         preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' ||
         preparationEffect === 'manga.sourceSwitch.commit.v2' || preparationEffect === 'source.switch.begin' ||
-        preparationEffect === 'source.switch.commit' || preparationEffect === 'source.switch.abort' ||
-        preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore' ||
-        preparationEffect === 'runtime.storage.backup.restore' || preparationEffect === 'library.package.restore.apply') {
+        preparationEffect === 'source.switch.commit' || preparationEffect === 'source.switch.abort' || replacesLibrary) {
         this.ports.advancePreparationIntentEpoch();
       }
       invalidatesPreparation = preparations.beginRequest(method, params);
-      // Content mutation revokes aliases before physical cache maintenance or
-      // restore can wait for live display files. Ordinary progress stays valid.
       this.ports.images.retireInvalidDisplaySessions();
-      if (preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore' ||
-        preparationEffect === 'runtime.storage.backup.restore' || preparationEffect === 'library.package.restore.apply') {
-        // Content validity was invalidated synchronously upon dispatch admission.
-        // Finish the old display and eviction owners before Core replaces
-        // their tokens, then reconcile Host's pending physical removals.
-        await this.ports.closeMangaPreparation();
-        await this.ports.images.waitForIdle();
-        dispatched = true;
-        options.onDispatch?.();
-        const result = await this.ports.images.storage.withMangaStorageRestore(() => runtime.request(method, params, {
-          ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs,
-        }));
-        await this.ports.reconcileLibraryActivationFence?.(true);
-        return result;
+      if (replacesLibrary) {
+        let rejectedBeforeExecution = false;
+        return await this.ports.withLibraryReplacement(async (confirm: () => Promise<void>, current: () => boolean): Promise<ReaderCoreResultEvent> => {
+          let reconciliationFailure: Error | undefined;
+          await this.ports.closeMangaPreparation();
+          await this.ports.images.waitForIdle();
+          return this.ports.images.storage.withMangaStorageRestore(async (): Promise<ReaderCoreResultEvent> => {
+            if (!current() || this.ports.currentRuntime() !== runtime || !canDispatch())
+              throw new BookRequestNotDispatchedError('Reader library replacement was not dispatched');
+            options.onDispatch?.();
+            dispatched = true;
+            let result: ReaderCoreResultEvent;
+            try {
+              result = await runtime.request(method, params, { ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs });
+            } catch (error) {
+              if (error instanceof ReaderCoreRequestError && error.event.error.details?.['committed'] === true) {
+                try { await confirm(); }
+                catch (reconciliationError) { this.logRequestFailure(reconciliationError, method); }
+              } else {
+                const code = (error as { code?: string } | undefined)?.code;
+                const nativeRefused = error instanceof Error && (code === 'BUSY' || code === 'RESOURCE_EXHAUSTED') &&
+                  /^Reader-Core command was not admitted(?:: |$)/.test(error.message);
+                rejectedBeforeExecution = error instanceof BookRequestNotDispatchedError || isReaderCoreTransactionPendingError(error) ||
+                  nativeRefused ||
+                  (error instanceof ReaderCoreRequestError && (error.event.error.code === 'BUSY' ||
+                    // Legacy storage can reject after a tentative replacement and rotate its writer on compensation.
+                    (error.event.error.code === 'INVALID_PARAMS' && (method === 'runtime.storage.backup.restore' ||
+                      method === 'library.package.restore.apply' || error.message === `invalid params for ${method}` ||
+                      (method === 'runtime.storage.apply' && error.message === 'runtime.storage.apply payload checksum does not match manifest')))));
+              }
+              throw error as Error;
+            }
+            try { await confirm(); }
+            catch (error) { reconciliationFailure = error as Error; throw reconciliationFailure; }
+            return result;
+          }).catch((error: Error): never => { throw reconciliationFailure ?? error; });
+        }, (): boolean => !dispatched || rejectedBeforeExecution);
       }
       dispatched = true;
       options.onDispatch?.();
@@ -104,11 +122,9 @@ export class ReaderRuntimeDirectExecutor {
       throw error;
     } finally {
       if (invalidatesPreparation) preparations.finishRequest(method, params);
-      const effect = readerRuleMutationEffects(method, params);
-      const effectMethod = effect.method;
-      if (dispatched && (effectMethod === 'reading.progress.update' || effectMethod === 'bookshelf.add' || effectMethod === 'source.update' ||
-        effectMethod === 'source.supply' || effectMethod === 'replace.persist' || effectMethod === 'replace.undo' ||
-        effectMethod === 'reader.chinese-conversion.put')) {
+      if (dispatched && (preparationEffect === 'reading.progress.update' || preparationEffect === 'bookshelf.add' ||
+        preparationEffect === 'source.update' || preparationEffect === 'source.supply' || preparationEffect === 'replace.persist' ||
+        preparationEffect === 'replace.undo' || preparationEffect === 'reader.chinese-conversion.put')) {
         this.ports.wakeReadingPreparations();
       }
       if (dispatched && isSourceManagementMutation(effect.method, effect.params)) {

@@ -1,4 +1,5 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import util from '@ohos.util';
 import { ReaderCoreRequestError, isReaderCoreTransactionPendingError } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError } from '../../../app/BookRequestScheduler';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationFence';
@@ -15,11 +16,14 @@ import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../commo
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
-import { buildSourceSwitchCommitParams, retainSourceSwitchSearchTiming, sourceSwitchCandidateKey, sourceSwitchIsAlternative, SourceSwitchGateway,
-  type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchCommitOutcome, type SourceSwitchSweepProgress,
-  type SourceSwitchProbeQuery } from './SourceSwitchGateway';
-import type { SourceSwitchTransactionProjection } from './SourceSwitchGateway';
-import { SourceSwitchIntentStore, SourceSwitchIntentRecoveryError, type SourceSwitchIntent } from './SourceSwitchIntentStore';
+import { buildSourceSwitchCommitParams, listPendingSwitches, retainSourceSwitchSearchTiming, rollbackSwitch,
+  sourceSwitchCandidateKey, sourceSwitchIsAlternative, SourceSwitchGateway,
+  type PendingSourceSwitch, type SourceSwitchCandidate, type SourceSwitchCommitOutcome, type SourceSwitchCommitParams, type SourceSwitchSweepProgress,
+  type SourceSwitchProbeQuery, type SourceSwitchTransactionProjection } from './SourceSwitchGateway';
+
+interface SourceSwitchCommand extends SourceSwitchCommitParams { operationId: string; sequence: number; }
+
+class SourceSwitchReconciliationError extends Error {}
 
 export interface SourceSwitchAnchor { chapterIndex: number; chapterTitle: string; }
 export interface SourceSwitchPendingTransaction extends PendingSourceSwitch { targetChapterIndex: number; }
@@ -38,10 +42,8 @@ export interface SourceSwitchWriteFact {
   confirmation: 'undispatched' | 'confirmed' | 'unknown';
   message?: string;
   transactionId?: string;
-  /** A matching pending journal is actionable, but is not a lost-ACK receipt. */
-  observedPending: PendingSourceSwitch[];
-  intentPending?: boolean;
   readbackFailed?: boolean;
+  restoredBook?: RemoteReadingIdentity;
 }
 export interface SourceSwitchSnapshot {
   scopeId: number;
@@ -72,15 +74,15 @@ export interface SourceSwitchLease {
  * UI retirement stops delivery/acquisition. Accepted durable writes retain
  * their ACK/unknown fact; a matching shelf or pending list is never an ACK. */
 export class SourceSwitchHost {
-  private static readonly hosts: WeakMap<ReaderRuntimeOwner, SourceSwitchHost> = new WeakMap();
-  private static readonly activeHosts: Set<SourceSwitchHost> = new Set();
+  private static activeHost?: SourceSwitchHost;
   private readonly runtime: ReaderRuntimeOwner;
   private readonly gateway: SourceSwitchGateway;
   private readonly shelf: ReaderCoreGateway;
-  private readonly intents: SourceSwitchIntentStore;
-  private fixedIntent: SourceSwitchIntent | undefined;
-  private confirmedIntent: SourceSwitchIntent | undefined;
-  private recoveredTransaction: SourceSwitchTransactionProjection | undefined;
+  private readonly position: ReadingPositionGateway;
+  // A command is fixed only for this process and this library activation.
+  private commitCommand: SourceSwitchCommand | undefined;
+  private libraryActivation?: () => boolean;
+  private detachedRollback?: { identity: RemoteReadingIdentity; write: SourceSwitchWriteFact };
   private targetSession: RemoteReadingSession | undefined;
   private context: SourceSwitchContext | undefined;
   private lease: SourceSwitchLease | undefined;
@@ -90,7 +92,6 @@ export class SourceSwitchHost {
   private failedIdentity: RemoteReadingIdentity | undefined;
   private reconciliationGeneration: number = 0;
   private scopeGeneration: number = 0;
-  private lastFailure: unknown;
   private mangaIntents: MangaSwitchOperations | undefined;
   private previewPreparation: { generation: number; scopeId: number } | undefined;
   private pickQualification: { generation: number; scopeId: number } | undefined;
@@ -101,7 +102,7 @@ export class SourceSwitchHost {
     this.runtime = runtime;
     this.gateway = new SourceSwitchGateway(runtime);
     this.shelf = new ReaderCoreGateway(runtime);
-    this.intents = new SourceSwitchIntentStore(runtime, this.gateway);
+    this.position = new ReadingPositionGateway(runtime);
   }
 
   /** Typed manga preparation shares the feature's captured Runtime/gateway.
@@ -173,27 +174,24 @@ export class SourceSwitchHost {
   /** One finite feature owner survives Index remounts for this exact Runtime.
    * A retired Runtime cannot evict a successor or borrow its pending work. */
   static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): SourceSwitchHost {
-    if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new SourceSwitchIntentRecoveryError('pending', '换源服务已退役，请使用当前服务核对');
-    let host = SourceSwitchHost.hosts.get(runtime);
-    if (host === undefined) {
-      for (const previous of Array.from(SourceSwitchHost.activeHosts)) {
-        previous.retire();
-        SourceSwitchHost.activeHosts.delete(previous);
-      }
-      host = new SourceSwitchHost(runtime);
-      SourceSwitchHost.hosts.set(runtime, host);
-      SourceSwitchHost.activeHosts.add(host);
-    }
-    return host;
+    if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new Error('换源服务已退役，请使用当前服务核对');
+    const host = SourceSwitchHost.activeHost;
+    if (host?.owns(runtime) === true) return host;
+    host?.resetWarmRecoveryState();
+    SourceSwitchHost.activeHost = new SourceSwitchHost(runtime);
+    return SourceSwitchHost.activeHost;
   }
 
-  current(): SourceSwitchSnapshot { return this.snapshot; }
+  current(): SourceSwitchSnapshot {
+    if (this.libraryActivation?.() === false && !this.runtime.isLibraryReplacementInProgress()) this.resetWarmRecoveryState();
+    return this.snapshot;
+  }
   owns(runtime: ReaderRuntimeOwner): boolean { return this.runtime === runtime; }
 
   /** Rebind only the existing pending or failed acquisition journey after
    * Index's navigation seam. This does not open UI, execute IO, or mount trees. */
   bindReader(context: SourceSwitchContext, lease: SourceSwitchLease): boolean {
-    const pending = this.snapshot.pending;
+    const pending = this.current().pending;
     const ownsPending = pending !== undefined &&
       ((pending.targetSourceId === context.query.sourceId && pending.targetBookId === context.query.bookId) ||
         (pending.fromSourceId === context.query.sourceId && pending.fromBookId === context.query.bookId));
@@ -208,23 +206,33 @@ export class SourceSwitchHost {
   }
 
   open(context: SourceSwitchContext, lease: SourceSwitchLease, forceDiscovery: boolean = false): boolean {
+    if (this.captureLibrary() === undefined) return false;
     const sameBook = this.context !== undefined && this.sameIdentity(context.query, this.context.query);
-    const unknown = sameBook && (this.snapshot.write?.confirmation === 'unknown' || this.snapshot.write?.intentPending === true);
     if (context.query.sourceId === 'local' || this.snapshot.visible || this.snapshot.state.kind === 'switching' ||
       this.snapshot.rollbackInFlight) return false;
     this.retire();
     if (!sameBook) {
-      this.fixedIntent = undefined; this.confirmedIntent = undefined; this.recoveredTransaction = undefined;
-      this.targetSession = undefined; this.failedIdentity = undefined; this.failedCandidate = undefined;
-      this.patch({ write: undefined });
+      this.failedIdentity = undefined; this.failedCandidate = undefined;
+      const write = this.snapshot.write;
+      if (this.context !== undefined && write?.action === 'rollback' && (write.confirmation === 'unknown' || write.readbackFailed)) {
+        this.detachedRollback = { identity: this.identity(), write };
+      }
+      const pending = this.detachedRollback;
+      const matches = pending !== undefined && this.sameIdentity(context.query, pending.identity);
+      this.patch({ write: matches ? pending?.write : undefined });
+      if (matches) this.detachedRollback = undefined;
+      if (!this.ownsCommand(context.query, this.commitCommand)) this.targetSession = undefined;
     }
+    const write = this.snapshot.write;
+    const reconciling = this.ownsCommand(context.query, this.commitCommand) ||
+      write?.confirmation === 'unknown' || write?.readbackFailed === true;
     this.context = context;
     this.lease = lease;
     if (!this.currentLease()) { this.retire(); return false; }
     this.patch({ scopeId: ++this.scopeGeneration, visible: true,
-      state: unknown ? this.snapshot.state : { kind: 'discovering' }, failureMessage: '' });
+      state: reconciling ? this.snapshot.state : { kind: 'discovering' }, failureMessage: '' });
     this.publish();
-    void this.openJourney(unknown, forceDiscovery);
+    void this.openJourney(forceDiscovery);
     return true;
   }
 
@@ -233,13 +241,14 @@ export class SourceSwitchHost {
     if (this.snapshot.state.kind === 'failure' && this.failedCandidate !== undefined) {
       this.retryFailed(scopeId); return;
     }
-    if (this.snapshot.write?.action === 'rollback' && this.snapshot.write.confirmation === 'unknown') {
+    const write = this.snapshot.write;
+    if (write?.action === 'rollback' && (write.confirmation === 'unknown' || write.readbackFailed)) {
       void this.reconcileRollback(true); return;
     }
-    if (this.snapshot.write?.confirmation === 'unknown' || this.snapshot.write?.intentPending || this.snapshot.write?.readbackFailed) {
-      void this.recoverIntent(true, { pickerForceDiscovery: false }); return;
+    if (this.ownsCommand(this.identity(), this.commitCommand) || write?.readbackFailed) {
+      void this.reconcileCommit(true); return;
     }
-    if (this.snapshot.state.kind === 'discoveryError' || this.snapshot.state.kind === 'empty') void this.discover(true);
+    if (this.snapshot.state.kind === 'discoveryError' || this.snapshot.state.kind === 'empty') void this.openJourney(true);
   }
 
   stop(scopeId: number): void {
@@ -269,9 +278,8 @@ export class SourceSwitchHost {
   }
 
   close(scopeId: number): boolean {
-    const qualifying = this.canCancelPreparation(scopeId);
     const busy = this.snapshot.rollbackInFlight || this.snapshot.write?.confirmation === 'unknown' ||
-      this.snapshot.write?.intentPending === true || (this.snapshot.state.kind === 'switching' && !qualifying);
+      (this.snapshot.state.kind === 'switching' && !this.canCancelPreparation(scopeId));
     if (!this.snapshot.visible || !this.currentScope(scopeId) || busy ||
       (this.snapshot.state.kind === 'failure' && this.snapshot.state.transactionId !== undefined)) return false;
     this.generation += 1;
@@ -304,10 +312,12 @@ export class SourceSwitchHost {
   }
 
   blocksExit(identity: RemoteReadingIdentity): boolean {
-    return this.busyOrUnknown() || this.currentTransactionId(identity) !== undefined;
+    return this.currentLibrary(this.libraryActivation) &&
+      (this.busyOrUnknown() || this.ownsCommand(identity, this.commitCommand) || this.currentTransactionId(identity) !== undefined);
   }
 
   currentTransactionId(identity: RemoteReadingIdentity): string | undefined {
+    if (!this.currentLibrary(this.libraryActivation)) return undefined;
     const pending = this.snapshot.pending;
     return pending?.targetSourceId === identity.sourceId && pending.targetBookId === identity.bookId
       ? pending.transactionId : undefined;
@@ -364,7 +374,7 @@ export class SourceSwitchHost {
       const query = await this.gateway.resolveProbeQueryIdentity(context.query, admitted, candidate);
       if (!admitted()) return;
       if (!this.gateway.admitsCandidate(candidate, query)) throw new Error('书籍身份已变更，请重新查找书源');
-      context = cloneContext(context, query); this.context = context;
+      context = { ...context, query }; this.context = context;
     } catch (error) {
       if (admitted()) {
         this.patch({ state: { kind: 'discoveryError', message: this.publicFailure(error) } });
@@ -400,7 +410,11 @@ export class SourceSwitchHost {
     }
     const evidence = new ReaderWriteEvidence();
     try {
-      const restored = await this.prepareNextChoice(generation);
+      // Another book can open its picker, but an unresolved command cannot
+      // be replaced until Core proves that exact sequence was accepted.
+      await this.settleOtherCommand(admitted);
+      if (!admitted()) return;
+      const restored = await this.runtime.trackLibraryOperation(this.prepareNextChoice(generation));
       if (!admitted()) return;
       if (restored?.sourceId === candidate.sourceId && restored.bookId === candidate.bookUrl) {
         this.hide();
@@ -412,126 +426,72 @@ export class SourceSwitchHost {
       this.gateway.assertAcquiredBook(candidate, toc.readingSession, context.query);
       this.targetSession = toc.readingSession;
       const identity = this.identity();
-      const progressLane = new ReadingPositionGateway(this.runtime);
       let outcome: SourceSwitchCommitOutcome | undefined;
-      await progressLane.runSerial(async (): Promise<void> => {
-        if (!admitted()) throw new Error('source switch aborted');
-        const anchor = await this.loadAnchor(generation, restored);
-        if (!admitted()) throw new Error('source switch aborted');
-        const existing = await this.intents.load();
-        if (!admitted()) throw new Error('source switch aborted');
-        if (existing !== undefined && !this.sameIdentity(identity, existing.params.from) && !this.sameIdentity(identity, existing.params.target)) {
-          await this.intents.settleTerminalInBackground(admitted);
-          if (!admitted()) throw new Error('source switch aborted');
-        }
-        const accepted = await this.intents.accept(buildSourceSwitchCommitParams(identity, candidate, toc,
-          anchor.chapterTitle, anchor.chapterIndex, Math.floor(Date.now() / 1000)), admitted);
-        if (!admitted()) { await this.intents.abortUndispatched(accepted); throw new Error('source switch aborted'); }
-        this.fixedIntent = accepted;
-        outcome = await this.gateway.commitSwitch(accepted.params, admitted, evidence);
-      });
-      if (!admitted()) return;
-      if (outcome === undefined) throw new Error('source switch did not produce an outcome');
-      // Settle the accepted command independently of its retired UI lease.
-      this.recordWrite(generation, 'commit', evidence, outcome.status === 'failed' ? this.publicFailure(outcome.error) : undefined,
-        outcome.transactionId);
-      if (outcome.status === 'success') {
-        this.patch({ pending: { fromSourceId: identity.sourceId, fromBookId: identity.bookId,
-          targetSourceId: outcome.book.sourceId, targetBookId: outcome.book.bookId,
-          targetChapterIndex: outcome.matchedChapter.order, transactionId: outcome.transactionId } });
-        // ACK establishes Core acceptance. Query provides the actual retained
-        // lineage/phase needed to persist and retire this Host intent safely.
-        await this.recoverIntent(false, { deliverResult: false });
-        if (this.fixedIntent !== undefined) return;
+      await this.position.runSerial(async (): Promise<void> => {
         if (!admitted()) return;
-        this.hide(); this.deliver({ kind: 'targetReady', book: outcome.book, session: toc.readingSession,
-          chapterIndex: outcome.matchedChapter.order });
-      } else if (evidence.confirmation() === 'unknown') {
-        await this.recoverIntent(false);
+        const anchor = await this.loadAnchor(generation, restored);
+        if (!admitted()) return;
+        const nonce = util.generateRandomUUID();
+        const head = await this.gateway.queryTransaction(nonce, undefined, admitted);
+        if (!admitted()) return;
+        const sequence = (head.head?.sequence ?? 0) + 1;
+        if (head.transaction !== undefined || !Number.isSafeInteger(sequence) || sequence <= 0) {
+          throw new SourceSwitchReconciliationError('无法分配换源流水，请稍后重新打开书籍');
+        }
+        const params = buildSourceSwitchCommitParams(identity, candidate, toc, anchor.chapterTitle,
+          anchor.chapterIndex, Math.floor(Date.now() / 1000));
+        const command: SourceSwitchCommand = { ...params, operationId: `${nonce}/${sequence}`, sequence };
+        this.commitCommand = command;
+        outcome = await this.dispatchCommit(command, admitted, generation, evidence);
+      });
+      if (outcome === undefined || !admitted()) return;
+      if (outcome.status === 'success' || evidence.confirmation() === 'unknown') {
+        await this.reconcileCommit(false);
       } else {
-        if (this.fixedIntent !== undefined && evidence.confirmation() === 'undispatched') {
-          try {
-            await this.intents.abortUndispatched(this.fixedIntent);
-            this.fixedIntent = undefined;
-          } catch (cleanupError) {
-            if (cleanupError instanceof SourceSwitchIntentRecoveryError) {
-              this.patch({ write: { generation, action: 'commit', confirmation: 'undispatched',
-                observedPending: [], intentPending: true, message: cleanupError.message } });
-              if (admitted()) {
-                this.patch({ state: { kind: 'failure', message: cleanupError.message, confirmation: 'undispatched', reconcile: true } });
-                this.publish();
-              }
-              return;
-            }
-          }
-        }
-        if (admitted()) {
-          this.patch({ write: patchedWrite(this.snapshot.write!, { intentPending: this.fixedIntent !== undefined }),
-            state: { kind: 'failure', message: this.publicFailure(outcome.error), confirmation: evidence.confirmation(), reconcile: this.fixedIntent !== undefined,
-            transactionId: outcome.transactionId } }); this.publish();
-        }
+        this.patch({ state: { kind: 'discoveryError', message: this.publicFailure(outcome.error) } });
+        this.publish();
       }
     } catch (error) {
-      if (admitted() && evidence.confirmation() === 'undispatched' && this.fixedIntent !== undefined) {
-        try {
-          await this.intents.abortUndispatched(this.fixedIntent);
-          this.fixedIntent = undefined;
-        } catch (cleanupError) {
-          if (cleanupError instanceof SourceSwitchIntentRecoveryError) {
-            this.patch({ write: { generation, action: 'commit', confirmation: 'undispatched',
-              observedPending: [], intentPending: true, message: cleanupError.message } });
-            if (admitted()) {
-              this.patch({ state: { kind: 'failure', message: cleanupError.message,
-                confirmation: 'undispatched', reconcile: true } });
-              this.publish();
-            }
-            return;
-          }
-        }
-      }
       if (!admitted()) return;
-      if (evidence.confirmation() !== 'undispatched') {
-        this.recordWrite(generation, 'commit', evidence, this.publicFailure(error));
-        await this.recoverIntent(false);
-      } else if (error instanceof SourceSwitchIntentRecoveryError) {
-        this.patch({ write: { generation, action: 'commit', confirmation: 'undispatched',
-          observedPending: [], intentPending: true, message: error.message } });
-        if (admitted()) {
-          this.patch({ state: { kind: 'failure', message: error.message,
-            confirmation: 'undispatched', reconcile: true } });
-          this.publish();
-        }
-      } else if (this.snapshot.write?.generation === generation && this.snapshot.write.confirmation === 'unknown') {
-        if (admitted()) { this.patch({ state: { kind: 'failure', message: this.publicFailure(error),
-          confirmation: 'unknown', reconcile: true, transactionId: this.snapshot.write.transactionId } }); this.publish(); }
-        if (this.snapshot.write.action === 'rollback') await this.reconcileRollback(false);
-        else await this.reconcileUnknown(generation);
-      } else if (admitted()) this.acquisitionFailed(candidate, this.publicFailure(error));
+      const write = this.snapshot.write;
+      if (error instanceof SourceSwitchReconciliationError) {
+        this.patch({ state: { kind: 'discoveryError', message: error.message } });
+        this.publish();
+      } else if (write?.generation === generation && write.action === 'rollback' && write.transactionId !== undefined) {
+        this.writeFailure(this.publicFailure(error), write);
+        if (write.confirmation === 'unknown') await this.reconcileRollback(false);
+      } else {
+        this.acquisitionFailed(candidate, this.publicFailure(error));
+      }
     } finally { this.settleRetired(generation, scopeId); }
   }
 
-  /** Read-only recovery. Neither zero matches nor a matching identity proves
-   * the terminal result of a command whose opaque transaction ACK was lost. */
-  async reconcileUnknown(generation: number = this.snapshot.write?.generation ?? -1,
-    candidate?: SourceSwitchCandidate): Promise<void> {
-    const write = this.snapshot.write;
-    if (write?.generation !== generation || write.confirmation !== 'unknown' || !this.currentLease()) return;
-    const current = (): boolean => this.currentLease() && this.snapshot.write === write;
-    let observed: PendingSourceSwitch[] = [], message = write.message ?? '换源结果尚未确认，请核对待处理记录';
-    try {
-      const records = await this.gateway.listPendingSwitches(current);
-      if (!current()) return;
-      const identity = this.identity();
-      observed = records.filter((record): boolean => write.transactionId !== undefined
-        ? record.transactionId === write.transactionId
-        : record.fromSourceId === identity.sourceId && record.fromBookId === identity.bookId &&
-          (candidate === undefined || (record.targetSourceId === candidate.sourceId && record.targetBookId === candidate.bookUrl)));
-    } catch (error) { if (!current()) return; message = this.publicFailure(error); }
+  private dispatchCommit(command: SourceSwitchCommand, current: () => boolean, generation: number,
+    evidence: ReaderWriteEvidence, retry: boolean = false): Promise<SourceSwitchCommitOutcome> {
+    const activation = this.libraryActivation;
+    const task: Promise<SourceSwitchCommitOutcome> = Promise.resolve().then(async (): Promise<SourceSwitchCommitOutcome> => {
+      try {
+        const outcome = await this.gateway.commitSwitch(command, current, evidence, (): void => { this.runtime.trackLibraryOperation(task); });
+        if (this.currentLibrary(activation) && (!retry || evidence.confirmation() === 'confirmed')) {
+          this.recordWrite(generation, 'commit', evidence, outcome.status === 'failed' ? this.publicFailure(outcome.error) : undefined, command.operationId);
+        }
+        return outcome;
+      } finally {
+        if (!retry && evidence.confirmation() === 'undispatched' && this.commitCommand === command) this.commitCommand = undefined;
+      }
+    });
+    return task;
+  }
+
+  private async settleOtherCommand(current: () => boolean): Promise<void> {
+    const command = this.commitCommand;
+    if (command === undefined) return;
+    const result = await this.gateway.queryTransaction(command.operationId, command, current);
     if (!current()) return;
-    this.patch({ write: patchedWrite(write, { observedPending: observed, message }),
-      state: { kind: 'failure', message: `换源结果尚未确认：${message}`, confirmation: 'unknown', reconcile: true,
-        transactionId: write.transactionId ?? (observed.length === 1 ? observed[0].transactionId : undefined) } });
-    this.publish();
+    if (result.transaction === undefined) {
+      throw new SourceSwitchReconciliationError('另一笔换源尚未确认，请回到原书核对后重试');
+    }
+    if (this.commitCommand === command) this.commitCommand = undefined;
   }
 
   /** Existing exact journal, selected by an explicit user recovery action. */
@@ -547,17 +507,12 @@ export class SourceSwitchHost {
     await this.rollbackTransaction(transactionId, identity);
   }
 
-  async rollbackPending(): Promise<void> {
-    const pending = this.snapshot.pending;
-    if (pending === undefined || !this.currentLease() || this.snapshot.rollbackInFlight) return;
-    await this.rollbackTransaction(pending.transactionId);
-  }
-
   async inspectPending(isCurrent: () => boolean): Promise<PendingSourceSwitch[] | undefined> {
+    const library = this.captureLibrary();
+    if (library === undefined) return undefined;
     const generation = ++this.reconciliationGeneration;
-    const current = (): boolean => generation === this.reconciliationGeneration &&
-      ReaderRuntimeOwner.isCurrent(this.runtime) && isCurrent();
-    const records = await this.gateway.listPendingSwitches(current);
+    const current = (): boolean => generation === this.reconciliationGeneration && this.currentLibrary(library) && isCurrent();
+    const records = await listPendingSwitches(this.runtime, current);
     return current() ? records : undefined;
   }
 
@@ -570,77 +525,71 @@ export class SourceSwitchHost {
   }
 
   async resolveTransaction(identity: RemoteReadingIdentity, isCurrent: () => boolean): Promise<string | undefined> {
-    if (identity.sourceId === 'local' || !isCurrent() || !ReaderRuntimeOwner.isCurrent(this.runtime)) return undefined;
+    if (identity.sourceId === 'local' || !isCurrent()) return undefined;
+    const library = this.captureLibrary();
+    if (library === undefined) return undefined;
     const active = this.currentTransactionId(identity);
     if (active !== undefined) return active;
-    const current = (): boolean => ReaderRuntimeOwner.isCurrent(this.runtime) && isCurrent();
-    const records = await this.gateway.listPendingSwitches(current);
+    const current = (): boolean => this.currentLibrary(library) && isCurrent();
+    const records = await listPendingSwitches(this.runtime, current);
     if (!current()) return undefined;
-    const matches = records.filter((record): boolean => record.targetSourceId === identity.sourceId && record.targetBookId === identity.bookId);
-    if (matches.length > 1) throw new Error('当前书籍存在多个未完成的换源记录，请重试');
-    if (matches.length === 0) return undefined;
-    this.patch({ pending: pendingWithChapter(matches[0], -1) });
+    const pending = this.pendingFor(records, identity);
+    if (pending === undefined) return undefined;
+    this.patch({ pending });
     this.publish();
-    return matches[0].transactionId;
+    return pending.transactionId;
   }
 
   /** Called only by the existing Core-confirmed first canonical anchor commit. */
   targetCommitted(identity: RemoteReadingIdentity, transactionId: string): SourceSwitchPendingTransaction | undefined {
     const pending = this.snapshot.pending;
-    if (pending === undefined || pending.transactionId !== transactionId || this.currentTransactionId(identity) === undefined ||
-      !ReaderRuntimeOwner.isCurrent(this.runtime)) return undefined;
+    if (pending === undefined || pending.transactionId !== transactionId || this.currentTransactionId(identity) === undefined) return undefined;
     this.patch({ pending: undefined, rollbackInFlight: false });
     this.publish();
-    // The real canonical producer already acknowledged this exact ID. Keep
-    // the full durable intent until a pure query verifies its terminal phase;
-    // old UI retirement does not cancel accepted local cleanup IO.
-    void this.finishReaderIntent(transactionId);
     return pending;
   }
 
-  private async rollbackTransaction(transactionId: string, readerTarget?: RemoteReadingIdentity): Promise<void> {
+  private rollbackTransaction(transactionId: string, readerTarget?: RemoteReadingIdentity): Promise<void> {
+    return this.runtime.trackLibraryOperation(this.executeRollback(transactionId, readerTarget));
+  }
+
+  private async executeRollback(transactionId: string, readerTarget?: RemoteReadingIdentity): Promise<void> {
     if (this.snapshot.rollbackInFlight) return;
-    const scope = this.snapshot.scopeId;
+    const scope = this.snapshot.scopeId, activation = this.libraryActivation, previous = this.snapshot.write;
     const generation = ++this.generation, evidence = new ReaderWriteEvidence();
     const admitted = (): boolean => this.admitted(generation);
     const stillPending = (): boolean => readerTarget === undefined || this.currentTransactionId(readerTarget) === transactionId;
     this.stopDiscovery();
-    this.patch({ rollbackInFlight: true,
-      state: { kind: 'switching', targetSourceId: '' } }); this.publish();
+    this.patch({ rollbackInFlight: true, state: { kind: 'switching', targetSourceId: '' } });
+    this.publish();
     try {
-      if (readerTarget !== undefined) {
-        // Cold reader admission knows the pending Core journal before the caller
-        // intent is hydrated. Retain that exact payload for lost-ACK readback.
-        const intent = this.fixedIntent ?? this.confirmedIntent ?? await this.intents.load();
-        if (!admitted()) return;
-        if (intent !== undefined && intent.operationId !== transactionId) {
-          throw new SourceSwitchIntentRecoveryError('blocked', '已有另一笔换源需要核对，原记录已保留');
-        }
-        if (intent?.phase === 'confirmed') this.confirmedIntent = intent;
-        else this.fixedIntent = intent;
-      }
-      if (!stillPending()) { this.hide(); return; }
-      const result = await this.gateway.rollbackSwitch(transactionId, (): boolean => admitted() && stillPending(), evidence);
-      this.recordWrite(generation, 'rollback', evidence, undefined, transactionId);
-      if (this.snapshot.pending?.transactionId === transactionId) this.patch({ pending: undefined });
-      await this.clearTerminalIntent(transactionId, admitted);
+      const result = await rollbackSwitch(this.runtime, transactionId, (): boolean => admitted() && stillPending(), evidence);
+      if (!this.currentLibrary(activation)) return;
+      this.confirmRollback(transactionId, generation, result.restoredBook);
       if (!admitted()) return;
       this.hide(); this.deliver({ kind: 'rollbackReady', book: result.restoredBook });
     } catch (error) {
-      if (admitted() && !stillPending() && evidence.confirmation() === 'undispatched') { this.hide(); return; }
-      this.recordWrite(generation, 'rollback', evidence, this.publicFailure(error), transactionId);
-      if (admitted()) {
-        const confirmation = evidence.confirmation();
-        this.patch({ visible: true, write: patchedWrite(this.snapshot.write!, {
-          intentPending: this.fixedIntent !== undefined || this.confirmedIntent !== undefined,
-          readbackFailed: true }),
-          state: { kind: 'failure', message: this.publicFailure(error), transactionId, confirmation, reconcile: true } }); this.publish();
+      if (!this.currentLibrary(activation)) return;
+      if (error instanceof ReaderCoreRequestError && error.event.error.details?.['reason'] === 'already_finalized' &&
+        error.event.error.details?.['transactionId'] === transactionId) {
+        this.rollbackAlreadyFinalized(transactionId, generation);
+        return;
       }
+      if (evidence.confirmation() === 'undispatched' && previous?.action === 'rollback' &&
+        previous.transactionId === transactionId && previous.confirmation === 'unknown') {
+        this.patch({ write: { ...previous, generation } });
+      } else {
+        if (admitted() && !stillPending() && evidence.confirmation() === 'undispatched') { this.hide(); return; }
+        this.recordWrite(generation, 'rollback', evidence, this.publicFailure(error), transactionId);
+      }
+      if (!admitted()) return;
+      this.patch({ visible: true });
+      this.writeFailure(this.publicFailure(error), this.snapshot.write!);
       if (evidence.confirmation() === 'unknown') await this.reconcileRollback(false);
     } finally {
       if (scope === this.snapshot.scopeId) {
         this.patch({ rollbackInFlight: false }); this.publish();
-        if (readerTarget !== undefined) this.settleRetired(generation, scope);
+        this.settleRetired(generation, scope);
       }
     }
   }
@@ -650,35 +599,36 @@ export class SourceSwitchHost {
     const identity = this.identity();
     let pending = this.snapshot.pending;
     if (pending?.targetSourceId !== identity.sourceId || pending.targetBookId !== identity.bookId) {
-      const records = await this.gateway.listPendingSwitches(current);
+      const records = await listPendingSwitches(this.runtime, current);
       if (!current()) throw new Error('source switch aborted');
-      const matches = records.filter((record): boolean => record.targetSourceId === identity.sourceId && record.targetBookId === identity.bookId);
-      if (matches.length > 1) throw new Error('当前书籍存在多个未完成的换源记录，请重试');
-      if (matches.length === 0) return undefined;
-      pending = pendingWithChapter(matches[0], -1);
+      pending = this.pendingFor(records, identity);
+      if (pending === undefined) return undefined;
       this.patch({ pending });
     }
-    const transaction = pending, evidence = new ReaderWriteEvidence();
+    const transaction = pending, evidence = new ReaderWriteEvidence(), activation = this.libraryActivation;
     let restored: ShelfBook;
     try {
-      const result = await this.gateway.rollbackSwitch(transaction.transactionId, current, evidence);
-      this.recordWrite(generation, 'rollback', evidence, undefined, transaction.transactionId);
+      const result = await rollbackSwitch(this.runtime, transaction.transactionId, current, evidence);
+      if (!this.currentLibrary(activation)) throw new Error('source switch aborted');
       restored = result.restoredBook;
+      this.confirmRollback(transaction.transactionId, generation, restored);
     } catch (error) {
-      this.recordWrite(generation, 'rollback', evidence, this.publicFailure(error), transaction.transactionId);
-      if (!current() || !(error instanceof ReaderCoreRequestError) ||
-        error.event.error.details?.['reason'] !== 'already_finalized' ||
-        error.event.error.details?.['transactionId'] !== transaction.transactionId) throw error as Error;
-      const records = await this.gateway.listPendingSwitches(current);
-      if (!current() || records.some((record): boolean => record.transactionId === transaction.transactionId)) throw error as Error;
-      const canonical = await this.shelf.loadShelfBook(transaction.targetSourceId, transaction.targetBookId);
-      if (!current() || canonical === undefined) throw error as Error;
+      if (!this.currentLibrary(activation)) throw error as Error;
+      if (!(error instanceof ReaderCoreRequestError) || error.event.error.details?.['reason'] !== 'already_finalized' ||
+        error.event.error.details?.['transactionId'] !== transaction.transactionId) {
+        this.recordWrite(generation, 'rollback', evidence, this.publicFailure(error), transaction.transactionId);
+        throw error as Error;
+      }
+      this.rollbackAlreadyFinalized(transaction.transactionId, generation, current());
+      if (!current()) throw error as Error;
+      const canonical = await this.shelf.loadShelfBook(transaction.targetSourceId, transaction.targetBookId, current)
+        .catch((): never => { throw new SourceSwitchReconciliationError('换源已完成，暂时无法读取书架，请重试'); });
+      if (!current() || canonical === undefined) throw new SourceSwitchReconciliationError('换源已完成，目标书籍已移出书架');
       restored = canonical;
     }
     if (!current()) throw new Error('source switch aborted');
-    await this.clearTerminalIntent(transaction.transactionId, current);
-    if (!current()) throw new Error('source switch aborted');
-    this.patch({ pending: undefined });
+    this.clearPending(transaction.transactionId);
+    this.patch({ write: undefined });
     this.deliver({ kind: 'restoredForNextChoice', book: restored });
     const context = this.context;
     if (context === undefined) throw new Error('source switch aborted');
@@ -686,8 +636,7 @@ export class SourceSwitchHost {
     const query: SourceSwitchProbeQuery = { sourceId: restored.sourceId, bookId: restored.bookId, bookName: restored.title,
       author: restored.author, contentKind: context.query.contentKind,
       currentChapterIndex: context.query.currentChapterIndex, currentChapterTitle: context.query.currentChapterTitle };
-    this.context = { query, inBookshelf: context.inBookshelf, toc: same ? context.toc : [], shelfBook: restored,
-      knownCandidates: context.knownCandidates, readKnownCandidates: context.readKnownCandidates };
+    this.context = { ...context, query, toc: same ? context.toc : [], shelfBook: restored };
     if (!current()) throw new Error('source switch aborted');
     return restored;
   }
@@ -697,12 +646,12 @@ export class SourceSwitchHost {
     if (context === undefined) throw new Error('source switch aborted');
     const current = (): boolean => this.admitted(generation), identity = this.identity();
     try {
-      const progress = await new ReadingPositionGateway(this.runtime).read(identity, current);
+      const progress = await this.position.read(identity, current);
       if (!current()) throw new Error('source switch aborted');
       return this.resolveAnchor(progress, restored);
     } catch (error) {
       if (!current() || remoteReadingFailureKindOf(error) !== 'POSITION_CONTEXT_STALE') throw error as Error;
-      const canonical = await this.shelf.loadShelfBook(identity.sourceId, identity.bookId);
+      const canonical = await this.shelf.loadShelfBook(identity.sourceId, identity.bookId, current);
       if (!current() || canonical?.sourceId !== identity.sourceId || canonical.bookId !== identity.bookId ||
         canonical.currentChapterIndex === undefined || !Number.isSafeInteger(canonical.currentChapterIndex) ||
         canonical.currentChapterIndex < 0) throw error as Error;
@@ -736,7 +685,7 @@ export class SourceSwitchHost {
   private async discover(force: boolean): Promise<void> {
     const context = this.context;
     if (context === undefined || !this.currentLease()) return;
-    const generation = ++this.generation;
+    const generation = ++this.generation, scopeId = this.snapshot.scopeId;
     const current = (): boolean => this.admitted(generation);
     this.stopDiscovery();
     const known = (): SourceSwitchCandidate[] => context.readKnownCandidates?.() ?? context.knownCandidates;
@@ -758,7 +707,7 @@ export class SourceSwitchHost {
       const query = await this.gateway.resolveProbeQueryIdentity(context.query, current);
       if (!current()) return;
       admittedQuery = query;
-      this.context = cloneContext(context, query);
+      this.context = { ...context, query };
       const cached = await this.gateway.loadCachedCandidates(query, current, known());
       if (!current()) return;
       let rows = cached;
@@ -796,221 +745,242 @@ export class SourceSwitchHost {
       const retained = this.snapshot.state;
       publish(admittedQuery !== undefined && retained.kind === 'candidates' ? retained.candidates : [],
         false, undefined, this.publicFailure(error));
-    }
+    } finally { this.publishInterruptedDiscovery(generation, scopeId); }
   }
 
   private patch(value: Partial<SourceSwitchSnapshot>): void {
-    const old = this.snapshot;
-    const next: SourceSwitchSnapshot = { scopeId: old.scopeId, visible: old.visible, state: old.state,
-      failureMessage: old.failureMessage, pending: old.pending, rollbackInFlight: old.rollbackInFlight, write: old.write };
-    this.snapshot = Object.assign(next, value);
+    this.snapshot = { ...this.snapshot, ...value };
   }
 
   private recordWrite(generation: number, action: 'commit' | 'rollback', evidence: ReaderWriteEvidence,
     message?: string, transactionId?: string): void {
-    this.patch({ write: { generation, action, confirmation: evidence.confirmation(),
-      message, transactionId, observedPending: [] } });
+    this.patch({ write: { generation, action, confirmation: evidence.confirmation(), message, transactionId } });
   }
 
-  private async openJourney(hasUnknown: boolean, forceDiscovery: boolean): Promise<void> {
-    const generation = this.generation;
+  private async openJourney(forceDiscovery: boolean): Promise<void> {
+    const generation = this.generation, scopeId = this.snapshot.scopeId, current = (): boolean => this.admitted(generation);
     try {
-      const original = await this.intents.load();
-      if (!this.admitted(generation)) return;
-      this.fixedIntent = original !== undefined && this.ownsIntent(original) ? original : undefined;
-      if (this.fixedIntent !== undefined) { await this.recoverIntent(false, { pickerForceDiscovery: forceDiscovery }); return; }
-      if (hasUnknown && this.snapshot.write?.action === 'rollback') { await this.reconcileRollback(false); return; }
-      if (hasUnknown) { await this.reconcileUnknown(); return; }
+      if (this.snapshot.write?.action === 'rollback' &&
+        (this.snapshot.write.confirmation === 'unknown' || this.snapshot.write.readbackFailed)) {
+        await this.reconcileRollback(false); return;
+      }
+      if (this.ownsCommand(this.identity(), this.commitCommand) || this.snapshot.write?.readbackFailed) {
+        await this.reconcileCommit(false, forceDiscovery); return;
+      }
+      if (this.context?.inBookshelf === true) {
+        const identity = this.identity();
+        const records = await listPendingSwitches(this.runtime, current);
+        if (!current()) return;
+        const pending = this.pendingFor(records, identity, true);
+        this.patch({ pending });
+        if (pending?.fromSourceId === identity.sourceId && pending.fromBookId === identity.bookId) {
+          const query = await this.gateway.queryTransaction(pending.transactionId, undefined, current);
+          if (!current()) return;
+          if (query.transaction !== undefined) {
+            this.publishRecovered(query.transaction, generation);
+            await this.deliverRecovered(query.transaction, generation);
+          } else {
+            this.patch({ state: { kind: 'failure', message: '已有待处理换源，可撤销后继续', transactionId: pending.transactionId } });
+            this.publish();
+          }
+          return;
+        }
+      }
       await this.discover(forceDiscovery);
     } catch (error) {
-      if (!this.admitted(generation)) return;
-      const write = this.snapshot.write, confirmation = write?.confirmation ?? 'unknown';
-      this.patch({ write: { generation, action: write?.action ?? 'commit', confirmation,
-        transactionId: write?.transactionId, observedPending: [], intentPending: true, readbackFailed: true, message: this.publicFailure(error) },
-        state: { kind: 'failure', message: this.publicFailure(error), confirmation, reconcile: true } }); this.publish();
+      if (!current()) return;
+      if (this.snapshot.write?.confirmation === 'confirmed') this.writeFailure(this.publicFailure(error), this.snapshot.write);
+      else {
+        this.patch({ state: { kind: 'discoveryError', message: this.publicFailure(error) } });
+        this.publish();
+      }
+    } finally { this.publishInterruptedDiscovery(generation, scopeId); }
+  }
+
+  private pendingFor(records: PendingSourceSwitch[], identity: RemoteReadingIdentity, includeOrigin: boolean = false):
+    SourceSwitchPendingTransaction | undefined {
+    const matches = records.filter((record): boolean =>
+      (record.targetSourceId === identity.sourceId && record.targetBookId === identity.bookId) ||
+      (includeOrigin && record.fromSourceId === identity.sourceId && record.fromBookId === identity.bookId));
+    if (matches.length > 1) throw new SourceSwitchReconciliationError('当前书籍存在多个未完成的换源记录，请重试');
+    return matches[0] === undefined ? undefined : { ...matches[0], targetChapterIndex: -1 };
+  }
+
+  private async reconcileCommit(retry: boolean, discoverOnTarget?: boolean): Promise<void> {
+    const generation = this.generation, current = (): boolean => this.admitted(generation);
+    const command = this.commitCommand;
+    const original = this.snapshot.write;
+    const operationId = command?.operationId ?? original?.transactionId;
+    if (operationId === undefined || (command !== undefined && !this.ownsCommand(this.identity(), command))) return;
+    try {
+      let recovered: SourceSwitchTransactionProjection | undefined;
+      await this.position.runSerial(async (): Promise<void> => {
+        if (!current() || this.commitCommand !== command) return;
+        let result = await this.gateway.queryTransaction(operationId, command, current);
+        if (!current()) return;
+        if (result.transaction === undefined && retry && command !== undefined && this.sameIdentity(this.identity(), command.from)) {
+          if ((result.head?.sequence ?? 0) !== command.sequence - 1) {
+            throw new SourceSwitchReconciliationError('换源流水已变更，未取得原标识的精确回执');
+          }
+          const evidence = new ReaderWriteEvidence();
+          const outcome = await this.dispatchCommit(command, current, generation, evidence, true);
+          if (!current()) return;
+          if (outcome.status === 'failed' && evidence.confirmation() === 'undispatched') {
+            throw new SourceSwitchReconciliationError(this.publicFailure(outcome.error));
+          }
+          result = await this.gateway.queryTransaction(operationId, command, current);
+          if (!current()) return;
+        }
+        recovered = result.transaction;
+        if (recovered === undefined) throw new SourceSwitchReconciliationError('尚未取得换源精确回执，请重试核对原操作');
+      });
+      if (recovered === undefined || !current()) return;
+      this.publishRecovered(recovered, generation);
+      if (discoverOnTarget !== undefined && recovered.phase === 'pending' && this.sameIdentity(this.identity(), recovered.target)) {
+        this.finishReadback();
+        await this.discover(discoverOnTarget);
+      } else {
+        await this.deliverRecovered(recovered, generation);
+      }
+    } catch (error) {
+      if (!current()) return;
+      const write = this.snapshot.write;
+      this.writeFailure(this.publicFailure(error), write?.transactionId === operationId ? write :
+        { generation, action: 'commit', confirmation: 'unknown', transactionId: operationId });
     }
   }
 
-  private async recoverIntent(retryWrite: boolean, options?: { deliverResult?: boolean; pickerForceDiscovery?: boolean }): Promise<void> {
-    const generation = this.generation, admitted = (): boolean => this.admitted(generation);
-    let intent = this.fixedIntent;
-    try {
-      intent = intent ?? await this.intents.load();
-      if (!admitted()) return;
-      if (intent !== undefined && !this.ownsIntent(intent)) { await this.discover(false); return; }
-      this.fixedIntent = intent;
-      if (intent === undefined) {
-        if (this.recoveredTransaction !== undefined) await this.deliverRecovered(this.recoveredTransaction, generation);
-        else await this.reconcileUnknown();
-        return;
-      }
-      const fixed = intent;
-      let query = await this.gateway.queryTransaction(fixed.operationId, fixed.params, admitted);
-      if (!admitted()) return;
-      if (query.transaction === undefined && retryWrite && this.sameIdentity(this.identity(), fixed.params.from)) {
-        if ((query.head?.sequence ?? 0) !== fixed.sequence - 1) {
-          throw new SourceSwitchIntentRecoveryError('blocked', '换源水位已越过或不连续，缺少此标识的精确回执；记录已保留，不能分配新标识或按书架推断');
-        }
-        await this.intents.ensureDurable(fixed, admitted);
-        if (!admitted()) return;
-        const evidence = new ReaderWriteEvidence();
-        const outcome = await this.gateway.commitSwitch(fixed.params, admitted, evidence);
-        this.recordWrite(generation, 'commit', evidence, outcome.status === 'failed' ? this.publicFailure(outcome.error) : undefined,
-          outcome.transactionId);
-        if (!admitted()) return;
-        query = await this.gateway.queryTransaction(fixed.operationId, fixed.params, admitted);
-        if (!admitted()) return;
-      }
-      const transaction = query.transaction;
-      if (transaction === undefined) {
-        throw new SourceSwitchIntentRecoveryError('pending', (query.head?.sequence ?? 0) >= fixed.sequence
-          ? '换源流水缺少该标识的精确回执，已停止覆盖；不能按当前书架推断结果'
-          : '尚未取得换源精确回执；可重试同一固定标识核对，不能创建新操作');
-      }
-      this.recoveredTransaction = transaction;
-      this.patch({ write: { generation, action: transaction.phase === 'rolledBack' ? 'rollback' : 'commit',
-        confirmation: 'confirmed', transactionId: transaction.operationId, observedPending: [], intentPending: true },
-        pending: transaction.phase === 'pending' ? { fromSourceId: transaction.from.sourceId, fromBookId: transaction.from.bookId,
-          targetSourceId: transaction.target.sourceId, targetBookId: transaction.target.bookId,
-          targetChapterIndex: transaction.commit.matchedChapter.order, transactionId: transaction.operationId } : undefined });
-      // Exact Core proof is established before local cleanup. A flush failure
-      // here remains a separate intent cleanup fact, never a false Core failure.
-      await this.intents.confirm(fixed, transaction);
-      // A pending journal is already committed but not finalized. Retain its
-      // full exact payload through the reader seam/Ability replacement so a
-      // rollback's lost ACK can be queried without an identity-only match.
-      if (transaction.phase !== 'pending') await this.intents.clear(fixed);
-      if (!admitted()) return;
-      this.fixedIntent = undefined;
-      this.confirmedIntent = transaction.phase === 'pending' ? fixed : undefined;
-      this.patch({ write: patchedWrite(this.snapshot.write!, { intentPending: false }) });
-      if (options?.deliverResult === false) return;
-      const forceDiscovery = options?.pickerForceDiscovery;
-      if (forceDiscovery !== undefined && transaction.phase !== 'rolledBack' &&
-        this.sameIdentity(this.identity(), transaction.target)) {
-        // An explicit picker open on the target can happen before the reader
-        // confirms its first page. Retain the receipt while showing choices.
-        await this.discover(forceDiscovery);
-        return;
-      }
-      await this.deliverRecovered(transaction, generation);
-    } catch (error) {
-      if (!admitted()) return;
-      const write = this.snapshot.write;
-      this.patch({ write: { generation, action: write?.action ?? 'commit',
-        confirmation: write?.confirmation ?? 'unknown', transactionId: write?.transactionId,
-        observedPending: write?.observedPending ?? [], intentPending: this.fixedIntent !== undefined || write?.intentPending === true,
-        readbackFailed: true, message: this.publicFailure(error) },
-        state: { kind: 'failure', message: this.publicFailure(error), confirmation: write?.confirmation ?? 'unknown', reconcile: true,
-          transactionId: this.snapshot.pending?.transactionId ?? (write?.confirmation === 'unknown' ? write.transactionId : undefined) } }); this.publish();
-    }
+  private publishRecovered(transaction: SourceSwitchTransactionProjection, generation: number): void {
+    this.patch({ write: { generation, action: transaction.phase === 'rolledBack' ? 'rollback' : 'commit',
+      confirmation: 'confirmed', transactionId: transaction.operationId, readbackFailed: true },
+      pending: transaction.phase === 'pending' ? { fromSourceId: transaction.from.sourceId, fromBookId: transaction.from.bookId,
+        targetSourceId: transaction.target.sourceId, targetBookId: transaction.target.bookId,
+        targetChapterIndex: transaction.commit.matchedChapter.order, transactionId: transaction.operationId } : undefined });
   }
 
   private async deliverRecovered(transaction: SourceSwitchTransactionProjection, generation: number): Promise<void> {
-    if (!this.admitted(generation)) return;
+    if (!this.admitted(generation) || this.snapshot.write?.transactionId !== transaction.operationId) return;
     const contextIdentity = this.identity();
-    if (!this.sameIdentity(contextIdentity, transaction.from) && !this.sameIdentity(contextIdentity, transaction.target)) return;
-    if (this.snapshot.write?.transactionId !== transaction.operationId) return;
     if (transaction.phase === 'rolledBack') {
-        const history = transaction.restoredBook;
-        if (history === undefined) throw new Error('换源回滚缺少精确恢复书籍');
-        const restored = await this.shelf.loadShelfBook(history.sourceId, history.bookId);
-        if (!this.admitted(generation)) return;
-        if (restored === undefined) throw new Error('换源已撤销，当前书架投影尚未恢复，请重试只读核对');
-        this.hide();
-        if (!this.sameIdentity(contextIdentity, restored)) this.deliver({ kind: 'rollbackReady', book: restored });
-        else this.deliver({ kind: 'closed' });
-      } else if (this.sameIdentity(contextIdentity, transaction.target)) {
-        this.hide(); this.deliver({ kind: 'closed' });
-      } else if (this.sameIdentity(contextIdentity, transaction.from)) {
-        if (transaction.phase === 'pending' && this.targetSession !== undefined &&
-          this.sameIdentity(this.targetSession.identity, transaction.target)) {
-          this.hide(); this.deliver({ kind: 'targetReady', book: transaction.commit.book, session: this.targetSession,
-            chapterIndex: transaction.commit.matchedChapter.order });
-        } else {
-          const canonical = await this.shelf.loadShelfBook(transaction.target.sourceId, transaction.target.bookId);
-          if (!this.admitted(generation)) return;
-          if (canonical === undefined) throw new Error('换源已确认，当前书架投影尚未恢复，请重试只读核对');
-          this.hide(); this.deliver({ kind: 'canonicalReady', book: canonical });
-        }
-      } else {
-        this.patch({ state: { kind: 'failure', message: '已有换源已核对，请返回对应书籍继续；当前书籍未改变' } });
+      const history = transaction.restoredBook;
+      if (history === undefined) throw new SourceSwitchReconciliationError('换源回滚缺少精确恢复书籍');
+      await this.deliverRestoredBook(history, generation);
+    } else if (this.sameIdentity(contextIdentity, transaction.target)) {
+      this.finishReadback({ kind: 'closed' });
+    } else if (transaction.phase === 'pending' && this.targetSession !== undefined &&
+      this.sameIdentity(this.targetSession.identity, transaction.target)) {
+      this.finishReadback({ kind: 'targetReady', book: transaction.commit.book, session: this.targetSession,
+        chapterIndex: transaction.commit.matchedChapter.order });
+    } else {
+      const canonical = await this.shelf.loadShelfBook(transaction.target.sourceId, transaction.target.bookId,
+        (): boolean => this.admitted(generation));
+      if (!this.admitted(generation)) return;
+      if (canonical !== undefined) this.finishReadback({ kind: 'canonicalReady', book: canonical });
+      else if (transaction.phase === 'finalized') {
+        this.finishReadback();
+        this.patch({ state: { kind: 'discoveryError', message: '换源已完成，目标书籍已移出书架' } });
         this.publish();
+      } else throw new SourceSwitchReconciliationError('换源已确认，当前书架投影尚未恢复，请重试核对');
     }
-    if (this.snapshot.write !== undefined) this.patch({ write: patchedWrite(this.snapshot.write, { readbackFailed: false }) });
+  }
+
+  private async deliverRestoredBook(identity: RemoteReadingIdentity, generation: number): Promise<void> {
+    const restored = await this.shelf.loadShelfBook(identity.sourceId, identity.bookId, (): boolean => this.admitted(generation));
+    if (!this.admitted(generation)) return;
+    if (restored === undefined) throw new SourceSwitchReconciliationError('换源已撤销，当前书架投影尚未恢复，请重试核对');
+    this.finishReadback(this.sameIdentity(this.identity(), restored) ? { kind: 'closed' } : { kind: 'rollbackReady', book: restored });
+  }
+
+  private finishReadback(effect?: SourceSwitchEffect): void {
+    const write = this.snapshot.write;
+    if (write !== undefined) {
+      if (this.commitCommand?.operationId === write.transactionId) this.commitCommand = undefined;
+      this.patch({ write: { ...write, readbackFailed: false, restoredBook: undefined } });
+    }
+    if (effect !== undefined) { this.hide(); this.deliver(effect); }
+  }
+
+  private confirmRollback(transactionId: string, generation: number, restored: RemoteReadingIdentity): void {
+    this.clearPending(transactionId);
+    const retired = !this.admitted(generation);
+    this.patch({ write: { generation, action: 'rollback', confirmation: 'confirmed', transactionId,
+      restoredBook: retired ? { sourceId: restored.sourceId, bookId: restored.bookId } : undefined, readbackFailed: retired } });
+  }
+
+  private rollbackAlreadyFinalized(transactionId: string, generation: number, keepSwitching: boolean = false): void {
+    this.clearPending(transactionId);
+    this.patch({ write: { generation, action: 'rollback', confirmation: 'undispatched', transactionId },
+      state: keepSwitching ? this.snapshot.state : { kind: 'discoveryError', message: '阅读位置已经确认，换源不能再撤销，当前阅读已保留' } });
+    this.publish();
   }
 
   private async reconcileRollback(retry: boolean): Promise<void> {
-    const intent = this.confirmedIntent ?? this.fixedIntent;
     const write = this.snapshot.write, generation = this.generation;
     const current = (): boolean => this.admitted(generation) && this.snapshot.write?.generation === write?.generation &&
       this.snapshot.write?.action === 'rollback' && this.snapshot.write?.transactionId === write?.transactionId;
-    if (intent === undefined || write?.action !== 'rollback' || write.transactionId !== intent.operationId || !current()) return;
+    const transactionId = write?.transactionId;
+    if (write?.action !== 'rollback' || transactionId === undefined || !current()) return;
     try {
-      const query = await this.gateway.queryTransaction(intent.operationId, intent.params, current);
+      if (write.restoredBook !== undefined) {
+        await this.deliverRestoredBook(write.restoredBook, generation);
+        return;
+      }
+      const query = await this.gateway.queryTransaction(transactionId, undefined, current);
       if (!current()) return;
       const transaction = query.transaction;
-      if (transaction === undefined) throw new Error('撤销结果尚未取得精确回执，原记录已保留');
-      if (transaction.phase === 'rolledBack') {
-        this.patch({ pending: undefined, write: patchedWrite(write, { confirmation: 'confirmed' }) });
-        this.recoveredTransaction = transaction;
-        await this.clearTerminalIntent(transaction.operationId, current);
-        if (!current()) return;
+      if (transaction?.phase === 'rolledBack') {
+        this.publishRecovered(transaction, generation);
         await this.deliverRecovered(transaction, generation);
-      } else if (transaction.phase === 'finalized') {
-        await this.clearTerminalIntent(transaction.operationId, current);
-        if (!current()) return;
-        this.patch({ pending: undefined, write: patchedWrite(write, { confirmation: 'undispatched',
-          intentPending: false, readbackFailed: false }),
-          state: { kind: 'failure', message: '阅读位置已经确认，换源不能再撤销；当前阅读已保留', confirmation: 'confirmed' } });
-        this.publish();
+      } else if (transaction?.phase === 'finalized') {
+        this.rollbackAlreadyFinalized(transactionId, generation);
       } else if (retry) {
-        // Core's exact same-ID journal is still pending. This explicit retry
-        // reuses its atomic/idempotent rollback, never an identity-only match.
-        await this.rollbackTransaction(transaction.operationId);
+        // Rollback is atomic and idempotent for the exact transaction ID,
+        // including legacy journals without a caller-bound commit receipt.
+        await this.rollbackTransaction(transactionId);
+      } else {
+        this.writeFailure(write.message ?? '撤销结果尚未确认，请重试核对原交易', write);
       }
     } catch (error) {
-      if (!current()) return;
-      const confirmation = this.snapshot.write?.confirmation ?? 'unknown';
-      this.patch({ state: { kind: 'failure', message: this.publicFailure(error),
-        confirmation, reconcile: true, transactionId: write.transactionId },
-        write: patchedWrite(this.snapshot.write!, { readbackFailed: true,
-          intentPending: this.fixedIntent !== undefined || this.confirmedIntent !== undefined }) }); this.publish();
+      if (current() || (this.admitted(generation) && this.snapshot.write?.transactionId === transactionId)) {
+        this.writeFailure(this.publicFailure(error), this.snapshot.write ?? write);
+      }
     }
   }
 
-  private async clearTerminalIntent(transactionId: string, current: () => boolean): Promise<void> {
-    const intent = this.fixedIntent ?? this.confirmedIntent ?? await this.intents.load();
-    if (!current()) return;
-    if (intent === undefined) return; // legacy Core journal has no caller intent
-    if (intent.operationId !== transactionId) throw new SourceSwitchIntentRecoveryError('blocked', '旧换源不能清除另一固定标识');
-    const query = await this.gateway.queryTransaction(intent.operationId, intent.params, current);
-    if (!current()) return;
-    if (query.transaction === undefined || query.transaction.phase === 'pending') {
-      throw new SourceSwitchIntentRecoveryError('pending', '换源仍缺少精确终结回执，原标识已保留');
-    }
-    this.recoveredTransaction = query.transaction;
-    await this.intents.confirm(intent, query.transaction);
-    await this.intents.clear(intent);
-    if (this.fixedIntent?.operationId === transactionId) this.fixedIntent = undefined;
-    if (this.confirmedIntent?.operationId === transactionId) this.confirmedIntent = undefined;
-    if (this.snapshot.write?.transactionId === transactionId) this.patch({ write: patchedWrite(this.snapshot.write, { intentPending: false, readbackFailed: false }) });
+  private writeFailure(message: string, write: SourceSwitchWriteFact): void {
+    this.patch({ write: { ...write, message, readbackFailed: true },
+      state: { kind: 'failure', message, confirmation: write.confirmation, reconcile: true,
+        transactionId: this.snapshot.pending?.transactionId === write.transactionId ||
+          (write.action === 'rollback' && write.confirmation === 'unknown') ? write.transactionId : undefined } });
+    this.publish();
   }
 
-  private async finishReaderIntent(transactionId: string): Promise<void> {
-    const current = (): boolean => ReaderRuntimeOwner.isCurrent(this.runtime);
-    try {
-      await this.clearTerminalIntent(transactionId, current);
-      this.publish();
-    } catch (error) {
-      if (!current() || this.snapshot.write?.transactionId !== transactionId) return;
-      this.patch({ write: patchedWrite(this.snapshot.write, { confirmation: 'confirmed',
-        intentPending: true, readbackFailed: true, message: this.publicFailure(error) }) });
-      this.publish();
-    }
+  private clearPending(transactionId: string): void {
+    if (this.snapshot.pending?.transactionId === transactionId) this.patch({ pending: undefined });
   }
+
+  private captureLibrary(): (() => boolean) | undefined {
+    if (!ReaderRuntimeOwner.isCurrent(this.runtime) || this.runtime.isLibraryReplacementInProgress()) return undefined;
+    this.current();
+    this.libraryActivation ??= this.runtime.currentLibraryActivationChecker();
+    return this.libraryActivation() ? this.libraryActivation : undefined;
+  }
+
+  private currentLibrary(activation: (() => boolean) | undefined): boolean {
+    return activation === this.libraryActivation && activation?.() === true && ReaderRuntimeOwner.isCurrent(this.runtime);
+  }
+
+  private publishInterruptedDiscovery(generation: number, scopeId: number): void {
+    if (generation === this.generation && this.runtime.isLibraryReplacementInProgress()) this.settleRetired(generation, scopeId);
+  }
+
   private settleRetired(generation: number, scopeId: number): void {
     if (scopeId !== this.snapshot.scopeId || this.admitted(generation)) return;
+    if (generation === this.generation && this.runtime.isLibraryReplacementInProgress() && this.currentPage()) {
+      this.patch({ state: { kind: 'discoveryError', message: '书库恢复期间已暂停换源，请重试' } });
+      this.publish(true);
+      return;
+    }
     const write = this.snapshot.write;
     this.patch({ visible: false, state: write?.confirmation === 'unknown'
       ? { kind: 'failure', message: `换源结果尚未确认：${write.message ?? '请核对待处理记录'}`,
@@ -1018,21 +988,20 @@ export class SourceSwitchHost {
   }
   private busyOrUnknown(): boolean {
     return this.snapshot.state.kind === 'switching' || this.snapshot.rollbackInFlight ||
-      this.snapshot.write?.confirmation === 'unknown' || this.snapshot.write?.intentPending === true;
+      this.snapshot.write?.confirmation === 'unknown';
   }
   private admitted(generation: number): boolean { return generation === this.generation && this.currentLease(); }
   private identity(): RemoteReadingIdentity {
     if (this.context === undefined) throw new Error('source switch has no admitted book');
     return { sourceId: this.context.query.sourceId, bookId: this.context.query.bookId };
   }
-  private ownsIntent(intent: SourceSwitchIntent): boolean {
-    const identity = this.identity();
-    return this.sameIdentity(identity, intent.params.from) || this.sameIdentity(identity, intent.params.target);
+  private ownsCommand(identity: RemoteReadingIdentity, command: SourceSwitchCommand | undefined): boolean {
+    return command !== undefined && (this.sameIdentity(identity, command.from) || this.sameIdentity(identity, command.target));
   }
-  private currentLease(): boolean {
-    return this.context !== undefined && this.lease !== undefined && ReaderRuntimeOwner.isCurrent(this.runtime) &&
-      this.lease.isCurrent(this.identity());
+  private currentPage(): boolean {
+    return ReaderRuntimeOwner.isCurrent(this.runtime) && this.context !== undefined && this.lease?.isCurrent(this.identity()) === true;
   }
+  private currentLease(): boolean { return this.currentLibrary(this.libraryActivation) && this.currentPage(); }
   private currentScope(scopeId: number): boolean { return scopeId === this.snapshot.scopeId && this.currentLease(); }
   private sameIdentity(left: RemoteReadingIdentity, right: RemoteReadingIdentity): boolean {
     return left.sourceId === right.sourceId && left.bookId === right.bookId;
@@ -1046,8 +1015,8 @@ export class SourceSwitchHost {
     this.unsubscribe?.();
     this.unsubscribe = undefined;
   }
-  private publish(): void {
-    if (!this.currentLease()) return;
+  private publish(duringRestore: boolean = false): void {
+    if (!(duringRestore ? this.currentPage() : this.currentLease())) return;
     // An observer failure must not turn a confirmed Core write into failure.
     try { this.lease?.changed(this.snapshot); } catch (error) { hilog.warn(0x5244, 'Reader', 'Source switch snapshot observer failed: %{private}s', errorMessageOf(error)); }
   }
@@ -1060,11 +1029,10 @@ export class SourceSwitchHost {
     this.publish();
   }
   private publicFailure(error: unknown): string {
-    // Retain the original diagnostic inside this owner, never in a UI DTO.
-    this.lastFailure = error;
-    if (error instanceof SourceSwitchIntentRecoveryError) return error.message;
+    if (error instanceof SourceSwitchReconciliationError) return error.message;
     const message = errorMessageOf(error);
     switch (message) {
+      case '还有换源待处理，请先返回对应书籍确认或撤销':
       case '候选书源已变更或不可用，请重新查找':
       case '书籍身份已变更，请重新查找书源':
       case '书源配置已变更，请重试':
@@ -1095,46 +1063,25 @@ export class SourceSwitchHost {
     this.publish(); this.deliver({ kind: 'acquisitionFailed', identity: this.identity(), candidate, message });
   }
 
+  private resetWarmRecoveryState(): void {
+    this.libraryActivation = undefined;
+    this.detachedRollback = undefined;
+    this.commitCommand = undefined;
+    this.targetSession = undefined;
+    this.context = undefined;
+    this.mangaIntents = undefined;
+    this.failedCandidate = undefined;
+    this.failedIdentity = undefined;
+    this.retire();
+    this.snapshot = { scopeId: ++this.scopeGeneration, visible: false, state: { kind: 'discovering' },
+      failureMessage: '', rollbackInFlight: false };
+  }
+
   static resetAllWarmRecoveryState(): void {
-    for (const host of Array.from(SourceSwitchHost.activeHosts)) {
-      host.fixedIntent = undefined;
-      host.confirmedIntent = undefined;
-      host.recoveredTransaction = undefined;
-      host.targetSession = undefined;
-      host.context = undefined;
-      host.lastFailure = undefined;
-      host.mangaIntents = undefined;
-      host.failedCandidate = undefined;
-      host.failedIdentity = undefined;
-      host.retire();
-      host.snapshot = {
-        scopeId: ++host.scopeGeneration,
-        visible: false,
-        state: { kind: 'discovering' },
-        failureMessage: '',
-        rollbackInFlight: false,
-      };
-    }
+    SourceSwitchHost.activeHost?.resetWarmRecoveryState();
   }
 }
 
 registerLibraryActivationCacheReset((): void => {
   SourceSwitchHost.resetAllWarmRecoveryState();
 });
-
-function cloneContext(context: SourceSwitchContext, query: SourceSwitchProbeQuery): SourceSwitchContext {
-  return { query, inBookshelf: context.inBookshelf, toc: context.toc, shelfBook: context.shelfBook,
-    knownCandidates: context.knownCandidates, readKnownCandidates: context.readKnownCandidates };
-}
-
-function pendingWithChapter(pending: PendingSourceSwitch, targetChapterIndex: number): SourceSwitchPendingTransaction {
-  return { transactionId: pending.transactionId, fromSourceId: pending.fromSourceId, fromBookId: pending.fromBookId,
-    targetSourceId: pending.targetSourceId, targetBookId: pending.targetBookId, targetChapterIndex };
-}
-
-function patchedWrite(write: SourceSwitchWriteFact, patch: Partial<SourceSwitchWriteFact>): SourceSwitchWriteFact {
-  const result: SourceSwitchWriteFact = { generation: write.generation, action: write.action, confirmation: write.confirmation,
-    message: write.message, transactionId: write.transactionId, observedPending: write.observedPending,
-    intentPending: write.intentPending, readbackFailed: write.readbackFailed };
-  return Object.assign(result, patch);
-}

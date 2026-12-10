@@ -20,11 +20,9 @@ const LOG_DOMAIN = 0x5244;
 
 /** Single authoritative registry of library-scoped Host recovery sidecars. */
 export const READER_LIBRARY_SCOPED_INTENT_PATHS: ReadonlyArray<string> = [
-  'reader-source-switch-intent-v1.json',
   'reader-manga-source-switch-intent-v1.json',
   'reader-bookmark-intent-v1.json',
   'reader-cache-clear-intent-v1.json',
-  'reader-bookshelf-management-intent-v1.json',
   'reader-bookshelf-local-import-intent-v1.json',
   'reader-rules-journey-v1.json',
   'reader-rules-journey-steps-v1.json',

@@ -3,7 +3,6 @@ import {
   type BookshelfListParams,
   ReaderCoreGateway,
   type ShelfBook,
-  type BookshelfRemoveTarget,
   type ShelfBookUpsert,
 } from '../../../app/ReaderCoreGateway';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -27,13 +26,11 @@ import {
 import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
 import { type JsonObject, ReaderCoreRequestError } from '@reader/core-harmony';
 import {
-  BookshelfManagementIntentStore,
   type BookshelfOriginalIdentity,
   type BookshelfManagementMutationState,
-  type BookshelfManagementIntent,
   isBookshelfRemovalMethod,
   BookshelfManagementGateway,
-} from './BookshelfManagementIntentStore';
+} from './BookshelfManagementGateway';
 import { SourceGateway } from '../../source/application/SourceGateway';
 import {
   bookshelfSourceDisplayName,
@@ -69,6 +66,7 @@ export interface BookshelfRemovalTarget { sourceId: string; bookId: string; }
 export interface BookshelfRemoveOutcome {
   shelf: BookshelfDataState | undefined;
   receipt: PersistedReceiptProjection<BookshelfDataState>;
+  mutation?: BookshelfManagementMutationState;
   cleanupWarning?: string;
 }
 
@@ -252,8 +250,10 @@ export class BookshelfFlowGateway {
     return { batch, receipt: await this.readback(confirmation) };
   }
 
-  async remove(targets: BookshelfRemovalTarget[], batch: boolean): Promise<BookshelfRemoveOutcome> {
+  async remove(targets: BookshelfRemovalTarget[], batch: boolean, current: () => boolean): Promise<BookshelfRemoveOutcome> {
     const evidence = new ReaderWriteEvidence();
+    const management = BookshelfManagementGateway.forRuntime(this.owner);
+    let original: BookshelfManagementMutationState | undefined;
     let issue: string | undefined;
     try {
       if (targets.length === 0 || (!batch && targets.length !== 1) || targets.some((item: BookshelfRemovalTarget): boolean =>
@@ -261,36 +261,15 @@ export class BookshelfFlowGateway {
       const method = batch ? 'bookshelf.removeBatch' : 'bookshelf.remove';
       const params: JsonObject = batch ? { targets: targets.map((target: BookshelfRemovalTarget): JsonObject =>
         ({ sourceId: target.sourceId, bookId: target.bookId })) } : { sourceId: targets[0].sourceId, bookId: targets[0].bookId };
-      const store = BookshelfManagementIntentStore.forRuntime(this.owner);
-      const groups = new BookshelfManagementGateway(this.owner, store);
-      const current = (): boolean => ReaderRuntimeOwner.isCurrent(this.owner);
-      await store.execute(method, params, (actual, original, data): void => groups.qualifyOriginal(actual, original, data), evidence, current);
-      const id = store.snapshot().operationId;
-      if (id === undefined) throw new Error('删除原操作标识缺失');
-      await this.finishRemoval(store, id, current);
+      await management.write(method, params, evidence, current, dispatched => { original = dispatched; });
     } catch (error) { issue = errorMessageOf(error); }
     const confirmation = evidence.confirmation();
-    const receipt = await this.readback(confirmation, undefined, undefined, undefined,
+    const receipt = await this.readback(confirmation, undefined, undefined, current,
       confirmation === 'confirmed' ? undefined : issue);
-    return { shelf: receipt.value, receipt, cleanupWarning: confirmation === 'confirmed' ? issue : undefined };
-  }
-  async recoverRemoval(current: () => boolean, continuation?: BookshelfOriginalIdentity): Promise<BookshelfManagementMutationState> {
-    const store = BookshelfManagementIntentStore.forRuntime(this.owner);
-    const groups = new BookshelfManagementGateway(this.owner, store);
-    const removal = continuation !== undefined && isBookshelfRemovalMethod(continuation.method) ? continuation : undefined;
-    const state = await store.recover((method, params, data) => groups.qualifyOriginal(method, params, data), current, removal);
-    if (removal === undefined || state.operationId !== removal.operationId || state.method !== removal.method ||
-      state.confirmation !== 'confirmed' || !state.blocked || !state.canContinueOriginal) return state;
-    await this.finishRemoval(store, removal.operationId, current);
-    return store.snapshot();
-  }
-  private finishRemoval(store: BookshelfManagementIntentStore, id: string, current: () => boolean): Promise<void> {
-    return store.completeRemoval(id, (original: BookshelfManagementIntent): Promise<void> => {
-      const params = original.mutation.params;
-      const targets: BookshelfRemoveTarget[] = original.mutation.method === 'bookshelf.remove' ?
-        [{ sourceId: params['sourceId'] as string, bookId: params['bookId'] as string }] : params['targets'] as BookshelfRemoveTarget[];
-      return this.bookshelf.finishBookRemoval(targets, current);
-    }, current);
+    const pending = management.mutationSnapshot('removal');
+    const mutation = original !== undefined && pending.operationId === original.operationId ? pending :
+      confirmation === 'unknown' ? original : undefined;
+    return { shelf: receipt.value, receipt, mutation, cleanupWarning: confirmation === 'confirmed' ? issue : undefined };
   }
   reconcile(receipt: PersistedReceiptProjection<BookshelfDataState>, generation: number, current?: () => boolean):
     Promise<PersistedReceiptProjection<BookshelfDataState>> {
@@ -577,7 +556,7 @@ export interface BookshelfOperationSnapshot {
 
 export const EMPTY_BOOKSHELF_OPERATION_SNAPSHOT: BookshelfOperationSnapshot = {
   generation: 0, action: 'remove', filter: {readingState: 'all', sourceKind: 'all'}, busy: false, removalKey: '', batchRemovalBusy: false, reconcileBusy: false,
-  receipt: undefined, cleanupWarning: '', importPresentation: undefined, importIdentity: 0, importFailureMessage: '',
+  receipt: undefined, cleanupWarning: '', removalMutation: undefined, importPresentation: undefined, importIdentity: 0, importFailureMessage: '',
 };
 type BookshelfOperationObserver = (operation?: BookshelfOperationSnapshot, admissions?: BookshelfReadableAdmissionSnapshot[]) => void;
 interface BookshelfImportLease { current: () => boolean; canOpenPicker: () => boolean; }
@@ -590,8 +569,12 @@ interface SavedLocalImportTargetsEnvelope {
   targets: PendingLocalImportTarget[];
 }
 
+function newOperationSnapshot(): BookshelfOperationSnapshot {
+  return { ...EMPTY_BOOKSHELF_OPERATION_SNAPSHOT, filter: { ...EMPTY_BOOKSHELF_OPERATION_SNAPSHOT.filter } };
+}
+
 export class BookshelfOperationOwner {
-  private state = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_OPERATION_SNAPSHOT)) as BookshelfOperationSnapshot;
+  private state = newOperationSnapshot();
   private pendingRecovery?: () => Promise<void>;
   private importLease?: BookshelfImportLease;
   private instance = 0;
@@ -601,10 +584,12 @@ export class BookshelfOperationOwner {
   private pendingImportTargets: PendingLocalImportTarget[] = [];
   private readonly gateway: ReaderCoreGateway;
   private readonly owner: ReaderRuntimeOwner;
-  private readonly ledger: BookshelfManagementIntentStore;
+  private readonly management: BookshelfManagementGateway;
+  private readonly activationCurrent: () => boolean;
   constructor(owner: ReaderRuntimeOwner) {
     this.owner = owner;
-    this.ledger = BookshelfManagementIntentStore.forRuntime(owner);
+    this.activationCurrent = owner.currentLibraryActivationChecker();
+    this.management = BookshelfManagementGateway.forRuntime(owner);
     this.gateway = new ReaderCoreGateway(owner);
     registerLibraryActivationCacheReset((): void => {
       this.pendingRecovery = undefined;
@@ -612,8 +597,8 @@ export class BookshelfOperationOwner {
       this.tasks.clear();
       this.pendingImportTargets = [];
       this.admissionGeneration += 1;
-      this.state = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_OPERATION_SNAPSHOT)) as BookshelfOperationSnapshot;
-    });
+      this.state = newOperationSnapshot();
+    }, owner);
   }
 
   observe(instance: number, observer: BookshelfOperationObserver): (() => void) | undefined {
@@ -630,18 +615,14 @@ export class BookshelfOperationOwner {
     };
   }
   current(): BookshelfOperationSnapshot {
-    const s = this.state;
-    return { generation: s.generation, action: s.action, filter: s.filter, busy: s.busy, removalKey: s.removalKey,
-      batchRemovalBusy: s.batchRemovalBusy, reconcileBusy: s.reconcileBusy, receipt: s.receipt, cleanupWarning: s.cleanupWarning,
-      removalMutation: s.removalMutation, importPresentation: s.importPresentation, importIdentity: s.importIdentity,
-      importFailureMessage: s.importFailureMessage };
+    return { ...this.state };
   }
   canMutate(): boolean {
     return this.active() && !this.state.busy && !this.state.reconcileBusy &&
-      this.state.receipt?.receipt.confirmation !== 'unknown' && !this.ledger.snapshot().blocked;
+      this.state.receipt?.receipt.confirmation !== 'unknown' && !this.management.writesBlocked();
   }
   private active(current?: () => boolean): boolean {
-    try { return ReaderRuntimeOwner.isCurrent(this.owner) && (current?.() ?? true); } catch (_) { return false; }
+    try { return ReaderRuntimeOwner.isCurrent(this.owner) && this.activationCurrent() && (current?.() ?? true); } catch (_) { return false; }
   }
   presentImport(instance: number, current: () => boolean, canOpenPicker: () => boolean, restored?: string): number | undefined {
     if (!this.isObservedBy(instance) || !this.active(current)) return undefined;
@@ -671,18 +652,22 @@ export class BookshelfOperationOwner {
     Promise<BookshelfRemoveOutcome | undefined> {
     if (!this.canMutate() || !this.active(current) || targets.length === 0) return undefined;
     this.begin('remove', filter);
+    const state = this.state;
+    const currentRemoval = (): boolean => this.state === state && this.active();
     this.state.removalKey = batch ? '' : JSON.stringify([targets[0].sourceId, targets[0].bookId]);
     this.state.batchRemovalBusy = batch;
     this.publish();
     try {
       const gateway = new BookshelfFlowGateway(this.owner, filter);
-      const result = await gateway.remove(targets, batch);
-      this.state.removalMutation = this.ledger.snapshot();
+      const result = await gateway.remove(targets, batch, currentRemoval);
+      const paused = ReaderRuntimeOwner.isCurrent(this.owner) && this.owner.isLibraryReplacementInProgress();
+      if (this.state !== state || (!currentRemoval() && !paused)) return undefined;
+      this.state.removalMutation = result.mutation;
       this.state.cleanupWarning = result.cleanupWarning ?? '';
       result.receipt.facts.generation = this.state.generation;
       this.state.receipt = result.receipt;
-      return result;
-    } finally { this.finish(); }
+      return currentRemoval() ? result : undefined;
+    } finally { if (this.state === state) this.finish(); }
   }
 
   async importFiles(filter: BookshelfFilter, admitted: () => boolean, dropped?: string[]): Promise<BookshelfImportOutcome | undefined> {
@@ -785,31 +770,41 @@ export class BookshelfOperationOwner {
     Promise<PersistedReceiptProjection<BookshelfDataState> | undefined> {
     const s = this.state;
     if (!this.active(admitted) || s.busy || s.reconcileBusy) return undefined;
+    const deletion = cold || continuation !== undefined || s.action === 'remove';
+    let generation = s.generation;
+    const sameScope = (): boolean => this.state === s && s.generation === generation && this.active();
+    const current = (): boolean => sameScope() && this.active(admitted);
     s.reconcileBusy = true;
     this.publish();
-    const generation = s.generation;
-    const current = (): boolean => this.active(admitted) && s.generation === generation;
     try {
       const flow = new BookshelfFlowGateway(this.owner, filter);
       let original = s.receipt;
       let recoveredColdImport = false;
-      if (cold || continuation !== undefined || s.action === 'remove') {
+      if (deletion) {
         let exact: BookshelfManagementMutationState;
-        try { exact = await flow.recoverRemoval(current, continuation); }
+        try { exact = await this.management.recoverWrites(current, continuation, 'removal',
+          s.removalMutation?.blocked ? s.removalMutation.operationId : undefined); }
         catch (error) {
-          hilog.warn(0x5244, 'Reader', 'Bookshelf deletion ledger reconcile fell back: %{private}s', errorMessageOf(error));
-          exact = this.ledger.snapshot();
+          hilog.warn(0x5244, 'Reader', 'Bookshelf deletion reconciliation failed: %{private}s', errorMessageOf(error));
+          exact = this.management.mutationSnapshot('removal');
         }
-        if (!current()) return undefined;
-        s.removalMutation = exact;
-        if (isBookshelfRemovalMethod(exact.method) && exact.operationId !== undefined) {
+        if (!sameScope()) return undefined;
+        const previous = s.removalMutation;
+        const removalNeedsReadback = s.action === 'remove' && s.receipt?.facts.canRetry === true;
+        if (isBookshelfRemovalMethod(exact.method) && exact.operationId !== undefined &&
+          (!previous?.blocked || (previous.operationId === exact.operationId && previous.method === exact.method))) {
           if (cold && s.action === 'import' && s.receipt?.receipt.confirmation === 'unknown') return undefined;
+          if (s.action !== 'remove' || s.receipt === undefined) {
+            s.action = 'remove';
+            generation = ++nextOperationGeneration;
+            s.generation = generation;
+          }
+          s.removalMutation = exact;
           original = projectPersistedReceipt({ confirmation: exact.confirmation, readback: 'idle', value: s.receipt?.value,
-            generation, canRetry: exact.blocked || exact.confirmation === 'unknown', message: exact.message || undefined });
-        } else if (continuation !== undefined || (!cold && s.action === 'remove' && s.receipt?.receipt.confirmation === 'unknown')) {
-          original = projectPersistedReceipt({ confirmation: exact.confirmation, readback: 'idle', value: s.receipt?.value,
-            generation, canRetry: exact.blocked || exact.confirmation === 'unknown', message: exact.message || undefined });
-        } else if (cold) {
+            generation, canRetry: true, message: exact.message || undefined });
+          // The receipt belongs to the runtime even if this opening retires during readback.
+          s.receipt = original;
+        } else if (cold && !removalNeedsReadback && current()) {
           const persistedImport = await this.loadPersistedPendingImportTargets();
           if (!current() || persistedImport.length === 0) return undefined;
           this.pendingImportTargets = persistedImport;
@@ -818,7 +813,7 @@ export class BookshelfOperationOwner {
             generation, canRetry: true, message: '导入结果待核对；已成功保存的书籍会保留' });
         }
       }
-      if (original === undefined) return undefined;
+      if (original === undefined || !current()) return undefined;
       if ((recoveredColdImport || (!cold && s.action === 'import')) && original.receipt.confirmation === 'unknown') {
         if (this.pendingImportTargets.length === 0) {
           this.pendingImportTargets = await this.loadPersistedPendingImportTargets();
@@ -849,29 +844,26 @@ export class BookshelfOperationOwner {
       if (recoveredColdImport) {
         s.action = 'import';
         s.generation = ++nextOperationGeneration;
-      } else if (cold && (s.action !== 'remove' || s.receipt === undefined)) {
-        s.action = 'remove';
-        s.generation = ++nextOperationGeneration;
       }
       read.facts.generation = s.generation;
       s.filter = filter;
       s.receipt = read;
       if (s.action === 'import') s.importFailureMessage = read.refreshError ?? '';
       return read;
-    } finally { s.reconcileBusy = false; this.publish(); this.resumeRecovery(); }
+    } finally {
+      s.reconcileBusy = false;
+      this.publishSettlement(s);
+    }
   }
 
-  private pendingImportDirectory(): string | undefined {
+  private pendingImportPaths(): { directory: string; path: string } | undefined {
     const context = (this.owner as { getUIAbilityContext?: () => { filesDir?: string } | undefined }).getUIAbilityContext?.();
     if (typeof context?.filesDir !== 'string' || context.filesDir.length === 0) return undefined;
-    return readerHostFilesDirectory(context.filesDir);
-  }
-  private pendingImportIntentPath(): string | undefined {
-    const dir = this.pendingImportDirectory();
-    return dir === undefined ? undefined : `${dir}/${READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE}`;
+    const directory = readerHostFilesDirectory(context.filesDir);
+    return { directory, path: `${directory}/${READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE}` };
   }
   private async loadPersistedPendingImportTargets(): Promise<PendingLocalImportTarget[]> {
-    const path = this.pendingImportIntentPath();
+    const path = this.pendingImportPaths()?.path;
     if (path === undefined) return [];
     let raw: string;
     try { raw = await fileIo.readText(path); }
@@ -890,11 +882,7 @@ export class BookshelfOperationOwner {
       const activation = await readLibraryActivationState(port);
       if (activation.status !== 'ok') return [];
       try {
-        const parsed = JSON.parse(raw) as LibraryActivationFields;
-        const saved: LibraryActivationFields = {
-          libraryId: typeof parsed.libraryId === 'string' ? parsed.libraryId : undefined,
-          writerInstanceId: typeof parsed.writerInstanceId === 'string' ? parsed.writerInstanceId : undefined,
-        };
+        const saved = JSON.parse(raw) as LibraryActivationFields;
         if (matchesLibraryActivation(saved, activation) !== 'match') return [];
       } catch (_) {
         return [];
@@ -903,31 +891,24 @@ export class BookshelfOperationOwner {
     return valid;
   }
   private async savePendingImportTargets(targets: PendingLocalImportTarget[]): Promise<void> {
-    const dir = this.pendingImportDirectory();
-    const path = this.pendingImportIntentPath();
-    if (dir === undefined || path === undefined || targets.length === 0) return;
+    const paths = this.pendingImportPaths();
+    if (paths === undefined || targets.length === 0) return;
     try {
+      const envelope: SavedLocalImportTargetsEnvelope = { version: 1, targets };
       const port = this.owner as unknown as ReaderOperationRuntimePort;
       if (port.readLibraryBackupIdentity !== undefined) {
         const activation = await readLibraryActivationState(port);
         if (activation.status !== 'ok' || activation.identity === undefined) return;
-        const envelope: SavedLocalImportTargetsEnvelope = {
-          version: 1,
-          libraryId: activation.identity.libraryId,
-          writerInstanceId: activation.identity.writerInstanceId,
-          targets,
-        };
-        await replaceReaderAtomicSnapshot(path, dir, JSON.stringify(envelope));
-        return;
+        envelope.libraryId = activation.identity.libraryId;
+        envelope.writerInstanceId = activation.identity.writerInstanceId;
       }
-      const envelope: SavedLocalImportTargetsEnvelope = { version: 1, targets };
-      await replaceReaderAtomicSnapshot(path, dir, JSON.stringify(envelope));
+      await replaceReaderAtomicSnapshot(paths.path, paths.directory, JSON.stringify(envelope));
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Local import intent save failed: %{private}s', errorMessageOf(error));
     }
   }
   private async clearPendingImportTargets(): Promise<void> {
-    const path = this.pendingImportIntentPath();
+    const path = this.pendingImportPaths()?.path;
     if (path === undefined) return;
     try { await fileIo.unlink(path); }
     catch (error) {
@@ -950,8 +931,15 @@ export class BookshelfOperationOwner {
     this.state.busy = false;
     this.state.batchRemovalBusy = false;
     this.state.removalKey = '';
-    this.publish();
-    this.resumeRecovery();
+    this.publishSettlement(this.state);
+  }
+  private publishSettlement(state: BookshelfOperationSnapshot): void {
+    const publish = (): void => {
+      if (this.state === state && this.active()) { this.publish(); this.resumeRecovery(); }
+    };
+    const held = this.owner.libraryReplacementSettled?.();
+    if (held !== undefined) void held.then(publish);
+    else publish();
   }
   private resumeRecovery(): void {
     const next = this.pendingRecovery;

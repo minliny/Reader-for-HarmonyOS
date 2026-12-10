@@ -38,14 +38,14 @@ export class BookshelfHost {
     return session.catalog;
   }
   operations(owner: ReaderRuntimeOwner): BookshelfOperationOwner | undefined {
-    if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
+    if (!ReaderRuntimeOwner.isCurrent(owner) || !owner.currentLibraryActivationChecker()()) return undefined;
     const runtime = this.runtime(owner);
     runtime.operation ??= new BookshelfOperationOwner(owner);
     return runtime.operation;
   }
 
   management(owner: ReaderRuntimeOwner): BookshelfManagementOrchestrator | undefined {
-    if (!ReaderRuntimeOwner.isCurrent(owner)) return undefined;
+    if (!ReaderRuntimeOwner.isCurrent(owner) || !owner.currentLibraryActivationChecker()()) return undefined;
     const runtime = this.runtime(owner);
     runtime.management ??= new BookshelfManagementOrchestrator((): void => {}, (): boolean => false, owner);
     return runtime.management;

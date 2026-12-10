@@ -56,11 +56,6 @@ const hooks = registerStrictHarmonyHooks({
     }`,
     '/ReaderPublicLongBook': 'export async function prepareReaderPublicLongBook() {}',
     '/BundledBookSourceSupply': 'export function canonicalRulePayloadJson(obj) { return JSON.stringify(obj); }',
-    '/BookshelfFlowGateway': `export class BookshelfFlowGateway {
-      async recoverRemoval() { return { blocked: false, canContinueOriginal: false }; }
-    }`,
-    '/BookshelfManagementIntentStore':
-      'export function isBookshelfRemovalMethod() { return false; }',
   },
 });
 

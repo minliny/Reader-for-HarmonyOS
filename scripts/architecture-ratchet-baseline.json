@@ -36,11 +36,9 @@
   },
   "subtractiveMetrics": {
     "bypassStoreFiles": {
-      "count": 3,
+      "count": 1,
       "files": [
-        "app/ReaderHostSnapshotStore.ts",
-        "features/bookshelf/application/BookshelfManagementIntentStore.ts",
-        "features/source/application/SourceSwitchIntentStore.ts"
+        "app/ReaderHostSnapshotStore.ts"
       ]
     },
     "mutableStaticFiles": {

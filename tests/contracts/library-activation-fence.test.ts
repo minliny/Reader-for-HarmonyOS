@@ -77,7 +77,7 @@ test('Stage 2: reconcileLibraryScopedIntents quarantines mismatched sidecars cen
         JSON.stringify({ libraryId: 'lib-1', writerInstanceId: 'writer-old', operationId: 'op-1' }),
       );
     }
-    const keepPath = join(baseDir, 'reader-bookshelf-management-intent-v1.json');
+    const keepPath = join(baseDir, 'reader-bookshelf-local-import-intent-v1.json');
     await writeFile(
       keepPath,
       JSON.stringify({ libraryId: 'lib-1', writerInstanceId: 'writer-new', operationId: 'op-2' }),
@@ -89,14 +89,35 @@ test('Stage 2: reconcileLibraryScopedIntents quarantines mismatched sidecars cen
       false,
     );
     assert.equal(flushed, 1);
-    assert.equal(quarantined.includes('reader-source-switch-intent-v1.json'), true);
+    assert.equal(quarantined.includes('reader-manga-source-switch-intent-v1.json'), true);
     assert.equal(quarantined.includes('reader-bookmark-intent-v1.json'), true);
     assert.equal(quarantined.includes('reader-offline/storage-cleanup-journal-v1.json'), true);
-    assert.equal(quarantined.includes('reader-bookshelf-management-intent-v1.json'), false);
+    assert.equal(quarantined.includes('reader-bookshelf-local-import-intent-v1.json'), false);
     assert.equal(existsSync(keepPath), true);
-    assert.equal(existsSync(join(baseDir, 'reader-source-switch-intent-v1.json')), false);
+    assert.equal(existsSync(join(baseDir, 'reader-manga-source-switch-intent-v1.json')), false);
   } finally {
     unregister();
+    await rm(baseDir, { recursive: true, force: true });
+  }
+});
+
+test('Library activation ignores retired intent files even during restore', async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'reader-retired-intents-'));
+  try {
+    const shelfPath = join(baseDir, 'reader-bookshelf-management-intent-v1.json');
+    const sourcePath = join(baseDir, 'reader-source-switch-intent-v1.json');
+    await mkdir(shelfPath);
+    await writeFile(sourcePath, '{not valid JSON');
+
+    const quarantined = await reconcileLibraryScopedIntents(
+      baseDir,
+      { libraryId: 'lib-1', writerInstanceId: 'writer-new' },
+      true,
+    );
+    assert.deepEqual(quarantined, []);
+    assert.equal(existsSync(shelfPath), true);
+    assert.equal(existsSync(sourcePath), true);
+  } finally {
     await rm(baseDir, { recursive: true, force: true });
   }
 });
