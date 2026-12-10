@@ -1,8 +1,8 @@
 import type { ReaderOperationRuntimePort } from '../../../common/ReaderRuntimeOwnerPort';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
+import type { ReadingSessionProgressReceipt } from './ReadingSessionProgressOwner';
 import type { common } from '@kit.AbilityKit';
 import type { image } from '@kit.ImageKit';
-import type { ReadingProgressJournal } from './ReadingProgressJournal';
 import type {
   JsonObject,
   ReaderCoreResultEvent,
@@ -25,8 +25,8 @@ export type {
 
 /** The only Core request surface feature gateways may consume. */
 export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {
-  /** Runtime-owned finite progress checkpoints, independent of mounted pages. */
-  getReadingProgressJournal?(): ReadingProgressJournal;
+  /** One upgrade drain shared across reading entry and live progress writes. */
+  drainLegacyReadingProgress?(sourceId?: string, bookId?: string): Promise<ReadingSessionProgressReceipt | undefined>;
   getReadingRecordGateway?(): { currentDeviceId(): Promise<string> };
   /** Qualified background ACK only; reuses the existing shelf change channel. */
   notifyBackgroundReadingProgressConfirmed?(sourceId: string, bookId: string): void;

@@ -1,4 +1,4 @@
-import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
+import type { JsonObject, ReaderCoreErrorEvent, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { encodeReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
@@ -20,20 +20,22 @@ export type ReadingProgressSettlement =
       readonly operationId: string;
       readonly progressRevision?: string;
       readonly anchor: LocalReadingAnchor;
+      readonly progress: LocalReadingProgress;
       readonly replayed: boolean;
       readonly settledAt: number;
     }
   | {
-      readonly kind: 'superseded';
+      readonly kind: 'rejected';
       readonly operationId: string;
-      readonly replacedByOperationId: string;
-      readonly settledAt: number;
+      readonly error: Error;
+      readonly reason?: string;
     }
   | {
       readonly kind: 'unknown';
       readonly operationId: string;
       readonly anchor: LocalReadingAnchor;
       readonly reason: string;
+      readonly error: Error;
       readonly settledAt: number;
     };
 
@@ -139,6 +141,7 @@ export class ReadingPositionGateway {
       (params['expectedProcessingVersion'] !== undefined && stored.processingVersion !== params['expectedProcessingVersion']) ||
       (update.locationRevision !== undefined && stored.locationRevision !== update.locationRevision))
       this.fail(remote, 'identityMismatch', command + ' retained a different current progress row', command);
+    if (update.operationId !== undefined) this.assertOperationReceipt(stored, update.operationId);
     if (transactionId !== undefined) {
       if (data['transactionId'] !== transactionId || data['sourceSwitchFinalized'] !== true)
         this.fail(remote, 'invalidResponse', command + ' did not atomically finalize the source switch', command);
@@ -148,10 +151,7 @@ export class ReadingPositionGateway {
     return stored;
   }
 
-  /**
-   * Idempotent progress save carrying `operationId` with readback reconciliation on uncertain failures.
-   * Returns `'committed'` only when Core commitment is proved, and `'unknown'` otherwise.
-   */
+  /** Core owns the receipt. A transport or decoding failure requires an operation query. */
   async save(request: ReadingPositionSaveRequest): Promise<ReadingProgressSettlement> {
     try {
       const stored = await this.write(
@@ -169,46 +169,60 @@ export class ReadingPositionGateway {
           operationId: request.operationId,
         },
         request.current,
-        {
-          anchor: request.anchor,
-          layout: request.layout,
-          chapterTitle: request.chapterTitle,
-        },
+        { anchor: request.anchor, layout: request.layout, chapterTitle: request.chapterTitle },
         request.dispatch,
       );
-      return {
-        kind: 'committed',
-        operationId: request.operationId,
-        progressRevision: stored.progressRevision,
-        anchor: request.anchor,
-        replayed: stored.operationReplayed === true,
-        settledAt: Date.now(),
-      };
+      return this.committed(request, stored, stored.operationReplayed === true);
     } catch (error) {
-      if (request.current?.() !== false && !(error instanceof BookRequestNotDispatchedError)) {
+      const failure = readingProgressWriteFailure(error);
+      const nonExecution = readingProgressWriteDidNotExecute(error);
+      if (error instanceof BookRequestNotDispatchedError || failure?.code === 'INVALID_PARAMS' || nonExecution) {
+        return { kind: 'rejected', operationId: request.operationId, error: error as Error,
+          reason: nonExecution && failure?.code !== 'INVALID_PARAMS' ? 'NON_EXECUTION' :
+            failure?.details?.['reason'] as string | undefined };
+      }
+      if (request.current?.() !== false) {
         try {
-          const queried = await this.queryOperation(request.identity, request.operationId, request.current);
-          if (queried.status === 'committed' && queried.receipt !== undefined) {
-            return {
-              kind: 'committed',
-              operationId: request.operationId,
-              progressRevision: queried.receipt.committedRevision,
-              anchor: request.anchor,
-              replayed: true,
-              settledAt: Date.now(),
-            };
-          }
-        } catch (_queryError) {
-          // Operation query failed; keep 'unknown' so caller preserves local checkpoint.
+          const receipt = await this.reconcileSave(request);
+          if (receipt !== undefined) return receipt;
+        } catch (_) {
+          // Keep the original failure and the exact submitted request for reconciliation.
         }
       }
       return {
-        kind: 'unknown',
-        operationId: request.operationId,
-        anchor: request.anchor,
-        reason: error instanceof Error ? error.message : 'READING_POSITION_SAVE_UNKNOWN',
-        settledAt: Date.now(),
+        kind: 'unknown', operationId: request.operationId, anchor: request.anchor, error: error as Error,
+        reason: error instanceof Error ? error.message : 'READING_POSITION_SAVE_UNKNOWN', settledAt: Date.now(),
       };
+    }
+  }
+
+  async reconcileSave(request: ReadingPositionSaveRequest): Promise<ReadingProgressSettlement | undefined> {
+    const queried = await this.queryOperation(request.identity, request.operationId, request.current);
+    const receipt = queried.receipt;
+    if (receipt === undefined) return undefined;
+    const stored = receipt.result;
+    const anchor = request.anchor;
+    if (stored.chapterIndex !== anchor.chapterIndex || stored.chapterOffset !== anchor.chapterOffset ||
+      (request.identity.sourceId !== LOCAL_SOURCE_ID && stored.chapterProgress !== anchor.chapterProgress) ||
+      (anchor.bodyVersion !== undefined && stored.bodyVersion !== anchor.bodyVersion) ||
+      (anchor.processingVersion !== undefined && stored.processingVersion !== anchor.processingVersion) ||
+      (anchor.retainedProgressReceipt?.locationRevision !== undefined &&
+        stored.locationRevision !== anchor.retainedProgressReceipt.locationRevision)) {
+      return { kind: 'rejected', operationId: request.operationId, reason: 'READING_PROGRESS_OPERATION_SUPERSEDED',
+        error: new Error('READING_PROGRESS_OPERATION_TARGET_MISMATCH') };
+    }
+    return this.committed(request, stored, true);
+  }
+
+  private committed(request: ReadingPositionSaveRequest, progress: LocalReadingProgress,
+    replayed: boolean): ReadingProgressSettlement {
+    return { kind: 'committed', operationId: request.operationId, anchor: request.anchor, progress,
+      progressRevision: progress.progressRevision, replayed, settledAt: Date.now() };
+  }
+
+  private assertOperationReceipt(progress: LocalReadingProgress, operationId: string): void {
+    if (progress.operationId !== operationId || !progress.progressRevision?.trim()) {
+      throw new Error('READING_PROGRESS_OPERATION_RECEIPT_MISMATCH');
     }
   }
 
@@ -243,6 +257,8 @@ export class ReadingPositionGateway {
       this.fail(remote, 'invalidResponse', command + ' receipt returned invalid committedAt', command);
     }
     const result = this.decodeProgress(rawReceipt['result'], identity, command);
+    this.assertOperationReceipt(result, operationId);
+    if (result.progressRevision !== committedRevision) throw new Error('READING_PROGRESS_OPERATION_REVISION_MISMATCH');
     return {
       status: 'committed',
       receipt: {
@@ -416,4 +432,32 @@ export class ReadingPositionGateway {
     if (remote) throw new RemoteReadingGatewayError(code, message, command);
     throw new Error(message);
   }
+}
+
+interface ProgressWriteFailure {
+  event?: ReaderCoreErrorEvent;
+  nonExecution?: boolean;
+}
+
+function progressWriteFailureEnvelope(error: unknown): ProgressWriteFailure | undefined {
+  const raw = error instanceof RemoteReadingGatewayError ? error.causeValue : error;
+  return raw !== null && typeof raw === 'object' ? raw as ProgressWriteFailure : undefined;
+}
+
+export function readingProgressWriteFailure(error: unknown): ReaderCoreErrorEvent['error'] | undefined {
+  return progressWriteFailureEnvelope(error)?.event?.error;
+}
+
+export function readingProgressWriteDidNotExecute(error: unknown): boolean {
+  const envelope = progressWriteFailureEnvelope(error);
+  const event = envelope?.event?.error;
+  const details = event?.details;
+  if (envelope?.nonExecution === true || details?.['nonExecution'] === true) return true;
+  const kind = details?.['transactionKind'];
+  const pending = details?.['pendingHostOperationCount'];
+  const retryDelay = details?.['retryAfterMillis'];
+  return event?.code === 'TRANSACTION_PENDING' &&
+    (kind === 'storageApply' || kind === 'persistenceMutation' || kind === 'hostOperationDrain') &&
+    typeof pending === 'number' && Number.isSafeInteger(pending) && pending >= 0 &&
+    typeof retryDelay === 'number' && Number.isSafeInteger(retryDelay) && retryDelay >= 0;
 }

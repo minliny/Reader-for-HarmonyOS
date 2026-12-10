@@ -957,9 +957,6 @@ export class ReadingEntryHost {
     void this.runtime.getAppearanceStore().load().catch((): void => {
       // Warmup preload errors surface on explicit reader entry.
     });
-    void this.runtime.getReadingProgressJournal().all().catch((): void => {
-      // Warmup preload errors surface on explicit reader entry.
-    });
   }
 
   private begin(lease: ReadingEntryLease, book: ReadingBookDetail, inBookshelf: boolean, loadingMessage: string,

@@ -61,7 +61,7 @@ import type { ReadingChapterMeasurementProjection } from '../application/Reading
 import { readingParagraphBoundaryMode, type ReadingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
 import type { ReaderProgressProducerIntent, ReadingProgressIdentity } from '../application/ReadingProgressCoordinator';
 import type { ReaderTtsProgressCommit } from '../application/ReaderTtsSessionCoordinator';
-import { ReadingSessionGateway, recoverReadingProgress, type ReadingSessionSource } from '../application/ReadingSessionGateway';
+import { ReadingSessionGateway, type ReadingSessionSource } from '../application/ReadingSessionGateway';
 import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
@@ -1422,12 +1422,6 @@ export class ReaderChapterSessionController {
       message,
       remoteReadingFailureKindOf(error),
     );
-  }
-
-  runProgressRecovery(): void {
-    void recoverReadingProgress(this.ctx.shared.replaceRuntime as ReadingGatewayRuntime).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Progress recovery warning: %{public}s', errorMessageOf(error));
-    });
   }
 
   handleDirectoryOpenNavigation(): void {

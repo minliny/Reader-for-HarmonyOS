@@ -65,10 +65,10 @@ import type {
   SharedDownloadStoragePolicyResult,
   DownloadStorageSummary,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
+import { flushReadingSessionProgress } from '../features/reading/application/ReadingSessionProgressOwner';
 import { ReadingRecordGateway } from '../features/reading/application/ReadingRecordGateway';
-import { ReadingProgressJournal } from '../features/reading/application/ReadingProgressJournal';
-import { ReadingProgressIntentFile } from '../features/reading/application/ReadingProgressIntentFile';
-import { recoverReadingProgress } from '../features/reading/application/ReadingSessionGateway';
+import { ReadingLegacyProgressDrain, readingLegacyProgressStorage } from '../features/reading/application/ReadingLegacyProgressDrain';
+import type { ReadingSessionProgressReceipt } from '../features/reading/application/ReadingSessionProgressOwner';
 import { readerHostFilesDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
@@ -142,7 +142,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private coreCapabilities: Set<string> = new Set<string>();
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
   private readingRecordGateway: ReadingRecordGateway | undefined;
-  private readingProgressJournal: ReadingProgressJournal | undefined;
+  private legacyProgressActivation = -1;
+  private legacyProgressDrain: ReadingLegacyProgressDrain | undefined;
   private sourceManagementRevision: number = 0;
   private readonly sourceManagementObservers: Set<() => void> = new Set();
 
@@ -174,13 +175,30 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.readingRecordGateway;
   }
 
-  getReadingProgressJournal(): ReadingProgressJournal {
-    if (this.readingProgressJournal === undefined) this.readingProgressJournal = new ReadingProgressJournal(
-      new ReadingProgressIntentFile(readerHostFilesDirectory(this.getUIAbilityContext().filesDir),
-        (): boolean => ReaderRuntimeOwner.isCurrent(this)),
-      this,
-    );
-    return this.readingProgressJournal;
+  drainLegacyReadingProgress(sourceId?: string, bookId?: string): Promise<ReadingSessionProgressReceipt | undefined> {
+    if (!this.postRecoveryTasksStarted || this.state !== 'ready' || !ReaderRuntimeOwner.isCurrent(this)) {
+      return Promise.resolve(undefined);
+    }
+    const generation = this.activationScope.generation();
+    if (this.legacyProgressActivation !== generation) {
+      this.legacyProgressActivation = generation;
+      const current = (): boolean => this.activationScope.isCurrent(generation) &&
+        ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready';
+      const storage = readingLegacyProgressStorage(readerHostFilesDirectory(this.getUIAbilityContext().filesDir));
+      const drain = new ReadingLegacyProgressDrain(this, storage, current);
+      this.legacyProgressDrain = drain;
+      this.backgroundTasks.track(drain.completion.catch((error: Error): void => {
+        if (current()) hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress recovery deferred: %{private}s', errorMessageOf(error));
+      }));
+    }
+    if (sourceId === undefined || bookId === undefined) return Promise.resolve(undefined);
+    return this.legacyProgressDrain?.forBook(sourceId, bookId)
+      .then((receipt): ReadingSessionProgressReceipt | undefined =>
+        this.activationScope.isCurrent(generation) && this.state === 'ready' ? receipt : undefined)
+      .catch((): undefined => {
+        // The background completion reports the failure and the old file stays available.
+        return undefined;
+      }) ?? Promise.resolve(undefined);
   }
 
   notifyBackgroundReadingProgressConfirmed(sourceId: string, bookId: string): void {
@@ -194,16 +212,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       (): Promise<void> => this.getReadingRecordGateway().recover(),
       (error: Error): void => {
         hilog.warn(LOG_DOMAIN, 'Reader', 'Reading record recovery: %{private}s', errorMessageOf(error));
-      },
-    );
-  }
-
-  private recoverReadingProgressInBackground(): void {
-    this.backgroundTasks.runSingleFlight(
-      'readingProgress',
-      (): Promise<void> => recoverReadingProgress(this),
-      (error: Error): void => {
-        hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress recovery: %{private}s', error.message);
       },
     );
   }
@@ -317,7 +325,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     mangaOfflineScope?: MangaOfflineProbeScope, mangaReadingScope?: MangaOfflineProbeScope,
     mangaSelectionMode?: MangaProbeSelectionMode, publicFixture?: ReaderPublicFixtureScope): ReaderRuntimeOwner {
     const current = ReaderRuntimeOwner.instance;
-    if (current === undefined || current.state === 'closing' || current.state === 'closed') {
+    if (current === undefined || current.closeTask !== undefined || current.state === 'closed') {
       const predecessorClose = current?.closeTask ?? Promise.resolve();
       ReaderRuntimeOwner.instance = new ReaderRuntimeOwner(context, predecessorClose, disableOptionalEntryMemory,
         mangaOfflineScope, mangaReadingScope, mangaSelectionMode, publicFixture);
@@ -657,7 +665,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.wakeReadingPreparations();
     if (changed && foreground && this.state === 'ready') {
       this.recoverReadingRecordInBackground();
-      this.recoverReadingProgressInBackground();
       this.maintainMangaExpiryInBackground();
     }
   }
@@ -886,7 +893,11 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       try {
         const runtime = this.runtime;
         if (runtime !== undefined && this.state === 'ready') {
-          await runtime.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
+          try {
+            await flushReadingSessionProgress(this);
+          } finally {
+            await runtime.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
+          }
         }
       } finally {
         try {
@@ -942,6 +953,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     );
     if (quarantined.length > 0 || quarantineUnscopedOnRestore) {
       this.activationScope.rotate();
+      void this.drainLegacyReadingProgress();
     }
     return quarantined;
   }
@@ -1002,6 +1014,20 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   async close(): Promise<void> {
+    if (this.closeTask !== undefined) return this.closeTask;
+    if (this.state === 'closed') return;
+    this.closeTask = this.closeAfterReadingProgress();
+    return this.closeTask;
+  }
+
+  private async closeAfterReadingProgress(): Promise<void> {
+    if (this.state === 'ready') {
+      try {
+        await flushReadingSessionProgress(this, true);
+      } catch (error) {
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress teardown flush failed: %{private}s', errorMessageOf(error));
+      }
+    }
     this.readingRecordGateway?.stopBackground();
     this.mangaProbes.network?.release('runtime-close');
     this.preparationForeground = false;
@@ -1023,16 +1049,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.entryPreparations?.close();
     this.bookCoordinator?.close();
     this.sourceManagementObservers.clear();
-    if (this.closeTask !== undefined) {
-      return this.closeTask;
-    }
-    if (this.state === 'closed') {
-      return;
-    }
     this.state = 'closing';
     ReadingBodyImageHost.instance.setMangaMetadataInspector(undefined);
-    this.closeTask = this.closeDownloadsAndRuntime();
-    return this.closeTask;
+    await this.closeDownloadsAndRuntime();
   }
 
   private async closeDownloadsAndRuntime(): Promise<void> {
@@ -1160,7 +1179,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     }
     this.postRecoveryTasksStarted = true;
     this.recoverReadingRecordInBackground();
-    this.recoverReadingProgressInBackground();
+    void this.drainLegacyReadingProgress();
     if (this.preparationForeground) {
       this.maintainMangaExpiryInBackground();
     }

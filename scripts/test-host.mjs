@@ -54,6 +54,7 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/delivery/real-core-cli-session.test.ts',
   'tests/detail-reading/bookmark-library-switch-recovery.test.ts',
   'tests/detail-reading/directory-rules-protocol.test.ts',
+  'tests/detail-reading/reading-progress-operation-protocol.test.ts',
   'tests/detail-reading/reading-record-gateway-recovery.test.ts',
   'tests/detail-reading/stage2a-durability-regressions.test.ts',
   'tests/downloads/download-cleanup-operation-recovery.test.ts',
