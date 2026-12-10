@@ -41,12 +41,12 @@ import type { ReaderSessionMorphSourceKind, ReaderSessionMorphSourceMeasurement 
 
 export type ReaderControlTemporaryInputKind = '' | 'inlineEditor' | 'modal' | 'moreMenu';
 export type ReaderControlMoreSheetMode = '' | 'tts' | 'autoPage' | 'appearance' | 'settings';
-export type ReaderControlLevel = 'hidden' | 'home' | 'secondary';
+type ReaderControlLevel = 'hidden' | 'home' | 'secondary';
 export type ReaderControlForm = 'quick' | 'full';
 export type ReaderControlModule = 'directory' | 'tts' | 'appearance' | 'settings' | 'search' | 'autoPage' | 'replace';
-export type ReaderControlDirectoryTab = 'directory' | 'bookmarks';
-export type ReaderControlTransitionKind = 'open' | 'navigate' | 'morph' | 'dismiss';
-export type ReaderControlTransitionIntent = 'forward' | 'back' | 'dismiss';
+type ReaderControlDirectoryTab = 'directory' | 'bookmarks';
+type ReaderControlTransitionKind = 'open' | 'navigate' | 'morph' | 'dismiss';
+type ReaderControlTransitionIntent = 'forward' | 'back' | 'dismiss';
 
 export type ReaderControlPage =
   | 'home'
@@ -75,7 +75,7 @@ export interface ReaderControlVisualFrame {
   visibilityProgress: number;
 }
 
-export interface ReaderControlTransitionSnapshot {
+interface ReaderControlTransition {
   kind: ReaderControlTransitionKind;
   intent: ReaderControlTransitionIntent;
   fromLocation: ReaderControlLocation;
@@ -89,10 +89,6 @@ export interface ReaderControlTransitionSnapshot {
   durationMs: number;
 }
 
-export interface ReaderControlTransition extends ReaderControlTransitionSnapshot {
-  interruptedOperation?: ReaderControlTransitionSnapshot;
-}
-
 export interface ReaderControlSessionState {
   location: ReaderControlLocation;
   transition: ReaderControlTransition | undefined;
@@ -101,12 +97,12 @@ export interface ReaderControlSessionState {
   closeRevision: number;
 }
 
-export interface ReaderControlBackResult {
+interface ReaderControlBackResult {
   state: ReaderControlSessionState;
   consumed: boolean;
 }
 
-export interface ReaderControlPanelBackResult {
+interface ReaderControlPanelBackResult {
   state: ReaderControlSessionState;
   moreSheetMode: ReaderControlMoreSheetMode;
   consumed: boolean;
@@ -123,7 +119,7 @@ export interface ReaderControlHostTiming {
   fixedIsland?: boolean;
 }
 
-export interface ReaderControlHostInputContext {
+interface ReaderControlHostInputContext {
   mounted: boolean;
   exitRequested: boolean;
   appForeground: boolean;
@@ -689,12 +685,6 @@ export class ReaderControlFactDelivery {
   }
 }
 
-export function createReaderControlFactDelivery(): ReaderControlFactDelivery {
-  return new ReaderControlFactDelivery();
-}
-
-export type ReaderControlNativeFactDelivery = ReaderControlFactDelivery;
-
 export type ReaderControlNativeMotionMode = 'visibility' | 'directSheet' | 'moduleNavigate' | 'morph' | 'frameLoop';
 
 export function readerControlNativeMotionMode(
@@ -721,7 +711,7 @@ function duration(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
-export function copyReaderControlLocation(location: ReaderControlLocation): ReaderControlLocation {
+function copyReaderControlLocation(location: ReaderControlLocation): ReaderControlLocation {
   return {
     level: location.level,
     module: location.module,
@@ -745,7 +735,7 @@ function endpointFrame(location: ReaderControlLocation): ReaderControlVisualFram
   };
 }
 
-function copyTransitionSnapshot(value: ReaderControlTransitionSnapshot): ReaderControlTransition {
+function copyTransition(value: ReaderControlTransition): ReaderControlTransition {
   return {
     kind: value.kind,
     intent: value.intent,
@@ -759,14 +749,6 @@ function copyTransitionSnapshot(value: ReaderControlTransitionSnapshot): ReaderC
     elapsedMs: value.elapsedMs,
     durationMs: value.durationMs,
   };
-}
-
-function copyTransition(value: ReaderControlTransition): ReaderControlTransition {
-  const next: ReaderControlTransition = copyTransitionSnapshot(value);
-  if (value.interruptedOperation !== undefined) {
-    next.interruptedOperation = copyTransitionSnapshot(value.interruptedOperation);
-  }
-  return next;
 }
 
 export function copyReaderControlSessionState(state: ReaderControlSessionState): ReaderControlSessionState {
@@ -938,14 +920,14 @@ export function setReaderControlDirectoryTab(state: ReaderControlSessionState, t
   return next;
 }
 
-export function expandReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlSessionState {
+function expandReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlSessionState {
   const target = readerControlContentLocation(state);
   if (target.level !== 'secondary') return state;
   target.form = 'full';
   return startTransition(state, target, 'morph', 'forward', durationMs);
 }
 
-export function collapseReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlSessionState {
+function collapseReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlSessionState {
   const target = readerControlContentLocation(state);
   if (target.level !== 'secondary') return state;
   target.form = 'quick';
@@ -991,7 +973,7 @@ export function resumeReaderControlSessionTarget(
   );
 }
 
-export function backReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlBackResult {
+function backReaderControlSession(state: ReaderControlSessionState, durationMs: number): ReaderControlBackResult {
   if (state.location.level === 'hidden' && state.transition === undefined) {
     return { state, consumed: false };
   }
@@ -1178,7 +1160,7 @@ export function shouldClearTtsRatePreview(ratePreview: number, stateRate: number
   return ratePreview >= 0 && Number.isFinite(stateRate) && Math.abs(ratePreview - stateRate) < 1e-4;
 }
 
-export interface ReaderReplaceDraftIntParseResult {
+interface ReaderReplaceDraftIntParseResult {
   valid: boolean;
   value: number;
 }

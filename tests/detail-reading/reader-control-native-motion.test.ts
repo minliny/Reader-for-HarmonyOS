@@ -32,8 +32,8 @@ test('readerControlNativeMotionMode keeps frameLoop for active drags and probed 
 
 test('ReaderControlMotionFrameCache reuses cached visibility=1 layout frames and encodes hidden resting offsets', () => {
   const cache = new ReaderControlMotionFrameCache();
-  const layoutFirst = cache.sample(1, 0, 360, 700, 12, 320, 0, undefined, 'legacy', false);
-  const layoutSecond = cache.sample(1, 0, 360, 700, 12, 320, 0, undefined, 'legacy', false);
+  const layoutFirst = cache.sample(1, 0, 360, 700, 12, 320, undefined, 'legacy', false);
+  const layoutSecond = cache.sample(1, 0, 360, 700, 12, 320, undefined, 'legacy', false);
   assert.equal(layoutFirst, layoutSecond);
   assert.equal(layoutFirst.visibility, 1);
   assert.equal(layoutFirst.topBar.opacity, 1);
@@ -41,13 +41,13 @@ test('ReaderControlMotionFrameCache reuses cached visibility=1 layout frames and
   assert.equal(layoutFirst.dock.opacity, 1);
   assert.equal(layoutFirst.dock.translateY + 0, 0);
 
-  const hidden = cache.sample(0, 0, 360, 700, 12, 320, 0, undefined, 'legacy', false);
+  const hidden = cache.sample(0, 0, 360, 700, 12, 320, undefined, 'legacy', false);
   assert.equal(hidden.topBar.opacity, 0);
   assert.equal(hidden.topBar.translateY, READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y);
   assert.equal(hidden.dock.opacity, 0);
   assert.equal(hidden.dock.translateY, READER_CONTROL_MR1_DOCK_TRANSLATE_Y);
 
-  const reducedHidden = cache.sample(0, 0, 360, 700, 12, 320, 0, undefined, 'legacy', true);
+  const reducedHidden = cache.sample(0, 0, 360, 700, 12, 320, undefined, 'legacy', true);
   assert.equal(reducedHidden.topBar.opacity, 0);
   assert.equal(reducedHidden.topBar.translateY, 0);
   assert.equal(reducedHidden.dock.opacity, 0);

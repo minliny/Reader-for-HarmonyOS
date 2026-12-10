@@ -15,18 +15,21 @@ import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
   normalizeReaderAutoPageSpeedSeconds,
+  normalizeReaderAutoPageTimerValue,
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
 import { ReaderControlAutoPageIslandSection } from './ReaderControlAutoPageIslandSection';
 import { readerControlPlaybackSourceKind, type ReaderControlPlaybackMeasuredRect } from './ReaderControlLayout';
 import { readerControlAutoPageTimerEditable, type ReaderControlForm } from './ReaderControlState';
-import {
-  readerControlAutoPageAdjacentTimerValue,
-  readerControlAutoPageHasAdjacentTimerValue,
-  readerControlAutoPagePageTurnStyleName,
-  readerControlAutoPageTimerValue,
-} from './ReaderControlTtsFormatting';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
+
+function readerControlAutoPagePageTurnStyleName(style: ReaderPageTurnStyle): string {
+  if (style === 'slide') return '平移翻页';
+  if (style === 'simulation') return '拟真翻页';
+  if (style === 'scroll') return '上下滚动';
+  if (style === 'none') return '无动画';
+  return '覆盖翻页';
+}
 
 @Component
 export struct ReaderControlAutoPageContent {
@@ -196,17 +199,18 @@ export struct ReaderControlAutoPageContent {
   }
 
   private timerValue(minutes: boolean): number {
-    return readerControlAutoPageTimerValue(minutes ? this.timerMinutes : this.timerSeconds, minutes);
+    return normalizeReaderAutoPageTimerValue(minutes ? this.timerMinutes : this.timerSeconds, minutes);
   }
 
   private timerReady(minutes: boolean, delta: number): boolean {
-    return readerControlAutoPageTimerEditable(this.status, this.actionable()) &&
-      readerControlAutoPageHasAdjacentTimerValue(this.timerValue(minutes), minutes, delta);
+    if (!readerControlAutoPageTimerEditable(this.status, this.actionable())) return false;
+    const next = this.timerValue(minutes) + delta;
+    return normalizeReaderAutoPageTimerValue(next, minutes) === next;
   }
 
   private editTimer(minutes: boolean, delta: number): void {
     if (!this.timerReady(minutes, delta)) return;
-    const next = readerControlAutoPageAdjacentTimerValue(this.timerValue(minutes), minutes, delta);
+    const next = this.timerValue(minutes) + delta;
     this.onTimerChange(minutes ? next : this.timerValue(true), minutes ? this.timerValue(false) : next);
   }
 

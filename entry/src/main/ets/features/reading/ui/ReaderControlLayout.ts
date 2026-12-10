@@ -36,30 +36,26 @@ import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState.ts'
 export const READER_CONTROL_MR1_DOCK_TRANSLATE_Y = 18;
 export const READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y = -8;
 export const READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE = 140;
-export const READER_CONTROL_MOTION_FULL_CONTENT_VERTICAL_RESERVE = 70;
+const READER_CONTROL_MOTION_FULL_CONTENT_VERTICAL_RESERVE = 70;
 export const READER_CONTROL_MOTION_CONTENT_INSET_MAX = 13;
 export const READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE = 48;
-export const READER_CONTROL_MOTION_HEADER_TOP = 19;
-export const READER_CONTROL_MOTION_HEADER_HEIGHT = 30;
-export const READER_CONTROL_MOTION_CONTENT_SURFACE_TOP = 57;
-export const READER_CONTROL_MOTION_CONTENT_TOP_QUICK = 29;
-export const READER_CONTROL_MOTION_CONTENT_TOP_FULL_DELTA = 28;
+const READER_CONTROL_MOTION_HEADER_TOP = 19;
+const READER_CONTROL_MOTION_HEADER_HEIGHT = 30;
+const READER_CONTROL_MOTION_CONTENT_SURFACE_TOP = 57;
+const READER_CONTROL_MOTION_CONTENT_TOP_QUICK = 29;
 export const READER_CONTROL_MOTION_NAVIGATION_LEFT = 13;
 export const READER_CONTROL_MOTION_NAVIGATION_BOTTOM = 77;
-export const READER_CONTROL_MOTION_NAVIGATION_TRANSLATE_Y = 20;
+const READER_CONTROL_MOTION_NAVIGATION_TRANSLATE_Y = 20;
 export const READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET = 26;
 export const READER_CONTROL_MOTION_NAVIGATION_HEIGHT = 64;
-export const READER_CONTROL_MOTION_GRABBER_WIDTH = 42;
-export const READER_CONTROL_MOTION_GRABBER_TOP = 9;
-export const READER_CONTROL_MOTION_GRABBER_HEIGHT = 4;
+const READER_CONTROL_MOTION_GRABBER_WIDTH = 42;
+const READER_CONTROL_MOTION_GRABBER_TOP = 9;
+const READER_CONTROL_MOTION_GRABBER_HEIGHT = 4;
 
 export const READER_CONTROL_REGULAR_DOCK_HEIGHT = 330;
 export const READER_CONTROL_TOP_BAR_HEIGHT = 54;
-export const READER_CONTROL_CONTENT_SLOT_HEIGHT = 196;
-export const READER_CONTROL_HOME_TOP_ROW_HEIGHT = 198;
-export const READER_CONTROL_TOP_COMPONENT_GAP = 14;
-export const READER_CONTROL_CONTENT_PADDING_LEFT = 12.44;
-export const READER_CONTROL_CONTENT_PADDING_RIGHT = 13.56;
+const READER_CONTROL_HOME_TOP_ROW_HEIGHT = 198;
+const READER_CONTROL_CONTENT_PADDING_RIGHT = 13.56;
 
 export const READER_CONTROL_BRIGHTNESS_RAIL_WIDTH = 38;
 export const READER_CONTROL_BRIGHTNESS_RAIL_HEIGHT = READER_CONTROL_HOME_TOP_ROW_HEIGHT;
@@ -76,22 +72,16 @@ export const READER_CONTROL_BRIGHTNESS_TRACK_HEIGHT = READER_CONTROL_BRIGHTNESS_
   READER_CONTROL_BRIGHTNESS_RAIL_WIDTH - READER_CONTROL_BRIGHTNESS_ICON_SIZE / 2 -
   READER_CONTROL_BRIGHTNESS_AUTO_PILL_SIZE / 2 - 2 * READER_CONTROL_BRIGHTNESS_CONTROL_GAP;
 
-export const READER_CONTROL_AUTO_PAGE_BRIGHTNESS_X = 312.44;
-export const READER_CONTROL_AUTO_PAGE_BRIGHTNESS_Y = 28;
 export const READER_CONTROL_HOME_SECTION_GAP = 10;
 export const READER_CONTROL_HOME_SHORT_ACTION_HEIGHT = 44;
 export const READER_CONTROL_HOME_QUICK_ACTION_HEIGHT = 76;
-export const READER_CONTROL_HOME_CHAPTER_ROW_HEIGHT = 52.563;
-export const READER_CONTROL_HOME_PROGRESS_ROW_HEIGHT = 30;
 export const READER_CONTROL_HOME_CHAPTER_PROGRESS_HEIGHT = 108;
-export const READER_CONTROL_FULL_TTS_BOTTOM_GAP = 19;
 
 export const READER_CONTROL_PROGRESS_MIN = 0;
 export const READER_CONTROL_PROGRESS_MAX = 100;
 export const READER_CONTROL_PROGRESS_STEP = 0.1;
 export const READER_CONTROL_BRIGHTNESS_MIN = 1;
 export const READER_CONTROL_BRIGHTNESS_MAX = 100;
-export const READER_CONTROL_BRIGHTNESS_STEP = 0.1;
 
 export interface ReaderControlActorFrame {
   x: number;
@@ -201,7 +191,7 @@ export interface ReaderControlMotionBounds {
   contentBudget?: ReaderControlContentBudget;
 }
 
-export interface ReaderControlMotionActor {
+interface ReaderControlMotionActor {
   x: number;
   y: number;
   width: number;
@@ -209,12 +199,12 @@ export interface ReaderControlMotionActor {
   opacity: number;
 }
 
-export interface ReaderControlVisibilityActor {
+interface ReaderControlVisibilityActor {
   translateY: number;
   opacity: number;
 }
 
-export interface ReaderControlWholeVisibilityFrame {
+interface ReaderControlWholeVisibilityFrame {
   topBar: ReaderControlVisibilityActor;
   dock: ReaderControlVisibilityActor;
 }
@@ -262,19 +252,7 @@ export function readerControlMotionBounds(
   };
 }
 
-export function readerControlMotionAxis(
-  bounds: ReaderControlMotionBounds,
-  screenTop: number,
-): { quickGrabberScreenY: number; fullGrabberScreenY: number; hiddenGrabberScreenY: number } {
-  const quickY = screenTop + bounds.fullHeight - bounds.quickHeight + 9;
-  return {
-    quickGrabberScreenY: quickY,
-    fullGrabberScreenY: screenTop + 9,
-    hiddenGrabberScreenY: quickY + READER_CONTROL_MR1_DOCK_TRANSLATE_Y,
-  };
-}
-
-export function sampleReaderControlWholeVisibility(
+function sampleReaderControlWholeVisibility(
   visibilityProgress: number,
 ): ReaderControlWholeVisibilityFrame {
   const visibility = readerControlUnit(visibilityProgress);
@@ -363,7 +341,6 @@ export class ReaderControlMotionFrameCache {
   private height: number = -1;
   private quickHeight: number = -1;
   private gap: number = -1;
-  private offset: number = 0;
   private budget: ReaderControlContentBudget | undefined = undefined;
   private island: 'legacy' | 'home' | 'module' = 'legacy';
   private reduced: boolean = false;
@@ -375,7 +352,6 @@ export class ReaderControlMotionFrameCache {
     height: number,
     gap: number,
     quickHeight: number,
-    offset: number = 0,
     contentBudget?: ReaderControlContentBudget,
     island: 'legacy' | 'home' | 'module' = 'legacy',
     reduced: boolean = false,
@@ -388,7 +364,6 @@ export class ReaderControlMotionFrameCache {
       this.height === height &&
       this.gap === gap &&
       this.quickHeight === quickHeight &&
-      this.offset === offset &&
       this.budget === contentBudget &&
       this.island === island &&
       this.reduced === reduced
@@ -415,14 +390,6 @@ export class ReaderControlMotionFrameCache {
     if (reduced) {
       frame.topBar.translateY = 0;
       frame.dock.translateY = 0;
-    } else {
-      frame.shell.y += offset;
-      frame.grabber.y += offset;
-      frame.header.y += offset;
-      frame.contentSurface.y += offset;
-      frame.content.y += offset;
-      frame.brightness.y += offset;
-      frame.navigation.y += offset;
     }
     this.visibility = visibility;
     this.progress = progress;
@@ -430,7 +397,6 @@ export class ReaderControlMotionFrameCache {
     this.height = height;
     this.gap = gap;
     this.quickHeight = quickHeight;
-    this.offset = offset;
     this.budget = contentBudget;
     this.island = island;
     this.reduced = reduced;
@@ -439,206 +405,7 @@ export class ReaderControlMotionFrameCache {
   }
 }
 
-export interface ReaderControlReplaceHeaderFrame {
-  title: ReaderControlActorFrame;
-  icon: ReaderControlActorFrame;
-  action: ReaderControlActorFrame;
-}
-
-export function sampleReaderControlReplaceHeader(
-  progress: number,
-  headerWidth: number,
-): ReaderControlReplaceHeaderFrame {
-  const p = readerControlUnit(progress);
-  const actionX = Math.max(0, headerWidth - 41);
-  return {
-    title: sampleReaderControlActor(readerControlActor(66.55, 29.55, 208, 14), readerControlActor(25, 7.5, 84, 17), p),
-    icon: sampleReaderControlActor(readerControlActor(1, 22, 16, 16, 0), readerControlActor(1, 8, 16, 16), p),
-    action: sampleReaderControlActor(readerControlActor(actionX, 17, 40, 26, 0), readerControlActor(actionX, 3, 40, 26), p),
-  };
-}
-
-export type ReaderControlHeaderRole = 'plainUi' | 'plainInter' | 'ttsMake' | 'replace' | 'none';
-
-export interface ReaderControlHeaderTextMetrics {
-  titleWidthVp: number;
-  titleHeightVp: number;
-  actionLabelWidthVp: number;
-  actionLabelHeightVp: number;
-}
-
-export interface ReaderControlHeaderPaintProfile extends ReaderControlHeaderTextMetrics {
-  role: ReaderControlHeaderRole;
-  actionPaintWidthVp: number;
-  actionPaintHeightVp: number;
-  heightVp: number;
-}
-
-export interface ReaderControlHeaderLayout {
-  frame: ReaderControlActorFrame;
-  icon: ReaderControlActorFrame;
-  title: ReaderControlActorFrame;
-  actionPaint: ReaderControlActorFrame;
-  actionTarget: ReaderControlActorFrame;
-  actionLabel: ReaderControlActorFrame;
-  chevron: ReaderControlActorFrame;
-}
-
-export function readerControlHeaderRole(module: string | undefined): ReaderControlHeaderRole {
-  if (module === 'home' || module === undefined) return 'none';
-  if (module === 'search' || module === 'autoPage') return 'plainInter';
-  if (module === 'tts') return 'ttsMake';
-  return module === 'replace' ? 'replace' : 'plainUi';
-}
-
-export function readerControlHeaderTitle(module: string | undefined, directoryTab?: string): string {
-  if (module === 'directory') return directoryTab === 'bookmarks' ? '书签' : '目录';
-  if (module === 'appearance') return '界面';
-  if (module === 'tts') return '朗读';
-  if (module === 'settings') return '设置';
-  if (module === 'search') return '内容搜索';
-  if (module === 'autoPage') return '自动翻页';
-  return module === 'replace' ? '替换规则管理' : '';
-}
-
-export function readerControlHeaderActionLabel(module: string | undefined): string {
-  return module === 'replace' ? '完成' : '收起';
-}
-
-function extent(value: number, fallback: number): number {
-  return Number.isFinite(value) && value >= 0 ? value : fallback;
-}
-
-export function readerControlHeaderPaintProfile(
-  module: string | undefined,
-  text?: ReaderControlHeaderTextMetrics,
-): ReaderControlHeaderPaintProfile {
-  const role = readerControlHeaderRole(module);
-  const inter = role === 'plainInter';
-  const replacement = role === 'replace';
-  const titleHeight = inter || replacement ? 17 : 20;
-  const labelHeight = role === 'ttsMake' ? 10 : inter || replacement ? 12 : 14;
-  const titleWidth = replacement ? 84 : inter ? 56 : 28;
-  const measuredTitleHeight = Math.max(titleHeight, extent(text?.titleHeightVp ?? titleHeight, titleHeight));
-  const actionLabelHeight = Math.max(labelHeight, extent(text?.actionLabelHeightVp ?? labelHeight, labelHeight));
-  const actionLabelWidth = Math.max(20, extent(text?.actionLabelWidthVp ?? 20, 20));
-  const actionHeight = Math.max(26, actionLabelHeight);
-  return {
-    role,
-    titleWidthVp: extent(text?.titleWidthVp ?? titleWidth, titleWidth),
-    titleHeightVp: measuredTitleHeight,
-    actionLabelWidthVp: actionLabelWidth,
-    actionLabelHeightVp: actionLabelHeight,
-    actionPaintWidthVp: role === 'ttsMake' ? actionLabelWidth + 18 + 4 + 12 : Math.max(40, actionLabelWidth + 20),
-    actionPaintHeightVp: actionHeight,
-    heightVp: Math.max(30, measuredTitleHeight + (inter || replacement ? 13 : 10), actionHeight + 4),
-  };
-}
-
-export function readerControlHeaderFrame(
-  module: string | undefined,
-  p: number,
-  availableWidth: number,
-  measuredHeight: number = 30,
-): ReaderControlActorFrame {
-  const width = Number.isFinite(availableWidth) ? Math.max(0, availableWidth) : 338;
-  const height = Number.isFinite(measuredHeight) ? Math.max(30, measuredHeight) : 30;
-  if (module !== 'search' && module !== 'autoPage') return readerControlActor(0, 0, width, height);
-  const remaining = 1 - readerControlUnit(p);
-  return readerControlActor(1 - 0.448 * remaining, 1 + 18.443 * remaining, Math.max(0, width - 2), height);
-}
-
-export function readerControlHeaderLayout(
-  module: string | undefined,
-  p: number,
-  width: number,
-  measured?: ReaderControlHeaderPaintProfile,
-): ReaderControlHeaderLayout {
-  const availableWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
-  const profile = readerControlHeaderPaintProfile(module, measured?.role === readerControlHeaderRole(module) ? measured : undefined);
-  const frame = readerControlHeaderFrame(module, p, availableWidth, profile.heightVp);
-  if (availableWidth === 0 || profile.role === 'none') {
-    const empty = readerControlActor(0, 0, 0, 0, 0);
-    return { frame, icon: empty, title: empty, actionPaint: empty, actionTarget: empty, actionLabel: empty, chevron: empty };
-  }
-  const replacement = profile.role === 'replace';
-  const replaced = sampleReaderControlReplaceHeader(p, availableWidth);
-  const growth = Math.max(0, profile.heightVp - 30);
-  const action = replacement
-    ? readerControlActor(
-        Math.max(0, availableWidth - 1 - profile.actionPaintWidthVp),
-        replaced.action.y + (growth * readerControlUnit(p)) / 2,
-        profile.actionPaintWidthVp,
-        profile.actionPaintHeightVp,
-        replaced.action.opacity,
-      )
-    : readerControlActor(
-        frame.x + frame.width + (profile.role === 'ttsMake' ? 6 : 0) - profile.actionPaintWidthVp,
-        frame.y + (profile.heightVp - profile.actionPaintHeightVp) / 2,
-        profile.actionPaintWidthVp,
-        profile.actionPaintHeightVp,
-      );
-  const titleX = replacement ? replaced.title.x : frame.x + 24;
-  const titleWidth = replacement
-    ? replaced.title.width + Math.max(0, profile.titleWidthVp - 84) * readerControlUnit(p)
-    : profile.titleWidthVp;
-  const title = readerControlActor(
-    titleX,
-    replacement ? replaced.title.y + (growth * readerControlUnit(p)) / 2 : frame.y + (profile.heightVp - profile.titleHeightVp) / 2,
-    Math.min(titleWidth, Math.max(0, action.x - 10 - titleX)),
-    replacement ? replaced.title.height + Math.max(0, profile.titleHeightVp - 17) : profile.titleHeightVp,
-  );
-  const icon = replacement
-    ? readerControlActor(replaced.icon.x, replaced.icon.y + (growth * readerControlUnit(p)) / 2, 16, 16, replaced.icon.opacity)
-    : readerControlActor(frame.x, frame.y + (profile.heightVp - 16) / 2, 16, 16);
-  const targetWidth = Math.max(44, action.width);
-  const targetHeight = Math.max(44, action.height);
-  const target = readerControlActor(
-    action.x + (action.width - targetWidth) / 2,
-    action.y + (action.height - targetHeight) / 2,
-    targetWidth,
-    targetHeight,
-    action.opacity,
-  );
-  const label = readerControlActor(
-    action.x + (profile.role === 'ttsMake' ? 9 : (action.width - profile.actionLabelWidthVp) / 2),
-    action.y + (action.height - profile.actionLabelHeightVp) / 2,
-    profile.actionLabelWidthVp,
-    profile.actionLabelHeightVp,
-    action.opacity,
-  );
-  const chevron = readerControlActor(
-    label.x + label.width + 4,
-    action.y + (action.height - 12) / 2,
-    profile.role === 'ttsMake' ? 12 : 0,
-    profile.role === 'ttsMake' ? 12 : 0,
-    action.opacity,
-  );
-  return { frame, icon, title, actionPaint: action, actionTarget: target, actionLabel: label, chevron };
-}
-
-export function readerControlHeaderTargetFrame(
-  target: ReaderControlActorFrame,
-  header: ReaderControlActorFrame,
-  dockWidth: number,
-  dockHeight: number,
-): ReaderControlActorFrame {
-  if (
-    ![target.x, target.y, target.width, target.height, header.x, header.y, dockWidth, dockHeight]
-      .every((value: number): boolean => Number.isFinite(value)) ||
-    dockWidth <= 0 ||
-    dockHeight <= 0
-  ) {
-    return readerControlActor(0, 0, 0, 0, 0);
-  }
-  const left = Math.max(0, target.x + header.x);
-  const top = Math.max(0, target.y + header.y);
-  const right = Math.min(dockWidth, target.x + header.x + target.width);
-  const bottom = Math.min(dockHeight, target.y + header.y + target.height);
-  return readerControlActor(left, top, Math.max(0, right - left), Math.max(0, bottom - top), target.opacity);
-}
-
-export type ReaderControlBackdropTouchKind = 'down' | 'move' | 'up' | 'cancel';
+type ReaderControlBackdropTouchKind = 'down' | 'move' | 'up' | 'cancel';
 
 export interface ReaderControlBackdropRect {
   x: number;
@@ -648,7 +415,7 @@ export interface ReaderControlBackdropRect {
   borderRadius?: number;
 }
 
-export interface ReaderControlBackdropTouchEvent {
+interface ReaderControlBackdropTouchEvent {
   kind: ReaderControlBackdropTouchKind;
   pointerId: number;
   windowX: number;
@@ -656,7 +423,7 @@ export interface ReaderControlBackdropTouchEvent {
   timeMs: number;
 }
 
-export interface ReaderControlBackdropTouchContext {
+interface ReaderControlBackdropTouchContext {
   visible: boolean;
   geometryReady: boolean;
   heldPointerId: number;
@@ -666,12 +433,12 @@ export interface ReaderControlBackdropTouchContext {
   invalidationRevision?: number;
 }
 
-export interface ReaderControlBackdropTouchConfig {
+interface ReaderControlBackdropTouchConfig {
   tapMaxDurationMs: number;
   touchSlopVp: number;
 }
 
-export interface ReaderControlBackdropTouchState {
+interface ReaderControlBackdropTouchState {
   pointerId: number;
   eligible: boolean;
   downX: number;
@@ -682,12 +449,12 @@ export interface ReaderControlBackdropTouchState {
   invalidationRevision: number;
 }
 
-export interface ReaderControlBackdropTouchResult {
+interface ReaderControlBackdropTouchResult {
   state: ReaderControlBackdropTouchState;
   shouldDismiss: boolean;
 }
 
-export function createReaderControlBackdropTouchState(): ReaderControlBackdropTouchState {
+function createReaderControlBackdropTouchState(): ReaderControlBackdropTouchState {
   return {
     pointerId: -1,
     eligible: false,
@@ -775,7 +542,7 @@ function outsideControls(
   return true;
 }
 
-export function reduceReaderControlBackdropTouch(
+function reduceReaderControlBackdropTouch(
   state: ReaderControlBackdropTouchState,
   event: ReaderControlBackdropTouchEvent,
   context: ReaderControlBackdropTouchContext,
@@ -815,12 +582,12 @@ export function reduceReaderControlBackdropTouch(
   return { state: next, shouldDismiss: false };
 }
 
-export interface ReaderControlMeasuredTextSize {
+interface ReaderControlMeasuredTextSize {
   singleLineWidthVp: number;
   heightVp: number;
 }
 
-export interface ReaderControlMeasureTextStyle {
+interface ReaderControlMeasureTextStyle {
   fontFamily: string;
   fontWeight: number;
   fontSizeFp: number;
@@ -880,7 +647,7 @@ export interface ReaderControlPlaybackMeasuredRect {
   height: number;
 }
 
-export interface ReaderControlPlaybackProfileReceipt {
+interface ReaderControlPlaybackProfileReceipt {
   module: 'tts' | 'autoPage';
   identity: string;
   key: string;
@@ -892,15 +659,7 @@ export interface ReaderControlPlaybackProfileReceipt {
   data?: unknown;
 }
 
-export interface ReaderControlPlaybackLaunchProfile {
-  generation: number;
-  kind: 'tts' | 'autoPage';
-  requiresNaturalProfile?: boolean;
-  receipt?: ReaderControlPlaybackProfileReceipt;
-  sourceRect?: ReaderControlPlaybackMeasuredRect;
-}
-
-export interface ReaderControlPlaybackSourceMinimum {
+interface ReaderControlPlaybackSourceMinimum {
   required: boolean;
   receipt: ReaderControlPlaybackProfileReceipt | undefined;
 }
@@ -1217,7 +976,6 @@ export interface ReaderControlPanelLayoutEnvironment {
   readonly directSheetEnabled: () => boolean;
   readonly reduceMotion: () => boolean;
   readonly dockAlignment: () => ReaderControlAlignment;
-  readonly motionOffsetY: () => number;
   readonly directSheetTranslateY: () => number;
   readonly dockTranslateY: () => number;
   readonly editingOffset: () => number;
@@ -1283,7 +1041,6 @@ export class ReaderControlPanelLayoutGeometry {
       this.basePanelHeight(),
       layout.dockBottomGap,
       this.basePanelHeight(),
-      this.directSheetVisible() ? 0 : this.env.motionOffsetY(),
       layout.contentBudget,
       island,
       this.env.reduceMotion(),
@@ -1337,7 +1094,6 @@ export class ReaderControlPanelLayoutGeometry {
       height,
       this.directSheetBottom(),
       this.basePanelHeight(),
-      0,
       this.directSheetBudget(layout, height),
       'legacy',
       this.env.reduceMotion(),
@@ -1371,7 +1127,6 @@ export class ReaderControlPanelLayoutGeometry {
         height,
         this.directSheetBottom(),
         quickHeight,
-        0,
         this.directSheetBudget(layout, height),
         'legacy',
         reduceMotion,
@@ -1385,7 +1140,6 @@ export class ReaderControlPanelLayoutGeometry {
       height,
       layout.dockBottomGap,
       quickHeight,
-      this.env.motionOffsetY(),
       layout.contentBudget,
       island,
       reduceMotion,
@@ -1424,29 +1178,6 @@ export class ReaderControlPanelLayoutGeometry {
     const currentQuickHeight = this.env.layout().quickPanelHeight;
     if (currentQuickHeight !== undefined) return currentQuickHeight;
     return Math.min(Math.max(0, this.controlPanelHeight()), READER_CONTROL_REGULAR_DOCK_HEIGHT);
-  }
-
-  dockLeft(): number {
-    const layout = this.env.layout();
-    if (this.sheetPresentation() && layout.isExpanded()) {
-      return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
-    }
-    return readerControlDockLeft(
-      layout.viewportWidth,
-      layout.fullPanelWidth,
-      layout.fullPanelLeftGap,
-      layout.fullPanelRightGap,
-      this.env.dockAlignment(),
-    );
-  }
-
-  dockTop(): number {
-    const bottom = this.sheetPresentation() ? this.directSheetBottom() : this.env.layout().dockBottomGap;
-    return this.env.layout().viewportHeight - bottom - this.controlPanelHeight();
-  }
-
-  presentedDockTop(): number {
-    return this.dockTop() + this.env.editingOffset();
   }
 
   basePresentedDockTop(): number {

@@ -13,15 +13,29 @@ import {
 import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
+  normalizeReaderAutoPageTimerValue,
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
 import { readerControlPlaybackSourceKind } from './ReaderControlLayout';
 import type { ReaderControlForm } from './ReaderControlState';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
-import {
-  readerControlAutoPageStripProgress, readerControlAutoPageStripStatus,
-  readerControlAutoPageTimerShortLabel, readerControlAutoPageTimerValue,
-} from './ReaderControlTtsFormatting';
+
+function readerControlAutoPageStripProgress(speedSeconds: number): number {
+  const span = Math.max(1, READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS - READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS);
+  return Math.min(100, Math.max(0, Math.round(((speedSeconds - READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS) / span) * 100)));
+}
+
+function readerControlAutoPageStripStatus(status: ReaderAutoPageStatus, speedSeconds: number): string {
+  if (status === 'running') return `自动翻页中 · ${speedSeconds}s`;
+  if (status === 'paused') return `已暂停 · ${speedSeconds}s`;
+  return `${speedSeconds}秒/页 · 待机`;
+}
+
+function readerControlAutoPageTimerShortLabel(minutes: number, seconds: number, summaryText: string): string {
+  if (minutes === 0 && seconds === 0) return '不限';
+  if (seconds === 0) return `${minutes}分`;
+  return summaryText;
+}
 
 @Component
 export struct ReaderControlAutoPageIslandSection {
@@ -87,8 +101,8 @@ export struct ReaderControlAutoPageIslandSection {
   private cycleIslandTimerPreset(): void {
     if (!this.timerEditReady) return;
     const presets = [0, 15, 30, 45, 60];
-    const currentMin = readerControlAutoPageTimerValue(this.timerMinutes, true);
-    const currentSec = readerControlAutoPageTimerValue(this.timerSeconds, false);
+    const currentMin = normalizeReaderAutoPageTimerValue(this.timerMinutes, true);
+    const currentSec = normalizeReaderAutoPageTimerValue(this.timerSeconds, false);
     const currentIdx = currentSec === 0 ? presets.indexOf(currentMin) : -1;
     const nextMin = currentIdx >= 0 ? presets[(currentIdx + 1) % presets.length] : 15;
     this.onTimerChange(nextMin, 0);
@@ -135,8 +149,8 @@ export struct ReaderControlAutoPageIslandSection {
         scheme: this.appScheme,
         frosted: this.isFrostedInner(),
         timerText: readerControlAutoPageTimerShortLabel(
-          readerControlAutoPageTimerValue(this.timerMinutes, true),
-          readerControlAutoPageTimerValue(this.timerSeconds, false),
+          normalizeReaderAutoPageTimerValue(this.timerMinutes, true),
+          normalizeReaderAutoPageTimerValue(this.timerSeconds, false),
           this.timerSummaryText,
         ),
         moreText: '更多',

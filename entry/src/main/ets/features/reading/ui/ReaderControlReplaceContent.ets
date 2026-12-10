@@ -16,7 +16,7 @@ import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
 import { createReaderControlReplaceDraft, createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import { readerControlReplaceEndpoint } from './ReaderControlDirectoryGeometry';
-import { parseReaderReplaceDraftInt } from './ReaderControlTtsFormatting';
+import { parseReaderReplaceDraftInt } from './ReaderControlState';
 
 function copyReplaceDraft(draft: ReaderControlReplaceDraft): ReaderControlReplaceDraft {
   return {

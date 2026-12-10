@@ -9,120 +9,90 @@ import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_TTS, T
   TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL_SECONDARY, type ReaderTextStyle,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
-import {
-  readerControlHeaderLayout,
-  readerControlHeaderRole, readerControlHeaderTargetFrame, readerControlHeaderTitle,
-  type ReaderControlActorFrame,
-  type ReaderControlHeaderLayout, type ReaderControlHeaderPaintProfile, type ReaderControlHeaderRole,
-  type ReaderControlMotionFrame,
-} from './ReaderControlLayout';
-import type { ReaderControlLocation } from './ReaderControlState';
-import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
+import type { ReaderControlMotionFrame } from './ReaderControlLayout';
+import type { ReaderControlLocation, ReaderControlModule } from './ReaderControlState';
 
-export interface ReaderControlHeaderRead {
-  readonly layout: () => ReaderControlLayoutSnapshot;
+export const READER_CONTROL_HEADER_TOUCH_SIZE = 44;
+
+interface ReaderControlHeaderRead {
   readonly frame: () => ReaderControlMotionFrame;
   readonly location: () => ReaderControlLocation;
-  readonly headerPaint: () => ReaderControlHeaderPaintProfile | undefined;
   readonly scheme: () => string;
   readonly frostedInner?: () => boolean;
-  readonly surfaceHeight: () => number;
+  readonly titleAccessible: () => boolean;
+  readonly showActionTarget: () => boolean;
   readonly directSheetVisible: () => boolean;
   readonly directSheetClosing: () => boolean;
   readonly actionInputEnabled: () => boolean;
 }
 
-export interface ReaderControlHeaderActions {
+interface ReaderControlHeaderActions {
   readonly guard: (action: () => void) => () => void;
   readonly collapse: () => void;
 }
 
-/** The enclosing Panel still owns the gesture and presentation receipt.
- * Each header element reads the live facts it uses during its update. */
+/** The enclosing Panel owns the gesture and presentation receipt. */
 export class ReaderControlHeaderScene {
-  private readonly facts: ReaderControlHeaderRead;
+  readonly read: ReaderControlHeaderRead;
   private readonly actions: ReaderControlHeaderActions;
-  private cachedModule: string = '';
-  private cachedWidth: number = -1;
-  private cachedPaint: ReaderControlHeaderPaintProfile | undefined = undefined;
-  private cachedLayout: ReaderControlHeaderLayout | undefined = undefined;
 
-  constructor(facts: ReaderControlHeaderRead, actions: ReaderControlHeaderActions) {
-    this.facts = facts;
+  constructor(read: ReaderControlHeaderRead, actions: ReaderControlHeaderActions) {
+    this.read = read;
     this.actions = actions;
   }
 
-  read(): ReaderControlHeaderRead { return this.facts; }
-  guard(action: () => void): () => void { return this.actions.guard(action); }
-  collapse(): void { this.actions.collapse(); }
+  actionEnabled(): boolean {
+    const read = this.read;
+    const location = read.location();
+    if (read.directSheetClosing() || !read.showActionTarget() ||
+      !read.actionInputEnabled() || location.level !== 'secondary') return false;
+    const frame = read.frame();
+    return frame.header.width > 0 && frame.header.height > 0 &&
+      (location.module === 'replace' ? frame.progress === 1 : frame.header.opacity > 0);
+  }
 
-  paintLayout(): ReaderControlHeaderLayout {
-    const read = this.facts;
-    const module = read.location().module;
-    const width = read.frame().header.width;
-    const paint = read.headerPaint();
-    if (this.cachedLayout === undefined || this.cachedModule !== module ||
-      this.cachedWidth !== width || this.cachedPaint !== paint) {
-      this.cachedModule = module;
-      this.cachedWidth = width;
-      this.cachedPaint = paint;
-      this.cachedLayout = readerControlHeaderLayout(module, 1, width, paint);
-    }
-    return this.cachedLayout;
+  collapseAction(): () => void {
+    return this.actions.guard((): void => {
+      if (this.actionEnabled()) this.actions.collapse();
+    });
   }
 }
 
-export interface ReaderControlHeaderInput {
+interface ReaderControlHeaderInput {
   readonly scene: ReaderControlHeaderScene;
 }
 
-function headerPaintLayout(scene: ReaderControlHeaderScene): ReaderControlHeaderLayout {
-  return scene.paintLayout();
+function headerTitle(location: ReaderControlLocation): string {
+  switch (location.module) {
+    case 'directory': return location.directoryTab === 'bookmarks' ? '书签' : '目录';
+    case 'tts': return '朗读';
+    case 'appearance': return '界面';
+    case 'settings': return '设置';
+    case 'search': return '内容搜索';
+    case 'autoPage': return '自动翻页';
+    case 'replace': return '替换规则管理';
+    default: return '';
+  }
 }
 
-function headerRole(scene: ReaderControlHeaderScene): ReaderControlHeaderRole {
-  return readerControlHeaderRole(scene.read().location().module);
+function headerUsesInter(module: ReaderControlModule): boolean {
+  return module === 'search' || module === 'autoPage';
 }
 
-function headerTitle(scene: ReaderControlHeaderScene): string {
-  const location = scene.read().location();
-  return readerControlHeaderTitle(location.module, location.directoryTab);
+function headerTitleStyle(module: ReaderControlModule): ReaderTextStyle {
+  if (module === 'replace') return TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL;
+  return headerUsesInter(module) ? TYPE_READER_CONTROL_HEADER_INTER : TYPE_READER_CONTROL_HEADER_UI;
 }
 
-function headerTitleStyle(scene: ReaderControlHeaderScene): ReaderTextStyle {
-  return headerRole(scene) === 'plainInter' ? TYPE_READER_CONTROL_HEADER_INTER : TYPE_READER_CONTROL_HEADER_UI;
-}
-
-function headerActionStyle(scene: ReaderControlHeaderScene): ReaderTextStyle {
-  const role = headerRole(scene);
-  if (role === 'replace') return TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL_SECONDARY;
-  if (role === 'ttsMake') return TYPE_READER_CONTROL_COLLAPSE_TTS;
-  return role === 'plainInter' ? TYPE_READER_CONTROL_COLLAPSE_INTER : TYPE_READER_CONTROL_COLLAPSE_UI;
-}
-
-function headerActionFrame(scene: ReaderControlHeaderScene): ReaderControlActorFrame {
-  const read = scene.read();
-  return readerControlHeaderTargetFrame(headerPaintLayout(scene).actionTarget, read.frame().header,
-    read.layout().fullPanelWidth, read.surfaceHeight());
-}
-
-function headerActionInputEnabled(scene: ReaderControlHeaderScene): boolean {
-  const read = scene.read();
-  if (read.directSheetClosing()) return false;
-  if (!read.actionInputEnabled() || read.location().level !== 'secondary') return false;
-  const target = headerActionFrame(scene);
-  if (target.width <= 0 || target.height <= 0) return false;
-  return headerRole(scene) === 'replace' ? read.frame().progress === 1 : read.frame().header.opacity > 0;
-}
-
-function headerClick(scene: ReaderControlHeaderScene): () => void {
-  return scene.guard((): void => { if (headerActionInputEnabled(scene)) scene.collapse(); });
+function headerActionStyle(module: ReaderControlModule): ReaderTextStyle {
+  if (module === 'replace') return TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL_SECONDARY;
+  if (module === 'tts') return TYPE_READER_CONTROL_COLLAPSE_TTS;
+  return headerUsesInter(module) ? TYPE_READER_CONTROL_COLLAPSE_INTER : TYPE_READER_CONTROL_COLLAPSE_UI;
 }
 
 function headerIcon(scene: ReaderControlHeaderScene): Resource {
-  const read = scene.read();
-  const location = read.location();
-  const night = read.scheme() === 'night';
+  const location = scene.read.location();
+  const night = scene.read.scheme() === 'night';
   if (location.module === 'directory') return location.directoryTab === 'bookmarks' ?
     $r(night ? 'app.media.reader_directory_marker_bookmark_theme_night' : 'app.media.reader_directory_marker_bookmark') :
     $r(night ? 'app.media.reader_directory_directory_theme_night' : 'app.media.reader_directory_directory');
@@ -130,91 +100,75 @@ function headerIcon(scene: ReaderControlHeaderScene): Resource {
   if (location.module === 'appearance') return $r(night ? 'app.media.reader_appearance_header_theme_night' : 'app.media.reader_appearance_header');
   if (location.module === 'settings') return $r(night ? 'app.media.reader_settings_header_theme_night' : 'app.media.reader_settings_header');
   if (location.module === 'autoPage') return $r(night ? 'app.media.rc_autopage_theme_night' : 'app.media.rc_autopage');
+  if (location.module === 'replace') return $r(night ? 'app.media.reader_control_replace_header_theme_night' : 'app.media.reader_control_replace_header');
   return $r(night ? 'app.media.rc_search_theme_night' : 'app.media.rc_search');
 }
 
 @Builder
 export function ReaderControlHeaderChrome($$: ReaderControlHeaderInput) {
-  if (headerRole($$.scene) === 'replace') {
-    ReaderControlReplaceHeaderChrome({ scene: $$.scene });
-  } else {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Image(headerIcon($$.scene))
-        .width(headerPaintLayout($$.scene).icon.width).height(headerPaintLayout($$.scene).icon.height)
-        .position({ x: headerPaintLayout($$.scene).icon.x, y: headerPaintLayout($$.scene).icon.y })
-        .hitTestBehavior(HitTestMode.None);
-      Text(headerTitle($$.scene)).fontFamily(headerTitleStyle($$.scene).fontFamily)
-        .fontWeight(headerTitleStyle($$.scene).fontWeight, { enableVariableFontWeight: true })
-        .fontSize(headerTitleStyle($$.scene).fontSizeFp).lineHeight(readerLineHeightFp(headerTitleStyle($$.scene).lineHeightFp, headerTitleStyle($$.scene).fontSizeFp))
-        .fontColor(readerAppColor('TOK_READ_INK', $$.scene.read().scheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width(headerPaintLayout($$.scene).title.width).height(headerPaintLayout($$.scene).title.height)
-        .position({ x: headerPaintLayout($$.scene).title.x, y: headerPaintLayout($$.scene).title.y });
-      ReaderControlHeaderActionPaint({ scene: $$.scene });
-    }.width($$.scene.read().frame().header.width).height(headerPaintLayout($$.scene).frame.height);
-  }
+  Row() {
+    Image(headerIcon($$.scene)).width(16).height(16).margin({ right: 8 })
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+    Text(headerTitle($$.scene.read.location()))
+      .fontFamily(headerTitleStyle($$.scene.read.location().module).fontFamily)
+      .fontWeight(headerTitleStyle($$.scene.read.location().module).fontWeight,
+        { enableVariableFontWeight: $$.scene.read.location().module !== 'replace' })
+      .fontSize(headerTitleStyle($$.scene.read.location().module).fontSizeFp)
+      .lineHeight(readerLineHeightFp(headerTitleStyle($$.scene.read.location().module).lineHeightFp,
+        headerTitleStyle($$.scene.read.location().module).fontSizeFp))
+      .fontColor(readerAppColor('TOK_READ_INK', $$.scene.read.scheme()))
+      .layoutWeight(1).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel($$.scene.read.titleAccessible() ? 'auto' : 'no-hide-descendants');
+    Blank().width(8);
+    ReaderControlHeaderAction({ scene: $$.scene });
+  }.width('100%').height('100%').alignItems(VerticalAlign.Center).hitTestBehavior(HitTestMode.Transparent);
 }
 
 function headerActionFill(kind: 'soft' | 'elevated', scene: ReaderControlHeaderScene): string {
-  const scheme = scene.read().scheme();
-  const frosted = scene.read().frostedInner?.() ?? isReaderFrostedInnerSurfaceActive();
+  const scheme = scene.read.scheme();
+  const frosted = scene.read.frostedInner?.() ?? isReaderFrostedInnerSurfaceActive();
   if (frosted) return readerFrostedInnerSurfaceColor(kind, scheme);
   if (kind === 'soft') return readerAppColor('TOK_SURFACE_FIELD', scheme);
   return readerAppColor('app.readerIsland.controlSurface', scheme);
 }
 
 @Builder
-function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
-  if ($$.scene.read().directSheetVisible()) {
-    Stack({ alignContent: Alignment.Center }) {
-      Image(readerPaperActionIcon('close', $$.scene.read().scheme())).width(16).height(16);
-    }.width(32).height(32).borderRadius(16)
-      .backgroundColor(headerActionFill('soft', $$.scene))
-      .position({ x: headerPaintLayout($$.scene).actionPaint.x + Math.max(0, (headerPaintLayout($$.scene).actionPaint.width - 32) / 2),
-        y: headerPaintLayout($$.scene).actionPaint.y }).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+function ReaderControlHeaderAction($$: ReaderControlHeaderInput) {
+  if ($$.scene.read.showActionTarget()) {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      ReaderControlHeaderActionPaint({ scene: $$.scene });
+    }.constraintSize({ minWidth: READER_CONTROL_HEADER_TOUCH_SIZE, minHeight: READER_CONTROL_HEADER_TOUCH_SIZE })
+      .padding(0)
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.scene.read.scheme(), 8, 8, $$.scene.actionEnabled()))
+      .id('reader-control-collapse').enabled($$.scene.actionEnabled())
+      .hitTestBehavior($$.scene.actionEnabled() ? HitTestMode.Block : HitTestMode.None)
+      .accessibilityText($$.scene.read.directSheetVisible() ? '关闭' + headerTitle($$.scene.read.location()) : '返回阅读主控')
+      .accessibilityLevel($$.scene.actionEnabled() ? 'auto' : 'no-hide-descendants')
+      .onClick($$.scene.collapseAction());
   } else {
-    Stack({ alignContent: Alignment.Center }) {
-      Text('返回').fontFamily(headerActionStyle($$.scene).fontFamily).fontWeight(headerActionStyle($$.scene).fontWeight)
-        .fontSize(headerActionStyle($$.scene).fontSizeFp).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor(readerAppColor('app.readerIsland.controlInk', $$.scene.read().scheme()));
-    }.width(headerPaintLayout($$.scene).actionPaint.width).height(headerPaintLayout($$.scene).actionPaint.height)
-      .position({ x: headerPaintLayout($$.scene).actionPaint.x, y: headerPaintLayout($$.scene).actionPaint.y })
-      .backgroundColor(headerActionFill('elevated', $$.scene))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('app.readerIsland.controlBorder', $$.scene.read().scheme()) }).borderRadius(8)
-      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
-
+    ReaderControlHeaderActionPaint({ scene: $$.scene });
   }
 }
 
 @Builder
-export function ReaderControlHeaderAction($$: ReaderControlHeaderInput) {
-  Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Stack().width('100%').height('100%').hitTestBehavior(HitTestMode.None);
-  }.width(headerActionFrame($$.scene).width).height(headerActionFrame($$.scene).height).padding(0)
-    .position({ x: headerActionFrame($$.scene).x, y: headerActionFrame($$.scene).y })
-    .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.scene.read().scheme(), 8, 8, headerActionInputEnabled($$.scene))).zIndex(2)
-    .id('reader-control-collapse')
-    .enabled(headerActionInputEnabled($$.scene))
-    .hitTestBehavior(headerActionInputEnabled($$.scene) ? HitTestMode.Block : HitTestMode.None)
-    .accessibilityText($$.scene.read().directSheetVisible() ? `关闭${headerTitle($$.scene)}` : '返回阅读主控')
-    .accessibilityLevel(headerActionInputEnabled($$.scene) ? 'auto' : 'no-hide-descendants')
-    .onClick(headerClick($$.scene));
-}
-
-@Builder
-function ReaderControlReplaceHeaderChrome($$: ReaderControlHeaderInput) {
-  Stack({ alignContent: Alignment.TopStart }) {
-    Text('替换规则管理').fontFamily(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.fontFamily)
-      .fontWeight(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.fontWeight)
-      .fontSize(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.fontSizeFp)
-      .lineHeight(readerLineHeightFp(TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.lineHeightFp, TYPE_READER_CONTROLS_RETAINED_REPLACE_HEADER_LABEL.fontSizeFp))
-      .fontColor(readerAppColor('TOK_READ_INK', $$.scene.read().scheme())).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-      .width(headerPaintLayout($$.scene).title.width).height(headerPaintLayout($$.scene).title.height)
-      .position({ x: headerPaintLayout($$.scene).title.x, y: headerPaintLayout($$.scene).title.y })
-      .opacity(headerPaintLayout($$.scene).title.opacity).hitTestBehavior(HitTestMode.None);
-    Image($r($$.scene.read().scheme() === 'night' ? 'app.media.reader_control_replace_header_theme_night' : 'app.media.reader_control_replace_header'))
-      .width(headerPaintLayout($$.scene).icon.width).height(headerPaintLayout($$.scene).icon.height)
-      .position({ x: headerPaintLayout($$.scene).icon.x, y: headerPaintLayout($$.scene).icon.y })
-      .opacity(headerPaintLayout($$.scene).icon.opacity).hitTestBehavior(HitTestMode.None);
-    ReaderControlHeaderActionPaint({ scene: $$.scene });
-  }.width($$.scene.read().frame().header.width).height(headerPaintLayout($$.scene).frame.height).hitTestBehavior(HitTestMode.Transparent);
+function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
+  if ($$.scene.read.directSheetVisible()) {
+    Stack({ alignContent: Alignment.Center }) {
+      Image(readerPaperActionIcon('close', $$.scene.read.scheme())).width(16).height(16);
+    }.width(32).height(32).borderRadius(16)
+      .backgroundColor(headerActionFill('soft', $$.scene))
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+  } else {
+    Text('返回').fontFamily(headerActionStyle($$.scene.read.location().module).fontFamily)
+      .fontWeight(headerActionStyle($$.scene.read.location().module).fontWeight)
+      .fontSize(headerActionStyle($$.scene.read.location().module).fontSizeFp)
+      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center)
+      .fontColor(readerAppColor('app.readerIsland.controlInk', $$.scene.read.scheme()))
+      .constraintSize({ minWidth: $$.scene.read.location().module === 'tts' ? 54 : 40, minHeight: 26 })
+      .padding({ left: 10, right: 10 })
+      .backgroundColor(headerActionFill('elevated', $$.scene)).borderRadius(8)
+      .border({ width: TOK_BORDER_W, color: readerAppColor('app.readerIsland.controlBorder', $$.scene.read.scheme()) })
+      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+  }
 }
