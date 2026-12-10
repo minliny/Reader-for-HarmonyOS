@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { applyMangaSnapshot, mangaManifest, mangaSourceVersion } from '../helpers/manga-core-fixture.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
+import type { JsonObject } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 import type { MangaChapterIdentity } from '../../entry/src/main/ets/common/MangaContracts.ts';
 import type { LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { RemoteReadingSession } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
@@ -17,22 +24,40 @@ const hooks = registerStrictHarmonyHooks({
 const { ReaderDirectoryOperations } = await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
 hooks.deregister();
 
-function fixture(reading = false) {
+async function fixture(t: TestContext, reading = false) {
+  const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-offline-manga-menu-'));
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
+  t.after(async () => {
+    await cli?.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  });
+  const core = cli = await createRealCoreCliRuntime({ dataDirectory });
   const identity = { sourceId: 'fixture-source', bookId: 'fixture-book' };
+  const book = { ...identity, title: 'Comic', author: 'Author' };
+  await importDownloadSource(core, identity.sourceId, 2);
+  const sourceVersion = await mangaSourceVersion(core, identity.sourceId);
+  await installDownloadCatalog(core, book, 2);
   const session: RemoteReadingSession = {
-    identity, contentKind: 'manga', acquisitionMode: 'offline', sourceVersion: 'rule',
+    identity, contentKind: 'manga', acquisitionMode: 'offline', sourceVersion,
     catalogVersion: 'directory', detailUrl: 'https://example.test/book', tocUrl: 'https://example.test/toc',
-    book: { title: 'Comic', author: 'Author' }, continuationVariables: [], hostRequirements: [],
-    entries: [0, 1].map(index => ({ index, title: `chapter ${index}`, url: `https://example.test/chapter/${index}`, variables: [] })),
+    book, continuationVariables: [], hostRequirements: [],
+    entries: [0, 1].map(index => ({ index, title: `Chapter ${index}`,
+      url: downloadChapterUrl(identity.bookId, index), variables: [] })),
   };
   const owners = session.entries.map(entry => ({ ...identity, chapterId: entry.url }));
   const versions = ['chapter-0-v1', 'chapter-1-v1'];
-  const retained = new Map(owners.map((owner, index) => [owner.chapterId, versions[index]]));
+  const manifests = owners.map((owner, index) => mangaManifest(owner, versions[index], sourceVersion));
+  const heads = manifests.map(({ chapter, manifestVersion }) => ({ chapter, manifestVersion }));
+  await applyMangaSnapshot(core, manifests, heads);
+  for (const chapter of owners) await core.request('manga.retention.set', { chapter, retain: true, retainedAt: 1 });
+
+  // The HarmonyOS runtime owns image files and decides whether an in-use
+  // version can be deleted. Core owns retention and the exact directory version.
   const disk = new Set(versions);
   const releases: string[] = [], removals: string[] = [], feedback: string[] = [];
   let protectedVersion: string | undefined;
   const runtime = {
-    supportsCoreCapability: (capability: string) => capability === 'manga.offline.v1',
+    ...core,
     listMangaDownloadChapters: async () => owners,
     listMangaDownloadVersions: async (chapter: MangaChapterIdentity) =>
       [...disk].filter(version => version.startsWith(`chapter-${owners.findIndex(owner => owner.chapterId === chapter.chapterId)}-`)),
@@ -41,29 +66,16 @@ function fixture(reading = false) {
       removals.push(version);
       return version === protectedVersion ? false : disk.delete(version);
     },
-    async request(method: string, params: Record<string, unknown> = {}) {
-      if (method === 'cache.book.status') return { data: { ...identity, chapters: session.entries.map((entry, index) => ({
-        chapterIndex: entry.index, title: entry.title, url: entry.url, navigable: true, state: 'cached',
-        mangaManifestVersion: versions[index],
-      })) } };
-      if (method === 'manga.retention.list') return { data: { retentions: owners.flatMap(chapter => {
-        const manifestVersion = retained.get(chapter.chapterId);
-        return manifestVersion === undefined ? [] : [{ chapter, manifestVersion, retainedAt: 1 }];
-      }) } };
+    async request(method: string, params: JsonObject = {}) {
       if (method === 'manga.retention.set') {
         const chapter = params.chapter as MangaChapterIdentity;
         assert.deepEqual(chapter, owners.find(owner => owner.chapterId === chapter.chapterId));
         assert.equal(typeof params.retain, 'boolean');
-        if (!params.retain) {
-          retained.delete(chapter.chapterId);
-          releases.push(chapter.chapterId);
-          return { data: { retention: null } };
-        }
-        const manifestVersion = retained.get(chapter.chapterId) ?? `${chapter.chapterId}-v1`;
-        retained.set(chapter.chapterId, manifestVersion);
-        return { data: { retention: { chapter, manifestVersion, retainedAt: params.retainedAt ?? 1 } } };
+        if (!params.retain) releases.push(chapter.chapterId);
+      } else {
+        assert.ok(method === 'cache.book.status' || method === 'manga.retention.list', `unexpected request ${method}`);
       }
-      throw new Error(`unexpected request ${method}`);
+      return core.request(method, params);
     },
   };
   let scene: ReaderDirectoryScene = {
@@ -73,6 +85,7 @@ function fixture(reading = false) {
   };
   let entries: LocalReadingTocEntry[] = session.entries;
   let afterExit: (() => void) | undefined;
+  const diagnostics: string[] = [];
   let nextFeedback: (() => void) | undefined;
   const operations = new ReaderDirectoryOperations({
     scene: () => scene, ownsRuntime: owner => owner === scene.owner,
@@ -81,11 +94,23 @@ function fixture(reading = false) {
     feedback: message => { feedback.push(message); nextFeedback?.(); },
     canExitReader: () => true, afterReaderExitInDetail: action => { afterExit = action; },
     confirmOfflineClear: () => assert.fail('ordinary cache clear must remain independent'),
-    diagnostic() {},
+    diagnostic(_kind, error) { diagnostics.push(error.message); },
   });
   return {
-    operations, disk, releases, removals, feedback, owners,
-    changeVersion: (index: number): void => { versions[index] = `chapter-${index}-v2`; },
+    operations, disk, releases, removals, feedback, diagnostics, owners,
+    async changeVersion(index: number) {
+      const chapter = owners[index];
+      const manifestVersion = `chapter-${index}-v2`;
+      manifests.push(mangaManifest(chapter, manifestVersion, sourceVersion));
+      heads[index] = { chapter, manifestVersion };
+      await applyMangaSnapshot(core, manifests, heads);
+      const { data } = await core.request('cache.book.status', { ...identity, includeGlobalStats: false });
+      assert.equal((data.chapters as JsonObject[])[index].mangaManifestVersion, manifestVersion);
+    },
+    retentionVersion: async (index: number) => {
+      const { data } = await core.request('manga.retention.get', { chapter: owners[index] });
+      return (data.retention as JsonObject | null)?.manifestVersion;
+    },
     protect: (version: string): void => { protectedVersion = version; },
     exit: (): Promise<void> => {
       assert.ok(afterExit);
@@ -95,47 +120,59 @@ function fixture(reading = false) {
   };
 }
 
-test('manga reading menus release selected and whole-book retention while keeping the image files', async () => {
-  const run = fixture();
+test('manga reading menus release selected and whole-book retention while keeping the image files', async (t) => {
+  const run = await fixture(t);
   assert.ok((await run.operations.loadMangaActions(0)).some(action => action.id === 'releaseRetention'));
   await run.operations.performMangaAction('releaseRetention', 0);
   assert.deepEqual(run.releases, [run.owners[0].chapterId]);
+  assert.equal(await run.retentionVersion(0), undefined);
+  assert.equal(await run.retentionVersion(1), 'chapter-1-v1');
   assert.deepEqual([...run.disk], ['chapter-0-v1', 'chapter-1-v1']);
-  const whole = fixture();
+  const whole = await fixture(t);
   await whole.operations.loadMangaActions();
   await whole.operations.performMangaAction('releaseRetention');
   assert.deepEqual(whole.releases, whole.owners.map(owner => owner.chapterId));
   assert.deepEqual(whole.removals, []);
+  assert.equal(await whole.retentionVersion(0), undefined);
+  assert.equal(await whole.retentionVersion(1), undefined);
 });
 
-test('manga reading menus delete selected and whole-book editions while preserving a protected version', async () => {
-  const single = fixture();
+test('manga reading menus delete selected and whole-book editions while preserving a protected version', async (t) => {
+  const single = await fixture(t);
   await single.operations.loadMangaActions(0);
   await single.operations.performMangaAction('deleteDownloads', 0);
   assert.deepEqual(single.removals, ['chapter-0-v1']);
   assert.deepEqual([...single.disk], ['chapter-1-v1']);
+  assert.equal(await single.retentionVersion(0), undefined);
+  assert.equal(await single.retentionVersion(1), 'chapter-1-v1');
 
-  const whole = fixture();
+  const whole = await fixture(t);
   whole.protect('chapter-1-v1');
   await whole.operations.loadMangaActions();
   await whole.operations.performMangaAction('deleteDownloads');
   assert.deepEqual(whole.removals, ['chapter-0-v1', 'chapter-1-v1']);
   assert.deepEqual([...whole.disk], ['chapter-1-v1']);
   assert.match(whole.feedback.at(-1) ?? '', /仍在使用/);
+  assert.equal(await whole.retentionVersion(0), undefined);
+  assert.equal(await whole.retentionVersion(1), 'chapter-1-v1');
 });
 
-test('manga reading menus reject new manifest revisions before release, including deletion deferred until exit', async () => {
-  const single = fixture();
+test('manga reading menus reject new manifest revisions before release, including deletion deferred until exit', async (t) => {
+  const single = await fixture(t);
   await single.operations.loadMangaActions(0);
-  single.changeVersion(0);
+  await single.changeVersion(0);
   await single.operations.performMangaAction('releaseRetention', 0);
   assert.deepEqual(single.releases, []);
+  assert.match(single.diagnostics.at(-1) ?? '', /下载版本已变化/);
+  assert.equal(await single.retentionVersion(0), 'chapter-0-v1');
 
-  const afterReader = fixture(true);
+  const afterReader = await fixture(t, true);
   await afterReader.operations.loadMangaActions();
   await afterReader.operations.performMangaAction('deleteDownloads');
-  afterReader.changeVersion(1);
+  await afterReader.changeVersion(1);
   await afterReader.exit();
   assert.deepEqual(afterReader.releases, []);
   assert.deepEqual(afterReader.removals, []);
+  assert.match(afterReader.diagnostics.at(-1) ?? '', /下载版本已变化/);
+  assert.equal(await afterReader.retentionVersion(1), 'chapter-1-v1');
 });

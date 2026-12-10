@@ -3,7 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import type { JsonObject } from '@reader/core-harmony';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import { cacheDownloadChapter, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_ARKTS_UTIL_STUB,
@@ -51,6 +53,7 @@ const { RulesMutationOwner } =
   await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
 const { SharedDownloadStorageGateway } =
   await import('../../entry/src/main/ets/features/downloads/application/SharedDownloadStorageGateway.ts');
+const { ReaderWriteEvidence } = await import('../../entry/src/main/ets/app/ReaderWriteEvidence.ts');
 const { MangaSwitchOperations: MangaSourceSwitchIntents } =
   await import('../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts');
 const { BookRequestNotDispatchedError } = await import('@ohos.util').then(async () =>
@@ -217,86 +220,87 @@ test('RulesManagementGateway clears pre-dispatch cookie file and persists disabl
   }
 });
 
-// Synthetic multi-batch cleanup pagination state (hasMore: true + crash mid-batch-2); real Core cleanup is covered in tests/downloads/download-cleanup-operation-recovery.test.ts.
 test('SharedDownloadStorageGateway preserves batch-1 progress across batch-2 crash and settles via operation.query', async () => {
   resetFsControl();
   const dir = makeTempDir('reader-stage2a-storage-');
-  mkdirSync(join(dir, 'reader-offline'), { recursive: true });
+  const filesDir = join(dir, 'host-files');
+  const dataDirectory = join(dir, 'core-data');
+  mkdirSync(filesDir, { recursive: true });
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
   try {
-    const ch1 = { sourceId: 's', bookId: 'b', chapterIndex: 1 };
-    const ch2 = { sourceId: 's', bookId: 'b', chapterIndex: 2 };
-    const f1 = { owners: [], live: false, external: false, path: join(dir, 'ch1.bin'), physicalKey: '1:1', mtime: '1', size: 10, textOwner: ch1 };
-    let batch = 0;
-    let batch2OpId = '';
-    const settledCalls: Array<{ operationId: string; sequence: number }> = [];
-    const runtime = {
-      getUIAbilityContext: () => ({ filesDir: dir }),
-      supportsCoreCapability: (cap: string) => cap === 'cache.storage.cleanup.operation.v1',
-      async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
-      async request(method: string, params: Record<string, unknown>) {
-        const base = { totalBytes: 0, retainedBytes: 0, automaticBytes: 0, cleanableBytes: 0,
-          protectedChapters: [], removedChapters: [], completedQueueChapters: [], completedQueueHasMore: false };
-        if (method === 'cache.storage.summary') return { data: base };
-        if (method === 'cache.storage.cleanup') {
-          batch += 1;
-          if (batch === 1) return { data: { ...base, hasMore: true, removedChapters: [ch1], removedContentBytes: 100 } };
-          if (batch === 2) {
-            batch2OpId = String(params['operationId'] ?? '');
-            throw new Error('transport interrupted after batch 2 dispatch');
-          }
-          return { data: { ...base, hasMore: false, removedChapters: [], removedContentBytes: 0 } };
-        }
-        if (method === 'cache.storage.cleanup.operation.query') {
-          return {
-            data: {
-              operationId: params['operationId'],
-              sequence: 2,
-              phase: 'completed',
-              removedChapters: [ch2],
-              remainingChapters: [],
-              removedContentBytes: 50,
-              pendingHostFiles: [],
-            },
-          };
-        }
-        if (method === 'cache.storage.cleanup.operation.settle') {
-          settledCalls.push({ operationId: String(params['operationId']), sequence: Number(params['sequence']) });
-          return {
-            data: {
-              operationId: params['operationId'],
-              sequence: Number(params['sequence']),
-              phase: 'settled',
-              removedChapters: [],
-              remainingChapters: [],
-              removedContentBytes: 50,
-              pendingHostFiles: [],
-            },
-          };
-        }
-        throw new Error(`unexpected ${method}`);
+    const batchLimit = 128;
+    const book = { sourceId: 'stage2a-cleanup', bookId: 'paged-cleanup', title: 'Paged cleanup', author: '' };
+    const content = 'exact cleanup bytes';
+    const contentBytes = Buffer.byteLength(content);
+    const batches: Array<{ operationId: unknown; sequence: unknown; data: JsonObject }> = [];
+    cli = await createRealCoreCliRuntime({
+      dataDirectory, filesDir,
+      onResult(method, params, event) {
+        if (method !== 'cache.storage.cleanup') return;
+        batches.push({ operationId: params['operationId'], sequence: params['sequence'], data: event.data });
+        // Drop the second result after Core has written the receipt for that exact batch.
+        if (params['sequence'] === 2) throw new Error('transport interrupted after batch 2 commit');
       },
-    };
-    const gateway = new SharedDownloadStorageGateway(runtime as never, {
+    });
+    await importDownloadSource(cli, book.sourceId);
+    await installDownloadCatalog(cli, book, batchLimit + 1);
+    for (let index = 0; index <= batchLimit; index += 1) {
+      await cacheDownloadChapter(cli, book, index, content);
+    }
+
+    const ch1 = { sourceId: book.sourceId, bookId: book.bookId, chapterIndex: 1 };
+    const hostFile = { owners: [], live: false, external: false, path: join(filesDir, 'ch1.bin'),
+      physicalKey: '1:1', mtime: '1', size: 10, textOwner: ch1 };
+    let files = [hostFile];
+    const disk = {
       setStorageLimits() {},
       mangaStorageCapacity: async () => ({ freeBytes: 64 * 1024 * 1024, cacheBudgetBytes: 1024, systemReserveBytes: 0 }),
-      captureReadingStorageInventory: async () => ({ files: [f1], writeRevision: 0 }),
-      readingStorageFacts: async () => ({ physicalFiles: [[f1]], availableBytes: 64 * 1024 * 1024, mangaClass: () => undefined }),
+      captureReadingStorageInventory: async () => ({ files, writeRevision: 0 }),
+      readingStorageFacts: async () => ({ physicalFiles: files.map(file => [file]), availableBytes: 64 * 1024 * 1024,
+        mangaClass: () => undefined }),
       isReadingStorageInventoryCurrent: () => true,
-      clearChapter: async () => {},
+      clearChapter: async () => { files = []; },
       readingStorageCleanupReceipt: async () => ({ deletedFiles: 1, deletedBytes: 10 }),
-    } as never);
+    };
+    const gateway = (runtime: NonNullable<typeof cli>) => new SharedDownloadStorageGateway({
+      ...runtime,
+      async readDownloadStorageBindings() { return { retainedChapters: [], protectedChapters: [] }; },
+    } as never, disk as never);
 
-    await assert.rejects(() => gateway.cleanupSettingsText({ dispatched() {}, confirmed() {}, rejectedBeforeExecution() {}, confirmation: () => 'unknown' } as never, () => true), /TEXT_CACHE_CLEANUP_UNCONFIRMED/);
-    const pendingEnvelope = JSON.parse(readFileSync(join(dir, 'reader-offline', 'storage-cleanup-journal-v1.json'), 'utf8')) as {
+    const initialGateway = gateway(cli);
+    await assert.rejects(() => initialGateway.cleanupSettingsText(new ReaderWriteEvidence(), () => true), /TEXT_CACHE_CLEANUP_UNCONFIRMED/);
+    assert.deepEqual(batches.map(({ sequence, data }) => ({ sequence, hasMore: data['hasMore'] })), [
+      { sequence: 1, hasMore: true }, { sequence: 2, hasMore: false },
+    ]);
+    const [first, second] = batches;
+    assert.equal(first.data['removedContentBytes'], batchLimit * contentBytes);
+    assert.equal(second.data['removedContentBytes'], contentBytes);
+    assert.ok(typeof second.operationId === 'string' && second.operationId !== first.operationId);
+    const pendingEnvelope = JSON.parse(readFileSync(join(filesDir, 'reader-offline', 'storage-cleanup-journal-v1.json'), 'utf8')) as {
       settings?: { priorRemovedContentBytes?: number; operationId?: string };
     };
-    assert.equal(pendingEnvelope.settings?.priorRemovedContentBytes, 100);
-    assert.equal(pendingEnvelope.settings?.operationId, batch2OpId);
+    assert.equal(pendingEnvelope.settings?.priorRemovedContentBytes, batchLimit * contentBytes);
+    assert.equal(pendingEnvelope.settings?.operationId, second.operationId);
 
-    const recovered = await gateway.reconcileSettingsTextCleanup(() => true, true);
-    assert.equal(recovered?.removedContentBytes, 150);
-    assert.ok(settledCalls.some(c => c.operationId === batch2OpId && c.sequence === 2));
+    const firstPid = cli.sessionPid;
+    await cli.close();
+    const recovery: Array<{ method: string; operationId: unknown; sequence: unknown; phase: unknown }> = [];
+    cli = await createRealCoreCliRuntime({
+      dataDirectory, filesDir,
+      onResult(method, params, event) {
+        if (!method.startsWith('cache.storage.cleanup.operation.') || params['operationId'] !== second.operationId) return;
+        recovery.push({ method, operationId: params['operationId'], sequence: event.data['sequence'], phase: event.data['phase'] });
+      },
+    });
+    assert.notEqual(cli.sessionPid, firstPid);
+    const recovered = await gateway(cli).reconcileSettingsTextCleanup(() => true, true);
+    assert.equal(recovered?.removedContentBytes, (batchLimit + 1) * contentBytes);
+    assert.deepEqual(recovery, [
+      { method: 'cache.storage.cleanup.operation.query', operationId: second.operationId, sequence: 2, phase: 'completed' },
+      { method: 'cache.storage.cleanup.operation.settle', operationId: second.operationId, sequence: 2, phase: 'settled' },
+    ]);
   } finally {
+    await cli?.close();
     resetFsControl();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -357,7 +361,8 @@ test('MangaSourceSwitchIntents clears deterministic non-execution rejection on r
         if (method === 'manga.sourceSwitch.operation.query.v1') {
           return activeCli.request(method, params, opts as never);
         }
-        // Fault-injection boundary: simulate pre-dispatch abort and concurrent deterministic INVALID_PARAMS non-execution rejection on commit replay.
+        // The pinned Core reports missing switch state as INTERNAL. Inject the distinct deterministic
+        // wire rejection to exercise the Host's replay classification after a real receipt lookup.
         if (method === 'manga.sourceSwitch.commit.v2') throw commitError;
         throw new Error(`unexpected ${method}`);
       },

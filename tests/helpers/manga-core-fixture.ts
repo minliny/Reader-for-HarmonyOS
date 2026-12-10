@@ -5,6 +5,7 @@ import type { createRealCoreCliRuntime } from './real-core-cli-runtime.ts';
 
 type Runtime = Awaited<ReturnType<typeof createRealCoreCliRuntime>>;
 type Chapter = { sourceId: string; bookId: string; chapterId: string };
+type ShelfAdmission = { book: JsonObject; firstImage: JsonObject };
 
 export async function mangaSourceVersion(cli: Runtime, sourceId: string): Promise<string> {
   const { data } = await cli.request('source.list');
@@ -36,15 +37,16 @@ export async function applyMangaSnapshot(
   cli: Runtime,
   manifests: ReturnType<typeof mangaManifest>[],
   heads: Array<{ chapter: Chapter; manifestVersion: string }>,
-  bookshelf?: { book: JsonObject; firstImage: JsonObject },
+  bookshelf?: ShelfAdmission | ShelfAdmission[],
 ): Promise<void> {
   const { data } = await cli.request('runtime.storage.export');
   const snapshot = JSON.parse(data['payload'] as string);
-  snapshot.manga = {
-    policyVersion: 1, manifests, heads,
-    ...(bookshelf === undefined ? {} : { admissions: [bookshelf.firstImage] }),
-  };
-  if (bookshelf !== undefined) snapshot.bookshelf = [bookshelf.book];
+  snapshot.manga = { ...snapshot.manga, policyVersion: 1, manifests, heads };
+  if (bookshelf !== undefined) {
+    const entries = Array.isArray(bookshelf) ? bookshelf : [bookshelf];
+    snapshot.bookshelf = entries.map(({ book }) => book);
+    snapshot.manga.admissions = entries.map(({ firstImage }) => firstImage);
+  }
   const payload = JSON.stringify(snapshot);
   const manifest = {
     ...(data['manifest'] as JsonObject),
