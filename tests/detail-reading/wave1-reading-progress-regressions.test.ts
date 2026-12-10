@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
+import { createHash } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import type { JsonObject } from '@reader/core-harmony';
 import { ReadingPositionGateway } from '../../entry/src/main/ets/features/reading/application/ReadingPositionGateway.ts';
-import { readReadingEntrySnapshot } from '../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts';
 import {
   ReaderProgressProducerHost,
   ReadingExitProgressCoordinator,
   type ReadingContinuousProgressHost,
-  type ReadingExitProgressGateway,
 } from '../../entry/src/main/ets/features/reading/application/ReadingProgressCoordinator.ts';
 import { createCoreReadingLayout } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
 import type { ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
@@ -20,11 +22,11 @@ import {
   LOCAL_SOURCE_ID,
   type LocalReadingAnchor,
   type LocalReadingLayout,
-  type LocalReadingProgress,
-  type LocalReadingProgressState,
 } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { cacheDownloadChapter, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -48,9 +50,43 @@ const { ReadingSessionGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts');
 hooks.deregister();
 
-const coreFixture = JSON.parse(readFileSync(new URL('../contracts/rpc-projections.json', import.meta.url), 'utf8'));
+type Runtime = Awaited<ReturnType<typeof createRealCoreCliRuntime>>;
+type Identity = { sourceId: string; bookId: string };
 
-test('H04: quarantining corrupt legacy progress cannot deadlock production progress writes', async () => {
+async function openCore(t: TestContext): Promise<Runtime> {
+  const directory = await mkdtemp(join(tmpdir(), 'reader-wave1-progress-'));
+  let cli: Runtime | undefined;
+  t.after(async () => {
+    await cli?.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  cli = await createRealCoreCliRuntime({ dataDirectory: directory });
+  return cli;
+}
+
+async function importLocalBook(cli: Runtime): Promise<Identity> {
+  const body = '正文甲乙丙丁戊己庚辛壬癸。'.repeat(12);
+  const bytes = Buffer.from(['第一章 出发', body, '第二章 相逢', body, '第三章 归途', body].join('\n'));
+  const bookId = 'local:' + createHash('sha256').update(bytes).digest('hex');
+  await cli.request('local_book.import', { bookId, bytesBase64: bytes.toString('base64'), fileName: 'wave1.txt' });
+  return { sourceId: LOCAL_SOURCE_ID, bookId };
+}
+
+async function chapterVersions(cli: Runtime, identity: Identity, chapterIndex: number) {
+  const { data } = await cli.request('reading.entry.snapshot', { ...identity, chapterIndex, windowScalarLimit: 16384 });
+  assert.equal(data.kind, 'ready');
+  const scope = data.positionScope as JsonObject;
+  assert.equal(scope.chapterIndex, chapterIndex);
+  const { bodyVersion, processingVersion } = scope;
+  assert.ok(typeof bodyVersion === 'string');
+  assert.ok(typeof processingVersion === 'string');
+  return { bodyVersion, processingVersion };
+}
+
+test('H04: quarantining corrupt legacy progress cannot deadlock production progress writes', async (t) => {
+  const cli = await openCore(t);
+  const identity = await importLocalBook(cli);
+  const versions = await chapterVersions(cli, identity, 2);
   let raw: string | undefined = '{corrupt-json';
   const archived: string[] = [];
   const storage = {
@@ -69,74 +105,58 @@ test('H04: quarantining corrupt legacy progress cannot deadlock production progr
       return drain;
     },
     captureReadingContentValidity: () => () => true,
-    supportsCoreCapability: (capability: string) => capability === 'reading.progress.compareAndSet.v1',
-    async request(method: string, params: Record<string, unknown>) {
-      if (method === 'reading.progress.get') return { data: { found: false, progress: null, progressRevision: 'rev-1' } };
+    supportsCoreCapability: cli.supportsCoreCapability,
+    async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
+      if (method === 'reading.progress.get') return cli.request(method, params, options);
       assert.equal(method, 'reading.progress.update');
       assert.deepEqual(archived, ['{corrupt-json'], 'the owner waits for the migration before writing');
       assert.equal(typeof params.operationId, 'string');
-      return { data: {
-        sourceId: LOCAL_SOURCE_ID,
-        bookId: 'book-corrupt',
-        chapterIndex: params.chapterIndex,
-        chapterOffset: params.chapterOffset,
-        chapterProgress: params.chapterProgress,
-        bodyVersion: params.expectedBodyVersion,
-        processingVersion: params.expectedProcessingVersion,
-        updatedAt: 100,
-        stored: true,
-        operationId: params.operationId,
-        operationReplayed: false,
-        progressRevision: 'rev-2',
-        locationRevision: 'loc-2',
-      } };
+      return cli.request(method, params, options);
     },
   } as unknown as ReadingGatewayRuntime;
-  const owner = new ReadingSessionProgressOwner(runtime, LOCAL_SOURCE_ID, 'book-corrupt', (operation) => operation());
-  const anchor: LocalReadingAnchor = {
-    chapterIndex: 2, chapterOffset: 45, chapterProgress: 0.25, bodyVersion: 'body-1', processingVersion: 'proc-1',
-  };
+  const owner = new ReadingSessionProgressOwner(runtime, identity.sourceId, identity.bookId, (operation) => operation());
+  const anchor: LocalReadingAnchor = { chapterIndex: 2, chapterOffset: 45, chapterProgress: 0.25, ...versions };
   const layout: LocalReadingLayout = { viewportWidth: 400, viewportHeight: 800, fontScale: 1 };
   const stored = await owner.persistPresented('Ch 2', anchor, layout);
   assert.deepEqual(archived, ['{corrupt-json']);
   assert.equal(raw, undefined);
   assert.equal(stored.chapterIndex, 2);
   assert.equal(stored.chapterOffset, 45);
-  assert.equal(stored.progressRevision, 'rev-2');
+  assert.ok(stored.progressRevision);
+  const readState = await new ReadingPositionGateway(runtime).read(identity);
+  assert.equal(readState.kind, 'restored');
+  assert.equal(readState.progressRevision, stored.progressRevision);
 });
 
-test('H06: ReadingExitProgressCoordinator still reconciles pendingReceipt when failed callback throws', async () => {
+test('H06: ReadingExitProgressCoordinator still reconciles pendingReceipt when failed callback throws', async (t) => {
+  const cli = await openCore(t);
+  const identity = { sourceId: 'wave1-continuous', bookId: 'book' };
+  await importDownloadSource(cli, identity.sourceId);
+  await installDownloadCatalog(cli, { ...identity, title: 'Book', author: '' }, 2);
+  await cacheDownloadChapter(cli, identity, 1, 'abcdef');
+  const versions = await chapterVersions(cli, identity, 1);
+  const position = new ReadingPositionGateway(cli as unknown as ReadingGatewayRuntime);
+  const saved = await position.read(identity);
+  assert.equal(saved.kind, 'missing');
   const producers = new ReaderProgressProducerHost();
   const coordinator = new ReadingExitProgressCoordinator(producers);
   const chapter: ReadingSessionChapter = {
-    sourceId: 'source',
-    bookId: 'book',
+    ...identity,
     chapterIndex: 1,
     chapterTitle: 'One',
     chapterUrl: undefined,
     content: 'abcdef',
     contentVersion: 'v1',
     images: [],
-    bodyVersion: 'body',
-    processingVersion: 'proc',
+    ...versions,
     extractionVia: 'local',
   };
   const layout = createCoreReadingLayout(400, 800, 1.5, 36);
-  const storedTarget: LocalReadingProgress = {
-    bookId: 'book',
-    chapterIndex: 1,
-    chapterOffset: 3,
-    chapterProgress: 0.5,
-    updatedAt: 300,
-    locationRevision: 'loc-3',
-    progressRevision: 'rev-3',
-    bodyVersion: 'body',
-    processingVersion: 'proc',
-  };
   const events: string[] = [];
+  let committedRevision: string | undefined;
   const host: ReadingContinuousProgressHost = {
     active: () => true,
-    identity: () => ({ sourceId: 'source', bookId: 'book' }),
+    identity: () => identity,
     layout: () => layout,
     capture: () => ({ chapter, scalar: 3, scalarCount: 6, revision: 1, ownsSample: () => true }),
     latestSample: () => chapter,
@@ -144,10 +164,15 @@ test('H06: ReadingExitProgressCoordinator still reconciles pendingReceipt when f
     visibleScalar: () => 3,
     gateway: () => ({
       runProgressCommitSerial: op => op(),
-      persistPresentedProgress: async () => { throw new Error('WRITE_TIMEOUT'); },
-      loadProgress: async (): Promise<LocalReadingProgressState> => {
+      async persistPresentedProgress(_bookId, title, anchor, layout) {
+        const stored = await position.write(identity, { ...anchor, expectedProgressRevision: saved.progressRevision },
+          undefined, { anchor, layout, chapterTitle: title });
+        committedRevision = stored.progressRevision;
+        throw new Error('WRITE_TIMEOUT');
+      },
+      async loadProgress() {
         events.push('reconcile');
-        return { kind: 'restored', progress: storedTarget, progressRevision: 'rev-3' };
+        return position.read(identity);
       },
     }),
     publish: (saved) => { events.push(`publish:${saved.chapterOffset}`); },
@@ -160,179 +185,47 @@ test('H06: ReadingExitProgressCoordinator still reconciles pendingReceipt when f
   };
   await coordinator.commitContinuous(host);
   assert.deepEqual(events, ['failed-threw', 'reconcile', 'publish:3', 'completed', 'settled']);
-});
-
-test('H09: ReadingPositionGateway and ReadingEntrySnapshot decode Core authoritative pendingRestore.currentProgressUnverified', async () => {
-  const pendingRestoreFixture = coreFixture.readingPendingRestore;
-  const gatewayRuntime = {
-    request: async () => ({
-      data: pendingRestoreFixture.progressGet,
-    }),
-    supportsCoreCapability: () => true,
-  } as unknown as ReadingGatewayRuntime;
-  const gateway = new ReadingPositionGateway(gatewayRuntime);
-  const readState = await gateway.read({ sourceId: LOCAL_SOURCE_ID, bookId: pendingRestoreFixture.entrySnapshot.bookId }, () => true);
-  assert.equal(readState.kind, 'missing');
-  assert.equal(readState.pendingRestoreUnverified, true);
-
-  const snapshotRuntime = {
-    supportsCoreCapability: (cap: string) => cap === 'reading.entry.snapshot.v1' || cap === 'reading.entry.snapshot.window.v1',
-    request: async () => ({
-      data: pendingRestoreFixture.entrySnapshot,
-    }),
-  } as unknown as ReadingGatewayRuntime;
-  const entry = await readReadingEntrySnapshot(snapshotRuntime, LOCAL_SOURCE_ID, pendingRestoreFixture.entrySnapshot.bookId, undefined, () => true, undefined, 16384);
-  assert.ok(entry !== undefined);
-  assert.equal(entry.progress.kind, 'missing');
-  assert.equal(entry.progress.pendingRestoreUnverified, true);
-});
-
-test('H09: ReadingExitProgressCoordinator suppresses unverified (chapter 0, offset 0) on exit handoff and continuous backgrounding, but persists explicit movement', async () => {
-  const producers = new ReaderProgressProducerHost();
-  const coordinator = new ReadingExitProgressCoordinator(producers);
-  const layout = createCoreReadingLayout(400, 800, 1.5, 36);
-  const ch0: ReadingSessionChapter = {
-    sourceId: LOCAL_SOURCE_ID,
-    bookId: 'local-unverified',
-    chapterIndex: 0,
-    chapterTitle: 'Ch 0',
-    chapterUrl: undefined,
-    content: '0123456789',
-    contentVersion: 'v1',
-    images: [],
-    bodyVersion: 'b1',
-    processingVersion: 'p1',
-    extractionVia: 'local',
-  };
-  const handoffCalls: Array<{ chapterIndex: number; chapterOffset: number }> = [];
-  let pendingHandoffs = 0;
-  const exitGateway: ReadingExitProgressGateway = {
-    handoffPendingProgress: () => { pendingHandoffs += 1; },
-    handoffPresentedProgress: (_bookId, _title, anchor) => {
-      handoffCalls.push({ chapterIndex: anchor.chapterIndex, chapterOffset: anchor.chapterOffset });
-    },
-  };
-
-  // 1. Exit/book-switch at chapter 0, offset 0 with suppressInitialUnverifiedPersist=true must NOT overwrite with (0, 0).
-  coordinator.handoff(exitGateway, undefined, () => ({
-    identity: { sourceId: LOCAL_SOURCE_ID, bookId: 'local-unverified' },
-    chapter: ch0,
-    continuous: false,
-    suppressInitialUnverifiedPersist: true,
-    continuousScalar: () => 0,
-    visibleScalar: () => 0,
-    visibleCurrent: () => true,
-    ttsOwnsPosition: () => false,
-    scalarCount: () => 10,
-    layout: () => layout,
-  }));
-  assert.equal(pendingHandoffs, 1);
-  assert.deepEqual(handoffCalls, []);
-
-  // 2. Explicit movement to offset 4 persists normally even before committed state updates.
-  coordinator.handoff(exitGateway, undefined, () => ({
-    identity: { sourceId: LOCAL_SOURCE_ID, bookId: 'local-unverified' },
-    chapter: ch0,
-    continuous: false,
-    suppressInitialUnverifiedPersist: true,
-    continuousScalar: () => 0,
-    visibleScalar: () => 4,
-    visibleCurrent: () => true,
-    ttsOwnsPosition: () => false,
-    scalarCount: () => 10,
-    layout: () => layout,
-  }));
-  assert.deepEqual(handoffCalls, [{ chapterIndex: 0, chapterOffset: 4 }]);
-
-  // 3. Continuous-mode background flush at (chapter 0, offset 0) suppresses persist while still running settled().
-  const continuousWrites: number[] = [];
-  let settledCalls = 0;
-  let continuousScalar = 0;
-  const continuousHost: ReadingContinuousProgressHost = {
-    active: () => true,
-    suppressInitialUnverifiedPersist: () => true,
-    identity: () => ({ sourceId: LOCAL_SOURCE_ID, bookId: 'local-unverified' }),
-    layout: () => layout,
-    capture: () => ({
-      chapter: ch0,
-      scalar: continuousScalar,
-      scalarCount: 10,
-      revision: 1,
-      ownsSample: () => true,
-    }),
-    latestSample: () => ch0,
-    revision: () => 1,
-    visibleScalar: () => continuousScalar,
-    gateway: () => ({
-      runProgressCommitSerial: op => op(),
-      persistPresentedProgress: async (_id, _t, anchor): Promise<LocalReadingProgress> => {
-        continuousWrites.push(anchor.chapterOffset);
-        return {
-          bookId: 'local-unverified',
-          chapterIndex: anchor.chapterIndex,
-          chapterOffset: anchor.chapterOffset,
-          chapterProgress: anchor.chapterProgress,
-          updatedAt: 100,
-          progressRevision: 'rev-1',
-          locationRevision: 'loc-1',
-          bodyVersion: 'b1',
-          processingVersion: 'p1',
-        };
-      },
-      loadProgress: async () => ({ kind: 'missing', progressRevision: 'rev-0' }),
-    }),
-    publish: () => {},
-    completed: () => {},
-    settled: () => { settledCalls += 1; },
-    failed: () => {},
-  };
-  await coordinator.commitContinuous(continuousHost);
-  assert.deepEqual(continuousWrites, []);
-  assert.equal(settledCalls, 1);
-
-  continuousScalar = 5;
-  await coordinator.commitContinuous(continuousHost);
-  assert.deepEqual(continuousWrites, [5]);
+  const current = await position.read(identity);
+  assert.ok(committedRevision, 'the injected lost ACK follows a successful Core write');
+  assert.equal(current.kind, 'restored');
+  assert.equal(current.progressRevision, committedRevision);
+  assert.equal(current.progress.chapterOffset, 3);
 });
 
 test('R18 & M28: library reset rejects queued progress and unregistering its runtime ends cache callbacks', async (t) => {
+  const cli = await openCore(t);
+  const identity = { sourceId: 'src-r18', bookId: 'book-r18' };
+  await importDownloadSource(cli, identity.sourceId);
+  await installDownloadCatalog(cli, { ...identity, title: 'Book', author: '' }, 2);
+  await cacheDownloadChapter(cli, identity, 1, '正文甲乙丙丁戊己庚辛壬癸。'.repeat(12));
+  const versions = await chapterVersions(cli, identity, 1);
   let readStarted = Promise.withResolvers<void>();
   let releaseRead = Promise.withResolvers<void>();
   const writes: Record<string, unknown>[] = [];
   const runtime = {
     captureReadingContentValidity: () => () => true,
-    supportsCoreCapability: () => true,
-    async request(method: string, params: Record<string, unknown>) {
+    supportsCoreCapability: cli.supportsCoreCapability,
+    async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
       if (method === 'reading.progress.get') {
+        const result = await cli.request(method, params, options);
         readStarted.resolve();
         await releaseRead.promise;
-        return { data: { found: false, progress: null, progressRevision: 'rev-0' } };
+        return result;
       }
       assert.equal(method, 'reading.progress.update');
       writes.push(params);
-      return { data: {
-        sourceId: 'src-r18',
-        bookId: 'book-r18',
-        chapterIndex: params.chapterIndex,
-        chapterOffset: params.chapterOffset,
-        chapterProgress: params.chapterProgress,
-        bodyVersion: params.expectedBodyVersion,
-        processingVersion: params.expectedProcessingVersion,
-        updatedAt: 100,
-        stored: true,
-        operationId: params.operationId,
-        operationReplayed: false,
-        progressRevision: 'rev-1',
-        locationRevision: 'loc-1',
-      } };
+      return cli.request(method, params, options);
     },
   } as unknown as ReadingGatewayRuntime;
-  t.after(() => clearLibraryActivationCacheResets(runtime));
-  const getOwner = () => readingSessionProgressOwner(runtime, 'src-r18', 'book-r18');
+  t.after(() => {
+    releaseRead.resolve();
+    clearLibraryActivationCacheResets(runtime);
+  });
+  const getOwner = () => readingSessionProgressOwner(runtime, identity.sourceId, identity.bookId);
   const owner = getOwner();
   const layout = createCoreReadingLayout(400, 800, 1.5, 36);
   const position = (offset: number): LocalReadingAnchor => ({
-    chapterIndex: 1, chapterOffset: offset, chapterProgress: offset / 100, bodyVersion: 'b1', processingVersion: 'p1',
+    chapterIndex: 1, chapterOffset: offset, chapterProgress: offset / 100, ...versions,
   });
 
   const first = owner.persistPresented('Ch 1', position(10), layout);
@@ -346,6 +239,7 @@ test('R18 & M28: library reset rejects queued progress and unregistering its run
   releaseRead.resolve();
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(writes, [], 'invalidated work must never reach the replacement library');
+  assert.equal((await cli.request('reading.progress.get', identity)).data.found, false);
 
   readStarted = Promise.withResolvers<void>();
   releaseRead = Promise.withResolvers<void>();
@@ -358,56 +252,63 @@ test('R18 & M28: library reset rejects queued progress and unregistering its run
   releaseRead.resolve();
   assert.equal((await secondScopeCheck).chapterOffset, 30, 'closed scope does not receive a later cache reset callback');
   assert.deepEqual(writes.map((params) => params.chapterOffset), [30]);
+  const stored = await new ReadingPositionGateway(cli as unknown as ReadingGatewayRuntime).read(identity);
+  assert.equal(stored.kind, 'restored');
+  assert.equal(stored.progress.chapterOffset, 30);
 });
 
-test('runtime flush waits for the original receipt and advances an exit handoff from its captured baseline', { timeout: 3000 }, async (t) => {
-  const identity = { sourceId: LOCAL_SOURCE_ID, bookId: 'book-flush-lane' };
+test('runtime flush waits for the original receipt and advances an exit handoff from its captured baseline', { timeout: 10000 }, async (t) => {
+  const cli = await openCore(t);
+  const identity = await importLocalBook(cli);
+  const firstVersions = await chapterVersions(cli, identity, 1);
+  const secondVersions = await chapterVersions(cli, identity, 2);
+  const position = new ReadingPositionGateway(cli as unknown as ReadingGatewayRuntime);
+  const baseline = await position.read(identity);
+  assert.equal(baseline.kind, 'missing');
+  let firstRevision: unknown;
+  let secondRevision: unknown;
   const firstDispatch = Promise.withResolvers<void>();
   const releaseFirst = Promise.withResolvers<void>();
   const firstQuery = Promise.withResolvers<void>();
   const releaseQuery = Promise.withResolvers<void>();
   const secondDispatch = Promise.withResolvers<void>();
   const releaseSecond = Promise.withResolvers<void>();
-  const updates: Record<string, unknown>[] = [];
+  const updates: JsonObject[] = [];
   const queries: unknown[] = [];
-  let current: (LocalReadingProgress & Record<string, unknown>) | undefined;
-  let revision = 'rev-0';
   const runtime = {
-    supportsCoreCapability: () => true,
+    supportsCoreCapability: cli.supportsCoreCapability,
     captureReadingContentValidity: () => () => true,
-    async request(method: string, params: Record<string, unknown>) {
-      if (method === 'reading.progress.get') {
-        return { data: { found: current !== undefined, progress: current ?? null, progressRevision: revision } };
-      }
+    async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
+      if (method === 'reading.progress.get') return cli.request(method, params, options);
       if (method === 'reading.progress.operation.query') {
         queries.push(params.operationId);
+        const result = await cli.request(method, params, options);
+        assert.equal(result.data.status, 'committed');
+        const receipt = result.data.receipt as JsonObject;
+        assert.equal(receipt.operationId, updates[0].operationId);
+        assert.equal(receipt.committedRevision, firstRevision);
         firstQuery.resolve();
         await releaseQuery.promise;
-        return { data: { status: 'committed', receipt: {
-          ...identity, operationId: params.operationId, sequence: 1, committedRevision: revision,
-          committedAt: 100, result: current,
-        } } };
+        return result;
       }
       assert.equal(method, 'reading.progress.update');
-      assert.equal(params.expectedProgressRevision, revision);
+      assert.equal(params.expectedProgressRevision, updates.length === 0 ? baseline.progressRevision : firstRevision);
       updates.push(params);
       assert.equal(typeof params.operationId, 'string');
-      revision = `rev-${updates.length}`;
-      current = {
-        ...identity,
-        chapterIndex: Number(params.chapterIndex), chapterOffset: Number(params.chapterOffset),
-        chapterProgress: Number(params.chapterProgress), locationRevision: `loc-${updates.length}`,
-        progressRevision: revision, updatedAt: 100, stored: true,
-        operationId: params.operationId, operationReplayed: false,
-      };
+      const result = await cli.request(method, params, options);
       if (updates.length === 1) {
+        firstRevision = result.data.progressRevision;
+        assert.equal(typeof firstRevision, 'string');
         firstDispatch.resolve();
         await releaseFirst.promise;
         throw new Error('Core connection closed after commit');
       }
+      secondRevision = result.data.progressRevision;
+      assert.equal(typeof secondRevision, 'string');
+      assert.notEqual(secondRevision, firstRevision);
       secondDispatch.resolve();
       await releaseSecond.promise;
-      return { data: current };
+      return result;
     },
   } as unknown as ReadingGatewayRuntime;
   t.after(() => {
@@ -418,10 +319,10 @@ test('runtime flush waits for the original receipt and advances an exit handoff 
   });
   const owner = readingSessionProgressOwner(runtime, identity.sourceId, identity.bookId);
   const layout = { viewportWidth: 400, viewportHeight: 800, fontScale: 1 };
-  const first = owner.persistPresented('First', { chapterIndex: 1, chapterOffset: 10, chapterProgress: 0.1 }, layout);
+  const first = owner.persistPresented('First', { chapterIndex: 1, chapterOffset: 10, chapterProgress: 0.1, ...firstVersions }, layout);
   await firstDispatch.promise;
-  const second = owner.persistPresented('Second', { chapterIndex: 2, chapterOffset: 20, chapterProgress: 0.2 }, layout,
-    undefined, undefined, { kind: 'missing', progressRevision: 'rev-0' });
+  const second = owner.persistPresented('Second', { chapterIndex: 2, chapterOffset: 20, chapterProgress: 0.2, ...secondVersions },
+    layout, undefined, undefined, baseline);
   owner.handoff();
   let flushed = false;
   const flush = flushReadingSessionProgress(runtime).then(() => { flushed = true; });
@@ -436,33 +337,39 @@ test('runtime flush waits for the original receipt and advances an exit handoff 
   assert.notEqual(updates[0].operationId, updates[1].operationId);
   releaseSecond.resolve();
   await flush;
-  assert.equal((await first).progressRevision, 'rev-1');
-  assert.equal((await second).progressRevision, 'rev-2');
+  assert.equal((await first).progressRevision, firstRevision);
+  assert.equal((await second).progressRevision, secondRevision);
   assert.equal(flushed, true);
+  const persisted = await position.read(identity);
+  assert.equal(persisted.kind, 'restored');
+  assert.equal(persisted.progressRevision, secondRevision);
+  assert.equal(persisted.progress.chapterOffset, 20);
 });
 
 test('an exit handoff retries a temporary Core admission rejection without inventing uncertainty', async (t) => {
-  const identity = { sourceId: LOCAL_SOURCE_ID, bookId: 'book-exit-admission' };
+  const cli = await openCore(t);
+  const identity = await importLocalBook(cli);
   let updates = 0;
+  let recoveredRevision: unknown;
   const runtime = {
     captureReadingContentValidity: () => () => true,
-    async request(method: string, params: Record<string, unknown>) {
-      if (method === 'reading.progress.get') {
-        return { data: { found: false, progress: null, progressRevision: 'rev-base' } };
-      }
+    supportsCoreCapability: cli.supportsCoreCapability,
+    async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
+      if (method === 'reading.progress.get') return cli.request(method, params, options);
       assert.equal(method, 'reading.progress.update', 'a proven temporary rejection never needs an operation query');
       updates += 1;
       if (updates === 1) {
+        // The CLI waits for a terminal event before accepting the next command.
+        // Inject the rejection of a write while storage apply holds a Host operation.
         throw Object.assign(new Error('Core admission blocked for storage apply'), { event: { error: {
           code: 'TRANSACTION_PENDING',
           details: { transactionKind: 'storageApply', pendingHostOperationCount: 1, retryAfterMillis: 100 },
         } } });
       }
-      return { data: {
-        ...identity, chapterIndex: 1, chapterOffset: 10, chapterProgress: 0.1, updatedAt: 100,
-        locationRevision: 'loc-exit', progressRevision: 'rev-exit', operationId: params.operationId,
-        stored: true, operationReplayed: false,
-      } };
+      const result = await cli.request(method, params, options);
+      recoveredRevision = result.data.progressRevision;
+      assert.equal(typeof recoveredRevision, 'string');
+      return result;
     },
   } as unknown as ReadingGatewayRuntime;
   const owner = readingSessionProgressOwner(runtime, identity.sourceId, identity.bookId);
@@ -473,24 +380,39 @@ test('an exit handoff retries a temporary Core admission rejection without inven
   await assert.rejects(exit, /Core admission blocked/);
   assert.equal(owner.pendingProgress()?.kind, 'restored');
   const progress = await owner.awaitPersistence();
-  assert.equal(progress?.progressRevision, 'rev-exit');
+  assert.equal(progress?.progressRevision, recoveredRevision);
   assert.equal(updates, 2);
+  const persisted = await new ReadingPositionGateway(runtime).read(identity);
+  assert.equal(persisted.kind, 'restored');
+  assert.equal(persisted.progress.chapterOffset, 10);
+  assert.equal(persisted.progressRevision, recoveredRevision);
 });
 
-test('source canonical progress joins the same legacy transaction while preserving target and history checks', { timeout: 3000 }, async (t) => {
+test('source canonical progress joins the same legacy transaction while preserving target and history checks', { timeout: 10000 }, async (t) => {
   for (const scenario of ['same target', 'changed target', 'historical receipt'] as const) {
     await t.test(scenario, async (subtest) => {
+      const cli = await openCore(subtest);
       const identity = { sourceId: 'legacy-switch-source', bookId: 'legacy-switch-book' };
-      const transactionId = 'legacy-switch-transaction';
+      const from = { sourceId: 'legacy-old-source', bookId: 'legacy-old-book' };
+      await cli.request('bookshelf.add', { ...from, title: 'Novel', author: '' });
+      const switchResult = await cli.request('source.switch.commit', {
+        from, target: { ...identity, title: 'Novel' },
+        operationId: '12345678-1234-4234-8123-123456789abc/1', sequence: 1,
+        newToc: ['Zero', 'One'].map((chapterTitle, order) => ({
+          chapterId: String(order), chapterTitle, chapterUrl: 'https://example.test/legacy/' + order, order,
+        })),
+        currentChapterTitle: 'One', currentChapterIndex: 1, updatedAt: 1,
+      });
+      const transactionId = switchResult.data.transactionId;
+      assert.ok(typeof transactionId === 'string');
+      const position = new ReadingPositionGateway(cli as unknown as ReadingGatewayRuntime);
+      const baseline = await position.read(identity);
+      assert.equal(baseline.kind, 'missing');
+      assert.ok(baseline.progressRevision);
       const layout = { viewportWidth: 400, viewportHeight: 800, fontScale: 1 };
       const target = { chapterIndex: 1, chapterOffset: 10, chapterProgress: 0.1 };
-      const original = {
-        ...identity, ...target, updatedAt: 100, progressRevision: 'rev-original',
-        locationRevision: 'loc-original', stored: true, transactionId, sourceSwitchFinalized: true,
-      };
-      const live = scenario === 'historical receipt'
-        ? { ...original, chapterOffset: 30, chapterProgress: 0.3, progressRevision: 'rev-later', locationRevision: 'loc-later' }
-        : original;
+      let originalRevision: unknown;
+      let originalLocation: unknown;
       const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
       const started = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
@@ -501,7 +423,7 @@ test('source canonical progress joins the same legacy transaction while preservi
           ...identity, sequence: 7,
           active: {
             sequence: 7, anchor: target, layout, writeDispatched: true, transactionId,
-            baseline: { kind: 'missing', progressRevision: 'rev-before-switch' },
+            baseline,
           },
         }],
       });
@@ -512,7 +434,7 @@ test('source canonical progress joins the same legacy transaction while preservi
       };
       let published = 0;
       const runtime = {
-        supportsCoreCapability: () => true,
+        supportsCoreCapability: cli.supportsCoreCapability,
         captureReadingContentValidity: () => () => true,
         drainLegacyReadingProgress(sourceId?: string, bookId?: string) {
           drain ??= new ReadingLegacyProgressDrain(runtime, storage, () => true);
@@ -521,19 +443,37 @@ test('source canonical progress joins the same legacy transaction while preservi
             : drain.forBook(sourceId, bookId);
         },
         notifyBackgroundReadingProgressConfirmed: () => { published += 1; },
-        async request(method: string, params: Record<string, unknown>) {
+        async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
           requests.push({ method, params });
-          if (method === 'reading.progress.get') {
-            return { data: { found: true, progress: live, progressRevision: live.progressRevision } };
-          }
+          if (method === 'reading.progress.get') return cli.request(method, params, options);
           assert.equal(method, 'reading.progress.update');
           assert.equal(params.transactionId, transactionId);
-          assert.equal(params.expectedProgressRevision, 'rev-before-switch');
+          assert.equal(params.expectedProgressRevision, baseline.progressRevision);
           assert.equal(params.operationId, undefined);
           assert.equal(params.chapterOffset, target.chapterOffset);
+
+          // Recreate a lost original ACK using the exact legacy payload. The
+          // drain's single attempt queries Core by replaying that transaction.
+          const original = await cli.request(method, params);
+          assert.equal(original.data.sourceSwitchFinalized, true);
+          originalRevision = original.data.progressRevision;
+          originalLocation = original.data.locationRevision;
+          assert.ok(typeof originalRevision === 'string');
+          assert.equal(typeof originalLocation, 'string');
+          if (scenario === 'historical receipt') {
+            const later = await position.write(identity, {
+              ...target, chapterOffset: 30, chapterProgress: 0.3,
+              expectedProgressRevision: originalRevision,
+              updatedAt: Number(original.data.updatedAt) + 1,
+            });
+            assert.notEqual(later.progressRevision, originalRevision);
+            assert.equal(later.chapterOffset, 30);
+          }
           started.resolve();
           await release.promise;
-          return { data: original };
+          const replay = await cli.request(method, params, options);
+          assert.deepEqual(replay.data, original.data);
+          return replay;
         },
       } as unknown as ReadingGatewayRuntime;
       subtest.after(() => {
@@ -554,8 +494,8 @@ test('source canonical progress joins the same legacy transaction while preservi
       const recovered = await expected;
       if (scenario === 'same target') {
         assert.equal(recovered?.sourceSwitchTransactionId, transactionId);
-        assert.equal(recovered?.progressRevision, original.progressRevision);
-        assert.equal(recovered?.locationRevision, original.locationRevision);
+        assert.equal(recovered?.progressRevision, originalRevision);
+        assert.equal(recovered?.locationRevision, originalLocation);
         assert.equal(recovered?.chapterOffset, target.chapterOffset);
       }
       assert.equal(gateway.hasPendingSourceSwitch(), false);

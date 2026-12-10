@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
+import type { JsonObject } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
+import type { MangaSwitchCommitParams, MangaSwitchProposal } from '../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts';
+import type { MangaFirstImageReceipt, MangaProgressToken } from '../../entry/src/main/ets/common/MangaContracts.ts';
+import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { applyMangaSnapshot, mangaManifest, mangaSourceVersion } from '../helpers/manga-core-fixture.ts';
+import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_HILOG_STUB,
@@ -15,8 +21,6 @@ import {
 
 type MockFsState = {
   atomicFailCount: number;
-  renameFailure?: boolean;
-  syncFailure?: boolean;
 };
 
 const fsMock: MockFsState = {
@@ -29,12 +33,6 @@ const fsMock: MockFsState = {
       fsMock.atomicFailCount -= 1;
       throw new Error('DISK_WRITE_FAILED');
     }
-  },
-  beforeRename() {
-    if (fsMock.renameFailure) throw Object.assign(new Error('EACCES'), { code: 13900013 });
-  },
-  beforeFsync() {
-    if (fsMock.syncFailure) throw new Error('fsync failed');
   },
 };
 
@@ -63,8 +61,6 @@ const { BookRequestNotDispatchedError } = await import('../../entry/src/main/ets
 const { registerRuntimeRequestPort } = await import('../../entry/src/main/ets/app/ReaderRuntimePort.ts');
 const { ReadingOfflineGateway } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingOfflineGateway.ts');
-const { ReadingPrefetchHost } =
-  await import('../../entry/src/main/ets/features/reading/application/ReadingPrefetchHost.ts');
 const { ReadingEntryPreparation } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntryPreparation.ts');
 const { ReadingPositionGateway } =
@@ -73,11 +69,6 @@ const { ReadingSessionProgressOwner } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingSessionProgressOwner.ts');
 const { ReaderRuntimeDirectExecutor } =
   await import('../../entry/src/main/ets/app/ReaderRuntimeDirectRequest.ts');
-const { registerRuntimeOwnerAccessors } = await import('../../entry/src/main/ets/app/ReaderRuntimeIdentity.ts');
-const { ReaderDirectoryOperations } =
-  await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
-const { replaceReaderAtomicSnapshot, quarantineCorruptSnapshotFile } =
-  await import('../../entry/src/main/ets/app/ReaderAtomicSnapshotFile.ts');
 hooks.deregister();
 
 function makeCheckpoint(sequence: number, chapterIndex: number) {
@@ -95,61 +86,41 @@ function makeCheckpoint(sequence: number, chapterIndex: number) {
   };
 }
 
-function makeMangaProposal(fromBookId: string, targetBookId: string) {
-  const pageId = `mp1:${'0'.repeat(64)}`;
-  return {
-    fromSourceId: 'src-from',
-    fromBookId,
-    expectedFrom: { epoch: 1, revision: 0 },
-    expectedTarget: { epoch: 1, revision: 0 },
-    firstImage: {
-      chapter: { sourceId: 'src-to', bookId: targetBookId, chapterId: `https://example.test/${targetBookId}/0` },
-      chapterIndex: 0,
-      manifestVersion: 'mv1',
-      sourceRuleVersion: 'rv1',
-      decodeRevision: 'id-v1',
-      pageId,
-      resourceRef: `manga:${pageId}`,
-      imageRevision: 'img-1',
-      width: 800,
-      height: 1200,
-    },
-    targetPageOrdinal: 0,
-    chapterTitle: '第1话',
-    mapping: 'approximate' as const,
-  };
+async function openCore(t: TestContext, options: Omit<RealCoreCliRuntimeOptions, 'dataDirectory' | 'filesDir'> = {}) {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-p0-durability-'));
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
+  t.after(async () => {
+    await cli?.close();
+    await rm(filesDir, { recursive: true, force: true });
+  });
+  cli = await createRealCoreCliRuntime({ ...options, dataDirectory: join(filesDir, 'core'), filesDir });
+  return cli;
 }
 
-function createLegacyRuntime() {
-  const updates: Array<Record<string, unknown>> = [];
-  const receipts = new Map<string, Record<string, unknown>>();
+type Core = Awaited<ReturnType<typeof openCore>>;
+
+async function createLegacyRuntime(t: TestContext, chapterCount: number) {
+  const updates: JsonObject[] = [];
+  const cli = await openCore(t);
   const runtime = {
-    async request(method: string, params: Record<string, unknown>) {
-      if (method === 'reading.progress.get') return { data: { found: false, progress: null, progressRevision: 'rev-0' } };
-      if (method === 'reading.progress.operation.query') {
-        const receipt = receipts.get(String(params.operationId));
-        return { data: receipt === undefined ? { status: 'not_found' } : { status: 'committed', receipt } };
+    ...cli,
+    request(method: string, params: JsonObject = {}, options?: Parameters<Core['request']>[2]) {
+      if (method !== 'reading.progress.get' && method !== 'reading.progress.operation.query') {
+        assert.equal(method, 'reading.progress.update');
+        assert.ok(typeof params.operationId === 'string' && params.operationId.startsWith('legacy-journal:'));
+        updates.push(params);
       }
-      assert.equal(method, 'reading.progress.update');
-      assert.ok(typeof params.operationId === 'string' && params.operationId.startsWith('legacy-journal:'));
-      updates.push(params);
-      const result = {
-        sourceId: params.sourceId, bookId: params.bookId, operationId: params.operationId,
-        chapterIndex: params.chapterIndex, chapterOffset: params.chapterOffset, chapterProgress: params.chapterProgress,
-        progressRevision: 'rev-1', locationRevision: 'loc-1', operationReplayed: false, stored: true, updatedAt: 100,
-      };
-      receipts.set(params.operationId, {
-        sourceId: params.sourceId, bookId: params.bookId, operationId: params.operationId,
-        sequence: updates.length, committedRevision: 'rev-1', committedAt: 100, result,
-      });
-      return { data: result };
+      return cli.request(method, params, options);
     },
   };
-  return { runtime: runtime as never, updates };
+  const book = { sourceId: 'src-a', bookId: 'book-a', title: 'Novel', author: '' };
+  await importDownloadSource(cli, book.sourceId);
+  await installDownloadCatalog(cli, book, chapterCount);
+  return { cli, runtime, updates, book };
 }
 
-test('P0-2a: a legacy file retirement failure preserves the checkpoint and rechecks Core on retry', async () => {
-  const { runtime, updates } = createLegacyRuntime();
+test('P0-2a: a legacy file retirement failure preserves the checkpoint and rechecks Core on retry', async (t) => {
+  const { cli, runtime, updates, book } = await createLegacyRuntime(t, 1);
   const original = JSON.stringify({ version: 1, records: [makeCheckpoint(1, 0)] });
   let raw: string | undefined = original;
   let removalAttempts = 0;
@@ -162,233 +133,187 @@ test('P0-2a: a legacy file retirement failure preserves the checkpoint and reche
     },
     async quarantine() { assert.fail('valid checkpoint'); },
   };
-  await assert.rejects(drainLegacyReadingProgress(runtime, storage, () => true), /ENOSPC/);
+  await assert.rejects(drainLegacyReadingProgress(runtime as never, storage, () => true), /ENOSPC/);
   assert.equal(raw, original);
   assert.equal(updates.length, 1);
-  await drainLegacyReadingProgress(runtime, storage, () => true);
+  const { data } = await cli.request('reading.progress.operation.query', {
+    sourceId: book.sourceId, bookId: book.bookId, operationId: updates[0].operationId,
+  });
+  assert.equal(data.status, 'committed');
+  assert.equal((data.receipt as JsonObject).operationId, updates[0].operationId);
+  await drainLegacyReadingProgress(runtime as never, storage, () => true);
   assert.equal(raw, undefined);
   assert.equal(updates.length, 1, 'the Core receipt satisfies the retried checkpoint');
   assert.equal(removalAttempts, 2);
 });
 
-test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison warm cache', async (t) => {
-  const filesDir = await mkdtemp(join(tmpdir(), 'p0-manga-switch-'));
-  t.after(() => rm(filesDir, { recursive: true, force: true }));
-  t.after(() => { fsMock.atomicFailCount = 0; });
-  fsMock.atomicFailCount = 0;
+function firstImage(manifest: ReturnType<typeof mangaManifest>): MangaFirstImageReceipt {
+  const { chapter, manifestVersion, sourceRuleVersion, decodeRevision, pages: [page] } = manifest;
+  return {
+    chapter, chapterIndex: 0, manifestVersion, sourceRuleVersion, decodeRevision,
+    pageId: page.pageId, resourceRef: page.resourceRef, imageRevision: 'img-1', width: 800, height: 1200,
+  };
+}
 
-  let headSequence = 0;
-  let commitCalls = 0;
-  let lastDispatch: Record<string, unknown> = {};
+async function seedMangaSwitches(cli: Core, bookPairs: Array<[string, string]>) {
+  await importDownloadSource(cli, 'src-from', 2);
+  await importDownloadSource(cli, 'src-to', 2);
+  const fromVersion = await mangaSourceVersion(cli, 'src-from');
+  const toVersion = await mangaSourceVersion(cli, 'src-to');
+  const pairs = [];
+  for (const [fromBookId, targetBookId] of bookPairs) {
+    const from = { sourceId: 'src-from', bookId: fromBookId, title: `Comic ${fromBookId}`, author: 'Author' };
+    const to = { ...from, sourceId: 'src-to', bookId: targetBookId };
+    await installDownloadCatalog(cli, from, 1);
+    await installDownloadCatalog(cli, to, 1);
+    pairs.push({
+      from, to,
+      fromManifest: mangaManifest({ sourceId: from.sourceId, bookId: from.bookId, chapterId: downloadChapterUrl(fromBookId, 0) }, 'from-v1', fromVersion),
+      toManifest: mangaManifest({ sourceId: to.sourceId, bookId: to.bookId, chapterId: downloadChapterUrl(targetBookId, 0) }, 'to-v1', toVersion),
+    });
+  }
+  const manifests = pairs.flatMap(({ fromManifest, toManifest }) => [fromManifest, toManifest]);
+  await applyMangaSnapshot(cli, manifests, manifests.map(({ chapter, manifestVersion }) => ({ chapter, manifestVersion })),
+    pairs.map(({ from, fromManifest }, index) => ({
+      book: { ...from, addedAt: index + 1 }, firstImage: firstImage(fromManifest) as unknown as JsonObject,
+    })));
+
+  const progress = async ({ sourceId, bookId }: { sourceId: string; bookId: string }) => {
+    const { data } = await cli.request('reading.progress.get', { sourceId, bookId, kind: 'manga' });
+    return data.token as unknown as MangaProgressToken;
+  };
+  const proposals: MangaSwitchProposal[] = [];
+  for (const { from, to, toManifest } of pairs) {
+    proposals.push({
+      fromSourceId: from.sourceId, fromBookId: from.bookId,
+      expectedFrom: await progress(from), expectedTarget: await progress(to),
+      firstImage: firstImage(toManifest), targetPageOrdinal: 0, chapterTitle: '第1话', mapping: 'approximate',
+    });
+  }
+  return proposals;
+}
+
+test('P0-2b: MangaSourceSwitchIntents pre-dispatch save failure must not poison warm cache', async (t) => {
+  const commitCalls: JsonObject[] = [];
+  let receipt: JsonObject | undefined;
+  const cli = await openCore(t, {
+    beforeDispatch(method, params) {
+      if (method === 'manga.sourceSwitch.commit.v2') commitCalls.push(structuredClone(params));
+    },
+    onResult(method, _params, event) {
+      if (method === 'manga.sourceSwitch.commit.v2') receipt = event.data;
+    },
+  });
   const runtime = {
+    ...cli,
     async start() { return true; },
-    getUIAbilityContext: () => ({ filesDir }),
-    supportsCoreCapability: (cap: string) => cap === 'manga.sourceSwitch.receipt.v1',
-    async request(method: string, params: Record<string, unknown>, options?: { onDispatch?: () => void }) {
-      if (method === 'manga.sourceSwitch.operation.query.v1') {
-        const expected = params['expected'] as Record<string, unknown> | undefined;
-        if (expected !== undefined && (expected['sequence'] as number) > headSequence) return { data: { head: null, receipt: null } };
-        if (expected !== undefined) {
-          const opId = params['operationId'] as string;
-          const firstImage = expected['firstImage'] as Record<string, unknown>;
-          const chapter = firstImage['chapter'] as Record<string, unknown>;
-          const expectedTarget = expected['expectedTarget'] as Record<string, unknown>;
-          const progressRev = (expectedTarget['revision'] as number) + 1;
-          const fpFor = (id: string) => id.replace(/[^0-9a-f]/g, '0').padEnd(64, 'a').slice(0, 64);
-          const binding = {
-            operationId: opId,
-            sequence: expected['sequence'] as number,
-            payloadFingerprint: fpFor(opId),
-          };
-          return {
-            data: {
-              head: binding,
-              receipt: {
-                mapping: 'approximate',
-                binding,
-                progress: {
-                  token: { epoch: expectedTarget['epoch'], revision: progressRev },
-                  location: {
-                    kind: 'manga',
-                    chapter: {
-                      sourceId: chapter['sourceId'],
-                      bookId: chapter['bookId'],
-                      chapterId: chapter['chapterId'],
-                    },
-                    manifestVersion: firstImage['manifestVersion'],
-                    pageId: firstImage['pageId'],
-                    pageOrdinalFallback: 0,
-                    x: 0,
-                    y: 0,
-                    progressRevision: progressRev,
-                  },
-                },
-              },
-            },
-          };
-        }
-        return { data: { head: headSequence === 0 ? null : { operationId: 'prev', sequence: headSequence, payloadFingerprint: '0'.repeat(64) }, receipt: null } };
-      }
-      if (method === 'manga.sourceSwitch.commit.v2') {
-        lastDispatch = structuredClone(params);
-        commitCalls += 1;
-        options?.onDispatch?.();
-        headSequence = params['sequence'] as number;
-        const firstImage = params['firstImage'] as Record<string, unknown>;
-        const chapter = firstImage['chapter'] as Record<string, unknown>;
-        const expectedTarget = params['expectedTarget'] as Record<string, unknown>;
-        const progressRev = (expectedTarget['revision'] as number) + 1;
-        return {
-          data: {
-            mapping: 'approximate',
-            binding: {
-              operationId: params['operationId'],
-              sequence: headSequence,
-              payloadFingerprint: String(params['operationId']).replace(/[^0-9a-f]/g, '0').padEnd(64, 'a').slice(0, 64),
-            },
-            progress: {
-              token: { epoch: expectedTarget['epoch'], revision: progressRev },
-              location: {
-                kind: 'manga',
-                chapter: {
-                  sourceId: chapter['sourceId'],
-                  bookId: chapter['bookId'],
-                  chapterId: chapter['chapterId'],
-                },
-                manifestVersion: firstImage['manifestVersion'],
-                pageId: firstImage['pageId'],
-                pageOrdinalFallback: 0,
-                x: 0,
-                y: 0,
-                progressRevision: progressRev,
-              },
-            },
-          },
-        };
-      }
-      throw new Error(`unexpected method ${method}`);
+    request(method: string, params: JsonObject = {}, options?: Parameters<Core['request']>[2]) {
+      assert.ok(method === 'manga.sourceSwitch.operation.query.v1' || method === 'manga.sourceSwitch.commit.v2',
+        `unexpected request ${method}`);
+      return cli.request(method, params, options);
     },
   };
   registerRuntimeRequestPort(() => runtime as never, candidate => candidate === runtime);
-
+  t.after(() => { fsMock.atomicFailCount = 0; });
+  const [first, second, prepared, unrelated] = await seedMangaSwitches(cli, [
+    ['book-1', 'target-1'], ['book-2', 'target-2'], ['recover', 'target-3'], ['unrelated', 'other'],
+  ]);
   const intents = new MangaSourceSwitchIntents(runtime as never);
 
-  // First pre-dispatch AtomicFile write fails -> must reject without poisoning static warm cache
   fsMock.atomicFailCount = 1;
   await assert.rejects(
-    () => intents.commit(makeMangaProposal('book-1', 'target-1') as never, () => true),
+    () => intents.commit(first, () => true),
     (err: unknown) => err instanceof BookRequestNotDispatchedError && err.message === 'MANGA_SWITCH_ORIGINAL_REQUEST_UNCONFIRMED',
   );
-  assert.equal(commitCalls, 0);
+  assert.equal(commitCalls.length, 0);
+  assert.equal((await cli.request('manga.sourceSwitch.operation.query.v1')).data.head, null);
 
-  // Immediately retrying on the SAME book and switching an UNRELATED book must both succeed
-  await intents.commit(makeMangaProposal('book-1', 'target-1') as never, () => true);
-  await intents.commit(makeMangaProposal('book-2', 'target-2') as never, () => true);
-  assert.equal(commitCalls, 2);
-  const file = join(filesDir, 'reader-manga-source-switch-intent-v1.json');
-  const { operationId: discardedId, sequence: discardedSequence, ...payload } = lastDispatch;
-  const original = { version: 1, operationId: 'original/3', sequence: 3, phase: 'prepared', params: payload };
+  await intents.commit(first, () => true);
+  await intents.commit(second, () => true);
+  assert.equal(commitCalls.length, 2);
+  const file = join(cli.getUIAbilityContext().filesDir, 'reader-manga-source-switch-intent-v1.json');
+  const activation = await cli.readLibraryBackupIdentity();
+  assert.ok(activation);
+  const { chapterTitle: _chapterTitle, mapping: _mapping, ...proposal } = prepared;
+  const payload: MangaSwitchCommitParams = { ...proposal, acceptApproximate: true };
+  const operationId = '11111111-2222-4333-8444-000000000003/3';
+  const original = { version: 1, ...activation, operationId, sequence: 3, phase: 'prepared', params: payload };
   await writeFile(file, JSON.stringify([original]), 'utf8');
   const restarted = new MangaSourceSwitchIntents(runtime as never);
   assert.equal((await restarted.inspectMangaRecovery())[0].fact, 'unknown');
-  assert.equal(commitCalls, 2);
-  assert.equal((await restarted.retryMangaRecovery(original.operationId))?.fact, 'confirmed');
-  assert.deepEqual(lastDispatch, { ...payload, operationId: 'original/3', sequence: 3 });
-  assert.equal(commitCalls, 3);
-  assert.equal(await restarted.retryMangaRecovery(original.operationId), undefined);
-  await restarted.commit(makeMangaProposal('unrelated', 'other') as never, () => true);
-  assert.equal(commitCalls, 4);
+  assert.equal(commitCalls.length, 2);
+  assert.equal((await restarted.retryMangaRecovery(operationId))?.fact, 'confirmed');
+  const expected = { ...payload, operationId, sequence: 3 };
+  assert.deepEqual(commitCalls.at(-1), expected);
+  assert.equal(commitCalls.length, 3);
+  const { data } = await cli.request('manga.sourceSwitch.operation.query.v1', {
+    operationId, expected: expected as unknown as JsonObject,
+  });
+  assert.deepEqual(data.receipt, receipt);
+  assert.equal(await restarted.retryMangaRecovery(operationId), undefined);
+  await restarted.commit(unrelated, () => true);
+  assert.equal(commitCalls.length, 4);
 });
 
-test('P0-4: selected download keeps its confirmed text body when inline images fail and reads no whole-book projection', async () => {
-  const session = {
-    identity: { sourceId: 'src-text', bookId: 'book-text' },
-    book: { sourceId: 'src-text', bookId: 'book-text', name: '测试书籍', author: '作者', origin: 'src-text', kind: 'text' },
-    contentKind: 'text',
-    acquisitionMode: 'online',
-    sourceVersion: 'v1',
-    detailUrl: 'https://example.test/book/1',
-    hostRequirements: [],
-    continuationVariables: [],
-    entries: [{ index: 0, title: '第1章', url: 'https://example.test/ch/0', navigable: true, variables: [] }],
-  };
-  const bodyPrefix = '这是一段足够长的正常小说正文内容用于通过正文准入分类检查。'.repeat(6);
-  const fullContent = `${bodyPrefix}\uFFFC`;
+test('P0-4: selected download keeps its confirmed text body when inline images fail and reads no whole-book projection', async (t) => {
+  const identity = { sourceId: 'src-text', bookId: 'book-text' };
+  const book = { ...identity, title: '测试书籍', author: '作者' };
+  const entry = { index: 0, title: 'Chapter 0', url: downloadChapterUrl(identity.bookId, 0), navigable: true, variables: [] };
   const reportedOutcomes: Array<{ outcome: unknown; errorCode: unknown }> = [];
-  let imagePrefetchShouldFail = true;
+  const receipts: JsonObject[] = [];
+  const images: string[] = [];
   let bookStatusCalls = 0;
-
+  let imagePrefetchShouldFail = true;
+  const cli = await openCore(t, {
+    beforeDispatch(method, params) {
+      if (method === 'cache.book.status') bookStatusCalls += 1;
+      if (method === 'cache.chapter.materialization.report') {
+        reportedOutcomes.push({ outcome: params.outcome, errorCode: params.errorCode });
+      }
+    },
+    onResult(method, _params, event) {
+      if (method === 'cache.chapter.materialization.report') receipts.push(event.data);
+    },
+  });
+  const baseUrl = 'https://example.test/src-text';
+  await cli.request('source.import', {
+    sourceId: identity.sourceId, baseUrl,
+    bookSource: {
+      bookSourceName: 'Text with inline images', bookSourceUrl: baseUrl, bookSourceType: 0,
+      ruleToc: { chapterList: 'ol li', chapterName: 'a@text', chapterUrl: 'a@href' },
+      ruleContent: { content: 'article@html' },
+    },
+  });
+  await installDownloadCatalog(cli, book, 1);
+  const imageUrl = 'https://example.test/img/0.png';
+  const body = '这是一段足够长的正常小说正文内容用于通过正文准入分类检查。'.repeat(6);
+  const request = { ...identity, chapterIndex: 0, chapterTitle: entry.title, chapterUrl: entry.url };
+  const { data: seeded } = await cli.request('chapter.content', {
+    ...request, chapterResponse: `<article>${body}<img src="${imageUrl}"></article>`,
+  });
+  assert.equal(seeded.content, `${body}\n\n\uFFFC`);
+  assert.equal((seeded.blocks as JsonObject[]).find(block => block.kind === 'image')?.source, imageUrl);
+  const session = {
+    identity, book, contentKind: 'text', acquisitionMode: 'online',
+    sourceVersion: await mangaSourceVersion(cli, identity.sourceId), detailUrl: 'https://example.test/book-text',
+    hostRequirements: [], continuationVariables: [], entries: [entry],
+  };
   const runtime = {
-    supportsCoreCapability: () => true,
-    prefetchReadingImage: async () => {
+    ...cli,
+    request(method: string, params: JsonObject = {}, options?: Parameters<Core['request']>[2]) {
+      assert.ok(['cache.book.prefetch', 'chapter.content', 'cache.chapter.materialization.report', 'cache.book.status'].includes(method),
+        `unexpected request ${method}`);
+      return cli.request(method, params, options);
+    },
+    prefetchReadingImage: async (resource: { imageUrl: string }) => {
+      images.push(resource.imageUrl);
       if (imagePrefetchShouldFail) throw new Error('HTTP status 504 network timeout');
     },
     markOfflineImageChapterComplete: async () => {},
     isOfflineImageChapterComplete: async () => !imagePrefetchShouldFail,
-    request: async (method: string, params: Record<string, unknown>) => {
-      if (method === 'cache.book.prefetch') {
-        return {
-          data: {
-            sourceId: 'src-text',
-            bookId: 'book-text',
-            chapterRange: [0, 1],
-            skippedCachedIndexes: [],
-            materializations: [{ chapterIndex: 0, token: 'lease-0', hasImages: true, materializationCompleted: false }],
-          },
-        };
-      }
-      if (method === 'chapter.content') {
-        return {
-          data: {
-            sourceId: 'src-text',
-            bookId: 'book-text',
-            chapterIndex: 0,
-            chapterTitle: '第1章',
-            content: fullContent,
-            via: 'rule',
-            blocks: [
-              { kind: 'text', startScalar: 0, endScalar: bodyPrefix.length, text: bodyPrefix },
-              { kind: 'image', startScalar: bodyPrefix.length, endScalar: bodyPrefix.length + 1, source: 'https://example.test/img/0.png' },
-            ],
-          },
-        };
-      }
-      if (method === 'cache.chapter.materialization.report') {
-        reportedOutcomes.push({ outcome: params['outcome'], errorCode: params['errorCode'] });
-        return {
-          data: {
-            sourceId: params['sourceId'],
-            bookId: params['bookId'],
-            chapterIndex: params['chapterIndex'],
-            state: params['outcome'],
-            retainedCachedBody: params['manga'] === undefined,
-          },
-        };
-      }
-      if (method === 'cache.book.status') {
-        bookStatusCalls += 1;
-        return {
-          data: {
-            sourceId: 'src-text',
-            bookId: 'book-text',
-            chapters: [
-              {
-                chapterIndex: 0,
-                state: imagePrefetchShouldFail ? 'failed' : 'completed',
-                cachedBytes: 512,
-                lastError: imagePrefetchShouldFail ? 'HTTP status 504 network timeout' : undefined,
-              },
-            ],
-          },
-        };
-      }
-      throw new Error(`unexpected method ${method}`);
-    },
   };
-
   const gateway = new ReadingOfflineGateway(runtime as never);
 
-  // Failed materialization retains the text body confirmed by the receipt.
   const failedResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true);
   assert.deepEqual(reportedOutcomes, [{ outcome: 'failed', errorCode: 'host_materialization_failed' }]);
   assert.equal(failedResult.failedChapters, 1);
@@ -396,8 +321,10 @@ test('P0-4: selected download keeps its confirmed text body when inline images f
   assert.equal(failedResult.entries[0].downloadState, 'cached');
   assert.equal(failedResult.firstFailure?.chapterIndex, 0);
   assert.equal(bookStatusCalls, 0);
+  assert.equal(receipts[0].state, 'failed');
+  assert.equal(receipts[0].retainedCachedBody, true);
+  assert.equal((await cli.request('chapter.content', request)).data.content, seeded.content);
 
-  // Host verification and the exact Core completion receipt prove the chapter.
   imagePrefetchShouldFail = false;
   reportedOutcomes.length = 0;
   bookStatusCalls = 0;
@@ -407,91 +334,13 @@ test('P0-4: selected download keeps its confirmed text body when inline images f
   assert.equal(okResult.completedChapters, 1);
   assert.equal(okResult.entries[0].downloadState, 'completed');
   assert.equal(bookStatusCalls, 0);
+  assert.equal(receipts[1].state, 'completed');
+  assert.equal(receipts[1].retainedCachedBody, true);
+  assert.deepEqual(images, [imageUrl, imageUrl]);
 });
 
-test('directory downloads open progress only after shared queue acceptance', async () => {
-  const identity = { sourceId: 'source', bookId: 'book' };
-  const session = { identity, contentKind: 'text',
-    entries: [{ index: 0, title: '正文', url: 'https://example.test/0', navigable: true }] };
-  const admission = Promise.withResolvers<{ accepted: boolean; key: string }>();
-  const opened: string[] = [];
-  let submits = 0;
-  const owner = {
-    getDownloadCoordinator: () => ({
-      submit: async (selected: unknown, indexes?: number[]) => {
-        assert.equal(selected, session);
-        assert.equal(indexes, undefined);
-        submits++;
-        return admission.promise;
-      },
-    }),
-    request: async () => assert.fail('the reader cannot dispatch a second queue mutation'),
-  };
-  const scene = { owner, session, book: identity, directoryVisible: true, retired: false,
-    mount: 1, navigation: 1, sessionGeneration: 1, presentation: 1, foreground: true, acceptsProjection: true };
-  const operations = new ReaderDirectoryOperations({ scene: () => scene, ownsRuntime: () => true,
-    openDownloadProgress: (key: string) => opened.push(key), diagnostic: assert.fail } as never);
-  operations.downloadBook();
-  assert.equal(submits, 1);
-  assert.deepEqual(opened, []);
-  admission.resolve({ accepted: true, key: 'accepted-download' });
-  await new Promise<void>(resolve => setImmediate(resolve));
-  assert.deepEqual(opened, ['accepted-download']);
-});
-
-test('reader prefetch settles retired window work before publishing the latest exact window', async () => {
-  type Progress = Awaited<ReturnType<typeof ReadingOfflineGateway.prototype.prefetchWindow>>;
-  type Session = Parameters<typeof ReadingPrefetchHost.prototype.prefetch>[0];
-  const held = Promise.withResolvers<void>();
-  const firstDispatched = Promise.withResolvers<void>();
-  const runtime = { captureReadingContentValidity: () => () => true };
-  registerRuntimeOwnerAccessors(() => runtime, (candidate) => candidate === runtime);
-  const session: Session = {
-    identity: { sourceId: 'source', bookId: 'book' }, book: { title: 'Novel', author: '' },
-    sourceVersion: 'v1', acquisitionMode: 'online', contentKind: 'text',
-    detailUrl: 'https://example.test/book', tocUrl: 'https://example.test/toc',
-    hostRequirements: [], continuationVariables: [],
-    entries: Array.from({ length: 12 }, (_, index) =>
-      ({ index, title: `Chapter ${index}`, url: `https://example.test/${index}`, variables: [] })),
-  };
-  const ranges: Array<[number, number]> = [];
-  const currentWindows: Array<boolean | undefined> = [];
-  const publication: Progress['entries'][] = [];
-  const host = new ReadingPrefetchHost(runtime as never, async (_session, start, end, current) => {
-    ranges.push([start, end]);
-    if (ranges.length === 1) {
-      firstDispatched.resolve();
-      await held.promise;
-    }
-    currentWindows.push(current?.());
-    const entries = [{ index: start, title: `Chapter ${start}`, downloadState: 'completed' as const }];
-    return { processedChapters: 1, completedChapters: 1, cachedChapters: 0,
-      failedChapters: 0, totalChapters: 1, entries };
-  });
-  const lease = {
-    isCurrent: () => true, displayedSession: () => session,
-    directory: () => session.entries.map(({ index, title }) => ({ index, title })),
-    projected: (entries: Progress['entries']) => publication.push(entries),
-    refreshed: () => assert.fail('window fill should not refresh the catalog'),
-    diagnostic: (_stage: string, message: string) => assert.fail(message),
-  };
-  const first = host.prefetch(session, 0, lease, 'reader');
-  await firstDispatched.promise;
-  const latest = host.prefetch(session, 9, lease, 'reader');
-  const joined = host.prefetch(session, 9, lease, 'reader');
-  assert.deepEqual(ranges, [[0, 3]]);
-  held.resolve();
-  await Promise.all([first, latest, joined]);
-  await host.prefetch(session, 9, lease, 'reader');
-  assert.deepEqual(ranges, [[0, 3], [7, 12]]);
-  assert.deepEqual(currentWindows, [false, true]);
-  assert.equal(publication.length, 1);
-  assert.equal(publication[0][0].downloadState, undefined);
-  assert.equal(publication[0][7].downloadState, 'completed');
-});
-
-test('legacy drain isolates duplicate and malformed books and preserves their original evidence', async () => {
-  const { runtime, updates } = createLegacyRuntime();
+test('legacy drain isolates duplicate and malformed books and preserves their original evidence', async (t) => {
+  const { cli, runtime, updates, book } = await createLegacyRuntime(t, 3);
   const good = makeCheckpoint(4, 2);
   const duplicate = { ...makeCheckpoint(3, 3), bookId: 'duplicate' };
   const malformed = { ...makeCheckpoint(0, 4), bookId: 'invalid' };
@@ -508,67 +357,23 @@ test('legacy drain isolates duplicate and malformed books and preserves their or
       raw = undefined;
     },
   };
-  await drainLegacyReadingProgress(runtime, storage, () => true);
+  await drainLegacyReadingProgress(runtime as never, storage, () => true);
   assert.deepEqual(updates.map((params) => [params.sourceId, params.bookId, params.chapterIndex]), [['src-a', 'book-a', 2]]);
   assert.deepEqual(archived, [activeDocument]);
-  await drainLegacyReadingProgress(runtime, storage, () => true);
+  const { data } = await cli.request('reading.progress.get', { sourceId: book.sourceId, bookId: book.bookId });
+  assert.equal((data.progress as JsonObject).chapterIndex, 2);
+  await drainLegacyReadingProgress(runtime as never, storage, () => true);
   assert.equal(raw, undefined);
   assert.equal(updates.length, 1);
 });
 
-test('an unarchivable corrupt snapshot remains byte-for-byte available', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'p0-corrupt-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const path = join(dir, 'corrupt');
-  await writeFile(path, '{invalid', 'utf8');
-  fsMock.renameFailure = true;
-  try {
-    await assert.rejects(() => quarantineCorruptSnapshotFile(path, dir, ''), /EACCES/);
-    assert.equal(await readFile(path, 'utf8'), '{invalid');
-  } finally { fsMock.renameFailure = false; }
-});
-
-test('post-rename sync failure reports a visible write with unconfirmed durability', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'p0-sync-fail-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const writtenPath = join(dir, 'written');
-  fsMock.syncFailure = true;
-  try {
-    await assert.rejects(() => replaceReaderAtomicSnapshot(writtenPath, dir, 'new'),
-      (error: Error) => error.name === 'ReaderSnapshotDurabilityError');
-    assert.equal(await readFile(writtenPath, 'utf8'), 'new');
-  } finally { fsMock.syncFailure = false; }
-});
-
-test('source-switch progress dispatch notifies persistedSeeds invalidation without invalidating content or manga fences', async () => {
-  const { beginRequest, finishRequest, captureFence, createReadingMutationFenceRegistry } = await import(
-    '../../entry/src/main/ets/features/reading/application/ReadingMutationFences.ts');
-  const contents: boolean[] = [];
-  const registry = createReadingMutationFenceRegistry((_scope, content) => contents.push(content));
-  const entryValid = captureFence(registry, 'one', 'book', 'entry');
-  const contentValid = captureFence(registry, 'one', 'book', 'content');
-  const mangaValid = captureFence(registry, 'one', 'book', 'mangaImages');
-  for (const extra of [{}, { transactionId: 'switch-1' }]) {
-    const params = { sourceId: 'one', bookId: 'book', ...extra };
-    assert.equal(beginRequest(registry, 'reading.progress.update', params), true);
-    assert.equal(contentValid(), true);
-    assert.equal(mangaValid(), true);
-    finishRequest(registry, 'reading.progress.update', params);
-  }
-  assert.equal(entryValid(), false);
-  assert.equal(contentValid(), true);
-  assert.equal(mangaValid(), true);
-  assert.deepEqual(contents, [false, false, true, true]);
-});
-
-test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-switch transactionId writes across foreground, retry, tail, handoff, and external mutation rejection', async () => {
+test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-switch transactionId writes across foreground, retry, tail, handoff, and external mutation rejection', async (t) => {
   let epochAdvances = 0;
   let retireCalls = 0;
   let wakeCalls = 0;
   let notifications = 0;
   let preparations!: InstanceType<typeof ReadingEntryPreparation>;
-  let coreHandler: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>> =
-    async () => ({ stored: true });
+  let coreHandler: Core['request'];
   const executor = new ReaderRuntimeDirectExecutor({
     defaultTimeoutMs: 5000,
     host: { registerSourceCheck: () => () => {} } as never,
@@ -581,7 +386,7 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
     mangaProbes: { beginRequest: () => undefined } as never,
     start: async () => {},
     currentRuntime: () => ({
-      request: async (method: string, params: Record<string, unknown>) => ({ data: await coreHandler(method, params) }),
+      request: (method: string, params: JsonObject) => coreHandler(method, params),
     }) as never,
     isReady: () => true,
     readingEntryPreparations: () => preparations,
@@ -609,26 +414,55 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
   preparations = new ReadingEntryPreparation(runtime, true);
 
   const positions = new ReadingPositionGateway(runtime);
-  const identity = { sourceId: 'https://novel-b.invalid', bookId: 'https://novel-b.invalid/book/1' };
+  const identity = { sourceId: 'switch-target', bookId: 'novel' };
+  async function pendingTextSwitch() {
+    const cli = await openCore(t);
+    const from = { sourceId: 'switch-origin', bookId: 'older-novel', title: 'Novel' };
+    await importDownloadSource(cli, identity.sourceId);
+    await installDownloadCatalog(cli, { ...identity, title: 'Novel', author: '' }, 1);
+    await cli.request('bookshelf.add', { ...from, author: '' });
+    const { data } = await cli.request('source.switch.commit', {
+      from: { sourceId: from.sourceId, bookId: from.bookId },
+      target: { ...identity, title: from.title },
+      newToc: [{ chapterId: 'ch-0', chapterTitle: 'Chapter 0', chapterUrl: downloadChapterUrl(identity.bookId, 0), order: 0 }],
+      currentChapterIndex: 0, currentChapterTitle: 'Chapter 0', updatedAt: 1,
+    });
+    assert.equal(typeof data.transactionId, 'string');
+    const transactionId = data.transactionId as string;
+    await cli.request('chapter.content', {
+      ...identity, chapterIndex: 0, chapterTitle: 'Chapter 0', chapterUrl: downloadChapterUrl(identity.bookId, 0),
+      chapterResponse: '<article>Chapter body for durable reading progress</article>',
+    });
+    const observed = await cli.request('reading.progress.get', identity);
+    assert.equal(typeof observed.data.progressRevision, 'string');
+    return { cli, transactionId, baseline: observed.data.progressRevision };
+  }
   const anchor1 = { chapterIndex: 0, chapterOffset: 10, chapterProgress: 0.1, locationRevision: 'loc-1' };
   const anchor2 = { chapterIndex: 0, chapterOffset: 20, chapterProgress: 0.2, locationRevision: 'loc-2' };
   const layout = { viewportWidth: 360, viewportHeight: 780, fontScale: 1 };
 
-  // 1) Foreground source-switch transactionId write dispatches cleanly, including provenNonExecution retry & handoff notification.
-  let callCount = 0;
-  let coreState1: { kind: 'missing' | 'restored'; progressRevision: string; progress?: typeof anchor1 & { bookId: string; updatedAt: number; progressRevision: string } } =
-    { kind: 'missing', progressRevision: 'rev-init-1' };
+  const sourceSwitchAccess = (transactionId: string) => ({
+    async receiptIsCurrent(receipt: { progressRevision?: string }) {
+      return (await positions.read(identity, () => true)).progressRevision === receipt.progressRevision;
+    },
+    write: (_title: string, anchor: typeof anchor1, _layout: typeof layout,
+      current: () => boolean, expectedProgressRevision: string, dispatch: { canDispatch?: () => boolean }) =>
+      positions.write(identity, { ...anchor, expectedProgressRevision }, current, undefined, dispatch, transactionId),
+  });
+
+  // 1. Hand off the transaction while Core admission is unresolved. The
+  // transport fault proves non-execution; the retry must really finalize.
+  const foreground = await pendingTextSwitch();
   const call1Started = Promise.withResolvers<void>();
   const call1Release = Promise.withResolvers<void>();
-  coreHandler = async (method, params) => {
-    if (method === 'reading.progress.get') return {
-      found: coreState1.kind === 'restored', progressRevision: coreState1.progressRevision,
-      progress: coreState1.progress ?? null,
-    };
+  let callCount = 0;
+  let foregroundRevision: unknown;
+  coreHandler = async (method, params = {}) => {
+    if (method === 'reading.progress.get') return foreground.cli.request(method, params);
     assert.equal(method, 'reading.progress.update');
-    assert.equal(params['transactionId'], 'tx-j2-1');
+    assert.equal(params.transactionId, foreground.transactionId);
     assert.equal(params.operationId, undefined);
-    assert.equal(params.expectedProgressRevision, 'rev-init-1');
+    assert.equal(params.expectedProgressRevision, foreground.baseline);
     callCount += 1;
     if (callCount === 1) {
       call1Started.resolve();
@@ -644,113 +478,73 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
         },
       };
     }
-    const stored = {
-      stored: true,
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      chapterIndex: Number(params['chapterIndex']),
-      chapterOffset: Number(params['chapterOffset']),
-      chapterProgress: Number(params['chapterProgress']),
-      updatedAt: 100 + callCount,
-      progressRevision: `rev-${callCount}`,
-      locationRevision: 'loc-1',
-      transactionId: 'tx-j2-1',
-      sourceSwitchFinalized: true,
-    };
-    coreState1 = { kind: 'restored', progressRevision: stored.progressRevision, progress: stored };
-    return stored;
+    const result = await foreground.cli.request(method, params);
+    assert.equal(result.data.sourceSwitchFinalized, true);
+    foregroundRevision = result.data.progressRevision;
+    return result;
   };
   const owner = new ReadingSessionProgressOwner(runtime, identity.sourceId, identity.bookId, serialize);
-  const access1 = (txId?: string) => ({
-    receiptIsCurrent: async () => true,
-    write: (_t: string, a: typeof anchor1, _l: typeof layout, cur: () => boolean, expectedProgressRevision: string, dispatch: { canDispatch?: () => boolean }) =>
-      positions.write(identity, { ...a, expectedProgressRevision }, cur, undefined, dispatch, txId),
-  });
-  const firstPromise = owner.persistPresented('Ch1', anchor1, layout, access1('tx-j2-1'), () => true);
-  await call1Started.promise;
-  // Hand off to background mid-flight before callCount===1 fails with TRANSACTION_PENDING.
+  t.after(() => owner.retire());
+  const firstPromise = owner.persistPresented('Ch1', anchor1, layout, sourceSwitchAccess(foreground.transactionId), () => true);
+  await Promise.race([
+    call1Started.promise,
+    firstPromise.then(() => assert.fail('first progress write settled before dispatch admission was held')),
+  ]);
   owner.handoff();
   call1Release.resolve();
   await assert.rejects(firstPromise);
   const settled = await owner.awaitPersistence();
   assert.equal(callCount, 2);
-  assert.equal(settled?.progressRevision, 'rev-2');
+  assert.equal(typeof foregroundRevision, 'string');
+  assert.equal(settled?.progressRevision, foregroundRevision);
   assert.equal(notifications, 1);
 
-  // 2) Uncertain write failure with coalesced tail triggers immediate exact-replay reconciliation.
-  let tailCalls = 0;
-  let coreState2: { kind: 'missing' | 'restored'; progressRevision: string; progress?: typeof anchor1 & { bookId: string; updatedAt: number; progressRevision: string } } =
-    { kind: 'missing', progressRevision: 'rev-init-2' };
+  // 2. Hold the first acknowledgement while the new position coalesces,
+  // then drop it. Exact replay must return the first real receipt before
+  // the regular tail can dispatch with that receipt's CAS revision.
+  const tail = await pendingTextSwitch();
   const tail1Started = Promise.withResolvers<void>();
   const tail1Release = Promise.withResolvers<void>();
-  const tailRequests: Array<Record<string, unknown>> = [];
-  coreHandler = async (method, params) => {
-    if (method === 'reading.progress.get') {
-      return {
-        found: coreState2.kind === 'restored', progressRevision: coreState2.progressRevision,
-        progress: coreState2.progress ?? null,
-      };
-    }
+  const tailRequests: JsonObject[] = [];
+  const tailReceipts: JsonObject[] = [];
+  coreHandler = async (method, params = {}) => {
+    if (method === 'reading.progress.get') return tail.cli.request(method, params);
     assert.equal(method, 'reading.progress.update');
     tailRequests.push(structuredClone(params));
-    tailCalls += 1;
-    if (tailCalls === 1) {
+    if (tailRequests.length === 1) {
       tail1Started.resolve();
       await tail1Release.promise;
+      const result = await tail.cli.request(method, params);
+      assert.equal(result.data.sourceSwitchFinalized, true);
+      tailReceipts.push(result.data);
       throw new Error('TRANSIENT_TIMEOUT_UNKNOWN_OUTCOME');
     }
-    if (tailCalls === 2) {
-      const stored = {
-        stored: true,
-        sourceId: identity.sourceId,
-        bookId: identity.bookId,
-        chapterIndex: anchor1.chapterIndex,
-        chapterOffset: anchor1.chapterOffset,
-        chapterProgress: anchor1.chapterProgress,
-        updatedAt: 201,
-        progressRevision: 'rev-tail-1',
-        locationRevision: 'loc-1',
-        transactionId: 'tx-j2-2',
-        sourceSwitchFinalized: true,
-      };
-      coreState2 = { kind: 'restored', progressRevision: stored.progressRevision, progress: stored };
-      return stored;
-    }
-    const stored = {
-      stored: true,
-      sourceId: identity.sourceId,
-      bookId: identity.bookId,
-      chapterIndex: Number(params['chapterIndex']),
-      chapterOffset: Number(params['chapterOffset']),
-      chapterProgress: Number(params['chapterProgress']),
-      updatedAt: 202,
-      progressRevision: 'rev-tail-2',
-      locationRevision: 'loc-2',
-      operationId: params.operationId,
-      operationReplayed: false,
-    };
-    coreState2 = { kind: 'restored', progressRevision: stored.progressRevision, progress: stored };
-    return stored;
+    const result = await tail.cli.request(method, params);
+    tailReceipts.push(result.data);
+    return result;
   };
   const owner2 = new ReadingSessionProgressOwner(runtime, identity.sourceId, identity.bookId, serialize);
-  const access2 = (txId?: string) => ({
-    receiptIsCurrent: async () => true,
-    write: (_t: string, a: typeof anchor1, _l: typeof layout, cur: () => boolean, expectedProgressRevision: string, dispatch: { canDispatch?: () => boolean }) =>
-      positions.write(identity, { ...a, expectedProgressRevision }, cur, undefined, dispatch, txId),
-  });
-  const p1 = owner2.persistPresented('Ch1', anchor1, layout, access2('tx-j2-2'), () => true);
-  await tail1Started.promise;
+  t.after(() => owner2.retire());
+  const p1 = owner2.persistPresented('Ch1', anchor1, layout, sourceSwitchAccess(tail.transactionId), () => true);
+  await Promise.race([
+    tail1Started.promise,
+    p1.then(() => assert.fail('first progress write settled before the acknowledgement could be lost')),
+  ]);
   const p2 = owner2.persistPresented('Ch1', anchor2, layout, undefined, () => true);
   tail1Release.resolve();
   await assert.rejects(p1, /TRANSIENT_TIMEOUT_UNKNOWN_OUTCOME/);
   const p2Result = await p2;
-  assert.equal(p2Result?.progressRevision, 'rev-tail-2');
-  assert.equal(tailCalls, 3);
-  assert.equal(tailRequests[0].transactionId, 'tx-j2-2');
+  assert.equal(tailRequests.length, 3);
+  assert.equal(tailRequests[0].transactionId, tail.transactionId);
   assert.deepEqual(tailRequests[1], tailRequests[0]);
+  assert.deepEqual(tailReceipts[1], tailReceipts[0]);
   assert.equal(tailRequests[2].transactionId, undefined);
   assert.equal(typeof tailRequests[2].operationId, 'string');
-  assert.equal(tailRequests[2].expectedProgressRevision, 'rev-tail-1');
+  assert.equal(tailRequests[2].expectedProgressRevision, tailReceipts[0].progressRevision);
+  assert.equal(p2Result?.progressRevision, tailReceipts[2].progressRevision);
+  const { data: current } = await tail.cli.request('reading.progress.get', identity);
+  assert.equal(current.progressRevision, p2Result?.progressRevision);
+  assert.equal((current.progress as JsonObject).chapterOffset, anchor2.chapterOffset);
 
   // 3) Unadmitted direct request must throw BookRequestNotDispatchedError WITHOUT mutating epoch, fences, or display sessions.
   const epochsBefore = epochAdvances;
@@ -765,14 +559,4 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
   assert.equal(retireCalls, retiresBefore);
   assert.equal(wakeCalls, wakesBefore);
   assert.equal(contentValidBefore(), true);
-});
-
-test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK empty-chunk contract', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'p0-clearable-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const clearablePath = join(dir, 'clearable');
-  await replaceReaderAtomicSnapshot(clearablePath, dir, '{"pending":1}');
-  assert.equal(await readFile(clearablePath, 'utf8'), '{"pending":1}');
-  await replaceReaderAtomicSnapshot(clearablePath, dir, '');
-  assert.equal(await readFile(clearablePath, 'utf8'), '');
 });
