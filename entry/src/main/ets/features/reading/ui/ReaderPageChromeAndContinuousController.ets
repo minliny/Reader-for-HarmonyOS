@@ -8,7 +8,6 @@ import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
 import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
 import { formatReaderPageClock } from '../application/ReaderPageClock';
-import { wholeBookProgressPercent } from '../application/LocalReadingWholeBookProgress';
 import { hasKnownReadingImageGeometry, type ReadingSessionChapter, type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
 import type { ReaderReadingImageResources } from '../application/ReaderReadingImageResources';
@@ -38,10 +37,6 @@ import {
 } from '../presentation/ReadingPhysicalPageModels';
 import { readerAppearanceLineHeight, readerAppearanceParagraphIndent, readerAppearanceSnapshotFontFamily,
   readerAppearanceThemeStyle, readerAppearanceUsesJustify } from './ReaderAppearanceRenderStyle';
-import {
-  READER_CONTROL_PROGRESS_MAX,
-  READER_CONTROL_PROGRESS_MIN,
-} from './ReaderControlLayout';
 import type { ReaderContinuousHighlight, ReaderContinuousReadingProjection } from './ReaderContinuousReadingProjection';
 import type { ReaderReadingMeasurementNative } from './ReaderReadingMeasurementNative';
 import type { ReaderContinuousRenderFrame } from './ReaderContinuousReadingStage';
@@ -117,18 +112,6 @@ export class ReaderPageChromeAndContinuousController {
 
   continuousVisibleScalar(): number {
     return this.ctx.renderState.published.continuousVisibleScalar;
-  }
-
-  controlProgress(): number {
-    const chapter = this.ctx.renderState.published.currentChapter;
-    if (chapter === undefined) return READER_CONTROL_PROGRESS_MIN;
-    const scalar = this.continuousActive()
-      ? this.ctx.renderState.published.continuousVisibleScalar
-      : (this.ctx.renderState.published.currentPage?.startScalar ?? 0);
-    const map = this.ctx.renderState.published.currentLayoutMap;
-    const total = Math.max(1, map?.scalarCount() ?? 1);
-    const ratio = this.progressAt(chapter.chapterIndex, scalar, total);
-    return Math.max(READER_CONTROL_PROGRESS_MIN, Math.min(READER_CONTROL_PROGRESS_MAX, Math.round(ratio * 1000) / 10));
   }
 
   // ---- Clock & Battery Chrome (fixes pageChromeBatteryPercent publish!) ----
@@ -207,7 +190,7 @@ export class ReaderPageChromeAndContinuousController {
       layoutMap,
     );
     this.continuousChrome = snapshot;
-    const progress = this.progressAt(chapter.chapterIndex, page.startScalar, total);
+    const progress = this.ctx.renderState.progressAt(chapter.chapterIndex, page.startScalar, total);
     this.ctx.renderState.chrome.continuousChromeProgressText = formatReaderPageProgress(progress * 100);
   }
 
@@ -219,7 +202,7 @@ export class ReaderPageChromeAndContinuousController {
     layoutMap: ReadingSurfaceLayoutMap | undefined,
   ): ReaderPageChromeSnapshot {
     const scalarCount = Math.max(1, layoutMap?.scalarCount() ?? 1);
-    const progress = this.progressAt(chapterIndex, pageStartScalar, scalarCount);
+    const progress = this.ctx.renderState.progressAt(chapterIndex, pageStartScalar, scalarCount);
     const state = this.ctx.renderState;
     const contentVersion = state.published.chapterKeys.get(chapterIndex)?.contentVersion;
     const geometry = this.ctx.shared.pageGeometry;
@@ -315,22 +298,6 @@ export class ReaderPageChromeAndContinuousController {
       return new ReaderPageOrdinal(found.pageIndex, last.pageIndex + 1);
     }
     return undefined;
-  }
-
-  private progressAt(chapterIndex: number, pageStartScalar: number, chapterScalarCount: number): number {
-    const metrics = this.ctx.renderState.session.contentMetrics;
-    if (metrics !== undefined) {
-      return wholeBookProgressPercent(metrics, chapterIndex, pageStartScalar) / 100;
-    }
-    const ratio = chapterScalarCount <= 0 ? 0 : Math.max(0, Math.min(1, pageStartScalar / chapterScalarCount));
-    const toc = this.ctx.renderState.chrome.tocEntries;
-    if (toc.length > 0) {
-      const idx = toc.findIndex((entry: LocalReadingTocEntry): boolean => entry.index === chapterIndex);
-      if (idx >= 0) {
-        return Math.max(0, Math.min(1, (idx + ratio) / toc.length));
-      }
-    }
-    return ratio;
   }
 
   // ---- Chapter Presentation Gate & Transitions ----
@@ -569,7 +536,7 @@ export class ReaderPageChromeAndContinuousController {
     const chapter = this.ctx.renderState.published.currentChapter;
     if (chapter !== undefined) {
       const count = Math.max(1, this.ctx.renderState.published.currentLayoutMap?.scalarCount() ?? 1);
-      const progress = this.progressAt(chapter.chapterIndex, range.scalar, count);
+      const progress = this.ctx.renderState.progressAt(chapter.chapterIndex, range.scalar, count);
       this.ctx.renderState.chrome.continuousChromeProgressText = formatReaderPageProgress(progress * 100);
       this.continuousChrome = this.continuousSnapshot(this.ctx.renderState.pageTurn.continuousRenderRevision, range.scalar, count);
     }

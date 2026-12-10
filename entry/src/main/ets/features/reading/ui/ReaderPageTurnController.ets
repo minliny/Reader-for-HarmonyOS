@@ -217,7 +217,6 @@ export class ReaderPageTurnController {
   private activeBookmarkGesture: ReaderBookmarkGestureTicket | undefined = undefined;
   private bookmarkPreviewStatus: ReaderBookmarkStatus = 'unknown';
   private bookmarkPreviewAnchor: string = '';
-  private bookmarkPendingAnchor: string = '';
   private bookmarkLastLatchedTarget: boolean | undefined = undefined;
   private bookmarkRollbackAnimator: AnimatorResult | undefined = undefined;
   private bookmarkRollbackTimer: number = -1;
@@ -1889,13 +1888,13 @@ export class ReaderPageTurnController {
 
   canStartBookmarkGesture(): boolean {
     if (!this.ctx.renderState.published.mounted) return false;
-    const anchor = this.bookmarkFeedbackAnchor();
+    const anchor = this.ctx.renderState.bookmarkFeedbackAnchor(this.ctx.route);
     if (anchor.length === 0) return false;
     if (!this.bookmarkWriteEnabled()) {
       this.showBookmarkUnavailable('unavailable');
       return false;
     }
-    if (this.bookmarkCurrentStatus() === 'unknown' || this.bookmarkPendingAt(anchor)) {
+    if (this.ctx.renderState.pageBookmarkStatus(this.ctx.route) === 'unknown' || this.ctx.renderState.bookmarkPendingAt(anchor)) {
       this.showBookmarkUnavailable('unavailable');
       return false;
     }
@@ -1908,14 +1907,14 @@ export class ReaderPageTurnController {
 
   updateBookmarkGesture(state: ReaderPageGestureState): void {
     if (!this.ctx.renderState.published.mounted) return;
-    const currentStatus = this.bookmarkCurrentStatus();
+    const currentStatus = this.ctx.renderState.pageBookmarkStatus(this.ctx.route);
     if (currentStatus === 'unknown') return;
     if (this.activeBookmarkGesture === undefined) {
       this.bookmarkGeneration += 1;
       const chapter = this.ctx.renderState.published.requireCurrentChapter();
       this.activeBookmarkGesture = {
         id: this.bookmarkGeneration,
-        anchor: this.bookmarkFeedbackAnchor(),
+        anchor: this.ctx.renderState.bookmarkFeedbackAnchor(this.ctx.route),
         chapterIndex: chapter.chapterIndex,
         contentVersion: chapter.contentVersion,
         initialStatus: currentStatus,
@@ -1999,7 +1998,7 @@ export class ReaderPageTurnController {
 
   private bookmarkGestureCurrent(ticket: ReaderBookmarkGestureTicket): boolean {
     if (!this.ctx.renderState.published.mounted) return false;
-    const currentAnchor = this.bookmarkFeedbackAnchor();
+    const currentAnchor = this.ctx.renderState.bookmarkFeedbackAnchor(this.ctx.route);
     return currentAnchor.length > 0 && currentAnchor === ticket.anchor;
   }
 
@@ -2088,7 +2087,7 @@ export class ReaderPageTurnController {
 
   retireBookmark(): void {
     this.interruptBookmarkGesture();
-    this.bookmarkPendingAnchor = '';
+    this.ctx.renderState.published.bookmarkPendingAnchor = '';
     this.ctx.renderState.pageTurn.bookmarkPendingTarget = '';
   }
 
@@ -2106,58 +2105,16 @@ export class ReaderPageTurnController {
     return this.ctx.route.bookmarkIdentity() !== undefined;
   }
 
-  private matchesBookmarkChapter(mark: LocalReadingBookmark): boolean {
-    const chapter = this.ctx.renderState.published.currentChapter;
-    if (chapter === undefined || mark.chapterIndex !== chapter.chapterIndex) return false;
-    const identity = this.ctx.route.bookmarkIdentity();
-    if (identity === undefined) return false;
-    return mark.positionScope === undefined ||
-      (mark.positionScope.sourceId === identity.sourceId && mark.positionScope.bookId === identity.bookId);
-  }
-
-  bookmarkControlStatus(_revision: number): ReaderBookmarkStatus {
-    return this.bookmarkCurrentStatus();
-  }
-
-  bookmarkControlEnabled(revision: number): boolean {
-    const anchor = this.bookmarkFeedbackAnchor();
-    return anchor.length > 0 && this.bookmarkWriteEnabled() &&
-      this.bookmarkControlStatus(revision) !== 'unknown' && !this.bookmarkPendingAt(anchor);
-  }
-
-  private bookmarkCurrentStatus(): ReaderBookmarkStatus {
-    const page = this.ctx.renderState.published.currentPage;
-    if (page === undefined) return 'unknown';
-    return readerBookmarkPageStatus(
-      this.ctx.renderState.published.chapterBookmarks,
-      page.startScalar,
-      page.endScalar,
-      (mark: LocalReadingBookmark): boolean => this.matchesBookmarkChapter(mark),
-    );
-  }
-
-  private bookmarkFeedbackAnchor(): string {
-    const page = this.ctx.renderState.published.currentPage;
-    const chapter = this.ctx.renderState.published.currentChapter;
-    if (page === undefined || chapter === undefined) return '';
-    return `${this.ctx.route.sourceId()}:${this.ctx.route.bookId()}:${chapter.chapterIndex}:${page.startScalar}:${page.endScalar}`;
-  }
-
-  private bookmarkPendingAt(anchor: string): boolean {
-    return anchor.length > 0 && this.bookmarkPendingAnchor === anchor &&
-      this.ctx.renderState.pageTurn.bookmarkPendingTarget.length > 0;
-  }
-
   bookmarkFeedbackFilled(): boolean {
-    const anchor = this.bookmarkFeedbackAnchor();
+    const anchor = this.ctx.renderState.bookmarkFeedbackAnchor(this.ctx.route);
     const target = this.ctx.renderState.pageTurn.bookmarkPendingTarget;
-    if (anchor.length > 0 && anchor === this.bookmarkPendingAnchor && target.length > 0) {
+    if (anchor.length > 0 && anchor === this.ctx.renderState.published.bookmarkPendingAnchor && target.length > 0) {
       return target === 'bookmarked';
     }
     if (this.activeBookmarkGesture !== undefined && this.bookmarkPreviewAnchor === anchor) {
       return this.bookmarkPreviewStatus === 'bookmarked';
     }
-    return this.bookmarkCurrentStatus() === 'bookmarked';
+    return this.ctx.renderState.pageBookmarkStatus(this.ctx.route) === 'bookmarked';
   }
 
   bookmarkFeedbackMode(_renderRevision: number): 'hidden' | 'filled' | 'outline' {
@@ -2178,7 +2135,7 @@ export class ReaderPageTurnController {
   }
 
   bookmarkSnapshotCurrent(_renderRevision: number): ReaderPageBookmarkSnapshot {
-    const status = this.bookmarkCurrentStatus();
+    const status = this.ctx.renderState.pageBookmarkStatus(this.ctx.route);
     return this.buildBookmarkSnapshot(status === 'bookmarked');
   }
 
@@ -2212,17 +2169,17 @@ export class ReaderPageTurnController {
   }
 
   private reconcileBookmarkPending(): void {
-    const anchor = this.bookmarkFeedbackAnchor();
+    const anchor = this.ctx.renderState.bookmarkFeedbackAnchor(this.ctx.route);
     const target = this.ctx.renderState.pageTurn.bookmarkPendingTarget;
-    if (target.length === 0 || anchor !== this.bookmarkPendingAnchor) return;
-    const actual = this.bookmarkCurrentStatus();
+    if (target.length === 0 || anchor !== this.ctx.renderState.published.bookmarkPendingAnchor) return;
+    const actual = this.ctx.renderState.pageBookmarkStatus(this.ctx.route);
     if (actual === target) {
       this.clearBookmarkPending();
     }
   }
 
   private clearBookmarkPending(): void {
-    this.bookmarkPendingAnchor = '';
+    this.ctx.renderState.published.bookmarkPendingAnchor = '';
     this.ctx.renderState.pageTurn.bookmarkPendingTarget = '';
   }
 
@@ -2237,12 +2194,12 @@ export class ReaderPageTurnController {
       this.showBookmarkUnavailable('unavailable');
       return;
     }
-    const anchor = this.bookmarkFeedbackAnchor();
+    const anchor = this.ctx.renderState.bookmarkFeedbackAnchor(this.ctx.route);
     const bookmarkTimes = this.ctx.renderState.published.chapterBookmarks
       .filter((mark: LocalReadingBookmark): boolean => mark.chapterIndex === chapter.chapterIndex &&
         readerBookmarkInViewport(mark.chapterOffset, page.startScalar, page.endScalar))
       .map((mark: LocalReadingBookmark): number => mark.time);
-    this.bookmarkPendingAnchor = anchor;
+    this.ctx.renderState.published.bookmarkPendingAnchor = anchor;
     this.ctx.renderState.pageTurn.bookmarkPendingTarget = bookmarkTimes.length > 0 ? 'empty' : 'bookmarked';
     const request: ReaderPageBookmarkToggleRequest = {
       positionScope: chapter.bodyVersion !== undefined && chapter.processingVersion !== undefined ? {
@@ -2258,7 +2215,7 @@ export class ReaderPageTurnController {
       bookmarkTimes,
       bookText: this.bookmarkExcerptText(page),
       onSettled: (_success: boolean): void => {
-        if (this.bookmarkPendingAnchor === anchor) {
+        if (this.ctx.renderState.published.bookmarkPendingAnchor === anchor) {
           this.clearBookmarkPending();
         }
         this.bumpBookmarkPresentationRevision();
@@ -2284,7 +2241,7 @@ export class ReaderPageTurnController {
   }
 
   private showBookmarkUnavailable(reason: ReaderBookmarkUnavailableReason): void {
-    const anchor = this.bookmarkFeedbackAnchor();
+    const anchor = this.ctx.renderState.bookmarkFeedbackAnchor(this.ctx.route);
     const text = this.bookmarkUnavailableText(reason, anchor);
     if (text.length === 0) return;
     const generation = ++this.bookmarkUnavailableGeneration;
@@ -2316,12 +2273,12 @@ export class ReaderPageTurnController {
 
   private bookmarkUnavailableText(reason: ReaderBookmarkUnavailableReason, anchor: string): string {
     if (reason === 'busy') return '页面切换中，请稍后下拉';
-    if (this.bookmarkPendingAt(anchor)) return '书签正在保存，请稍后再试';
+    if (this.ctx.renderState.bookmarkPendingAt(anchor)) return '书签正在保存，请稍后再试';
     const recovery = this.ctx.route.bookmarkRecovery();
     if (recovery.bookmarks.visible) {
       return '原书签操作待核对，请在“更多 → 待处理事项”中核对原记录';
     }
-    return this.bookmarkCurrentStatus() === 'unknown' ? '书签尚未加载，请稍后下拉' : '页面尚未就绪，请稍后下拉';
+    return this.ctx.renderState.pageBookmarkStatus(this.ctx.route) === 'unknown' ? '书签尚未加载，请稍后下拉' : '页面尚未就绪，请稍后下拉';
   }
 
   bookmarkHintLabel(): string {
@@ -2329,7 +2286,7 @@ export class ReaderPageTurnController {
   }
 
   private bookmarkGestureHint(armed: boolean): string {
-    const initial = this.activeBookmarkGesture?.initialStatus ?? this.bookmarkCurrentStatus();
+    const initial = this.activeBookmarkGesture?.initialStatus ?? this.ctx.renderState.pageBookmarkStatus(this.ctx.route);
     const remove = initial === 'bookmarked';
     return (armed ? '松手' : '下拉') + (remove ? '移出书签' : '夹入书签');
   }
