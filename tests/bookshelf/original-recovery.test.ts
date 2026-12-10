@@ -729,19 +729,23 @@ for (const holdReadback of [false, true]) test(`a rejected restore retains the e
   });
   const operation = new BookshelfOperationOwner(owner);
   const removal = operation.remove([target], false, filter, current);
-  if (holdReadback) await withTimeout(readStarted.promise, 5000, 'readback paused before retirement drain');
-  else await removal;
-  assert.ok(finishRemoval);
-  await finishRemoval();
-  const releaseRestore = activation.holdForRestore();
-  assert.ok(releaseRestore);
+  let releaseRestore: ((retire: boolean) => void) | undefined;
   try {
+    if (holdReadback) await withTimeout(readStarted.promise, 5000, 'readback paused before retirement drain');
+    else await withTimeout(removal, 5000, 'removal before retirement drain');
+    assert.ok(finishRemoval);
+    await withTimeout(finishRemoval(), 5000, 'pre-replacement removal drain');
+    releaseRestore = activation.holdForRestore();
+    assert.ok(releaseRestore);
     releaseRead.resolve();
-    await removal;
+    await withTimeout(removal, 5000, 'in-flight removal readback');
     assert.equal(operation.current().receipt?.receipt.confirmation, 'unknown');
     assert.ok(originalId);
     assert.equal(operation.current().removalMutation?.operationId, originalId);
-  } finally { releaseRestore(false); }
+  } finally {
+    releaseRead.resolve();
+    releaseRestore?.(false);
+  }
   const result = await operation.reconcile(operation.current().generation, filter, current);
   assert.equal(result?.receipt.confirmation, 'confirmed');
   assert.equal(result?.receipt.readback, 'succeeded');

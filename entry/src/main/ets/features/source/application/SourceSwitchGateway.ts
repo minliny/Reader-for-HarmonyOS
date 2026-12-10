@@ -26,7 +26,7 @@ import {
   type SourceSwitchCommittedOutcome, type SourceSwitchDiscoveryOutcome, sourceSwitchIsAlternative,
   type SourceSwitchNewTocEntry, type SourceSwitchOperationHead, type SourceSwitchOperationQuery,
   type SourceSwitchProbeQuery, type SourceSwitchRegistryEntry, type SourceSwitchRollbackResult,
-  type SourceSwitchCachedChapter, sourceSwitchSourceCount, type SourceSwitchSweepProgress, type SourceSwitchTarget,
+  type SourceSwitchCachedChapter, type SourceSwitchSweepProgress, type SourceSwitchTarget,
   type SourceSwitchTargetToc, type SourceSwitchTargetTocEntry, type SourceSwitchTransactionId,
   type SourceSwitchTransactionProjection,
 } from '../../../common/SourceSwitchContracts';
@@ -69,7 +69,6 @@ export {
   type SourceSwitchOperationQuery,
   type SourceSwitchProbeQuery,
   type SourceSwitchRollbackResult,
-  sourceSwitchSourceCount,
   type SourceSwitchSweepProgress,
   type SourceSwitchTarget,
   type SourceSwitchTargetToc,

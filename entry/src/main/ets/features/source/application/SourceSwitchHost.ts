@@ -621,9 +621,15 @@ export class SourceSwitchHost {
       }
       this.rollbackAlreadyFinalized(transaction.transactionId, generation, current());
       if (!current()) throw error as Error;
+      const target = { sourceId: transaction.targetSourceId, bookId: transaction.targetBookId };
+      this.patch({ write: { ...this.snapshot.write!, restoredBook: target, readbackFailed: true } });
       const canonical = await this.shelf.loadShelfBook(transaction.targetSourceId, transaction.targetBookId, current)
         .catch((): never => { throw new SourceSwitchReconciliationError('换源已完成，暂时无法读取书架，请重试'); });
-      if (!current() || canonical === undefined) throw new SourceSwitchReconciliationError('换源已完成，目标书籍已移出书架');
+      if (!current()) throw error as Error;
+      if (canonical === undefined) {
+        this.patch({ write: undefined });
+        throw new SourceSwitchReconciliationError('换源已完成，目标书籍已移出书架');
+      }
       restored = canonical;
     }
     if (!current()) throw new Error('source switch aborted');
@@ -916,10 +922,37 @@ export class SourceSwitchHost {
 
   private async reconcileRollback(retry: boolean): Promise<void> {
     const write = this.snapshot.write, generation = this.generation;
+    const finalized = write?.confirmation === 'undispatched' && write.restoredBook !== undefined;
     const current = (): boolean => this.admitted(generation) && this.snapshot.write?.generation === write?.generation &&
       this.snapshot.write?.action === 'rollback' && this.snapshot.write?.transactionId === write?.transactionId;
     const transactionId = write?.transactionId;
     if (write?.action !== 'rollback' || transactionId === undefined || !current()) return;
+    if (finalized) {
+      if (!retry) {
+        this.patch({ state: { kind: 'discoveryError', message: '换源已完成，暂时无法读取书架，请重试' } });
+        this.publish(); return;
+      }
+      this.patch({ rollbackInFlight: true });
+      try {
+        const restored = await this.shelf.loadShelfBook(write.restoredBook.sourceId, write.restoredBook.bookId, current);
+        if (!this.admitted(generation)) return;
+        if (restored === undefined) {
+          this.patch({ write: undefined, rollbackInFlight: false,
+            state: { kind: 'discoveryError', message: '换源已完成，目标书籍已移出书架' } });
+          this.publish(); return;
+        }
+        this.patch({ write: undefined, rollbackInFlight: false });
+        this.deliver({ kind: 'restoredForNextChoice', book: restored });
+        await this.discover(true);
+      } catch (error) {
+        if (this.admitted(generation)) {
+          this.patch({ rollbackInFlight: false,
+            state: { kind: 'discoveryError', message: '换源已完成，暂时无法读取书架，请重试' } });
+          this.publish();
+        }
+      } finally { if (this.snapshot.write === write) this.patch({ rollbackInFlight: false }); }
+      return;
+    }
     try {
       if (write.restoredBook !== undefined) {
         await this.deliverRestoredBook(write.restoredBook, generation);
