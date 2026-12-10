@@ -209,18 +209,22 @@ test('J10 selection token, turn guards, manual pause, paused capsule, and lifecy
     return match[1];
   }
 
+  assert.doesNotMatch(pageTurnSrc, /this\.mount\(\)/);
   assert.match(lifecycleBody(expSrc, 'aboutToAppear'),
-    /chapterSession\.beginMountSession\(\);\s*this\.pageChromeAndContinuous\.startClock\(\);\s*this\.mountReadingPreferences\(\);\s*this\.auxiliarySession\.prepareOnMount\(\);\s*this\.chapterSession\.finishMountSession\(\);/);
+    /pageTurn\.mount\(\);\s*this\.chapterSession\.beginMountSession\(\);\s*this\.pageChromeAndContinuous\.startClock\(\);\s*this\.mountReadingPreferences\(\);\s*this\.auxiliarySession\.prepareOnMount\(\);\s*this\.chapterSession\.finishMountSession\(\);/);
   assert.match(lifecycleBody(expSrc, 'retirePlayback'),
     /chapterSession\.handoffBeforeRetiringPlayback\(\);\s*this\.playbackAndControl\.dispose\(\);\s*this\.chapterSession\.resetRetiredSession\(\);/);
-  assert.match(lifecycleBody(sessionSrc, 'unmountSession', String.raw`retireChrome: \(\) => void`),
-    /retireChrome\(\);\s*this\.ctx\.controllers\.pageTurn\.dispose\(\);/);
+  assert.match(lifecycleBody(sessionSrc, 'unmountSession'),
+    /this\.mountedState = false;\s*this\.readyState = false;\s*this\.lifecycleToken \+= 1;\s*this\.ctx\.renderState\.session\.mounted = false;\s*this\.syncPublishedLifecycle\(\);\s*this\.hydration\.retireMount\(\);/);
   assert.match(lifecycleBody(expSrc, 'aboutToDisappear'),
-    /this\.retirePlayback\(\);\s*this\.chapterSession\.unmountSession\(\(\): void => \{\s*this\.pageChromeAndContinuous\.stopClock\(\);\s*this\.pageChromeAndContinuous\.clearChapterPresentation\(\);\s*\}\);\s*this\.retireRenderStage\(\(\): void => \{\s*this\.pageChromeAndContinuous\.resetContinuousState\(\);\s*this\.pagination\.dispose\(\);\s*this\.chapterSession\.closeGateway\(\);\s*this\.viewportAndPrefs\.resetConversionLoad\(\);\s*this\.viewportAndPrefs\.dispose\(\);\s*this\.auxiliarySession\.dispose\(\);\s*this\.chapterWindow\.clear\(\);/);
+    /this\.retirePlayback\(\);\s*this\.chapterSession\.unmountSession\(\);\s*this\.pageChromeAndContinuous\.stopClock\(\);\s*this\.pageChromeAndContinuous\.clearChapterPresentation\(\);\s*this\.pageTurn\.invalidate\(false\);\s*this\.retireRenderStage\(\(\): void => \{\s*this\.pageTurn\.dispose\(\);\s*this\.pageChromeAndContinuous\.resetContinuousState\(\);\s*this\.pagination\.dispose\(\);\s*this\.chapterSession\.closeGateway\(\);\s*this\.viewportAndPrefs\.resetConversionLoad\(\);\s*this\.viewportAndPrefs\.dispose\(\);\s*this\.auxiliarySession\.dispose\(\);\s*this\.chapterWindow\.clear\(\);/);
   assert.match(lifecycleBody(expSrc, 'restartReadingEntry'),
-    /this\.retirePlayback\(\);\s*this\.chapterSession\.beginIdentityChange\([^{}]*\{[^{}]*\}\);\s*this\.retireRenderStage\(\(\): void => \{\s*this\.pageChromeAndContinuous\.resetContinuousState\(\);\s*this\.pagination\.reset\(\);\s*this\.chapterSession\.closeGateway\(\);\s*this\.chapterWindow\.clear\(\);\s*this\.chapterSession\.resumeMountAfterIdentityChange\(\);/);
-  assert.match(lifecycleBody(sessionSrc, 'beginIdentityChange', String.raw`afterRetire: \(\) => void`),
-    /pageTurn\.invalidate\(false\);\s*this\.mountedState = false;\s*this\.readyState = false;\s*this\.ctx\.renderState\.session\.mounted = false;\s*this\.ctx\.renderState\.session\.phase = 'loading';\s*this\.syncPublishedLifecycle\(\);/);
+    /this\.retirePlayback\(\);\s*this\.auxiliarySession\.cancel\('sourceChanged'\);\s*this\.auxiliarySession\.clearStaticCapsuleOrigin\(\);\s*this\.chapterSession\.beginIdentityChange\(\);\s*this\.pageTurn\.invalidate\(false\);\s*this\.retireRenderStage\(\(\): void => \{\s*this\.pageTurn\.dispose\(\);\s*this\.pageChromeAndContinuous\.resetContinuousState\(\);\s*this\.pagination\.dispose\(\);\s*this\.chapterSession\.closeGateway\(\);\s*this\.chapterWindow\.clear\(\);\s*this\.pageTurn\.mount\(\);\s*this\.chapterSession\.resumeMountAfterIdentityChange\(\);\s*this\.pageTurnState\.renderStageVisible = true;/);
+  assert.match(lifecycleBody(sessionSrc, 'beginIdentityChange'),
+    /this\.mountedState = false;\s*this\.readyState = false;\s*this\.ctx\.renderState\.session\.mounted = false;\s*this\.ctx\.renderState\.session\.phase = 'loading';\s*this\.syncPublishedLifecycle\(\);/);
+  const disposeTurn = lifecycleBody(pageTurnSrc, 'dispose');
+  assert.doesNotMatch(disposeTurn, /this\.(?:invalidate|bridge\.releaseContent)\(/);
+  assert.match(disposeTurn, /this\.bridge\.session\.release\(\);/);
   assert.match(lifecycleBody(expSrc, 'retireRenderStage', String.raw`cleanup: \(\) => void`),
     /this\.afterRenderStageDetached = cleanup;\s*if \(retiring\) return;\s*this\.pageTurn\.bridge\.releaseContent\(\);\s*const attached = this\.renderStageAttached;\s*this\.pageTurnState\.renderStageVisible = false;\s*if \(!attached\) this\.finishRenderStageRetirement\(\);/);
   assert.match(surfaceSrc, /if \(this\.pageTurn\.renderStageVisible\) \{[\s\S]*?\.onAttach\(\(\): void => this\.view!\.onRenderStageAttached\(\)\)\s*\.onDisAppear\(\(\): void => this\.view!\.onRenderStageDetached\(\)\);/);

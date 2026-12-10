@@ -44,7 +44,8 @@ export interface BookTurnTextureHost<TPage, TBitmap> {
 export class BookTurnTextureCapture<TPage extends BookTurnTexturePage, TBitmap> {
   private generation: number = 0;
   private surfaceEpoch: number = 0;
-  private scheduled: boolean = false;
+  private scheduled: (() => void) | undefined = undefined;
+  private resumeFrame: (() => void) | undefined = undefined;
   private inFlight: Promise<void> | undefined = undefined;
   private readonly host: BookTurnTextureHost<TPage, TBitmap>;
   private readonly cache: BookTurnTextureCache<TBitmap>;
@@ -56,7 +57,10 @@ export class BookTurnTextureCapture<TPage extends BookTurnTexturePage, TBitmap> 
 
   invalidate(clearScheduled: boolean = false): void {
     this.generation += 1;
-    if (clearScheduled) this.scheduled = false;
+    if (clearScheduled) {
+      this.scheduled = undefined;
+      this.resumeFrame?.();
+    }
   }
 
   replaceSurface(): void {
@@ -70,12 +74,14 @@ export class BookTurnTextureCapture<TPage extends BookTurnTexturePage, TBitmap> 
 
   schedule(): void {
     this.generation += 1;
-    if (this.scheduled) return;
-    this.scheduled = true;
-    this.host.postFrame((): void => {
-      this.scheduled = false;
+    if (this.scheduled !== undefined) return;
+    const refresh = (): void => {
+      if (this.scheduled !== refresh) return;
+      this.scheduled = undefined;
       void this.refresh();
-    });
+    };
+    this.scheduled = refresh;
+    this.host.postFrame(refresh);
   }
 
   async refresh(generation: number = this.generation): Promise<void> {
@@ -109,18 +115,27 @@ export class BookTurnTextureCapture<TPage extends BookTurnTexturePage, TBitmap> 
     // Cached slots need no work or extra frame. Every new texture still goes
     // through the current idle and publication gates.
     if (first !== undefined && this.cache.capturedIdentity(firstSlot) !== first.textureIdentity) {
-      if (capturedThisFrame) await this.yieldFrame();
+      if (capturedThisFrame) await this.yieldFrame(generation);
       if (!await this.capture(firstSlot, first, generation)) return;
       capturedThisFrame = true;
     }
     if (second !== undefined && this.cache.capturedIdentity(secondSlot) !== second.textureIdentity) {
-      if (capturedThisFrame) await this.yieldFrame();
+      if (capturedThisFrame) await this.yieldFrame(generation);
       await this.capture(secondSlot, second, generation);
     }
   }
 
-  private yieldFrame(): Promise<void> {
-    return new Promise<void>((resolve: () => void): void => this.host.postFrame(resolve));
+  private yieldFrame(generation: number): Promise<void> {
+    if (!this.isCurrent(generation)) return Promise.resolve();
+    return new Promise<void>((resolve: () => void): void => {
+      const resume = (): void => {
+        if (this.resumeFrame !== resume) return;
+        this.resumeFrame = undefined;
+        resolve();
+      };
+      this.resumeFrame = resume;
+      this.host.postFrame(resume);
+    });
   }
 
   private async capture(slot: BookTurnTextureSlot, page: TPage, generation: number): Promise<boolean> {

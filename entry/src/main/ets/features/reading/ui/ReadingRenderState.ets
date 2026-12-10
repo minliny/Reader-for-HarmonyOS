@@ -1,5 +1,5 @@
 import { batteryInfo } from '@kit.BasicServicesKit';
-import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingBookmark, LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import { createDefaultReaderSettingsSnapshot, readerPageTurnStyle, type ReaderPageTurnStyle, type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
@@ -12,6 +12,7 @@ import { ReaderPreparedPageDestination } from '../application/ReaderPreparedPage
 import { ReaderPageTurnInput } from '../application/ReadingPageTurnCoordinator';
 import { ReaderChapterPresentationGate } from '../presentation/ReaderChapterPresentationGate';
 import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
+import type { ReaderPageGesturePhase } from './ReaderPageGestureState';
 import type { ReaderRetainedChapterFrame, ReadingSessionRoute } from './ReadingSessionContext';
 import type { ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
@@ -223,6 +224,8 @@ export class ReadingPublishedSessionFacts {
   exiting: boolean = false;
   ready: boolean = false;
   lifecycleGeneration: number = 0;
+  catalogPending: boolean = false;
+  chapterBookmarks: LocalReadingBookmark[] = [];
   currentChapter: ReadingSessionChapter | undefined = undefined;
   currentPage: PhysicalReadingPage | undefined = undefined;
   currentLayoutMap: ReadingSurfaceLayoutMap | undefined = undefined;
@@ -341,10 +344,12 @@ export class ReadingRenderState {
     return this.published.activeTtsFollowLease === lease && this.ttsFollowActive();
   }
 
-  pageTurnInputBusy(): boolean {
-    return this.pageTurn.pageTurnSettlementActive || this.published.pageTurnDestination.value !== undefined ||
-      this.published.pageTurnInput.gesture.phase !== 'idle';
+  pageTurnInputPhase(): ReaderPageGesturePhase {
+    return this.pageTurn.pageTurnSettlementActive || this.published.pageTurnDestination.value !== undefined ?
+      'settling' : this.published.pageTurnInput.gesture.phase;
   }
+
+  pageTurnInputBusy(): boolean { return this.pageTurnInputPhase() !== 'idle'; }
 
   controlInputEnabled(route: ReadingSessionRoute): boolean {
     return readerControlHostInputEnabled({

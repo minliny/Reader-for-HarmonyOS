@@ -36,14 +36,12 @@ import type { ReaderMaterializedChapterContext, ReaderRetainedPresentation } fro
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import type { ReaderBrightnessSession } from './ReaderBrightnessSession';
-import type { ReaderChapterSessionController } from './ReaderChapterSessionController';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderControlDirectorySession } from './ReaderControlDirectoryHost';
 import type { ReaderControlGeometryHost } from './ReaderControlLayout';
 import type { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
 import type { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
 import type { ReaderTtsPageFollow } from './ReaderTtsPageFollow';
-import type { ReaderPageTurnController } from './ReaderPageTurnController';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReadingRenderState } from './ReadingRenderState';
 
@@ -112,6 +110,7 @@ export interface ReadingSessionRoute {
   readonly directoryEntries: () => LocalReadingTocEntry[];
   readonly offlineBookOperationActive: () => boolean;
   readonly isReaderIdentityCurrent: () => boolean;
+  readonly matchesReaderIdentity: (sourceId: string, bookId: string) => boolean;
   readonly externalInputCurrent: () => boolean;
   readonly uiContext: () => UIContext;
   readonly chapterSelectionToken: () => number;
@@ -175,19 +174,10 @@ export interface ReadingSessionSharedActors {
   readonly pageGeometry: ReaderPageGeometryHost;
 }
 
-export interface ReadingSessionControllers {
-  pageTurn: ReaderPageTurnController;
-  chapterSession: ReaderChapterSessionController;
-}
-
 export interface ReadingSessionResources {
   readonly localSourceId: string;
   readonly bookTurnComponentId: string;
   readonly renderState: ReadingRenderState;
   readonly route: ReadingSessionRoute;
   readonly shared: ReadingSessionSharedActors;
-}
-
-export interface ReadingSessionContext extends ReadingSessionResources {
-  readonly controllers: ReadingSessionControllers;
 }

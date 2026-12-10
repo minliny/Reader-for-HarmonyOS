@@ -509,6 +509,8 @@ export class BookTurnNativeBridge<TPrepared> {
   refreshTextures(): Promise<void> { return this.capture.refresh(); }
 
   releaseContent(): void {
+    // The detached stage may never receive another frame. Actual captures still drain below.
+    this.capture.invalidate(true);
     const content = this.content;
     this.content = undefined;
     this.buildPage = undefined;
