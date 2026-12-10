@@ -422,90 +422,78 @@ test('R12: runSubscription preserves original failure even if persisted journey 
   }
 });
 
-test('R12: multi-step RulesJourney persists cursor across process restart and resumes remaining steps without repeating step 0', async () => {
+test('R12 (real Core): multi-step RulesJourney resumes after a lost ACK and process restart without repeating step 0', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'reader-r12-journey-'));
-  const appliedOps: Array<{ operationId: string; sequence: number; method: string }> = [];
-  const committed = new Map<string, JsonObject>();
-  let head: JsonObject | null = null;
-  let seq = 0;
-  let dropOnSeq = 1; // simulate crash/disconnect while advancing step 1 after step 0 confirms
+  const dataDirectory = join(dir, 'core-data');
+  const filesDir = join(dir, 'host-files');
+  const sourceIds = ['https://journey-first.example', 'https://journey-second.example'];
+  const steps = sourceIds.map((sourceId, index) => ({
+    method: 'source.import',
+    params: { sourceId, bookSource: { bookSourceUrl: sourceId, bookSourceName: `Journey source ${index + 1}` } },
+  }));
+  const applyDispatches: JsonObject[] = [];
+  const recoveryQueries: JsonObject[] = [];
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
 
-  const makeOwner = () => {
-    const port = {
-      getUIAbilityContext: () => ({ filesDir: dir }),
-      supportsCoreCapability: (cap: string) => cap === 'rules.mutation.exact.v1' || cap === 'rules.mutation.subscription.v1',
-      async request(method: string, params: JsonObject, reqOpts?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
-        reqOpts?.onDispatch?.();
-        if (method === 'rules.mutation.query') {
-          const opId = params['operationId'] as string | undefined;
-          const receipt = opId !== undefined ? (committed.get(opId) ?? null) : null;
-          return { type: 'result', protocolVersion: 1, requestId: 1, data: { head, receipt } } as unknown as ReaderCoreResultEvent;
-        }
-        if (method === 'rules.mutation.apply') {
-          const mutation = params['mutation'] as JsonObject;
-          const opId = params['operationId'] as string;
-          const reqSeq = params['sequence'] as number;
-          if (reqSeq === dropOnSeq) {
-            // Simulate step 0 committing in Core right before transport drops ACK.
-            seq = reqSeq;
-            head = { operationId: opId, sequence: reqSeq, payloadFingerprint: 'a'.repeat(64) };
-            const receiptData = {
-              ackFingerprint: 'b'.repeat(64),
-              binding: head,
-              method: mutation['method'],
-              outcome: 'applied',
-              data: { count: 1 },
-            };
-            committed.set(opId, receiptData);
-            appliedOps.push({ operationId: opId, sequence: reqSeq, method: mutation['method'] as string });
-            throw new Error('process dropped ACK on step 0');
-          }
-          seq = reqSeq;
-          head = { operationId: opId, sequence: reqSeq, payloadFingerprint: 'a'.repeat(64) };
-          const receiptData = {
-            ackFingerprint: 'b'.repeat(64),
-            binding: head,
-            method: mutation['method'],
-            outcome: 'applied',
-            data: { count: 1 },
-          };
-          committed.set(opId, receiptData);
-          appliedOps.push({ operationId: opId, sequence: reqSeq, method: mutation['method'] as string });
-          return { type: 'result', protocolVersion: 1, requestId: 2, data: receiptData } as unknown as ReaderCoreResultEvent;
-        }
-        throw new Error(`unexpected ${method}`);
+  const boot = async (dropFirstReply: boolean) => {
+    const runtime = await createRealCoreCliRuntime({
+      dataDirectory,
+      filesDir,
+      ErrorClass: ReaderCoreRequestError,
+      beforeDispatch(method, params) {
+        if (method === 'rules.mutation.apply') applyDispatches.push(params);
+        if (!dropFirstReply && method === 'rules.mutation.query') recoveryQueries.push(params);
       },
+      onResult(method, params, event) {
+        if (method !== 'rules.mutation.apply') return;
+        assert.equal(event.data['outcome'], 'applied');
+        if (dropFirstReply && params['sequence'] === 1) throw new Error('process dropped ACK on step 0');
+      },
+    });
+    cli = runtime;
+    const port = {
+      getUIAbilityContext: runtime.getUIAbilityContext,
+      supportsCoreCapability: runtime.supportsCoreCapability,
+      request: runtime.request,
     } as unknown as ReaderRuntimeRequestPort;
     registerRuntimeRequestPort(() => port, candidate => candidate === port);
-    return RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime);
+    return { runtime, owner: RulesMutationOwner.forRuntime(port as unknown as ReadingGatewayRuntime) };
+  };
+
+  const listSourceIds = async (runtime: Awaited<ReturnType<typeof createRealCoreCliRuntime>>) => {
+    const result = await runtime.request('source.list', { includeBookSource: false });
+    return (result.data['sources'] as JsonObject[]).map(source => source['sourceId']).sort();
   };
 
   try {
-    const firstOwner = makeOwner();
-    await assert.rejects(firstOwner.runSubscription(3, [
-      { method: 'source.import', params: { batch: 1 } },
-      { method: 'source.import', params: { batch: 2 } },
-    ], [], () => true, () => {}));
-    assert.equal(appliedOps.length, 1);
+    await Promise.all([mkdir(dataDirectory), mkdir(filesDir)]);
+    const first = await boot(true);
+    await assert.rejects(first.owner.runSubscription(3, steps, [], () => true, () => {}), /process dropped ACK on step 0/);
+    assert.equal(applyDispatches.length, 1);
+    const original = applyDispatches[0];
+    assert.equal(original['sequence'], 1);
+    assert.deepEqual(await listSourceIds(first.runtime), [sourceIds[0]]);
+    await first.runtime.close();
 
-    // Cold restart with a brand new runtime + RulesMutationOwner sharing the same filesDir.
-    dropOnSeq = -1;
-    const qualifiedBatches: number[] = [];
-    const coldOwner = makeOwner();
-    const recovered = await coldOwner.recoverOriginal(
+    const cold = await boot(false);
+    const qualifiedSources: unknown[] = [];
+    const recovered = await cold.owner.recoverOriginal(
       () => true,
-      (_m, params) => { qualifiedBatches.push(Number(params['batch'])); },
+      (_method, params, data) => {
+        assert.equal(data['sourceId'], params['sourceId']);
+        qualifiedSources.push(data['sourceId']);
+      },
       true,
       'source-management',
     );
     assert.equal(recovered.confirmation, 'confirmed');
     assert.equal(recovered.blocked, false);
-    assert.deepEqual(qualifiedBatches, [1, 2]);
-    // Step 0 was reconciled via query, NOT re-dispatched; step 1 executed once as sequence 2.
-    assert.equal(appliedOps.length, 2);
-    assert.equal(appliedOps[0].sequence, 1);
-    assert.equal(appliedOps[1].sequence, 2);
+    assert.deepEqual(qualifiedSources, sourceIds);
+    assert.deepEqual(recoveryQueries[0], { operationId: original['operationId'], expected: original });
+    assert.deepEqual(applyDispatches.map(params => [params['sequence'], params['mutation']]), [[1, steps[0]], [2, steps[1]]]);
+    assert.deepEqual(await listSourceIds(cold.runtime), sourceIds);
   } finally {
+    await cli?.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
