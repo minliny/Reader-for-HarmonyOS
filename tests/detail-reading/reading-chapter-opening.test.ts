@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import type {
   ReadingChapterOpeningHost, ReadingChapterOpeningRequest,
-} from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
+} from '../../entry/src/main/ets/features/reading/application/ReadingFirstPageOpening.ts';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import type { LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { ReadingSurfaceLayoutMap } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';
@@ -18,8 +18,10 @@ const hooks = registerStrictHarmonyHooks({
   suffixes: READING_COMMON_SUFFIXES,
 });
 const {
-  findReusableReadingWindowChapter, prepareReadingChapterOpening, readReadingWindowChapter, resolveReadingChapterOpeningAnchor,
-} = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+  prepareReadingChapterOpening, resolveReadingChapterOpeningAnchor,
+} = await import('../../entry/src/main/ets/features/reading/application/ReadingFirstPageOpening.ts');
+const { findReusableReadingWindowChapter, readReadingWindowChapter } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts');
 hooks.deregister();
 
 const previous: LocalReadingProgress = { bookId: 'book', chapterIndex: 5, chapterOffset: 1,

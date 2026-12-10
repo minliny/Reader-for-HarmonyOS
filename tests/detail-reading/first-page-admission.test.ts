@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import type {
   ReaderFirstPageMeasurementLease, ReaderFirstPagePlan, ReaderMeasuredProgressGateway,
   ReaderOrdinaryFirstPageReceipt,
-} from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
+} from '../../entry/src/main/ets/features/reading/application/ReadingFirstPageOpening.ts';
 import { CoreReadingAnchor, createCoreReadingLayout } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
 import { ReaderProgressProducerHost, type ReaderProgressProducerIntent } from '../../entry/src/main/ets/features/reading/application/ReadingProgressCoordinator.ts';
 import type { ReadingSessionCommittedProgress } from '../../entry/src/main/ets/features/reading/application/ReadingSessionGateway.ts';
@@ -19,7 +19,7 @@ const hooks = registerStrictHarmonyHooks({
 });
 const {
   completeReaderFirstPage, persistReaderMeasuredProgress, ReaderOrdinaryFirstPagePersistence,
-} = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+} = await import('../../entry/src/main/ets/features/reading/application/ReadingFirstPageOpening.ts');
 hooks.deregister();
 
 const anchor = new CoreReadingAnchor(7, 25, 0.25, 'body', 'processing');
@@ -144,6 +144,33 @@ test('only a still-selected pending control candidate can fail after its measure
     fixture.write.reject(new Error('WRITE_FAILED'));
     await completion;
     assert.deepEqual(fixture.calls, selection ? ['capture', 'write', 'fail:WRITE_FAILED'] : ['capture', 'write']);
+  }
+});
+
+test('pagination only remeasures a current failed write after reflow', async () => {
+  for (const outcome of ['saved', 'failed', 'retired', 'wrong-anchor']) {
+    const fixture = measuredPage();
+    fixture.lease.resumeSuperseded = undefined;
+    fixture.lease.hasCurrentControlCandidate = undefined;
+    fixture.lease.remeasureFailedPage = () => fixture.calls.push('remeasure');
+    fixture.lease.diagnose = error => fixture.calls.push('diagnose:' + error.message);
+    const completion = completeReaderFirstPage(fixture.lease, fixture.plan);
+    fixture.state.layoutSignature = 'next';
+    if (outcome === 'retired') fixture.state.measurement = false;
+    const mismatch = 'READING_INITIAL_PROGRESS_ANCHOR_MISMATCH';
+    switch (outcome) {
+      case 'saved': fixture.write.resolve(stored); break;
+      case 'wrong-anchor': fixture.write.resolve({ ...stored, chapterOffset: 26 }); break;
+      default: fixture.write.reject(new Error('WRITE_FAILED')); break;
+    }
+    await completion;
+    const expected = {
+      saved: ['anchor', 'admit'],
+      failed: ['remeasure'],
+      retired: ['diagnose:WRITE_FAILED'],
+      'wrong-anchor': ['anchor', 'diagnose:' + mismatch, 'fail:' + mismatch],
+    };
+    assert.deepEqual(fixture.calls, ['capture', 'write', ...expected[outcome]], outcome);
   }
 });
 

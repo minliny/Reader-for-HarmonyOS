@@ -22,7 +22,7 @@ const { RemoteReadingSourceError } =
 const { readReadingEntrySnapshot } =
   await import('../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts');
 const { loadInitialReading } =
-  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+  await import('../../entry/src/main/ets/features/reading/application/ReadingInitialChapter.ts');
 const { BookAcquisitionCoordinator } =
   await import('../../entry/src/main/ets/features/reading/application/BookAcquisitionCoordinator.ts');
 hooks.deregister();
@@ -93,7 +93,6 @@ test('readReadingEntrySnapshot unwraps CACHE_DERIVED_CORRUPT and ReadingInitialC
       bookId: () => 'book',
       isLocal: () => true,
       sourceSwitchRequested: () => false,
-      hasPendingSourceSwitch: () => false,
       remoteSession: () => undefined,
       activeGateway: () => ({
         hasPendingSourceSwitch: () => false,
@@ -123,7 +122,6 @@ test('readReadingEntrySnapshot unwraps CACHE_DERIVED_CORRUPT and ReadingInitialC
       trace: () => {},
     },
     catalog: {
-      preparedEntry: () => undefined,
       discardPreparedEntry: () => {},
       clearChapterWindow: () => {},
       loadToc: async () => { events.push('toc'); return toc; },
@@ -131,7 +129,6 @@ test('readReadingEntrySnapshot unwraps CACHE_DERIVED_CORRUPT and ReadingInitialC
       admitSnapshotToc: () => true,
       configureChapterWindow: () => {},
       readableToc: () => toc.entries,
-      requireKnownChapter: (i) => i ?? 0,
     },
     opening: {
       restoreProgress: () => {},

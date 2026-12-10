@@ -21,7 +21,7 @@ import {
 } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import type { ReaderAppearanceSnapshot, ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
-import { lastVisibleReadingScalar, persistReaderMeasuredProgress, type ReaderMeasuredProgressGateway } from '../application/ReadingEntryLifecycle';
+import { lastVisibleReadingScalar, persistReaderMeasuredProgress, type ReaderMeasuredProgressGateway } from '../application/ReadingFirstPageOpening';
 import {
   CoreReadingAnchor,
   createCoreReadingLayout,

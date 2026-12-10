@@ -26,7 +26,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: READING_COMMON_SPECIFIERS,
   suffixes: READING_COMMON_SUFFIXES,
 });
-const { readerUnreadDirectoryCandidates } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+const { readerUnreadDirectoryCandidates } = await import('../../entry/src/main/ets/features/reading/application/ReadingInitialChapter.ts');
 hooks.deregister();
 
 function chapter(index: number, title: string): LocalReadingTocEntry {
