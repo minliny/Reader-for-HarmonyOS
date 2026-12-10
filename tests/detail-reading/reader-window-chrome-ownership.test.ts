@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   READING_COMMON_SPECIFIERS,
+  STRICT_ARKUI_WINDOW_METRICS_STUB,
+  STRICT_BASIC_SERVICES_DEVICE_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 import {
@@ -11,40 +13,8 @@ import {
 import {
   createDefaultReaderAppearanceSnapshot,
 } from '../../entry/src/main/ets/features/reading/application/ReaderAppearanceState.ts';
-import { createReadingPaginationLayoutSignature } from '../../entry/src/main/ets/features/reading/application/ReadingPaginationIndex.ts';
-import { createDefaultReaderWindowMetrics } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { readerThemeDefinition } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
-
-const arkUiKitStub = `
-export const KeyboardAvoidMode = { OFFSET: 0, RESIZE: 1, NONE: 4 };
-export const display = {
-  FoldStatus: {
-    FOLD_STATUS_UNKNOWN: 0,
-    FOLD_STATUS_EXPANDED: 1,
-    FOLD_STATUS_FOLDED: 2,
-    FOLD_STATUS_HALF_FOLDED: 3,
-    FOLD_STATUS_EXPANDED_WITH_SECOND_EXPANDED: 4,
-  },
-  CornerType: { TOP_LEFT: 0, TOP_RIGHT: 1 },
-  isFoldable() { return false; },
-  getDefaultDisplaySync() {
-    return { id: 0, width: 1080, height: 2400, rotation: 0, densityPixels: 3, scaledDensity: 3 };
-  },
-  getDisplayByIdSync() { return this.getDefaultDisplaySync(); },
-  on() {},
-  off() {},
-};
-export const window = {
-  Orientation: { UNSPECIFIED: 0, PORTRAIT: 1, LANDSCAPE: 2, AUTO_ROTATION_UNSPECIFIED: 3 },
-  AvoidAreaType: { TYPE_SYSTEM: 0, TYPE_CUTOUT: 1, TYPE_SYSTEM_GESTURE: 2, TYPE_KEYBOARD: 3, TYPE_NAVIGATION_INDICATOR: 4 },
-  WindowStatusType: { UNDEFINED: 0, FULL_SCREEN: 1, MAXIMIZE: 2, MINIMIZE: 3, FLOATING: 4, SPLIT_SCREEN: 5 },
-};
-`;
-
-const basicServicesStub = `
-export const deviceInfo = { deviceType: 'phone' };
-export const batteryInfo = { batterySOC: 85 };
-`;
+import type { ReaderViewportEffects } from '../../entry/src/main/ets/features/reading/ui/ReaderViewportAndPrefsController.ets';
 
 let currentSettingsSnapshot = createDefaultReaderSettingsSnapshot();
 let deferredSettingsResolver: ((snap: ReturnType<typeof createDefaultReaderSettingsSnapshot>) => void) | undefined;
@@ -122,8 +92,6 @@ function makeDeferredAppearanceStore() {
 globalThis['__readerTestDeps'] = {
   makeSettingsGateway: () => makeDeferredSettingsStore(),
   makeAppearanceGateway: () => makeDeferredAppearanceStore(),
-  layoutSig: createReadingPaginationLayoutSignature,
-  defaultMetrics: createDefaultReaderWindowMetrics,
   themeDef: readerThemeDefinition,
 };
 
@@ -131,8 +99,8 @@ const hooks = registerStrictHarmonyHooks({
   loadEts: true,
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
-    '@kit.ArkUI': arkUiKitStub,
-    '@kit.BasicServicesKit': basicServicesStub,
+    '@kit.ArkUI': STRICT_ARKUI_WINDOW_METRICS_STUB,
+    '@kit.BasicServicesKit': STRICT_BASIC_SERVICES_DEVICE_STUB,
     '../../../app/ReaderReadingSystemEventHost': `
       export class ReaderReadingSystemEventHost {
         setVolumeTurnEnabled() {}
@@ -172,7 +140,6 @@ const hooks = registerStrictHarmonyHooks({
       export function readerAppearanceChromeTone(theme) { return globalThis.__readerTestDeps.themeDef(theme).scheme === 'night' ? 'light' : 'dark'; }
       export function readerAppearanceThemeStyle(theme) { const d = globalThis.__readerTestDeps.themeDef(theme); return { paperStart: d.paperStart, ink: d.ink }; }
     `,
-    './ReaderLayoutGeometry': 'export class ReaderReadingLayoutSnapshot {} export function createDefaultReaderReadingLayout() { return new ReaderReadingLayoutSnapshot(); }',
     './ReaderControlState': 'export function readerControlContentLocation() { return {}; } export function readerControlHostVisible() { return false; }',
   },
 });
@@ -240,7 +207,8 @@ function makeControllerContext(flags: {
 }) {
   const layout = { viewportWidth: 360, viewportHeight: 800, isExpanded: () => false };
   const state = {
-    published: { mounted: flags.mounted, exiting: false, ready: false, lifecycleGeneration: 1, preparationGeneration: 1 },
+    published: { mounted: flags.mounted, exiting: false, ready: false, lifecycleGeneration: 1, screenLocked: false },
+    continuousActive: () => false,
     chrome: {
       viewportWidth: 360,
       viewportHeight: 800,
@@ -258,6 +226,7 @@ function makeControllerContext(flags: {
     pageTurn: { pageTurnSettlementActive: false },
     session: { ttsState: { status: 'idle' }, ttsKeepScreenOn: false },
     overlay: {
+      launchRenderWorkBlocked: () => false,
       appearanceSaveRecovery: { message: '', visible: false, canRetry: false, generation: 0 },
       appearanceSaveRecoveryBusy: false,
       readerSettingsRecovery: { message: '', visible: false, canRetry: false, generation: 0 },
@@ -283,52 +252,34 @@ function makeControllerContext(flags: {
     },
     shared: {
       replaceRuntime: {},
-      pageGeometry: { readingLayout: () => layout },
-      brightnessSession: { refresh() {}, restore() {} },
-    },
-    controllers: {
-      chapterSession: {
-        mounted: () => flags.mounted,
-        exiting: () => false,
-        syncReadingRecordClock() {},
-        handoffPendingProgress() {},
-      },
-      playbackAndControl: {
-        isReaderPageInteractionEnabled: () => true,
-        controlMotionVisible: () => false,
-        scheduleTtsFollow() {},
-        stopReaderTtsAudition() {},
-        pauseTtsForBackground() {},
-        observePrefetchActivity() {},
-        resumeAutomatic() {},
-        autoPageCoordinator: { pause() {} },
-      },
-      auxiliarySession: {
-        rememberBackgroundCapsuleOrigin() {},
-        finish() {},
-        sessionLaunchRenderWorkBlocked: () => false,
-      },
-      pageTurn: {
-        cancelAutomaticPageStart() {},
-        backgroundBookmark() {},
-        invalidate() {},
-      },
-      pageChromeAndContinuous: { continuousActive: () => false },
-      pagination: {
-        measurementCoordinator: {
-          reflowWindow(ports: { windowLayout: () => unknown; applyChrome: () => void }) {
-            ports.windowLayout();
-            ports.applyChrome();
-          },
-          invalidateMeasurements() {},
-        },
-        invalidateMeasurements() {},
-        isMeasurementBusy: () => false,
-        currentChapterMaybe: () => undefined,
-      },
+      pageGeometry: { sessionLayout: () => layout },
+      controlDirectory: { visualSession: () => state.chrome.controlSession },
     },
   };
-  return { ctx, state };
+  const effects: ReaderViewportEffects = {
+    rememberWindowLayout() {},
+    reflowWindow(windowLayout, applyChrome) {
+      windowLayout();
+      applyChrome();
+    },
+    reprojectChapter() {},
+    deferViewport() {},
+    invalidateTurn() {},
+    deferAppearance() {},
+    async settleContinuousProgress() {},
+    deferWindowSettings() {},
+    resumeAutomaticPlayback() {},
+    stopTtsOnScreenOff() {},
+    pauseAutomaticForScreenLock() {},
+    observePrefetchActivity() {},
+    dispatchSmartGesture() {},
+    requestPageTurn() {},
+    onConversionChanged() {},
+    async awaitOrdinaryFirstPagePersistence() {},
+    deferReplaceReload() {},
+    reloadCurrentChapter() {},
+  };
+  return { ctx, state, effects };
 }
 
 function flushMicrotasks() {
@@ -348,9 +299,9 @@ test('inactive retained reading surface cannot reclaim chrome ownership from app
     await flushMicrotasks();
 
     const flags = { mounted: true, identityCurrent: true, windowChromeActive: true, appForeground: true };
-    const { ctx, state } = makeControllerContext(flags);
+    const { ctx, state, effects } = makeControllerContext(flags);
     state.chrome.appearanceSnapshot = { ...createDefaultReaderAppearanceSnapshot(), activeTheme: 'night' };
-    const controller = new ReaderViewportAndPrefsController(ctx);
+    const controller = new ReaderViewportAndPrefsController(ctx, effects);
     controller.beginWindowPolicyOwnership(1);
 
     // Active reader claims dark/night reader chrome.
@@ -366,9 +317,10 @@ test('inactive retained reading surface cannot reclaim chrome ownership from app
     // Inactive retained callbacks must not steal chrome ownership back to 'reader'.
     controller.onWindowChromeActiveChanged();
     flags.appForeground = false;
-    controller.onAppForegroundChanged();
+    controller.syncForegroundSystemPreferences();
     flags.appForeground = true;
-    controller.onAppForegroundChanged();
+    controller.requestReaderWindowChrome();
+    controller.syncForegroundSystemPreferences();
     controller.admitAppearanceSnapshot({ ...createDefaultReaderAppearanceSnapshot(), activeTheme: 'night' });
     controller.reflowAfterWindowGeometryChange();
     await flushMicrotasks();
@@ -445,8 +397,8 @@ test('concurrent ensureAppearanceLoaded and ensureSettingsLoaded do not cancel e
     await flushMicrotasks();
 
     const flags = { mounted: true, identityCurrent: true, windowChromeActive: true, appForeground: true };
-    const { ctx, state } = makeControllerContext(flags);
-    const controller = new ReaderViewportAndPrefsController(ctx);
+    const { ctx, state, effects } = makeControllerContext(flags);
+    const controller = new ReaderViewportAndPrefsController(ctx, effects);
     controller.beginWindowPolicyOwnership(1);
 
     const persistedAppearance = { ...createDefaultReaderAppearanceSnapshot(), activeTheme: 'warm' as const };
@@ -476,8 +428,8 @@ test('concurrent ensureAppearanceLoaded and ensureSettingsLoaded do not cancel e
 
     // Regression guard: an explicit user settings commit must still supersede an in-flight ensureSettingsLoaded.
     const flags2 = { mounted: true, identityCurrent: true, windowChromeActive: true, appForeground: true };
-    const { ctx: ctx2, state: state2 } = makeControllerContext(flags2);
-    const controller2 = new ReaderViewportAndPrefsController(ctx2);
+    const { ctx: ctx2, state: state2, effects: effects2 } = makeControllerContext(flags2);
+    const controller2 = new ReaderViewportAndPrefsController(ctx2, effects2);
     controller2.beginWindowPolicyOwnership(1);
     deferredSettingsResolver = undefined;
 

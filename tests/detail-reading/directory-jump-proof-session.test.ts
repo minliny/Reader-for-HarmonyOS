@@ -190,7 +190,15 @@ test('H-4169-2: ReaderChapterSessionController.commitCurrentProgress guards admi
     },
     controllers: {},
   };
-  const controller = new ReaderChapterSessionController(sessionCtx as never);
+  const unexpectedEntryWork = (): never => { assert.fail('progress dispatch must not configure entry or cancel launch'); };
+  const controller = new ReaderChapterSessionController(sessionCtx as never, {
+    admitCached: unexpectedEntryWork,
+    fontReady: unexpectedEntryWork,
+    loadAppearance: unexpectedEntryWork,
+    loadSettings: unexpectedEntryWork,
+    onChapterReady: unexpectedEntryWork,
+    restartEntry: unexpectedEntryWork,
+  }, unexpectedEntryWork);
   (controller as unknown as { mountedState: boolean }).mountedState = true;
   const chapter: ReadingSessionChapter = {
     sourceId: 'src-1',

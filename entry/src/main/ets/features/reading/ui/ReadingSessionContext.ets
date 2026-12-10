@@ -35,7 +35,6 @@ import type { ReaderPageChromeSnapshot } from '../presentation/ReaderPageChromeM
 import type { ReaderMaterializedChapterContext, ReaderRetainedPresentation } from '../presentation/ReaderPagePresentationModels';
 import type { ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
-import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import type { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import type { ReaderChapterSessionController } from './ReaderChapterSessionController';
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
@@ -47,7 +46,6 @@ import type { ReaderPageTurnController } from './ReaderPageTurnController';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import type { ReaderPaginationController } from './ReaderPaginationController';
 import type { ReaderPlaybackAndControlController } from './ReaderPlaybackAndControlController';
-import type { ReaderViewportAndPrefsController } from './ReaderViewportAndPrefsController';
 import type { ReadingRenderState } from './ReadingRenderState';
 
 export interface ReaderRetainedChapterFrame {
@@ -180,18 +178,18 @@ export interface ReadingSessionControllers {
   pageTurn: ReaderPageTurnController;
   pagination: ReaderPaginationController;
   chapterSession: ReaderChapterSessionController;
-  viewportAndPrefs: ReaderViewportAndPrefsController;
   pageChromeAndContinuous: ReaderPageChromeAndContinuousController;
   playbackAndControl: ReaderPlaybackAndControlController;
-  auxiliarySession: ReaderAuxiliarySessionHost;
 }
 
-/** Shared context connecting the 6 reading controllers and slimmed auxiliary session host. */
-export interface ReadingSessionContext {
+export interface ReadingSessionResources {
   readonly localSourceId: string;
   readonly bookTurnComponentId: string;
   readonly renderState: ReadingRenderState;
   readonly route: ReadingSessionRoute;
   readonly shared: ReadingSessionSharedActors;
+}
+
+export interface ReadingSessionContext extends ReadingSessionResources {
   readonly controllers: ReadingSessionControllers;
 }

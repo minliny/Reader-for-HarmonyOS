@@ -8,6 +8,11 @@ import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView
 import { createDefaultReaderAppearanceSnapshot, type ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
 import { formatReaderPageClock } from '../application/ReaderPageClock';
 import { createReaderTtsState, READER_TTS_TIMER_DEFAULT_MINUTES, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
+import { ReaderPreparedPageDestination } from '../application/ReaderPreparedPageSettlement';
+import { ReaderPageTurnInput } from '../application/ReadingPageTurnCoordinator';
+import { ReaderChapterPresentationGate } from '../presentation/ReaderChapterPresentationGate';
+import { readerMotionNowMs } from '../../../ui/foundation/ReaderMotionClock';
+import type { ReaderRetainedChapterFrame, ReadingSessionRoute } from './ReadingSessionContext';
 import type { ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
@@ -16,15 +21,18 @@ import type { ReadingPaginationPrefix } from '../application/ReadingPaginationIn
 import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import type { ReaderBookmarkRibbonFrame } from '../presentation/ReaderBookmarkProjection';
-import { ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
+import {
+  ReaderMaterializedChapterContext, type PreparedReaderPageTurn, type PreviousChapterMeasurement,
+  type ReaderPageTurnPreparation, type ReaderPageTurnTarget,
+} from '../presentation/ReaderPagePresentationModels';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
 import {
-  createReaderControlSessionState, type ReaderControlLaunchSource,
+  createReaderControlSessionState, readerControlHostInputEnabled, readerControlHostVisible, type ReaderControlLaunchSource,
   type ReaderControlSessionState, type ReaderControlTemporaryInputKind,
 } from './ReaderControlState';
-import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
+import { readerRenderStageKind, type ReaderPageTurnDirection } from './ReaderPageGestureState';
 import type { ReaderPageTurnSlot } from './ReaderPageTurnStage';
 import type { ReaderSessionLaunchTransaction } from './ReaderSessionLaunchController';
 import type { ReadingSurfacePageFragment } from './ReadingSurface';
@@ -102,7 +110,6 @@ export class ReadingPageTurnState {
   @Track pageTurnRenderRevision: number = 0;
   @Track measurementEpoch: number = 0;
   @Track bookTurnRuntimeFailed: boolean = false;
-  @Track pageTurnSessionCapsuleFrozen: boolean = false;
   @Track chapterPresentationRevision: number = 0;
 
   promotePageTurnSlot(): void {
@@ -138,6 +145,11 @@ export class ReadingOverlayState {
   @Track sessionLaunchFooterOffset: number = 0;
   @Track sessionLaunchFooterExitProgress: number = 0;
   @Track sessionLaunchFooterOpacity: number = 1;
+
+  launchRenderWorkBlocked(): boolean {
+    const launch = this.sessionLaunch;
+    return launch !== undefined && launch.ownership === 'stage' && !launch.sample.finished;
+  }
 }
 
 /** Mounted route, body readiness and playback facts. */
@@ -168,6 +180,34 @@ export class ReadingSessionState {
   @Track loadingChapterIndex: number | undefined = undefined;
   @Track mounted: boolean = false;
   @Track exitRequested: boolean = false;
+
+  playbackCapsuleActive(): boolean {
+    const autoStatus = this.autoPageStatus;
+    const autoVisible = autoStatus === 'running' || autoStatus === 'paused';
+    const ttsStatus = this.ttsState.status;
+    return autoVisible || ttsStatus === 'playing' || ttsStatus === 'paused' ||
+      ttsStatus === 'preparing' || ttsStatus === 'resuming';
+  }
+}
+
+interface PendingAdjacentPrepareJob {
+  readonly target: ReaderPageTurnTarget;
+  readonly direction: ReaderPageTurnDirection;
+  readonly preparation: ReaderPageTurnPreparation;
+  readonly selectionToken: number;
+  readonly lifecycleToken: number;
+  readonly onReady: (prepared: PreparedReaderPageTurn) => void;
+  readonly onError: (error: Error) => void;
+}
+
+export class ReaderPaginationWork {
+  activeChapter: ReadingSessionChapter | undefined;
+  pendingAdjacentJob: PendingAdjacentPrepareJob | undefined;
+  previousChapterMeasurement: PreviousChapterMeasurement | undefined;
+
+  get busy(): boolean {
+    return this.activeChapter !== undefined || this.pendingAdjacentJob !== undefined || this.previousChapterMeasurement !== undefined;
+  }
 }
 
 /** Non-reactive published lifecycle & pagination snapshot shared across reading coordinators without cross-controller hops. */
@@ -186,6 +226,13 @@ export class ReadingPublishedSessionFacts {
   activeRequestedAnchor: number = 0;
   preparationGeneration: number = 0;
   continuousRenderContent: boolean = false;
+  continuousVisibleScalar: number = 0;
+  readonly paginationWork: ReaderPaginationWork = new ReaderPaginationWork();
+  readonly pageTurnInput: ReaderPageTurnInput = new ReaderPageTurnInput();
+  readonly pageTurnDestination: ReaderPreparedPageDestination<PreparedReaderPageTurn> =
+    new ReaderPreparedPageDestination<PreparedReaderPageTurn>();
+  readonly chapterPresentation: ReaderChapterPresentationGate<ReaderRetainedChapterFrame> =
+    new ReaderChapterPresentationGate<ReaderRetainedChapterFrame>();
   screenLocked: boolean = false;
 
   requireCurrentPage(): PhysicalReadingPage {
@@ -228,6 +275,40 @@ export class ReadingRenderState {
   readonly overlay: ReadingOverlayState;
   readonly session: ReadingSessionState;
   readonly published: ReadingPublishedSessionFacts = new ReadingPublishedSessionFacts();
+
+  pageTurnInputBusy(): boolean {
+    return this.pageTurn.pageTurnSettlementActive || this.published.pageTurnDestination.value !== undefined ||
+      this.published.pageTurnInput.gesture.phase !== 'idle';
+  }
+
+  controlInputEnabled(route: ReadingSessionRoute): boolean {
+    return readerControlHostInputEnabled({
+      mounted: this.session.mounted,
+      exitRequested: this.session.exitRequested,
+      appForeground: route.appForeground(),
+      windowChromeActive: route.windowChromeActive(),
+      interactionBlocked: route.interactionBlocked(),
+      controlObscured: route.controlObscured(),
+    }) && route.externalInputCurrent();
+  }
+
+  pageInteractionEnabled(route: ReadingSessionRoute): boolean {
+    return this.controlInputEnabled(route) && !this.overlay.readerRecoveryRequested &&
+      !this.overlay.readerRecoveryView.visible && !readerControlHostVisible(this.chrome.controlSession);
+  }
+
+  showChapterLoading(selection: number): boolean {
+    void this.pageTurn.chapterPresentationRevision;
+    if (this.session.loadingChapterIndex === undefined) return false;
+    const gate = this.published.chapterPresentation;
+    const lease = gate.current(this.published.lifecycleGeneration, selection);
+    return lease === undefined ? this.session.phase === 'loading' : gate.shouldShowLoading(lease, readerMotionNowMs());
+  }
+
+  continuousActive(): boolean {
+    return readerRenderStageKind(this.chrome.readerSettingsSnapshot.navigationMode,
+      this.published.continuousRenderContent) === 'continuous';
+  }
 
   constructor(
     chrome: ReadingChromeState = new ReadingChromeState(),

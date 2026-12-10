@@ -26,7 +26,7 @@ import {
 } from '../../../common/reading/ReaderSettingsState';
 import { prepareReaderFontFamily, readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
 import { readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
-import { ReaderPageChromeSnapshot, setReaderTopInfoSuppressed } from '../presentation/ReaderPageChromeModel';
+import { setReaderTopInfoSuppressed } from '../presentation/ReaderPageChromeModel';
 import { ReaderAppearanceGateway } from '../application/ReaderAppearanceGateway';
 import {
   copyReaderAppearanceSnapshot,
@@ -52,31 +52,47 @@ import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime
 import { readingGestureInset, type ReadingWindowLayoutInput } from '../application/ReadingMeasurementPipeline';
 import { ReaderSettingsGateway } from '../application/ReaderSettingsGateway';
 import { HarmonySmartGestureHost } from '../application/ReadingPlatformBridge';
-import { READER_SMART_GESTURE_VIEWPORT_FRACTION, readerSmartGestureAction, type ReaderSmartGesture,
+import { readerSmartGestureAction, type ReaderSmartGesture,
   type ReaderSmartGestureAction } from '../application/ReaderSmartGesturePolicy';
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
 import { completeReaderWindowSettingsCommit } from '../application/ReaderWindowSettingsCommit';
 import {
-  createNativeReadingPaginationLayoutSignature,
   readerAppearanceSnapshotFontFamily,
   readerAppearanceChromeTone,
   readerAppearanceThemeStyle,
 } from './ReaderAppearanceRenderStyle';
-import {
-  createDefaultReaderReadingLayout,
-  ReaderReadingLayoutSnapshot,
-} from './ReaderLayoutGeometry';
+import type { ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
 import type { ReaderPageTurnDirection } from './ReaderPageGestureState';
 import { readerControlContentLocation, readerControlHostVisible } from './ReaderControlState';
-import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
-import type { ReadingSessionContext } from './ReadingSessionContext';
+import type { ReadingSessionResources } from './ReadingSessionContext';
+
+export interface ReaderViewportEffects {
+  readonly rememberWindowLayout: (layout: ReadingWindowLayoutInput) => void;
+  readonly reflowWindow: (layout: () => ReadingWindowLayoutInput, applyChrome: () => void, reproject: () => void) => void;
+  readonly reprojectChapter: (scalar: number) => void;
+  readonly deferViewport: (width: number, height: number) => void;
+  readonly invalidateTurn: (preserveTtsFollow: boolean) => void;
+  readonly deferAppearance: (snapshot: ReaderAppearanceSnapshot) => void;
+  readonly settleContinuousProgress: () => Promise<void>;
+  readonly deferWindowSettings: () => void;
+  readonly resumeAutomaticPlayback: () => void;
+  readonly stopTtsOnScreenOff: () => void;
+  readonly pauseAutomaticForScreenLock: () => void;
+  readonly observePrefetchActivity: () => void;
+  readonly dispatchSmartGesture: (action: ReaderSmartGestureAction) => void;
+  readonly requestPageTurn: (direction: ReaderPageTurnDirection) => void;
+  readonly onConversionChanged: () => void;
+  readonly awaitOrdinaryFirstPagePersistence: () => Promise<void>;
+  readonly deferReplaceReload: () => void;
+  readonly reloadCurrentChapter: (reason: string) => void;
+}
 
 /** Owns viewport layout geometry, reader appearance/settings/window policy/brightness and Chinese conversion/replace reloads. */
 export class ReaderViewportAndPrefsController {
-  private readonly ctx: ReadingSessionContext;
+  private readonly ctx: ReadingSessionResources;
+  private readonly effects: ReaderViewportEffects;
   private appearanceGatewayValue: ReaderAppearanceGateway | undefined = undefined;
   private settingsGatewayValue: ReaderSettingsGateway | undefined = undefined;
-  private cachedLayout: ReaderReadingLayoutSnapshot = createDefaultReaderReadingLayout();
   private hasLoadedAppearance: boolean = false;
   private hasLoadedSettings: boolean = false;
   private windowPolicyOwner: ReaderWindowPolicyOwner | undefined = undefined;
@@ -88,14 +104,14 @@ export class ReaderViewportAndPrefsController {
   private appearanceGeneration: number = 0;
   private pageStyleChangeGeneration: number = 0;
   private conversionMutationGeneration: number = 0;
-  private screenLockObserved: boolean = false;
   private systemEvents: ReaderReadingSystemEventHost | undefined = undefined;
   private readonly smartGesture: HarmonySmartGestureHost = new HarmonySmartGestureHost();
   private deferredWindowSettings: ReaderSettingsSnapshot | undefined = undefined;
   private conversionLoaded: boolean = false;
 
-  constructor(ctx: ReadingSessionContext) {
+  constructor(ctx: ReadingSessionResources, effects: ReaderViewportEffects) {
     this.ctx = ctx;
+    this.effects = effects;
   }
 
   private appearanceGateway(): ReaderAppearanceGateway {
@@ -110,10 +126,6 @@ export class ReaderViewportAndPrefsController {
       this.settingsGatewayValue = new ReaderSettingsGateway(this.ctx.shared.replaceRuntime);
     }
     return this.settingsGatewayValue;
-  }
-
-  private playbackController() {
-    return this.ctx.controllers.playbackAndControl;
   }
 
   // ---- Viewport & Layout ----
@@ -132,23 +144,15 @@ export class ReaderViewportAndPrefsController {
     if (width > 0 && height > 0) {
       this.ctx.renderState.chrome.viewportWidth = width;
       this.ctx.renderState.chrome.viewportHeight = height;
-      this.refreshReadingLayoutSnapshot();
-      this.ctx.controllers.pagination.measurementCoordinator.rememberWindowLayout(this.windowMetricsLayoutInput());
+      this.layoutSnapshot();
+      this.effects.rememberWindowLayout(this.windowMetricsLayoutInput());
     }
   }
 
   updateViewportSize(width: number, height: number): void {
-    this.admitReaderViewportSize(width, height, this.ctx.renderState.published.lifecycleGeneration);
-  }
-
-  admitReaderViewportSize(width: number, height: number, lifecycleToken: number): void {
-    if (!this.ctx.renderState.published.mounted ||
-      lifecycleToken !== this.ctx.renderState.published.lifecycleGeneration) {
-      return;
-    }
-    if (width <= 0 || height <= 0) return;
+    if (!this.ctx.renderState.published.mounted || width <= 0 || height <= 0) return;
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
-      this.ctx.controllers.pageTurn.deferViewport(width, height);
+      this.effects.deferViewport(width, height);
       return;
     }
     const prevW = this.ctx.renderState.chrome.viewportWidth;
@@ -156,60 +160,28 @@ export class ReaderViewportAndPrefsController {
     if (prevW === width && prevH === height) return;
     this.ctx.renderState.chrome.viewportWidth = width;
     this.ctx.renderState.chrome.viewportHeight = height;
-    this.refreshReadingLayoutSnapshot();
-    this.ctx.controllers.pageTurn.invalidate(true, false, false);
+    this.layoutSnapshot();
+    this.effects.invalidateTurn(false);
     if (this.ctx.renderState.published.ready) {
-      this.reprojectVisibleChapter(this.visibleScalar());
+      this.effects.reprojectChapter(this.visibleScalar());
     }
-  }
-
-  onExpandedLayoutChanged(): void {
-    this.reflowAfterWindowGeometryChange();
-  }
-
-  onWindowMetricsChanged(): void {
-    this.reflowAfterWindowGeometryChange();
   }
 
   reflowAfterWindowGeometryChange(): void {
     if (!this.ctx.renderState.published.mounted) return;
-    this.ctx.controllers.pagination.measurementCoordinator.reflowWindow({
-      hasTurnInFlight: (): boolean => this.ctx.renderState.pageTurn.pageTurnSettlementActive,
-      deferForTurn: (): void => this.ctx.controllers.pageTurn.deferWindowReflow(),
-      windowLayout: (): ReadingWindowLayoutInput => this.windowMetricsLayoutInput(),
-      applyChrome: (): void => {
-        this.refreshReadingLayoutSnapshot();
+    this.effects.reflowWindow(
+      (): ReadingWindowLayoutInput => this.windowMetricsLayoutInput(),
+      (): void => {
+        this.layoutSnapshot();
         this.requestReaderWindowChrome();
       },
-      invalidateTurn: (): void => this.ctx.controllers.pageTurn.invalidate(true, false, false),
-      invalidatePagination: (): void => this.ctx.controllers.pagination.invalidateMeasurements(),
-      hasMaterializedChapter: (): boolean => this.ctx.renderState.published.currentChapter !== undefined,
-      isCompleting: (): boolean => this.ctx.controllers.pagination.isMeasurementBusy(),
-      deferMeasurement: (): void => this.ctx.controllers.pagination.measurementCoordinator.deferMeasurement(true),
-      beginMeasurement: (): void => this.reprojectVisibleChapter(this.visibleScalar()),
-    });
-  }
-
-  applyDeferredWindowReflow(): void {
-    this.reflowAfterWindowGeometryChange();
+      (): void => this.effects.reprojectChapter(this.visibleScalar()),
+    );
   }
 
   private visibleScalar(): number {
-    const chrome = this.ctx.controllers.pageChromeAndContinuous;
-    return chrome.continuousActive() ? chrome.continuousVisibleScalar() :
-      (this.ctx.renderState.published.currentPage?.startScalar ?? 0);
-  }
-
-  private reprojectVisibleChapter(scalar: number): void {
-    const pagination = this.ctx.controllers.pagination;
-    const chapter = pagination.currentChapterMaybe();
-    if (chapter === undefined) return;
-    if (this.settingsSnapshot().navigationMode === 'continuous') {
-      this.ctx.controllers.pageChromeAndContinuous.rebuildContinuousFragments(false, scalar);
-      this.ctx.controllers.chapterSession.captureContinuousEntryAnchor(chapter, scalar);
-    }
-    pagination.measureAndPublishFirstPage(chapter, scalar, 0, this.ctx.route.chapterSelectionToken(),
-      this.ctx.renderState.published.lifecycleGeneration);
+    const render = this.ctx.renderState;
+    return render.continuousActive() ? render.published.continuousVisibleScalar : render.published.currentPage?.startScalar ?? 0;
   }
 
   applyDeferredWindowSettings(): void {
@@ -219,27 +191,11 @@ export class ReaderViewportAndPrefsController {
   }
 
   viewportWidth(): number {
-    if (this.ctx.renderState.chrome.viewportWidth > 0) return this.ctx.renderState.chrome.viewportWidth;
-    if (this.ctx.route.paneWidthHint() > 0) return this.ctx.route.paneWidthHint();
-    return ReaderWindowCoordinator.metrics().windowRect.width;
+    return this.ctx.shared.pageGeometry.sessionViewportWidth(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
   }
 
   viewportHeight(): number {
-    if (this.ctx.renderState.chrome.viewportHeight > 0) return this.ctx.renderState.chrome.viewportHeight;
-    if (this.ctx.route.paneHeightHint() > 0) return this.ctx.route.paneHeightHint();
-    return ReaderWindowCoordinator.metrics().windowRect.height;
-  }
-
-  hasMeasuredViewport(): boolean {
-    return this.viewportWidth() > 0 && this.viewportHeight() > 0;
-  }
-
-  expandedLayout(): boolean {
-    return this.ctx.route.expandedLayout();
-  }
-
-  reduceMotion(): boolean {
-    return this.ctx.route.reduceMotion();
+    return this.ctx.shared.pageGeometry.sessionViewportHeight(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
   }
 
   appearanceSnapshot(): ReaderAppearanceSnapshot {
@@ -250,44 +206,12 @@ export class ReaderViewportAndPrefsController {
     return this.ctx.renderState.chrome.readerSettingsSnapshot;
   }
 
-  pageReadingAppearance(page: PhysicalReadingPage | undefined): ReaderAppearanceSnapshot {
-    return page?.measuredAppearance ?? this.appearanceSnapshot();
-  }
-
   layoutSnapshot(): ReaderReadingLayoutSnapshot {
-    return this.refreshReadingLayoutSnapshot();
+    return this.ctx.shared.pageGeometry.sessionLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
   }
 
   paginationLayoutSignature(): string {
-    return createNativeReadingPaginationLayoutSignature(
-      this.layoutSnapshot(),
-      this.appearanceSnapshot(),
-      false,
-    );
-  }
-
-  private refreshReadingLayoutSnapshot(): ReaderReadingLayoutSnapshot {
-    const metrics = ReaderWindowCoordinator.metrics();
-    const width = this.viewportWidth();
-    const height = this.viewportHeight();
-    const settings = this.settingsSnapshot();
-    const appearance = this.appearanceSnapshot();
-    this.cachedLayout = this.ctx.shared.pageGeometry.readingLayout(
-      width,
-      height,
-      metrics,
-      this.ctx.route.expandedLayout(),
-      settings,
-      appearance.pageMarginOffset ?? 0,
-      (): number => this.measureFooterBandHeight(),
-      (): import('@ohos.arkui.UIContext').UIContext => this.ctx.route.uiContext(),
-      (): string => this.ctx.renderState.chrome.pageChromeClockText,
-    );
-    return this.cachedLayout;
-  }
-
-  private measureFooterBandHeight(): number {
-    return 24;
+    return this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
   }
 
   windowMetricsLayoutInput(): ReadingWindowLayoutInput {
@@ -378,25 +302,17 @@ export class ReaderViewportAndPrefsController {
 
   admitAppearanceSnapshot(snapshot: ReaderAppearanceSnapshot): void {
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
-      this.ctx.controllers.pageTurn.deferAppearance(snapshot);
+      this.effects.deferAppearance(snapshot);
       return;
     }
     const copy = copyReaderAppearanceSnapshot(snapshot);
     this.ctx.renderState.chrome.appearanceSnapshot = copy;
-    this.refreshReadingLayoutSnapshot();
+    this.layoutSnapshot();
     this.requestReaderWindowChrome();
     if (this.ctx.renderState.published.ready) {
-      this.ctx.controllers.pageTurn.invalidate(true, false, true);
-      this.reprojectVisibleChapter(this.visibleScalar());
+      this.effects.invalidateTurn(true);
+      this.effects.reprojectChapter(this.visibleScalar());
     }
-  }
-
-  applyAppearance(snapshot: ReaderAppearanceSnapshot): void {
-    this.admitAppearanceSnapshot(snapshot);
-  }
-
-  appearanceFontOrder(): ReaderAppearanceFontSlot[] {
-    return this.appearanceSnapshot().fontOrder.slice();
   }
 
   commitAppearanceFontOrder(order: ReaderAppearanceFontSlot[]): Promise<ReaderAppearanceSnapshot | undefined> {
@@ -573,20 +489,16 @@ export class ReaderViewportAndPrefsController {
   private publishLoadedReaderSettings(snapshot: ReaderSettingsSnapshot): void {
     const copy = copyReaderSettingsSnapshot(snapshot);
     this.ctx.renderState.chrome.readerSettingsSnapshot = copy;
-    this.applyLoadedSystemPreferences(copy);
-  }
-
-  applyLoadedSystemPreferences(snapshot: ReaderSettingsSnapshot = this.settingsSnapshot()): void {
-    this.syncSystemPreferences(snapshot);
+    this.syncSystemPreferences(copy);
     this.applyWindowPolicyForChromeOwner();
   }
 
   private syncSystemPreferences(snapshot: ReaderSettingsSnapshot): void {
-    this.refreshReadingLayoutSnapshot();
+    this.layoutSnapshot();
     this.syncVolumeKeyPolicy(snapshot);
     this.updateScreenAwakeLease(snapshot);
     this.systemEvents?.setScreenOffHandler(snapshot.stopTtsOnScreenOff ?
-      (): void => this.playbackController().stopTtsForScreenOff() : undefined);
+      (): void => this.effects.stopTtsOnScreenOff() : undefined);
     this.updateSmartGestureMonitor();
   }
 
@@ -615,7 +527,7 @@ export class ReaderViewportAndPrefsController {
     const currentSettings = this.deferredWindowSettings ?? this.settingsSnapshot();
     if (!continuousSaved && currentSettings.navigationMode === 'continuous' && style !== 'scroll') {
       const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
-      void this.ctx.controllers.pageChromeAndContinuous.sampleAndCommitContinuous().then((): void => {
+      void this.effects.settleContinuousProgress().then((): void => {
         if (changeGeneration !== this.pageStyleChangeGeneration ||
           !this.ctx.renderState.published.mounted ||
           lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
@@ -653,7 +565,7 @@ export class ReaderViewportAndPrefsController {
   commitReaderWindowSettings(snapshot: ReaderSettingsSnapshot): void {
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
       this.deferredWindowSettings = copyReaderSettingsSnapshot(snapshot);
-      this.ctx.controllers.pageTurn.deferWindowSettings(true);
+      this.effects.deferWindowSettings();
       return;
     }
     const before = this.settingsSnapshot();
@@ -701,7 +613,7 @@ export class ReaderViewportAndPrefsController {
       finishPolicyRequest: (): void => {
         if (this.windowPolicyGeneration !== generation) return;
         this.ctx.renderState.chrome.readerWindowPolicyPending = false;
-        if (admitted()) this.playbackController().resumeAutomatic();
+        if (admitted()) this.effects.resumeAutomaticPlayback();
       },
     });
   }
@@ -715,8 +627,8 @@ export class ReaderViewportAndPrefsController {
       before.hideNavigationBar !== after.hideNavigationBar ||
       before.hideStatusBar !== after.hideStatusBar;
     if (bodyLayoutChanged && this.ctx.renderState.published.ready) {
-      this.ctx.controllers.pageTurn.invalidate(true, false, true);
-      this.reprojectVisibleChapter(scalar);
+      this.effects.invalidateTurn(true);
+      this.effects.reprojectChapter(scalar);
     }
   }
 
@@ -791,13 +703,13 @@ export class ReaderViewportAndPrefsController {
 
   applyWindowPolicyForChromeOwner(): void {
     if (!this.ctx.renderState.published.mounted || !this.ctx.route.isReaderIdentityCurrent()) return;
-    const controlsPresented = this.ctx.controllers.playbackAndControl.controlMotionVisible() ||
+    const controlsPresented = readerControlHostVisible(this.ctx.shared.controlDirectory.visualSession()) ||
       this.ctx.renderState.chrome.sessionControlClosing;
     this.ctx.renderState.chrome.windowControlsPresented = controlsPresented;
     this.syncVolumeKeyPolicy();
     setReaderTopInfoSuppressed(this.ctx.route.windowChromeActive() && controlsPresented);
     if (this.ctx.route.windowChromeActive() && this.ctx.route.appForeground()) {
-      const stageFlying = this.ctx.controllers.auxiliarySession.sessionLaunchRenderWorkBlocked();
+      const stageFlying = this.ctx.renderState.overlay.launchRenderWorkBlocked();
       void this.applyReaderWindowPolicy(this.settingsSnapshot(), controlsPresented || stageFlying)
         .catch((_error: Error): void => { /* Window policy update is best-effort on transition. */ });
       return;
@@ -833,7 +745,7 @@ export class ReaderViewportAndPrefsController {
       hideStatusBar,
       hideNavigationBar,
       snapshot.extendIntoCutout,
-      !this.expandedLayout() && !ReaderWindowCoordinator.isTabletDevice() ? 'local' : 'system',
+      !this.ctx.route.expandedLayout() && !ReaderWindowCoordinator.isTabletDevice() ? 'local' : 'system',
     );
     return ReaderWindowCoordinator.requestReaderWindowPolicy(policy, this.windowPolicyOwner);
   }
@@ -858,7 +770,7 @@ export class ReaderViewportAndPrefsController {
   private ttsKeepsScreenOn(): boolean {
     const state = this.ctx.renderState.session;
     const status = state.ttsState.status;
-    return state.ttsKeepScreenOn && !this.screenLockObserved &&
+    return state.ttsKeepScreenOn && !this.ctx.renderState.published.screenLocked &&
       (status === 'playing' || status === 'preparing' || status === 'resuming');
   }
 
@@ -866,7 +778,7 @@ export class ReaderViewportAndPrefsController {
     this.clearScreenAwakeTimer();
     const timeout = snapshot.screenTimeout;
     this.screenAwakeLease = this.ctx.renderState.published.mounted && !this.ctx.renderState.published.exiting &&
-      this.ctx.route.appForeground() && this.ctx.route.windowChromeActive() && !this.screenLockObserved && timeout !== 'system';
+      this.ctx.route.appForeground() && this.ctx.route.windowChromeActive() && !this.ctx.renderState.published.screenLocked && timeout !== 'system';
     if (!this.screenAwakeLease || timeout === 'alwaysOn') return;
     const minutes = timeout === 'oneMinute' ? 1 : timeout === 'fiveMinutes' ? 5 : 10;
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
@@ -885,50 +797,18 @@ export class ReaderViewportAndPrefsController {
     }
   }
 
-  onAppForegroundChanged(): void {
-    if (!this.ctx.renderState.published.mounted) return;
-    this.ctx.controllers.chapterSession.syncReadingRecordClock();
-    const playback = this.playbackController();
-    if (this.ctx.route.appForeground()) {
-      this.ctx.shared.brightnessSession.refresh();
-      this.requestReaderWindowChrome();
-      playback.scheduleTtsFollow();
-    } else {
-      const aux = this.ctx.controllers.auxiliarySession;
-      this.ctx.controllers.pageTurn.cancelAutomaticPageStart();
-      playback.stopReaderTtsAudition();
-      aux.rememberBackgroundCapsuleOrigin();
-      aux.finish();
-      playback.autoPageCoordinator.pause('background');
-      playback.pauseTtsForBackground();
-      if (this.ctx.controllers.pageChromeAndContinuous.continuousActive()) {
-        this.ctx.controllers.pageChromeAndContinuous.onContinuousScrollStopped();
-      }
-      this.ctx.controllers.chapterSession.handoffPendingProgress();
-      this.ctx.shared.brightnessSession.restore();
-      this.ctx.controllers.pageTurn.backgroundBookmark();
-    }
+  syncForegroundSystemPreferences(): void {
     this.rearmScreenAwake();
     this.syncVolumeKeyPolicy();
     this.updateSmartGestureMonitor();
     this.applyWindowPolicyForChromeOwner();
-    playback.observePrefetchActivity();
   }
 
   onWindowChromeActiveChanged(): void {
-    this.ctx.controllers.chapterSession.syncReadingRecordClock();
     this.requestReaderWindowChrome();
     this.rearmScreenAwake();
     this.updateSmartGestureMonitor();
     this.applyWindowPolicyForChromeOwner();
-  }
-
-  setBrightnessManual(percent: number): void {
-    this.ctx.shared.brightnessSession.setManual(percent);
-  }
-
-  toggleBrightnessAutomatic(): void {
-    this.ctx.shared.brightnessSession.toggleAutomatic();
   }
 
   attachSystemEvents(): void {
@@ -937,13 +817,11 @@ export class ReaderViewportAndPrefsController {
     this.systemEvents = host;
     host.setScreenLockHandler((locked: boolean): void => {
       if (this.systemEvents !== host) return;
-      this.screenLockObserved = locked;
       this.ctx.renderState.published.screenLocked = locked;
-      const playback = this.playbackController();
-      if (locked) playback.autoPageCoordinator.pause('background');
+      if (locked) this.effects.pauseAutomaticForScreenLock();
       this.rearmScreenAwake();
       this.syncVolumeKeyPolicy();
-      playback.observePrefetchActivity();
+      this.effects.observePrefetchActivity();
     });
     this.syncSystemPreferences(this.settingsSnapshot());
     this.updateSmartGestureMonitor();
@@ -953,66 +831,55 @@ export class ReaderViewportAndPrefsController {
     this.systemEvents?.dispose();
     this.systemEvents = undefined;
     this.smartGesture.detach();
-    this.screenLockObserved = false;
     this.ctx.renderState.published.screenLocked = false;
     this.screenAwakeLease = false;
     this.clearScreenAwakeTimer();
   }
 
-  screenLocked(): boolean { return this.screenLockObserved; }
-
   syncVolumeKeyPolicy(snapshot: ReaderSettingsSnapshot = this.settingsSnapshot()): void {
-    const available = snapshot.volumeKeysTurnPage && this.ctx.renderState.published.ready && !this.screenLockObserved &&
-      this.playbackController().isReaderPageInteractionEnabled() && !this.ctx.route.windowChromeOverlayActive() &&
+    const available = snapshot.volumeKeysTurnPage && this.ctx.renderState.published.ready && !this.ctx.renderState.published.screenLocked &&
+      this.ctx.renderState.pageInteractionEnabled(this.ctx.route) && !this.ctx.route.windowChromeOverlayActive() &&
       this.ctx.renderState.overlay.sessionLaunch === undefined && !ReaderNativeAlertWindow.isPresented();
     this.systemEvents?.setVolumeKeyHandler(available ? (direction: ReaderPageTurnDirection): void => this.onVolumeKeyPageTurn(direction) : undefined);
   }
 
   updateSmartGestureMonitor(): void {
-    const session = this.ctx.controllers.chapterSession;
-    if (!session.mounted() || session.exiting() || !this.ctx.route.appForeground() || !this.ctx.route.windowChromeActive() ||
+    const session = this.ctx.renderState.published;
+    if (!session.mounted || session.exiting || !this.ctx.route.appForeground() || !this.ctx.route.windowChromeActive() ||
       !this.ctx.route.isReaderIdentityCurrent() || !this.ctx.route.smartGestureSettings().enabled) {
       this.smartGesture.detach();
       return;
     }
     this.smartGesture.attach(this.ctx.route.uiContext(), {
       decide: (gesture: ReaderSmartGesture): ReaderSmartGestureAction => this.smartGestureDecision(gesture),
-      dispatch: (action: ReaderSmartGestureAction): void => {
-        const controls = this.playbackController();
-        if (action === 'back') controls.requestBack();
-        else if (action === 'toggleControls') controls.openControl();
-        else if (action === 'pageNext') this.ctx.controllers.pageTurn.request('next');
-        else if (action === 'scrollNext') this.ctx.controllers.pageChromeAndContinuous.stepContinuousPage('next', READER_SMART_GESTURE_VIEWPORT_FRACTION);
-      },
+      dispatch: this.effects.dispatchSmartGesture,
     });
   }
 
   private smartGestureDecision(gesture: ReaderSmartGesture): ReaderSmartGestureAction {
-    const playback = this.playbackController();
-    const controls = readerControlContentLocation(playback.controlMotionSession());
-    const chrome = this.ctx.controllers.pageChromeAndContinuous;
     const route = this.ctx.route;
+    const renderState = this.ctx.renderState;
+    const controls = readerControlContentLocation(this.ctx.shared.controlDirectory.visualSession());
     return readerSmartGestureAction(gesture, route.smartGestureSettings(), {
-      foreground: playback.isControlInputEnabled() && !this.screenLockObserved,
-      controlsOpen: playback.controlVisible() || this.ctx.renderState.overlay.sessionLaunch !== undefined,
+      foreground: renderState.controlInputEnabled(route) && !this.ctx.renderState.published.screenLocked,
+      controlsOpen: readerControlHostVisible(renderState.chrome.controlSession) || this.ctx.renderState.overlay.sessionLaunch !== undefined,
       directoryOpen: controls.level === 'secondary' && controls.module === 'directory',
       sourceSwitchOpen: route.sourceSwitchPresentationVisible() || route.windowChromeOverlayActive(),
       settingsOpen: controls.level === 'secondary' && (controls.module === 'settings' || controls.module === 'appearance'),
-      dialogOpen: this.ctx.renderState.chrome.controlTemporaryLayerPresented.length > 0 || playback.recoveryRequestCurrent() ||
-        ReaderNativeAlertWindow.isPresented(),
+      dialogOpen: this.ctx.renderState.chrome.controlTemporaryLayerPresented.length > 0 || renderState.overlay.readerRecoveryRequested ||
+        renderState.overlay.readerRecoveryView.visible || ReaderNativeAlertWindow.isPresented(),
       selectionActive: this.ctx.renderState.pageTurn.textSelectionActive,
       zoomed: false,
-      chapterLoading: !this.ctx.renderState.published.ready || chrome.shouldShowChapterLoading() ||
-        this.ctx.controllers.pageTurn.inputPhase() !== 'idle',
+      chapterLoading: !this.ctx.renderState.published.ready || renderState.showChapterLoading(route.chapterSelectionToken()) || renderState.pageTurnInputBusy(),
       sourceSwitching: route.sourceSwitchRollbackInFlight() || route.sourceSwitchFailureMessage().length > 0,
-      continuous: chrome.continuousActive(),
+      continuous: renderState.continuousActive(),
     });
   }
 
   onVolumeKeyPageTurn(direction: ReaderPageTurnDirection): void {
-    if (!this.playbackController().isReaderPageInteractionEnabled() || this.screenLockObserved) return;
+    if (!this.ctx.renderState.pageInteractionEnabled(this.ctx.route) || this.ctx.renderState.published.screenLocked) return;
     this.rearmScreenAwake();
-    this.ctx.controllers.pageTurn.request(direction);
+    this.effects.requestPageTurn(direction);
   }
 
   // ---- Chinese Conversion & Replace Mutation Reload ----
@@ -1082,10 +949,7 @@ export class ReaderViewportAndPrefsController {
       this.ctx.renderState.chrome.chineseConversionOperationId = settled.blocked ? settled.operationId ?? '' : '';
       this.ctx.renderState.chrome.chineseConversionMode = updated;
       this.conversionLoaded = true;
-      const playback = this.playbackController();
-      playback.stopTts();
-      playback.autoPageCoordinator.pause('touch');
-      this.ctx.controllers.chapterSession.reloadCurrentChapter('conversion');
+      this.effects.onConversionChanged();
     }).catch((error: Error): void => {
       if (!isCurrent()) return;
       const fact = gateway.snapshot();
@@ -1106,14 +970,14 @@ export class ReaderViewportAndPrefsController {
   }
 
   async persistBeforeContentMutation(): Promise<() => boolean> {
-    await this.ctx.controllers.pagination.awaitOrdinaryFirstPagePersistence();
+    await this.effects.awaitOrdinaryFirstPagePersistence();
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const sourceId = this.ctx.route.sourceId();
     const bookId = this.ctx.route.bookId();
     return (): boolean =>
       this.ctx.renderState.published.mounted &&
       lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
-      this.ctx.controllers.chapterSession.isCurrentIdentity(sourceId, bookId);
+      this.ctx.route.sourceId() === sourceId && this.ctx.route.bookId() === bookId && this.ctx.route.isReaderIdentityCurrent();
   }
 
   reloadCurrentPageAfterReplacePersist(lifecycle: number, bookId: string): void {
@@ -1123,26 +987,10 @@ export class ReaderViewportAndPrefsController {
       return;
     }
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
-      this.ctx.controllers.pageTurn.deferReplaceReload();
+      this.effects.deferReplaceReload();
       return;
     }
-    this.ctx.controllers.chapterSession.reloadCurrentChapter('replace');
-  }
-
-  applyPendingReplaceReload(): void {
-    this.ctx.controllers.chapterSession.reloadCurrentChapter('deferred-replace');
-  }
-
-  reloadCurrentChapterAfterContentProjectionChange(lifecycle: number, chapterIndex: number): void {
-    if (!this.ctx.renderState.published.mounted ||
-      lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
-      return;
-    }
-    if (this.ctx.renderState.pageTurn.pageTurnSettlementActive) {
-      this.ctx.controllers.pageTurn.deferContentProjection(chapterIndex);
-      return;
-    }
-    this.ctx.controllers.chapterSession.reloadCurrentChapter('projection');
+    this.effects.reloadCurrentChapter('replace');
   }
 
   dispose(): void {

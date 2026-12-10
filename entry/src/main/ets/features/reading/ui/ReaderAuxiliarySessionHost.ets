@@ -50,7 +50,7 @@ import {
 } from './ReaderSessionLaunchPresentation';
 import type { ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
-import type { ReadingSessionContext } from './ReadingSessionContext';
+import type { ReadingSessionResources } from './ReadingSessionContext';
 
 const LAUNCH_STANDARD = curves.cubicBezierCurve(0.2, 0, 0, 1);
 const LAUNCH_EASE_OUT = curves.cubicBezierCurve(0, 0, 0.58, 1);
@@ -67,15 +67,29 @@ export interface ReaderControlOpenLaunchPrep {
   readonly capsuleOrigin?: ReaderControlLocation;
 }
 
+export interface ReaderPlaybackLaunchMotion {
+  readonly clearStaticCapsuleOrigin: (type: ReaderSessionCapsuleType) => void;
+  readonly prepareControlOpen: (page?: ReaderControlPage) => ReaderControlOpenLaunchPrep;
+  readonly rememberCapsuleOriginOnHide: (location: ReaderControlLocation) => void;
+  readonly cancel: (reason: ReaderSessionLaunchCancelReason) => void;
+  readonly beginSessionCapsuleMorph: (type: ReaderSessionCapsuleType) => boolean;
+  readonly acknowledgeAutoPageLaunch: (status: 'playing' | 'paused') => boolean;
+  readonly rememberStaticSessionCapsuleOrigin: (type: ReaderSessionCapsuleType, location: ReaderControlLocation) => void;
+  readonly onSessionStopped: (type: ReaderSessionCapsuleType) => void;
+  readonly syncTtsLaunchState: (status: string) => void;
+  readonly waitForLaunchMotion: () => Promise<void>;
+}
+
 /** Coordinates session launch animations, capsule measurements, and launch motion blocking. */
 export class ReaderAuxiliarySessionHost {
-  private readonly ctx: ReadingSessionContext;
+  private readonly ctx: ReadingSessionResources;
+  private readonly restoreControlPage: (page: ReaderControlPage) => void;
+  private readonly hideControl: () => void;
   private readonly capsuleMeasurements: ReadingAuxiliaryCapsuleMeasurements = new ReadingAuxiliaryCapsuleMeasurements();
   private launchController: ReaderSessionLaunchController | undefined = undefined;
   private capsuleMorphSource: ReaderSessionMorphSourceMeasurement | undefined = undefined;
   private staticAutoPageOrigin: ReaderControlLocation | undefined = undefined;
   private staticTtsOrigin: ReaderControlLocation | undefined = undefined;
-  private capsuleOriginOnDismiss: ReaderControlLocation | undefined = undefined;
   private flightControlSession: ReaderControlSessionState | undefined = undefined;
   private flightOriginLocation: ReaderControlLocation | undefined = undefined;
   private topExit: number = 0;
@@ -89,22 +103,16 @@ export class ReaderAuxiliarySessionHost {
   private exitAnimator: AnimatorResult | undefined = undefined;
   private motionWaiters: (() => void)[] = [];
 
-  constructor(ctx: ReadingSessionContext) {
+  constructor(ctx: ReadingSessionResources, restoreControlPage: (page: ReaderControlPage) => void, hideControl: () => void) {
     this.ctx = ctx;
+    this.restoreControlPage = restoreControlPage;
+    this.hideControl = hideControl;
   }
 
   prepareOnMount(): void {
     this.launchGeneration = 0;
     this.topExit = 0;
     this.dockExit = 0;
-  }
-
-  freezePageTurnCapsule(): void {
-    this.ctx.renderState.pageTurn.pageTurnSessionCapsuleFrozen = true;
-  }
-
-  thawPageTurnCapsule(): void {
-    this.ctx.renderState.pageTurn.pageTurnSessionCapsuleFrozen = false;
   }
 
   admitControlSource(source: ReaderControlLaunchSource): void {
@@ -121,15 +129,7 @@ export class ReaderAuxiliarySessionHost {
   }
 
   shouldShowSessionCapsule(): boolean {
-    if (this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
-      this.ctx.renderState.pageTurn.pageTurnSessionCapsuleFrozen) {
-      return false;
-    }
-    const autoStatus = this.ctx.renderState.session.autoPageStatus;
-    const autoVisible = autoStatus === 'running' || autoStatus === 'paused';
-    const ttsStatus = this.ctx.renderState.session.ttsState.status;
-    return autoVisible || ttsStatus === 'playing' || ttsStatus === 'paused' ||
-      ttsStatus === 'preparing' || ttsStatus === 'resuming';
+    return !this.ctx.renderState.pageTurn.pageTurnSettlementActive && this.ctx.renderState.session.playbackCapsuleActive();
   }
 
   sessionCapsuleType(): ReaderSessionCapsuleType {
@@ -167,33 +167,19 @@ export class ReaderAuxiliarySessionHost {
     return this.ctx.renderState.session.autoPageRemainingSeconds;
   }
 
-  sessionCapsuleSnapshot(): ReaderSessionCapsuleSnapshot | undefined {
-    return this.liveSessionCapsuleSnapshot(false);
-  }
-
-  liveSessionCapsuleSnapshot(ignoreClosingControl: boolean = false): ReaderSessionCapsuleSnapshot | undefined {
+  private capsuleSnapshotDuringControlClose(): ReaderSessionCapsuleSnapshot | undefined {
     if (!this.shouldShowSessionCapsule()) return undefined;
-    if (!ignoreClosingControl && readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) return undefined;
     return deriveReaderSessionCapsule({
       mounted: this.ctx.renderState.published.mounted,
       exitRequested: this.ctx.renderState.published.exiting,
       pageReady: this.ctx.renderState.published.ready,
       controlObscured: this.ctx.route.controlObscured(),
       interactionBlocked: this.ctx.route.interactionBlocked(),
-      controlVisible: ignoreClosingControl ? false : readerControlHostVisible(this.ctx.renderState.chrome.controlSession),
+      controlVisible: false,
       autoPageStatus: this.ctx.renderState.session.autoPageStatus,
       autoPageRemainingSeconds: this.sessionCapsuleCountdown(),
       ttsStatus: this.ctx.renderState.session.ttsState.status,
     });
-  }
-
-  toggleSessionCapsule(): void {
-    const type = this.sessionCapsuleType();
-    if (type === 'tts') {
-      this.ctx.controllers.playbackAndControl.toggleTts();
-    } else {
-      this.ctx.controllers.playbackAndControl.toggleAutoPage();
-    }
   }
 
   activeSessionCapsuleWidth(): number {
@@ -243,8 +229,7 @@ export class ReaderAuxiliarySessionHost {
       width,
       height,
       (id: string, kind: 'autoPage' | 'tts'): boolean => kind === type && id === this.sessionCapsuleMeasurementIdentity(type),
-      (): boolean => this.ctx.renderState.pageTurn.pageTurnSettlementActive ||
-        this.ctx.renderState.pageTurn.pageTurnSessionCapsuleFrozen,
+      (): boolean => this.ctx.renderState.pageTurn.pageTurnSettlementActive,
       (): ReadingCapsuleMeasurement | undefined => this.ctx.renderState.chrome.sessionCapsuleMeasurement,
     );
     if (accepted !== undefined) {
@@ -262,10 +247,6 @@ export class ReaderAuxiliarySessionHost {
     if (accepted !== undefined) {
       this.ctx.renderState.chrome.sessionCapsuleMeasurement = accepted;
     }
-  }
-
-  retirePendingCapsuleMeasurement(): void {
-    this.capsuleMeasurements.retirePending();
   }
 
   admitSessionMorphSourceMeasurement(measurement: ReaderSessionMorphSourceMeasurement): void {
@@ -355,14 +336,8 @@ export class ReaderAuxiliarySessionHost {
     return true;
   }
 
-  sessionLaunchRenderWorkBlocked(): boolean {
-    const launch = this.ctx.renderState.overlay.sessionLaunch;
-    return launch !== undefined && launch.ownership === 'stage' && !launch.sample.finished;
-  }
-
   waitForLaunchMotion(): Promise<void> {
-    const launch = this.ctx.renderState.overlay.sessionLaunch;
-    if (launch === undefined || launch.ownership !== 'stage' || launch.sample.finished) return Promise.resolve();
+    if (!this.ctx.renderState.overlay.launchRenderWorkBlocked()) return Promise.resolve();
     return new Promise<void>((resolve): void => {
       this.motionWaiters.push(resolve);
     });
@@ -427,10 +402,7 @@ export class ReaderAuxiliarySessionHost {
     }
     this.ctx.renderState.chrome.controlOpenRevision += 1;
     this.ctx.shared.controlDirectory.request(restored);
-    this.ctx.controllers.playbackAndControl.prepareControlPage(
-      origin.module === 'tts' ? 'moduleTts' : 'quickAutoPage',
-    );
-    this.ctx.controllers.viewportAndPrefs.syncControlWindowChrome(false);
+    this.restoreControlPage(origin.module === 'tts' ? 'moduleTts' : 'quickAutoPage');
   }
 
   acknowledgeAutoPageLaunch(status: 'playing' | 'paused'): boolean {
@@ -542,7 +514,7 @@ export class ReaderAuxiliarySessionHost {
   rememberBackgroundCapsuleOrigin(): void {
     const launch = this.ctx.renderState.overlay.sessionLaunch;
     if (launch?.ownership === 'stage' && this.flightOriginLocation !== undefined &&
-      this.liveSessionCapsuleSnapshot(true)?.type === launch.geometry.type) {
+      this.capsuleSnapshotDuringControlClose()?.type === launch.geometry.type) {
       this.rememberStaticSessionCapsuleOrigin(launch.geometry.type, this.flightOriginLocation);
     }
   }
@@ -563,16 +535,6 @@ export class ReaderAuxiliarySessionHost {
     return origin;
   }
 
-  rememberCapsuleOnControlDismiss(location: ReaderControlLocation | undefined): void {
-    this.capsuleOriginOnDismiss = location;
-  }
-
-  consumeCapsuleOnControlDismiss(): ReaderControlLocation | undefined {
-    const loc = this.capsuleOriginOnDismiss;
-    this.capsuleOriginOnDismiss = undefined;
-    return loc;
-  }
-
   prepareControlOpen(page?: ReaderControlPage): ReaderControlOpenLaunchPrep {
     if (this.ctx.renderState.overlay.sessionLaunch !== undefined) {
       if (page === undefined) {
@@ -587,9 +549,9 @@ export class ReaderAuxiliarySessionHost {
     };
   }
 
-  rememberCapsuleOriginOnHide(capsuleVisible: boolean, loc: ReaderControlLocation): void {
+  rememberCapsuleOriginOnHide(loc: ReaderControlLocation): void {
     const capsuleType = this.sessionCapsuleType();
-    if (capsuleVisible && loc.level === 'secondary' && loc.module === capsuleType) {
+    if (this.ctx.renderState.session.playbackCapsuleActive() && loc.level === 'secondary' && loc.module === capsuleType) {
       this.rememberStaticSessionCapsuleOrigin(capsuleType, loc);
     }
   }
@@ -608,21 +570,22 @@ export class ReaderAuxiliarySessionHost {
       const launch = this.ctx.renderState.overlay.sessionLaunch;
       if (this.launchGeneration !== generation || this.launchController === undefined ||
         launch?.ownership !== 'stage' || launch.sourceTransfer === 'presenting') return;
-      this.fallbackSourceTransfer(generation);
+      this.fallbackSourceTransfer();
     }, READER_SESSION_SOURCE_TRANSFER_DEADLINE_MS);
   }
 
-  private fallbackSourceTransfer(generation: number): void {
+  private fallbackSourceTransfer(): void {
     if (this.launchController === undefined) return;
     if (this.flightOriginLocation !== undefined) {
       this.rememberStaticSessionCapsuleOrigin(this.flightOriginLocation.module === 'tts' ? 'tts' : 'autoPage', this.flightOriginLocation);
     }
-    if (readerControlHostVisible(this.ctx.renderState.chrome.controlSession)) {
-      this.ctx.controllers.playbackAndControl.hideControl();
+    const controls = this.ctx.renderState.chrome.controlSession;
+    if (readerControlHostVisible(controls)) {
+      this.rememberCapsuleOriginOnHide(readerControlContentLocation(controls));
+      this.hideControl();
     }
     this.resolveMotionWaiters();
     this.finish();
-    void generation;
   }
 
   private scheduleFrame(generation: number): void {
@@ -639,7 +602,7 @@ export class ReaderAuxiliarySessionHost {
       if (current.sourceTransfer !== 'presenting') {
         const result = this.launchController.confirmSourceTransfer(generation, nowMs, true, false);
         if (result === 'fallback') {
-          this.fallbackSourceTransfer(generation);
+          this.fallbackSourceTransfer();
           return;
         }
         const transferred = this.launchController.snapshot();
