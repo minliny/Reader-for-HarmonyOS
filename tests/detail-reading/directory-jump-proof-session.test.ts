@@ -165,7 +165,7 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
 test('H-4169-2: ReaderChapterSessionController.commitCurrentProgress guards admitted predicate with captured lifecycleGeneration and chapterSelectionToken', () => {
   let selectionToken = 10;
   let capturedAdmitted: (() => boolean) | undefined;
-  const sessionCtx = {
+  const sessionResources = {
     route: {
       sourceId: () => 'src-1',
       bookId: () => 'book-1',
@@ -195,10 +195,9 @@ test('H-4169-2: ReaderChapterSessionController.commitCurrentProgress guards admi
       },
       progressProducers: { commitVisible: async () => undefined },
     },
-    controllers: {},
   };
   const unexpectedEntryWork = (): never => { assert.fail('progress dispatch must not configure entry or cancel launch'); };
-  const controller = new ReaderChapterSessionController(sessionCtx as never, {
+  const controller = new ReaderChapterSessionController(sessionResources as never, {
     admitCached: unexpectedEntryWork,
     fontReady: unexpectedEntryWork,
     loadAppearance: unexpectedEntryWork,
@@ -208,13 +207,28 @@ test('H-4169-2: ReaderChapterSessionController.commitCurrentProgress guards admi
   }, unexpectedEntryWork, {
     measureEntry: unexpectedEntryWork,
     admitExpandedWindow: unexpectedEntryWork,
-    invalidateMeasurement: unexpectedEntryWork,
+    invalidateChapterTurn: unexpectedEntryWork,
+    discardCatalogPreparations: unexpectedEntryWork,
+    drainTurnPreparation: unexpectedEntryWork,
+    resumePaging: unexpectedEntryWork,
+    onCatalogUpdated: unexpectedEntryWork,
+    onChapterWindowExpanded: unexpectedEntryWork,
+    finishChapterTurn: unexpectedEntryWork,
+    onBookmarkDirectoryChanged: unexpectedEntryWork,
+    deferRequestedChapter: unexpectedEntryWork,
+    deferChapterSelection: unexpectedEntryWork,
+    cancelTurnPreparationRetry: unexpectedEntryWork,
+    deferExit: unexpectedEntryWork,
+    releaseTurnRecoveryInput: unexpectedEntryWork,
+    cancelTracking: unexpectedEntryWork,
+    retireBookmarkGesture: unexpectedEntryWork,
+    rollbackUncommittedTurn: unexpectedEntryWork,
+    retirePointer: unexpectedEntryWork,
     rebuildContinuous: unexpectedEntryWork,
     beginChapterPresentation: unexpectedEntryWork,
     chapterBodyReady: unexpectedEntryWork,
     finishChapterPresentation: unexpectedEntryWork,
     observePrefetch: unexpectedEntryWork,
-    resumeAutomatic: unexpectedEntryWork,
     captureExitSpeech: unexpectedEntryWork,
   });
   (controller as unknown as { mountedState: boolean }).mountedState = true;

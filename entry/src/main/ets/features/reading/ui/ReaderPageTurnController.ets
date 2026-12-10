@@ -5,7 +5,7 @@ import vibrator from '@ohos.vibrator';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import type { LocalReadingBookmark, LocalReadingProgress } from '../../../common/reading/LocalReadingFlowTypes';
+import type { LocalReadingBookmark, LocalReadingProgress, LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import {
   readerPageTransitionUsesPreparedPages,
   type ReaderPageTurnStyle,
@@ -21,7 +21,7 @@ import {
 } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerTransitionFrameSamplingEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import type { ReaderAppearanceSnapshot, ReaderAppearanceTheme } from '../application/ReaderAppearanceState';
-import { lastVisibleReadingScalar, persistReaderMeasuredProgress } from '../application/ReadingEntryLifecycle';
+import { lastVisibleReadingScalar, persistReaderMeasuredProgress, type ReaderMeasuredProgressGateway } from '../application/ReadingEntryLifecycle';
 import {
   CoreReadingAnchor,
   createCoreReadingLayout,
@@ -50,6 +50,7 @@ import {
   ReaderBookmarkRibbonFrame,
   ReaderPageBookmarkSnapshot,
   readerBookmarkHintAlpha,
+  readerBookmarkInViewport,
   readerBookmarkPageStatus,
   readerBookmarkRibbonPull,
   readerBookmarkRibbonRest,
@@ -108,7 +109,7 @@ import {
 } from './ReaderPhysicalPaginationOwner';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderBookmarkHintTone } from './ReadingRenderState';
-import type { ReaderBookmarkGestureFinish, ReadingSessionContext } from './ReadingSessionContext';
+import type { ReadingSessionResources } from './ReadingSessionContext';
 
 const BOOKMARK_UNAVAILABLE_TIMEOUT_MS = 1800;
 
@@ -136,7 +137,22 @@ interface ReaderSettlementTimer {
 
 export type ReaderDeferredTurnWork = ReaderPageTurnDeferredWork<ReaderDeferredChapterSelection, ReaderAppearanceSnapshot, boolean>;
 
+export interface ReaderPageTurnSession extends ReaderMeasuredProgressGateway {
+  canPersistPresentedProgress(): boolean;
+  runProgressCommitSerial(operation: () => Promise<void>): Promise<void>;
+  loadProgress(bookId: string, isCurrent: () => boolean): Promise<LocalReadingProgressState>;
+}
+
 export interface ReaderPageTurnEffects {
+  readonly session: () => ReaderPageTurnSession;
+  readonly handoffPendingProgress: () => void;
+  readonly onProgressConfirmed: (stored: LocalReadingProgress) => void;
+  readonly onChapterCommitted: (chapter: number, title: string) => void;
+  readonly requestCatalog: () => void;
+  readonly openNextChapter: (chapter: number) => void;
+  readonly requestExit: () => void;
+  readonly applyRequestedChapter: () => void;
+  readonly applyDeferredChapterSelection: (selection: ReaderDeferredChapterSelection) => void;
   readonly renderPage: (prepared?: PreparedReaderPageTurn) => ReaderPageTurnRenderPage;
   readonly scheduleSpeechFollow: () => void;
   readonly invalidateSpeechFollow: () => void;
@@ -158,7 +174,7 @@ export interface ReaderPageTurnEffects {
 
 /** Owns page-turn runtime, native book-turn coordination, preparation queue, gesture input, settlement and bookmark pull. */
 export class ReaderPageTurnController {
-  private readonly ctx: ReadingSessionContext;
+  private readonly ctx: ReadingSessionResources;
   private readonly settlementTimer: ReaderSettlementTimer = {
     set: (delayMs: number, callback: () => void): number => setTimeout(callback, delayMs),
     clear: (timer: number): void => clearTimeout(timer),
@@ -215,7 +231,7 @@ export class ReaderPageTurnController {
   private readonly applyDeferredViewport: (work: ReaderDeferredTurnWork) => void;
   private readonly applyDeferredReplace: () => void;
 
-  constructor(ctx: ReadingSessionContext, flushCapsuleMeasurement: () => void,
+  constructor(ctx: ReadingSessionResources, flushCapsuleMeasurement: () => void,
     applyDeferredViewport: (work: ReaderDeferredTurnWork) => void, applyDeferredReplace: () => void,
     effects: ReaderPageTurnEffects) {
     this.ctx = ctx;
@@ -228,7 +244,7 @@ export class ReaderPageTurnController {
       current: (prepared: PreparedReaderPageTurn, lifecycle: number, generation: number): boolean =>
         this.settlementCurrent(prepared, lifecycle, generation),
       canPresent: (_prepared: PreparedReaderPageTurn): boolean =>
-        this.ctx.controllers.chapterSession.progressGateway().canPersistPresentedProgress(),
+        this.effects.session().canPersistPresentedProgress(),
       persistPresented: (prepared: PreparedReaderPageTurn, lifecycle: number): Promise<void> =>
         this.persistPresentedPrepared(prepared, lifecycle),
       write: (prepared: PreparedReaderPageTurn, current: () => boolean): Promise<LocalReadingProgress> =>
@@ -237,10 +253,10 @@ export class ReaderPageTurnController {
         this.ctx.shared.exitProgress.acquireWrite((): boolean => this.ctx.renderState.published.mounted),
       gateway: (): ReaderPageTurnProgressGateway => ({
         runProgressCommitSerial: (operation: () => Promise<void>): Promise<void> =>
-          this.ctx.controllers.chapterSession.progressGateway().runProgressCommitSerial(operation),
+          this.effects.session().runProgressCommitSerial(operation),
         loadProgress: (bookId: string, isCurrent: () => boolean) =>
-          this.ctx.controllers.chapterSession.progressGateway().loadProgress(bookId, isCurrent),
-        handoffPendingProgress: (): void => this.ctx.controllers.chapterSession.handoffPendingProgress(),
+          this.effects.session().loadProgress(bookId, isCurrent),
+        handoffPendingProgress: (): void => this.effects.handoffPendingProgress(),
       }),
       bookId: (): string => this.ctx.route.bookId(),
       position: (prepared: PreparedReaderPageTurn): CoreReadingAnchor => this.preparedAnchor(prepared),
@@ -301,7 +317,7 @@ export class ReaderPageTurnController {
         onPresentationReady: (): void => {
           this.ctx.renderState.pageTurn.chapterPresentationRevision += 1;
         },
-        handoffPendingProgress: (): void => this.ctx.controllers.chapterSession.handoffPendingProgress(),
+        handoffPendingProgress: (): void => this.effects.handoffPendingProgress(),
         releaseRecoveryInput: (): void => this.releaseRecoveryInput(),
         drainInput: (): void => this.drainInputAndResume(),
       },
@@ -310,7 +326,6 @@ export class ReaderPageTurnController {
       (run: () => void, delayMs: number): number => setTimeout(run, delayMs),
       (timer: number): void => clearTimeout(timer),
     );
-    this.mount();
   }
 
   mount(): void {
@@ -322,7 +337,7 @@ export class ReaderPageTurnController {
       lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
       generation === this.coordinator.generation &&
       this.settlement.prepared === prepared &&
-      this.ctx.controllers.chapterSession.isCurrentIdentity(prepared.key.sourceId, prepared.key.bookId);
+      this.ctx.route.matchesReaderIdentity(prepared.key.sourceId, prepared.key.bookId);
   }
 
   private preparedAnchor(prepared: PreparedReaderPageTurn): CoreReadingAnchor {
@@ -353,27 +368,11 @@ export class ReaderPageTurnController {
   }
 
   private writePrepared(prepared: PreparedReaderPageTurn, current: () => boolean): Promise<LocalReadingProgress> {
-    const gateway = this.ctx.controllers.chapterSession.progressGateway();
+    const gateway = this.effects.session();
     const selection = this.ctx.route.chapterSelectionToken();
     const anchor = this.preparedAnchor(prepared);
     return persistReaderMeasuredProgress(
-      () => ({
-        hasPendingSourceSwitch: (): boolean => gateway.hasPendingSourceSwitch(),
-        persistPresentedProgress: (
-          bookId: string,
-          title: string | undefined,
-          anchor: CoreReadingAnchor,
-          layout: CoreReadingLayout,
-          isAdmitted: () => boolean,
-        ) => gateway.persistPresentedProgress(bookId, title, anchor, layout, isAdmitted),
-        persistCanonicalProgress: (
-          bookId: string,
-          title: string | undefined,
-          anchor: CoreReadingAnchor,
-          layout: CoreReadingLayout,
-          isAdmitted: () => boolean,
-        ) => gateway.persistCanonicalProgress(bookId, title, anchor, layout, isAdmitted),
-      }),
+      () => gateway,
       prepared.key.bookId,
       prepared.context.chapter.chapterTitle,
       anchor,
@@ -393,13 +392,13 @@ export class ReaderPageTurnController {
   }
 
   private async persistPresentedPrepared(prepared: PreparedReaderPageTurn, lifecycle: number): Promise<void> {
-    const gateway = this.ctx.controllers.chapterSession.progressGateway();
+    const gateway = this.effects.session();
     const anchor = this.preparedAnchor(prepared);
     const selection = this.ctx.route.chapterSelectionToken();
     const isAdmitted = (): boolean =>
       this.ctx.renderState.published.mounted &&
       lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
-      this.ctx.controllers.chapterSession.isCurrentIdentity(prepared.key.sourceId, prepared.key.bookId);
+      this.ctx.route.matchesReaderIdentity(prepared.key.sourceId, prepared.key.bookId);
     const stored = await gateway.persistPresentedProgress(
       prepared.key.bookId,
       prepared.context.chapter.chapterTitle,
@@ -416,7 +415,7 @@ export class ReaderPageTurnController {
         stored.chapterIndex,
       );
     }
-    this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
+    this.effects.onProgressConfirmed(stored);
   }
 
   // ---- Native bridge & style queries ----
@@ -474,7 +473,7 @@ export class ReaderPageTurnController {
   beginControlOpen(): boolean {
     if (this.ctx.renderState.pageTurn.pageTurnSettlementActive &&
       this.settlement.commitStarted && !this.settlement.commitFinished) {
-      this.ctx.controllers.chapterSession.handoffPendingProgress();
+      this.effects.handoffPendingProgress();
       this.releaseRecoveryInput();
     }
     if (this.inputPhase() !== 'idle') return false;
@@ -581,7 +580,13 @@ export class ReaderPageTurnController {
     this.bridge.onNativeEvent(event);
   }
 
-  recoverIfIdle(): void {
+  finishChapterTurn(continuous: boolean): void {
+    if (!continuous && this.usesNoAnimationPageTurnRuntime()) {
+      this.completeDirectTurn();
+    } else {
+      if (!continuous) this.completeRapid();
+      this.ctx.shared.autoPage.pageCommitted();
+    }
     this.bridge.recoverIfIdle();
   }
 
@@ -637,7 +642,7 @@ export class ReaderPageTurnController {
   afterDestination(prepared: PreparedReaderPageTurn, selection: number, lifecycle: number): void {
     if (!this.ctx.renderState.published.mounted) return;
     if (selection !== this.ctx.route.chapterSelectionToken()) return;
-    this.ctx.controllers.chapterSession.afterPageCommitted(prepared.key.chapterIndex, prepared.context.chapter.chapterTitle);
+    this.effects.onChapterCommitted(prepared.key.chapterIndex, prepared.context.chapter.chapterTitle);
     this.effects.onPageTurnCommitted();
     this.ctx.shared.directoryOps.notifyReadingReady(
       prepared.key.chapterIndex,
@@ -749,18 +754,17 @@ export class ReaderPageTurnController {
     this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity = 0;
   }
 
+  /** Final release after input invalidation, stage detach and texture drain. */
   dispose(): void {
-    this.invalidate(false);
     this.bridge.staticFallbackPending = false;
     this.bridge.surfaceRecoveryPending = false;
     this.clearOrigin();
     this.clearNativeSlideTimer();
     this.clearBookmarkTimers();
+    this.clearBookmarkUnavailable();
     this.stopBookmarkRollbackAnimator();
     this.settlement.cancelDeadline();
     this.preparationQueue.cancelRetry();
-    this.bridge.invalidateTextures(false);
-    this.bridge.releaseContent();
     this.bridge.session.release();
   }
 
@@ -1396,11 +1400,11 @@ export class ReaderPageTurnController {
   isUnknownCatalogEdge(chapterIndex: number, direction: ReaderPageTurnDirection): boolean {
     const delta = direction === 'next' ? 1 : -1;
     return this.ctx.shared.chapterWindow.adjacentChapterIndex(chapterIndex, delta) === undefined &&
-      this.ctx.controllers.chapterSession.catalogPending();
+      this.ctx.renderState.published.catalogPending;
   }
 
   requestCatalog(): void {
-    this.ctx.controllers.chapterSession.scheduleCatalog();
+    this.effects.requestCatalog();
   }
 
   knownBoundary(direction: ReaderPageTurnDirection): ReaderPageTurnOutcome | undefined {
@@ -1429,13 +1433,13 @@ export class ReaderPageTurnController {
     }
     const nextChapter = this.ctx.shared.chapterWindow.adjacentChapterIndex(chapter.chapterIndex, 1);
     if (nextChapter === undefined) {
-      if (this.ctx.controllers.chapterSession.catalogPending()) {
+      if (this.ctx.renderState.published.catalogPending) {
         this.requestCatalog();
         return { kind: 'preparing' };
       }
       return { kind: 'boundary', edge: 'end' };
     }
-    this.ctx.controllers.chapterSession.openChapterByIndex(nextChapter, 0, 'next');
+    this.effects.openNextChapter(nextChapter);
     return { kind: 'started' };
   }
 
@@ -1456,7 +1460,7 @@ export class ReaderPageTurnController {
     }
     const previousChapter = this.ctx.shared.chapterWindow.adjacentChapterIndex(chapter.chapterIndex, -1);
     if (previousChapter === undefined) {
-      if (this.ctx.controllers.chapterSession.catalogPending()) {
+      if (this.ctx.renderState.published.catalogPending) {
         this.requestCatalog();
         return { kind: 'preparing' };
       }
@@ -1645,7 +1649,7 @@ export class ReaderPageTurnController {
       this.bridge.armDeadline(generation);
     }
     if (stored !== undefined) {
-      this.ctx.controllers.chapterSession.recordCommittedProgress(stored);
+      this.effects.onProgressConfirmed(stored);
     }
     this.afterDestination(prepared, selection, lifecycle);
     if (!this.usesBookTurnSimulation()) {
@@ -1831,15 +1835,14 @@ export class ReaderPageTurnController {
     );
     if (work === undefined) return;
     if (work.exit) {
-      this.ctx.controllers.chapterSession.requestExit();
+      this.effects.requestExit();
       return;
     }
-    const chapterSession = this.ctx.controllers.chapterSession;
     const chapterAction = this.coordinator.deferredChapterAction(work);
     if (chapterAction === 'requested') {
-      chapterSession.onRequestedChapterChanged();
+      this.effects.applyRequestedChapter();
     } else if (chapterAction === 'selected' && work.selection !== undefined) {
-      chapterSession.applyDeferredChapterSelection(work.selection);
+      this.effects.applyDeferredChapterSelection(work.selection);
     } else if (chapterAction === 'replace') {
       this.applyDeferredReplace();
     } else if (chapterAction === 'projection') {
@@ -1874,10 +1877,6 @@ export class ReaderPageTurnController {
     if (this.bookmarkLatchTimer >= 0) {
       clearTimeout(this.bookmarkLatchTimer);
       this.bookmarkLatchTimer = -1;
-    }
-    if (this.bookmarkUnavailableTimer >= 0) {
-      clearTimeout(this.bookmarkUnavailableTimer);
-      this.bookmarkUnavailableTimer = -1;
     }
   }
 
@@ -2129,14 +2128,12 @@ export class ReaderPageTurnController {
   private bookmarkCurrentStatus(): ReaderBookmarkStatus {
     const page = this.ctx.renderState.published.currentPage;
     if (page === undefined) return 'unknown';
-    const marks = this.ctx.controllers.chapterSession.chapterBookmarks();
-    const status = readerBookmarkPageStatus(
-      marks,
+    return readerBookmarkPageStatus(
+      this.ctx.renderState.published.chapterBookmarks,
       page.startScalar,
       page.endScalar,
       (mark: LocalReadingBookmark): boolean => this.matchesBookmarkChapter(mark),
     );
-    return status;
   }
 
   private bookmarkFeedbackAnchor(): string {
@@ -2193,9 +2190,8 @@ export class ReaderPageTurnController {
     startScalar: number,
     endScalar: number,
   ): ReaderPageBookmarkSnapshot {
-    const marks = this.ctx.controllers.chapterSession.chapterBookmarksFor(chapterIndex, sourceId, bookId);
     const status = readerBookmarkPageStatus(
-      marks,
+      this.ctx.renderState.published.chapterBookmarks,
       startScalar,
       endScalar,
       (mark: LocalReadingBookmark): boolean =>
@@ -2242,12 +2238,10 @@ export class ReaderPageTurnController {
       return;
     }
     const anchor = this.bookmarkFeedbackAnchor();
-    const existing = this.ctx.controllers.chapterSession.chapterBookmarksInRange(
-      chapter.chapterIndex,
-      page.startScalar,
-      page.endScalar,
-    );
-    const bookmarkTimes = existing.map((mark: LocalReadingBookmark): number => mark.time);
+    const bookmarkTimes = this.ctx.renderState.published.chapterBookmarks
+      .filter((mark: LocalReadingBookmark): boolean => mark.chapterIndex === chapter.chapterIndex &&
+        readerBookmarkInViewport(mark.chapterOffset, page.startScalar, page.endScalar))
+      .map((mark: LocalReadingBookmark): number => mark.time);
     this.bookmarkPendingAnchor = anchor;
     this.ctx.renderState.pageTurn.bookmarkPendingTarget = bookmarkTimes.length > 0 ? 'empty' : 'bookmarked';
     const request: ReaderPageBookmarkToggleRequest = {

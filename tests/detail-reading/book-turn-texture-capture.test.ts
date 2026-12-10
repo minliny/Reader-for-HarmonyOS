@@ -192,6 +192,38 @@ test('an in-flight upload holds pixels and detached content until its promise se
   assert.equal(view.identities[CURRENT], '');
 });
 
+test('retirement drains between captures even when the outgoing UI never delivers its frames', async () => {
+  const view = fixture();
+  const refresh = view.owner.refresh();
+  await nextTask();
+  assert.deepEqual(view.events, ['read 1', 'upload 1 1']);
+  view.owner.schedule();
+  assert.equal(view.frames.length, 2);
+
+  view.mount(false);
+  view.owner.invalidate(true);
+  view.owner.disposeAfterRefresh(() => { view.events.push('dispose'); });
+  const retired = view.owner.refresh().then(() => { view.events.push('retired'); });
+  await nextTask();
+  assert.deepEqual(view.events, ['read 1', 'upload 1 1', 'dispose', 'retired']);
+  await refresh;
+  await retired;
+
+  view.mount(true);
+  view.owner.schedule();
+  assert.equal(view.frames.length, 3);
+  view.frame();
+  view.frame();
+  await nextTask();
+  assert.deepEqual(view.events, ['read 1', 'upload 1 1', 'dispose', 'retired']);
+  view.frame();
+  await nextTask();
+  assert.deepEqual(view.events.slice(-2), ['read 2', 'upload 2 2']);
+  view.frame();
+  await nextTask();
+  assert.deepEqual(view.events.slice(-2), ['read 0', 'upload 0 0']);
+});
+
 test('checked decode retries only the configured transient error and stops when the ticket is stale', async () => {
   const delayed: number[] = [];
   const pending = new Error('decode pending');
