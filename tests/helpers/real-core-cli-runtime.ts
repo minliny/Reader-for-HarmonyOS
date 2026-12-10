@@ -1,10 +1,9 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
-import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import {
   ReaderCoreRequestError,
@@ -12,8 +11,6 @@ import {
   type ReaderCoreErrorEvent,
   type ReaderCoreResultEvent,
 } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
-
-const execFileAsync = promisify(execFile);
 
 const CLI_EXECUTABLE = process.platform === 'win32' ? 'reader-cli.exe' : 'reader-cli';
 export const DEFAULT_READER_CLI_PATH = fileURLToPath(
@@ -107,22 +104,6 @@ export interface RealCoreCliRuntimeOptions {
   onResult?: (method: string, params: JsonObject, event: ReaderCoreResultEvent) => void | Promise<void>;
 }
 
-function parseOutputEvents(stdout: string): Array<Record<string, unknown>> {
-  return stdout
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
-    .map((line) => JSON.parse(line) as Record<string, unknown>);
-}
-
-function extractEvents(events: Array<Record<string, unknown>>, ErrorCtor: new (event: ReaderCoreErrorEvent) => Error): ReaderCoreResultEvent | undefined {
-  const errEvent = events.find((item) => item['type'] === 'error') as ReaderCoreErrorEvent | undefined;
-  if (errEvent !== undefined) {
-    throw new ErrorCtor(errEvent);
-  }
-  return events.find((item) => item['type'] === 'result') as ReaderCoreResultEvent | undefined;
-}
-
 function unrefHandle(handle: unknown): void {
   if (handle && typeof (handle as { unref?: () => void }).unref === 'function') {
     (handle as { unref: () => void }).unref();
@@ -135,15 +116,8 @@ function refHandle(handle: unknown): void {
   }
 }
 
-function isUnsupportedSessionFlag(output: string): boolean {
-  return /--session-ndjson/i.test(output) && /unknown|unrecognized|unexpected|invalid/i.test(output);
-}
-
-class UnsupportedSessionModeError extends Error {
-  constructor(message: string) {
-    super(message);
-  }
-}
+const UNSUPPORTED_SESSION_OPTION =
+  /^(?:error: )?(?:unknown|unrecognized|unexpected|invalid) (?:CLI )?(?:option|argument|flag)(?::\s*|\s+)['"]?--session-ndjson['"]?[.!]?$/i;
 
 class PersistentCliSession {
   readonly child: ChildProcess;
@@ -223,18 +197,13 @@ class PersistentCliSession {
         this.exitSummary = `code=${code ?? 'null'} signal=${signal ?? 'null'} stderr=${stderrText}`;
         process.removeListener('exit', this.exitCleanup);
         if (this.pending) {
-          const rawCombined = this.combinedEarlyOutput();
-          if (!this.sessionConfirmed && isUnsupportedSessionFlag(rawCombined)) {
-            this.failPending(new UnsupportedSessionModeError(rawCombined));
+          const errEvent = this.earlyEvents.find((item) => item['type'] === 'error') as
+            | ReaderCoreErrorEvent
+            | undefined;
+          if (errEvent !== undefined) {
+            this.failPending(new this.ErrorCtor(errEvent));
           } else {
-            const errEvent = this.earlyEvents.find((item) => item['type'] === 'error') as
-              | ReaderCoreErrorEvent
-              | undefined;
-            if (errEvent !== undefined) {
-              this.failPending(new this.ErrorCtor(errEvent));
-            } else {
-              this.failPending(new Error(`reader-cli session exited unexpectedly (${this.exitSummary})`));
-            }
+            this.failPending(new Error(`reader-cli session exited unexpectedly (${this.exitSummary})`));
           }
         }
         this.rl.close();
@@ -245,8 +214,21 @@ class PersistentCliSession {
     this.setIdleUnref(true);
   }
 
-  private combinedEarlyOutput(): string {
-    return [this.stderrChunks.join('').trim(), ...this.earlyRawLines].filter(Boolean).join('\n');
+  startupVersionError(): Error | undefined {
+    if (this.sessionConfirmed) return undefined;
+    const startupError = this.earlyEvents.find(event => event['type'] === 'error' && event['requestId'] === 0) as
+      | ReaderCoreErrorEvent
+      | undefined;
+    const diagnostics = [
+      startupError?.error?.message,
+      ...this.earlyRawLines,
+      ...this.stderrChunks.join('').trim().split(/\r?\n/),
+    ];
+    const rejection = diagnostics.find(line => typeof line === 'string' && UNSUPPORTED_SESSION_OPTION.test(line));
+    if (rejection === undefined) return undefined;
+    return new Error(
+      `reader-cli version is incompatible. --session-ndjson is required (${this.exitSummary}).\n${rejection}`,
+    );
   }
 
   private setIdleUnref(idle: boolean): void {
@@ -270,10 +252,6 @@ class PersistentCliSession {
     if (!trimmed) return;
     if (!this.sessionConfirmed && this.earlyRawLines.length < 64) {
       this.earlyRawLines.push(trimmed);
-    }
-    if (!this.sessionConfirmed && isUnsupportedSessionFlag(trimmed)) {
-      this.failPending(new UnsupportedSessionModeError(trimmed));
-      return;
     }
     let parsed: Record<string, unknown>;
     try {
@@ -310,22 +288,9 @@ class PersistentCliSession {
   }
 
   request(method: string, requestId: number, params: JsonObject): Promise<ReaderCoreResultEvent> {
-    const run = async (): Promise<ReaderCoreResultEvent> => {
+    const run = (): Promise<ReaderCoreResultEvent> => {
       if (this.closed || this.exited || !this.child.stdin || this.child.stdin.destroyed) {
-        if (!this.sessionConfirmed) {
-          await this.exitPromise;
-          const combined = this.combinedEarlyOutput();
-          if (isUnsupportedSessionFlag(combined)) {
-            throw new UnsupportedSessionModeError(combined);
-          }
-        }
         throw new Error(`reader-cli session is closed (${method}): ${this.exitSummary}`);
-      }
-      if (!this.sessionConfirmed) {
-        const combined = this.combinedEarlyOutput();
-        if (isUnsupportedSessionFlag(combined)) {
-          throw new UnsupportedSessionModeError(combined);
-        }
       }
       this.setIdleUnref(false);
       const commandJson = JSON.stringify({
@@ -338,11 +303,7 @@ class PersistentCliSession {
         this.pending = { requestId, resolve: resolveReq, reject: rejectReq };
         this.child.stdin!.write(`${commandJson}\n`, 'utf8', (writeErr) => {
           if (writeErr) {
-            if (!this.sessionConfirmed && isUnsupportedSessionFlag(this.combinedEarlyOutput())) {
-              this.failPending(new UnsupportedSessionModeError(this.combinedEarlyOutput()));
-            } else {
-              this.failPending(new Error(`reader-cli stdin write failed (${method}): ${writeErr.message}`));
-            }
+            this.failPending(new Error(`reader-cli stdin write failed (${method}): ${writeErr.message}`));
           }
         });
       });
@@ -402,68 +363,23 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
   const configJson = JSON.stringify({ dataDirectory: options.dataDirectory });
   const capabilities = new Set<string>(options.capabilities ?? []);
   let session: PersistentCliSession | undefined = new PersistentCliSession(cliPath, configJson, ErrorCtor);
-  let transportMode: 'session-ndjson' | 'single-shot' = 'session-ndjson';
 
-  async function invokeSingleShot(method: string, params: JsonObject, requestId: number): Promise<ReaderCoreResultEvent> {
-    const commandJson = JSON.stringify({
-      protocolVersion: 1,
-      requestId,
-      method,
-      params,
-    });
-    let stdout = '';
-    try {
-      const res = await execFileAsync(cliPath, ['--json', commandJson, '--config-json', configJson], {
-        maxBuffer: 16 * 1024 * 1024,
-      });
-      stdout = res.stdout;
-    } catch (error) {
-      const execErr = error as { stdout?: string; stderr?: string; message?: string };
-      stdout = execErr.stdout ?? '';
-      const events = stdout.trim().length > 0 ? parseOutputEvents(stdout) : [];
-      extractEvents(events, ErrorCtor);
-      throw new Error(`reader-cli failed (${method}): ${execErr.stderr ?? execErr.message ?? 'unknown error'}`);
-    }
-    const events = parseOutputEvents(stdout);
-    const resultEvent = extractEvents(events, ErrorCtor);
-    if (resultEvent === undefined) {
-      throw new Error(`reader-cli returned no result event for ${method}: ${stdout}`);
-    }
-    return resultEvent;
-  }
-
-  async function invoke(method: string, params: JsonObject = {}, allowFallback = false): Promise<ReaderCoreResultEvent> {
+  async function invoke(method: string, params: JsonObject = {}): Promise<ReaderCoreResultEvent> {
     await options.beforeDispatch?.(method, params);
+    if (!session) throw new Error(`reader-cli session is closed (${method})`);
     const requestId = nextRequestId;
     nextRequestId += 1;
-    let resultEvent: ReaderCoreResultEvent;
-    if (transportMode === 'session-ndjson' && session) {
-      try {
-        resultEvent = await session.request(method, requestId, params);
-      } catch (err) {
-        if (allowFallback && err instanceof UnsupportedSessionModeError) {
-          await session.close();
-          session = undefined;
-          transportMode = 'single-shot';
-          resultEvent = await invokeSingleShot(method, params, requestId);
-        } else {
-          throw err;
-        }
-      }
-    } else {
-      resultEvent = await invokeSingleShot(method, params, requestId);
-    }
+    const resultEvent = await session.request(method, requestId, params);
     await options.onResult?.(method, params, resultEvent);
     return resultEvent;
   }
 
   let info: ReaderCoreResultEvent;
   try {
-    info = await invoke('core.info', {}, true);
+    info = await invoke('core.info');
   } catch (err) {
-    await session?.close();
-    session = undefined;
-    throw err;
+    await session.close();
+    throw session.startupVersionError() ?? err;
   }
   const infoCaps = (info.data['capabilities'] as unknown[]) ?? [];
   for (const cap of infoCaps) {
@@ -471,11 +387,9 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
   }
 
   return {
-    get transportMode() {
-      return transportMode;
-    },
+    transportMode: 'session-ndjson' as const,
     get sessionPid() {
-      return transportMode === 'session-ndjson' ? session?.child.pid : undefined;
+      return session?.child.pid;
     },
     getUIAbilityContext: () => ({ filesDir: options.filesDir ?? options.dataDirectory }),
     supportsCoreCapability: (cap: string) => capabilities.has(cap),
@@ -496,28 +410,24 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
     async readLibraryBackupIdentity(): Promise<{ libraryId: string; writerInstanceId: string } | undefined> {
       const dbPath = join(options.dataDirectory, 'reader-core.sqlite3');
       if (!existsSync(dbPath)) return undefined;
+      const db = new DatabaseSync(dbPath, { readOnly: true });
       try {
-        const db = new DatabaseSync(dbPath, { readOnly: true });
-        try {
-          const row = db
-            .prepare(
-              'SELECT m.library_id AS libraryId, a.restore_nonce AS restoreNonce ' +
-              'FROM library_identity_meta m JOIN library_identity_authority a ON a.id = m.id WHERE m.id = 1',
-            )
-            .get() as { libraryId?: unknown; restoreNonce?: unknown } | undefined;
-          if (typeof row?.libraryId !== 'string' || typeof row?.restoreNonce !== 'string') {
-            return undefined;
-          }
-          const writerInstanceId = createHash('sha256')
-            .update('reader.webdav.backup.writer.v1\0')
-            .update(row.restoreNonce, 'utf8')
-            .digest('hex');
-          return { libraryId: row.libraryId, writerInstanceId };
-        } finally {
-          db.close();
+        const row = db
+          .prepare(
+            'SELECT m.library_id AS libraryId, a.restore_nonce AS restoreNonce ' +
+            'FROM library_identity_meta m JOIN library_identity_authority a ON a.id = m.id WHERE m.id = 1',
+          )
+          .get() as { libraryId?: unknown; restoreNonce?: unknown } | undefined;
+        if (typeof row?.libraryId !== 'string' || typeof row?.restoreNonce !== 'string') {
+          return undefined;
         }
-      } catch (_) {
-        return undefined;
+        const writerInstanceId = createHash('sha256')
+          .update('reader.webdav.backup.writer.v1\0')
+          .update(row.restoreNonce, 'utf8')
+          .digest('hex');
+        return { libraryId: row.libraryId, writerInstanceId };
+      } finally {
+        db.close();
       }
     },
   };

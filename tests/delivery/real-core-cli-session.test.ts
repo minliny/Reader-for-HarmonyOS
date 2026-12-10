@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setInterval } from 'node:timers/promises';
 import { ReaderCoreRequestError } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 
@@ -59,49 +60,92 @@ test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs a
   }
 });
 
-test('createRealCoreCliRuntime falls back to single-shot --json when legacy CLI rejects --session-ndjson', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'reader-cli-fallback-test-'));
-  const legacyCli = join(dir, 'legacy-reader-cli');
-  const legacyScriptPath = join(dir, 'legacy-reader-cli.mjs');
-  const scriptBody = [
-    'const args = process.argv.slice(2);',
-    'if (args.includes("--session-ndjson")) {',
-    '  process.stdout.write(JSON.stringify({',
-    '    type: "error",',
-    '    protocolVersion: 1,',
-    '    requestId: 0,',
-    '    error: { code: "INVALID_MESSAGE", message: "unknown CLI option: --session-ndjson" },',
-    '  }) + "\\n");',
-    '  process.exit(2);',
-    '}',
-    'const jsonIdx = args.indexOf("--json");',
-    'const cmd = JSON.parse(args[jsonIdx + 1]);',
-    'const data = cmd.method === "core.info" ? { capabilities: ["runtime.ping"] } : { echoMethod: cmd.method, n: cmd.params?.n ?? 0 };',
-    'process.stdout.write(JSON.stringify({ type: "result", protocolVersion: 1, requestId: cmd.requestId, data }) + "\\n");',
-  ].join('\n');
-  const shEsc = (v: string) => "'" + v.replace(/'/g, "'\\''") + "'";
-  const wrapper = `#!/bin/sh\nexec ${shEsc(process.execPath)} ${shEsc(legacyScriptPath)} "$@"\n`;
-  await writeFile(legacyScriptPath, scriptBody, 'utf8');
-  await writeFile(legacyCli, wrapper, 'utf8');
-  await chmod(legacyCli, 0o755);
+test('createRealCoreCliRuntime rejects a legacy CLI without spawning a single-shot process', async (t) => {
+  const rejection = 'unknown CLI option: --session-ndjson';
+  const diagnostic = {
+    stdout: JSON.stringify({
+      type: 'error',
+      protocolVersion: 1,
+      requestId: 0,
+      error: { code: 'INVALID_MESSAGE', message: rejection },
+    }),
+    stderr: rejection,
+  };
 
-  const runtime = await createRealCoreCliRuntime({
-    dataDirectory: dir,
-    cliPath: legacyCli,
-    // Deliberately yield asynchronously before session.request writes stdin so startup exit race is also covered.
-    beforeDispatch: async () => {
-      await new Promise((r) => setTimeout(r, 25));
-    },
-  });
+  for (const stream of ['stdout', 'stderr'] as const) {
+    await t.test(stream, { timeout: 5000 }, async (fixture) => {
+      const dir = await mkdtemp(join(tmpdir(), 'reader-cli-incompatible-'));
+      const legacyCli = join(dir, 'legacy-reader-cli');
+      const scriptPath = join(dir, 'legacy-reader-cli.mjs');
+      const launches = join(dir, 'launches.ndjson');
+      try {
+        await writeFile(scriptPath, [
+          'import { appendFileSync } from "node:fs";',
+          'const args = process.argv.slice(2);',
+          `appendFileSync(${JSON.stringify(launches)}, JSON.stringify({ pid: process.pid, args }) + "\\n");`,
+          'if (args[0] !== "--session-ndjson") process.exit(91);',
+          `process.${stream}.write(${JSON.stringify(diagnostic[stream] + '\n')});`,
+          'process.exitCode = 2;',
+        ].join('\n'));
+        const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
+        await writeFile(legacyCli, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(scriptPath)} "$@"\n`);
+        await chmod(legacyCli, 0o755);
+
+        await assert.rejects(async () => {
+          const runtime = await createRealCoreCliRuntime({
+            dataDirectory: dir,
+            cliPath: legacyCli,
+            // Exercise the case where the old process exits before the first stdin write.
+            beforeDispatch: stream === 'stderr' ? () => waitForLegacyExit(launches, fixture.signal) : undefined,
+          });
+          await runtime.close();
+        }, (error: Error) => {
+          assert.match(error.message, /reader-cli version is incompatible/);
+          assert.match(error.message, /code=2\b/);
+          assert.ok(error.message.includes(rejection), error.message);
+          return true;
+        });
+        const calls = (await readFile(launches, 'utf8')).trim().split('\n').map((line) => JSON.parse(line).args);
+        assert.deepEqual(calls, [['--session-ndjson', '--config-json', JSON.stringify({ dataDirectory: dir })]]);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+async function waitForLegacyExit(launches: string, signal: AbortSignal): Promise<void> {
+  for await (const _ of setInterval(10, undefined, { signal })) {
+    const log = await readFile(launches, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return '';
+      throw error;
+    });
+    if (!log.endsWith('\n')) continue;
+    const { pid } = JSON.parse(log.trim());
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return;
+      throw error;
+    }
+  }
+}
+
+test('a supported reader-cli preserves a Core initialization error even when the path names the session flag', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'reader-cli-bad-directory-'));
   try {
-    assert.equal(runtime.transportMode, 'single-shot');
-    assert.equal(runtime.sessionPid, undefined);
-    assert.equal(runtime.supportsCoreCapability('runtime.ping'), true);
-    const res = await runtime.request('runtime.ping', { n: 42 });
-    assert.equal(res.data['echoMethod'], 'runtime.ping');
-    assert.equal(res.data['n'], 42);
+    const blocker = join(dir, 'invalid--session-ndjson');
+    await writeFile(blocker, '');
+    await assert.rejects(
+      createRealCoreCliRuntime({ dataDirectory: join(blocker, 'data') }),
+      (error: unknown) => {
+        assert.ok(error instanceof ReaderCoreRequestError);
+        assert.equal(error.event.error.code, 'INTERNAL');
+        assert.match(error.message, /failed to create Core data directory/);
+        return true;
+      },
+    );
   } finally {
-    await runtime.close();
     await rm(dir, { recursive: true, force: true });
   }
 });
