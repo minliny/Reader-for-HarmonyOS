@@ -40,6 +40,7 @@ test('resolveReaderRouteChromePolicy assigns single safe-top owner on primary an
     'downloads',
     'bookshelfSettings',
     'bookshelfManagement',
+    'bookshelfMultiSelect',
     'source',
     'sourceTools',
     'rulesManagement',

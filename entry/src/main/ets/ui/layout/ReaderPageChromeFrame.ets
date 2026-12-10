@@ -1,19 +1,22 @@
-import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
-import { readerFrostedBarMaterial, readerNativeScrolledHeaderDivider, readerNativeScrolledHeaderMaterial,
-  readerNativeScrolledHeaderSolid } from '../surfaces/ReaderSurfaceSpecs';
-import { readerFrameStyle, type ReaderFrameAlignment, type ReaderSafeAreaPolicy, type ReaderFrameStyle } from './ReaderFrameStyle';
+import { readerFrostedBarMaterial } from '../surfaces/ReaderSurfaceSpecs';
+import { readerFrameStyle, readerNativeHeaderFrameStyle, ReaderFooterFrameStyle, ReaderFrameStyle,
+  type ReaderFrameAlignment, type ReaderSafeAreaPolicy } from './ReaderFrameStyle';
 import { applyReaderPageChromeFooter, applyReaderStandardFloatingHeader, isReaderSolidFooterMode,
   type ReaderFooterMode, type ReaderPageGeometryInput } from './ReaderPageGeometry';
 
 export { applyReaderPageChromeFooter, isReaderSolidFooterMode, type ReaderFooterMode };
+
+export type ReaderPageChromeMode = 'auto' | 'nativeEdge' | 'floatingPill';
 
 export interface ReaderPageChromeStyleOptions {
   readonly appThemeScheme: string;
   readonly navigationPreferences: ReaderNavigationPreferences;
   readonly backgroundColor: string;
   readonly floatingHeader: boolean;
+  readonly chromeMode?: ReaderPageChromeMode;
   readonly embeddedWide?: boolean;
   readonly scrolled?: boolean;
   readonly topSafeInset?: number;
@@ -29,6 +32,7 @@ export interface ReaderPageChromeStyleOptions {
 export interface ReaderPageChromeHeaderGeometryOptions {
   readonly floatingHeader: boolean;
   readonly navigationPreferences: ReaderNavigationPreferences;
+  readonly chromeMode?: ReaderPageChromeMode;
   readonly topSafeInset: number;
   readonly measuredHeaderHeight?: number;
   readonly fallbackFloatingHeight?: number;
@@ -36,8 +40,11 @@ export interface ReaderPageChromeHeaderGeometryOptions {
 }
 
 export function isReaderPageNativeChromeActive(floatingHeader: boolean,
-  preferences: ReaderNavigationPreferences): boolean {
-  return floatingHeader && isReaderNativeChromeStyle(preferences);
+  preferences: ReaderNavigationPreferences, chromeMode: ReaderPageChromeMode = 'auto'): boolean {
+  if (!floatingHeader) return false;
+  if (chromeMode === 'nativeEdge') return true;
+  if (chromeMode === 'floatingPill') return false;
+  return isReaderNativeChromeStyle(preferences);
 }
 
 /**
@@ -46,7 +53,8 @@ export function isReaderPageNativeChromeActive(floatingHeader: boolean,
  */
 export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyleOptions): ReaderFrameStyle {
   const embeddedWide = options.embeddedWide === true;
-  const nativeChrome = isReaderPageNativeChromeActive(options.floatingHeader, options.navigationPreferences);
+  const nativeChrome = isReaderPageNativeChromeActive(options.floatingHeader, options.navigationPreferences,
+    options.chromeMode);
   const edgeToEdge = options.edgeToEdgeNativeTop ?? (nativeChrome && !embeddedWide);
   const safeArea: ReaderSafeAreaPolicy = options.safeAreaOverride ?? (edgeToEdge ? 'systemVertical' : 'none');
   const footerBackground = options.footerBackground ?? options.backgroundColor;
@@ -57,39 +65,9 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
   const alignment: ReaderFrameAlignment = options.alignment ?? 'topStart';
 
   if (nativeChrome) {
-    if (!options.scrolled) {
-      return readerFrameStyle({
-        backgroundColor: options.backgroundColor,
-        alignment,
-        safeArea,
-        headerTransparent: true,
-        headerBackground: options.backgroundColor,
-        headerTopSafeInset: topSafeInset,
-        footerBackground,
-        footerSolid,
-        footerMode,
-        footerTopBorderColor,
-      });
-    }
-    const blur = isReaderRealtimeBlurEnabled(options.navigationPreferences);
-    const veil = readerNativeScrolledHeaderMaterial(options.appThemeScheme);
-    return readerFrameStyle({
-      backgroundColor: options.backgroundColor,
-      alignment,
-      safeArea,
-      headerTransparent: false,
-      headerBackground: readerNativeScrolledHeaderSolid(options.appThemeScheme),
-      headerBlurRadius: blur ? veil.radius : 0,
-      headerBlurSaturation: blur ? (veil.saturation ?? 1) : 1,
-      headerBlurBrightness: blur ? (veil.brightness ?? 1) : 1,
-      headerBlurColor: blur ? `${veil.color}` : '',
-      headerBottomDividerColor: readerNativeScrolledHeaderDivider(options.appThemeScheme),
-      headerTopSafeInset: topSafeInset,
-      footerBackground,
-      footerSolid,
-      footerMode,
-      footerTopBorderColor,
-    });
+    return new ReaderFrameStyle(options.backgroundColor, true, alignment, safeArea,
+      readerNativeHeaderFrameStyle(options.appThemeScheme, options.navigationPreferences, options.scrolled === true, topSafeInset),
+      new ReaderFooterFrameStyle(footerSolid, footerBackground, footerMode, footerTopBorderColor));
   }
 
   return readerFrameStyle({
@@ -113,7 +91,8 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
  */
 export function applyReaderPageChromeHeader(input: ReaderPageGeometryInput,
   options: ReaderPageChromeHeaderGeometryOptions): void {
-  const nativeChrome = isReaderPageNativeChromeActive(options.floatingHeader, options.navigationPreferences);
+  const nativeChrome = isReaderPageNativeChromeActive(options.floatingHeader, options.navigationPreferences,
+    options.chromeMode);
   if (nativeChrome) {
     const safeTop = Math.max(0, options.topSafeInset);
     const minimum = (options.fallbackNativeHeight ?? APP_HEADER_BAR_HEIGHT) + safeTop;

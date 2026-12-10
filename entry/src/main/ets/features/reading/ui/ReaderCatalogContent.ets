@@ -1,8 +1,10 @@
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
+import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -39,7 +41,9 @@ import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback'
 import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
+import { readerFrostedSurfaceElevation, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderDirectoryNavigationSurface } from './ReaderDirectoryNavigationSurface';
 import { ReaderSearchField } from '../../../ui/controls/ReaderSearchField';
 import { LengthMetrics } from '@kit.ArkUI';
@@ -49,6 +53,8 @@ import { readerControlNearestBookmarkRow, type ReaderControlBookmarkPosition } f
 @Component
 export struct ReaderCatalogContent {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onRowsChanged') entries: LocalReadingTocEntry[] = [];
   ownerPublication: ReaderDirectoryDataPublication | undefined = undefined;
   @Prop @Watch('onRowsChanged') ownerRevision: number = 0;
@@ -91,6 +97,7 @@ export struct ReaderCatalogContent {
   onDownloadChapter: (index: number) => void = (_index: number): void => {};
   onDeleteBookmarks: (times: number[]) => void = (_times: number[]): void => {};
   onCreateBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void = (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+  onScrollOffset: (offset: number) => void = (_offset: number): void => {};
   @State private query: string = '';
   @State private ascending: boolean = true;
   @State private locateRevision: number = 0;
@@ -133,6 +140,7 @@ export struct ReaderCatalogContent {
     this.positioned = false;
     this.pointerMoved = false;
     this.navigationActive = false;
+    this.onScrollOffset(0);
     this.updateRows(this.query, this.ascending, false, true);
   }
 
@@ -336,7 +344,9 @@ export struct ReaderCatalogContent {
   private flatChapters() {
     ReaderDirectoryList({ entries: this.visible, scroller: this.chapters, rowHeight: this.rowHeight,
       naturalRowHeight: this.manga, edgeEffectMode: EdgeEffect.Spring,
-      onFirstLayout: (): void => { this.layoutReady = true; this.placeFlatList(); }, onUserScrollIntent: (): void => { this.pointerMoved = true; },
+      onFirstLayout: (): void => { this.layoutReady = true; this.placeFlatList(); },
+      onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
+      onUserScrollIntent: (): void => { this.pointerMoved = true; },
       rowBuilder: (item: RepeatItem<LocalReadingTocEntry>): void => this.chapterRow(item.item),
       emptyBuilder: (): void => this.emptyChapters() }).width('100%').height('100%');
   }
@@ -359,6 +369,7 @@ export struct ReaderCatalogContent {
         onDownloadChapter: this.onDownloadChapter, onDeleteBookmarks: this.onDeleteBookmarks,
         onCreateChapterStartBookmark: this.onCreateBookmark, onSelectTarget: this.onSelectTarget,
         onTreeStateChange: (active: boolean): void => { this.navigationActive = active; },
+        onScrollOffset: (offset: number): void => this.onScrollOffset(offset),
         onUserScrollIntent: (): void => { this.pointerMoved = true; },
         onClearSearch: (): void => this.submit(''), fallbackBuilder: (): void => this.flatChapters(),
       }).width('100%').height('100%');
@@ -398,6 +409,10 @@ export struct ReaderCatalogContent {
         }, (row: ReaderBookmarkRowModel): string => JSON.stringify([row.bookmarkId, row.excerpt, row.positionStatus]));
       }.width('100%').height('100%').scrollBar(BarState.Auto)
         .onAreaChange((_old: Area, area: Area): void => { if (Number(area.height) > 0) { this.layoutReady = true; this.placeFlatList(); } })
+        .onDidScroll((): void => {
+          const offset = readReaderScrollerOffsetY(this.bookmarks);
+          if (offset !== undefined) this.onScrollOffset(offset);
+        })
         .onWillStartDragging((): void => { this.pointerMoved = true; });
     }
   }
@@ -471,7 +486,7 @@ export struct ReaderCatalogContent {
   }
 
   @Builder
-  private quickActionDock() {
+  private locateActions() {
     Row({ space: 6 }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 6 }) {
@@ -520,16 +535,11 @@ export struct ReaderCatalogContent {
       .accessibilityText('前往目录底部')
       .onClick((): void => this.scrollEdge(Edge.Bottom));
     }
-    .width('100%').padding(6)
-    .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-    .borderRadius(999)
-    .shadow(readerSurfaceElevation('floating', this.scheme))
-    .margin({ bottom: 6 });
+    .width('100%');
   }
 
   @Builder
-  private bookmarkActionDock() {
+  private bookmarkActions() {
     Row() {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 6 }) {
@@ -557,12 +567,34 @@ export struct ReaderCatalogContent {
         this.onCreateBookmark({ chapterIndex: this.currentChapterIndex, chapterTitle: this.currentLocateLabel() });
       });
     }
-    .width('100%').padding(6)
-    .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
-    .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-    .borderRadius(999)
-    .shadow(readerSurfaceElevation('floating', this.scheme))
+    .width('100%');
+  }
+
+  private dockPaint(): ReaderCustomSurfacePaint {
+    return readerCustomSurfacePaint('floatingDock', this.navigationPreferences);
+  }
+
+  @Builder
+  private actionDock(bookmark: boolean) {
+    Stack({ alignContent: Alignment.Center }) {
+      Column() {
+        if (bookmark) this.bookmarkActions();
+        else this.locateActions();
+      }
+      .width('100%').padding(6)
+      .attributeModifier(new ReaderPanelFrame('floating-action-capsule', this.scheme, false, undefined, this.dockPaint()));
+    }
+    .width('100%').borderRadius(999)
+    .shadow(this.dockPaint().frosted
+      ? readerFrostedSurfaceElevation('floating', this.scheme)
+      : readerSurfaceElevation('floating', this.scheme))
+    .clip(false)
     .margin({ bottom: 6 });
+  }
+
+  @Builder
+  private quickActionDock() {
+    this.actionDock(false);
   }
 
   build() {
@@ -581,7 +613,7 @@ export struct ReaderCatalogContent {
       if (this.showLocate && this.tab === 'directory' && this.entries.length > 0) {
         this.quickActionDock();
       } else if (this.tab === 'bookmarks' && this.bookmarkCreationEnabled && this.bookmarkWriteEnabled) {
-        this.bookmarkActionDock();
+        this.actionDock(true);
       }
     }.width('100%').height('100%').padding({ left: 12, right: 12 })
       .backgroundColor(readerAppColor(this.compact ? 'TOK_READ_SURFACE' : 'app.surface.transparent', this.scheme));

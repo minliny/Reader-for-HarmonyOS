@@ -294,9 +294,11 @@ test('M18 & M19: DiscoverOrchestrator delivers library reset to lease listener a
     return [{ title: 'B Kind 0', url: 'https://sB/k0' }];
   };
   let failSourceB = true;
+  let emptyNextPage = false;
   discover.explore = async (sourceId: string, url: string, page?: number) => {
     pageRequests.push({ sourceId, url, page: page ?? 0 });
     if (sourceId === 'sB' && failSourceB) throw new Error('B_PAGE1_FAILED');
+    if (sourceId === 'sB' && emptyNextPage && page === 2) return [];
     return [{ bookId: `${sourceId}-hit`, title: `${sourceId}:${url}`, bookUrl: `${url}/book` }];
   };
 
@@ -316,6 +318,7 @@ test('M18 & M19: DiscoverOrchestrator delivers library reset to lease listener a
   }
   assert.equal(latest.page, 4);
   assert.equal(latest.hasNext, true);
+  const sourceAReload = latest.scrollResetGeneration;
 
   // M19: Cycle to Source B whose page 1 fails while books are already loaded.
   // Screen must retain Source A activeSourceIndex, kinds, page 4, and books (NOT flip to B while still at page 4).
@@ -325,6 +328,7 @@ test('M18 & M19: DiscoverOrchestrator delivers library reset to lease listener a
   assert.equal(latest.kinds[0]?.url, 'https://sA/k0');
   assert.equal(latest.page, 4);
   assert.equal(latest.books[0]?.bookId, 'sA-hit');
+  assert.equal(latest.scrollResetGeneration, sourceAReload);
 
   // Calling nextPage() now must request Source A Page 5 (NOT Source B Page 5).
   pageRequests.length = 0;
@@ -341,6 +345,34 @@ test('M18 & M19: DiscoverOrchestrator delivers library reset to lease listener a
   orchestrator.retryRead(latest.operation!.generation);
   await settleTurns(() => !latest.loading && latest.activeSourceIndex === 1 && latest.page === 1);
   assert.equal(latest.books[0]?.bookId, 'sB-hit');
+
+  const sourceBReload = latest.scrollResetGeneration;
+  assert.ok(sourceBReload > sourceAReload);
+  orchestrator.refresh();
+  await settleTurns(() => !latest.loading && latest.operation!.generation > sourceBReload);
+  assert.equal(latest.scrollResetGeneration, sourceBReload);
+
+  failSourceB = true;
+  orchestrator.refresh();
+  await settleTurns(() => !latest.loading && latest.operation?.fact === 'refreshFailed');
+  assert.equal(latest.scrollResetGeneration, sourceBReload);
+
+  failSourceB = false;
+  emptyNextPage = true;
+  orchestrator.nextPage();
+  await settleTurns(() => !latest.loading && !latest.hasNext);
+  assert.equal(latest.page, 1);
+  assert.equal(latest.scrollResetGeneration, sourceBReload);
+
+  orchestrator.selectKind(latest.activeKindIndex);
+  await settleTurns(() => !latest.loading && latest.hasNext);
+  assert.equal(latest.page, 1);
+  assert.equal(latest.scrollResetGeneration, sourceBReload);
+
+  emptyNextPage = false;
+  orchestrator.nextPage();
+  await settleTurns(() => !latest.loading && latest.page === 2);
+  assert.ok(latest.scrollResetGeneration > sourceBReload);
 
   // M18: flushRegisteredLibraryCaches() delivers EMPTY_DISCOVER_PRESENTATION to attachPresentation lease listener.
   flushRegisteredLibraryCaches();

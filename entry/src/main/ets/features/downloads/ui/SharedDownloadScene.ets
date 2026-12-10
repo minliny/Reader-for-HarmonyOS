@@ -5,6 +5,7 @@ import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderBottomActionDock } from '../../../ui/surfaces/ReaderBottomActionDock';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
@@ -22,9 +23,11 @@ import {
 import {
   SharedDownloadPresentation, downloadInitialView, type DownloadPaint, type DownloadPolicy, type DownloadReadingEntry,
 } from '../presentation/SharedDownloadPresentation';
-import type {
-  SharedDownloadFilterState, SharedDownloadFilterType, SharedDownloadReadingControl, SharedDownloadReadingFocus,
-  SharedDownloadViewState,
+import {
+  captureDownloadScroll, downloadScrollLayoutKey, downloadScrollRestoreDelta, SHARED_DOWNLOAD_SCROLL_TOP,
+  type SharedDownloadFilterState, type SharedDownloadFilterType,
+  type SharedDownloadReadingControl, type SharedDownloadReadingFocus, type SharedDownloadScrollSnapshot,
+  type SharedDownloadViewState,
 } from '../presentation/SharedDownloadUiContract';
 import { SharedDownloadBookRow } from './SharedDownloadBookRow';
 import { SharedDownloadChapterRow } from './SharedDownloadChapterRow';
@@ -76,6 +79,9 @@ export struct SharedDownloadScene {
   private readonly chapters: ReaderArrayDataSource<DownloadChapter> = new ReaderArrayDataSource();
   private readonly dialogModalId: number = newReaderLayoutModalId();
   private readonly scroll: Scroller = new Scroller();
+  private startInset: number = 0;
+  private contentWidth: number = 0;
+  private scrollRestoreRequest: number = 0;
   private focus?: SharedDownloadReadingFocus;
 
   aboutToAppear(): void {
@@ -87,6 +93,8 @@ export struct SharedDownloadScene {
     if (this.current()) this.saveView();
     if (this.identity.length > 0) this.onTemporaryBackBridge(undefined, this.identity);
     this.mounted = false;
+    this.contentWidth = 0;
+    this.scrollRestoreRequest += 1;
   }
 
   private resetSelectionState(): void {
@@ -110,7 +118,7 @@ export struct SharedDownloadScene {
         this.focus = this.presentation.takeReadingFocus(identity);
         this.onTemporaryBackBridge((): boolean => this.consumeBack(), identity,
           (): boolean => this.sheet.length > 0 || this.selecting);
-        this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll, false);
+        this.restoreScroll(this.view.detailKey.length > 0 ? this.view.chapterScroll : this.view.listScroll);
       }
       this.paint = this.presentation.paint;
       this.recovery = this.presentation.recovery;
@@ -171,26 +179,44 @@ export struct SharedDownloadScene {
 
   private saveView(): void {
     if (!this.current()) return;
-    const offset = this.scroll.currentOffset()?.yOffset;
-    if (typeof offset === 'number' && Number.isFinite(offset)) {
-      const savedOffset = Math.max(0, offset);
-      const next = this.view.detailKey.length === 0
-        ? this.assignView({ listScroll: savedOffset })
-        : this.assignView({ chapterScroll: savedOffset });
-      this.presentation.updateView(this.identity, next);
-      return;
+    const list = this.view.detailKey.length === 0;
+    const snapshot = captureDownloadScroll(this.scroll.currentOffset()?.yOffset, this.startInset,
+      this.scrollLayoutKey(), list ? this.bookCount : this.chapterCount);
+    if (snapshot !== undefined) {
+      if (list) this.assignView({ listScroll: snapshot });
+      else this.assignView({ chapterScroll: snapshot });
     }
     this.presentation.updateView(this.identity, this.view);
   }
 
-  private restoreScroll(offset: number, resetTop: boolean = false): void {
-    if (offset <= 0 && !resetTop) return;
+  private scrollLayoutKey(): string {
+    return downloadScrollLayoutKey(this.contentWidth, readerWindowMetrics().systemFontScale, this.embeddedWide,
+      this.view.detailKey.length === 0 && this.sortTitle);
+  }
+
+  private restoreScroll(snapshot: SharedDownloadScrollSnapshot): void {
+    const request = ++this.scrollRestoreRequest;
     const identity = this.identity;
-    setTimeout((): void => {
-      if (!this.current() || this.identity !== identity) return;
-      if (offset > 0) this.scroll.scrollTo({ xOffset: 0, yOffset: offset });
-      else this.scroll.scrollEdge(Edge.Top);
-    }, 0);
+    const detailKey = this.view.detailKey;
+    const ui = this.getUIContext();
+    ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+      if (!this.current() || this.scrollRestoreRequest !== request || this.identity !== identity ||
+        this.view.detailKey !== detailKey) return;
+      const delta = downloadScrollRestoreDelta(snapshot, this.scroll.currentOffset()?.yOffset, this.startInset,
+        this.scrollLayoutKey(), detailKey.length === 0 ? this.bookCount : this.chapterCount);
+      // ArkUI scrollTo clamps negative absolute targets. List scrollBy keeps the inset-adjusted origin.
+      if (delta === undefined) this.scroll.scrollEdge(Edge.Top);
+      else if (delta !== 0) this.scroll.scrollBy(0, delta);
+    }));
+  }
+
+  private updateListFilter(patch: Partial<SharedDownloadViewState>): void {
+    const next = this.assignView({
+      query: patch.query, state: patch.state, type: patch.type, listScroll: SHARED_DOWNLOAD_SCROLL_TOP,
+    });
+    this.reloadRows();
+    this.presentation.updateView(this.identity, next);
+    if (next.detailKey.length === 0) this.restoreScroll(SHARED_DOWNLOAD_SCROLL_TOP);
   }
 
   private openBook(book: DownloadBookView): void {
@@ -202,10 +228,10 @@ export struct SharedDownloadScene {
       return;
     }
     this.saveView();
-    const next = this.assignView({ detailKey: book.key, chapterScroll: 0 });
+    const next = this.assignView({ detailKey: book.key, chapterScroll: SHARED_DOWNLOAD_SCROLL_TOP });
     this.presentation.updateView(this.identity, next);
     this.reloadRows();
-    this.restoreScroll(0, true);
+    this.restoreScroll(SHARED_DOWNLOAD_SCROLL_TOP);
     if (!book.ready) void this.presentation.refreshBook(this.identity, book.book);
   }
 
@@ -215,10 +241,10 @@ export struct SharedDownloadScene {
     if (this.selecting) { this.resetSelectionState(); return true; }
     if (this.view.detailKey.length === 0) return false;
     this.saveView();
-    const next = this.assignView({ detailKey: '', chapterScroll: 0 });
+    const next = this.assignView({ detailKey: '', chapterScroll: SHARED_DOWNLOAD_SCROLL_TOP });
     this.presentation.updateView(this.identity, next);
     this.reloadRows();
-    this.restoreScroll(next.listScroll, true);
+    this.restoreScroll(next.listScroll);
     return true;
   }
 
@@ -346,23 +372,16 @@ export struct SharedDownloadScene {
             placeholder: '搜索下载书籍',
             accessibilityLabel: '按书名、作者或书源筛选下载书籍',
             clearAccessibilityLabel: '清除搜索',
-            onTextChange: (query: string): void => {
-              const next = this.assignView({ query });
-              this.reloadRows();
-              this.presentation.updateView(this.identity, next);
-            },
-            onClear: (): void => {
-              const next = this.assignView({ query: '' });
-              this.reloadRows();
-              this.presentation.updateView(this.identity, next);
-            },
+            onTextChange: (query: string): void => this.updateListFilter({ query }),
+            onClear: (): void => this.updateListFilter({ query: '' }),
           });
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
             SharedDownloadActionButton({ label: '筛选', controlId: 'reader-download:filter',
               isCurrent: (): boolean => this.current(), onAction: (): void => { this.sheet = 'filter'; } });
             SharedDownloadActionButton({ label: this.sortTitle ? '按书名' : '最近阅读', controlId: 'reader-download:sort',
               isCurrent: (): boolean => this.current(), onAction: (): void => {
-                this.sortTitle = !this.sortTitle; this.reloadRows();
+                this.sortTitle = !this.sortTitle;
+                this.updateListFilter({});
               } });
             SharedDownloadActionButton({ label: '存储管理', controlId: 'reader-download:storage',
               isCurrent: (): boolean => this.current(), onAction: (): void => {
@@ -472,16 +491,8 @@ export struct SharedDownloadScene {
       rangeLast: this.rangeLast,
       capabilities: this.actionCapabilities(),
       isCurrent: (): boolean => this.current(),
-      onSelectState: (state: SharedDownloadFilterState): void => {
-        const next = this.assignView({ state });
-        this.reloadRows();
-        this.presentation.updateView(this.identity, next);
-      },
-      onSelectType: (type: SharedDownloadFilterType): void => {
-        const next = this.assignView({ type });
-        this.reloadRows();
-        this.presentation.updateView(this.identity, next);
-      },
+      onSelectState: (state: SharedDownloadFilterState): void => this.updateListFilter({ state }),
+      onSelectType: (type: SharedDownloadFilterType): void => this.updateListFilter({ type }),
       onDoneFilter: (): void => { this.sheet = ''; this.saveView(); },
       onConfigurePolicy: (policy: DownloadPolicy): void => {
         void this.presentation.storageAction(this.identity, policy, this.onFeedback);
@@ -640,6 +651,12 @@ export struct SharedDownloadScene {
     Stack() {
       ReaderStandardPage({
         variant: 'management', scrollOwner: 'native-list', scroller: this.scroll,
+        scrollResetKey: this.view.detailKey,
+        onContentStartInsetChange: (startInset: number, contentWidth: number): void => {
+          this.startInset = startInset;
+          this.contentWidth = contentWidth;
+        },
+        onNativeListUserScroll: (): void => { this.scrollRestoreRequest += 1; },
         editingHost: this.editingHost,
         floatingHeader: true, embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
         footerMode: 'floating',

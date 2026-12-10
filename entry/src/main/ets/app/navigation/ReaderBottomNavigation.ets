@@ -2,14 +2,15 @@ import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvar
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
 import { ReaderStartupTrace } from '../../common/ReaderStartupTrace';
-import { MAIN_TABS, type MainTabDef, readerMainTabIconResource } from './ReaderMainTabs';
+import { MAIN_TABS, type MainTabDef, readerCustomTabIconResource } from './ReaderMainTabs';
 import { mainTabBottomWidth, readerMainViewport } from './MainNavigationSpec';
 import { ReaderBottomTabBar, type ReaderBottomTabItem } from '../../ui/patterns/ReaderBottomTabBar';
 import { registerReaderShelfFonts } from '../../ui/foundation/ReaderFonts';
 import { readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../../ui/foundation/ReaderWindowMetrics';
 import { readerFloatingTabBarHeight, readerFloatingTabBottomInset } from '../../ui/layout/ReaderFloatingBarMetrics';
 import { SurfaceHorizontalFrame, SurfaceWidthSpec, resolveHorizontalFrame } from '../../ui/layout/SurfaceHorizontalGeometry';
-import type { ReaderNavigationAppearance } from '../../common/HarmonyCapabilityPolicy';
+import type { ReaderNavigationAppearance, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderNavigationAppearanceHost } from './ReaderNavigationAppearanceHost';
 import { ReaderSystemNavigationBar } from './ReaderSystemNavigationBar';
 
@@ -20,6 +21,8 @@ export struct ReaderBottomNavigation {
   @StorageProp('readerAppForeground') private foreground: boolean = true;
   @StorageProp('readerMainViewportRevision') private mainViewportRevision: number = 0;
   @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop current: string = 'bookshelf';
   @Prop inputEnabled: boolean = true;
   @Prop actionGeneration: number = 0;
@@ -70,8 +73,9 @@ export struct ReaderBottomNavigation {
   }
 
   private items(): ReaderBottomTabItem[] {
+    const frosted = readerCustomSurfacePaint('navigationBar', this.navigationPreferences).frosted;
     return MAIN_TABS.map((tab: MainTabDef): ReaderBottomTabItem => ({ key: tab.key, label: tab.label,
-      icon: $r(`app.media.${readerMainTabIconResource(tab.key, this.current === tab.key, this.appThemeScheme)}`) }));
+      icon: $r(`app.media.${readerCustomTabIconResource(tab.key, this.current === tab.key, this.appThemeScheme, frosted)}`) }));
   }
 
   private inputIsEnabled(): boolean { return this.mounted && this.foreground && this.inputEnabled; }

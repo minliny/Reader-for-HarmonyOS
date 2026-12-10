@@ -3,8 +3,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readerCustomTabIconResource } from '../../entry/src/main/ets/app/navigation/ReaderMainTabs.ts';
 import {
   adoptReaderNavigationAppearance,
+  canUseReaderNativeHostSurface,
   isReaderNativeChromeStyle,
   isReaderRealtimeBlurEnabled,
   probeHarmonyCapabilities,
@@ -17,6 +19,9 @@ import {
   type ReaderNavigationPreferences,
   type ReaderSurfaceMaterialRole,
 } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
+import { readerAppColor } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
+import { readerNativeHeaderFrameStyle, readerNativeScrolledHeaderSolid, readerNativeScrolledHeaderTint }
+  from '../../entry/src/main/ets/ui/layout/ReaderFrameStyle.ts';
 
 const api26Port: HarmonyCapabilityPort = {
   distributionVersion: () => 260000,
@@ -37,6 +42,50 @@ const roleSpecs = [
   ['popoverMenu', 'thick', false],
   ['modalSheet', 'ultraThick', false],
 ] as const satisfies ReadonlyArray<readonly [ReaderSurfaceMaterialRole, string, boolean]>;
+
+test('native scrolled header paint is distinct from paper in both schemes', () => {
+  for (const [scheme, tint] of [['day', '#EBFFFDF9'], ['night', '#E0242B27']]) {
+    const paper = readerAppColor('TOK_PAPER', scheme);
+    const solid = readerNativeScrolledHeaderSolid(scheme);
+    assert.equal(readerNativeScrolledHeaderTint(scheme), tint);
+    assert.notEqual(tint.slice(3), paper.slice(3));
+    assert.equal(solid, readerAppColor('TOK_SURFACE_SOLID', scheme));
+    assert.notEqual(solid, paper);
+  }
+});
+
+test('fixed header frame retains the safe inset while backdrop paint follows its state', () => {
+  const solid = readerNativeScrolledHeaderSolid('night');
+  const tint = readerNativeScrolledHeaderTint('night');
+  const scrolledQuality = readerNativeHeaderFrameStyle('night', nativePreferences, true, 32);
+  const scrolledPerformance = readerNativeHeaderFrameStyle('night', { override: 'systemNative', renderMode: 'performance' }, true, 32);
+  const scrolledClassic = readerNativeHeaderFrameStyle('night', { override: 'unset', renderMode: 'quality' }, true, 32);
+  const atTop = readerNativeHeaderFrameStyle('night', nativePreferences, false, 32);
+  for (const style of [scrolledQuality, scrolledPerformance, scrolledClassic, atTop]) {
+    assert.equal(style.clip, false);
+    assert.equal(style.topSafeInset, 32);
+  }
+  assert.equal(scrolledQuality.blurRadius, 30);
+  assert.equal(scrolledQuality.blurColor, tint);
+  assert.equal(scrolledPerformance.backgroundColor, solid);
+  assert.equal(scrolledPerformance.blurRadius, 0);
+  assert.equal(scrolledClassic.blurRadius, 0);
+  assert.equal(atTop.backgroundColor, '#00000000');
+  assert.equal(atTop.blurRadius, 0);
+  assert.equal(atTop.bottomDividerColor, '');
+});
+
+test('custom navigation uses native tab icon variants only on frosted surfaces', () => {
+  for (const [tab, icon] of [['bookshelf', 'library'], ['discover', 'compass'], ['settings', 'settings']]) {
+    for (const [scheme, themeSuffix] of [['day', ''], ['night', '_theme_night']]) {
+      for (const [active, state] of [[true, 'active'], [false, 'outline']] as const) {
+        const prefix = `bookshelf_${icon}_`;
+        assert.equal(readerCustomTabIconResource(tab, active, scheme, true), `${prefix}native_${state}${themeSuffix}`);
+        assert.equal(readerCustomTabIconResource(tab, active, scheme, false), `${prefix}${state}${themeSuffix}`);
+      }
+    }
+  }
+});
 
 test('API 26 immersive capability requires a successful platform probe and non-degraded material level', () => {
   assert.equal(api26Capabilities.api26, true);
@@ -120,6 +169,23 @@ test('appearance and render mode form a 3-tier matrix across API 26 and non-API 
         const fallbackMaterial = resolveReaderSurfaceMaterial(role, preferences, api24Capabilities, 'day', 'day');
         assert.deepEqual(fallbackMaterial, { native: false, frosted: frostedFallback, style, interactive, performanceMode: !quality }, `${role} api24`);
       }
+    }
+  }
+});
+
+test('canUseReaderNativeHostSurface gates native host surfaces on systemNative and matching day/night schemes', () => {
+  for (const appScheme of ['day', 'night', 'other']) {
+    for (const systemScheme of ['day', 'night', 'other']) {
+      const matched = appScheme === systemScheme && (appScheme === 'day' || appScheme === 'night');
+      assert.equal(canUseReaderNativeHostSurface(nativePreferences, appScheme, systemScheme), matched);
+      assert.equal(
+        canUseReaderNativeHostSurface({ override: 'systemNative', renderMode: 'performance' }, appScheme, systemScheme),
+        matched,
+      );
+      assert.equal(
+        canUseReaderNativeHostSurface({ override: 'unset', renderMode: 'quality' }, appScheme, systemScheme),
+        false,
+      );
     }
   }
 });
@@ -291,7 +357,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.match(fixedHeader, /\.padding\(\s*\{\s*top:\s*this\.style\.topSafeInset\s*\}\s*\)/);
   assert.match(fixedHeader, /\.expandSafeArea\(/);
   const searchHeader = readFileSync(join(etsRoot, 'features/search/ui/ReaderLibrarySearchSurface.ets'), 'utf8');
-  assert.match(searchHeader, /ReaderFixedHeaderHost\(\{[\s\S]*?new ReaderHeaderFrameStyle\([^\n]*this\.topInset\(\)/);
+  assert.match(searchHeader, /ReaderFixedHeaderHost\(\{\s*style:\s*this\.headerFrameStyle\(\)/);
+  assert.match(searchHeader, /resolveReaderPageChromeFrameStyle\(\{[^}]*topSafeInset:\s*this\.topInset\(\),[^}]*\}\)\.header/);
   assert.match(searchHeader, /@Prop[^\n]*\bheaderTopSafeInset\b/);
   const backBar = readFileSync(join(etsRoot, 'ui/chrome/PageBackBar.ets'), 'utf8');
   assert.equal(/\btopSafeInset\b/.test(backBar), false, 'PageBackBar.ets must not own topSafeInset; ReaderFixedHeaderHost is the sole owner');

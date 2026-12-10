@@ -1,4 +1,4 @@
-import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../foundation/ReaderMotionPolicy';
+import { READER_EFFECT_SYS_OPTIONS } from '../surfaces/ReaderSurfaceSpecs';
 import { readerPageAreaLength } from './ReaderPageShell';
 import { ReaderHeaderFrameModifier, readerLayoutCarrierResponseRegion } from './ReaderPageNativeAttributes';
 import { ReaderHeaderFrameStyle } from './ReaderFrameStyle';
@@ -8,7 +8,6 @@ import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
  * slots measure together so expansion updates their scroll clearance. */
 @Component
 export struct ReaderFixedHeaderHost {
-  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop style: ReaderHeaderFrameStyle;
   @Prop @Watch('requestMeasurement') measurementKey: number = 0;
   @Prop @Watch('requestMeasurement') transitionId: string = '';
@@ -21,9 +20,36 @@ export struct ReaderFixedHeaderHost {
     return this.transitionId.length > 0 ? this.transitionId : this.nativeMeasurement.id;
   }
 
+  private hasBackdropBlur(): boolean {
+    return !this.style.transparent && this.style.blurRadius > 0 && this.style.blurColor.length > 0;
+  }
+
+  private backdropEffect(): BackgroundEffectOptions | undefined {
+    if (!this.hasBackdropBlur()) return undefined;
+    return {
+      radius: this.style.blurRadius,
+      saturation: this.style.blurSaturation,
+      brightness: this.style.blurBrightness,
+      color: this.style.blurColor,
+      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+    };
+  }
+
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
-      Column() { this.content(); }.width('100%');
+      // Match the measured Stack height after the content establishes it.
+      Row() {}
+        .width('100%').height(LayoutPolicy.matchParent)
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+        .expandSafeArea(this.style.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+          this.style.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
+        .backgroundColor(this.style.transparent || this.hasBackdropBlur()
+          ? Color.Transparent : this.style.backgroundColor)
+        .backgroundEffect(this.backdropEffect(), READER_EFFECT_SYS_OPTIONS);
+      Column() { this.content(); }
+        .width('100%')
+        .padding({ top: this.style.topSafeInset });
       Row() {}
         .width('100%')
         .height('1px')
@@ -33,11 +59,9 @@ export struct ReaderFixedHeaderHost {
         .accessibilityLevel('no');
     }
       .width('100%')
-      .padding({ top: this.style.topSafeInset })
       .expandSafeArea(this.style.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
         this.style.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
       .attributeModifier(new ReaderHeaderFrameModifier(this.style))
-      .animation(this.reduceMotion ? readerMotionReducedFadeParam() : readerMotionAnimateParam('app.sheet.scrim', false))
       .hitTestBehavior(HitTestMode.Default)
       .responseRegion(readerLayoutCarrierResponseRegion(!this.style.transparent || this.style.topSafeInset > 0))
       .id(this.resolvedId())

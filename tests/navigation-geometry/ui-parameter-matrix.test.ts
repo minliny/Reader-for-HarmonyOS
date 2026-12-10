@@ -38,7 +38,10 @@ import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry 
 import { readerFloatingBarBottomInset, readerFloatingTabOccupiedHeight } from
   '../../entry/src/main/ets/ui/layout/ReaderFloatingBarMetrics.ts';
 import { readerStandardPageContentEndInset } from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
-import { readerScrollBottomPadding, readerScrollEndOffset, readerScrollLayout, readerScrollStartOffset, readerScrollTopPadding }
+import { captureDownloadScroll, downloadScrollLayoutKey, downloadScrollRestoreDelta }
+  from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
+import { readerScrollBottomPadding, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollHeaderScrolled,
+  readerScrollLayout, readerScrollRawOffsetForDistance, readerScrollStartOffset, readerScrollTopPadding }
   from '../../entry/src/main/ets/ui/layout/ReaderScrollLayout.ts';
 import { resolveReaderCustomSurfacePaint, type ReaderSurfaceMaterialRole } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 
@@ -88,6 +91,21 @@ test('ordinary top coordinates and available height agree on the first frame fro
     assert.equal(readerStableInteractiveSafeTop(metrics), 42);
     assert.equal(readerAvailableWindowHeight(metrics, 0), 802);
   }
+});
+
+test('equal outer widths can resolve different list row widths as the pane moves past a cutout', () => {
+  const window = new ReaderRectVp(0, 0, 900, 800);
+  const metrics = new ReaderWindowMetricsSnapshot(window, window, new ReaderInsetsVp(0, 24, 0, 0),
+    new ReaderInsetsVp(30, 0, 0, 0));
+  const page = new ReaderPageGeometryInput(metrics);
+  page.viewportWidth = 400;
+  page.contentHorizontalPadding = 12;
+  page.originX = 0;
+  const atCutout = resolveReaderPageGeometry(page).content.frame.width;
+  page.originX = 30;
+  const clearOfCutout = resolveReaderPageGeometry(page).content.frame.width;
+  assert.equal(atCutout, 358);
+  assert.equal(clearOfCutout, 376);
 });
 
 const linear = (progress: number): number => progress;
@@ -171,6 +189,55 @@ test('scroll padding and content offsets consume the same insets without double 
   assert.equal(readerScrollBottomPadding(offset), 0);
   assert.equal(readerScrollStartOffset(offset), 98);
   assert.equal(readerScrollEndOffset(offset), 76);
+});
+
+test('list scroll distance and header state use the inset-adjusted top', () => {
+  const inset = 96;
+  assert.equal(readerScrollDistanceFromTop(-inset, inset), 0);
+  assert.equal(readerScrollDistanceFromTop(-inset - 3, inset), -3);
+  assert.equal(readerScrollDistanceFromTop(0, inset), inset);
+  assert.equal(readerScrollDistanceFromTop(undefined, inset), 0);
+  assert.equal(readerScrollDistanceFromTop(Number.NaN, inset), 0);
+  assert.equal(readerScrollHeaderScrolled(-inset, inset), false);
+  assert.equal(readerScrollHeaderScrolled(-inset + 4, inset), false);
+  assert.equal(readerScrollHeaderScrolled(-inset + 5, inset), true);
+  assert.equal(readerScrollHeaderScrolled(-inset + 5, inset, 10), false);
+  assert.equal(readerScrollHeaderScrolled(undefined, inset, 4, 1), true);
+  assert.equal(readerScrollHeaderScrolled(undefined, inset, 4, 0), false);
+});
+
+test('saved list distance restores signed offsets and survives a changing inset', () => {
+  const inset = 96;
+  const resizedInset = 120;
+  for (const raw of [-inset, -70, 0, 20]) {
+    const saved = Math.max(0, readerScrollDistanceFromTop(raw, inset));
+    assert.equal(readerScrollRawOffsetForDistance(saved, inset), raw);
+    const restored = readerScrollRawOffsetForDistance(saved, resizedInset);
+    assert.equal(readerScrollDistanceFromTop(restored, resizedInset), saved);
+  }
+});
+
+test('download restoration uses the saved distance only for nonempty rows in the same layout', () => {
+  const layout = downloadScrollLayoutKey(400, 1, false, true);
+  const narrower = downloadScrollLayoutKey(350, 1, false, true);
+  const defaultSort = downloadScrollLayoutKey(400, 1, false, false);
+  const inset = 80;
+  const updatedInset = 100;
+  for (const raw of [-50, 0, 30]) {
+    const saved = captureDownloadScroll(raw, inset, layout, 12);
+    assert.ok(saved);
+    const currentRaw = 5;
+    const delta = downloadScrollRestoreDelta(saved, currentRaw, updatedInset, layout, 12);
+    assert.equal(delta, raw + inset - updatedInset - currentRaw);
+    assert.equal(downloadScrollRestoreDelta(saved, currentRaw, updatedInset, narrower, 12), undefined);
+    assert.equal(downloadScrollRestoreDelta(saved, currentRaw, updatedInset, defaultSort, 12), undefined);
+    assert.equal(downloadScrollRestoreDelta(saved, currentRaw, updatedInset, layout, 0), undefined);
+  }
+  const atTop = captureDownloadScroll(-inset, inset, layout, 12);
+  assert.ok(atTop);
+  assert.equal(downloadScrollRestoreDelta(atTop, 5, updatedInset, layout, 12), undefined);
+  assert.equal(captureDownloadScroll(30, inset, layout, 0)?.distance, 0);
+  assert.equal(captureDownloadScroll(30, inset, '', 12), undefined);
 });
 
 test('frame defaults clip solid footers and preserve explicit reading safe-area settings', () => {

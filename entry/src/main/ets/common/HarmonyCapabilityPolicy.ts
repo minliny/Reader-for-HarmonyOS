@@ -133,8 +133,8 @@ export function normalizeReaderNavigationPreferences(value: ReaderNavigationPref
 /** Select HDS immersive on API 26 with system material, or HDS adaptive on API 23/24+. */
 export function resolveReaderNavigationAppearance(preferences: ReaderNavigationPreferences,
   capabilities: ReaderHarmonyCapabilities, appScheme: string, systemScheme: string): ReaderNavigationAppearance {
-  if (!isReaderNativeChromeStyle(preferences) || !isReaderRealtimeBlurEnabled(preferences) ||
-    !capabilities.nativeNavigation || appScheme !== systemScheme || (appScheme !== 'day' && appScheme !== 'night')) {
+  if (!canUseReaderNativeHostSurface(preferences, appScheme, systemScheme) ||
+    !isReaderRealtimeBlurEnabled(preferences) || !capabilities.nativeNavigation) {
     return 'unified';
   }
   if (canUseImmersiveSurfaceMaterial(preferences, capabilities, appScheme, systemScheme) &&
@@ -190,11 +190,21 @@ export function resolveReaderSurfaceMaterial(
   };
 }
 
+export function canUseReaderNativeHostSurface(
+  preferences: ReaderNavigationPreferences,
+  appScheme: string,
+  systemScheme: string,
+): boolean {
+  return isReaderNativeChromeStyle(preferences) &&
+    appScheme === systemScheme &&
+    (appScheme === 'day' || appScheme === 'night');
+}
+
 function canUseImmersiveSurfaceMaterial(preferences: ReaderNavigationPreferences, capabilities: ReaderHarmonyCapabilities,
   appScheme: string, systemScheme: string): boolean {
-  return preferences.override === 'systemNative' && isReaderRealtimeBlurEnabled(preferences) &&
-    capabilities.api26 && capabilities.immersiveSurfaceMaterial &&
-    appScheme === systemScheme && (appScheme === 'day' || appScheme === 'night');
+  return canUseReaderNativeHostSurface(preferences, appScheme, systemScheme) &&
+    isReaderRealtimeBlurEnabled(preferences) &&
+    capabilities.api26 && capabilities.immersiveSurfaceMaterial;
 }
 
 export type ReaderSurfaceContainerKind = 'customContainer' | 'nativeHost';

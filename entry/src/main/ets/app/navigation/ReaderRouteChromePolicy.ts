@@ -36,6 +36,7 @@ function isStandardChromeRoute(route: ReaderRoute, expandedLayout: boolean): boo
     route === 'downloads' ||
     route === 'bookshelfSettings' ||
     route === 'bookshelfManagement' ||
+    route === 'bookshelfMultiSelect' ||
     route === 'source' ||
     route === 'sourceTools' ||
     route === 'rulesManagement' ||
@@ -97,10 +98,9 @@ export function resolveReaderRouteChromePolicy(input: ReaderRouteChromePolicyInp
     };
   }
 
-  // Explicitly account for overlay/non-edge-to-edge routes ('bookshelfMultiSelect'
-  // uses edgeToEdgeNativeTop: false; 'search' is a standalone full-screen overlay)
-  // and classic floating-pill routes so every ReaderRoute member has an intentional policy.
-  if (input.route === 'bookshelfMultiSelect' || input.route === 'search') {
+  // Explicitly account for standalone full-screen overlay ('search') and classic
+  // floating-pill routes so every ReaderRoute member has an intentional policy.
+  if (input.route === 'search') {
     return {
       ownsEdgeTop: false,
       indexTopSafeInset: input.embeddedWide ? 0 : safeTop,

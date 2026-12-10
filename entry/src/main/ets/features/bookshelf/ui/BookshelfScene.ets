@@ -14,6 +14,7 @@ import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
+import { readerScrollHeaderScrolled } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
@@ -442,18 +443,25 @@ export struct BookshelfScene {
   private rows: ShelfBook[] | undefined;
   private afterMenu?: () => void = undefined;
   private appliedScrollTop = 0;
+  private appliedHeaderBottom = 0;
+  private firstVisibleIndex = 0;
+  private scrollRequest: number = 0;
+  private pendingScroll: 'none' | 'anchor' | 'top' = 'none';
   private restoredAnchor = false;
   private returnFocus?: BookshelfDetailReturnFocus = undefined;
 
   aboutToAppear(): void {
     this.mounted = true;
     this.appliedScrollTop = this.read.scrollTopToken;
+    this.appliedHeaderBottom = this.read.headerBottom;
     this.bindNavigation();
     this.updateRows();
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.firstVisibleIndex = 0;
+    this.cancelPendingScroll();
     this.restoredAnchor = false;
     this.rowPress.cancel();
     this.releaseNavigation();
@@ -476,6 +484,7 @@ export struct BookshelfScene {
 
   private bindNavigation(): void {
     if (!this.mounted) return;
+    this.cancelPendingScroll();
     this.releaseNavigation();
     const navigation = this.navigation, identity = this.lease(navigation);
     this.boundNavigation = navigation;
@@ -537,20 +546,26 @@ export struct BookshelfScene {
     const books = this.read.snapshot.books, navigation = this.navigation;
     if (this.rows !== books) { this.rows = books; this.syncBuckets(); }
     if (!this.current(navigation)) return;
+    const headerBottomChanged = this.appliedHeaderBottom !== this.read.headerBottom;
+    this.appliedHeaderBottom = this.read.headerBottom;
     if (this.appliedScrollTop !== this.read.scrollTopToken) {
       this.appliedScrollTop = this.read.scrollTopToken;
-      this.restoreScroll(0, navigation);
+      this.resetScrollTop(navigation);
       return;
     }
     this.returnFocus ??= this.ports?.takeDetailReturnFocus(navigation);
     const focus = this.returnFocus;
     const anchor = focus === undefined ? this.read.anchorKey : bookIdentity(focus);
-    const index = books.findIndex((book: ShelfBook): boolean => bookIdentity(book) === anchor);
-    if (index < 0 || focus === undefined && this.restoredAnchor) return;
+    if ((focus === undefined && this.restoredAnchor) ||
+      !books.some((book: ShelfBook): boolean => bookIdentity(book) === anchor)) {
+      if (headerBottomChanged && !this.read.headerScrolled && this.pendingScroll !== 'anchor') {
+        this.alignTopAfterLayout(navigation);
+      }
+      return;
+    }
     this.restoredAnchor = true;
     this.returnFocus = undefined;
-    const bucketIndex = this.preambleCount() + Math.floor(index / this.columnsCount());
-    this.restoreScroll(bucketIndex, navigation, focus === undefined ? undefined : rowId(books[index], navigation, focus.listMore));
+    this.restoreScroll(anchor, navigation, focus);
   }
 
   private preambleCount(): number {
@@ -559,18 +574,69 @@ export struct BookshelfScene {
       (this.read.snapshot.visualAdmitted && this.filters ? 1 : 0) + 1;
   }
 
-  private restoreScroll(index: number, navigation: number, focus?: string): void {
+  private restoreScroll(anchor: string, navigation: number, focus?: BookshelfDetailReturnFocus): void {
+    this.pendingScroll = 'anchor';
+    const request = ++this.scrollRequest;
     try {
       const ui = this.getUIContext();
       ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+        if (this.scrollRequest !== request) return;
+        this.pendingScroll = 'none';
         if (!this.current(navigation)) return;
-        this.scroller.scrollToIndex(index);
+        const books = this.read.snapshot.books;
+        const index = books.findIndex((book: ShelfBook): boolean => bookIdentity(book) === anchor);
+        if (index < 0) return;
+        this.scroller.scrollToIndex(this.preambleCount() + Math.floor(index / this.columnsCount()));
         if (focus !== undefined) {
-          try { ui.getFocusController().requestFocus(focus); } catch (_) { /* Focus may wait for List virtualization. */ }
+          try { ui.getFocusController().requestFocus(rowId(books[index], navigation, focus.listMore)); }
+          catch (_) { /* Focus may wait for List virtualization. */ }
         }
       }));
-    } catch (_) { /* A retired viewport has no active native scroller. */ }
+    } catch (_detached) {
+      this.pendingScroll = 'none';
+    }
   }
+
+  private resetScrollTop(navigation: number): void {
+    this.alignTopAfterLayout(navigation);
+    this.firstVisibleIndex = 0;
+    this.read.anchorKey = '';
+    this.read.headerScrolled = false;
+  }
+
+  private alignTopAfterLayout(navigation: number): void {
+    if (this.pendingScroll === 'top') return;
+    this.pendingScroll = 'top';
+    const request = ++this.scrollRequest;
+    try {
+      const ui = this.getUIContext();
+      ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+        if (this.scrollRequest !== request) return;
+        this.pendingScroll = 'none';
+        if (!this.current(navigation)) return;
+        try { this.scroller.scrollEdge(Edge.Top); }
+        catch (_detached) { /* A retired viewport has no active native scroller. */ }
+      }));
+    } catch (_detached) {
+      this.pendingScroll = 'none';
+    }
+  }
+
+  private cancelPendingScroll(): void {
+    this.scrollRequest += 1;
+    this.pendingScroll = 'none';
+  }
+
+  private updateHeaderScrolled(navigation: number): void {
+    if (!this.current(navigation) || this.pendingScroll === 'top') return;
+    try {
+      const y = this.scroller.currentOffset()?.yOffset;
+      const next = readerScrollHeaderScrolled(y, this.read.headerBottom + TOK_SPACE_XS, 4, this.firstVisibleIndex);
+      if (next !== this.read.headerScrolled) this.read.headerScrolled = next;
+      if (this.firstVisibleIndex === 0 && !this.read.headerScrolled && this.read.anchorKey !== '') this.read.anchorKey = '';
+    } catch (_detached) { /* Scroller may detach during route teardown. */ }
+  }
+
   private visibleRows(first: number, last: number, navigation: number): void {
     if (!this.current(navigation)) return;
     const preamble = this.preambleCount();
@@ -578,8 +644,11 @@ export struct BookshelfScene {
     const bookFirst = Math.max(0, (first - preamble) * cols);
     const bookLast = Math.max(bookFirst, (last - preamble + 1) * cols - 1);
     const book = this.read.snapshot.books[bookFirst];
-    if (first > 0) this.read.headerScrolled = true;
-    if (book !== undefined) this.read.anchorKey = bookIdentity(book);
+    if (this.pendingScroll !== 'top') {
+      this.firstVisibleIndex = first;
+      this.updateHeaderScrolled(navigation);
+      if (first >= preamble && book !== undefined) this.read.anchorKey = bookIdentity(book);
+    }
     this.ports?.prepareVisibleBooks(this.read.snapshot.books.slice(bookFirst, bookLast + 1));
   }
   private openMenu(navigation: number, book?: ShelfBook): void {
@@ -978,15 +1047,15 @@ export struct BookshelfScene {
           const w = readerPageAreaLength(area.width);
           if (w > 0 && Math.abs(w - this.viewportWidth) >= 0.5) this.viewportWidth = w;
         })
-        .onDidScroll((): void => {
-          if (!this.current(this.navigation)) return;
-          try {
-            const y = this.scroller.currentOffset()?.yOffset ?? 0;
-            this.read.headerScrolled = y > 6;
-          } catch (_) { /* Scroller may detach during route teardown. */ }
+        .onDidScroll((): void => this.updateHeaderScrolled(this.navigation))
+        .onWillStartDragging((): void => this.cancelPendingScroll())
+        .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
+          if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
+            source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) this.cancelPendingScroll();
         })
         .onScrollStart((): void => this.rowPress.cancel())
-        .onScrollIndex((first: number, last: number): void => this.visibleRows(first, last, this.navigation));
+        .onScrollIndex((first: number, last: number): void => this.visibleRows(first, last, this.navigation))
+        .onScrollStop((): void => this.updateHeaderScrolled(this.navigation));
     }.width('100%').height('100%').alignItems(HorizontalAlign.Start)
       .padding({ left: TOK_SPACE_MD, right: TOK_SPACE_MD })
       .hitTestBehavior(this.feedbackEnabled ? HitTestMode.Default : HitTestMode.None)
@@ -1090,7 +1159,8 @@ export struct BookshelfScene {
             this.ports?.openDestination(tab);
         },
         onCurrentTabTap: (_tab: string, navigation?: number): void => {
-          if (this.interactive(navigation ?? this.navigation)) this.scroller.scrollToIndex(0);
+          const currentNavigation = navigation ?? this.navigation;
+          if (this.interactive(currentNavigation)) this.resetScrollTop(currentNavigation);
         },
         content: (): void => { this.shelfContent(); },
       });

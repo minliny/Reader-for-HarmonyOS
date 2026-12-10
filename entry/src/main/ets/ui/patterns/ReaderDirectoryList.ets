@@ -1,5 +1,5 @@
 import type { LocalReadingTocEntry } from '../../common/reading/LocalReadingFlowTypes';
-import { ReaderScrollLayout, readerScrollEndOffset, readerScrollStartOffset } from '../layout/ReaderScrollLayout';
+import { ReaderScrollLayout, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollStartOffset } from '../layout/ReaderScrollLayout';
 import { sameReaderDirectoryData, snapshotReaderDirectoryData } from '../../common/reading/ReaderDirectoryDataSnapshot';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import type { KeyedListDiffOp } from '../foundation/ReaderKeyedListDiff';
@@ -183,6 +183,12 @@ export struct ReaderDirectoryList {
     } catch (_error) { /* Geometry probe is diagnostic-only; the scroller may be unbound. */ }
   }
 
+  private effectiveContentStartOffset(): number {
+    if (this.materializedInsets) return 0;
+    if (this.naturalRowHeight) return this.listPaddingTop >= 0 ? this.listPaddingTop : this.listPaddingY;
+    return readerScrollStartOffset(this.scrollLayout);
+  }
+
   build() {
     List({ space: 0, scroller: this.scroller }) {
       if (this.materializedInsets) {
@@ -223,8 +229,7 @@ export struct ReaderDirectoryList {
     })
     // Publish one pair: text keeps the parent's overlay clearance, while
     // natural manga rows carry their own padding inside the scroll content.
-    .contentStartOffset(this.materializedInsets ? 0 : this.naturalRowHeight ? (this.listPaddingTop >= 0 ? this.listPaddingTop : this.listPaddingY) :
-      readerScrollStartOffset(this.scrollLayout))
+    .contentStartOffset(this.effectiveContentStartOffset())
     .contentEndOffset(this.materializedInsets ? 0 : this.naturalRowHeight ? (this.listPaddingBottom >= 0 ? this.listPaddingBottom : this.listPaddingY) :
       readerScrollEndOffset(this.scrollLayout))
     .scrollBar(this.naturalRowHeight ? BarState.Auto : BarState.Off)
@@ -246,7 +251,9 @@ export struct ReaderDirectoryList {
     .onDidScroll((offset: number, _state: ScrollState): void => {
       this.probeGeometry(`did delta=${offset}`);
       const current = this.scroller?.currentOffset().yOffset;
-      if (current !== undefined && Number.isFinite(current)) this.onScrollOffset(current);
+      if (current !== undefined && Number.isFinite(current)) {
+        this.onScrollOffset(readerScrollDistanceFromTop(current, this.effectiveContentStartOffset()));
+      }
     })
     .onScrollIndex((start: number, _end: number, _center: number): void => {
       this.firstVisibleIndex = start;

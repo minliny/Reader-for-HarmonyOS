@@ -5,6 +5,7 @@ import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfFlowGateway';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
+import type { ReaderPageChromeMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -167,6 +168,7 @@ export struct BookshelfMultiSelectPage {
   @Prop @Watch('reconcileSelection') books: ShelfBook[] = [];
   @Prop initialSelectedKey: string = '';
   @Prop headerTopSafeInset: number = 0;
+  @Prop chromeMode: ReaderPageChromeMode = 'auto';
   @Prop busy: boolean = false;
   @Prop ready: boolean = true;
   isInputAllowed?: () => boolean = undefined;
@@ -205,7 +207,8 @@ export struct BookshelfMultiSelectPage {
 
   @Builder
   private selectionHeader() {
-    PageBackBar({ floating: true, centered: true, title: '已选择 ' + this.selected.length.toString() + ' 本',
+    PageBackBar({ floating: true, centered: true, chromeMode: this.chromeMode,
+      title: '已选择 ' + this.selected.length.toString() + ' 本',
       onBack: (): void => { if (this.isInputAllowed?.() ?? true) this.onCancel(); } });
   }
 
@@ -264,7 +267,8 @@ export struct BookshelfMultiSelectPage {
   }
 
   build() {
-    ReaderStandardPage({ variant: 'management', floatingHeader: true, headerTopSafeInset: this.headerTopSafeInset,
+    ReaderStandardPage({ variant: 'management', floatingHeader: true, chromeMode: this.chromeMode,
+      headerTopSafeInset: this.headerTopSafeInset,
       footerMode: 'floatingActionBar', scrollOwner: 'native-list',
       onNativeListScrollStart: (): void => this.rowPress.cancel(),
       header: (): void => { this.selectionHeader(); },

@@ -44,3 +44,17 @@ export function readerScrollStartOffset(layout: ReaderScrollLayout): number {
 export function readerScrollEndOffset(layout: ReaderScrollLayout): number {
   return layout.mode === 'contentOffset' ? layout.endInset : 0;
 }
+
+/** A native List with a start offset reports -startOffset at its top edge. */
+export function readerScrollDistanceFromTop(rawOffsetY: number | undefined, startOffset: number): number {
+  return rawOffsetY !== undefined && Number.isFinite(rawOffsetY) ? rawOffsetY + startOffset : 0;
+}
+
+export function readerScrollHeaderScrolled(rawOffsetY: number | undefined, startOffset: number,
+  thresholdVp: number = 4, firstVisibleIndex: number = 0): boolean {
+  return firstVisibleIndex > 0 || readerScrollDistanceFromTop(rawOffsetY, startOffset) > thresholdVp;
+}
+
+export function readerScrollRawOffsetForDistance(distanceFromTop: number, startOffset: number): number {
+  return distanceFromTop - startOffset;
+}

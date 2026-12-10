@@ -161,8 +161,7 @@ function AppPrimarySearchHeader($$: AppPrimaryRouteInput) {
     animateOnAppear: $$.presentations.search.animateOnAppear, expandedLayout: $$.scope.expanded,
     interactive: $$.scope.foreground && !$$.scope.covered,
     headerTopSafeInset: $$.headerTopSafeInset ?? -1,
-    continueCardRect: $$.presentations.search.continueCardRect($$.scope.navigation, $$.scope.mounting,
-      $$.presentations.read.snapshot.continueReading),
+    continueReading: $$.presentations.read.snapshot.continueReading,
     onHistoryCoverageChanged: (suppressed: boolean, identity: number, generation: number, mounting: number): void =>
       $$.libraryJourney.headerActions($$.scope.owner, $$.presentations.search.host)
         .onHistoryCoverageChanged(suppressed, identity, generation, mounting),

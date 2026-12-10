@@ -6,7 +6,7 @@ import type {
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { READER_GLASS_BLUR_VP, readerFrostedInnerSurfaceColor, readerFrostedPanelMaterial,
   readerFrostedSheetBorder, readerFrostedSheetMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation,
-  resolvePopupSpec, resolveDialogSpec, resolveDrawerSpec, resolveSheetSpec,
+  READER_EFFECT_SYS_OPTIONS, resolvePopupSpec, resolveDialogSpec, resolveDrawerSpec, resolveSheetSpec,
   type SheetSpecId } from './ReaderSurfaceSpecs';
 import { ReaderInsetsVp } from '../foundation/ReaderWindowMetrics';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
@@ -129,7 +129,7 @@ export class ReaderBoundedFrameModifier implements AttributeModifier<CommonAttri
     border: BorderOptions | undefined, solidBackground?: string): void {
     const frosted = this.material?.frosted === true;
     instance.backgroundColor(frosted ? Color.Transparent : (solidBackground ?? readerAppColor('TOK_SURFACE_SOLID', this.scheme)))
-      .backgroundEffect(frosted ? background : undefined)
+      .backgroundEffect(frosted ? background : undefined, READER_EFFECT_SYS_OPTIONS)
       .border(border)
       .shadow(READER_NO_SHADOW);
   }

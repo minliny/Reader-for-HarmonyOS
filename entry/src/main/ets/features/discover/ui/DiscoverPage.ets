@@ -23,6 +23,8 @@ import { MainTabShell } from '../../../app/navigation/MainTabShell';
 import { readerMainNavigationMode, readerMainRailLeading, readerMainRailBottomInset } from '../../../app/navigation/MainNavigationSpec';
 import { readerPageContentStartInset } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
+import { readerScrollHeaderScrolled } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
@@ -165,6 +167,8 @@ export struct DiscoverPage {
   @State @Watch('syncBookDataSource') private failedCoverUrls: string[] = BookCoverFailureCache.snapshotUrls();
   @State private failedCoverGeneration: number = -1;
   @State private headerScrolled: boolean = false;
+  private scrollResetGeneration: number = 0;
+  private scrollResetRequest: number = 0;
   private readonly discoverScroller: Scroller = new Scroller();
   private readonly bookDataSource: DiscoverBookDataSource = new DiscoverBookDataSource();
   private cachedBooksRef: DiscoverBook[] | undefined = undefined;
@@ -177,6 +181,7 @@ export struct DiscoverPage {
     this.failedCoverUrls = BookCoverFailureCache.snapshotUrls();
     this.onGeometryInputsChanged();
     this.lastReadFeedback = this.readFeedbackIdentity();
+    this.scrollResetGeneration = this.presentation.scrollResetGeneration;
     this.syncBookDataSource();
     registerReaderFonts(this.getUIContext().getFont());
   }
@@ -186,6 +191,7 @@ export struct DiscoverPage {
     this.failedCoverGeneration = -1;
     this.failedCoverUrls = [];
     this.mounted = false;
+    this.scrollResetRequest += 1;
     this.measurementKey += 1;
     this.headerInputs = '';
     this.measurements.clear();
@@ -212,6 +218,15 @@ export struct DiscoverPage {
 
   private onPresentationChanged(): void {
     this.syncBookDataSource();
+    if (this.mounted && this.scrollResetGeneration !== this.presentation.scrollResetGeneration) {
+      this.scrollResetGeneration = this.presentation.scrollResetGeneration;
+      const request = ++this.scrollResetRequest;
+      this.headerScrolled = false;
+      const ui = this.getUIContext();
+      ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
+        if (this.mounted && this.scrollResetRequest === request) this.discoverScroller.scrollEdge(Edge.Top);
+      }));
+    }
     const identity = this.readFeedbackIdentity();
     if (!this.mounted || identity === this.lastReadFeedback) return;
     this.lastReadFeedback = identity;
@@ -219,6 +234,15 @@ export struct DiscoverPage {
     if (this.presentation.loading || this.presentation.books.length === 0 ||
       (operation?.fact !== 'refreshFailed' && operation?.fact !== 'partial')) return;
     try { this.transientFeedback.show(() => this.getUIContext(), { message: this.recovery().message, duration: READER_FEEDBACK_EXTENDED_MS }, (): boolean => this.mounted); } catch (_) { /* Recovery toast is best-effort; recovery banner still shows the message. */ }
+  }
+
+  private updateHeaderScrolled(): void {
+    if (!this.mounted) return;
+    try {
+      const y = this.discoverScroller.currentOffset()?.yOffset;
+      const next = readerScrollHeaderScrolled(y, this.pageGeometry().content.startInset, 4);
+      if (next !== this.headerScrolled) this.headerScrolled = next;
+    } catch (_detached) { /* Scroller may be detached during teardown. */ }
   }
 
   build() {
@@ -237,19 +261,27 @@ export struct DiscoverPage {
   }
 
   @Builder
+  private refreshAction() {
+    ReaderIconButton({
+      icon: (this.appThemeScheme === 'night' ? $r('app.media.discover_refresh_theme_night') : $r('app.media.discover_refresh')),
+      specId: 'toolbar-standard',
+      accessibilityLabel: '刷新',
+      actionEnabled: !this.presentation.loading,
+      onTap: (): void => this.onRefresh(),
+    });
+  }
+
+  @Builder
   private homeTopBar() {
     Row() {
       if (this.isRailActive()) { Blank().width(readerMainRailLeading()); }
       Column() {
-        AppTopBar({ title: '发现', floating: true }) {
-          ReaderIconButton({
-            icon: (this.appThemeScheme === 'night' ? $r('app.media.discover_refresh_theme_night') : $r('app.media.discover_refresh')),
-            specId: 'toolbar-standard',
-            accessibilityLabel: '刷新',
-            actionEnabled: !this.presentation.loading,
-            onTap: (): void => this.onRefresh(),
-          });
-        }
+        AppTopBar({
+          title: '发现',
+          floating: true,
+          centered: true,
+          trailing: (): void => { this.refreshAction(); },
+        });
       }.layoutWeight(1);
     }.width('100%');
   }
@@ -313,12 +345,13 @@ export struct DiscoverPage {
     .contentStartOffset(this.pageGeometry().content.startInset)
     .contentEndOffset(this.pageGeometry().content.endInset)
     .scrollBar(BarState.Off)
-    .onDidScroll((_dx: number, _dy: number): void => {
-      try {
-        const next = (this.discoverScroller.currentOffset()?.yOffset ?? 0) > 4;
-        if (this.headerScrolled !== next) this.headerScrolled = next;
-      } catch (_detached) { /* Scroller may be detached mid-scroll; header shadow state is cosmetic. */ }
-    });
+    .onWillStartDragging((): void => { this.scrollResetRequest += 1; })
+    .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
+      if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
+        source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) this.scrollResetRequest += 1;
+    })
+    .onDidScroll((): void => this.updateHeaderScrolled())
+    .onScrollStop((): void => this.updateHeaderScrolled());
   }
 
   private recovery(): ReaderRecoveryView {

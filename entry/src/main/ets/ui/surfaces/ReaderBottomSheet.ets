@@ -1,5 +1,5 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
-import { isReaderNativeChromeStyle, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
+import { canUseReaderNativeHostSurface, resolveReaderModalScrimColor } from '../../common/HarmonyCapabilityPolicy';
 import { acquireAppOverlayChrome, ReaderOverlayChromeLease } from '../../common/ReaderOverlayChromePort';
 import { readerUiScrimmedStatusChrome } from './ReaderOverlayChromeHelper';
 import { READER_LAYOUT_DEBUG_BUILD, ReaderLayoutOverlayRoot, newReaderLayoutModalId, publishReaderLayoutModal }
@@ -12,7 +12,7 @@ import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../found
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderRectVp } from '../foundation/ReaderWindowMetrics';
 import { readerBottomSheetBottomPadding, readerBottomSheetViewport, type ReaderBottomSheetViewport } from '../layout/ReaderOverlayGeometry';
-import { readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation, resolveSheetSpec,
+import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedSheetBorder, readerFrostedSheetMaterial, readerSurfaceElevation, resolveSheetSpec,
   type SheetSpecId, type SheetSurfaceSpec } from './ReaderSurfaceSpecs';
 import { applyReaderSheetMaterial, defaultNavigationPreferences, readerCustomSurfacePaint,
   ReaderModalScrimModifier, readerNativeHostMaterial } from './ReaderSurfaceMaterial';
@@ -101,7 +101,13 @@ export struct ReaderBottomSheet {
   }
 
   private usesNativeSheet(): boolean {
-    return isReaderNativeChromeStyle(this.appearancePreferences);
+    return canUseReaderNativeHostSurface(this.appearancePreferences, this.scheme, this.systemScheme);
+  }
+
+  private resolvedSheetWidth(): number {
+    const viewportWidth = this.frameViewport().width;
+    const cap = Math.min(this.surfaceWidth, this.spec().maxWidth);
+    return viewportWidth > 0 ? Math.min(cap, viewportWidth) : cap;
   }
 
   private nativeSheetMaterial(): ReaderSurfaceMaterialDecision {
@@ -256,6 +262,7 @@ export struct ReaderBottomSheet {
       readerAppColor(this.spec().hostMaskRole, this.scheme), false, material.native, true, false);
     const options: SheetOptions = {
       height: this.fillSurfaceHeight && this.maxSurfaceHeight > 0 ? this.maxSurfaceCapHeight() : SheetSize.FIT_CONTENT,
+      width: this.resolvedSheetWidth(),
       preferType: SheetType.BOTTOM,
       dragBar: false,
       showClose: false,
@@ -449,7 +456,7 @@ export struct ReaderBottomSheet {
         .borderRadius({ topLeft: this.spec().borderRadius, topRight: this.spec().borderRadius })
         .backgroundColor(this.frameMaterial().frosted ? Color.Transparent :
           readerAppColor(this.spec().hostBackgroundRole, this.scheme))
-        .backgroundEffect(this.frameMaterial().frosted ? readerFrostedSheetMaterial(this.scheme) : undefined)
+        .backgroundEffect(this.frameMaterial().frosted ? readerFrostedSheetMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
         .border(this.frameMaterial().frosted ?
           { width: { top: this.spec().hostBorderWidth }, color: readerFrostedSheetBorder(this.scheme) } :
           { width: { top: this.spec().hostBorderWidth }, color: readerAppColor(this.spec().hostBorderRole, this.scheme) })

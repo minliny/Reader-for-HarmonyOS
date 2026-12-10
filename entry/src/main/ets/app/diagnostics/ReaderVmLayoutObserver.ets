@@ -409,7 +409,7 @@ export struct ReaderVmLayoutObserver {
       const allowedQueries = Math.min(remainingNodes, Math.max(0, remainingQueries));
       const childQuery = readerFrameChildQueryRange(firstChildIndex, lastChildIndex, allowedQueries);
       const audit = this.nativeLayoutAudit.record(this.getUIContext(), node, uniqueId, nodeId, nodeType, effectiveOpacity,
-        invariantBounds, visit.clip, visit.nonScrollClip, visit.auditParent, firstChildIndex < 0);
+        invariantBounds, visit.clip, visit.nonScrollClip, visit.auditParent, firstChildIndex < 0, invariantTag);
       const suppressInput = visit.auditParent?.suppressInput === true || audit.enabled === false || audit.hitTest === 'none';
       if (effectiveOpacity === 0 && suppressInput && invariantTag?.role !== 'modal-overlay' && invariantTag?.role !== 'key-control') {
         continue;

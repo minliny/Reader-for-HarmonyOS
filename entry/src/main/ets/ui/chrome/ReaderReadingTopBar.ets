@@ -6,7 +6,8 @@ import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
-import { readerFloatingHudShadow, readerFrostedBarMaterial, readerHeaderVeilBorder } from '../surfaces/ReaderSurfaceSpecs';
+import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedBarMaterial, readerHeaderVeilBorder }
+  from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
 import { resolveReaderReadingTopBarSubtitle, type ReaderReadingTopBarSubtitleLayout } from './ReaderReadingTopBarSubtitle';
@@ -201,7 +202,7 @@ export struct ReaderReadingTopBar {
       }.width('100%').height('100%')
         .backgroundColor(this.materialDecision().frosted ?
           Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.scheme))
-        .backgroundEffect(this.materialDecision().frosted ? readerFrostedBarMaterial(this.scheme) : undefined)
+        .backgroundEffect(this.materialDecision().frosted ? readerFrostedBarMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
         .border({ width: 1, color: readerHeaderVeilBorder(this.scheme) })
         .borderRadius(this.resolvedHeight() / 2)
         .clip(true);

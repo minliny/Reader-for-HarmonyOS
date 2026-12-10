@@ -8,12 +8,9 @@ import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOff
 import { DownloadCore, DownloadBookView, DownloadChapter, downloadKey } from '../application/DownloadCore';
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
 import type { SharedDownloadAction, SharedDownloadCoordinatorSnapshot, SharedDownloadExpectedChapter, SharedDownloadJob } from '../application/SharedDownloadCoordinator';
-import type {
-  SharedDownloadOpeningIntent,
-  SharedDownloadViewState,
-  SharedDownloadReturnState,
-  SharedDownloadReadingFocus,
-  SharedDownloadReadingControl,
+import {
+  SHARED_DOWNLOAD_SCROLL_TOP, type SharedDownloadOpeningIntent, type SharedDownloadViewState,
+  type SharedDownloadReturnState, type SharedDownloadReadingFocus, type SharedDownloadReadingControl,
 } from './SharedDownloadUiContract';
 
 export interface DownloadReadingEntry {
@@ -42,7 +39,8 @@ export interface DownloadPaint {
 }
 
 export function downloadInitialView(): SharedDownloadViewState {
-  return { query: '', type: 'all', state: 'all', detailKey: '', listScroll: 0, chapterScroll: 0 };
+  return { query: '', type: 'all', state: 'all', detailKey: '',
+    listScroll: SHARED_DOWNLOAD_SCROLL_TOP, chapterScroll: SHARED_DOWNLOAD_SCROLL_TOP };
 }
 
 function copyDownloadView(view: SharedDownloadViewState): SharedDownloadViewState {
@@ -77,7 +75,7 @@ export class SharedDownloadPresentation {
     this.opening = opening;
     if (intent.kind !== 'resume') {
       this.readingFocus = undefined;
-      if (intent.detailKey !== this.view.detailKey) this.view.chapterScroll = 0;
+      if (intent.detailKey !== this.view.detailKey) this.view.chapterScroll = SHARED_DOWNLOAD_SCROLL_TOP;
       this.view.detailKey = intent.detailKey;
     }
     const rows = intent.kind === 'resume' && this.savedOwner === owner ? this.savedRows : [];

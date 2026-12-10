@@ -12,7 +12,7 @@ import { measureReaderControlText } from './ReaderControlLayout';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL } from '../../../ui/layout/TransitionInvariantEvaluator';
 
@@ -110,7 +110,10 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
 
   applyNormalAttribute(instance: CommonAttribute): void {
     if (this.material?.frosted === true) {
-      instance.backgroundColor(Color.Transparent).backgroundEffect(readerFrostedBarMaterial(this.scheme))
+      const press = new ReaderPressFeedback(Color.Transparent, this.scheme, READER_SESSION_CAPSULE_RADIUS,
+        READER_SESSION_CAPSULE_RADIUS, true, this.pressed);
+      instance.backgroundColor(this.pressed ? press.pressedSurface() : Color.Transparent)
+        .backgroundEffect(readerFrostedBarMaterial(this.scheme), READER_EFFECT_SYS_OPTIONS)
         .border({ width: 1, color: readerSessionCapsuleColor('border', this.scheme, this.border) })
         .borderRadius(READER_SESSION_CAPSULE_RADIUS)
         .shadow(READER_NO_SHADOW)

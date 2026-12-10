@@ -17,6 +17,7 @@ export interface DiscoverPresentation {
   kinds: DiscoverKind[];
   activeKindIndex: number;
   books: DiscoverBook[];
+  scrollResetGeneration: number;
   page: number;
   hasPrevious: boolean;
   hasNext: boolean;
@@ -26,7 +27,7 @@ export interface DiscoverPresentation {
 }
 export const EMPTY_DISCOVER_PRESENTATION: DiscoverPresentation = {
   sources: [], activeSourceIndex: 0, kinds: [], activeKindIndex: 0,
-  books: [], page: 1, hasPrevious: false, hasNext: false, loading: false, statusMessage: '',
+  books: [], scrollResetGeneration: 0, page: 1, hasPrevious: false, hasNext: false, loading: false, statusMessage: '',
 };
 interface DiscoverPatch {
   sources?: DiscoverSource[];
@@ -34,6 +35,7 @@ interface DiscoverPatch {
   kinds?: DiscoverKind[];
   activeKindIndex?: number;
   books?: DiscoverBook[];
+  scrollResetGeneration?: number;
   page?: number;
   hasPrevious?: boolean;
   hasNext?: boolean;
@@ -44,7 +46,8 @@ interface DiscoverPatch {
 interface DiscoverSourceCandidate { sources: DiscoverSource[]; sourceIndex: number; kinds: DiscoverKind[]; }
 interface DiscoverSourcesRead { kind: 'sources'; }
 interface DiscoverSourceRead { kind: 'source'; sources: DiscoverSource[]; sourceIndex: number; sourceId: string; }
-interface DiscoverPageRead { kind: 'page'; sourceId: string; kindIndex: number; url: string; page: number; probingNext: boolean; }
+type DiscoverPageIntent = 'source' | 'category' | 'refresh' | 'next-page' | 'previous-page';
+interface DiscoverPageRead { kind: 'page'; sourceId: string; kindIndex: number; url: string; page: number; intent: DiscoverPageIntent; }
 type DiscoverPendingRead = DiscoverSourcesRead | DiscoverSourceRead | DiscoverPageRead;
 
 interface DiscoverPresentationLease {
@@ -151,7 +154,7 @@ export class DiscoverOrchestrator {
     const session = this.session;
     this.pendingSourceIndex = undefined;
     this.publish({ loading: true });
-    this.enqueue(async (): Promise<void> => this.loadPage(session, index, 1, false));
+    this.enqueue(async (): Promise<void> => this.loadPage(session, index, 1, 'category'));
   }
   refresh(): void {
     if (!this.admitsIntent()) return;
@@ -160,7 +163,7 @@ export class DiscoverOrchestrator {
     const session = this.session;
     this.pendingSourceIndex = undefined;
     this.publish({ loading: true });
-    this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page, false));
+    this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page, 'refresh'));
   }
   nextPage(): void {
     if (!this.admitsIntent() || !this.presentation.hasNext ||
@@ -168,7 +171,7 @@ export class DiscoverOrchestrator {
     const session = this.session;
     this.pendingSourceIndex = undefined;
     this.publish({ loading: true });
-    this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page + 1, true));
+    this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page + 1, 'next-page'));
   }
   previousPage(): void {
     if (!this.admitsIntent() || !this.presentation.hasPrevious ||
@@ -176,7 +179,7 @@ export class DiscoverOrchestrator {
     const session = this.session;
     this.pendingSourceIndex = undefined;
     this.publish({ loading: true });
-    this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page - 1, false));
+    this.enqueue(async (): Promise<void> => this.loadPage(session, this.presentation.activeKindIndex, this.presentation.page - 1, 'previous-page'));
   }
 
   retryRead(generation: number): void {
@@ -206,7 +209,7 @@ export class DiscoverOrchestrator {
             this.publish({ loading: false });
             return;
           }
-          await this.loadPage(session, read.kindIndex, read.page, read.probingNext);
+          await this.loadPage(session, read.kindIndex, read.page, read.intent);
         }
       } finally { if (session === this.session) this.retryQueued = false; }
     });
@@ -223,7 +226,7 @@ export class DiscoverOrchestrator {
       if (!this.isCurrentRead(session, generation)) return;
       if (sources.length === 0) {
         this.pendingSourceIndex = undefined;
-        this.publish({ sources, activeSourceIndex: 0, books: [], kinds: [], activeKindIndex: 0,
+        this.publish({ sources, activeSourceIndex: 0, books: [], scrollResetGeneration: generation, kinds: [], activeKindIndex: 0,
           page: 1, hasPrevious: false, hasNext: false, loading: false, statusMessage: '没有已启用且支持发现的书源',
           operation: projectOperationFacts({ phase: 'empty', generation, value: [] }) });
         return;
@@ -259,7 +262,7 @@ export class DiscoverOrchestrator {
               message: '发现分类返回部分无效数据，保留当前结果' }) });
         } else {
           this.pendingSourceIndex = undefined;
-          this.publish({ sources, activeSourceIndex: sourceIndex, kinds, books: [], page: 1,
+          this.publish({ sources, activeSourceIndex: sourceIndex, kinds, books: [], scrollResetGeneration: generation, page: 1,
             activeKindIndex: 0, hasPrevious: false, hasNext: false, loading: false,
             statusMessage: `${source.name} 没有可执行分类`, operation: projectOperationFacts({ phase: 'empty', generation, value: [] }) });
         }
@@ -268,18 +271,18 @@ export class DiscoverOrchestrator {
       if (this.presentation.books.length === 0) {
         this.publish({ sources, activeSourceIndex: sourceIndex, kinds, activeKindIndex: 0 });
       }
-      await this.loadPage(session, 0, 1, false, { sources, sourceIndex, kinds }, generation, invalidKinds);
+      await this.loadPage(session, 0, 1, 'source', { sources, sourceIndex, kinds }, generation, invalidKinds);
     } catch (error) { this.fail(session, generation, '发现分类读取失败', error as Error); }
   }
 
-  private async loadPage(session: number, kindIndex: number, page: number, probingNext: boolean,
+  private async loadPage(session: number, kindIndex: number, page: number, intent: DiscoverPageIntent,
     candidate?: DiscoverSourceCandidate, sourceGeneration?: number, invalidKinds: number = 0): Promise<void> {
     const source = candidate === undefined ? this.currentSource() : candidate.sources[candidate.sourceIndex];
     const kinds = candidate?.kinds ?? this.presentation.kinds;
     const kind = kinds[kindIndex];
     if (source === undefined || kind === undefined || !this.isCurrentSession(session)) return;
     const generation = sourceGeneration ?? this.beginRead({ kind: 'page', sourceId: source.sourceId,
-      kindIndex, url: kind.url, page, probingNext } as DiscoverPageRead, `正在加载第 ${page} 页…`);
+      kindIndex, url: kind.url, page, intent } as DiscoverPageRead, `正在加载第 ${page} 页…`);
     this.publish({ loading: true, statusMessage: `正在加载第 ${page} 页…` });
     try {
       let invalidBooks = 0;
@@ -292,7 +295,7 @@ export class DiscoverOrchestrator {
           operation: projectOperationFacts({ phase: 'partial', value: this.retainedBooks(), generation, canRetry: true, message }) });
         return;
       }
-      if (probingNext && books.length === 0) {
+      if (intent === 'next-page' && books.length === 0) {
         this.pendingSourceIndex = undefined;
         this.publish({ loading: false, hasNext: false, statusMessage: '没有更多内容',
           operation: projectOperationFacts({ phase: 'succeeded', value: this.presentation.books, generation }) });
@@ -301,9 +304,12 @@ export class DiscoverOrchestrator {
       const partial = invalidBooks + invalidKinds;
       const message = `${source.name} · ${kind.title} · 第 ${page} 页 · ${books.length} 本` +
         (partial > 0 ? `；${partial} 项无效数据，已保留有效结果` : '');
+      const viewChanged = candidate !== undefined || kindIndex !== this.presentation.activeKindIndex ||
+        page !== this.presentation.page;
       this.pendingSourceIndex = undefined;
       this.publish({ sources: candidate?.sources, activeSourceIndex: candidate?.sourceIndex,
-        kinds, activeKindIndex: kindIndex, books, page, hasPrevious: page > 1, hasNext: books.length > 0,
+        kinds, activeKindIndex: kindIndex, books, scrollResetGeneration: viewChanged ? generation : undefined,
+        page, hasPrevious: page > 1, hasNext: books.length > 0,
         loading: false, statusMessage: message,
         operation: projectOperationFacts({ phase: partial > 0 ? 'partial' : books.length === 0 ? 'empty' : 'succeeded',
           value: books, generation, canRetry: partial > 0, message }) });
@@ -334,7 +340,8 @@ export class DiscoverOrchestrator {
     this.presentation = {
       sources: patch.sources ?? this.presentation.sources, activeSourceIndex: patch.activeSourceIndex ?? this.presentation.activeSourceIndex,
       kinds: patch.kinds ?? this.presentation.kinds, activeKindIndex: patch.activeKindIndex ?? this.presentation.activeKindIndex,
-      books: patch.books ?? this.presentation.books, page: patch.page ?? this.presentation.page,
+      books: patch.books ?? this.presentation.books, scrollResetGeneration: patch.scrollResetGeneration ?? this.presentation.scrollResetGeneration,
+      page: patch.page ?? this.presentation.page,
       hasPrevious: patch.hasPrevious ?? this.presentation.hasPrevious, hasNext: patch.hasNext ?? this.presentation.hasNext,
       loading: patch.loading ?? this.presentation.loading, statusMessage: patch.statusMessage ?? this.presentation.statusMessage,
       operation: patch.operation ?? this.presentation.operation,
@@ -353,6 +360,7 @@ export class DiscoverOrchestrator {
   private copy(source: DiscoverPresentation): DiscoverPresentation {
     return { sources: source.sources.slice(), activeSourceIndex: source.activeSourceIndex,
       kinds: source.kinds.slice(), activeKindIndex: source.activeKindIndex, books: source.books.slice(),
+      scrollResetGeneration: source.scrollResetGeneration,
       page: source.page, hasPrevious: source.hasPrevious, hasNext: source.hasNext,
       loading: source.loading, statusMessage: source.statusMessage,
       operation: source.operation === undefined ? undefined : this.copyFacts(source.operation, source.operation.canRetry) };
