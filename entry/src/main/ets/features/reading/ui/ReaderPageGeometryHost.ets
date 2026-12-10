@@ -8,6 +8,10 @@ import {
 import type { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
 import { createCoreReadingLayout, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
+import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex';
+import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
+import { collectReadingParagraphUtf16Ranges, readingParagraphBoundaryMode } from '../application/ReadingParagraphProjection';
+import { readingChapterLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import type { ReaderSettingsSnapshot, ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
 import { READER_BOOKMARK_RIBBON_REST_EXPOSED_VP, READER_BOOKMARK_RIBBON_WIDTH }
   from '../presentation/ReaderBookmarkProjection';
@@ -22,8 +26,13 @@ import {
 } from './ReaderPageChromeLayout';
 import { createNativeReadingPaginationLayoutSignature } from './ReaderAppearanceRenderStyle';
 import { READER_PAGE_CHROME_TOP_ROW_PADDING_VP, resolveReaderReadingLayout, type ReaderReadingLayoutSnapshot } from './ReaderLayoutGeometry';
-import type { ReadingChromeState } from './ReadingRenderState';
+import type { ReadingChromeState, ReadingRenderState } from './ReadingRenderState';
 import type { ReadingSessionRoute } from './ReadingSessionContext';
+
+export function firstReaderParagraphStart(chapter: ReadingSessionChapter, bookKind: string | undefined): number {
+  const ranges = collectReadingParagraphUtf16Ranges(chapter.content, readingParagraphBoundaryMode(chapter.sourceId, bookKind));
+  return ranges.length === 0 ? 0 : readingChapterLayoutMap(chapter).scalarForUtf16(ranges[0].startUtf16);
+}
 
 // Only font metrics are shared, never page/bookmark state. The bounded cache
 // serves both page-owned chrome rasters and the live bookmark overlay.
@@ -158,6 +167,21 @@ export class ReaderPageGeometryHost {
       chrome.appearanceSnapshot,
       false,
     );
+  }
+
+  chapterKey(render: ReadingRenderState, route: ReadingSessionRoute, metrics: ReaderWindowMetricsSnapshot,
+    chapterIndex: number, contentVersion: string): ReadingPaginationKey {
+    const key: ReadingPaginationKey = { sourceId: route.sourceId(), bookId: route.bookId(), chapterIndex,
+      layoutSignature: this.sessionPaginationLayoutSignature(render.chrome, route, metrics), contentVersion };
+    render.published.chapterKeys.set(chapterIndex, key);
+    return key;
+  }
+
+  existingChapterKey(render: ReadingRenderState, route: ReadingSessionRoute, metrics: ReaderWindowMetricsSnapshot,
+    chapterIndex: number): ReadingPaginationKey | undefined {
+    const key = render.published.chapterKeys.get(chapterIndex);
+    if (key === undefined) return undefined;
+    return key.layoutSignature === this.sessionPaginationLayoutSignature(render.chrome, route, metrics) ? key : undefined;
   }
 
   readingLayout(width: number, height: number, metrics: ReaderWindowMetricsSnapshot, expanded: boolean,

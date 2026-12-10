@@ -174,6 +174,7 @@ export type ReaderPageTurnDeferredChapterAction = 'requested' | 'selected' | 're
  * the prepared settlement owner continues to serialize Core writes. */
 export class ReaderPageTurnInput {
   gesture: ReaderPageGestureState = createReaderPageGestureState();
+  rapidTurn: ReaderPageTurnDirection | undefined;
 }
 
 export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends ReaderPreparedNeighbourIdentity, TSelection, TAppearance, TWindowSettings> {
@@ -182,7 +183,6 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   animationFinished: boolean = false;
   // Includes the in-flight page until presentation and its persistence settle.
   private rapidDelta: number = 0;
-  private rapidTurn: ReaderPageTurnDirection | undefined;
   private rapidRetries: number = 0;
   private controlRequested: boolean = false;
   private pendingPointer: boolean = false;
@@ -206,25 +206,25 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   set gesture(value: ReaderPageGestureState) { this.input.gesture = value; }
 
   get pendingDelta(): number { return this.rapidDelta; }
-  get inFlightDirection(): ReaderPageTurnDirection | undefined { return this.rapidTurn; }
+  get inFlightDirection(): ReaderPageTurnDirection | undefined { return this.input.rapidTurn; }
   get deferredPointerReserved(): boolean { return this.pendingPointer; }
   direction(): ReaderPageTurnDirection | undefined {
     return this.rapidDelta > 0 ? 'next' : this.rapidDelta < 0 ? 'previous' : undefined;
   }
 
-  hasRapidWork(): boolean { return this.rapidDelta !== 0 || this.rapidTurn !== undefined || this.controlRequested; }
+  hasRapidWork(): boolean { return this.rapidDelta !== 0 || this.input.rapidTurn !== undefined || this.controlRequested; }
 
   cancelRapid(): void {
     this.rapidDelta = 0;
-    this.rapidTurn = undefined;
+    this.input.rapidTurn = undefined;
     this.rapidRetries = 0;
     this.controlRequested = false;
   }
 
   reachBoundary(direction: ReaderPageTurnDirection): void {
     if (this.direction() === direction) this.rapidDelta = 0;
-    if (this.rapidTurn === direction) {
-      this.rapidTurn = undefined;
+    if (this.input.rapidTurn === direction) {
+      this.input.rapidTurn = undefined;
       this.rapidRetries = 0;
     }
   }
@@ -248,7 +248,7 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
     if (!host.lifecycleActive()) return { kind: 'blocked', reason: 'lifecycle' };
     if (!host.interactionEnabled()) return { kind: 'blocked', reason: host.controlVisible() ? 'control' : 'overlay' };
     const boundary = host.directBoundary(direction);
-    if (boundary !== undefined && this.rapidTurn === undefined) {
+    if (boundary !== undefined && this.input.rapidTurn === undefined) {
       this.reachBoundary(direction);
       host.finishDirectGesture();
       return boundary;
@@ -256,7 +256,7 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
     if (!this.controlRequested) {
       const previousDirection = this.direction();
       this.shiftRapid(direction === 'next' ? 1 : -1);
-      if (this.rapidTurn === undefined && previousDirection !== this.direction()) this.rapidRetries = 0;
+      if (this.input.rapidTurn === undefined && previousDirection !== this.direction()) this.rapidRetries = 0;
     }
     if (!host.pointerHeld() && !this.pendingPointer) host.prioritize(this.direction() ?? direction);
     return this.drain(host);
@@ -267,7 +267,7 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
       this.cancelRapid();
       return { kind: 'blocked', reason: !host.lifecycleActive() ? 'lifecycle' : (host.controlVisible() ? 'control' : 'overlay') };
     }
-    if (host.pointerHeld() || this.pendingPointer || this.rapidTurn !== undefined || host.workInFlight()) {
+    if (host.pointerHeld() || this.pendingPointer || this.input.rapidTurn !== undefined || host.workInFlight()) {
       return { kind: 'busy' };
     }
     if (this.controlRequested) {
@@ -284,7 +284,7 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
     const result = host.perform(direction);
     if (result.kind === 'started') {
       host.recordStarted();
-      if (this.rapidTurn === undefined && this.direction() === direction) this.rapidTurn = direction;
+      if (this.input.rapidTurn === undefined && this.direction() === direction) this.input.rapidTurn = direction;
     } else if (result.kind === 'boundary') {
       this.reachBoundary(direction);
     } else if (result.kind === 'blocked') {
@@ -294,17 +294,17 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   }
 
   completeRapid(expectedDirection?: ReaderPageTurnDirection): void {
-    const direction = this.rapidTurn;
+    const direction = this.input.rapidTurn;
     if (direction === undefined || expectedDirection !== undefined && expectedDirection !== direction) return;
     this.shiftRapid(direction === 'next' ? -1 : 1);
-    this.rapidTurn = undefined;
+    this.input.rapidTurn = undefined;
     this.rapidRetries = 0;
   }
 
   retryRapid(reportExhausted: () => void): void {
-    const direction = this.rapidTurn;
+    const direction = this.input.rapidTurn;
     if (direction === undefined) return;
-    this.rapidTurn = undefined;
+    this.input.rapidTurn = undefined;
     this.rapidRetries = Math.min(RAPID_RETRY_LIMIT, this.rapidRetries + 1);
     if (this.rapidRetries >= RAPID_RETRY_LIMIT) {
       reportExhausted();
@@ -321,7 +321,7 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   releaseDeferredPointer(): void { this.pendingPointer = false; }
 
   requestControl(): void {
-    this.rapidDelta = this.rapidTurn === undefined ? 0 : this.rapidTurn === 'next' ? 1 : -1;
+    this.rapidDelta = this.input.rapidTurn === undefined ? 0 : this.input.rapidTurn === 'next' ? 1 : -1;
     this.controlRequested = true;
   }
 

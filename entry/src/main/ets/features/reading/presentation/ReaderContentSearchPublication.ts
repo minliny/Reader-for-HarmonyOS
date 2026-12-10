@@ -1,5 +1,8 @@
 import type { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
-import type { ReadingSessionGateway as ReadingSessionFlowGateway, ReadingContentSearchCacheScope, ReadingContentSearchPage, ReadingContentSearchResult } from '../application/ReadingSessionGateway';
+import type { ReadingSessionGateway, ReadingContentSearchCacheScope, ReadingContentSearchPage, ReadingContentSearchResult } from '../application/ReadingSessionGateway';
+
+export type ReaderContentSearchGateway = Pick<ReadingSessionGateway,
+  'readContentSearchCacheScope' | 'searchContentPage' | 'closeContentSearch'>;
 
 interface ReaderQuickSearchIdleState {
   kind: 'idle';
@@ -55,7 +58,7 @@ export class ReaderContentSearchPublication {
   private state: ReaderQuickSearchState = { kind: 'idle' };
   private generation: number = 0;
   private bookId: string = '';
-  private gateway: ReadingSessionFlowGateway | undefined = undefined;
+  private gateway: ReaderContentSearchGateway | undefined = undefined;
   private cursor: string | undefined = undefined;
   private resultKeys: Set<string> = new Set<string>();
   private resultScrollVisit: number = 0;
@@ -137,7 +140,7 @@ export class ReaderContentSearchPublication {
     return true;
   }
 
-  run(gateway: ReadingSessionFlowGateway, bookId: string, keyword: string, limit: number,
+  run(gateway: ReaderContentSearchGateway, bookId: string, keyword: string, limit: number,
     active: () => boolean, changed: () => void): void {
     this.cancel();
     this.gateway = gateway;
@@ -244,10 +247,10 @@ export class ReaderContentSearchPublication {
   private key(result: ReadingContentSearchResult): string {
     return `${result.sourceId}\u0000${result.bookId}\u0000${result.chapterIndex}\u0000${result.chapterOffset}`;
   }
-  private releasePage(gateway: ReadingSessionFlowGateway, page: ReadingContentSearchPage): void {
+  private releasePage(gateway: ReaderContentSearchGateway, page: ReadingContentSearchPage): void {
     if (page.nextCursor !== undefined) this.release(gateway, page.nextCursor);
   }
-  private release(gateway: ReadingSessionFlowGateway, cursor: string): void {
+  private release(gateway: ReaderContentSearchGateway, cursor: string): void {
     // Cleanup is best effort; Core also owns bounded idle and absolute expiry.
     void gateway.closeContentSearch(cursor).catch((_error: Error): void => {});
   }

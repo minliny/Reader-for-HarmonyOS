@@ -1,3 +1,4 @@
+import { readerTtsFollowActive } from './ReaderTtsPageFollow';
 import { SourceSwitchCompletionOverlay } from '../../source/ui/SourceSwitchCompletionOverlay';
 import { SourceSwitchProgress } from '../../source/ui/SourceSwitchProgress';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -51,11 +52,12 @@ import type { ReaderDynamicHighlightRect } from './ReaderDynamicHighlight';
 import { ReaderFacingChapterColumn } from './ReaderFacingChapter';
 import { ReaderPageChrome } from './ReaderPageChrome';
 import { ReaderPageInteractionLayer } from './ReaderPageInteractionLayer';
-import type {
-  ReaderPageGestureState,
-  ReaderPageTapIntent,
-  ReaderPageTurnDirection,
-  ReaderPageTurnOutcome,
+import {
+  readerRenderStageKind,
+  type ReaderPageGestureState,
+  type ReaderPageTapIntent,
+  type ReaderPageTurnDirection,
+  type ReaderPageTurnOutcome,
 } from './ReaderPageGestureState';
 import { ReaderPageTurnStage, type ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
 import { ReaderReadingFailureSurface, type ReaderSourceSwitchRecoveryTarget } from './ReaderReadingFailureSurface';
@@ -68,19 +70,18 @@ import type { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
 import type { ReaderChapterSessionController } from './ReaderChapterSessionController';
 import type { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndContinuousController';
 import type { ReaderPageTurnController } from './ReaderPageTurnController';
-import type { ReaderPaginationController } from './ReaderPaginationController';
 import type { ReaderPlaybackAndControlController } from './ReaderPlaybackAndControlController';
 import type { ReaderViewportAndPrefsController } from './ReaderViewportAndPrefsController';
 import {
   ReadingChromeState,
   ReadingOverlayState,
   ReadingPageTurnState,
+  type ReadingPublishedSessionFacts,
   ReadingSessionState,
 } from './ReadingRenderState';
 
 export interface ReaderMountedReadingSceneActors {
   readonly turn: ReaderPageTurnController;
-  readonly pagination: ReaderPaginationController;
   readonly chapterSession: ReaderChapterSessionController;
   readonly viewport: ReaderViewportAndPrefsController;
   readonly pageChrome: ReaderPageChromeAndContinuousController;
@@ -92,6 +93,7 @@ export interface ReaderMountedReadingSceneActors {
 
 export interface ReaderMountedReadingSceneView {
   readonly bookTurnSurfaceId: string;
+  readonly published: ReadingPublishedSessionFacts;
   readonly expanded: () => boolean;
   readonly foreground: () => boolean;
   readonly windowChromeActive: () => boolean;
@@ -110,6 +112,8 @@ export interface ReaderMountedReadingSceneView {
   readonly sourceSwitchRollingBack: () => boolean;
   readonly sourceSwitchVisible: () => boolean;
   readonly inputRevision: () => number;
+  readonly onRenderStageAttached: () => void;
+  readonly onRenderStageDetached: () => void;
   readonly textSelectionAllowed: () => boolean;
   readonly quoteCard: ReaderQuoteCardAction;
   readonly selectionActivity: (owner: string, active: boolean) => void;
@@ -120,6 +124,8 @@ export interface ReaderMountedReadingSceneView {
   readonly onRetryFailedSourceSwitch: (scope: number) => void;
   readonly smartGesturesEnabled: () => boolean;
   readonly onToggleSessionCapsule: () => void;
+  readonly currentPage: () => ReaderPageTurnRenderPage;
+  readonly preparedPage: (direction: ReaderPageTurnDirection) => ReaderPageTurnRenderPage | undefined;
   readonly onViewportResize: (width: number, height: number) => void;
   readonly onKeyEvent: (event: KeyEvent) => boolean;
 }
@@ -161,19 +167,13 @@ export struct ReaderMountedReadingScene {
   @Prop offlineBookOperationActive: boolean = false;
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
 
-  private isContinuousStage(): boolean {
-    return this.actors!.pageChrome.renderStageKind(this.pageTurn.continuousRenderRevision) === 'continuous';
-  }
-
   private isContinuousActive(): boolean {
-    void this.pageTurn.continuousRenderRevision;
-    void this.chrome.readerSettingsSnapshot;
-    return this.actors!.pageChrome.continuousActive();
+    return readerRenderStageKind(this.chrome.readerSettingsSnapshot.navigationMode, this.hasContinuousContent()) === 'continuous';
   }
 
   private hasContinuousContent(): boolean {
     void this.pageTurn.continuousRenderRevision;
-    return this.actors!.pageChrome.hasContinuousRenderContent();
+    return this.view!.published.continuousRenderContent;
   }
 
   private showChapterLoading(): boolean {
@@ -294,9 +294,6 @@ export struct ReaderMountedReadingScene {
       onProgrammaticScrollReady: (begin: (() => void) | undefined): void => {
         this.actors!.pageChrome.bindContinuousProgrammaticScroll(begin);
       },
-      onAnchorSamplerReady: (sample: (() => void) | undefined): void => {
-        this.actors!.pageChrome.bindContinuousAnchorSampler(sample);
-      },
       onScrollerReady: (scroller: Scroller | undefined): void => {
         this.actors!.pageChrome.bindContinuousScroller(scroller);
       },
@@ -339,11 +336,11 @@ export struct ReaderMountedReadingScene {
     ReaderPageTurnStage({
       contentRevision: this.pageTurn.pageTurnRenderRevision,
       bookmarkPresentationRevision: this.pageTurn.bookmarkPresentationRevision,
-      currentPageProvider: (): ReaderPageTurnRenderPage => this.actors!.pageChrome.currentPage(),
+      currentPageProvider: (): ReaderPageTurnRenderPage => this.view!.currentPage(),
       currentPageSlot: this.pageTurn.pageTurnCurrentSlot,
       currentPageSnapshotId: this.actors!.turn.usesBookTurnSimulation() ? READER_BOOK_TURN_CURRENT_PAGE_SNAPSHOT_ID : '',
-      previousPageProvider: (): ReaderPageTurnRenderPage | undefined => this.actors!.pageChrome.preparedPage('previous'),
-      nextPageProvider: (): ReaderPageTurnRenderPage | undefined => this.actors!.pageChrome.preparedPage('next'),
+      previousPageProvider: (): ReaderPageTurnRenderPage | undefined => this.view!.preparedPage('previous'),
+      nextPageProvider: (): ReaderPageTurnRenderPage | undefined => this.view!.preparedPage('next'),
       pageTurnStyle: this.actors!.turn.effectivePageTurnStyle(),
       turnDirection: this.pageTurn.pageTurnDirection,
       offsetX: this.pageTurn.pageTurnOffsetX,
@@ -356,8 +353,8 @@ export struct ReaderMountedReadingScene {
       bookmarkRibbon: this.actors!.turn.bookmarkRibbonFrame(this.pageTurn.pageTurnRenderRevision),
       bookmarkRibbonHidden: this.actors!.turn.bookmarkPullMounted(),
       bookmarkPullActive: this.actors!.turn.bookmarkPullMounted(),
-      ttsHighlightStart: this.session.ttsFollowHighlight && this.actors!.playback.ttsFollowActive() ? this.session.ttsState.charStart : undefined,
-      ttsHighlightEnd: this.session.ttsFollowHighlight && this.actors!.playback.ttsFollowActive() ? this.session.ttsState.charEnd : undefined,
+      ttsHighlightStart: this.session.ttsFollowHighlight && readerTtsFollowActive(this.session.ttsState) ? this.session.ttsState.charStart : undefined,
+      ttsHighlightEnd: this.session.ttsFollowHighlight && readerTtsFollowActive(this.session.ttsState) ? this.session.ttsState.charEnd : undefined,
       autoPageHighlightStart: this.actors!.playback.autoPageHighlightFragment()?.startScalar,
       autoPageHighlightEnd: this.actors!.playback.autoPageHighlightFragment()?.endScalar,
       longPressSelectText: this.view!.textSelectionAllowed(),
@@ -439,7 +436,7 @@ export struct ReaderMountedReadingScene {
   }
 
   private pinnedChromeSnapshot(): ReaderPageChromeSnapshot {
-    return this.isContinuousStage()
+    return this.isContinuousActive()
       ? this.actors!.pageChrome.continuousSnapshot(this.pageTurn.continuousRenderRevision,
         this.actors!.pageChrome.continuousVisibleScalar(), 0, this.chrome.continuousChromeProgressText)
       : this.actors!.pageChrome.currentBodyChrome();
@@ -490,10 +487,18 @@ export struct ReaderMountedReadingScene {
         });
       }
 
-      if (this.isContinuousStage()) {
-        this.continuousReadingPaint();
-      } else {
-        this.pagedReadingPaint();
+      if (this.pageTurn.renderStageVisible) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          if (this.isContinuousActive()) {
+            this.continuousReadingPaint();
+          } else {
+            this.pagedReadingPaint();
+          }
+        }
+        .width('100%')
+        .height('100%')
+        .onAttach((): void => this.view!.onRenderStageAttached())
+        .onDisAppear((): void => this.view!.onRenderStageDetached());
       }
 
       if (this.expandedLayout && !this.isContinuousActive()) {
@@ -506,7 +511,7 @@ export struct ReaderMountedReadingScene {
 
       this.mountedReadingGestures();
 
-      if (this.isContinuousStage() || this.overlayState.sessionLaunch !== undefined) {
+      if (this.isContinuousActive() || this.overlayState.sessionLaunch !== undefined) {
         this.pinnedChrome();
       }
 
@@ -643,7 +648,7 @@ export struct ReaderMountedReadingScene {
       if (this.showSourceSwitchPreparation()) {
         SourceSwitchProgress({
           sourceName: this.sourceName,
-          chapterTitle: this.actors!.pagination.currentChapterMaybe()?.chapterTitle || this.chrome.chapterTitle,
+          chapterTitle: this.view!.published.currentChapter?.chapterTitle || this.chrome.chapterTitle,
           statusText: '正在载入章节…',
           reduceMotion: this.reduceMotion,
           active: this.windowChromeActive,

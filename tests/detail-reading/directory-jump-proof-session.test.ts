@@ -6,6 +6,7 @@ import type { LocalReadingAnchor, LocalReadingProgress } from '../../entry/src/m
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
+  STRICT_ARKUI_FRAME_CALLBACK_STUB,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
 
@@ -22,7 +23,7 @@ const hooks = registerStrictHarmonyHooks({
     './ReaderPhysicalPaginationOwner': 'export class ReaderPhysicalPaginationOwner { reset() {} }',
     './ReaderReadingMeasurementNative': 'export class ReaderReadingMeasurementNative {}',
     './ReaderUIFrameCallback': 'export class ReaderUIFrameCallback {}',
-    '@kit.ArkUI': 'export class FrameCallback {}',
+    '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,
     '../../../app/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner {}',
     '../application/ReadingSessionGateway': 'export class ReadingSessionGateway {} export function recoverReadingProgress() {}',
     './ReaderPageGestureState': 'export function readerRenderStageKind() { return "settled"; }',
@@ -67,15 +68,35 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
     chapterProgress: 0,
     updatedAt: 1000,
   };
+  const order: string[] = [];
+  const gateway = {
+    hasPendingSourceSwitch: () => false,
+    async persistPresentedProgress(_bookId: string, _title: string, anchor: LocalReadingAnchor) {
+      order.push('persist');
+      persistedAnchors.push(anchor);
+      return stored;
+    },
+    async persistCanonicalProgress() { assert.fail('ordinary directory jump must not finalize a source switch'); },
+  };
   const ctx = {
     route: {
       bookId: () => 'book-1',
       sourceId: () => 'src-1',
       chapterSelectionToken: () => 77,
+      reduceMotion: () => false,
       isReaderIdentityCurrent: () => true,
     },
     renderState: {
-      published: { mounted: true, lifecycleGeneration: 3, continuousRenderContent: false },
+      published: {
+        mounted: true, lifecycleGeneration: 3, continuousRenderContent: false,
+        suppressInitialUnverifiedPersist: false,
+        physicalPagination: { draft: undefined },
+        paginationWork: {},
+        currentParagraphRanges: [],
+        chapterStartsAt: (scalar: number) => scalar === 0,
+      },
+      noAnimationPageTurn: () => false,
+      continuousActive: () => false,
       pageTurn: {
         pageTurnSettlementActive: false,
         visibleFragments: [],
@@ -93,12 +114,13 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
       directoryJumpProof: jumpProof,
       directoryOps: {
         selection: { ticket: { chapterIndex: 5 } },
-        completeAfterCommit: () => {},
-        notifyReadingReady: () => {},
+        completeAfterCommit: () => { order.push('completeDirectory'); },
+        notifyReadingReady: () => { order.push('notifyReady'); },
       },
       pageGeometry: {
         sessionLayout: () => ({ viewportWidth: 400, viewportHeight: 800 }),
         sessionPaginationLayoutSignature: () => 'sig-1',
+        progressLayout: () => ({ viewportWidth: 400, viewportHeight: 800, fontScale: 1, lineHeight: 27 }),
       },
       chapterWindow: { get: () => admittedChapter },
       exitProgress: { committed: undefined },
@@ -110,49 +132,34 @@ test('ReaderPaginationController passes stripped directoryJumpProof to first-pag
         },
       },
     },
-    controllers: {
-      chapterSession: {
-        progressGateway: () => ({
-          hasPendingSourceSwitch: () => false,
-          async persistPresentedProgress(_b: string, _t: string, anchor: LocalReadingAnchor) {
-            persistedAnchors.push(anchor);
-            return stored;
-          },
-          async persistCanonicalProgress(_b: string, _t: string, anchor: LocalReadingAnchor) {
-            persistedAnchors.push(anchor);
-            return stored;
-          },
-        }),
-        recordCommittedProgress: () => {},
-        shouldSuppressInitialProgressPersist: () => false,
-        markReadingReady: () => {},
-        onMeasurementFailed: (err: Error) => { throw err; },
-      },
-      pageChromeAndContinuous: {
-        observeRetainedChapterCommit: () => {},
-        finishRetainedChapterPresentation: () => {},
-        updatePageChrome: () => {},
-      },
-      playbackAndControl: {
-        syncAfterPagePublished: () => {},
-      },
-      pageTurn: {
-        usesNoAnimationPageTurnRuntime: () => false,
-        schedulePreparation: () => {},
-        drain: () => {},
-        scheduleBookTurnTextures: () => {},
-      },
-    },
   };
-
-  const pagination = new ReaderPaginationController(ctx as never);
+  const unexpectedPaginationWork = (): never => assert.fail('unexpected first-page action');
+  const pagination = new ReaderPaginationController(ctx as never, {
+    session: () => gateway,
+    loadAdjacent: unexpectedPaginationWork,
+    onMeasurementFailed: (error: Error) => { throw error; },
+    onProgressConfirmed: () => { order.push('confirmProgress'); },
+    commitVisibleProgress: unexpectedPaginationWork,
+    onPagePublished: () => { order.push('publishPage'); },
+    onPreparedDestination: unexpectedPaginationWork,
+    onReverseMeasurementFailed: unexpectedPaginationWork,
+    onReversePrepared: unexpectedPaginationWork,
+    onReverseCommitted: unexpectedPaginationWork,
+    onFirstPagePublishing: () => { order.push('beforeFirstPage'); },
+    onFirstPagePublished: () => { order.push('firstPageReady'); },
+    onImageResolved: unexpectedPaginationWork,
+    onPagePixelsUpdated: unexpectedPaginationWork,
+  });
   const page = { startScalar: 0, endScalar: 10, fragments: [] };
   pagination.publishPageRenderState(page as never, admittedChapter, 77);
+  order.length = 0;
   await pagination.completeFirstPage(page as never, pagination.measurementGeneration(), 77, 3);
 
   assert.equal(persistedAnchors.length, 1);
   assert.equal(persistedAnchors[0].directoryTargetProof, proof);
   assert.equal(jumpProof.forProgress(admittedChapter, 77), undefined);
+  assert.deepEqual(order, ['persist', 'beforeFirstPage', 'publishPage', 'firstPageReady',
+    'confirmProgress', 'completeDirectory', 'notifyReady']);
 });
 
 test('H-4169-2: ReaderChapterSessionController.commitCurrentProgress guards admitted predicate with captured lifecycleGeneration and chapterSelectionToken', () => {
@@ -198,7 +205,18 @@ test('H-4169-2: ReaderChapterSessionController.commitCurrentProgress guards admi
     loadSettings: unexpectedEntryWork,
     onChapterReady: unexpectedEntryWork,
     restartEntry: unexpectedEntryWork,
-  }, unexpectedEntryWork);
+  }, unexpectedEntryWork, {
+    measureEntry: unexpectedEntryWork,
+    admitExpandedWindow: unexpectedEntryWork,
+    invalidateMeasurement: unexpectedEntryWork,
+    rebuildContinuous: unexpectedEntryWork,
+    beginChapterPresentation: unexpectedEntryWork,
+    chapterBodyReady: unexpectedEntryWork,
+    finishChapterPresentation: unexpectedEntryWork,
+    observePrefetch: unexpectedEntryWork,
+    resumeAutomatic: unexpectedEntryWork,
+    captureExitSpeech: unexpectedEntryWork,
+  });
   (controller as unknown as { mountedState: boolean }).mountedState = true;
   const chapter: ReadingSessionChapter = {
     sourceId: 'src-1',
