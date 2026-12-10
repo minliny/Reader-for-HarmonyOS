@@ -125,19 +125,26 @@ test('lost update ACK settles through operation.query and advances the queued wr
   const { rig, commit, owner, updates, queries, initial } = await createProgressRuntime(t, createRealCoreCliRuntime);
   const firstDispatched = Promise.withResolvers<void>();
   const releaseFirst = Promise.withResolvers<void>();
+  t.after(() => releaseFirst.resolve());
   let committedRevision: unknown;
   rig.update = async (params) => {
-    const stored = await commit(params);
-    if (params.chapterIndex === 2) {
+    if (params.chapterIndex !== 2) return commit(params);
+    try {
+      const stored = await commit(params);
       committedRevision = stored.data.progressRevision;
-      firstDispatched.resolve();
-      await releaseFirst.promise;
-      throw new Error('Reader-Core request timed out');
+    } catch (error) {
+      firstDispatched.reject(error);
+      throw error;
     }
-    return stored;
+    firstDispatched.resolve();
+    await releaseFirst.promise;
+    throw new Error('Reader-Core request timed out');
   };
   const first = owner.persistPresented('Second', anchor(2, 20, 0.2), layout);
-  await firstDispatched.promise;
+  await Promise.race([
+    firstDispatched.promise,
+    first.then(() => assert.fail('the first write completed before the ACK could be interrupted')),
+  ]);
   const queued = owner.persistPresented('Third', anchor(3, 30, 0.3), layout);
   assert.equal(updates().length, 1);
   releaseFirst.resolve();

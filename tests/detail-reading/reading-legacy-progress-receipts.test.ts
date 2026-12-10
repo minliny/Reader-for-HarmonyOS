@@ -108,7 +108,14 @@ test('a foreign content version cannot lend its revision to an older legacy tail
   });
   const target = anchor(4, 17, 0.25);
   const file = legacyFile(checkpoint(2, target, true, initial.progressRevision), checkpoint(3, anchor(5, 30, 0.6)));
-  const raw = file.raw();
+  const oldCore = await openProgressCli(t, createRealCoreCliRuntime);
+  await oldCore.cli.request('reading.progress.update', { ...identity, ...target, updatedAt: 100 });
+  const beforeContent = await readRow(oldCore.cli);
+  assert.equal(beforeContent.bodyVersion, undefined);
+  assert.equal(beforeContent.processingVersion, undefined);
+  const activeOnly = legacyFile(checkpoint(2, target, true, {
+    kind: 'restored', progressRevision: beforeContent.progressRevision, progress: beforeContent,
+  }));
   const cli = rig.storage.cli;
   await cacheDownloadChapter(cli, identity, 4, 'Updated chapter body.'.repeat(8));
   const versions = await chapterVersions(cli, identity, 4);
@@ -122,11 +129,17 @@ test('a foreign content version cannot lend its revision to an older legacy tail
   assert.equal(foreign.bodyVersion, versions.bodyVersion);
   assert.equal(foreign.processingVersion, versions.processingVersion);
 
-  await assert.rejects(drainLegacyReadingProgress(runtime, file.storage, () => true), /BASELINE_UNPROVEN/);
-  assert.deepEqual(updates(), []);
-  assert.deepEqual(await rig.position(), foreign);
-  assert.equal(file.raw(), raw);
-  assert.equal(file.removes(), 0);
+  assert.notEqual(foreign.progressRevision, beforeContent.progressRevision);
+  // The single checkpoint must fail on the foreign version itself. A later tail
+  // cannot be the reason its bytes survive.
+  for (const candidate of [file, activeOnly]) {
+    const raw = candidate.raw();
+    await assert.rejects(drainLegacyReadingProgress(runtime, candidate.storage, () => true), /BASELINE_UNPROVEN/);
+    assert.deepEqual(updates(), []);
+    assert.deepEqual(await rig.position(), foreign);
+    assert.equal(candidate.raw(), raw);
+    assert.equal(candidate.removes(), 0);
+  }
 });
 
 test('variant (c): an undispatched prepared checkpoint drains once; an unconfirmed partial drain retains all original bytes', async (t) => {
@@ -309,7 +322,7 @@ test('a legacy tail without a captured baseline cannot overwrite a different dur
   assert.deepEqual(updates(), []);
 });
 
-test('the same durable baseline under a reopened Core epoch does not clear the original checkpoint', async (t) => {
+test('the same durable baseline under a reopened Core storage epoch does not clear the original checkpoint', async (t) => {
   const { runtime, rig, updates } = await createProgressRuntime(t, createRealCoreCliRuntime);
   const before = await rig.position();
   const file = legacyFile(checkpoint(2, anchor(2, 14, 0.5), true,
@@ -323,7 +336,7 @@ test('the same durable baseline under a reopened Core epoch does not clear the o
   assert.deepEqual(updates(), []);
 });
 
-test('old CAS against a Core row that remains missing after reopen preserves the legacy checkpoint', async (t) => {
+test('old CAS against a Core row that remains missing after Core storage reopen preserves the legacy checkpoint', async (t) => {
   const { runtime, updates, rig } = await createProgressRuntime(t, createRealCoreCliRuntime);
   const absent = { ...identity, bookId: 'absent-before-and-after-reopen' };
   const { data: before } = await rig.storage.cli.request('reading.progress.get', absent);

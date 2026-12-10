@@ -94,6 +94,9 @@ export async function readRow(cli: Cli, book = identity): Promise<ProgressRow> {
 }
 
 export async function createProgressRuntime(t: TestContext, openCli: typeof createRealCoreCliRuntime) {
+  let owner: InstanceType<typeof ReadingSessionProgressOwner> | undefined;
+  // Register before the CLI cleanup so no scheduled owner retry can outlive its transport.
+  t.after(() => owner?.retire());
   const storage = await openProgressCli(t, openCli);
   let lane: Promise<void> = Promise.resolve();
   const requests: Array<{ method: string; params: JsonObject }> = [];
@@ -158,12 +161,13 @@ export async function createProgressRuntime(t: TestContext, openCli: typeof crea
     lane = run.then(() => undefined, () => undefined);
     return run;
   };
+  owner = new ReadingSessionProgressOwner(runtime, identity.sourceId, identity.bookId, serialize);
   return {
     runtime,
     commit,
     rig,
     initial,
-    owner: new ReadingSessionProgressOwner(runtime, identity.sourceId, identity.bookId, serialize),
+    owner,
     updates: () => requests.filter(({ method }) => method === 'reading.progress.update').map(({ params }) => params),
     queries: () => requests.filter(({ method }) => method === 'reading.progress.operation.query').map(({ params }) => params),
   };
