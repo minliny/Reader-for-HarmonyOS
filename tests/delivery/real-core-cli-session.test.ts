@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -57,6 +57,46 @@ test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs a
   } finally {
     await runtime.close();
     await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('readLibraryBackupIdentity distinguishes absent, legacy, and corrupt storage', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'reader-cli-backup-identity-'));
+  const dataDirectory = join(root, 'library');
+  try {
+    const runtime = await createRealCoreCliRuntime({ dataDirectory });
+    await runtime.close();
+    await rm(dataDirectory, { recursive: true });
+
+    assert.equal(await runtime.readLibraryBackupIdentity(), undefined);
+    await assert.rejects(stat(dataDirectory), { code: 'ENOENT' });
+    await mkdir(dataDirectory);
+    assert.equal(await runtime.readLibraryBackupIdentity(), undefined);
+    assert.deepEqual(await readdir(dataDirectory), []);
+
+    const path = join(dataDirectory, 'reader-core.sqlite3');
+    // SQLite opens an existing zero-byte file as an empty schema-version-zero database.
+    await writeFile(path, '');
+    await assert.rejects(runtime.readLibraryBackupIdentity(), (error: unknown) => {
+      assert.ok(error instanceof ReaderCoreRequestError);
+      assert.equal(error.event.error.code, 'INVALID_PARAMS');
+      assert.equal(error.reason, 'libraryBackupIdentityRequiresMigration');
+      assert.equal(error.message, 'library backup identity requires current storage');
+      return true;
+    });
+    assert.equal((await readFile(path)).length, 0);
+
+    const corrupt = 'not a SQLite database';
+    await writeFile(path, corrupt);
+    await assert.rejects(runtime.readLibraryBackupIdentity(), (error: unknown) => {
+      assert.ok(error instanceof ReaderCoreRequestError);
+      assert.equal(error.event.error.code, 'INTERNAL');
+      assert.match(error.message, /storage admission failed:.*file is not a database/);
+      return true;
+    });
+    assert.equal(await readFile(path, 'utf8'), corrupt);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 

@@ -1,11 +1,10 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createInterface, type Interface as ReadlineInterface } from 'node:readline';
-import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import {
+  parseReaderCoreEvent,
   ReaderCoreRequestError,
   type JsonObject,
   type ReaderCoreErrorEvent,
@@ -361,6 +360,7 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
   const ErrorCtor = options.ErrorClass ?? ReaderCoreRequestError;
   let nextRequestId = 1;
   const configJson = JSON.stringify({ dataDirectory: options.dataDirectory });
+  const maintenanceDirectory = isAbsolute(options.dataDirectory) ? options.dataDirectory : resolve(options.dataDirectory);
   const capabilities = new Set<string>(options.capabilities ?? []);
   let session: PersistentCliSession | undefined = new PersistentCliSession(cliPath, configJson, ErrorCtor);
 
@@ -408,27 +408,35 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
       }
     },
     async readLibraryBackupIdentity(): Promise<{ libraryId: string; writerInstanceId: string } | undefined> {
-      const dbPath = join(options.dataDirectory, 'reader-core.sqlite3');
-      if (!existsSync(dbPath)) return undefined;
-      const db = new DatabaseSync(dbPath, { readOnly: true });
-      try {
-        const row = db
-          .prepare(
-            'SELECT m.library_id AS libraryId, a.restore_nonce AS restoreNonce ' +
-            'FROM library_identity_meta m JOIN library_identity_authority a ON a.id = m.id WHERE m.id = 1',
-          )
-          .get() as { libraryId?: unknown; restoreNonce?: unknown } | undefined;
-        if (typeof row?.libraryId !== 'string' || typeof row?.restoreNonce !== 'string') {
-          return undefined;
+      const { stdout, stderr, status, signal, error } = spawnSync(cliPath, ['--library-backup-identity', maintenanceDirectory], {
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      if (error) throw new Error(`reader-cli library backup identity process failed: ${error.message}`, { cause: error });
+      if (status === 2) {
+        let event: ReturnType<typeof parseReaderCoreEvent> | undefined;
+        try {
+          event = parseReaderCoreEvent(stdout);
+        } catch {
+          // The exit error below retains the raw diagnostic for an invalid envelope.
         }
-        const writerInstanceId = createHash('sha256')
-          .update('reader.webdav.backup.writer.v1\0')
-          .update(row.restoreNonce, 'utf8')
-          .digest('hex');
-        return { libraryId: row.libraryId, writerInstanceId };
-      } finally {
-        db.close();
+        if (event?.type === 'error' && event.requestId === 0) {
+          if (event.error.code === 'INVALID_PARAMS' && event.error.details?.['reason'] === 'libraryBackupIdentityUnavailable') {
+            return undefined;
+          }
+          throw new ErrorCtor(event);
+        }
       }
+      if (status !== 0) {
+        throw new Error(`reader-cli library backup identity failed (code=${status} signal=${signal}): ${stdout.trim()} ${stderr.trim()}`);
+      }
+      const identity = JSON.parse(stdout) as JsonObject | null;
+      const libraryId = identity?.['libraryId'];
+      const writerInstanceId = identity?.['writerInstanceId'];
+      if (identity?.['schemaVersion'] !== 1 || typeof libraryId !== 'string' || typeof writerInstanceId !== 'string') {
+        throw new Error('reader-cli returned an invalid library backup identity');
+      }
+      return { libraryId, writerInstanceId };
     },
   };
 }
