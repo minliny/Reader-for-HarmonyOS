@@ -91,8 +91,24 @@ test('ReaderPlaybackAndControlController.onSourceSwitchPagePresented records pre
     syncTtsLaunchState: unexpectedMotion,
     waitForLaunchMotion: unexpectedMotion,
   };
+  const effects = {
+    session: unexpectedMotion,
+    beginControlOpen: unexpectedMotion,
+    advanceControlRender: unexpectedMotion,
+    retireTurnInput: unexpectedMotion,
+    cancelAutomaticPageStart: unexpectedMotion,
+    requestExit: unexpectedMotion,
+    refreshChapter: unexpectedMotion,
+    hydrateCatalog: unexpectedMotion,
+    advanceSpeechChapter: unexpectedMotion,
+    commitSpeechProgress: unexpectedMotion,
+    completeEntryWindow: unexpectedMotion,
+    retryEntry: unexpectedMotion,
+    followContinuousScalar: unexpectedMotion,
+    followPagedSpeech: unexpectedMotion,
+  };
   const controller = new ReaderPlaybackAndControlController(
-    ctx as never, launchMotion, unexpectedMotion, unexpectedMotion, unexpectedMotion,
+    ctx as never, launchMotion, effects, unexpectedMotion, unexpectedMotion, unexpectedMotion,
   );
   (controller as unknown as { sourceSwitchReveal: ReaderSourceSwitchReveal }).sourceSwitchReveal.bind(completion, 10, 2);
   controller.onSourceSwitchPagePresented(6, false);

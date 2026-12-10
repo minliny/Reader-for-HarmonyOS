@@ -40,12 +40,11 @@ import type { ReaderChapterSessionController } from './ReaderChapterSessionContr
 import type { ReaderControlDirectoryOperationsHost } from './ReaderControlDirectoryOperationsHost';
 import type { ReaderControlDirectorySession } from './ReaderControlDirectoryHost';
 import type { ReaderControlGeometryHost } from './ReaderControlLayout';
-import type { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndContinuousController';
 import type { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
+import type { ReaderAutoPageCoordinator } from './ReaderAutoPageCoordinator';
+import type { ReaderTtsPageFollow } from './ReaderTtsPageFollow';
 import type { ReaderPageTurnController } from './ReaderPageTurnController';
 import type { ReaderPageTurnRenderPage } from './ReaderPageTurnStage';
-import type { ReaderPaginationController } from './ReaderPaginationController';
-import type { ReaderPlaybackAndControlController } from './ReaderPlaybackAndControlController';
 import type { ReadingRenderState } from './ReadingRenderState';
 
 export interface ReaderRetainedChapterFrame {
@@ -154,6 +153,8 @@ export interface ReadingSessionRoute {
 }
 
 export interface ReadingSessionSharedActors {
+  readonly autoPage: ReaderAutoPageCoordinator;
+  readonly ttsFollow: ReaderTtsPageFollow;
   readonly transientFeedback: ReaderTransientFeedback;
   readonly auxiliaryFlows: ReadingAuxiliaryFlowBridge;
   readonly directoryJumpProof: ReaderDirectoryJumpProof;
@@ -176,10 +177,7 @@ export interface ReadingSessionSharedActors {
 
 export interface ReadingSessionControllers {
   pageTurn: ReaderPageTurnController;
-  pagination: ReaderPaginationController;
   chapterSession: ReaderChapterSessionController;
-  pageChromeAndContinuous: ReaderPageChromeAndContinuousController;
-  playbackAndControl: ReaderPlaybackAndControlController;
 }
 
 export interface ReadingSessionResources {

@@ -172,20 +172,23 @@ test('J10 selection token, turn guards, manual pause, paused capsule, and lifecy
     'utf8',
   );
 
-  assert.match(paginationSrc, /isPublishedSelectionCurrent\s*\(/);
-  assert.match(expSrc, /pageToken:\s*\(\):\s*number\s*=>\s*this\.pagination\.publishedPageSelectionToken\(\)/);
-  assert.match(expSrc, /materializedToken:\s*\(\):\s*number\s*=>\s*this\.pagination\.materializedSelectionToken\(\)/);
+  assert.match(paginationSrc, /published\.publishedSelectionToken\s*=\s*selectionToken/);
+  assert.match(paginationSrc, /published\.materializedSelectionToken\s*=\s*selection/);
+  assert.match(expSrc, /pageToken:\s*\(\):\s*number\s*=>\s*this\.renderState\.published\.publishedSelectionToken/);
+  assert.match(expSrc, /materializedToken:\s*\(\):\s*number\s*=>\s*this\.renderState\.published\.materializedSelectionToken/);
   assert.match(pageTurnSrc, /loadingChapterIndex\s*!==\s*undefined/);
-  assert.match(pageTurnSrc, /pagination\.isPublishedSelectionCurrent\(\)/);
+  assert.match(pageTurnSrc, /\.selectionPublished\(/);
   assert.match(pageTurnSrc, /this\.activePreparedOrigin\s*===\s*'autoTimer'/);
   assert.match(pageTurnSrc, /!this\.settlement\.commitStarted/);
-  assert.match(playbackSrc, /manualInteraction\s*\([\s\S]*autoPageCoordinator\.pause\('touch'\)/);
+  assert.match(playbackSrc, /manualInteraction\s*\([\s\S]*this\.ctx\.shared\.autoPage\.pause\('touch'\)/);
   assert.match(playbackSrc, /readerTtsSessionBlocksAutoPageStart/);
   assert.match(playbackSrc, /highlightVisibleFragment\s*\(/);
   assert.match(playbackSrc, /hideControl\(\)[^{}]*\{[^{}]*launchMotion\.rememberCapsuleOriginOnHide\(/);
   const renderStateSrc = readFileSync(
     new URL('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets', import.meta.url), 'utf8',
   );
+  assert.match(renderStateSrc,
+    /selectionPublished\(selection: number\): boolean \{\s*return this\.publishedSelectionToken === selection && this\.materializedSelectionToken === selection;/);
   assert.match(renderStateSrc, /autoStatus\s*===\s*'running'\s*\|\|\s*autoStatus\s*===\s*'paused'/);
   assert.match(auxSrc, /shouldShowSessionCapsule\(\)[^{}]*\{[^{}]*session\.playbackCapsuleActive\(\)/);
   assert.match(playbackSrc, /isSessionCapsuleVisible\(\)[^{}]*\{[^{}]*session\.playbackCapsuleActive\(\)/);
@@ -193,24 +196,37 @@ test('J10 selection token, turn guards, manual pause, paused capsule, and lifecy
   assert.equal((surfaceSrc.match(/onToggle:\s*\(\):\s*void\s*=>\s*this\.view!\.onToggleSessionCapsule\(\)/g) ?? []).length, 2);
   assert.match(expSrc, /onToggleSessionCapsule:[^{}]*\{[^{}]*sessionCapsuleType\(\)[^{}]*toggleTts\(\)[^{}]*toggleAutoPage\(\)/);
   assert.match(surfaceSrc, /ReaderSmartGestureShortcut/);
-  assert.match(continuousSrc, /onContinuousManualInteraction\s*\([\s\S]*manualInteraction\(\)/);
+  assert.match(continuousSrc, /onContinuousManualInteraction\(\): void \{[^{}]*this\.effects\.manualInteraction\(\)/);
+  assert.match(expSrc, /manualInteraction: \(\): void => this\.playbackAndControl\.manualInteraction\(\)/);
   assert.match(sessionSrc, /applyDeferredChapterSelection\s*\([\s\S]*directoryOps\.selectAnchor\(/);
-  assert.match(sessionSrc, /refreshCurrentChapter\s*\([\s\S]*autoPageCoordinator\.pause\('touch'\)/);
+  assert.match(sessionSrc, /refreshCurrentChapter\s*\([\s\S]*this\.ctx\.shared\.autoPage\.pause\('touch'\)/);
   assert.match(sessionSrc, /refreshCurrentChapter\s*\([\s\S]*directoryOps\.selectAnchor\(/);
   assert.match(sessionSrc, /autoPage\.cancelPendingTurn\(\);\s*autoPage\.dispose\(\);/);
-  assert.match(sessionSrc, /autoPageCoordinator\.stop\('lifecycle'\)/);
-  function lifecycleBody(source: string, name: string): string {
-    const match = source.match(new RegExp(`^  (?:private )?${name}\\(\\): void \\{\\n([\\s\\S]*?)^  \\}`, 'm'));
+  assert.match(sessionSrc, /this\.ctx\.shared\.autoPage\.stop\('lifecycle'\)/);
+  function lifecycleBody(source: string, name: string, signature: string = ''): string {
+    const match = source.match(new RegExp(`^  (?:private )?${name}\\(${signature}\\): void \\{\\n([\\s\\S]*?)^  \\}`, 'm'));
     assert.ok(match, `${name} must exist`);
     return match[1];
   }
 
   assert.match(lifecycleBody(expSrc, 'aboutToAppear'),
-    /chapterSession\.beginMountSession\(\);\s*this\.mountReadingPreferences\(\);\s*this\.auxiliarySession\.prepareOnMount\(\);\s*this\.chapterSession\.finishMountSession\(\);/);
-  assert.match(lifecycleBody(sessionSrc, 'unmountSession'),
-    /pageTurn\.dispose\(\);\s*this\.ctx\.controllers\.pagination\.dispose\(\);\s*this\.closeGateway\(\);/);
+    /chapterSession\.beginMountSession\(\);\s*this\.pageChromeAndContinuous\.startClock\(\);\s*this\.mountReadingPreferences\(\);\s*this\.auxiliarySession\.prepareOnMount\(\);\s*this\.chapterSession\.finishMountSession\(\);/);
+  assert.match(lifecycleBody(expSrc, 'retirePlayback'),
+    /chapterSession\.handoffBeforeRetiringPlayback\(\);\s*this\.playbackAndControl\.dispose\(\);\s*this\.chapterSession\.resetRetiredSession\(\);/);
+  assert.match(lifecycleBody(sessionSrc, 'unmountSession', String.raw`retireChrome: \(\) => void`),
+    /retireChrome\(\);\s*this\.ctx\.controllers\.pageTurn\.dispose\(\);/);
   assert.match(lifecycleBody(expSrc, 'aboutToDisappear'),
-    /chapterSession\.unmountSession\(\);\s*this\.viewportAndPrefs\.resetConversionLoad\(\);\s*this\.viewportAndPrefs\.dispose\(\);\s*this\.auxiliarySession\.dispose\(\);\s*this\.chapterWindow\.clear\(\);/);
+    /this\.retirePlayback\(\);\s*this\.chapterSession\.unmountSession\(\(\): void => \{\s*this\.pageChromeAndContinuous\.stopClock\(\);\s*this\.pageChromeAndContinuous\.clearChapterPresentation\(\);\s*\}\);\s*this\.retireRenderStage\(\(\): void => \{\s*this\.pageChromeAndContinuous\.resetContinuousState\(\);\s*this\.pagination\.dispose\(\);\s*this\.chapterSession\.closeGateway\(\);\s*this\.viewportAndPrefs\.resetConversionLoad\(\);\s*this\.viewportAndPrefs\.dispose\(\);\s*this\.auxiliarySession\.dispose\(\);\s*this\.chapterWindow\.clear\(\);/);
+  assert.match(lifecycleBody(expSrc, 'restartReadingEntry'),
+    /this\.retirePlayback\(\);\s*this\.chapterSession\.beginIdentityChange\([^{}]*\{[^{}]*\}\);\s*this\.retireRenderStage\(\(\): void => \{\s*this\.pageChromeAndContinuous\.resetContinuousState\(\);\s*this\.pagination\.reset\(\);\s*this\.chapterSession\.closeGateway\(\);\s*this\.chapterWindow\.clear\(\);\s*this\.chapterSession\.resumeMountAfterIdentityChange\(\);/);
+  assert.match(lifecycleBody(sessionSrc, 'beginIdentityChange', String.raw`afterRetire: \(\) => void`),
+    /pageTurn\.invalidate\(false\);\s*this\.mountedState = false;\s*this\.readyState = false;\s*this\.ctx\.renderState\.session\.mounted = false;\s*this\.ctx\.renderState\.session\.phase = 'loading';\s*this\.syncPublishedLifecycle\(\);/);
+  assert.match(lifecycleBody(expSrc, 'retireRenderStage', String.raw`cleanup: \(\) => void`),
+    /this\.afterRenderStageDetached = cleanup;\s*if \(retiring\) return;\s*this\.pageTurn\.bridge\.releaseContent\(\);\s*const attached = this\.renderStageAttached;\s*this\.pageTurnState\.renderStageVisible = false;\s*if \(!attached\) this\.finishRenderStageRetirement\(\);/);
+  assert.match(surfaceSrc, /if \(this\.pageTurn\.renderStageVisible\) \{[\s\S]*?\.onAttach\(\(\): void => this\.view!\.onRenderStageAttached\(\)\)\s*\.onDisAppear\(\(\): void => this\.view!\.onRenderStageDetached\(\)\);/);
+  assert.match(expSrc, /onRenderStageDetached: \(\): void => \{\s*this\.renderStageAttached = false;\s*this\.finishRenderStageRetirement\(\);/);
+  assert.match(lifecycleBody(expSrc, 'finishRenderStageRetirement'),
+    /const cleanup = this\.afterRenderStageDetached;\s*this\.afterRenderStageDetached = undefined;\s*cleanup\?\.\(\);\s*\};\s*void this\.pageTurn\.bridge\.refreshTextures\(\)\.then\(release, release\);/);
   assert.match(expSrc, /@Watch\(['"]onAppForegroundChanged['"]\)/);
   assert.match(lifecycleBody(expSrc, 'onAppForegroundChanged'),
     /if \(this\.route\.appForeground\(\)\) \{\s*this\.brightnessSession\.refresh\(\);\s*this\.viewportAndPrefs\.requestReaderWindowChrome\(\);\s*this\.playbackAndControl\.scheduleTtsFollow\(\);/);

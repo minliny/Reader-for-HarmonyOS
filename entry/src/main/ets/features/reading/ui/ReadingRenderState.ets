@@ -1,7 +1,7 @@
 import { batteryInfo } from '@kit.BasicServicesKit';
 import type { LocalReadingContentMetrics, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
-import { createDefaultReaderSettingsSnapshot, type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
+import { createDefaultReaderSettingsSnapshot, readerPageTurnStyle, type ReaderPageTurnStyle, type ReaderSettingsSnapshot } from '../../../common/reading/ReaderSettingsState';
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
@@ -17,14 +17,18 @@ import type { ReadingCapsuleMeasurement } from '../application/ReadingAuxiliaryF
 import type { ReadingPhase } from '../application/ReadingExperienceRenderSnapshots';
 import type { ReadingSessionChapter } from '../application/ReadingChapterWindow';
 import { ParagraphRange } from '../application/ReadingMeasurementFacts';
-import type { ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
-import type { ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
+import type { ReadingPaginationKey, ReadingPaginationPrefix } from '../application/ReadingPaginationIndex';
+import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from '../application/ReadingSurfaceLayoutMap';
 import { createReaderControlReplaceState, type ReaderControlReplaceState } from '../presentation/ReaderControlReplaceState';
 import type { ReaderBookmarkRibbonFrame } from '../presentation/ReaderBookmarkProjection';
 import {
   ReaderMaterializedChapterContext, type PreparedReaderPageTurn, type PreviousChapterMeasurement,
   type ReaderPageTurnPreparation, type ReaderPageTurnTarget,
 } from '../presentation/ReaderPagePresentationModels';
+import type { ReaderTtsFollowLease } from '../presentation/ReaderReadingFollowTypes';
+import { ReaderContinuousReadingProjection } from './ReaderContinuousReadingProjection';
+import { ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
+import { readerTtsFollowActive } from './ReaderTtsPageFollow';
 import type { PhysicalReadingPage } from '../presentation/ReadingPhysicalPageModels';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
 import type { ReaderAutoPageStatus } from './ReaderAutoPageState';
@@ -85,6 +89,7 @@ export class ReadingChromeState {
 /** Mounted page fragments, document revisions and the in-flight turn surface. */
 @Observed
 export class ReadingPageTurnState {
+  @Track renderStageVisible: boolean = true;
   @Track visibleFragments: ReadingSurfacePageFragment[] = [];
   @Track continuousRenderRevision: number = 0;
   @Track pageTurnOffsetX: number = 0;
@@ -202,6 +207,8 @@ interface PendingAdjacentPrepareJob {
 
 export class ReaderPaginationWork {
   activeChapter: ReadingSessionChapter | undefined;
+  progress: number = 0;
+  requestedAnchor: number = 0;
   pendingAdjacentJob: PendingAdjacentPrepareJob | undefined;
   previousChapterMeasurement: PreviousChapterMeasurement | undefined;
 
@@ -225,8 +232,20 @@ export class ReadingPublishedSessionFacts {
   activeProgress: number = 0;
   activeRequestedAnchor: number = 0;
   preparationGeneration: number = 0;
-  continuousRenderContent: boolean = false;
   continuousVisibleScalar: number = 0;
+  suppressInitialUnverifiedPersist: boolean = false;
+  activeTtsFollowLease: ReaderTtsFollowLease | undefined;
+  renderedBookId: string = '';
+  renderedChapterIndex: number = -1;
+  renderedPageStartScalar: number = 0;
+  publishedSelectionToken: number = -1;
+  materializedSelectionToken: number = -1;
+  retainedChapterFrame: ReaderRetainedChapterFrame | undefined;
+  readonly chapterKeys: Map<number, ReadingPaginationKey> = new Map();
+  readonly physicalPagination: ReaderPhysicalPaginationOwner<ReadingSurfacePageFragment> =
+    new ReaderPhysicalPaginationOwner<ReadingSurfacePageFragment>();
+  readonly continuousProjection: ReaderContinuousReadingProjection<ReadingSurfacePageFragment> =
+    new ReaderContinuousReadingProjection<ReadingSurfacePageFragment>();
   readonly paginationWork: ReaderPaginationWork = new ReaderPaginationWork();
   readonly pageTurnInput: ReaderPageTurnInput = new ReaderPageTurnInput();
   readonly pageTurnDestination: ReaderPreparedPageDestination<PreparedReaderPageTurn> =
@@ -234,6 +253,23 @@ export class ReadingPublishedSessionFacts {
   readonly chapterPresentation: ReaderChapterPresentationGate<ReaderRetainedChapterFrame> =
     new ReaderChapterPresentationGate<ReaderRetainedChapterFrame>();
   screenLocked: boolean = false;
+
+  get continuousRenderContent(): boolean {
+    return this.continuousProjection.fragments.length > 0;
+  }
+
+  selectionPublished(selection: number): boolean {
+    return this.publishedSelectionToken === selection && this.materializedSelectionToken === selection;
+  }
+
+  ownsChapterPage(page: PhysicalReadingPage, chapter: ReadingSessionChapter): boolean {
+    return this.currentPage === page && this.currentChapter?.chapterIndex === chapter.chapterIndex;
+  }
+
+  chapterStartsAt(startScalar: number): boolean {
+    return (this.currentLayoutMap?.residentStart() ?? 0) === 0 &&
+      startScalar <= (this.currentParagraphRanges[0]?.startScalar ?? 0);
+  }
 
   requireCurrentPage(): PhysicalReadingPage {
     if (this.currentPage === undefined) {
@@ -253,16 +289,30 @@ export class ReadingPublishedSessionFacts {
     if (this.currentChapter === undefined || this.currentLayoutMap === undefined) {
       return undefined;
     }
+    return this.buildMaterializedContext(this.currentChapter, this.currentLayoutMap, this.paginationDraft,
+      this.activeProgress, this.activeRequestedAnchor);
+  }
+
+  // The working draft can belong to an in-flight measurement. Capture it only for callers
+  // that previously sampled active pagination; preparation and promotion use the published draft.
+  captureMaterializedChapterContext(): ReaderMaterializedChapterContext {
+    const chapter = this.requireCurrentChapter();
+    return this.buildMaterializedContext(chapter, this.currentLayoutMap ?? readingChapterLayoutMap(chapter),
+      this.physicalPagination.draft, this.paginationWork.progress, this.paginationWork.requestedAnchor);
+  }
+
+  private buildMaterializedContext(chapter: ReadingSessionChapter, layout: ReadingSurfaceLayoutMap,
+    draft: ReadingPaginationPrefix | undefined, progress: number, anchor: number): ReaderMaterializedChapterContext {
     return new ReaderMaterializedChapterContext(
-      this.currentChapter,
-      this.currentLayoutMap,
+      chapter,
+      layout,
       this.currentContentVersion,
       this.currentParagraphRanges.map((range: ParagraphRange): ParagraphRange =>
         new ParagraphRange(range.id, range.startUtf16, range.endUtf16, range.startScalar, range.endScalar)),
-      this.paginationDraft,
+      draft,
       this.currentPage?.startScalar ?? 0,
-      this.activeProgress,
-      this.activeRequestedAnchor,
+      progress,
+      anchor,
     );
   }
 }
@@ -275,6 +325,21 @@ export class ReadingRenderState {
   readonly overlay: ReadingOverlayState;
   readonly session: ReadingSessionState;
   readonly published: ReadingPublishedSessionFacts = new ReadingPublishedSessionFacts();
+
+  effectivePageTurnStyle(reduceMotion: boolean): ReaderPageTurnStyle {
+    const style = readerPageTurnStyle(this.chrome.readerSettingsSnapshot);
+    return reduceMotion || (style === 'simulation' && this.pageTurn.bookTurnRuntimeFailed) ? 'none' : style;
+  }
+
+  noAnimationPageTurn(reduceMotion: boolean): boolean {
+    return this.effectivePageTurnStyle(reduceMotion) === 'none';
+  }
+
+  ttsFollowActive(): boolean { return readerTtsFollowActive(this.session.ttsState); }
+
+  isTtsFollowCurrent(lease: ReaderTtsFollowLease): boolean {
+    return this.published.activeTtsFollowLease === lease && this.ttsFollowActive();
+  }
 
   pageTurnInputBusy(): boolean {
     return this.pageTurn.pageTurnSettlementActive || this.published.pageTurnDestination.value !== undefined ||

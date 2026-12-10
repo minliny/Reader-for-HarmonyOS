@@ -63,14 +63,11 @@
       ]
     },
     "readingCtxControllersCalls": {
-      "total": 201,
-      "fileCount": 5,
+      "total": 49,
+      "fileCount": 2,
       "byFile": {
-        "features/reading/ui/ReaderChapterSessionController.ets": 52,
-        "features/reading/ui/ReaderPageChromeAndContinuousController.ets": 28,
-        "features/reading/ui/ReaderPageTurnController.ets": 65,
-        "features/reading/ui/ReaderPaginationController.ets": 40,
-        "features/reading/ui/ReaderPlaybackAndControlController.ets": 16
+        "features/reading/ui/ReaderChapterSessionController.ets": 26,
+        "features/reading/ui/ReaderPageTurnController.ets": 23
       }
     }
   },
