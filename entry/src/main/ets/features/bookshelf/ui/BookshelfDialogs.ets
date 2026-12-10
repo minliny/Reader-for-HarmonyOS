@@ -20,7 +20,7 @@ import {
 } from '../../../ui/foundation/ReaderTypography';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { ReaderDialogSurface, DialogActionView } from '../../../ui/surfaces/ReaderDialogSurface';
-import type { BookGroup } from '../application/BookshelfManagementIntentStore';
+import type { BookGroup } from '../application/BookshelfManagementGateway';
 import { BookRemovalDialogPresentation, type BookRemovalOpening, BookshelfManagementPresentation,
   BookshelfMutationPresentation } from '../presentation/BookshelfPresentations';
 import type { LocalImportDialogState } from '../application/BookshelfFlowGateway';

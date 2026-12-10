@@ -2,7 +2,7 @@ import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { BookshelfHost } from '../application/BookshelfHost';
 import { EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT, type BookshelfManagementSnapshot, type BookshelfBatchGroupResult,
   type BookshelfManagementOrchestrator, uniqueBooksByIdentity } from '../application/BookshelfManagementOrchestrator';
-import type { BookGroup } from '../application/BookshelfManagementIntentStore';
+import type { BookGroup } from '../application/BookshelfManagementGateway';
 import type { ShelfBook, BookshelfState } from '../../../app/ReaderCoreGatewayTypes';
 import type { PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { projectOperationFacts, type OperationFacts } from '../../../app/ReaderOperationFacts';
@@ -539,10 +539,13 @@ export class BookshelfMutationPresentation {
       (earlier.importPresentation !== undefined && this.snapshot.importPresentation === undefined)) this.navigationSettled();
   }
   restore(): void {
-    const owner = this.owner, operation = this.operation;
-    if (owner === undefined || operation === undefined || !this.bound()) return;
+    const owner = this.scope.owner();
+    if (owner === undefined || this.scope.retired()) return;
+    this.mount(owner);
+    const operation = this.operation;
+    if (operation === undefined || !this.bound()) return;
     const route = captureBookshelfRoute(this.scope, owner, 'bookshelf');
-    const current = (): boolean => route() && this.bound();
+    const current = (): boolean => route() && this.operation === operation && this.bound();
     operation.presentImport(this.scope.instance(), current, this.scope.pickerInputAllowed,
       AppStorage.get<string>(LOCAL_IMPORT_PRESENTATION_KEY) ?? '');
     void operation.recoverRemoval(this.scope.filter(), current);

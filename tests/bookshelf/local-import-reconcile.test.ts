@@ -100,6 +100,8 @@ function createRealImportRuntime(options: {
     getUIAbilityContext: () => ({ filesDir: options.filesDir }),
     storageDirectory: () => options.filesDir,
     supportsCoreCapability: () => false,
+    currentLibraryActivationChecker: () => () => true,
+    isLibraryReplacementInProgress: () => false,
     async selectLocalBookInputs() {
       return inputs.map(item => {
         const stagedPath = join(stagedDir, item.fileName);

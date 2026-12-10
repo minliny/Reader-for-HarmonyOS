@@ -8,7 +8,7 @@ import { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches } from 
 import { ReaderRuntimeImageResources, type MangaImagePriority } from './ReaderRuntimeImageResources';
 import { ReaderBundledBookSourceInstaller, type BundledSourceInstallSummary } from './ReaderBundledBookSourceInstaller';
 import { BookAcquisitionCoordinator } from '../features/reading/application/BookAcquisitionCoordinator';
-import { type BookRequestOptions } from './BookRequestScheduler';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
 export { BookRequestNotDispatchedError as ReaderCoreNotDispatchedError } from './BookRequestScheduler';
 import common from '@ohos.app.ability.common';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -138,6 +138,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private downloadRestoreScheduled: boolean = false;
   private postRecoveryTasksStarted: boolean = false;
   private readonly activationScope: ReaderLibraryActivationScope = new ReaderLibraryActivationScope();
+  private libraryOperations?: Promise<void>;
+  private finishPendingShelfRemoval?: () => Promise<void>;
   private state: RuntimeState = 'new';
   private coreCapabilities: Set<string> = new Set<string>();
   private legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
@@ -176,9 +178,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   drainLegacyReadingProgress(sourceId?: string, bookId?: string): Promise<ReadingSessionProgressReceipt | undefined> {
-    if (!this.postRecoveryTasksStarted || this.state !== 'ready' || !ReaderRuntimeOwner.isCurrent(this)) {
-      return Promise.resolve(undefined);
-    }
+    if (!this.postRecoveryTasksStarted || this.state !== 'ready' || !ReaderRuntimeOwner.isCurrent(this) ||
+      !this.activationScope.isCurrent()) return Promise.resolve(undefined);
     const generation = this.activationScope.generation();
     if (this.legacyProgressActivation !== generation) {
       this.legacyProgressActivation = generation;
@@ -314,9 +315,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       advancePreparationIntentEpoch: (): void => { this.preparationIntentEpoch += 1; },
       wakeReadingPreparations: (): void => this.wakeReadingPreparations(),
       notifySourceManagementChanged: (): void => this.notifySourceManagementChanged(),
-      reconcileLibraryActivationFence: async (quarantineUnscopedOnRestore?: boolean): Promise<void> => {
-        await this.reconcileLibraryActivationFence(quarantineUnscopedOnRestore === true);
-      },
+      withLibraryReplacement: (work, originalLibraryIsSafe) => this.withLibraryReplacement(work, originalLibraryIsSafe),
     });
     this.mangaProbes.bindReadingBody();
   }
@@ -934,14 +933,49 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.activationScope.current();
   }
 
+  isLibraryReplacementInProgress(): boolean { return !this.activationScope.isCurrent(); }
+
+  private async withLibraryReplacement(work: (confirm: () => Promise<void>, current: () => boolean) => Promise<ReaderCoreResultEvent>,
+    originalLibraryIsSafe: () => boolean): Promise<ReaderCoreResultEvent> {
+    const current = (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.closeTask === undefined;
+    if (current() && !this.isLibraryReplacementInProgress()) await this.finishShelfRemovalBeforeRetirement();
+    while (this.libraryOperations !== undefined && !this.isLibraryReplacementInProgress()) await this.libraryOperations;
+    if (!current()) throw new BookRequestNotDispatchedError('Reader library replacement was retired');
+    const release = this.activationScope.holdForRestore();
+    if (release === undefined) throw new BookRequestNotDispatchedError('A library replacement is already in progress');
+    return this.trackLibraryOperation((async (): Promise<ReaderCoreResultEvent> => {
+      let reconciled = false;
+      try {
+        return await work(async (): Promise<void> => {
+          await this.reconcileLibraryActivationFence(true);
+          reconciled = true;
+        }, current);
+      } finally {
+        const retire = !originalLibraryIsSafe();
+        release(retire);
+        if (retire && current()) {
+          if (reconciled) void this.drainLegacyReadingProgress();
+          else this.resetLibraryActivationCaches();
+        }
+      }
+    })());
+  }
+
+  private resetLibraryActivationCaches(): void {
+    flushRegisteredLibraryCaches((error: unknown): void => {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
+    });
+  }
+
   async reconcileLibraryActivationFence(quarantineUnscopedOnRestore: boolean = false): Promise<string[]> {
+    // The caller has already confirmed the Core replacement on this path.
+    // Retire prior work before reading identity or recovery sidecars.
+    const active = this.activationScope.isCurrent();
+    if (quarantineUnscopedOnRestore && active) this.activationScope.rotate();
     const activation = await readLibraryActivationState(this);
     if (activation.status !== 'ok' || activation.identity === undefined) {
       if (quarantineUnscopedOnRestore) {
-        flushRegisteredLibraryCaches((error: unknown): void => {
-          hilog.warn(LOG_DOMAIN, 'Reader', 'Library activation cache reset warning: %{private}s', errorMessageOf(error));
-        });
-        this.activationScope.rotate();
+        if (ReaderRuntimeOwner.isCurrent(this)) this.resetLibraryActivationCaches();
         throw new Error(`Library activation identity unavailable after restore: ${activation.reason ?? 'unknown'}`);
       }
       return [];
@@ -951,10 +985,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       activation.identity,
       quarantineUnscopedOnRestore,
     );
-    if (quarantined.length > 0 || quarantineUnscopedOnRestore) {
-      this.activationScope.rotate();
-      void this.drainLegacyReadingProgress();
-    }
+    if (!quarantineUnscopedOnRestore && quarantined.length > 0) this.activationScope.rotate();
+    if (active && (quarantined.length > 0 || quarantineUnscopedOnRestore)) void this.drainLegacyReadingProgress();
     return quarantined;
   }
 
@@ -999,7 +1031,28 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   async discardLocalBookInput(input: LocalBookInput): Promise<void> { return this.host.discardLocalBookInput(input); }
   releaseActiveLocalBookStage(input: LocalBookInput): void { this.host.releaseActiveLocalBookStage(input); }
   async rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> { return this.host.rollbackLocalBookAsset(commit); }
-  async releaseLocalBookAsset(bookId: string): Promise<void> { return this.host.releaseLocalBookAsset(bookId); }
+  async releaseLocalBookAsset(bookId: string, originalLibrary?: () => boolean): Promise<void> {
+    // A tracked removal with an exact Core receipt may finish while its Runtime drains.
+    const current = originalLibrary === undefined
+      ? ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready' && this.closeTask === undefined && this.activationScope.isCurrent()
+      : this.libraryOperations !== undefined && this.runtime !== undefined && originalLibrary();
+    if (!current) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
+    return this.trackLibraryOperation(this.host.releaseLocalBookAsset(bookId));
+  }
+
+  trackLibraryOperation<T>(task: Promise<T>, finishShelfRemoval?: () => Promise<void>): Promise<T> {
+    if (finishShelfRemoval !== undefined) this.finishPendingShelfRemoval = finishShelfRemoval;
+    const pending: Promise<void> = Promise.allSettled([this.libraryOperations, task]).then((): void => {
+      if (this.libraryOperations === pending) this.libraryOperations = undefined;
+    });
+    this.libraryOperations = pending;
+    return task;
+  }
+
+  private async finishShelfRemovalBeforeRetirement(): Promise<void> {
+    while (this.libraryOperations !== undefined) await this.libraryOperations;
+    if (this.finishPendingShelfRemoval !== undefined) await this.trackLibraryOperation(this.finishPendingShelfRemoval());
+  }
 
   /**
    * Persist an opaque local-import cleanup token after the shelf commit. This
@@ -1028,6 +1081,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress teardown flush failed: %{private}s', errorMessageOf(error));
       }
     }
+    await this.finishShelfRemovalBeforeRetirement();
+    while (this.libraryOperations !== undefined) await this.libraryOperations;
     this.readingRecordGateway?.stopBackground();
     this.mangaProbes.network?.release('runtime-close');
     this.preparationForeground = false;
@@ -1078,6 +1133,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         hilog.warn(LOG_DOMAIN, 'Reader', 'Predecessor runtime close failed during closeRuntime: %{private}s',
           errorMessageOf(error));
       }
+      while (this.libraryOperations !== undefined) await this.libraryOperations;
       this.activationScope.rotate();
       if (this.startup !== undefined) {
         try {

@@ -1,18 +1,26 @@
 /** ArkTS-safe library activation epoch fence for cancelling in-flight async work across restores. */
 export class ReaderLibraryActivationScope {
   private generationValue: number = 0;
+  private restoring: boolean = false;
 
   generation(): number {
     return this.generationValue;
   }
 
-  isCurrent(capturedGeneration: number): boolean {
-    return this.generationValue === capturedGeneration;
+  isCurrent(capturedGeneration: number = this.generationValue): boolean {
+    return !this.restoring && this.generationValue === capturedGeneration;
   }
 
   current(): () => boolean {
+    if (this.restoring) return (): boolean => false;
     const captured = this.generationValue;
-    return (): boolean => this.generationValue === captured;
+    return (): boolean => this.isCurrent(captured);
+  }
+
+  holdForRestore(): ((retire: boolean) => void) | undefined {
+    if (this.restoring) return undefined;
+    this.restoring = true;
+    return (retire: boolean): void => { if (retire) this.rotate(); this.restoring = false; };
   }
 
   rotate(): number {

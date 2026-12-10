@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   BookRequestNotDispatchedError as RealBookRequestNotDispatchedError,
   BookRequestScheduler as RealBookRequestScheduler,
@@ -10,6 +14,7 @@ import {
   READING_COMMON_SPECIFIERS,
   createRealCoreHarmonyIndexResolver,
   STRICT_ABILITY_KIT_STUB,
+  STRICT_SHA256_CRYPTO_STUB,
 } from '../helpers/strict-harmony-hooks.ts';
 
 interface RuntimeOwnershipSpy {
@@ -20,6 +25,9 @@ interface RuntimeOwnershipSpy {
   committedInputs: string[];
   prepareSystemLocalBookInput: (uri: string) => Promise<{ state: 'ready'; input: { bookId: string } }>;
   loadShelfBook: (sourceId: string, bookId: string) => Promise<unknown>;
+  coreRequest?: (method: string) => Promise<{ data: Record<string, unknown> }>;
+  pendingMangaGrants?: () => Promise<[]>;
+  waitForImagesIdle?: () => Promise<void>;
 }
 
 const spy: RuntimeOwnershipSpy = {
@@ -52,7 +60,16 @@ const hooks = registerStrictHarmonyHooks({
     ...READING_COMMON_SPECIFIERS,
     '@ohos.app.ability.common': 'export default {}',
     '@kit.AbilityKit': STRICT_ABILITY_KIT_STUB,
-    'libreader_core_napi.so': 'export default {}',
+    '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__rtOwnershipFsHooks' }),
+    '@ohos.file.statvfs': 'export default {};',
+    '@ohos.file.picker': 'export default {};',
+    '@ohos.file.fileuri': 'export default {};',
+    '@ohos.security.cryptoFramework': STRICT_SHA256_CRYPTO_STUB,
+    'libreader_core_napi.so': `export default {
+      async readLibraryBackupIdentityAsync() {
+        return JSON.stringify({ schemaVersion: 1, libraryId: 'a'.repeat(32), writerInstanceId: 'b'.repeat(64) });
+      },
+    }`,
   },
   suffixes: {
     '/BookRequestScheduler': `
@@ -75,6 +92,7 @@ const hooks = registerStrictHarmonyHooks({
         captureContentValidity() { return () => false; }
         captureMangaImageContentValidity() { return () => false; }
         waitForContentIdle() { return Promise.resolve(); }
+        beginRequest() { return false; }
         close() {}
       }
     `,
@@ -85,6 +103,10 @@ const hooks = registerStrictHarmonyHooks({
         getContext() { return this.ctx; }
         attachAbilityContext(ctx) { this.ctx = ctx; }
         setResponseAssetBridge() {}
+        releaseLocalBookAsset(bookId) {
+          this.localAssets ??= new deps.ReaderHostLocalBookAssets(this.ctx);
+          return this.localAssets.releaseLocalBookAsset(bookId);
+        }
         async prepareSystemLocalBookInput(uri) { return deps.spy.prepareSystemLocalBookInput(uri); }
         async commitLocalBookInput(input) {
           deps.spy.committedInputs.push(input.bookId);
@@ -116,10 +138,20 @@ const hooks = registerStrictHarmonyHooks({
     '/BookAuthorMetadata': 'export function readBookAuthorIdentity() {} export function bookAuthorIdentity() {} export function bookIdentityText() { return ""; }',
     '/BookAcquisitionPresentation': 'export function acquisitionFailureCategoryConfirmed() { return false; }',
     '/ReaderRuntimeImageResources': `
+      const deps = globalThis.__rtOwnershipDeps;
       export class ReaderRuntimeImageResources {
-        storage = { close() {}, clearChapter() { return Promise.resolve(); }, maintainMangaStorage() { return Promise.resolve(); } };
+        constructor(ctx) {
+          this.storage = new deps.ReadingImageDiskCache(ctx, { getFreeBytes: async () => 2 * 1024 ** 3 });
+          this.storage.setMangaStorageAuthority({
+            classify: async () => 'cache',
+            candidates: async () => [],
+            claim: async () => undefined,
+            complete: async () => {},
+            pending: async () => await deps.spy.pendingMangaGrants?.() ?? [],
+          });
+        }
         attachAbilityContext() {}
-        waitForIdle() { return Promise.resolve(); }
+        waitForIdle() { return deps.spy.waitForImagesIdle?.() ?? Promise.resolve(); }
         retireAllDisplaySessions() {}
         retireInvalidDisplaySessions() {}
         trimVerifiedImageFacts() {}
@@ -134,7 +166,6 @@ const hooks = registerStrictHarmonyHooks({
     '/HarmonyTtsMediaSession': 'export class HarmonyTtsMediaSession {}',
     '/HarmonyTtsBackgroundSession': 'export class HarmonyTtsBackgroundSession {}',
     '/ReadingBodyImageHost': 'export class ReadingBodyImageHost { static instance = { setMangaMetadataInspector() {}, releaseAllDisplayFiles() {} }; }',
-    '/ReadingImageDiskCache': 'export {}',
     '/ArkWebExecutor': 'export class ArkWebExecutor { static instance = { openInteractive() { return Promise.resolve(); } }; }',
     '/CookieSessionStore': 'export class CookieSessionStore { static instance = { flushPendingPersist() { return Promise.resolve(); } }; }',
     '/SourceLoginPageProjection': 'export function sourceLoginPageUrl() { return ""; }',
@@ -149,14 +180,28 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderWriteEvidence': 'export {}',
     '/SharedDownloadStorageGateway': 'export {}',
     '/ReadingRecordGateway': 'export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
-    '/ReaderMangaProbeRegistry': 'export class ReaderMangaProbeRegistry { network = undefined; bindReadingBody() {} }',
+    '/ReaderMangaProbeRegistry': 'export class ReaderMangaProbeRegistry { network = undefined; bindReadingBody() {} beginRequest() { return undefined; } }',
     '/ReaderRuntimeDownloadsBridge': 'export class ReaderRuntimeDownloadsBridge { getDownloadStorageGateway() { return {}; } currentStorageGateway() { return undefined; } closeCoordinator() { return Promise.resolve(); } waitForDownloadStorageIdle() { return Promise.resolve(); } }',
-    '/ReaderRuntimeDirectRequest': 'export class ReaderRuntimeDirectExecutor { execute() { return Promise.resolve({ data: {} }); } }',
-    '/ReaderRuntimeStartup': 'export function recoverPendingLocalImportFinalizes() { return Promise.resolve(); } export function startReaderCoreRuntime() { return Promise.resolve({}); }',
+    '/ReaderRuntimeStartup': `
+      export function recoverPendingLocalImportFinalizes() { return Promise.resolve(); }
+      export async function startReaderCoreRuntime() {
+        const deps = globalThis.__rtOwnershipDeps;
+        return { capabilities: [], runtime: { async request(method) { return await deps.spy.coreRequest?.(method) ?? { data: {} }; }, close() {} } };
+      }
+    `,
   },
 });
 
+const { ReaderHostLocalBookAssets } = await import('../../entry/src/main/ets/app/ReaderHostLocalBookAssets.ts');
+const { ReadingImageDiskCache } = await import('../../entry/src/main/ets/platform/reading-resources/ReadingImageDiskCache.ts');
+const { ReaderCoreRequestError } = await import('@reader/core-harmony');
+(globalThis as { __rtOwnershipDeps?: object }).__rtOwnershipDeps = {
+  ...(globalThis as { __rtOwnershipDeps?: object }).__rtOwnershipDeps,
+  ReaderHostLocalBookAssets,
+  ReadingImageDiskCache,
+};
 const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
+const { registerLibraryActivationCacheReset } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 const { ReaderLibraryAcquisitionBinding } = await import(
   '../../entry/src/main/ets/app/composition/ReaderLibraryAcquisitionBinding.ts'
 );
@@ -193,6 +238,320 @@ async function installFreshOwner(tag: string) {
   const owner = ReaderRuntimeOwner.install(fakeContext(tag));
   return owner;
 }
+
+test('committed restore retires prior activation even if a retained sidecar cannot be read', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-activation-restore-'));
+  const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+  try {
+    await owner.start();
+    const previous = owner.currentLibraryActivationChecker();
+    assert.equal(previous(), true);
+    await mkdir(join(filesDir, 'reader-manga-source-switch-intent-v1.json'));
+    const reconciliation = owner.reconcileLibraryActivationFence(true);
+    assert.equal(previous(), false, 'the prior library lease expires before asynchronous sidecar work');
+    await assert.rejects(reconciliation, /EISDIR|directory/);
+    assert.equal(previous(), false);
+    assert.equal(owner.currentLibraryActivationChecker()(), true);
+  } finally {
+    await owner.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+test('library replacement drains the whole active removal before suspending leases through native completion', { timeout: 5000 }, async t => {
+  for (const terminal of ['INVALID_PARAMS', 'BUSY', 'native BUSY', 'native RESOURCE_EXHAUSTED', 'TRANSACTION_PENDING', 'not dispatched',
+    'apply checksum mismatch', 'post-ACK refresh failure', 'post-rejection refresh failure'] as const) {
+    await t.test(terminal, async () => {
+      const filesDir = await mkdtemp(join(tmpdir(), 'reader-restore-boundaries-'));
+      const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+      const hash = 'a'.repeat(64);
+      const bookId = 'local:' + hash;
+      const nextHash = 'b'.repeat(64);
+      const nextBookId = 'local:' + nextHash;
+      const assetDir = join(filesDir, 'reader-import', 'books');
+      const source = join(assetDir, hash + '.source');
+      const epub = join(assetDir, hash + '.epub');
+      const nextSource = join(assetDir, nextHash + '.source');
+      const acknowledgeRemoval = Promise.withResolvers<void>();
+      const unlinkEntered = Promise.withResolvers<void>(), finishUnlink = Promise.withResolvers<void>();
+      const nativeEntered = Promise.withResolvers<void>(), acknowledge = Promise.withResolvers<void>();
+      const refreshEntered = Promise.withResolvers<void>(), finishRefresh = Promise.withResolvers<void>();
+      const globals = globalThis as Record<string, unknown>;
+      const nativeCalls: string[] = [];
+      const nativeRejects = terminal !== 'post-ACK refresh failure';
+      const checksumMismatch = terminal === 'apply checksum mismatch';
+      const method = checksumMismatch ? 'runtime.storage.apply' : 'runtime.storage.backup.restore';
+      const refreshRejects = terminal === 'post-ACK refresh failure' || terminal === 'post-rejection refresh failure';
+      const nativeError = terminal === 'not dispatched' ? new RealBookRequestNotDispatchedError('backup restore not dispatched')
+        : terminal === 'native BUSY' ? Object.assign(new Error('Reader-Core command was not admitted: persistence queue busy'), { code: 'BUSY' })
+        : terminal === 'native RESOURCE_EXHAUSTED' ? Object.assign(new Error('Reader-Core command was not admitted'), { code: 'RESOURCE_EXHAUSTED' })
+        : new ReaderCoreRequestError({ type: 'error', protocolVersion: 1, requestId: 1, error: {
+          code: terminal === 'BUSY' || terminal === 'TRANSACTION_PENDING' ? terminal : 'INVALID_PARAMS',
+          message: checksumMismatch ? 'runtime.storage.apply payload checksum does not match manifest' : 'backup restore rejected',
+          retryable: false,
+          details: terminal === 'TRANSACTION_PENDING'
+            ? { transactionKind: 'storageApply', pendingHostOperationCount: 1, retryAfterMillis: 1 } : undefined,
+        } });
+      const refreshError = new Error('CORE_PENDING_FAILED');
+      const expectedError = refreshRejects ? refreshError : nativeError;
+      let cacheResets = 0;
+      const unregister = registerLibraryActivationCacheReset(() => { cacheResets++; }, owner);
+      try {
+        await mkdir(assetDir, { recursive: true });
+        await Promise.all([writeFile(source, 'current source'), writeFile(epub, 'legacy source'), writeFile(nextSource, 'next source')]);
+        globals.__rtOwnershipFsHooks = {
+          async beforeUnlink(path: string) {
+            if (path !== epub) return;
+            unlinkEntered.resolve();
+            await finishUnlink.promise;
+          },
+        };
+        await owner.start();
+        const old = owner.currentLibraryActivationChecker();
+        assert.equal(old(), true);
+        spy.coreRequest = async actualMethod => {
+          nativeCalls.push(actualMethod);
+          if (actualMethod === method) {
+            nativeEntered.resolve();
+            await acknowledge.promise;
+            if (nativeRejects) throw nativeError;
+          }
+          return { data: {} };
+        };
+        spy.pendingMangaGrants = async () => {
+          refreshEntered.resolve();
+          await finishRefresh.promise;
+          if (refreshRejects) throw refreshError;
+          return [];
+        };
+        const removal = acknowledgeRemoval.promise.then(async () => {
+          assert.equal(old(), true);
+          await owner.releaseLocalBookAsset(bookId);
+          assert.equal(old(), true);
+          await owner.releaseLocalBookAsset(nextBookId);
+        });
+        owner.trackLibraryOperation(removal);
+        const restore = owner.request(method);
+        const restoreRejected = assert.rejects(restore, error => error === expectedError);
+        try {
+          await new Promise<void>(resolve => setImmediate(resolve));
+          assert.equal(old(), true);
+          assert.deepEqual(nativeCalls, []);
+          acknowledgeRemoval.resolve();
+          await Promise.race([unlinkEntered.promise, removal]);
+          assert.equal(await readFile(epub, 'utf8'), 'legacy source');
+          assert.equal(await readFile(nextSource, 'utf8'), 'next source');
+          assert.deepEqual(nativeCalls, []);
+          finishUnlink.resolve();
+          await Promise.all([removal, nativeEntered.promise]);
+          assert.equal(old(), false);
+          assert.equal(owner.isLibraryReplacementInProgress(), true);
+          const during = owner.currentLibraryActivationChecker();
+          assert.equal(during(), false);
+          await assert.rejects(owner.releaseLocalBookAsset(bookId), /BOOKSHELF_REMOVAL_CLEANUP_RETIRED/);
+          await assert.rejects(owner.request(method), RealBookRequestNotDispatchedError);
+          await assert.rejects(readFile(source), { code: 'ENOENT' });
+          await assert.rejects(readFile(epub), { code: 'ENOENT' });
+          await assert.rejects(readFile(nextSource), { code: 'ENOENT' });
+          await assert.rejects(owner.request('source.switch.commit', {}, { canDispatch: old }), RealBookRequestNotDispatchedError);
+          await assert.rejects(owner.request('bookshelf.management.mutation.apply', {}, { canDispatch: during }), RealBookRequestNotDispatchedError);
+          acknowledge.resolve();
+          await refreshEntered.promise;
+          assert.equal(owner.currentLibraryActivationChecker()(), false);
+          assert.deepEqual(nativeCalls, [method]);
+          finishRefresh.resolve();
+          await restoreRejected;
+          assert.equal(owner.isLibraryReplacementInProgress(), false);
+          assert.equal(old(), nativeRejects);
+          assert.equal(cacheResets, nativeRejects ? 0 : 1);
+          assert.equal(during(), false);
+          assert.equal(owner.currentLibraryActivationChecker()(), true);
+          if (nativeRejects) {
+            await owner.request('source.switch.transaction.query', {}, { canDispatch: old });
+            assert.deepEqual(nativeCalls, [method, 'source.switch.transaction.query']);
+          }
+        } finally {
+          acknowledgeRemoval.resolve();
+          finishUnlink.resolve();
+          acknowledge.resolve();
+          finishRefresh.resolve();
+          await Promise.allSettled([removal, restore, restoreRejected]);
+        }
+      } finally {
+        unregister();
+        delete globals.__rtOwnershipFsHooks;
+        delete spy.coreRequest;
+        delete spy.pendingMangaGrants;
+        await owner.close();
+        await rm(filesDir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test('library replacement reconciles typed committed errors and retains sidecars on unknown outcomes', async t => {
+  for (const terminal of ['Core reports committed', 'transport outcome unknown', 'legacy invalid params without pre-execution proof']) {
+    await t.test(terminal, async () => {
+      const committed = terminal === 'Core reports committed';
+      const legacy = terminal === 'legacy invalid params without pre-execution proof';
+      const method = legacy ? 'runtime.storage.apply' : 'library.package.restore.apply';
+      const filesDir = await mkdtemp(join(tmpdir(), 'reader-restore-terminal-'));
+      const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+      const sidecar = join(filesDir, 'reader-manga-source-switch-intent-v1.json');
+      const bytes = JSON.stringify({ libraryId: 'previous-library', writerInstanceId: 'previous-writer' });
+      const error = committed ? new ReaderCoreRequestError({ type: 'error', protocolVersion: 1, requestId: 1,
+        error: { code: 'INTERNAL', message: 'committed with reconciliation required', retryable: false, details: { committed: true } } })
+        : legacy ? new ReaderCoreRequestError({ type: 'error', protocolVersion: 1, requestId: 1,
+          error: { code: 'INVALID_PARAMS', message: 'invalid persistence result', retryable: false } })
+          : new Error('transport failed after dispatch');
+      try {
+        await writeFile(sidecar, bytes);
+        await owner.start();
+        const old = owner.currentLibraryActivationChecker();
+        spy.coreRequest = async actualMethod => {
+          assert.equal(actualMethod, method);
+          throw error;
+        };
+        await assert.rejects(owner.request(method), rejected => rejected === error);
+        assert.equal(old(), false);
+        assert.equal(owner.currentLibraryActivationChecker()(), true);
+        if (committed) await assert.rejects(readFile(sidecar), { code: 'ENOENT' });
+        else assert.equal(await readFile(sidecar, 'utf8'), bytes);
+      } finally {
+        delete spy.coreRequest;
+        await owner.close();
+        await rm(filesDir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+test('restore rechecks caller dispatch authority after the last wait', { timeout: 5000 }, async () => {
+  const owner = await installFreshOwner('restore-dispatch');
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let admit = true;
+  const nativeCalls: string[] = [];
+  try {
+    await owner.start();
+    const original = owner.currentLibraryActivationChecker();
+    spy.waitForImagesIdle = () => { entered.resolve(); return release.promise; };
+    spy.coreRequest = async method => { nativeCalls.push(method); return { data: {} }; };
+    const restore = owner.request('runtime.storage.backup.restore', {}, { canDispatch: () => admit });
+    const rejected = assert.rejects(restore, RealBookRequestNotDispatchedError);
+    try {
+      await entered.promise;
+      assert.equal(original(), false);
+      admit = false;
+      release.resolve();
+      await rejected;
+      assert.deepEqual(nativeCalls, []);
+      assert.equal(original(), true);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([restore, rejected]);
+    }
+  } finally {
+    delete spy.waitForImagesIdle;
+    delete spy.coreRequest;
+    await owner.close();
+  }
+});
+
+test('successor waits for an accepted restore and the retired caller sees reconciliation failure', { timeout: 5000 }, async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-restore-predecessor-'));
+  const sandbox = { filesDir, cacheDir: filesDir } as never;
+  const owner = ReaderRuntimeOwner.install(sandbox);
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const cacheError = new Error('CORE_PENDING_FAILED');
+  let successor: ReturnType<typeof ReaderRuntimeOwner.install> | undefined;
+  try {
+    await owner.start();
+    spy.coreRequest = async method => {
+      if (method === 'runtime.storage.backup.restore') { entered.resolve(); await release.promise; }
+      return { data: {} };
+    };
+    spy.pendingMangaGrants = async () => { throw cacheError; };
+    const restore = owner.request('runtime.storage.backup.restore');
+    const reconcileFailed = assert.rejects(restore, /Library activation identity unavailable after restore/);
+    try {
+      await entered.promise;
+      const closing = owner.close();
+      successor = ReaderRuntimeOwner.install(sandbox);
+      assert.notEqual(successor, owner);
+      let ready = false;
+      const starting = successor.start().then(() => { ready = true; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(ready, false);
+      release.resolve();
+      await Promise.all([reconcileFailed, closing, starting]);
+      assert.equal(ready, true);
+    } finally {
+      release.resolve();
+      await Promise.allSettled([restore, reconcileFailed]);
+    }
+  } finally {
+    delete spy.coreRequest;
+    delete spy.pendingMangaGrants;
+    await owner.close();
+    await successor?.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+test('successor runtime waits for the predecessor to settle an accepted removal and clean its local asset', { timeout: 5000 }, async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-activation-cleanup-'));
+  const sandbox = { filesDir, cacheDir: filesDir } as never;
+  const owner = ReaderRuntimeOwner.install(sandbox);
+  const bookHash = 'a'.repeat(64);
+  const bookId = 'local:' + bookHash;
+  const assetDir = join(filesDir, 'reader-import', 'books');
+  const assetPath = join(assetDir, bookHash + '.source');
+  const acknowledgeRemoval = Promise.withResolvers<void>();
+  const enteredUnlink = Promise.withResolvers<void>(), releaseUnlink = Promise.withResolvers<void>();
+  const globals = globalThis as Record<string, unknown>;
+  let successor: ReturnType<typeof ReaderRuntimeOwner.install> | undefined;
+  try {
+    await mkdir(assetDir, { recursive: true });
+    await writeFile(assetPath, 'old original');
+    globals.__rtOwnershipFsHooks = {
+      async beforeUnlink(path: string) {
+        if (path === assetPath) {
+          enteredUnlink.resolve();
+          await releaseUnlink.promise;
+        }
+      },
+    };
+    await owner.start();
+    const activation = owner.currentLibraryActivationChecker();
+    const accepted = owner.trackLibraryOperation(acknowledgeRemoval.promise.then(() => owner.releaseLocalBookAsset(bookId, activation)));
+    const closing = owner.close();
+    successor = ReaderRuntimeOwner.install(sandbox);
+    assert.notEqual(successor, owner);
+    let ready = false;
+    const starting = successor.start().then(() => { ready = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(ready, false);
+    await assert.rejects(owner.releaseLocalBookAsset(bookId), /BOOKSHELF_REMOVAL_CLEANUP_RETIRED/);
+    acknowledgeRemoval.resolve();
+    await Promise.race([enteredUnlink.promise, accepted]);
+    assert.equal(await readFile(assetPath, 'utf8'), 'old original');
+    assert.equal(ready, false);
+
+    releaseUnlink.resolve();
+    await Promise.all([accepted, closing, starting]);
+    assert.equal(ready, true);
+    assert.equal(activation(), false);
+    await assert.rejects(owner.releaseLocalBookAsset(bookId, activation), /BOOKSHELF_REMOVAL_CLEANUP_RETIRED/);
+    await assert.rejects(readFile(assetPath, 'utf8'), { code: 'ENOENT' });
+  } finally {
+    acknowledgeRemoval.resolve();
+    releaseUnlink.resolve();
+    delete globals.__rtOwnershipFsHooks;
+    await owner.close();
+    await successor?.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
 
 test('real ReaderRuntimeOwner.close() disconnects mounted ReaderLibraryAcquisitionBinding without constructing ReadingEntryPreparation or triggering BookRequestScheduler', async () => {
   resetSpy();

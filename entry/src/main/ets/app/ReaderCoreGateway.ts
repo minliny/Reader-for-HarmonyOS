@@ -1,10 +1,8 @@
-import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
-import { isReaderCoreTransactionPendingError } from '@reader/core-harmony';
+import type { JsonObject } from '@reader/core-harmony';
 import type { ReaderRuntimeOwner } from './ReaderRuntimeOwner';
 import type {
   BookshelfAddReceipt,
   BookshelfListParams,
-  BookshelfRemovalObservation,
   BookshelfRemoveBatchReceipt,
   BookshelfRemoveTarget,
   BookshelfState,
@@ -15,7 +13,6 @@ import type {
 export type {
   BookshelfAddReceipt,
   BookshelfListParams,
-  BookshelfRemovalObservation,
   BookshelfRemoveBatchReceipt,
   BookshelfRemoveTarget,
   BookshelfState,
@@ -41,7 +38,7 @@ export class ReaderCoreGateway {
       this.runtimeOwner.supportsCoreCapability?.('bookshelf.contentKindFilter.v1') !== true)
       throw new Error('漫画类型筛选需要更新应用版本');
     if (params.contentKind === 'all') delete params.contentKind;
-    const options = { shouldCancel: (): boolean => isCurrent?.() === false };
+    const options = { canDispatch: isCurrent, shouldCancel: (): boolean => isCurrent?.() === false };
     const result = background ? await this.runtimeOwner.bookAcquisitions().request('bookshelf.list', params, options, 'background') :
       await this.runtimeOwner.request('bookshelf.list', params, options);
     if (isCurrent?.() === false) throw new Error('BOOKSHELF_READ_CANCELLED');
@@ -134,7 +131,7 @@ export class ReaderCoreGateway {
     this.assertNonBlankString(bookId, 'bookId');
     if (current !== undefined && !current()) throw new Error('BOOKSHELF_READ_RETIRED');
     const result = await this.runtimeOwner.request('bookshelf.get', { sourceId, bookId },
-      current === undefined ? undefined : { shouldCancel: (): boolean => !current() });
+      current === undefined ? undefined : { canDispatch: current, shouldCancel: (): boolean => !current() });
     if (current !== undefined && !current()) throw new Error('BOOKSHELF_READ_RETIRED');
     const rawBook = result.data['book'];
     if (rawBook === null) {
@@ -160,37 +157,7 @@ export class ReaderCoreGateway {
     return book;
   }
 
-  /** Core deletes local materialization first; Host releases the EPUB second. */
-  async removeBook(sourceId: string, bookId: string, observation?: BookshelfRemovalObservation<boolean>): Promise<boolean> {
-    this.assertNonBlankString(sourceId, 'sourceId');
-    this.assertNonBlankString(bookId, 'bookId');
-    observation?.dispatched();
-    let result: ReaderCoreResultEvent;
-    try {
-      result = await this.runtimeOwner.request('bookshelf.remove', { sourceId, bookId });
-    } catch (error) {
-      if (isReaderCoreTransactionPendingError(error)) observation?.rejectedBeforeExecution();
-      throw error;
-    }
-    const removed = this.qualifyBookRemoval(result.data);
-    observation?.confirmed(removed);
-    if (sourceId === 'local') {
-      // Run for both removed and idempotent-missing receipts so a repeated
-      // delete can finish an earlier interrupted Host file cleanup.
-      await this.runtimeOwner.releaseLocalBookAsset(bookId);
-    }
-    return removed;
-  }
-
-  /** The original Core ACK decoders are shared by legacy calls and exact
-   * durable receipts. No shelf membership snapshot can substitute for them. */
-  qualifyBookRemoval(data: JsonObject): boolean {
-    const removed = data['removed'];
-    if (typeof removed !== 'boolean') throw new Error('bookshelf.remove returned invalid data');
-    return removed;
-  }
-
-  qualifyBookBatchRemoval(targets: BookshelfRemoveTarget[], data: JsonObject): BookshelfRemoveBatchReceipt {
+  qualifyBookBatchRemoval(targets: BookshelfRemoveTarget[], data: JsonObject): void {
     const receipt: BookshelfRemoveBatchReceipt = {
       requestedCount: this.requiredNonNegativeInteger(data, 'requestedCount', 'bookshelf.removeBatch'),
       uniqueCount: this.requiredNonNegativeInteger(data, 'uniqueCount', 'bookshelf.removeBatch'),
@@ -200,44 +167,39 @@ export class ReaderCoreGateway {
     };
     // An unrelated/partial payload is not an ACK for this requested set.
     const identity = (target: BookshelfRemoveTarget): string => JSON.stringify([target.sourceId, target.bookId]);
-    const expected = new Set(targets.map(identity));
-    const seenRequested: Set<string> = new Set();
+    const expected = new Set<string>();
     const expectedDuplicates: string[] = [];
     for (const target of targets) {
       const key = identity(target);
-      if (seenRequested.has(key)) expectedDuplicates.push(key);
-      else seenRequested.add(key);
+      if (expected.has(key)) expectedDuplicates.push(key);
+      expected.add(key);
     }
     const acknowledged = receipt.removedTargets.concat(receipt.missingTargets).map(identity);
-    const acknowledgedSet = new Set(acknowledged);
     if (receipt.requestedCount !== targets.length || receipt.uniqueCount !== expected.size ||
-      acknowledged.length !== expected.size || acknowledgedSet.size !== expected.size ||
+      acknowledged.length !== expected.size || new Set(acknowledged).size !== expected.size ||
       acknowledged.some((key: string): boolean => !expected.has(key)) ||
-      receipt.duplicateTargets.length !== targets.length - expected.size ||
-      receipt.duplicateTargets.some((target: BookshelfRemoveTarget): boolean => !expected.has(identity(target))) ||
       JSON.stringify(receipt.duplicateTargets.map(identity).sort()) !== JSON.stringify(expectedDuplicates.sort())) {
       throw new Error('bookshelf.removeBatch returned a mismatched receipt');
     }
-    return receipt;
   }
 
-  async finishBookRemoval(targets: BookshelfRemoveTarget[], current: () => boolean): Promise<void> {
+  async finishBookRemoval(targets: BookshelfRemoveTarget[], originalLibrary: () => boolean): Promise<void> {
     const local = new Set<string>();
     for (const target of targets) {
       this.assertNonBlankString(target.sourceId, 'sourceId'); this.assertNonBlankString(target.bookId, 'bookId');
       if (target.sourceId === 'local') local.add(target.bookId);
     }
-    await this.releaseLocalBookAssets(Array.from(local), current);
+    await this.releaseLocalBookAssets(Array.from(local), originalLibrary);
   }
 
-  private async releaseLocalBookAssets(bookIds: string[], current?: () => boolean): Promise<void> {
+  private async releaseLocalBookAssets(bookIds: string[], originalLibrary: () => boolean): Promise<void> {
     let nextIndex = 0;
     const worker = async (): Promise<void> => {
       while (nextIndex < bookIds.length) {
-        if (current !== undefined && !current()) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
+        if (!originalLibrary()) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
         const index = nextIndex;
         nextIndex += 1;
-        await this.runtimeOwner.releaseLocalBookAsset(bookIds[index]);
+        await this.runtimeOwner.releaseLocalBookAsset(bookIds[index], originalLibrary);
       }
     };
     const workers: Array<Promise<void>> = [];
@@ -245,7 +207,9 @@ export class ReaderCoreGateway {
     for (let index = 0; index < count; index += 1) {
       workers.push(worker());
     }
-    await Promise.all(workers);
+    for (const result of await Promise.allSettled(workers)) {
+      if (result.status === 'rejected') throw result.reason as Error;
+    }
   }
 
   private decodeShelfBook(value: unknown): ShelfBook {

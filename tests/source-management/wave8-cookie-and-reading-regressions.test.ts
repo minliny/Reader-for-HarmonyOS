@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { ReaderLibraryActivationScope } from '../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts';
 import type { ShelfBook } from '../../entry/src/main/ets/app/ReaderCoreGatewayTypes.ts';
 import type { JsonObject } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
@@ -59,8 +60,10 @@ test('H-4163-17: BookshelfManagementOrchestrator preserves partial-failure recei
   }
   await cli.request('book-group.create', { groupName: 'Favorites' });
 
-  const runtime: typeof cli = {
+  const activation = new ReaderLibraryActivationScope();
+  const runtime: typeof cli & { currentLibraryActivationChecker: () => () => boolean } = {
     ...cli,
+    currentLibraryActivationChecker: () => activation.current(),
     async request(method, params, options) {
       const mutation = params?.['mutation'] as { params: { bookId: string } } | undefined;
       if (method === 'bookshelf.management.mutation.apply' && mutation?.params.bookId === first.bookId) {

@@ -177,3 +177,59 @@ test('M14: continueDetailRemoval and reconcileDetail clear detail membership and
   assert.equal(applyCalls, 2);
   assert.equal(refreshSearchCalls, 2);
 });
+
+
+test('shelf reentry rebinds the mounted presentation after an in-place library restore', () => {
+  const owner = {};
+  const globals = globalThis as { AppStorage?: { get(): unknown } };
+  const previousAppStorage = globals.AppStorage;
+  globals.AppStorage = { get: () => undefined };
+  try {
+    const calls: string[] = [];
+    let oldCurrent = true, newCurrent = false;
+    function operation(name: string, active: () => boolean, generation: number) {
+      return {
+        observe: () => { calls.push(name + ':observe'); return () => { calls.push(name + ':detach'); }; },
+        isObservedBy: () => active(),
+        current: () => ({ generation, importIdentity: 0 }),
+        presentImport: (_opening: number, current: () => boolean) => {
+          assert.equal(current(), true);
+          calls.push(name + ':import');
+        },
+        async recoverRemoval(_filter: unknown, current: () => boolean) {
+          assert.equal(current(), true);
+          calls.push(name + ':recover');
+        },
+      };
+    }
+    const old = operation('old', () => oldCurrent, 1);
+    const fresh = operation('new', () => newCurrent, 2);
+    const scope = {
+      host: () => ({ operations: () => oldCurrent ? old : newCurrent ? fresh : undefined }),
+      owner: () => owner,
+      instance: () => 1,
+      mounting: () => 1,
+      isCurrentOwner: (candidate: unknown) => candidate === owner,
+      retired: () => false,
+      route: () => 'bookshelf',
+      generation: () => 1,
+      filter: () => ({ readingState: 'all', sourceKind: 'all' }),
+      pickerInputAllowed: () => true,
+    };
+    const presentation = new BookshelfMutationPresentation(scope as never, () => {});
+    presentation.mount(owner as never);
+    assert.equal(presentation.snapshot.generation, 1);
+
+    oldCurrent = false;
+    presentation.restore();
+    assert.deepEqual(calls, ['old:observe']);
+
+    newCurrent = true;
+    presentation.restore();
+    assert.equal(presentation.snapshot.generation, 2);
+    assert.deepEqual(calls, ['old:observe', 'old:detach', 'new:observe', 'new:import', 'new:recover']);
+  } finally {
+    if (previousAppStorage === undefined) delete globals.AppStorage;
+    else globals.AppStorage = previousAppStorage;
+  }
+});

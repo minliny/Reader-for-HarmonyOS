@@ -37,7 +37,7 @@ import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../
 import { ReaderCard } from '../../../ui/surfaces/ReaderCard';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { SettingsOperationProjection } from '../../settings/application/SettingsGateway';
-import type { BookGroup, ShelfReadRecord } from '../application/BookshelfManagementIntentStore';
+import type { BookGroup, ShelfReadRecord } from '../application/BookshelfManagementGateway';
 import { BookshelfManagementPresentation } from '../presentation/BookshelfPresentations';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';

@@ -4,7 +4,6 @@ import {
   ReaderCoreRequestError,
   isReaderCoreTransactionPendingError,
   type JsonObject,
-  type RequestOptions,
 } from '@reader/core-harmony';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import type { BookAcquisitionChange } from '../../reading/application/BookAcquisitionCoordinator';
@@ -370,15 +369,6 @@ export class SourceSwitchGateway {
     return { kind: 'sources', candidates: sortCandidates(Array.from(candidates.values())), incompleteSourceCount };
   }
 
-  async discoverCandidates(sourceId: string, bookId: string, keyword: string, current?: () => boolean,
-    contentKind: 'text' | 'manga' = 'text', onSourceComplete?: (candidates: SourceSwitchCandidate[]) => Promise<void>,
-    expectedBook?: SourceSwitchProbeQuery, onSweep?: (progress: SourceSwitchSweepProgress) => void): Promise<SourceSwitchDiscoveryOutcome> {
-    const query: SourceSwitchProbeQuery = expectedBook ?? { sourceId, bookId, bookName: keyword, author: '',
-      contentKind, currentChapterIndex: 0, currentChapterTitle: '' };
-    const result = await this.refreshCandidates(query, current, (_rows, sweep): void => { if (sweep !== undefined) onSweep?.(sweep); });
-    if (result.kind === 'sources') await onSourceComplete?.(result.candidates);
-    return result;
-  }
   private async loadEnabledSources(
     isCurrent: (() => boolean) | undefined,
   ): Promise<Map<string, SourceSwitchRegistryEntry>> {
@@ -438,21 +428,86 @@ export class SourceSwitchGateway {
   }
 
 
-  async fetchTargetToc(
-    sourceId: string,
-    bookId: string,
-    isCurrent: (() => boolean) | undefined = undefined,
-    candidate: SourceSwitchCandidate | undefined = undefined,
-  ): Promise<SourceSwitchTargetToc> {
-    return fetchTargetToc(this.runtimeOwner, sourceId, bookId, isCurrent, candidate);
+  async fetchTargetToc(sourceId: string, bookId: string, isCurrent: () => boolean,
+    candidate: SourceSwitchCandidate): Promise<SourceSwitchTargetToc> {
+    assertNonBlankString(sourceId, 'sourceId');
+    assertNonBlankString(bookId, 'bookId');
+
+    if (candidate.sourceId !== sourceId || candidate.bookUrl !== bookId) {
+      throw new Error('source switch candidate identity mismatch');
+    }
+    // The shared coordinator reconciles the candidate with its durable search row.
+    const seed: RemoteReadingBookSeed = { sourceId, bookId, detailUrl: bookId, title: candidate.bookName,
+      contentKind: candidate.category === 'comic' ? 'manga' : 'text',
+      author: candidate.author ?? '', authorIdentity: candidate.authorIdentity,
+      sourceVersion: candidate.sourceVersion, searchVariables: candidate.searchVariables,
+      coverUrl: candidate.coverUrl, lastChapter: candidate.latestChapterTitle };
+    if (!isCurrent()) throw new Error('source switch aborted');
+    const session = await this.runtimeOwner.bookAcquisitions().acquireBook(seed, { isCurrent });
+    if (session.identity.sourceId !== sourceId || session.identity.bookId !== bookId) {
+      throw new Error('source switch returned a mismatched reading session');
+    }
+    const variables: JsonObject = {};
+    for (const variable of session.continuationVariables) variables[variable.name] = variable.value;
+    return { readingSession: session, sourceId, bookId, bookName: session.book.title, author: session.book.author,
+      coverUrl: session.book.coverUrl, latestChapterTitle: session.book.lastChapter,
+      intro: session.book.intro, kind: session.book.kind,
+      tocUrl: session.tocUrl, variables,
+      entries: session.entries.map((entry): SourceSwitchTargetTocEntry => {
+        const entryVariables: JsonObject = {};
+        for (const variable of entry.variables) entryVariables[variable.name] = variable.value;
+        return { index: entry.index, title: entry.title, url: entry.url, variables: entryVariables };
+      }) };
   }
 
-  async commitSwitch(
-    params: SourceSwitchCommitParams,
-    isCurrent: (() => boolean) | undefined = undefined,
-    evidence: ReaderWriteEvidence | undefined = undefined,
-  ): Promise<SourceSwitchCommitOutcome> {
-    return commitSwitch(this.runtimeOwner, params, isCurrent, evidence);
+  async commitSwitch(params: SourceSwitchCommitParams, isCurrent?: () => boolean,
+    evidence?: ReaderWriteEvidence): Promise<SourceSwitchCommitOutcome> {
+    assertNonBlankString(params.from.sourceId, 'from.sourceId');
+    assertNonBlankString(params.from.bookId, 'from.bookId');
+    assertNonBlankString(params.target.sourceId, 'target.sourceId');
+    assertNonBlankString(params.target.bookId, 'target.bookId');
+    assertNonBlankString(params.target.title, 'target.title');
+    if ((params.operationId === undefined) !== (params.sequence === undefined)) throw new Error('source switch caller identity must be complete');
+    if (params.operationId !== undefined && (params.operationId.trim().length === 0 ||
+      typeof params.sequence !== 'number' || !Number.isSafeInteger(params.sequence) || params.sequence <= 0)) {
+      throw new Error('source switch caller identity is invalid');
+    }
+    // A durable chapter index remains usable when the old body's processing
+    // context is stale and its title cannot be proven. Core owns index matching.
+    if (typeof params.currentChapterTitle !== 'string') {
+      throw new Error('currentChapterTitle must be a string');
+    }
+    if (params.newToc.length === 0) {
+      throw new Error('source.switch.commit requires a non-empty newToc');
+    }
+    if (!Number.isSafeInteger(params.currentChapterIndex) || params.currentChapterIndex < 0) {
+      throw new Error('source.switch.commit requires a non-negative currentChapterIndex');
+    }
+    let transactionId: string | undefined = undefined;
+    try {
+      const result = await this.runtimeOwner.request(
+        'source.switch.commit',
+        params as unknown as JsonObject,
+        evidence === undefined ? requestOptions(isCurrent) : durableRequestOptions(this.runtimeOwner, isCurrent, evidence),
+      );
+      transactionId = optionalString(result.data, 'transactionId');
+      const outcome = decodeSwitchCommitReceipt(result.data, params);
+      evidence?.confirmed();
+      return outcome;
+    } catch (error) {
+      const reason = error instanceof ReaderCoreRequestError ? error.event.error.details?.['reason'] : undefined;
+      if (error instanceof ReaderCoreRequestError && error.event.error.code === 'BUSY' &&
+        (reason === 'caller_pending_busy' || reason === 'legacy_pending_busy') && params.operationId !== undefined &&
+        error.event.error.details?.['transactionId'] === params.operationId) {
+        evidence?.rejectedBeforeExecution();
+        return { status: 'failed', error: '还有换源待处理，请先返回对应书籍确认或撤销' };
+      }
+      if (isReaderCoreTransactionPendingError(error)) evidence?.rejectedBeforeExecution();
+      const message = errorMessageOf(error);
+      return transactionId === undefined
+        ? { status: 'failed', error: message }
+        : { status: 'failed', error: message, transactionId };
+    }
   }
 
   async rollbackSwitch(
@@ -490,99 +545,6 @@ function unpersistedKeys(data: JsonObject, expected: Set<string>): string[] {
   const keys = missing.map((row: unknown): string => take(row, 'sourceId', 'bookId'));
   if (expected.size > 0) throw new Error('候选身份快照缺失');
   return keys;
-}
-
-export async function fetchTargetToc(
-  runtimeOwner: ReaderRuntimeOwner,
-  sourceId: string,
-  bookId: string,
-  isCurrent: (() => boolean) | undefined = undefined,
-  candidate: SourceSwitchCandidate | undefined = undefined,
-): Promise<SourceSwitchTargetToc> {
-  assertNonBlankString(sourceId, 'sourceId');
-  assertNonBlankString(bookId, 'bookId');
-
-  const coordinator = runtimeOwner.bookAcquisitions();
-  if (candidate !== undefined && (candidate.sourceId !== sourceId || candidate.bookUrl !== bookId)) {
-    throw new Error('source switch candidate identity mismatch');
-  }
-  // Live candidates can precede their durable search row. The shared
-  // coordinator already reconciles that row and its rule-bound variables.
-  let seed: RemoteReadingBookSeed;
-  if (candidate !== undefined) {
-    seed = { sourceId, bookId, detailUrl: bookId, title: candidate.bookName,
-      contentKind: candidate.category === 'comic' ? 'manga' : 'text',
-      author: candidate.author ?? '', authorIdentity: candidate.authorIdentity,
-      sourceVersion: candidate.sourceVersion, searchVariables: candidate.searchVariables,
-      coverUrl: candidate.coverUrl, lastChapter: candidate.latestChapterTitle };
-  } else {
-    const stored = await runtimeOwner.request('search-book.get', { origin: sourceId, bookUrl: bookId });
-    const book = requireObject(stored.data['book'], 'search-book.get');
-    seed = { sourceId, bookId, detailUrl: bookId,
-      title: requireString(book, 'name', 'search-book.get'), author: optionalString(book, 'author') ?? '' };
-  }
-  if (isCurrent?.() === false) throw new Error('source switch aborted');
-  const session = await coordinator.acquireBook(seed, { isCurrent });
-  if (session.identity.sourceId !== sourceId || session.identity.bookId !== bookId) {
-    throw new Error('source switch returned a mismatched reading session');
-  }
-  const variables: JsonObject = {};
-  for (const variable of session.continuationVariables) variables[variable.name] = variable.value;
-  return { readingSession: session, sourceId, bookId, bookName: session.book.title, author: session.book.author,
-    coverUrl: session.book.coverUrl, latestChapterTitle: session.book.lastChapter,
-    intro: session.book.intro, kind: session.book.kind,
-    tocUrl: session.tocUrl, variables,
-    entries: session.entries.map((entry): SourceSwitchTargetTocEntry => {
-      const entryVariables: JsonObject = {};
-      for (const variable of entry.variables) entryVariables[variable.name] = variable.value;
-      return { index: entry.index, title: entry.title, url: entry.url, variables: entryVariables };
-    }) };
-}
-export async function commitSwitch(
-  runtimeOwner: ReaderRuntimeOwner,
-  params: SourceSwitchCommitParams,
-  isCurrent: (() => boolean) | undefined = undefined,
-  evidence: ReaderWriteEvidence | undefined = undefined,
-): Promise<SourceSwitchCommitOutcome> {
-  assertNonBlankString(params.from.sourceId, 'from.sourceId');
-  assertNonBlankString(params.from.bookId, 'from.bookId');
-  assertNonBlankString(params.target.sourceId, 'target.sourceId');
-  assertNonBlankString(params.target.bookId, 'target.bookId');
-  assertNonBlankString(params.target.title, 'target.title');
-  if ((params.operationId === undefined) !== (params.sequence === undefined)) throw new Error('source switch caller identity must be complete');
-  if (params.operationId !== undefined && (params.operationId.trim().length === 0 ||
-    typeof params.sequence !== 'number' || !Number.isSafeInteger(params.sequence) || params.sequence <= 0)) {
-    throw new Error('source switch caller identity is invalid');
-  }
-  // A durable chapter index remains usable when the old body's processing
-  // context is stale and its title cannot be proven. Core owns index matching.
-  if (typeof params.currentChapterTitle !== 'string') {
-    throw new Error('currentChapterTitle must be a string');
-  }
-  if (params.newToc.length === 0) {
-    throw new Error('source.switch.commit requires a non-empty newToc');
-  }
-  if (!Number.isSafeInteger(params.currentChapterIndex) || params.currentChapterIndex < 0) {
-    throw new Error('source.switch.commit requires a non-negative currentChapterIndex');
-  }
-  let transactionId: string | undefined = undefined;
-  try {
-    const result = await runtimeOwner.request(
-      'source.switch.commit',
-      params as unknown as JsonObject,
-      evidence === undefined ? requestOptions(isCurrent) : durableRequestOptions(runtimeOwner, isCurrent, evidence),
-    );
-    transactionId = optionalString(result.data, 'transactionId');
-    const outcome = decodeSwitchCommitReceipt(result.data, params);
-    evidence?.confirmed();
-    return outcome;
-  } catch (error) {
-    if (isReaderCoreTransactionPendingError(error)) evidence?.rejectedBeforeExecution();
-    const message = errorMessageOf(error);
-    return transactionId === undefined
-      ? { status: 'failed', error: message }
-      : { status: 'failed', error: message, transactionId };
-  }
 }
 
 /**
@@ -823,13 +785,8 @@ export function requirePositiveSequence(row: JsonObject, key: string): number {
   return value;
 }
 
-export function requestOptions(isCurrent: (() => boolean) | undefined): RequestOptions {
-  if (isCurrent === undefined) {
-    return {};
-  }
-  return {
-    shouldCancel: (): boolean => !isCurrent(),
-  };
+export function requestOptions(isCurrent: (() => boolean) | undefined): BookRequestOptions {
+  return isCurrent === undefined ? {} : { canDispatch: isCurrent, shouldCancel: (): boolean => !isCurrent() };
 }
 
 export function durableRequestOptions(runtimeOwner: ReaderRuntimeOwner, isCurrent: (() => boolean) | undefined,

@@ -12,7 +12,7 @@ import {
   type BookGroup, type BookshelfManagementMethod, type BookshelfManagementMutationState,
   type BookshelfManagementData, type BookshelfOriginalIdentity,
   type BookshelfManagementPort,
-} from './BookshelfManagementIntentStore';
+} from './BookshelfManagementGateway';
 const DOMAIN = 0x5244;
 let bookshelfManagementGeneration: number = 0;
 
@@ -53,6 +53,11 @@ export const EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT: BookshelfManagementSnapshot = 
   data: { groups: [], books: [], records: [], totalReadTime: 0, latestReadAt: 0 }, busy: false, statusMessage: '', batchGroupResults: [],
 };
 
+function activeLibrary(owner: ReaderRuntimeOwner): () => boolean {
+  const current = owner.currentLibraryActivationChecker();
+  return (): boolean => ReaderRuntimeOwner.isCurrent(owner) && current();
+}
+
 export class BookshelfManagementOrchestrator {
   private readonly lane = new AsyncSerialLane();
   private snapshot = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT)) as BookshelfManagementSnapshot;
@@ -67,8 +72,8 @@ export class BookshelfManagementOrchestrator {
   private readonly live: () => boolean;
   constructor(emit: (snapshot: BookshelfManagementSnapshot) => void, current: () => boolean,
     owner: ReaderRuntimeOwner = ReaderRuntimeOwner.current(),
-    gateway: BookshelfManagementPort = new BookshelfManagementGateway(owner),
-    live: () => boolean = (): boolean => ReaderRuntimeOwner.isCurrent(owner)) {
+    gateway: BookshelfManagementPort = BookshelfManagementGateway.forRuntime(owner),
+    live: () => boolean = activeLibrary(owner)) {
     this.emit = emit;
     this.current = current;
     this.owner = owner;
@@ -105,7 +110,7 @@ export class BookshelfManagementOrchestrator {
     try { return this.live() && this.current() && this.session === session; } catch (_) { return false; }
   }
   private blocked(): boolean {
-    return this.snapshot.receipt?.receipt.confirmation === 'unknown' || this.gateway.mutationSnapshot().blocked;
+    return this.snapshot.receipt?.receipt.confirmation === 'unknown' || this.gateway.writesBlocked();
   }
   private mayWrite(identity: string | undefined): boolean {
     return this.admitted(identity) && this.pending === 0 && !this.blocked();
@@ -152,12 +157,12 @@ export class BookshelfManagementOrchestrator {
     try { state = await this.gateway.recoverWrites((): boolean => this.active(session), continuation); }
     catch (_) { state = this.gateway.mutationSnapshot(); }
     if (!this.active(session)) return;
-    const removal = isBookshelfRemovalMethod(state.method);
-    if (removal) state.canContinueOriginal = false;
-    const wasUnknown = this.snapshot.receipt?.receipt.confirmation === 'unknown';
-    this.snapshot.managementMutation = state;
-    if (!removal && (state.operationId !== undefined || state.blocked || wasUnknown || continuation !== undefined))
+    const previous = this.snapshot.managementMutation;
+    if (state.operationId !== undefined &&
+      (!previous?.blocked || (previous.operationId === state.operationId && previous.method === state.method))) {
+      this.snapshot.managementMutation = state;
       this.receipt(state.confirmation, 'reading', state.message || undefined);
+    }
   }
 
   async saveGroup(draft: string, orderDraft: string, groupId: number, identity: string): Promise<BookshelfManagementSnapshot> {
