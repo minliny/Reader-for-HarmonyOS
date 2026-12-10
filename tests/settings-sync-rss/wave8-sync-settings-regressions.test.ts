@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_ABILITY_KIT_STUB,
@@ -64,7 +65,7 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderThemeHost': 'export class ReaderThemeHost { static async prepareUserChange() { globalThis.__wave8BarrierCalls = (globalThis.__wave8BarrierCalls || 0) + 1; if (globalThis.__wave8ThrowBarrier) throw new Error("PRE_SAVE_BARRIER_ERROR"); } }',
     '/SettingsRestoreDefaultsCoordinator': `
       export class SettingsRestoreDefaultsCursor {
-        async read() { globalThis.__wave8CursorReads = (globalThis.__wave8CursorReads || 0) + 1; return undefined; }
+        async read() { globalThis.__wave8CursorReads = (globalThis.__wave8CursorReads || 0) + 1; globalThis.__wave8OnCursorRead?.(); return undefined; }
         async runSteps() { throw new Error('unused'); }
       }
       export function buildRestoreDefaultsSteps() { return []; }
@@ -93,7 +94,7 @@ const hooks = registerStrictHarmonyHooks({
       }
       export async function awaitPendingRestoreDefaultsRecovery() { globalThis.__wave8BarrierCalls = (globalThis.__wave8BarrierCalls || 0) + 1; }
       export class SettingsRestoreDefaultsCursor {
-        async read() { globalThis.__wave8CursorReads = (globalThis.__wave8CursorReads || 0) + 1; return undefined; }
+        async read() { globalThis.__wave8CursorReads = (globalThis.__wave8CursorReads || 0) + 1; globalThis.__wave8OnCursorRead?.(); return undefined; }
         async runSteps() { throw new Error('WAVE8_SENTINEL_RESET_FAIL'); }
       }
       export class SettingsGateway {
@@ -173,19 +174,25 @@ test('H-4171-10: WebDavCredentialStore.remove sweeps sparse orphaned chunks acro
   }
 });
 
-test('H-4167-6: ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences lazily recover store on write after transient attach failure', async () => {
+test('H-4167-6: ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences lazily recover store on write after transient attach failure', { timeout: 5000 }, async () => {
   resetStrictHarmonyPreferences();
   let failPrefs = true;
+  let failedOpens = 0;
+  const bothOpensFailed = Promise.withResolvers<void>();
   const ctx = {
     get filesDir(): string {
-      if (failPrefs) throw new Error('TRANSIENT_PREFS_ERR');
+      if (failPrefs) {
+        failedOpens += 1;
+        if (failedOpens === 2) bothOpensFailed.resolve();
+        throw new Error('TRANSIENT_PREFS_ERR');
+      }
       return join(tmpdir(), 'wave8-prefs');
     },
   };
 
   ReaderSmartGesturePreferences.attach(ctx as never);
   ReaderTtsPrivacyPreferences.attach(ctx as never);
-  await new Promise((r) => setTimeout(r, 20));
+  await bothOpensFailed.promise;
 
   failPrefs = false;
   await ReaderSmartGesturePreferences.select({ enabled: true, tapAction: 'menu' }, () => true);
@@ -194,17 +201,32 @@ test('H-4167-6: ReaderSmartGesturePreferences and ReaderTtsPrivacyPreferences la
   ReaderSmartGesturePreferences.detach();
   ReaderTtsPrivacyPreferences.detach();
 
-  // Detach while openStore is in flight must not resurrect store after detach().
-  ReaderSmartGesturePreferences.attach(ctx as never);
-  ReaderSmartGesturePreferences.detach();
-  await new Promise((r) => setTimeout(r, 20));
-  await assert.rejects(
-    () => ReaderSmartGesturePreferences.resetDefaults(() => true),
-    /SMART_GESTURE_PREFERENCES_(?:RETIRED|UNAVAILABLE)/,
-  );
+  // Hold the native open across detach, then drain the preference lane with a user write.
+  const openEntered = Promise.withResolvers<void>();
+  const nativeOpen = Promise.withResolvers<{ get: () => Promise<string> }>();
+  Object.assign(globalThis, {
+    __strictPrefsTest: {
+      storeOverride: () => {
+        openEntered.resolve();
+        return nativeOpen.promise;
+      },
+    },
+  });
+  try {
+    ReaderSmartGesturePreferences.attach(ctx as never);
+    await openEntered.promise;
+    ReaderSmartGesturePreferences.detach();
+    nativeOpen.resolve({ get: async () => '' });
+    await assert.rejects(
+      () => ReaderSmartGesturePreferences.resetDefaults(() => true),
+      /SMART_GESTURE_PREFERENCES_(?:RETIRED|UNAVAILABLE)/,
+    );
+  } finally {
+    delete (globalThis as Record<string, unknown>).__strictPrefsTest;
+  }
 });
 
-test('H-4122-4: SettingsPresentation.resumeInterruptedRestoreDefaults fast-paths cursor absence and retry never classifies failure as undispatched', async () => {
+test('H-4122-4: SettingsPresentation.resumeInterruptedRestoreDefaults fast-paths cursor absence and retry never classifies failure as undispatched', { timeout: 5000 }, async (t) => {
   const rt = {
     getUIAbilityContext: () => ({ filesDir: join(tmpdir(), 'wave8-settings') }),
     getAppearanceStore: () => ({
@@ -218,9 +240,13 @@ test('H-4122-4: SettingsPresentation.resumeInterruptedRestoreDefaults fast-paths
   (globalThis as Record<string, unknown>).__wave8ThrowBarrier = false;
 
   const presentation = new SettingsPresentation();
+  t.after(() => presentation.dispose());
   presentation.mount(rt as never, () => {});
+  const startupCursorRead = Promise.withResolvers<void>();
+  (globalThis as Record<string, unknown>).__wave8OnCursorRead = startupCursorRead.resolve;
+  t.after(() => { delete (globalThis as Record<string, unknown>).__wave8OnCursorRead; });
   presentation.open(rt as never, 'settings', 'settings-1', () => true);
-  await new Promise((r) => setTimeout(r, 20));
+  await startupCursorRead.promise;
   const beforeBarriers = Number((globalThis as Record<string, unknown>).__wave8BarrierCalls ?? 0);
   const res = await presentation.resumeInterruptedRestoreDefaults('settings-1');
   assert.equal(res, undefined);
@@ -235,8 +261,11 @@ test('H-4122-4: SettingsPresentation.resumeInterruptedRestoreDefaults fast-paths
   assert.match(presentation.operation.receipt?.refreshError ?? '', /WAVE8_SENTINEL_RESET_FAIL/);
   (globalThis as Record<string, unknown>).__wave8ThrowBarrier = true;
   presentation.reconcile('settings-1', gen, true);
-  await new Promise((r) => setTimeout(r, 30));
+  const expires = Date.now() + 3000;
+  while ((presentation.operation.receipt?.facts.generation ?? 0) <= gen) {
+    assert.ok(Date.now() < expires, 'retry must publish a fresh failed receipt');
+    await nextTurn();
+  }
   (globalThis as Record<string, unknown>).__wave8ThrowBarrier = false;
   assert.equal(presentation.operation.receipt?.receipt.confirmation, 'unknown');
-  presentation.dispose();
 });

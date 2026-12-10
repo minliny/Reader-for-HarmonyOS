@@ -62,7 +62,12 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/downloads/download-restore-cleanup-interleaving.test.ts',
   'tests/downloads/storage-ownership-recovery.test.ts',
   'tests/downloads/wave8-download-regressions.test.ts',
+  'tests/manga/manga-actions.test.ts',
   'tests/settings-sync-rss/rules-management.test.ts',
+  'tests/settings-sync-rss/webdav-restore-cross-version.test.ts',
+  'tests/settings-sync-rss/webdav-sync-orchestrator.test.ts',
+  'tests/source-management/wave8-cookie-and-reading-regressions.test.ts',
+  'tests/source-switch/intent-store-and-settle.test.ts',
 ]);
 
 export const CORE_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([

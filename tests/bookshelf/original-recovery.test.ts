@@ -545,9 +545,14 @@ test('R06: retiring settled lost-ACK management intent retains identity so Books
 
 test('M13: BookshelfCatalogOwner cache reset mid-check emits idle state, clears queued scan, and permits subsequent checks', async () => {
   const snapshots: Array<{ manualRunning: boolean; automaticRunning: boolean; facts?: unknown }> = [];
-  let releaseLoad!: () => void;
-  const loadGate = new Promise<void>((resolve) => { releaseLoad = resolve; });
+  const loadGate = Promise.withResolvers<void>();
+  const manualFinished = Promise.withResolvers<void>();
+  const emptyShelf = {
+    books: [], total: 0, projectionRevision: 'rev-1', groups: [], readRecords: [], totalReadTime: 0, latestReadAt: 0,
+  };
+  const interruptedLoad = loadGate.promise.then(() => emptyShelf);
   let loadCalls = 0;
+  let manualStarted = false;
 
   const owner = {
     bookAcquisitions: () => ({
@@ -559,18 +564,9 @@ test('M13: BookshelfCatalogOwner cache reset mid-check emits idle state, clears 
     owner,
     () => true,
     () => ({
-      async loadAll() {
+      loadAll() {
         loadCalls += 1;
-        if (loadCalls === 1) await loadGate;
-        return {
-          books: [],
-          total: 0,
-          projectionRevision: 'rev-1',
-          groups: [],
-          readRecords: [],
-          totalReadTime: 0,
-          latestReadAt: 0,
-        };
+        return loadCalls === 1 ? interruptedLoad : Promise.resolve(emptyShelf);
       },
     } as unknown as InstanceType<typeof BookshelfFlowGateway>),
   );
@@ -582,7 +578,11 @@ test('M13: BookshelfCatalogOwner cache reset mid-check emits idle state, clears 
     filter: () => ({ readingState: 'all' as const, sourceKind: 'all' as const }),
     revision: () => 'rev-1',
     automaticAllowed: () => automaticAllowed,
-    emit: (snap: { manualRunning: boolean; automaticRunning: boolean; facts?: unknown }) => { snapshots.push(snap); },
+    emit: (snap: { manualRunning: boolean; automaticRunning: boolean; facts?: unknown }) => {
+      snapshots.push(snap);
+      if (snap.manualRunning) manualStarted = true;
+      else if (manualStarted) manualFinished.resolve();
+    },
     project: () => {},
     diagnostic: () => {},
   };
@@ -600,14 +600,15 @@ test('M13: BookshelfCatalogOwner cache reset mid-check emits idle state, clears 
   assert.equal(afterReset.facts, undefined);
 
   // Settling the aborted first load must not trigger the stale queued scan or leave work stuck.
-  releaseLoad();
-  await new Promise((r) => setTimeout(r, 15));
+  loadGate.resolve();
+  // check() already awaits this same promise and retires synchronously after the slot is invalidated.
+  await interruptedLoad;
   assert.equal(loadCalls, 1, 'stale queued scan after cache reset must not run');
 
   // New manual check starts and completes normally.
   automaticAllowed = false;
   catalogOwner.manual([], binding as never, 1000);
-  await new Promise((r) => setTimeout(r, 15));
+  await withTimeout(manualFinished.promise, 5000, 'manual bookshelf catalog check');
   assert.equal(loadCalls, 2);
   assert.equal(snapshots.at(-1)?.manualRunning, false);
 });
