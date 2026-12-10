@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import type {
   ReadingEntryHydrationHost, ReadingEntryDeadlineHost, ReadingEntryWindowLane,
-} from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
+} from '../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { extendReadingParagraphWindow } from '../../entry/src/main/ets/features/reading/application/ReadingDocumentWindow.ts';
 import { readingChapterLayoutMap } from '../../entry/src/main/ets/features/reading/application/ReadingSurfaceLayoutMap.ts';
@@ -17,7 +17,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: READING_COMMON_SPECIFIERS,
   suffixes: READING_COMMON_SUFFIXES,
 });
-const { ReadingEntryHydrationCoordinator } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+const { ReadingEntryHydrationCoordinator } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts');
 hooks.deregister();
 
 function chapter(index: number): ReadingSessionChapter {

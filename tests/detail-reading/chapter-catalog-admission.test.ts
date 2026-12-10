@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import type { LocalReadingToc, LocalReadingTocEntry } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { RemoteReadingSession } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
-import type { ReadingEntryCatalogPort, ReadingObservedCatalogHost } from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
+import type { ReadingEntryCatalogPort, ReadingObservedCatalogHost } from '../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -14,7 +14,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: READING_COMMON_SPECIFIERS,
   suffixes: READING_COMMON_SUFFIXES,
 });
-const { admitObservedReadingCatalog, ReadingEntryHydrationCoordinator } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+const { admitObservedReadingCatalog, ReadingEntryHydrationCoordinator } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryHydration.ts');
 hooks.deregister();
 
 const sourceId = 'source';

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import type { InitialReadingOpenRequest, ReadingInitialChapterPorts } from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
+import type { InitialReadingOpenRequest, ReadingInitialChapterPorts } from '../../entry/src/main/ets/features/reading/application/ReadingInitialChapter.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -12,7 +12,7 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: READING_COMMON_SPECIFIERS,
   suffixes: READING_COMMON_SUFFIXES,
 });
-const { loadInitialReading, restartPreparedReadingEntry } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+const { loadInitialReading, restartPreparedReadingEntry } = await import('../../entry/src/main/ets/features/reading/application/ReadingInitialChapter.ts');
 hooks.deregister();
 import type { LocalReadingProgressState, LocalReadingToc } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import type { ReadingEntrySnapshot } from '../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts';
@@ -61,7 +61,6 @@ interface TestInitialChapterOverrides {
   bookId?: ReadingInitialChapterPorts['session']['bookId'];
   isLocal?: ReadingInitialChapterPorts['session']['isLocal'];
   sourceSwitchRequested?: ReadingInitialChapterPorts['session']['sourceSwitchRequested'];
-  hasPendingSourceSwitch?: ReadingInitialChapterPorts['session']['hasPendingSourceSwitch'];
   remoteSession?: ReadingInitialChapterPorts['session']['remoteSession'];
   activeGateway?: ReadingInitialChapterPorts['session']['activeGateway'];
   ensureSession?: ReadingInitialChapterPorts['session']['ensureSession'];
@@ -73,7 +72,6 @@ interface TestInitialChapterOverrides {
   paragraphBoundaryMode?: ReadingInitialChapterPorts['layout']['paragraphBoundaryMode'];
   startTrace?: ReadingInitialChapterPorts['layout']['startTrace'];
   trace?: ReadingInitialChapterPorts['layout']['trace'];
-  preparedEntry?: ReadingInitialChapterPorts['catalog']['preparedEntry'];
   discardPreparedEntry?: ReadingInitialChapterPorts['catalog']['discardPreparedEntry'];
   clearChapterWindow?: ReadingInitialChapterPorts['catalog']['clearChapterWindow'];
   loadToc?: ReadingInitialChapterPorts['catalog']['loadToc'];
@@ -81,7 +79,6 @@ interface TestInitialChapterOverrides {
   admitSnapshotToc?: ReadingInitialChapterPorts['catalog']['admitSnapshotToc'];
   configureChapterWindow?: ReadingInitialChapterPorts['catalog']['configureChapterWindow'];
   readableToc?: ReadingInitialChapterPorts['catalog']['readableToc'];
-  requireKnownChapter?: ReadingInitialChapterPorts['catalog']['requireKnownChapter'];
   restoreProgress?: ReadingInitialChapterPorts['opening']['restoreProgress'];
   openInitialChapter?: ReadingInitialChapterPorts['opening']['openInitialChapter'];
   fail?: ReadingInitialChapterPorts['opening']['fail'];
@@ -107,7 +104,6 @@ function host(ports: TestInitialChapterOverrides = {}): ReadingInitialChapterPor
       bookId: ports.bookId ?? (() => 'book'),
       isLocal: ports.isLocal ?? (() => true),
       sourceSwitchRequested: ports.sourceSwitchRequested ?? (() => false),
-      hasPendingSourceSwitch: ports.hasPendingSourceSwitch ?? (() => false),
       remoteSession: ports.remoteSession ?? (() => undefined),
       activeGateway: ports.activeGateway ?? (() => defaultSession),
       ensureSession: ports.ensureSession ?? (async () => {}),
@@ -123,7 +119,6 @@ function host(ports: TestInitialChapterOverrides = {}): ReadingInitialChapterPor
       trace: ports.trace ?? (() => {}),
     },
     catalog: {
-      preparedEntry: ports.preparedEntry ?? (() => undefined),
       discardPreparedEntry: ports.discardPreparedEntry ?? (() => {}),
       clearChapterWindow: ports.clearChapterWindow ?? (() => {}),
       loadToc: ports.loadToc ?? (async () => toc),
@@ -131,7 +126,6 @@ function host(ports: TestInitialChapterOverrides = {}): ReadingInitialChapterPor
       admitSnapshotToc: ports.admitSnapshotToc ?? (() => true),
       configureChapterWindow: ports.configureChapterWindow ?? (() => {}),
       readableToc: ports.readableToc ?? (() => toc.entries),
-      requireKnownChapter: ports.requireKnownChapter ?? (index => index ?? 5),
     },
     opening: {
       restoreProgress: ports.restoreProgress ?? (() => {}),
@@ -192,7 +186,7 @@ test('retiring the selection ignores a rejected snapshot and does not read a fal
 });
 
 test('an expired prepared session retires before rebuilding and reuses the original layout barrier', async () => {
-  const layoutReady = Promise.resolve([]);
+  const layoutReady = Promise.resolve();
   const events: string[] = [];
   await restartPreparedReadingEntry(12, 4, layoutReady, host({
     retirePreparedSession: () => { events.push('retire'); },

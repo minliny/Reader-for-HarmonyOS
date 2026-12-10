@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../entry/src/main/ets/common/BookshelfSourceNameProjection.ts';
 import { readingEntryInputForShelfSnapshot } from '../../entry/src/main/ets/features/reading/presentation/ReadingEntryDto.ts';
-import type { RemoteReadingEntryInput } from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
+import type { RemoteReadingEntryInput } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
 import type { BookSource } from '../../entry/src/main/ets/features/source/application/SourceGateway.ts';
 
 const sourceId = 'https://novel-a.reader-journeys.invalid';

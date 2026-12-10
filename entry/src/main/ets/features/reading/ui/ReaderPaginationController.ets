@@ -14,10 +14,12 @@ import {
 } from '../application/ReaderReadingImageResources';
 import type { ReadingSessionChapter, ReadingSessionImage } from '../application/ReadingChapterWindow';
 import {
+  completeReaderFirstPage,
+  INITIAL_ANCHOR_MISMATCH,
   lastVisibleReadingScalar,
   persistReaderMeasuredProgress,
   type ReaderFirstPagePlan,
-} from '../application/ReadingEntryLifecycle';
+} from '../application/ReadingFirstPageOpening';
 import {
   CoreReadingAnchor,
   ParagraphRange,
@@ -84,7 +86,6 @@ import type { ReaderPaginationWork, ReadingPublishedSessionFacts } from './Readi
 import type { ReaderMeasuredFirstPage, ReaderRetainedChapterFrame, ReadingSessionResources } from './ReadingSessionContext';
 
 const MEASUREMENT_SLICE_MS = 6;
-const INITIAL_ANCHOR_MISMATCH = 'READING_INITIAL_PROGRESS_ANCHOR_MISMATCH';
 
 interface DeferredImagePixelEntry {
   readonly chapter: ReadingSessionChapter;
@@ -1112,41 +1113,19 @@ export class ReaderPaginationController {
       selectionToken: selection,
       lifecycleToken: lifecycle,
     };
-    const measuredLayoutSignature = this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
-    try {
-      if (!isCurrent()) return;
-      const plan = this.buildFirstPagePlan(first, measuredLayoutSignature);
-      if (plan.kind === 'ordinary') {
-        await plan.present();
-        return;
-      }
-      if (!isCurrent()) return;
-      const stored = await plan.persist((): boolean =>
-        isCurrent() && measuredLayoutSignature === this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()));
-      if (!isCurrent()) return;
-      if (!plan.matchesAnchor(stored)) throw new Error(INITIAL_ANCHOR_MISMATCH);
-      if (measuredLayoutSignature !== this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics())) {
-        plan.admitSavedProgress(stored);
-        return;
-      }
-      plan.present(stored);
-    } catch (error) {
-      const latestSig = this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(
-        this.ctx.renderState.chrome,
-        this.ctx.route,
-        ReaderWindowCoordinator.metrics(),
-      );
-      if (isCurrent() && errorMessageOf(error as Error) !== INITIAL_ANCHOR_MISMATCH &&
-        latestSig !== measuredLayoutSignature) {
-        this.measureAndPublishFirstPage(chapter, first.page.startScalar, first.progress, selection, lifecycle);
-        return;
-      }
-      hilog.error(0x5244, 'Reader', 'First page admission failed: %{public}s', errorMessageOf(error as Error));
-      if (isCurrent()) this.effects.onMeasurementFailed(error as Error);
-    }
+    const liveLayoutSignature = (): string => this.ctx.shared.pageGeometry.sessionPaginationLayoutSignature(
+      this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics());
+    await completeReaderFirstPage({
+      isCurrent,
+      liveLayoutSignature,
+      remeasureFailedPage: (): void => this.measureAndPublishFirstPage(chapter, page.startScalar, first.progress, selection, lifecycle),
+      diagnose: (error): void =>
+        hilog.error(0x5244, 'Reader', 'First page admission failed: %{public}s', errorMessageOf(error)),
+      fail: (error): void => this.effects.onMeasurementFailed(error),
+    }, (): ReaderFirstPagePlan => this.buildFirstPagePlan(first));
   }
 
-  private buildFirstPagePlan(first: ReaderMeasuredFirstPage, _measuredLayoutSignature: string): ReaderFirstPagePlan {
+  private buildFirstPagePlan(first: ReaderMeasuredFirstPage): ReaderFirstPagePlan {
     const suppressUnverified = this.published.suppressInitialUnverifiedPersist &&
       first.chapter.chapterIndex === 0 && first.page.startScalar === 0;
     if ((this.canPresentOrdinaryPage(first.chapter) || suppressUnverified) &&

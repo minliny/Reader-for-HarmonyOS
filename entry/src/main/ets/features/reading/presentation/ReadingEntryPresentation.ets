@@ -9,7 +9,7 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
 import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteContentVerdict, RemoteReadingFailureKind } from '../../../common/reading/RemoteContentAdmission';
-import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import type { RemoteReadingBookSeed, RemoteReadingEntryInput, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import { readingEntrySeedForContentKind, readingSessionForCommittedSource } from './ReadingEntryDto';
 import { remoteReadingEntryKind, remoteShelfDetailInput, type ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
@@ -25,7 +25,7 @@ import { readingFailureHint } from './ReadingFailurePresentation';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
-  type BookAcquisitionDetailProjection, type ReadingEntryLifecycleSnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds, type RemoteReadingEntryInput } from '../application/ReadingEntryLifecycle';
+  type BookAcquisitionDetailProjection, type ReadingEntryLifecycleSnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds } from '../application/ReadingEntryLifecycle';
 import { needsChapterPayConfirmation } from './ChapterPayActionPolicy';
 
 const DOMAIN = 0x5244;

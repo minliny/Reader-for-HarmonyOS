@@ -9,17 +9,8 @@ import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGat
 import { SourceGateway } from '../../source/application/SourceGateway';
 import { bookshelfSourceDisplayName, bookshelfSourceNameNeedsLookup } from '../../../common/BookshelfSourceNameProjection';
 import { errorMessageOf } from '../../../common/ErrorMessage';
-import { localBookRematerializeFailureMessage } from '../../../common/LocalBookImportContracts';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
-import {
-  LOCAL_SOURCE_ID,
-  type LocalReadingAnchor,
-  type LocalReadingProgress,
-  type LocalReadingProgressState,
-  type LocalReadingToc,
-  type LocalReadingTocEntry,
-} from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReaderNavigationMode, ReaderScreenDirection } from '../../../common/reading/ReaderSettingsState';
+import { LOCAL_SOURCE_ID, type LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import {
   remoteReadingEntryKind,
   remoteReadingSeedForSession,
@@ -31,50 +22,24 @@ import type {
   RemoteReadingBookSeed,
   RemoteReadingEntryInput,
   RemoteReadingSession,
-  RemoteReadingTocEntry,
 } from '../../../common/reading/ReadingFlowTypes';
-import { RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import {
   captureRemotePositionContext,
-  createRequestedRemoteReadingPositionContext,
   type RemoteReadingPositionContext,
 } from '../../../common/reading/RemoteReadingPositionMigration';
 import { registerReaderSourceActionHandler } from '../../../ui/feedback/ReaderTransientFeedback';
-import type { ReaderBookmarkAnchorRequest } from '../presentation/ReaderBookmarkProjection';
 import { ReaderDirectoryHost, type ReaderDirectoryOperation } from './ReaderDirectoryHost';
-import {
-  findReusableReadingWindowChapter,
-  hasKnownReadingImageGeometry,
-  readReadingWindowChapter,
-  readingChapterMatchesDirectoryProof,
-  type ReadingChapterWindow,
-  type ReadingSessionChapter,
-  type ReadingSessionImage,
-} from './ReadingChapterWindow';
-export { findReusableReadingWindowChapter, readReadingWindowChapter };
-import type { PreparedReadingEntrySnapshot, ReadingEntrySeed } from './ReadingEntryPreparation';
-import { readingEntryToc, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
-import type { CoreReadingLayout, ParagraphRange } from './ReadingMeasurementFacts';
-import {
-  completeReadingEntryWindow,
-  prepareReadingChapterMeasurement,
-  type ReadingChapterMeasurementProjection,
-} from './ReadingMeasurementPipeline';
+import type { ReadingEntrySeed } from './ReadingEntryPreparation';
 import { ReadingOfflineGateway } from './ReadingOfflineGateway';
 import { BookmarkOperationIntentStore } from './ReadingOperationIntents';
-import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import { ReadingPositionGateway } from './ReadingPositionGateway';
 import { ReadingPrefetchHost } from './ReadingPrefetchHost';
-import type { ReaderProgressProducerHost, ReaderProgressProducerIntent } from './ReadingProgressCoordinator';
 import { requireObject, optionalString } from './ReadingRpcCodec';
-import type { ReadingSessionCommittedProgress } from './ReadingSessionContracts';
-import { ReadingSessionGateway, type ReadingInitialEntryGateway } from './ReadingSessionGateway';
-import { readingChapterLayoutMap, type ReadingSurfaceLayoutMap } from './ReadingSurfaceLayoutMap';
+import { ReadingSessionGateway } from './ReadingSessionGateway';
 import {
   isLocalBookUnmaterializedError,
   remoteReadingFailureKindOf,
-  RemoteReadingSourceError,
   verdictForFailureKind,
   type RemoteContentVerdict,
 } from '../../../common/reading/RemoteContentAdmission';
@@ -86,10 +51,6 @@ import {
   sameRemoteSessionEvidence,
   withPreparedRemoteChapter,
 } from './RemoteReadingEvidence';
-
-export { readingChapterMatchesDirectoryProof } from './ReadingChapterWindow';
-export { readingEntryToc } from './ReadingEntrySnapshot';
-export type { RemoteReadingEntryInput } from '../../../common/reading/ReadingFlowTypes';
 
 /** Read-only, exact-identity Core projection. No source/network acquisition. */
 export interface BookAcquisitionDetailFacts {
@@ -232,31 +193,28 @@ export class ReadingEntryHost {
 
   constructor(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()) {
     this.runtime = runtime;
-    this.sourceActionUnregister = registerReaderSourceActionHandler((action: string, sourceId: string | undefined): boolean =>
-      this.handleSourceAction(action, sourceId));
+    this.registerSourceActions();
   }
 
   static forRuntime(runtime: ReaderRuntimeOwner = ReaderRuntimeOwner.current()): ReadingEntryHost {
     if (!ReaderRuntimeOwner.isCurrent(runtime)) throw new Error('READING_ENTRY_OWNER_RETIRED');
     let host = ReadingEntryHost.hosts.get(runtime);
     if (host === undefined) {
-      for (const previous of Array.from(ReadingEntryHost.activeHosts)) {
-        previous.retire();
-        ReadingEntryHost.activeHosts.delete(previous);
-      }
+      for (const previous of ReadingEntryHost.activeHosts) previous.retire();
+      ReadingEntryHost.activeHosts.clear();
       host = new ReadingEntryHost(runtime);
       ReadingEntryHost.hosts.set(runtime, host);
       ReadingEntryHost.activeHosts.add(host);
     }
-    if (host.sourceActionUnregister === undefined) {
-      const target = host;
-      target.sourceActionUnregister = registerReaderSourceActionHandler(
-        (action: string, sourceId: string | undefined): boolean => target.handleSourceAction(action, sourceId) === true);
-    }
+    host.registerSourceActions();
     return host;
   }
 
-  owns(runtime: ReaderRuntimeOwner): boolean { return this.runtime === runtime; }
+  private registerSourceActions(): void {
+    this.sourceActionUnregister ??= registerReaderSourceActionHandler(
+      (action: string, sourceId: string | undefined): boolean => this.handleSourceAction(action, sourceId));
+  }
+
   snapshot(): ReadingEntryLifecycleSnapshot { return { ...this.state }; }
 
   retire(retireShelfPreparation: boolean = true): void {
@@ -271,13 +229,9 @@ export class ReadingEntryHost {
     };
     this.probeGeneration += 1;
     if (retireShelfPreparation) this.preparationGeneration += 1;
-    this.projectionPending = undefined;
-    this.mangaDisplayRefreshTask = undefined;
-    this.mangaDisplayRefreshSession = undefined;
-    this.mangaDisplayRefreshedSession = undefined;
+    this.resetEntryProjections();
     this.replay = undefined;
     this.displayCoverUrl = undefined;
-    this.directoryProjectionStarted = false;
   }
 
   private handleSourceAction(action: string, sourceId: string | undefined): boolean {
@@ -299,16 +253,11 @@ export class ReadingEntryHost {
       sourceId: selection.sourceId,
       sourceName: '本地书籍',
       bookId: selection.bookId,
-      title: selection.title,
-      author: selection.author,
-      kind: selection.kind,
-      coverUrl: selection.coverUrl,
-      intro: selection.intro,
-      lastChapter: selection.lastChapter,
+      ...this.bookMetadata(selection),
       contentKind: selection.contentKind,
     }, true, '正在读取本地目录…', undefined, undefined, [], undefined, !resumeImmediately);
     if (resumeImmediately) return;
-    const current = this.current(scope, lease);
+    const current = (): boolean => this.isCurrent(scope, lease);
     let attemptedRematerialize = false;
     const attemptRematerialize = async (): Promise<boolean> => {
       if (attemptedRematerialize) return false;
@@ -384,20 +333,26 @@ export class ReadingEntryHost {
       (input.retainedSession?.contentKind ?? 'text') === (seed.contentKind ?? 'text') ? input.retainedSession : undefined;
     const scope = this.begin(lease, this.detail(seed, input.sourceName), input.shelfSnapshot !== undefined,
       input.shelfSnapshot === undefined ? '正在获取在线目录…' : '正在读取本地目录…', seed, retained, [], input.displayCoverUrl);
-    const current = this.current(scope, lease);
+    const current = (): boolean => this.isCurrent(scope, lease);
+    const coordinator = this.runtime.bookAcquisitions();
+    const suppliedSession = (): RemoteReadingSession | undefined => {
+      const session = input.validatedSession;
+      return session !== undefined && this.sameBook(session, seed) &&
+        (session.contentKind ?? 'text') === (seed.contentKind ?? 'text') &&
+        coordinator.hasCurrentCatalogProjection(session) ? session : undefined;
+    };
     if (input.resumeImmediately && !untypedShelf) {
       if (input.shelfSnapshot !== undefined && this.runtime.mangaOfflineProbeFor?.(seed.sourceId, seed.bookId) !== true) {
         setTimeout((): void => {
-          if (this.runtimeCurrent() && current()) {
+          if (current()) {
             this.runtime.noteReadingPreparationIntent(seed.sourceId, seed.bookId);
           }
         }, 0);
       }
-      if (this.sameBook(input.validatedSession, seed) &&
-        (input.validatedSession?.contentKind ?? 'text') === (seed.contentKind ?? 'text') &&
-        this.runtime.bookAcquisitions().hasCurrentCatalogProjection(input.validatedSession!)) {
-        this.install(input.validatedSession);
-        this.state = { ...this.state, toc: this.catalog(input.validatedSession!), catalogLoading: false };
+      const session = suppliedSession();
+      if (session !== undefined) {
+        this.install(session);
+        this.state = { ...this.state, toc: this.catalog(session), catalogLoading: false };
         this.publish(scope, lease);
       }
       return;
@@ -412,7 +367,6 @@ export class ReadingEntryHost {
       { seed: candidate, catalogReady: false, failed: false });
     let shelf = input.shelfSnapshot;
     let group = false;
-    const coordinator = this.runtime.bookAcquisitions();
     try {
       if (untypedShelf || (input.fromSearch && shelf === undefined)) {
         const membership = lease.membership();
@@ -439,11 +393,10 @@ export class ReadingEntryHost {
       this.publish(scope, lease);
       const choiceGeneration = lease.membership().generation;
       const admissionCurrent = (): boolean => current() && (!group || choiceGeneration === lease.membership().generation);
-      const supplied = input.validatedSession?.contentKind !== 'manga' && this.sameBook(input.validatedSession, seed) &&
-        (input.validatedSession?.contentKind ?? 'text') === (seed.contentKind ?? 'text') &&
-        coordinator.hasCurrentCatalogProjection(input.validatedSession!) && preparedRemoteChapterMatches(
-        input.validatedSession?.preparedChapter, input.validatedSession!, undefined, coordinator.readingProjectionRevision());
-      const admission = supplied ? { session: input.validatedSession!, backgroundRefresh: undefined } : group ?
+      const supplied = input.validatedSession?.contentKind === 'manga' ? undefined : suppliedSession();
+      const admission = supplied !== undefined && preparedRemoteChapterMatches(
+        supplied.preparedChapter, supplied, undefined, coordinator.readingProjectionRevision()) ?
+        { session: supplied, backgroundRefresh: undefined } : group ?
         await coordinator.acquireCandidateGroup(candidates, {
           isCurrent: admissionCurrent,
           requireReadable: true,
@@ -507,7 +460,7 @@ export class ReadingEntryHost {
   async retryCatalog(): Promise<void> {
     const lease = this.lease;
     const replay = this.replay;
-    if (lease === undefined || replay === undefined || !this.current(this.state.scopeId, lease)()) return;
+    if (lease === undefined || replay === undefined || !this.isCurrent(this.state.scopeId, lease)) return;
     if (replay.kind === 'local') {
       await this.openLocal({ ...replay.selection }, lease);
       return;
@@ -530,29 +483,21 @@ export class ReadingEntryHost {
         sourceId: book.sourceId,
         bookId: book.bookId,
         detailUrl: book.sourcePageUrl ?? book.bookId,
-        title: book.title,
-        author: book.author,
+        ...this.bookMetadata(book),
         authorIdentity: book.authorIdentity,
-        kind: book.kind,
         contentKind: book.contentKind,
-        coverUrl: book.coverUrl,
-        intro: book.intro,
-        lastChapter: book.lastChapter,
         sourceVersion: book.sourceVersion,
       } : undefined);
     const scope = this.begin(lease, book, inBookshelf, '', seed, session, toc, undefined, false);
-    const runtimeCurrent = (): boolean => ReaderRuntimeOwner.isCurrent(this.runtime);
-    const directory = ReaderDirectoryHost.forRuntime(this.runtime, runtimeCurrent, undefined,
-      new BookmarkOperationIntentStore(this.runtime, runtimeCurrent));
-    if (this.current(scope, lease)()) lease.bookmarkAdmission?.(directory?.bookmarkWriteEnabled() ?? false);
+    const directory = this.directoryHost();
+    if (this.isCurrent(scope, lease)) lease.bookmarkAdmission?.(directory?.bookmarkWriteEnabled() ?? false);
   }
 
   async loadDirectoryChapterIndex(sourceId: string, bookId: string, isCurrent: () => boolean): Promise<number | undefined> {
     const lease = this.lease;
     const scope = this.state.scopeId;
     if (lease === undefined) return undefined;
-    const owns = this.current(scope, lease);
-    const current = (): boolean => owns() && isCurrent() && this.state.book?.sourceId === sourceId &&
+    const current = (): boolean => this.isCurrent(scope, lease) && isCurrent() && this.state.book?.sourceId === sourceId &&
       this.state.book?.bookId === bookId && (this.state.book.contentKind === undefined || this.state.book.contentKind === 'text');
     if (!current()) return undefined;
     const state = await new ReadingPositionGateway(this.runtime).read({ sourceId, bookId }, current);
@@ -563,7 +508,7 @@ export class ReadingEntryHost {
     projection?: BookAcquisitionDetailProjection): void {
     const lease = this.lease;
     const scope = this.state.scopeId;
-    if (lease === undefined || !this.current(scope, lease)()) return;
+    if (lease === undefined || !this.isCurrent(scope, lease)) return;
     if (session !== undefined && this.state.book !== undefined && !this.sameBook(session, this.state.book)) return;
     this.install(session, readableRevision, projection);
     this.publish(scope, lease);
@@ -573,7 +518,7 @@ export class ReadingEntryHost {
     const lease = this.lease;
     const scope = this.state.scopeId;
     const book = this.state.book;
-    if (lease === undefined || book === undefined || !this.current(scope, lease)() || !this.sameBook(session, book)) return false;
+    if (lease === undefined || book === undefined || !this.isCurrent(scope, lease) || !this.sameBook(session, book)) return false;
     const toc = session.contentKind === 'manga' ? this.mangaDirectoryProjection(session, this.state.toc) : undefined;
     this.installCatalog(session, book.sourceName, false, { toc });
     this.publish(scope, lease);
@@ -585,11 +530,11 @@ export class ReadingEntryHost {
     const lease = this.lease;
     const scope = this.state.scopeId;
     const session = this.state.session;
-    if (lease === undefined || session?.contentKind !== 'manga' || !this.current(scope, lease)()) return Promise.resolve();
+    if (lease === undefined || session?.contentKind !== 'manga' || !this.isCurrent(scope, lease)) return Promise.resolve();
     if (this.mangaDisplayRefreshSession === session && this.mangaDisplayRefreshTask !== undefined) return this.mangaDisplayRefreshTask;
     if (!forceRead && this.mangaDisplayRefreshedSession === session) return Promise.resolve();
     const generation = this.state.sessionGeneration;
-    const current = (): boolean => this.current(scope, lease)() && generation === this.state.sessionGeneration && this.state.session === session;
+    const current = (): boolean => this.isCurrent(scope, lease) && generation === this.state.sessionGeneration && this.state.session === session;
     const allowNetwork = allowCatalogNetwork && session.acquisitionMode !== 'offline' &&
       this.runtime.mangaOfflineProbeFor?.(session.identity.sourceId, session.identity.bookId) !== true;
     this.mangaDisplayRefreshSession = session;
@@ -621,9 +566,9 @@ export class ReadingEntryHost {
     const lease = this.lease;
     const scope = this.state.scopeId;
     const generation = this.state.sessionGeneration;
-    if (lease === undefined || this.directoryProjectionStarted || !this.current(scope, lease)()) return undefined;
+    if (lease === undefined || this.directoryProjectionStarted || !this.isCurrent(scope, lease)) return undefined;
     return (): void => {
-      if (this.current(scope, lease)() && generation === this.state.sessionGeneration && !this.directoryProjectionStarted) {
+      if (this.isCurrent(scope, lease) && generation === this.state.sessionGeneration && !this.directoryProjectionStarted) {
         void this.projectDirectory(scope);
       }
     };
@@ -633,7 +578,7 @@ export class ReadingEntryHost {
     const lease = this.lease;
     const session = this.state.session;
     if (lease === undefined || session === undefined) return undefined;
-    const current = this.current(scope, lease);
+    const current = (): boolean => this.isCurrent(scope, lease);
     if (!current()) return undefined;
     positionContext = captureRemotePositionContext(positionContext);
     const generation = ++this.probeGeneration;
@@ -699,7 +644,7 @@ export class ReadingEntryHost {
 
   replaceDirectory(scope: number, entries: LocalReadingTocEntry[]): void {
     const lease = this.lease;
-    if (lease === undefined || !this.current(scope, lease)()) return;
+    if (lease === undefined || !this.isCurrent(scope, lease)) return;
     const seen = new Set<number>();
     for (const entry of entries) {
       if (!Number.isSafeInteger(entry.index) || entry.index < 0 || seen.has(entry.index)) return;
@@ -713,7 +658,7 @@ export class ReadingEntryHost {
     admitted: () => boolean): Promise<number | undefined> {
     const lease = this.lease;
     if (lease === undefined) return undefined;
-    return this.refreshCachedChapter(error, scope, lease, (): boolean => this.current(scope, lease)() && admitted());
+    return this.refreshCachedChapter(error, scope, lease, (): boolean => this.isCurrent(scope, lease) && admitted());
   }
 
   async projectDirectory(scope: number): Promise<void> {
@@ -724,7 +669,7 @@ export class ReadingEntryHost {
     this.directoryProjectionStarted = true;
     const generation = this.state.sessionGeneration;
     const offline = lease.offlineGeneration();
-    const current = (): boolean => this.current(scope, lease)() && generation === this.state.sessionGeneration &&
+    const current = (): boolean => this.isCurrent(scope, lease) && generation === this.state.sessionGeneration &&
       offline === lease.offlineGeneration() && (session === undefined || sameRemoteSessionEvidence(this.state.session, session));
     if (!current()) return;
     if (book.sourceId === LOCAL_SOURCE_ID || session !== undefined) {
@@ -742,9 +687,7 @@ export class ReadingEntryHost {
       } catch (error) { if (current()) this.diagnostic(lease, 'directory-download', error); }
     }
     if (!current()) return;
-    const runtimeCurrent = (): boolean => ReaderRuntimeOwner.isCurrent(this.runtime);
-    const directory = ReaderDirectoryHost.forRuntime(this.runtime, runtimeCurrent, undefined,
-      new BookmarkOperationIntentStore(this.runtime, runtimeCurrent));
+    const directory = this.directoryHost();
     if (directory === undefined) return;
     let reportedFailure: Error | undefined;
     try {
@@ -763,6 +706,12 @@ export class ReadingEntryHost {
       if (!current()) return;
       if (error !== reportedFailure) throw error;
     }
+  }
+
+  private directoryHost(): ReaderDirectoryHost | undefined {
+    const runtimeCurrent = (): boolean => this.runtimeCurrent();
+    return ReaderDirectoryHost.forRuntime(this.runtime, runtimeCurrent, undefined,
+      new BookmarkOperationIntentStore(this.runtime, runtimeCurrent));
   }
 
   private async readAcquisitionProjection(sourceId: string, bookId: string,
@@ -826,12 +775,7 @@ export class ReadingEntryHost {
             sourceId: book.sourceId,
             bookId: book.bookId,
             detailUrl: book.bookId,
-            title: book.title,
-            author: book.author,
-            intro: book.intro,
-            coverUrl: book.coverUrl,
-            kind: book.kind,
-            lastChapter: book.lastChapter,
+            ...this.bookMetadata(book),
             contentKind: book.contentKind,
           },
           sourceName: book.sourceName,
@@ -863,7 +807,7 @@ export class ReadingEntryHost {
         facts.sourceVersion === previous.sourceVersion) {
         const merged: RemoteReadingSession = metadataChanged ? {
           ...previous,
-          book: this.remoteDetail(detail),
+          book: this.bookMetadata(detail),
           contentKind: detail.contentKind ?? previous.contentKind,
         } : previous;
         this.install(merged, wasReadable && facts.schemaVersion === 2 && facts.verificationCurrent === true ? revision : undefined, row);
@@ -883,7 +827,7 @@ export class ReadingEntryHost {
       }, current, true);
       if (!current()) return;
       if (revision !== this.runtime.bookAcquisitions().readingProjectionRevision()) { this.projectionPending ??= intent; return; }
-      const merged: RemoteReadingSession = { ...session, book: this.remoteDetail(detail) };
+      const merged: RemoteReadingSession = { ...session, book: this.bookMetadata(detail) };
       this.install(merged, wasReadable ? revision : undefined, row);
       this.state = { ...this.state, toc: this.catalog(merged), loadingMessage: '', catalogLoading: false };
       this.publish(intent.scopeId, lease);
@@ -973,12 +917,8 @@ export class ReadingEntryHost {
     const scope = this.state.scopeId + 1;
     this.lease = lease;
     this.probeGeneration += 1;
-    this.projectionPending = undefined;
-    this.directoryProjectionStarted = false;
+    this.resetEntryProjections();
     this.membershipGeneration = lease.membership().generation;
-    this.mangaDisplayRefreshTask = undefined;
-    this.mangaDisplayRefreshSession = undefined;
-    this.mangaDisplayRefreshedSession = undefined;
     this.state = {
       scopeId: scope,
       sessionGeneration: this.state.sessionGeneration,
@@ -997,6 +937,14 @@ export class ReadingEntryHost {
     this.runtime.bookAcquisitions().setPreparationVisible(false);
     this.publish(scope, lease);
     return scope;
+  }
+
+  private resetEntryProjections(): void {
+    this.projectionPending = undefined;
+    this.directoryProjectionStarted = false;
+    this.mangaDisplayRefreshTask = undefined;
+    this.mangaDisplayRefreshSession = undefined;
+    this.mangaDisplayRefreshedSession = undefined;
   }
 
   private install(session: RemoteReadingSession | undefined, readableRevision?: number, projection?: BookAcquisitionDetailProjection): void {
@@ -1038,7 +986,7 @@ export class ReadingEntryHost {
     this.setVerdict('contentUnavailable', scope, lease);
     if (error.refreshPreserved) { this.notice(lease, '正文未更新', error.message); return undefined; }
     const sessionGeneration = this.state.sessionGeneration;
-    const current = (): boolean => isCurrent() && this.current(scope, lease)() && sessionGeneration === this.state.sessionGeneration;
+    const current = (): boolean => isCurrent() && sessionGeneration === this.state.sessionGeneration;
     let accepted = false;
     try { accepted = await lease.cacheDecision(error, current); } catch (_decisionErr) { return undefined; }
     if (!accepted || !current()) return undefined;
@@ -1087,7 +1035,7 @@ export class ReadingEntryHost {
   private async refreshInBackground(seed: RemoteReadingBookSeed, name: string, cached: RemoteReadingSession,
     scope: number, lease: ReadingEntryLease, refresh?: Promise<RemoteReadingSession>): Promise<void> {
     let displayed = cached;
-    const current = (): boolean => this.current(scope, lease)() && lease.projectionAllowed() && !lease.membership().blocked &&
+    const current = (): boolean => this.isCurrent(scope, lease) && lease.projectionAllowed() && !lease.membership().blocked &&
       sameRemoteSessionEvidence(this.state.session, displayed);
     try {
       const refreshed = await (refresh ?? this.runtime.bookAcquisitions().acquireBook(seed, { forceRefresh: true, isCurrent: current }));
@@ -1112,15 +1060,15 @@ export class ReadingEntryHost {
     const member = lease.membership();
     try {
       const book = await new ReaderCoreGateway(this.runtime).loadShelfBook(session.identity.sourceId, session.identity.bookId);
-      if (this.current(scope, lease)() && sameRemoteSessionEvidence(this.state.session, session)) {
+      if (this.isCurrent(scope, lease) && sameRemoteSessionEvidence(this.state.session, session)) {
         this.reconcileMembership(book !== undefined, member, scope, lease);
       }
-    } catch (error) { if (this.current(scope, lease)()) this.diagnostic(lease, 'detail-membership', error); }
+    } catch (error) { if (this.isCurrent(scope, lease)) this.diagnostic(lease, 'detail-membership', error); }
   }
 
   private reconcileMembership(value: boolean, captured: ReadingEntryMembership, scope: number, lease: ReadingEntryLease): void {
     const current = lease.membership();
-    if (!this.current(scope, lease)() || current.blocked || captured.generation !== current.generation ||
+    if (!this.isCurrent(scope, lease) || current.blocked || captured.generation !== current.generation ||
       captured.value !== current.value) return;
     this.state = { ...this.state, inBookshelf: value };
     this.publish(scope, lease);
@@ -1128,7 +1076,7 @@ export class ReadingEntryHost {
 
   private async resolveSourceName(session: RemoteReadingSession, scope: number, lease: ReadingEntryLease): Promise<void> {
     const sourceId = session.identity.sourceId;
-    const entryCurrent = this.current(scope, lease);
+    const entryCurrent = (): boolean => this.isCurrent(scope, lease);
     const current = (): boolean => {
       const book = this.state.book;
       return entryCurrent() && this.sameBook(this.state.session, session.identity) &&
@@ -1148,19 +1096,19 @@ export class ReadingEntryHost {
   }
 
   private projectionCurrent(intent: DetailProjectionIntent): boolean {
-    return this.current(intent.scopeId, intent.lease)() && intent.sessionGeneration === this.state.sessionGeneration &&
+    return this.isCurrent(intent.scopeId, intent.lease) && intent.sessionGeneration === this.state.sessionGeneration &&
       intent.lease.projectionAllowed() && this.state.book !== undefined && this.state.book.sourceId !== LOCAL_SOURCE_ID &&
       !intent.lease.membership().blocked && !this.state.candidateAdmissionActive && !this.state.candidateAdmissionFailed;
   }
 
-  private current(scope: number, lease: ReadingEntryLease): () => boolean {
-    return (): boolean => this.runtimeCurrent() && this.lease === lease && scope === this.state.scopeId && lease.isCurrent();
+  private isCurrent(scope: number, lease: ReadingEntryLease): boolean {
+    return this.runtimeCurrent() && this.lease === lease && scope === this.state.scopeId && lease.isCurrent();
   }
 
   private runtimeCurrent(): boolean { return ReaderRuntimeOwner.isCurrent(this.runtime); }
 
   private publish(scope: number, lease: ReadingEntryLease): void {
-    if (!this.current(scope, lease)()) return;
+    if (!this.isCurrent(scope, lease)) return;
     const membership = lease.membership();
     if (membership.generation !== this.membershipGeneration) {
       this.state = { ...this.state, inBookshelf: membership.value };
@@ -1171,7 +1119,7 @@ export class ReadingEntryHost {
   }
 
   private setVerdict(verdict: RemoteContentVerdict, scope: number, lease: ReadingEntryLease): void {
-    if (!this.current(scope, lease)()) return;
+    if (!this.isCurrent(scope, lease)) return;
     this.state = { ...this.state, verdict };
     this.publish(scope, lease);
   }
@@ -1188,7 +1136,7 @@ export class ReadingEntryHost {
 
   private admissionDiagnostic(scope: number, lease: ReadingEntryLease,
     identity: { sourceId: string; bookId: string }, startedAt: number, mode?: string): void {
-    if (!this.current(scope, lease)()) return;
+    if (!this.isCurrent(scope, lease)) return;
     try {
       if (mode === undefined) {
         hilog.warn(0x5244, 'Reader',
@@ -1233,14 +1181,9 @@ export class ReadingEntryHost {
       sourceName: name.trim() || seed.sourceId,
       bookId: seed.bookId,
       sourcePageUrl: seed.detailUrl,
-      title: seed.title,
-      author: seed.author,
+      ...this.bookMetadata(seed),
       authorIdentity: seed.authorIdentity,
       sourceVersion: seed.sourceVersion,
-      kind: seed.kind,
-      coverUrl: seed.coverUrl,
-      intro: seed.intro,
-      lastChapter: seed.lastChapter,
       contentKind: seed.contentKind,
       mangaPosition: seed.contentKind === 'manga' ? MangaBookPresentation.get(seed.sourceId, seed.bookId) : undefined,
     };
@@ -1255,7 +1198,7 @@ export class ReadingEntryHost {
       sourceName: name,
       bookId: session.identity.bookId,
       sourcePageUrl: session.detailUrl,
-      ...this.remoteDetail(session.book),
+      ...this.bookMetadata(session.book),
       contentKind: session.contentKind ?? 'text',
       authorIdentity: session.book.authorIdentity,
       sourceVersion: session.sourceVersion,
@@ -1269,1204 +1212,8 @@ export class ReadingEntryHost {
     return book.displayCoverUrl === this.displayCoverUrl ? book : { ...book, displayCoverUrl: this.displayCoverUrl };
   }
 
-  private remoteDetail(book: { title: string; author: string; intro?: string; coverUrl?: string; kind?: string; lastChapter?: string }):
+  private bookMetadata(book: { title: string; author: string; intro?: string; coverUrl?: string; kind?: string; lastChapter?: string }):
     { title: string; author: string; intro?: string; coverUrl?: string; kind?: string; lastChapter?: string } {
     return { title: book.title, author: book.author, intro: book.intro, coverUrl: book.coverUrl, kind: book.kind, lastChapter: book.lastChapter };
-  }
-}
-
-/* ---------------- First-Page Admission ---------------- */
-
-export interface ReaderFirstPageMeasurementLease {
-  isCurrent: () => boolean;
-  liveLayoutSignature: () => string;
-  resumeSuperseded: (measuredLayoutSignature: string) => boolean;
-  hasCurrentControlCandidate: () => boolean;
-  fail: (error: Error) => void;
-}
-
-interface ReaderOrdinaryFirstPage {
-  readonly kind: 'ordinary';
-  present: () => Promise<void>;
-}
-
-interface ReaderDurableFirstPage {
-  readonly kind: 'durable';
-  persist: (isAdmitted: () => boolean) => Promise<ReadingSessionCommittedProgress>;
-  matchesAnchor: (stored: ReadingSessionCommittedProgress) => boolean;
-  admitSavedProgress: (stored: ReadingSessionCommittedProgress) => void;
-  present: (stored: ReadingSessionCommittedProgress) => void;
-}
-
-export type ReaderFirstPagePlan = ReaderOrdinaryFirstPage | ReaderDurableFirstPage;
-
-const INITIAL_ANCHOR_MISMATCH = 'READING_INITIAL_PROGRESS_ANCHOR_MISMATCH';
-
-export async function completeReaderFirstPage(
-  lease: ReaderFirstPageMeasurementLease,
-  prepare: (measuredLayoutSignature: string) => ReaderFirstPagePlan,
-): Promise<void> {
-  let measuredLayoutSignature = '';
-  try {
-    if (!lease.isCurrent()) return;
-    measuredLayoutSignature = lease.liveLayoutSignature();
-    const plan = prepare(measuredLayoutSignature);
-    if (plan.kind === 'ordinary') {
-      await plan.present();
-      return;
-    }
-    if (!lease.isCurrent() || lease.resumeSuperseded(measuredLayoutSignature)) return;
-    const stored = await plan.persist((): boolean =>
-      lease.isCurrent() && measuredLayoutSignature === lease.liveLayoutSignature());
-    if (!lease.isCurrent()) return;
-    if (!plan.matchesAnchor(stored)) throw new Error(INITIAL_ANCHOR_MISMATCH);
-    if (measuredLayoutSignature !== lease.liveLayoutSignature()) {
-      plan.admitSavedProgress(stored);
-      lease.resumeSuperseded(measuredLayoutSignature);
-      return;
-    }
-    plan.present(stored);
-  } catch (error) {
-    if ((error as Error).message !== INITIAL_ANCHOR_MISMATCH && lease.resumeSuperseded(measuredLayoutSignature)) return;
-    if (lease.isCurrent() || lease.hasCurrentControlCandidate()) lease.fail(error as Error);
-  }
-}
-
-export interface ReaderMeasuredProgressGateway {
-  hasPendingSourceSwitch(): boolean;
-  persistPresentedProgress(bookId: string, title: string | undefined, anchor: LocalReadingAnchor,
-    layout: CoreReadingLayout, isAdmitted: () => boolean): Promise<ReadingSessionCommittedProgress>;
-  persistCanonicalProgress(bookId: string, title: string | undefined, anchor: LocalReadingAnchor,
-    layout: CoreReadingLayout, isAdmitted: () => boolean): Promise<ReadingSessionCommittedProgress>;
-}
-
-export async function persistReaderMeasuredProgress(
-  currentGateway: () => ReaderMeasuredProgressGateway,
-  bookId: string,
-  title: string | undefined,
-  anchor: LocalReadingAnchor,
-  layout: CoreReadingLayout,
-  isAdmitted: () => boolean,
-): Promise<ReadingSessionCommittedProgress> {
-  const gateway = currentGateway();
-  if (!gateway.hasPendingSourceSwitch()) {
-    return gateway.persistPresentedProgress(bookId, title, anchor, layout, isAdmitted);
-  }
-  return gateway.persistCanonicalProgress(bookId, title, anchor, layout, isAdmitted);
-}
-
-export interface ReaderOrdinaryFirstPageReceipt {
-  traceIfReaderCurrent: () => boolean;
-  isPresentationCurrent: () => boolean;
-  layoutIsCurrent: () => boolean;
-  requestRemeasurement: () => void;
-  ready: () => void;
-  failed: (error: Error) => void;
-}
-
-export class ReaderOrdinaryFirstPagePersistence {
-  private operation: Promise<void> | undefined = undefined;
-
-  pending(): Promise<void> | undefined { return this.operation; }
-  release(): void { this.operation = undefined; }
-
-  async persist(
-    producer: ReaderProgressProducerHost,
-    capture: () => ReaderProgressProducerIntent,
-    presentedTurn: boolean,
-    receipt: ReaderOrdinaryFirstPageReceipt,
-  ): Promise<void> {
-    const intent = capture();
-    const operation = producer.persistPresented(intent, INITIAL_ANCHOR_MISMATCH).then((): void => {
-      if (!receipt.traceIfReaderCurrent()) return;
-      if (!receipt.isPresentationCurrent()) return;
-      if (!receipt.isPresentationCurrent() || presentedTurn) return;
-      if (!receipt.layoutIsCurrent()) {
-        receipt.requestRemeasurement();
-        return;
-      }
-      receipt.ready();
-    });
-    this.operation = operation;
-    try {
-      await operation;
-    } catch (error) {
-      receipt.failed(error as Error);
-    }
-  }
-}
-
-/* ---------------- Chapter Opening ---------------- */
-
-export interface ReadingChapterOpeningRequest {
-  chapterIndex: number;
-  refreshContent: boolean;
-  restored: LocalReadingProgress | undefined;
-  explicitContext: RemoteReadingPositionContext | undefined;
-  prepared: ReadingPreparedChapterBody | undefined;
-  layoutReady: Promise<void[]> | undefined;
-}
-
-export interface ReadingPreparedChapterBody {
-  chapter: ReadingSessionChapter;
-  isCurrent: () => boolean;
-}
-
-export interface ReadingChapterOpeningLease {
-  isCurrent: () => boolean;
-  contentCurrent: () => boolean;
-  restartPreparedEntry: () => Promise<void>;
-}
-
-export type ReadingChapterPositionUpdate =
-  | { kind: 'requested'; offset: number }
-  | { kind: 'restored'; progress: LocalReadingProgressState };
-
-export interface ReadingChapterOpeningHost {
-  loadChapter: (context: RemoteReadingPositionContext | undefined) => Promise<ReadingSessionChapter>;
-  chapterReady?: () => void;
-  boundaryMode: () => ReadingParagraphBoundaryMode;
-  confirmContentMetrics: (chapter: ReadingSessionChapter, map: ReadingSurfaceLayoutMap,
-    current: () => boolean) => Promise<boolean>;
-  applyPosition: (update: ReadingChapterPositionUpdate) => void;
-  admit: (chapter: ReadingSessionChapter, layout: ReadingChapterMeasurementProjection) => void;
-  fail: (error: Error) => Promise<void>;
-}
-
-export async function prepareReadingChapterOpening(
-  request: ReadingChapterOpeningRequest,
-  window: ReadingChapterWindow,
-  lease: ReadingChapterOpeningLease,
-  host: ReadingChapterOpeningHost,
-): Promise<void> {
-  try {
-    const restored = request.restored;
-    const context: RemoteReadingPositionContext | undefined = request.explicitContext ??
-      (restored?.bodyVersion !== undefined && restored.processingVersion !== undefined ?
-        { bodyVersion: restored.bodyVersion, processingVersion: restored.processingVersion,
-          anchors: [{ id: 'restored', offset: restored.chapterOffset }] } : undefined);
-    const [chapter] = await Promise.all([
-      (request.prepared === undefined ? readReadingWindowChapter(window, request.chapterIndex,
-        (): Promise<ReadingSessionChapter> => host.loadChapter(context), request.refreshContent, context) :
-        Promise.resolve(request.prepared.chapter))
-        .then((loaded: ReadingSessionChapter): ReadingSessionChapter => {
-          if (host.chapterReady !== undefined && lease.isCurrent()) host.chapterReady();
-          return loaded;
-        }),
-      request.layoutReady,
-    ]);
-    if (!lease.isCurrent()) return;
-    if (!lease.contentCurrent()) throw new Error('READING_CONTENT_EPOCH_CHANGED');
-    if (request.prepared !== undefined && !request.prepared.isCurrent()) {
-      await lease.restartPreparedEntry();
-      return;
-    }
-    applyChapterPositionMigration(chapter, context, restored, host.applyPosition);
-    const projection = await prepareReadingChapterMeasurement(chapter, host.boundaryMode,
-      (): boolean => lease.isCurrent() && lease.contentCurrent());
-    if (projection.map.scalarCount() === 0) throw new Error('READING_CONTENT_EMPTY');
-    if (!await host.confirmContentMetrics(chapter, projection.map, lease.isCurrent)) return;
-    if (!lease.isCurrent()) return;
-    if (!lease.contentCurrent()) throw new Error('READING_CONTENT_EPOCH_CHANGED');
-    if (request.prepared !== undefined && !request.prepared.isCurrent()) {
-      await lease.restartPreparedEntry();
-      return;
-    }
-    host.admit(chapter, projection);
-  } catch (error) {
-    await host.fail(error as Error);
-  }
-}
-
-function applyChapterPositionMigration(
-  chapter: ReadingSessionChapter,
-  context: RemoteReadingPositionContext | undefined,
-  restored: LocalReadingProgress | undefined,
-  apply: (update: ReadingChapterPositionUpdate) => void,
-): void {
-  const migration = chapter.positionMigration;
-  if (migration === undefined && context?.bodyVersion !== undefined &&
-    (chapter.bodyVersion !== context.bodyVersion || chapter.processingVersion !== context.processingVersion)) {
-    throw new Error('READING_POSITION_CONTEXT_STALE');
-  }
-  if (migration?.status !== 'committed' || context?.bodyVersion === undefined) return;
-  if (migration.previousBodyVersion !== context.bodyVersion || migration.previousProcessingVersion !== context.processingVersion ||
-    migration.bodyVersion !== chapter.bodyVersion || migration.processingVersion !== chapter.processingVersion) {
-    throw new Error('READING_POSITION_MIGRATION_IDENTITY_MISMATCH');
-  }
-  for (const anchor of context.anchors) {
-    const mapped = migration.anchors.find((item): boolean => item.id === anchor.id && item.previousOffset === anchor.offset);
-    if (mapped === undefined) throw new Error('READING_POSITION_MIGRATION_ANCHOR_MISSING');
-    if (anchor.id === 'requested') apply({ kind: 'requested', offset: mapped.offset });
-    if (anchor.id === 'restored' && restored !== undefined) {
-      apply({
-        kind: 'restored',
-        progress: {
-          kind: 'restored',
-          progress: {
-            bookId: restored.bookId,
-            chapterIndex: restored.chapterIndex,
-            chapterOffset: mapped.offset,
-            chapterProgress: restored.chapterProgress,
-            updatedAt: restored.updatedAt,
-            locationRevision: restored.locationRevision,
-            bodyVersion: chapter.bodyVersion,
-            processingVersion: chapter.processingVersion,
-          },
-        },
-      });
-    }
-  }
-}
-
-export interface ReadingChapterOpeningAnchor {
-  offset: number;
-  progress: number;
-}
-
-export function resolveReadingChapterOpeningAnchor(
-  chapter: ReadingSessionChapter,
-  map: ReadingSurfaceLayoutMap,
-  progressState: LocalReadingProgressState | undefined,
-  requestedOffset?: number,
-  requestedProgress?: number,
-): ReadingChapterOpeningAnchor {
-  const restored = progressState?.kind === 'restored' && progressState.progress.chapterIndex === chapter.chapterIndex ?
-    progressState.progress : undefined;
-  if (requestedOffset === undefined && requestedProgress === undefined && restored === undefined) {
-    return { offset: 0, progress: 0 };
-  }
-  const scalarCount = map.scalarCount();
-  let requested = requestedOffset;
-  if (requested === undefined && requestedProgress !== undefined) {
-    requested = Math.round(normalizeReadingProgressRatio(requestedProgress) * scalarCount);
-  }
-  if (requested === undefined && restored !== undefined) {
-    requested = restored.chapterOffset <= scalarCount ? restored.chapterOffset :
-      Math.round(restored.chapterProgress * scalarCount);
-  }
-  const offset = Math.max(0, Math.min(lastVisibleReadingScalar(chapter.content, map), requested ?? 0));
-  return { offset, progress: scalarCount === 0 ? 0 : offset / scalarCount };
-}
-
-export function normalizeReadingProgressRatio(value: number): number {
-  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
-}
-
-export function lastVisibleReadingScalar(content: string, map: ReadingSurfaceLayoutMap): number {
-  const scalarCount = map.scalarCount();
-  if (map.residentEnd() < scalarCount) return scalarCount - 1;
-  for (let scalar = map.residentEnd() - 1; scalar >= map.residentStart(); scalar -= 1) {
-    const startUtf16 = map.utf16ForScalar(scalar);
-    const endUtf16 = map.utf16ForScalar(scalar + 1);
-    if (content.substring(startUtf16, endUtf16).trim().length > 0) return scalar;
-  }
-  return 0;
-}
-
-/* ---------------- Initial Chapter Orchestration ---------------- */
-
-export type InitialReadingSnapshot = ReadingEntrySnapshot | PreparedReadingEntrySnapshot;
-
-export interface InitialReadingSelection {
-  chapterIndex: number | undefined;
-  bookmark: ReaderBookmarkAnchorRequest | undefined;
-}
-
-export interface InitialReadingOpenRequest {
-  chapterIndex: number;
-  lifecycleToken: number;
-  selectionToken: number;
-  offset: number | undefined;
-  positionContext: RemoteReadingPositionContext | undefined;
-  layoutReady: Promise<void[]>;
-  unreadCandidates?: number[];
-}
-
-export interface ReadingInitialChapterSelectionPort {
-  readonly token: () => number;
-  readonly isActive: (lifecycleToken: number, selectionToken: number) => boolean;
-  readonly hasFailed: () => boolean;
-  readonly target: () => InitialReadingSelection;
-  readonly positionContext: (bookmark: ReaderBookmarkAnchorRequest) => RemoteReadingPositionContext | undefined;
-}
-
-export interface ReadingInitialChapterSessionPort {
-  readonly bookId: () => string;
-  readonly isLocal: () => boolean;
-  readonly sourceSwitchRequested: () => boolean;
-  readonly hasPendingSourceSwitch: () => boolean;
-  readonly remoteSession: () => RemoteReadingSession | undefined;
-  readonly activeGateway: () => ReadingInitialEntryGateway;
-  readonly ensureSession: (lifecycleToken: number, selectionToken: number, discardPreparedSession?: boolean) => Promise<void>;
-  readonly retirePreparedSession: () => void;
-  readonly waitForContentIdle: () => Promise<void>;
-  readonly rematerializeLocalBook?: (isCurrent: () => boolean) => Promise<boolean>;
-}
-
-export interface ReadingInitialChapterLayoutPort {
-  readonly loadAppearance: (lifecycleToken: number) => Promise<void>;
-  readonly loadSettings: (lifecycleToken: number) => Promise<void>;
-  readonly paragraphBoundaryMode: () => ReadingParagraphBoundaryMode;
-  readonly startTrace: (lifecycleToken: number) => void;
-  readonly trace: (phase: string, lifecycleToken: number) => void;
-}
-
-export interface ReadingInitialChapterCatalogPort {
-  readonly preparedEntry: () => PreparedReadingEntrySnapshot | undefined;
-  readonly discardPreparedEntry: () => void;
-  readonly clearChapterWindow: () => void;
-  readonly loadToc: (isCurrent: () => boolean) => Promise<LocalReadingToc>;
-  readonly admitFullToc: (entries: LocalReadingTocEntry[]) => void;
-  readonly admitSnapshotToc: (snapshot: InitialReadingSnapshot) => boolean;
-  readonly configureChapterWindow: () => void;
-  readonly readableToc: () => LocalReadingTocEntry[];
-  readonly requireKnownChapter: (chapterIndex: number | undefined) => number;
-}
-
-export interface ReadingInitialChapterOpeningPort {
-  readonly restoreProgress: (progress: LocalReadingProgressState | undefined, consumedBookmark: ReaderBookmarkAnchorRequest | undefined) => void;
-  readonly openInitialChapter: (request: InitialReadingOpenRequest) => Promise<void>;
-  readonly fail: (error: Error, lifecycleToken: number) => void;
-}
-
-/** Cohesive port groups replacing the 34-method ReadingInitialChapterHost callback bag. */
-export interface ReadingInitialChapterPorts {
-  readonly selection: ReadingInitialChapterSelectionPort;
-  readonly session: ReadingInitialChapterSessionPort;
-  readonly layout: ReadingInitialChapterLayoutPort;
-  readonly catalog: ReadingInitialChapterCatalogPort;
-  readonly opening: ReadingInitialChapterOpeningPort;
-}
-
-export async function loadInitialReading(lifecycleToken: number, ports: ReadingInitialChapterPorts): Promise<void> {
-  const selectionToken = ports.selection.token();
-  ports.layout.startTrace(lifecycleToken);
-  const layoutReady = Promise.all([ports.layout.loadAppearance(lifecycleToken), ports.layout.loadSettings(lifecycleToken)])
-    .then((loaded: void[]): void[] => {
-      ports.layout.trace('layout-ready', lifecycleToken);
-      return loaded;
-    });
-  void layoutReady.catch((): void => {
-    // Rejection is observed once inside loadInitialChapter / openInitialChapter.
-  });
-  try {
-    await ports.session.ensureSession(lifecycleToken, selectionToken);
-    if (!ports.selection.isActive(lifecycleToken, selectionToken) || ports.selection.hasFailed()) return;
-    await loadInitialChapter(lifecycleToken, layoutReady, ports);
-  } catch (error) {
-    if (ports.selection.isActive(lifecycleToken, selectionToken)) ports.opening.fail(error as Error, lifecycleToken);
-  }
-}
-
-export async function restartPreparedReadingEntry(
-  lifecycleToken: number,
-  selectionToken: number,
-  layoutReady: Promise<void[]>,
-  ports: ReadingInitialChapterPorts,
-): Promise<void> {
-  ports.session.retirePreparedSession();
-  await ports.session.ensureSession(lifecycleToken, selectionToken, true);
-  if (ports.selection.isActive(lifecycleToken, selectionToken)) {
-    await loadInitialChapter(lifecycleToken, layoutReady, ports);
-  }
-}
-
-async function loadInitialChapter(
-  lifecycleToken: number,
-  layoutReady: Promise<void[]>,
-  ports: ReadingInitialChapterPorts,
-  contentRetryCount: number = 0,
-  rematerializeRetried: boolean = false,
-): Promise<void> {
-  void layoutReady.catch((): void => {
-    // Preserved for openInitialChapter while Core/TOC reads run in parallel.
-  });
-  const selectionToken = ports.selection.token();
-  const isCurrent = (): boolean => ports.selection.isActive(lifecycleToken, selectionToken);
-  const contentCurrent = ports.session.activeGateway().captureEntryContentValidity?.() ?? ((): boolean => true);
-  let attemptedRematerialize = rematerializeRetried;
-  const attemptRematerialize = async (): Promise<boolean> => {
-    if (attemptedRematerialize || ports.session.rematerializeLocalBook === undefined) return false;
-    attemptedRematerialize = true;
-    return await ports.session.rematerializeLocalBook(isCurrent) === true;
-  };
-  const unmaterializedFailure = (): RemoteReadingSourceError => new RemoteReadingSourceError(
-    'LOCAL_BOOK_UNMATERIALIZED', localBookRematerializeFailureMessage(ports.session.bookId()));
-  try {
-    const previous = ports.catalog.preparedEntry();
-    if (previous !== undefined && !previous.isCurrent()) {
-      await restartPreparedReadingEntry(lifecycleToken, selectionToken, layoutReady, ports);
-      return;
-    }
-    let prepared = ports.catalog.preparedEntry()?.isCurrent() === true ? ports.catalog.preparedEntry() : undefined;
-    if ((prepared === undefined || prepared.catalogPending === true) &&
-      ports.session.activeGateway().loadEntrySnapshot !== undefined &&
-      await tryInitialEntrySnapshot(lifecycleToken, selectionToken, layoutReady, ports)) return;
-    if (!isCurrent()) return;
-    if (prepared?.catalogPending === true) {
-      prepared = undefined;
-      ports.catalog.discardPreparedEntry();
-    }
-    const loadTocWithRecovery = async (): Promise<LocalReadingToc> => {
-      let toc: LocalReadingToc | undefined;
-      try { toc = await ports.catalog.loadToc(isCurrent); }
-      catch (error) { if (!ports.session.isLocal() || !isLocalBookUnmaterializedError(error)) throw error; }
-      if (toc !== undefined && (!ports.session.isLocal() || toc.entries.length !== 0)) return toc;
-      if (await attemptRematerialize() && isCurrent()) {
-        try {
-          const restored = await ports.catalog.loadToc(isCurrent);
-          if (restored.entries.length > 0) return restored;
-        } catch (error) { if (!isLocalBookUnmaterializedError(error)) throw error; }
-        throw unmaterializedFailure();
-      }
-      if (toc === undefined) throw unmaterializedFailure();
-      return toc;
-    };
-    const initialLoad = await Promise.all([
-      prepared === undefined ? loadTocWithRecovery() : Promise.resolve(prepared.toc),
-      (prepared === undefined ? ports.session.activeGateway().loadProgress(ports.session.bookId(), isCurrent) :
-        Promise.resolve(prepared.progress))
-        .then((progress: LocalReadingProgressState): LocalReadingProgressState => {
-          if (isCurrent()) ports.layout.trace('initial-progress', lifecycleToken);
-          return progress;
-        }),
-    ]);
-    if (!isCurrent()) return;
-    if (prepared !== undefined && !prepared.isCurrent()) {
-      await restartPreparedReadingEntry(lifecycleToken, selectionToken, layoutReady, ports);
-      return;
-    }
-    const pendingPresentation = ports.session.activeGateway().pendingPresentedProgress?.();
-    const progress = pendingPresentation ?? initialLoad[1];
-    if (pendingPresentation !== undefined) ports.catalog.discardPreparedEntry();
-    ports.catalog.admitFullToc(initialLoad[0].entries);
-    if (!isCurrent()) return;
-    ports.catalog.configureChapterWindow();
-    const selection = ports.selection.target();
-    const requested = selection.chapterIndex;
-    const bookmark = selection.bookmark;
-    const context = bookmark === undefined ? undefined : initialBookmarkContext(bookmark, requested, ports);
-    const restored = progress.kind === 'restored' ? progress.progress : undefined;
-    const target = bookmark?.chapterIndex ?? (requested === undefined ? restored?.chapterIndex : requested);
-    const remoteSession = ports.session.remoteSession();
-    const tryLeadingEmpty = !ports.session.isLocal() && remoteSession !== undefined &&
-      progress.kind === 'missing' && requested === undefined && bookmark === undefined &&
-      !ports.session.sourceSwitchRequested() && !ports.session.hasPendingSourceSwitch();
-    const unreadCandidates = tryLeadingEmpty && remoteSession !== undefined ?
-      readerUnreadDirectoryCandidates(ports.catalog.readableToc(), remoteSession.entries) : [];
-    if (tryLeadingEmpty && unreadCandidates.length === 0) {
-      throw new RemoteReadingSourceError('SOURCE_TOC_EMPTY', '目录没有可阅读的章节');
-    }
-    const chapterIndex = ports.catalog.requireKnownChapter(tryLeadingEmpty ? unreadCandidates[0] : target);
-    ports.opening.restoreProgress(bookmark !== undefined || requested !== undefined ? undefined : progress, bookmark);
-    await ports.opening.openInitialChapter({
-      chapterIndex,
-      lifecycleToken,
-      selectionToken,
-      offset: bookmark?.chapterOffset,
-      positionContext: context,
-      layoutReady,
-      unreadCandidates: unreadCandidates.slice(1),
-    });
-  } catch (error) {
-    if (!isCurrent()) return;
-    const failure = error as Error;
-    if (ports.session.isLocal() && isLocalBookUnmaterializedError(failure)) {
-      if (await attemptRematerialize() && isCurrent()) {
-        ports.catalog.discardPreparedEntry();
-        ports.catalog.clearChapterWindow();
-        await loadInitialChapter(lifecycleToken, layoutReady, ports, contentRetryCount, true);
-        return;
-      }
-      ports.opening.fail(failure instanceof RemoteReadingSourceError && failure.kind === 'LOCAL_BOOK_UNMATERIALIZED' ?
-        failure : unmaterializedFailure(), lifecycleToken);
-      return;
-    }
-    if (!contentCurrent() && contentRetryCount < 2 &&
-      !(failure instanceof RemoteReadingGatewayError && (failure.code === 'storageFailure' || failure.code === 'identityMismatch'))) {
-      if (ports.selection.target().bookmark?.directoryTargetProof !== undefined) {
-        ports.opening.fail(failure instanceof RemoteReadingGatewayError && failure.code === 'positionContextStale' ?
-          failure : new RemoteReadingGatewayError('positionContextStale', 'READING_DIRECTORY_TARGET_STALE'), lifecycleToken);
-        return;
-      }
-      await ports.session.waitForContentIdle();
-      if (!isCurrent()) return;
-      ports.catalog.discardPreparedEntry();
-      ports.catalog.clearChapterWindow();
-      await loadInitialChapter(lifecycleToken, layoutReady, ports, contentRetryCount + 1, attemptedRematerialize);
-      return;
-    }
-    ports.opening.fail(failure, lifecycleToken);
-  }
-}
-
-async function tryInitialEntrySnapshot(
-  lifecycleToken: number,
-  selectionToken: number,
-  layoutReady: Promise<void[]>,
-  ports: ReadingInitialChapterPorts,
-): Promise<boolean> {
-  const gateway = ports.session.activeGateway();
-  if (gateway.loadEntrySnapshot === undefined || gateway.hasPendingSourceSwitch()) return false;
-  const isCurrent = (): boolean => ports.selection.isActive(lifecycleToken, selectionToken);
-  const selection = ports.selection.target();
-  const requested = selection.chapterIndex;
-  const bookmark = selection.bookmark;
-  let pending = gateway.pendingPresentedProgress?.();
-  const pendingPosition = pending?.kind === 'restored' ? pending.progress : undefined;
-  let context: RemoteReadingPositionContext | undefined;
-  if (bookmark !== undefined) {
-    context = initialBookmarkContext(bookmark, requested, ports);
-  } else if (requested === undefined && pendingPosition?.bodyVersion !== undefined && pendingPosition.processingVersion !== undefined) {
-    context = {
-      bodyVersion: pendingPosition.bodyVersion,
-      processingVersion: pendingPosition.processingVersion,
-      anchors: [{ id: 'presented', offset: pendingPosition.chapterOffset }],
-    };
-  }
-  const target = bookmark?.chapterIndex ?? requested ?? pendingPosition?.chapterIndex;
-  const prepared = ports.catalog.preparedEntry();
-  const usePrepared = prepared?.catalogPending === true && prepared.isCurrent() &&
-    bookmark === undefined && requested === undefined && pending === undefined;
-  ports.layout.trace(usePrepared ? 'entry-prepared' : 'entry-core-read', lifecycleToken);
-  if (!usePrepared) ports.catalog.discardPreparedEntry();
-  const readSnapshot = async (chapterIndex?: number, scope?: RemoteReadingPositionContext): Promise<ReadingEntrySnapshot | undefined> => {
-    try { return await gateway.loadEntrySnapshot!(chapterIndex, isCurrent, scope, ports.layout.paragraphBoundaryMode()); }
-    catch (error) {
-      const failure = error as Error;
-      if (failure instanceof RemoteReadingGatewayError && failure.code === 'cacheDerivedCorrupt') return undefined;
-      throw error;
-    }
-  };
-  let snapshot: InitialReadingSnapshot | undefined = usePrepared ? prepared : await readSnapshot(target, context);
-  if (!isCurrent()) return true;
-  if (snapshot === undefined && requested === undefined && bookmark === undefined &&
-    !ports.session.sourceSwitchRequested() && !gateway.hasPendingSourceSwitch() &&
-    pending?.kind === 'restored' && pending.presentationPending === true && pendingPosition?.bodyVersion !== undefined &&
-    pendingPosition.processingVersion !== undefined && gateway.awaitPresentedProgressPersistence !== undefined) {
-    if (JSON.stringify(gateway.pendingPresentedProgress?.()) !== JSON.stringify(pending)) return false;
-    const confirmed = await gateway.awaitPresentedProgressPersistence() ?? pendingPosition;
-    if (!isCurrent()) return true;
-    if (gateway.pendingPresentedProgress?.() !== undefined || confirmed.chapterIndex !== pendingPosition.chapterIndex ||
-      confirmed.chapterOffset !== pendingPosition.chapterOffset || confirmed.bodyVersion !== pendingPosition.bodyVersion ||
-      confirmed.processingVersion !== pendingPosition.processingVersion) return false;
-    snapshot = await readSnapshot();
-    if (!isCurrent()) return true;
-    if (snapshot?.resumeOnly !== true || snapshot.progress.kind !== 'restored' ||
-      snapshot.chapter.chapterIndex !== confirmed.chapterIndex) return false;
-    const restored = snapshot.progress.progress;
-    const migration = snapshot.chapter.positionMigration;
-    const samePosition = restored.bodyVersion === confirmed.bodyVersion && restored.processingVersion === confirmed.processingVersion &&
-      restored.chapterOffset === confirmed.chapterOffset;
-    const correctedPosition = migration?.status === 'committed' && migration.previousBodyVersion === confirmed.bodyVersion &&
-      migration.previousProcessingVersion === confirmed.processingVersion && migration.progress?.chapterIndex === confirmed.chapterIndex &&
-      migration.progress.bodyVersion === restored.bodyVersion && migration.progress.processingVersion === restored.processingVersion &&
-      migration.progress.chapterOffset === restored.chapterOffset;
-    if (!samePosition && !correctedPosition) return false;
-    pending = undefined;
-    context = undefined;
-  }
-  if (snapshot === undefined || !snapshot.isCurrent()) return false;
-  if (JSON.stringify(gateway.pendingPresentedProgress?.()) !== JSON.stringify(pending)) return false;
-  if (!ports.catalog.admitSnapshotToc(snapshot)) return false;
-  ports.catalog.configureChapterWindow();
-  ports.opening.restoreProgress(bookmark !== undefined || requested !== undefined ? undefined : pending ?? snapshot.progress, bookmark);
-  ports.layout.trace('entry-snapshot', lifecycleToken);
-  await ports.opening.openInitialChapter({
-    chapterIndex: snapshot.chapter.chapterIndex,
-    lifecycleToken,
-    selectionToken,
-    offset: bookmark?.chapterOffset ?? (snapshot.chapter.documentRange === undefined ? undefined : snapshot.requestedScalar),
-    positionContext: context,
-    layoutReady,
-  });
-  return true;
-}
-
-function initialBookmarkContext(
-  bookmark: ReaderBookmarkAnchorRequest,
-  requested: number | undefined,
-  ports: ReadingInitialChapterPorts,
-): RemoteReadingPositionContext | undefined {
-  if (!Number.isSafeInteger(bookmark.chapterOffset) || bookmark.chapterOffset < 0 ||
-    (requested !== undefined && requested !== bookmark.chapterIndex)) {
-    throw new Error('READING_POSITION_SCOPE_MISMATCH');
-  }
-  if (!ports.session.isLocal() && bookmark.chapterOffset > 0 && bookmark.positionScope === undefined) {
-    throw new Error('READING_POSITION_SCOPE_UNAVAILABLE');
-  }
-  return ports.selection.positionContext(bookmark);
-}
-
-/** Remote unread entry tries at most three readable chapters, in session order. */
-export function readerUnreadDirectoryCandidates(
-  readableEntries: LocalReadingTocEntry[],
-  remoteEntries: RemoteReadingTocEntry[],
-): number[] {
-  const navigable = new Set<number>(readableEntries.map((entry: LocalReadingTocEntry): number => entry.index));
-  const candidates: number[] = [];
-  for (const entry of remoteEntries) {
-    if (!navigable.has(entry.index) || entry.url.trim().length === 0) continue;
-    candidates.push(entry.index);
-    if (candidates.length === 3) break;
-  }
-  return candidates;
-}
-
-/* ---------------- Hydration Coordinator ---------------- */
-
-export type ReadingFirstBuild = 'unavailable' | 'ready' | 'deferred' | 'failed';
-export type ReadingEntryWindowLane = 'background' | 'foreground';
-
-export interface ReadingCatalogRequest {
-  isCurrent: () => boolean;
-  load: () => Promise<LocalReadingToc>;
-}
-
-interface ReadingEntryWindowOperation {
-  chapter: ReadingSessionChapter;
-  result: Promise<void>;
-}
-
-interface ReadingEntryMount {
-  readonly lifecycle: number;
-  readonly startupTraceId: number;
-}
-
-export interface ReadingFirstFrameReadiness {
-  readonly appearanceReady: boolean;
-  readonly settingsReady: boolean;
-  readonly viewportReady: boolean;
-  readonly fontReady: () => boolean;
-  readonly sourceSwitchPending: boolean;
-  readonly supportsPreparedEntry: () => boolean;
-  readonly screenDirection: ReaderScreenDirection;
-  readonly width: number;
-  readonly height: number;
-}
-
-export interface ReadingFirstFrameRead {
-  readonly sourceId: string;
-  readonly bookId: string;
-  readonly requestedChapter: number | undefined;
-  readonly bookmark: ReaderBookmarkAnchorRequest | undefined;
-  readonly pendingProgress: LocalReadingProgressState | undefined;
-  readonly navigationMode: ReaderNavigationMode;
-  isCurrent(): boolean;
-  windowIsCurrent(): boolean;
-  read(chapterIndex: number | undefined, isCurrent: () => boolean,
-    context: RemoteReadingPositionContext | undefined): ReadingEntrySnapshot | undefined;
-  install(snapshot: ReadingEntrySnapshot): boolean;
-  publish(entry: ReadingFirstFrameEntry): void;
-  measure(): 'ready' | 'deferred' | 'failed';
-  fail(error: Error): void;
-}
-
-export interface ReadingFirstFrameEntry {
-  readonly snapshot: ReadingEntrySnapshot;
-  readonly map: ReadingSurfaceLayoutMap;
-  readonly entries: LocalReadingTocEntry[];
-  readonly progress: LocalReadingProgressState | undefined;
-  readonly requestedScalar: number | undefined;
-  readonly bookmarkRequestId: number | undefined;
-}
-
-interface ReadingFirstFrameTarget {
-  readonly chapterIndex: number | undefined;
-  readonly context: RemoteReadingPositionContext | undefined;
-}
-
-export interface ReadingEntryCatalogPort {
-  pending(): boolean;
-  startRequest(): ReadingCatalogRequest;
-  currentChapter(): ReadingSessionChapter | undefined;
-  resumeOnlyChapterIndex(): number | undefined;
-  installCatalog(entries: LocalReadingTocEntry[], current: ReadingSessionChapter): void;
-  afterAdmitted(entries: LocalReadingTocEntry[]): void;
-  fail(isCurrent: () => boolean): void;
-  finish(): void;
-  resumePaging(): void;
-  reportDeferredFailure(error: Error): void;
-}
-
-export interface ReadingEntryWindowPortRequest {
-  isCurrent(): boolean;
-  complete(isCurrent: () => boolean): Promise<ReadingSessionChapter>;
-  boundaryMode(): ReadingParagraphBoundaryMode;
-  admit(chapter: ReadingSessionChapter, ranges: ParagraphRange[], map: ReadingSurfaceLayoutMap): void;
-}
-
-export interface ReadingEntryHydrationHost {
-  isSessionActive(lifecycle: number): boolean;
-  readonly chapterWindow: ReadingChapterWindow;
-  readonly catalog: ReadingEntryCatalogPort;
-  captureWindowSelection(chapter: ReadingSessionChapter): () => boolean;
-  captureWindowRequest(chapter: ReadingSessionChapter, lane: ReadingEntryWindowLane): ReadingEntryWindowPortRequest;
-  postFrame(run: () => void): void;
-  reportWindowFailure(error: Error): void;
-}
-
-export interface ReadingEntryDiagnostics {
-  now(): number;
-  mark(entryId: number, phase: string, status: string): void;
-  phase(phase: string, lifecycle: number, elapsedMs: number): void;
-  firstBuild(outcome: ReadingFirstBuild, elapsedMs: number): void;
-}
-
-const FIRST_PAGE_READY_TIMEOUT_MS = 30_000;
-const FIRST_PAGE_COMPLETION_DEADLINE_MS = 10_000;
-const FIRST_PAGE_COMPLETION_MAX_RETRIES = 3;
-
-export interface ReadingEntryDeadlineHost {
-  set(delay: number, callback: () => void): number;
-  clear(handle: number): void;
-  visibleBody(): boolean;
-  ready(): boolean;
-  activeSelection(lifecycle: number, selection: number): boolean;
-  completing(): boolean;
-  restartMeasurement(): void;
-  fail(error: Error, lifecycle: number): void;
-}
-
-function preparedEntryUnavailable(input: ReadingFirstFrameReadiness): string {
-  if (!input.appearanceReady) return 'appearanceNotReady';
-  if (!input.settingsReady) return 'settingsNotReady';
-  if (!input.viewportReady) return 'viewportNotReady';
-  if (!input.fontReady()) return 'fontNotReady';
-  if (input.sourceSwitchPending) return 'sourceSwitchPending';
-  if (!input.supportsPreparedEntry()) return 'capabilityUnavailable';
-  if ((input.screenDirection === 'portrait' && input.width > input.height) ||
-    (input.screenDirection === 'landscape' && input.height > input.width)) return 'orientationNotReady';
-  return '';
-}
-
-function firstFrameTarget(input: ReadingFirstFrameRead): ReadingFirstFrameTarget | undefined {
-  const bookmark = input.bookmark;
-  const requested = input.requestedChapter;
-  if (bookmark !== undefined) {
-    if (!Number.isSafeInteger(bookmark.chapterOffset) || bookmark.chapterOffset < 0 ||
-      (requested !== undefined && requested !== bookmark.chapterIndex) ||
-      (bookmark.chapterOffset > 0 && bookmark.positionScope === undefined)) return undefined;
-    return {
-      chapterIndex: bookmark.chapterIndex,
-      context: createRequestedRemoteReadingPositionContext(
-        input.sourceId, input.bookId, bookmark.chapterIndex, bookmark.chapterOffset, bookmark.positionScope,
-        bookmark.directoryTargetProof),
-    };
-  }
-  if (requested !== undefined) return { chapterIndex: requested, context: undefined };
-  const position = input.pendingProgress?.kind === 'restored' ? input.pendingProgress.progress : undefined;
-  if (position === undefined) return { chapterIndex: undefined, context: undefined };
-  if (position.bodyVersion === undefined || position.processingVersion === undefined) return undefined;
-  return {
-    chapterIndex: position.chapterIndex,
-    context: {
-      bodyVersion: position.bodyVersion,
-      processingVersion: position.processingVersion,
-      anchors: [{ id: 'presented', offset: position.chapterOffset }],
-    },
-  };
-}
-
-class ReaderEntryDeadline {
-  private readonly host: ReadingEntryDeadlineHost;
-  private pending: { handle: number } | undefined;
-
-  constructor(host: ReadingEntryDeadlineHost) { this.host = host; }
-
-  armed(): boolean { return this.pending !== undefined; }
-
-  arm(delay: number, callback: () => void): void {
-    this.cancel();
-    const next = { handle: -1 };
-    this.pending = next;
-    next.handle = this.host.set(delay, (): void => {
-      if (this.pending !== next) return;
-      this.pending = undefined;
-      callback();
-    });
-  }
-
-  cancel(): void {
-    const pending = this.pending;
-    this.pending = undefined;
-    if (pending !== undefined) this.host.clear(pending.handle);
-  }
-}
-
-export class ReadingEntryHydrationCoordinator {
-  private mount: ReadingEntryMount | undefined = undefined;
-  private traceStartedAt: number = -1;
-  private traceDelivered: boolean = false;
-  private catalogTask: Promise<void> | undefined = undefined;
-  private catalogFrameQueued: boolean = false;
-  private readonly persistence: ReaderOrdinaryFirstPagePersistence = new ReaderOrdinaryFirstPagePersistence();
-  private queuedWindow: ReadingSessionChapter | undefined;
-  private activeWindow: ReadingEntryWindowOperation | undefined;
-  private readonly readyDeadline: ReaderEntryDeadline;
-  private readonly completionDeadline: ReaderEntryDeadline;
-  private completionRetries: number = 0;
-  private readonly host: ReadingEntryHydrationHost;
-  private readonly deadlines: ReadingEntryDeadlineHost;
-  private readonly diagnostics: ReadingEntryDiagnostics;
-
-  constructor(host: ReadingEntryHydrationHost, diagnostics: ReadingEntryDiagnostics, deadlines: ReadingEntryDeadlineHost) {
-    this.host = host;
-    this.diagnostics = diagnostics;
-    this.deadlines = deadlines;
-    this.readyDeadline = new ReaderEntryDeadline(deadlines);
-    this.completionDeadline = new ReaderEntryDeadline(deadlines);
-  }
-
-  beginMount(lifecycle: number, startupTraceId: number): void {
-    this.retireMount();
-    this.mount = { lifecycle, startupTraceId };
-  }
-
-  retireMount(): void {
-    this.mount = undefined;
-    this.traceStartedAt = -1;
-    this.traceDelivered = false;
-    this.catalogFrameQueued = false;
-    this.catalogTask = undefined;
-    this.queuedWindow = undefined;
-    this.activeWindow = undefined;
-    this.cancelReadyDeadline();
-    this.cancelCompletionDeadline();
-    this.resetCompletionRetries();
-  }
-
-  startAsyncEntry(lifecycle: number, ports: ReadingInitialChapterPorts): Promise<void> {
-    if (this.mount?.lifecycle !== lifecycle) return Promise.resolve();
-    return loadInitialReading(lifecycle, ports);
-  }
-
-  restartPreparedEntry(lifecycle: number, selection: number, layoutReady: Promise<void[]>,
-    ports: ReadingInitialChapterPorts): Promise<void> {
-    if (this.mount?.lifecycle !== lifecycle) return Promise.resolve();
-    return restartPreparedReadingEntry(lifecycle, selection, layoutReady, ports);
-  }
-
-  ensureReadyDeadline(lifecycle: number, selection: number): void {
-    if (!this.deadlines.visibleBody() && !this.deadlines.ready() && !this.readyDeadline.armed()) {
-      this.armReadyDeadline(lifecycle, selection);
-    }
-  }
-
-  armReadyDeadline(lifecycle: number, selection: number): void {
-    const mount = this.mount;
-    if (mount?.lifecycle !== lifecycle || this.deadlines.visibleBody()) return;
-    this.readyDeadline.arm(FIRST_PAGE_READY_TIMEOUT_MS, (): void => {
-      if (!this.isMounted(mount)) return;
-      if (!this.deadlines.activeSelection(lifecycle, selection) || this.deadlines.ready() || this.deadlines.visibleBody()) return;
-      this.deadlines.fail(new Error('PAGINATION_FIRST_PAGE_READY_TIMEOUT'), lifecycle);
-    });
-  }
-
-  cancelReadyDeadline(): void { this.readyDeadline.cancel(); }
-
-  armCompletionDeadline(): void {
-    const mount = this.mount;
-    if (mount === undefined) return;
-    this.completionDeadline.arm(FIRST_PAGE_COMPLETION_DEADLINE_MS, (): void => {
-      if (!this.isMounted(mount)) return;
-      if (!this.deadlines.completing()) return;
-      if (this.completionRetries >= FIRST_PAGE_COMPLETION_MAX_RETRIES) {
-        this.resetCompletionRetries();
-        this.deadlines.fail(new Error('READING_FIRST_PAGE_COMPLETION_TIMEOUT'), mount.lifecycle);
-        return;
-      }
-      this.completionRetries += 1;
-      this.deadlines.restartMeasurement();
-      this.armCompletionDeadline();
-    });
-  }
-
-  cancelCompletionDeadline(): void { this.completionDeadline.cancel(); }
-  resetCompletionRetries(): void { this.completionRetries = 0; }
-
-  startTrace(lifecycle: number): void {
-    if (this.mount?.lifecycle !== lifecycle) return;
-    this.traceStartedAt = this.diagnostics.now();
-    this.traceDelivered = false;
-  }
-
-  trace(lifecycle: number, phase: string): void {
-    try {
-      if (this.mount?.lifecycle !== lifecycle || this.traceStartedAt < 0 || this.traceDelivered) return;
-      this.mark(phase, 'event');
-      this.diagnostics.phase(phase, lifecycle, this.elapsed());
-    } catch (_traceErr) { /* Diagnostics must not release a first-page admission barrier. */ }
-  }
-
-  finishTrace(lifecycle: number): void {
-    if (this.mount?.lifecycle === lifecycle) this.traceDelivered = true;
-  }
-
-  restoreFirstFrame(lifecycle: number, readiness: ReadingFirstFrameReadiness,
-    capture: () => ReadingFirstFrameRead): ReadingFirstBuild {
-    const mount = this.mount;
-    if (mount?.lifecycle !== lifecycle) return 'unavailable';
-    const unavailable = preparedEntryUnavailable(readiness);
-    if (unavailable.length > 0) {
-      this.mark('prepared-admission', unavailable);
-      return 'unavailable';
-    }
-    let accepted: ReadingFirstFrameRead | undefined;
-    try {
-      const request = capture();
-      const target = firstFrameTarget(request);
-      if (target === undefined) return 'unavailable';
-      const isCurrent = (): boolean => this.isMounted(mount) && request.isCurrent();
-      this.startTrace(lifecycle);
-      this.trace(lifecycle, 'persisted-entry-read');
-      const snapshot = request.read(target.chapterIndex, isCurrent, target.context);
-      if (snapshot === undefined || !snapshot.isCurrent() || !isCurrent() || !request.windowIsCurrent()) return 'unavailable';
-      const chapter = snapshot.chapter;
-      const map = readingChapterLayoutMap(chapter);
-      if (map.scalarCount() === 0 || (request.navigationMode === 'continuous' &&
-        chapter.images.some((image: ReadingSessionImage): boolean => !hasKnownReadingImageGeometry(image)))) return 'unavailable';
-      const entries = readingEntryToc(snapshot);
-      if (!request.install(snapshot)) return 'unavailable';
-      accepted = request;
-      const bookmark = request.bookmark;
-      request.publish({
-        snapshot,
-        map,
-        entries,
-        progress: bookmark !== undefined || request.requestedChapter !== undefined ?
-          undefined : request.pendingProgress ?? snapshot.progress,
-        requestedScalar: bookmark?.chapterOffset ?? snapshot.requestedScalar,
-        bookmarkRequestId: bookmark?.requestId,
-      });
-      this.trace(lifecycle, 'persisted-entry-decoded');
-      const outcome = request.measure();
-      if (this.isMounted(mount)) {
-        this.mark('first-build', outcome);
-        this.diagnostics.firstBuild(outcome, this.elapsed());
-      }
-      return outcome;
-    } catch (error) {
-      if (accepted !== undefined) {
-        if (this.isMounted(mount)) accepted.fail(error as Error);
-        return 'failed';
-      }
-      this.trace(lifecycle, 'persisted-entry-rejected');
-      return 'unavailable';
-    }
-  }
-
-  completeFirstPage(lifecycle: number, lease: ReaderFirstPageMeasurementLease,
-    prepare: (layoutSignature: string) => ReaderFirstPagePlan): Promise<void> {
-    if (this.mount?.lifecycle !== lifecycle) return Promise.resolve();
-    return completeReaderFirstPage(lease, prepare);
-  }
-
-  firstPageRoute(hasPresentation: boolean, directSelection: boolean, sourceSwitch: boolean,
-    pendingSourceSwitch: () => boolean, ordinaryPage: () => boolean): 'cold' | 'ordinaryTurn' | 'durable' {
-    if (!hasPresentation && !directSelection && !sourceSwitch && !pendingSourceSwitch()) return 'cold';
-    return ordinaryPage() ? 'ordinaryTurn' : 'durable';
-  }
-
-  persistFirstPage(lifecycle: number, producer: ReaderProgressProducerHost,
-    capture: () => ReaderProgressProducerIntent, presentedTurn: boolean,
-    receipt: ReaderOrdinaryFirstPageReceipt): Promise<void> {
-    const mount = this.mount;
-    return this.persistence.persist(producer, capture, presentedTurn, {
-      traceIfReaderCurrent: (): boolean => {
-        if (mount === undefined || mount.lifecycle !== lifecycle || !this.isMounted(mount) || !receipt.traceIfReaderCurrent()) {
-          return false;
-        }
-        this.trace(lifecycle, 'first-persist');
-        return true;
-      },
-      isPresentationCurrent: receipt.isPresentationCurrent,
-      layoutIsCurrent: receipt.layoutIsCurrent,
-      requestRemeasurement: receipt.requestRemeasurement,
-      ready: receipt.ready,
-      failed: receipt.failed,
-    });
-  }
-
-  releaseFirstPagePersistence(): void { this.persistence.release(); }
-
-  scheduleWindow(chapter: ReadingSessionChapter | undefined, navigation: ReaderNavigationMode,
-    continuousPositionReady: boolean): void {
-    const mount = this.mount;
-    if (mount === undefined || chapter?.documentRange === undefined || this.activeWindow?.chapter === chapter ||
-      this.queuedWindow === chapter || (navigation === 'continuous' && !continuousPositionReady)) return;
-    this.queuedWindow = chapter;
-    const current = this.host.captureWindowSelection(chapter);
-    this.host.postFrame((): void => {
-      if (!this.isMounted(mount)) return;
-      if (this.queuedWindow === chapter) this.queuedWindow = undefined;
-      if (current()) void this.expandWindow(chapter, 'background').catch((error: Error): void =>
-        this.host.reportWindowFailure(error));
-    });
-  }
-
-  async expandWindow(chapter: ReadingSessionChapter, lane: ReadingEntryWindowLane = 'foreground'): Promise<void> {
-    const mount = this.mount;
-    if (mount === undefined || chapter.documentRange === undefined) return;
-    const active = this.activeWindow;
-    if (active !== undefined && active.chapter === chapter) return active.result;
-    const request = this.host.captureWindowRequest(chapter, lane);
-    const current = (): boolean => this.isMounted(mount) && request.isCurrent();
-    const result = completeReadingEntryWindow(request.complete(current), chapter, current, {
-      firstPagePersistence: (): Promise<void> | undefined => this.persistence.pending(),
-      boundaryMode: (): ReadingParagraphBoundaryMode => request.boundaryMode(),
-      admit: (expanded: ReadingSessionChapter, ranges: ParagraphRange[], map: ReadingSurfaceLayoutMap): void =>
-        request.admit(expanded, ranges, map),
-    });
-    const operation: ReadingEntryWindowOperation = { chapter, result };
-    this.activeWindow = operation;
-    try { await result; }
-    finally { if (this.activeWindow === operation) this.activeWindow = undefined; }
-  }
-
-  catalogInFlight(): boolean { return this.catalogTask !== undefined; }
-
-  scheduleCatalog(): void {
-    const mount = this.mount;
-    const catalog = this.host.catalog;
-    if (mount === undefined || !catalog.pending() || this.catalogInFlight() || this.catalogFrameQueued) return;
-    this.catalogFrameQueued = true;
-    this.host.postFrame((): void => {
-      if (!this.isMounted(mount)) return;
-      this.catalogFrameQueued = false;
-      if (!this.host.isSessionActive(mount.lifecycle)) return;
-      void this.hydrateCatalog().catch((error: Error): void => catalog.reportDeferredFailure(error));
-    });
-  }
-
-  async hydrateCatalog(): Promise<void> {
-    const mount = this.mount;
-    const catalog = this.host.catalog;
-    if (mount === undefined || !catalog.pending()) return;
-    if (this.catalogTask !== undefined) return this.catalogTask;
-    const window = this.host.chapterWindow;
-    const request = catalog.startRequest();
-    const isCurrent = (): boolean => this.isMounted(mount) && request.isCurrent();
-    const operation = request.load().then((toc: LocalReadingToc): void => {
-      if (!isCurrent()) return;
-      const current = catalog.currentChapter();
-      if (current === undefined || !toc.entries.some((entry: LocalReadingTocEntry): boolean =>
-        entry.index === current.chapterIndex &&
-        (entry.navigable !== false || entry.index === catalog.resumeOnlyChapterIndex()))) {
-        throw new Error('READING_CATALOG_CURRENT_CHAPTER_MISSING');
-      }
-      const retained = retainedChapterBodies(window, undefined);
-      catalog.installCatalog(toc.entries, current);
-      readmitNeighbours(window, retained, current.chapterIndex);
-      catalog.afterAdmitted(toc.entries);
-    });
-    this.catalogTask = operation;
-    try { await operation; }
-    catch (error) {
-      catalog.fail(isCurrent);
-      if (error instanceof Error) throw error;
-      throw new Error(errorMessageOf(error));
-    } finally {
-      if (this.catalogTask === operation) {
-        this.catalogTask = undefined;
-        catalog.finish();
-      }
-    }
-    if (isCurrent()) catalog.resumePaging();
-  }
-
-  private isMounted(mount: ReadingEntryMount | undefined): boolean {
-    return mount !== undefined && this.mount === mount;
-  }
-
-  private mark(phase: string, status: string): void {
-    const entryId = this.mount?.startupTraceId ?? 0;
-    if (entryId > 0) this.diagnostics.mark(entryId, phase, status);
-  }
-
-  private elapsed(): number { return Math.max(0, this.diagnostics.now() - this.traceStartedAt); }
-}
-
-export interface ReadingCatalogProtectedWindow {
-  bodies: (ReadingSessionChapter | undefined)[];
-  discardUnprotectedPreparations(): void;
-}
-
-export interface ReadingObservedCatalogHost {
-  catalogPending(): boolean;
-  currentToc(): LocalReadingTocEntry[];
-  protectedWindow(): ReadingCatalogProtectedWindow;
-  admitSession(): boolean;
-  beginCatalogUpdate(): void;
-  installCatalog(entries: LocalReadingTocEntry[], current: ReadingSessionChapter): void;
-  afterAdmitted(): void;
-}
-
-export function admitObservedReadingCatalog(
-  session: RemoteReadingSession,
-  ownerSession: RemoteReadingSession | undefined,
-  current: ReadingSessionChapter,
-  sourceId: string,
-  bookId: string,
-  window: ReadingChapterWindow,
-  host: ReadingObservedCatalogHost,
-): void {
-  const alreadyInstalled = sameRemoteSessionEvidence(ownerSession, session);
-  if (alreadyInstalled && !host.catalogPending() && host.currentToc().length === session.entries.length) return;
-  if (alreadyInstalled) {
-    if (host.currentToc().length > session.entries.length) return;
-    for (let position = 0; position < host.currentToc().length; position += 1) {
-      const before = host.currentToc()[position];
-      const after = host.catalogPending() ? session.entries.find((item): boolean => item.index === before.index) : session.entries[position];
-      if (after === undefined || before.index !== after.index || before.title !== after.title ||
-        (before.navigable !== false) !== (after.url.trim().length > 0)) return;
-    }
-  }
-  const protection = host.protectedWindow();
-  const protectedIndexes = new Set<number>();
-  for (const body of protection.bodies) {
-    if (body === undefined) continue;
-    const entry = session.entries.find((item): boolean => item.index === body.chapterIndex);
-    if (body.sourceId !== sourceId || body.bookId !== bookId || entry === undefined ||
-      entry.url.trim().length === 0 || body.chapterUrl !== entry.url ||
-      (alreadyInstalled && body.chapterTitle !== entry.title)) return;
-    protectedIndexes.add(body.chapterIndex);
-  }
-  if (!host.admitSession()) return;
-  const retained = retainedChapterBodies(window, alreadyInstalled ? protectedIndexes : undefined);
-  if (alreadyInstalled) protection.discardUnprotectedPreparations();
-  host.beginCatalogUpdate();
-  host.installCatalog(session.entries.map((item): LocalReadingTocEntry => ({
-    index: item.index,
-    title: item.title,
-    displayTitle: item.displayTitle,
-    isVip: item.isVip,
-    isPay: item.isPay,
-    contextTitle: item.contextTitle,
-    level: item.level,
-    navigable: item.navigable !== false && item.url.trim().length > 0,
-    downloadState: 'unknown',
-  })), current);
-  readmitNeighbours(window, retained, current.chapterIndex);
-  host.afterAdmitted();
-}
-
-function retainedChapterBodies(
-  window: ReadingChapterWindow,
-  protectedIndexes: ReadonlySet<number> | undefined,
-): (ReadingSessionChapter | undefined)[] {
-  const indexes = window.retainedChapterIndexes();
-  const retained = protectedIndexes === undefined ? indexes : indexes.filter((index: number): boolean => protectedIndexes.has(index));
-  return retained.map((index: number): ReadingSessionChapter | undefined => window.get(index));
-}
-
-function readmitNeighbours(
-  window: ReadingChapterWindow,
-  retained: (ReadingSessionChapter | undefined)[],
-  currentChapterIndex: number,
-): void {
-  for (const chapter of retained) {
-    if (chapter !== undefined && chapter.chapterIndex !== currentChapterIndex) window.admitNeighbour(chapter);
   }
 }
