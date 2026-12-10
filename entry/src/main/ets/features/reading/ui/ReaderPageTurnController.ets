@@ -761,6 +761,7 @@ export class ReaderPageTurnController {
     this.clearOrigin();
     this.clearNativeSlideTimer();
     this.clearBookmarkTimers();
+    this.clearBookmarkUnavailable();
     this.stopBookmarkRollbackAnimator();
     this.settlement.cancelDeadline();
     this.preparationQueue.cancelRetry();
@@ -1876,10 +1877,6 @@ export class ReaderPageTurnController {
     if (this.bookmarkLatchTimer >= 0) {
       clearTimeout(this.bookmarkLatchTimer);
       this.bookmarkLatchTimer = -1;
-    }
-    if (this.bookmarkUnavailableTimer >= 0) {
-      clearTimeout(this.bookmarkUnavailableTimer);
-      this.bookmarkUnavailableTimer = -1;
     }
   }
 

@@ -224,7 +224,9 @@ test('J10 selection token, turn guards, manual pause, paused capsule, and lifecy
     /this\.mountedState = false;\s*this\.readyState = false;\s*this\.ctx\.renderState\.session\.mounted = false;\s*this\.ctx\.renderState\.session\.phase = 'loading';\s*this\.syncPublishedLifecycle\(\);/);
   const disposeTurn = lifecycleBody(pageTurnSrc, 'dispose');
   assert.doesNotMatch(disposeTurn, /this\.(?:invalidate|bridge\.releaseContent)\(/);
-  assert.match(disposeTurn, /this\.bridge\.session\.release\(\);/);
+  assert.match(disposeTurn, /this\.clearBookmarkUnavailable\(\);[\s\S]*this\.bridge\.session\.release\(\);/);
+  assert.match(lifecycleBody(pageTurnSrc, 'clearBookmarkUnavailable'),
+    /clearTimeout\(this\.bookmarkUnavailableTimer\);[\s\S]*this\.bookmarkUnavailableOwner = '';\s*this\.ctx\.renderState\.overlay\.bookmarkUnavailableMessage = '';/);
   assert.match(lifecycleBody(expSrc, 'retireRenderStage', String.raw`cleanup: \(\) => void`),
     /this\.afterRenderStageDetached = cleanup;\s*if \(retiring\) return;\s*this\.pageTurn\.bridge\.releaseContent\(\);\s*const attached = this\.renderStageAttached;\s*this\.pageTurnState\.renderStageVisible = false;\s*if \(!attached\) this\.finishRenderStageRetirement\(\);/);
   assert.match(surfaceSrc, /if \(this\.pageTurn\.renderStageVisible\) \{[\s\S]*?\.onAttach\(\(\): void => this\.view!\.onRenderStageAttached\(\)\)\s*\.onDisAppear\(\(\): void => this\.view!\.onRenderStageDetached\(\)\);/);
