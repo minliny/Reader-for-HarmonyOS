@@ -27,18 +27,6 @@ const hooks = registerStrictHarmonyHooks({
         async waitForIdle() {}
       }
     `,
-    '/ReadingSessionGateway': `
-      export class LocalReadingFlowGateway {}
-      export class RemoteReadingFlowGateway {
-        constructor(runtime) { this.runtime = runtime; }
-        async openCachedCatalogSession(seed, current) {
-          return this.runtime.__testOpenSession(seed, current);
-        }
-        async loadChapter(session, chapterIndex, current) {
-          return this.runtime.__testLoadChapter(session, chapterIndex, current);
-        }
-      }
-    `,
     '/MangaDownloadActionsGateway': `
       export class MangaDownloadActionsGateway {}
     `,
@@ -97,7 +85,7 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
   const chapterUrl = downloadChapterUrl(bookId, 3);
   await cli.request('chapter.content', {
     sourceId, bookId, chapterIndex: 3, chapterUrl, chapterTitle: 'Chapter 3',
-    chapterResponse: '<article>body</article>',
+    chapterResponse: '<article>A complete, readable chapter body for the restore race.</article>',
   });
   const operationId = '12345678-1234-4234-8123-123456789abc/1';
   await cli.request('cache.book.prefetch', {
@@ -111,34 +99,7 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
   rpcCalls.length = 0;
   raceArmed = true;
 
-  const runtimePort = {
-    ...cli,
-    async __testOpenSession(seed: typeof shelfBook) {
-      return {
-        identity: { sourceId, bookId },
-        contentKind: 'text',
-        acquisitionMode: 'offline',
-        detailUrl: bookId,
-        tocUrl: '',
-        hostRequirements: [],
-        continuationVariables: [],
-        book: seed,
-        entries: [0, 1, 2, 3].map(index => ({
-          index, title: `Chapter ${index}`, url: downloadChapterUrl(bookId, index), navigable: true,
-        })),
-      };
-    },
-    async __testLoadChapter(_session: unknown, chapterIndex: number) {
-      const { data } = await cli.request('chapter.content', {
-        sourceId, bookId, chapterIndex, chapterUrl, cacheOnly: true,
-      });
-      return {
-        sourceId, bookId, chapterIndex, chapterId: chapterUrl, contentVersion: data.bodyVersion,
-        title: data.chapterTitle, blocks: data.blocks, images: [],
-      };
-    },
-  };
-  const bridge = makeBridge(runtimePort);
+  const bridge = makeBridge(cli);
   closeBridge = () => bridge.closeCoordinator();
   return { bridge, rpcCalls, getPhase };
 }

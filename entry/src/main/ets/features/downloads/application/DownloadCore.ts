@@ -2,7 +2,7 @@ import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import util from '@ohos.util';
-import { LocalReadingFlowGateway } from '../../reading/application/ReadingSessionGateway';
+import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { MangaSessionGateway as MangaSessionClient } from '../../manga/application/MangaSession';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
@@ -348,7 +348,7 @@ export class DownloadCore {
       status.chapters.some(chapter => chapter.mangaManifestVersion !== undefined));
     if (manga) result.kind = 'manga';
     if (book.sourceId === 'local') {
-      const toc = await new LocalReadingFlowGateway(this.runtime).loadToc(book.bookId, current);
+      const toc = await ReadingSessionGateway.loadLocalToc(this.runtime, book.bookId, current);
       result.chapters = toc.entries.map(row => new DownloadChapter(row.index, row.title, '',
         row.navigable !== false, 'completed', row.navigable !== false));
     } else {

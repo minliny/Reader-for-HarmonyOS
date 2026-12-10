@@ -3,7 +3,7 @@ import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownlo
 import { CacheClearOperationIntentStore } from '../../reading/application/ReadingOperationIntents';
 import { ReadingOfflineGateway } from '../../reading/application/ReadingOfflineGateway';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
-import { RemoteReadingFlowGateway as RemoteReadingSessionClient } from '../../reading/application/ReadingSessionGateway';
+import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
 import type {
   ReadingDownloadAction,
@@ -589,16 +589,15 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     if (kind !== 'text' && kind !== 'manga') throw new SharedDownloadAdmissionError('当前下载页不支持此类内容');
     const seed: RemoteReadingBookSeed = { title: book.title, author: book.author, coverUrl: book.coverUrl,
       sourceId: book.sourceId, bookId: book.bookId, detailUrl: book.bookId, contentKind: kind };
-    const reader = new RemoteReadingSessionClient(this.runtime);
     try {
-      const session = await reader.openCachedCatalogSession(seed, current, true, kind === 'manga');
+      const session = await ReadingSessionGateway.openCachedCatalogSession(this.runtime, seed, current, true, kind === 'manga');
       if (session.contentKind === undefined) session.contentKind = kind;
       if (session.contentKind !== kind) throw new SharedDownloadAdmissionError('书源内容类型已变化');
       return session;
     } catch (error) {
       if (cacheOnly || error instanceof SharedDownloadAdmissionError) throw error;
       this.assertCurrent();
-      return reader.openSession(seed, { isCurrent: current, allowMangaCatalog: kind === 'manga' });
+      return ReadingSessionGateway.acquireRemoteSession(this.runtime, seed, { isCurrent: current, allowMangaCatalog: kind === 'manga' });
     }
   }
 

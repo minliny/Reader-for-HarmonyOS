@@ -3,9 +3,11 @@ import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReadingOfflineGateway, type DeepPrefetchOutcome, type ReadingOfflineBookProgress } from './ReadingOfflineGateway';
-import { RemoteReadingFlowGateway, type RemoteReadingSession, type RemoteReadingTocEntry } from './ReadingSessionGateway';
+import type { RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
+import { ReadingPositionGateway } from './ReadingPositionGateway';
+import { ReadingSessionGateway } from './ReadingSessionGateway';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import { createRemoteReadingIdentity, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { sameRemoteSessionEvidence, canAppendRemoteReadingCatalog, mergeReadingDownloadStates } from './RemoteReadingEvidence';
 const CATALOG_REFRESH_NEAR_END = 3;
 const CATALOG_REFRESH_INTERVAL_MS = 10 * 60 * 1000;
@@ -81,7 +83,6 @@ export class ReadingPrefetchHost {
   private static readonly activeHosts = new Set<ReadingPrefetchHost>();
   private readonly runtime: ReaderRuntimeOwner;
   private readonly offline: ReadingOfflineGateway;
-  private readonly remote: RemoteReadingFlowGateway;
   private readonly loadWindow: ReadingOfflineGateway['prefetchWindow'];
   private lifecycle: number = 0;
   private latest: ReadingWindowIntent | undefined;
@@ -105,7 +106,6 @@ export class ReadingPrefetchHost {
     loadWindow?: ReadingOfflineGateway['prefetchWindow']) {
     this.runtime = runtime;
     this.offline = new ReadingOfflineGateway(runtime);
-    this.remote = new RemoteReadingFlowGateway(runtime);
     this.loadWindow = loadWindow ?? ((session, start, end, current): Promise<ReadingOfflineBookProgress> =>
       this.offline.prefetchWindow(session, start, end, current));
   }
@@ -327,7 +327,8 @@ export class ReadingPrefetchHost {
     const catalog = this.readableCatalog(session);
     let chapterIndex = preferredChapterIndex;
     if (chapterIndex === undefined) {
-      const progress = await this.remote.loadProgress(session.identity, current);
+      const identity = createRemoteReadingIdentity(session.identity.sourceId, session.identity.bookId);
+      const progress = await new ReadingPositionGateway(this.runtime).read(identity, current);
       if (!current()) return;
       chapterIndex = progress.kind === 'restored' ? progress.progress.chapterIndex : catalog.indexes[0];
     }
@@ -377,7 +378,7 @@ export class ReadingPrefetchHost {
     refresh.current = current;
     this.catalogRefresh.set(key, refresh);
     try {
-      const refreshed = await this.remote.openSession({ ...session.identity, detailUrl: session.detailUrl,
+      const refreshed = await ReadingSessionGateway.acquireRemoteSession(this.runtime, { ...session.identity, detailUrl: session.detailUrl,
         title: session.book.title, author: session.book.author, coverUrl: session.book.coverUrl,
         intro: session.book.intro, kind: session.book.kind, lastChapter: session.book.lastChapter,
         sourceVersion: session.sourceVersion,

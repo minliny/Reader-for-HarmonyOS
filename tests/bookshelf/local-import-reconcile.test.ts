@@ -34,10 +34,9 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderPublicFixtureScope': 'export function readerHostFilesDirectory(p) { return p; }',
     '/BundledBookSourceSupply': 'export async function sha256Hex() { return "0".repeat(64); }',
     '/ReadingSessionGateway': `
-      export class LocalReadingFlowGateway {
-        constructor(owner) { this.owner = owner; }
-        async loadToc(bookId) {
-          return this.owner.__testLoadToc(bookId);
+      export class ReadingSessionGateway {
+        static async loadLocalToc(owner, bookId) {
+          return owner.__testLoadToc(bookId);
         }
       }
     `,

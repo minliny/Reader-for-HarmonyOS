@@ -10,7 +10,7 @@ import { MangaSwitchOperations, type MangaSwitchRecoveryItem } from '../../manga
 import type { MangaSwitchProposal } from '../../manga/application/MangaSourceSwitchGateway';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import { ReadingPositionGateway } from '../../reading/application/ReadingPositionGateway';
-import type { LocalReadingProgressState } from '../../reading/application/ReadingSessionGateway';
+import type { LocalReadingProgressState } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';

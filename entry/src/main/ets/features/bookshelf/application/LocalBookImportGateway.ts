@@ -11,7 +11,7 @@ import {
 import type { LocalBookAssetCommit, LocalBookPreparation } from '../../../app/ReaderHostRegistry';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
-import { LocalReadingFlowGateway } from '../../reading/application/ReadingSessionGateway';
+import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import { isLocalBookPositionMigrationRequiredError } from '../../../common/reading/RemoteContentAdmission';
 import { uniformTypeDescriptor, type unifiedDataChannel, type uniformDataStruct } from '@kit.ArkData';
 export type { LocalImportBatch, LocalImportItem };
@@ -217,7 +217,7 @@ export class LocalBookImportGateway {
 
   private async hasReadableToc(bookId: string): Promise<'readable' | 'empty' | 'error'> {
     try {
-      return (await new LocalReadingFlowGateway(this.runtimeOwner).loadToc(bookId)).entries.length > 0 ? 'readable' : 'empty';
+      return (await ReadingSessionGateway.loadLocalToc(this.runtimeOwner, bookId)).entries.length > 0 ? 'readable' : 'empty';
     } catch (error) {
       hilog.warn(DOMAIN, 'Reader', 'Readable original TOC check failed: %{private}s', errorMessageOf(error));
       return 'error';

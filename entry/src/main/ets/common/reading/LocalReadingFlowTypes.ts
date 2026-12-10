@@ -57,20 +57,6 @@ export type LocalReadingToc = {
 };
 
 /**
- * The actual body returned from Core materialized chapter storage. A page can
- * lay this out, but it never receives the Core result envelope.
- */
-export type LocalReadingChapter = {
-  bodyVersion?: string;
-  processingVersion?: string;
-  bookId: string;
-  chapterIndex: number;
-  chapterTitle: string;
-  content: string;
-  blocks?: unknown[];
-};
-
-/**
  * One half-open Unicode-scalar interval in Core's exact processed chapter
  * output. These are content metrics, not ArkUI layout/page measurements.
  */
