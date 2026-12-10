@@ -40,7 +40,6 @@ import { ReaderChapterLoadingState } from './ReaderChapterLoadingState';
 import {
   ReaderControlDirectoryHost,
   type ReaderControlDirectorySession,
-  type ReaderNativeControlFrameInput,
 } from './ReaderControlDirectoryHost';
 import type { ReaderControlGeometryHost } from './ReaderControlLayout';
 import { readerControlHostVisible, type ReaderControlIntentHandler } from './ReaderControlState';
@@ -76,9 +75,9 @@ import {
   ReadingChromeState,
   ReadingOverlayState,
   ReadingPageTurnState,
-  type ReadingPublishedSessionFacts,
   ReadingSessionState,
 } from './ReadingRenderState';
+import type { ReadingSessionResources } from './ReadingSessionContext';
 
 export interface ReaderMountedReadingSceneActors {
   readonly turn: ReaderPageTurnController;
@@ -93,7 +92,7 @@ export interface ReaderMountedReadingSceneActors {
 
 export interface ReaderMountedReadingSceneView {
   readonly bookTurnSurfaceId: string;
-  readonly published: ReadingPublishedSessionFacts;
+  readonly resources: ReadingSessionResources;
   readonly expanded: () => boolean;
   readonly foreground: () => boolean;
   readonly windowChromeActive: () => boolean;
@@ -117,8 +116,7 @@ export interface ReaderMountedReadingSceneView {
   readonly textSelectionAllowed: () => boolean;
   readonly quoteCard: ReaderQuoteCardAction;
   readonly selectionActivity: (owner: string, active: boolean) => void;
-  readonly controlFrame: () => ReaderNativeControlFrameInput;
-  readonly controlIntent: () => ReaderControlIntentHandler;
+  readonly controlIntent: ReaderControlIntentHandler;
   readonly onSwitchSource: (focusId?: string) => void;
   readonly onDismissSourceSwitchFailure: (scope: number) => void;
   readonly onRetryFailedSourceSwitch: (scope: number) => void;
@@ -173,7 +171,7 @@ export struct ReaderMountedReadingScene {
 
   private hasContinuousContent(): boolean {
     void this.pageTurn.continuousRenderRevision;
-    return this.view!.published.continuousRenderContent;
+    return this.view!.resources.renderState.published.continuousRenderContent;
   }
 
   private showChapterLoading(): boolean {
@@ -240,6 +238,7 @@ export struct ReaderMountedReadingScene {
     void this.pageTurn.bookTurnRuntimeFailed;
     void this.pageTurn.pageTurnSettlementActive;
     void this.pageTurn.bookmarkPresentationRevision;
+    void this.pageTurn.pageTurnRenderRevision;
     void this.overlayState.sessionLaunch;
     void this.overlayState.ttsConfigurationRecovery;
     void this.overlayState.ttsConfigurationLoading;
@@ -265,7 +264,7 @@ export struct ReaderMountedReadingScene {
     void this.session.ttsKeepScreenOn;
     void this.session.ttsFailurePolicy;
     void this.session.ttsHttpEngines;
-    return this.actors!.controlDirectory.syncPanelFrame(this.view!.controlFrame() as ReaderNativeControlFrameInput);
+    return this.actors!.controlDirectory.syncPanelFrame(this.view!.resources);
   }
 
   @Builder
@@ -536,7 +535,7 @@ export struct ReaderMountedReadingScene {
       ReaderControlDirectoryHost({
         owner: this.actors!.controlDirectory,
         frameSync: this.syncControlFrame(),
-        onIntent: this.view!.controlIntent(),
+        onIntent: this.view!.controlIntent,
       }).zIndex(this.overlayState.sessionLaunch !== undefined ? 8 : 7)
         .hitTestBehavior(HitTestMode.Transparent);
 
@@ -648,7 +647,7 @@ export struct ReaderMountedReadingScene {
       if (this.showSourceSwitchPreparation()) {
         SourceSwitchProgress({
           sourceName: this.sourceName,
-          chapterTitle: this.view!.published.currentChapter?.chapterTitle || this.chrome.chapterTitle,
+          chapterTitle: this.view!.resources.renderState.published.currentChapter?.chapterTitle || this.chrome.chapterTitle,
           statusText: '正在载入章节…',
           reduceMotion: this.reduceMotion,
           active: this.windowChromeActive,

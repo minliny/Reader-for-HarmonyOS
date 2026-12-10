@@ -46,7 +46,6 @@ import {
   READER_SESSION_LAUNCH_FLIGHT_MS,
   buildReaderSessionLaunchGeometry,
   type ReaderSessionLaunchCurves,
-  type ReaderSessionLaunchSample,
 } from './ReaderSessionLaunchPresentation';
 import type { ReaderSessionMorphSourceMeasurement } from './ReaderSessionMorphState';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
@@ -117,15 +116,6 @@ export class ReaderAuxiliarySessionHost {
 
   admitControlSource(source: ReaderControlLaunchSource): void {
     this.ctx.renderState.overlay.sessionLaunchControlSource = source;
-  }
-
-  get sourceSample(): ReaderSessionLaunchSample | undefined {
-    return this.ctx.renderState.overlay.sessionLaunch?.sample;
-  }
-
-  sessionLaunchAllowsControlInput(): boolean {
-    const ownership = this.ctx.renderState.overlay.sessionLaunch?.ownership;
-    return ownership !== 'stage' && ownership !== 'handoffPending';
   }
 
   shouldShowSessionCapsule(): boolean {

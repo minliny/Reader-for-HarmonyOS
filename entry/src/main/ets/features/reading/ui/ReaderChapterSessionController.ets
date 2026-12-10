@@ -50,7 +50,6 @@ import {
 import {
   readPreparedReadingEntrySnapshot,
   readingEntryToc,
-  type ReadingEntryNavigation,
   type ReadingEntrySnapshot,
 } from '../application/ReadingEntrySnapshot';
 import { CoreReadingAnchor, createCoreReadingLayout, type CoreReadingLayout, type ParagraphRange } from '../application/ReadingMeasurementFacts';
@@ -114,7 +113,6 @@ export interface ReaderChapterEffects {
 export class ReaderChapterSessionController {
   private readonly ctx: ReadingSessionResources;
   private readonly hydration: ReadingEntryHydrationCoordinator;
-  private catalogNavigationValue: ReadingEntryNavigation | undefined = undefined;
 
   private gateway: ReadingSessionGateway | undefined = undefined;
   private gatewayIdentity: ReadingProgressIdentity | undefined = undefined;
@@ -128,7 +126,6 @@ export class ReaderChapterSessionController {
   private continuousEntryChapter: ReadingSessionChapter | undefined = undefined;
   private continuousEntryScalar: number = 0;
   private tocEntries: LocalReadingTocEntry[] = [];
-  private activeChapterIndexValue: number = -1;
   private activeChapterTitleValue: string = '';
   private lastRestoredProgress: LocalReadingProgressState | undefined = undefined;
   private lastRequestedBookmark: ReaderBookmarkAnchorRequest | undefined = undefined;
@@ -291,7 +288,7 @@ export class ReaderChapterSessionController {
   }
 
   activeChapterIndex(): number {
-    return this.activeChapterIndexValue;
+    return this.ctx.renderState.published.activeChapterIndex;
   }
 
   activeChapterTitle(): string {
@@ -300,14 +297,6 @@ export class ReaderChapterSessionController {
 
   chapterCount(): number {
     return Math.max(this.tocEntries.length, this.ctx.route.totalChapters());
-  }
-
-  get entryCatalogPending(): boolean {
-    return this.ctx.renderState.published.catalogPending;
-  }
-
-  get entryCatalogNavigation(): ReadingEntryNavigation | undefined {
-    return this.catalogNavigationValue;
   }
 
   hydrateCatalog(): Promise<void> {
@@ -530,11 +519,11 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.published.suppressInitialUnverifiedPersist = false;
     this.lastRequestedBookmark = undefined;
     this.entryPresentation = undefined;
-    this.catalogNavigationValue = undefined;
+    this.ctx.renderState.published.catalogNavigation = undefined;
     this.resumeOnlyChapterIndex = undefined;
     this.ctx.renderState.published.catalogPending = false;
     this.continuousEntryChapter = undefined;
-    this.activeChapterIndexValue = -1;
+    this.ctx.renderState.published.activeChapterIndex = -1;
     this.activeChapterTitleValue = '';
     this.ctx.renderState.published.chapterBookmarks = [];
     this.tocEntries = [];
@@ -631,7 +620,7 @@ export class ReaderChapterSessionController {
         admitSession: (): boolean => this.mountedState && this.ctx.route.isReaderIdentityCurrent(),
         beginCatalogUpdate: (): void => {
           this.ctx.renderState.published.catalogPending = false;
-          this.catalogNavigationValue = undefined;
+          this.ctx.renderState.published.catalogNavigation = undefined;
         },
         installCatalog: (newEntries: LocalReadingTocEntry[], cur: ReadingSessionChapter): void => {
           this.admitTocEntries(newEntries);
@@ -668,7 +657,7 @@ export class ReaderChapterSessionController {
   }
 
   reloadCurrentChapter(_reason: string): void {
-    const chapterIndex = Math.max(0, this.activeChapterIndexValue);
+    const chapterIndex = Math.max(0, this.activeChapterIndex());
     this.openChapterByIndex(chapterIndex, (this.ctx.renderState.published.currentPage?.startScalar ?? 0), 'reload');
   }
 
@@ -725,11 +714,11 @@ export class ReaderChapterSessionController {
           return true;
         },
         publish: (entry): void => {
-          this.catalogNavigationValue = entry.snapshot.navigation;
+          this.ctx.renderState.published.catalogNavigation = entry.snapshot.navigation;
           this.admitTocEntries(entry.entries);
           this.ctx.shared.chapterWindow.configure(sourceId, bookId, this.chapterOrder(), this.resumeOnlyChapterIndex);
           this.ctx.shared.chapterWindow.setCurrent(entry.snapshot.chapter);
-          this.activeChapterIndexValue = entry.snapshot.chapter.chapterIndex;
+          this.ctx.renderState.published.activeChapterIndex = entry.snapshot.chapter.chapterIndex;
           this.activeChapterTitleValue = entry.snapshot.chapter.chapterTitle;
           this.ctx.renderState.chrome.chapterTitle = entry.snapshot.chapter.chapterTitle;
           const anchor = resolveReadingChapterOpeningAnchor(entry.snapshot.chapter, entry.map, entry.progress, entry.requestedScalar);
@@ -740,7 +729,7 @@ export class ReaderChapterSessionController {
           this.ctx.renderState.session.entryCatalogLoading = true;
         },
         measure: (): 'ready' | 'deferred' | 'failed' => {
-          const chapter = this.ctx.shared.chapterWindow.get(this.activeChapterIndexValue);
+          const chapter = this.ctx.shared.chapterWindow.get(this.activeChapterIndex());
           if (chapter === undefined) return 'failed';
           this.captureContinuousEntryAnchor(chapter, anchorOffset);
           this.effects.measureEntry(
@@ -848,7 +837,7 @@ export class ReaderChapterSessionController {
         admitFullToc: (entries: LocalReadingTocEntry[]): void => this.admitTocEntries(entries),
         admitSnapshotToc: (snapshot: InitialReadingSnapshot): boolean => {
           if (!this.admitEntryResume(snapshot)) return false;
-          this.catalogNavigationValue = snapshot.navigation;
+          this.ctx.renderState.published.catalogNavigation = snapshot.navigation;
           const entries = readingEntryToc(snapshot as ReadingEntrySnapshot);
           if (entries.length === 0) return false;
           this.admitTocEntries(entries);
@@ -902,12 +891,12 @@ export class ReaderChapterSessionController {
   }
 
   nextChapter(): void {
-    const next = this.ctx.shared.chapterWindow.adjacentChapterIndex(this.activeChapterIndexValue, 1);
+    const next = this.ctx.shared.chapterWindow.adjacentChapterIndex(this.activeChapterIndex(), 1);
     if (next !== undefined) this.openChapterByIndex(next, 0, 'next-chapter');
   }
 
   previousChapter(): void {
-    const prev = this.ctx.shared.chapterWindow.adjacentChapterIndex(this.activeChapterIndexValue, -1);
+    const prev = this.ctx.shared.chapterWindow.adjacentChapterIndex(this.activeChapterIndex(), -1);
     if (prev !== undefined) this.openChapterByIndex(prev, 0, 'prev-chapter');
   }
 
@@ -1048,7 +1037,7 @@ export class ReaderChapterSessionController {
             positionContext?.directoryTargetProof,
           );
           this.ctx.shared.chapterWindow.setCurrent(admittedChapter);
-          this.activeChapterIndexValue = admittedChapter.chapterIndex;
+          this.ctx.renderState.published.activeChapterIndex = admittedChapter.chapterIndex;
           this.activeChapterTitleValue = admittedChapter.chapterTitle;
           this.ctx.renderState.session.loadingChapterIndex = undefined;
           const anchor = resolveReadingChapterOpeningAnchor(admittedChapter, projection.map, openingProgress, offset, requestedProgress);
@@ -1148,7 +1137,7 @@ export class ReaderChapterSessionController {
   }
 
   markReadingReady(chapter: ReadingSessionChapter, scalar: number): void {
-    this.activeChapterIndexValue = chapter.chapterIndex;
+    this.ctx.renderState.published.activeChapterIndex = chapter.chapterIndex;
     this.activeChapterTitleValue = chapter.chapterTitle;
     this.readyState = true;
     this.ctx.renderState.session.phase = 'ready';
@@ -1173,7 +1162,7 @@ export class ReaderChapterSessionController {
   }
 
   afterPageCommitted(chapterIndex: number, chapterTitle: string): void {
-    this.activeChapterIndexValue = chapterIndex;
+    this.ctx.renderState.published.activeChapterIndex = chapterIndex;
     this.activeChapterTitleValue = chapterTitle;
     this.ctx.route.onChapterCommitted(chapterIndex, chapterTitle);
   }

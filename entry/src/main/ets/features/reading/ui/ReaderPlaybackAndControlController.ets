@@ -280,10 +280,6 @@ export class ReaderPlaybackAndControlController {
     return this.ctx.renderState.controlInputEnabled(this.ctx.route);
   }
 
-  onControlInputActivity(): void {
-    this.ctx.shared.controlGeometry.invalidateBackdrop();
-  }
-
   readerInputIsCurrent(): boolean {
     return this.isControlInputEnabled() && !this.recoveryRequestCurrent();
   }
@@ -391,12 +387,8 @@ export class ReaderPlaybackAndControlController {
     );
   }
 
-  canRefreshCurrentChapter(): boolean {
-    return this.ctx.renderState.published.mounted && !this.ctx.renderState.pageTurn.pageTurnSettlementActive;
-  }
-
   refreshCurrentChapter(): void {
-    if (!this.canRefreshCurrentChapter()) return;
+    if (!this.ctx.renderState.canRefreshCurrentChapter()) return;
     this.effects.refreshChapter();
   }
 
@@ -1185,21 +1177,6 @@ export class ReaderPlaybackAndControlController {
     this.ctx.renderState.overlay.readerRecoveryRequested = true;
   }
 
-  hasRecoveryContent(): boolean {
-    return this.ctx.renderState.overlay.readerRecoveryView.visible ||
-      this.ctx.renderState.overlay.readerSettingsRecovery.visible ||
-      this.ctx.renderState.overlay.appearanceSaveRecovery.visible ||
-      this.ctx.renderState.overlay.ttsPreferencesRecovery.visible ||
-      this.ctx.renderState.overlay.ttsConfigurationRecovery.visible ||
-      this.ctx.renderState.overlay.replaceRecovery.visible ||
-      this.ctx.route.bookmarkRecovery().bookmarks.visible ||
-      this.ctx.route.bookmarkRecovery().offline.visible;
-  }
-
-  recoveryOverlayId(): string {
-    return `reader-recovery:${this.ctx.route.sourceId()}:${this.ctx.route.bookId()}`;
-  }
-
   retireRecovery(): void {
     this.ctx.renderState.overlay.readerRecoveryRequested = false;
     this.ctx.renderState.overlay.readerRecoveryView = {
@@ -1211,8 +1188,7 @@ export class ReaderPlaybackAndControlController {
   }
 
   recoveryRequestCurrent(): boolean {
-    return this.ctx.renderState.overlay.readerRecoveryRequested ||
-      this.ctx.renderState.overlay.readerRecoveryView.visible;
+    return this.ctx.renderState.recoveryRequestCurrent();
   }
 
   recoveryOverlayTop(): number {
