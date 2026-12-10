@@ -153,9 +153,15 @@ async function createRealCoreRuntime(options: RealReadingRecordRuntimeOptions) {
   };
 }
 
-function emptyOutbox(filesDir: string): { version: number; active?: unknown; tail: unknown[] } {
-  const raw = persistedPreferenceMap(filesDir, PREF_STORE_NAME).get('delta-outbox-v2');
-  return typeof raw === 'string' && raw.length > 0 ? JSON.parse(raw) as { version: number; active?: unknown; tail: unknown[] } : { version: 2, tail: [] };
+type PersistedOutbox = { version: number; active?: { acceptanceId: string }; tail: Array<{ acceptanceId: string }> };
+
+function readOutbox(data: Map<string, unknown>): PersistedOutbox {
+  const raw = data.get('delta-outbox-v2');
+  return typeof raw === 'string' && raw.length > 0 ? JSON.parse(raw) as PersistedOutbox : { version: 2, tail: [] };
+}
+
+function emptyOutbox(filesDir: string) {
+  return readOutbox(persistedPreferenceMap(filesDir, PREF_STORE_NAME));
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
@@ -361,9 +367,17 @@ test('Window 3: interleaving new handoffs while settling and clearing older delt
   // Interleave same-book intent B + another-book intent C while A is in-flight / settling / clearing.
   const intentB = gateway.createIntent('同一本书', 8000, 200);
   const intentC = gateway.createIntent('另一本书', 5000, 300);
+  const interleavedHandoffsFlushed = Promise.withResolvers<void>();
+  flushInterceptor = (snapshot) => {
+    const { active, tail } = readOutbox(snapshot);
+    if (active?.acceptanceId === intentA.acceptanceId &&
+        tail.some(item => item.acceptanceId === intentB.acceptanceId) &&
+        tail.some(item => item.acceptanceId === intentC.acceptanceId)) interleavedHandoffsFlushed.resolve();
+  };
   gateway.handoff(intentB);
   gateway.handoff(intentC);
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await withTimeout(interleavedHandoffsFlushed.promise, 5000, 'interleaved B/C handoffs staged while A is settling');
+  flushInterceptor = undefined;
 
   releaseFirstAck?.();
   await gateway.recover();

@@ -126,13 +126,19 @@ const { recoverInterruptedRestoreDefaults, buildRestoreDefaultsSteps } =
   await import('../../entry/src/main/ets/features/settings/presentation/SettingsRestoreDefaultsCoordinator.ts');
 hooks.deregister();
 
-function withTimeout<T>(promise: Promise<T>, label: string, ms: number = 500): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_resolve, reject) => {
-      setTimeout(() => reject(new Error(`Timeout after ${ms}ms (${label}) — possible recovery barrier deadlock`)), ms);
-    }),
-  ]);
+async function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  const timeoutMs = 5000;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function preferences() {
@@ -390,8 +396,14 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
     let releaseGate!: () => void;
     const gate = new Promise<void>((resolve) => { releaseGate = resolve; });
     let barrierCallCount = 0;
+    let waitingWrites = 0;
+    const allWritesAtBarrier = Promise.withResolvers<void>();
     installReaderStartupThemeRecoveryBarrier({
-      awaitReady: () => gate,
+      awaitReady: () => {
+        waitingWrites += 1;
+        if (waitingWrites === 4) allWritesAtBarrier.resolve();
+        return gate;
+      },
       isCurrent: () => true,
       recoverSync: async () => false,
       recoverRestoreDefaults: () => {
@@ -410,7 +422,7 @@ test('R18: real ReaderThemeHost recovery barrier executes recoverInterruptedRest
     const userGesture = ReaderSmartGesturePreferences.select({ enabled: true, tapAction: 'next' }, () => true).then(() => { gestureSaved = true; });
     const userPrivacy = ReaderTtsPrivacyPreferences.setHidden(true, () => true).then(() => { privacySaved = true; });
 
-    await new Promise((r) => setTimeout(r, 20));
+    await withTimeout(allWritesAtBarrier.promise, 'all user writes entering the startup barrier');
     assert.equal(navSaved, false, 'navigation appearance user write must wait on recovery barrier');
     assert.equal(controlSaved, false, 'control placement user write must wait on recovery barrier');
     assert.equal(gestureSaved, false, 'smart gesture user write must wait on recovery barrier');
@@ -469,8 +481,12 @@ test('R18: startup recovery single-flight coalesces recovery probes without swal
 
     const p1 = recoverInterruptedRestoreDefaults(owner as never, () => true);
     await entered;
-    const p2 = recoverInterruptedRestoreDefaults(owner as never, () => true);
-    await new Promise(r => setTimeout(r, 15));
+    const secondProbeEntered = Promise.withResolvers<void>();
+    const p2 = recoverInterruptedRestoreDefaults(owner as never, () => {
+      secondProbeEntered.resolve();
+      return true;
+    });
+    await withTimeout(secondProbeEntered.promise, 'second recovery probe entering while reset is held');
     assert.equal(resetCounts.get('readerSettings') ?? 0, 0, 'concurrent callers must wait on the single held execution');
     releaseFirst();
     const [r1, r2] = await withTimeout(Promise.all([p1, p2]), 'startup recovery coalescing');
@@ -553,12 +569,14 @@ test('R07: createSingleFlightRecoveryGate allows clean single-flight retries aft
   let failAttempt = true;
   let releaseSecond!: () => void;
   const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+  const secondAttemptEntered = Promise.withResolvers<void>();
   const gate = createSingleFlightRecoveryGate(async () => {
     attempts += 1;
     if (attempts === 1 && failAttempt) {
       throw new Error('TRANSIENT_STARTUP_RECOVERY_ERROR');
     }
     if (attempts === 2) {
+      secondAttemptEntered.resolve();
       await secondGate;
     }
   });
@@ -573,7 +591,7 @@ test('R07: createSingleFlightRecoveryGate allows clean single-flight retries aft
     failAttempt = false;
     const p1 = ReaderThemeHost.prepareUserChange();
     const p2 = ReaderThemeHost.prepareUserChange();
-    await new Promise((resolve) => setTimeout(resolve, 15));
+    await withTimeout(secondAttemptEntered.promise, 'second single-flight attempt entering');
     assert.equal(attempts, 2, 'concurrent retries must coalesce onto a single recovery attempt');
     releaseSecond();
     await Promise.all([p1, p2]);

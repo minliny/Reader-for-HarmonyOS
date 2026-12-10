@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
+import type { JsonObject } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_OHOS_URL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
@@ -16,7 +22,7 @@ const shim = new Map([
   ['@ohos.util', createStrictOhosUtilStub({ uuidMode: 'random' })],
   ['@ohos.url', STRICT_OHOS_URL_STUB],
   ['../../bookshelf/application/LocalRecoveryGateway', 'export class LocalRecoveryGateway {} export class LocalRecoveryClient extends LocalRecoveryGateway {}'],
-  ['../../../platform/network/HttpExecuteCodec', 'export function buildResponse(r) { return r; }'],
+  ['../../../platform/network/HttpExecuteCodec', 'export function buildResponse(r, finalUrl) { return { status: r.status, body: new TextDecoder().decode(r.bytes), finalUrl }; }'],
   ['../../../platform/network/HttpExecuteHost', `export class HttpExecuteHost {
     static instance = {
       async executeWebDav(baseUrl, req, _limit, _cancel, allowInsecureTls) {
@@ -27,7 +33,7 @@ const shim = new Map([
     };
   }`],
   ['./SyncHostConfiguration', `export class SyncHostConfigurationGateway {
-    async capture() { return {}; }
+    async capture() { return undefined; }
     encode(v) { return v; }
   }`],
   ['./SyncLibraryBackupCoordinator', `export class SyncLibraryBackupCoordinator {
@@ -197,384 +203,275 @@ test('SyncOrchestrator clears stale saveConfig recovery across panels, preserves
   orch.detachPresentation('sync-1');
 });
 
-test('SyncGateway resets allowInsecureTls when URL changes and gates retention DELETE by exact ownership', async () => {
-  tlsCalls.length = 0;
-  let storedBackupJournal: unknown = undefined;
-  let txStep = 0;
-  let deleteTarget = 'https://dav.invalid/ReaderBackup/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json';
-  const httpDeleteCalls: string[] = [];
-  (globalThis as Record<string, unknown>).__syncTest.backupJournal = () => storedBackupJournal;
-  (globalThis as Record<string, unknown>).__syncTest.setBackupJournal = (j: unknown) => { storedBackupJournal = j; };
-  (globalThis as Record<string, unknown>).__syncTest.onHttp = (req: { method?: string; url?: string }) => {
-    if (req.method === 'DELETE') httpDeleteCalls.push(String(req.url));
-    return { status: 204, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
+function webDavTestBoundary() {
+  return (globalThis as Record<string, unknown>).__syncTest as {
+    backupJournal?: () => unknown;
+    setBackupJournal?: (journal: unknown) => void;
+    onHttp?: (request: JsonObject) => unknown;
   };
+}
 
+function mockCredentials(baseUrl: string, directory: string, allowInsecureTls = false) {
+  mockConfigIntent = undefined;
   mockStateResult = () => ({
-    config: {
-      url: 'https://dav.invalid', user: 'u', password: 'p', backupPassword: 'bp',
-      directory: '/ReaderBackup', allowInsecureTls: true,
-    },
-    saveOperationId: 'op-sync-del',
-    savePayloadHash: 'e'.repeat(64),
+    config: { url: baseUrl, user: 'u', password: 'p', backupPassword: 'bp', directory, allowInsecureTls },
+    saveOperationId: 'dav-test-credentials',
+    savePayloadHash: 'a'.repeat(64),
   });
+}
 
-  const owner = {
-    __current: true,
-    request: async (method: string, params: { operationId?: string; transactionId?: string }) => {
-      if (method === 'sync.webdav.directory.list.plan') {
-        return { data: { request: { method: 'PROPFIND', url: 'https://new-dav.invalid/ReaderBackup/' } } };
-      }
-      if (method === 'sync.webdav.transaction.start') {
-        txStep = 0;
-        return {
-          data: {
-            transactionId: params.operationId,
-            status: 'hostRequired',
-            phase: 'backupRetentionDelete',
-            backupId: 'reader-storage-1700000009999-ffffffffffff',
-            remotePath: '/ReaderBackup/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
-            requests: [{ method: 'DELETE', url: deleteTarget }],
-          },
-        };
-      }
-      if (method === 'sync.webdav.transaction.advance') {
-        txStep += 1;
-        return {
-          data: {
-            transactionId: params.transactionId,
-            status: 'completed',
-            phase: 'backupCompleted',
-            contentBytes: 10,
-            remotePath: '/ReaderBackup/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
-          },
-        };
-      }
-      if (method === 'sync.webdav.transaction.abort') return { data: {} };
-      if (method === 'sync.webdav.backup.receipt.query') {
-        return {
-          data: {
-            transactionId: params.transactionId,
-            receiptState: 'uploadAcknowledged',
-            uploadQualified: true,
-            retentionCompleted: false,
-            retentionSkipped: false,
-            undispatched: false,
-            durable: true,
-          },
-        };
-      }
-      return { data: {} };
+async function createDavFixture(t: TestContext) {
+  tlsCalls.length = 0;
+  let journal: unknown;
+  let mkcolStatus = 204;
+  let putStatus = 201;
+  const remote = new Map<string, string>();
+  const deleted: string[] = [];
+  const httpExchanges: Array<{ method: string; url: string; status: number }> = [];
+  const requests: { method: string; params: JsonObject }[] = [];
+  const boundary = webDavTestBoundary();
+  boundary.backupJournal = () => journal;
+  boundary.setBackupJournal = (value) => { journal = value; };
+  boundary.onHttp = (request) => {
+    const address = String(request['url']);
+    const method = String(request['method']);
+    let status = 204;
+    let body = '';
+    switch (method) {
+      case 'MKCOL':
+        status = mkcolStatus;
+        break;
+      case 'PUT':
+        assert.equal(typeof request['body'], 'string', 'Core must supply the backup upload body');
+        status = putStatus;
+        if (status < 300) remote.set(address, request['body'] as string);
+        break;
+      case 'GET':
+        status = remote.has(address) ? 200 : 404;
+        body = remote.get(address) ?? '';
+        break;
+      case 'PROPFIND':
+        status = 207;
+        body = '<d:multistatus xmlns:d="DAV:">' + [...remote.keys()].map((resource) =>
+          '<d:response><d:href>' + new URL(resource).pathname + '</d:href>' +
+          '<d:propstat><d:prop><d:getcontentlength>100</d:getcontentlength></d:prop>' +
+          '<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>'
+        ).join('') + '</d:multistatus>';
+        break;
+      case 'DELETE':
+        deleted.push(address);
+        remote.delete(address);
+        break;
+      default:
+        assert.fail('unexpected WebDAV request: ' + method);
+    }
+    httpExchanges.push({ method, url: address, status });
+    return { status, bytes: new TextEncoder().encode(body), headers: {}, finalUrl: address };
+  };
+  const dir = await mkdtemp(join(tmpdir(), 'reader-webdav-orchestrator-'));
+  let cli: Awaited<ReturnType<typeof createRealCoreCliRuntime>> | undefined;
+  t.after(async () => {
+    delete boundary.onHttp;
+    delete boundary.backupJournal;
+    delete boundary.setBackupJournal;
+    await cli?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  cli = await createRealCoreCliRuntime({ dataDirectory: dir });
+  const core = cli;
+  return {
+    owner: {
+      __current: true,
+      async request(method: string, params: JsonObject = {}, opts?: { onDispatch?: () => void }) {
+        requests.push({ method, params });
+        return core.request(method, params, opts);
+      },
+    },
+    remote, requests, deleted, httpExchanges,
+    journal: () => journal,
+    setStatuses(nextMkcol: number, nextPut: number) {
+      mkcolStatus = nextMkcol;
+      putStatus = nextPut;
     },
   };
-  const gateway = new SyncGateway(owner as never);
+}
 
-  // 1. Changing URL without explicit allowInsecureTls must NOT inherit allowInsecureTls from another URL.
+function seedRemoteRetention(fixture: Awaited<ReturnType<typeof createDavFixture>>, collection: string): string {
+  const oldBackups = ['a', 'b', 'c', 'd', 'e'].map((digit, index) =>
+    collection + '/reader-storage-' + String(1700000000000 + 1000 * index) + '-' + digit.repeat(12) + '.reader-backup.json'
+  );
+  for (const address of oldBackups) fixture.remote.set(address, '');
+  return oldBackups[0];
+}
+
+test('SyncGateway resets allowInsecureTls when URL changes and performs exact owned retention DELETE', async (t) => {
+  const fixture = await createDavFixture(t);
+  mockCredentials('https://dav.invalid', '/ReaderBackup', true);
+  const oldestBackup = seedRemoteRetention(fixture, 'https://dav.invalid/ReaderBackup');
+  const gateway = new SyncGateway(fixture.owner as never);
+
   await gateway.testConnection('https://new-dav.invalid', 'u', 'p', '/ReaderBackup', () => true, undefined);
   assert.equal(tlsCalls.at(-1)?.allowInsecureTls, false);
 
-  // 2. Owned backupRetentionDelete DELETE succeeds for older backup in configured collection.
-  const okOutcome = await gateway.triggerBackup();
-  assert.equal(okOutcome.ok, true);
-  assert.deepEqual(httpDeleteCalls, [deleteTarget]);
+  const outcome = await gateway.triggerBackup();
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(fixture.deleted, [oldestBackup]);
+  assert.equal(fixture.journal(), undefined);
+});
 
-  // 3. Unowned DELETE targets (different directory / path traversal / just-uploaded backupId) are rejected with WEBDAV_RETENTION_UNOWNED.
-  httpDeleteCalls.length = 0;
-  for (const badTarget of [
-    'https://other.invalid/ReaderBackup/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json',
-    'https://dav.invalid/OtherDir/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json',
-    'https://dav.invalid/ReaderBackup/sub/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json',
-    'https://dav.invalid/ReaderBackup/evil.txt',
-    'https://dav.invalid/ReaderBackup/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
+test('SyncGateway rejects unowned retention DELETE descriptors before HTTP dispatch', async (t) => {
+  // The pinned Core filters these shapes before producing any DELETE. Inject
+  // each malformed descriptor while preserving a real completed upload.
+  const fixture = await createDavFixture(t);
+  mockCredentials('https://dav.invalid', '/ReaderBackup', true);
+  const oldestBackup = seedRemoteRetention(fixture, 'https://dav.invalid/ReaderBackup');
+  const gateway = new SyncGateway({
+    ...fixture.owner,
+    async request(method: string, params: JsonObject = {}, opts?: { onDispatch?: () => void }) {
+      const event = await fixture.owner.request(method, params, opts);
+      if (method === 'sync.webdav.transaction.advance' && event.data['phase'] === 'backupRetentionDelete') {
+        const descriptors = event.data['requests'] as JsonObject[];
+        assert.equal(descriptors[0]?.['url'], oldestBackup);
+        const replacement = corruptDelete(event.data['remotePath'] as string);
+        return { ...event, data: { ...event.data, requests: [{ ...descriptors[0], url: replacement }] } };
+      }
+      return event;
+    },
+  } as never);
+  let corruptDelete: (uploadedPath: string) => string;
+  for (const mutate of [
+    () => oldestBackup.replace('dav.invalid', 'other.invalid'),
+    () => oldestBackup.replace('/ReaderBackup/', '/OtherDir/'),
+    () => oldestBackup.replace('/ReaderBackup/', '/ReaderBackup/sub/'),
+    () => 'https://dav.invalid/ReaderBackup/evil.txt',
+    (uploadedPath: string) => new URL(uploadedPath, 'https://dav.invalid').href,
   ]) {
-    deleteTarget = badTarget;
+    corruptDelete = mutate;
     const rejected = await gateway.triggerBackup();
     assert.equal(rejected.ok, false);
     assert.match(String(rejected.error), /旧备份归属未核实/);
+    // A qualified upload remains pending until the user explicitly ends cleanup.
+    const observation = await gateway.reconcileBackupReceipt(false);
+    assert.ok(observation?.uploadQualified);
+    assert.equal((await gateway.skipBackupRetention(observation.operationId, () => true)).retentionSkipped, true);
   }
-  assert.deepEqual(httpDeleteCalls, []);
+  assert.deepEqual(fixture.deleted, []);
 });
 
-test('SyncGateway normalizes MKCOL/PROPFIND trailing slash, aborts failed MKCOL/404 PUT cleanly, and accepts MKCOL 204', async () => {
-  tlsCalls.length = 0;
-  let storedBackupJournal: unknown = undefined;
-  const abortedCalls: Array<{ id: string; undispatched?: boolean }> = [];
-  let mkcolStatus = 409;
-  let putStatus = 201;
-  let readbackGetStatus = 200;
-  let txPhase: 'backupUpload' | 'completed' = 'backupUpload';
-  let currentTxId = '';
-
-  (globalThis as Record<string, unknown>).__syncTest.backupJournal = () => storedBackupJournal;
-  (globalThis as Record<string, unknown>).__syncTest.setBackupJournal = (j: unknown) => { storedBackupJournal = j; };
-  (globalThis as Record<string, unknown>).__syncTest.onHttp = (req: { method?: string; url?: string }) => {
-    if (req.method === 'MKCOL') return { status: mkcolStatus, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-    if (req.method === 'PUT') return { status: putStatus, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-    if (req.method === 'GET') return { status: readbackGetStatus, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-    return { status: 207, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-  };
-
-  mockStateResult = () => ({
-    config: {
-      url: 'https://dav.invalid', user: 'u', password: 'p', backupPassword: 'bp',
-      directory: '/ReaderBackup/Sub', allowInsecureTls: false,
-    },
-    saveOperationId: 'op-sync-mkcol',
-    savePayloadHash: 'f'.repeat(64),
-  });
-
+test('SyncGateway normalizes MKCOL/PROPFIND trailing slash, aborts failed MKCOL/404 PUT cleanly, and accepts MKCOL 204', async (t) => {
+  const fixture = await createDavFixture(t);
+  mockCredentials('https://dav.invalid', '/ReaderBackup/Sub');
+  // Older Core descriptors can omit the slash supplied by the pinned Core.
+  function legacyCollectionRequest(request: JsonObject): JsonObject {
+    const url = request['url'];
+    assert.ok(typeof url === 'string' && url.endsWith('/'));
+    return { ...request, url: url.slice(0, -1) };
+  }
   const owner = {
-    __current: true,
-    request: async (method: string, params: Record<string, unknown>) => {
-      if (method === 'sync.webdav.transaction.start') {
-        currentTxId = String(params.operationId);
-        txPhase = 'backupUpload';
-        return {
-          data: {
-            transactionId: currentTxId,
-            status: 'hostRequired',
-            phase: 'backupUpload',
-            backupId: 'reader-storage-1700000001234-abcdef123456',
-            remotePath: '/ReaderBackup/Sub/reader-storage-1700000001234-abcdef123456.reader-backup.json',
-            requests: [
-              { method: 'MKCOL', url: 'https://dav.invalid/ReaderBackup' },
-              { method: 'PUT', url: 'https://dav.invalid/ReaderBackup/Sub/reader-storage-1700000001234-abcdef123456.reader-backup.json', body: 'cipher' },
-            ],
-          },
-        };
+    ...fixture.owner,
+    async request(method: string, params: JsonObject = {}, opts?: { onDispatch?: () => void }) {
+      const event = await fixture.owner.request(method, params, opts);
+      if (method === 'sync.webdav.directory.list.plan') {
+        const request = event.data['request'] as JsonObject;
+        assert.equal(request['method'], 'PROPFIND');
+        return { ...event, data: { ...event.data, request: legacyCollectionRequest(request) } };
       }
-      if (method === 'sync.webdav.transaction.advance') {
-        return {
-          data: {
-            transactionId: currentTxId,
-            status: 'completed',
-            phase: 'backupCompleted',
-            contentBytes: 6,
-            remotePath: '/ReaderBackup/Sub/reader-storage-1700000001234-abcdef123456.reader-backup.json',
-          },
-        };
-      }
-      if (method === 'sync.webdav.transaction.abort') {
-        abortedCalls.push({ id: String(params.transactionId), undispatched: params.publisherUndispatched as boolean | undefined });
-        return { data: {} };
-      }
-      if (method === 'sync.webdav.backup.receipt.query') {
-        const hasResp = params.response !== undefined;
-        return {
-          data: {
-            transactionId: String(params.transactionId),
-            receiptState: 'prepared',
-            uploadQualified: false,
-            retentionCompleted: false,
-            retentionSkipped: false,
-            undispatched: false,
-            durable: true,
-            ...(hasResp ? {} : { request: { method: 'GET', url: 'https://dav.invalid/ReaderBackup/Sub/reader-storage-1700000001234-abcdef123456.reader-backup.json' } }),
-          },
-        };
-      }
-      return { data: { request: { method: 'PROPFIND', url: 'https://dav.invalid/ReaderBackup/Sub' } } };
+      if (method !== 'sync.webdav.transaction.start') return event;
+      const requests = (event.data['requests'] as JsonObject[]).map((request) =>
+        request['method'] === 'MKCOL' ? legacyCollectionRequest(request) : request,
+      );
+      return { ...event, data: { ...event.data, requests } };
     },
   };
   const gateway = new SyncGateway(owner as never);
+  const abortedUndispatched = () => fixture.requests.filter(({ method }) => method === 'sync.webdav.transaction.abort')
+    .at(-1)?.params['publisherUndispatched'];
 
-  // 1. PROPFIND trailing slash normalized in executeWebDavJson.
-  await gateway.testConnection('https://dav.invalid', 'u', 'p', '/ReaderBackup/Sub', () => true, false);
+  const connection = await gateway.testConnection('https://dav.invalid', 'u', 'p', '/ReaderBackup/Sub', () => true, false);
+  assert.equal(connection.ok, true);
   assert.equal((tlsCalls.at(-1) as { url?: string })?.url, 'https://dav.invalid/ReaderBackup/Sub/');
 
-  // 2. MKCOL 409 fails BEFORE PUT / mayDispatch and cleans up journal as undispatched.
+  fixture.setStatuses(409, 201);
   const mkcolFail = await gateway.triggerBackup();
   assert.equal(mkcolFail.ok, false);
   assert.equal(tlsCalls.some((c) => (c as { httpMethod?: string }).httpMethod === 'PUT'), false);
   assert.equal((tlsCalls.at(-1) as { httpMethod?: string; url?: string })?.httpMethod, 'MKCOL');
-  assert.equal((tlsCalls.at(-1) as { url?: string })?.url, 'https://dav.invalid/ReaderBackup/');
-  assert.equal(abortedCalls.at(-1)?.undispatched, true);
-  assert.equal(storedBackupJournal, undefined);
+  assert.equal((tlsCalls.at(-1) as { httpMethod?: string; url?: string })?.url, 'https://dav.invalid/ReaderBackup/');
+  assert.equal(abortedUndispatched(), true);
+  assert.equal(fixture.journal(), undefined);
 
-  // 3. MKCOL 204 succeeds into PUT; PUT 507 + readback GET 404 aborts as undispatched & clears journal (no deadlock).
-  mkcolStatus = 204;
-  putStatus = 507;
-  readbackGetStatus = 404;
+  fixture.setStatuses(204, 507);
   const putFail = await gateway.triggerBackup();
   assert.equal(putFail.ok, false);
   assert.equal(tlsCalls.some((c) => (c as { httpMethod?: string }).httpMethod === 'PUT'), true);
-  assert.equal(abortedCalls.at(-1)?.undispatched, true);
-  assert.equal(storedBackupJournal, undefined);
+  assert.equal(abortedUndispatched(), true);
+  assert.equal(fixture.journal(), undefined);
 });
 
-test('H12: SyncGateway retention ownership matches lowercase percent-encoded non-ASCII collection URLs', async () => {
-  tlsCalls.length = 0;
-  const h12DeleteCalls: string[] = [];
-  const lowercaseTarget = 'https://dav.invalid/dav/%e4%b8%ad%e6%96%87/ReaderBackup/%e6%88%91%e7%9a%84/reader-storage-1700000000000-aaaaaaaaaaaa.reader-backup.json';
-  let h12BackupJournal: unknown = undefined;
-  (globalThis as Record<string, unknown>).__syncTest.backupJournal = () => h12BackupJournal;
-  (globalThis as Record<string, unknown>).__syncTest.setBackupJournal = (j: unknown) => { h12BackupJournal = j; };
-  (globalThis as Record<string, unknown>).__syncTest.onHttp = (req: { method?: string; url?: string }) => {
-    if (req.method === 'DELETE') {
-      h12DeleteCalls.push(String(req.url ?? ''));
-      return { status: 204, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-    }
-    return { status: 200, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-  };
-
-  mockStateResult = () => ({
-    config: {
-      url: 'https://dav.invalid/dav/中文', user: 'u', password: 'p', backupPassword: 'bp',
-      directory: '/ReaderBackup/我的', allowInsecureTls: false,
-    },
-    saveOperationId: 'op-sync-non-ascii',
-    savePayloadHash: 'f'.repeat(64),
-  });
-
-  let phase = 'backupUpload';
-  let currentTxId = 'tx-non-ascii';
+test('H12: SyncGateway retention ownership matches lowercase percent-encoded non-ASCII collection URLs', async (t) => {
+  const fixture = await createDavFixture(t);
+  const unicodeBase = 'https://dav.invalid/dav/中文';
+  mockCredentials(unicodeBase, '/ReaderBackup/我的');
+  const encodedBase = 'https://dav.invalid/dav/%e4%b8%ad%e6%96%87';
+  const lowercaseTarget = seedRemoteRetention(fixture, encodedBase + '/ReaderBackup/%e6%88%91%e7%9a%84');
   const owner = {
-    __current: true,
-    request: async (method: string, params: Record<string, unknown> = {}) => {
+    ...fixture.owner,
+    async request(method: string, params: JsonObject = {}, opts?: { onDispatch?: () => void }) {
+      // Exercise raw Unicode Host config against a Core descriptor whose full
+      // server path uses lowercase percent escapes, including its base path.
+      let input = params;
       if (method === 'sync.webdav.transaction.start') {
-        phase = 'backupUpload';
-        currentTxId = String(params.operationId ?? 'tx-non-ascii');
-        return {
-          data: {
-            transactionId: currentTxId,
-            status: 'hostRequired',
-            phase,
-            backupId: 'reader-storage-1700000009999-ffffffffffff',
-            remotePath: '/dav/%E4%B8%AD%E6%96%87/ReaderBackup/%E6%88%91%E7%9A%84/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
-            requests: [{
-              method: 'PUT',
-              url: 'https://dav.invalid/dav/%E4%B8%AD%E6%96%87/ReaderBackup/%E6%88%91%E7%9A%84/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
-              body: 'cipher',
-            }],
-          },
-        };
+        assert.equal(params['baseUrl'], unicodeBase);
+        input = { ...params, baseUrl: encodedBase };
       }
-      if (method === 'sync.webdav.transaction.advance') {
-        if (phase === 'backupUpload') {
-          phase = 'backupRetentionDelete';
-          return {
-            data: {
-              transactionId: currentTxId,
-              status: 'hostRequired',
-              phase,
-              backupId: 'reader-storage-1700000009999-ffffffffffff',
-              remotePath: '/dav/%E4%B8%AD%E6%96%87/ReaderBackup/%E6%88%91%E7%9A%84/reader-storage-1700000009999-ffffffffffff.reader-backup.json',
-              requests: [{ method: 'DELETE', url: lowercaseTarget }],
-            },
-          };
-        }
-        return {
-          data: {
-            transactionId: currentTxId,
-            status: 'completed',
-            phase: 'backupCompleted',
-            contentBytes: 12,
-            deletedCount: 1,
-          },
-        };
+      const event = await fixture.owner.request(method, input, opts);
+      if (method === 'sync.webdav.transaction.advance' && event.data['phase'] === 'backupRetentionDelete') {
+        assert.deepEqual((event.data['requests'] as JsonObject[]).map((request) => request['url']), [lowercaseTarget]);
       }
-      if (method === 'sync.webdav.backup.receipt.query') {
-        return {
-          data: {
-            transactionId: currentTxId,
-            receiptState: 'retentionCompleted',
-            uploadQualified: true,
-            retentionCompleted: true,
-            retentionSkipped: false,
-            undispatched: false,
-            durable: true,
-          },
-        };
-      }
-      return { data: {} };
+      return event;
     },
   };
   const outcome = await new SyncGateway(owner as never).triggerBackup();
-  assert.equal(outcome.ok, true);
-  assert.deepEqual(h12DeleteCalls, [lowercaseTarget]);
+  assert.equal(outcome.ok, true, outcome.error);
+  assert.deepEqual(fixture.deleted, [lowercaseTarget]);
 });
 
-test('SyncGateway awaits ReaderThemeHost.prepareUserChange barrier before dispatching Core transaction RPC and aborts on barrier failure', async () => {
-  mockConfigIntent = undefined;
-  mockStateResult = () => ({
-    config: {
-      url: 'https://dav.invalid', user: 'u', password: 'p', backupPassword: 'bp',
-      directory: '/ReaderBackup', allowInsecureTls: false,
-    },
-    saveOperationId: 'op-barrier',
-    savePayloadHash: 'e'.repeat(64),
-  });
-
-  const rpcMethods: string[] = [];
-  const owner = {
-    __current: true,
-    request: async (method: string, params: Record<string, unknown> = {}) => {
-      rpcMethods.push(method);
-      const txId = String(params.operationId ?? 'tx-barrier');
-      if (method === 'sync.webdav.transaction.start') {
-        return {
-          data: {
-            transactionId: txId,
-            status: 'completed',
-            phase: 'backupCompleted',
-            contentBytes: 8,
-            deletedCount: 0,
-          },
-        };
-      }
-      if (method === 'sync.webdav.backup.receipt.query') {
-        return {
-          data: {
-            transactionId: txId,
-            receiptState: 'retentionCompleted',
-            uploadQualified: true,
-            retentionCompleted: true,
-            retentionSkipped: false,
-            undispatched: false,
-            durable: true,
-          },
-        };
-      }
-      return { data: {} };
-    },
-  };
-
-  let releaseBarrier!: () => void;
-  let barrierStarted = false;
+test('SyncGateway awaits ReaderThemeHost.prepareUserChange barrier before dispatching Core transaction RPC and aborts on barrier failure', { timeout: 20000 }, async (t) => {
+  const fixture = await createDavFixture(t);
+  mockCredentials('https://dav.invalid', '/ReaderBackup');
+  const entered = Promise.withResolvers<void>();
+  const barrier = Promise.withResolvers<void>();
+  const rpcMethods = () => fixture.requests.map(({ method }) => method);
   ReaderThemeHost.setRecoveryBarrier(() => {
-    barrierStarted = true;
-    return new Promise<void>((resolve) => {
-      releaseBarrier = resolve;
-    });
+    entered.resolve();
+    return barrier.promise;
   });
   try {
-    const pendingBackup = new SyncGateway(owner as never).triggerBackup();
-    for (let i = 0; i < 10 && !barrierStarted; i += 1) {
-      await new Promise<void>((r) => setImmediate(r));
-    }
-    assert.equal(barrierStarted, true);
-    assert.deepEqual(rpcMethods, []);
+    const pendingBackup = new SyncGateway(fixture.owner as never).triggerBackup();
+    await entered.promise;
+    assert.deepEqual(rpcMethods(), []);
 
-    releaseBarrier();
+    barrier.resolve();
     const okOutcome = await pendingBackup;
     assert.equal(okOutcome.ok, true, okOutcome.error);
-    assert.ok(rpcMethods.includes('sync.webdav.transaction.start'));
+    assert.ok(rpcMethods().includes('sync.webdav.transaction.start'));
 
-    rpcMethods.length = 0;
+    fixture.requests.length = 0;
     ReaderThemeHost.setRecoveryBarrier(async () => {
       throw new Error('THEME_BARRIER_ABORTED');
     });
-    const rejectedOutcome = await new SyncGateway(owner as never).triggerBackup();
+    const rejectedOutcome = await new SyncGateway(fixture.owner as never).triggerBackup();
     assert.equal(rejectedOutcome.ok, false);
     assert.ok(typeof rejectedOutcome.error === 'string' && rejectedOutcome.error.length > 0);
-    assert.equal(rpcMethods.includes('sync.webdav.transaction.start'), false);
-    assert.deepEqual(rpcMethods, ['sync.webdav.transaction.abort']);
+    assert.equal(rpcMethods().includes('sync.webdav.transaction.start'), false);
+    assert.deepEqual(rpcMethods(), ['sync.webdav.transaction.abort']);
   } finally {
+    barrier.resolve();
     ReaderThemeHost.detach();
   }
 });
 
-test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway restore cache reset, SyncOrchestrator scoped reload, and confirmed-readback draft reset', async () => {
+test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway restore cache reset, SyncOrchestrator scoped reload, and confirmed-readback draft reset', async (t) => {
   savedCalls.length = 0;
   tlsCalls.length = 0;
 
@@ -687,126 +584,36 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
     'M38: confirmed save readback must reset drafts even when snapshot identity is unchanged');
   saveOrch.detachPresentation('sync-m38-real');
 
-  // R24: PUT 507 + PROPFIND/GET 404 clears backup journal and marks SyncWriteObservation undispatched.
-  let storedBackupJournal: unknown = undefined;
-  let restoredCalls = 0;
-  let conflictTxCount = 0;
-  (globalThis as Record<string, unknown>).__syncTest.backupJournal = () => storedBackupJournal;
-  (globalThis as Record<string, unknown>).__syncTest.setBackupJournal = (j: unknown) => { storedBackupJournal = j; };
-  (globalThis as Record<string, unknown>).__syncTest.onHttp = (req: { method?: string; url?: string }) => {
-    if (req.method === 'PUT') return { status: 507, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-    if (req.method === 'GET' || req.method === 'PROPFIND') {
-      return { status: 404, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-    }
-    return { status: 204, bytes: new Uint8Array(0), headers: {}, finalUrl: String(req.url ?? '') };
-  };
-  mockStateResult = () => ({
-    config: {
-      url: 'https://dav.invalid', user: 'u', password: 'p', backupPassword: 'bp',
-      directory: '/ReaderBackup', allowInsecureTls: false,
-    },
-    saveOperationId: 'op-r24',
-    savePayloadHash: 'a'.repeat(64),
-  });
-  const gatewayOwner = {
-    __current: true,
-    request: async (method: string, params: Record<string, unknown> = {}) => {
-      if (method === 'sync.webdav.transaction.start') {
-        if (params['kind'] === 'restore' || params['mode'] === 'restoreLatest' || !String(params['operationId'] ?? '').includes('put')) {
-          conflictTxCount += 1;
-          return {
-            data: {
-              transactionId: `tx-restore-${conflictTxCount}`,
-              status: 'conflict',
-              phase: 'restoreConflict',
-              remotePath: '/ReaderBackup/latest.reader-backup.json',
-              conflict: {
-                backupId: 'b-latest',
-                remotePath: '/ReaderBackup/latest.reader-backup.json',
-                localChecksum: '1'.repeat(64),
-                remoteChecksum: '2'.repeat(64),
-                localExportedAt: 1000,
-                remoteExportedAt: 2000,
-                localBookCount: 1,
-                remoteBookCount: 2,
-              },
-            },
-          };
-        }
-        return {
-          data: {
-            transactionId: 'tx-put-507',
-            status: 'hostRequired',
-            phase: 'backupUpload',
-            backupId: 'b-507',
-            remotePath: '/ReaderBackup/b-507.reader-backup.json',
-            request: { method: 'PUT', url: 'https://dav.invalid/ReaderBackup/b-507.reader-backup.json', headers: {}, bodyBase64: 'QQ==' },
-            nextCursor: '1',
-          },
-        };
-      }
-      if (method === 'sync.webdav.transaction.checkRemote') {
-        return {
-          data: {
-            transactionId: 'tx-put-507',
-            status: 'hostRequired',
-            phase: 'backupUpload',
-            receipt: { uploadQualified: false, undispatched: true, retentionCompleted: false, retentionSkipped: false, durable: false },
-            response: { status: 404 },
-          },
-        };
-      }
-      if (method === 'sync.webdav.transaction.abort') {
-        restoredCalls += 1;
-        return { data: { aborted: true } };
-      }
-      if (method === 'sync.webdav.transaction.resolve') {
-        return { data: { transactionId: params['transactionId'], status: 'completed', phase: 'restoreCancelled' } };
-      }
-      return { data: {} };
-    },
-  };
-  const gatewayOnly = new SyncGateway(gatewayOwner as never);
+  // R24: actual publication receipt and a verified missing remote object settle a rejected PUT.
+  const fixture = await createDavFixture(t);
+  mockCredentials('https://dav.invalid', '/ReaderBackup');
+  const gatewayOnly = new SyncGateway(fixture.owner as never);
+  fixture.setStatuses(204, 507);
   const putObs = new SyncWriteObservation();
-  const r24Gateway = new SyncGateway({
-    __current: true,
-    request: async (method: string) => {
-      if (method === 'sync.webdav.transaction.start') {
-        return {
-          data: {
-            transactionId: 'tx-put-507',
-            status: 'hostRequired',
-            phase: 'backupUpload',
-            backupId: 'b-507',
-            remotePath: '/ReaderBackup/b-507.reader-backup.json',
-            request: { method: 'PUT', url: 'https://dav.invalid/ReaderBackup/b-507.reader-backup.json', headers: {}, bodyBase64: 'QQ==' },
-            nextCursor: '1',
-          },
-        };
-      }
-      if (method === 'sync.webdav.transaction.checkRemote') {
-        return {
-          data: {
-            transactionId: 'tx-put-507',
-            status: 'hostRequired',
-            phase: 'backupUpload',
-            receipt: { uploadQualified: false, undispatched: true, retentionCompleted: false, retentionSkipped: false, durable: false },
-            response: { status: 404 },
-          },
-        };
-      }
-      if (method === 'sync.webdav.transaction.abort') {
-        restoredCalls += 1;
-        return { data: { aborted: true } };
-      }
-      return { data: {} };
-    },
-  } as never);
-  const putOutcome = await r24Gateway.triggerBackup(putObs, () => true);
+  const putOutcome = await gatewayOnly.triggerBackup(putObs, () => true);
   assert.equal(putOutcome.ok, false);
-  assert.equal(restoredCalls, 1);
-  assert.equal(storedBackupJournal, undefined);
+  assert.equal(putOutcome.error, '操作未完成，请核对当前配置或已有恢复记录');
+  const publication = fixture.httpExchanges.filter(({ method }) => method === 'PUT' || method === 'GET');
+  const upload = publication[0];
+  assert.ok(upload);
+  assert.deepEqual(publication, [
+    { method: 'PUT', url: upload.url, status: 507 },
+    { method: 'GET', url: upload.url, status: 404 },
+  ]);
+  const start = fixture.requests.find(({ method }) => method === 'sync.webdav.transaction.start');
+  const operationId = start?.params['operationId'];
+  assert.ok(typeof operationId === 'string' && operationId.length > 0);
+  assert.equal(putObs.operationId, operationId);
+  const aborts = fixture.requests.filter(({ method }) => method === 'sync.webdav.transaction.abort');
+  assert.deepEqual(aborts.map(({ params }) => [params['transactionId'], params['publisherUndispatched']]), [[operationId, true]]);
+  assert.equal(fixture.journal(), undefined);
   assert.equal(putObs.write.confirmation(), 'undispatched', 'R24: abort after 507+404 must clear dispatched evidence');
+
+  // Preserve a real remote backup and then change local config, yielding a Core-owned restore conflict.
+  fixture.setStatuses(204, 201);
+  const successfulBackup = await gatewayOnly.triggerBackup();
+  assert.equal(successfulBackup.ok, true, successfulBackup.error);
+  await fixture.owner.request('source.import', { name: 'Local-only source', baseUrl: 'https://local-only.example.test', rules: {} });
 
   // M30: SyncGateway pending restore reset callback clears pending state on flush, and clearLibraryActivationCacheResets(gatewayOwner) disposes it cleanly.
   const conflictOutcome = await gatewayOnly.restoreLatest(new SyncWriteObservation(), () => true);
@@ -817,7 +624,7 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
 
   const conflictOutcome2 = await gatewayOnly.restoreLatest(new SyncWriteObservation(), () => true);
   assert.ok(conflictOutcome2.conflict !== undefined);
-  clearLibraryActivationCacheResets(gatewayOwner);
+  clearLibraryActivationCacheResets(fixture.owner);
   flushRegisteredLibraryCaches();
   const retainedAfterScopeClear = await gatewayOnly.resolveRestore(false, conflictOutcome2.conflict!.transactionId, new SyncWriteObservation(), () => true);
   assert.equal(retainedAfterScopeClear.cancelled, true, 'M30: scoped disposer cleared by clearLibraryActivationCacheResets must stop resetting retired owner');
@@ -857,7 +664,7 @@ test('R24, M30, M33 & M38: PUT 507+404 rejection evidence, lazy SyncGateway rest
   currentDirectory = '/ReaderBackup/lib3-ignored';
   clearLibraryActivationCacheResets(m33Owner);
   flushRegisteredLibraryCaches();
-  await new Promise<void>((r) => setTimeout(r, 15));
+  await nextTurn();
   assert.equal(observedDirs.includes('/ReaderBackup/lib3-ignored'), false, 'M33: scoped reset disposer must stop firing after owner retires');
   m33Orch.detachPresentation('sync-m33');
 });
