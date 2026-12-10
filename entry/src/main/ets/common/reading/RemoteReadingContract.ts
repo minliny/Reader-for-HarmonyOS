@@ -283,7 +283,7 @@ export function createRemoteReadingIdentity(sourceId: string, bookId: string): R
   if (sourceId === 'local') {
     throw new RemoteReadingGatewayError(
       'invalidInput',
-      'RemoteReadingFlowGateway does not accept the local source identity',
+      'remote reading does not accept the local source identity',
     );
   }
   return { sourceId, bookId };

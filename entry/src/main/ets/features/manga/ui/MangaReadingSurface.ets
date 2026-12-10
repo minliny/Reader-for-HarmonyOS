@@ -5,7 +5,7 @@ import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from 
 import { ReaderWindowCoordinator, ReaderWindowChromeStyle, ReaderWindowPolicy } from '../../../app/ReaderWindowCoordinator';
 import { ReaderThemeHost } from '../../../app/ReaderThemeHost';
 import type { ReaderSettingsGateway } from '../../reading/application/ReaderSettingsGateway';
-import { RemoteReadingFlowGateway as RemoteReadingSessionClient } from '../../reading/application/ReadingSessionGateway';
+import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
@@ -268,7 +268,7 @@ export struct MangaReadingSurface {
       let catalog = this.remoteSession;
       if (prepared === null) {
         if (catalog === undefined && this.remoteBookSeed !== undefined) {
-          if (this.offline) catalog = await new RemoteReadingSessionClient(this.runtime).openCachedCatalogSession(this.remoteBookSeed, current, false, true);
+          if (this.offline) catalog = await ReadingSessionGateway.openCachedCatalogSession(this.runtime, this.remoteBookSeed, current, false, true);
           else catalog = await this.runtime.bookAcquisitions?.().acquireBook(this.remoteBookSeed, { isCurrent: current });
         }
         if (!current()) return;

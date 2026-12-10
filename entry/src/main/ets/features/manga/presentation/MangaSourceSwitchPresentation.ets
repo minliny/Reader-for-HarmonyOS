@@ -9,7 +9,7 @@ import { errorMessageOf } from '../../../common/ErrorMessage';
 import type { SourceSwitchPresentation } from '../../source/presentation/SourceSwitchPresentation';
 import type { SourceSwitchHost } from '../../source/application/SourceSwitchHost';
 import { sourceSwitchCandidateKey, type SourceSwitchCandidate, type SourceSwitchProbeQuery } from '../../source/application/SourceSwitchGateway';
-import { RemoteReadingFlowGateway } from '../../reading/application/ReadingSessionGateway';
+import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import type { RemoteReadingBookSeed, RemoteReadingSession, RemoteReadingTocEntry } from '../../../common/reading/ReadingFlowTypes';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { remoteReadingSeedForSession, type ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
@@ -150,7 +150,7 @@ export class MangaSourceSwitchPresentation {
         return;
       }
       if (previous === undefined) {
-        previous = await new RemoteReadingFlowGateway(owner).openCachedCatalogSession({ contentKind: 'manga',
+        previous = await ReadingSessionGateway.openCachedCatalogSession(owner, { contentKind: 'manga',
           sourceId: original.sourceId, bookId: original.bookId, detailUrl: original.bookId,
           title: original.title, author: original.author, authorIdentity: query.authorIdentity,
           sourceVersion: query.sourceVersion, coverUrl: original.coverUrl, intro: original.intro }, qualifiedCurrent);

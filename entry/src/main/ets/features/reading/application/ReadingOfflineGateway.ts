@@ -2,15 +2,12 @@ import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOp
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import type { ReadingBookAcquisitionPort } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingBookAcquisitionPort, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { MangaChapterPreparationCoordinator, MangaSessionGateway } from '../../manga/application/MangaSession';
 import type { MangaChapterResult, MangaPreparedEntry } from '../../../common/MangaContracts';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { LocalReadingDownloadState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import {
-  RemoteReadingFlowGateway,
-  type RemoteReadingSession,
-} from './ReadingSessionGateway';
+import { ReadingSessionGateway } from './ReadingSessionGateway';
 import type {
   ReadingGatewayImageCacheIdentity,
   ReadingGatewayImageChapterIdentity,
@@ -20,7 +17,7 @@ import type { ReadingSessionChapter, ReadingSessionImage } from './ReadingChapte
 import { materializeReadingDocument } from './ReadingDocumentWindow';
 import { remoteReadingDirectoryRow } from './RemoteReadingEvidence';
 import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteContentAdmission';
-import { readCacheBookStatus, type CacheChapterStatus, type RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
+import type { CacheChapterStatus, RemoteReadingGatewayError } from '../../../common/reading/RemoteReadingContract';
 import {
   normalizeReadingOfflineMaterializationError,
   ReadingOfflineMaterializationError,
@@ -82,7 +79,6 @@ const READER_OFFLINE_IMAGE_CONCURRENCY = 3;
 export class ReadingOfflineGateway {
   private readonly runtime: ReadingGatewayRuntime;
   private readonly commands: ReadingGatewayRuntime;
-  private readonly remote: RemoteReadingFlowGateway;
   private backgroundWindow: ReadingOfflineGateway | undefined;
   private refreshedMangaSession?: RemoteReadingSession;
 
@@ -111,7 +107,6 @@ export class ReadingOfflineGateway {
       isOfflineImageChapterComplete: runtime.isOfflineImageChapterComplete === undefined ? undefined :
         (identity, manga, current): Promise<boolean> => runtime.isOfflineImageChapterComplete!(identity, manga, current),
     };
-    this.remote = new RemoteReadingFlowGateway(this.commands);
   }
 
   installClearAuthority(intents: CacheClearOperationIntentStore): void { this.clearIntents ??= intents; }
@@ -422,12 +417,12 @@ export class ReadingOfflineGateway {
     const sourceVersion = await coordinator.currentSourceVersion(session.identity.sourceId);
     this.assertCurrent(current);
     if (sourceVersion === undefined || sourceVersion !== session.sourceVersion) throw new Error('READING_PREFETCH_SOURCE_CHANGED');
-    const gateway = new RemoteReadingFlowGateway({
+    const background: ReadingGatewayRuntime = {
       allowSourceContentCorrection: false,
       request: (method: string, params: JsonObject = {}, options: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
         coordinator.request(method, params, options, 'background'),
-    });
-    await gateway.loadChapter(session, chapterIndex, current);
+    };
+    await ReadingSessionGateway.loadRemoteChapter(background, session, chapterIndex, current);
     this.assertCurrent(current);
     return { index: chapterIndex, title: entry.title, navigable: true, downloadState: 'cached' };
   }
@@ -453,7 +448,7 @@ export class ReadingOfflineGateway {
         if (prior !== undefined && prior.identity.sourceId === session.identity.sourceId &&
           prior.identity.bookId === session.identity.bookId && prior.sourceVersion === version) session = prior;
         if (version !== undefined && session.sourceVersion !== version) {
-          const fresh = await this.remote.openSession({ ...session.book, ...session.identity,
+          const fresh = await ReadingSessionGateway.acquireRemoteSession(this.commands, { ...session.book, ...session.identity,
             detailUrl: session.detailUrl, sourceVersion: version, contentKind: 'manga', searchVariables: [] },
             { forceRefresh: true, isCurrent: current });
           this.assertCurrent(current);
@@ -562,7 +557,7 @@ export class ReadingOfflineGateway {
     let identity: ReadingGatewayImageChapterIdentity | undefined = undefined;
     try {
       this.assertCurrent(current);
-      const chapter = await this.remote.loadChapter(session, materialization.chapterIndex, current);
+      const chapter = await ReadingSessionGateway.loadRemoteChapter(this.commands, session, materialization.chapterIndex, current);
       this.assertCurrent(current);
       identity = this.chapterIdentity(chapter);
       const resources = this.imageResources(chapter);
@@ -702,14 +697,9 @@ export class ReadingOfflineGateway {
     return data;
   }
 
-  private async loadCoreStatuses(session: RemoteReadingSession, isCurrent?: OfflineRequestGuard): Promise<CacheChapterStatus[]> {
-    const { chapters } = await readCacheBookStatus((method, params) =>
-      this.commands.request(method, params, this.requestOptions(isCurrent)), session.identity);
-    for (const chapter of chapters) {
-      if (chapter.state === undefined || (chapter.raw['cachedBytes'] != null && chapter.cachedBytes === undefined))
-        throw new Error('cache.book.status returned invalid chapter state or cachedBytes');
-    }
-    return chapters;
+  private loadCoreStatuses(session: RemoteReadingSession, isCurrent?: OfflineRequestGuard): Promise<CacheChapterStatus[]> {
+    return ReadingSessionGateway.loadDownloadStatuses((method, params) =>
+      this.commands.request(method, params, this.requestOptions(isCurrent)), session.identity, true);
   }
 
   private imageResources(chapter: ReadingSessionChapter): ReadingGatewayImageCacheIdentity[] {

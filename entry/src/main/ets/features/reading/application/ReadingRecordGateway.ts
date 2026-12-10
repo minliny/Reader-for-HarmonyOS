@@ -3,14 +3,14 @@ import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
 import { openReaderHostPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
-import { getCurrentRuntimeOwner, isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
+import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { requireNonNegativeInteger, requireObject, requireString } from './ReadingRpcCodec';
 
-export type ReadingRecord = { deviceId: string; bookName: string; readTime: number; lastRead: number };
+type ReadingRecord = { deviceId: string; bookName: string; readTime: number; lastRead: number };
 type ReadingRecordReceipt = {
   operationId: string; sequence: number; deviceId: string; bookName: string;
-  author: string; elapsedMillis: number; readAt: number; record: ReadingRecord;
+  author: string; elapsedMillis: number; readAt: number;
 };
 
 /** Fixed UI-accepted delta. Native identity is assigned once before Core dispatch. */
@@ -36,10 +36,7 @@ class ReadingRecordRecoveryError extends Error {
   }
 }
 
-type ReadingRecordRecoveryState = {
-  pendingBooks: number; pendingMillis: number; memoryOnlyBooks: number;
-  durable: boolean; recovering: boolean; lastError: string; lastConfirmedReadAt: number;
-};
+type ReadingRecordRecoveryState = { pendingBooks: number; memoryOnlyBooks: number; lastError: string };
 type ReadingRecordOutbox = { version: number; active?: ReadingRecordIntent; tail: ReadingRecordIntent[] };
 type LegacySlot = { acceptanceId: string; bookName: string; elapsedMillis: number; readAt: number };
 type LegacyJournal = LegacySlot & { phase?: string; deviceId?: string; sequence?: number; operationId?: string; receipt?: unknown };
@@ -80,11 +77,9 @@ export class ReadingRecordGateway {
   private retryTimer: number = -1;
   private retryDelay: number = 1000;
   private stopped: boolean = false;
-  private dirty: boolean = false;
   private lastError: string = '';
-  private lastConfirmedReadAt: number = 0;
 
-  constructor(runtimeOwner: ReaderRuntimeOwnerPort = getCurrentRuntimeOwner() as ReaderRuntimeOwnerPort) {
+  constructor(runtimeOwner: ReaderRuntimeOwnerPort) {
     this.runtimeOwner = runtimeOwner;
     if (isCurrentRuntimeOwner(runtimeOwner)) ReadingRecordGateway.shared.currentReceiver = this;
     this.disposeActivationReset = registerLibraryActivationCacheReset((): void => {
@@ -95,13 +90,8 @@ export class ReadingRecordGateway {
       this.legacyPending = [];
       this.legacyPendingNeedsClear = false;
       this.legacyJournalNeedsClear = false;
-      this.dirty = false;
       this.lastError = '';
-      this.lastConfirmedReadAt = 0;
-      if (this.retryTimer >= 0) {
-        clearTimeout(this.retryTimer);
-        this.retryTimer = -1;
-      }
+      this.cancelRetry();
       ReadingRecordGateway.shared.retiredMemory = [];
       ReadingRecordGateway.shared.unconfirmedDeviceIds.clear();
     }, runtimeOwner);
@@ -131,29 +121,22 @@ export class ReadingRecordGateway {
     const existing = this.inbox.get(intent.bookName);
     this.inbox.set(intent.bookName, existing === undefined ? intent : this.mergeElapsed(existing, intent));
     this.acceptedObjects.add(intent);
-    this.dirty = true;
     void this.mutateOutbox((): void => this.admitInbox()).catch((error: Error): void => this.noteFailure(error));
     void this.recover();
   }
 
   recoveryState(): ReadingRecordRecoveryState {
-    const pending = [...this.outboxTail, ...Array.from(this.inbox.values())];
-    if (this.outboxActive !== undefined) pending.push(this.outboxActive);
     return {
-      pendingBooks: new Set<string>(pending.map((item) => item.bookName)).size,
-      pendingMillis: pending.reduce((sum, item) => Math.min(Number.MAX_SAFE_INTEGER, sum + item.elapsedMillis), 0),
+      pendingBooks: new Set<string>(this.pendingIntents().map((item) => item.bookName)).size,
       memoryOnlyBooks: this.inbox.size,
-      durable: this.outboxLoaded && !this.dirty && this.inbox.size === 0,
-      recovering: this.backgroundTask !== undefined,
       lastError: this.lastError,
-      lastConfirmedReadAt: this.lastConfirmedReadAt,
     };
   }
 
   recover(): Promise<void> {
     if (this.stopped) return Promise.resolve();
     if (this.backgroundTask !== undefined) return this.backgroundTask;
-    if (this.retryTimer >= 0) { clearTimeout(this.retryTimer); this.retryTimer = -1; }
+    this.cancelRetry();
     const work = this.drainOutbox().then((): void => {
       this.retryDelay = 1000;
       if (this.inbox.size === 0) this.lastError = '';
@@ -175,11 +158,8 @@ export class ReadingRecordGateway {
     if (this.stopped) return;
     this.stopped = true;
     if (ReadingRecordGateway.shared.currentReceiver === this) ReadingRecordGateway.shared.currentReceiver = undefined;
-    if (this.retryTimer >= 0) clearTimeout(this.retryTimer);
-    this.retryTimer = -1;
-    const retained = [...this.outboxTail, ...Array.from(this.inbox.values())];
-    if (this.outboxActive !== undefined) retained.unshift(this.outboxActive);
-    for (const intent of retained) {
+    this.cancelRetry();
+    for (const intent of this.pendingIntents()) {
       if (!ReadingRecordGateway.shared.retiredMemory.some((item) => item.acceptanceId === intent.acceptanceId)) {
         ReadingRecordGateway.shared.retiredMemory.push(intent);
       }
@@ -200,10 +180,15 @@ export class ReadingRecordGateway {
     return new ReadingRecordIntent(util.generateRandomUUID(), normalized, elapsedMillis, readAt);
   }
 
-  accumulate(intent: ReadingRecordIntent): Promise<ReadingRecord> {
-    return ReadingRecordGateway.shared.writeLane.enqueue(async (): Promise<ReadingRecord> => {
-      return this.commitActiveIntent(intent);
-    });
+  private cancelRetry(): void {
+    if (this.retryTimer >= 0) clearTimeout(this.retryTimer);
+    this.retryTimer = -1;
+  }
+
+  private pendingIntents(): ReadingRecordIntent[] {
+    const pending = [...this.outboxTail, ...Array.from(this.inbox.values())];
+    if (this.outboxActive !== undefined) pending.unshift(this.outboxActive);
+    return pending;
   }
 
   private async drainOutbox(): Promise<void> {
@@ -211,12 +196,10 @@ export class ReadingRecordGateway {
     while (!this.stopped && this.outboxActive !== undefined) {
       const intent = this.outboxActive;
       await this.assignIdentityBeforeDispatch(intent);
-      await this.accumulate(intent);
+      await ReadingRecordGateway.shared.writeLane.enqueue(async (): Promise<void> => this.commitActiveIntent(intent));
       await this.mutateOutbox((): void => {
         if (this.outboxActive?.acceptanceId === intent.acceptanceId) this.outboxActive = undefined;
-        this.lastConfirmedReadAt = Math.max(this.lastConfirmedReadAt, intent.readAt);
         this.admitInbox();
-
       });
     }
   }
@@ -239,10 +222,10 @@ export class ReadingRecordGateway {
       return true;
     });
     // Persist the assigned tuple to delta-outbox-v2 before RPC so lost ACKs reconcile idempotently.
-    if (assigned) await this.mutateOutbox((): void => {});
+    if (assigned) await this.mutateOutbox();
   }
 
-  private async commitActiveIntent(intent: ReadingRecordIntent): Promise<ReadingRecord> {
+  private async commitActiveIntent(intent: ReadingRecordIntent): Promise<void> {
     let stage = 'accumulate.owner';
     try {
       this.assertCurrent();
@@ -257,7 +240,7 @@ export class ReadingRecordGateway {
       }
       if (head?.sequence === intent.sequence) {
         this.checkReceipt(head, intent);
-        return head.record;
+        return;
       }
       if ((head?.sequence ?? 0) !== intent.sequence - 1) {
         throw new ReadingRecordRecoveryError('blocked', '阅读时长水位与原流水不连续，无法安全继续。待核对记录已保留。');
@@ -271,13 +254,12 @@ export class ReadingRecordGateway {
       stage = 'receipt.decode';
       const receipt = this.decodeReceipt(result.data['receipt']);
       this.checkReceipt(receipt, intent);
-      return receipt.record;
     } catch (error) {
       throw this.diagnosticError(stage, error);
     }
   }
 
-  private mutateOutbox(mutation: () => void): Promise<void> {
+  private mutateOutbox(mutation?: () => void): Promise<void> {
     return this.outboxLane.enqueue(async (): Promise<void> => {
       let stage = 'outbox.owner';
       try {
@@ -287,14 +269,13 @@ export class ReadingRecordGateway {
         stage = 'outbox.load';
         if (!this.outboxLoaded) await this.loadOutboxAndMigrate(store);
         this.assertCurrent();
-        mutation();
+        mutation?.();
         while (this.legacyPending.length && this.outboxTail.length + (this.outboxActive ? 1 : 0) < OUTBOX_LIMIT) {
           const next = this.legacyPending.shift()!;
           if (this.outboxActive === undefined) this.outboxActive = next;
           else this.outboxTail.push(next);
           this.legacyPendingNeedsClear = true;
         }
-        this.dirty = true;
         const snapshot: ReadingRecordOutbox = { version: 2, active: this.outboxActive, tail: this.outboxTail };
         stage = 'outbox.encode';
         const encoded = JSON.stringify(snapshot);
@@ -317,7 +298,6 @@ export class ReadingRecordGateway {
             this.legacyJournalNeedsClear = false;
           }
         });
-        this.dirty = false;
       } catch (error) {
         throw this.diagnosticError(stage, error);
       }
@@ -366,20 +346,16 @@ export class ReadingRecordGateway {
     }
     const index = restored.findIndex((item) => item.acceptanceId === intent.acceptanceId);
     const prior = restored[index];
-    if (prior !== undefined && (prior.bookName !== intent.bookName || prior.elapsedMillis !== intent.elapsedMillis ||
-      prior.readAt !== intent.readAt || (prior.sequence !== undefined && prior.operationId !== intent.operationId))) {
+    if (prior !== undefined && (!this.sameDelta(prior, intent) ||
+      (prior.sequence !== undefined && prior.operationId !== intent.operationId))) {
       throw new ReadingRecordRecoveryError('blocked', '旧阅读时长记录冲突，已保留原件。');
     }
-    if (journal.phase === 'confirmed') {
-      this.checkReceipt(this.decodeReceipt(journal.receipt), intent);
-      if (index >= 0) restored.splice(index, 1);
-      this.legacyJournalNeedsClear = true;
-      return intent.acceptanceId;
-    }
+    const confirmed = journal.phase === 'confirmed';
+    if (confirmed) this.checkReceipt(this.decodeReceipt(journal.receipt), intent);
     if (index >= 0) restored.splice(index, 1);
-    restored.unshift(intent);
+    if (!confirmed) restored.unshift(intent);
     this.legacyJournalNeedsClear = true;
-    return undefined;
+    return confirmed ? intent.acceptanceId : undefined;
   }
 
   private async migrateLegacyPending(store: ReaderHostPreferencesStore, restored: ReadingRecordIntent[], confirmed?: string): Promise<void> {
@@ -396,7 +372,7 @@ export class ReadingRecordGateway {
       if (slot.acceptanceId === confirmed) continue;
       const prev = known.get(slot.acceptanceId);
       if (prev !== undefined) {
-        if (prev.bookName !== slot.bookName || prev.elapsedMillis !== slot.elapsedMillis || prev.readAt !== slot.readAt) {
+        if (!this.sameDelta(prev, slot)) {
           throw new ReadingRecordRecoveryError('blocked', '旧阅读时长条目冲突，已保留原件。');
         }
         continue;
@@ -412,18 +388,18 @@ export class ReadingRecordGateway {
   private mergeRetiredMemory(restored: ReadingRecordIntent[]): void {
     for (const intent of ReadingRecordGateway.shared.retiredMemory) {
       this.decodeIntent(intent);
-      const prev = restored.find((item) => item.acceptanceId === intent.acceptanceId);
+      const index = restored.findIndex((item) => item.acceptanceId === intent.acceptanceId);
+      const prev = restored[index];
       if (prev === undefined) restored.push(intent);
       else if (prev.bookName === intent.bookName && prev.sequence === undefined && intent.sequence === undefined &&
         prev.elapsedMillis <= intent.elapsedMillis && prev.readAt <= intent.readAt) {
-        restored[restored.indexOf(prev)] = intent;
-      } else if (prev.bookName === intent.bookName && prev.elapsedMillis === intent.elapsedMillis &&
-        prev.readAt === intent.readAt && intent.sequence !== undefined) {
+        restored[index] = intent;
+      } else if (this.sameDelta(prev, intent) && intent.sequence !== undefined) {
         if (prev.sequence !== undefined && prev.operationId !== intent.operationId) {
           throw new ReadingRecordRecoveryError('blocked', '交接的阅读时长流水身份冲突，已保留原件。');
         }
         prev.operationId = intent.operationId; prev.sequence = intent.sequence; prev.deviceId = intent.deviceId;
-      } else if (prev.bookName !== intent.bookName || prev.elapsedMillis !== intent.elapsedMillis || prev.readAt !== intent.readAt) {
+      } else if (!this.sameDelta(prev, intent)) {
         throw new ReadingRecordRecoveryError('blocked', '阅读时长内存与持久暂存内容冲突，原记录已保留。');
       }
       this.acceptedObjects.add(intent);
@@ -488,7 +464,6 @@ export class ReadingRecordGateway {
       author: raw['author'] as string,
       elapsedMillis: requireNonNegativeInteger(raw, 'elapsedMillis', 'read-record protocol returned invalid elapsedMillis'),
       readAt: requireNonNegativeInteger(raw, 'readAt', 'read-record protocol returned invalid readAt'),
-      record,
     };
     if (receipt.sequence <= 0 || receipt.elapsedMillis <= 0 || receipt.operationId !== `${receipt.deviceId}/${receipt.sequence}` ||
       record.deviceId !== receipt.deviceId || record.bookName !== receipt.bookName ||
@@ -510,6 +485,10 @@ export class ReadingRecordGateway {
     return typeof slot.acceptanceId === 'string' && slot.acceptanceId.length > 0 && slot.acceptanceId.length <= 256 &&
       typeof slot.bookName === 'string' && slot.bookName.trim().length > 0 && this.utf8Bytes(slot.bookName) <= 4096 &&
       Number.isSafeInteger(slot.elapsedMillis) && slot.elapsedMillis > 0 && Number.isSafeInteger(slot.readAt) && slot.readAt >= 0;
+  }
+
+  private sameDelta(prior: LegacySlot, next: LegacySlot): boolean {
+    return prior.bookName === next.bookName && prior.elapsedMillis === next.elapsedMillis && prior.readAt === next.readAt;
   }
 
   private mergeElapsed(prior: ReadingRecordIntent, next: ReadingRecordIntent): ReadingRecordIntent {
@@ -552,7 +531,6 @@ export class ReadingRecordGateway {
       try { hilog.warn(0x5244, 'Reader', 'Reading duration recovery: %{public}s', diagnostic); } catch (_e) { /* ignore hilog failure */ }
     }
     this.lastError = diagnostic;
-    this.dirty = true;
   }
 
   private diagnosticError(stage: string, error: unknown): ReadingRecordRecoveryError {

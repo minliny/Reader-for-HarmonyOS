@@ -2,7 +2,7 @@ import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { BookshelfFlowGateway } from '../../bookshelf/application/BookshelfFlowGateway';
-import { RemoteReadingFlowGateway as RemoteReadingSessionClient } from '../../reading/application/ReadingSessionGateway';
+import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
 import { DownloadCore, DownloadBookView, DownloadChapter, downloadKey } from '../application/DownloadCore';
@@ -344,8 +344,7 @@ export class SharedDownloadPresentation {
       if (owner.sourceId !== 'local') {
         const seed: RemoteReadingBookSeed = { sourceId: owner.sourceId, bookId: owner.bookId, detailUrl: owner.bookId,
           title: owner.title, author: owner.author, coverUrl: owner.coverUrl, contentKind: book.kind };
-        const session = await new RemoteReadingSessionClient(opening.owner)
-          .openCachedCatalogSession(seed, current, false, book.kind === 'manga');
+        const session = await ReadingSessionGateway.openCachedCatalogSession(opening.owner, seed, current, false, book.kind === 'manga');
         if (!current()) return;
         if (!session.entries.some(row => row.index === chapter.index && row.url === chapter.chapterId && row.navigable !== false))
           throw new Error('目录已变化，请刷新后再试');
