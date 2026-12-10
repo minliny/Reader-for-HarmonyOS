@@ -95,6 +95,7 @@ export function assertReaderCliFresh(cliPath: string): void {
 
 export interface RealCoreCliRuntimeOptions {
   dataDirectory: string;
+  freshStorageFormat?: 'library47' | 'library48' | 'library49';
   filesDir?: string;
   cliPath?: string;
   capabilities?: Iterable<string>;
@@ -413,7 +414,10 @@ export async function createRealCoreCliRuntime(options: RealCoreCliRuntimeOption
   assertReaderCliFresh(cliPath);
   const ErrorCtor = options.ErrorClass ?? ReaderCoreRequestError;
   let nextRequestId = 1;
-  const configJson = JSON.stringify({ dataDirectory: options.dataDirectory });
+  const configJson = JSON.stringify({
+    dataDirectory: options.dataDirectory,
+    freshStorageFormat: options.freshStorageFormat,
+  });
   const maintenanceDirectory = isAbsolute(options.dataDirectory) ? options.dataDirectory : resolve(options.dataDirectory);
   const capabilities = new Set<string>(options.capabilities ?? []);
   let session: PersistentCliSession | undefined = new PersistentCliSession(cliPath, configJson, ErrorCtor, nextRequestId);

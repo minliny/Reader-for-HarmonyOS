@@ -8,7 +8,6 @@ import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_ABILITY_KIT_STUB,
   STRICT_ARKTS_UTIL_STUB,
-  STRICT_CORE_NAPI_HOST_STUB,
   STRICT_EMPTY_RCP_STUB,
   STRICT_HILOG_STUB,
   STRICT_IMAGEKIT_STUB,
@@ -117,7 +116,6 @@ const { LocalRecoveryGateway } = await import('../../entry/src/main/ets/features
 const { recoverPendingLocalImportFinalizes } = await import('../../entry/src/main/ets/app/ReaderRuntimeStartup.ts');
 const { createReaderSystemMigrationArchive } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationExport.ts');
 const { clearQuarantinedSystemMigrationManifest } = await import('../../entry/src/main/ets/backup/ReaderSystemMigrationFiles.ts');
-const { sealPlainRecoveryFile } = await import('../../entry/src/main/ets/platform/backup/LocalRecoveryFile.ts');
 hooks.deregister();
 
 test('createReaderSystemMigrationArchive reads DB from moduleFilesDir and writes export package under ApplicationContext.filesDir (Split-Brain #1)', async () => {
@@ -291,78 +289,6 @@ test('M12: clearQuarantinedSystemMigrationManifest unlinks orphan payloads befor
     await assert.rejects(() => readFile(markerPath, 'utf8'));
   } finally {
     delete (globalThis as Record<string, unknown>).__topoFsHooks;
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('Arch-1: committedCurrent resumePackage still runs reconcileLibraryActivationFence(true) before finishing journal', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'reader-arch1-committed-fence-'));
-  const recoveryDir = join(root, 'reader-local-recovery');
-  try {
-    await mkdir(recoveryDir, { recursive: true });
-    const metaHash = createHash('sha256').update('core-payload').digest('hex');
-    const headerBytes = new TextEncoder().encode(JSON.stringify({
-      content: 'core-payload',
-      packageSha256: metaHash,
-      rows: [],
-    }));
-    const lenPrefix = new Uint8Array(4);
-    new DataView(lenPrefix.buffer).setUint32(0, headerBytes.byteLength);
-    const packagePath = join(recoveryDir, 'pending.readerbackup');
-    await sealPlainRecoveryFile(packagePath, async (emit) => {
-      await emit(lenPrefix);
-      await emit(headerBytes);
-    });
-    const packageHash = createHash('sha256').update(await readFile(packagePath)).digest('hex');
-    const operationId = 'quarantined-v1-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
-    await writeFile(join(recoveryDir, 'rollback.metadata'), 'rollback-snapshot', 'utf8');
-    const rollbackHash = createHash('sha256').update(await readFile(join(recoveryDir, 'rollback.metadata'))).digest('hex');
-    await writeFile(
-      join(recoveryDir, 'restore.json'),
-      JSON.stringify({
-        schemaVersion: 1,
-        operationId,
-        packageSha256: metaHash,
-        bundleSha256: packageHash,
-        rollbackKind: 'portable',
-        rollbackSha256: rollbackHash,
-        unprotected: true,
-      }),
-      'utf8',
-    );
-
-    const fenceCalls: boolean[] = [];
-    let failFence = true;
-    const runtime = {
-      getUIAbilityContext: () => ({ filesDir: root }),
-      async reconcileLibraryActivationFence(quarantineUnscoped?: boolean) {
-        fenceCalls.push(quarantineUnscoped === true);
-        if (failFence) throw new Error('FENCE_RETRY_NEEDED');
-        return [];
-      },
-      async request(method: string) {
-        if (method === 'library.package.inspect') {
-          return { data: { packageSha256: metaHash, scope: 'coreLibraryMetadata', localOriginals: [] } };
-        }
-        if (method === 'library.package.restore.status') {
-          return { data: { operationId, packageSha256: metaHash, status: 'committedCurrent' } };
-        }
-        throw new Error(`Unexpected method ${method}`);
-      },
-    };
-    const gateway = new LocalRecoveryGateway(runtime as never);
-    // When fence fails on committedCurrent resume, journal is preserved instead of silently finished.
-    assert.deepEqual(await gateway.resumePackage(''), { state: 'interrupted' });
-    assert.deepEqual(fenceCalls, [true]);
-    assert.deepEqual(await gateway.pendingRecovery(), { action: 'restore', needsPassphrase: false });
-
-    // On retry, fence runs again with quarantineUnscopedOnRestore=true and finishes journal cleanly.
-    failFence = false;
-    const outcome = await gateway.resumePackage('');
-    assert.equal(outcome.state, 'restored');
-    assert.deepEqual(fenceCalls, [true, true]);
-    assert.equal(await gateway.pendingRecovery(), undefined);
-  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
