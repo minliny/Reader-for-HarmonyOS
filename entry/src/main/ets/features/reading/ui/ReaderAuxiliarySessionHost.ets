@@ -19,7 +19,7 @@ import {
   dismissReaderControlSession, readerControlContentLocation, readerControlHostVisible,
   resumeReaderControlSessionTarget,
   type ReaderControlLaunchSource, type ReaderControlLocation, type ReaderControlPage, type ReaderControlSessionState,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import {
   ReaderPageChromeLayoutSnapshot,
   ReaderPageChromeMeasurements,

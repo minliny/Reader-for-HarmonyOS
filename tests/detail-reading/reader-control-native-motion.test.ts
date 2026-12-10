@@ -8,7 +8,7 @@ import {
 } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import {
   readerControlNativeMotionMode,
-} from '../../entry/src/main/ets/features/reading/ui/ReaderControlState.ts';
+} from '../../entry/src/main/ets/features/reading/presentation/ReaderControlState.ts';
 
 test('readerControlNativeMotionMode routes normal open/dismiss, morph, and directSheet off JS frame loop', () => {
   assert.equal(readerControlNativeMotionMode('open', false, false, false, -1, false), 'visibility');
@@ -59,7 +59,11 @@ test('ReaderControlPanel, the playback strip, and ReaderLibrarySearchSurface avo
     new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets', import.meta.url),
     'utf8',
   );
-  assert.equal(/\.renderGroup\s*\([^)]*(?:visualHeldPointerId|visualTransitionKind\s*!==\s*['"]['"])/.test(controlPanel), false,
+  const panelSurface = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelSurface.ets', import.meta.url),
+    'utf8',
+  );
+  assert.equal(/\.renderGroup\s*\([^)]*(?:visualHeldPointerId|visualTransitionKind\s*!==\s*['"]['"])/.test(controlPanel + panelSurface), false,
     'ReaderControlPanel must not enable renderGroup during drag or morph');
 
   const playback = readFileSync(
@@ -82,18 +86,22 @@ test('ReaderControlPanel isolates directSheet above scrim and base control dock 
     new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelHost.ets', import.meta.url),
     'utf8',
   );
-  const dock = controlPanel.match(/private Dock\([\s\S]*?(?=  @Builder)/)?.[0] ?? '';
-  const scrim = controlPanel.match(/private SheetScrim\([\s\S]*?(?=  build)/)?.[0] ?? '';
-  const sheet = controlPanel.match(/private DirectSheet\([\s\S]*?(?=  @Builder)/)?.[0] ?? '';
-  assert.match(dock, /\.zIndex\(2\)/);
-  assert.match(scrim, /\.zIndex\(this\.motion\.directSheetVisible\(\) \? 3 : 1\)/);
-  assert.match(sheet, /\.zIndex\(4\)/);
-  assert.doesNotMatch(dock, /directSheetTranslate[XY]/);
-
-  const directSheetBranch = controlPanel.slice(
-    controlPanel.indexOf("mode === 'directSheet'"),
-    controlPanel.indexOf("const morph = mode === 'morph'"),
+  const panelSurface = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlPanelSurface.ets', import.meta.url),
+    'utf8',
   );
+  const dock = controlPanel.match(/private Dock\([\s\S]*?(?=  @Builder)/)?.[0] ?? '';
+  const scrim = panelSurface.slice(panelSurface.indexOf('export function ReaderControlPanelScrim('));
+  assert.match(controlPanel, /this\.Dock\(\{ frame: this\.geometry\.baseLayoutFrame\(\), direct: false \}\)/);
+  assert.match(controlPanel, /this\.Dock\(\{ frame: this\.geometry\.directSheetLayoutFrame\(\), direct: true \}\)/);
+  assert.match(dock, /\.zIndex\(\$\$\.direct \? 4 : 2\)/);
+  assert.match(controlPanel, /ReaderControlPanelScrim\(\{\s*direct: this\.geometry\.directSheetVisible\(\),/);
+  assert.match(scrim, /\.zIndex\(\$\$\.direct \? 3 : 1\)/);
+  assert.doesNotMatch(dock.replace(/\$\$\.direct \? this\.motionPaint\.directSheetTranslate[XY] : 0/g, ''),
+    /directSheetTranslate[XY]/);
+
+  const directSheetBranch = panelSurface.match(/mode === 'directSheet'[\s\S]*?(?=const morph = mode === 'morph')/)?.[0];
+  assert.ok(directSheetBranch, 'expected the native direct-sheet animation branch');
   assert.equal(/paint\.dockOpacity\s*=\s*reduce\s*\?\s*0/.test(directSheetBranch), false,
     'directSheet motion must keep underlying paint.dockOpacity visible');
 

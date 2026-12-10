@@ -1,29 +1,13 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import curves from '@ohos.curves';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences, ReaderSurfaceMaterialRole } from '../../../common/HarmonyCapabilityPolicy';
-import { type ReaderHoldingHand } from '../../../common/ReaderHoldingHand';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import {
-  ReaderControlPlacement,
-  readerControlAlignment,
-  type ReaderControlAlignment,
-} from '../../../common/reading/ReaderControlPlacement';
-import {
-  READER_CONTROL_DISMISS_MS,
-  READER_CONTROL_EXPAND_MS,
-  READER_CONTROL_OPEN_MS,
-} from '../../../ui/foundation/ProductMotionTiming';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerControlKeyboardVisible } from '../../../ui/foundation/ReaderKeyboardBack';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
-import { readerMotionValueDurationMs } from '../../../ui/foundation/ReaderMotionDurationPolicy';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerAnimatePress, readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
 import { TOK_RADIUS_XL } from '../../../ui/foundation/ReaderTokens';
-import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
-import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderActionMenuSurface } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
@@ -32,25 +16,16 @@ import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { defaultNavigationPreferences, ReaderModalScrimModifier, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedPanelMaterial, resolveSheetSpec }
   from '../../../ui/surfaces/ReaderSurfaceSpecs';
-import { subscribeReaderHoldingHand } from '../application/ReadingPlatformBridge';
 import { ReaderControlChapterProgressCard } from './ReaderControlChapterProgressCard';
 import { READER_CONTROL_HEADER_TOUCH_SIZE, ReaderControlHeaderChrome,
   ReaderControlHeaderScene } from './ReaderControlHeaderChrome';
 import {
   READER_CONTROL_HOME_SECTION_GAP,
-  READER_CONTROL_MR1_DOCK_TRANSLATE_Y,
-  READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y,
-  ReaderControlGeometry,
-  ReaderControlMotionFrameCache,
-  ReaderControlPanelLayoutGeometry,
+  READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
   readerControlHasFullContentSurface,
   readerControlHasQuickContentSurface,
-  readerControlMotionBounds,
-  sampleReaderControlMotionComposition,
   type ReaderControlBackdropRect,
-  type ReaderControlMotionBounds,
   type ReaderControlMotionFrame,
-  type ReaderControlPanelLayoutEnvironment,
 } from './ReaderControlLayout';
 import { ReaderControlModuleNavigation, type ReaderControlNavigationModule } from './ReaderControlModuleNavigation';
 import { ReaderControlPanelModuleContent, ReaderControlPanelModuleScene } from './ReaderControlPanelModuleContent';
@@ -62,39 +37,26 @@ import {
 } from './ReaderControlQuickHome';
 import {
   ReaderControlFactDelivery,
-  copyReaderControlSessionState,
-  createReaderControlSessionState,
   defaultReaderControlIntent,
   openReaderControlMoreSheet,
   readerControlContentLocation,
-  readerControlIsDirectSheet,
-  readerControlNativeMotionMode,
-  readerControlSessionStateEquals,
-  readerControlTargetLocation,
   readerMoreDismissTarget,
-  sampleReaderControlSession,
-  setReaderControlDirectoryTab,
-  setReaderControlHostPage,
   type ReaderControlDocumentSnapshot,
   type ReaderControlFactWatch,
   type ReaderControlGeometrySnapshot,
-  type ReaderControlHostTiming,
   type ReaderControlIntent,
   type ReaderControlIntentHandler,
   type ReaderControlIntentResult,
   type ReaderControlLaunchSnapshot,
-  type ReaderControlLaunchSource,
   type ReaderControlLocation,
   type ReaderControlModule,
   type ReaderControlMoreSheetMode,
-  type ReaderControlNativeMotionMode,
-  type ReaderControlPage,
   type ReaderControlPanelFacts,
   type ReaderControlPlaybackSnapshot,
   type ReaderControlPreferencesSnapshot,
   type ReaderControlSessionState,
   type ReaderControlTemporaryInputKind,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import {
   ReaderControlTopBar,
   ReaderControlTopBarActions,
@@ -104,8 +66,12 @@ import {
   ReaderControlShortWindowActions,
   type ReaderControlTopBarView,
 } from './ReaderControlTopBar';
+import {
+  ReaderControlPanelMotionPaint, ReaderControlPanelRuntimeHost, ReaderControlPanelScrim,
+  type ReaderControlPanelRuntimeEnvironment,
+} from './ReaderControlPanelSurface';
+import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 import { readerControlExtentFits, type ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
-import { readerSessionMorphActorId, ReaderSessionMorphSourceMeasurement, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
 @Observed
 export class ReaderControlPanelFrame implements ReaderControlPanelFacts {
@@ -127,873 +93,6 @@ export class ReaderControlPanelFrame implements ReaderControlPanelFacts {
 interface ReaderPanelFrameProps { frame: ReaderControlMotionFrame; }
 interface ReaderPanelSurfaceProps extends ReaderPanelFrameProps { direct: boolean; }
 interface ReaderContentFillProps extends ReaderPanelFrameProps { full: boolean; }
-
-interface ReaderControlPanelRuntimeEnvironment {
-  readonly facts: () => ReaderControlPanelFacts;
-  readonly paint: () => ReaderControlPanelMotionPaint;
-  readonly context: () => UIContext;
-  readonly linkedSession: () => ReaderControlSessionState;
-  readonly publishSession: (session: ReaderControlSessionState) => void;
-  readonly intent: (intent: ReaderControlIntent) => ReaderControlIntentResult;
-  readonly hasIntent: () => boolean;
-  readonly editingOffset: () => number;
-  readonly setEditingOffset: (offset: number) => void;
-  readonly alignmentPreference: () => string;
-  readonly foreground: () => boolean;
-  readonly holdsPlacement: () => boolean;
-  readonly syncProgress: () => void;
-  readonly invalidateProgress: () => void;
-  readonly cancelBrightness: () => void;
-  readonly retirePress: () => void;
-  readonly admitInitialBookmark: () => void;
-  readonly canStepChapter: (direction: number) => boolean;
-  readonly topBarMenuVisible: () => boolean;
-  readonly dismissTopBarMenu: () => void;
-  readonly topBarRectangle: () => ReaderControlBackdropRect;
-  readonly retireTopBarTrace: () => void;
-}
-
-@Observed
-class ReaderControlPanelMotionPaint {
-  @Track visualSession: ReaderControlSessionState = createReaderControlSessionState();
-  @Track dockAlignment: ReaderControlAlignment = 'center';
-  @Track visualExpansionProgress: number = 0;
-  @Track visualVisibilityProgress: number = 0;
-  @Track controlActorsRetained: boolean = false;
-  @Track visualHeldPointerId: number = -1;
-  @Track contentMotionProgress: number = 0;
-  @Track moduleMotionX: number = 0;
-  @Track moduleMotionY: number = 0;
-  @Track moduleMotionOpacity: number = 1;
-  @Track visualDirectSheet: boolean = false;
-  @Track directSheetClosing: boolean = false;
-  @Track controlPresented: boolean = false;
-  @Track visibilityAnimating: boolean = false;
-  @Track topBarTranslateY: number = READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y;
-  @Track topBarOpacity: number = 0;
-  @Track dockTranslateY: number = READER_CONTROL_MR1_DOCK_TRANSLATE_Y;
-  @Track dockOpacity: number = 0;
-  @Track directSheetTranslateX: number = 0;
-  @Track directSheetTranslateY: number = 0;
-  @Track directSheetScrimOpacity: number = 0;
-  @Track directSheetOpacity: number = 0;
-  @Track lastVisibleContentLocation: ReaderControlLocation = {
-    level: 'home', module: 'directory', directoryTab: 'directory', form: 'quick',
-  };
-  @Track lastBaseContentLocation: ReaderControlLocation = {
-    level: 'home', module: 'directory', directoryTab: 'directory', form: 'quick',
-  };
-}
-
-class ReaderControlPanelRuntimeHost {
-  readonly host: ReaderControlPanelRuntimeEnvironment;
-  private readonly placement: ReaderControlPlacement = new ReaderControlPlacement();
-  private readonly placementPointers: Set<number> = new Set();
-  private gripRequested: boolean = false;
-  private holdingHand: ReaderHoldingHand = undefined;
-  private unbindHoldingHand: (() => void) | undefined = undefined;
-  private placementTimer: number = -1;
-  private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
-  private temporaryInputScope: string = '';
-  private temporaryInputKind: ReaderControlTemporaryInputKind = '';
-  private endInlineEditing: (() => void | Promise<void>) | undefined = undefined;
-  private runtimeMounted: boolean = false;
-  private runtimeLifecycle: number = 0;
-  private rootScreenX: number = 0;
-  private rootScreenY: number = 0;
-  private modulePaintKey: string = '';
-  private appearanceFontReorderActive: boolean = false;
-  private geo: ReaderControlGeometry = new ReaderControlGeometry(false);
-  private dockRect: ReaderControlBackdropRect = { x: 0, y: 0, width: 0, height: 0, borderRadius: 24 };
-  private dockMeasured: boolean = false;
-  private readonly backdropRegions: ReaderControlBackdropRect[] = [
-    this.dockRect,
-    { x: 0, y: 0, width: 0, height: 0, borderRadius: 24 },
-  ];
-  private readonly controlMotionCurve = curves.cubicBezierCurve(0.2, 0, 0, 1);
-  private nativeMotionGeneration: number = 0;
-  private nativeMotionMode: ReaderControlNativeMotionMode | '' = '';
-  private nativeMotionTicket: number = 0;
-  private nativeMotionTimer: number = -1;
-  private launchFrameCache: ReaderControlMotionFrameCache = new ReaderControlMotionFrameCache();
-  private capturedLaunchGeneration: number = 0;
-  private launchSourceVisibleGeneration: number = 0;
-  private launchSourceVisibleKind: ReaderSessionMorphSourceKind | undefined = undefined;
-  private launchSourceReadyGeneration: number = 0;
-  private sessionMorphMeasurementRevision: number = 0;
-
-  readonly layoutGeometry: ReaderControlPanelLayoutGeometry;
-
-  constructor(host: ReaderControlPanelRuntimeEnvironment) {
-    this.host = host;
-    const layoutEnv: ReaderControlPanelLayoutEnvironment = {
-      layout: (): ReaderControlLayoutSnapshot => this.host.facts().geometry.layout,
-      visualVisibilityProgress: (): number => this.host.paint().visualVisibilityProgress,
-      visualExpansionProgress: (): number => this.host.paint().visualExpansionProgress,
-      visualDirectSheet: (): boolean => this.host.paint().visualDirectSheet,
-      controlPresented: (): boolean => this.host.paint().controlPresented,
-      directSheetEnabled: (): boolean => this.host.facts().geometry.directSheet,
-      reduceMotion: (): boolean => this.host.facts().geometry.reduceMotion,
-      dockAlignment: (): ReaderControlAlignment => this.host.paint().dockAlignment,
-      directSheetTranslateY: (): number => this.host.paint().directSheetTranslateY,
-      dockTranslateY: (): number => this.host.paint().dockTranslateY,
-      editingOffset: (): number => this.host.editingOffset(),
-      contentLocation: (): ReaderControlLocation => this.contentLocation(),
-      baseContentLocation: (): ReaderControlLocation => this.baseContentLocation(),
-      rootScreenX: (): number => this.rootScreenX,
-      rootScreenY: (): number => this.rootScreenY,
-      nativeMotionActive: (): boolean => this.nativeMotionMode !== '',
-      launchActive: (): boolean => this.launchActive(),
-      launchFrame: (): ReaderControlMotionFrame => this.sampleLaunchFrame(),
-    };
-    this.layoutGeometry = new ReaderControlPanelLayoutGeometry(layoutEnv);
-  }
-
-  private launchActive(): boolean {
-    const launch = this.host.facts().launch;
-    return launch.sample !== undefined && (launch.ownsControls || launch.recovering);
-  }
-
-  private sampleLaunchFrame(): ReaderControlMotionFrame {
-    const layout = this.host.facts().geometry.layout;
-    const bounds: ReaderControlMotionBounds = readerControlMotionBounds(
-      layout.fullPanelWidth,
-      this.layoutGeometry.controlPanelHeight(),
-      layout.dockBottomGap,
-      this.layoutGeometry.controlQuickHeight(),
-      layout.contentBudget,
-    );
-    const island = this.host.facts().geometry.fixedIsland ? 'module' : 'legacy';
-    const frame = this.launchFrameCache.sample(
-      1,
-      this.host.paint().contentMotionProgress,
-      bounds.width,
-      bounds.fullHeight,
-      bounds.bottomGap,
-      bounds.quickHeight,
-      bounds.contentBudget,
-      island,
-      this.host.facts().geometry.reduceMotion,
-    );
-    const remainder = this.host.facts().launch.recovering ? 1 - this.host.paint().visualVisibilityProgress : 1;
-    frame.topBar.translateY = this.host.facts().geometry.reduceMotion ? 0 : this.host.facts().launch.topBarOffsetY * remainder;
-    frame.dock.translateY = this.host.facts().geometry.reduceMotion ? 0 : this.host.facts().launch.dockOffsetY * remainder;
-    return frame;
-  }
-
-  mounted(): boolean { return this.runtimeMounted; }
-  mountGeneration(): number { return this.runtimeLifecycle; }
-  inputTicket(): number { return this.host.paint().visualSession.epoch; }
-  visualState(): ReaderControlSessionState { return this.host.paint().visualSession; }
-  editingVisibility(): ReaderEditingVisibility { return this.editingHost; }
-  nativeGeometry(): ReaderControlGeometry { return this.geo; }
-
-  mount(): void {
-    this.runtimeMounted = true;
-    this.runtimeLifecycle += 1;
-    this.geo = new ReaderControlGeometry(this.host.facts().geometry.layout.isExpanded());
-    this.host.paint().visualSession = copyReaderControlSessionState(this.host.linkedSession());
-    this.host.admitInitialBookmark();
-    this.mountEditingHost();
-    this.onControlSessionChanged();
-    this.refreshDockPlacement();
-  }
-
-  unmount(): void {
-    this.retireTemporaryInput();
-    this.runtimeMounted = false;
-    this.cancelNativeMotion();
-    this.unbindHoldingGrip();
-    this.clearPlacementTimer();
-    this.editingHost.unmount();
-    this.placementPointers.clear();
-    this.temporaryInputKind = '';
-    this.temporaryInputScope = '';
-    this.endInlineEditing = undefined;
-  }
-
-  private hostTiming(): ReaderControlHostTiming {
-    const reduce = this.host.facts().geometry.reduceMotion;
-    const direct = this.host.facts().geometry.directSheet;
-    return {
-      showDurationMs: readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, reduce),
-      dismissDurationMs: readerMotionValueDurationMs(READER_CONTROL_DISMISS_MS, reduce),
-      morphDurationMs: readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, reduce),
-      navigateDurationMs: readerMotionValueDurationMs(READER_CONTROL_EXPAND_MS, reduce),
-      directSheetDurationMs: direct ? readerMotionValueDurationMs(READER_CONTROL_OPEN_MS, reduce) : undefined,
-      directSheetCloseDurationMs: direct ? readerMotionValueDurationMs(READER_CONTROL_DISMISS_MS, reduce) : undefined,
-      fixedIsland: this.host.facts().geometry.fixedIsland,
-    };
-  }
-
-  onControlSessionChanged(): void {
-    if (!this.runtimeMounted) return;
-    const linked = this.host.linkedSession();
-    if (readerControlSessionStateEquals(this.host.paint().visualSession, linked)) return;
-    this.applySessionTransition(copyReaderControlSessionState(linked));
-  }
-
-  private applySessionTransition(next: ReaderControlSessionState): void {
-    this.rememberVisibleContentLocation(next);
-    this.host.paint().visualSession = next;
-    const transition = next.transition;
-    const visual = sampleReaderControlSession(next);
-    const targetVisibility = transition?.to.visibilityProgress ?? visual.visibilityProgress;
-    const paint = this.host.paint();
-    if (visual.visibilityProgress > 0 || targetVisibility > 0) {
-      paint.controlActorsRetained = true;
-    }
-    if (this.host.topBarMenuVisible() && targetVisibility <= 0) {
-      this.host.dismissTopBarMenu();
-    }
-
-    if (transition === undefined) {
-      this.cancelNativeMotion();
-      paint.visualExpansionProgress = visual.expansionProgress;
-      paint.visualVisibilityProgress = visual.visibilityProgress;
-      paint.visualHeldPointerId = next.heldPointerId;
-      paint.controlPresented = visual.visibilityProgress > 0 || this.launchActive();
-      paint.visibilityAnimating = false;
-      this.updateModuleMotion(next);
-      this.paintChrome(visual.visibilityProgress > 0, this.host.facts().geometry.reduceMotion);
-      this.syncDirectSheetPose();
-      this.publishContentFrame(this.frame());
-      this.publishDockBounds(paint.dockTranslateY);
-      this.reportBackdropRegions();
-      this.confirmLaunchSourceReady();
-      return;
-    }
-
-    const mode = readerControlNativeMotionMode(
-      transition.kind,
-      this.host.facts().geometry.fixedIsland,
-      this.host.facts().geometry.directSheet && readerControlTargetLocation(next).level === 'secondary' &&
-        readerControlIsDirectSheet(readerControlTargetLocation(next).module),
-      this.host.facts().geometry.directSheet && (
-        (transition.fromLocation.level === 'secondary' && readerControlIsDirectSheet(transition.fromLocation.module)) ||
-        (readerControlTargetLocation(next).level === 'secondary' && readerControlIsDirectSheet(readerControlTargetLocation(next).module))
-      ),
-      next.heldPointerId,
-      false,
-    );
-    this.runNativeMotion(mode, next);
-  }
-
-  private cancelNativeMotion(): void {
-    this.nativeMotionGeneration += 1;
-    this.nativeMotionMode = '';
-    if (this.nativeMotionTimer >= 0) {
-      clearTimeout(this.nativeMotionTimer);
-      this.nativeMotionTimer = -1;
-    }
-    if (this.host.paint().visibilityAnimating) this.host.paint().visibilityAnimating = false;
-  }
-
-  private runNativeMotion(mode: ReaderControlNativeMotionMode, session: ReaderControlSessionState): void {
-    this.cancelNativeMotion();
-    this.nativeMotionMode = mode;
-    this.nativeMotionTicket += 1;
-    const ticket = this.nativeMotionTicket;
-    const generation = this.nativeMotionGeneration;
-    const paint = this.host.paint();
-    const transition = session.transition;
-    if (transition === undefined) return;
-    const duration = Math.max(0, transition.durationMs);
-    const reduce = this.host.facts().geometry.reduceMotion;
-    const target = readerControlTargetLocation(session);
-    const wasRetained = paint.controlActorsRetained;
-
-    paint.visualHeldPointerId = session.heldPointerId;
-    paint.controlPresented = true;
-    paint.visibilityAnimating = mode === 'visibility';
-
-    if (mode === 'visibility') {
-      const opening = transition.to.visibilityProgress > 0;
-      const location = opening ? target : readerControlContentLocation(session);
-      const direct = this.host.facts().geometry.directSheet && location.level === 'secondary' &&
-        readerControlIsDirectSheet(location.module);
-      const enter = !wasRetained && opening;
-      paint.visualDirectSheet = direct;
-      paint.directSheetClosing = false;
-      paint.visualExpansionProgress = transition.to.expansionProgress;
-      paint.visualVisibilityProgress = opening ? 1 : 0;
-      this.clearModuleMotion();
-      paint.directSheetTranslateX = 0;
-      paint.directSheetTranslateY = 0;
-      if (!direct || enter) {
-        paint.directSheetOpacity = 0;
-        paint.directSheetScrimOpacity = 0;
-      }
-      if (enter) this.paintChrome(false, reduce);
-      this.startNativeAnimate(generation, ticket, duration, session, (): void => {
-        this.paintChrome(opening, reduce);
-        if (direct) this.paintSheet(false, 0, opening ? 1 : 0, opening ? 1 : 0);
-      });
-    } else if (mode === 'directSheet') {
-      const from = transition.fromLocation;
-      const fromDirect = from.level === 'secondary' && readerControlIsDirectSheet(from.module);
-      const toDirect = target.level === 'secondary' && readerControlIsDirectSheet(target.module);
-      const opening = toDirect && !fromDirect;
-      const closing = !toDirect && fromDirect;
-      const expanded = this.host.facts().geometry.layout.isExpanded();
-      const offscreen = reduce ? 0 : this.computeDirectSheetOffset();
-      paint.visualVisibilityProgress = 1;
-      this.paintChrome(true, reduce);
-      paint.visualDirectSheet = true;
-      paint.directSheetClosing = closing && target.level === 'home';
-      paint.visualExpansionProgress = 1;
-      this.clearModuleMotion();
-      if (opening) this.paintSheet(expanded, offscreen, reduce ? 0 : 1, 0);
-      this.startNativeAnimate(generation, ticket, duration, session, (): void => {
-        this.paintSheet(expanded, closing ? offscreen : 0, closing && reduce ? 0 : 1, closing ? 0 : 1);
-      });
-    } else {
-      const morph = mode === 'morph';
-      const navigate = transition.kind === 'navigate';
-      paint.visualVisibilityProgress = 1;
-      this.paintChrome(true, reduce);
-      if (!morph) paint.visualExpansionProgress = transition.to.expansionProgress;
-      if (!morph || navigate) this.updateModuleMotion(session);
-      this.startNativeAnimate(generation, ticket, duration, session, (): void => {
-        if (morph) paint.visualExpansionProgress = transition.to.expansionProgress;
-        this.clearModuleMotion();
-        if (morph) this.publishContentFrame(this.layoutFrame());
-      });
-    }
-
-    this.publishContentFrame(this.layoutFrame());
-    this.host.syncProgress();
-    this.host.intent({ kind: 'visualSessionChange', state: session });
-    this.publishDockBounds(0);
-    this.reportBackdropRegions();
-    this.confirmLaunchSourceReady();
-  }
-
-  private startNativeAnimate(
-    generation: number,
-    ticket: number,
-    duration: number,
-    session: ReaderControlSessionState,
-    apply: () => void,
-  ): void {
-    const finish = (): void => {
-      if (!this.runtimeMounted || this.nativeMotionGeneration !== generation || this.nativeMotionTicket !== ticket) return;
-      this.nativeMotionMode = '';
-      this.host.paint().visibilityAnimating = false;
-      const settled: ReaderControlSessionState = {
-        location: session.transition?.toLocation ?? session.location,
-        transition: undefined,
-        heldPointerId: -1,
-        epoch: session.epoch,
-        closeRevision: session.closeRevision + (session.transition?.kind === 'dismiss' ? 1 : 0),
-      };
-      this.host.paint().visualSession = settled;
-      this.host.paint().directSheetClosing = false;
-      this.host.paint().controlPresented = settled.location.level !== 'hidden' || this.launchActive();
-      if (!readerControlSessionStateEquals(this.host.linkedSession(), settled)) {
-        this.host.publishSession(settled);
-      }
-      this.host.intent({ kind: 'visualSessionChange', state: settled });
-      this.publishDockBounds(this.host.paint().dockTranslateY);
-      this.reportBackdropRegions();
-    };
-    const reduce = this.host.facts().geometry.reduceMotion;
-    if (duration <= 0 || reduce) {
-      apply();
-      finish();
-      return;
-    }
-    this.host.context().animateTo(
-      {
-        duration,
-        curve: this.controlMotionCurve,
-        onFinish: finish,
-      },
-      apply,
-    );
-    this.nativeMotionTimer = setTimeout(finish, duration + 64);
-  }
-
-  private paintChrome(open: boolean, reduce: boolean): void {
-    const paint = this.host.paint();
-    paint.topBarOpacity = open ? 1 : 0;
-    paint.dockOpacity = open ? 1 : 0;
-    paint.topBarTranslateY = open || reduce ? 0 : READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y;
-    paint.dockTranslateY = open || reduce ? 0 : READER_CONTROL_MR1_DOCK_TRANSLATE_Y;
-  }
-
-  private paintSheet(expanded: boolean, offset: number, sheetOpacity: number, scrimOpacity: number): void {
-    const paint = this.host.paint();
-    paint.directSheetTranslateX = expanded ? offset : 0;
-    paint.directSheetTranslateY = expanded ? 0 : offset;
-    paint.directSheetOpacity = sheetOpacity;
-    paint.directSheetScrimOpacity = scrimOpacity;
-  }
-
-  private computeDirectSheetOffset(): number {
-    const layout = this.host.facts().geometry.layout;
-    return layout.isExpanded()
-      ? Math.max(0, layout.viewportWidth - this.directSheetLeft())
-      : this.directSheetHeight() + this.layoutGeometry.directSheetBottom();
-  }
-
-  private syncDirectSheetPose(): void {
-    const reduce = this.host.facts().geometry.reduceMotion;
-    const active = this.directSheetVisible();
-    const expanded = this.host.facts().geometry.layout.isExpanded();
-    const visibility = this.host.paint().visualVisibilityProgress;
-    if (!active) {
-      this.paintSheet(expanded, 0, 0, 0);
-      return;
-    }
-    const offset = reduce ? 0 : this.computeDirectSheetOffset() * (1 - visibility);
-    this.paintSheet(expanded, offset, reduce ? visibility : 1, visibility);
-  }
-
-  private clearModuleMotion(): void {
-    const paint = this.host.paint();
-    paint.moduleMotionX = 0;
-    paint.moduleMotionY = 0;
-    paint.moduleMotionOpacity = 1;
-  }
-
-  private updateModuleMotion(session: ReaderControlSessionState): void {
-    const location = readerControlContentLocation(session);
-    const active = `${location.level}:${location.module}`;
-    const transition = session.transition;
-    const target = readerControlTargetLocation(session);
-    const fromDirect = transition?.fromLocation.level === 'secondary' && readerControlIsDirectSheet(transition.fromLocation.module);
-    const toDirect = target.level === 'secondary' && readerControlIsDirectSheet(target.module);
-    const paint = this.host.paint();
-    paint.visualDirectSheet = toDirect || fromDirect;
-    paint.directSheetClosing = this.host.facts().geometry.directSheet && fromDirect && target.level === 'home';
-    const previous = this.modulePaintKey;
-    this.modulePaintKey = active;
-    if (this.host.facts().geometry.reduceMotion && previous.length > 0 && previous !== active &&
-      location.level !== 'hidden' && !previous.startsWith('hidden:') && !fromDirect && !toDirect) {
-      paint.moduleMotionX = 0;
-      paint.moduleMotionY = 0;
-      paint.moduleMotionOpacity = 0;
-      this.host.context().animateTo(readerMotionReducedFadeParam(), (): void => { paint.moduleMotionOpacity = 1; });
-      return;
-    }
-    this.clearModuleMotion();
-  }
-
-  private publishContentFrame(frame: ReaderControlMotionFrame): void {
-    const paint = this.host.paint();
-    if (paint.contentMotionProgress !== frame.progress) paint.contentMotionProgress = frame.progress;
-  }
-
-  private publishDockBounds(translateY: number): void {
-    const direct = this.directSheetVisible();
-    const shell = direct ? this.directSheetLayoutFrame().shell : this.baseLayoutFrame().shell;
-    this.dockRect.x = this.rootScreenX + (direct ? this.directSheetLeft() : this.baseDockLeft());
-    this.dockRect.y = this.rootScreenY + (direct ? this.directSheetPresentedTop() : this.basePresentedDockTop()) + shell.y + translateY;
-    this.dockRect.width = shell.width;
-    this.dockRect.height = shell.height;
-  }
-
-  private rememberVisibleContentLocation(state: ReaderControlSessionState): void {
-    const location = readerControlContentLocation(state);
-    if (location.level === 'hidden') return;
-    const paint = this.host.paint();
-    paint.lastVisibleContentLocation = location;
-    const isDirect = this.host.facts().geometry.directSheet && location.level === 'secondary' &&
-      readerControlIsDirectSheet(location.module);
-    if (!isDirect) {
-      paint.lastBaseContentLocation = location;
-    }
-  }
-
-  onLayoutChanged(): void {
-    this.geo = new ReaderControlGeometry(this.host.facts().geometry.layout.isExpanded());
-    this.publishDockBounds(this.host.paint().dockTranslateY);
-    this.reportBackdropRegions();
-    this.refreshDockPlacement();
-  }
-
-  onLaunchSampleChanged(): void {
-    this.refreshDockPlacement();
-    const sample = this.host.facts().launch.sample;
-    if (sample === undefined) {
-      this.launchSourceVisibleGeneration = 0;
-      this.launchSourceVisibleKind = undefined;
-      return;
-    }
-    const generation = this.host.facts().launch.generation;
-    if (this.capturedLaunchGeneration === generation) return;
-    this.capturedLaunchGeneration = generation;
-    const layout = this.host.facts().geometry.layout;
-    const endpoint = sampleReaderControlMotionComposition(
-      { visibilityProgress: 1, expansionProgress: this.host.paint().contentMotionProgress },
-      readerControlMotionBounds(layout.fullPanelWidth, this.layoutGeometry.controlPanelHeight(), layout.dockBottomGap,
-        this.layoutGeometry.controlQuickHeight(), layout.contentBudget),
-    );
-    const launchSource: ReaderControlLaunchSource = {
-      generation,
-      kind: this.host.facts().launch.sourceKind,
-      motionProgress: this.host.paint().contentMotionProgress,
-      width: this.host.facts().geometry.fixedIsland ? sample.sourceWidth : endpoint.content.width,
-      height: this.host.facts().geometry.fixedIsland ? sample.sourceHeight : endpoint.content.height,
-      fullHeight: this.layoutGeometry.frame().content.height,
-      canPrevious: this.host.canStepChapter(-1),
-      canNext: this.host.canStepChapter(1),
-      current: (): boolean => this.runtimeMounted && this.host.facts().launch.generation === generation,
-    };
-    this.host.intent({ kind: 'launchSource', source: launchSource });
-  }
-
-  onLaunchSourceVisible(kind: ReaderSessionMorphSourceKind): void {
-    const generation = this.host.facts().launch.generation;
-    if (generation <= 0) return;
-    this.launchSourceVisibleGeneration = generation;
-    this.launchSourceVisibleKind = kind;
-    this.confirmLaunchSourceReady();
-  }
-
-  reportSessionMorphSource(kind: ReaderSessionMorphSourceKind, left: number, top: number, width: number, height: number): void {
-    if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) ||
-      !Number.isFinite(height) || width <= 0 || height <= 0) {
-      return;
-    }
-    if (this.host.facts().launch.ownsControls || this.host.facts().launch.recovering) return;
-    const layout = this.host.facts().geometry.layout;
-    const frame = this.baseLayoutFrame();
-    this.host.intent({
-      kind: 'sessionLaunchShellMeasured',
-      topExit: layout.topBarTop + layout.topBarHeight,
-      dockExit: layout.viewportHeight - this.basePresentedDockTop() - frame.shell.y,
-    });
-    const localLeft = left - this.rootScreenX;
-    const localTop = top - this.rootScreenY;
-    const clipLeft = this.baseDockLeft() + frame.content.x;
-    const clipTop = this.basePresentedDockTop() + frame.content.y + frame.dock.translateY;
-    const visibleLeft = Math.max(0, clipLeft - localLeft);
-    const visibleTop = Math.max(0, clipTop - localTop);
-    const visibleRight = Math.min(width, clipLeft + frame.content.width - localLeft);
-    const visibleBottom = Math.min(height, clipTop + frame.content.height - localTop);
-    if (visibleRight <= visibleLeft || visibleBottom <= visibleTop) return;
-    this.sessionMorphMeasurementRevision += 1;
-    const cornerRadius = this.host.facts().geometry.fixedIsland || kind === 'quickAutoPage'
-      ? 12 : kind === 'fullTtsPlayback' ? 14 : 8;
-    this.host.intent({
-      kind: 'sessionMorphSourceMeasured',
-      measurement: new ReaderSessionMorphSourceMeasurement(
-        kind,
-        readerSessionMorphActorId(kind),
-        localLeft,
-        localTop,
-        width,
-        height,
-        this.sessionMorphMeasurementRevision,
-        visibleLeft,
-        visibleTop,
-        visibleRight,
-        visibleBottom,
-        cornerRadius,
-      ),
-    });
-  }
-
-  confirmLaunchSourceReady(): void {
-    const launch = this.host.facts().launch;
-    if (launch.sample === undefined || launch.generation <= 0 || this.launchSourceReadyGeneration === launch.generation) return;
-    if (this.launchSourceVisibleGeneration === launch.generation && this.launchSourceVisibleKind === launch.sourceKind) {
-      this.launchSourceReadyGeneration = launch.generation;
-      this.host.intent({ kind: 'launchSourceReady', generation: launch.generation });
-    }
-  }
-
-  onRuntimeEnabledChanged(): void {
-    if (!this.host.facts().geometry.inputEnabled) this.retireTemporaryInput();
-  }
-
-  onTemporaryLayerActivityChanged(): void {
-    this.reportBackdropRegions();
-  }
-
-  retireTemporaryInput(): void {
-    if (this.temporaryInputKind.length === 0) return;
-    const endEditing = this.endInlineEditing;
-    this.temporaryInputKind = '';
-    this.temporaryInputScope = '';
-    this.endInlineEditing = undefined;
-    this.host.intent({ kind: 'temporaryLayerChange', active: false, layer: '' });
-    if (endEditing !== undefined) void endEditing();
-  }
-
-  onEditingWindowChanged(): void {
-    if (!readerControlKeyboardVisible(readerWindowMetrics())) this.host.setEditingOffset(0);
-    this.editingHost.refresh();
-  }
-
-  private mountEditingHost(): void {
-    this.editingHost.mount({
-      current: (): boolean => this.runtimeMounted && this.host.facts().geometry.inputEnabled &&
-        !this.host.facts().geometry.obscured && this.frame().visibility > 0,
-      metrics: readerWindowMetrics,
-      viewport: (): ReaderRectVp => new ReaderRectVp(
-        this.rootScreenX,
-        this.rootScreenY,
-        this.host.facts().geometry.layout.viewportWidth,
-        this.host.facts().geometry.layout.viewportHeight,
-      ),
-      scroll: (_delta: number): void => {},
-      revealRegion: (task: ReaderRectVp): ReaderRectVp => this.layoutGeometry.editingRevealRegion(task),
-      translate: (delta: number): void => {
-        this.host.setEditingOffset(this.layoutGeometry.computeEditingOffset(delta));
-        this.reportBackdropRegions();
-      },
-    });
-  }
-
-  panelAreaChanged(current: Area): void {
-    const nextX = typeof current.globalPosition?.x === 'number' ? current.globalPosition.x : 0;
-    const nextY = typeof current.globalPosition?.y === 'number' ? current.globalPosition.y : 0;
-    if (Math.abs(nextX - this.rootScreenX) > 0.5 || Math.abs(nextY - this.rootScreenY) > 0.5) {
-      this.rootScreenX = nextX;
-      this.rootScreenY = nextY;
-    }
-    this.dockMeasured = Number(current.width) > 0 && Number(current.height) > 0;
-    this.publishDockBounds(this.host.paint().dockTranslateY);
-    this.reportBackdropRegions();
-  }
-
-  reportBackdropRegions(): void {
-    const topBarRect = this.host.topBarRectangle();
-    this.backdropRegions[1].x = topBarRect.x;
-    this.backdropRegions[1].y = topBarRect.y;
-    this.backdropRegions[1].width = topBarRect.width;
-    this.backdropRegions[1].height = topBarRect.height;
-    this.host.intent({ kind: 'backdropRegionsChange', regions: this.backdropRegions, ready: this.dockMeasured });
-  }
-
-  onDockPlacementTouch(event: TouchEvent): void {
-    const pointers = event.changedTouches.length > 0 ? event.changedTouches : event.touches;
-    for (let index = 0; index < pointers.length; index += 1) {
-      const pointer = pointers[index];
-      if (event.type === TouchType.Down) {
-        this.placementPointers.add(pointer.id);
-      } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-        this.placementPointers.delete(pointer.id);
-      }
-    }
-    this.refreshDockPlacement();
-  }
-
-  refreshDockPlacement(): void {
-    const preference = this.host.alignmentPreference();
-    if (preference !== 'auto') {
-      this.unbindHoldingGrip();
-      this.host.paint().dockAlignment = preference === 'left' ? 'left' : preference === 'right' ? 'right' : 'center';
-      return;
-    }
-    const wantGrip = this.runtimeMounted && this.host.foreground() && this.host.facts().geometry.layout.isExpanded() &&
-      this.host.paint().visualVisibilityProgress > 0 && !this.host.holdsPlacement() && this.placementPointers.size === 0;
-    if (wantGrip && !this.gripRequested) {
-      this.gripRequested = true;
-      this.unbindHoldingHand = subscribeReaderHoldingHand((hand: ReaderHoldingHand): void => {
-        if (!this.runtimeMounted || !this.gripRequested) return;
-        this.holdingHand = hand;
-        this.host.paint().dockAlignment = readerControlAlignment(this.holdingHand);
-      });
-    } else if (!wantGrip && this.gripRequested) {
-      this.unbindHoldingGrip();
-    }
-    if (!this.gripRequested && this.holdingHand === undefined) {
-      this.host.paint().dockAlignment = 'center';
-    }
-  }
-
-  private unbindHoldingGrip(): void {
-    this.gripRequested = false;
-    if (this.unbindHoldingHand !== undefined) {
-      this.unbindHoldingHand();
-      this.unbindHoldingHand = undefined;
-    }
-  }
-
-  private clearPlacementTimer(): void {
-    if (this.placementTimer >= 0) {
-      clearTimeout(this.placementTimer);
-      this.placementTimer = -1;
-    }
-  }
-
-  contentLocation(): ReaderControlLocation {
-    const loc = readerControlContentLocation(this.host.paint().visualSession);
-    return loc.level === 'hidden' ? this.host.paint().lastVisibleContentLocation : loc;
-  }
-
-  baseContentLocation(): ReaderControlLocation {
-    const loc = readerControlContentLocation(this.host.paint().visualSession);
-    if (loc.level === 'hidden') return this.host.paint().lastBaseContentLocation;
-    const isDirect = this.host.facts().geometry.directSheet && loc.level === 'secondary' &&
-      readerControlIsDirectSheet(loc.module);
-    return isDirect ? this.host.paint().lastBaseContentLocation : loc;
-  }
-
-  basePanelHeight(): number { return this.layoutGeometry.basePanelHeight(); }
-  baseDockLeft(): number { return this.layoutGeometry.baseDockLeft(); }
-  basePresentedDockTop(): number { return this.layoutGeometry.basePresentedDockTop(); }
-  baseContentEditingHeight(): number { return this.layoutGeometry.baseContentEditingHeight(); }
-  baseLayoutFrame(): ReaderControlMotionFrame { return this.layoutGeometry.baseLayoutFrame(); }
-  directSheetHeight(): number { return this.layoutGeometry.directSheetHeight(); }
-  directSheetLeft(): number { return this.layoutGeometry.directSheetLeft(); }
-  directSheetPresentedTop(): number { return this.layoutGeometry.directSheetPresentedTop(); }
-  directSheetVisible(): boolean { return this.layoutGeometry.directSheetVisible(); }
-  directSheetContentEditingHeight(): number { return this.layoutGeometry.directSheetContentEditingHeight(); }
-  directSheetLayoutFrame(): ReaderControlMotionFrame { return this.layoutGeometry.directSheetLayoutFrame(); }
-  frame(): ReaderControlMotionFrame { return this.layoutGeometry.frame(); }
-  layoutFrame(): ReaderControlMotionFrame { return this.layoutGeometry.layoutFrame(); }
-
-  activeNavigationModule(): ReaderControlNavigationModule | '' {
-    const loc = this.baseContentLocation();
-    if (loc.level !== 'secondary') return '';
-    if (loc.module === 'tts' || loc.module === 'autoPage' ||
-      loc.module === 'appearance' || loc.module === 'settings') {
-      return loc.module;
-    }
-    return '';
-  }
-
-  requestPage(page: ReaderControlPage, origin?: string): void {
-    if (page === 'home') this.retireTemporaryInput();
-    const next = setReaderControlHostPage(this.host.paint().visualSession, page, this.hostTiming());
-    if (readerControlSessionStateEquals(this.host.paint().visualSession, next)) return;
-    if (this.host.hasIntent()) {
-      this.host.intent({ kind: 'pageChange', page, origin });
-      return;
-    }
-    this.host.publishSession(next);
-    this.applySessionTransition(next);
-  }
-
-  collapseControl(): void {
-    if (this.directSheetVisible()) {
-      this.closeDirectSheet();
-      return;
-    }
-    if (this.contentLocation().level === 'secondary') {
-      this.requestPage('home', 'collapse');
-      return;
-    }
-    this.host.intent({ kind: 'dismiss' });
-  }
-
-  closeDirectSheet(): void {
-    this.requestPage('home', 'direct-sheet-close');
-  }
-
-  promoteSearch(): void {
-    this.requestPage(this.host.facts().geometry.directSheet ? 'fullSearch' : 'quickSearch', 'quick-search');
-  }
-
-  expandReplace(): void {
-    this.requestPage('quickReplace', 'replace-expand');
-  }
-
-  requestDirectoryTab(tab: string): void {
-    const next = setReaderControlDirectoryTab(this.host.paint().visualSession, tab === 'bookmarks' ? 'bookmarks' : 'directory');
-    if (readerControlSessionStateEquals(this.host.paint().visualSession, next)) return;
-    this.host.publishSession(next);
-    this.applySessionTransition(next);
-  }
-
-  activateModule(module: ReaderControlNavigationModule): void {
-    const cur = this.baseContentLocation();
-    if (cur.level === 'secondary' && cur.module === module) {
-      this.requestPage('home', 'nav-toggle');
-      return;
-    }
-    const page: ReaderControlPage =
-      module === 'tts' ? 'moduleTts' :
-      module === 'autoPage' ? 'quickAutoPage' :
-      module === 'appearance' ? 'moduleAppearance' : 'moduleSettings';
-    this.requestPage(page, 'nav-select');
-  }
-
-  setAppearanceFontReorderActivity(active: boolean): void {
-    if (this.appearanceFontReorderActive === active) return;
-    this.appearanceFontReorderActive = active;
-    this.host.intent({ kind: 'appearanceFontReorderActivityChange', active });
-  }
-
-  controlActionScope(): string {
-    return `${this.host.facts().geometry.openRevision}:${this.runtimeLifecycle}:${this.host.paint().visualSession.epoch}`;
-  }
-
-  currentMoreMenuOwnerScope(): string {
-    return `${this.host.facts().document.source.id}:${this.host.facts().geometry.openRevision}:${this.runtimeLifecycle}`;
-  }
-
-  controlCallbackGuard(): () => boolean {
-    const lifecycle = this.runtimeLifecycle;
-    const openRevision = this.host.facts().geometry.openRevision;
-    return (): boolean => this.runtimeMounted && this.runtimeLifecycle === lifecycle &&
-      this.host.facts().geometry.openRevision === openRevision &&
-      this.host.facts().geometry.inputEnabled && !this.host.facts().geometry.obscured;
-  }
-
-  controlActionHandler(action: () => void): () => void {
-    const guard = this.controlCallbackGuard();
-    return (): void => { if (guard()) action(); };
-  }
-
-  controlActionInputEnabled(): boolean {
-    return this.runtimeMounted && this.host.facts().geometry.inputEnabled &&
-      !this.host.facts().geometry.obscured && this.host.paint().visualVisibilityProgress > 0;
-  }
-
-  navigationInputEnabled(checkMenu: boolean = true): boolean {
-    return this.controlActionInputEnabled() && !this.directSheetVisible() &&
-      (!checkMenu || (!this.host.topBarMenuVisible() && !this.hasCurrentModalInput()));
-  }
-
-  contentInputEnabled(): boolean {
-    return !this.host.paint().directSheetClosing && this.host.facts().geometry.inputEnabled &&
-      ((this.host.intent({ kind: 'inputCurrent' }) as boolean | undefined) ?? true) &&
-      !this.host.facts().geometry.obscured && this.host.paint().visualVisibilityProgress > 0 &&
-      this.host.paint().visualHeldPointerId < 0;
-  }
-
-  secondaryModuleInputEnabled(module: string): boolean {
-    return this.contentLocation().module === module && this.contentInputEnabled();
-  }
-
-  hasCurrentModalInput(): boolean {
-    return this.temporaryInputKind !== '' && this.temporaryInputKind !== 'inlineEditor' &&
-      this.temporaryInputScope === this.currentTemporaryInputScope();
-  }
-
-  private currentTemporaryInputScope(): string {
-    const loc = this.contentLocation();
-    return `${this.host.facts().document.source.id}:${this.host.facts().geometry.openRevision}:${loc.level}:${loc.module}`;
-  }
-
-  moduleTemporaryLayerHandler(module: string): (
-    active: boolean,
-    kind?: ReaderControlTemporaryInputKind,
-    endEditing?: () => void | Promise<void>,
-  ) => void {
-    const scope = this.currentTemporaryInputScope();
-    return (
-      active: boolean,
-      kind: ReaderControlTemporaryInputKind = 'modal',
-      endEditing?: () => void | Promise<void>,
-    ): void => {
-      if (!this.runtimeMounted || scope !== this.currentTemporaryInputScope() || this.contentLocation().module !== module) return;
-      this.temporaryInputKind = active ? kind : '';
-      this.temporaryInputScope = active ? scope : '';
-      this.endInlineEditing = active && kind === 'inlineEditor' ? endEditing : undefined;
-      this.host.intent({ kind: 'temporaryLayerChange', active, layer: this.temporaryInputKind });
-      if (active && module === 'tts' && this.secondaryModuleInputEnabled('tts')) {
-        this.host.intent({ kind: 'ttsConfigurationOpen' });
-      }
-    };
-  }
-}
 
 @Component
 export struct ReaderControlPanel {
@@ -1037,9 +136,6 @@ export struct ReaderControlPanel {
     foreground: (): boolean => this.gripForeground,
     holdsPlacement: (): boolean => this.quickHome.holdingPlacement(),
     syncProgress: (): void => this.quickHome.syncProgressInput(),
-    invalidateProgress: (): void => this.quickHome.invalidateProgressInput(),
-    cancelBrightness: (): void => this.quickHome.cancelBrightnessDrag(),
-    retirePress: (): void => { this.quickOrModulePress = ''; this.quickOrModulePointer = -1; },
     admitInitialBookmark: (): void => {
       this.pageBookmarkFill = this.currentFacts().document.bookmarks.pageStatus === 'bookmarked' ? 1 : 0;
     },
@@ -1047,9 +143,10 @@ export struct ReaderControlPanel {
     topBarMenuVisible: (): boolean => this.topBarOwner.menuVisible(),
     dismissTopBarMenu: (): void => this.topBarOwner.dismissMoreMenu(),
     topBarRectangle: (): ReaderControlBackdropRect => this.topBarOwner.topBarRect(),
-    retireTopBarTrace: (): void => this.topBarOwner.retireMenuTrace(),
   };
   private readonly motion: ReaderControlPanelRuntimeHost = new ReaderControlPanelRuntimeHost(this.motionEnvironment);
+
+  private readonly geometry = this.motion.layoutGeometry;
 
   @State private topBarPaint: ReaderControlTopBarPaint = new ReaderControlTopBarPaint();
   @State private quickHomePaint: ReaderControlQuickHomePaint = new ReaderControlQuickHomePaint();
@@ -1058,7 +155,7 @@ export struct ReaderControlPanel {
     paint: (): ReaderControlTopBarPaint => this.topBarPaint,
     facts: (): ReaderControlPanelFacts => this.currentFacts(),
     layout: (): ReaderControlLayoutSnapshot => this.currentFacts().geometry.layout,
-    frame: (): ReaderControlMotionFrame => this.motion.baseLayoutFrame(),
+    frame: (): ReaderControlMotionFrame => this.geometry.baseLayoutFrame(),
     visualSession: (): ReaderControlSessionState => this.motion.visualState(),
     runtimeMounted: (): boolean => this.motion.mounted(),
     scheme: (): string => this.appScheme,
@@ -1066,8 +163,8 @@ export struct ReaderControlPanel {
     buildTrailing: (): void => { this.controlTopBarTrailing(); },
     uiContext: (): UIContext => this.getUIContext(),
     popupMaterial: (): ReaderCustomSurfacePaint => this.surfaceMaterial('popoverMenu'),
-    directSheetVisible: (): boolean => this.motion.directSheetVisible(),
-    shortHomeContentInput: (): boolean => !this.motion.directSheetVisible() &&
+    directSheetVisible: (): boolean => this.geometry.directSheetVisible(),
+    shortHomeContentInput: (): boolean => !this.geometry.directSheetVisible() &&
       this.motion.baseContentLocation().level === 'home' && this.motion.contentInputEnabled(),
     currentOwnerScope: (): string => this.motion.currentMoreMenuOwnerScope(),
     topBarTranslateY: (): number => this.motionPaint.topBarTranslateY,
@@ -1087,7 +184,7 @@ export struct ReaderControlPanel {
     paint: (): ReaderControlQuickHomePaint => this.quickHomePaint,
     geometry: {
       layout: (): ReaderControlLayoutSnapshot => this.currentFacts().geometry.layout,
-      frame: (): ReaderControlMotionFrame => this.motion.baseLayoutFrame(),
+      frame: (): ReaderControlMotionFrame => this.geometry.baseLayoutFrame(),
       scheme: (): string => this.appScheme,
       reducedMotion: (): boolean => this.currentFacts().geometry.reduceMotion,
       fontScale: (): number => this.currentFacts().geometry.fontScale,
@@ -1101,10 +198,10 @@ export struct ReaderControlPanel {
     input: {
       openRevision: (): number => this.currentFacts().geometry.openRevision,
       lifecycle: (): number => this.motion.mountGeneration(),
-      runtimeTicket: (): number => this.motion.inputTicket(),
+      runtimeTicket: (): number => this.motion.visualState().epoch,
       temporaryLayer: (): ReaderControlTemporaryInputKind => this.currentFacts().geometry.temporary.layer,
       mounted: (): boolean => this.motion.mounted(),
-      canUseContent: (): boolean => !this.motion.directSheetVisible() && this.motion.contentInputEnabled(),
+      canUseContent: (): boolean => !this.geometry.directSheetVisible() && this.motion.contentInputEnabled(),
       menuVisible: (): boolean => this.topBarOwner.menuVisible(),
       pressed: (): string => this.quickOrModulePress,
       location: (): ReaderControlLocation => this.motion.baseContentLocation(),
@@ -1133,10 +230,10 @@ export struct ReaderControlPanel {
         location: (): ReaderControlLocation => this.surfaceLocation(direct),
         scheme: (): string => this.appScheme,
         frostedInner: (): boolean => !direct && this.surfaceMaterial('controlPanel').frosted,
-        directSheetVisible: (): boolean => direct && this.motion.directSheetVisible(),
+        directSheetVisible: (): boolean => direct && this.geometry.directSheetVisible(),
         directSheetClosing: (): boolean => direct && this.motionPaint.directSheetClosing,
         titleAccessible: (): boolean => this.currentFacts().geometry.temporary.layer === '',
-        showActionTarget: (): boolean => direct || !this.motion.directSheetVisible(),
+        showActionTarget: (): boolean => direct || !this.geometry.directSheetVisible(),
         actionInputEnabled: (): boolean => this.motion.controlActionInputEnabled(),
       },
       {
@@ -1148,7 +245,7 @@ export struct ReaderControlPanel {
 
   private createModuleScene(direct: boolean, isMoreSheet: boolean): ReaderControlPanelModuleScene {
     const panelFrame = (): ReaderControlMotionFrame => this.surfaceFrame(direct);
-    const activeSurface = (): boolean => isMoreSheet ? this.moreSheetMode !== '' : this.motion.directSheetVisible() === direct;
+    const activeSurface = (): boolean => isMoreSheet ? this.moreSheetMode !== '' : this.geometry.directSheetVisible() === direct;
     return new ReaderControlPanelModuleScene(
       (): ReaderControlPanelFacts => this.currentFacts(),
       (): ReaderControlIntentHandler => this.onIntent,
@@ -1162,7 +259,7 @@ export struct ReaderControlPanel {
         width: (): number => isMoreSheet ? Math.max(260, Math.min(360, this.currentFacts().geometry.layout.fullPanelWidth)) : panelFrame().content.width,
         height: (): number => isMoreSheet
           ? this.moreContentHeight()
-          : (direct ? this.motion.directSheetContentEditingHeight() : this.motion.baseContentEditingHeight()),
+          : (direct ? this.geometry.directSheetContentEditingHeight() : this.geometry.baseContentEditingHeight()),
         progress: (): number => isMoreSheet || direct ? 1 : panelFrame().progress,
       },
       {
@@ -1214,7 +311,7 @@ export struct ReaderControlPanel {
   }
 
   private surfaceFrame(direct: boolean): ReaderControlMotionFrame {
-    return direct ? this.motion.directSheetLayoutFrame() : this.motion.baseLayoutFrame();
+    return direct ? this.geometry.directSheetLayoutFrame() : this.geometry.baseLayoutFrame();
   }
 
   private surfaceLocation(direct: boolean): ReaderControlLocation {
@@ -1274,7 +371,7 @@ export struct ReaderControlPanel {
         case 'launch': this.motion.onLaunchSampleChanged(); break;
         case 'runtimeInput': this.motion.onRuntimeEnabledChanged(); break;
         case 'openRevision': this.quickHome.syncProgressInput(); break;
-        case 'temporaryLayer': this.motion.onTemporaryLayerActivityChanged(); break;
+        case 'temporaryLayer': this.motion.reportBackdropRegions(); break;
         case 'layout': this.motion.onLayoutChanged(); break;
         case 'bookmark': this.onPageBookmarkStatusChanged(); break;
         case 'brightness': this.quickHome.onBrightnessConfirmed(); break;
@@ -1291,15 +388,15 @@ export struct ReaderControlPanel {
     return readerCustomSurfacePaint(role, this.navigationPreferences);
   }
 
-  private scrimModifier(native: boolean): ReaderModalScrimModifier {
-    const key = `${this.appScheme}:${native}:${this.navigationPreferences.override}:${this.navigationPreferences.renderMode}`;
+  private scrimModifier(): ReaderModalScrimModifier {
+    const key = `${this.appScheme}:${this.navigationPreferences.override}:${this.navigationPreferences.renderMode}`;
     if (this.cachedScrimModifier === undefined || this.cachedScrimKey !== key) {
       this.cachedScrimKey = key;
       this.cachedScrimModifier = new ReaderModalScrimModifier(
         this.navigationPreferences,
         this.appScheme,
         readerAppColor('app.scrim.warmModal', this.appScheme),
-        native,
+        false,
         true,
         true,
       );
@@ -1307,13 +404,10 @@ export struct ReaderControlPanel {
     return this.cachedScrimModifier;
   }
 
-  private dockActive(): boolean {
-    return !this.motion.directSheetVisible() &&
+  private surfaceActive(direct: boolean): boolean {
+    if (direct) return !this.motionPaint.directSheetClosing && this.motionPaint.visualVisibilityProgress > 0;
+    return !this.geometry.directSheetVisible() &&
       (this.motionPaint.visualVisibilityProgress > 0 || this.motionPaint.visualHeldPointerId >= 0);
-  }
-
-  private directSheetActive(): boolean {
-    return !this.motionPaint.directSheetClosing && this.motionPaint.visualVisibilityProgress > 0;
   }
 
   private observeQuickOrModulePress(event: TouchEvent, key: string, enabled: boolean): void {
@@ -1483,21 +577,17 @@ export struct ReaderControlPanel {
   private PanelContent($$: ReaderPanelSurfaceProps) {
     Stack({ alignContent: Alignment.TopStart }) {
       if ($$.direct) {
-        this.directSheetControlContent()
+        this.controlContent($$)
       } else {
-        Stack({ alignContent: Alignment.TopStart }) { this.controlContent() }
-          .translate({
-            x: this.motion.directSheetVisible() ? 0 : this.motionPaint.moduleMotionX,
-            y: this.motion.directSheetVisible() ? 0 : this.motionPaint.moduleMotionY,
-          })
-          .opacity(this.motion.directSheetVisible() ? 1 : this.motionPaint.moduleMotionOpacity)
+        Stack({ alignContent: Alignment.TopStart }) { this.controlContent($$) }
+          .opacity(this.geometry.directSheetVisible() ? 1 : this.motionPaint.moduleMotionOpacity)
       }
     }.width($$.frame.content.width).height($$.frame.content.height)
       .position({ x: $$.frame.content.x, y: $$.frame.content.y }).borderRadius(8 + 4 * $$.frame.progress).clip(true)
       .id($$.direct ? 'reader-control-direct-sheet-content-clip' : 'reader-control-motion-content-clip')
       .opacity($$.direct ? 1 : $$.frame.content.opacity)
-      .enabled(($$.direct ? this.directSheetActive() : this.dockActive()) && this.motion.contentInputEnabled())
-      .hitTestBehavior(($$.direct ? this.directSheetActive() : this.dockActive()) ? HitTestMode.Default : HitTestMode.None)
+      .enabled(this.surfaceActive($$.direct) && this.motion.contentInputEnabled())
+      .hitTestBehavior(this.surfaceActive($$.direct) ? HitTestMode.Default : HitTestMode.None)
   }
 
   @Builder
@@ -1519,106 +609,87 @@ export struct ReaderControlPanel {
   }
 
   @Builder
-  private Dock($$: ReaderPanelFrameProps) {
+  private Dock($$: ReaderPanelSurfaceProps) {
     Stack({ alignContent: Alignment.TopStart }) {
-      this.PanelSurface({ frame: $$.frame, direct: false })
-      if (this.motion.baseContentLocation().level === 'secondary') {
+      this.PanelSurface($$)
+      if (!$$.direct && this.motion.baseContentLocation().level === 'secondary') {
         if ($$.frame.progress < 0.5 && readerControlHasQuickContentSurface(this.motion.baseContentLocation().module)) {
           this.ContentFill({ frame: $$.frame, full: false })
         } else if (readerControlHasFullContentSurface(this.motion.baseContentLocation().module)) {
           this.ContentFill({ frame: $$.frame, full: true })
         }
       }
-      this.PanelContent({ frame: $$.frame, direct: false })
-      this.PanelHeader({ frame: $$.frame, direct: false })
-      Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
-        .width($$.frame.brightness.width).height($$.frame.brightness.height).position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
-        .opacity($$.frame.brightness.opacity).enabled(this.dockActive() && $$.frame.brightness.opacity > 0)
-        .hitTestBehavior(this.dockActive() && this.currentFacts().geometry.temporary.layer === '' &&
-          $$.frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
-      Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar() }
-        .width($$.frame.navigation.width).height($$.frame.navigation.height).position({ x: $$.frame.navigation.x, y: $$.frame.navigation.y })
-        .opacity($$.frame.navigation.opacity).enabled(this.dockActive() && $$.frame.navigation.height > 0)
-        .accessibilityLevel(!this.topBarOwner.menuVisible() && !this.motion.hasCurrentModalInput() && $$.frame.navigation.opacity > 0
-          ? 'auto' : 'no-hide-descendants')
-        .hitTestBehavior(this.motion.navigationInputEnabled(true) && $$.frame.navigation.opacity > 0
-          ? HitTestMode.Default : HitTestMode.None)
-      this.Grip({ frame: $$.frame })
-    }.width(this.currentFacts().geometry.layout.fullPanelWidth).height(this.motion.basePanelHeight())
-      .id('reader-control-motion-dock')
+      this.PanelContent($$)
+      this.PanelHeader($$)
+      if (!$$.direct) {
+        this.BaseDockControls($$)
+      }
+    }.width(this.currentFacts().geometry.layout.fullPanelWidth)
+      .height($$.direct ? this.geometry.directSheetHeight() : this.geometry.basePanelHeight())
+      .id($$.direct ? 'reader-control-direct-sheet-host' : 'reader-control-motion-dock')
       .renderGroup(!this.surfaceMaterial('controlPanel').frosted && this.motionPaint.visibilityAnimating)
       .customProperty(
         'readerLayoutInvariant',
         typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
           ? {
               role: 'modal-overlay',
-              id: 'reading-controls',
-              active: this.dockActive(),
-              intercepts: this.dockActive() && this.currentFacts().geometry.inputEnabled,
+              id: $$.direct ? 'reading-direct-sheet' : 'reading-controls',
+              active: this.surfaceActive($$.direct),
+              intercepts: this.surfaceActive($$.direct) && this.currentFacts().geometry.inputEnabled,
             } as LayoutInvariantTag
           : undefined,
       )
-      .customProperty('readerLayoutDebugExcluded', this.motion.directSheetVisible())
-      .translate({ y: this.motionPaint.dockTranslateY }).opacity(this.motionPaint.dockOpacity)
-      .position({ x: this.motion.baseDockLeft(), y: this.motion.basePresentedDockTop() })
-      .onTouch((event: TouchEvent): void => this.motion.onDockPlacementTouch(event))
-      .enabled(this.dockActive()).accessibilityLevel(this.motion.directSheetVisible() ? 'no-hide-descendants' : 'auto')
-      .hitTestBehavior(this.dockActive() && this.currentFacts().geometry.inputEnabled ? HitTestMode.Transparent : HitTestMode.None)
-      .zIndex(2)
-  }
-
-  @Builder
-  private DirectSheet($$: ReaderPanelFrameProps) {
-    Stack({ alignContent: Alignment.TopStart }) {
-      this.PanelSurface({ frame: $$.frame, direct: true })
-      this.PanelContent({ frame: $$.frame, direct: true })
-      this.PanelHeader({ frame: $$.frame, direct: true })
-    }.width(this.currentFacts().geometry.layout.fullPanelWidth).height(this.motion.directSheetHeight())
-      .id('reader-control-direct-sheet-host')
-      .renderGroup(!this.surfaceMaterial('controlPanel').frosted && this.motionPaint.visibilityAnimating)
-      .customProperty(
-        'readerLayoutInvariant',
-        typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-          ? {
-              role: 'modal-overlay',
-              id: 'reading-direct-sheet',
-              active: this.directSheetActive(),
-              intercepts: this.currentFacts().geometry.inputEnabled && this.directSheetActive(),
-            } as LayoutInvariantTag
-          : undefined,
-      )
-      .translate({ x: this.motionPaint.directSheetTranslateX, y: this.motionPaint.dockTranslateY + this.motionPaint.directSheetTranslateY })
-      .opacity(this.motionPaint.directSheetOpacity)
-      .position({ x: this.motion.directSheetLeft(), y: this.motion.directSheetPresentedTop() })
-      .onTouch((event: TouchEvent): void => { event.stopPropagation(); this.motion.onDockPlacementTouch(event); })
-      .enabled(this.directSheetActive()).accessibilityLevel(this.directSheetActive() ? 'auto' : 'no-hide-descendants')
-      .hitTestBehavior(this.currentFacts().geometry.inputEnabled && this.directSheetActive() ? HitTestMode.Default : HitTestMode.None)
-      .zIndex(4)
-  }
-
-  @Builder
-  private SheetScrim() {
-    Stack().width('100%').height('100%').id('reader-control-direct-sheet-scrim')
-      .attributeModifier(this.scrimModifier(false))
-      .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT],
-        [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM, SafeAreaEdge.START, SafeAreaEdge.END])
-      .opacity(this.motion.directSheetVisible() ? this.motionPaint.directSheetScrimOpacity : this.motion.baseLayoutFrame().progress)
-      .onTouch((event: TouchEvent): void => event.stopPropagation()).accessibilityLevel('no')
-      .zIndex(this.motion.directSheetVisible() ? 3 : 1)
-      .onClick((): void => {
-        if (this.motion.directSheetVisible()) this.motion.closeDirectSheet();
-        else this.motion.collapseControl();
+      .customProperty('readerLayoutDebugExcluded', !$$.direct && this.geometry.directSheetVisible())
+      .translate({
+        x: $$.direct ? this.motionPaint.directSheetTranslateX : 0,
+        y: this.motionPaint.dockTranslateY + ($$.direct ? this.motionPaint.directSheetTranslateY : 0),
       })
+      .opacity($$.direct ? this.motionPaint.directSheetOpacity : this.motionPaint.dockOpacity)
+      .position({
+        x: $$.direct ? this.geometry.directSheetLeft() : this.geometry.baseDockLeft(),
+        y: $$.direct ? this.geometry.directSheetPresentedTop() : this.geometry.basePresentedDockTop(),
+      })
+      .onTouch((event: TouchEvent): void => {
+        if ($$.direct) event.stopPropagation();
+        this.motion.onDockPlacementTouch(event);
+      })
+      .enabled(this.surfaceActive($$.direct))
+      .accessibilityLevel(($$.direct ? this.surfaceActive(true) : !this.geometry.directSheetVisible()) ? 'auto' : 'no-hide-descendants')
+      .hitTestBehavior(this.surfaceActive($$.direct) && this.currentFacts().geometry.inputEnabled
+        ? ($$.direct ? HitTestMode.Default : HitTestMode.Transparent) : HitTestMode.None)
+      .zIndex($$.direct ? 4 : 2)
+  }
+
+  @Builder
+  private BaseDockControls($$: ReaderPanelFrameProps) {
+    Stack({ alignContent: Alignment.TopStart }) { ReaderControlBrightnessRail({ quick: this.quickHome }) }
+      .width($$.frame.brightness.width).height($$.frame.brightness.height).position({ x: $$.frame.brightness.x, y: $$.frame.brightness.y })
+      .opacity($$.frame.brightness.opacity).enabled(this.surfaceActive(false) && $$.frame.brightness.opacity > 0)
+      .hitTestBehavior(this.surfaceActive(false) && this.currentFacts().geometry.temporary.layer === '' &&
+        $$.frame.brightness.opacity > 0 ? HitTestMode.Default : HitTestMode.None)
+    Stack({ alignContent: Alignment.TopStart }) { this.moduleNavBar() }
+      .width($$.frame.navigation.width).height($$.frame.navigation.height).position({ x: $$.frame.navigation.x, y: $$.frame.navigation.y })
+      .opacity($$.frame.navigation.opacity).enabled(this.surfaceActive(false) && $$.frame.navigation.height > 0)
+      .accessibilityLevel(!this.topBarOwner.menuVisible() && !this.motion.hasCurrentModalInput() && $$.frame.navigation.opacity > 0
+        ? 'auto' : 'no-hide-descendants')
+      .hitTestBehavior(this.motion.navigationInputEnabled() && $$.frame.navigation.opacity > 0
+        ? HitTestMode.Default : HitTestMode.None)
+    this.Grip({ frame: $$.frame })
   }
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.motionPaint.controlActorsRetained || this.motionPaint.controlPresented || this.currentFacts().launch.sample !== undefined) {
         ReaderControlTopBar({ owner: this.topBarOwner })
-        this.Dock({ frame: this.motion.baseLayoutFrame() })
-        if (this.motion.directSheetVisible()) {
-          this.SheetScrim()
-          this.DirectSheet({ frame: this.motion.directSheetLayoutFrame() })
+        this.Dock({ frame: this.geometry.baseLayoutFrame(), direct: false })
+        if (this.geometry.directSheetVisible()) {
+          ReaderControlPanelScrim({
+            direct: this.geometry.directSheetVisible(),
+            opacity: this.geometry.directSheetVisible() ? this.motionPaint.directSheetScrimOpacity : this.geometry.baseLayoutFrame().progress,
+            modifier: this.scrimModifier(),
+            dismiss: (): void => this.motion.collapseControl(),
+          })
+          this.Dock({ frame: this.geometry.directSheetLayoutFrame(), direct: true })
         }
         if (this.moreSheetMode !== '') {
           this.MoreDetailsSheet()
@@ -1648,39 +719,31 @@ export struct ReaderControlPanel {
   }
 
   @Builder
-  private controlContent() {
+  private controlContent($$: ReaderPanelSurfaceProps) {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.motion.baseContentLocation().level === 'home') {
-        Scroll() { this.homeContent(); }
+      if (!$$.direct && this.motion.baseContentLocation().level === 'home') {
+        Scroll() { this.homeContent($$); }
           .id('reader-control-module-home')
-          .width(this.motion.baseLayoutFrame().content.width).height(this.motion.baseLayoutFrame().content.height)
+          .width($$.frame.content.width).height($$.frame.content.height)
           .edgeEffect(EdgeEffect.None)
-          .enableScrollInteraction(!readerControlExtentFits(this.quickHome.homeContentMinimumHeight(), this.motion.baseLayoutFrame().content.height));
+          .enableScrollInteraction(!readerControlExtentFits(this.quickHome.homeContentMinimumHeight(), $$.frame.content.height));
       } else {
-        ReaderControlPanelModuleContent({ scene: this.moduleScene, launch: this.panelFrame.launch });
+        ReaderControlPanelModuleContent({
+          scene: $$.direct ? this.directSheetModuleScene : this.moduleScene,
+          launch: this.panelFrame.launch,
+        });
       }
-    }
-      .id('reader-control-content-host')
-      .width(this.motion.baseLayoutFrame().content.width).height(this.motion.baseLayoutFrame().content.height);
+    }.id($$.direct ? 'reader-control-direct-sheet-content-host' : 'reader-control-content-host')
+      .width($$.frame.content.width).height($$.frame.content.height);
   }
 
   @Builder
-  private directSheetControlContent() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      ReaderControlPanelModuleContent({ scene: this.directSheetModuleScene, launch: this.panelFrame.launch });
-    }
-      .id('reader-control-direct-sheet-content-host')
-      .width(this.motion.directSheetLayoutFrame().content.width).height(this.motion.directSheetLayoutFrame().content.height);
-  }
-
-  @Builder
-  private homeContent() {
+  private homeContent($$: ReaderPanelFrameProps) {
     Column({ space: READER_CONTROL_HOME_SECTION_GAP }) {
       ReaderControlQuickHomeActions({ quick: this.quickHome });
       this.chapterProgress();
       if (!this.currentFacts().geometry.layout.topBarVisible) ReaderControlShortWindowActions({ owner: this.topBarOwner });
-    }
-      .width(this.motion.baseLayoutFrame().content.width).alignItems(HorizontalAlign.Start);
+    }.width($$.frame.content.width).alignItems(HorizontalAlign.Start);
   }
 
   @Builder
@@ -1716,18 +779,8 @@ export struct ReaderControlPanel {
       progressLabelWidth: this.quickHome.homeMetric('percentWidth', 26.23),
       progressLaneHeight: this.quickHome.progressLaneHeight(),
       progressInputRevision: this.quickHomePaint.progressInputRevision,
-      onPreviousChapter: (): void => {
-        if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(-1)) {
-          this.onIntent({ kind: 'inputActivity' });
-          this.onIntent({ kind: 'previousChapter' });
-        }
-      },
-      onNextChapter: (): void => {
-        if (this.quickHome.progressInputEnabled() && this.quickHome.canStepChapter(1)) {
-          this.onIntent({ kind: 'inputActivity' });
-          this.onIntent({ kind: 'nextChapter' });
-        }
-      },
+      onPreviousChapter: (): void => this.stepChapter(-1),
+      onNextChapter: (): void => this.stepChapter(1),
       onBookmarkPress: (event: TouchEvent): void => this.observeQuickOrModulePress(
         event,
         'bookmark',
@@ -1743,13 +796,20 @@ export struct ReaderControlPanel {
     });
   }
 
+  private stepChapter(direction: number): void {
+    if (!this.quickHome.progressInputEnabled() || !this.quickHome.canStepChapter(direction)) return;
+    this.onIntent({ kind: 'inputActivity' });
+    if (direction < 0) this.onIntent({ kind: 'previousChapter' });
+    else this.onIntent({ kind: 'nextChapter' });
+  }
+
   @Builder
   private moduleNavBar() {
     ReaderControlModuleNavigation({
       appScheme: this.appScheme,
       frosted: this.surfaceMaterial('controlPanel').frosted,
       activeModule: this.motion.activeNavigationModule(),
-      navHeight: this.currentFacts().geometry.layout.contentBudget?.navigationHeightVp ?? this.motion.nativeGeometry().moduleNavH,
+      navHeight: this.currentFacts().geometry.layout.contentBudget?.navigationHeightVp ?? READER_CONTROL_MOTION_NAVIGATION_HEIGHT,
       labelHeight: 13.889 * Math.max(1, this.currentFacts().geometry.fontScale),
       hasMeasuredProfile: true,
       ttsUnavailable: this.currentFacts().playback.speech.state.status === 'unavailable',

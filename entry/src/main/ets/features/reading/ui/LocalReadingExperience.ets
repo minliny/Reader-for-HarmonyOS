@@ -111,7 +111,7 @@ import {
   type ReaderControlPage,
   type ReaderControlSessionState,
   type ReaderControlTemporaryInputKind,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndContinuousController';
 import { readerPageBottomJustifyGap } from './ReaderPageChromeLayout';
 import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
@@ -507,7 +507,6 @@ export struct ReadingExperience {
     controlInputEnabled: (): boolean => this.playbackAndControl.isControlInputEnabled(),
     motionSession: (): ReaderControlSessionState => this.playbackAndControl.controlMotionSession(),
     lifecycleToken: (): number => this.chapterSession.lifecycleGeneration(),
-    directSheet: (): boolean => true,
     hideTextInput: (): Promise<void> => inputMethod.getController().hideTextInput(),
     logKeyboardFailure: (message: string): void => {
       hilog.warn(0x5244, 'Reader', '%{private}s', message);

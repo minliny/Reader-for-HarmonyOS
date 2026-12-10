@@ -20,7 +20,7 @@ import {
 } from './ReaderAutoPageState';
 import { ReaderControlAutoPageIslandSection } from './ReaderControlAutoPageIslandSection';
 import { readerControlPlaybackSourceKind, type ReaderControlPlaybackMeasuredRect } from './ReaderControlLayout';
-import { readerControlAutoPageTimerEditable, type ReaderControlForm } from './ReaderControlState';
+import { readerControlAutoPageTimerEditable, type ReaderControlForm } from '../presentation/ReaderControlState';
 import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './ReaderSessionMorphState';
 
 function readerControlAutoPagePageTurnStyleName(style: ReaderPageTurnStyle): string {

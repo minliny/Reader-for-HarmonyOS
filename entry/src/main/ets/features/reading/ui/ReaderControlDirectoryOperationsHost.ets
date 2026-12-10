@@ -37,7 +37,7 @@ import { projectReaderControlDirectoryTitles, readerEntryNavigationItem } from '
 import { ReaderControlSelectionOrigin, type ReaderControlSelectionCandidate, type ReaderControlSelectionDisplay,
   type ReaderMaterializedChapterContext } from '../presentation/ReaderPagePresentationModels';
 import { readingFailureHint } from '../presentation/ReadingFailurePresentation';
-import { readerControlContentLocation, type ReaderControlLocation, type ReaderControlSessionState } from './ReaderControlState';
+import { readerControlContentLocation, type ReaderControlLocation, type ReaderControlSessionState } from '../presentation/ReaderControlState';
 import type { ReaderTtsFollowLease } from './ReaderTtsPageFollow';
 
 const LOCAL_READING_SOURCE_ID = 'local';

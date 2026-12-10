@@ -19,7 +19,7 @@ import type {
   ReaderControlIntentHandler,
   ReaderControlLocation,
   ReaderControlTemporaryInputKind,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 import {
   READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT,
   READER_CONTROL_BRIGHTNESS_AUTO_HIT_WIDTH,

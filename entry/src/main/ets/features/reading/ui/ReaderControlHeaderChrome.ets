@@ -10,7 +10,7 @@ import { TYPE_READER_CONTROL_COLLAPSE_INTER, TYPE_READER_CONTROL_COLLAPSE_TTS, T
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderControlMotionFrame } from './ReaderControlLayout';
-import type { ReaderControlLocation, ReaderControlModule } from './ReaderControlState';
+import type { ReaderControlLocation, ReaderControlModule } from '../presentation/ReaderControlState';
 
 export const READER_CONTROL_HEADER_TOUCH_SIZE = 44;
 

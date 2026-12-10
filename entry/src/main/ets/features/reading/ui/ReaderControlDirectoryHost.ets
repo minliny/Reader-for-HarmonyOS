@@ -27,7 +27,7 @@ import {
   type ReaderControlPlaybackSnapshot,
   type ReaderControlPreferencesSnapshot,
   type ReaderControlSessionState,
-} from './ReaderControlState';
+} from '../presentation/ReaderControlState';
 
 export interface ReaderControlDirectoryPreparationPort {
   readonly suspend: () => void;
