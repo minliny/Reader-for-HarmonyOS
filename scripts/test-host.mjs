@@ -58,6 +58,10 @@ export const CORE_CLI_HOST_TESTS = new Set([
   'tests/detail-reading/reading-record-gateway-recovery.test.ts',
   'tests/detail-reading/stage2a-durability-regressions.test.ts',
   'tests/downloads/download-cleanup-operation-recovery.test.ts',
+  'tests/downloads/download-receipt-behavior.test.ts',
+  'tests/downloads/download-restore-cleanup-interleaving.test.ts',
+  'tests/downloads/storage-ownership-recovery.test.ts',
+  'tests/downloads/wave8-download-regressions.test.ts',
   'tests/settings-sync-rss/rules-management.test.ts',
 ]);
 
