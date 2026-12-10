@@ -461,7 +461,7 @@ export class SourceSwitchGateway {
   }
 
   async commitSwitch(params: SourceSwitchCommitParams, isCurrent?: () => boolean,
-    evidence?: ReaderWriteEvidence): Promise<SourceSwitchCommitOutcome> {
+    evidence?: ReaderWriteEvidence, onDispatch?: () => void): Promise<SourceSwitchCommitOutcome> {
     assertNonBlankString(params.from.sourceId, 'from.sourceId');
     assertNonBlankString(params.from.bookId, 'from.bookId');
     assertNonBlankString(params.target.sourceId, 'target.sourceId');
@@ -488,7 +488,7 @@ export class SourceSwitchGateway {
       const result = await this.runtimeOwner.request(
         'source.switch.commit',
         params as unknown as JsonObject,
-        evidence === undefined ? requestOptions(isCurrent) : durableRequestOptions(this.runtimeOwner, isCurrent, evidence),
+        evidence === undefined ? requestOptions(isCurrent) : durableRequestOptions(this.runtimeOwner, isCurrent, evidence, onDispatch),
       );
       transactionId = optionalString(result.data, 'transactionId');
       const outcome = decodeSwitchCommitReceipt(result.data, params);
@@ -510,23 +510,54 @@ export class SourceSwitchGateway {
     }
   }
 
-  async rollbackSwitch(
-    transactionId: SourceSwitchTransactionId,
-    isCurrent: (() => boolean) | undefined = undefined,
-    evidence: ReaderWriteEvidence | undefined = undefined,
-  ): Promise<SourceSwitchRollbackResult> {
-    return rollbackSwitch(this.runtimeOwner, transactionId, isCurrent, evidence);
-  }
-
-  async listPendingSwitches(
-    isCurrent: (() => boolean) | undefined = undefined,
-  ): Promise<PendingSourceSwitch[]> {
-    return listPendingSwitches(this.runtimeOwner, isCurrent);
-  }
-
+  /** Pure exact caller-lineage query. expected is the originally fixed full
+   * payload; Core owns its SHA-256 comparison and all durable phase proof. */
   async queryTransaction(operationId: string, expected?: SourceSwitchCommitParams,
     isCurrent?: () => boolean): Promise<SourceSwitchOperationQuery> {
-    return queryTransaction(this.runtimeOwner, operationId, expected, isCurrent);
+    assertNonBlankString(operationId, 'operationId');
+    const params: JsonObject = { operationId };
+    if (expected !== undefined) params['expected'] = expected as unknown as JsonObject;
+    const result = await this.runtimeOwner.request('source.switch.transaction.query', params, requestOptions(isCurrent));
+    const rawHead = result.data['head'];
+    const head: SourceSwitchOperationHead | undefined = rawHead === null ? undefined : {
+      operationId: requireString(requireObject(rawHead, 'source.switch.transaction.query head'), 'operationId', 'source.switch.transaction.query'),
+      sequence: requirePositiveSequence(requireObject(rawHead, 'source.switch.transaction.query head'), 'sequence'),
+    };
+    const raw = result.data['transaction'];
+    if (raw === null) return { head };
+    const row = requireObject(raw, 'source.switch.transaction.query transaction');
+    const sequence = requirePositiveSequence(row, 'sequence');
+    const from = requireObject(row['from'], 'source.switch.transaction.query from');
+    const target = requireObject(row['target'], 'source.switch.transaction.query target');
+    const phase = row['phase'];
+    const fingerprint = requireString(row, 'payloadFingerprint', 'source.switch.transaction.query');
+    if (row['operationId'] !== operationId || !/^[0-9a-f]{64}$/.test(fingerprint) ||
+      (phase !== 'pending' && phase !== 'finalized' && phase !== 'rolledBack') ||
+      head === undefined || head.sequence < sequence ||
+      (head.sequence === sequence && head.operationId !== operationId)) {
+      throw new Error('source.switch.transaction.query returned invalid exact lineage');
+    }
+    const commit = requireObject(row['commit'], 'source.switch.transaction.query commit');
+    const book = decodeShelfBook(commit['book']);
+    const matchedChapter = decodeMatchedChapter(commit['matchedChapter']);
+    const fromIdentity = { sourceId: requireString(from, 'sourceId', 'source.switch.transaction.query'),
+      bookId: requireString(from, 'bookId', 'source.switch.transaction.query') };
+    const targetIdentity = { sourceId: requireString(target, 'sourceId', 'source.switch.transaction.query'),
+      bookId: requireString(target, 'bookId', 'source.switch.transaction.query') };
+    if (commit['transactionId'] !== operationId || book.sourceId !== targetIdentity.sourceId || book.bookId !== targetIdentity.bookId ||
+      (expected !== undefined && (expected.operationId !== operationId || expected.sequence !== sequence ||
+        expected.from.sourceId !== fromIdentity.sourceId || expected.from.bookId !== fromIdentity.bookId ||
+        expected.target.sourceId !== targetIdentity.sourceId || expected.target.bookId !== targetIdentity.bookId ||
+        !expected.newToc.some((entry): boolean => entry.chapterId === matchedChapter.chapterId &&
+          entry.chapterTitle === matchedChapter.chapterTitle && entry.chapterUrl === matchedChapter.chapterUrl && entry.order === matchedChapter.order)))) {
+      throw new Error('source.switch.transaction.query returned mismatched exact payload');
+    }
+    const restoredBook = phase === 'rolledBack' ? decodeShelfBook(row['restoredBook']) : undefined;
+    if (restoredBook !== undefined && (restoredBook.sourceId !== fromIdentity.sourceId || restoredBook.bookId !== fromIdentity.bookId)) {
+      throw new Error('source.switch.transaction.query returned another restored identity');
+    }
+    return { head, transaction: { operationId, sequence, payloadFingerprint: fingerprint, from: fromIdentity,
+      target: targetIdentity, phase, commit: { status: 'success', transactionId: operationId, book, matchedChapter }, restoredBook } };
   }
 }
 
@@ -608,55 +639,7 @@ export async function listPendingSwitches(
   return pending;
 }
 
-/** Pure exact caller-lineage query. expected is the originally fixed full
- * payload; Core owns its SHA-256 comparison and all durable phase proof. */
-export async function queryTransaction(runtimeOwner: ReaderRuntimeOwner, operationId: string, expected?: SourceSwitchCommitParams,
-  isCurrent?: () => boolean): Promise<SourceSwitchOperationQuery> {
-  assertNonBlankString(operationId, 'operationId');
-  const params: JsonObject = { operationId };
-  if (expected !== undefined) params['expected'] = expected as unknown as JsonObject;
-  const result = await runtimeOwner.request('source.switch.transaction.query', params, requestOptions(isCurrent));
-  const rawHead = result.data['head'];
-  const head: SourceSwitchOperationHead | undefined = rawHead === null ? undefined : {
-    operationId: requireString(requireObject(rawHead, 'source.switch.transaction.query head'), 'operationId', 'source.switch.transaction.query'),
-    sequence: requirePositiveSequence(requireObject(rawHead, 'source.switch.transaction.query head'), 'sequence'),
-  };
-  const raw = result.data['transaction'];
-  if (raw === null) return { head };
-  const row = requireObject(raw, 'source.switch.transaction.query transaction');
-  const sequence = requirePositiveSequence(row, 'sequence');
-  const from = requireObject(row['from'], 'source.switch.transaction.query from');
-  const target = requireObject(row['target'], 'source.switch.transaction.query target');
-  const phase = row['phase'];
-  const fingerprint = requireString(row, 'payloadFingerprint', 'source.switch.transaction.query');
-  if (row['operationId'] !== operationId || !/^[0-9a-f]{64}$/.test(fingerprint) ||
-    (phase !== 'pending' && phase !== 'finalized' && phase !== 'rolledBack') ||
-    head === undefined || head.sequence < sequence ||
-    (head.sequence === sequence && head.operationId !== operationId)) {
-    throw new Error('source.switch.transaction.query returned invalid exact lineage');
-  }
-  const commit = requireObject(row['commit'], 'source.switch.transaction.query commit');
-  const book = decodeShelfBook(commit['book']);
-  const matchedChapter = decodeMatchedChapter(commit['matchedChapter']);
-  const fromIdentity = { sourceId: requireString(from, 'sourceId', 'source.switch.transaction.query'),
-    bookId: requireString(from, 'bookId', 'source.switch.transaction.query') };
-  const targetIdentity = { sourceId: requireString(target, 'sourceId', 'source.switch.transaction.query'),
-    bookId: requireString(target, 'bookId', 'source.switch.transaction.query') };
-  if (commit['transactionId'] !== operationId || book.sourceId !== targetIdentity.sourceId || book.bookId !== targetIdentity.bookId ||
-    (expected !== undefined && (expected.operationId !== operationId || expected.sequence !== sequence ||
-      expected.from.sourceId !== fromIdentity.sourceId || expected.from.bookId !== fromIdentity.bookId ||
-      expected.target.sourceId !== targetIdentity.sourceId || expected.target.bookId !== targetIdentity.bookId ||
-      !expected.newToc.some((entry): boolean => entry.chapterId === matchedChapter.chapterId &&
-        entry.chapterTitle === matchedChapter.chapterTitle && entry.chapterUrl === matchedChapter.chapterUrl && entry.order === matchedChapter.order)))) {
-    throw new Error('source.switch.transaction.query returned mismatched exact payload');
-  }
-  const restoredBook = phase === 'rolledBack' ? decodeShelfBook(row['restoredBook']) : undefined;
-  if (restoredBook !== undefined && (restoredBook.sourceId !== fromIdentity.sourceId || restoredBook.bookId !== fromIdentity.bookId)) {
-    throw new Error('source.switch.transaction.query returned another restored identity');
-  }
-  return { head, transaction: { operationId, sequence, payloadFingerprint: fingerprint, from: fromIdentity,
-    target: targetIdentity, phase, commit: { status: 'success', transactionId: operationId, book, matchedChapter }, restoredBook } };
-}
+
 export async function discoverFromSource(
   runtimeOwner: ReaderRuntimeOwner,
   normalizedMatchText: Map<string, string>,
@@ -790,12 +773,12 @@ export function requestOptions(isCurrent: (() => boolean) | undefined): BookRequ
 }
 
 export function durableRequestOptions(runtimeOwner: ReaderRuntimeOwner, isCurrent: (() => boolean) | undefined,
-  evidence: ReaderWriteEvidence): BookRequestOptions {
+  evidence: ReaderWriteEvidence, onDispatch?: () => void): BookRequestOptions {
   // Runtime checks these after startup, immediately before the real SDK send.
   // shouldCancel is deliberately absent: UI retirement cannot cancel an
   // accepted storage transaction or discard its late exact ACK.
   const admitted = (): boolean => ReaderRuntimeOwner.isCurrent(runtimeOwner) && isCurrent?.() !== false;
-  return { canContinue: admitted, canDispatch: admitted, onDispatch: (): void => evidence.dispatched() };
+  return { canContinue: admitted, canDispatch: admitted, onDispatch: (): void => { evidence.dispatched(); onDispatch?.(); } };
 }
 
 export function optionalNumber(value: JsonObject, key: string): number | undefined {

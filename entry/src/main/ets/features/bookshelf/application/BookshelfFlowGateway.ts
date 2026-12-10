@@ -66,6 +66,7 @@ export interface BookshelfRemovalTarget { sourceId: string; bookId: string; }
 export interface BookshelfRemoveOutcome {
   shelf: BookshelfDataState | undefined;
   receipt: PersistedReceiptProjection<BookshelfDataState>;
+  mutation?: BookshelfManagementMutationState;
   cleanupWarning?: string;
 }
 
@@ -251,6 +252,8 @@ export class BookshelfFlowGateway {
 
   async remove(targets: BookshelfRemovalTarget[], batch: boolean, current: () => boolean): Promise<BookshelfRemoveOutcome> {
     const evidence = new ReaderWriteEvidence();
+    const management = BookshelfManagementGateway.forRuntime(this.owner);
+    let original: BookshelfManagementMutationState | undefined;
     let issue: string | undefined;
     try {
       if (targets.length === 0 || (!batch && targets.length !== 1) || targets.some((item: BookshelfRemovalTarget): boolean =>
@@ -258,13 +261,15 @@ export class BookshelfFlowGateway {
       const method = batch ? 'bookshelf.removeBatch' : 'bookshelf.remove';
       const params: JsonObject = batch ? { targets: targets.map((target: BookshelfRemovalTarget): JsonObject =>
         ({ sourceId: target.sourceId, bookId: target.bookId })) } : { sourceId: targets[0].sourceId, bookId: targets[0].bookId };
-      const management = BookshelfManagementGateway.forRuntime(this.owner);
-      await management.write(method, params, evidence, current);
+      await management.write(method, params, evidence, current, dispatched => { original = dispatched; });
     } catch (error) { issue = errorMessageOf(error); }
     const confirmation = evidence.confirmation();
     const receipt = await this.readback(confirmation, undefined, undefined, current,
       confirmation === 'confirmed' ? undefined : issue);
-    return { shelf: receipt.value, receipt, cleanupWarning: confirmation === 'confirmed' ? issue : undefined };
+    const pending = management.mutationSnapshot('removal');
+    const mutation = original !== undefined && pending.operationId === original.operationId ? pending :
+      confirmation === 'unknown' ? original : undefined;
+    return { shelf: receipt.value, receipt, mutation, cleanupWarning: confirmation === 'confirmed' ? issue : undefined };
   }
   reconcile(receipt: PersistedReceiptProjection<BookshelfDataState>, generation: number, current?: () => boolean):
     Promise<PersistedReceiptProjection<BookshelfDataState>> {
@@ -551,7 +556,7 @@ export interface BookshelfOperationSnapshot {
 
 export const EMPTY_BOOKSHELF_OPERATION_SNAPSHOT: BookshelfOperationSnapshot = {
   generation: 0, action: 'remove', filter: {readingState: 'all', sourceKind: 'all'}, busy: false, removalKey: '', batchRemovalBusy: false, reconcileBusy: false,
-  receipt: undefined, cleanupWarning: '', importPresentation: undefined, importIdentity: 0, importFailureMessage: '',
+  receipt: undefined, cleanupWarning: '', removalMutation: undefined, importPresentation: undefined, importIdentity: 0, importFailureMessage: '',
 };
 type BookshelfOperationObserver = (operation?: BookshelfOperationSnapshot, admissions?: BookshelfReadableAdmissionSnapshot[]) => void;
 interface BookshelfImportLease { current: () => boolean; canOpenPicker: () => boolean; }
@@ -564,8 +569,12 @@ interface SavedLocalImportTargetsEnvelope {
   targets: PendingLocalImportTarget[];
 }
 
+function newOperationSnapshot(): BookshelfOperationSnapshot {
+  return { ...EMPTY_BOOKSHELF_OPERATION_SNAPSHOT, filter: { ...EMPTY_BOOKSHELF_OPERATION_SNAPSHOT.filter } };
+}
+
 export class BookshelfOperationOwner {
-  private state = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_OPERATION_SNAPSHOT)) as BookshelfOperationSnapshot;
+  private state = newOperationSnapshot();
   private pendingRecovery?: () => Promise<void>;
   private importLease?: BookshelfImportLease;
   private instance = 0;
@@ -588,7 +597,7 @@ export class BookshelfOperationOwner {
       this.tasks.clear();
       this.pendingImportTargets = [];
       this.admissionGeneration += 1;
-      this.state = JSON.parse(JSON.stringify(EMPTY_BOOKSHELF_OPERATION_SNAPSHOT)) as BookshelfOperationSnapshot;
+      this.state = newOperationSnapshot();
     }, owner);
   }
 
@@ -606,11 +615,7 @@ export class BookshelfOperationOwner {
     };
   }
   current(): BookshelfOperationSnapshot {
-    const s = this.state;
-    return { generation: s.generation, action: s.action, filter: s.filter, busy: s.busy, removalKey: s.removalKey,
-      batchRemovalBusy: s.batchRemovalBusy, reconcileBusy: s.reconcileBusy, receipt: s.receipt, cleanupWarning: s.cleanupWarning,
-      removalMutation: s.removalMutation, importPresentation: s.importPresentation, importIdentity: s.importIdentity,
-      importFailureMessage: s.importFailureMessage };
+    return { ...this.state };
   }
   canMutate(): boolean {
     return this.active() && !this.state.busy && !this.state.reconcileBusy &&
@@ -657,7 +662,7 @@ export class BookshelfOperationOwner {
       const result = await gateway.remove(targets, batch, currentRemoval);
       const paused = ReaderRuntimeOwner.isCurrent(this.owner) && this.owner.isLibraryReplacementInProgress();
       if (this.state !== state || (!currentRemoval() && !paused)) return undefined;
-      this.state.removalMutation = this.management.mutationSnapshot('removal');
+      this.state.removalMutation = result.mutation;
       this.state.cleanupWarning = result.cleanupWarning ?? '';
       result.receipt.facts.generation = this.state.generation;
       this.state.receipt = result.receipt;
@@ -777,7 +782,8 @@ export class BookshelfOperationOwner {
       let recoveredColdImport = false;
       if (deletion) {
         let exact: BookshelfManagementMutationState;
-        try { exact = await this.management.recoverWrites(current, continuation, 'removal'); }
+        try { exact = await this.management.recoverWrites(current, continuation, 'removal',
+          s.removalMutation?.blocked ? s.removalMutation.operationId : undefined); }
         catch (error) {
           hilog.warn(0x5244, 'Reader', 'Bookshelf deletion reconciliation failed: %{private}s', errorMessageOf(error));
           exact = this.management.mutationSnapshot('removal');
@@ -846,21 +852,18 @@ export class BookshelfOperationOwner {
       return read;
     } finally {
       s.reconcileBusy = false;
-      if (this.state === s && this.active()) { this.publish(); this.resumeRecovery(); }
+      this.publishSettlement(s);
     }
   }
 
-  private pendingImportDirectory(): string | undefined {
+  private pendingImportPaths(): { directory: string; path: string } | undefined {
     const context = (this.owner as { getUIAbilityContext?: () => { filesDir?: string } | undefined }).getUIAbilityContext?.();
     if (typeof context?.filesDir !== 'string' || context.filesDir.length === 0) return undefined;
-    return readerHostFilesDirectory(context.filesDir);
-  }
-  private pendingImportIntentPath(): string | undefined {
-    const dir = this.pendingImportDirectory();
-    return dir === undefined ? undefined : `${dir}/${READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE}`;
+    const directory = readerHostFilesDirectory(context.filesDir);
+    return { directory, path: `${directory}/${READER_BOOKSHELF_LOCAL_IMPORT_INTENT_FILE}` };
   }
   private async loadPersistedPendingImportTargets(): Promise<PendingLocalImportTarget[]> {
-    const path = this.pendingImportIntentPath();
+    const path = this.pendingImportPaths()?.path;
     if (path === undefined) return [];
     let raw: string;
     try { raw = await fileIo.readText(path); }
@@ -879,11 +882,7 @@ export class BookshelfOperationOwner {
       const activation = await readLibraryActivationState(port);
       if (activation.status !== 'ok') return [];
       try {
-        const parsed = JSON.parse(raw) as LibraryActivationFields;
-        const saved: LibraryActivationFields = {
-          libraryId: typeof parsed.libraryId === 'string' ? parsed.libraryId : undefined,
-          writerInstanceId: typeof parsed.writerInstanceId === 'string' ? parsed.writerInstanceId : undefined,
-        };
+        const saved = JSON.parse(raw) as LibraryActivationFields;
         if (matchesLibraryActivation(saved, activation) !== 'match') return [];
       } catch (_) {
         return [];
@@ -892,31 +891,24 @@ export class BookshelfOperationOwner {
     return valid;
   }
   private async savePendingImportTargets(targets: PendingLocalImportTarget[]): Promise<void> {
-    const dir = this.pendingImportDirectory();
-    const path = this.pendingImportIntentPath();
-    if (dir === undefined || path === undefined || targets.length === 0) return;
+    const paths = this.pendingImportPaths();
+    if (paths === undefined || targets.length === 0) return;
     try {
+      const envelope: SavedLocalImportTargetsEnvelope = { version: 1, targets };
       const port = this.owner as unknown as ReaderOperationRuntimePort;
       if (port.readLibraryBackupIdentity !== undefined) {
         const activation = await readLibraryActivationState(port);
         if (activation.status !== 'ok' || activation.identity === undefined) return;
-        const envelope: SavedLocalImportTargetsEnvelope = {
-          version: 1,
-          libraryId: activation.identity.libraryId,
-          writerInstanceId: activation.identity.writerInstanceId,
-          targets,
-        };
-        await replaceReaderAtomicSnapshot(path, dir, JSON.stringify(envelope));
-        return;
+        envelope.libraryId = activation.identity.libraryId;
+        envelope.writerInstanceId = activation.identity.writerInstanceId;
       }
-      const envelope: SavedLocalImportTargetsEnvelope = { version: 1, targets };
-      await replaceReaderAtomicSnapshot(path, dir, JSON.stringify(envelope));
+      await replaceReaderAtomicSnapshot(paths.path, paths.directory, JSON.stringify(envelope));
     } catch (error) {
       hilog.warn(0x5244, 'Reader', 'Local import intent save failed: %{private}s', errorMessageOf(error));
     }
   }
   private async clearPendingImportTargets(): Promise<void> {
-    const path = this.pendingImportIntentPath();
+    const path = this.pendingImportPaths()?.path;
     if (path === undefined) return;
     try { await fileIo.unlink(path); }
     catch (error) {
@@ -939,8 +931,15 @@ export class BookshelfOperationOwner {
     this.state.busy = false;
     this.state.batchRemovalBusy = false;
     this.state.removalKey = '';
-    this.publish();
-    this.resumeRecovery();
+    this.publishSettlement(this.state);
+  }
+  private publishSettlement(state: BookshelfOperationSnapshot): void {
+    const publish = (): void => {
+      if (this.state === state && this.active()) { this.publish(); this.resumeRecovery(); }
+    };
+    const held = this.owner.libraryReplacementSettled?.();
+    if (held !== undefined) void held.then(publish);
+    else publish();
   }
   private resumeRecovery(): void {
     const next = this.pendingRecovery;

@@ -256,6 +256,44 @@ test('a pause for a rejected library restore preserves the original uncertain sw
   assert.deepEqual(f.calls('source.switch.commit'), [original, original]);
 });
 
+for (const retry of [false, true]) test(`the restoration drain includes switch dispatch and its ACK fact (retry ${retry})`, async t => {
+  const f = await fixture(t);
+  const accepted = Promise.withResolvers<void>(), releaseAck = Promise.withResolvers<void>();
+  let attempts = 0;
+  f.intercept(async (cli, method, params, options) => {
+    if (method !== 'source.switch.commit') return cli.request(method, params, options);
+    if (++attempts === 1 && retry) { options?.onDispatch?.(); throw new Error('initial dispatch did not reach Core'); }
+    const result = await cli.request(method, params, options);
+    accepted.resolve();
+    await releaseAck.promise;
+    return result;
+  });
+  const { candidate, scope } = await f.open();
+  if (retry) await f.host.pick(candidate, scope);
+  const before = f.trackedLibraryWork.length;
+  const delivered = f.view.afterChange(() => {
+    if (retry) f.host.retry(scope);
+    else void f.host.pick(candidate, scope);
+  }, snapshot => !snapshot.visible && snapshot.write?.confirmation === 'confirmed', 'tracked switch readback');
+  try {
+    await accepted.promise;
+    assert.equal(f.trackedLibraryWork.length, before + (retry ? 1 : 2));
+    const drain = Promise.all(f.trackedLibraryWork).then(() => {
+      assert.equal(f.host.current().write?.confirmation, 'confirmed');
+      assert.equal(f.host.blocksExit(f.target), true);
+      f.setRestoring(true);
+      f.setRestoring(false);
+    });
+    releaseAck.resolve();
+    await drain;
+    await delivered;
+    const commands = f.calls('source.switch.commit');
+    assert.equal(commands.length, retry ? 2 : 1);
+    assert.deepEqual(commands.at(-1), commands[0]);
+    assert.equal(f.host.currentTransactionId(f.target), commands[0]['operationId']);
+  } finally { releaseAck.resolve(); }
+});
+
 test('pre-dispatch rejection leaves the picker closable and a fresh attempt allocates a new ID', async t => {
   const f = await fixture(t);
   let failBeforeDispatch = true;
@@ -666,12 +704,11 @@ test('rollback retries the same Core transaction when the first dispatch did not
     { operationId: id, expected: f.calls('source.switch.commit')[0] });
   const targetContext = { ...f.context, query: { ...f.context.query, ...f.target }, knownCandidates: [] };
   assert.equal(f.host.bindReader(targetContext, f.view.lease), true);
-  let rejectDelivery = true;
+  let attempts = 0;
   f.intercept(async (cli, method, params, options) => {
-    if (method === 'source.switch.rollback' && rejectDelivery) {
-      rejectDelivery = false;
-      options?.onDispatch?.();
-      throw new Error('rollback dispatch did not reach Core');
+    if (method === 'source.switch.rollback') {
+      if (++attempts === 1) { options?.onDispatch?.(); throw new Error('rollback dispatch did not reach Core'); }
+      if (attempts === 2) throw new Error('retry rejected before dispatch');
     }
     return cli.request(method, params, options);
   });
@@ -680,9 +717,17 @@ test('rollback retries the same Core transaction when the first dispatch did not
   assert.equal(f.host.current().rollbackInFlight, false);
   assert.equal(f.host.current().write?.confirmation, 'unknown');
   assert.equal(f.host.currentTransactionId(f.target), id);
+  const initialGeneration = f.host.current().write?.generation;
+  await f.view.afterChange(() => f.host.retry(targetScope), snapshot => !snapshot.rollbackInFlight &&
+    snapshot.state.kind === 'failure' && snapshot.write?.generation !== initialGeneration,
+  'undispatched rollback retry');
+  assert.equal(attempts, 2);
+  assert.equal(f.host.current().write?.confirmation, 'unknown');
+  assert.equal(f.host.current().write?.transactionId, id);
+  assert.equal(f.host.close(targetScope), false);
   await f.view.afterChange(() => f.host.retry(targetScope),
     snapshot => !snapshot.visible && snapshot.write?.confirmation === 'confirmed', 'rollback replay');
-  assert.deepEqual(f.calls('source.switch.rollback'), [{ transactionId: id }, { transactionId: id }]);
+  assert.deepEqual(f.calls('source.switch.rollback'), [{ transactionId: id }, { transactionId: id }, { transactionId: id }]);
   const lastRollbackIndex = f.requests.findLastIndex(request => request.method === 'source.switch.rollback');
   assert.deepEqual(f.requests[lastRollbackIndex - 1], { method: 'source.switch.transaction.query', params: { operationId: id } });
   assert.deepEqual(f.effects.map(effect => effect.kind), ['targetReady', 'rollbackReady']);
@@ -793,7 +838,7 @@ test('a retired next-choice picker retains the confirmed rollback and drops its 
   assert.deepEqual(f.effects.map(effect => effect.kind), ['rollbackReady']);
 });
 
-test('a retired next-choice picker clears the undo ID after Core definitively rejects rollback', async t => {
+for (const retire of [true, false]) test(`the undo ID is cleared before canonical readback of a finalized switch (retire ${retire})`, async t => {
   const f = await fixture(t);
   const id = await commitLegacySwitch(f);
   const unrelated = await addUnrelatedBook(f);
@@ -806,6 +851,7 @@ test('a retired next-choice picker clears the undo ID after Core definitively re
   const opening = await f.open(f.host, targetContext);
   const rejected = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
   f.intercept(async (cli, method, params, options) => {
+    if (method === 'bookshelf.get' && params['bookId'] === f.target.bookId) throw new Error('canonical shelf read temporarily unavailable');
     if (method !== 'source.switch.rollback') return cli.request(method, params, options);
     await writeFirstTargetPosition(cli, f.target, 0, id);
     try { return await cli.request(method, params, options); }
@@ -817,13 +863,15 @@ test('a retired next-choice picker clears the undo ID after Core definitively re
   });
   const picking = f.host.pick(opening.candidate, opening.scope);
   await rejected.promise;
-  f.host.retire();
+  if (retire) f.host.retire();
   release.resolve();
   await picking;
   assert.deepEqual(f.calls('source.switch.rollback'), [{ transactionId: id }]);
   assert.equal(f.host.currentTransactionId(f.target), undefined);
+  assert.equal(await f.host.resolveTransaction(f.target, () => true), undefined);
   assert.equal(f.host.current().write?.confirmation, 'undispatched');
   assert.equal(f.host.blocksExit(f.target), false);
+  if (!retire) assert.equal(f.host.current().state.kind, 'discoveryError');
 });
 
 test('the exact Core rejection of a finalized legacy rollback leaves the picker closable', async t => {
@@ -896,11 +944,15 @@ for (const lostAck of [false, true]) {
     const { scope, candidate } = await f.open();
     await f.host.pick(candidate, scope);
     const snapshot = f.host.current();
-    assert.equal(snapshot.state.kind, 'failure');
-    assert.equal(snapshot.state.transactionId, undefined);
+    assert.equal(snapshot.state.kind, 'discoveryError');
     assert.equal(snapshot.write?.confirmation, 'confirmed');
+    assert.equal(snapshot.write?.readbackFailed, false);
     assert.equal(snapshot.pending, undefined);
     assert.equal(f.host.close(scope), true);
     assert.deepEqual(f.effects.map(effect => effect.kind), ['closed']);
+    const queryCount = f.calls('source.switch.transaction.query').length;
+    const reopened = await f.open();
+    assert.notEqual(reopened.scope, scope);
+    assert.equal(f.calls('source.switch.transaction.query').length, queryCount);
   });
 }

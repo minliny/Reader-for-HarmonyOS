@@ -36,7 +36,7 @@ const IDLE_MUTATION: BookshelfManagementMutationState = {
 
 export interface BookshelfManagementPort {
   writesBlocked(): boolean;
-  mutationSnapshot(): BookshelfManagementMutationState;
+  mutationSnapshot(surface?: BookshelfManagementSurface): BookshelfManagementMutationState;
   recoverWrites(admitted: () => boolean, continuation?: BookshelfOriginalIdentity): Promise<BookshelfManagementMutationState>;
   load(): Promise<BookshelfManagementData>;
   write(method: BookshelfManagementMethod, params: JsonObject, evidence: ReaderWriteEvidence, current: () => boolean): Promise<void>;
@@ -95,6 +95,7 @@ export class BookshelfManagementGateway implements BookshelfManagementPort {
   private readonly owner: ReaderRuntimeOwner;
   private activationCurrent?: () => boolean;
   private original?: ManagementOriginal;
+  private settledRemoval?: BookshelfManagementMutationState;
   private state = IDLE_MUTATION;
 
   private constructor(owner: ReaderRuntimeOwner) {
@@ -118,6 +119,7 @@ export class BookshelfManagementGateway implements BookshelfManagementPort {
     if (this.activationCurrent?.() === false && !this.owner.isLibraryReplacementInProgress()) {
       this.activationCurrent = undefined;
       this.original = undefined;
+      this.settledRemoval = undefined;
       this.state = IDLE_MUTATION;
     }
   }
@@ -184,7 +186,8 @@ export class BookshelfManagementGateway implements BookshelfManagementPort {
     }
   }
 
-  write(method: BookshelfManagementMethod, params: JsonObject, evidence: ReaderWriteEvidence, admitted: () => boolean): Promise<void> {
+  write(method: BookshelfManagementMethod, params: JsonObject, evidence: ReaderWriteEvidence, admitted: () => boolean,
+    onDispatched?: (original: BookshelfManagementMutationState) => void): Promise<void> {
     const current = this.admission(admitted);
     const removal = isBookshelfRemovalMethod(method);
     const terminal = removal ? this.owner.currentLibraryActivationChecker() : current;
@@ -201,10 +204,14 @@ export class BookshelfManagementGateway implements BookshelfManagementPort {
       };
       try {
         const receipt = await this.apply(original, current, terminal, (): void => {
-          if (removal) this.owner.trackLibraryOperation(task, (): Promise<void> => this.finishBeforeRetirement(terminal));
+          if (removal) {
+            this.settledRemoval = undefined;
+            this.owner.trackLibraryOperation(task, (): Promise<void> => this.finishBeforeRetirement(terminal));
+          }
           this.original = original;
           this.state = this.pending(original);
           evidence.dispatched();
+          onDispatched?.({ ...this.state });
         });
         const settled = await this.settle(original, receipt, terminal, evidence);
         if (receipt.outcome === 'rejected') throw new Error(settled.message);
@@ -222,17 +229,19 @@ export class BookshelfManagementGateway implements BookshelfManagementPort {
       if (!current() || original === undefined || !isBookshelfRemovalMethod(original.mutation.method)) return;
       try {
         const receipt = original.receipt ?? (await this.query(original, current)).receipt;
-        if (receipt !== undefined) await this.settle(original, receipt, current);
+        if (receipt !== undefined) this.settledRemoval = await this.settle(original, receipt, current);
       } catch (error) { this.recordFailure(original, error); }
     });
   }
 
-  recoverWrites(admitted: () => boolean, continuation?: BookshelfOriginalIdentity, surface: BookshelfManagementSurface = 'group'):
-    Promise<BookshelfManagementMutationState> {
+  recoverWrites(admitted: () => boolean, continuation?: BookshelfOriginalIdentity, surface: BookshelfManagementSurface = 'group',
+    observedRemovalId?: string): Promise<BookshelfManagementMutationState> {
     const current = this.admission(admitted);
     const terminal = surface === 'removal' ? this.owner.currentLibraryActivationChecker() : current;
     const task: Promise<BookshelfManagementMutationState> = this.lane.enqueue(async (): Promise<BookshelfManagementMutationState> => {
       this.check(current);
+      const settled = this.settledRemoval;
+      if (surface === 'removal' && settled !== undefined && settled.operationId === observedRemovalId) return { ...settled };
       const original = this.original;
       if (original === undefined || isBookshelfRemovalMethod(original.mutation.method) !== (surface === 'removal')) {
         return { ...IDLE_MUTATION };

@@ -138,6 +138,7 @@ function bookshelfRuntime(filesDir: string, cli: Cli, options: {
   activation?: InstanceType<typeof ReaderLibraryActivationScope>;
   request?: Cli['request'];
   releaseAsset?: (bookId: string, originalLibrary?: () => boolean) => Promise<void>;
+  libraryReplacementSettled?: () => Promise<void> | undefined;
   trackRemoval?: (task: Promise<unknown>, beforeRetirement?: () => Promise<void>) => void;
 } = {}) {
   const activation = options.activation ?? new ReaderLibraryActivationScope();
@@ -146,6 +147,7 @@ function bookshelfRuntime(filesDir: string, cli: Cli, options: {
     getUIAbilityContext: () => ({ filesDir }),
     currentLibraryActivationChecker: () => activation.current(),
     isLibraryReplacementInProgress: () => !activation.isCurrent(),
+    libraryReplacementSettled: options.libraryReplacementSettled,
     supportsCoreCapability: (capability: string) => capability !== 'bookshelf.anchorPage.v1',
     request: options.request ?? cli.request,
     trackLibraryOperation<T>(task: Promise<T>, beforeRetirement?: () => Promise<void>): Promise<T> {
@@ -242,6 +244,9 @@ test('group and removal surfaces recover only their own exact receipts', async c
   await withTimeout(idle.promise, 3000, 'group list while removal receipt is unresolved');
   assert.equal(groups.currentSnapshot().receipt, undefined);
   assert.equal(groups.currentSnapshot().mutationBlocked, true);
+  assert.match(groups.currentSnapshot().managementMutation?.message ?? '', /请返回书架处理/);
+  assert.equal(groups.currentSnapshot().managementMutation?.operationId, undefined);
+  assert.equal(groups.currentSnapshot().managementMutation?.canContinueOriginal, false);
   assert.deepEqual(exactQueries, [removalId]);
   assert.deepEqual(cleaned, []);
   await groups.saveGroup('Too early', '0', 0, 'groups');
@@ -251,6 +256,7 @@ test('group and removal surfaces recover only their own exact receipts', async c
   assert.deepEqual(exactQueries, [removalId, removalId]);
   assert.deepEqual(cleaned, [target.bookId]);
   assert.equal(removal.current().receipt?.receipt.confirmation, 'confirmed');
+  assert.equal(groups.currentSnapshot().managementMutation, undefined);
   const rejected = new ReaderWriteEvidence();
   await assert.rejects(gateway.write('book-group.update', { groupId: 999 }, rejected, current), /book-group not found/);
   assert.equal(rejected.confirmation(), 'undispatched');
@@ -516,9 +522,11 @@ test('a rejected restore leaves the original shelf owner unblocked after a confi
   await env.cli.request('bookshelf.add', { ...target, title: 'Local book', author: '' });
   const activation = new ReaderLibraryActivationScope();
   const readStarted = Promise.withResolvers<void>(), releaseRead = Promise.withResolvers<void>();
+  const restoreFinished = Promise.withResolvers<void>(), publishedIdle = Promise.withResolvers<void>();
   let applies = 0, reads = 0, publishedDuringHold = 0, cleaned = false;
   const { owner } = bookshelfRuntime(env.filesDir, env.cli, {
     activation,
+    libraryReplacementSettled: () => activation.isCurrent() ? undefined : restoreFinished.promise,
     async request(method, params, options) {
       const reply = await env.cli.request(method, params, options);
       if (method === APPLY) applies += 1;
@@ -531,8 +539,12 @@ test('a rejected restore leaves the original shelf owner unblocked after a confi
     async releaseAsset() { cleaned = true; },
   });
   const operation = new BookshelfOperationOwner(owner);
+  let displayedBusy = false;
   operation.observe(1, snapshot => {
-    if (snapshot && !activation.isCurrent()) publishedDuringHold += 1;
+    if (snapshot === undefined) return;
+    if (!activation.isCurrent()) publishedDuringHold += 1;
+    displayedBusy = snapshot.busy;
+    if (!snapshot.busy && snapshot.receipt?.receipt.confirmation === 'confirmed') publishedIdle.resolve();
   });
   const removal = operation.remove([target], false, filter, current);
   await withTimeout(readStarted.promise, 5000, 'post-ACK readback starts');
@@ -547,9 +559,13 @@ test('a rejected restore leaves the original shelf owner unblocked after a confi
     assert.equal(operation.current().receipt?.receipt.readback, 'failed');
     assert.equal(operation.canMutate(), false);
     assert.equal(publishedDuringHold, 0);
+    assert.equal(displayedBusy, true);
   } finally {
     releaseRestore(false);
+    restoreFinished.resolve();
   }
+  await withTimeout(publishedIdle.promise, 5000, 'mounted shelf receives terminal state after rejected restore');
+  assert.equal(displayedBusy, false);
   assert.equal(operation.canMutate(), true);
   const readback = await operation.reconcile(operation.current().generation, filter, current);
   assert.equal(readback?.receipt.confirmation, 'confirmed');
@@ -680,6 +696,58 @@ for (const retireWhileApplying of [false, true]) test(`orderly retirement rechec
   assert.ok(finishRemoval);
   retire();
   await finishRemoval();
+  assert.deepEqual(cleaned, [target.bookId]);
+  assert.equal(applies, 1);
+  assert.equal(exactQueries, 2);
+});
+
+for (const holdReadback of [false, true]) test(`a rejected restore retains the exact removal settled by its pre-replacement drain (readback still in flight: ${holdReadback})`, async context => {
+  const env = await createRealTestEnv('reader-bookshelf-rejected-after-drain-');
+  context.after(() => env.close());
+  const target = { sourceId: 'local', bookId: 'unknown-before-restore' };
+  await env.cli.request('bookshelf.add', { ...target, title: 'Local book', author: '' });
+  const activation = new ReaderLibraryActivationScope();
+  const readStarted = Promise.withResolvers<void>(), releaseRead = Promise.withResolvers<void>();
+  let finishRemoval: (() => Promise<void>) | undefined;
+  let applies = 0, exactQueries = 0, readbacks = 0;
+  let originalId: unknown;
+  const cleaned: string[] = [];
+  const { owner } = bookshelfRuntime(env.filesDir, env.cli, {
+    activation,
+    trackRemoval(_task, beforeRetirement) { finishRemoval = beforeRetirement; },
+    async request(method, params, options) {
+      const reply = await env.cli.request(method, params, options);
+      if (method === APPLY) { applies += 1; originalId = params['operationId']; throw new Error('lost delete ACK'); }
+      if (method === QUERY && params['operationId'] !== undefined && ++exactQueries === 1) throw new Error('lost receipt query');
+      if (method === 'bookshelf.list' && ++readbacks === 1 && holdReadback) {
+        readStarted.resolve();
+        await releaseRead.promise;
+      }
+      return reply;
+    },
+    async releaseAsset(bookId) { cleaned.push(bookId); },
+  });
+  const operation = new BookshelfOperationOwner(owner);
+  const removal = operation.remove([target], false, filter, current);
+  if (holdReadback) await withTimeout(readStarted.promise, 5000, 'readback paused before retirement drain');
+  else await removal;
+  assert.ok(finishRemoval);
+  await finishRemoval();
+  const releaseRestore = activation.holdForRestore();
+  assert.ok(releaseRestore);
+  try {
+    releaseRead.resolve();
+    await removal;
+    assert.equal(operation.current().receipt?.receipt.confirmation, 'unknown');
+    assert.ok(originalId);
+    assert.equal(operation.current().removalMutation?.operationId, originalId);
+  } finally { releaseRestore(false); }
+  const result = await operation.reconcile(operation.current().generation, filter, current);
+  assert.equal(result?.receipt.confirmation, 'confirmed');
+  assert.equal(result?.receipt.readback, 'succeeded');
+  assert.equal(operation.current().removalMutation?.operationId, originalId);
+  assert.equal(operation.canMutate(), true);
+  assert.equal((await env.cli.request('bookshelf.get', target)).data['book'], null);
   assert.deepEqual(cleaned, [target.bookId]);
   assert.equal(applies, 1);
   assert.equal(exactQueries, 2);

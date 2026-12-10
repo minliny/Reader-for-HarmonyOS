@@ -3,7 +3,6 @@ import type { ReaderRuntimeOwner } from './ReaderRuntimeOwner';
 import type {
   BookshelfAddReceipt,
   BookshelfListParams,
-  BookshelfRemoveBatchReceipt,
   BookshelfRemoveTarget,
   BookshelfState,
   ShelfBook,
@@ -158,27 +157,14 @@ export class ReaderCoreGateway {
   }
 
   qualifyBookBatchRemoval(targets: BookshelfRemoveTarget[], data: JsonObject): void {
-    const receipt: BookshelfRemoveBatchReceipt = {
-      requestedCount: this.requiredNonNegativeInteger(data, 'requestedCount', 'bookshelf.removeBatch'),
-      uniqueCount: this.requiredNonNegativeInteger(data, 'uniqueCount', 'bookshelf.removeBatch'),
-      removedTargets: this.decodeRemoveTargets(data['removedTargets']),
-      missingTargets: this.decodeRemoveTargets(data['missingTargets']),
-      duplicateTargets: this.decodeRemoveTargets(data['duplicateTargets']),
-    };
-    // An unrelated/partial payload is not an ACK for this requested set.
-    const identity = (target: BookshelfRemoveTarget): string => JSON.stringify([target.sourceId, target.bookId]);
-    const expected = new Set<string>();
-    const expectedDuplicates: string[] = [];
-    for (const target of targets) {
-      const key = identity(target);
-      if (expected.has(key)) expectedDuplicates.push(key);
-      expected.add(key);
-    }
-    const acknowledged = receipt.removedTargets.concat(receipt.missingTargets).map(identity);
-    if (receipt.requestedCount !== targets.length || receipt.uniqueCount !== expected.size ||
-      acknowledged.length !== expected.size || new Set(acknowledged).size !== expected.size ||
-      acknowledged.some((key: string): boolean => !expected.has(key)) ||
-      JSON.stringify(receipt.duplicateTargets.map(identity).sort()) !== JSON.stringify(expectedDuplicates.sort())) {
+    const requested = targets.map((target): string => JSON.stringify([target.sourceId, target.bookId])).sort();
+    const expected = Array.from(new Set(requested));
+    const expectedDuplicates = requested.filter((key, index): boolean => index > 0 && key === requested[index - 1]);
+    const acknowledged = this.decodeRemovalKeys(data['removedTargets']).concat(this.decodeRemovalKeys(data['missingTargets']));
+    const duplicates = this.decodeRemovalKeys(data['duplicateTargets']);
+    if (data['requestedCount'] !== requested.length || data['uniqueCount'] !== expected.length ||
+      JSON.stringify(acknowledged.sort()) !== JSON.stringify(expected) ||
+      JSON.stringify(duplicates.sort()) !== JSON.stringify(expectedDuplicates)) {
       throw new Error('bookshelf.removeBatch returned a mismatched receipt');
     }
   }
@@ -189,10 +175,7 @@ export class ReaderCoreGateway {
       this.assertNonBlankString(target.sourceId, 'sourceId'); this.assertNonBlankString(target.bookId, 'bookId');
       if (target.sourceId === 'local') local.add(target.bookId);
     }
-    await this.releaseLocalBookAssets(Array.from(local), originalLibrary);
-  }
-
-  private async releaseLocalBookAssets(bookIds: string[], originalLibrary: () => boolean): Promise<void> {
+    const bookIds = Array.from(local);
     let nextIndex = 0;
     const worker = async (): Promise<void> => {
       while (nextIndex < bookIds.length) {
@@ -354,22 +337,15 @@ export class ReaderCoreGateway {
     return candidate;
   }
 
-  private decodeRemoveTargets(value: unknown): BookshelfRemoveTarget[] {
-    if (!Array.isArray(value)) {
-      throw new Error('bookshelf.removeBatch returned invalid targets');
-    }
-    const targets: BookshelfRemoveTarget[] = [];
-    for (const raw of value) {
+  private decodeRemovalKeys(value: unknown): string[] {
+    if (!Array.isArray(value)) throw new Error('bookshelf.removeBatch returned invalid targets');
+    return value.map((raw: unknown): string => {
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
         throw new Error('bookshelf.removeBatch returned an invalid target');
       }
       const target = raw as JsonObject;
-      targets.push({
-        sourceId: this.requiredString(target, 'sourceId'),
-        bookId: this.requiredString(target, 'bookId'),
-      });
-    }
-    return targets;
+      return JSON.stringify([this.requiredString(target, 'sourceId'), this.requiredString(target, 'bookId')]);
+    });
   }
 
   private optionalNumber(value: JsonObject, key: string): number | undefined {

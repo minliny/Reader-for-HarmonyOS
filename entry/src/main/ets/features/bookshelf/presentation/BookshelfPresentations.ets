@@ -19,7 +19,6 @@ import {
   EMPTY_BOOKSHELF_OPERATION_SNAPSHOT,
   type BookshelfOperationOwner,
   type BookshelfOperationSnapshot,
-  LOCAL_IMPORT_PRESENTATION_KEY,
   EMPTY_READABLE_ADMISSION,
   type BookshelfReadableAdmissionEffect,
   type BookshelfReadableAdmissionSnapshot,
@@ -447,6 +446,8 @@ function captureBookshelfRoute(scope: BookshelfRouteScope, owner: ReaderRuntimeO
 export interface BookshelfMutationScope extends BookshelfRouteScope {
   host: () => BookshelfHost;
   instance: () => number;
+  readRetainedImport: () => string;
+  writeRetainedImport: (serialized: string) => void;
   pickerInputAllowed: () => boolean;
   filter: () => BookshelfFilter;
   invalidate: () => void;
@@ -525,7 +526,7 @@ export class BookshelfMutationPresentation {
     const imported = snapshot.importPresentation;
     // A new runtime has not yet adopted the process's retained import opening.
     if (snapshot.importIdentity !== 0)
-      AppStorage.setOrCreate<string>(LOCAL_IMPORT_PRESENTATION_KEY, imported === undefined ? '' : JSON.stringify(imported));
+      this.scope.writeRetainedImport(imported === undefined ? '' : JSON.stringify(imported));
     if (!this.bound()) return;
     const earlier = this.snapshot;
     this.snapshot = snapshot;
@@ -546,8 +547,7 @@ export class BookshelfMutationPresentation {
     if (operation === undefined || !this.bound()) return;
     const route = captureBookshelfRoute(this.scope, owner, 'bookshelf');
     const current = (): boolean => route() && this.operation === operation && this.bound();
-    operation.presentImport(this.scope.instance(), current, this.scope.pickerInputAllowed,
-      AppStorage.get<string>(LOCAL_IMPORT_PRESENTATION_KEY) ?? '');
+    operation.presentImport(this.scope.instance(), current, this.scope.pickerInputAllowed, this.scope.readRetainedImport());
     void operation.recoverRemoval(this.scope.filter(), current);
   }
   detach(): void {

@@ -2,7 +2,7 @@ import { FrameCallback } from '@kit.ArkUI';
 import type { BookshelfDetailPresentation, BookshelfManagementPresentation, BookshelfMutationPresentation, BookshelfMutationScope, BookshelfProjectionScene, BookshelfReadPorts, BookshelfReadPresentation, BookshelfDetailReturnFocus } from '../../features/bookshelf/presentation/BookshelfPresentations';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import type { ShelfBook, BookshelfState } from '../ReaderCoreGatewayTypes';
-import type { BookshelfDataState, BookshelfFilter, BookshelfProjectionSnapshot } from '../../features/bookshelf/application/BookshelfFlowGateway';
+import { LOCAL_IMPORT_PRESENTATION_KEY, type BookshelfDataState, type BookshelfFilter, type BookshelfProjectionSnapshot } from '../../features/bookshelf/application/BookshelfFlowGateway';
 import type { BookshelfHost } from '../../features/bookshelf/application/BookshelfHost';
 import type { BookshelfNamedSource } from '../../common/BookshelfSourceNameProjection';
 import type { BookshelfDetailScenePorts, BookshelfSceneDestination, BookshelfScenePorts } from '../../features/bookshelf/ui/BookshelfScene';
@@ -146,6 +146,8 @@ export function buildShelfMutationScope(host: AppRouteLibraryPortHost): Bookshel
     generation: (): number => host.navigationGeneration(),
     mounting: (): number => host.mounting(),
     instance: (): number => host.instanceIdentity(),
+    readRetainedImport: (): string => AppStorage.get<string>(LOCAL_IMPORT_PRESENTATION_KEY) ?? '',
+    writeRetainedImport: (serialized: string): void => { AppStorage.setOrCreate<string>(LOCAL_IMPORT_PRESENTATION_KEY, serialized); },
     retired: (): boolean => host.retired(),
     filter: (): BookshelfFilter => host.shelfRead().filter(),
     pickerInputAllowed: (): boolean => host.foreground() && !host.webCapturesInput(),

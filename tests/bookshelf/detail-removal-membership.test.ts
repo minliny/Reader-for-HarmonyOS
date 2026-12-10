@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   READING_COMMON_SPECIFIERS,
   STRICT_OHOS_UTIL_STUB,
@@ -13,46 +14,28 @@ const hooks = registerStrictHarmonyHooks({
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '@kit.PerformanceAnalysisKit': STRICT_PERFORMANCE_KIT_STUB,
+    '@ohos.file.fs': ATOMIC_FILE_FS_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
   },
   suffixes: {
-    '/BookshelfHost': 'export class BookshelfHost {}',
     '/ShelfBookPresentation': 'export class ShelfBookPresentation {}',
     '/ReaderHeaderMetrics': 'export const APP_FLOATING_HEADER_BAR_HEIGHT = 56; export const APP_FLOATING_HEADER_TOP_GAP = 8;',
     '/ReaderNavigation': 'export interface BookshelfDetailReturnFocus {}',
-    '/ReaderCoreGateway': 'export class ReaderCoreGateway {}',
-    '/BookshelfManagementOrchestrator': `
-      export const EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT = {};
-      export function uniqueBooksByIdentity(items) { return items; }
-    `,
-    '/BookshelfFlowGateway': `
-      export const EMPTY_BOOKSHELF_OPERATION_SNAPSHOT = {
-        generation: 1,
-        busy: false,
-        removalKey: '',
-        action: 'remove',
-        removalMutation: { method: 'bookshelf.remove', sourceId: 'src-1', bookId: 'book-1' },
-        canContinueOriginal: true,
-        unknownWrite: true,
-        reconcileBusy: false,
-      };
-      export const EMPTY_READABLE_ADMISSION = {
-        key: '',
-        generation: 0,
-        adding: false,
-        cancelling: false,
-        confirmation: 'undispatched',
-        message: '',
-      };
-      export const LOCAL_IMPORT_PRESENTATION_KEY = 'local-import';
-      export class BookshelfProjectionSnapshot {}
-      export class BookshelfFlowGateway {}
-    `,
+    '/ReaderRuntimeOwner': 'export class ReaderRuntimeOwner { static isCurrent(owner) { return owner.__current === true; } }',
+    '/SourceGateway': 'export class SourceGateway {}',
+    '/BookshelfViewModePreferences': 'export class BookshelfViewModePreferences { static instance = {}; }',
+    '/ReaderThemeHost': 'export class ReaderThemeHost {}',
+    '/LocalBookImportGateway': 'export class LocalBookImportGateway {}',
+    '/BundledBookSourceSupply': `import { createHash } from 'node:crypto';
+      export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`,
   },
 });
 
 const { BookshelfMutationPresentation } =
   await import('../../entry/src/main/ets/features/bookshelf/presentation/BookshelfPresentations.ets');
+const { BookshelfHost } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfHost.ets');
+const { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches, ReaderLibraryActivationScope } =
+  await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
 
 test('M14: continueDetailRemoval and reconcileDetail clear detail membership and refresh search only on confirmed removal', async () => {
@@ -178,58 +161,64 @@ test('M14: continueDetailRemoval and reconcileDetail clear detail membership and
   assert.equal(refreshSearchCalls, 2);
 });
 
+test('shelf reentry rebinds the mounted presentation after an in-place library restore', async context => {
+  const activation = new ReaderLibraryActivationScope();
+  const owner = {
+    __current: true,
+    currentLibraryActivationChecker: () => activation.current(),
+    isLibraryReplacementInProgress: () => !activation.isCurrent(),
+  };
+  const host = new BookshelfHost();
+  let retained = '', retainedReads = 0;
+  const scope = {
+    host: () => host,
+    owner: () => owner,
+    instance: () => 1,
+    mounting: () => 1,
+    readRetainedImport: () => { retainedReads += 1; return retained; },
+    writeRetainedImport: (value: string) => { retained = value; },
+    isCurrentOwner: (candidate: unknown) => candidate === owner,
+    retired: () => false,
+    route: () => 'bookshelf',
+    generation: () => 1,
+    filter: () => ({ readingState: 'all', sourceKind: 'all' }),
+    pickerInputAllowed: () => true,
+  };
+  const presentation = new BookshelfMutationPresentation(scope as never, () => {});
+  context.after(() => {
+    presentation.detach();
+    clearLibraryActivationCacheResets(owner);
+  });
+  const old = host.operations(owner as never);
+  assert.ok(old);
+  presentation.mount(owner as never);
+  assert.equal(old.isObservedBy(1), true);
+  const oldImport = presentation.openImport();
+  assert.ok(oldImport);
+  assert.equal(old.current().importIdentity, oldImport);
+  assert.deepEqual(JSON.parse(retained), { state: 'fileSelection' });
 
-test('shelf reentry rebinds the mounted presentation after an in-place library restore', () => {
-  const owner = {};
-  const globals = globalThis as { AppStorage?: { get(): unknown } };
-  const previousAppStorage = globals.AppStorage;
-  globals.AppStorage = { get: () => undefined };
-  try {
-    const calls: string[] = [];
-    let oldCurrent = true, newCurrent = false;
-    function operation(name: string, active: () => boolean, generation: number) {
-      return {
-        observe: () => { calls.push(name + ':observe'); return () => { calls.push(name + ':detach'); }; },
-        isObservedBy: () => active(),
-        current: () => ({ generation, importIdentity: 0 }),
-        presentImport: (_opening: number, current: () => boolean) => {
-          assert.equal(current(), true);
-          calls.push(name + ':import');
-        },
-        async recoverRemoval(_filter: unknown, current: () => boolean) {
-          assert.equal(current(), true);
-          calls.push(name + ':recover');
-        },
-      };
-    }
-    const old = operation('old', () => oldCurrent, 1);
-    const fresh = operation('new', () => newCurrent, 2);
-    const scope = {
-      host: () => ({ operations: () => oldCurrent ? old : newCurrent ? fresh : undefined }),
-      owner: () => owner,
-      instance: () => 1,
-      mounting: () => 1,
-      isCurrentOwner: (candidate: unknown) => candidate === owner,
-      retired: () => false,
-      route: () => 'bookshelf',
-      generation: () => 1,
-      filter: () => ({ readingState: 'all', sourceKind: 'all' }),
-      pickerInputAllowed: () => true,
-    };
-    const presentation = new BookshelfMutationPresentation(scope as never, () => {});
-    presentation.mount(owner as never);
-    assert.equal(presentation.snapshot.generation, 1);
+  const release = activation.holdForRestore();
+  assert.ok(release);
+  presentation.restore();
+  assert.equal(presentation.snapshot.importIdentity, oldImport);
+  assert.equal(retainedReads, 0);
 
-    oldCurrent = false;
-    presentation.restore();
-    assert.deepEqual(calls, ['old:observe']);
+  release(true);
+  flushRegisteredLibraryCaches(error => { throw error; });
+  const fresh = host.operations(owner as never);
+  assert.ok(fresh);
+  assert.notEqual(fresh, old);
+  assert.equal(fresh.isObservedBy(1), false);
+  presentation.restore();
 
-    newCurrent = true;
-    presentation.restore();
-    assert.equal(presentation.snapshot.generation, 2);
-    assert.deepEqual(calls, ['old:observe', 'old:detach', 'new:observe', 'new:import', 'new:recover']);
-  } finally {
-    if (previousAppStorage === undefined) delete globals.AppStorage;
-    else globals.AppStorage = previousAppStorage;
-  }
+  assert.equal(old.isObservedBy(1), false);
+  assert.equal(fresh.isObservedBy(1), true);
+  assert.equal(retainedReads, 1);
+  assert.notEqual(presentation.snapshot.importIdentity, oldImport);
+  assert.equal(presentation.snapshot.importIdentity, fresh.current().importIdentity);
+  assert.equal(presentation.snapshot.importPresentation?.state, 'fileSelection');
+  assert.equal(presentation.snapshot.reconcileBusy, true);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(presentation.snapshot.reconcileBusy, false);
 });

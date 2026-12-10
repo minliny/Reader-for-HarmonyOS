@@ -188,9 +188,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       const storage = readingLegacyProgressStorage(readerHostFilesDirectory(this.getUIAbilityContext().filesDir));
       const drain = new ReadingLegacyProgressDrain(this, storage, current);
       this.legacyProgressDrain = drain;
-      this.backgroundTasks.track(drain.completion.catch((error: Error): void => {
+      this.backgroundTasks.track(this.trackLibraryOperation(drain.completion.catch((error: Error): void => {
         if (current()) hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress recovery deferred: %{private}s', errorMessageOf(error));
-      }));
+      })));
     }
     if (sourceId === undefined || bookId === undefined) return Promise.resolve(undefined);
     return this.legacyProgressDrain?.forBook(sourceId, bookId)
@@ -934,6 +934,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   isLibraryReplacementInProgress(): boolean { return !this.activationScope.isCurrent(); }
+
+  libraryReplacementSettled(): Promise<void> | undefined {
+    return this.isLibraryReplacementInProgress() ? this.libraryOperations : undefined;
+  }
 
   private async withLibraryReplacement(work: (confirm: () => Promise<void>, current: () => boolean) => Promise<ReaderCoreResultEvent>,
     originalLibraryIsSafe: () => boolean): Promise<ReaderCoreResultEvent> {

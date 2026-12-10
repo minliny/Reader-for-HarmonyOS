@@ -103,6 +103,7 @@ const hooks = registerStrictHarmonyHooks({
         getContext() { return this.ctx; }
         attachAbilityContext(ctx) { this.ctx = ctx; }
         setResponseAssetBridge() {}
+        setLocalBookStageReconciler(reconcile) { this.reconcileLocalBookStage = reconcile; }
         releaseLocalBookAsset(bookId) {
           this.localAssets ??= new deps.ReaderHostLocalBookAssets(this.ctx);
           return this.localAssets.releaseLocalBookAsset(bookId);
@@ -454,6 +455,50 @@ test('restore rechecks caller dispatch authority after the last wait', { timeout
     delete spy.waitForImagesIdle;
     delete spy.coreRequest;
     await owner.close();
+  }
+});
+
+test('restore waits for the existing legacy progress drain to retire its file before holding the library', { timeout: 5000 }, async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-restore-legacy-progress-'));
+  const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never, false, undefined, undefined, undefined,
+    { kind: 'fixture', id: 'empty-sources' });
+  const outbox = join(filesDir, 'reader-progress-pending-v1.json');
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const nativeEntered = Promise.withResolvers<void>(), rejectNative = Promise.withResolvers<void>();
+  const globals = globalThis as Record<string, unknown>;
+  const rejection = new RealBookRequestNotDispatchedError('restore rejected before execution');
+  let restore: Promise<void> | undefined;
+  try {
+    await writeFile(outbox, JSON.stringify({ version: 1, records: [] }));
+    globals.__rtOwnershipFsHooks = { async beforeReadText(path: string) { if (path === outbox) { entered.resolve(); await release.promise; } } };
+    await owner.start();
+    owner.startPostRecoveryBackgroundTasks();
+    await entered.promise;
+    const old = owner.currentLibraryActivationChecker();
+    spy.coreRequest = async method => {
+      if (method === 'runtime.storage.backup.restore') { nativeEntered.resolve(); await rejectNative.promise; throw rejection; }
+      return { data: {} };
+    };
+    restore = assert.rejects(owner.request('runtime.storage.backup.restore'), error => error === rejection);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(old(), true);
+    assert.equal(owner.libraryReplacementSettled(), undefined);
+    release.resolve();
+    await nativeEntered.promise;
+    assert.equal(old(), false);
+    assert.ok(owner.libraryReplacementSettled());
+    await assert.rejects(readFile(outbox), { code: 'ENOENT' });
+    rejectNative.resolve();
+    await restore;
+    assert.equal(old(), true);
+  } finally {
+    release.resolve();
+    rejectNative.resolve();
+    await Promise.allSettled([restore]);
+    delete globals.__rtOwnershipFsHooks;
+    delete spy.coreRequest;
+    await owner.close();
+    await rm(filesDir, { recursive: true, force: true });
   }
 });
 

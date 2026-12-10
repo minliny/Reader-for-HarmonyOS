@@ -37,9 +37,6 @@ export interface BookshelfBatchGroupResult {
 
 interface BookshelfChange { method: BookshelfManagementMethod; params: JsonObject; book?: ShelfBook; }
 
-function shelfGroupMutation(book: ShelfBook, group: string): JsonObject {
-  return { sourceId: book.sourceId, bookId: book.bookId, group: group.trim() };
-}
 export function uniqueBooksByIdentity(books: readonly ShelfBook[]): ShelfBook[] {
   const keys = new Set<string>();
   return books.filter((book: ShelfBook): boolean => {
@@ -67,7 +64,6 @@ export class BookshelfManagementOrchestrator {
 
   private emit: (snapshot: BookshelfManagementSnapshot) => void;
   private current: () => boolean;
-  private readonly owner: ReaderRuntimeOwner;
   private readonly gateway: BookshelfManagementPort;
   private readonly live: () => boolean;
   constructor(emit: (snapshot: BookshelfManagementSnapshot) => void, current: () => boolean,
@@ -76,7 +72,6 @@ export class BookshelfManagementOrchestrator {
     live: () => boolean = activeLibrary(owner)) {
     this.emit = emit;
     this.current = current;
-    this.owner = owner;
     this.gateway = gateway;
     this.live = live;
   }
@@ -101,10 +96,13 @@ export class BookshelfManagementOrchestrator {
   isPresentationCurrent(identity: string): boolean { return this.admitted(identity); }
   currentSnapshot(): BookshelfManagementSnapshot {
     const s = this.snapshot;
+    const removalBlocked = s.managementMutation?.blocked !== true && this.gateway.mutationSnapshot('removal').blocked;
+    const managementMutation: BookshelfManagementMutationState | undefined = removalBlocked ? {
+      blocked: true, confirmation: 'unknown', canContinueOriginal: false, message: '有移除操作待核对，请返回书架处理后再管理分组',
+    } : s.managementMutation;
     return { data: s.data, busy: this.pending > 0, mutationBlocked: this.blocked(), statusMessage: s.statusMessage,
-      receipt: s.receipt, readFacts: s.readFacts, managementMutation: s.managementMutation, batchGroupResults: s.batchGroupResults };
+      receipt: s.receipt, readFacts: s.readFacts, managementMutation, batchGroupResults: s.batchGroupResults };
   }
-  owns(owner: ReaderRuntimeOwner): boolean { return this.owner === owner; }
   private admitted(identity: string | undefined): boolean { return identity === this.identity && this.active(this.session); }
   private active(session: number): boolean {
     try { return this.live() && this.current() && this.session === session; } catch (_) { return false; }
@@ -191,8 +189,9 @@ export class BookshelfManagementOrchestrator {
     return this.assignBooksGroup([book], group, identity);
   }
   async assignBooksGroup(books: ShelfBook[], group: string, identity: string): Promise<BookshelfManagementSnapshot> {
+    const name = group.trim();
     const changes = uniqueBooksByIdentity(books).map((book: ShelfBook): BookshelfChange =>
-      ({ method: 'bookshelf.group.assign', params: shelfGroupMutation(book, group), book }));
+      ({ method: 'bookshelf.group.assign', params: { sourceId: book.sourceId, bookId: book.bookId, group: name }, book }));
     await this.dispatchChanges(identity, changes);
     return this.currentSnapshot();
   }
