@@ -119,6 +119,7 @@ export interface ReaderMountedReadingSceneView {
   readonly onDismissSourceSwitchFailure: (scope: number) => void;
   readonly onRetryFailedSourceSwitch: (scope: number) => void;
   readonly smartGesturesEnabled: () => boolean;
+  readonly onToggleSessionCapsule: () => void;
   readonly onViewportResize: (width: number, height: number) => void;
   readonly onKeyEvent: (event: KeyEvent) => boolean;
 }
@@ -576,7 +577,7 @@ export struct ReaderMountedReadingScene {
               followHighlight: this.session.ttsFollowHighlight,
             },
           },
-          onToggle: (): void => this.actors!.capsule.toggleSessionCapsule(),
+          onToggle: (): void => this.view!.onToggleSessionCapsule(),
         })
           .id('reader-session-launch-fade-owner')
           .opacity(this.overlayState.sessionLaunch.sourceTransfer === 'presenting' ? this.overlayState.sessionLaunchStageOpacity : 0)
@@ -632,7 +633,7 @@ export struct ReaderMountedReadingScene {
           fontScale: this.actors!.viewport.layoutSnapshot().systemFontScale,
           measurementIdentity: this.actors!.capsule.sessionCapsuleMeasurementIdentity(this.actors!.capsule.sessionCapsuleType()),
           interactionEnabled: !this.pageTurn.pageTurnInputOwned,
-          onToggle: (): void => this.actors!.capsule.toggleSessionCapsule(),
+          onToggle: (): void => this.view!.onToggleSessionCapsule(),
           onMeasured: (width: number, height: number, identity: string, type: ReaderSessionCapsuleType): void =>
             this.actors!.capsule.onSessionCapsuleMeasured(identity, type, width, height),
         }).position({ x: this.actors!.capsule.sessionCapsuleLayout().sessionX,

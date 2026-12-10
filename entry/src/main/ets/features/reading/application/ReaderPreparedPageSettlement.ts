@@ -67,10 +67,14 @@ interface ReaderPreparedPagePendingJoin {
 
 export type ReaderPreparedPageJoin<TPrepared> = ReaderPreparedPagePromotion<TPrepared> | ReaderPreparedPagePendingJoin;
 
+export class ReaderPreparedPageDestination<TPrepared> {
+  value: TPrepared | undefined = undefined;
+}
+
 /** The prepared destination and its persistence receipt remain together until
  * a visual endpoint joins them. The host owns CAS, frame admission and input. */
 export class ReaderPreparedPageSettlement<TPrepared> {
-  private destination: TPrepared | undefined = undefined;
+  private readonly destination: ReaderPreparedPageDestination<TPrepared>;
   private stored: LocalReadingProgress | undefined = undefined;
   private started: boolean = false;
   private finished: boolean = false;
@@ -80,26 +84,28 @@ export class ReaderPreparedPageSettlement<TPrepared> {
   private readonly timer: ReaderPageTurnTimer;
   private readonly observationTimeoutMs: number | undefined;
 
-  constructor(host: ReaderPreparedPageSettlementHost<TPrepared>, timer: ReaderPageTurnTimer, observationTimeoutMs?: number) {
+  constructor(host: ReaderPreparedPageSettlementHost<TPrepared>, timer: ReaderPageTurnTimer, observationTimeoutMs?: number,
+    destination: ReaderPreparedPageDestination<TPrepared> = new ReaderPreparedPageDestination<TPrepared>()) {
+    this.destination = destination;
     this.host = host;
     this.timer = timer;
     this.observationTimeoutMs = observationTimeoutMs;
   }
 
-  get prepared(): TPrepared | undefined { return this.destination; }
+  get prepared(): TPrepared | undefined { return this.destination.value; }
   get commitStarted(): boolean { return this.started; }
   get commitFinished(): boolean { return this.finished; }
   get commitSucceeded(): boolean { return this.succeeded; }
 
   stage(prepared: TPrepared): void {
-    this.destination = prepared;
+    this.destination.value = prepared;
     this.stored = undefined;
     this.clearResult();
     this.releaseCommit();
   }
 
   discardDestination(): void {
-    this.destination = undefined;
+    this.destination.value = undefined;
     this.stored = undefined;
   }
 
@@ -182,7 +188,7 @@ export class ReaderPreparedPageSettlement<TPrepared> {
   }
 
   join(visualComplete: boolean, presented: boolean, fresh: (prepared: TPrepared) => boolean): ReaderPreparedPageJoin<TPrepared> {
-    const prepared = this.destination;
+    const prepared = this.destination.value;
     if (!visualComplete || !this.finished || prepared === undefined) return { action: 'wait' };
     const stored = this.stored;
     if (!this.succeeded || (!presented && stored === undefined) || !fresh(prepared)) {
@@ -214,7 +220,7 @@ export class ReaderPreparedPageSettlement<TPrepared> {
     const phase = evidence.phase();
     if (phase === 'surfaceHidden') return 'cleanup-surface';
     if (phase === 'logicalPromoted') return 'fallback';
-    if (this.destination === undefined) return 'finish-rollback';
+    if (this.destination.value === undefined) return 'finish-rollback';
     if (this.finished) return 'finish-receipt';
     return this.started ? 'handoff-unknown' : 'rollback';
   }

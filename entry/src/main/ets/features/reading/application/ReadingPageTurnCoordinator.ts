@@ -172,6 +172,10 @@ export type ReaderPageTurnDeferredChapterAction = 'requested' | 'selected' | 're
 /** Owns one manual rapid destination, the currently measured gesture receipt,
  * and the slide clock. ArkUI still owns frame scheduling and pointer events;
  * the prepared settlement owner continues to serialize Core writes. */
+export class ReaderPageTurnInput {
+  gesture: ReaderPageGestureState = createReaderPageGestureState();
+}
+
 export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends ReaderPreparedNeighbourIdentity, TSelection, TAppearance, TWindowSettings> {
   private deferred = new ReaderPageTurnDeferredState<TSelection, TAppearance, TWindowSettings>();
   generation: number = 0;
@@ -189,12 +193,17 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
   private admitted: TPrepared | undefined = undefined;
   private previous: TPrepared | undefined = undefined;
   private next: TPrepared | undefined = undefined;
-  gesture: ReaderPageGestureState = createReaderPageGestureState();
   private readonly settlement: ReaderPreparedPageSettlement<TPrepared>;
 
-  constructor(settlement: ReaderPreparedPageSettlement<TPrepared>) {
+  private readonly input: ReaderPageTurnInput;
+
+  constructor(settlement: ReaderPreparedPageSettlement<TPrepared>, input: ReaderPageTurnInput = new ReaderPageTurnInput()) {
     this.settlement = settlement;
+    this.input = input;
   }
+
+  get gesture(): ReaderPageGestureState { return this.input.gesture; }
+  set gesture(value: ReaderPageGestureState) { this.input.gesture = value; }
 
   get pendingDelta(): number { return this.rapidDelta; }
   get inFlightDirection(): ReaderPageTurnDirection | undefined { return this.rapidTurn; }

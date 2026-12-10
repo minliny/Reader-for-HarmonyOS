@@ -33,7 +33,10 @@ import type {
   ReaderControlSelectionTicket,
 } from '../application/ReaderControlSelectionTransaction';
 import type { ReaderQuoteCardAction, ReaderQuoteCardCopy, ReaderShareResult } from '../application/ReaderShareActions';
-import { DEFAULT_READER_SMART_GESTURES, type ReaderSmartGestureSettings } from '../application/ReaderSmartGesturePolicy';
+import {
+  DEFAULT_READER_SMART_GESTURES, READER_SMART_GESTURE_VIEWPORT_FRACTION,
+  type ReaderSmartGestureSettings,
+} from '../application/ReaderSmartGesturePolicy';
 import { ReadingAuxiliaryFlowBridge } from '../application/ReadingAuxiliaryFlowBridge';
 import { ReaderDirectoryJumpProof } from '../application/ReaderDirectoryJumpProof';
 import { ReadingChapterWindow, type ReadingSessionChapter } from '../application/ReadingChapterWindow';
@@ -72,7 +75,7 @@ import {
 } from '../presentation/ReadingDirectoryRecovery';
 import type { ReaderExitRequest } from '../presentation/ReadingEntryPresentation';
 import type { ReaderAutoPageFullConfiguration, ReaderAutoPageState } from './ReaderAutoPageState';
-import { ReaderAuxiliarySessionHost } from './ReaderAuxiliarySessionHost';
+import { ReaderAuxiliarySessionHost, type ReaderPlaybackLaunchMotion } from './ReaderAuxiliarySessionHost';
 import { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import { ReaderChapterSessionController } from './ReaderChapterSessionController';
 import {
@@ -130,7 +133,7 @@ import {
 } from './ReaderControlState';
 import { ReaderPageChromeAndContinuousController } from './ReaderPageChromeAndContinuousController';
 import { ReaderPageGeometryHost } from './ReaderPageGeometryHost';
-import { ReaderPageTurnController } from './ReaderPageTurnController';
+import { ReaderPageTurnController, type ReaderDeferredTurnWork } from './ReaderPageTurnController';
 import { ReaderPaginationController } from './ReaderPaginationController';
 import { ReaderPlaybackAndControlController } from './ReaderPlaybackAndControlController';
 import {
@@ -152,6 +155,7 @@ import {
 import type {
   ReadingSessionControllers,
   ReadingSessionContext,
+  ReadingSessionResources,
   ReadingSessionRoute,
   ReadingSessionSharedActors,
 } from './ReadingSessionContext';
@@ -899,24 +903,100 @@ export struct ReadingExperience {
     pageGeometry: this.pageGeometry,
   };
 
-  private readonly sessionContext: ReadingSessionContext = {
+  private readonly sessionResources: ReadingSessionResources = {
     localSourceId: LOCAL_READING_SOURCE_ID,
     bookTurnComponentId: this.bookTurnSurfaceId,
+    renderState: this.renderState,
+    route: this.route,
+    shared: this.shared,
+  };
+  private readonly sessionContext: ReadingSessionContext = {
+    localSourceId: this.sessionResources.localSourceId,
+    bookTurnComponentId: this.sessionResources.bookTurnComponentId,
     renderState: this.renderState,
     route: this.route,
     shared: this.shared,
     controllers: this.controllers,
   };
 
-  private readonly pageTurn: ReaderPageTurnController = new ReaderPageTurnController(this.sessionContext);
+  private readonly pageTurn: ReaderPageTurnController = new ReaderPageTurnController(this.sessionContext,
+    (): void => this.auxiliarySession.flushCapsuleMeasurement(),
+    (work: ReaderDeferredTurnWork): void => this.applySettledViewportChanges(work),
+    (): void => this.chapterSession.reloadCurrentChapter('deferred-replace'));
   private readonly pagination: ReaderPaginationController = new ReaderPaginationController(this.sessionContext);
-  private readonly chapterSession: ReaderChapterSessionController = new ReaderChapterSessionController(this.sessionContext);
-  private readonly viewportAndPrefs: ReaderViewportAndPrefsController = new ReaderViewportAndPrefsController(this.sessionContext);
+  private readonly chapterSession: ReaderChapterSessionController = new ReaderChapterSessionController(this.sessionContext, {
+    admitCached: (): boolean => this.viewportAndPrefs.admitCachedEntryPreferences(),
+    fontReady: (): boolean => this.viewportAndPrefs.entryFontReady(),
+    loadAppearance: (): Promise<void> => this.viewportAndPrefs.ensureAppearanceLoaded(),
+    loadSettings: (): Promise<void> => this.viewportAndPrefs.ensureSettingsLoaded(),
+    onChapterReady: (): void => this.viewportAndPrefs.syncVolumeKeyPolicy(),
+    restartEntry: (): void => this.restartReadingEntry(),
+  }, (): void => this.auxiliarySession.cancelLaunch());
   private readonly pageChromeAndContinuous: ReaderPageChromeAndContinuousController =
     new ReaderPageChromeAndContinuousController(this.sessionContext);
-  private readonly playbackAndControl: ReaderPlaybackAndControlController =
-    new ReaderPlaybackAndControlController(this.sessionContext);
-  private readonly auxiliarySession: ReaderAuxiliarySessionHost = new ReaderAuxiliarySessionHost(this.sessionContext);
+  private readonly auxiliarySession: ReaderAuxiliarySessionHost = new ReaderAuxiliarySessionHost(this.sessionResources,
+    (page: ReaderControlPage): void => {
+      this.playbackAndControl.prepareControlPage(page);
+      this.viewportAndPrefs.syncControlWindowChrome(false);
+    },
+    (): void => this.playbackAndControl.dismissControlShell());
+  private readonly launchMotion: ReaderPlaybackLaunchMotion = {
+    clearStaticCapsuleOrigin: (type): void => this.auxiliarySession.clearStaticCapsuleOrigin(type),
+    prepareControlOpen: (page) => this.auxiliarySession.prepareControlOpen(page),
+    rememberCapsuleOriginOnHide: (location): void => this.auxiliarySession.rememberCapsuleOriginOnHide(location),
+    cancel: (reason): void => this.auxiliarySession.cancel(reason),
+    beginSessionCapsuleMorph: (type): boolean => this.auxiliarySession.beginSessionCapsuleMorph(type),
+    acknowledgeAutoPageLaunch: (status): boolean => this.auxiliarySession.acknowledgeAutoPageLaunch(status),
+    rememberStaticSessionCapsuleOrigin: (type, loc): void => this.auxiliarySession.rememberStaticSessionCapsuleOrigin(type, loc),
+    onSessionStopped: (type): void => this.auxiliarySession.onSessionStopped(type),
+    syncTtsLaunchState: (status): void => this.auxiliarySession.syncTtsLaunchState(status),
+    waitForLaunchMotion: (): Promise<void> => this.auxiliarySession.waitForLaunchMotion(),
+  };
+  private readonly playbackAndControl: ReaderPlaybackAndControlController = new ReaderPlaybackAndControlController(
+    this.sessionContext, this.launchMotion,
+    (syncVolumeKey: boolean): void => this.viewportAndPrefs.syncControlWindowChrome(syncVolumeKey),
+    (): void => this.viewportAndPrefs.rearmScreenAwake(),
+    (): void => this.viewportAndPrefs.refreshTtsWindowPolicy());
+  private readonly viewportAndPrefs: ReaderViewportAndPrefsController = new ReaderViewportAndPrefsController(this.sessionResources, {
+    rememberWindowLayout: (layout): void => this.pagination.measurementCoordinator.rememberWindowLayout(layout),
+    reflowWindow: (windowLayout, applyChrome, beginMeasurement): void => this.pagination.measurementCoordinator.reflowWindow({
+      hasTurnInFlight: (): boolean => this.pageTurnState.pageTurnSettlementActive,
+      deferForTurn: (): void => this.pageTurn.deferWindowReflow(),
+      windowLayout,
+      applyChrome,
+      invalidateTurn: (): void => this.pageTurn.invalidate(true, false, false),
+      invalidatePagination: (): void => this.pagination.invalidateMeasurements(),
+      hasMaterializedChapter: (): boolean => this.renderState.published.currentChapter !== undefined,
+      isCompleting: (): boolean => this.renderState.published.paginationWork.busy,
+      deferMeasurement: (): void => this.pagination.measurementCoordinator.deferMeasurement(true),
+      beginMeasurement,
+    }),
+    reprojectChapter: (scalar: number): void => this.reprojectVisibleChapter(scalar),
+    deferViewport: (width: number, height: number): void => this.pageTurn.deferViewport(width, height),
+    invalidateTurn: (preserveTtsFollow: boolean): void => this.pageTurn.invalidate(true, false, preserveTtsFollow),
+    deferAppearance: (snapshot): void => this.pageTurn.deferAppearance(snapshot),
+    settleContinuousProgress: (): Promise<void> => this.pageChromeAndContinuous.sampleAndCommitContinuous(),
+    deferWindowSettings: (): void => this.pageTurn.deferWindowSettings(true),
+    resumeAutomaticPlayback: (): void => this.playbackAndControl.resumeAutomatic(),
+    stopTtsOnScreenOff: (): void => this.playbackAndControl.stopTtsForScreenOff(),
+    pauseAutomaticForScreenLock: (): void => this.playbackAndControl.autoPageCoordinator.pause('background'),
+    observePrefetchActivity: (): void => this.playbackAndControl.observePrefetchActivity(),
+    dispatchSmartGesture: (action): void => {
+      if (action === 'back') this.playbackAndControl.requestBack();
+      else if (action === 'toggleControls') this.playbackAndControl.openControl();
+      else if (action === 'pageNext') this.pageTurn.request('next');
+      else if (action === 'scrollNext') this.pageChromeAndContinuous.stepContinuousPage('next', READER_SMART_GESTURE_VIEWPORT_FRACTION);
+    },
+    requestPageTurn: (direction): void => { this.pageTurn.request(direction); },
+    onConversionChanged: (): void => {
+      this.playbackAndControl.stopTts();
+      this.playbackAndControl.autoPageCoordinator.pause('touch');
+      this.chapterSession.reloadCurrentChapter('conversion');
+    },
+    awaitOrdinaryFirstPagePersistence: (): Promise<void> => this.pagination.awaitOrdinaryFirstPagePersistence(),
+    deferReplaceReload: (): void => this.pageTurn.deferReplaceReload(),
+    reloadCurrentChapter: (reason: string): void => this.chapterSession.reloadCurrentChapter(reason),
+  });
 
   private readonly sceneActors: ReaderMountedReadingSceneActors = {
     turn: this.pageTurn,
@@ -978,6 +1058,10 @@ export struct ReadingExperience {
     onDismissSourceSwitchFailure: (scope: number): void => this.onDismissSourceSwitchFailure(scope),
     onRetryFailedSourceSwitch: (scope: number): void => this.onRetryFailedSourceSwitch(scope),
     smartGesturesEnabled: (): boolean => this.smartGestureSettings.enabled,
+    onToggleSessionCapsule: (): void => {
+      if (this.auxiliarySession.sessionCapsuleType() === 'tts') this.playbackAndControl.toggleTts();
+      else this.playbackAndControl.toggleAutoPage();
+    },
     onViewportResize: (width: number, height: number): void => this.viewportAndPrefs.updateViewportSize(width, height),
     onKeyEvent: (event: KeyEvent): boolean => this.pageChromeAndContinuous.handleKeyEvent(event),
   };
@@ -1305,21 +1389,44 @@ export struct ReadingExperience {
     this.controllers.pageTurn = this.pageTurn;
     this.controllers.pagination = this.pagination;
     this.controllers.chapterSession = this.chapterSession;
-    this.controllers.viewportAndPrefs = this.viewportAndPrefs;
     this.controllers.pageChromeAndContinuous = this.pageChromeAndContinuous;
     this.controllers.playbackAndControl = this.playbackAndControl;
-    this.controllers.auxiliarySession = this.auxiliarySession;
     this.readingRecordTitle = this.bookTitle.trim().length > 0 ? this.bookTitle.trim() : this.bookId;
-    this.chapterSession.mountSession();
+    this.chapterSession.beginMountSession();
+    this.mountReadingPreferences();
+    this.auxiliarySession.prepareOnMount();
+    this.chapterSession.finishMountSession();
     this.syncChapterBookmarkCache();
   }
 
   aboutToDisappear(): void {
     this.chapterSession.unmountSession();
+    this.viewportAndPrefs.resetConversionLoad();
+    this.viewportAndPrefs.dispose();
+    this.auxiliarySession.dispose();
+    this.chapterWindow.clear();
+  }
+
+  private mountReadingPreferences(): void {
+    this.viewportAndPrefs.syncViewportOnMount();
+    this.viewportAndPrefs.resetConversionLoad();
+    void this.viewportAndPrefs.loadChineseConversionMode(this.renderState.published.lifecycleGeneration);
+  }
+
+  private restartReadingEntry(): void {
+    if (!this.chapterSession.mounted()) return;
+    this.chapterSession.beginIdentityChange((): void => {
+      this.auxiliarySession.cancel('sourceChanged');
+      this.auxiliarySession.clearStaticCapsuleOrigin();
+    });
+    this.viewportAndPrefs.releaseWindowPolicyOwnership();
+    this.viewportAndPrefs.retireSystemEvents();
+    this.mountReadingPreferences();
+    this.chapterSession.finishIdentityChange();
   }
 
   private onReaderIdentityChanged(): void {
-    this.chapterSession.onIdentityChanged();
+    this.restartReadingEntry();
     this.readingRecordTitle = this.bookTitle.trim().length > 0 ? this.bookTitle.trim() : this.bookId;
     this.chapterSession.syncReadingRecordClock();
   }
@@ -1336,12 +1443,31 @@ export struct ReadingExperience {
     this.chapterSession.onRequestedBookmarkAnchorChanged();
   }
 
+  private reprojectVisibleChapter(scalar: number): void {
+    const chapter = this.pagination.currentChapterMaybe();
+    if (chapter === undefined) return;
+    if (this.chromeState.readerSettingsSnapshot.navigationMode === 'continuous') {
+      this.pageChromeAndContinuous.rebuildContinuousFragments(false, scalar);
+      this.chapterSession.captureContinuousEntryAnchor(chapter, scalar);
+    }
+    this.pagination.measureAndPublishFirstPage(chapter, scalar, 0, this.route.chapterSelectionToken(),
+      this.renderState.published.lifecycleGeneration);
+  }
+
+  private applySettledViewportChanges(work: ReaderDeferredTurnWork): void {
+    const viewport = this.viewportAndPrefs;
+    if (work.appearance !== undefined) viewport.admitAppearanceSnapshot(work.appearance);
+    if (work.viewport !== undefined) viewport.updateViewportSize(work.viewport.width, work.viewport.height);
+    if (work.windowReflow) viewport.reflowAfterWindowGeometryChange();
+    if (work.windowSettings !== undefined) viewport.applyDeferredWindowSettings();
+  }
+
   private onExpandedLayoutChanged(): void {
-    this.viewportAndPrefs.onExpandedLayoutChanged();
+    this.viewportAndPrefs.reflowAfterWindowGeometryChange();
   }
 
   private onWindowMetricsRevisionChanged(): void {
-    this.viewportAndPrefs.onWindowMetricsChanged();
+    this.viewportAndPrefs.reflowAfterWindowGeometryChange();
   }
 
   private onPrefetchDownloadActivityChanged(): void {
@@ -1349,7 +1475,26 @@ export struct ReadingExperience {
   }
 
   private onAppForegroundChanged(): void {
-    this.viewportAndPrefs.onAppForegroundChanged();
+    if (!this.renderState.published.mounted) return;
+    this.chapterSession.syncReadingRecordClock();
+    if (this.route.appForeground()) {
+      this.brightnessSession.refresh();
+      this.viewportAndPrefs.requestReaderWindowChrome();
+      this.playbackAndControl.scheduleTtsFollow();
+    } else {
+      this.pageTurn.cancelAutomaticPageStart();
+      this.playbackAndControl.stopReaderTtsAudition();
+      this.auxiliarySession.rememberBackgroundCapsuleOrigin();
+      this.auxiliarySession.finish();
+      this.playbackAndControl.autoPageCoordinator.pause('background');
+      this.playbackAndControl.pauseTtsForBackground();
+      if (this.renderState.continuousActive()) this.pageChromeAndContinuous.onContinuousScrollStopped();
+      this.chapterSession.handoffPendingProgress();
+      this.brightnessSession.restore();
+      this.pageTurn.backgroundBookmark();
+    }
+    this.viewportAndPrefs.syncForegroundSystemPreferences();
+    this.playbackAndControl.observePrefetchActivity();
   }
 
   private onControlObscuredChanged(): void {
@@ -1361,6 +1506,7 @@ export struct ReadingExperience {
   }
 
   private onWindowChromeActiveChanged(): void {
+    this.chapterSession.syncReadingRecordClock();
     this.viewportAndPrefs.onWindowChromeActiveChanged();
   }
 

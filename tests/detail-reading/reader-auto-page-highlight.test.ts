@@ -182,9 +182,16 @@ test('J10 selection token, turn guards, manual pause, paused capsule, and lifecy
   assert.match(playbackSrc, /manualInteraction\s*\([\s\S]*autoPageCoordinator\.pause\('touch'\)/);
   assert.match(playbackSrc, /readerTtsSessionBlocksAutoPageStart/);
   assert.match(playbackSrc, /highlightVisibleFragment\s*\(/);
-  assert.match(playbackSrc, /autoStatus\s*===\s*'running'\s*\|\|\s*autoStatus\s*===\s*'paused'/);
-  assert.match(auxSrc, /autoStatus\s*===\s*'running'\s*\|\|\s*autoStatus\s*===\s*'paused'/);
+  assert.match(playbackSrc, /hideControl\(\)[^{}]*\{[^{}]*launchMotion\.rememberCapsuleOriginOnHide\(/);
+  const renderStateSrc = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReadingRenderState.ets', import.meta.url), 'utf8',
+  );
+  assert.match(renderStateSrc, /autoStatus\s*===\s*'running'\s*\|\|\s*autoStatus\s*===\s*'paused'/);
+  assert.match(auxSrc, /shouldShowSessionCapsule\(\)[^{}]*\{[^{}]*session\.playbackCapsuleActive\(\)/);
+  assert.match(playbackSrc, /isSessionCapsuleVisible\(\)[^{}]*\{[^{}]*session\.playbackCapsuleActive\(\)/);
   assert.match(surfaceSrc, /onManualInteraction:\s*\(\):\s*void\s*=>\s*this\.actors!\.playback\.manualInteraction\(\)/);
+  assert.equal((surfaceSrc.match(/onToggle:\s*\(\):\s*void\s*=>\s*this\.view!\.onToggleSessionCapsule\(\)/g) ?? []).length, 2);
+  assert.match(expSrc, /onToggleSessionCapsule:[^{}]*\{[^{}]*sessionCapsuleType\(\)[^{}]*toggleTts\(\)[^{}]*toggleAutoPage\(\)/);
   assert.match(surfaceSrc, /ReaderSmartGestureShortcut/);
   assert.match(continuousSrc, /onContinuousManualInteraction\s*\([\s\S]*manualInteraction\(\)/);
   assert.match(sessionSrc, /applyDeferredChapterSelection\s*\([\s\S]*directoryOps\.selectAnchor\(/);
@@ -192,4 +199,21 @@ test('J10 selection token, turn guards, manual pause, paused capsule, and lifecy
   assert.match(sessionSrc, /refreshCurrentChapter\s*\([\s\S]*directoryOps\.selectAnchor\(/);
   assert.match(sessionSrc, /autoPage\.cancelPendingTurn\(\);\s*autoPage\.dispose\(\);/);
   assert.match(sessionSrc, /autoPageCoordinator\.stop\('lifecycle'\)/);
+  function lifecycleBody(source: string, name: string): string {
+    const match = source.match(new RegExp(`^  (?:private )?${name}\\(\\): void \\{\\n([\\s\\S]*?)^  \\}`, 'm'));
+    assert.ok(match, `${name} must exist`);
+    return match[1];
+  }
+
+  assert.match(lifecycleBody(expSrc, 'aboutToAppear'),
+    /chapterSession\.beginMountSession\(\);\s*this\.mountReadingPreferences\(\);\s*this\.auxiliarySession\.prepareOnMount\(\);\s*this\.chapterSession\.finishMountSession\(\);/);
+  assert.match(lifecycleBody(sessionSrc, 'unmountSession'),
+    /pageTurn\.dispose\(\);\s*this\.ctx\.controllers\.pagination\.dispose\(\);\s*this\.closeGateway\(\);/);
+  assert.match(lifecycleBody(expSrc, 'aboutToDisappear'),
+    /chapterSession\.unmountSession\(\);\s*this\.viewportAndPrefs\.resetConversionLoad\(\);\s*this\.viewportAndPrefs\.dispose\(\);\s*this\.auxiliarySession\.dispose\(\);\s*this\.chapterWindow\.clear\(\);/);
+  assert.match(expSrc, /@Watch\(['"]onAppForegroundChanged['"]\)/);
+  assert.match(lifecycleBody(expSrc, 'onAppForegroundChanged'),
+    /if \(this\.route\.appForeground\(\)\) \{\s*this\.brightnessSession\.refresh\(\);\s*this\.viewportAndPrefs\.requestReaderWindowChrome\(\);\s*this\.playbackAndControl\.scheduleTtsFollow\(\);/);
+  assert.match(lifecycleBody(expSrc, 'onAppForegroundChanged'),
+    /this\.viewportAndPrefs\.syncForegroundSystemPreferences\(\);\s*this\.playbackAndControl\.observePrefetchActivity\(\);/);
 });

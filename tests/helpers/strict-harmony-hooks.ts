@@ -44,6 +44,39 @@ export function createStrictPerformanceKitStub(options: { warnSpyGlobal?: string
 };`;
 }
 
+export const STRICT_ARKUI_FRAME_CALLBACK_STUB = 'export class FrameCallback {}';
+
+export const STRICT_ARKUI_WINDOW_METRICS_STUB = `
+export const KeyboardAvoidMode = { OFFSET: 0, RESIZE: 1, NONE: 4 };
+export const display = {
+  FoldStatus: {
+    FOLD_STATUS_UNKNOWN: 0,
+    FOLD_STATUS_EXPANDED: 1,
+    FOLD_STATUS_FOLDED: 2,
+    FOLD_STATUS_HALF_FOLDED: 3,
+    FOLD_STATUS_EXPANDED_WITH_SECOND_EXPANDED: 4,
+  },
+  CornerType: { TOP_LEFT: 0, TOP_RIGHT: 1 },
+  isFoldable() { return false; },
+  getDefaultDisplaySync() {
+    return { id: 0, width: 1080, height: 2400, rotation: 0, densityPixels: 3, scaledDensity: 3 };
+  },
+  getDisplayByIdSync() { return this.getDefaultDisplaySync(); },
+  on() {},
+  off() {},
+};
+export const window = {
+  Orientation: { UNSPECIFIED: 0, PORTRAIT: 1, LANDSCAPE: 2, AUTO_ROTATION_UNSPECIFIED: 3 },
+  AvoidAreaType: { TYPE_SYSTEM: 0, TYPE_CUTOUT: 1, TYPE_SYSTEM_GESTURE: 2, TYPE_KEYBOARD: 3, TYPE_NAVIGATION_INDICATOR: 4 },
+  WindowStatusType: { UNDEFINED: 0, FULL_SCREEN: 1, MAXIMIZE: 2, MINIMIZE: 3, FLOATING: 4, SPLIT_SCREEN: 5 },
+};
+`;
+
+export const STRICT_BASIC_SERVICES_DEVICE_STUB = `
+export const deviceInfo = { deviceType: 'phone' };
+export const batteryInfo = { batterySOC: 85 };
+`;
+
 export const STRICT_ARKDATA_STUB =
   'export const uniformTypeDescriptor = { getUniformDataTypeByFilenameExtension: () => "" };';
 

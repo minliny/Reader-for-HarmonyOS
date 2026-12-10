@@ -136,6 +136,8 @@ interface ReaderSettlementTimer {
   clear: (timer: number) => void;
 }
 
+export type ReaderDeferredTurnWork = ReaderPageTurnDeferredWork<ReaderDeferredChapterSelection, ReaderAppearanceSnapshot, boolean>;
+
 /** Owns page-turn runtime, native book-turn coordination, preparation queue, gesture input, settlement and bookmark pull. */
 export class ReaderPageTurnController {
   private readonly ctx: ReadingSessionContext;
@@ -194,8 +196,16 @@ export class ReaderPageTurnController {
     return this.ctx.controllers.playbackAndControl;
   }
 
-  constructor(ctx: ReadingSessionContext) {
+  private readonly flushCapsuleMeasurement: () => void;
+  private readonly applyDeferredViewport: (work: ReaderDeferredTurnWork) => void;
+  private readonly applyDeferredReplace: () => void;
+
+  constructor(ctx: ReadingSessionContext, flushCapsuleMeasurement: () => void,
+    applyDeferredViewport: (work: ReaderDeferredTurnWork) => void, applyDeferredReplace: () => void) {
     this.ctx = ctx;
+    this.flushCapsuleMeasurement = flushCapsuleMeasurement;
+    this.applyDeferredViewport = applyDeferredViewport;
+    this.applyDeferredReplace = applyDeferredReplace;
     this.bookmarkTransientFeedback = ctx.shared.transientFeedback;
     this.settlement = new ReaderPreparedPageSettlement<PreparedReaderPageTurn>({
       current: (prepared: PreparedReaderPageTurn, lifecycle: number, generation: number): boolean =>
@@ -223,7 +233,7 @@ export class ReaderPageTurnController {
       reportFailure: (error: Error): void => {
         hilog.error(0x5244, 'Reader', '%{private}s', `Page turn persistence failed: ${errorMessageOf(error)}`);
       },
-    }, this.settlementTimer);
+    }, this.settlementTimer, undefined, ctx.renderState.published.pageTurnDestination);
     this.coordinator = new ReadingPageTurnCoordinator<
       ReaderReadingLayoutSnapshot,
       PhysicalReadingPage,
@@ -231,7 +241,7 @@ export class ReaderPageTurnController {
       ReaderDeferredChapterSelection,
       ReaderAppearanceSnapshot,
       boolean
-    >(this.settlement);
+    >(this.settlement, ctx.renderState.published.pageTurnInput);
     this.bridge = new BookTurnNativeBridge<PreparedReaderPageTurn>(
       ctx.bookTurnComponentId,
       this.coordinator,
@@ -244,7 +254,7 @@ export class ReaderPageTurnController {
         lifecycle: (): number => this.ctx.renderState.published.lifecycleGeneration,
         surfaceMounted: (): boolean => this.shouldMountBookTurnSurface(),
         simulation: (): boolean => this.usesBookTurnSimulation(),
-        launchBlocked: (): boolean => this.ctx.controllers.auxiliarySession.sessionLaunchRenderWorkBlocked(),
+        launchBlocked: (): boolean => this.ctx.renderState.overlay.launchRenderWorkBlocked(),
         controlVisible: (): boolean => readerControlHostVisible(this.ctx.renderState.chrome.controlSession),
         ready: (): boolean => this.ctx.renderState.published.ready && this.ctx.controllers.pagination.hasPages(),
         preparing: (): boolean => this.preparing(),
@@ -775,7 +785,7 @@ export class ReaderPageTurnController {
 
   private preparationPort(): ReaderPagePreparationPort {
     return {
-      renderWorkBlocked: (): boolean => this.ctx.controllers.auxiliarySession.sessionLaunchRenderWorkBlocked(),
+      renderWorkBlocked: (): boolean => this.ctx.renderState.overlay.launchRenderWorkBlocked(),
       laneBlocked: (): boolean =>
         !this.ctx.renderState.published.mounted ||
         !this.ctx.renderState.published.ready ||
@@ -1001,10 +1011,6 @@ export class ReaderPageTurnController {
     this.activePointerId = -1;
     this.ctx.renderState.pageTurn.pageTurnInputOwned = false;
     this.ctx.renderState.pageTurn.pageTurnInputRevision += 1;
-  }
-
-  clearCapsule(): void {
-    this.ctx.controllers.auxiliarySession.thawPageTurnCapsule();
   }
 
   private neighbourOwner(): ReaderPreparedNeighbourOwner {
@@ -1810,7 +1816,7 @@ export class ReaderPageTurnController {
 
   private flushDeferredAfterSettlement(): void {
     this.ctx.controllers.pagination.flushDeferredReadingImagePixels();
-    this.ctx.controllers.auxiliarySession.flushCapsuleMeasurement();
+    this.flushCapsuleMeasurement();
   }
 
   private rearmAutomaticAfterRollback(): void {
@@ -1828,29 +1834,17 @@ export class ReaderPageTurnController {
       return;
     }
     const chapterSession = this.ctx.controllers.chapterSession;
-    const viewport = this.ctx.controllers.viewportAndPrefs;
     const chapterAction = this.coordinator.deferredChapterAction(work);
     if (chapterAction === 'requested') {
       chapterSession.onRequestedChapterChanged();
     } else if (chapterAction === 'selected' && work.selection !== undefined) {
       chapterSession.applyDeferredChapterSelection(work.selection);
     } else if (chapterAction === 'replace') {
-      viewport.applyPendingReplaceReload();
+      this.applyDeferredReplace();
     } else if (chapterAction === 'projection') {
       this.ctx.controllers.pagination.reprojectChapter(work.projectionChapter);
     }
-    if (work.appearance !== undefined) {
-      viewport.applyAppearance(work.appearance);
-    }
-    if (work.viewport !== undefined) {
-      viewport.updateViewportSize(work.viewport.width, work.viewport.height);
-    }
-    if (work.windowReflow) {
-      viewport.applyDeferredWindowReflow();
-    }
-    if (work.windowSettings !== undefined) {
-      viewport.applyDeferredWindowSettings();
-    }
+    this.applyDeferredViewport(work);
   }
 
   clearDeferred(): void {
@@ -1864,7 +1858,6 @@ export class ReaderPageTurnController {
     this.coordinator.discardDeferredSelectionIf(stale);
   }
   deferReplaceReload(): void { this.coordinator.deferReplaceReload(); }
-  deferContentProjection(chapterIndex: number): void { this.coordinator.deferContentProjection(chapterIndex); }
   deferAppearance(appearance: ReaderAppearanceSnapshot): void { this.coordinator.deferAppearance(appearance); }
   deferViewport(width: number, height: number): void { this.coordinator.deferViewport(width, height); }
   deferWindowReflow(): void { this.coordinator.deferWindowReflow(); }

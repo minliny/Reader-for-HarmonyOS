@@ -3,7 +3,9 @@ import test from 'node:test';
 import { ReaderSourceSwitchReveal } from '../../entry/src/main/ets/features/reading/presentation/ReaderSourceSwitchReveal.ts';
 import { SourceSwitchCompletionPresentation }
   from '../../entry/src/main/ets/common/SourceSwitchCompletionPresentation.ts';
-import { registerStrictHarmonyHooks, READING_COMMON_SPECIFIERS, READING_COMMON_SUFFIXES } from '../helpers/strict-harmony-hooks.ts';
+import {
+  registerStrictHarmonyHooks, READING_COMMON_SPECIFIERS, READING_COMMON_SUFFIXES, STRICT_ARKUI_FRAME_CALLBACK_STUB,
+} from '../helpers/strict-harmony-hooks.ts';
 
 const playbackHooks = registerStrictHarmonyHooks({
   loadEts: true,
@@ -13,7 +15,7 @@ const playbackHooks = registerStrictHarmonyHooks({
     '../../../app/ReaderWindowCoordinator': 'export class ReaderWindowCoordinator {}',
     '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionReducedFadeParam() { return {}; }',
     '../../../ui/foundation/ReaderThemeRegistry': 'export function readerThemeDefinition() { return {}; }',
-    '@kit.ArkUI': 'export class FrameCallback {}',
+    '@kit.ArkUI': STRICT_ARKUI_FRAME_CALLBACK_STUB,
     '../application/ReadingPrefetchHost': 'export class ReadingPrefetchHost { static forRuntime() { return new ReadingPrefetchHost(); } }',
     '../application/ReaderTtsConfigurationHost': 'export class ReaderTtsConfigurationHost {}',
     '../application/ReadingPlatformBridge': 'export class ReaderTtsCredentialStore {}',
@@ -76,7 +78,22 @@ test('ReaderPlaybackAndControlController.onSourceSwitchPagePresented records pre
       },
     },
   };
-  const controller = new ReaderPlaybackAndControlController(ctx as never);
+  const unexpectedMotion = (): never => assert.fail('source-switch reveal must not request launch or window policy changes');
+  const launchMotion = {
+    clearStaticCapsuleOrigin: unexpectedMotion,
+    prepareControlOpen: unexpectedMotion,
+    rememberCapsuleOriginOnHide: unexpectedMotion,
+    cancel: unexpectedMotion,
+    beginSessionCapsuleMorph: unexpectedMotion,
+    acknowledgeAutoPageLaunch: unexpectedMotion,
+    rememberStaticSessionCapsuleOrigin: unexpectedMotion,
+    onSessionStopped: unexpectedMotion,
+    syncTtsLaunchState: unexpectedMotion,
+    waitForLaunchMotion: unexpectedMotion,
+  };
+  const controller = new ReaderPlaybackAndControlController(
+    ctx as never, launchMotion, unexpectedMotion, unexpectedMotion, unexpectedMotion,
+  );
   (controller as unknown as { sourceSwitchReveal: ReaderSourceSwitchReveal }).sourceSwitchReveal.bind(completion, 10, 2);
   controller.onSourceSwitchPagePresented(6, false);
   assert.equal(shown.length, 1);

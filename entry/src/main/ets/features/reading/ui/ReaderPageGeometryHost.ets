@@ -7,6 +7,7 @@ import {
 } from '../../../ui/foundation/ReaderTypography';
 import type { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { MESSAGE_META } from '../../../ui/foundation/ReaderMessageStyle';
+import { createCoreReadingLayout, type CoreReadingLayout } from '../application/ReadingMeasurementFacts';
 import type { ReaderSettingsSnapshot, ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState';
 import { READER_BOOKMARK_RIBBON_REST_EXPOSED_VP, READER_BOOKMARK_RIBBON_WIDTH }
   from '../presentation/ReaderBookmarkProjection';
@@ -139,6 +140,12 @@ export class ReaderPageGeometryHost {
       (): UIContext => route.uiContext(),
       (): string => chrome.pageChromeClockText,
     );
+  }
+
+  progressLayout(chrome: ReadingChromeState, route: ReadingSessionRoute, metrics: ReaderWindowMetricsSnapshot): CoreReadingLayout {
+    const layout = this.sessionLayout(chrome, route, metrics);
+    const appearance = chrome.appearanceSnapshot;
+    return createCoreReadingLayout(layout.viewportWidth, layout.viewportHeight, appearance.fontSize, appearance.lineHeightMultiplier);
   }
 
   sessionPaginationLayoutSignature(

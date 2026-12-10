@@ -74,6 +74,15 @@ interface ReadingSessionDeadlineTimer {
   clear: (handle: number) => void;
 }
 
+export interface ReaderChapterEntryPreferences {
+  readonly admitCached: () => boolean;
+  readonly fontReady: () => boolean;
+  readonly loadAppearance: () => Promise<void>;
+  readonly loadSettings: () => Promise<void>;
+  readonly onChapterReady: () => void;
+  readonly restartEntry: () => void;
+}
+
 /** Owns session mount/unmount lifecycle, entry hydration, chapter acquisition, TOC navigation and progress persistence. */
 export class ReaderChapterSessionController {
   private readonly ctx: ReadingSessionContext;
@@ -109,8 +118,13 @@ export class ReaderChapterSessionController {
     clear: (handle: number): void => clearTimeout(handle),
   };
 
-  constructor(ctx: ReadingSessionContext) {
+  private readonly entryPreferences: ReaderChapterEntryPreferences;
+  private readonly cancelLaunch: () => void;
+
+  constructor(ctx: ReadingSessionContext, preferences: ReaderChapterEntryPreferences, cancelLaunch: () => void) {
     this.ctx = ctx;
+    this.entryPreferences = preferences;
+    this.cancelLaunch = cancelLaunch;
     this.hydration = new ReadingEntryHydrationCoordinator(
       {
         isSessionActive: (lifecycle: number): boolean => this.mountedState && lifecycle === this.lifecycleToken,
@@ -439,7 +453,7 @@ export class ReaderChapterSessionController {
 
   // ---- Mount & Unmount ----
 
-  mountSession(): void {
+  beginMountSession(): void {
     this.ctx.controllers.pageTurn.mount();
     this.lifecycleToken += 1;
     this.mountedState = true;
@@ -458,10 +472,9 @@ export class ReaderChapterSessionController {
 
     this.exitRegistrationCleanup = this.ctx.route.registerExit();
     this.ctx.controllers.pageChromeAndContinuous.startClock();
-    this.ctx.controllers.viewportAndPrefs.syncViewportOnMount();
-    this.ctx.controllers.viewportAndPrefs.resetConversionLoad();
-    void this.ctx.controllers.viewportAndPrefs.loadChineseConversionMode(this.lifecycleToken);
-    this.ctx.controllers.auxiliarySession.prepareOnMount();
+  }
+
+  finishMountSession(): void {
     this.syncReadingRecordClock();
 
     const retained = this.ctx.route.entryPresentationProvider();
@@ -492,19 +505,12 @@ export class ReaderChapterSessionController {
     this.ctx.controllers.pageTurn.dispose();
     this.ctx.controllers.pagination.dispose();
     this.closeGateway();
-    this.ctx.controllers.viewportAndPrefs.resetConversionLoad();
-    this.ctx.controllers.viewportAndPrefs.dispose();
-    this.ctx.controllers.auxiliarySession.dispose();
-    this.ctx.shared.chapterWindow.clear();
   }
 
-  onIdentityChanged(): void {
-    if (!this.mountedState) return;
+  beginIdentityChange(afterRetire: () => void): void {
     this.retireReadingSession(false);
     this.ctx.shared.directoryJumpProof.clear();
-    const aux = this.ctx.controllers.auxiliarySession;
-    aux.cancel('sourceChanged');
-    aux.clearStaticCapsuleOrigin();
+    afterRetire();
     this.lifecycleToken += 1;
     this.ctx.route.advanceChapterSelectionToken();
     this.exitingState = false;
@@ -522,11 +528,9 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.session.phase = 'loading';
     this.syncPublishedLifecycle();
     this.ctx.controllers.pageChromeAndContinuous.startClock();
-    this.ctx.controllers.viewportAndPrefs.releaseWindowPolicyOwnership();
-    this.ctx.controllers.viewportAndPrefs.retireSystemEvents();
-    this.ctx.controllers.viewportAndPrefs.syncViewportOnMount();
-    this.ctx.controllers.viewportAndPrefs.resetConversionLoad();
-    void this.ctx.controllers.viewportAndPrefs.loadChineseConversionMode(this.lifecycleToken);
+  }
+
+  finishIdentityChange(): void {
     this.exitRegistrationCleanup?.();
     this.exitRegistrationCleanup = this.ctx.route.registerExit();
     this.hydration.beginMount(this.lifecycleToken, ++this.startupTraceId);
@@ -594,7 +598,6 @@ export class ReaderChapterSessionController {
     const identity = this.gatewayIdentity;
     if (gateway === undefined || identity === undefined) return;
     const pagination = this.ctx.controllers.pagination;
-    const viewport = this.ctx.controllers.viewportAndPrefs;
     const chrome = this.ctx.controllers.pageChromeAndContinuous;
     const publishedChapter = pagination.currentChapterMaybe();
     const spokenMatchesIdentity = spoken !== undefined &&
@@ -615,12 +618,8 @@ export class ReaderChapterSessionController {
         visibleScalar: (): number => pagination.visiblePageStartScalar(),
         continuousScalar: (): number => chrome.continuousVisibleScalar(),
         scalarCount: (): number => readingChapterLayoutMap(chapter).scalarCount(),
-        layout: (): CoreReadingLayout => {
-          const layout = viewport.layoutSnapshot();
-          const appearance = viewport.appearanceSnapshot();
-          return createCoreReadingLayout(layout.viewportWidth, layout.viewportHeight,
-            appearance.fontSize, appearance.lineHeightMultiplier);
-        },
+        layout: (): CoreReadingLayout =>
+          this.ctx.shared.pageGeometry.progressLayout(this.ctx.renderState.chrome, this.ctx.route, ReaderWindowCoordinator.metrics()),
       };
     });
   }
@@ -705,7 +704,7 @@ export class ReaderChapterSessionController {
   }
 
   retryLoad(): void {
-    this.onIdentityChanged();
+    this.entryPreferences.restartEntry();
     this.syncReadingRecordClock();
   }
 
@@ -721,8 +720,8 @@ export class ReaderChapterSessionController {
   // ---- Initial hydration host & persisted entry ----
 
   private tryRestorePersistedFirstFrame(lifecycle: number): string {
-    const viewport = this.ctx.controllers.viewportAndPrefs;
-    const preferencesReady = viewport.admitCachedEntryPreferences();
+    const preferencesReady = this.entryPreferences.admitCached();
+    const settings = this.ctx.renderState.chrome.readerSettingsSnapshot;
     const metrics = ReaderWindowCoordinator.metrics();
     const width = metrics.windowRect.width;
     const height = metrics.windowRect.height;
@@ -747,7 +746,7 @@ export class ReaderChapterSessionController {
         requestedChapter: this.ctx.route.requestedChapterIndex(),
         bookmark: this.ctx.route.requestedBookmarkAnchor(),
         pendingProgress: gateway.pendingPresentedProgress(),
-        navigationMode: viewport.settingsSnapshot().navigationMode,
+        navigationMode: settings.navigationMode,
         isCurrent,
         windowIsCurrent: (): boolean => ReaderWindowCoordinator.metrics().revision === metrics.revision,
         read: (chapterIndex, isCurrent, context) => readPreparedReadingEntrySnapshot(
@@ -800,11 +799,11 @@ export class ReaderChapterSessionController {
     return this.hydration.restoreFirstFrame(lifecycle, {
       appearanceReady: preferencesReady,
       settingsReady: preferencesReady,
-      viewportReady: metrics.ready && width > 0 && height > 0 && viewport.hasMeasuredViewport(),
-      fontReady: (): boolean => viewport.entryFontReady(),
+      viewportReady: metrics.ready && width > 0 && height > 0,
+      fontReady: (): boolean => this.entryPreferences.fontReady(),
       sourceSwitchPending: (this.ctx.route.sourceSwitchTransactionId()?.length ?? 0) > 0,
       supportsPreparedEntry: (): boolean => this.ctx.shared.replaceRuntime.supportsCoreCapability('reading.entry.firstFrame.v1'),
-      screenDirection: viewport.settingsSnapshot().screenDirection,
+      screenDirection: settings.screenDirection,
       width,
       height,
     }, read);
@@ -874,12 +873,8 @@ export class ReaderChapterSessionController {
           this.ctx.route.sourceId(), this.ctx.route.bookId()),
       },
       layout: {
-        loadAppearance: async (_lc: number): Promise<void> => {
-          await this.ctx.controllers.viewportAndPrefs.ensureAppearanceLoaded();
-        },
-        loadSettings: async (_lc: number): Promise<void> => {
-          await this.ctx.controllers.viewportAndPrefs.ensureSettingsLoaded();
-        },
+        loadAppearance: this.entryPreferences.loadAppearance,
+        loadSettings: this.entryPreferences.loadSettings,
         paragraphBoundaryMode: (): ReadingParagraphBoundaryMode =>
           readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
         startTrace: (lc: number): void => this.hydration.startTrace(lc),
@@ -1214,7 +1209,7 @@ export class ReaderChapterSessionController {
     this.hydration.finishTrace(this.lifecycleToken);
     this.ctx.route.onReadingReady(chapter.chapterIndex);
     this.ctx.route.onChapterCommitted(chapter.chapterIndex, chapter.chapterTitle);
-    this.ctx.controllers.viewportAndPrefs.syncVolumeKeyPolicy();
+    this.entryPreferences.onChapterReady();
     const playback = this.ctx.controllers.playbackAndControl;
     const pageTurn = this.ctx.controllers.pageTurn;
     playback.observePrefetchActivity();
@@ -1350,7 +1345,7 @@ export class ReaderChapterSessionController {
       observePrefetch: (): void => this.playbackController().observePrefetchActivity(),
       retireInputEffects: (): void => {
         this.ctx.controllers.pageTurn.retirePointer();
-        this.ctx.controllers.auxiliarySession.cancelLaunch();
+        this.cancelLaunch();
         const autoPage = this.playbackController().autoPageCoordinator;
         autoPage.cancelPendingTurn();
         autoPage.dispose();
