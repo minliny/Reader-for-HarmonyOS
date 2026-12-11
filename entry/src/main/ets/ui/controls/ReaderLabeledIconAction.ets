@@ -2,6 +2,7 @@ import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { ReaderLabeledIconActionSpecId, resolveReaderLabeledIconActionSpec } from './ReaderLabeledIconActionSpecs';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../foundation/ReaderTokens';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
@@ -129,8 +130,7 @@ export struct ReaderLabeledIconAction {
   @Prop label: string = '';
   @Prop surfaceColor: string | undefined = undefined;
   @Prop fillWidth: boolean = false;
-  @Prop icon: Resource;
-  @Prop symbol: Resource | undefined = undefined;
+  @Prop symbol: Resource;
   @Prop symbolColor: ResourceColor | undefined = undefined;
   @Prop isDanger: boolean = false;
   @Prop showDivider: boolean = false;
@@ -149,23 +149,16 @@ export struct ReaderLabeledIconAction {
   aboutToDisappear(): void { this.mounted = false; }
   @Builder
   private labelContents() {
-    if (this.symbol !== undefined) {
-      SymbolGlyph(this.symbol)
-        .fontSize(resolveReaderLabeledIconActionSpec(this.specId).iconSize)
-        .fontWeight(FontWeight.Medium)
-        .fontColor([this.symbolColor ?? readerAppColor(
-          this.isDanger && resolveReaderLabeledIconActionSpec(this.specId).dangerRole !== undefined ?
-            resolveReaderLabeledIconActionSpec(this.specId).dangerRole! :
-            resolveReaderLabeledIconActionSpec(this.specId).textRole,
-          this.scheme)])
-        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        .opacity(this.actionEnabled ? 1 : (resolveReaderLabeledIconActionSpec(this.specId).disabledIconOpacity ?? 0.45))
-        .accessibilityLevel('no');
-    } else {
-      Image(this.icon).width(resolveReaderLabeledIconActionSpec(this.specId).iconSize).height(resolveReaderLabeledIconActionSpec(this.specId).iconSize)
-        .objectFit(ImageFit.Contain).opacity(this.actionEnabled ? 1 : (resolveReaderLabeledIconActionSpec(this.specId).disabledIconOpacity ?? 0.45))
-        .accessibilityLevel('no');
-    }
+    ReaderSymbolIcon({
+      symbol: this.symbol,
+      iconSize: resolveReaderLabeledIconActionSpec(this.specId).iconSize,
+      iconColor: this.symbolColor ?? readerAppColor(
+        this.isDanger && resolveReaderLabeledIconActionSpec(this.specId).dangerRole !== undefined ?
+          resolveReaderLabeledIconActionSpec(this.specId).dangerRole! :
+          resolveReaderLabeledIconActionSpec(this.specId).textRole,
+        this.scheme),
+      iconOpacity: this.actionEnabled ? 1 : (resolveReaderLabeledIconActionSpec(this.specId).disabledIconOpacity ?? 0.45),
+    });
     Text(this.label, this.textLayoutOptions).attributeModifier(new ReaderLabeledIconLabelModifier(this.specId, this.isDanger, this.scheme, this.fontScale()));
   }
   build() {

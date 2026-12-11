@@ -7,7 +7,8 @@ import { MANGA_DIRECTORY_VISUAL, mangaDirectoryColor } from './MangaDirectoryVis
 import { ReaderDelayedRowPress } from '../foundation/ReaderPressMotion';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { readerSvgTint } from '../foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../foundation/ReaderFontFamilies';
 
 @Component
@@ -129,11 +130,10 @@ export struct MangaDirectoryEntryRow {
 
         if (this.expandable(index)) {
           Button({ type: ButtonType.Circle, stateEffect: false }) {
-            Image($r(`app.media.${this.buttonScheme() === 'night' ? 'reader_chevron_right_theme_night' : 'reader_chevron_right'}`))
-              .width(15).height(15).objectFit(ImageFit.Contain)
-              .rotate({ angle: this.collapsedBranches.includes(index) ? 0 : 90 })
-              .attributeModifier(readerSvgTint(this.color('muted')))
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('chevronRight'), iconSize: 15, iconColor: this.color('muted'),
+              iconRotation: this.collapsedBranches.includes(index) ? 0 : 90,
+            });
           }
             .width(32).height(32).padding(0).borderRadius(16)
             .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
@@ -143,12 +143,11 @@ export struct MangaDirectoryEntryRow {
         }
         if (this.downloadable(index)) {
           Button({ type: ButtonType.Circle, stateEffect: false }) {
-            Image($r(`app.media.${this.buttonScheme() === 'night' ?
-              (this.live(index)?.downloadState === 'completed' ? 'reader_action_check_theme_night' : 'reader_action_download_theme_night') :
-              (this.live(index)?.downloadState === 'completed' ? 'reader_action_check' : 'reader_action_download')}`))
-              .width(14).height(14).objectFit(ImageFit.Contain)
-              .attributeModifier(readerSvgTint(this.color(this.live(index)?.downloadState === 'completed' ? 'green' : 'muted')))
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol(this.live(index)?.downloadState === 'completed' ? 'check' : 'download'),
+              iconSize: 14,
+              iconColor: this.color(this.live(index)?.downloadState === 'completed' ? 'green' : 'muted'),
+            });
           }
             .width(32).height(32).padding(0).borderRadius(16)
             .responseRegion({ x: -6, y: -6, width: 44, height: 44 })

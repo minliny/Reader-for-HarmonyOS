@@ -3,10 +3,10 @@ import type { LocalImportBatch, LocalImportItem } from '../../../common/LocalBoo
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
-import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import {
   TYPE_APP_ROW_DETAIL,
@@ -110,10 +110,11 @@ struct BookshelfGroupDialogCard {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Stack({ alignContent: Alignment.Center }) {
           if (this.presentation.currentGroup() === name) {
-            Image(readerActionIcon('check', this.scheme))
-              .width(12).height(12).objectFit(ImageFit.Contain)
-              .attributeModifier(readerSvgTint(readerAppColor('TOK_ON_PRIMARY', this.scheme)))
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('check'),
+              iconSize: 12,
+              iconColor: readerAppColor('TOK_ON_PRIMARY', this.scheme),
+            });
           }
         }
         .width(20).height(20).borderRadius(10)
@@ -334,10 +335,11 @@ struct BookshelfImportDialogCard {
         ForEach(this.currentBatch()!.items, (item: LocalImportItem): void => {
           Row({ space: TOK_SPACE_SM }) {
             Stack({ alignContent: Alignment.Center }) {
-              Image(readerActionIcon(item.failure === undefined ? 'check' : 'close', this.scheme))
-                .width(12).height(12).objectFit(ImageFit.Contain)
-                .attributeModifier(readerSvgTint(readerAppColor(item.failure === undefined ? 'TOK_GREEN' : 'TOK_DANGER', this.scheme)))
-                .accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol(item.failure === undefined ? 'check' : 'close'),
+                iconSize: 12,
+                iconColor: readerAppColor(item.failure === undefined ? 'TOK_GREEN' : 'TOK_DANGER', this.scheme),
+              });
             }
             .width(24).height(24).borderRadius(12)
             .backgroundColor(readerAppColor(item.failure === undefined ? 'TOK_PRIMARY_SOFT' : 'app.action.destructiveSoft', this.scheme))
@@ -372,10 +374,11 @@ struct BookshelfImportDialogCard {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Column({ space: TOK_SPACE_SM }) {
             Stack({ alignContent: Alignment.Center }) {
-              Image(readerActionIcon('import', this.scheme))
-                .width(20).height(20).objectFit(ImageFit.Contain)
-                .attributeModifier(readerSvgTint(readerAppColor('TOK_GREEN', this.scheme)))
-                .accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('import'),
+                iconSize: 20,
+                iconColor: readerAppColor('TOK_GREEN', this.scheme),
+              });
             }
             .width(44).height(44).borderRadius(22)
             .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))

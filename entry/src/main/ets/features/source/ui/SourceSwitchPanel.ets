@@ -11,7 +11,8 @@ import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import type { SourceSwitchCandidate } from '../../../common/SourceSwitchContracts';
 import type { SourceSwitchPanelState } from '../../../common/SourceSwitchPresentationState';
 import { bookSearchDuration as sourceSwitchSearchLatency } from '../../../app/library/BookSearchTiming';
-import { readerActionIcon, readerPaperActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -352,10 +353,10 @@ export struct SourceSwitchPanel {
 
             Button({ type: ButtonType.Normal, stateEffect: false }) {
               Row({ space: 4 }) {
-                Image(this.isSweeping() ?
-                  readerPaperActionIcon('close', this.appThemeScheme) :
-                  readerActionIcon('refresh', this.appThemeScheme))
-                  .width(12).height(12).objectFit(ImageFit.Contain).accessibilityLevel('no');
+                ReaderSymbolIcon({
+                  symbol: readerUiSymbol(this.isSweeping() ? 'close' : 'refresh'), iconSize: 12,
+                  iconColor: readerAppColor('TOK_GREEN', this.appThemeScheme),
+                });
                 Text(this.isSweeping() ? '停止' : '重查')
                   .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontFamily)
                   .fontWeight(TYPE_SOURCE_SWITCH_NOVEL_ACTION.fontWeight)
@@ -376,8 +377,10 @@ export struct SourceSwitchPanel {
             });
 
             Button({ type: ButtonType.Circle, stateEffect: false }) {
-              Image(this.appThemeScheme === 'night' ? $r('app.media.source_switch_close_theme_night') : $r('app.media.source_switch_close'))
-                .width(18).height(18).objectFit(ImageFit.Contain).accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('close'), iconSize: 18,
+                iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
+              });
             }
             .width(44).height(44).padding(0).borderRadius(22)
             .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22, 22, this.isCurrent($$.scopeId)))
@@ -405,8 +408,10 @@ export struct SourceSwitchPanel {
         }.width('100%').alignItems(HorizontalAlign.Start);
 
         Row({ space: 6 }) {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.search_mag_theme_night') : $r('app.media.search_mag'))
-            .width(13).height(13).opacity(0.6).objectFit(ImageFit.Contain).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('search'), iconSize: 13,
+            iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme), iconOpacity: 0.6,
+          });
           TextInput({ text: this.query, placeholder: '筛选书源名或最新章节…' })
             .layoutWeight(1).height(32).padding(0)
             .backgroundColor(Color.Transparent)
@@ -417,8 +422,10 @@ export struct SourceSwitchPanel {
             });
           if (this.query.length > 0) {
             Button({ type: ButtonType.Circle, stateEffect: false }) {
-              Image(readerPaperActionIcon('close', this.appThemeScheme))
-                .width(12).height(12).opacity(0.6).objectFit(ImageFit.Contain).accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('close'), iconSize: 12,
+                iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme), iconOpacity: 0.6,
+              });
             }.width(24).height(24).padding(0).backgroundColor(Color.Transparent)
               .responseRegion({ x: -10, y: -10, width: 44, height: 44 })
               .onClick((): void => { if (this.isCurrent($$.scopeId)) { this.query = ''; this.refreshRows(); } });
@@ -507,11 +514,18 @@ export struct SourceSwitchPanel {
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-      Text('✓ 使用中')
-        .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontFamily)
-        .fontWeight(FontWeight.Medium)
-        .fontSize(12).lineHeight('16fp')
-        .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
+      Row({ space: 4 }) {
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('check'),
+          iconSize: 12,
+          iconColor: readerAppColor('TOK_GREEN', this.appThemeScheme),
+        });
+        Text('使用中')
+          .fontFamily(TYPE_SOURCE_SWITCH_NOVEL_METADATA.fontFamily)
+          .fontWeight(FontWeight.Medium)
+          .fontSize(12).lineHeight('16fp')
+          .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
+      }.alignItems(VerticalAlign.Center);
     }
     .width('100%').padding({ left: 8, right: 10, top: 8, bottom: 8 })
     .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.appThemeScheme) })

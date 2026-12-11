@@ -101,6 +101,7 @@ export interface AppSecondaryRouteInput {
   readonly presentations: AppSecondaryPresentations;
   readonly actions: AppSecondaryActions;
   readonly coordinator: AppRouteCoordinator;
+  readonly rootTitleBarActionsActive: boolean;
 }
 
 export interface AppWideSettingsRouteInput {
@@ -209,6 +210,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.discoverOpening, 'discover'),
       expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
       sharedBottomNavigationHeight: $$.scope.footerHeight,
+      rootTitleBarActionsActive: $$.rootTitleBarActionsActive,
       onBack: $$.actions.showBookshelf,
       onSettings: $$.actions.showSettings,
       onOpenBook: (book: DiscoverBook): void => $$.actions.openDiscoverBook($$.actions.current().generation, book),

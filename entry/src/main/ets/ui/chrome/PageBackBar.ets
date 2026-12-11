@@ -2,15 +2,16 @@ import { isReaderNativeChromeStyle } from '../../common/HarmonyCapabilityPolicy'
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
-import { readerLayoutCarrierResponseRegion } from '../layout/ReaderPageNativeAttributes';
+import { ReaderBackgroundEffectModifier, readerLayoutCarrierResponseRegion } from '../layout/ReaderPageNativeAttributes';
 import { DIRECTORY_CHROME_VISUAL as visual, mangaDirectoryScale, mangaDirectoryHeaderHeight } from '../foundation/ReaderDirectoryChromeVisual';
 import { MangaDirectoryPressFeedback } from '../foundation/MangaDirectoryPressFeedback';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import {
+  readerClassicFloatingSurface,
   readerFrostedBarMaterial,
   readerFrostedSurfaceElevation,
   readerHeaderVeilBorder,
-  readerSurfaceElevation, READER_EFFECT_SYS_OPTIONS,
+  readerSurfaceElevation,
 } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
@@ -27,6 +28,8 @@ import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } 
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT, DOWNLOAD_HEADER_HEIGHT,
   DOWNLOAD_HEADER_ACTION_WIDTH, DOWNLOAD_HEADER_ACTION_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import {
   defaultNavigationPreferences,
@@ -222,10 +225,8 @@ export struct PageBackBar {
         top: this.verticalInset(),
         bottom: this.verticalInset() })
       .alignItems(VerticalAlign.Center)
-      .backgroundColor(this.panelBackground())
-      .backgroundEffect(this.nativeChrome() ? undefined :
-        (this.surfaceMaterial()?.frosted === true ?
-          readerFrostedBarMaterial(this.appThemeScheme) : undefined), READER_EFFECT_SYS_OPTIONS)
+      .attributeModifier(new ReaderBackgroundEffectModifier(this.panelBackground(),
+        !this.nativeChrome() && this.surfaceMaterial()?.frosted === true ? readerFrostedBarMaterial(this.appThemeScheme) : undefined))
       .border(this.nativeChrome() ? { width: 0, color: Color.Transparent } :
         { width: !this.framed() ? 0 :
           this.variant === 'mangaDirectory' ? visual.borderWidth : 1,
@@ -246,7 +247,8 @@ export struct PageBackBar {
       this.surfaceMaterial()?.frosted === true ?
         (this.raised() || (this.effectiveFloating() && this.elevation === 'floating') ?
           readerFrostedSurfaceElevation(this.raised() ? 'raised' : 'floating', this.appThemeScheme) : READER_NO_SHADOW) :
-      readerSurfaceElevation(this.raised() ? 'raised' : this.effectiveFloating() && this.elevation === 'floating' ? 'floating' : 'fixed', this.appThemeScheme))
+      readerSurfaceElevation(this.raised() || (this.effectiveFloating() && this.elevation === 'floating') ?
+        'raised' : 'fixed', this.appThemeScheme))
     .clip(false)
     .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion(this.nativeChrome() || this.veil() || this.surface === 'solid'))
     .onTouch((): void => {})
@@ -256,10 +258,12 @@ export struct PageBackBar {
   @Builder
   private backButton() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image(this.backIconResource())
-        .width(this.variant === 'mangaDirectory' ? visual.headerIcon : 24)
-        .height(this.variant === 'mangaDirectory' ? visual.headerIcon : 24)
-        .objectFit(ImageFit.Contain).accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('back'),
+        iconSize: this.variant === 'mangaDirectory' ? visual.headerIcon : 24,
+        iconColor: readerAppColor(this.variant === 'mangaDirectory' ? 'TOK_DOWNLOAD_INK' : 'TOK_INK',
+          this.appThemeScheme),
+      });
     }
     .width(this.variant === 'mangaDirectory' ? visual.headerSlot : 44)
     .height(this.variant === 'mangaDirectory' ? visual.headerSlot : 44)
@@ -277,8 +281,11 @@ export struct PageBackBar {
   private downloadBack() {
     Row() {
       Button({ type: ButtonType.Normal }) {
-        Image(this.appThemeScheme === 'night' ? $r('app.media.download_visual_back_theme_night') :
-          $r('app.media.download_visual_back')).width(18).height(18);
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('back'),
+          iconSize: 18,
+          iconColor: readerAppColor('TOK_DOWNLOAD_INK', this.appThemeScheme),
+        });
       }.id(this.backFocusId).width(DOWNLOAD_HEADER_ACTION_WIDTH).height(DOWNLOAD_HEADER_ACTION_HEIGHT)
         .padding(0).borderRadius(0).backgroundColor(Color.Transparent)
         .responseRegion(readerActionTouchRegion(DOWNLOAD_HEADER_ACTION_WIDTH, DOWNLOAD_HEADER_ACTION_HEIGHT))
@@ -316,18 +323,9 @@ export struct PageBackBar {
     }
     if (this.veil()) {
       return this.surfaceMaterial()?.frosted !== true ?
-        readerAppColor('app.navigation.floatingSurface', this.appThemeScheme) : Color.Transparent;
+        readerClassicFloatingSurface(this.appThemeScheme) : Color.Transparent;
     }
     return this.surface === 'solid' ? readerAppColor('TOK_PAPER', this.appThemeScheme) : Color.Transparent;
-  }
-
-  private backIconResource(): Resource {
-    if (this.variant === 'mangaDirectory') {
-      return this.appThemeScheme === 'night' ? $r('app.media.manga_directory_back_theme_night') :
-        $r('app.media.manga_directory_back');
-    }
-    return this.appThemeScheme === 'night' ? $r('app.media.book_detail_back_theme_night') :
-      $r('app.media.book_detail_back');
   }
 
   private requestedRadius(): number {

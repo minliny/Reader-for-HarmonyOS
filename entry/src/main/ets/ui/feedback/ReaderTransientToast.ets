@@ -5,6 +5,9 @@ import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteracti
 import { MESSAGE_ACTION, MESSAGE_BODY, MESSAGE_TITLE } from '../foundation/ReaderMessageStyle';
 import { readerLineHeightFp, type ReaderTextStyle } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
+import type { ReaderUiSymbolKind } from '../foundation/ReaderUiSymbolCatalog';
 import { READER_REDUCED_FADE_MS } from '../foundation/ProductMotionTiming';
 import { readerMotionAnimateParam, readerMotionReducedFadeParam, readerReduceMotionFromStorage }
   from '../foundation/ReaderMotionPolicy';
@@ -91,16 +94,24 @@ export struct ReaderTransientToast {
       if (this.displayed) {
         Row() {
           Stack({ alignContent: Alignment.Center }) {
-            Text(this.markGlyph())
-              .fontFamily(MESSAGE_TITLE.fontFamily)
-              .fontWeight(MESSAGE_TITLE.fontWeight)
-              // This status mark is the glyph inside a fixed22vp icon.
-              // Message title/body below retain system-scaled text units.
-              .fontSize('14vp')
-              .fontColor(readerAppColor(this.markInkRole(), this.appThemeScheme))
-              .textAlign(TextAlign.Center)
-              .width(22)
-              .height(22);
+            if (this.hasCustomMark()) {
+              Text(this.toast.mark?.trim() ?? '')
+                .fontFamily(MESSAGE_TITLE.fontFamily)
+                .fontWeight(MESSAGE_TITLE.fontWeight)
+                // Domain-provided marks remain explicit text; built-in tone
+                // marks use the shared SymbolGlyph renderer below.
+                .fontSize('14vp')
+                .fontColor(readerAppColor(this.markInkRole(), this.appThemeScheme))
+                .textAlign(TextAlign.Center)
+                .width(22)
+                .height(22);
+            } else {
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol(this.defaultMarkSymbol()),
+                iconSize: 14,
+                iconColor: readerAppColor(this.markInkRole(), this.appThemeScheme),
+              });
+            }
           }
           .width(22)
           .height(22)
@@ -183,10 +194,12 @@ export struct ReaderTransientToast {
     return this.displayed && (this.toast.actionLabel?.trim().length ?? 0) > 0;
   }
 
-  private markGlyph(): string {
-    const custom = this.toast.mark?.trim() ?? '';
-    if (custom.length > 0) return custom;
-    return this.toast.tone === 'success' ? '✓' : this.toast.tone === 'error' ? '!' : 'i';
+  private hasCustomMark(): boolean {
+    return (this.toast.mark?.trim().length ?? 0) > 0;
+  }
+
+  private defaultMarkSymbol(): ReaderUiSymbolKind {
+    return this.toast.tone === 'success' ? 'check' : this.toast.tone === 'error' ? 'error' : 'info';
   }
 
   private triggerAction(): void {

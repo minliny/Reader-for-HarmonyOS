@@ -88,6 +88,8 @@ export interface AppFeedbackOverlayInput {
 
 export interface AppOverlayHostInput {
   readonly route: ReaderRoute;
+  readonly requiresHeader: boolean;
+  readonly requiredFloatingActions: string[];
   readonly generation: number;
   readonly reduceMotion: boolean;
   readonly topInset: number;
@@ -164,7 +166,8 @@ export function AppOverlayHost($$: AppOverlayHostInput) {
         },
       });
       if (typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD) {
-        ReaderVmLayoutObserver({ route: $$.route, requiresHeader: $$.route !== 'reading',
+        ReaderVmLayoutObserver({ route: $$.route, requiresHeader: $$.requiresHeader,
+          requiredFloatingActions: $$.requiredFloatingActions,
           requiresControl: $$.route === 'bookshelf' || $$.route === 'detail',
           requiresFirstContent: $$.feedback.firstContentRequired(),
           mainInputEnabled: $$.feedback.pageInputEnabled });

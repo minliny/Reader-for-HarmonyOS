@@ -35,6 +35,7 @@ export const STATIC_HOST_TESTS = new Set([
   'tests/navigation-geometry/route-chrome-policy.test.ts',
   'tests/navigation-geometry/scroll-row-press.test.ts',
   'tests/navigation-geometry/source-journey-motion.test.ts',
+  'tests/navigation-geometry/symbol-resource-guardrails.test.ts',
   'tests/navigation-geometry/ui-structural-guardrails.test.ts',
   'tests/search/search-behavior.test.ts',
   'tests/settings-sync-rss/harmony-capability-policy.test.ts',
@@ -91,6 +92,9 @@ export const CORE_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
 
 export const SDK_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
   'scripts/lib/check-message-entrypoints.test.mjs',
+  'scripts/lib/chrome-sdk-contracts.test.mjs',
+  'scripts/lib/control-sdk-contracts.test.mjs',
+  'scripts/lib/symbol-sdk-resources.test.mjs',
 ]);
 
 export function isStaticHostTest(file) {

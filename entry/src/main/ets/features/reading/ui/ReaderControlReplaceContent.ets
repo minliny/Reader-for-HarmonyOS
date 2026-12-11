@@ -6,7 +6,8 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
@@ -204,10 +205,10 @@ export struct ReaderControlReplaceContent {
     Column({ space: 6 }) {
       Row({ space: 8 }) {
         Button({ type: ButtonType.Circle, stateEffect: false }) {
-          Image($r(`app.media.${this.appThemeScheme === 'night' ? 'book_detail_back_theme_night' : 'book_detail_back'}`))
-            .width(16).height(16).objectFit(ImageFit.Contain)
-            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.appThemeScheme)))
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('back'), iconSize: 16,
+            iconColor: readerAppColor('TOK_READ_INK', this.appThemeScheme),
+          });
         }
           .width(36).height(36).padding(0).borderRadius(18)
           .responseRegion({ x: -4, y: -4, width: 44, height: 44 })

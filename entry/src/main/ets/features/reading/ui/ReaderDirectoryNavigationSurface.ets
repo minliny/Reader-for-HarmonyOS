@@ -6,7 +6,8 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { ReaderTransientFeedback } from '../../../ui/feedback/ReaderTransientFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderScrollLayout, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollStartOffset } from '../../../ui/layout/ReaderScrollLayout';
 import { mangaSheetFontsReady, prepareMangaSheetFonts } from '../../../ui/foundation/ReaderFonts';
 import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -641,9 +642,12 @@ export struct ReaderDirectoryNavigationSurface {
               .fontSize(11).lineHeight('14fp')
               .fontColor(readerAppColor('TOK_READ_MUTED', this.appThemeScheme));
           } else {
-            Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-              .width(14).height(14).rotate({ angle: node.expanded ? 90 : 0 }).objectFit(ImageFit.Contain)
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('chevronRight'),
+              iconSize: 14,
+              iconColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
+              iconRotation: node.expanded ? 90 : 0,
+            });
           }
         }
         .layoutWeight(1)
@@ -659,9 +663,12 @@ export struct ReaderDirectoryNavigationSurface {
       }
       if (node.hasChildren && node.kind === 'target') {
         Button({ type: ButtonType.Circle, stateEffect: false }) {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-            .width(14).height(14).rotate({ angle: node.expanded ? 90 : 0 }).objectFit(ImageFit.Contain)
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('chevronRight'),
+            iconSize: 14,
+            iconColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
+            iconRotation: node.expanded ? 90 : 0,
+          });
         }
         .width(32).height(32).padding(0).backgroundColor(Color.Transparent)
         .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
@@ -1310,9 +1317,12 @@ struct ReaderMangaDirectoryPaintRow {
         }
         if (this.paint.foldVisible) {
           Stack({ alignContent: Alignment.Center }) {
-            Image(this.buttonScheme() === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-              .width(14).height(14).rotate({ angle: this.paint.node.expanded ? 90 : 0 }).objectFit(ImageFit.Contain)
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('chevronRight'),
+              iconSize: 14,
+              iconColor: this.color('muted'),
+              iconRotation: this.paint.node.expanded ? 90 : 0,
+            });
           }
           .width(32).height(32).borderRadius(16)
           .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
@@ -1352,12 +1362,11 @@ struct ReaderMangaDirectoryPaintRow {
           .onClick((): void => this.onSelect(this.paint.node));
         if (this.paint.downloadVisible) {
           Stack({ alignContent: Alignment.Center }) {
-            Image($r(`app.media.${this.buttonScheme() === 'night' ?
-              (this.paint.downloadLabel.includes('已') ? 'reader_action_check_theme_night' : 'reader_action_download_theme_night') :
-              (this.paint.downloadLabel.includes('已') ? 'reader_action_check' : 'reader_action_download')}`))
-              .width(14).height(14).objectFit(ImageFit.Contain)
-              .attributeModifier(readerSvgTint(this.color(this.paint.downloadLabel.includes('已') ? 'green' : 'muted')))
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol(this.paint.downloadLabel.includes('已') ? 'check' : 'download'),
+              iconSize: 14,
+              iconColor: this.color(this.paint.downloadLabel.includes('已') ? 'green' : 'muted'),
+            });
           }
             .width(32).height(32).borderRadius(16)
             .responseRegion({ x: -6, y: -6, width: 44, height: 44 })

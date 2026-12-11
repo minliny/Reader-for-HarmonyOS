@@ -1,7 +1,10 @@
 import { ReaderDirectoryRecoverySurface } from '../../reading/ui/ReaderDirectoryRecoverySurface';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderActionMenuSurface, ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
-import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { readerMorePresentation, type ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../../reading/presentation/ReadingDirectoryRecovery';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
@@ -15,6 +18,7 @@ import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { readerMotionReducedFadeParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 
 /** Layout for the manga catalog download popup.
@@ -35,6 +39,8 @@ export const READER_MANGA_DOWNLOAD_POPUP = new ReaderMangaDownloadPopupRecipe();
 @Component
 export struct ReaderMangaDownloadPopup {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private navigationAppearance: ReaderNavigationPreferences =
+    defaultNavigationPreferences();
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private anchor: ReaderRectVp | undefined = undefined;
   @Prop specId: 'manga-download' = 'manga-download';
@@ -66,8 +72,12 @@ export struct ReaderMangaDownloadPopup {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_more_theme_night') : $r('app.media.reader_directory_more'))
-        .width(this.spec().iconSize).height(this.spec().iconSize).accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigationAppearance)),
+        iconSize: this.spec().iconSize,
+        iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
+        presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigationAppearance)),
+      });
     }.id(this.focusId).width(this.spec().anchorSize).height(this.spec().anchorSize).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, this.spec().anchorSize / 2))
       .accessibilityText('漫画下载管理')
@@ -159,9 +169,10 @@ export struct ReaderMangaDownloadPopup {
   private menuActions(): ReaderMenuActionView[] {
     return this.actions.map(item => {
       const danger = item.id === 'deleteDownloads' || item.id === 'clearCache';
-      const icon = item.id === 'pause' ? 'pause' : item.id === 'resume' ? 'play' : item.id === 'deleteDownloads' ? 'trash' :
+      const symbol: ReaderUiSymbolKind = item.id === 'pause' ? 'pause' : item.id === 'resume' ? 'play' :
+        item.id === 'deleteDownloads' ? 'trash' :
         item.id === 'clearCache' || item.id === 'cancel' ? 'close' : item.id === 'updateChapter' ? 'refresh' : 'download';
-      return new ReaderMenuActionView(item.id, item.label, true, readerActionIcon(icon, this.appThemeScheme),
+      return new ReaderMenuActionView(item.id, item.label, true, readerUiSymbol(symbol),
         item.label, danger || item.id === 'releaseRetention' ? '存储清理' : '下载任务', '', '', danger ? 'danger' : 'default');
     });
   }

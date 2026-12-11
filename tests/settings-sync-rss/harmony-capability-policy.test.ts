@@ -462,17 +462,33 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.match(readingTopBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
     'ReaderReadingTopBar frosted inner container must enable .clip(true)');
 
-  const bottomTabBar = readFileSync(join(etsRoot, 'ui/patterns/ReaderBottomTabBar.ets'), 'utf8');
-  assert.match(bottomTabBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
-    'ReaderBottomTabBar frosted inner container must enable .clip(true)');
-
-  const mainTabBar = readFileSync(join(etsRoot, 'app/navigation/MainTabBar.ets'), 'utf8');
-  assert.match(mainTabBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
-    'MainTabBar frosted rail container must enable .clip(true)');
+  for (const relative of ['ui/patterns/ReaderBottomTabBar.ets', 'app/navigation/MainTabBar.ets']) {
+    const source = readFileSync(join(etsRoot, relative), 'utf8');
+    assert.match(source, /\.attributeModifier\(new ReaderBackgroundEffectModifier\([^;]+?,\s*this\.material\(\)\.frosted \? readerFrostedBarMaterial\([^)]*\) : undefined\)\)\s*\.border\(\{[^}]*\}\)(?:\s*\.borderRadius\(this\.railRadius\(\)\))?\s*\.clip\(true\)/,
+      relative + ' must enable .clip(true) on the node that owns the frosted effect');
+  }
 
   assert.match(surfaceSpecs, /export function readerFloatingHudShadow\([\s\S]*fill:\s*false/);
   assert.match(surfaceSpecs, /export function readerFrostedSurfaceElevation\([\s\S]*?fill:\s*false/,
     'readerFrostedSurfaceElevation must use fill: false so frosted outer shadows never bleed through translucent backing');
   assert.match(controlPanel, /readerFloatingHudShadow/);
   assert.match(readingTopBar, /readerFloatingHudShadow/);
+});
+
+test('floating glass uses the navigation material tiers with a themed fallback for unsupported hosts', () => {
+  const older = probeHarmonyCapabilities({ ...api26Port, distributionVersion: () => 60100 });
+  for (const scheme of ['day', 'night']) {
+    assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost', nativePreferences,
+      api26Capabilities, scheme, scheme).strategy, 'native');
+    assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost', nativePreferences,
+      older, scheme, scheme).strategy, 'frostedFallback');
+    assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'customContainer', nativePreferences,
+      api26Capabilities, scheme, scheme).strategy, 'frostedFallback');
+    assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost',
+      { override: 'systemNative', renderMode: 'performance' }, api26Capabilities, scheme, scheme).strategy, 'solidFallback');
+  }
+  assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost', nativePreferences,
+    api26Capabilities, 'night', 'day').strategy, 'frostedFallback');
+  assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost', { override: 'unset', renderMode: 'quality' },
+    api26Capabilities, 'night', 'night').strategy, 'solidFallback');
 });

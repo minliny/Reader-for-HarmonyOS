@@ -23,6 +23,7 @@ export struct ReaderPageScrollHost {
   @Prop initialScrollY: number = 0;
   @Prop @Watch('onScrollResetKeyChanged') scrollResetKey: string = '';
   onScrolledChange: (scrolled: boolean) => void = (_scrolled: boolean): void => {};
+  onScrollOffsetChange: ((offset: number) => void) | undefined = undefined;
   private lastScrolled: boolean = false;
   @BuilderParam content: () => void = this.emptySlot;
   @Builder private emptySlot() {}
@@ -55,6 +56,7 @@ export struct ReaderPageScrollHost {
       .onAreaChange((): void => this.editingHost?.refresh())
       .onDidScroll((): void => {
         const offset = readReaderScrollerOffsetY(this.scroller);
+        if (offset !== undefined) this.onScrollOffsetChange?.(offset);
         const next = offset !== undefined && offset > 4;
         if (next !== this.lastScrolled) {
           this.lastScrolled = next;

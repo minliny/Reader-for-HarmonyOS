@@ -1,57 +1,65 @@
-/** Monochrome action-sheet foregrounds. Resource recipes own their theme
- * paint, avoiding a runtime tint matrix. Multi-colour artwork and ordinary
- * navigation use other families. */
-export type ReaderActionIconKind = 'check' | 'info' | 'folder' | 'trash' | 'pause' | 'play' |
-  'close' | 'refresh' | 'download' | 'storage' | 'more' | 'source' | 'import' | 'settings';
+import { readerMoreSymbolKind, type ReaderUiSymbolKind } from './ReaderUiSymbolCatalog';
 
-export function readerActionIcon(kind: ReaderActionIconKind, scheme: string): Resource {
-  const night = scheme === 'night';
-  if (kind === 'check') return night ? $r('app.media.reader_action_check_theme_night') : $r('app.media.reader_action_check');
-  if (kind === 'info') return night ? $r('app.media.reader_action_info_theme_night') : $r('app.media.reader_action_info');
-  if (kind === 'folder') return night ? $r('app.media.reader_action_folder_theme_night') : $r('app.media.reader_action_folder');
-  if (kind === 'trash') return night ? $r('app.media.reader_action_trash_theme_night') : $r('app.media.reader_action_trash');
-  if (kind === 'pause') return night ? $r('app.media.reader_action_pause_theme_night') : $r('app.media.reader_action_pause');
-  if (kind === 'play') return night ? $r('app.media.reader_action_play_theme_night') : $r('app.media.reader_action_play');
-  if (kind === 'close') return night ? $r('app.media.reader_action_close_theme_night') : $r('app.media.reader_action_close');
-  if (kind === 'refresh') return night ? $r('app.media.reader_action_refresh_theme_night') : $r('app.media.reader_action_refresh');
-  if (kind === 'download') return night ? $r('app.media.reader_action_download_theme_night') : $r('app.media.reader_action_download');
-  if (kind === 'storage') return night ? $r('app.media.reader_action_storage_theme_night') : $r('app.media.reader_action_storage');
-  if (kind === 'more') return night ? $r('app.media.reader_action_more_theme_night') : $r('app.media.reader_action_more');
-  if (kind === 'source') return night ? $r('app.media.reader_action_source_theme_night') : $r('app.media.reader_action_source');
-  if (kind === 'settings') return night ? $r('app.media.reader_action_settings_theme_night') : $r('app.media.reader_action_settings');
-  return night ? $r('app.media.reader_action_import_theme_night') : $r('app.media.reader_action_import');
-}
-
-/** Native sys.symbol mappings for common monochrome action icons (SymbolGlyph pilot). */
-export function readerActionSymbol(kind: ReaderActionIconKind): Resource {
+/** Single platform-resource translation for the closed semantic icon
+ * vocabulary. Every value is an API 26 sys.symbol verified before compile.
+ * The classic `more` name is intercepted by ReaderSymbolIcon and rendered
+ * through the one documented three-dot SVG fallback; native `more` stays a
+ * real SymbolGlyph. */
+export function readerUiSymbol(kind: ReaderUiSymbolKind): Resource {
   switch (kind) {
+    case 'back': return $r('sys.symbol.chevron_backward');
+    case 'close': return $r('sys.symbol.xmark');
+    case 'closeCircle': return $r('sys.symbol.xmark_circle_fill');
+    case 'refresh': return $r('sys.symbol.arrow_clockwise');
+    case 'search': return $r('sys.symbol.magnifyingglass');
     case 'check': return $r('sys.symbol.checkmark');
+    case 'error': return $r('sys.symbol.exclamationmark_circle_fill');
     case 'info': return $r('sys.symbol.info_circle');
+    case 'plus': return $r('sys.symbol.plus');
+    case 'minus': return $r('sys.symbol.minus');
+    case 'brightness': return $r('sys.symbol.brightness');
     case 'folder': return $r('sys.symbol.folder');
     case 'trash': return $r('sys.symbol.trash');
     case 'pause': return $r('sys.symbol.pause_fill');
     case 'play': return $r('sys.symbol.play_fill');
-    case 'close': return $r('sys.symbol.xmark');
-    case 'refresh': return $r('sys.symbol.arrow_clockwise');
+    case 'stop': return $r('sys.symbol.square_fill');
     case 'download': return $r('sys.symbol.download');
     case 'storage': return $r('sys.symbol.externaldrive');
-    case 'more': return $r('sys.symbol.dot_grid_2x2');
     case 'source': return $r('sys.symbol.book_pages');
     case 'settings': return $r('sys.symbol.gearshape');
+    case 'more': return $r('sys.symbol.more');
+    case 'moreNative': return $r('sys.symbol.dot_grid_2x2');
+    case 'filter': return $r('sys.symbol.funnel');
+    case 'grid': return $r('sys.symbol.square_grid_2x2');
+    case 'list': return $r('sys.symbol.list_bullet');
+    case 'bookmark': return $r('sys.symbol.bookmark');
+    case 'bookmarkFill': return $r('sys.symbol.bookmark_fill');
+    case 'headphones': return $r('sys.symbol.headphones');
+    case 'waveform': return $r('sys.symbol.waveform');
+    case 'palette': return $r('sys.symbol.paintpalette');
+    case 'autoPage': return $r('sys.symbol.scroll_vertical');
+    case 'replace': return $r('sys.symbol.character_arrow_2_circlepath');
+    case 'chevronLeft': return $r('sys.symbol.chevron_left');
+    case 'chevronRight': return $r('sys.symbol.chevron_right');
+    case 'chevronDown': return $r('sys.symbol.chevron_down');
+    case 'chevronUp': return $r('sys.symbol.chevron_up');
+    case 'switchHorizontal': return $r('sys.symbol.arrow_left_arrow_right');
+    case 'clock': return $r('sys.symbol.clock');
+    case 'timer': return $r('sys.symbol.timer');
+    case 'sourceStack': return $r('sys.symbol.square_stack_3d');
+    case 'lock': return $r('sys.symbol.lock');
+    case 'edit': return $r('sys.symbol.square_and_pencil');
+    case 'sync': return $r('sys.symbol.icloud');
+    case 'onlineEngine': return $r('sys.symbol.icloud_badge_arrow_2_circlepath');
     case 'import': return $r('sys.symbol.square_and_arrow_down');
+    case 'directory': return $r('sys.symbol.list_bullet');
+    case 'bookshelf': return $r('sys.symbol.book_pages');
+    case 'apply': return $r('sys.symbol.checkmark');
+    case 'share': return $r('sys.symbol.share');
+    case 'copy': return $r('sys.symbol.doc_text_on_doc_text');
   }
 }
 
-export function readerPaperActionSymbol(kind: 'close' | 'trash' | 'download'): Resource {
-  if (kind === 'trash') return $r('sys.symbol.trash');
-  if (kind === 'download') return $r('sys.symbol.download');
-  return $r('sys.symbol.xmark');
-}
-
-/** Control foregrounds for paper, field and transparent surfaces. */
-export function readerPaperActionIcon(kind: 'close' | 'trash' | 'download', scheme: string): Resource {
-  const night = scheme === 'night';
-  if (kind === 'trash') return night ? $r('app.media.reader_control_trash_theme_night') : $r('app.media.reader_control_trash');
-  if (kind === 'download') return night ? $r('app.media.reader_control_download_theme_night') : $r('app.media.reader_control_download');
-  return night ? $r('app.media.reader_control_close_theme_night') : $r('app.media.reader_control_close');
+export function readerMoreSymbol(systemNative: boolean): Resource {
+  return readerUiSymbol(readerMoreSymbolKind(systemNative));
 }

@@ -6,7 +6,9 @@ import {
 } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
 import { readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerFrostedInnerSurfaceColor, readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 export const READER_ISLAND_C1_STRIP_HEIGHT = 76;
@@ -30,13 +32,10 @@ struct ReaderIslandPlaybackControlButton {
   onAction: () => void = (): void => {};
 
   private icon(): Resource {
-    const night = this.scheme === 'night';
-    if (this.kind === 'previous') return night ? $r('app.media.reader_tts_make_previous_quick_theme_night') :
-      $r('app.media.reader_tts_make_previous_quick');
-    if (this.kind === 'next') return night ? $r('app.media.reader_tts_make_next_quick_theme_night') :
-      $r('app.media.reader_tts_make_next_quick');
-    if (this.playing) return night ? $r('app.media.reader_c1_pause_theme_night') : $r('app.media.reader_c1_pause');
-    return night ? $r('app.media.reader_c1_play_theme_night') : $r('app.media.reader_c1_play');
+    if (this.kind === 'previous') return readerUiSymbol('chevronLeft');
+    if (this.kind === 'next') return readerUiSymbol('chevronRight');
+    if (this.playing) return readerUiSymbol('pause');
+    return readerUiSymbol('play');
   }
 
   private controlSize(): number { return this.kind === 'toggle' ? 42 : this.kind === 'stop' ? 28 : 26; }
@@ -49,12 +48,16 @@ struct ReaderIslandPlaybackControlButton {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack({ alignContent: Alignment.Center }) {
         if (this.kind === 'stop') {
-          Row().width(9).height(9).borderRadius(2.5)
-            .backgroundColor(readerAppColor('TOK_READ_CLAY_SQ', this.scheme)).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('stop'), iconSize: 12,
+            iconColor: readerAppColor('TOK_READ_CLAY_SQ', this.scheme),
+          });
         } else {
-          Image(this.icon()).width(this.kind === 'toggle' ? 17.5 : 14.5).height(this.kind === 'toggle' ? 17.5 : 14.5)
-            .attributeModifier(readerSvgTint(readerAppColor(this.kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_INK', this.scheme)))
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: this.icon(),
+            iconSize: this.kind === 'toggle' ? 17.5 : 14.5,
+            iconColor: readerAppColor(this.kind === 'toggle' ? 'TOK_ON_PRIMARY' : 'TOK_READ_INK', this.scheme),
+          });
         }
       }.width(this.controlSize()).height(this.controlSize()).borderRadius(this.controlSize() / 2)
         .backgroundColor(this.kind === 'stop' ? readerAppColor('TOK_READ_CLAY_DOT', this.scheme) : Color.Transparent)
@@ -116,12 +119,8 @@ export struct ReaderIslandC1PlaybackStrip {
     this.pressedPointer = -1;
   }
 
-  private badgeIconName(): string {
-    const night = this.scheme === 'night';
-    if (this.mode === 'tts') {
-      return night ? 'rc_headphones_theme_night' : 'rc_headphones';
-    }
-    return night ? 'reader_c1_autopage_theme_night' : 'reader_c1_autopage';
+  private badgeSymbol(): Resource {
+    return this.mode === 'tts' ? readerUiSymbol('headphones') : readerUiSymbol('autoPage');
   }
 
   private observeButtonTouch(event: TouchEvent, key: string, ready: boolean): void {
@@ -155,11 +154,10 @@ export struct ReaderIslandC1PlaybackStrip {
                 Row().width(2).height(11).borderRadius(1).backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
               }.alignItems(VerticalAlign.Bottom).accessibilityLevel('no');
             } else {
-              Image($r(`app.media.${this.badgeIconName()}`))
-                .width(16)
-                .height(16)
-                .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.scheme)))
-                .accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: this.badgeSymbol(), iconSize: 16,
+                iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
+              });
             }
           }
           .width(34)
@@ -310,11 +308,10 @@ export struct ReaderIslandTealSliderRow {
   build() {
     Row({ space: 10 }) {
       Stack({ alignContent: Alignment.Center }) {
-        Image($r(`app.media.${this.scheme === 'night' ? 'reader_c1_waveline_theme_night' : 'reader_c1_waveline'}`))
-          .width(15)
-          .height(15)
-          .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.scheme)))
-          .accessibilityLevel('no');
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('waveform'), iconSize: 15,
+          iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
+        });
       }
       .width(30)
       .height(30)
@@ -396,6 +393,7 @@ export struct ReaderIslandTimerMoreRow {
   @Prop frosted: boolean = false;
   @Prop timerText: string = '关闭';
   @Prop moreText: string = '更多配置';
+  @Prop nativeChrome: boolean = false;
   @Prop enabledInput: boolean = true;
   @Prop timerEnabledInput: boolean = true;
   @Prop reduceMotion: boolean = false;
@@ -426,9 +424,10 @@ export struct ReaderIslandTimerMoreRow {
       Row({ space: 8 }) {
         if (timer) {
           Stack({ alignContent: Alignment.Center }) {
-            Image($r(`app.media.${this.scheme === 'night' ? 'reader_auto_full_clock_theme_night' : 'reader_auto_full_clock'}`))
-              .width(15).height(15).attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.scheme)))
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('clock'), iconSize: 15,
+              iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
+            });
           }.width(30).height(30).borderRadius(9).backgroundColor(readerAppColor('TOK_READ_CIRCLE', this.scheme))
             .flexShrink(0).accessibilityLevel('no');
         }
@@ -439,9 +438,11 @@ export struct ReaderIslandTimerMoreRow {
             .fontSize(11.5).lineHeight('16fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-          Image(this.chevron(timer)).width(12).height(12).flexShrink(0)
-            .attributeModifier(readerSvgTint(readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme)))
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: timer ? readerUiSymbol('chevronDown') : readerMoreSymbol(this.nativeChrome), iconSize: 12,
+            iconColor: readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme),
+            presentation: timer ? 'system' : readerMorePresentation(this.nativeChrome),
+          });
         }.height(30).padding({ left: timer ? 10 : 12, right: 10 }).borderRadius(15)
           .backgroundColor(readerAppColor(timer ? 'TOK_READ_PILL' : 'TOK_READ_CIRCLE', this.scheme))
           .alignItems(VerticalAlign.Center);
@@ -459,12 +460,6 @@ export struct ReaderIslandTimerMoreRow {
           if (this.timerEnabledInput) this.onCycleTimer();
         } else if (this.enabledInput) this.onOpenMore();
       });
-  }
-
-  private chevron(timer: boolean): Resource {
-    if (timer) return this.scheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') :
-      $r('app.media.reader_chevron_down');
-    return this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right');
   }
 
   build() {

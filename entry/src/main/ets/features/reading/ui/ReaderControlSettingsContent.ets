@@ -1,7 +1,11 @@
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerMoreSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
   createDefaultReaderSettingsSnapshot, isReaderPageTurnStyleAvailable, isReaderScreenDirectionAvailable,
@@ -86,6 +90,8 @@ struct ReaderSettingsChoiceButton {
 @Component
 export struct ReaderControlSettingsContent {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop moreSheetMode: boolean = false;
   @Prop availableHeight: number = 190;
   @Prop interactionEnabled: boolean = true;
@@ -146,9 +152,11 @@ export struct ReaderControlSettingsContent {
                 Row({ space: 2 }) {
                   Text('更多设置').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
                     .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme));
-                  Image($r(`app.media.${this.appThemeScheme === 'night' ? 'reader_chevron_right_theme_night' : 'reader_chevron_right'}`))
-                    .width(12).height(12).attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme)))
-                    .accessibilityLevel('no');
+                  ReaderSymbolIcon({
+                    symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigation)), iconSize: 12,
+                    iconColor: readerAppColor('TOK_READ_PRIMARY', this.appThemeScheme),
+                    presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigation)),
+                  });
                 }.alignItems(VerticalAlign.Center);
               }
                 .id('reader-control-settings-more')

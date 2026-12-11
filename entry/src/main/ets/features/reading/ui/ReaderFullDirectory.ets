@@ -4,13 +4,16 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
-import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { ReaderMangaDownloadPopup } from '../../manga/ui/ReaderMangaDownloadPopup';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerMoreSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
@@ -284,12 +287,29 @@ export struct ReaderFullDirectory {
           if (this.catalogCurrent(opening) && popup === this.mangaGeneration) this.onContinueOffline(generation, id);
         } });
     } else if (!this.manga && (this.sourceId !== 'local' || this.canEditRules())) {
-      ReaderButton({ label: this.canEditRules() ? '目录规则' : '更多', scheme: this.scheme,
-        actionEnabled: this.catalogCurrent(opening), onAction: (): void => {
-          if (!this.catalogCurrent(opening)) return;
-          if (this.canEditRules()) { this.rulesOpened = true; this.rules = true; }
-          else this.offlineMenu = !this.offlineMenu;
-        } });
+      if (this.canEditRules()) {
+        ReaderButton({ label: '目录规则', scheme: this.scheme, actionEnabled: this.catalogCurrent(opening),
+          onAction: (): void => this.openDirectoryActions(opening) });
+      } else {
+        ReaderIconButton({
+          symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigation)),
+          presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigation)),
+          accessibilityLabel: '更多',
+          focusId: 'reader-directory-more',
+          actionEnabled: this.catalogCurrent(opening),
+          onTap: (): void => this.openDirectoryActions(opening),
+        });
+      }
+    }
+  }
+
+  private openDirectoryActions(opening: string): void {
+    if (!this.catalogCurrent(opening)) return;
+    if (this.canEditRules()) {
+      this.rulesOpened = true;
+      this.rules = true;
+    } else {
+      this.offlineMenu = !this.offlineMenu;
     }
   }
 
@@ -410,7 +430,7 @@ export struct ReaderFullDirectory {
   @Builder
   private directoryHeader() {
     PageBackBar({ title: this.rules ? '目录规则' : '目录', subtitle: this.subtitle(), floating: true, centered: true,
-      trailingWidthVp: 96, onBack: (): void => { this.back(this.mountIdentity); },
+      balancedCenteredSlots: true, trailingWidthVp: 96, onBack: (): void => { this.back(this.mountIdentity); },
       trailing: (): void => { this.directoryHeaderTrailing(); } });
   }
 

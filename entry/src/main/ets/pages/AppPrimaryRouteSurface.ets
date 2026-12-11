@@ -67,6 +67,7 @@ export interface AppPrimaryRouteInput {
   readonly directory: ReaderDirectoryJourney;
   readonly bottomNavigationHeight: number;
   readonly tapBottomScrollTop: boolean;
+  readonly rootTitleBarActionsActive: boolean;
   readonly renderSearchResults: () => void;
 }
 
@@ -153,12 +154,9 @@ function AppPrimarySearchHeader($$: AppPrimaryRouteInput) {
   ReaderLibrarySearchSurface({
     presentation: $$.presentations.search, mode: $$.presentations.search.mode, identity: $$.presentations.search.identity,
     navigationGeneration: $$.scope.navigation, mounting: $$.scope.mounting,
-    // Search owns an opaque material. Keep the real List position so closing
-    // search or returning from detail never flashes the idle tint at mid-list.
-    headerScrolled: ($$.scope.route === 'bookshelf' || ($$.scope.route === 'search' && $$.presentations.search.mode === 'idle')) &&
-      $$.presentations.read.snapshot.visualAdmitted && $$.presentations.read.headerScrolled,
     moreIdentity: $$.presentations.search.shelfMoreIdentity($$.scope.navigation, $$.scope.mounting),
     animateOnAppear: $$.presentations.search.animateOnAppear, expandedLayout: $$.scope.expanded,
+    rootTitleBarActionsActive: $$.rootTitleBarActionsActive,
     interactive: $$.scope.foreground && !$$.scope.covered,
     headerTopSafeInset: $$.headerTopSafeInset ?? -1,
     continueReading: $$.presentations.read.snapshot.continueReading,
@@ -208,6 +206,8 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
       BookshelfScene({
         read: $$.presentations.read, mutations: $$.presentations.mutations,
         navigation: $$.scope.navigation,
+        searchIdle: $$.presentations.search.mode === 'idle',
+        headerTopSafeInset: $$.headerTopSafeInset ?? -1,
         feedbackEnabled: $$.scope.route === 'bookshelf' && !$$.presentations.entry.sessionActive && !$$.actions.shelfPreparing,
         continueCardSuppressed: $$.scope.route === 'search' &&
           $$.presentations.search.continueCardSuppressed($$.scope.navigation, $$.scope.mounting),
@@ -232,6 +232,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
       directory: $$.directory,
       bottomNavigationHeight: $$.bottomNavigationHeight,
       tapBottomScrollTop: $$.tapBottomScrollTop,
+      rootTitleBarActionsActive: $$.rootTitleBarActionsActive,
       renderSearchResults: $$.renderSearchResults,
     });
   } else if ($$.paint === 'detail') {

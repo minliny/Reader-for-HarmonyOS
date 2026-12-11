@@ -9,6 +9,9 @@ import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerOverlayChoiceRowHeight } from '../layout/ReaderOverlayGeometry';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_ROTATION_ENVELOPE } from '../foundation/ReaderLayoutInvariantSignals';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
+import type { ReaderUiSymbolKind } from '../foundation/ReaderUiSymbolCatalog';
 import { ReaderActionAccessibility } from './ReaderActionAccessibility';
 
 type ReaderChoiceSpecId = 'default-selected' | 'default-option';
@@ -26,10 +29,8 @@ interface ReaderChoiceSpec {
   selectedBackground: ReaderAppColorRole | undefined;
   dividerRole: ReaderAppColorRole | undefined;
   dividerHeight: number;
-  iconDay: string;
-  iconNight: string;
-  iconWidth: number;
-  iconHeight: number;
+  iconKind: ReaderUiSymbolKind;
+  iconSize: number;
   showIcon: 'always' | 'selected' | 'never';
   rotateIcon: boolean;
   layout: ReaderChoiceLayout;
@@ -44,7 +45,7 @@ const COMMON_ROW: ReaderChoiceSpec = {
   text: TYPE_SELECT_OPTION, selectedText: TYPE_SELECT_OPTION_SELECTED,
   textRole: 'TOK_CONTROL_INK', selectedTextRole: 'TOK_CONTROL_INK',
   selectedBackground: undefined, dividerRole: undefined, dividerHeight: 0,
-  iconDay: '', iconNight: '', iconWidth: 0, iconHeight: 0, showIcon: 'never', rotateIcon: false,
+  iconKind: 'chevronDown', iconSize: 0, showIcon: 'never', rotateIcon: false,
   layout: 'row', textLeft: 0, iconRight: 0,
   ellipsis: true, textAlignStart: true,
 };
@@ -64,10 +65,8 @@ function copyReaderChoiceSpec(): ReaderChoiceSpec {
     selectedBackground: COMMON_ROW.selectedBackground,
     dividerRole: COMMON_ROW.dividerRole,
     dividerHeight: COMMON_ROW.dividerHeight,
-    iconDay: COMMON_ROW.iconDay,
-    iconNight: COMMON_ROW.iconNight,
-    iconWidth: COMMON_ROW.iconWidth,
-    iconHeight: COMMON_ROW.iconHeight,
+    iconKind: COMMON_ROW.iconKind,
+    iconSize: COMMON_ROW.iconSize,
     showIcon: COMMON_ROW.showIcon,
     rotateIcon: COMMON_ROW.rotateIcon,
     layout: COMMON_ROW.layout,
@@ -84,10 +83,8 @@ CHOICE_DEFAULT_SELECTED.selectedText = TYPE_SELECT_VALUE_SELECTED;
 CHOICE_DEFAULT_SELECTED.textRole = 'TOK_PRIMARY_TEXT';
 CHOICE_DEFAULT_SELECTED.selectedTextRole = 'TOK_PRIMARY_TEXT';
 CHOICE_DEFAULT_SELECTED.selectedBackground = 'app.select.selectedSurface';
-CHOICE_DEFAULT_SELECTED.iconDay = 'app.media.reader_chevron_down';
-CHOICE_DEFAULT_SELECTED.iconNight = 'app.media.reader_chevron_down_theme_night';
-CHOICE_DEFAULT_SELECTED.iconWidth = 12;
-CHOICE_DEFAULT_SELECTED.iconHeight = 8;
+CHOICE_DEFAULT_SELECTED.iconKind = 'chevronDown';
+CHOICE_DEFAULT_SELECTED.iconSize = 12;
 CHOICE_DEFAULT_SELECTED.showIcon = 'always';
 CHOICE_DEFAULT_SELECTED.rotateIcon = true;
 
@@ -187,11 +184,15 @@ export struct ReaderChoiceRow {
           .fontColor(this.textColor());
         if (this.hasIcon()) {
           Stack({ alignContent: Alignment.Center }) {
-            Image(this.icon()).width(this.spec().iconWidth).height(this.spec().iconHeight)
-              .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 })
-              .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
-                typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.spec().rotateIcon ? true : undefined);
-          }.width(this.spec().iconWidth).height(this.spec().iconHeight).flexShrink(0);
+            ReaderSymbolIcon({
+              symbol: this.icon(),
+              iconSize: this.spec().iconSize,
+              iconColor: readerAppColor('TOK_MUTED', this.scheme),
+              iconRotation: this.spec().rotateIcon ? this.chevronAngle : 0,
+            });
+          }.width(this.spec().iconSize).height(this.spec().iconSize).flexShrink(0)
+            .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
+              typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.spec().rotateIcon ? true : undefined);
         }
       }.width('100%').alignItems(VerticalAlign.Center)
         .accessibilityLevel('no-hide-descendants').hitTestBehavior(HitTestMode.None);
@@ -233,8 +234,14 @@ export struct ReaderChoiceRow {
       .attributeModifier(new ReaderChoiceLabelModifier(this.specId, this.selected))
       .fontColor(this.textColor()).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
     if (this.hasIcon()) {
-      Image(this.icon()).width(this.spec().iconWidth).height(this.spec().iconHeight)
-        .rotate({ angle: this.spec().rotateIcon ? this.chevronAngle : 0 })
+      Stack({ alignContent: Alignment.Center }) {
+        ReaderSymbolIcon({
+          symbol: this.icon(),
+          iconSize: this.spec().iconSize,
+          iconColor: readerAppColor('TOK_MUTED', this.scheme),
+          iconRotation: this.spec().rotateIcon ? this.chevronAngle : 0,
+        });
+      }.width(this.spec().iconSize).height(this.spec().iconSize)
         .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
           typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD && this.spec().rotateIcon ? true : undefined);
     }
@@ -260,7 +267,7 @@ export struct ReaderChoiceRow {
   private hasIcon(): boolean {
     return !this.hideIcon && (this.spec().showIcon === 'always' || (this.spec().showIcon === 'selected' && this.selected));
   }
-  private icon(): Resource { return $r(this.scheme === 'night' ? this.spec().iconNight : this.spec().iconDay); }
+  private icon(): Resource { return readerUiSymbol(this.spec().iconKind); }
   private accessibilityLabel(): string { return this.label; }
   private choose(): void { if (this.mounted && this.actionEnabled) this.onChoose(this.optionId || this.label); }
 }

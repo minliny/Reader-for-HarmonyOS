@@ -1,7 +1,8 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import type { ReaderFooterMode } from '../layout/ReaderPageChromeFrame';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedPanelMaterial, readerFrostedSheetBorder,
+import { ReaderBackgroundEffectModifier } from '../layout/ReaderPageNativeAttributes';
+import { readerFrostedBarMaterial, readerFrostedPanelMaterial, readerFrostedSheetBorder,
   readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from './ReaderSurfaceMaterial';
 
@@ -58,16 +59,14 @@ export struct ReaderBottomActionDock {
         right: this.paddingRight,
       })
       .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
-      .backgroundColor(this.mode === 'solid'
-        ? readerAppColor('TOK_SURFACE_SOLID', this.effectiveScheme())
-        : (this.usesMaterialBacking() && this.material().frosted
-          ? Color.Transparent
-          : readerAppColor('app.surface.dock', this.effectiveScheme())))
-      .backgroundEffect(this.usesMaterialBacking() && this.material().frosted
-        ? (this.mode === 'floatingActionBar'
-          ? readerFrostedPanelMaterial(this.effectiveScheme())
-          : readerFrostedBarMaterial(this.effectiveScheme()))
-        : undefined, READER_EFFECT_SYS_OPTIONS)
+      .attributeModifier(new ReaderBackgroundEffectModifier(
+        this.mode === 'solid' ? readerAppColor('TOK_SURFACE_SOLID', this.effectiveScheme()) :
+          this.usesMaterialBacking() && this.material().frosted ? Color.Transparent :
+            readerAppColor('app.surface.dock', this.effectiveScheme()),
+        this.usesMaterialBacking() && this.material().frosted
+          ? (this.mode === 'floatingActionBar' ? readerFrostedPanelMaterial(this.effectiveScheme()) :
+            readerFrostedBarMaterial(this.effectiveScheme()))
+          : undefined))
       .border(this.mode === 'solid'
         ? { width: { top: 1 }, color: readerAppColor('TOK_LINE', this.effectiveScheme()) }
         : (this.usesMaterialBacking() && this.material().frosted

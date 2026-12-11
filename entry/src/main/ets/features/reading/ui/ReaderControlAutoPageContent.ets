@@ -1,8 +1,10 @@
 import hilog from '@ohos.hilog';
 import type { ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
+import { ReaderSymbolStepButton } from '../../../ui/controls/ReaderSymbolStepButton';
 import { motionAnimateParam } from '../../../ui/foundation/MotionSpec';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { prepareReaderFontFamily } from '../../../ui/foundation/ReaderFonts';
 import {
   READER_FONT_INTER,
@@ -268,28 +270,22 @@ export struct ReaderControlAutoPageContent {
         .fontSize(13.5).lineHeight('18fp')
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
         .layoutWeight(1);
-      Button('−')
-        .width(36).height(36).padding(0).borderRadius(18)
-        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-        .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-        .enabled(this.timerReady(minutes, -1))
-        .opacity(this.timerReady(minutes, -1) ? 1 : 0.45)
-        .onClick((): void => this.editTimer(minutes, -1));
+      ReaderSymbolStepButton({
+        symbol: readerUiSymbol('minus'), scheme: this.appScheme,
+        accessibilityLabel: minutes ? '减少一分钟' : '减少一秒',
+        actionEnabled: this.timerReady(minutes, -1),
+        onAction: (): void => this.editTimer(minutes, -1),
+      });
       Text(String(this.timerValue(minutes)))
         .width(44).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
         .textAlign(TextAlign.Center)
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-      Button('+')
-        .width(36).height(36).padding(0).borderRadius(18)
-        .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-        .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-        .enabled(this.timerReady(minutes, 1))
-        .opacity(this.timerReady(minutes, 1) ? 1 : 0.45)
-        .onClick((): void => this.editTimer(minutes, 1));
+      ReaderSymbolStepButton({
+        symbol: readerUiSymbol('plus'), scheme: this.appScheme,
+        accessibilityLabel: minutes ? '增加一分钟' : '增加一秒',
+        actionEnabled: this.timerReady(minutes, 1),
+        onAction: (): void => this.editTimer(minutes, 1),
+      });
     }.width('100%').constraintSize({ minHeight: 44 });
   }
 
