@@ -188,16 +188,6 @@ export default class EntryAbility extends UIAbility {
     };
     this.themeReady = trace.measure('startup.theme', (): Promise<void> => ReaderThemeHost.install(owner,
       initialSystemScheme, syncColorMode))
-      .then((): void => {
-        if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
-        void new ReaderSettingsGateway(owner).load().catch((): void => {});
-        setTimeout((): void => {
-          if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
-          const snapshot = owner.getAppearanceStore().current();
-          if (snapshot.font === 'custom') return;
-          void prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot)).catch((): void => {});
-        }, 0);
-      })
       .catch((error: Error): void => {
         hilog.error(DOMAIN, 'Reader', 'Theme restoration failed: %{private}s', error.message);
       });
@@ -281,9 +271,13 @@ export default class EntryAbility extends UIAbility {
               .catch((error: Error): void => {
                 hilog.error(DOMAIN, 'Reader', 'Selected reading font preparation failed: %{private}s', error.message);
               });
-            await trace.measure('startup.reading-settings', async (): Promise<void> => {
+            // Reading settings are not first-frame data. Start the one load
+            // after recovery without holding windowStage.loadContent open.
+            void trace.measure('startup.reading-settings', async (): Promise<void> => {
               await new ReaderSettingsGateway(owner).loadAfterConfigurationRecovery(
                 (): boolean => this.runtimeOwner === owner);
+            }).catch((error: Error): void => {
+              hilog.warn(DOMAIN, 'Reader', 'Reading settings load deferred: %{private}s', error.message);
             });
           }
         }).catch((error: Error): void => {

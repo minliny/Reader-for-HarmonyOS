@@ -262,7 +262,7 @@ export class AppRouteJourneyBindings {
     this.libraryAcquisition = new ReaderLibraryAcquisitionBinding();
     this.librarySearch = new LibrarySearchPresentation(
       (): boolean => this.libraryAcquisition.currentOwner() !== undefined && this.searchAppForeground &&
-        (this.route === 'search' || this.navigationOwner.isSearchDetailJourney()),
+        this.route === 'search',
       (): boolean => this.libraryAcquisition.currentOwner() !== undefined && this.navigationOwner.isSearchDetailJourney(),
     );
     this.bookshelfHost = new BookshelfHost();
@@ -405,8 +405,8 @@ export class AppRouteJourneyBindings {
         this.detailMoreBack = handler;
       },
       registerTemporaryBackBridge: (scope: TemporaryBackScope, generation: number, owner: ReaderRuntimeOwner | undefined,
-        handler: (() => boolean) | undefined, identity: string): void =>
-        this.registerTemporaryBackBridge(scope, generation, owner, handler, identity),
+        handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean): void =>
+        this.registerTemporaryBackBridge(scope, generation, owner, handler, identity, blocksSettingsSwitch),
       traceStartupStage: (stage: string, status: string = 'event'): void => {
         ReaderStartupTrace.current()?.mark(stage, status);
       },

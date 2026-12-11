@@ -9,10 +9,11 @@ import { BundledSourceLedger } from './BundledBookSourceSupply';
 const LOG_DOMAIN = 0x5244;
 
 interface BundledBookSourceInstallerPorts {
-  readonly request: (method: string, params: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;
+  readonly request: (method: string, params: JsonObject, options?: BookRequestOptions,
+    priority?: 'foreground' | 'background') => Promise<ReaderCoreResultEvent>;
   readonly supportsCapability: (capability: string) => boolean;
   readonly ready: () => boolean;
-  readonly retired: () => boolean;
+  readonly onSourcesChanged: (reconciledSourceIds: string[]) => void;
 }
 
 export type BundledSourceInstallSummary = {
@@ -50,9 +51,11 @@ export class ReaderBundledBookSourceInstaller {
     return supplyBundledSources({
       digest: this.digest,
       read: (file: string): Promise<string> => this.host.readBundledRawFileText(file),
-      request: (params: JsonObject): Promise<ReaderCoreResultEvent> => this.ports.request('source.supply', params, { timeoutMs: 30000 }),
+      request: (params: JsonObject): Promise<ReaderCoreResultEvent> =>
+        this.ports.request('source.supply', params, { timeoutMs: 30000 }, 'background'),
       legacyIds: async (): Promise<string[]> => (await BundledSourceLedger.load(this.host.getContext())).persistedSourceIds(),
       current: (): boolean => this.ports.ready(),
+      onSourcesChanged: this.ports.onSourcesChanged,
       failure: (sourceId: string, error: Error): void => {
         hilog.error(LOG_DOMAIN, 'Reader', 'Incremental bundled source failed: %{private}s %{private}s', sourceId, errorMessageOf(error));
       },

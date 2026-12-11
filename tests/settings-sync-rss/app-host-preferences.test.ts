@@ -519,6 +519,48 @@ test('WebDavAutoBackupPreferences persists application-scoped reader_webdav_auto
   assert.equal(await readWebDavIncludeOriginals(appCtxNoDir), true);
 });
 
+test('manga admission shares the startup settings retry after a failed read and retires a replaced owner', async () => {
+  resetAllTestState();
+  const owner = { getUIAbilityContext: () => ({ filesDir: join(tmpdir(), 'reader-manga-startup-prefs') }) };
+  const currentOwner = ReaderRuntimeOwner as unknown as { currentOwner: unknown };
+  currentOwner.currentOwner = owner;
+  const readStarted = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<string>();
+  let reads = 0;
+  (globalThis as Record<string, unknown>)['__strictPrefsTest'] = {
+    storeOverride: () => ({ get: async () => {
+      reads += 1;
+      if (reads === 1) throw new Error('settings temporarily unavailable');
+      readStarted.resolve();
+      return release.promise;
+    } }),
+  };
+  const startup = new ReaderSettingsGateway(owner as never);
+  const reader = new ReaderSettingsGateway(owner as never);
+  const failedLoad = startup.loadAfterConfigurationRecovery(() => currentOwner.currentOwner === owner);
+  await assert.rejects(failedLoad, /settings temporarily unavailable/);
+  const load = startup.loadAfterConfigurationRecovery(() => currentOwner.currentOwner === owner);
+  assert.notEqual(load, failedLoad);
+  assert.equal(startup.loadAfterConfigurationRecovery(() => true), load);
+  let admitted = false;
+  const active = reader.waitForMangaSettings(() => true).then(ready => { admitted = ready; return ready; });
+  let replacementCurrent = true;
+  const superseded = reader.waitForMangaSettings(() => replacementCurrent);
+  await readStarted.promise;
+  assert.equal(admitted, false);
+  assert.equal(reader.current(), undefined);
+  replacementCurrent = false;
+  release.resolve(JSON.stringify({ ...createDefaultReaderSettingsSnapshot(), mangaDirection: 'horizontal' }));
+  assert.equal(await active, true);
+  assert.equal(await superseded, false);
+  assert.equal(reader.current()?.mangaDirection, 'horizontal');
+  assert.equal(startup.loadAfterConfigurationRecovery(() => true), load);
+  assert.equal(reads, 2);
+  assert.equal(barrierCalls(), 0);
+  currentOwner.currentOwner = undefined;
+  assert.equal(await reader.waitForMangaSettings(() => true), false);
+});
+
 test('ReaderSettingsGateway persists snapshot under reader_reading_settings_v1 and reconciles failed flushes via retryAccepted', async () => {
   resetAllTestState();
   const filesDir = join(tmpdir(), 'reader-settings-gw-prefs');

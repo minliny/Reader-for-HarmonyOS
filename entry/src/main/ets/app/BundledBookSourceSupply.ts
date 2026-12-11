@@ -99,7 +99,12 @@ export function canonicalRulePayloadJson(source: JsonObject): string {
  * ever seeded. Read-only for upgrades from pre-`source.supply.v1` releases.
  */
 export class BundledSourceLedger {
-  private constructor(private readonly entries: BundledSourceLedgerEntry[], private readonly persisted: boolean = false) {
+  private readonly entries: BundledSourceLedgerEntry[];
+  private readonly persisted: boolean;
+
+  private constructor(entries: BundledSourceLedgerEntry[], persisted: boolean = false) {
+    this.entries = entries;
+    this.persisted = persisted;
   }
 
   static async load(context: common.UIAbilityContext): Promise<BundledSourceLedger> {

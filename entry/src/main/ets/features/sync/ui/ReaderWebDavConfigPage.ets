@@ -20,9 +20,15 @@ export struct ReaderWebDavConfigPage {
   editingHost: ReaderEditingVisibility | undefined;
   onBack: () => void = (): void => {};
   onSaved: () => void = (): void => {};
+  onBusy: (busy: boolean) => void = (_busy: boolean): void => {};
   @State private busy: boolean = false;
   @State private paneOriginX: number = -1;
   @State private paneWidthVp: number = -1;
+
+  aboutToDisappear(): void {
+    this.busy = false;
+    this.onBusy(false);
+  }
 
   @Builder
   private header() {
@@ -36,7 +42,7 @@ export struct ReaderWebDavConfigPage {
   private content() {
     CategorySection({ title: '' }) {
       WebDavConfigurationForm({ formActive: this.current, editingHost: this.editingHost,
-        onBusy: (busy: boolean): void => { this.busy = busy; },
+        onBusy: (busy: boolean): void => { this.busy = busy; this.onBusy(busy); },
         onSaved: (): void => { if (this.current) this.onSaved(); } });
     }
   }
@@ -112,6 +118,7 @@ export struct WebDavConfigurationForm {
 
   private async load(revision: number): Promise<void> {
     this.loading = true;
+    this.onBusy(true);
     try {
       const config = await this.gateway.library.libraryBackupConfiguration();
       if (this.current(revision)) {
@@ -125,7 +132,10 @@ export struct WebDavConfigurationForm {
     } catch (_) {
       // Empty credentials remain editable when the configured values cannot be read.
     } finally {
-      if (this.current(revision)) this.loading = false;
+      if (this.current(revision)) {
+        this.loading = false;
+        this.onBusy(false);
+      }
     }
   }
 

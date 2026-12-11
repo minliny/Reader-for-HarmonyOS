@@ -29,6 +29,7 @@ export interface ReadingMutationEffects {
   readonly method: string;
   readonly params: JsonObject;
   readonly changesSources: boolean;
+  readonly changesSourceReceipts: boolean;
   readonly changesProjection: boolean;
   readonly changesAddedBook: boolean;
 }
@@ -70,9 +71,9 @@ export function classifyReadingMutationEffects(method: string, params: JsonObjec
   const resolved = readerRuleMutationEffects(method, params);
   const effectMethod = resolved.method;
   const effectParams = resolved.params;
+  const sourceSupplyReceipt = effectMethod === 'source.supply' &&
+    (effectParams['operation'] === 'apply' || effectParams['operation'] === 'withdraw');
   const changesSources =
-    (effectMethod === 'source.supply' &&
-      (effectParams['operation'] === 'apply' || effectParams['operation'] === 'withdraw')) ||
     effectMethod === 'source.import' ||
     effectMethod === 'source.update' ||
     effectMethod === 'source.delete' ||
@@ -85,8 +86,6 @@ export function classifyReadingMutationEffects(method: string, params: JsonObjec
     effectMethod === 'replace.persist' ||
     effectMethod === 'replace-rule.put' ||
     effectMethod === 'replace-rule.delete' ||
-    effectMethod === 'dict-rule.put' ||
-    effectMethod === 'dict-rule.delete' ||
     effectMethod === 'rule-bundle.import' ||
     effectMethod === 'cache.clear' ||
     (effectMethod === 'chapter.content' &&
@@ -99,11 +98,13 @@ export function classifyReadingMutationEffects(method: string, params: JsonObjec
     effectMethod === 'bookshelf.remove' ||
     effectMethod === 'bookshelf.removeBatch' ||
     (effectMethod.startsWith('source.switch.') && effectMethod !== 'source.switch.pending.list');
-  return { method: effectMethod, params: effectParams, changesSources, changesProjection, changesAddedBook };
+  return { method: effectMethod, params: effectParams, changesSources, changesSourceReceipts: sourceSupplyReceipt,
+    changesProjection, changesAddedBook };
 }
 
 export function affectsSnapshot(method: string, params: JsonObject): boolean {
-  if (classifyReadingMutationEffects(method, params).changesAddedBook) return true;
+  const effects = classifyReadingMutationEffects(method, params);
+  if (effects.changesAddedBook || effects.changesSourceReceipts) return true;
   return method === 'reading.progress.update' || method.startsWith('import.') ||
     method === 'local_book.import' || method === 'local_book.reimport' || method === 'local_book.remove' ||
     method === 'local_book.delete' || method === 'bookshelf.add';
@@ -173,6 +174,9 @@ export function mutationScopes(method: string, params: JsonObject): PreparationM
   if (method === 'reading.progress.update' || method === 'bookshelf.add' || method === 'bookshelf.remove' ||
     method === 'chapter.content') {
     return [bookScope(params)];
+  }
+  if (method.startsWith('import.') || method === 'local_book.import' || method === 'local_book.reimport') {
+    return [bookScope({ sourceId: 'local', bookId: params['bookId'] })];
   }
   if (method.startsWith('local_book.')) return [bookScope({ sourceId: 'local', bookId: params['bookId'] })];
   // Rule edits can change their former scope, imports can replace several

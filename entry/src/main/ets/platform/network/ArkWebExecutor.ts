@@ -1,6 +1,6 @@
 import { NetworkEnvironmentError, prepareNetworkTarget, type NetworkTarget } from './NetworkRoutePolicy';
 import { httpUrlHostname, isPrivateNetworkTarget, redactedHttpUrl } from './HttpTransportPolicy';
-import { arkWebEvaluationReady, arkWebUrlDisposition, ArkWebJobQueue, ArkWebProxyAdmission, type ArkWebProxyAttempt } from './ArkWebAdmission';
+import { arkWebEvaluationReady, arkWebMatchesLoadedHtml, arkWebUrlDisposition, ArkWebJobQueue, ArkWebProxyAdmission, type ArkWebProxyAttempt } from './ArkWebAdmission';
 import systemDateTime from '@ohos.systemDateTime';
 import webview from '@ohos.web.webview';
 import { WebNetErrorList } from '@ohos.web.netErrorList';
@@ -281,34 +281,33 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean, method?: string): boolean {
     if (!this.isSurfaceCurrent(surface)) return true;
     const job = this.active;
+    const disposition = arkWebUrlDisposition(value, job?.pinnedHost, mainFrame, job?.loadStarted !== true);
     const host = httpUrlHostname(value);
-    if (host === undefined || isPrivateNetworkTarget(host) ||
+    if (host === undefined) return disposition !== 'allow' &&
+      !(mainFrame && job !== undefined && this.matchesHostInlineLoad(job, value));
+    if (isPrivateNetworkTarget(host) ||
       host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
     if (job?.interactive === true) {
       if (job.pinnedHosts.has(host)) {
         if (mainFrame) job.observedHosts.add(host);
         return false;
       }
-      if (mainFrame) {
-        const normalizedMethod = method?.trim().toUpperCase();
-        if (normalizedMethod !== undefined && normalizedMethod.length > 0 &&
-          normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
-          // Form POST/PUT/DELETE submissions cannot be replayed via loadUrl(GET).
-          job.observedHosts.add(host);
-          return false;
-        }
+      if (mainFrame && method?.trim().toUpperCase() === 'GET') {
         void this.admitInteractiveRedirect(job, surface, value);
-        return true;
       }
-      return job.subresourceUrls !== undefined;
+      return true;
     }
-    const disposition = arkWebUrlDisposition(value, this.active?.pinnedHost, mainFrame);
     if (disposition === 'denyPage' && this.active !== undefined) {
       this.active.networkDenied = true;
       this.rejectResourceCapture(this.active, this.hostFailure('NETWORK_POLICY_DENIED', '书源网页请求了不允许的网络地址', false, { phase: 'resource' }));
       try { surface.controller.stop(); } catch (_) { /* Controller may already be detached during deny cleanup. */ }
     }
     return disposition !== 'allow';
+  }
+
+  private matchesHostInlineLoad(job: ArkWebJob, url: string): boolean {
+    return job.loadStarted === true && job.document.kind === 'html' && job.document.baseUrl === undefined &&
+      job.document.body !== undefined && job.finalUrl === undefined && arkWebMatchesLoadedHtml(url, job.document.body);
   }
 
   private async admitInteractiveRedirect(job: ArkWebJob, surface: ArkWebSurface, targetUrl: string): Promise<void> {
@@ -592,13 +591,16 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     }
     const job = this.active;
     this.emitDiagnostic('pageEnd', job, url);
-    if (job === undefined || job.cancelled) {
+    if (job === undefined || job.cancelled || !job.loadStarted) {
       return false;
     }
     if (url.trim().length === 0 || url === 'about:blank') {
       return false;
     }
-    if (job.interactive) this.observeInteractiveHost(job, url);
+    const host = httpUrlHostname(url);
+    if (host === undefined ? !this.matchesHostInlineLoad(job, url) :
+      job.interactive ? !job.pinnedHosts.has(host) : host !== job.pinnedHost) return false;
+    this.observeInteractiveHost(job, url);
     // ArkWeb can end an interrupted load after Stop. Wait for a new load
     // before accepting page-end readiness for the interrupted URL.
     if (job.interactiveStoppedUrl === url && job.interactiveLoadingUrl !== url) return false;
@@ -1158,7 +1160,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
   private observeInteractiveHost(job: ArkWebJob, value: string): void {
     if (job.interactive !== true) return;
     const host = httpUrlHostname(value);
-    if (host !== undefined && !isPrivateNetworkTarget(host)) job.observedHosts.add(host);
+    if (host !== undefined && job.pinnedHosts.has(host)) job.observedHosts.add(host);
   }
 
   private normalizeCookieHost(value: string): string | undefined {

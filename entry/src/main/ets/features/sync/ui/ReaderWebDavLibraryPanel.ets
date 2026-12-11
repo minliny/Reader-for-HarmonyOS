@@ -49,7 +49,8 @@ export struct ReaderWebDavLibraryPanel {
   @Prop externalBusy: boolean = false;
   editingHost: ReaderEditingVisibility | undefined;
   isInputAllowed: () => boolean = (): boolean => false;
-  onBusyChange: (busy: boolean) => void = (_busy: boolean): void => {};
+  onBusyChange: (busy: boolean, requestPending: boolean) => void = (_busy: boolean, _requestPending: boolean): void => {};
+  onBackConsumer?: (handler: (() => boolean) | undefined) => void;
   onOpenConfig: (() => void) | undefined;
   onConfigurationChanged: () => void = (): void => {};
   onRestoreStateChanged: () => void = (): void => {};
@@ -58,7 +59,7 @@ export struct ReaderWebDavLibraryPanel {
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private config: SyncLibraryBackupConfiguration | undefined = undefined;
   @State private archives: SyncLibraryArchiveRow[] = [];
-  @State private loading: boolean = true;
+  @State @Watch('reportBusy') private loading: boolean = false;
   @State private readOnly: boolean = false;
   @State private deletionUnavailable: boolean = false;
   @State private stagingPending: boolean = false;
@@ -70,15 +71,25 @@ export struct ReaderWebDavLibraryPanel {
   @State private previewTime: string = '';
   private mounted: boolean = false;
   private confirmation: boolean = false;
+  private formBusy: boolean = false;
   private reportedBusy: boolean = false;
+  private reportedRequestPending: boolean = false;
   private opening: number = 0;
   private readonly gateway: SyncGateway = new SyncGateway();
   private readonly recovery: LocalRecoveryClient = new LocalRecoveryClient();
   private readonly alert: ReaderNativeAlertOwner = new ReaderNativeAlertOwner();
   private readonly feedback: ReaderTransientFeedback = new ReaderTransientFeedback();
 
-  aboutToAppear(): void { this.mounted = true; this.refresh(); }
-  aboutToDisappear(): void { this.mounted = false; this.retire(); }
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.onBackConsumer?.((): boolean => this.consumeBack());
+    this.refresh();
+  }
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.onBackConsumer?.(undefined);
+    this.retire();
+  }
 
   private refresh(): void {
     if (!this.mounted) return;
@@ -91,6 +102,8 @@ export struct ReaderWebDavLibraryPanel {
     this.alert.retire();
     this.feedback.reset();
     this.confirmation = false;
+    this.loading = false;
+    this.formBusy = false;
     this.sheetVisible = false;
     this.editing = false;
     this.action = undefined;
@@ -104,12 +117,15 @@ export struct ReaderWebDavLibraryPanel {
   }
 
   private reportBusy(): void {
-    const busy = this.mounted && (this.confirmation || this.sheetVisible || this.editing ||
-      this.action !== undefined || this.preview !== undefined);
-    if (busy === this.reportedBusy) return;
+    const requestPending = this.mounted && this.requestInFlight();
+    const busy = this.mounted && (requestPending || this.confirmation || this.sheetVisible || this.editing || this.preview !== undefined);
+    if (busy === this.reportedBusy && requestPending === this.reportedRequestPending) return;
     this.reportedBusy = busy;
-    this.onBusyChange(busy);
+    this.reportedRequestPending = requestPending;
+    this.onBusyChange(busy, requestPending);
   }
+
+  private requestInFlight(): boolean { return this.loading || this.formBusy || this.action !== undefined; }
 
   private current(opening: number): boolean { return this.mounted && this.opening === opening; }
   private admitted(opening: number): boolean { return this.current(opening) && !this.externalBusy && this.isInputAllowed(); }
@@ -274,9 +290,22 @@ export struct ReaderWebDavLibraryPanel {
   }
 
   private cancelPreview(): void {
-    if (!this.canAct()) return;
     this.gateway.library.cancelLibraryPreview(this.recovery);
     this.preview = undefined;
+  }
+
+  private consumeBack(): boolean {
+    if (!this.mounted) return false;
+    if (this.requestInFlight()) return true;
+    if (this.confirmation) {
+      this.alert.retire();
+      this.confirmation = false;
+      this.reportBusy();
+    } else if (this.sheetVisible) this.sheetVisible = false;
+    else if (this.editing) this.refresh();
+    else if (this.preview !== undefined) this.cancelPreview();
+    else return false;
+    return true;
   }
 
   private confirm(action: 'apply' | 'remove', row?: SyncLibraryArchiveRow): void {
@@ -407,6 +436,7 @@ export struct ReaderWebDavLibraryPanel {
         title: this.loading ? '正在读取…' : '正在处理 WebDAV 操作…' });
     } else if (this.editing) {
       WebDavConfigurationForm({ inline: true, formActive: this.admitted(this.opening), editingHost: this.editingHost,
+        onBusy: (busy: boolean): void => { this.formBusy = busy; this.reportBusy(); },
         onCancel: (): void => this.refresh(), onSaved: (): void => this.saved() });
     } else if (this.config === undefined) {
       ReaderPageState({ variant: 'inline', padded: true, title: 'WebDAV 配置暂时无法读取', actionLabel: '重试',
@@ -430,7 +460,7 @@ export struct ReaderWebDavLibraryPanel {
         secondaryText: `包含原书 ${this.preview.included ?? 0} 本，缺少原书 ${this.preview.missing ?? 0} 本` });
       Row({ space: TOK_SPACE_SM }) {
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', layout: 'equal',
-          onAction: (): void => this.cancelPreview() });
+          onAction: (): void => { if (this.canAct()) this.cancelPreview(); } });
         ReaderButton({ scheme: this.scheme, variant: 'primary', label: '恢复…', layout: 'equal',
           onAction: (): void => this.confirm('apply') });
       }.width('100%').padding(TOK_SPACE_SM);

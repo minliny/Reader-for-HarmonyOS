@@ -16,6 +16,7 @@ export type SupplyResources = {
   request: (params: JsonObject) => Promise<ReaderCoreResultEvent>;
   legacyIds: () => Promise<string[]>;
   current: () => boolean;
+  onSourcesChanged: (reconciledSourceIds: string[]) => void;
   failure?: (sourceId: string, error: Error) => void;
 };
 
@@ -63,45 +64,69 @@ export async function supplyBundledSources(resources: SupplyResources): Promise<
     digest: `${supplyDigest}:predecessor-history` }));
   const legacy = new Set<string>(await resources.legacyIds());
   const expected: JsonObject[] = [];
-  for (const item of index.items) {
-    if (!resources.current()) { summary.interrupted = true; return summary; }
-    const receipt = receipts.get(item.sourceId);
-    if (receipt === undefined && predecessor.get(item.sourceId)?.itemDigest === 'withdrawn') {
-      summary.processed += 1;
-      continue;
-    }
-    expected.push({ sourceId: item.sourceId, itemDigest: item.itemDigest });
-    if (receipt?.itemDigest === item.itemDigest && !receipt.dirty) { summary.processed += 1; continue; }
-    try {
-      const document = await resources.read(item.file);
+  const uncertain = new Map<string, string>();
+  const supplyItem = async (sourceId: string, itemDigest: string, params: JsonObject): Promise<void> => {
+    uncertain.set(sourceId, itemDigest);
+    const result = await resources.request({ ...params, bundleId, sourceId });
+    uncertain.delete(sourceId);
+    if (result.data['accepted'] !== true) throw new Error('Core rejected bundled source operation');
+    if (result.data['changed'] === true) summary.installedOrUpgraded += 1;
+  };
+  try {
+    for (const item of index.items) {
       if (!resources.current()) { summary.interrupted = true; return summary; }
-      const result = await resources.request({ operation: 'apply', bundleId, sourceId: item.sourceId,
-        itemDigest: item.itemDigest, document, legacyManaged: legacy.has(item.sourceId) || predecessor.has(item.sourceId) });
-      if (result.data['accepted'] !== true) throw new Error('Core rejected bundled source');
-      if (result.data['changed'] === true) summary.installedOrUpgraded += 1;
-    } catch (error) { summary.failed += 1; resources.failure?.(item.sourceId, error as Error); }
-    summary.processed += 1;
-    // Each item has its own durable boundary; yield before the next resource.
-    await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 0); });
-  }
-  // The current curated collection owns only its own receipts. Legacy IDs
-  // still protect previously deleted entries during apply, and do not grant
-  // this collection ownership of items from the larger historical bundle.
-  for (const [sourceId, receipt] of receipts) {
-    if (seen.has(sourceId)) continue;
+      const receipt = receipts.get(item.sourceId);
+      if (receipt === undefined && predecessor.get(item.sourceId)?.itemDigest === 'withdrawn') {
+        summary.processed += 1;
+        continue;
+      }
+      expected.push({ sourceId: item.sourceId, itemDigest: item.itemDigest });
+      if (receipt?.itemDigest === item.itemDigest && !receipt.dirty) { summary.processed += 1; continue; }
+      try {
+        const document = await resources.read(item.file);
+        if (!resources.current()) { summary.interrupted = true; return summary; }
+        await supplyItem(item.sourceId, item.itemDigest, { operation: 'apply',
+          itemDigest: item.itemDigest, document, legacyManaged: legacy.has(item.sourceId) || predecessor.has(item.sourceId) });
+      } catch (error) { summary.failed += 1; resources.failure?.(item.sourceId, error as Error); }
+      summary.processed += 1;
+      // Each item has its own durable boundary; yield before the next resource.
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 0); });
+    }
+    // The current curated collection owns only its own receipts. Legacy IDs
+    // still protect previously deleted entries during apply, and do not grant
+    // this collection ownership of items from the larger historical bundle.
+    for (const [sourceId, receipt] of receipts) {
+      if (seen.has(sourceId)) continue;
+      if (!resources.current()) { summary.interrupted = true; return summary; }
+      expected.push({ sourceId, itemDigest: 'withdrawn' });
+      if (receipt.itemDigest === 'withdrawn' && !receipt.dirty) continue;
+      try {
+        await supplyItem(sourceId, 'withdrawn', { operation: 'withdraw', legacyManaged: legacy.has(sourceId) });
+      } catch (error) { summary.failed += 1; resources.failure?.(sourceId, error as Error); }
+    }
     if (!resources.current()) { summary.interrupted = true; return summary; }
-    expected.push({ sourceId, itemDigest: 'withdrawn' });
-    if (receipt.itemDigest === 'withdrawn' && !receipt.dirty) continue;
-    try {
-      const result = await resources.request({ operation: 'withdraw', bundleId, sourceId, legacyManaged: legacy.has(sourceId) });
-      if (result.data['accepted'] !== true) throw new Error('Core rejected withdrawal');
-      if (result.data['changed'] === true) summary.installedOrUpgraded += 1;
-    } catch (error) { summary.failed += 1; resources.failure?.(sourceId, error as Error); }
+    if (summary.failed === 0 && expected.length > 0) {
+      const finished = await resources.request({ operation: 'finish', bundleId, digest: supplyDigest, expected });
+      if (finished.data['complete'] !== true) summary.failed += 1;
+    }
+    return summary;
+  } finally {
+    const reconciledSourceIds: string[] = [];
+    if (uncertain.size > 0) {
+      try {
+        // Read item receipts even if the collection has since been sealed.
+        const readback = sourceReceipts(await resources.request({ operation: 'status', bundleId, digest: `${supplyDigest}:readback` }));
+        for (const [sourceId, itemDigest] of uncertain) {
+          const after = readback.get(sourceId);
+          const before = receipts.get(sourceId);
+          if (after?.itemDigest === itemDigest && (before?.itemDigest !== itemDigest || (before.dirty && !after.dirty))) {
+            reconciledSourceIds.push(sourceId);
+          }
+        }
+      } catch (error) { resources.failure?.(bundleId, error as Error); }
+    }
+    // Core commits the source and receipt together. The receipt confirms the
+    // publication decision, while only the write response proves replacement.
+    if (reconciledSourceIds.length > 0 || summary.installedOrUpgraded > 0) resources.onSourcesChanged(reconciledSourceIds);
   }
-  if (!resources.current()) { summary.interrupted = true; return summary; }
-  if (summary.failed === 0 && expected.length > 0) {
-    const finished = await resources.request({ operation: 'finish', bundleId, digest: supplyDigest, expected });
-    if (finished.data['complete'] !== true) summary.failed += 1;
-  }
-  return summary;
 }

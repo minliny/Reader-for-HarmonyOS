@@ -1,13 +1,13 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { isReaderCoreTransactionPendingError, ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent, type ReaderCoreRuntime } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
-import { coreAdmissionFailureSummary, httpResponseFailureSummary } from '../common/ErrorMessage';
+import { coreAdmissionFailureSummary, errorMessageOf, httpResponseFailureSummary } from '../common/ErrorMessage';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { readerRuleMutationEffects } from './ReaderRuleMutationEffects';
 import type { ReaderRuntimeImageResources } from './ReaderRuntimeImageResources';
 import type { ReadingEntryPreparation } from '../features/reading/application/ReadingEntryPreparation';
-import { isSourceManagementMutation } from '../features/source/application/SourceReadPolicy';
+import { refreshesSourceManagementAfterRequest } from '../features/source/application/SourceReadPolicy';
 
 const LOG_DOMAIN = 0x5244;
 
@@ -59,7 +59,7 @@ export class ReaderRuntimeDirectExecutor {
         await this.ports.waitForDownloadStorageIdle();
       }
       const canDispatch = (): boolean => this.ports.isReady() &&
-        options.canContinue?.() !== false && options.canDispatch?.() !== false;
+        options.shouldCancel?.() !== true && options.canContinue?.() !== false && options.canDispatch?.() !== false;
       if (!canDispatch()) throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
       if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||
         preparationEffect === 'source.delete' || preparationEffect === 'manga.sourceSwitch.commit' ||
@@ -119,6 +119,9 @@ export class ReaderRuntimeDirectExecutor {
       return result;
     } catch (error) {
       this.logRequestFailure(error, method);
+      if (!dispatched && options.onCoreAccepted !== undefined && !(error instanceof BookRequestNotDispatchedError)) {
+        throw new BookRequestNotDispatchedError(errorMessageOf(error));
+      }
       throw error;
     } finally {
       if (invalidatesPreparation) preparations.finishRequest(method, params);
@@ -127,7 +130,7 @@ export class ReaderRuntimeDirectExecutor {
         preparationEffect === 'replace.undo' || preparationEffect === 'reader.chinese-conversion.put')) {
         this.ports.wakeReadingPreparations();
       }
-      if (dispatched && isSourceManagementMutation(effect.method, effect.params)) {
+      if (dispatched && refreshesSourceManagementAfterRequest(effect.method)) {
         this.ports.notifySourceManagementChanged();
       }
     }
@@ -158,11 +161,26 @@ export class ReaderRuntimeDirectExecutor {
       this.ports.defaultTimeoutMs,
     );
     if (probe !== undefined) {
+      options.onCoreAccepted?.(probe.requestId);
       try {
         return await runtime.waitForResult(probe.requestId, probe.waitOptions());
       } finally {
         probe.settle();
       }
+    }
+    if (options.onCoreAccepted !== undefined) {
+      let requestId: number;
+      try { requestId = runtime.send(method, params); }
+      catch (error) {
+        const failure = error as Error & { code?: string };
+        if ((failure.code === 'BUSY' || failure.code === 'RESOURCE_EXHAUSTED') &&
+          failure.message.startsWith('Reader-Core command was not admitted')) {
+          throw new BookRequestNotDispatchedError(failure.message);
+        }
+        throw failure;
+      }
+      options.onCoreAccepted(requestId);
+      return runtime.waitForResult(requestId, { ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs });
     }
     return await runtime.request(method, params, options.timeoutMs !== undefined ? options : {
       timeoutMs: this.ports.defaultTimeoutMs,
