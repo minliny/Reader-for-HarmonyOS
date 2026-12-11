@@ -88,7 +88,7 @@ import type {
 import { readingSessionProgressOwner, ReadingSessionProgressOwner, type ReadingSessionProgressAccess, type ReadingSessionProgressReceipt } from './ReadingSessionProgressOwner';
 import { prepareReadingChapterLayoutMap } from './ReadingSurfaceLayoutMap';
 import { classifyChapterBody, RemoteReadingSourceError } from '../../../common/reading/RemoteContentAdmission';
-import { canAppendRemoteReadingCatalog, preparedRemoteChapterMatches, preparedRemoteChapterPositionMatches, remoteReadingDirectoryRow, sameRemoteSessionEvidence } from './RemoteReadingEvidence';
+import { preparedRemoteChapterMatches, preparedRemoteChapterPositionMatches, remoteReadingDirectoryRow, sameRemoteSessionEvidence } from './RemoteReadingEvidence';
 
 export type {
   ReadingContentSearchCacheScope,
@@ -1109,7 +1109,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     const coordinator = runtime.bookAcquisitions?.();
     const projection: ReadingGatewayRuntime = {
       supportsCoreCapability: (capability: string): boolean => runtime.supportsCoreCapability?.(capability) === true,
-      readingEntryPreparations: runtime.readingEntryPreparations,
+      readingEntryPreparations: () => runtime.readingEntryPreparations?.(),
       request: (method: string, params: JsonObject = {}, options: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
         coordinator === undefined ? runtime.request(method, params, options) :
           coordinator.request(method, params, { ...options, canContinue: current }, priority),
@@ -1143,26 +1143,6 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     const source = this.source;
     source.onSessionReady = observer;
     return (): void => { if (source.onSessionReady === observer) source.onSessionReady = undefined; };
-  }
-
-  admitRemoteCatalog(session: RemoteReadingSession): boolean {
-    if (this.source.kind !== 'remote' || this.hasPendingSourceSwitch() ||
-      session.identity.sourceId !== this.sourceId || session.identity.bookId !== this.bookId) return false;
-    const previous = this.source.session;
-    if (previous === undefined) return false;
-    if (sameRemoteSessionEvidence(previous, session)) {
-      const valid = this.runtimeOwner.readingEntryPreparations?.().captureContentValidity(this.sourceId, this.bookId);
-      if (valid !== undefined) {
-        readingSessionDocuments(this.runtimeOwner).configureOwnedCatalogWithoutBodies(
-          this.sourceId, this.bookId, session.entries.filter((entry): boolean => entry.url.trim().length > 0)
-            .map((entry): number => entry.index), valid);
-      }
-      return true;
-    }
-    if (!canAppendRemoteReadingCatalog(previous, session)) return false;
-    this.source.session = session;
-    this.configureDocumentIndexes(session.entries.filter(entry => entry.url.trim().length > 0).map(entry => entry.index));
-    return true;
   }
 
   async ensureRemoteSession(isCurrent?: () => boolean,

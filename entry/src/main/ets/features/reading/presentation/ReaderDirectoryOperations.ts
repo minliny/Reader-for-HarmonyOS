@@ -221,10 +221,6 @@ export class ReaderDirectoryOperations {
     };
   }
 
-  private acceptsPresentation(scene: ReaderDirectoryScene, identity: string, owner: ReadingGatewayRuntime): boolean {
-    return scene.directoryVisible && identity === this.presentationId(scene) && this.acceptsBinding(scene, this.bindingId(scene), owner);
-  }
-
   private acceptsRecoveryPresentation(scene: ReaderDirectoryScene, identity: string, owner: ReadingGatewayRuntime): boolean {
     return scene.foreground && (scene.directoryVisible || scene.reading) && identity === this.presentationId(scene) &&
       this.acceptsBinding(scene, this.bindingId(scene), owner);

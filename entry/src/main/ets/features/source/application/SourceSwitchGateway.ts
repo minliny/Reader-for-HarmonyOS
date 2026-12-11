@@ -675,7 +675,6 @@ export async function discoverFromSource(
   for (const candidate of candidates) {
     await persistSearchTiming(runtimeOwner, candidate, candidate.sourceVersion, latencyMs, measuredAt, isCurrent);
   }
-  if (isCurrent?.() !== false) runtimeOwner.observeSourceSearchPage?.('switch', params['page'] as number, decoded.length, candidates.length);
   return candidates;
 }
 

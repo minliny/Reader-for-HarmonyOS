@@ -7,10 +7,8 @@ import type { TestContext } from 'node:test';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
 import type { LocalReadingAnchor, LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
-import type {
-  ReadingEntryPreparationsPort,
-  ReadingGatewayRuntime,
-} from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
+import type { ReadingEntryPreparationsPort } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
+import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
 import type { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {

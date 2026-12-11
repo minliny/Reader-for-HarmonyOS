@@ -107,13 +107,12 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private entryPreparations: ReadingEntryPreparation | undefined = undefined;
   private readonly mangaNeighborMemory: MangaNeighborMemoryAdmission = new MangaNeighborMemoryAdmission();
   private runtime: ReaderCoreRuntime | undefined = undefined;
-  private searchPageEvidenceCount: number = 0;
-  private switchPageEvidenceCount: number = 0;
   private appearanceStore: ReaderAppearanceStore | undefined = undefined;
   private startup: Promise<void> | undefined = undefined;
   /** Serializes background storage flushes with teardown. */
   private flushTail: Promise<void> = Promise.resolve();
   private closeTask: Promise<void> | undefined = undefined;
+  private postRecoveryBackgroundTasksStarted: boolean = false;
   private readonly activationScope: ReaderLibraryActivationScope = new ReaderLibraryActivationScope();
   private libraryOperations?: Promise<void>;
   private finishPendingShelfRemoval?: () => Promise<void>;
@@ -217,9 +216,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       requestTimeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
       fetchImageBytes: (request: JsonObject, current: () => boolean): Promise<Uint8Array> =>
         this.hostRegistry.fetchReadingImageBytes(request, current),
-      captureMangaContentValidity: (sourceId: string, bookId: string): (() => boolean) =>
-        (): boolean => this.acceptsNewWork() &&
-          this.readingEntryPreparations().captureMangaImageContentValidity(sourceId, bookId)(),
+      captureMangaContentValidity: (sourceId: string, bookId: string): (() => boolean) => {
+        const contentCurrent = this.readingEntryPreparations().captureMangaImageContentValidity(sourceId, bookId);
+        return (): boolean => this.acceptsNewWork() && contentCurrent();
+      },
       downloadStorage: (): SharedDownloadStorageGateway | undefined => this.downloads.currentStorageGateway(),
       retired: (): boolean => !this.acceptsNewWork(),
     }, this.mangaProbes);
@@ -361,28 +361,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.bookCoordinator;
   }
 
-  /** Bounded operational facts only. Never accepts source/query/body values
-   * or owns pagination; consumers publish after their normal receipt checks. */
-  observeSourceSearchPage(route: 'search' | 'switch', requestedPage: number,
-    decodedCount: number, matchedCount: number): void {
-    if (!this.acceptsReadyWork() || (route !== 'search' && route !== 'switch') ||
-      !Number.isSafeInteger(requestedPage) || requestedPage < 2 || requestedPage > 0xffffffff ||
-      !Number.isSafeInteger(decodedCount) || decodedCount < 1 || decodedCount > 65536 ||
-      !Number.isSafeInteger(matchedCount) || matchedCount < 1 || matchedCount > decodedCount) return;
-    if (route === 'search') {
-      if (this.searchPageEvidenceCount >= 8) return;
-      this.searchPageEvidenceCount += 1;
-    } else {
-      if (this.switchPageEvidenceCount >= 8) return;
-      this.switchPageEvidenceCount += 1;
-    }
-    try {
-      hilog.info(LOG_DOMAIN, 'ReaderSourcePageEvidence',
-        'route=%{public}s requestedPage=%{public}d decoded=%{public}d matched=%{public}d',
-        route, requestedPage, decodedCount, matchedCount);
-    } catch (_) { /* A diagnostic failure cannot change a business receipt. */ }
-  }
-
   async request(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
     if (this.state === 'closing' && this.runtime !== undefined &&
       (method === 'manga.cache.materialization.abort' || method === 'manga.session.release')) return this.runtime.request(method, params, options);
@@ -429,6 +407,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         retired: (): boolean => !this.acceptsNewWork(),
         foregroundEntered: (): void => this.background.foregroundEntered(),
         maintainMangaExpiry: (): void => {
+          if (!this.postRecoveryBackgroundTasksStarted) return;
           this.backgroundScheduler.runSingleFlight('mangaExpiry',
             (): Promise<void> => this.imageResources.storage.maintainMangaStorage('expiry'),
             (error: Error): void => hilog.warn(LOG_DOMAIN, 'Reader', 'Manga cache maintenance: %{private}s', error.message));
@@ -783,7 +762,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   /** Deferred DB writers and background reconcilers must only start after systemMigrationReady completes. */
   startPostRecoveryBackgroundTasks(): void {
     const runtime = this.runtime;
-    if (runtime === undefined || !this.acceptsReadyWork() || !ReaderRuntimeOwner.isCurrent(this)) return;
+    if (runtime === undefined || !this.acceptsReadyWork() || !ReaderRuntimeOwner.isCurrent(this) ||
+      this.postRecoveryBackgroundTasksStarted) return;
+    this.postRecoveryBackgroundTasksStarted = true;
     this.background.start(runtime);
     if (this.entryPreparations?.isMangaPreparationForeground() === true) this.entryPreparations.maintainMangaExpiry();
   }

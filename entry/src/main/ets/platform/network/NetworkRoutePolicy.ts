@@ -26,6 +26,7 @@ const cachedConnectionPropertiesByNetId = new Map<number, CachedMetadataEntry<co
 let retainedNetConnection: connection.NetConnection | undefined;
 let netMetadataObserverReady: Promise<boolean> | undefined;
 let netMetadataObserverRegistered = false;
+let networkMetadataGeneration = 0;
 const networkMetadataInvalidatedListeners = new Set<() => void>();
 
 export function registerNetworkMetadataInvalidatedListener(listener: () => void): () => void {
@@ -36,6 +37,7 @@ export function registerNetworkMetadataInvalidatedListener(listener: () => void)
 }
 
 function invalidateNetworkMetadataCache(): void {
+  networkMetadataGeneration += 1;
   cachedSelectedNetworkEntry = undefined;
   cachedDefaultHttpProxyEntry = undefined;
   lastObservedPacFileUrl = undefined;
@@ -91,8 +93,19 @@ function ensureNetConnectionObserver(): Promise<boolean> {
  * simultaneous cellular bearer. */
 export async function readPreparationNetworkAdmission(): Promise<{ allowed: boolean; deep: boolean }> {
   if (!await ensureNetConnectionObserver()) return { allowed: false, deep: false };
-  const selected = await selectedNetwork();
+  const generation = networkMetadataGeneration;
+  let selected: SelectedNetwork;
+  try {
+    selected = await selectedNetwork();
+  } catch (error) {
+    if (error instanceof NetworkEnvironmentError && error.details.operation === 'networkSwitch') {
+      return { allowed: false, deep: false };
+    }
+    throw error;
+  }
+  if (generation !== networkMetadataGeneration) return { allowed: false, deep: false };
   const capabilities = await connection.getNetCapabilities(selected.handle);
+  if (generation !== networkMetadataGeneration) return { allowed: false, deep: false };
   const allowed = capabilities.networkCap?.includes(connection.NetCap.NET_CAPABILITY_NOT_METERED) === true;
   const bearers = capabilities.bearerTypes;
   return {
@@ -217,6 +230,7 @@ async function selectedNetwork(bypassCache: boolean = false): Promise<SelectedNe
   if (!bypassCache && cachedSelectedNetworkEntry !== undefined && cachedSelectedNetworkEntry.expiresAt > now) {
     return cachedSelectedNetworkEntry.value;
   }
+  const generation = networkMetadataGeneration;
   // Never bind the process to a different network or replace the user's DNS.
   const bound = await connection.getAppNet();
   let selected: SelectedNetwork;
@@ -228,6 +242,9 @@ async function selectedNetwork(bypassCache: boolean = false): Promise<SelectedNe
       throw new NetworkEnvironmentError('route', '当前没有可用的系统网络，请检查代理或网络连接后重试');
     }
     selected = { handle: network, appBound: false };
+  }
+  if (generation !== networkMetadataGeneration) {
+    throw new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试', 'networkSwitch');
   }
   cachedSelectedNetworkEntry = { value: selected, expiresAt: Date.now() + NETWORK_METADATA_CACHE_TTL_MS };
   return selected;

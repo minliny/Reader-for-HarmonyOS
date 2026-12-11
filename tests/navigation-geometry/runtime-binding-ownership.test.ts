@@ -32,6 +32,9 @@ interface RuntimeOwnershipSpy {
   startBundledSources?: () => Promise<void>;
   ownershipEvents?: string[];
   entryPrepForegroundes: number;
+  mangaExpiryStarts: number;
+  mangaContentCurrent: boolean;
+  mangaCaptureCalls: number;
 }
 
 const spy: RuntimeOwnershipSpy = {
@@ -41,6 +44,9 @@ const spy: RuntimeOwnershipSpy = {
   releasedUnusedCount: 0,
   committedInputs: [],
   entryPrepForegroundes: 0,
+  mangaExpiryStarts: 0,
+  mangaContentCurrent: true,
+  mangaCaptureCalls: 0,
   prepareSystemLocalBookInput: async (uri: string) => ({ state: 'ready', input: { bookId: uri } }),
   loadShelfBook: async (sourceId: string, bookId: string) => ({
     sourceId,
@@ -94,19 +100,29 @@ const hooks = registerStrictHarmonyHooks({
         constructor(_runtime, _memory, lifecycle) {
           deps.spy.entryPrepConstructions += 1;
           this.lifecycle = lifecycle;
+          this.foreground = false;
         }
-        setForeground() {
-          if (this.lifecycle.retired?.() !== true) deps.spy.entryPrepForegroundes += 1;
+        setForeground(foreground) {
+          this.foreground = foreground;
+          if (this.lifecycle.retired?.() !== true) {
+            deps.spy.entryPrepForegroundes += 1;
+            this.lifecycle.maintainMangaExpiry?.();
+          }
         }
         setPaused(paused) { deps.spy.entryPrepPauses.push(paused); }
         releaseOptionalMemory() {}
         captureContentValidity() { return () => false; }
-        captureMangaImageContentValidity() { return () => false; }
+        captureMangaImageContentValidity() {
+          deps.spy.mangaCaptureCalls += 1;
+          const capturedCurrent = deps.spy.mangaContentCurrent;
+          return () => capturedCurrent;
+        }
         waitForContentIdle() { return Promise.resolve(); }
         beginRequest() { return false; }
         advanceIntentEpoch() {}
         wakeReadingPreparations() {}
-        isMangaPreparationForeground() { return false; }
+        isMangaPreparationForeground() { return this.foreground && this.lifecycle.retired?.() !== true; }
+        maintainMangaExpiry() { this.lifecycle.maintainMangaExpiry?.(); }
         close() {}
       }
     `,
@@ -162,7 +178,8 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderRuntimeImageResources': `
       const deps = globalThis.__rtOwnershipDeps;
       export class ReaderRuntimeImageResources {
-        constructor(ctx) {
+        constructor(ctx, lifecycle) {
+          this.lifecycle = lifecycle;
           this.storage = new deps.ReadingImageDiskCache(ctx, { getFreeBytes: async () => 2 * 1024 ** 3 });
           this.storage.setMangaStorageAuthority({
             classify: async () => 'cache',
@@ -171,7 +188,9 @@ const hooks = registerStrictHarmonyHooks({
             complete: async () => {},
             pending: async () => await deps.spy.pendingMangaGrants?.() ?? [],
           });
+          this.storage.maintainMangaStorage = async () => { deps.spy.mangaExpiryStarts += 1; };
           this.storage.close = () => deps.spy.ownershipEvents?.push('storage-close');
+          this.captureMangaValidity = () => lifecycle.captureMangaContentValidity('source', 'book');
         }
         attachAbilityContext() {}
         waitForIdle() { return deps.spy.waitForImagesIdle?.() ?? Promise.resolve(); }
@@ -276,6 +295,9 @@ function resetSpy(): void {
   spy.releasedUnusedCount = 0;
   spy.committedInputs = [];
   spy.entryPrepForegroundes = 0;
+  spy.mangaExpiryStarts = 0;
+  spy.mangaContentCurrent = true;
+  spy.mangaCaptureCalls = 0;
   spy.prepareSystemLocalBookInput = async (uri: string) => ({ state: 'ready', input: { bookId: uri } });
   spy.waitForDownloadStorageIdle = undefined;
   spy.loadShelfBook = async (sourceId: string, bookId: string) => ({
@@ -368,6 +390,52 @@ test('ReaderRuntimeOwner closes new-work admission synchronously and exposes a r
   } finally {
     await owner.close();
     delete spy.startBundledSources;
+  }
+});
+
+test('ReaderRuntimeOwner starts manga expiry only after post-recovery admission', async () => {
+  resetSpy();
+  const owner = await installFreshOwner('manga-expiry-post-recovery');
+  try {
+    await owner.start();
+    owner.readingEntryPreparations().setForeground(true, true);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(spy.mangaExpiryStarts, 0);
+
+    owner.startPostRecoveryBackgroundTasks();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(spy.mangaExpiryStarts, 1);
+
+    owner.startPostRecoveryBackgroundTasks();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(spy.mangaExpiryStarts, 1);
+  } finally {
+    await owner.close();
+  }
+});
+
+test('ReaderRuntimeOwner captures one manga generation while retirement still revokes its validity', async () => {
+  resetSpy();
+  const owner = await installFreshOwner('manga-generation-capture');
+  try {
+    await owner.start();
+    const images = owner.imageResources as unknown as { captureMangaValidity(): () => boolean };
+    const captured = images.captureMangaValidity();
+    assert.equal(spy.mangaCaptureCalls, 1);
+    assert.equal(captured(), true);
+    assert.equal(spy.mangaCaptureCalls, 1);
+
+    spy.mangaContentCurrent = false;
+    assert.equal(captured(), true);
+    const later = images.captureMangaValidity();
+    assert.equal(spy.mangaCaptureCalls, 2);
+    assert.equal(later(), false);
+
+    const closing = owner.close();
+    assert.equal(captured(), false);
+    await closing;
+  } finally {
+    await owner.close();
   }
 });
 

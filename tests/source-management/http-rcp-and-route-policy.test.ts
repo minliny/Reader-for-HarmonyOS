@@ -39,6 +39,10 @@ type MockNetState = {
   netRegisterCalls: number;
   networkCap: number[] | undefined;
   bearerTypes: number[] | undefined;
+  defaultNetLookup: (() => Promise<{ netId: number }>) | undefined;
+  capabilitiesByNetId: Map<number, { networkCap?: number[]; bearerTypes?: number[] }>;
+  capabilitiesLookup: ((network: { netId: number }) =>
+    Promise<{ networkCap?: number[]; bearerTypes?: number[] }>) | undefined;
 };
 
 const state: MockNetState = {
@@ -66,6 +70,9 @@ const state: MockNetState = {
   netRegisterCalls: 0,
   networkCap: undefined,
   bearerTypes: undefined,
+  defaultNetLookup: undefined,
+  capabilitiesByNetId: new Map(),
+  capabilitiesLookup: undefined,
 };
 
 function resetMockState(): void {
@@ -96,6 +103,9 @@ function resetMockState(): void {
   state.netRegisterCalls = 0;
   state.networkCap = undefined;
   state.bearerTypes = undefined;
+  state.defaultNetLookup = undefined;
+  state.capabilitiesByNetId.clear();
+  state.capabilitiesLookup = undefined;
 }
 
 (globalThis as Record<string, unknown>)['__testNetState'] = state;
@@ -157,8 +167,10 @@ const stubModules = new Map<string, string>([
     export default {
       async getAppNet() { return { netId: 0 }; },
       async getDefaultNet() {
+        const st = globalThis.__testNetState;
+        const selected = st.defaultNetLookup === undefined ? { netId: 100 } : await st.defaultNetLookup();
         return {
-          netId: 100,
+          netId: selected.netId,
           async getAddressesByName() {
             return globalThis.__testNetState.dnsAddresses.map((address) => ({ address }));
           },
@@ -180,8 +192,10 @@ const stubModules = new Map<string, string>([
       async getConnectionProperties() {
         return { interfaceName: 'eth0', routes: [] };
       },
-      async getNetCapabilities() {
-        return {
+      async getNetCapabilities(network) {
+        const st = globalThis.__testNetState;
+        if (st.capabilitiesLookup !== undefined) return st.capabilitiesLookup(network);
+        return st.capabilitiesByNetId.get(network.netId) ?? {
           networkCap: globalThis.__testNetState.networkCap,
           bearerTypes: globalThis.__testNetState.bearerTypes,
         };
@@ -405,6 +419,71 @@ test('optional preparation requires a registered observer and a current non-mete
   state.bearerTypes = [1];
   assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: false, deep: false });
   resetNetworkMetadataObserverForTests();
+});
+
+test('network admission discards a stale in-flight selection after invalidation', async () => {
+  resetMockState();
+  resetNetworkMetadataObserverForTests();
+  state.networkCap = [11];
+  state.bearerTypes = [1];
+  try {
+    assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: true });
+    resetNetworkDnsResolutionCacheForTests();
+
+    const staleLookup = Promise.withResolvers<{ netId: number }>();
+    const lookupStarted = Promise.withResolvers<void>();
+    state.defaultNetLookup = () => {
+      lookupStarted.resolve();
+      return staleLookup.promise;
+    };
+    state.capabilitiesByNetId.set(100, { networkCap: [11], bearerTypes: [1] });
+    state.capabilitiesByNetId.set(200, { networkCap: [11], bearerTypes: [0] });
+    const staleAdmission = readPreparationNetworkAdmission();
+    await lookupStarted.promise;
+
+    state.defaultNetLookup = async () => ({ netId: 200 });
+    for (const listener of state.netListeners.get('netCapabilitiesChange') ?? []) listener();
+    staleLookup.resolve({ netId: 100 });
+
+    assert.deepEqual(await staleAdmission, { allowed: false, deep: false });
+    assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: false },
+      'the next admission must query the current cellular handle instead of reusing stale Wi-Fi cache');
+  } finally {
+    state.defaultNetLookup = undefined;
+    resetNetworkMetadataObserverForTests();
+  }
+});
+
+test('network admission fails closed when capabilities cross an invalidation', async () => {
+  resetMockState();
+  resetNetworkMetadataObserverForTests();
+  state.networkCap = [11];
+  state.bearerTypes = [1];
+  try {
+    assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: true });
+
+    const staleCapabilities = Promise.withResolvers<{ networkCap: number[]; bearerTypes: number[] }>();
+    const lookupStarted = Promise.withResolvers<void>();
+    state.capabilitiesLookup = () => {
+      lookupStarted.resolve();
+      return staleCapabilities.promise;
+    };
+    state.capabilitiesByNetId.set(200, { networkCap: [11], bearerTypes: [0] });
+    const crossingAdmission = readPreparationNetworkAdmission();
+    await lookupStarted.promise;
+
+    state.defaultNetLookup = async () => ({ netId: 200 });
+    for (const listener of state.netListeners.get('netCapabilitiesChange') ?? []) listener();
+    staleCapabilities.resolve({ networkCap: [11], bearerTypes: [1] });
+
+    assert.deepEqual(await crossingAdmission, { allowed: false, deep: false });
+    state.capabilitiesLookup = undefined;
+    assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: false });
+  } finally {
+    state.defaultNetLookup = undefined;
+    state.capabilitiesLookup = undefined;
+    resetNetworkMetadataObserverForTests();
+  }
 });
 
 test('RCP singleHopRcp enforces streaming response byte limits via tracing.httpEventsHandler and cancels overflow', async () => {
