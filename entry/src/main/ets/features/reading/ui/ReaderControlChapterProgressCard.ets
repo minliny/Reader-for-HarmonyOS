@@ -168,10 +168,8 @@ export struct ReaderControlChapterProgressCard {
           this.appScheme, this.quickOrModulePress === 'bookmark', this.reduceMotion))
           .scale(readerPressScale(this.quickOrModulePress === 'bookmark', this.reduceMotion))
           .opacity(readerPressOpacity(this.quickOrModulePress === 'bookmark', this.reduceMotion))
-          .border(this.frosted && this.pageBookmarkStatus !== 'bookmarked' ?
-            { width: 0, color: Color.Transparent } :
-            { width: 1, color: readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' :
-              'app.border.readerConfig', this.appScheme) })
+          .border({ width: 1, color: readerAppColor(this.pageBookmarkStatus === 'bookmarked' ? 'TOK_READ_PRIMARY' :
+            'app.border.readerConfig', this.appScheme) })
           .shadow(this.frosted && this.pageBookmarkStatus !== 'bookmarked' ?
             readerFloatingPlateShadow(this.appScheme) : READER_NO_SHADOW);
       }.id('novel-bookmark-pill').width(this.bookmarkWidth).height(this.bookmarkHeight)

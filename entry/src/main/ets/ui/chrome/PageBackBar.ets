@@ -9,7 +9,7 @@ import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import {
   readerFrostedBarMaterial,
   readerFrostedSurfaceElevation,
-  readerHeaderVeilBorder,
+  readerSurfaceLayerSpec,
   readerSurfaceElevation, READER_EFFECT_SYS_OPTIONS,
 } from '../surfaces/ReaderSurfaceSpecs';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
@@ -229,8 +229,8 @@ export struct PageBackBar {
       .border(this.nativeChrome() ? { width: 0, color: Color.Transparent } :
         { width: !this.framed() ? 0 :
           this.variant === 'mangaDirectory' ? visual.borderWidth : 1,
-          color: this.veil() ?
-            readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
+          color: readerSurfaceLayerSpec('chromeBar', this.appThemeScheme,
+            this.surfaceMaterial()?.frosted === true ? 'frosted' : 'solid').outline })
       .borderRadius(this.panelRadius())
       .clip(this.panelRadius() > 0 || (this.variant === 'download' && this.elevation === 'fixed' && !this.veil() && this.surface === 'solid'));
     }
@@ -316,7 +316,7 @@ export struct PageBackBar {
     }
     if (this.veil()) {
       return this.surfaceMaterial()?.frosted !== true ?
-        readerAppColor('app.navigation.floatingSurface', this.appThemeScheme) : Color.Transparent;
+        readerSurfaceLayerSpec('chromeBar', this.appThemeScheme, 'solid').fill : Color.Transparent;
     }
     return this.surface === 'solid' ? readerAppColor('TOK_PAPER', this.appThemeScheme) : Color.Transparent;
   }

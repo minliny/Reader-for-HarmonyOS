@@ -368,8 +368,10 @@ function checkPaletteContrast(checks: ReaderIslandContrastCheck[], source: strin
   if (checks.length === 0) { result.missing.push(`R11:palette:${source}`); return; }
   if (!result.observedRules.includes('R11')) result.observedRules.push('R11');
   for (const check of checks) {
-    if (!Number.isFinite(check.actual) || check.actual < check.minimum) {
-      add(result.violations, 'R11', check.id, `${source} actual=${check.actual} minimum=${check.minimum}`);
+    if (!Number.isFinite(check.actual) || check.actual < check.minimum ||
+      (check.maximum !== undefined && check.actual > check.maximum)) {
+      add(result.violations, 'R11', check.id,
+        `${source} actual=${check.actual} expected=${check.minimum}..${check.maximum ?? 'inf'}`);
     }
   }
 }

@@ -5,7 +5,8 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W, TOK_RADIUS_PILL } from '../foundation/ReaderTokens';
 import { TYPE_MAIN_TAB_LABEL } from '../foundation/ReaderTypography';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation }
+import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation,
+  readerSurfaceLayerSpec }
   from '../surfaces/ReaderSurfaceSpecs';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { readerFloatingTabBarHeight, readerMainTabItemHeight } from '../layout/ReaderFloatingBarMetrics';
@@ -79,9 +80,10 @@ export struct ReaderBottomTabBar {
         .padding(this.barPadding)
         .borderRadius(this.materialRadius())
         .backgroundColor(this.material().frosted ? Color.Transparent :
-          readerAppColor('app.navigation.floatingSurface', this.scheme))
+          readerSurfaceLayerSpec('chromeBar', this.scheme, 'solid').fill)
         .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
-        .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.scheme) })
+        .border({ width: TOK_BORDER_W, color: readerSurfaceLayerSpec('chromeBar', this.scheme,
+          this.material().frosted ? 'frosted' : 'solid').outline })
         .clip(true)
         .hitTestBehavior(HitTestMode.Default)
         .onTouch((): void => {})

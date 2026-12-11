@@ -27,7 +27,8 @@ export struct ReaderInlineSelect {
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
-  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  @StorageProp('readerWindowLayoutRevision') private layoutRevision: number = 0;
+  @StorageProp('readerWindowAvoidanceRevision') private avoidanceRevision: number = 0;
   @Prop value: string = '';
   @Prop options: string[] = [];
   @Prop selectedIndex: number = 0;
@@ -106,7 +107,8 @@ export struct ReaderInlineSelect {
   }
 
   private popupViewport(): ReaderRectVp {
-    this.metricsRevision;
+    this.layoutRevision;
+    this.avoidanceRevision;
     return readerOverlayViewport(readerWindowMetrics(), undefined, new ReaderInsetsVp(8, 8, 8, 8));
   }
 

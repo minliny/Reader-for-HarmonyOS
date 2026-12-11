@@ -1,9 +1,9 @@
 import { ReaderBottomNavigation } from './ReaderBottomNavigation';
 import { readerCustomTabIconResource } from './ReaderMainTabs';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
-import { ReaderRaisedSurface } from '../../ui/surfaces/ReaderRaisedSurface';
-import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../ui/surfaces/ReaderSurfaceMaterial';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../ui/surfaces/ReaderSurfaceMaterial';
+import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation,
+  readerSurfaceElevation, readerSurfaceLayerSpec } from '../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences }
   from '../../common/HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
@@ -66,10 +66,6 @@ export struct MainTabBar {
   @Builder
   private verticalRailFrame() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (!this.material().frosted) {
-        ReaderRaisedSurface({ surfaceWidth: this.railSurfaceWidth, surfaceHeight: this.railSurfaceHeight,
-          cornerRadius: TOK_RADIUS_PILL, scheme: this.appThemeScheme });
-      }
     Column({ space: MAIN_TAB_RAIL_ITEM_GAP }) {
       ForEach(MAIN_TABS, (tab: MainTabDef): void => {
         this.tabItem(tab, true);
@@ -81,15 +77,17 @@ export struct MainTabBar {
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(this.material().frosted ?
-      Color.Transparent : readerAppColor('app.navigation.floatingSurface', this.appThemeScheme))
+      Color.Transparent : readerSurfaceLayerSpec('chromeBar', this.appThemeScheme, 'solid').fill)
     .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined, READER_EFFECT_SYS_OPTIONS)
-    .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.appThemeScheme) })
+    .border({ width: TOK_BORDER_W, color: readerSurfaceLayerSpec('chromeBar', this.appThemeScheme,
+      this.material().frosted ? 'frosted' : 'solid').outline })
     .borderRadius(this.railRadius())
     .clip(true)
     .onAreaChange((_old: Area, area: Area): void => this.recordRaisedSurface(true, area))
     .hitTestBehavior(HitTestMode.Transparent);
     }.width(MAIN_TAB_RAIL_WIDTH).borderRadius(this.railRadius())
-      .shadow(this.material().frosted ? readerFrostedSurfaceElevation('raised', this.appThemeScheme) : READER_NO_SHADOW)
+      .shadow(this.material().frosted ? readerFrostedSurfaceElevation('raised', this.appThemeScheme) :
+        readerSurfaceElevation('raised', this.appThemeScheme))
       .clip(false).hitTestBehavior(HitTestMode.Transparent);
   }
 

@@ -10,7 +10,9 @@ import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
 import { readerPaperActionSymbol } from '../foundation/ReaderActionIconResources';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
-import { DialogSpecId, DialogSurfaceSpec, readerSurfaceElevation, resolveDialogSpec } from './ReaderSurfaceSpecs';
+import { DialogSpecId, DialogSurfaceSpec, readerSurfaceElevation, resolveDialogSpec }
+  from './ReaderSurfaceSpecs';
+import { readerDialogSurfacePaint } from './ReaderReadingPanelPaint';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 
 export function readerDialogScrimTransition(reduceMotion: boolean): TransitionEffect {
@@ -123,10 +125,9 @@ export struct ReaderDialogSurface {
     .customProperty(READER_LAYOUT_SURFACE_HINT, READER_LAYOUT_DEBUG_BUILD ? NATIVE_DIALOG_SURFACE : undefined)
     .padding(this.framePadding())
     .alignItems(HorizontalAlign.Start)
-    .backgroundColor(readerAppColor(this.spec().backgroundRole, this.appThemeScheme))
-    .border(this.spec().hasBorder ?
-      { width: 1, color: readerAppColor('TOK_LINE', this.appThemeScheme) } :
-      { width: 0, color: Color.Transparent })
+    .backgroundColor(readerDialogSurfacePaint(this.appThemeScheme).fill)
+    .border({ width: readerDialogSurfacePaint(this.appThemeScheme).outlineWidth,
+      color: readerDialogSurfacePaint(this.appThemeScheme).outline })
     .borderRadius(this.spec().borderRadius)
     .shadow(readerSurfaceElevation(this.spec().hasShadow ? 'dialog' : 'embedded', this.appThemeScheme));
   }

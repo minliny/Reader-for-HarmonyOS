@@ -25,7 +25,8 @@ export type ReaderSelectVariant = 'default';
 @Component
 export struct ReaderSelect {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerWindowLayoutRevision') private readerWindowLayoutRevision: number = 0;
+  @StorageProp('readerWindowAvoidanceRevision') private readerWindowAvoidanceRevision: number = 0;
 
   @Prop value: string = '';
   @Prop options: string[] = [];
@@ -110,13 +111,15 @@ export struct ReaderSelect {
   // Native fp measurement already includes system text scaling. Do not
   // multiply it by systemFontScale a second time.
   private resolvedWidth(): number {
-    this.readerWindowMetricsRevision;
+    this.readerWindowLayoutRevision;
+    this.readerWindowAvoidanceRevision;
     const context = this.getUIContext();
     const style = TYPE_SELECT_DEFAULT_VALUE;
     const width = context.px2vp(context.getMeasureUtils().measureText({ textContent: this.value,
       fontSize: style.fontSizeFp, fontFamily: style.fontFamily, fontWeight: style.fontWeight }));
     const metrics = readerWindowMetrics();
-    const windowAvailable = readerSelectAvailableWidth(this.readerWindowMetricsRevision < 0 ? 0 : metrics.windowRect.width,
+    const windowAvailable = readerSelectAvailableWidth(
+      this.readerWindowLayoutRevision < 0 || this.readerWindowAvoidanceRevision < 0 ? 0 : metrics.windowRect.width,
       readerInteractiveSafeLeft(metrics), readerInteractiveSafeRight(metrics));
     const available = this.maxTriggerWidthVp >= 0 ? Math.min(windowAvailable, this.maxTriggerWidthVp) : windowAvailable;
     return Math.min(available, Math.max(44, readerSelectTriggerWidth(width, available, this.controlWidth)));
@@ -129,7 +132,8 @@ export struct ReaderSelect {
   }
 
   private measuredValueHeight(fontSize: number, fontFamily: string, fontWeight: number, lineHeight: number | undefined): number {
-    this.readerWindowMetricsRevision;
+    this.readerWindowLayoutRevision;
+    this.readerWindowAvoidanceRevision;
     const options: MeasureOptions = { textContent: this.value || '字', fontSize, fontFamily, fontWeight };
     if (lineHeight !== undefined) options.lineHeight = `${lineHeight}fp`;
     const context = this.getUIContext();

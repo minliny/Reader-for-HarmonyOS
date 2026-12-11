@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { resolveReaderModalScrimSpec } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 
 const ETS_ROOT = fileURLToPath(new URL('../../entry/src/main/ets', import.meta.url));
 
@@ -91,10 +92,16 @@ test('full-screen modal scrims acquire and release app overlay chrome leases', (
   }
 });
 
-test('ReaderSurfaceMaterial wires real scrim backdropBlur policy without dead helper duplicate', () => {
-  const materialSource = readEts('ui/surfaces/ReaderSurfaceMaterial.ets');
-  assert.match(materialSource, /\.backdropBlur\s*\(/);
-  assert.equal(/\breaderSheetBackdropBlur\b/.test(materialSource), false);
+test('modal scrims preserve standard tint and explicit transparency without backdrop blur', () => {
+  const preferences = { override: 'systemNative', renderMode: 'quality' } as const;
+  assert.deepEqual(resolveReaderModalScrimSpec(preferences, 'day', '#5C151715', false, false),
+    { scrimColor: '#5C151715', radiusVp: 0, blurred: false });
+  assert.deepEqual(resolveReaderModalScrimSpec(preferences, 'day', '#5C151715'),
+    { scrimColor: '#3D151715', radiusVp: 0, blurred: false });
+  for (const transparent of ['#00000000', '#00FF0000', 'transparent']) {
+    assert.deepEqual(resolveReaderModalScrimSpec(preferences, 'night', transparent, false, true, true),
+      { scrimColor: transparent, radiusVp: 0, blurred: false });
+  }
 });
 
 test('all ReaderStandardPage hosts map to routes covered by ReaderRouteChromePolicy', () => {

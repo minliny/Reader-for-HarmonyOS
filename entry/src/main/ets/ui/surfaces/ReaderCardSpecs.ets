@@ -34,7 +34,7 @@ const PREFERENCE_PANEL_CARD: ReaderCardSpec = {
   radius: TOK_RADIUS_LG, maxWidth: Number.MAX_SAFE_INTEGER, contentPadding: TOK_SPACE_MD, contentSpacing: TOK_SPACE_MD,
 };
 const DANGER_ACTION_CARD: ReaderCardSpec = {
-  backgroundRole: 'app.surface.dangerCard', borderRole: 'app.surface.dangerCard', borderWidth: 0,
+  backgroundRole: 'app.surface.dangerCard', borderRole: 'TOK_LINE_STRONG', borderWidth: TOK_BORDER_W,
   radius: TOK_RADIUS_MD, maxWidth: Number.MAX_SAFE_INTEGER,
 };
 const TASK_DIAGNOSTICS_CARD: ReaderCardSpec = {

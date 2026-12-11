@@ -27,7 +27,7 @@ import {
 import { readerAvailableWindowHeight, readerDynamicSurfaceWidth, readerReadableFontScale, readerScaledBarHeight,
   readerScaledControlHeight, readerSurfaceMaxHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import { ReaderInsetsVp, ReaderRectVp, ReaderWindowMetricsSnapshot,
-  readerStableContentSafeTop, readerStableInteractiveSafeTop }
+  readerStableContentSafeTop, readerStableInteractiveSafeBottom, readerStableInteractiveSafeTop }
   from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import { readerAppColor } from '../../entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts';
 import { readerIsExpandedWidth, readerWidthClass } from '../../entry/src/main/ets/ui/foundation/ReaderWidthClass.ts';
@@ -37,7 +37,8 @@ import { readerExpandedLayout } from '../../entry/src/main/ets/ui/layout/ReaderL
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../entry/src/main/ets/ui/layout/ReaderPageGeometry.ts';
 import { readerFloatingBarBottomInset, readerFloatingTabOccupiedHeight } from
   '../../entry/src/main/ets/ui/layout/ReaderFloatingBarMetrics.ts';
-import { readerStandardPageContentEndInset } from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
+import { readerStandardPageContentEndInset, readerStandardPageResolvedContentEndInset }
+  from '../../entry/src/main/ets/ui/layout/ReaderPageShell.ts';
 import { captureDownloadScroll, downloadScrollLayoutKey, downloadScrollRestoreDelta }
   from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
 import { readerScrollBottomPadding, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollHeaderScrolled,
@@ -511,6 +512,31 @@ test('three-state ReaderFooterMode enforces single-source solid vs floating/floa
       assert.equal(frame.footer.clip, false);
       assert.equal(frame.footer.topBorderColor, '');
     }
+  }
+});
+
+test('every standard-page variant keeps max(authored bottom, measured footer reserve) unless the footer is solid', () => {
+  const metrics = windowMetrics(390, 844, 32, 28);
+  const variants = ['management', 'settings', 'tools', 'sync', 'sourceManagement', 'settingsHome', 'settingsGeneral'] as const;
+  const modes = ['floating', 'floatingActionBar', 'solid'] as const;
+  for (const variant of variants) {
+    for (const mode of modes) {
+      for (const footerHeight of [0, 56, 120]) {
+        const reserved = mode === 'solid' ? 0 :
+          footerHeight + (mode === 'floatingActionBar' ? readerStableInteractiveSafeBottom(metrics) : 0);
+        const actual = readerStandardPageResolvedContentEndInset(variant, metrics, mode, footerHeight, reserved);
+        if (mode === 'solid') {
+          assert.equal(actual, 0, `${variant}/${mode} must use nativeEndInset`);
+        } else {
+          assert.equal(actual, Math.max(readerStandardPageContentEndInset(variant, metrics, footerHeight), reserved),
+            `${variant}/${mode}/${footerHeight} must preserve both budgets`);
+          assert.ok(actual >= readerStandardPageContentEndInset(variant, metrics, footerHeight));
+          assert.ok(actual >= reserved);
+        }
+      }
+    }
+    assert.equal(readerStandardPageResolvedContentEndInset(variant, metrics, 'floating', 56, 200, 48), 48,
+      `${variant} must honor an explicit contentEndInset`);
   }
 });
 

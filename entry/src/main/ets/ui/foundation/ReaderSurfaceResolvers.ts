@@ -15,6 +15,72 @@ export function readerReadableFontScale(fontScale: number): number {
   return readableScale(fontScale);
 }
 
+export interface ReaderBatchActionState {
+  readonly id: string;
+  label: string;
+  enabled: boolean;
+  busy: boolean;
+}
+
+export type ReaderBatchActionTone = 'normal' | 'danger';
+
+export interface ReaderBatchActionItemState<Icon> extends ReaderBatchActionState {
+  icon: Icon;
+  tone: ReaderBatchActionTone;
+}
+
+let nextBatchActionInstance = 0;
+
+export interface ReaderBatchActionRowItem extends ReaderBatchActionState {
+  readonly rowKey: string;
+}
+
+export class ReaderBatchActionItem<Icon> implements ReaderBatchActionItemState<Icon>, ReaderBatchActionRowItem {
+  readonly rowKey: string = String(++nextBatchActionInstance);
+  readonly id: string;
+  label: string;
+  icon: Icon;
+  tone: ReaderBatchActionTone;
+  enabled: boolean;
+  busy: boolean;
+
+  constructor(item: ReaderBatchActionItemState<Icon>) {
+    this.id = item.id;
+    this.label = item.label;
+    this.icon = item.icon;
+    this.tone = item.tone;
+    this.enabled = item.enabled;
+    this.busy = item.busy;
+  }
+}
+
+export interface ReaderBatchActionRowBinding<Item> {
+  readonly key: string;
+  readonly item: Item;
+}
+
+export function readerBatchActionRows<Item extends ReaderBatchActionRowItem>(items: Item[]): ReaderBatchActionRowBinding<Item>[] {
+  return items.map((item: Item): ReaderBatchActionRowBinding<Item> => ({ key: item.rowKey, item }));
+}
+
+export function readerBatchActionForId<Item extends ReaderBatchActionState>(
+  items: Item[], id: string,
+): Item | undefined {
+  return items.find((item: Item): boolean => item.id === id);
+}
+
+export function readerBatchActionEnabled(item: ReaderBatchActionState | undefined): boolean {
+  return item !== undefined && item.enabled && !item.busy;
+}
+
+export function readerBatchActionCanDispatch(items: ReaderBatchActionState[], id: string): boolean {
+  return readerBatchActionEnabled(readerBatchActionForId(items, id));
+}
+
+export function readerDirectoryLocateLabel(canLocate: boolean, currentOrdinal: number, totalCount: number): string {
+  return canLocate && currentOrdinal >= 0 && totalCount > 0 ? `定位 ${currentOrdinal}/${totalCount}` : '定位';
+}
+
 /** Keep an authored control height while adding the line box growth so the
  * label keeps its original vertical padding instead of being clipped. */
 export function readerScaledControlHeight(

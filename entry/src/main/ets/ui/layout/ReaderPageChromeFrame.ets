@@ -1,4 +1,5 @@
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { readerFrostedBarMaterial } from '../surfaces/ReaderSurfaceSpecs';
@@ -66,7 +67,8 @@ export function resolveReaderPageChromeFrameStyle(options: ReaderPageChromeStyle
 
   if (nativeChrome) {
     return new ReaderFrameStyle(options.backgroundColor, true, alignment, safeArea,
-      readerNativeHeaderFrameStyle(options.appThemeScheme, options.navigationPreferences, options.scrolled === true, topSafeInset),
+      readerNativeHeaderFrameStyle(options.appThemeScheme, options.navigationPreferences,
+        options.scrolled === true, topSafeInset, readerHarmonyCapabilities()),
       new ReaderFooterFrameStyle(footerSolid, footerBackground, footerMode, footerTopBorderColor));
   }
 

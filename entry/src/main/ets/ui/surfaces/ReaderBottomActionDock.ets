@@ -1,8 +1,7 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
-import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import type { ReaderFooterMode } from '../layout/ReaderPageChromeFrame';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedPanelMaterial, readerFrostedSheetBorder,
-  readerFrostedSurfaceElevation, readerSurfaceElevation } from './ReaderSurfaceSpecs';
+import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation,
+  readerSurfaceElevation, readerSurfaceLayerSpec } from './ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from './ReaderSurfaceMaterial';
 
 /**
@@ -58,21 +57,13 @@ export struct ReaderBottomActionDock {
         right: this.paddingRight,
       })
       .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
-      .backgroundColor(this.mode === 'solid'
-        ? readerAppColor('TOK_SURFACE_SOLID', this.effectiveScheme())
-        : (this.usesMaterialBacking() && this.material().frosted
-          ? Color.Transparent
-          : readerAppColor('app.surface.dock', this.effectiveScheme())))
+      .backgroundColor(this.usesMaterialBacking() && this.material().frosted ? Color.Transparent :
+        readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(), 'solid').fill)
       .backgroundEffect(this.usesMaterialBacking() && this.material().frosted
-        ? (this.mode === 'floatingActionBar'
-          ? readerFrostedPanelMaterial(this.effectiveScheme())
-          : readerFrostedBarMaterial(this.effectiveScheme()))
+        ? readerFrostedBarMaterial(this.effectiveScheme())
         : undefined, READER_EFFECT_SYS_OPTIONS)
-      .border(this.mode === 'solid'
-        ? { width: { top: 1 }, color: readerAppColor('TOK_LINE', this.effectiveScheme()) }
-        : (this.usesMaterialBacking() && this.material().frosted
-          ? { width: { top: 1 }, color: readerFrostedSheetBorder(this.effectiveScheme()) }
-          : { width: { top: 1 }, color: readerAppColor('app.border.control', this.effectiveScheme()) }))
+      .border({ width: { top: 1 }, color: readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(),
+        this.usesMaterialBacking() && this.material().frosted ? 'frosted' : 'solid').outline })
       .clip(this.effectiveRadius() > 0);
     }
     .width('100%')

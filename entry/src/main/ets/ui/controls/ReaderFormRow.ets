@@ -22,8 +22,8 @@ export struct ReaderFormRow {
   @Prop @Watch('refreshContentLayout') contentMinWidth: number = 0;
   @StorageProp('readerUiConfigurationRevision') @Watch('refreshContentLayout')
   private uiConfigurationRevision: number = 0;
-  @StorageProp('readerWindowMetricsRevision') @Watch('refreshContentLayout')
-  private windowMetricsRevision: number = 0;
+  @StorageProp('readerWindowLayoutRevision') @Watch('refreshContentLayout')
+  private windowLayoutRevision: number = 0;
   @State private contentAppearanceRevision: number = 0;
   @State private contentStacked: boolean = false;
   private contentRowWidth: number = 0;
@@ -128,7 +128,7 @@ export struct ReaderFormRow {
 
   private contentLayoutKey(): string {
     return JSON.stringify([this.label, this.icon, this.kind, this.contentMinWidth, this.uiConfigurationRevision,
-      this.windowMetricsRevision, this.contentStacked, this.contentAppearanceRevision]);
+      this.windowLayoutRevision, this.contentStacked, this.contentAppearanceRevision]);
   }
 
   private contentWidthChangeHandler(): (oldValue: Area, next: Area) => void {

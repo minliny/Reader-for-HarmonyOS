@@ -32,6 +32,8 @@ import {
   ReaderDisplayCornerVp,
   ReaderWindowMetricsSnapshot,
   createDefaultReaderWindowMetrics,
+  nextReaderWindowRevision,
+  readerWindowRevisionChanges,
   type ReaderFoldStatus,
 } from '../ui/foundation/ReaderWindowMetrics';
 
@@ -150,6 +152,8 @@ const APP_CHROME_STYLE = new ReaderWindowChromeStyle('#F8F4EC', 'dark', '#FF2B24
 class ReaderWindowCoordinatorState {
   mainWindow: window.Window | undefined = undefined;
   metricsSnapshot: ReaderWindowMetricsSnapshot = createDefaultReaderWindowMetrics();
+  windowLayoutRevision: number = 0;
+  windowAvoidanceRevision: number = 0;
   configurationFontScale: number | undefined = undefined;
   uiConfigurationRevision: number = 0;
   statusBarMeasurement: ReaderStatusBarMeasurement = new ReaderStatusBarMeasurement();
@@ -824,34 +828,8 @@ export class ReaderWindowCoordinator {
     const foldable = ReaderWindowCoordinator.isDeviceFoldable();
     const foldStatus = foldable ? ReaderWindowCoordinator.currentFoldStatus() : 'unknown';
     const foldCreaseRects = foldable ? ReaderWindowCoordinator.foldCreaseRectsVp(displayInfo, globalRectVp, density) : [];
-    if (previous.ready && previous.statusBarHeight === statusBarHeight && previous.stableSafeBottom === stableBottom.interactive &&
-      previous.stableVisualSafeBottom === stableBottom.visual &&
-      previous.stableSafeTop === stableTop.interactive &&
-      previous.stableVisualSafeTop === stableTop.visual &&
-      ReaderWindowCoordinator.sameRectVp(previous.statusBarRect, statusBarRect) &&
-      ReaderWindowCoordinator.sameRectVp(previous.statusBarCutoutRect, statusBarCutoutRect) &&
-      ReaderWindowCoordinator.sameCornerVp(previous.topLeftCorner, corners[0]) &&
-      ReaderWindowCoordinator.sameCornerVp(previous.topRightCorner, corners[1]) &&
-      ReaderWindowCoordinator.sameRectVp(previous.windowRect, windowRect) &&
-      ReaderWindowCoordinator.sameRectVp(previous.globalRect, globalRectVp) &&
-      ReaderWindowCoordinator.sameInsetsVp(previous.systemInsets, systemInsets) &&
-      ReaderWindowCoordinator.sameInsetsVp(previous.cutoutInsets, cutoutInsets) &&
-      ReaderWindowCoordinator.sameInsetsVp(previous.gestureInsets, gestureInsets) &&
-      ReaderWindowCoordinator.sameInsetsVp(previous.navigationInsets, navigationInsets) &&
-      ReaderWindowCoordinator.sameInsetsVp(previous.keyboardInsets, keyboardInsets) &&
-      ReaderWindowCoordinator.sameKeyboardAreaVp(previous.keyboardArea, keyboardArea) &&
-      previous.foldable === foldable &&
-      previous.foldStatus === foldStatus &&
-      ReaderWindowCoordinator.sameRectVpArray(previous.foldCreaseRects, foldCreaseRects) &&
-      previous.densityPixels === density &&
-      previous.systemFontScale === systemFontScale) {
-      // The revision broadcast re-renders every @StorageLink consumer including
-      // the Index root; an equal-geometry event must not bump it.
-      return;
-    }
-    const revision = ReaderWindowCoordinator.state.metricsSnapshot.revision >= Number.MAX_SAFE_INTEGER ?
-      1 : ReaderWindowCoordinator.state.metricsSnapshot.revision + 1;
-    ReaderWindowCoordinator.state.metricsSnapshot = new ReaderWindowMetricsSnapshot(
+    const revision = nextReaderWindowRevision(previous.revision);
+    const next = new ReaderWindowMetricsSnapshot(
       windowRect,
       globalRectVp,
       systemInsets,
@@ -867,7 +845,20 @@ export class ReaderWindowCoordinator {
       statusBarRect, statusBarCutoutRect, corners[0], corners[1], keyboardArea, stableBottom.interactive, stableBottom.visual,
       stableTop.interactive, stableTop.visual, foldable, foldStatus, foldCreaseRects,
     );
+    const changes = readerWindowRevisionChanges(previous, next);
+    if (!changes.layout && !changes.avoidance) return;
+    ReaderWindowCoordinator.state.metricsSnapshot = next;
     AppStorage.setOrCreate<number>('readerWindowMetricsRevision', revision);
+    if (changes.layout) {
+      ReaderWindowCoordinator.state.windowLayoutRevision =
+        nextReaderWindowRevision(ReaderWindowCoordinator.state.windowLayoutRevision);
+      AppStorage.setOrCreate<number>('readerWindowLayoutRevision', ReaderWindowCoordinator.state.windowLayoutRevision);
+    }
+    if (changes.avoidance) {
+      ReaderWindowCoordinator.state.windowAvoidanceRevision =
+        nextReaderWindowRevision(ReaderWindowCoordinator.state.windowAvoidanceRevision);
+      AppStorage.setOrCreate<number>('readerWindowAvoidanceRevision', ReaderWindowCoordinator.state.windowAvoidanceRevision);
+    }
     if (!previous.ready || previous.systemFontScale !== systemFontScale) {
       AppStorage.setOrCreate<number>('readerSystemFontScale', systemFontScale);
     }
@@ -915,15 +906,8 @@ export class ReaderWindowCoordinator {
     };
   }
 
-  private static sameRectVp(a: ReaderRectVp, b: ReaderRectVp): boolean {
-    return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
-  }
 
-  private static sameKeyboardAreaVp(a: ReaderKeyboardAreaVp, b: ReaderKeyboardAreaVp): boolean {
-    return a.available === b.available && a.visible === b.visible && a.rects.length === b.rects.length &&
-      a.rects.every((rect: ReaderRectVp, index: number): boolean =>
-        ReaderWindowCoordinator.sameRectVp(rect, b.rects[index]));
-  }
+
 
   private static keyboardAreaVp(density: number): ReaderKeyboardAreaVp {
     const win = ReaderWindowCoordinator.state.mainWindow;
@@ -952,17 +936,7 @@ export class ReaderWindowCoordinator {
     return insets;
   }
 
-  private static sameCornerVp(a: ReaderDisplayCornerVp, b: ReaderDisplayCornerVp): boolean {
-    return a.x === b.x && a.y === b.y && a.radius === b.radius;
-  }
 
-  private static sameRectVpArray(a: ReaderRectVp[], b: ReaderRectVp[]): boolean {
-    if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i += 1) {
-      if (!ReaderWindowCoordinator.sameRectVp(a[i], b[i])) return false;
-    }
-    return true;
-  }
 
   private static isDeviceFoldable(): boolean {
     if (typeof display.isFoldable !== 'function') return false;
@@ -1048,9 +1022,6 @@ export class ReaderWindowCoordinator {
     return result;
   }
 
-  private static sameInsetsVp(a: ReaderInsetsVp, b: ReaderInsetsVp): boolean {
-    return a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom;
-  }
 
   private static sameWindowPolicy(a: ReaderWindowPolicy, b: ReaderWindowPolicy): boolean {
     return a.orientation === b.orientation &&

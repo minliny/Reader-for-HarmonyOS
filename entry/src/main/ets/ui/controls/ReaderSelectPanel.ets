@@ -26,9 +26,9 @@ import {
 } from '../foundation/ReaderTypography';
 import { diffKeyedList } from '../foundation/ReaderKeyedListDiff';
 import { ReaderArrayDataSource } from '../foundation/ReaderKeyedListDiffArkUI';
-import { READER_EFFECT_SYS_OPTIONS, READER_GLASS_BLUR_VP, readerFrostedPanelMaterial, readerFrostedSurfaceElevation,
-  readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
-import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
+import { READER_EFFECT_SYS_OPTIONS, readerFrostedSheetMaterial, readerFrostedSurfaceElevation,
+  readerSurfaceElevation, readerSurfaceLayerSpec } from '../surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, readerCustomSurfacePaint, readerNativeSurfaceOutline } from '../surfaces/ReaderSurfaceMaterial';
 
 // 展开下拉面板 — popup 托管选项，选项左对齐 px10, 对齐 motion 1506:8807。
 const OPTION_H = 44;
@@ -357,7 +357,7 @@ export struct ReaderSelectPanel {
       .backgroundColor(this.hostOwnsNativeMaterial || this.panelMaterial().frosted ?
         Color.Transparent : this.panelBackgroundColor())
       .backgroundEffect(!this.hostOwnsNativeMaterial && this.panelMaterial().frosted ?
-        readerFrostedPanelMaterial(this.appThemeScheme, READER_GLASS_BLUR_VP) : undefined, READER_EFFECT_SYS_OPTIONS)
+        readerFrostedSheetMaterial(this.appThemeScheme) : undefined, READER_EFFECT_SYS_OPTIONS)
       .border(this.hostOwnsNativeMaterial ? { width: 0, color: Color.Transparent } :
         { width: TOK_BORDER_W, color: this.panelBorderColor() })
       .borderRadius(this.panelRadius())
@@ -369,6 +369,7 @@ export struct ReaderSelectPanel {
     .height(this.panelHeight())
     .zIndex(10)
     .borderRadius(this.panelRadius())
+    .outline(this.hostOwnsNativeMaterial ? readerNativeSurfaceOutline(this.appThemeScheme, this.panelRadius()) : undefined)
     .opacity(this.panelOpacity)
     .shadow(this.hostOwnsNativeMaterial ? { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 } :
       this.panelMaterial().frosted ? readerFrostedSurfaceElevation('popover', this.appThemeScheme) :
@@ -474,11 +475,11 @@ export struct ReaderSelectPanel {
   }
 
   private panelBackgroundColor(): ResourceColor {
-    return readerAppColor('app.select.menuSurface', this.appThemeScheme);
+    return readerSurfaceLayerSpec('modalSheet', this.appThemeScheme, 'solid').fill;
   }
 
   private panelBorderColor(): ResourceColor {
-    return readerAppColor('TOK_BORDER', this.appThemeScheme);
+    return readerSurfaceLayerSpec('modalSheet', this.appThemeScheme, this.panelMaterial().frosted ? 'frosted' : 'solid').outline;
   }
 
   private expandPanel(): void {

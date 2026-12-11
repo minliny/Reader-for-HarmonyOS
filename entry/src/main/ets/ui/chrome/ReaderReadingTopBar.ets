@@ -6,7 +6,7 @@ import { readerReadableFontScale } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
 import { TYPE_READER_CONTROL_BOOK_TITLE, TYPE_READER_CONTROL_CHAPTER_SOURCE,
   TYPE_READER_DIRECTORY_BOOK_TITLE, TYPE_READER_DIRECTORY_CHAPTER } from '../foundation/ReaderTypography';
-import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedBarMaterial, readerHeaderVeilBorder }
+import { READER_EFFECT_SYS_OPTIONS, readerFloatingHudShadow, readerFrostedBarMaterial, readerSurfaceLayerSpec }
   from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../surfaces/ReaderSurfaceMaterial';
@@ -201,9 +201,10 @@ export struct ReaderReadingTopBar {
           .borderRadius(Math.max(0, this.resolvedHeight() / 2 - 1)).clip(this.variant === 'manga');
       }.width('100%').height('100%')
         .backgroundColor(this.materialDecision().frosted ?
-          Color.Transparent : readerAppColor('TOK_READ_SURFACE', this.scheme))
+          Color.Transparent : readerSurfaceLayerSpec('chromeBar', this.scheme, 'solid').fill)
         .backgroundEffect(this.materialDecision().frosted ? readerFrostedBarMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
-        .border({ width: 1, color: readerHeaderVeilBorder(this.scheme) })
+        .border({ width: 1, color: readerSurfaceLayerSpec('chromeBar', this.scheme,
+          this.materialDecision().frosted ? 'frosted' : 'solid').outline })
         .borderRadius(this.resolvedHeight() / 2)
         .clip(true);
     }.width(this.barWidth).height(this.resolvedHeight())
