@@ -28,6 +28,8 @@ export type {
 
 const PREPARED_SESSION_LIMIT = 32;
 const CACHE_FRESH_MS = 24 * 60 * 60 * 1000;
+const CANDIDATE_HEDGE_DELAY_MS = 800;
+const HEDGED_CANDIDATE_LIMIT = 3;
 export interface BookCandidateOpenOptions extends BookPreparationOpenOptions {
   /** Only the explicitly opened new-book group validates bodies. Viewport preparation stays catalog-only. */
   requireReadable?: boolean;
@@ -36,6 +38,10 @@ export interface BookCandidateOpenOptions extends BookPreparationOpenOptions {
   /** Whole foreground selection budget, including queueing and all candidates. */
   budgetMs?: number;
 }
+type CandidateProbeFailure = { kind: 'failed'; rank: number; error: Error };
+type CandidateProbeResult = { kind: 'admitted'; rank: number; admission: BookAcquisitionAdmission } | CandidateProbeFailure;
+type CandidateProbe = { active: boolean; catalog?: RemoteReadingSession };
+type PendingCandidateProbe = { probe: CandidateProbe; completion: Promise<CandidateProbeResult> };
 type Preparation = { candidates: BookAcquisitionCandidate[]; scope: number; forceRefresh: boolean };
 type BookConsumer = { active: boolean; isCurrent?: () => boolean; canDispatch?: () => boolean };
 type BookJob = { id: number; promise: Promise<RemoteReadingSession>; priority: BookRequestPriority;
@@ -620,51 +626,130 @@ export class BookAcquisitionCoordinator {
     const deadline = priority === 'background' ? Number.POSITIVE_INFINITY :
       Date.now() + Math.max(1, options.budgetMs ?? 45000);
     const isCurrent = (): boolean => !this.closed && options.isCurrent?.() !== false && Date.now() < deadline;
-    const actualOptions: RemoteReadingOpenOptions = { ...options, isCurrent };
+    this.assertCandidateCurrent(options, deadline);
     const primary = candidates[0]?.seed;
-    const normalize = bookIdentityText;
-    const title = normalize(primary?.title ?? '');
+    const title = bookIdentityText(primary?.title ?? '');
     const author = bookAuthorIdentity(primary?.author ?? '', primary?.authorIdentity, primary?.sourceVersion);
+    const contentKind = primary?.contentKind ?? 'text';
     const seen = new Set<string>();
-    const ordered = candidates.slice().sort((a: BookAcquisitionCandidate, b: BookAcquisitionCandidate): number =>
-      (a.failed ? 2 : a.catalogReady ? 0 : 1) - (b.failed ? 2 : b.catalogReady ? 0 : 1));
     let unverifiedAttempts = 0;
-    let failure: Error = new Error('没有可用的同书候选');
-    for (const candidate of ordered) {
-      this.assertCandidateCurrent(options, deadline);
-      if ((candidate.seed.contentKind ?? 'text') !== (primary?.contentKind ?? 'text')) continue;
-      // A display grouping is not proof of identity. In particular, blank
-      // authors cannot authorize automatic substitution between sources.
-      if (primary !== undefined && (candidate.seed.sourceId !== primary.sourceId || candidate.seed.bookId !== primary.bookId) &&
-        (author.length === 0 || normalize(candidate.seed.title) !== title || bookAuthorIdentity(candidate.seed.author, candidate.seed.authorIdentity, candidate.seed.sourceVersion) !== author)) continue;
-      const key = acquisitionBookKey(candidate.seed.sourceId, candidate.seed.bookId);
-      if (seen.has(key)) continue;
+    const ordered = candidates.slice().sort((a: BookAcquisitionCandidate, b: BookAcquisitionCandidate): number =>
+      (a.failed ? 2 : a.catalogReady ? 0 : 1) - (b.failed ? 2 : b.catalogReady ? 0 : 1)).filter((candidate: BookAcquisitionCandidate): boolean => {
+      const seed = candidate.seed;
+      if ((seed.contentKind ?? 'text') !== contentKind) return false;
+      // A display grouping is not proof of identity. Blank authors cannot authorize source substitution.
+      if (primary !== undefined && (seed.sourceId !== primary.sourceId || seed.bookId !== primary.bookId) &&
+        (author.length === 0 || bookIdentityText(seed.title) !== title ||
+          bookAuthorIdentity(seed.author, seed.authorIdentity, seed.sourceVersion) !== author)) return false;
+      const key = acquisitionBookKey(seed.sourceId, seed.bookId);
+      if (seen.has(key)) return false;
       seen.add(key);
-      if (priority === 'background' && candidate.failed && !options.forceRefresh) continue;
-      if (priority === 'background' && !candidate.catalogReady && unverifiedAttempts >= 3) continue;
+      if (priority === 'background' && (candidate.failed && !options.forceRefresh ||
+        !candidate.catalogReady && unverifiedAttempts >= 3)) return false;
       if (!candidate.catalogReady) unverifiedAttempts += 1;
-      try {
-        let admission = await this.waitForCandidate(this.acquireBookWithBackgroundRefresh(candidate.seed, actualOptions, priority), options, deadline);
-        this.assertCandidateCurrent(options, deadline);
-        if ((admission.session.contentKind ?? 'text') !== (primary?.contentKind ?? 'text') ||
-          normalize(admission.session.book.title) !== title ||
-          (author.length > 0 && bookAuthorIdentity(admission.session.book.author, admission.session.book.authorIdentity, admission.session.sourceVersion) !== author)) {
+      return true;
+    });
+
+    const hedgeLimit = priority === 'foreground' && options.requireReadable === true ? HEDGED_CANDIDATE_LIMIT : 1;
+    const pending = new Map<number, PendingCandidateProbe>();
+    let catalogOwner: CandidateProbe | undefined;
+    let nextRank = 0;
+    let nextHedgeAt = 0;
+    let lastFailureRank = -1;
+    let failure: Error = new Error('没有可用的同书候选');
+    let terminalFailure: CandidateProbeFailure | undefined;
+    const publishCatalog = (): void => {
+      // Keep a provisional catalog stable until its probe fails or the
+      // caller installs the winner. A later catalog alone cannot seize it.
+      if (catalogOwner?.active === true || !isCurrent()) return;
+      for (const attempt of pending.values()) {
+        if (attempt.probe.catalog === undefined) continue;
+        catalogOwner = attempt.probe;
+        options.onCatalog?.(attempt.probe.catalog);
+        return;
+      }
+    };
+    const startProbe = (candidate: BookAcquisitionCandidate): void => {
+      const rank = nextRank++;
+      const probe: CandidateProbe = { active: true };
+      nextHedgeAt = Date.now() + CANDIDATE_HEDGE_DELAY_MS;
+      const current = (): boolean => probe.active && isCurrent();
+      const actualOptions: BookPreparationOpenOptions = { ...options, isCurrent: current };
+      const acquire = async (): Promise<BookAcquisitionAdmission> => {
+        const admission = await this.acquireBookWithBackgroundRefresh(candidate.seed, actualOptions, priority);
+        this.assertCandidateCurrent(actualOptions, deadline);
+        if ((admission.session.contentKind ?? 'text') !== contentKind ||
+          bookIdentityText(admission.session.book.title) !== title ||
+          (author.length > 0 && bookAuthorIdentity(admission.session.book.author, admission.session.book.authorIdentity,
+            admission.session.sourceVersion) !== author)) {
           throw new RemoteReadingGatewayError('invalidResponse', '详情书名或作者与所选书籍不一致', 'book.detail');
         }
-        options.onCatalog?.(admission.session);
-        if (options.requireReadable === true) {
-          const session = await this.waitForCandidate(this.verifyCandidateBody(admission.session, actualOptions, priority), options, deadline);
-          admission = { ...admission, session };
+        probe.catalog = admission.session;
+        publishCatalog();
+        if (options.requireReadable !== true) return admission;
+        return { ...admission, session: await this.verifyCandidateBody(admission.session, actualOptions, priority) };
+      };
+      const completion = acquire().then(
+        (admission): CandidateProbeResult => ({ kind: 'admitted', rank, admission }),
+        (error: Error): CandidateProbeResult => ({ kind: 'failed', rank, error }),
+      );
+      pending.set(rank, { probe, completion });
+    };
+
+    try {
+      while (pending.size > 0 || (terminalFailure === undefined && nextRank < ordered.length)) {
+        this.assertCandidateCurrent(options, deadline);
+        // An outright failure can advance immediately. Once the hedged group
+        // drains, the remaining candidates use the original serial fallback.
+        if (pending.size === 0) startProbe(ordered[nextRank]);
+        const canHedge = terminalFailure === undefined && nextRank < hedgeLimit && nextRank < ordered.length;
+        const outcome = await this.waitForCandidateProbe(pending, options, deadline, canHedge ? nextHedgeAt : undefined);
+        this.assertCandidateCurrent(options, deadline);
+        if (outcome === undefined) {
+          startProbe(ordered[nextRank]);
+          continue;
         }
-        this.assertCandidateCurrent(options, deadline);
-        return admission;
-      } catch (error) {
-        this.assertCandidateCurrent(options, deadline);
-        if (!(error instanceof RemoteReadingGatewayError) || !this.canTryAnotherCandidate(error)) throw error;
-        failure = error;
+        const completed = pending.get(outcome.rank);
+        pending.delete(outcome.rank);
+        // Leave the winner's optional background refresh under the original
+        // session guard. Only this race's other consumers are retired.
+        if (outcome.kind === 'admitted') return outcome.admission;
+        if (completed !== undefined) completed.probe.active = false;
+        if (!(outcome.error instanceof RemoteReadingGatewayError) || !this.canTryAnotherCandidate(outcome.error)) {
+          // Keep the serial terminal boundary. A speculative error cannot
+          // retire an earlier probe that may still yield a readable chapter.
+          terminalFailure = outcome;
+          for (const [rank, attempt] of pending) {
+            if (rank < outcome.rank) continue;
+            attempt.probe.active = false;
+            pending.delete(rank);
+          }
+        } else if (outcome.rank > lastFailureRank) {
+          failure = outcome.error;
+          lastFailureRank = outcome.rank;
+        }
+        this.scheduler.visibilityChanged();
+        publishCatalog();
       }
+      throw terminalFailure === undefined ? failure : terminalFailure.error;
+    } finally {
+      for (const attempt of pending.values()) attempt.probe.active = false;
+      this.scheduler.visibilityChanged();
     }
-    throw failure;
+  }
+
+  private async waitForCandidateProbe(pending: Map<number, PendingCandidateProbe>, options: BookCandidateOpenOptions,
+    deadline: number, nextHedgeAt?: number): Promise<CandidateProbeResult | undefined> {
+    const completions: Promise<CandidateProbeResult | undefined>[] = Array.from(pending.values(),
+      (attempt: PendingCandidateProbe): Promise<CandidateProbeResult> => attempt.completion);
+    let timer = -1;
+    if (nextHedgeAt !== undefined) {
+      completions.push(new Promise<CandidateProbeResult | undefined>((resolve): void => {
+        timer = setTimeout((): void => resolve(undefined), Math.max(0, nextHedgeAt - Date.now()));
+      }));
+    }
+    try { return await this.waitForCandidate(Promise.race(completions), options, deadline); }
+    finally { if (timer >= 0) clearTimeout(timer); }
   }
 
   private canTryAnotherCandidate(error: RemoteReadingGatewayError): boolean {
@@ -951,7 +1036,7 @@ export class BookAcquisitionCoordinator {
 
   async reportVerdict(session: RemoteReadingSession, chapterIndex: number, chapterUrl: string,
     contentVersion: string, bodyVersion: string | undefined, processingVersion: string | undefined,
-    message?: string, checkedAt: number = this.beginAttempt()): Promise<void> {
+    message?: string, checkedAt: number = this.beginAttempt(), isCurrent?: () => boolean): Promise<void> {
     const version = session.sourceVersion;
     if (version === undefined || version.length === 0 || session.acquisitionMode === 'offline' ||
       session.catalogVersion === undefined || session.contextVersion === undefined ||
@@ -962,7 +1047,10 @@ export class BookAcquisitionCoordinator {
       bodyVersion, processingVersion,
       stage: message === undefined ? 'readable' : 'failed', checkedAt };
     if (message !== undefined) { acquisition['message'] = message; acquisition['failureStage'] = 'chapter'; }
-    await this.request('search-book.put', { origin: session.identity.sourceId, bookUrl: session.identity.bookId, acquisition });
+    // Runtime startup yields before dispatch. Preserve the owner's guard up
+    // to Core admission so a retired probe cannot publish a queued verdict.
+    const options: BookRequestOptions = isCurrent === undefined ? {} : { shouldCancel: (): boolean => !isCurrent() };
+    await this.request('search-book.put', { origin: session.identity.sourceId, bookUrl: session.identity.bookId, acquisition }, options);
   }
 
   close(): void {
@@ -989,7 +1077,10 @@ export class BookAcquisitionCoordinator {
     forceRefresh: boolean): Promise<RemoteReadingSession> {
     const attemptId = this.beginAttempt();
     const started = Date.now();
-    const stored = await this.request('search-book.get', { origin: seed.sourceId, bookUrl: seed.bookId });
+    const processCurrent = (): boolean => !this.bookJobCancelled(job) && this.versions.get(seed.sourceId) === version &&
+      this.sourceIsReadable(seed.sourceId);
+    const stored = await this.request('search-book.get', { origin: seed.sourceId, bookUrl: seed.bookId },
+      { shouldCancel: (): boolean => !processCurrent() });
     const row = objectValue(stored.data['book']);
     if ((typeof row?.['origin'] === 'string' && row['origin'] !== seed.sourceId) ||
       (typeof row?.['bookUrl'] === 'string' && row['bookUrl'] !== seed.bookId)) {
@@ -1021,8 +1112,6 @@ export class BookAcquisitionCoordinator {
         actual.searchVariables = seed.sourceVersion === version ? seed.searchVariables : [];
       }
     }
-    const processCurrent = (): boolean => !this.bookJobCancelled(job) && this.versions.get(seed.sourceId) === version &&
-      this.sourceIsReadable(seed.sourceId);
     const isCurrent = (): boolean => processCurrent();
     const canDispatch = (): boolean => (job.priority !== 'background' || !this.hasForegroundAcquisition()) &&
       (job.started || job.consumers.some((consumer: BookConsumer): boolean =>
@@ -1075,7 +1164,8 @@ export class BookAcquisitionCoordinator {
           await this.request('search-book.put', { origin: seed.sourceId, bookUrl: seed.bookId,
             acquisition: { schemaVersion: 2, sourceVersion: version, checkedAt: attemptId,
               failureStage: forceRefresh ? 'refresh' : failure.command === 'book.detail' ? 'detail' : 'catalog',
-              stage: 'failed', failureCategory: failure.category, message: errorMessageOf(failure) } });
+              stage: 'failed', failureCategory: failure.category, message: errorMessageOf(failure) } },
+            { shouldCancel: (): boolean => !isCurrent() });
         } catch (_publicationError) { /* A failed fact publication never erases the original source failure. */ }
       }
       throw failure;

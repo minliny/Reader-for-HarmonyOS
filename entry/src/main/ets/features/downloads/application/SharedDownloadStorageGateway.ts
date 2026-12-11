@@ -686,7 +686,7 @@ export class SharedDownloadStorageGateway {
   private async queryCoreCleanupOperation(operationId: string, current: () => boolean): Promise<JsonObject | undefined> {
     try {
       const event = await this.runtime.request('cache.storage.cleanup.operation.query', { operationId },
-        { timeoutMs: 30000, canDispatch: current, canContinue: current });
+        { canDispatch: current, canContinue: current });
       return event.data;
     } catch (error) {
       if (error instanceof ReaderCoreRequestError &&
@@ -700,7 +700,7 @@ export class SharedDownloadStorageGateway {
   private async settleCoreCleanupOperation(operationId: string, sequence: number,
     acknowledgedHostFiles: JsonObject[]): Promise<void> {
     await this.runtime.request('cache.storage.cleanup.operation.settle',
-      { operationId, sequence, acknowledgedHostFiles }, { timeoutMs: 30000 });
+      { operationId, sequence, acknowledgedHostFiles });
   }
 
   private async runSettingsTextCleanup(evidence: ReaderWriteEvidence, current: () => boolean,
@@ -1243,7 +1243,7 @@ export class SharedDownloadStorageGateway {
       params['sequence'] = sequence;
     }
     try {
-      const event = await this.runtime.request('cache.storage.cleanup', params, { timeoutMs: 30000, canDispatch, canContinue: canDispatch,
+      const event = await this.runtime.request('cache.storage.cleanup', params, { canDispatch, canContinue: canDispatch,
         onDispatch: (): void => { evidence?.dispatched(); } });
       this.check(event.data);
       return event.data;

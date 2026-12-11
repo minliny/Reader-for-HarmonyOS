@@ -5,6 +5,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { httpResponseFailureSummary } from '../../entry/src/main/ets/common/ErrorMessage.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_HILOG_STUB,
@@ -139,6 +140,53 @@ test('syncFailureMessage maps WebDAV config backup failures to WEBDAV_INVALID_BA
     syncFailureMessage(new Error('安全配置中没有备份加密密码')),
     '安全配置中没有备份加密密码',
   );
+});
+
+test('WebDAV and bookshelf recovery logs keep the quarantine reason public and the raw parser detail private', async (t) => {
+  const filesDir = await withTempDir(t, 'webdav-log-privacy-');
+  const store = new WebDavConfiguration();
+  const viewModes = new BookshelfViewModePreferences();
+  const context = { filesDir } as never;
+  store.attachContext(context);
+  viewModes.attachContext(context);
+  const secret = 'private-fragment';
+  const start = warnings.length;
+
+  prefData(filesDir).set('webdavRestoreJournal', secret);
+  await assert.rejects(() => store.loadRestoreJournal(), WebDavRestoreAnchorCorruptError);
+  prefData(filesDir).set('webdavRestoreJournal', secret);
+  await assert.rejects(() => viewModes.save('list'), WebDavRestoreAnchorCorruptError);
+
+  const emitted = warnings.slice(start);
+  const anchorWarnings = emitted.filter((line) => line.startsWith('WebDavRestoreAnchor quarantined corrupt'));
+  assert.equal(anchorWarnings.length, 2);
+  for (const line of anchorWarnings) {
+    assert.match(line, /^WebDavRestoreAnchor quarantined corrupt %\{public\}s: %\{private\}s:webdavRestoreJournal\|/);
+    assert.ok(line.includes(secret));
+  }
+  const recoveryWarnings = emitted.filter((line) => line.startsWith('WEBDAV_CONFIG_LOAD_FAIL'));
+  assert.equal(recoveryWarnings.length, 2);
+  for (const line of recoveryWarnings) {
+    assert.match(line, /^WEBDAV_CONFIG_LOAD_FAIL reason=%\{public\}s detail=%\{private\}s:corrupt_journal_webdavRestoreJournal\|/);
+    assert.ok(line.includes(secret));
+  }
+});
+
+test('public source response evidence includes the stage and status without network or book data', () => {
+  const error = {
+    message: 'Private book text',
+    details: {
+      category: 'SOURCE_HTTP_FAILED',
+      outerStage: 'chapter.content',
+      cause: {
+        phase: 'response',
+        httpStatus: 403,
+        requestHost: 'private-source.example',
+        finalUrl: 'https://private-source.example/book?token=private-token',
+      },
+    },
+  };
+  assert.equal(httpResponseFailureSummary(error), 'stage=chapter.content status=403');
 });
 
 test('WebDavConfiguration quarantines corrupt restore/backup journals while keeping valid pending journals', async (t) => {

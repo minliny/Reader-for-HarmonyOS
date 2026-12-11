@@ -112,7 +112,7 @@ export class SyncLibraryBackupCoordinator {
         configNeedsOriginal,
       };
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'WebDAV library configuration load failed: %{public}s', syncFailureMessage(error));
+      hilog.warn(0x5244, 'Reader', 'WebDAV library configuration load failed: %{private}s', syncFailureMessage(error));
       throw error;
     }
   }

@@ -236,7 +236,7 @@ export class SyncGateway {
       if (configSaveIntent === undefined || !(error instanceof SyntaxError || error instanceof WebDavRecordFormatError)) {
         throw error;
       }
-      hilog.warn(0x5244, 'Reader', 'WebDAV state unreadable with pending config intent, falling back to empty config: %{public}s',
+      hilog.warn(0x5244, 'Reader', 'WebDAV state unreadable with pending config intent, falling back to empty config: %{private}s',
         syncFailureMessage(error));
       state = { config: null };
     }
@@ -247,7 +247,7 @@ export class SyncGateway {
         configSavePayloadAvailable = await this.credentials.canContinueConfigIntent(configSaveIntent.operationId);
       } catch (error) {
         if (!(error instanceof SyntaxError || error instanceof WebDavRecordFormatError)) throw error;
-        hilog.warn(0x5244, 'Reader', 'WebDAV config intent payload unreadable, treating as unavailable: %{public}s',
+        hilog.warn(0x5244, 'Reader', 'WebDAV config intent payload unreadable, treating as unavailable: %{private}s',
           syncFailureMessage(error));
         configSavePayloadAvailable = false;
       }
@@ -294,7 +294,7 @@ export class SyncGateway {
       try {
         existing = await this.credentials.loadSerialized();
       } catch (error) {
-        hilog.warn(0x5244, 'Reader', 'WebDAV existing config unreadable before save, proceeding without secret reuse: %{public}s', syncFailureMessage(error));
+        hilog.warn(0x5244, 'Reader', 'WebDAV existing config unreadable before save, proceeding without secret reuse: %{private}s', syncFailureMessage(error));
       }
       const normalizedUrl = requireWebDavBaseUrl(urlValue);
       const user = userValue.trim();
@@ -669,7 +669,7 @@ export class SyncGateway {
     const authorization = buildWebDavAuthorization(config);
     if (authorization !== undefined) params['auth'] = authorization;
     this.assertAdmission(admitted);
-    const event = await this.runtimeOwner.request('sync.webdav.transaction.start', params, { timeoutMs: 30000 });
+    const event = await this.runtimeOwner.request('sync.webdav.transaction.start', params);
     return decodeWebDavTransaction(event.data, this.hostConfiguration);
   }
 
@@ -800,7 +800,7 @@ export class SyncGateway {
         const event = await this.runtimeOwner.request('sync.webdav.transaction.advance', {
           transactionId: current.transactionId,
           responses,
-        }, { timeoutMs: 30000 });
+        });
         const advanced = decodeWebDavTransaction(event.data, this.hostConfiguration);
         assertWebDavTransactionIdentity(current.transactionId, advanced.transactionId,
           'sync.webdav.transaction.advance');
@@ -827,9 +827,9 @@ export class SyncGateway {
     try {
       this.assertAdmission(admitted);
       observation?.write.dispatched();
-      const result = await this.runtimeOwner.request('runtime.storage.apply', descriptor, { timeoutMs: 30000 });
+      const result = await this.runtimeOwner.request('runtime.storage.apply', descriptor);
       this.assertOwner();
-      await this.runtimeOwner.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
+      await this.runtimeOwner.request('runtime.storage.flush');
       const manifest = requireSyncJsonObject(result.data['manifest'], 'runtime.storage.apply manifest');
       const applied = manifest['checksum'];
       if (typeof applied !== 'string' || !/^[0-9a-f]{64}$/.test(applied)) throw new Error('备份恢复结果校验值无效');
@@ -893,7 +893,7 @@ export class SyncGateway {
     try {
       existing = await this.credentials.loadSerialized();
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'WebDAV existing config unreadable before test, proceeding without secret reuse: %{public}s', syncFailureMessage(error));
+      hilog.warn(0x5244, 'Reader', 'WebDAV existing config unreadable before test, proceeding without secret reuse: %{private}s', syncFailureMessage(error));
     }
     const normalizedUrl = requireWebDavBaseUrl(urlValue);
     const user = userValue.trim();

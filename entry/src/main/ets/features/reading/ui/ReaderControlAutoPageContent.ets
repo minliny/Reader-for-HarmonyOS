@@ -99,7 +99,7 @@ export struct ReaderControlAutoPageContent {
       })
       .catch((error: Error): void => {
         // Optional font warmup failure falls back to system fonts cleanly.
-        hilog.warn(0x5244, 'Reader', '%{public}s', `AutoPage font preparation failed: ${error?.message ?? 'unknown'}`);
+        hilog.warn(0x5244, 'Reader', 'AutoPage font preparation failed: %{private}s', error?.message ?? 'unknown');
       });
   }
 

@@ -442,7 +442,7 @@ export class ReaderPlaybackAndControlController {
       speechPauseCurrent: (_speech, start: number): (() => boolean) => (): boolean =>
         this.ctx.renderState.published.mounted && this.ctx.shared.autoPage.isStartCurrent(start),
       pauseFailed: (error: Error, isCurrent: () => boolean): void => {
-        if (isCurrent()) hilog.warn(0x5244, 'Reader', 'Auto-page TTS pause failed: %{public}s', errorMessageOf(error));
+        if (isCurrent()) hilog.warn(0x5244, 'Reader', 'Auto-page TTS pause failed: %{private}s', errorMessageOf(error));
       },
       admitStart: (start: number): boolean => this.ctx.shared.autoPage.admitStart(start),
       start: (resuming: boolean): void => {
@@ -887,7 +887,7 @@ export class ReaderPlaybackAndControlController {
 
   pauseTts(): void {
     void this.ttsCoordinatorValue?.pause().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS pause warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS pause warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -902,7 +902,7 @@ export class ReaderPlaybackAndControlController {
       }
     }).catch((error: Error): void => {
       if (morphing || this.ctx.renderState.overlay.sessionLaunch?.geometry.type === 'tts') this.launchMotion.cancel('failure');
-      hilog.warn(0x5244, 'Reader', 'TTS resume warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS resume warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -915,7 +915,7 @@ export class ReaderPlaybackAndControlController {
   stopTts(): void {
     this.invalidateSpeechFollow();
     this.stopTtsSession('user', (error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS stop warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS stop warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -925,19 +925,19 @@ export class ReaderPlaybackAndControlController {
 
   previousTtsParagraph(): void {
     void this.ttsCoordinatorValue?.previous().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS previous warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS previous warning: %{private}s', errorMessageOf(error));
     });
   }
 
   nextTtsParagraph(): void {
     void this.ttsCoordinatorValue?.next().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS next warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS next warning: %{private}s', errorMessageOf(error));
     });
   }
 
   seekTtsParagraph(index: number): void {
     void this.ttsCoordinatorValue?.seek(index).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS seek warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS seek warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1148,7 +1148,7 @@ export class ReaderPlaybackAndControlController {
 
   private logTtsFailure(stage: string, error: Error): void {
     const message = errorMessageOf(error);
-    hilog.warn(0x5244, 'Reader', 'TTS %{public}s failed: %{public}s', stage, message);
+    hilog.warn(0x5244, 'Reader', 'TTS %{public}s failed: %{private}s', stage, message);
     this.ctx.renderState.session.ttsState = readerTtsStateWithError(
       this.ctx.renderState.session.ttsState,
       message || ('TTS ' + stage + ' failed'),
@@ -1157,7 +1157,7 @@ export class ReaderPlaybackAndControlController {
 
   stopReaderTtsAudition(): void {
     void this.ttsCoordinatorValue?.stopAudition().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS stop audition warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS stop audition warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1282,7 +1282,7 @@ export class ReaderPlaybackAndControlController {
         selection === this.ctx.route.chapterSelectionToken() &&
         this.sourceSwitchReveal.isEpoch(revealEpoch));
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'Source switch toast warning: %{public}s', errorMessageOf(error as Error));
+      hilog.warn(0x5244, 'Reader', 'Source switch toast warning: %{private}s', errorMessageOf(error as Error));
     }
     this.ctx.renderState.overlay.sourceSwitchRevealOpacity = 1;
     this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
@@ -1353,7 +1353,7 @@ export class ReaderPlaybackAndControlController {
     this.ttsPrivacyUnsubscribe?.();
     this.ttsPrivacyUnsubscribe = undefined;
     void this.ttsBinding?.coordinator.dispose().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'TTS dispose warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'TTS dispose warning: %{private}s', errorMessageOf(error));
     });
     this.ttsBinding = undefined;
     this.ctx.renderState.session.ttsState = createReaderTtsState(false);

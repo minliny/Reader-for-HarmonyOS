@@ -104,7 +104,7 @@ function main() {
       execFileSync(compiler, compileArgs, { cwd: root, stdio: 'inherit' });
       const runArgs = suite.makeArgs ? suite.makeArgs(workDir) : [];
       console.log(`[cpp-bookturn] running ${suite.name}...`);
-      execFileSync(binPath, runArgs, { cwd: root, stdio: 'inherit' });
+      execFileSync(binPath, runArgs, { cwd: root, stdio: 'inherit', timeout: 60_000 });
       console.log(`[cpp-bookturn] PASS ${suite.name}`);
     }
     console.log(`[cpp-bookturn] All ${SUITES.length}/${SUITES.length} suites PASS`);

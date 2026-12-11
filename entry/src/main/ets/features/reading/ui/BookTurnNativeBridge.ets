@@ -193,7 +193,7 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
   private configuredWidth: number = 0;
   private configuredHeight: number = 0;
   private eventListener: ((event: BookTurnNativeEvent) => void) | undefined;
-  private released: boolean = true;
+  private ownership: 'active' | 'suspended' | 'released' = 'released';
 
   constructor(componentId: string) {
     this.componentId = componentId;
@@ -201,14 +201,16 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
 
   mount(listener: (event: BookTurnNativeEvent) => void): void {
     this.eventListener = listener;
-    if (!this.released) return;
-    this.released = !bookTurnNative.setEventCallback(this.componentId, (event: number, generation: number, detail: number): void => {
+    if (this.ownership === 'active') return;
+    if (bookTurnNative.setEventCallback(this.componentId, (event: number, generation: number, detail: number): void => {
       this.onNativeEvent(event, generation, detail);
-    });
+    })) {
+      this.ownership = 'active';
+    }
   }
 
   private onNativeEvent(event: number, generation: number, detail: number): void {
-    if (this.released) return;
+    if (this.ownership !== 'active') return;
     // A new EGL surface has no resident textures; READY must revoke old uploads too.
     if (event === BOOK_TURN_EVENT_SURFACE_READY) this.clearCapturedTextures();
     if (event === BOOK_TURN_EVENT_SURFACE_READY || event === BOOK_TURN_EVENT_SURFACE_LOST ||
@@ -225,12 +227,12 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
     this.eventListener?.(new BookTurnNativeEvent(event, generation, detail));
   }
 
-  release(): void {
-    if (this.released) return;
-    this.released = true;
+  release(suspend: boolean = false): void {
+    if (this.ownership === 'released' || (suspend && this.ownership === 'suspended')) return;
+    this.ownership = suspend ? 'suspended' : 'released';
     this.eventListener = undefined;
     this.clearCapturedTextures();
-    bookTurnNative.releaseHost(this.componentId);
+    bookTurnNative.releaseHost(this.componentId, suspend);
   }
 
   capturedIdentity(slot: BookTurnTextureSlot): string {

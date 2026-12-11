@@ -269,6 +269,7 @@ export interface ReadingBookAcquisitionPort {
     processingVersion: string | undefined,
     message?: string,
     checkedAt?: number,
+    isCurrent?: () => boolean,
   ): Promise<void>;
   request(method: string, params?: JsonObject, options?: BookRequestOptions, priority?: BookRequestPriority): Promise<ReaderCoreResultEvent>;
 }

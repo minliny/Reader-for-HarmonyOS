@@ -22,9 +22,7 @@ export const MAX_FORM_FIELDS = 256;
 export const MAX_FORM_FIELD_CHARS = 1024 * 1024;
 export const MAX_MULTIPART_FILES = 64;
 export const MAX_MULTIPART_METADATA_CHARS = 64 * 1024;
-// Host total deadline must not exceed Core's default 30s request timeout, so
-// a Core caller that gives up never leaves this Host running in the
-// background beyond its own budget.
+// Budget for one Host transfer. A Core RPC may perform multiple transfers.
 export const TOTAL_DEADLINE_MS = 25000;
 
 export type RetryPolicy = {

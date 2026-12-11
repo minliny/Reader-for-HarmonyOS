@@ -422,13 +422,15 @@ export default class EntryAbility extends UIAbility {
         }));
       } catch (error) {
         hilog.error(DOMAIN, 'Reader', 'READER_VM_CACHE_CLEAR %{public}s', JSON.stringify({
-          result: 'failed', error: (error as Error).message,
+          result: 'failed', error: 'cache-clear-failed',
         }));
+        hilog.error(DOMAIN, 'Reader', 'Cache clear failed: %{private}s', errorMessageOf(error));
       }
     }).catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'READER_VM_CACHE_CLEAR %{public}s', JSON.stringify({
-        result: 'recovery-failed', error: error.message,
+        result: 'recovery-failed', error: 'cache-clear-recovery-failed',
       }));
+      hilog.error(DOMAIN, 'Reader', 'Cache clear recovery failed: %{private}s', errorMessageOf(error));
     });
   }
 

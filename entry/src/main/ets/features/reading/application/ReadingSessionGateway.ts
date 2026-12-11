@@ -852,6 +852,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     const baseUrl = rawHttp !== null && typeof rawHttp === 'object' && !Array.isArray(rawHttp) ?
       optionalString(rawHttp as JsonObject, 'finalUrl', 'chapter.content http', fail) : undefined;
     const document = await materializeReadingDocument(result.data, identity.sourceId, baseUrl ?? selected.url, isCurrent);
+    if (isCurrent?.() === false) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消', 'chapter.content');
     const bodyVerdict = classifyChapterBody(document.content, document.images.length > 0);
     const rejected = bodyVerdict.kind === 'readable' ? undefined : bodyVerdict;
     if (rejected !== undefined && via === 'cache') {
@@ -859,7 +860,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
     if (coordinator !== undefined && (rejected !== undefined || !cacheRefreshRequired)) {
       void coordinator.reportVerdict(session, selected.index, selected.url, document.contentVersion,
-        bodyVersion, processingVersion, rejected?.reason, attemptAt).catch((): void => {
+        bodyVersion, processingVersion, rejected?.reason, attemptAt, isCurrent).catch((): void => {
           // Best-effort acquisition verdict reporting must not fail chapter display.
         });
     }

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
@@ -59,6 +60,48 @@ hooks.deregister();
 function sha256Hex(payload: string): string {
   return createHash('sha256').update(payload, 'utf8').digest('hex');
 }
+
+test('closing the owner cancels each deferred import RPC and preserves unresolved local files', async () => {
+  for (const retiringAt of ['import.finalize', 'bookshelf.list', 'local_book.toc']) {
+    let ready = true;
+    let removed = false;
+    let reconciled = false;
+    const calls: string[] = [];
+    let cancellation: Array<boolean | undefined> = [];
+    const bookId = 'local:deferred';
+    const host = {
+      readPendingLocalImportFinalizes: async () => retiringAt === 'import.finalize'
+        ? [{ transactionId: 'deferred-operation', rollbackToken: {} }] : [],
+      removePendingLocalImportFinalize: async () => { removed = true; },
+      reconcileAbandonedLocalBookStages: async (inspect: (bookId: string) => Promise<boolean | undefined>) => {
+        reconciled = true;
+        assert.equal(await inspect(bookId), undefined);
+      },
+    };
+    const runtime = {
+      request: async (method: string, _params: JsonObject, options: RequestOptions) => {
+        calls.push(method);
+        // Return a late success even when cancellation became visible, as a
+        // transport can have already collected the terminal receipt.
+        if (method === retiringAt) {
+          const before = options.shouldCancel?.();
+          ready = false;
+          cancellation = [before, options.shouldCancel?.()];
+        }
+        if (method === 'import.finalize') return { data: { kind: 'localBook', data: { finalized: true } } };
+        if (method === 'bookshelf.list') return { data: { books: [], total: 0 } };
+        assert.equal(method, 'local_book.toc');
+        return { data: { sourceId: 'local', bookId, toc: [] } };
+      },
+    };
+    await recoverPendingLocalImportFinalizes(host as never, runtime as never, () => ready);
+    assert.deepEqual(calls, retiringAt === 'local_book.toc' ? ['bookshelf.list', retiringAt] : [retiringAt]);
+    assert.deepEqual(cancellation, [false, true]);
+    assert.equal(ready, false);
+    assert.equal(removed, false);
+    assert.equal(reconciled, retiringAt === 'local_book.toc');
+  }
+});
 
 test('R33: active .book stage survives concurrent Core reconciliation while orphans unlink and accepted books promote', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r33-stage-'));
@@ -158,10 +201,13 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
       kind: 'localBook',
       input: { bookId: persistedBookId, fileName: 'persisted.txt', filePath: persistedStage },
     });
-    await cli.request('import.persist', {
-      transactionId: `r33-real-${Date.now()}`,
+    const transactionId = `r33-real-${Date.now()}`;
+    const persisted = await cli.request('import.persist', {
+      transactionId,
       parsed: parsed.data,
     });
+    const pendingFinalize = { transactionId, rollbackToken: persisted.data['rollbackToken'] };
+    let pending: typeof pendingFinalize[] = [];
 
     const realOrphanContent = 'true core orphan bytes not imported anywhere';
     const realOrphanHash = sha256Hex(realOrphanContent);
@@ -171,8 +217,11 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     const assets = new ReaderHostLocalBookAssets({ filesDir } as never);
     const host = {
       getContext: () => ({ filesDir }),
-      readPendingLocalImportFinalizes: async () => [],
-      removePendingLocalImportFinalize: async () => {},
+      readPendingLocalImportFinalizes: async () => pending,
+      removePendingLocalImportFinalize: async (id: string) => {
+        assert.equal(id, transactionId);
+        pending = [];
+      },
       reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
         assets.reconcileAbandonedStagesWithCore(fn),
     };
@@ -190,7 +239,18 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
 
     // 2. Against REAL reader-cli: empty bookshelf.list, Core local_book.toc proves persistedBookId is materialized (-> PROMOTE!)
     // while realOrphan returns real Core INVALID_PARAMS + { sourceId: 'local', bookId } (-> UNLINK!).
-    await recoverPendingLocalImportFinalizes(host as never, cli as never, () => true);
+    pending = [pendingFinalize];
+    const recoveryTimeouts: Array<[string, number | undefined]> = [];
+    const transport = {
+      request(method: string, params: JsonObject, options: RequestOptions) {
+        recoveryTimeouts.push([method, options.timeoutMs]);
+        return cli.request(method, params);
+      },
+    };
+    await recoverPendingLocalImportFinalizes(host as never, transport as never, () => true);
+    assert.deepEqual(pending, []);
+    assert.deepEqual(recoveryTimeouts.filter(([method]) => method === 'import.finalize' || method === 'local_book.toc'),
+      [['import.finalize', 180_000], ['local_book.toc', 120_000], ['local_book.toc', 120_000]]);
 
     assert.equal(existsSync(persistedStage), false);
     assert.equal(await readFile(path.join(assetDir, `${persistedHash}.source`), 'utf8'), persistedContent);

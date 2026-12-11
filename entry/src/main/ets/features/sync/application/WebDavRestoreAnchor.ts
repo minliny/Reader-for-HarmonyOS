@@ -70,7 +70,7 @@ export async function readPreferencesRestoreAnchor(store: RestoreAnchorStore, on
     return decode(raw);
   } catch (error) {
     const detail = errorMessageOf(error);
-    hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt %{public}s: %{public}s',
+    hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt %{public}s: %{private}s',
       RESTORE_ANCHOR_PREFERENCES_KEY, detail);
     onCorrupt?.(detail);
     try {
@@ -130,7 +130,7 @@ export async function readLegacyFileRestoreAnchor(filesDir: string): Promise<Web
   const raw = await readFile(path);
   if (raw === undefined) return undefined;
   try { return decode(raw); } catch (error) {
-    hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt file anchor: %{public}s', errorMessageOf(error));
+    hilog.warn(0x5244, 'Reader', 'WebDavRestoreAnchor quarantined corrupt file anchor: %{private}s', errorMessageOf(error));
     await fileIo.rename(path, `${path}.corrupt.${Date.now()}`);
     throw new WebDavRestoreAnchorCorruptError();
   }

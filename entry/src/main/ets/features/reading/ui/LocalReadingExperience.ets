@@ -424,7 +424,7 @@ export struct ReadingExperience {
       this.chromeState.brightnessRevision += 1;
     },
     reportFailure: (operation: string, error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Brightness %{public}s warning: %{public}s', operation, errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Brightness %{public}s warning: %{private}s', operation, errorMessageOf(error));
     },
   });
 
@@ -1431,6 +1431,7 @@ export struct ReadingExperience {
       this.brightnessSession.refresh();
       this.viewportAndPrefs.requestReaderWindowChrome();
       this.playbackAndControl.scheduleTtsFollow();
+      this.pageTurn.mount();
     } else {
       this.pageTurn.cancelAutomaticPageStart();
       this.playbackAndControl.stopReaderTtsAudition();
@@ -1442,6 +1443,7 @@ export struct ReadingExperience {
       this.chapterSession.handoffPendingProgress();
       this.brightnessSession.restore();
       this.pageTurn.backgroundBookmark();
+      this.pageTurn.suspendBookTurnSurface();
     }
     this.viewportAndPrefs.syncForegroundSystemPreferences();
     this.playbackAndControl.observePrefetchActivity();

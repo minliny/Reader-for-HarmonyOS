@@ -68,6 +68,7 @@ public:
 
     bool Initialize(void* nativeWindow, uint64_t width, uint64_t height);
     void Resize(uint64_t width, uint64_t height);
+    // EGL and GL teardown runs on the renderer's context-owning thread.
     void Shutdown();
     bool Upload(TexturePayload&& payload);
     void Invalidate(TextureSlot slot);

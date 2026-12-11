@@ -433,7 +433,7 @@ export class ReaderViewportAndPrefsController {
     void saved.then((): void => {
       this.refreshAppearanceSaveRecovery(lifecycleToken);
     }).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Appearance save failed: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Appearance save failed: %{private}s', errorMessageOf(error));
       this.refreshAppearanceSaveRecovery(lifecycleToken);
     });
   }
@@ -471,7 +471,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   private showAppearanceFailure(message: string, error: Error): void {
-    hilog.warn(0x5244, 'Reader', '%{public}s: %{public}s', message, errorMessageOf(error));
+    hilog.warn(0x5244, 'Reader', '%{public}s: %{private}s', message, errorMessageOf(error));
     try {
       const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
       this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), { message }, (): boolean =>
@@ -480,7 +480,7 @@ export class ReaderViewportAndPrefsController {
         this.ctx.route.appForeground() &&
         this.ctx.route.windowChromeActive());
     } catch (toastError) {
-      hilog.warn(0x5244, 'Reader', 'Appearance failure toast warning: %{public}s', errorMessageOf(toastError as Error));
+      hilog.warn(0x5244, 'Reader', 'Appearance failure toast warning: %{private}s', errorMessageOf(toastError as Error));
     }
   }
 
@@ -540,7 +540,7 @@ export class ReaderViewportAndPrefsController {
           lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
           return;
         }
-        hilog.warn(0x5244, 'Reader', 'Continuous pre-switch save failed: %{public}s', errorMessageOf(error));
+        hilog.warn(0x5244, 'Reader', 'Continuous pre-switch save failed: %{private}s', errorMessageOf(error));
         try {
           this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), {
             message: '进度保存失败，请重试切换翻页效果',
@@ -549,7 +549,7 @@ export class ReaderViewportAndPrefsController {
             lifecycle === this.ctx.renderState.published.lifecycleGeneration &&
             this.ctx.route.appForeground() && this.ctx.route.windowChromeActive());
         } catch (toastError) {
-          hilog.warn(0x5244, 'Reader', 'Page style toast warning: %{public}s', errorMessageOf(toastError as Error));
+          hilog.warn(0x5244, 'Reader', 'Page style toast warning: %{private}s', errorMessageOf(toastError as Error));
         }
       });
       return;
@@ -608,7 +608,7 @@ export class ReaderViewportAndPrefsController {
         };
       },
       notifyPolicyRestored: (error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Reader settings rollback warning: %{public}s', errorMessageOf(error));
+        hilog.warn(0x5244, 'Reader', 'Reader settings rollback warning: %{private}s', errorMessageOf(error));
       },
       finishPolicyRequest: (): void => {
         if (this.windowPolicyGeneration !== generation) return;
@@ -757,7 +757,7 @@ export class ReaderViewportAndPrefsController {
 
   refreshTtsWindowPolicy(): void {
     void this.applyReaderWindowPolicy().catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Window policy update warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Window policy update warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -914,7 +914,7 @@ export class ReaderViewportAndPrefsController {
       this.conversionLoaded = true;
       this.ctx.renderState.chrome.chineseConversionMode = mode;
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'Chinese conversion mode load failed: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Chinese conversion mode load failed: %{private}s', errorMessageOf(error));
     }
   }
 
@@ -955,7 +955,7 @@ export class ReaderViewportAndPrefsController {
       const fact = gateway.snapshot();
       this.ctx.renderState.chrome.chineseConversionOperationId =
         fact.blocked && fact.method === 'reader.chinese-conversion.put' ? fact.operationId ?? '' : '';
-      hilog.warn(0x5244, 'Reader', 'Chinese conversion save failed: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Chinese conversion save failed: %{private}s', errorMessageOf(error));
       const message = fact.confirmation === 'unknown' || fact.blocked ?
         '转换原操作尚未确认，已保留原内容；再次选择只会核对/继续原操作' :
         fact.confirmation === 'confirmed' ? '转换已保存，当前内容刷新尚未完成，请重试阅读' :
@@ -964,7 +964,7 @@ export class ReaderViewportAndPrefsController {
         this.ctx.shared.transientFeedback.show((): UIContext => this.ctx.route.uiContext(), { message }, (): boolean =>
           isCurrent() && this.ctx.route.appForeground() && this.ctx.route.windowChromeActive());
       } catch (toastError) {
-        hilog.warn(0x5244, 'Reader', 'Conversion toast warning: %{public}s', errorMessageOf(toastError as Error));
+        hilog.warn(0x5244, 'Reader', 'Conversion toast warning: %{private}s', errorMessageOf(toastError as Error));
       }
     });
   }

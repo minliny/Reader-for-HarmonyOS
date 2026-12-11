@@ -25,7 +25,6 @@ type MangaDisplaySession = { scope: MangaDisplaySessionScope; current: () => boo
 
 interface ReaderRuntimeImagePorts {
   readonly request: (method: string, params?: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;
-  readonly requestTimeoutMs: number;
   readonly fetchImageBytes: (request: JsonObject, current: () => boolean) => Promise<Uint8Array>;
   readonly captureMangaContentValidity: (sourceId: string, bookId: string) => () => boolean;
   readonly downloadStorage: () => SharedDownloadStorageGateway | undefined;
@@ -520,7 +519,7 @@ export class ReaderRuntimeImageResources {
         resourceRef: identity.resourceRef,
         sourceRuleVersion: expectedSourceVersion,
       }, (params: JsonObject): Promise<ReaderCoreResultEvent> => this.ports.request('manga.resource.prepare', params,
-        { timeoutMs: 30000, shouldCancel: (): boolean => !isCurrent() }), isCurrent);
+        { shouldCancel: (): boolean => !isCurrent() }), isCurrent);
     }
     return this.ports.fetchImageBytes(
       await this.resolveReadingImageRequest(identity.sourceId, identity.imageUrl, identity.baseUrl, isCurrent, expectedSourceVersion), isCurrent);
@@ -602,7 +601,6 @@ export class ReaderRuntimeImageResources {
     // still-current selection cancels its own request on the first poll.
     const descriptor = await this.ports.request('source.imageRequest', params, {
       shouldCancel: isCurrent === undefined ? undefined : (): boolean => !isCurrent(),
-      timeoutMs: this.ports.requestTimeoutMs,
     });
     this.assertReadingImageCurrent(isCurrent);
     const request = descriptor.data['request'];

@@ -114,7 +114,7 @@ void OnSurfaceCreated(OH_NativeXComponent* component, void* window)
     std::lock_guard<std::mutex> lock(g_registryMutex);
     g_surfaces[id] = {component, window, retained, width, height};
     const auto entry = g_hosts.find(id);
-    if (entry != g_hosts.end() && entry->second != nullptr) {
+    if (entry != g_hosts.end() && g_callbacks.count(id) != 0) {
         entry->second->AttachSurface(retained, width, height);
     }
 }
@@ -133,7 +133,7 @@ void OnSurfaceChanged(OH_NativeXComponent* component, void* window)
     surface->second.width = width;
     surface->second.height = height;
     const auto entry = g_hosts.find(id);
-    if (entry != g_hosts.end() && entry->second != nullptr) {
+    if (entry != g_hosts.end() && g_callbacks.count(id) != 0) {
         entry->second->ResizeSurface(width, height);
     }
 }
@@ -141,22 +141,20 @@ void OnSurfaceChanged(OH_NativeXComponent* component, void* window)
 void OnSurfaceDestroyed(OH_NativeXComponent* component, void* window)
 {
     const std::string id = ComponentId(component);
-    std::shared_ptr<BookTurnHost> host;
-    uint64_t serial = 0;
+    std::shared_ptr<void> retainedWindow;
     {
         std::lock_guard<std::mutex> lock(g_registryMutex);
         const auto surface = g_surfaces.find(id);
         if (surface == g_surfaces.end() ||
             surface->second.component != component || surface->second.window != window) return;
+        // Drop the registry's reference outside its lock. The worker retains
+        // an attached window until its EGL surface has been destroyed.
+        retainedWindow = std::move(surface->second.retainedWindow);
         g_surfaces.erase(surface);
         const auto entry = g_hosts.find(id);
         if (entry != g_hosts.end() && entry->second != nullptr) {
-            host = entry->second;
-            serial = host->RequestSurfaceDetach();
+            entry->second->RequestSurfaceDetach();
         }
-    }
-    if (host != nullptr) {
-        host->WaitForSurfaceDetach(serial);
     }
 }
 
@@ -723,12 +721,10 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
     napi_unref_threadsafe_function(env, bridge->function);
     std::shared_ptr<CallbackBridge> previousBridge;
     std::shared_ptr<BookTurnHost> host;
-    bool createdHost = false;
     {
         std::lock_guard<std::mutex> lock(g_registryMutex);
         auto& slot = g_hosts[id];
-        createdHost = (slot == nullptr);
-        if (createdHost) slot = std::make_shared<BookTurnHost>();
+        if (slot == nullptr) slot = std::make_shared<BookTurnHost>();
         host = slot;
         const auto previous = g_callbacks.find(id);
         if (previous != g_callbacks.end()) {
@@ -746,10 +742,12 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
                 payload.release();
             }
         });
-        if (createdHost) {
-            const auto earlySurface = g_surfaces.find(id);
-            if (earlySurface != g_surfaces.end()) {
-                host->AttachSurface(earlySurface->second.retainedWindow, earlySurface->second.width, earlySurface->second.height);
+        if (previousBridge == nullptr) {
+            // The window may have stayed mounted in the background. Reattach
+            // on the same host, after its queued detach has been processed.
+            const auto surface = g_surfaces.find(id);
+            if (surface != g_surfaces.end()) {
+                host->AttachSurface(surface->second.retainedWindow, surface->second.width, surface->second.height);
             }
         }
     }
@@ -761,11 +759,15 @@ napi_value SetEventCallback(napi_env env, napi_callback_info info)
 
 napi_value ReleaseHost(napi_env env, napi_callback_info info)
 {
-    size_t count = 1;
-    napi_value argument = nullptr;
-    napi_get_cb_info(env, info, &count, &argument, nullptr, nullptr);
+    size_t count = 2;
+    napi_value arguments[2] = {};
+    napi_get_cb_info(env, info, &count, arguments, nullptr, nullptr);
     std::string id;
-    if (count != 1 || !GetString(env, argument, id)) return Boolean(env, false);
+    bool suspend = false;
+    if (count < 1 || !GetString(env, arguments[0], id) ||
+        (count == 2 && !GetBool(env, arguments[1], suspend))) {
+        return Boolean(env, false);
+    }
     std::shared_ptr<BookTurnHost> host;
     std::shared_ptr<CallbackBridge> previousBridge;
     {
@@ -776,19 +778,24 @@ napi_value ReleaseHost(napi_env env, napi_callback_info info)
             previousBridge->active.store(false, std::memory_order_release);
             g_callbacks.erase(callback);
         }
-        g_surfaces.erase(id);
         const auto entry = g_hosts.find(id);
-        if (entry != g_hosts.end()) {
-            host = std::move(entry->second);
-            g_hosts.erase(entry);
+        if (suspend) {
+            // Stop drawing even if ArkUI does not rebuild the XComponent
+            // in the background. Keep its window registration for resume.
+            if (entry != g_hosts.end()) entry->second->RequestSurfaceDetach();
+        } else {
+            g_surfaces.erase(id);
+            if (entry != g_hosts.end()) {
+                host = std::move(entry->second);
+                g_hosts.erase(entry);
+            }
         }
     }
-    // The worker can still be between capturing and invoking the old callback.
-    // Disable future captures and join outside the registry lock. An in-flight
-    // async texture copy may still hold the object, but cannot keep its worker alive.
+    // Stop event delivery immediately. The worker retires its EGL and VSync
+    // resources even when async texture copies temporarily keep the host alive.
     if (host != nullptr) {
         host->SetEventCallback({});
-        host->Shutdown();
+        BookTurnHost::Retire(std::move(host));
     }
     if (previousBridge != nullptr) {
         previousBridge->Close();

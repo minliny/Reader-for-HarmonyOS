@@ -328,7 +328,15 @@ export class ReaderPageTurnController {
   }
 
   mount(): void {
+    if (!this.ctx.route.appForeground()) return;
     this.bridge.session.mount((event: BookTurnNativeEvent): void => this.onNativeEvent(event));
+  }
+
+  suspendBookTurnSurface(): void {
+    const wasSimulating = this.usesBookTurnSimulation();
+    this.bridge.session.release(true);
+    this.bridge.releaseContent();
+    if (wasSimulating) this.bridge.fail();
   }
 
   private settlementCurrent(prepared: PreparedReaderPageTurn, lifecycle: number, generation: number): boolean {
@@ -960,7 +968,7 @@ export class ReaderPageTurnController {
       lifecycle !== this.ctx.renderState.published.lifecycleGeneration) {
       return;
     }
-    hilog.warn(0x5244, 'Reader', 'Adjacent page preparation failed: %{public}s', errorMessageOf(error));
+    hilog.warn(0x5244, 'Reader', 'Adjacent page preparation failed: %{private}s', errorMessageOf(error));
     this.advanceRenderRevision();
     this.drain();
     this.resumePendingPlayback();
@@ -1703,6 +1711,7 @@ export class ReaderPageTurnController {
     this.ctx.renderState.pageTurn.pageTurnDirection = undefined;
     this.ctx.renderState.pageTurn.pageTurnSettlementActive = false;
     this.ctx.renderState.pageTurn.bookTurnSurfaceOpacity = 0;
+    this.bridge.recoverIfIdle();
     this.retryRapid();
     this.finishPerformance('rollback');
     if (rearm) this.rearmAutomaticAfterRollback();
@@ -1813,6 +1822,7 @@ export class ReaderPageTurnController {
     this.schedulePreparation();
     this.drain();
     this.resumePendingPlayback();
+    this.bridge.recoverIfIdle();
     this.scheduleBookTurnTextures();
   }
 
@@ -2257,7 +2267,7 @@ export class ReaderPageTurnController {
           this.ctx.renderState.published.mounted && !this.ctx.renderState.published.exiting &&
           this.bookmarkUnavailableGeneration === generation && this.bookmarkUnavailableOwner === anchor);
       } catch (error) {
-        hilog.warn(0x5244, 'Reader', 'Bookmark unavailable toast warning: %{public}s', errorMessageOf(error as Error));
+        hilog.warn(0x5244, 'Reader', 'Bookmark unavailable toast warning: %{private}s', errorMessageOf(error as Error));
       }
       return;
     }

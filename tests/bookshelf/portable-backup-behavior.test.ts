@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import type { JsonObject } from '@reader/core-harmony';
+import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import { resolveCoreRecoveryPassphrase } from '../../entry/src/main/ets/common/LocalRecoveryFormat.ts';
 import type { LocalRecoveryLiveDatabaseProof } from '../../entry/src/main/ets/features/bookshelf/application/LocalRecoveryGateway.ts';
 import { importDownloadSource } from '../helpers/download-book-fixture.ts';
@@ -146,16 +146,16 @@ async function openFixture(t: TestContext) {
     assert.ok((await shelfBookIds(cli)).includes('newer-book'));
   }
 
-  const calls: Array<{ method: string; params: JsonObject }> = [];
+  const calls: Array<{ method: string; params: JsonObject; timeoutMs?: number }> = [];
   const statuses: unknown[] = [];
   let persistedBeforeRestore: Record<string, unknown> | undefined;
   function gateway(observeLiveDatabaseProof: () => Promise<LiveProof>) {
     return new LocalRecoveryGateway({
       getUIAbilityContext: () => ({ filesDir }),
       observeLiveDatabaseProof,
-      async request(method: string, params: JsonObject) {
+      async request(method: string, params: JsonObject, options?: RequestOptions) {
         assert.ok(cli);
-        calls.push({ method, params });
+        calls.push({ method, params, timeoutMs: options?.timeoutMs });
         if (method === 'runtime.storage.backup.restore') {
           persistedBeforeRestore = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
         }
@@ -224,8 +224,9 @@ test('R13: physical rollback succeeds for committedCurrent when postApplyLiveDb 
     await fixture.reopen();
     const gateway = fixture.gateway(() => fixture.observeProof('1', 44));
     assert.deepEqual(await gateway.rollbackPackage(''), { state: 'rolledBack' });
-    assert.deepEqual(fixture.calls.map(c => c.method), [
-      'library.package.restore.status', 'runtime.storage.backup.restore',
+    assert.deepEqual(fixture.calls.map(c => [c.method, c.timeoutMs]), [
+      ['library.package.restore.status', 120_000],
+      ['runtime.storage.backup.restore', undefined],
     ]);
     assert.deepEqual(fixture.statuses, ['committedCurrent']);
     assert.equal(fixture.persistedBeforeRestore?.rollbackDispatched, true);

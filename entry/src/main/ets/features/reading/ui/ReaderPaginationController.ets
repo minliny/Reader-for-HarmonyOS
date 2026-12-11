@@ -209,7 +209,7 @@ export class ReaderPaginationController {
       },
     };
     this.imageResources = new ReaderReadingImageResources(allocator, (error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Image release warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Image release warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -476,7 +476,7 @@ export class ReaderPaginationController {
       lifecycleToken !== this.ctx.renderState.published.lifecycleGeneration) {
       return;
     }
-    hilog.warn(0x5244, 'Reader', 'Reverse chapter measurement failed: %{public}s', errorMessageOf(error));
+    hilog.warn(0x5244, 'Reader', 'Reverse chapter measurement failed: %{private}s', errorMessageOf(error));
     this.work.previousChapterMeasurement = undefined;
     this.work.activeChapter = undefined;
     this.effects.onReverseMeasurementFailed();
@@ -1120,7 +1120,7 @@ export class ReaderPaginationController {
       liveLayoutSignature,
       remeasureFailedPage: (): void => this.measureAndPublishFirstPage(chapter, page.startScalar, first.progress, selection, lifecycle),
       diagnose: (error): void =>
-        hilog.error(0x5244, 'Reader', 'First page admission failed: %{public}s', errorMessageOf(error)),
+        hilog.error(0x5244, 'Reader', 'First page admission failed: %{private}s', errorMessageOf(error)),
       fail: (error): void => this.effects.onMeasurementFailed(error),
     }, (): ReaderFirstPagePlan => this.buildFirstPagePlan(first));
   }
@@ -1251,7 +1251,7 @@ export class ReaderPaginationController {
     const op = this.ctx.shared.progressProducers.persistPresented(intent, INITIAL_ANCHOR_MISMATCH)
       .then((): void => {})
       .catch((error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Ordinary first-page persist failed: %{public}s', errorMessageOf(error));
+        hilog.warn(0x5244, 'Reader', 'Ordinary first-page persist failed: %{private}s', errorMessageOf(error));
       });
     this.ordinaryPersistence = op;
     await op;
@@ -1330,7 +1330,7 @@ export class ReaderPaginationController {
         }
       },
       fail: (error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Continuous image load failed: %{public}s', errorMessageOf(error));
+        hilog.warn(0x5244, 'Reader', 'Continuous image load failed: %{private}s', errorMessageOf(error));
       },
     });
   }
@@ -1370,7 +1370,7 @@ export class ReaderPaginationController {
           });
       },
       fail: (error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Page image decode failed: %{public}s', errorMessageOf(error));
+        hilog.warn(0x5244, 'Reader', 'Page image decode failed: %{private}s', errorMessageOf(error));
       },
     });
   }

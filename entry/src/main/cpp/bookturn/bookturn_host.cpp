@@ -86,16 +86,7 @@ VsyncCallbacks& CallbackTargets()
 BookTurnHost::BookTurnHost()
 {
     (void)TerminalRetainTimeoutMs();
-    auto& callbacks = CallbackTargets();
-    std::lock_guard<std::mutex> lock(callbacks.mutex);
-    vsyncCallbackId_ = ++callbacks.nextId;
-    callbacks.targets.emplace(vsyncCallbackId_, this);
-    try {
-        renderThread_ = std::thread([this]() { Run(); });
-    } catch (...) {
-        callbacks.targets.erase(vsyncCallbackId_);
-        throw;
-    }
+    renderThread_ = std::thread([this]() { (void)Run(); });
 }
 
 BookTurnHost::~BookTurnHost()
@@ -105,27 +96,37 @@ BookTurnHost::~BookTurnHost()
 
 void BookTurnHost::Shutdown()
 {
-    std::call_once(shutdown_, [this]() {
-        {
-            auto& callbacks = CallbackTargets();
-            std::lock_guard<std::mutex> lock(callbacks.mutex);
-            callbacks.targets.erase(vsyncCallbackId_);
-        }
+    Stop(nullptr);
+}
+
+void BookTurnHost::Retire(std::shared_ptr<BookTurnHost> host)
+{
+    host->Stop(host);
+}
+
+void BookTurnHost::Stop(const std::shared_ptr<BookTurnHost>& retiringHost)
+{
+    std::call_once(shutdown_, [this, &retiringHost]() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
+            if (retiringHost != nullptr) {
+                renderThread_.detach();
+                retiringHost_ = retiringHost;
+            }
             stop_ = true;
-            ++surfaceRequestSerial_;
-            surfaceLifecycleSerialAtomic_.store(surfaceRequestSerial_, std::memory_order_release);
+            InvalidateSurface();
             condition_.notify_all();
-            surfaceCondition_.notify_all();
         }
-        frameLoopWanted_.store(false, std::memory_order_release);
         if (renderThread_.joinable()) renderThread_.join();
-        if (nativeVsync_ != nullptr) {
-            OH_NativeVSync_Destroy(nativeVsync_);
-            nativeVsync_ = nullptr;
-        }
     });
+}
+
+void BookTurnHost::InvalidateSurface()
+{
+    rendererReady_.store(false, std::memory_order_release);
+    readyMask_.store(0, std::memory_order_release);
+    ++surfaceRequestSerial_;
+    surfaceLifecycleSerialAtomic_.store(surfaceRequestSerial_, std::memory_order_release);
 }
 
 void BookTurnHost::AttachSurface(void* nativeWindow, uint64_t width, uint64_t height)
@@ -170,11 +171,10 @@ uint64_t BookTurnHost::RequestSurfaceDetach()
     std::lock_guard<std::mutex> lock(mutex_);
     if (stop_) return surfaceRequestSerial_;
     detachRequested_ = true;
-    const uint64_t serial = ++surfaceRequestSerial_;
-    surfaceLifecycleSerialAtomic_.store(serial, std::memory_order_release);
-    detachRequestSerial_ = serial;
+    InvalidateSurface();
+    detachRequestSerial_ = surfaceRequestSerial_;
     condition_.notify_all();
-    return serial;
+    return detachRequestSerial_;
 }
 
 void BookTurnHost::WaitForSurfaceDetach(uint64_t serial)
@@ -461,7 +461,7 @@ void BookTurnHost::OnVsyncFrame(long long timestamp)
 {
     std::lock_guard<std::mutex> lock(mutex_);
     vsyncFrameRequested_ = false;
-    if (!stop_) {
+    if (rendererReady_.load(std::memory_order_acquire)) {
         vsyncTickPending_ = true;
         vsyncTickTimestampNs_ = timestamp;
         vsyncTickPostedAt_ = std::chrono::steady_clock::now();
@@ -471,8 +471,20 @@ void BookTurnHost::OnVsyncFrame(long long timestamp)
 
 void BookTurnHost::RequestFrameIfWanted(std::unique_lock<std::mutex>& lock)
 {
-    if (stop_ || vsyncFrameRequested_ || !frameLoopWanted_.load(std::memory_order_acquire)) return;
-    if (nativeVsync_ == nullptr) nativeVsync_ = OH_NativeVSync_Create("reader-bookturn", 15);
+    if (stop_ || detachRequested_ || vsyncFrameRequested_ ||
+        !frameLoopWanted_.load(std::memory_order_acquire)) return;
+    if (nativeVsync_ == nullptr) {
+        lock.unlock();
+        nativeVsync_ = OH_NativeVSync_Create("reader-bookturn", 15);
+        if (nativeVsync_ != nullptr) {
+            auto& callbacks = CallbackTargets();
+            std::lock_guard<std::mutex> callbackLock(callbacks.mutex);
+            vsyncCallbackId_ = ++callbacks.nextId;
+            callbacks.targets.emplace(vsyncCallbackId_, this);
+        }
+        lock.lock();
+        if (stop_ || detachRequested_) return;
+    }
     OH_NativeVSync* vsync = nativeVsync_;
     const uintptr_t callbackId = vsyncCallbackId_;
     if (vsync == nullptr) return;
@@ -484,6 +496,18 @@ void BookTurnHost::RequestFrameIfWanted(std::unique_lock<std::mutex>& lock)
     if (status != 0) {
         vsyncFrameRequested_ = false;
     }
+}
+
+void BookTurnHost::CloseVsync()
+{
+    if (nativeVsync_ == nullptr) return;
+    {
+        auto& callbacks = CallbackTargets();
+        std::lock_guard<std::mutex> lock(callbacks.mutex);
+        callbacks.targets.erase(vsyncCallbackId_);
+    }
+    OH_NativeVSync_Destroy(nativeVsync_);
+    nativeVsync_ = nullptr;
 }
 
 void BookTurnHost::UpdateFrameLoopWanted(std::unique_lock<std::mutex>& lock)
@@ -504,7 +528,7 @@ void BookTurnHost::UpdateFrameLoopWanted(std::unique_lock<std::mutex>& lock)
     if (wanted) RequestFrameIfWanted(lock);
 }
 
-void BookTurnHost::Run()
+std::shared_ptr<BookTurnHost> BookTurnHost::Run()
 {
 #ifdef __APPLE__
     // Host-test builds (macOS) take the single-argument pthread_setname_np;
@@ -540,7 +564,8 @@ void BookTurnHost::Run()
             // initialized only after SURFACE_LOST has been published.
             const bool preserveAttach = attachRequested_ &&
                 pendingAttachSerial_ > serial;
-            std::shared_ptr<void> replacementWindow = preserveAttach ? std::move(pendingWindow_) : nullptr;
+            auto queuedWindow = std::move(pendingWindow_);
+            auto detachedWindow = std::move(attachedWindow_);
             const uint64_t replacementWidth = preserveAttach ? pendingSurfaceWidth_ : 0;
             const uint64_t replacementHeight = preserveAttach ? pendingSurfaceHeight_ : 0;
             const uint64_t replacementAttachSerial = preserveAttach ? pendingAttachSerial_ : 0;
@@ -548,7 +573,6 @@ void BookTurnHost::Run()
             detachRequested_ = false;
             attachRequested_ = false;
             resizeRequested_ = false;
-            pendingWindow_.reset();
             pendingSurfaceWidth_ = 0;
             pendingSurfaceHeight_ = 0;
             pendingAttachSerial_ = 0;
@@ -576,7 +600,7 @@ void BookTurnHost::Run()
             pendingClearSurfaceGeneration_ = 0;
 
             if (preserveAttach) {
-                pendingWindow_ = std::move(replacementWindow);
+                pendingWindow_ = std::move(queuedWindow);
                 pendingSurfaceWidth_ = replacementWidth;
                 pendingSurfaceHeight_ = replacementHeight;
                 pendingAttachSerial_ = replacementAttachSerial;
@@ -584,15 +608,12 @@ void BookTurnHost::Run()
             }
 
             frameLoopWanted_.store(false, std::memory_order_release);
+            vsyncFrameRequested_ = false;
             vsyncTickPending_ = false;
             vsyncTickTimestampNs_ = 0;
             lastFrameTimestampNs_ = 0;
             vsyncTickPostedAt_ = std::chrono::steady_clock::time_point {};
             fingerDown_ = false;
-            renderer_.Shutdown();
-            attachedWindow_.reset();
-            rendererReady_.store(false, std::memory_order_release);
-            readyMask_.store(0, std::memory_order_release);
             active_ = false;
             terminalCommit_ = false;
             liveInput_ = BookTurnInput {};
@@ -637,6 +658,13 @@ void BookTurnHost::Run()
             highlightFrameDirty_ = false;
             consecutiveDrawFailures_ = 0;
             firstFrameNotifiedGeneration_ = 0;
+            lock.unlock();
+            CloseVsync();
+            renderer_.Shutdown();
+            // The worker retains the native window through EGL surface destruction.
+            detachedWindow.reset();
+            queuedWindow.reset();
+            lock.lock();
             detachCompleteSerial_ = serial;
             lock.unlock();
             Notify(HostEvent::SURFACE_LOST, lostGeneration, 0, serial);
@@ -653,10 +681,13 @@ void BookTurnHost::Run()
             attachRequested_ = false;
             pendingAttachSerial_ = 0;
             lastFrameTimestampNs_ = 0;
+            auto previousWindow = std::move(attachedWindow_);
             lock.unlock();
             const bool initialized = renderer_.Initialize(window.get(), width, height);
+            previousWindow.reset();
+            if (!initialized) window.reset();
             lock.lock();
-            attachedWindow_ = initialized ? std::move(window) : nullptr;
+            attachedWindow_ = std::move(window);
             // A detach/new attach may have superseded this initialization
             // while EGL was being created.  Do not publish the old result;
             // the next loop iteration owns the current lifecycle.
@@ -1087,16 +1118,21 @@ void BookTurnHost::Run()
             }
         }
     }
+    auto queuedWindow = std::move(pendingWindow_);
+    for (auto& texture : pendingTextures_) {
+        texture.reset();
+    }
     lock.unlock();
     frameLoopWanted_.store(false, std::memory_order_release);
+    CloseVsync();
     renderer_.Shutdown();
-    rendererReady_.store(false, std::memory_order_release);
-    readyMask_.store(0, std::memory_order_release);
-    lock.lock();
     attachedWindow_.reset();
-    pendingWindow_.reset();
+    queuedWindow.reset();
+    lock.lock();
     renderStopped_ = true;
     surfaceCondition_.notify_all();
+    // The thread entry holds this reference until Run has returned and unlocked.
+    return std::move(retiringHost_);
 }
 
 void BookTurnHost::SetRetainedTerminalGeneration(uint64_t generation)

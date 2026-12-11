@@ -127,7 +127,7 @@ export class WebDavConfiguration {
   }
 
   private logLoadFailure(reason: string, detail: string = 'none'): void {
-    hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{public}s', reason, detail);
+    hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{private}s', reason, detail);
   }
 
   private async loadState(alias?: string, path: string = this.intentPath()): Promise<StoredWebDavState> {

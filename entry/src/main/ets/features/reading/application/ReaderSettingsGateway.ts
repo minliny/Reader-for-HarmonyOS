@@ -185,7 +185,7 @@ export class ReaderSettingsGateway {
       decoded = JSON.parse(raw) as
         ReaderSettingsSnapshot | ReaderSettingsSnapshotV4 | ReaderSettingsSnapshotV3 | ReaderSettingsSnapshotV2 | ReaderSettingsSnapshotV1;
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'Corrupt reader settings JSON; resetting to defaults: %{public}s',
+      hilog.warn(0x5244, 'Reader', 'Corrupt reader settings JSON; resetting to defaults: %{private}s',
         error instanceof Error ? error.message : String(error));
       ReaderSettingsGateway.state.accepted = fallback; return copyReaderSettingsSnapshot(fallback);
     }
@@ -195,7 +195,7 @@ export class ReaderSettingsGateway {
     if (decoded !== null && decoded.version !== 5) {
       try { await this.writeSnapshot(store, normalized); }
       catch (error) {
-        hilog.warn(0x5244, 'Reader', 'Failed to persist migrated reader settings snapshot: %{public}s',
+        hilog.warn(0x5244, 'Reader', 'Failed to persist migrated reader settings snapshot: %{private}s',
           error instanceof Error ? error.message : String(error));
       }
     }

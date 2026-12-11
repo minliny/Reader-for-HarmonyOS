@@ -49,9 +49,9 @@ test('the offline probe tracks the exact sent request and keeps progress writes 
   const probe = registry.network!;
   registry.bindReadingBody();
   assert.equal(registry.beginRequest('manga.entry.get', { ...scope, bookId: 'foreign' },
-    () => assert.fail('foreign request must bypass diagnostic send'), {}, 30000), undefined);
+    () => assert.fail('foreign request must bypass diagnostic send'), { timeoutMs: 60_000 }), undefined);
   const body = registry.beginRequest('manga.entry.get', scope,
-    () => { events.push('send'); return 41; }, { timeoutMs: 200 }, 30000)!;
+    () => { events.push('send'); return 41; }, { timeoutMs: 200 })!;
   assert.equal(body.requestId, 41);
   assert.deepEqual(events, ['publish:0', 'send', 'publish:1']);
   assert.equal(body.waitOptions().timeoutMs, 200);
@@ -60,9 +60,10 @@ test('the offline probe tracks the exact sent request and keeps progress writes 
   assert.throws(() => probe.beforeCoreHttp(41), /MANGA_OFFLINE_PROBE_HTTP_BLOCKED/);
   let cancelled = false;
   const progress = registry.beginRequest('reading.progress.update', scope,
-    () => 43, { shouldCancel: () => cancelled }, 30000)!;
+    () => 43, { timeoutMs: 30_000, shouldCancel: () => cancelled })!;
   assert.equal(progress.waitOptions().timeoutMs, 30000);
-  const completed = registry.beginRequest('manga.chapter.get', scope, () => 44, {}, 30000)!;
+  const completed = registry.beginRequest('manga.chapter.get', scope, () => 44, { timeoutMs: 60_000 })!;
+  assert.equal(completed.waitOptions().timeoutMs, 60_000);
   completed.settle();
   assert.equal(snapshots.at(-1)?.pendingRequests, 2);
   probe.release('runtime-close');

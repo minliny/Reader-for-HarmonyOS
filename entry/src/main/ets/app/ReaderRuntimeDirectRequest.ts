@@ -1,6 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { isReaderCoreTransactionPendingError, ReaderCoreRequestError, type JsonObject, type ReaderCoreResultEvent, type ReaderCoreRuntime } from '@reader/core-harmony';
 import { BookRequestNotDispatchedError, type BookRequestOptions } from './BookRequestScheduler';
+import { readerCoreRequestTimeoutMs } from './ReaderCoreRequestTimeout';
 import { coreAdmissionFailureSummary, errorMessageOf, httpResponseFailureSummary } from '../common/ErrorMessage';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
@@ -12,7 +13,6 @@ import { refreshesSourceManagementAfterRequest } from '../features/source/applic
 const LOG_DOMAIN = 0x5244;
 
 export interface ReaderDirectRequestPorts {
-  readonly defaultTimeoutMs: number;
   readonly host: ReaderHostRegistry;
   readonly images: ReaderRuntimeImageResources;
   readonly mangaProbes: ReaderMangaProbeRegistry;
@@ -41,7 +41,11 @@ export class ReaderRuntimeDirectExecutor {
     this.ports = ports;
   }
 
-  async execute(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
+  async execute(method: string, params: JsonObject = {}, requestOptions: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
+    const options: BookRequestOptions = {
+      ...requestOptions,
+      timeoutMs: requestOptions.timeoutMs ?? readerCoreRequestTimeoutMs(method),
+    };
     const effect = readerRuleMutationEffects(method, params);
     const preparationEffect = effect.method;
     const replacesLibrary = preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore';
@@ -82,7 +86,7 @@ export class ReaderRuntimeDirectExecutor {
             dispatched = true;
             let result: ReaderCoreResultEvent;
             try {
-              result = await runtime.request(method, params, { ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs });
+              result = await runtime.request(method, params, options);
             } catch (error) {
               if (error instanceof ReaderCoreRequestError && error.event.error.details?.['committed'] === true) {
                 try { await confirm(); }
@@ -146,9 +150,7 @@ export class ReaderRuntimeDirectExecutor {
       const requestId = runtime.send(method, params);
       const release = this.ports.host.registerSourceCheck(requestId, options.onSourceCheckStage);
       try {
-        return await runtime.waitForResult(requestId, {
-          ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs,
-        });
+        return await runtime.waitForResult(requestId, options);
       } finally {
         release();
       }
@@ -158,7 +160,6 @@ export class ReaderRuntimeDirectExecutor {
       params,
       (): number => runtime.send(method, params),
       options,
-      this.ports.defaultTimeoutMs,
     );
     if (probe !== undefined) {
       options.onCoreAccepted?.(probe.requestId);
@@ -180,14 +181,9 @@ export class ReaderRuntimeDirectExecutor {
         throw failure;
       }
       options.onCoreAccepted(requestId);
-      return runtime.waitForResult(requestId, { ...options, timeoutMs: options.timeoutMs ?? this.ports.defaultTimeoutMs });
+      return runtime.waitForResult(requestId, options);
     }
-    return await runtime.request(method, params, options.timeoutMs !== undefined ? options : {
-      timeoutMs: this.ports.defaultTimeoutMs,
-      pollMs: options.pollMs,
-      hostRequest: options.hostRequest,
-      shouldCancel: options.shouldCancel,
-    });
+    return await runtime.request(method, params, options);
   }
 
   private async applyCacheClearCleanup(params: JsonObject, result: ReaderCoreResultEvent): Promise<void> {
@@ -247,8 +243,7 @@ export class ReaderRuntimeDirectExecutor {
     }
     const responseFailure = httpResponseFailureSummary(error);
     if (responseFailure !== undefined) {
-      // This helper admits only stage, hostname and status; URL paths,
-      // credentials, query strings and response bodies never reach this log.
+      // Only the recognized operation stage and numeric status reach this log.
       hilog.warn(LOG_DOMAIN, 'Reader', 'Source response rejected: %{public}s', responseFailure);
     }
   }

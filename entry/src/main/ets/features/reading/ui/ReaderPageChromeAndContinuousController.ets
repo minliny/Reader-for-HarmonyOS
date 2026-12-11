@@ -544,7 +544,7 @@ export class ReaderPageChromeAndContinuousController {
 
   onContinuousScrollStopped(): void {
     void this.sampleAndCommitContinuous().catch((error: Error): void => hilog.warn(0x5244, 'Reader',
-      'Continuous scroll progress warning: %{public}s', errorMessageOf(error)));
+      'Continuous scroll progress warning: %{private}s', errorMessageOf(error)));
   }
 
   sampleAndCommitContinuous(): Promise<void> {
@@ -587,7 +587,7 @@ export class ReaderPageChromeAndContinuousController {
         lifecycle === published.lifecycleGeneration && this.ctx.route.isReaderIdentityCurrent() &&
         selection === this.ctx.route.chapterSelectionToken() ? direction : undefined),
       failed: (error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Continuous scroll progress persist warning: %{public}s', errorMessageOf(error));
+        hilog.warn(0x5244, 'Reader', 'Continuous scroll progress persist warning: %{private}s', errorMessageOf(error));
       },
     });
   }
@@ -670,7 +670,7 @@ export class ReaderPageChromeAndContinuousController {
       this.continuousProgrammaticScroll?.();
       scroller.scrollBy(0, delta);
     } catch (error) {
-      hilog.warn(0x5244, 'Reader', 'Continuous scroll warning: %{public}s', errorMessageOf(error as Error));
+      hilog.warn(0x5244, 'Reader', 'Continuous scroll warning: %{private}s', errorMessageOf(error as Error));
       return { kind: 'busy' };
     }
     return {

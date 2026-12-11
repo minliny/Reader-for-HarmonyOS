@@ -115,7 +115,7 @@ export class BookshelfViewModePreferences implements BookshelfViewModePort {
     const anchor = await readPreferencesRestoreAnchor(
       store,
       (detail: string): void => {
-        hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{public}s',
+        hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{private}s',
           'corrupt_journal_' + RESTORE_ANCHOR_PREFERENCES_KEY, detail);
       },
       this.preferencesUnconfirmed,
@@ -150,7 +150,7 @@ export class BookshelfViewModePreferences implements BookshelfViewModePort {
         if (!(error instanceof SyntaxError || error instanceof WebDavRecordFormatError)) {
           throw error;
         }
-        hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{public}s',
+        hilog.warn(0x5244, 'Reader', 'WEBDAV_CONFIG_LOAD_FAIL reason=%{public}s detail=%{private}s',
           'view_mode_migration_fallback', errorMessageOf(error));
         legacy = null;
       }

@@ -87,8 +87,9 @@ export class BookRequestScheduler {
     const shareable = options.hostRequest === undefined && options.onCoreAccepted === undefined && options.onQueued === undefined &&
       !usesBackgroundSourceCheckLane(method) && !isIndependentBookRequest(method);
     // A catalog join may promote its queued work without promoting an
-    // independent read with identical wire parameters.
-    const key = shareable ? JSON.stringify([method, version, params, acquisitionId]) : '';
+    // independent read with identical wire parameters. Sharing also requires
+    // the same timeout so the first caller's budget cannot override another's.
+    const key = shareable ? JSON.stringify([method, version, params, acquisitionId, options.timeoutMs]) : '';
     let job = shareable ? this.jobs.get(key) : undefined;
     // Once Core has observed cancellation, a later same-key caller must start
     // a new request instead of reviving an operation already being unwound.

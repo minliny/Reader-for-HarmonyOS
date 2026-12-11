@@ -375,7 +375,6 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
   let preparations!: InstanceType<typeof ReadingEntryPreparation>;
   let coreHandler: Core['request'];
   const executor = new ReaderRuntimeDirectExecutor({
-    defaultTimeoutMs: 5000,
     host: { registerSourceCheck: () => () => {} } as never,
     images: {
       retireInvalidDisplaySessions: () => { retireCalls += 1; },

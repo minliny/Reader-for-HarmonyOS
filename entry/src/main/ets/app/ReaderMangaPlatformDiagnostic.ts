@@ -212,7 +212,12 @@ export class ReaderMangaPlatformDiagnostic {
     const bytes = this.encoder.encodeInto(`MANGA_PLATFORM_DIAGNOSTIC ${encoded}`).byteLength;
     if (this.emittedBytes + bytes > OUTPUT_LIMIT) return;
     this.emittedBytes += bytes;
-    hilog.info(DOMAIN, TAG, 'MANGA_PLATFORM_DIAGNOSTIC %{public}s', encoded);
+    // Sampled stack lines can include sandbox paths and thread names.
+    if (kind === 'stack') {
+      hilog.info(DOMAIN, TAG, 'MANGA_PLATFORM_DIAGNOSTIC %{private}s', encoded);
+    } else {
+      hilog.info(DOMAIN, TAG, 'MANGA_PLATFORM_DIAGNOSTIC %{public}s', encoded);
+    }
   }
 
   stop(): void {

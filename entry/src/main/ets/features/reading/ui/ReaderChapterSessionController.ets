@@ -173,7 +173,7 @@ export class ReaderChapterSessionController {
           },
           resumePaging: effects.resumePaging,
           reportDeferredFailure: (error: Error): void => {
-            hilog.warn(0x5244, 'Reader', 'Catalog acquisition deferred failure: %{public}s', errorMessageOf(error));
+            hilog.warn(0x5244, 'Reader', 'Catalog acquisition deferred failure: %{private}s', errorMessageOf(error));
           },
         },
         captureWindowSelection: (chapter: ReadingSessionChapter): (() => boolean) => this.captureWindowSelection(chapter),
@@ -200,7 +200,7 @@ export class ReaderChapterSessionController {
           this.ctx.route.uiContext().postFrameCallback(new ReaderUIFrameCallback(run));
         },
         reportWindowFailure: (error: Error): void => {
-          hilog.warn(0x5244, 'Reader', 'Window expansion failed: %{public}s', errorMessageOf(error));
+          hilog.warn(0x5244, 'Reader', 'Window expansion failed: %{private}s', errorMessageOf(error));
         },
       },
       {
@@ -312,7 +312,7 @@ export class ReaderChapterSessionController {
       undefined,
       request.requestedProgress,
     ).catch((error: Error): void => {
-      hilog.error(0x5244, 'Reader', 'Directory selection open failed: %{public}s', errorMessageOf(error));
+      hilog.error(0x5244, 'Reader', 'Directory selection open failed: %{private}s', errorMessageOf(error));
       const err = error instanceof Error ? error : new Error(errorMessageOf(error));
       if (this.ctx.shared.directoryOps.selection.ticket?.selectionToken === selection) {
         this.ctx.shared.directoryOps.selection.recover(err, lifecycle);
@@ -900,7 +900,7 @@ export class ReaderChapterSessionController {
     const positionContext = this.ctx.route.positionContextForScope(undefined, chapterIndex, offset);
     void this.loadAndPresentChapter(chapterIndex, offset, selectionToken, this.lifecycleToken, positionContext)
       .catch((error: Error): void => {
-        hilog.error(0x5244, 'Reader', 'Open chapter(%{public}s) failed: %{public}s', source, errorMessageOf(error));
+        hilog.error(0x5244, 'Reader', 'Open chapter(%{public}s) failed: %{private}s', source, errorMessageOf(error));
         this.onSessionFailure(error, this.lifecycleToken);
       });
   }
@@ -1080,7 +1080,7 @@ export class ReaderChapterSessionController {
       if (this.contentMetricIndex.forChapter(metrics, chapter.chapterIndex)?.scalarLength !== readingChapterLayoutMap(chapter).scalarCount()) return;
       this.ctx.renderState.session.contentMetrics = metrics;
     }).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Reading content metrics warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Reading content metrics warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1105,7 +1105,7 @@ export class ReaderChapterSessionController {
 
   expandEntryWindow(chapter: ReadingSessionChapter): void {
     void this.completeEntryWindow(chapter).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Reading window expansion warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Reading window expansion warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1193,7 +1193,7 @@ export class ReaderChapterSessionController {
       },
     );
     void this.ctx.shared.progressProducers.commitVisible(intent).catch((error: Error): void => {
-      hilog.warn(0x5244, 'Reader', 'Visible progress commit warning: %{public}s', errorMessageOf(error));
+      hilog.warn(0x5244, 'Reader', 'Visible progress commit warning: %{private}s', errorMessageOf(error));
     });
   }
 
@@ -1295,7 +1295,7 @@ export class ReaderChapterSessionController {
       },
       exit: (): void => this.ctx.route.onExit(),
       reportFailure: (phase, error: Error): void => {
-        hilog.warn(0x5244, 'Reader', 'Exit phase=%{public}s warning: %{public}s', phase, errorMessageOf(error));
+        hilog.warn(0x5244, 'Reader', 'Exit phase=%{public}s warning: %{private}s', phase, errorMessageOf(error));
       },
     });
   }
@@ -1308,7 +1308,7 @@ export class ReaderChapterSessionController {
     if (!this.mountedState || lifecycle !== this.lifecycleToken) return;
     this.ctx.shared.autoPage.stop('lifecycle');
     const message = errorMessageOf(error);
-    hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{public}s', this.startupTraceId, message);
+    hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{private}s', this.startupTraceId, message);
     this.ctx.renderState.session.loadingChapterIndex = undefined;
     this.ctx.renderState.session.phase = 'failed';
     this.ctx.renderState.overlay.failureCode = message;

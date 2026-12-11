@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { JsonObject, RequestOptions } from '@reader/core-harmony';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   BookRequestNotDispatchedError as RealBookRequestNotDispatchedError,
@@ -26,7 +27,7 @@ interface RuntimeOwnershipSpy {
   prepareSystemLocalBookInput: (uri: string) => Promise<{ state: 'ready'; input: { bookId: string } }>;
   loadShelfBook: (sourceId: string, bookId: string) => Promise<unknown>;
   readPrepared?: (params: Record<string, unknown>) => Promise<Record<string, unknown>>;
-  coreRequest?: (method: string) => Promise<{ data: Record<string, unknown> }>;
+  coreRequest?: (method: string, params: JsonObject, options: RequestOptions) => Promise<{ data: Record<string, unknown> }>;
   pendingMangaGrants?: () => Promise<[]>;
   waitForImagesIdle?: () => Promise<void>;
 }
@@ -94,6 +95,7 @@ const hooks = registerStrictHarmonyHooks({
         captureMangaImageContentValidity() { return () => false; }
         waitForContentIdle() { return Promise.resolve(); }
         beginRequest() { return false; }
+        invalidateCachedChapters() {}
         close() {}
       }
     `,
@@ -191,7 +193,7 @@ const hooks = registerStrictHarmonyHooks({
         return {
           capabilities: deps.spy.readPrepared ? ['reading.entry.firstFrame.v1'] : [],
           runtime: {
-            async request(method) { return await deps.spy.coreRequest?.(method) ?? { data: {} }; },
+            async request(method, params, options) { return await deps.spy.coreRequest?.(method, params, options) ?? { data: {} }; },
             readPreparedEntryAsync(params) { return deps.spy.readPrepared(params); },
             close() {},
           },
@@ -247,6 +249,94 @@ async function installFreshOwner(tag: string) {
   const owner = ReaderRuntimeOwner.install(fakeContext(tag));
   return owner;
 }
+
+test('the real Runtime owner passes the timeout for each RPC family to Core', { timeout: 5000 }, async () => {
+  const owner = await installFreshOwner('command-timeouts');
+  const observed: Array<[string, number | undefined]> = [];
+  const retiring = Promise.withResolvers<void>();
+  const retired = Promise.withResolvers<void>();
+  try {
+    await owner.start();
+    spy.coreRequest = async (method, params, options) => {
+      observed.push([method, options.timeoutMs]);
+      return { data: { scope: params.scope, removedChapters: [] } };
+    };
+    const cases: Array<[string, number, JsonObject?]> = [
+      ['book.toc', 60_000],
+      ['chapter.content', 60_000],
+      ['manga.chapter.get', 60_000],
+      ['source.explore', 60_000],
+      ['import.parse', 180_000],
+      ['local_book.toc', 120_000],
+      ['search.content', 120_000],
+      ['source.import', 120_000],
+      ['source.import.grouped', 120_000],
+      ['rule-sub.update.preview.v1', 120_000],
+      ['rules.mutation.apply', 120_000],
+      ['cache.clear', 120_000, { scope: 'chapter' }],
+      ['cache.storage.cleanup', 120_000],
+      ['cache.storage.cleanup.operation.query', 120_000],
+      ['sync.webdav.transaction.advance', 120_000],
+      ['runtime.storage.backup.create', 120_000],
+      ['source.exploreKinds', 30_000],
+    ];
+    for (const [method, expected, params] of cases) {
+      await owner.request(method, params);
+      assert.deepEqual(observed.at(-1), [method, expected]);
+    }
+    await owner.flush();
+    assert.deepEqual(observed.at(-1), ['runtime.storage.flush', 60_000]);
+
+    spy.waitForImagesIdle = async () => {
+      retiring.resolve();
+      await retired.promise;
+    };
+    const closing = owner.close();
+    await retiring.promise;
+    await owner.request('manga.cache.materialization.abort');
+    await owner.requestBook('manga.session.release', {}, { timeoutMs: 3_000 });
+    assert.deepEqual(observed.slice(-2), [
+      ['manga.cache.materialization.abort', 10_000],
+      ['manga.session.release', 3_000],
+    ]);
+    retired.resolve();
+    await closing;
+    assert.deepEqual(observed.at(-1), ['runtime.storage.flush', 60_000]);
+  } finally {
+    retired.resolve();
+    try {
+      await owner.close();
+    } finally {
+      delete spy.coreRequest;
+      delete spy.waitForImagesIdle;
+    }
+  }
+});
+
+test('identical scheduled RPCs with different overrides retain their own budgets', async () => {
+  const owner = await installFreshOwner('explicit-command-timeouts');
+  const complete = Promise.withResolvers<void>();
+  const observed: Array<number | undefined> = [];
+  try {
+    await owner.start();
+    spy.coreRequest = async (_method, _params, options) => {
+      observed.push(options.timeoutMs);
+      await complete.promise;
+      return { data: {} };
+    };
+    const pending = [
+      owner.requestBook('chapter.content', { sourceId: 'source', bookId: 'book' }, { timeoutMs: 5_000 }),
+      owner.requestBook('chapter.content', { sourceId: 'source', bookId: 'book' }, { timeoutMs: 150_000 }),
+    ];
+    complete.resolve();
+    await Promise.all(pending);
+    assert.deepEqual(observed, [5_000, 150_000]);
+  } finally {
+    complete.resolve();
+    delete spy.coreRequest;
+    await owner.close();
+  }
+});
 
 test('committed restore retires prior activation even if a retained sidecar cannot be read', async () => {
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-activation-restore-'));
@@ -323,6 +413,7 @@ test('library replacement drains the whole active removal before suspending leas
       const refreshEntered = Promise.withResolvers<void>(), finishRefresh = Promise.withResolvers<void>();
       const globals = globalThis as Record<string, unknown>;
       const nativeCalls: string[] = [];
+      let nativeTimeoutMs: number | undefined;
       const nativeRejects = terminal !== 'post-ACK refresh failure';
       const checksumMismatch = terminal === 'apply checksum mismatch';
       const method = checksumMismatch ? 'runtime.storage.apply' : 'runtime.storage.backup.restore';
@@ -354,9 +445,10 @@ test('library replacement drains the whole active removal before suspending leas
         await owner.start();
         const old = owner.currentLibraryActivationChecker();
         assert.equal(old(), true);
-        spy.coreRequest = async actualMethod => {
+        spy.coreRequest = async (actualMethod, _params, options) => {
           nativeCalls.push(actualMethod);
           if (actualMethod === method) {
+            nativeTimeoutMs = options.timeoutMs;
             nativeEntered.resolve();
             await acknowledge.promise;
             if (nativeRejects) throw nativeError;
@@ -389,6 +481,7 @@ test('library replacement drains the whole active removal before suspending leas
           assert.deepEqual(nativeCalls, []);
           finishUnlink.resolve();
           await Promise.all([removal, nativeEntered.promise]);
+          assert.equal(nativeTimeoutMs, 120_000);
           assert.equal(old(), false);
           assert.equal(owner.isLibraryReplacementInProgress(), true);
           const during = owner.currentLibraryActivationChecker();

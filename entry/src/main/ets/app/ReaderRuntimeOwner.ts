@@ -75,6 +75,7 @@ import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { ReaderRuntimeDownloadsBridge } from './ReaderRuntimeDownloadsBridge';
 import { ReaderRuntimeDirectExecutor } from './ReaderRuntimeDirectRequest';
+import { readerCoreRequestTimeoutMs } from './ReaderCoreRequestTimeout';
 import { ReaderBackgroundTaskCoordinator } from './ReaderBackgroundTaskCoordinator';
 import type { ReaderSystemFileOpenHost } from './composition/system-open/ReaderSystemFileOpenHost';
 import type { ReaderSystemFileOpenNavigationHost } from './navigation/ReaderSystemFileOpenNavigationHost';
@@ -90,9 +91,6 @@ export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
 
 type RuntimeState = 'new' | 'starting' | 'ready' | 'closing' | 'closed';
 
-// The SDK's generic 2s default is unsuitable; callers may still opt into a
-// narrower explicit limit.
-const DEFAULT_CORE_REQUEST_TIMEOUT_MS = 30000;
 const LOG_DOMAIN = 0x5244;
 // BEGIN bundled-source-integrity (managed by tools/refresh-source-supply-manifest.mjs)
 const BUNDLED_RAW_FILE_SHA256 = '405661f1a7308c95e922eddea876ec10888563fde36d7e814064f585bb2142b9';
@@ -285,7 +283,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     this.images = new ReaderRuntimeImageResources(context, {
       request: (method: string, params?: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>
         this.request(method, params, options),
-      requestTimeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
       fetchImageBytes: (request: JsonObject, current: () => boolean): Promise<Uint8Array> => this.host.fetchReadingImageBytes(request, current),
       captureMangaContentValidity: (sourceId: string, bookId: string): (() => boolean) =>
         this.captureMangaImageContentValidity(sourceId, bookId),
@@ -294,7 +291,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     }, this.mangaProbes);
     this.getDownloadStorageGateway();
     this.directExecutor = new ReaderRuntimeDirectExecutor({
-      defaultTimeoutMs: DEFAULT_CORE_REQUEST_TIMEOUT_MS,
       host: this.host,
       images: this.images,
       mangaProbes: this.mangaProbes,
@@ -512,14 +508,18 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   async request(method: string, params: JsonObject = {}, options: BookRequestOptions = {}): Promise<ReaderCoreResultEvent> {
     if (this.state === 'closing' && this.runtime !== undefined &&
-      (method === 'manga.cache.materialization.abort' || method === 'manga.session.release')) return this.runtime.request(method, params, options);
+      (method === 'manga.cache.materialization.abort' || method === 'manga.session.release')) {
+      return this.runtime.request(method, params, { ...options, timeoutMs: options.timeoutMs ?? readerCoreRequestTimeoutMs(method) });
+    }
     return this.bookAcquisitions().request(method, params, options);
   }
 
   async requestBook(method: string, params: JsonObject = {}, options: RequestOptions = {},
     priority: 'foreground' | 'background' = 'foreground'): Promise<ReaderCoreResultEvent> {
     if (this.state === 'closing' && this.runtime !== undefined &&
-      (method === 'manga.cache.materialization.abort' || method === 'manga.session.release')) return this.runtime.request(method, params, options);
+      (method === 'manga.cache.materialization.abort' || method === 'manga.session.release')) {
+      return this.runtime.request(method, params, { ...options, timeoutMs: options.timeoutMs ?? readerCoreRequestTimeoutMs(method) });
+    }
     return this.bookAcquisitions().request(method, params, options, priority);
   }
 
@@ -578,10 +578,12 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         throw error;
       }
     }
-    trace?.end('reader.prepared-storage', traceStartedAt,
-      `${String(result['kind'] ?? '')}.${String(result['reason'] ?? '')}`, entryId);
+    const kind = String(result['kind'] ?? '');
+    // Only the unavailable branch validates reason against the SDK's closed set.
+    const reason = kind === 'unavailable' ? String(result['reason'] ?? '') : '';
+    trace?.end('reader.prepared-storage', traceStartedAt, `${kind}.${reason}`, entryId);
     hilog.info(LOG_DOMAIN, 'Reader', 'PERF reader-entry prepared-storage kind=%{public}s reason=%{public}s elapsedMs=%{public}d',
-      String(result['kind'] ?? ''), String(result['reason'] ?? ''), Math.max(0, Date.now() - started));
+      kind, reason, Math.max(0, Date.now() - started));
     return result;
   }
 
@@ -899,7 +901,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
           try {
             await flushReadingSessionProgress(this);
           } finally {
-            await runtime.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
+            await runtime.request('runtime.storage.flush', {}, { timeoutMs: readerCoreRequestTimeoutMs('runtime.storage.flush') });
           }
         }
       } finally {
@@ -1180,7 +1182,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         this.runtime = undefined;
         if (runtime !== undefined) {
           try {
-            await runtime.request('runtime.storage.flush', {}, { timeoutMs: 30000 });
+            await runtime.request('runtime.storage.flush', {}, { timeoutMs: readerCoreRequestTimeoutMs('runtime.storage.flush') });
           } finally {
             this.host?.setResponseAssetBridge(undefined);
             runtime.close();
@@ -1309,17 +1311,16 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   }
 
   private scheduleImportFinalizeCleanup(runtime: ReaderCoreRuntime): void {
+    const current = (): boolean => this.state === 'ready' && this.closeTask === undefined && this.runtime === runtime;
     this.host.setLocalBookStageReconciler((): Promise<void> =>
-      this.state === 'ready'
-        ? recoverPendingLocalImportFinalizes(this.host, runtime, (): boolean => this.state === 'ready')
-        : Promise.resolve());
+      current() ? recoverPendingLocalImportFinalizes(this.host, runtime, current) : Promise.resolve());
     // These receipts already confirmed the library commit. Removing rollback
     // journals is cleanup; it does not own the first readable storage state.
     this.importFinalizeTask = new Promise<void>((resolve): void => {
       setTimeout(resolve, 0);
     }).then(async (): Promise<void> => {
-      if (this.state !== 'ready') return;
-      await recoverPendingLocalImportFinalizes(this.host, runtime, (): boolean => this.state === 'ready');
+      if (!current()) return;
+      await recoverPendingLocalImportFinalizes(this.host, runtime, current);
     }).catch((error: Error): void => {
       hilog.warn(LOG_DOMAIN, 'Reader', 'Import finalize cleanup deferred: %{private}s', errorMessageOf(error));
     });

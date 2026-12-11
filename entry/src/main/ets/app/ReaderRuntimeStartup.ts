@@ -18,6 +18,7 @@ import {
 } from './ReaderCoreStartupAdmission';
 import type { PendingLocalImportFinalize } from './ReaderHostLocalBookAssets';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
+import { readerCoreRequestTimeoutMs } from './ReaderCoreRequestTimeout';
 import type { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderStartupTrace } from '../common/ReaderStartupTrace';
 import { MangaImageTransferHost } from '../platform/reading-resources/MangaImagePlatform';
@@ -26,9 +27,6 @@ import { readerSystemMigrationNeedsRecovery } from '../backup/ReaderSystemMigrat
 import { applicationFilesDirOf } from '../platform/storage/ReaderSandboxTopology';
 
 const LOG_DOMAIN = 0x5244;
-// Deferred local-import cleanup is best-effort during startup. A malformed or
-// unavailable Core journal must not blank the application for several minutes.
-const PENDING_LOCAL_IMPORT_FINALIZE_TIMEOUT_MS = 5000;
 
 export type ReaderLegacySnapshotRecovery =
   'none' | 'unsupportedStorageFormat' | 'storageCapabilityUnavailable' | 'automaticImportDeferred';
@@ -143,7 +141,7 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
         hilog.warn(LOG_DOMAIN, 'Reader', 'Legacy snapshot migration deferred: %{public}s', legacySnapshotRecovery);
       } else {
         await ReaderStartupTrace.measure('startup.legacy-restore', (): Promise<ReaderCoreResultEvent> =>
-          runtime.request('runtime.storage.restore', {}, { timeoutMs: 30000 }));
+          runtime.request('runtime.storage.restore', {}, { timeoutMs: readerCoreRequestTimeoutMs('runtime.storage.restore') }));
         await ReaderStartupTrace.measure('startup.legacy-marker-write', (): Promise<void> =>
           params.host.markLegacySnapshotMigrated());
       }
@@ -179,6 +177,7 @@ export async function recoverPendingLocalImportFinalizes(
   runtime: ReaderCoreRuntime,
   isReady: () => boolean,
 ): Promise<void> {
+  const shouldCancel = (): boolean => !isReady();
   let pending: PendingLocalImportFinalize[];
   try {
     pending = await host.readPendingLocalImportFinalizes();
@@ -192,13 +191,14 @@ export async function recoverPendingLocalImportFinalizes(
   let deferred = 0;
   for (const entry of pending) {
     // A close leaves undispatched receipts durable for the next owner.
-    if (!isReady()) break;
+    if (shouldCancel()) break;
     try {
       const result = await runtime.request(
         'import.finalize',
         { rollbackToken: entry.rollbackToken },
-        { timeoutMs: PENDING_LOCAL_IMPORT_FINALIZE_TIMEOUT_MS },
+        { timeoutMs: readerCoreRequestTimeoutMs('import.finalize'), shouldCancel },
       );
+      if (shouldCancel()) break;
       const data = result.data;
       if (data['kind'] !== 'localBook' || typeof data['data'] !== 'object' || data['data'] === null ||
         (data['data'] as JsonObject)['finalized'] !== true) {
@@ -206,6 +206,7 @@ export async function recoverPendingLocalImportFinalizes(
         continue;
       }
     } catch (error) {
+      if (shouldCancel()) break;
       // The original finalize may have committed Core's journal before its
       // reply was lost. A subsequent retry then returns the deterministic
       // "journal unavailable" validation error; that is an idempotent
@@ -236,7 +237,7 @@ export async function recoverPendingLocalImportFinalizes(
       'Pending local import finalize recovery: queued=%{public}d finalized=%{public}d deferred=%{public}d',
       pending.length, finalized, deferred);
   }
-  if (!isReady() || deferred > 0) return;
+  if (shouldCancel() || deferred > 0) return;
   const hostContext = (host as { getContext?: () => { filesDir?: string; getApplicationContext?: () => { filesDir?: string } } | undefined }).getContext?.();
   const filesDir = hostContext !== undefined
     ? (hostContext.getApplicationContext ? applicationFilesDirOf(hostContext as never) : hostContext.filesDir)
@@ -245,10 +246,11 @@ export async function recoverPendingLocalImportFinalizes(
     hilog.info(LOG_DOMAIN, 'Reader', 'Deferring local-book stage reconciliation while system migration recovery is pending');
     return;
   }
+  if (shouldCancel()) return;
   let localBookIds: Set<string> | undefined;
   try {
     const shelf = await runtime.request('bookshelf.list', { sourceId: 'local' },
-      { timeoutMs: PENDING_LOCAL_IMPORT_FINALIZE_TIMEOUT_MS });
+      { timeoutMs: readerCoreRequestTimeoutMs('bookshelf.list'), shouldCancel });
     const books = shelf.data['books'];
     const total = shelf.data['total'];
     if (Array.isArray(books) && typeof total === 'number' && books.length === total) {
@@ -262,19 +264,21 @@ export async function recoverPendingLocalImportFinalizes(
   } catch (_) {
     // Unavailable or partial shelf listing leaves staged files deferred rather than risking deletion.
   }
+  if (shouldCancel()) return;
   await host.reconcileAbandonedLocalBookStages(async (bookId: string): Promise<boolean | undefined> => {
-    if (!isReady() || localBookIds === undefined) return undefined;
+    if (shouldCancel() || localBookIds === undefined) return undefined;
     if (localBookIds.has(bookId)) return true;
     // Crash between `import.persist` and `bookshelf.upsertBook` leaves the local book
     // committed in Core storage (`local_book.toc`) even though it is not yet on the shelf.
     try {
       const tocResult = await runtime.request('local_book.toc', { bookId },
-        { timeoutMs: PENDING_LOCAL_IMPORT_FINALIZE_TIMEOUT_MS });
+        { timeoutMs: readerCoreRequestTimeoutMs('local_book.toc'), shouldCancel });
+      if (shouldCancel()) return undefined;
       return tocResult.data['sourceId'] === 'local' &&
         tocResult.data['bookId'] === bookId &&
         Array.isArray(tocResult.data['toc']);
     } catch (error) {
-      if (isLocalBookNotMaterializedError(error, bookId)) return false;
+      if (!shouldCancel() && isLocalBookNotMaterializedError(error, bookId)) return false;
       return undefined;
     }
   });
