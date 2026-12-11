@@ -1,6 +1,6 @@
-# Manga sheet icon source and license
+# Historical manga sheet icon source and license
 
-The manga reader sheet assets reuse the exact open-source icon components installed by the approved manga UI demo. No paths were drawn or edited by hand.
+The retired manga reader sheet SVGs reused the exact open-source icon components installed by the approved manga UI demo. The app now uses system symbols for these controls. The Radix sources, extraction receipt and license below document the assets that were previously generated and packaged.
 
 - Upstream package: `@radix-ui/react-icons@1.3.2`
 - Package source: https://registry.npmjs.org/@radix-ui/react-icons/-/react-icons-1.3.2.tgz
@@ -9,14 +9,14 @@ The manga reader sheet assets reuse the exact open-source icon components instal
 - License: MIT, copyright (c) 2022 WorkOS
 - Provenance: `evidence/2026-10-02-manga-ui-demo/package-lock.json` in the Reader workspace.
 - Export method: `ReactDOMServer.renderToStaticMarkup(React.createElement(Icon, { color }))` using the installed demo dependencies.
-- Modification: the upstream `color` prop supplies each fixed monochrome path fill; viewBox, paths, fill/clip rules, and geometry remain upstream output.
-- Each file keeps the upstream `15 × 15` viewBox. The Harmony Image component sets the displayed size and selects a fixed-color SVG resource for the active theme/state; dynamic `Image.fillColor` is not used, following the project icon design contract.
+- Modification: the upstream `color` prop supplied each fixed monochrome path fill. The viewBox, paths, fill/clip rules and geometry remained upstream output.
+- Each file kept the upstream `15 × 15` viewBox. The Harmony Image component set the displayed size and selected a fixed-color SVG resource for the active theme and state. The component followed the icon design contract by using fixed fills.
 - Choice controls: base muted `#756F69`, night muted `#ABA99F`, active `#FFFAF4`.
 - Close/search: base muted `#756F69`, night muted `#ABA99F`.
 - Locate/check and vertical sort accents: base accent `#425D45`, night accent `#B9CEB1`.
-- Ordinary chapter disclosure uses upstream `ChevronRightIcon`, displayed at 13 vp, with base faint `#A39C90` / night faint `#767D71`. Volume group disclosure uses upstream `ChevronDownIcon`, displayed at 16 vp, with base muted `#756F69` / night muted `#ABA99F`. Collapse rotation is applied by the component and is not baked into the source paths.
-- Trusted origin: `radix-component-derived`; these icons do not claim a Figma node or export.
-- Canonical inputs: `docs/ui-design/svg-provenance/radix-icons/`, with upstream `#756F69` fill. `tools/svg-provenance.config.mjs` pins all ten source hashes, the package identity, and the full license hash; `tools/sync-svg-assets.mjs` permits only fixed fill recoloring with no path/viewBox mutation.
+- Ordinary chapter disclosure used upstream `ChevronRightIcon`, displayed at 13 vp, with base faint `#A39C90` and night faint `#767D71`. Volume group disclosure used upstream `ChevronDownIcon`, displayed at 16 vp, with base muted `#756F69` and night muted `#ABA99F`. The component applied collapse rotation at runtime.
+- Historical provenance category: `radix-component-derived`, which identifies the upstream React components as the source.
+- Archived inputs: `docs/ui-design/svg-provenance/radix-icons/`, with upstream `#756F69` fill. The active SVG recipe catalog has retired the Radix generation entries. The historical inputs, digests and original license remain available for provenance.
 - Extraction receipt: `docs/ui-design/svg-provenance/radix-icons/SOURCE.json`, SHA-256 `4f2ef451772ca4bf6f3112be0c8d6ccf2dfb8f67548bbae4e337c2ca24958b22`. The receipt records the approved demo lock hash, installed upstream package code hashes, export method, and canonical source hashes. The two directory disclosure components were exported from the same installed package only after rechecking its recorded code and lock/license hashes; the original eight canonical inputs are unchanged.
 - Upstream license input: `docs/ui-design/svg-provenance/radix-icons/LICENSE`, SHA-256 `0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138`.
 

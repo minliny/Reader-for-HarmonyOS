@@ -96,9 +96,9 @@ export struct ReaderSelect {
           symbol: readerUiSymbol('chevronDown'),
           iconSize: CHEVRON_SIZE,
           iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme),
-          iconRotation: this.isOpen ? 180 : 0,
         });
       }.width(CHEVRON_SIZE).height(CHEVRON_SIZE).flexShrink(0)
+        .rotate({ angle: this.isOpen ? 180 : 0 })
         .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
           typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined)
         .animation(this.dropdownAnimation());

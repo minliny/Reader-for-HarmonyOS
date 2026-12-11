@@ -45,52 +45,6 @@ import { readerScrollBottomPadding, readerScrollDistanceFromTop, readerScrollEnd
   readerHomeScrollRestore, readerTopFadeProgress, readerTopGradientBlurOptions, readerTopPaperVeilStops }
   from '../../entry/src/main/ets/ui/layout/ReaderScrollLayout.ts';
 import { resolveReaderCustomSurfacePaint, type ReaderSurfaceMaterialRole } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
-import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
-
-test('the mounted top blur modifier only clears a previously attached filter', async () => {
-  const hooks = registerStrictHarmonyHooks({ loadEts: true });
-  try {
-    const { ReaderTopBlurAttachment, ReaderTopBlurModifier } = await import(
-      '../../entry/src/main/ets/ui/layout/ReaderPageNativeAttributes.ets'
-    );
-    const attachment = new ReaderTopBlurAttachment();
-    const calls: unknown[][] = [];
-    const attributes = { linearGradientBlur: (...args: unknown[]): void => { calls.push(args); } };
-    const blur = readerTopGradientBlurOptions(700, 30, 1);
-    assert.ok(blur);
-    new ReaderTopBlurModifier(undefined, attachment).applyNormalAttribute(attributes);
-    assert.deepEqual(calls, []);
-    new ReaderTopBlurModifier(blur, attachment).applyNormalAttribute(attributes);
-    assert.deepEqual(calls, [[blur.radius, blur.options]]);
-    new ReaderTopBlurModifier(undefined, attachment).applyNormalAttribute(attributes);
-    assert.deepEqual(calls, [[blur.radius, blur.options], [undefined, undefined]]);
-    new ReaderTopBlurModifier(undefined, attachment).applyNormalAttribute(attributes);
-    assert.deepEqual(calls, [[blur.radius, blur.options], [undefined, undefined]]);
-  } finally {
-    hooks.deregister();
-  }
-});
-
-test('the background modifier disables system adaptation only when it applies a real effect', async () => {
-  const hooks = registerStrictHarmonyHooks({ loadEts: true });
-  try {
-    const { ReaderBackgroundEffectModifier, READER_EFFECT_SYS_OPTIONS } = await import(
-      '../../entry/src/main/ets/ui/layout/ReaderPageNativeAttributes.ets'
-    );
-    const calls: unknown[][] = [];
-    const attributes = {
-      backgroundColor(color: string) { calls.push(['color', color]); return this; },
-      backgroundEffect(...args: unknown[]) { calls.push(['effect', ...args]); return this; },
-    };
-    const effect = { radius: 24 };
-    new ReaderBackgroundEffectModifier('#00000000', effect).applyNormalAttribute(attributes);
-    new ReaderBackgroundEffectModifier(readerAppColor('TOK_SURFACE_SOLID', 'day'), undefined).applyNormalAttribute(attributes);
-    assert.deepEqual(calls, [['color', '#00000000'], ['effect', effect, READER_EFFECT_SYS_OPTIONS],
-      ['color', '#FFFFFDF9'], ['effect', undefined]]);
-  } finally {
-    hooks.deregister();
-  }
-});
 
 function approx(actual: number, expected: number): void {
   assert.ok(Math.abs(actual - expected) <= 1e-6, `expected ${expected}, received ${actual}`);

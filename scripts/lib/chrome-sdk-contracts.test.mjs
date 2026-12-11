@@ -23,13 +23,13 @@ function one(items, description) {
   return items[0];
 }
 
-function componentDeclaration(tree, owner) {
-  return one(tree.statements.filter(node => node.kind === ts.SyntaxKind.StructDeclaration &&
-    node.name.text === owner), `${tree.fileName}.${owner}`);
+function ownerDeclaration(tree, owner) {
+  return one(tree.statements.filter(node => (ts.isClassDeclaration(node) || node.kind === ts.SyntaxKind.StructDeclaration) &&
+    node.name?.text === owner), `${tree.fileName}.${owner}`);
 }
 
 function methodDeclaration(file, name, owner) {
-  const declaration = componentDeclaration(parse(`entry/src/main/ets/${file}`), owner);
+  const declaration = ownerDeclaration(parse(`entry/src/main/ets/${file}`), owner);
   return one(declaration.members.filter(node => ts.isMethodDeclaration(node) && node.name.getText() === name),
     `${file}.${owner}.${name}`);
 }
@@ -43,6 +43,23 @@ function privateBuilder(file, name) {
   assert.ok(ts.getDecorators(declaration)?.some(node => ts.isIdentifier(node.expression) && node.expression.text === 'Builder'), name);
   assert.ok(ts.getModifiers(declaration)?.some(node => node.kind === ts.SyntaxKind.PrivateKeyword), name);
   return declaration.body;
+}
+
+function nativeModifierBody(tree, owner, parameters) {
+  const declaration = ownerDeclaration(tree, owner);
+  assert.ok(ts.getModifiers(declaration)?.some(node => node.kind === ts.SyntaxKind.ExportKeyword), owner);
+  const constructor = one(declaration.members.filter(ts.isConstructorDeclaration), `${owner} constructor`);
+  assert.deepEqual(constructor.parameters.map(parameter => parameter.name.getText()), parameters);
+  assert.equal(constructor.body.statements.length, parameters.length);
+  for (const [index, statement] of constructor.body.statements.entries()) {
+    assert.ok(ts.isExpressionStatement(statement) && ts.isBinaryExpression(statement.expression));
+    const assignment = statement.expression;
+    assert.equal(assignment.operatorToken.kind, ts.SyntaxKind.EqualsToken);
+    assert.equal(assignment.left.getText(), `this.${parameters[index]}`);
+    assert.equal(assignment.right.getText(), parameters[index]);
+  }
+  return one(declaration.members.filter(node => ts.isMethodDeclaration(node) && node.name.getText() === 'applyNormalAttribute'),
+    `${owner} native attributes`).body;
 }
 
 function components(scope, name) {
@@ -193,7 +210,7 @@ test('the shared immersive chrome blurs only the scroll carrier and leaves its v
   const imported = attributes.importClause?.namedBindings?.elements.map(item => item.name.text);
   for (const name of ['ReaderTopBlurModifier', 'ReaderTopBlurAttachment']) assert.ok(imported?.includes(name));
   const owner = 'ReaderImmersiveTopContent';
-  const attachment = one(componentDeclaration(tree, owner).members.filter(node => ts.isPropertyDeclaration(node) &&
+  const attachment = one(ownerDeclaration(tree, owner).members.filter(node => ts.isPropertyDeclaration(node) &&
     node.name.getText() === 'blurAttachment'), 'one retained blur attachment field');
   const flags = ts.getModifiers(attachment).map(modifier => modifier.kind);
   assert.ok(flags.includes(ts.SyntaxKind.PrivateKeyword) && flags.includes(ts.SyntaxKind.ReadonlyKeyword));
@@ -229,6 +246,60 @@ test('the shared immersive chrome blurs only the scroll carrier and leaves its v
   expectCall(property(gradient, 'colors'), 'readerTopPaperVeilStops');
   assert.equal(modifier(veil, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
   assert.equal(modifier(veil, 'accessibilityLevel')[0].text, 'no');
+});
+
+test('native gradient blur applies active values and clears only an attached filter', () => {
+  const file = 'ui/layout/ReaderPageNativeAttributes.ets';
+  const tree = parse(`entry/src/main/ets/${file}`);
+  const attachment = ownerDeclaration(tree, 'ReaderTopBlurAttachment');
+  assert.ok(ts.getModifiers(attachment)?.some(node => node.kind === ts.SyntaxKind.ExportKeyword));
+  assert.ok(!attachment.members.some(ts.isConstructorDeclaration), 'The attachment uses its initial field value on mount');
+  const initial = one(attachment.members.filter(node => ts.isPropertyDeclaration(node) && node.name.getText() === 'attached'),
+    'initial attachment state');
+  assert.equal(initial.initializer?.kind, ts.SyntaxKind.FalseKeyword);
+
+  const body = nativeModifierBody(tree, 'ReaderTopBlurModifier', ['blur', 'attachment']);
+  const active = one(body.statements, 'blur update');
+  assert.ok(ts.isIfStatement(active) && ts.isIfStatement(active.elseStatement));
+  assert.equal(active.expression.getText(), 'this.blur !== undefined');
+  assert.equal(active.elseStatement.expression.getText(), 'this.attachment.attached');
+  assert.equal(active.elseStatement.elseStatement, undefined);
+  for (const [branch, args, state] of [
+    [active.thenStatement, ['this.blur.radius', 'this.blur.options'], 'true'],
+    [active.elseStatement.thenStatement, ['undefined', 'undefined'], 'false'],
+  ]) {
+    assert.ok(ts.isBlock(branch));
+    assert.equal(branch.statements.length, 2);
+    const [effect, update] = branch.statements;
+    assert.deepEqual(expectCall(effect.expression, 'linearGradientBlur', 'instance').map(node => node.getText()), args);
+    assert.ok(ts.isBinaryExpression(update.expression));
+    assert.equal(update.expression.operatorToken.kind, ts.SyntaxKind.EqualsToken);
+    assert.equal(update.expression.left.getText(), 'this.attachment.attached');
+    assert.equal(update.expression.right.getText(), state);
+  }
+});
+
+test('native header color is applied with system adaptation disabled only for an active effect', () => {
+  const file = 'ui/layout/ReaderPageNativeAttributes.ets';
+  const tree = parse(`entry/src/main/ets/${file}`);
+  const body = nativeModifierBody(tree, 'ReaderBackgroundEffectModifier', ['background', 'effect']);
+  const effect = one(body.statements, 'background modifier');
+  assert.ok(ts.isIfStatement(effect) && ts.isBlock(effect.thenStatement) && ts.isBlock(effect.elseStatement));
+  assert.equal(effect.expression.getText(), 'this.effect === undefined');
+  for (const [branch, expected] of [
+    [effect.thenStatement, ['undefined']],
+    [effect.elseStatement, ['this.effect', 'READER_EFFECT_SYS_OPTIONS']],
+  ]) {
+    const call = one(branch.statements, 'background effect setter').expression;
+    assert.ok(ts.isCallExpression(call) && ts.isPropertyAccessExpression(call.expression));
+    assert.equal(call.expression.name.text, 'backgroundEffect');
+    assert.deepEqual(call.arguments.map(node => node.getText()), expected);
+    const color = expectCall(call.expression.expression, 'backgroundColor', 'instance');
+    assert.deepEqual(color.map(node => node.getText()), ['this.background']);
+  }
+  const options = one(descendants(tree, node => ts.isVariableDeclaration(node) &&
+    node.name.getText() === 'READER_EFFECT_SYS_OPTIONS'), 'system adaptation options');
+  assert.equal(property(options.initializer, 'disableSystemAdaptation').kind, ts.SyntaxKind.TrueKeyword);
 });
 
 test('root and fallback chrome apply the shared placement budget to the action rows', () => {

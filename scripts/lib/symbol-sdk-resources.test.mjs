@@ -261,9 +261,17 @@ test('select and choice chevrons use matching square glyph and slot adapter dime
       let stack = icon.parent;
       while (stack && callName(stack) !== 'Stack') stack = stack.parent;
       assert.ok(stack, position(icon));
-      const dimensions = modifiers(stack);
-      for (const propertyName of ['width', 'height']) assert.equal(textOf(dimensions.get(propertyName)?.[0]), size, position(stack));
-      if (requireNoShrink) assert.equal(textOf(dimensions.get('flexShrink')?.[0]), '0', position(stack));
+      const stackModifiers = modifiers(stack);
+      for (const propertyName of ['width', 'height']) assert.equal(textOf(stackModifiers.get(propertyName)?.[0]), size, position(stack));
+      if (requireNoShrink) {
+        assert.equal(textOf(stackModifiers.get('flexShrink')?.[0]), '0', position(stack));
+        assert.equal(property(icon.arguments[0], 'iconRotation'), undefined, position(icon));
+        assert.equal(textOf(property(stackModifiers.get('rotate')?.[0], 'angle')), 'this.isOpen ? 180 : 0', position(stack));
+        assert.equal(textOf(stackModifiers.get('animation')?.[0]), 'this.dropdownAnimation()', position(stack));
+        const modifierOrder = [...stackModifiers.keys()];
+        assert.ok(modifierOrder.indexOf('rotate') < modifierOrder.indexOf('animation'), position(stack));
+        assert.equal(textOf(stackModifiers.get('customProperty')?.[0]), 'READER_LAYOUT_ROTATION_ENVELOPE', position(stack));
+      }
     }
   }
   slots(select, 'CHEVRON_SIZE', 1, true);

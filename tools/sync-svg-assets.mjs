@@ -128,9 +128,7 @@ function stripArkUiClipPath(recipe, result) {
   };
 }
 
-export async function renderRecipe(recipe) {
-  const result = await renderSvgSource(recipe);
-  if (recipe.originType === 'theme-palette-derived') return stripArkUiClipPath(recipe, result);
+async function renderDayRecipe(recipe, result) {
   const { content, roles } = paintThemeDay(recipe.file, result.content);
   if (roles.length === 0) return stripArkUiClipPath(recipe, result);
   const themeSource = await readFile(path.join(ROOT, 'entry/src/main/ets/ui/foundation/ReaderThemeRegistry.ts'), 'utf8');
@@ -142,6 +140,12 @@ export async function renderRecipe(recipe) {
       transform: { ...result.manifest.transform, palette: 'day', colorRoles: roles },
     },
   });
+}
+
+export async function renderRecipe(recipe) {
+  const result = await renderSvgSource(recipe);
+  if (recipe.originType === 'theme-palette-derived') return stripArkUiClipPath(recipe, result);
+  return renderDayRecipe(recipe, result);
 }
 
 export async function renderSvgSource(recipe) {
@@ -171,8 +175,9 @@ export async function renderSvgSource(recipe) {
       assert.ok(['bookshelf_compass_active_theme_night'].includes(recipe.file),
         'explicit palette role is limited to the retained active compass tab');
     }
-    const original = recipe.paletteRole ? await renderRecipe(base) : await renderSvgSource(base);
-    const daytime = recipe.paletteRole ? original.content : (await renderRecipe(base)).content;
+    const source = await renderSvgSource(base);
+    const daytime = await renderDayRecipe(base, source);
+    const original = recipe.paletteRole ? daytime : source;
     const roles = [];
     const scheme = recipe.scheme ?? 'night';
     const content = original.content.replace(SVG_COLOR, color => {
@@ -191,7 +196,7 @@ export async function renderSvgSource(recipe) {
         semanticRole: recipe.semanticRole,
         originType: recipe.originType,
         baseAsset: `${recipe.baseFile}.svg`,
-        baseSha256: sha256(daytime),
+        baseSha256: sha256(daytime.content),
         themeRegistrySha256: sha256(themeSource),
         transform: {
           pathMutation: 'none',
@@ -457,11 +462,27 @@ async function materializeSvgAssets({ check, files, recipes, themeVariants }) {
     rendered.push({ recipe, ...item });
   }
 
+  const renderedDigests = new Map(rendered.map(({ recipe, manifest }) => [recipe.file, manifest.sha256]));
+  for (const { recipe, manifest } of rendered) {
+    const baseDigest = renderedDigests.get(recipe.baseFile);
+    if (baseDigest !== undefined) {
+      assert.equal(manifest.baseSha256, baseDigest,
+        `${recipe.file}: rendered base SVG changed during generation. Rerun with stable sources`);
+    }
+  }
+
   const expectedFiles = rendered.map(({ recipe }) => `${recipe.file}.svg`).sort();
   const actualFiles = (await readdir(MEDIA_DIR)).filter(file => file.endsWith('.svg')).sort();
-  if (check && !selected) {
-    assert.deepEqual(actualFiles, expectedFiles,
-      'production SVG set must exactly match the trusted provenance registry');
+  if (!selected) {
+    if (check) {
+      assert.deepEqual(actualFiles, expectedFiles,
+        'production SVG set must exactly match the trusted provenance registry');
+    } else {
+      const expected = new Set(expectedFiles);
+      const unexpected = actualFiles.filter(file => !expected.has(file));
+      assert.equal(unexpected.length, 0,
+        `Remove unregistered SVG assets before full sync: ${unexpected.join(', ')}`);
+    }
   }
 
   const outputs = [];
