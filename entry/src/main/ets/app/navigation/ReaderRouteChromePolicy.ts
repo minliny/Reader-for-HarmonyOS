@@ -30,18 +30,19 @@ function finiteNonNegative(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+const SECONDARY_DESTINATIONS: ReadonlySet<string> = new Set<string>([
+  'detail', 'directory', 'bookshelfMultiSelect', 'bookshelfManagement', 'bookshelfSettings',
+  'rulesManagement', 'sync', 'downloads', 'source', 'sourceTools',
+  'settings-general', 'settings-backup', 'settings-webdav-config', 'settings-about', 'settings-licenses',
+]);
+
+export function readerSecondaryChromeRoute(route: string, extendsToWindowEdges: boolean): boolean {
+  return extendsToWindowEdges && SECONDARY_DESTINATIONS.has(route);
+}
+
 function isStandardChromeRoute(route: ReaderRoute, expandedLayout: boolean): boolean {
   if (route === 'settings') return !expandedLayout;
-  return route === 'bookshelf' ||
-    route === 'downloads' ||
-    route === 'bookshelfSettings' ||
-    route === 'bookshelfManagement' ||
-    route === 'bookshelfMultiSelect' ||
-    route === 'source' ||
-    route === 'sourceTools' ||
-    route === 'rulesManagement' ||
-    route === 'sync' ||
-    route === 'discover';
+  return route === 'bookshelf' || route === 'discover' || SECONDARY_DESTINATIONS.has(route);
 }
 
 /**

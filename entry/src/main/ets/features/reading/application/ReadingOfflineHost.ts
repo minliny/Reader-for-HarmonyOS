@@ -1,5 +1,6 @@
 import type { CacheClearOperationIntentStore, ReadingOperationPendingError } from './ReadingOperationIntents';
 import type { RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
+import { readingDownloadsOf } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
@@ -82,7 +83,7 @@ export class ReadingOfflineHost {
     }
     host = new ReadingOfflineHost({ gateway: new ReadingOfflineGateway(runtime, intents),
       mangaActions: new MangaDownloadActionsGateway(runtime), ownsRuntime, deliveryFailed,
-      coordinator: runtime.getDownloadCoordinator?.(), activationScope: runtime });
+      coordinator: readingDownloadsOf(runtime).getDownloadCoordinator(), activationScope: runtime });
     ReadingOfflineHost.retainedHosts.set(runtime, host);
     return host;
   }

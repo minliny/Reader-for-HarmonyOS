@@ -6,8 +6,9 @@ import inputMethod from '@ohos.inputMethod';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { readerAppColor, type ReaderAppColorRole } from '../foundation/ReaderAppColors';
-import { readerSvgTint } from '../foundation/ReaderSvgTint';
-import { readerPaperActionIcon } from '../foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
+import type { ReaderUiSymbolKind } from '../foundation/ReaderUiSymbolCatalog';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderActionAccessibility } from '../controls/ReaderActionAccessibility';
@@ -34,7 +35,7 @@ struct ArkWebBrowserActionButton {
   @Prop scheme: string = 'day';
   @Prop text: string = '';
   @Prop actionEnabled: boolean = false;
-  @Prop icon: Resource | undefined = undefined;
+  @Prop symbol: ReaderUiSymbolKind | undefined = undefined;
   @Prop danger: boolean = false;
   @Prop columns: number = 4;
   @Prop minHeight: number = 44;
@@ -43,10 +44,11 @@ struct ArkWebBrowserActionButton {
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Column({ space: 2 }) {
-        if (this.icon !== undefined) {
-          Image(this.icon).width(16).height(16).objectFit(ImageFit.Contain)
-            .attributeModifier(readerSvgTint(readerAppColor(this.danger ? 'app.sourceUi.danger' : 'app.sourceUi.primary', this.scheme)))
-            .accessibilityLevel('no');
+        if (this.symbol !== undefined) {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol(this.symbol), iconSize: 16,
+            iconColor: readerAppColor(this.danger ? 'app.sourceUi.danger' : 'app.sourceUi.primary', this.scheme),
+          });
         }
         Text(this.text)
           .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(12)
@@ -516,10 +518,10 @@ export struct ArkWebExecutionHost {
               if (this.currentHost.length > 0) {
                 Row({ space: 4 }) {
                   if (this.currentUrl.startsWith('https://')) {
-                    Image(this.appThemeScheme === 'night' ? $r('app.media.source_login_lock_theme_night') :
-                      $r('app.media.source_login_lock')).width(11).height(11)
-                      .objectFit(ImageFit.Contain)
-                      .accessibilityLevel('no');
+                    ReaderSymbolIcon({
+                      symbol: readerUiSymbol('lock'), iconSize: 11,
+                      iconColor: this.color('app.sourceUi.muted'),
+                    });
                   }
                   Text(this.currentHost)
                     .fontFamily(READER_FONT_NOTO_SANS_SC_UI_REGULAR).fontSize(10.5)
@@ -591,30 +593,30 @@ export struct ArkWebExecutionHost {
               Flex({ direction: FlexDirection.Row, wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
                 ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '后退',
                   actionEnabled: this.canGoBack && !this.clearing && !this.pageLoading,
-                  icon: this.appThemeScheme === 'night' ? $r('app.media.rc_chevron_left_theme_night') : $r('app.media.rc_chevron_left'),
+                  symbol: 'chevronLeft',
                   danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
                   onAction: (): void => this.navigate(surface, 'back') });
                 ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '前进',
                   actionEnabled: this.canGoForward && !this.clearing && !this.pageLoading,
-                  icon: this.appThemeScheme === 'night' ? $r('app.media.rc_chevron_right_theme_night') : $r('app.media.rc_chevron_right'),
+                  symbol: 'chevronRight',
                   danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
                   onAction: (): void => this.navigate(surface, 'forward') });
                 if (this.pageLoading) {
                   ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '停止加载',
                     actionEnabled: !this.clearing,
-                    icon: this.appThemeScheme === 'night' ? $r('app.media.reader_auto_full_stop_theme_night') : $r('app.media.reader_auto_full_stop'),
+                    symbol: 'stop',
                     danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
                     onAction: (): void => this.navigate(surface, 'stop') });
                 } else {
                   ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '刷新',
                     actionEnabled: !this.clearing,
-                    icon: this.appThemeScheme === 'night' ? $r('app.media.settings_gen_refresh_theme_night') : $r('app.media.settings_gen_refresh'),
+                    symbol: 'refresh',
                     danger: false, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
                     onAction: (): void => this.navigate(surface, 'refresh') });
                 }
                 ArkWebBrowserActionButton({ scheme: this.appThemeScheme, text: '清除登录态',
                   actionEnabled: this.canClear && !this.clearing,
-                  icon: readerPaperActionIcon('trash', this.appThemeScheme),
+                  symbol: 'trash',
                   danger: true, columns: this.controlsColumns(), minHeight: this.controlsActionHeight(),
                   onAction: (): void => this.clearSession(surface) });
               }

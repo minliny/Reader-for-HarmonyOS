@@ -137,6 +137,13 @@ prepare_workspace() {
   "$READER_NODE" Reader-Core/scripts/sync-workspace.mjs --write
   "$READER_NODE" Reader-Core/scripts/sync-workspace.mjs --check
   "$READER_NODE" "$host/tools/check-message-entrypoints.mjs" --check
+  if [[ "$phase" == prepare ]]; then
+    (
+      cd "$host"
+      "$READER_NODE" --test scripts/lib/chrome-sdk-contracts.test.mjs \
+        scripts/lib/control-sdk-contracts.test.mjs scripts/lib/symbol-sdk-resources.test.mjs
+    )
+  fi
   require_clean_checkout "$host"
   require_clean_checkout "$core"
 }

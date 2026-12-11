@@ -3,6 +3,8 @@ import type { ShelfBook } from '@reader/foundation-contracts';
 import { MainTabShell } from '../../../app/navigation/MainTabShell';
 import { bookCoverDisplayUrl, bookCoverKindLabel, rememberBookCoverFailure } from '../../../app/library/BookCoverDisplay';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from
+  '../../../common/HarmonyCapabilityPolicy';
 import { bookshelfFileDropTypes, readBookshelfFileDrop, type BookshelfFileDrop } from '../application/LocalBookImportGateway';
 import { BookshelfViewModeHost, type BookshelfViewModeSnapshot } from '../application/BookshelfFlowGateway';
 import {
@@ -11,13 +13,17 @@ import {
 } from '../presentation/BookshelfPresentations';
 import { ShelfBookPresentation } from '../presentation/ShelfBookPresentation';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { READER_SHELF_SECTION_CONTROL_SIZE, READER_SHELF_SEGMENT_SELECTION_HEIGHT } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { ReaderOptionGroup, type ReaderOptionChoice } from '../../../ui/controls/ReaderOptionGroup';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { readerScrollHeaderScrolled } from '../../../ui/layout/ReaderScrollLayout';
+import { ReaderImmersiveTopContent, ReaderTabLargeTitle } from '../../../ui/layout/ReaderImmersiveTopVeil';
+import { readerScrollDistanceFromTop, readerScrollHeaderScrolled, readerTopFadeProgress } from
+  '../../../ui/layout/ReaderScrollLayout';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
-import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import {
   TYPE_APP_ROW_DETAIL,
@@ -42,6 +48,8 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
+import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
+import { readerInteractiveSafeRight, readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import type { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
 import { CoverProgressBadge } from '../../../ui/patterns/CoverProgressBadge';
@@ -51,6 +59,7 @@ import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { RetainedShareFile } from '../../reading/application/ReaderShareActions';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -64,6 +73,9 @@ const CONTENT_FILTERS: ReaderOptionChoice[] = [
   { id: 'all', label: '全部内容' }, { id: 'text', label: '小说' }, { id: 'manga', label: '漫画' },
 ];
 const MODE_OPTIONS: ReaderOptionChoice[] = [{ id: 'list', label: '列表' }, { id: 'cover', label: '封面' }];
+const SHELF_SECTION_CONTROL_RADIUS = READER_SHELF_SECTION_CONTROL_SIZE / 2;
+const SHELF_SEGMENT_PADDING = 3;
+const SHELF_SEGMENT_WIDTH = 2 * (READER_SHELF_SECTION_CONTROL_SIZE + SHELF_SEGMENT_PADDING);
 let nextShelfPresentation = 0;
 
 function bookIdentity(book: ShelfBook | ReadingBookDetail | BookshelfDetailReturnFocus): string {
@@ -182,6 +194,7 @@ interface ShelfTagBadgeParams {
 struct BookshelfListRowCard {
   @Prop book: ShelfBook;
   @Prop scheme: string = 'day';
+  @Prop appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop navigation: number = 0;
   @Prop feedbackEnabled: boolean = true;
   @Prop pressedKey: string = '';
@@ -241,11 +254,13 @@ struct BookshelfListRowCard {
             .fontFamily(TYPE_SHELF_LIST_TITLE.fontFamily).fontWeight(FontWeight.Bold)
             .fontSize(TYPE_SHELF_LIST_TITLE.fontSizeFp)
             .lineHeight(readerLineHeightFp(TYPE_SHELF_LIST_TITLE.lineHeightFp, TYPE_SHELF_LIST_TITLE.fontSizeFp))
+            .halfLeading(true)
             .fontColor(readerAppColor('TOK_INK', this.scheme))
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           ReaderIconButton({
             specId: 'shelf-list-more',
-            icon: this.scheme === 'night' ? $r('app.media.rc_dots_theme_night') : $r('app.media.rc_dots'),
+            symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
+            presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
             focusId: rowId(this.book, this.navigation, true),
             accessibilityLabel: `更多操作 ${this.book.title}`,
             actionEnabled: this.feedbackEnabled,
@@ -415,6 +430,8 @@ export struct BookshelfScene {
   @ObjectLink @Watch('updateRows') read: BookshelfReadPresentation;
   @ObjectLink mutations: BookshelfMutationPresentation;
   @Prop @Watch('bindNavigation') navigation: number = 0;
+  @Prop @Watch('updateRows') searchIdle: boolean = true;
+  @Prop @Watch('updateRows') headerTopSafeInset: number = -1;
   @Prop feedbackEnabled: boolean = true;
   @Prop continueCardSuppressed: boolean = false;
   @Prop reduceMotion: boolean = false;
@@ -423,6 +440,8 @@ export struct BookshelfScene {
   ports: BookshelfScenePorts | undefined;
 
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('updateRows')
+  private appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
   @StorageProp('readerWindowMetricsRevision') @Watch('reloadBooks') private metricsRevision: number = 0;
   @StorageLink('readerBookshelfViewMode') @Watch('reloadBooks') private mode: string = 'list';
   @StorageLink('readerBookshelfSourceFilter') private sourceFilter: string = 'all';
@@ -433,6 +452,7 @@ export struct BookshelfScene {
   private readonly rowPress = new ReaderDelayedRowPress((key: string): void => { this.pressed = key; });
   @State private activeBook?: ShelfBook = undefined;
   @State private footerHeight: number = 0;
+  @State private topFadeProgress: number = 0;
   @State @Watch('reloadBooks') private viewportWidth: number = 0;
   @State @Watch('reloadBooks') private coverFailures: string[] = [];
   private readonly buckets = new ReaderArrayDataSource<ShelfRowBucket>();
@@ -443,7 +463,7 @@ export struct BookshelfScene {
   private rows: ShelfBook[] | undefined;
   private afterMenu?: () => void = undefined;
   private appliedScrollTop = 0;
-  private appliedHeaderBottom = 0;
+  private appliedStartOffset = 0;
   private firstVisibleIndex = 0;
   private scrollRequest: number = 0;
   private pendingScroll: 'none' | 'anchor' | 'top' = 'none';
@@ -453,7 +473,7 @@ export struct BookshelfScene {
   aboutToAppear(): void {
     this.mounted = true;
     this.appliedScrollTop = this.read.scrollTopToken;
-    this.appliedHeaderBottom = this.read.headerBottom;
+    this.appliedStartOffset = this.startOffset();
     this.bindNavigation();
     this.updateRows();
   }
@@ -541,13 +561,36 @@ export struct BookshelfScene {
     this.syncBuckets();
   }
 
+  private nativeChrome(): boolean {
+    return isReaderNativeChromeStyle(this.appearance);
+  }
+
+  private immersiveTop(): boolean {
+    return this.nativeChrome() && this.searchIdle;
+  }
+
+  private safeTop(): number {
+    this.metricsRevision;
+    return this.headerTopSafeInset >= 0 ? this.headerTopSafeInset : readerStableContentSafeTop(readerWindowMetrics());
+  }
+
+  private titleTrailingReserve(): number {
+    this.metricsRevision;
+    return 94 + Math.max(0, readerInteractiveSafeRight(readerWindowMetrics()) - TOK_SPACE_MD);
+  }
+
+  private startOffset(): number {
+    return this.immersiveTop() ? this.safeTop() : this.read.headerBottom + TOK_SPACE_XS;
+  }
+
   private updateRows(): void {
     if (!this.mounted) return;
     const books = this.read.snapshot.books, navigation = this.navigation;
     if (this.rows !== books) { this.rows = books; this.syncBuckets(); }
     if (!this.current(navigation)) return;
-    const headerBottomChanged = this.appliedHeaderBottom !== this.read.headerBottom;
-    this.appliedHeaderBottom = this.read.headerBottom;
+    const startOffset = this.startOffset();
+    const startOffsetChanged = this.appliedStartOffset !== startOffset;
+    this.appliedStartOffset = startOffset;
     if (this.appliedScrollTop !== this.read.scrollTopToken) {
       this.appliedScrollTop = this.read.scrollTopToken;
       this.resetScrollTop(navigation);
@@ -558,7 +601,7 @@ export struct BookshelfScene {
     const anchor = focus === undefined ? this.read.anchorKey : bookIdentity(focus);
     if ((focus === undefined && this.restoredAnchor) ||
       !books.some((book: ShelfBook): boolean => bookIdentity(book) === anchor)) {
-      if (headerBottomChanged && !this.read.headerScrolled && this.pendingScroll !== 'anchor') {
+      if (startOffsetChanged && !this.read.headerScrolled && this.pendingScroll !== 'anchor') {
         this.alignTopAfterLayout(navigation);
       }
       return;
@@ -569,9 +612,7 @@ export struct BookshelfScene {
   }
 
   private preambleCount(): number {
-    return (this.read.snapshot.continueReading !== undefined ? 1 : 0) +
-      (this.read.snapshot.visualAdmitted ? 1 : 0) +
-      (this.read.snapshot.visualAdmitted && this.filters ? 1 : 0) + 1;
+    return this.read.preambleCount(this.immersiveTop(), this.filters);
   }
 
   private restoreScroll(anchor: string, navigation: number, focus?: BookshelfDetailReturnFocus): void {
@@ -600,8 +641,8 @@ export struct BookshelfScene {
   private resetScrollTop(navigation: number): void {
     this.alignTopAfterLayout(navigation);
     this.firstVisibleIndex = 0;
-    this.read.anchorKey = '';
-    this.read.headerScrolled = false;
+    this.topFadeProgress = 0;
+    this.read.resetScrollPosition();
   }
 
   private alignTopAfterLayout(navigation: number): void {
@@ -631,7 +672,12 @@ export struct BookshelfScene {
     if (!this.current(navigation) || this.pendingScroll === 'top') return;
     try {
       const y = this.scroller.currentOffset()?.yOffset;
-      const next = readerScrollHeaderScrolled(y, this.read.headerBottom + TOK_SPACE_XS, 4, this.firstVisibleIndex);
+      const startOffset = this.startOffset();
+      const next = readerScrollHeaderScrolled(y, startOffset, 4, this.firstVisibleIndex);
+      if (this.immersiveTop()) {
+        const progress = readerTopFadeProgress(readerScrollDistanceFromTop(y, startOffset));
+        if (progress !== this.topFadeProgress) this.topFadeProgress = progress;
+      }
       if (next !== this.read.headerScrolled) this.read.headerScrolled = next;
       if (this.firstVisibleIndex === 0 && !this.read.headerScrolled && this.read.anchorKey !== '') this.read.anchorKey = '';
     } catch (_detached) { /* Scroller may detach during route teardown. */ }
@@ -659,20 +705,20 @@ export struct BookshelfScene {
   private shelfMenuItems(navigation: number): ReaderMenuActionView[] {
     const prefix = this.lease(navigation) + '::';
     if (this.activeBook !== undefined) return [
-      new ReaderMenuActionView(prefix + 'multi-select', '批量管理', true, readerActionIcon('check', this.scheme)),
-      new ReaderMenuActionView(prefix + 'book-info', '书籍详情', true, readerActionIcon('info', this.scheme)),
-      new ReaderMenuActionView(prefix + 'edit-group', '编辑分组', true, readerActionIcon('folder', this.scheme)),
-      new ReaderMenuActionView(prefix + 'remove', '移出书架', true, readerActionIcon('trash', this.scheme), '移出书架', '', '', '', 'danger'),
+      new ReaderMenuActionView(prefix + 'multi-select', '批量管理', true, readerUiSymbol('check')),
+      new ReaderMenuActionView(prefix + 'book-info', '书籍详情', true, readerUiSymbol('info')),
+      new ReaderMenuActionView(prefix + 'edit-group', '编辑分组', true, readerUiSymbol('folder')),
+      new ReaderMenuActionView(prefix + 'remove', '移出书架', true, readerUiSymbol('trash'), '移出书架', '', '', '', 'danger'),
     ];
     return [
-      new ReaderMenuActionView(prefix + 'selection', '批量管理', this.read.snapshot.books.length > 0, readerActionIcon('check', this.scheme)),
-      new ReaderMenuActionView(prefix + 'import', '本地导入', true, readerActionIcon('import', this.scheme)),
+      new ReaderMenuActionView(prefix + 'selection', '批量管理', this.read.snapshot.books.length > 0, readerUiSymbol('check')),
+      new ReaderMenuActionView(prefix + 'import', '本地导入', true, readerUiSymbol('import')),
       new ReaderMenuActionView(prefix + 'refresh', this.read.catalogSnapshot.manualRunning ?
         `检查更新 ${this.read.catalogSnapshot.done}/${this.read.catalogSnapshot.total}` : '检查更新',
-        this.read.canCheckUpdates() && !this.read.catalogSnapshot.manualRunning, readerActionIcon('refresh', this.scheme)),
-      new ReaderMenuActionView(prefix + 'downloads', '下载管理', true, readerActionIcon('download', this.scheme)),
-      new ReaderMenuActionView(prefix + 'bookshelfSettings', '书架设置', true, readerActionIcon('settings', this.scheme)),
-      new ReaderMenuActionView(prefix + 'bookshelfManagement', '书架数据管理', true, readerActionIcon('folder', this.scheme)),
+        this.read.canCheckUpdates() && !this.read.catalogSnapshot.manualRunning, readerUiSymbol('refresh')),
+      new ReaderMenuActionView(prefix + 'downloads', '下载管理', true, readerUiSymbol('download')),
+      new ReaderMenuActionView(prefix + 'bookshelfSettings', '书架设置', true, readerUiSymbol('settings')),
+      new ReaderMenuActionView(prefix + 'bookshelfManagement', '书架数据管理', true, readerUiSymbol('folder')),
     ];
   }
   private chooseShelfAction(action: string, navigation: number): void {
@@ -866,6 +912,11 @@ export struct BookshelfScene {
   private shelfContent() {
     Column() {
       List({ scroller: this.scroller, space: 0 }) {
+        if (this.immersiveTop()) {
+          ListItem() {
+            ReaderTabLargeTitle({ title: '书架', scheme: this.scheme, trailingReserve: this.titleTrailingReserve() });
+          }
+        }
         if (this.read.snapshot.continueReading !== undefined) {
           ListItem() { this.continueCard(); }
         }
@@ -892,7 +943,7 @@ export struct BookshelfScene {
                 allowed: (generation: number): boolean => this.interactive(generation) });
               Stack({ alignContent: Alignment.TopEnd }) {
                 ReaderIconButton({ specId: 'shelf-section',
-                  icon: this.filterIconAsset(),
+                  symbol: readerUiSymbol('filter'),
                   focusId: 'reader-bookshelf-filter-toggle',
                   accessibilityLabel: '筛选',
                   actionEnabled: this.interactive(this.navigation),
@@ -904,7 +955,8 @@ export struct BookshelfScene {
                   .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))
                   .opacity(this.sourceFilter !== 'all' || this.contentFilter !== 'all' ? 1 : 0)
                   .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-              }.width(34).height(34).hitTestBehavior(HitTestMode.Transparent);
+              }.width(READER_SHELF_SECTION_CONTROL_SIZE).height(READER_SHELF_SECTION_CONTROL_SIZE)
+                .hitTestBehavior(HitTestMode.Transparent);
             }.width('100%').alignItems(VerticalAlign.Center).padding({ bottom: 8 })
               .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' &&
                 READER_LAYOUT_DEBUG_BUILD && this.read.snapshot.continueReading === undefined
@@ -945,6 +997,7 @@ export struct BookshelfScene {
                 BookshelfListRowCard({
                   book: bucket.books[0],
                   scheme: this.scheme,
+                  appearance: this.appearance,
                   navigation: this.navigation,
                   feedbackEnabled: this.feedbackEnabled,
                   pressedKey: this.pressed,
@@ -972,6 +1025,7 @@ export struct BookshelfScene {
                       BookshelfListRowCard({
                         book,
                         scheme: this.scheme,
+                        appearance: this.appearance,
                         navigation: this.navigation,
                         feedbackEnabled: this.feedbackEnabled,
                         pressedKey: this.pressed,
@@ -1008,7 +1062,8 @@ export struct BookshelfScene {
               loading: !this.read.snapshot.visualAdmitted && !this.read.snapshot.coreEmpty && !this.read.failed,
               actionLabel: this.read.failed ? '重试' : this.read.snapshot.coreEmpty ? '搜索书籍' :
                 this.read.snapshot.visualAdmitted ? '重置筛选' : '',
-              actionFocusId: this.read.snapshot.coreEmpty ? 'reader-bookshelf-search-entry' : '',
+              actionFocusId: this.read.snapshot.coreEmpty ?
+                (this.immersiveTop() ? 'reader-bookshelf-empty-search' : 'reader-bookshelf-search-entry') : '',
               secondaryActionLabel: this.read.snapshot.coreEmpty ? '本地导入' : '',
               onAction: (): void => {
                 if (!this.interactive(this.navigation)) return;
@@ -1036,8 +1091,9 @@ export struct BookshelfScene {
         }
       }.id('reader.bookshelf.viewport:' + this.navigation.toString())
         .width('100%').layoutWeight(1)
-        .contentStartOffset(this.read.headerBottom + TOK_SPACE_XS)
+        .contentStartOffset(this.startOffset())
         .contentEndOffset(this.footerHeight + TOK_SPACE_XS)
+        .maintainVisibleContentPosition(this.nativeChrome())
         .scrollBar(BarState.Off)
         .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' &&
           READER_LAYOUT_DEBUG_BUILD && this.read.snapshot.continueReading === undefined && !this.read.snapshot.visualAdmitted
@@ -1062,13 +1118,6 @@ export struct BookshelfScene {
       .accessibilityLevel(this.feedbackEnabled ? 'auto' : 'no-hide-descendants')
       .allowDrop(this.feedbackEnabled ? bookshelfFileDropTypes() : null)
       .onDrop((event: DragEvent): void => this.handleDrop(event, this.navigation));
-  }
-
-  private filterIconAsset(): Resource {
-    if (this.filters) {
-      return this.scheme === 'night' ? $r('app.media.bookshelf_filter_active_theme_night') : $r('app.media.bookshelf_filter_active');
-    }
-    return this.scheme === 'night' ? $r('app.media.bookshelf_filter_theme_night') : $r('app.media.bookshelf_filter');
   }
 
   @Builder
@@ -1147,6 +1196,13 @@ export struct BookshelfScene {
     });
   }
 
+  @Builder
+  private shelfBody() {
+    ReaderImmersiveTopContent({ immersiveEnabled: this.immersiveTop(), safeTop: this.safeTop(),
+      progress: this.topFadeProgress, scheme: this.scheme, effects: isReaderRealtimeBlurEnabled(this.appearance),
+      content: (): void => { this.shelfContent(); } });
+  }
+
   build() {
     Stack() {
       MainTabShell({
@@ -1162,7 +1218,7 @@ export struct BookshelfScene {
           const currentNavigation = navigation ?? this.navigation;
           if (this.interactive(currentNavigation)) this.resetScrollTop(currentNavigation);
         },
-        content: (): void => { this.shelfContent(); },
+        content: (): void => { this.shelfBody(); },
       });
       ReaderBottomSheet({ visible: this.menuOpen, specId: 'bookshelf-book-action',
         surfaceWidth: resolveSheetSpec('bookshelf-book-action').maxWidth, scheme: this.scheme,
@@ -1210,27 +1266,20 @@ export struct BookshelfModeControls {
     if (current() && (value === 'cover' || value === 'list')) this.project(this.modes.save(value, current), generation);
   }
   private modeIcon(target: 'cover' | 'list'): Resource {
-    if (target === 'cover') {
-      return this.mode === 'cover'
-        ? (this.scheme === 'night' ? $r('app.media.bookshelf_grid_theme_night') : $r('app.media.bookshelf_grid'))
-        : (this.scheme === 'night' ? $r('app.media.bookshelf_grid_outline_theme_night') : $r('app.media.bookshelf_grid_outline'));
-    }
-    return this.mode === 'list'
-      ? (this.scheme === 'night' ? $r('app.media.bookshelf_list_active_theme_night') : $r('app.media.bookshelf_list_active'))
-      : (this.scheme === 'night' ? $r('app.media.bookshelf_list_theme_night') : $r('app.media.bookshelf_list'));
+    return readerUiSymbol(target === 'cover' ? 'grid' : 'list');
   }
 
   @Builder
   private toolbarSegments() {
     Stack({ alignContent: Alignment.Center }) {
-      Row().width('100%').height(34).borderRadius(17).translate({ y: 0.75 })
+      Row().width('100%').height(READER_SHELF_SECTION_CONTROL_SIZE).borderRadius(SHELF_SECTION_CONTROL_RADIUS).translate({ y: 0.75 })
         .backgroundColor(readerAppColor(this.scheme === 'night' ? 'TOK_LINE' : 'TOK_SURFACE_ELEVATED', this.scheme))
         .opacity(this.scheme === 'night' ? 1 : 0.85)
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-      Row().width('100%').height(34).borderRadius(17)
+      Row().width('100%').height(READER_SHELF_SECTION_CONTROL_SIZE).borderRadius(SHELF_SECTION_CONTROL_RADIUS)
         .backgroundColor(readerAppColor('app.segment.surface', this.scheme))
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-      Row().width('100%').height(34).borderRadius(17).clip(true)
+      Row().width('100%').height(READER_SHELF_SECTION_CONTROL_SIZE).borderRadius(SHELF_SECTION_CONTROL_RADIUS).clip(true)
         .linearGradient({
           direction: GradientDirection.Bottom,
           colors: [
@@ -1241,24 +1290,28 @@ export struct BookshelfModeControls {
         .border({ width: 0.75, color: readerAppColor('app.segment.border', this.scheme) })
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
       Stack({ alignContent: Alignment.Start }) {
-        Row().width(30).height(28).borderRadius(14)
+        Row().width(READER_SHELF_SECTION_CONTROL_SIZE).height(READER_SHELF_SEGMENT_SELECTION_HEIGHT)
+          .borderRadius(READER_SHELF_SEGMENT_SELECTION_HEIGHT / 2)
           .backgroundColor(readerAppColor('app.segment.selected', this.scheme))
           .border({ width: 0.5, color: readerAppColor('TOK_LINE', this.scheme) })
-          .translate({ x: (this.mode === 'cover' ? 0 : 1) * 30 })
+          .translate({ x: this.mode === 'cover' ? 0 : READER_SHELF_SECTION_CONTROL_SIZE })
           .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
-      }.width('100%').height(28).padding({ left: 3, right: 3 })
+      }.width('100%').height(READER_SHELF_SEGMENT_SELECTION_HEIGHT)
+        .padding({ left: SHELF_SEGMENT_PADDING, right: SHELF_SEGMENT_PADDING })
         .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
       Row() {
-        ReaderIconButton({ specId: 'shelf-view-segment', icon: this.modeIcon('cover'),
+        ReaderIconButton({ specId: 'shelf-view-segment', symbol: this.modeIcon('cover'),
+          symbolColor: readerAppColor(this.mode === 'cover' ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
           focusId: `${this.idPrefix}-cover`, accessibilityLabel: '封面模式',
           actionEnabled: true, scheme: this.scheme, selectionState: this.mode === 'cover' ? 'selected' : 'none',
           onTap: (): void => this.selectMode('cover', this.navigation) });
-        ReaderIconButton({ specId: 'shelf-view-segment', icon: this.modeIcon('list'),
+        ReaderIconButton({ specId: 'shelf-view-segment', symbol: this.modeIcon('list'),
+          symbolColor: readerAppColor(this.mode === 'list' ? 'TOK_PRIMARY_DARK' : 'TOK_MUTED', this.scheme),
           focusId: `${this.idPrefix}-list`, accessibilityLabel: '列表模式',
           actionEnabled: true, scheme: this.scheme, selectionState: this.mode === 'list' ? 'selected' : 'none',
           onTap: (): void => this.selectMode('list', this.navigation) });
-      }.height(34).padding({ left: 3, right: 3 });
-    }.width(66).height(34).hitTestBehavior(HitTestMode.Transparent);
+      }.height(READER_SHELF_SECTION_CONTROL_SIZE).padding({ left: SHELF_SEGMENT_PADDING, right: SHELF_SEGMENT_PADDING });
+    }.width(SHELF_SEGMENT_WIDTH).height(READER_SHELF_SECTION_CONTROL_SIZE).hitTestBehavior(HitTestMode.Transparent);
   }
 
   @Builder
@@ -1305,6 +1358,7 @@ export struct BookshelfDetailScene {
   @Prop mutationEnabled: boolean = false;
   @Prop headerTopSafeInset: number = -1;
   ports: BookshelfDetailScenePorts | undefined;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
 
   // Adapt stable feature DTO references to the V1 child @Prop source contract.
   // Membership/busy updates still reach the detail, while the SDK can retain
@@ -1351,7 +1405,7 @@ export struct BookshelfDetailScene {
   @Builder private detailSurface() {
     ForEach([bookIdentity(this.bodyBook!)], (key: string): void => {
       LocalBookDetail({
-        book: this.bodyBook!,
+        book: this.bodyBook!, secondaryChrome: this.secondaryChrome,
         directoryFocusContext: this.foreground ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
         currentChapterIndex: this.bodyBook!.contentKind === 'manga' ?

@@ -79,10 +79,10 @@ export class SharedDownloadPresentation {
       this.view.detailKey = intent.detailKey;
     }
     const rows = intent.kind === 'resume' && this.savedOwner === owner ? this.savedRows : [];
-    this.paint = { rows, jobs: owner.getDownloadCoordinator().jobs(), loading: rows.length === 0, error: '', storage: {}, storageBusy: false };
+    this.paint = { rows, jobs: owner.downloads.getDownloadCoordinator().jobs(), loading: rows.length === 0, error: '', storage: {}, storageBusy: false };
     this.identity = identity;
-    this.updateRecovery(owner.getDownloadCoordinator().snapshot().error, true);
-    this.unbind = owner.getDownloadCoordinator().subscribe((snapshot: SharedDownloadCoordinatorSnapshot): void => {
+    this.updateRecovery(owner.downloads.getDownloadCoordinator().snapshot().error, true);
+    this.unbind = owner.downloads.getDownloadCoordinator().subscribe((snapshot: SharedDownloadCoordinatorSnapshot): void => {
       if (!this.isCurrent(identity)) return;
       this.updateRecovery(snapshot.error);
       const previous = new Map(this.paint.jobs.map(job => [job.key, job]));
@@ -166,11 +166,11 @@ export class SharedDownloadPresentation {
         { readingState: 'all', sourceKind: 'all', contentKind: 'all' }, true).loadAll(current);
       if (!current() || shelf === undefined) return;
       const combined = new Map(shelf.books.map(book => [downloadKey(book.sourceId, book.bookId), book]));
-      for (const book of opening.owner.getDownloadCoordinator().books()) {
+      for (const book of opening.owner.downloads.getDownloadCoordinator().books()) {
         const key = downloadKey(book.sourceId, book.bookId);
         if (!combined.has(key)) combined.set(key, book);
       }
-      const recovered = await opening.owner.getDownloadStorageGateway().completedBooks().catch(() => []);
+      const recovered = await opening.owner.downloads.getDownloadStorageGateway().completedBooks().catch(() => []);
       if (!current()) return;
       for (const identity of recovered) {
         const key = downloadKey(identity.sourceId, identity.bookId);
@@ -251,7 +251,7 @@ export class SharedDownloadPresentation {
     feedback: (message: string) => void): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
-    const coordinator = opening.owner.getDownloadCoordinator();
+    const coordinator = opening.owner.downloads.getDownloadCoordinator();
     let accepted = 0, failed = 0;
     let lastFailure = '';
     for (const row of rows) {
@@ -281,10 +281,10 @@ export class SharedDownloadPresentation {
     if (opening === undefined || !this.isCurrent(identity) || generation !== this.recovery.generation || !this.recovery.canRetry) return;
     const message = this.recovery.message;
     this.updateRecovery(message, true, false);
-    try { await opening.owner.getDownloadCoordinator().reconcileReceipts(); }
+    try { await opening.owner.downloads.getDownloadCoordinator().reconcileReceipts(); }
     catch (_) { if (this.isCurrent(identity)) this.updateRecovery(message, true); }
     if (this.isCurrent(identity)) {
-      this.updateRecovery(opening.owner.getDownloadCoordinator().snapshot().error, true);
+      this.updateRecovery(opening.owner.downloads.getDownloadCoordinator().snapshot().error, true);
       await this.reload(identity);
     }
   }
@@ -298,7 +298,7 @@ export class SharedDownloadPresentation {
   async refreshStorage(identity: string): Promise<void> {
     const opening = this.opening;
     if (opening === undefined || !this.isCurrent(identity)) return;
-    const storage = opening.owner.getDownloadStorageGateway();
+    const storage = opening.owner.downloads.getDownloadStorageGateway();
     try {
       const summary = await storage.summary();
       const policy = await storage.readPolicy();
@@ -312,10 +312,10 @@ export class SharedDownloadPresentation {
     this.setStorage(this.paint.storage, this.paint.policy, true);
     try {
       if (requested === undefined) {
-        const receipt = await opening.owner.getDownloadStorageGateway().cleanup();
+        const receipt = await opening.owner.downloads.getDownloadStorageGateway().cleanup();
         if (this.isCurrent(identity)) feedback(receipt.cleanupError === undefined ? '已清理可重建缓存' : '部分缓存暂时无法清理');
       } else {
-        const result = await opening.owner.getDownloadStorageGateway().configurePolicy(requested);
+        const result = await opening.owner.downloads.getDownloadStorageGateway().configurePolicy(requested);
         if (this.isCurrent(identity) && result.maintenanceMessage !== undefined) feedback(result.maintenanceMessage);
       }
       await this.refreshStorage(identity);

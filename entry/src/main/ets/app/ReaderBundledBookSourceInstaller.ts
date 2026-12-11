@@ -9,8 +9,7 @@ import { BundledSourceLedger } from './BundledBookSourceSupply';
 const LOG_DOMAIN = 0x5244;
 
 interface BundledBookSourceInstallerPorts {
-  readonly request: (method: string, params: JsonObject, options?: BookRequestOptions,
-    priority?: 'foreground' | 'background') => Promise<ReaderCoreResultEvent>;
+  readonly request: (params: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;
   readonly supportsCapability: (capability: string) => boolean;
   readonly ready: () => boolean;
   readonly onSourcesChanged: (reconciledSourceIds: string[]) => void;
@@ -45,7 +44,7 @@ export class ReaderBundledBookSourceInstaller {
       digest: this.digest,
       read: (file: string): Promise<string> => this.host.readBundledRawFileText(file),
       request: (params: JsonObject, onUpdate?: (event: ReaderCoreUpdateEvent) => void): Promise<ReaderCoreResultEvent> =>
-        this.ports.request('source.supply', params, { timeoutMs: 30000, onUpdate }, 'background'),
+        this.ports.request(params, { timeoutMs: 30000, onUpdate, shouldCancel: (): boolean => !this.ports.ready() }),
       legacyIds: async (): Promise<string[]> => (await BundledSourceLedger.load(this.host.getContext())).persistedSourceIds(),
       current: (): boolean => this.ports.ready(),
       onSourcesChanged: this.ports.onSourcesChanged,
@@ -53,5 +52,19 @@ export class ReaderBundledBookSourceInstaller {
         hilog.error(LOG_DOMAIN, 'Reader', 'Incremental bundled source failed: %{private}s %{private}s', sourceId, errorMessageOf(error));
       },
     });
+  }
+
+  async start(runtime: ReaderCoreRuntime): Promise<void> {
+    try {
+      const summary = await this.install(runtime);
+      hilog.info(LOG_DOMAIN, 'Reader',
+        'Bundled source collection completed: records=%{public}d unique=%{public}d processed=%{public}d imported=%{public}d failed=%{public}d interrupted=%{private}s',
+        summary.collectionRecords, summary.uniqueSourceIds, summary.processed,
+        summary.installedOrUpgraded, summary.failed, String(summary.interrupted));
+    } catch (error) {
+      hilog.error(LOG_DOMAIN, 'Reader',
+        'Bundled source collection failed without blocking Reader: %{private}s',
+        errorMessageOf(error as Error));
+    }
   }
 }

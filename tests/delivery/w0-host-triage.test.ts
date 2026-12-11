@@ -23,6 +23,7 @@ import { bookAdmissionNeedsBackgroundRefresh } from '../../entry/src/main/ets/fe
 import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -424,9 +425,9 @@ test('adjacent manga lease acquisition is foreground and session materialization
     manifest: { chapter: identity, manifestVersion: 'manifest-1', sourceRuleVersion: 'source-1',
       decodeRevision: 'identity-v1' as const, pages: [{ ordinal: 0, pageId, resourceRef: `manga:${pageId}` }] } };
   const calls: [string, string | undefined][] = [];
-  const runtime: ReadingGatewayRuntime = {
-    request: async method => assert.fail(`Unexpected direct request: ${method}`),
-    requestBook: async (method, params, options, priority) => {
+  const runtime: ReadingGatewayRuntime = createDownloadRuntimePortFixture({
+    request: async (method: string) => assert.fail(`Unexpected direct request: ${method}`),
+    requestBook: async (method: string, params?: JsonObject, options?: BookRequestOptions, priority?: 'foreground' | 'background') => {
       calls.push([method, priority]);
       if (method === 'manga.cache.materialization.prepare') {
         assert.deepEqual(options, {});
@@ -437,9 +438,10 @@ test('adjacent manga lease acquisition is foreground and session materialization
       assert.equal(params?.['token'], 'lease-2');
       return result(method, calls.length, { completed: true, manifestVersion: 'manifest-1' });
     },
+  }, { imageResources: {
     markOfflineImageChapterComplete: async () => {},
     isOfflineImageChapterComplete: async () => true,
-  };
+  } });
   const current = () => true;
   await new MangaSessionGateway(runtime).prepareMaterialization(chapter, 'cache', current, 'foreground');
   await MangaChapterPreparationCoordinator.forRuntime(runtime).prepareDownload(chapter, 1, current);
@@ -572,13 +574,12 @@ test('cleanup protection readback runs while offline verification occupies both 
     },
   } as never);
   const coordinator = new BookAcquisitionCoordinator((method, params, options) => direct.execute(method, params, options));
-  const runtime = {
+  const runtime = createDownloadRuntimePortFixture({
     bookAcquisitions: () => coordinator,
     request: (method: string, params?: JsonObject, options?: BookRequestOptions) => coordinator.request(method, params, options),
     supportsCoreCapability: (capability: string) => capability === 'chapter.content.cacheOnly.v1',
-    isOfflineImageChapterComplete: async () => true,
     readDownloadStorageBindings: () => bridge.readDownloadStorageBindings(),
-  };
+  }, { imageResources: { isOfflineImageChapterComplete: async () => true } });
   const shelf = new ReaderCoreGateway(runtime as never);
   const bridge: InstanceType<typeof ReaderRuntimeDownloadsBridge> = new ReaderRuntimeDownloadsBridge({
     runtime,
@@ -1084,10 +1085,11 @@ async function verifySaturatedDownloadControls(withQueuedReport: boolean): Promi
       default: return assert.fail(method);
     }
   });
-  const core = new DownloadCore({
+  const runtime: ReadingGatewayRuntime = {
     request: (method, params, options) => coordinator.request(method, params, options),
     requestBook: (method, params, options, priority) => coordinator.request(method, params, options, priority),
-  });
+  };
+  const core = new DownloadCore(createDownloadRuntimePortFixture(runtime));
   try {
     const blockers = ['source.check.run', 'cache.book.prefetch'];
     const held = blockers.map(method => coordinator.request(method, { sourceId: 'unrelated', bookId: 'other' }, {}, 'background'));

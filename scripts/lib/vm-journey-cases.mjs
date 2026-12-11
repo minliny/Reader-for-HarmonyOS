@@ -1,4 +1,5 @@
 import { nativeBounds } from '../../tools/lib/native-ui-evidence.mjs';
+import { readerIsExpandedWidth } from '../../foundation-contracts/src/main/ets/contracts/ReaderWidthClass.ts';
 
 const SHELF_NOVEL = 'ReaderShelfNovel';
 const NEW_NOVEL = 'ReaderNewNovel';
@@ -9,13 +10,16 @@ const FIRST_REMOTE_CHAPTER = '第一章 启程';
 const SECOND_REMOTE_CHAPTER = '第二章 校验';
 const SECOND_LOCAL_CHAPTER = '第二章 测试编号 02';
 const THIRD_LOCAL_CHAPTER = '第三章 测试编号 03';
+const READING_TOP_BAR_EDGE_SIZE_VP = 44;
 
 const id = id => ({ id });
 const text = text => ({ text });
+const scrollingTitle = (title, type) => ({ type: 'Text', text: title, within: { type } });
 const action = label => ({ label, enabled: 'true', type: 'Button' });
 const tab = route => ({ id: `reader-main-tab-${route}`, enabled: 'true' });
 const searchField = id('reader-book-search-input');
 const searchEntry = id('reader-bookshelf-search-entry');
+const discoverRefresh = id('reader-discover-refresh');
 const searchSubmit = id('reader-bookshelf-search-submit');
 const shelfMore = { id: /^bookshelf-back:\d+:\d+$/, enabled: 'true' };
 const shelfMoreSheet = id('reader-bookshelf-more-sheet');
@@ -142,6 +146,19 @@ export function fontReorderPair(viewportBounds, cards, requiredPair) {
     return [left.slot, right.slot];
   }
   return undefined;
+}
+
+/** Check clipped native frames and the leading/trailing space reserved for the actions. */
+export function readerTopBarEdgesAligned({ back, more, leading, trailing, density }) {
+  if (!back || !more || !leading || !trailing || !Number.isFinite(density) || density <= 0) return false;
+  const edgePx = READING_TOP_BAR_EDGE_SIZE_VP * density;
+  const near = (left, right) => Math.abs(left - right) <= 1;
+  const width = frame => frame[2] - frame[0];
+  const height = frame => frame[3] - frame[1];
+  return [back, more].every(frame => near(width(frame), edgePx) && near(height(frame), edgePx)) &&
+    back[2] <= more[0] && near(back[1], more[1]) && near(back[3], more[3]) &&
+    width(leading) >= width(back) - 1 && width(trailing) >= width(more) - 1 &&
+    near(width(leading), width(trailing));
 }
 
 async function revealFontReorderPair(ui, requiredPair) {
@@ -624,11 +641,21 @@ export const journeys = {
 
   async J7(ui) {
     await coldShelf(ui);
+    const discoverEnvironment = ui.environment();
+    const nativeChrome = discoverEnvironment?.nativeChrome === true;
+    const classicHeaderRules = ['R1', 'R2', ...((discoverEnvironment?.fontScale ?? 1) >= 1 ? ['R3'] : []), 'R4'];
     await ui.tap('切换到发现', tab('discover'), {
-      route: 'discover', all: [text('发现'), tab('settings')],
+      route: 'discover',
+      all: [nativeChrome ? scrollingTitle('发现', 'List') : text('发现'), discoverRefresh, tab('settings')],
+      requiredRules: nativeChrome ? ['R5'] : classicHeaderRules,
     });
+    const settingsWidth = ui.environment()?.widthVp;
+    const scrollingSettingsTitle = nativeChrome && Number.isFinite(settingsWidth) && settingsWidth > 0 &&
+      !readerIsExpandedWidth(settingsWidth);
     await ui.tap('切换到设置', tab('settings'), {
-      ...settingsHome, requiredRules: ['R12', 'R13'], screenCapture: true,
+      ...settingsHome,
+      all: scrollingSettingsTitle ? [scrollingTitle('设置', 'Scroll'), tab('settings')] : settingsHome.all,
+      requiredRules: ['R12', 'R13'], screenCapture: true,
     });
     await reveal(ui, general, settingsScroll, '设置首页', 'down');
     for (const [heading, endpoint] of [['通用与界面', general], ['内容与阅读', enabled('reader-settings-source-management')],
@@ -971,7 +998,22 @@ export const journeys = {
   async J12(ui) {
     const mode = await openLocalReader(ui);
     await ui.tap('从正文打开阅读控制', readingStage, { route: 'reading', all: [enabled(/^reader-control-more(?:-short)?$/)] });
-    const more = ui.has(enabled('reader-control-more')) ? enabled('reader-control-more') : enabled('reader-control-more-short');
+    const fullMore = enabled('reader-control-more');
+    const more = ui.has(fullMore) ? fullMore : enabled('reader-control-more-short');
+    if (more === fullMore) {
+      const topBar = id('reader-control-motion-topbar');
+      const leading = { ...id('reader-control-topbar-leading'), within: topBar };
+      const trailing = { ...id('reader-control-topbar-trailing'), within: topBar };
+      const back = { ...action('退出阅读，返回上一页'), within: leading };
+      const scopedMore = { ...more, within: trailing };
+      await ui.wait('核对完整阅读顶栏中的返回与更多', { route: 'reading', all: [back, scopedMore] });
+      const frames = { back: ui.visibleFrame(back), more: ui.visibleFrame(scopedMore),
+        leading: ui.visibleFrame(leading), trailing: ui.visibleFrame(trailing), density: ui.density() };
+      if (!readerTopBarEdgesAligned(frames)) {
+        throw Error(`阅读顶栏原生动作尺寸或左右预留不一致 ${JSON.stringify(frames)}`);
+      }
+      ui.note('阅读顶栏原生动作对齐', frames);
+    }
     const menu = id('reader-control-more-menu');
     const bookInfo = { ...action('书籍信息'), within: menu };
     await ui.tap('打开正文更多菜单', more, { route: 'reading', all: [menu, bookInfo], requiredRules: ['R9', 'R10'] });

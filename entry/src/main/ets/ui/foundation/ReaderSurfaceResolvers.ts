@@ -2,6 +2,13 @@ import {
   ReaderWindowMetricsSnapshot,
   readerStableVisualSafeTop,
 } from './ReaderWindowMetrics';
+
+export const READER_CIRCULAR_ACTION_DISC_VP = 36;
+export const READER_CIRCULAR_ACTION_TARGET_VP = 44;
+export const READER_CIRCULAR_ACTION_RADIUS_VP = READER_CIRCULAR_ACTION_DISC_VP / 2;
+export const READER_CIRCULAR_ACTION_TARGET_OFFSET_VP =
+  (READER_CIRCULAR_ACTION_DISC_VP - READER_CIRCULAR_ACTION_TARGET_VP) / 2;
+
 function finiteNonNegative(value: number): number {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }

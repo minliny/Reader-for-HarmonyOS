@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import { resolveReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import { createDefaultReaderWindowMetrics } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import {
@@ -139,6 +140,10 @@ test('compact reading top bar uses 13vp side gaps and scales up to 560vp while p
   assert.equal(resolveReaderControlLayout(760, 960, true, metrics).topBarWidth, 702);
 });
 
+test('reading top bar edge actions share a 44vp square budget', () => {
+  assert.equal(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE, 44);
+});
+
 test('ReaderReadingTopBar renders subtitle reactively inline and always captures width in onAreaChange', () => {
   const source = readFileSync(
     new URL('../../entry/src/main/ets/ui/chrome/ReaderReadingTopBar.ets', import.meta.url),
@@ -174,7 +179,7 @@ test('manga top bar aligns left and matches novel top bar source subtitle and tr
   );
   assert.equal(mangaChromeSource.includes('Blank().width(44)'), false);
   assert.match(mangaChromeSource, /ReaderReadingTopBar\(\{\s*variant: 'manga',[\s\S]*?subtitleSource:\s*this\.sourceName,[\s\S]*?leading:[\s\S]*?this\.topBarBack\(\),?[\s\S]*?trailing:[\s\S]*?this\.topBarActions\(\)/);
-  assert.match(mangaChromeSource, /app\.media\.rc_switch_horizontal/);
+  assert.match(mangaChromeSource, /readerUiSymbol\('switchHorizontal'\)/);
   assert.match(mangaChromeSource, /TYPE_READER_CONTROL_SOURCE_ACTION/);
-  assert.match(mangaChromeSource, /app\.media\.rc_dots/);
+  assert.match(mangaChromeSource, /readerMoreSymbol\(isReaderNativeChromeStyle\(this\.navigationAppearance\)\)/);
 });

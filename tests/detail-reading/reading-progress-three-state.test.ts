@@ -275,9 +275,10 @@ test('Core transaction admission denial is explicit and releases the latest pend
 });
 
 test('retired content retains an unresolved predecessor until the exact CAS revision is fenced', async (t) => {
-  const { runtime, rig, commit, owner, updates, queries, initial } = await createProgressRuntime(t, createRealCoreCliRuntime);
+  const { preparations, rig, commit, owner, updates, queries, initial } =
+    await createProgressRuntime(t, createRealCoreCliRuntime);
   let contentEpoch = 0;
-  runtime.captureReadingContentValidity = () => {
+  preparations.captureContentValidity = () => {
     const captured = contentEpoch;
     return () => captured === contentEpoch;
   };
@@ -326,9 +327,14 @@ test('an explicit CAS denial can retry a foreground target at a newer revision w
 test('handoff flush reconciles the retained operation after both the update ACK and receipt query become unavailable', async (t) => {
   const { runtime, rig, commit, owner, updates, queries } = await createProgressRuntime(t, createRealCoreCliRuntime);
   const notifications: Array<{ sourceId: string; bookId: string; position: ReturnType<typeof rig.position> }> = [];
-  runtime.notifyBackgroundReadingProgressConfirmed = (sourceId, bookId) => {
-    notifications.push({ sourceId, bookId, position: rig.position() });
-  };
+  Object.assign(runtime, { background: {
+    drainLegacyReadingProgress: async () => undefined,
+    getReadingRecordGateway: () => ({ currentDeviceId: async () => 'device' }),
+  }, bookAcquisitions: () => ({
+    backgroundReadingProgressConfirmed: (sourceId: string, bookId: string) => {
+      notifications.push({ sourceId, bookId, position: rig.position() });
+    },
+  }) });
   let disconnected = false;
   let committedRevision: unknown;
   rig.update = async (params) => {

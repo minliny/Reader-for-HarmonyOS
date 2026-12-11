@@ -1,7 +1,8 @@
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerAnimatePress, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
@@ -41,10 +42,10 @@ export struct ReaderControlModuleNavigation {
 
   build() {
     Row({ space: 0 }) {
-      this.moduleButton('rc_autopage', '翻页', 'autoPage');
-      this.moduleButton('rc_headphones', '朗读', 'tts');
-      this.moduleButton('rc_palette', '界面', 'appearance');
-      this.moduleButton('rc_settings', '设置', 'settings');
+      this.moduleButton('翻页', 'autoPage');
+      this.moduleButton('朗读', 'tts');
+      this.moduleButton('界面', 'appearance');
+      this.moduleButton('设置', 'settings');
     }
     .width('100%')
     .height(this.navHeight)
@@ -52,17 +53,19 @@ export struct ReaderControlModuleNavigation {
   }
 
   @Builder
-  private moduleButton(icon: string, label: string, module: ReaderControlNavigationModule) {
+  private moduleButton(label: string, module: ReaderControlNavigationModule) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Column({ space: 3 }) {
         Stack({ alignContent: Alignment.Center }) {
-          Image($r(`app.media.${this.moduleIcon(icon, module)}`))
-            .width(20)
-            .height(20)
-            .attributeModifier(readerSvgTint(this.isActiveModule(module) ?
+          ReaderSymbolIcon({
+            symbol: module === 'autoPage' ? readerUiSymbol('autoPage') : module === 'tts' ?
+              readerUiSymbol('headphones') : module === 'appearance' ? readerUiSymbol('palette') :
+              readerUiSymbol('settings'),
+            iconSize: 20,
+            iconColor: this.isActiveModule(module) ?
               readerAppColor('TOK_ON_PRIMARY', this.appScheme) :
-              readerAppColor('TOK_READ_PRIMARY', this.appScheme)))
-            .accessibilityLevel('no');
+              readerAppColor('TOK_READ_PRIMARY', this.appScheme),
+          });
         }
         .width(MODULE_CIRCLE_SIZE)
         .height(MODULE_CIRCLE_SIZE)
@@ -135,20 +138,4 @@ export struct ReaderControlModuleNavigation {
     return this.activeModule === module;
   }
 
-  private moduleIcon(icon: string, module: string): string {
-    const night = this.appScheme === 'night';
-    if (module === 'autoPage') return this.isActiveModule(module) ?
-      (night ? 'reader_autopage_nav_active_theme_night' : 'reader_autopage_nav_active') :
-      (night ? 'rc_autopage_theme_night' : icon);
-    if (module === 'tts') return this.isActiveModule(module) ?
-      (night ? 'reader_tts_nav_active_theme_night' : 'reader_tts_nav_active') :
-      (night ? 'rc_headphones_theme_night' : icon);
-    if (module === 'appearance') return this.isActiveModule(module) ?
-      (night ? 'reader_appearance_nav_active_theme_night' : 'reader_appearance_nav_active') :
-      (night ? 'rc_palette_theme_night' : icon);
-    if (module === 'settings') return this.isActiveModule(module) ?
-      (night ? 'reader_settings_nav_active_theme_night' : 'reader_settings_nav_active') :
-      (night ? 'rc_settings_theme_night' : icon);
-    return icon;
-  }
 }

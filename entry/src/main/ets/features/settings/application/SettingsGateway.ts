@@ -413,7 +413,7 @@ export class SettingsCacheCleanup {
         canContinueOriginal = confirmation === 'undispatched' || confirmation === 'unknown';
       } else if (continuing && previous.confirmation === 'unknown') {
         try {
-          const entry = await this.owner.readSettingsTextCleanup();
+          const entry = await this.owner.downloads.readSettingsTextCleanup();
           confirmation = entry === undefined ? 'undispatched' : 'unknown';
         } catch (_) {
           confirmation = 'unknown';
@@ -432,12 +432,12 @@ export class SettingsCacheCleanup {
   }
   private async clear(current: () => boolean, evidence: ReaderWriteEvidence): Promise<SettingsCacheClearReport> {
     if (await this.legacy.pending() !== undefined) throw new CleanupOutcome('历史清理结果尚待核对', 'unknown', false);
-    const previous = await this.owner.readSettingsTextCleanup();
+    const previous = await this.owner.downloads.readSettingsTextCleanup();
     if (previous?.phase === 'pending') throw new CleanupOutcome('原清理结果尚待核对', 'unknown', true);
     if (previous !== undefined && previous.phase !== 'confirmed') {
       throw new CleanupOutcome('正文清理结果仍待保存', 'confirmed', previous.hasMore === true);
     }
-    const result = await this.owner.clearTextRebuildableCache(evidence, current);
+    const result = await this.owner.downloads.clearTextRebuildableCache(evidence, current);
     return { scope: 'text', removedContentBytes: result.removedContentBytes, deletedBytes: result.deletedBytes,
       deletedFiles: result.deletedFiles, cleanupError: result.cleanupError };
   }
@@ -445,9 +445,9 @@ export class SettingsCacheCleanup {
     current: () => boolean,
     continuePending: boolean,
   ): Promise<SettingsCacheClearReport | undefined> {
-    const result = await this.owner.reconcileSettingsTextCleanup(current, continuePending);
+    const result = await this.owner.downloads.reconcileSettingsTextCleanup(current, continuePending);
     if (result === undefined) return undefined;
-    const afterReconcile = await this.owner.readSettingsTextCleanup();
+    const afterReconcile = await this.owner.downloads.readSettingsTextCleanup();
     if (afterReconcile !== undefined && afterReconcile.phase !== 'confirmed' && afterReconcile.hasMore === true) {
       throw new CleanupOutcome(result.cleanupError ?? '正文清理结果仍待保存', 'confirmed', true);
     }
@@ -466,7 +466,7 @@ export class SettingsCacheCleanup {
         (data: JsonObject): SettingsCacheClearReport => this.legacyReport(data), current);
       return receipt === undefined ? undefined : this.legacyReport(receipt.data);
     }
-    const entry = await this.owner.readSettingsTextCleanup();
+    const entry = await this.owner.downloads.readSettingsTextCleanup();
     if (continuing) {
       if (entry !== undefined && (entry.phase === 'pending' || entry.hasMore === true)) {
         return await this.reconcileAndProjectTextCleanup(current, true);

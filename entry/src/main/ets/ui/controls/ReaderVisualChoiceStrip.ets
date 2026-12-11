@@ -1,5 +1,7 @@
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W, TOK_SPACE_SM, TOK_SPACE_XS } from '../foundation/ReaderTokens';
 import {
   readerLineHeightFp,
@@ -87,9 +89,11 @@ export struct ReaderVisualChoiceStrip {
         this.previewThumbnail(option.preview);
         Row({ space: 4 }) {
           if (option.id === this.selectedId) {
-            Image(this.appThemeScheme === 'night' ?
-              $r('app.media.reader_action_check_theme_night') : $r('app.media.reader_action_check'))
-              .width(12).height(12);
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('check'),
+              iconSize: 12,
+              iconColor: readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme),
+            });
           }
           Text(option.label)
             .fontFamily(option.id === this.selectedId ?

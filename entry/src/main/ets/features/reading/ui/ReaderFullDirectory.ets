@@ -4,23 +4,32 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
-import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { currentRuntimeRequestPort } from '../../../app/ReaderRuntimePort';
 import { ReaderMangaDownloadPopup } from '../../manga/ui/ReaderMangaDownloadPopup';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import { readerSecondaryActionPadding, type ReaderSecondaryAction, type ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { readerInteractiveSafeBottom } from '../../../ui/foundation/ReaderWindowMetrics';
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import type { ReaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
-import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { READER_STANDARD_PAGE_CONTENT_GAP, readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderPageScaffold } from '../../../ui/layout/ReaderPageScaffold';
+import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { readReaderScrollerOffsetY } from '../../../ui/layout/ReaderPageScrollHost';
 import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
-import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
+import { ReaderImmersiveTopContent } from '../../../ui/layout/ReaderImmersiveTopVeil';
+import { READER_FLOATING_ACTION_DISC_MARGIN_VP, READER_PRIMARY_ACTION_TOP_GAP_VP,
+  readerNativeSecondaryContentStartInset, readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
+import { applyReaderPageChromeHeader, resolveReaderPageChromeFrameStyle, type ReaderPageChromeMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { isReaderLocalTxtFormat, type ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
 import type {
@@ -31,6 +40,11 @@ import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from 
 import { ReaderCatalogContent } from './ReaderCatalogContent';
 import { ReaderDirectoryRecoverySurface } from './ReaderDirectoryRecoverySurface';
 import { ReaderDirectoryRules, type ReaderDirectoryRulesRecoveryProjection } from './ReaderDirectoryRules';
+
+interface ReaderMangaDirectoryMenuInput {
+  opening: string;
+  anchorOnly: boolean;
+}
 
 let catalogMountGeneration = 0;
 
@@ -54,6 +68,7 @@ export struct ReaderFullDirectory {
   @Prop directoryRecovery: ReadingDirectoryRecovery = EMPTY_READING_DIRECTORY_RECOVERY;
   @Prop catalogContext: 'detail' | 'reader' = 'reader';
   @Prop @Watch('resize') headerTopSafeInset: number = -1;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop @Watch('onInteractiveChanged') interactive: boolean = true;
   @Prop selectionBusy: boolean = false;
   @Prop reduceMotion: boolean = false;
@@ -90,8 +105,9 @@ export struct ReaderFullDirectory {
   @State private rulesOpened: boolean = false;
   @State @Watch('syncHeaderScrolled') private rules: boolean = false;
   @State private headerScrolled: boolean = false;
-  private catalogScrolled: boolean = false;
-  private rulesScrolled: boolean = false;
+  @State private topFadeProgress: number = 0;
+  private catalogOffset: number = 0;
+  private rulesOffset: number = 0;
   @State private rulesRevision: number = 0;
   @State private rulesRecovery: ReaderDirectoryRulesRecoveryProjection | undefined = undefined;
   @State private offlineMenu: boolean = false;
@@ -100,7 +116,7 @@ export struct ReaderFullDirectory {
   @State private mangaActions: MangaDownloadAction[] = [];
   @State private mangaLoading: boolean = false;
   @State private mangaError: string = '';
-  private mangaCloseTimer: number = -1;
+  @State private mangaCloseTimer: number = -1;
   private mangaChapter: number | undefined = undefined;
   private mounted: boolean = false;
   @State private leaving: boolean = false;
@@ -109,6 +125,7 @@ export struct ReaderFullDirectory {
   private viewportHeight: number = 0;
   private origin: number = 0;
   private headerHeight: number = 54;
+  private headerHeightRevision: number = -1;
   private readonly rulesScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
@@ -128,27 +145,30 @@ export struct ReaderFullDirectory {
   }
 
   private onTabChanged(): void {
-    this.catalogScrolled = false;
+    this.catalogOffset = 0;
     this.syncHeaderScrolled();
   }
 
   private syncHeaderScrolled(): void {
-    const next = this.rules ? this.rulesScrolled : this.catalogScrolled;
-    if (next !== this.headerScrolled) this.headerScrolled = next;
+    const offset = this.rules ? this.rulesOffset : this.catalogOffset;
+    const scrolled = offset > 4;
+    const progress = readerTopFadeProgress(offset);
+    if (scrolled !== this.headerScrolled) this.headerScrolled = scrolled;
+    if (progress !== this.topFadeProgress) this.topFadeProgress = progress;
   }
 
   private updateHeaderScrolled(offset: number, forRules: boolean): void {
-    const scrolled = Number.isFinite(offset) && offset > 4;
-    if (forRules) this.rulesScrolled = scrolled;
-    else this.catalogScrolled = scrolled;
+    if (forRules) this.rulesOffset = offset;
+    else this.catalogOffset = offset;
     this.syncHeaderScrolled();
   }
 
   private reset(): void {
     this.leaving = false;
-    this.catalogScrolled = false;
-    this.rulesScrolled = false;
+    this.catalogOffset = 0;
+    this.rulesOffset = 0;
     this.headerScrolled = false;
+    this.topFadeProgress = 0;
     this.rules = false;
     this.rulesOpened = false;
     this.rulesRevision = 0;
@@ -190,10 +210,9 @@ export struct ReaderFullDirectory {
   private requestMangaClose(): void {
     if (!this.mangaMenu || this.mangaCloseTimer >= 0) return;
     const generation = this.mangaGeneration;
+    const opening = this.opening();
     this.mangaMenu = false;
-    this.mangaCloseTimer = setTimeout((): void => {
-      if (this.mounted && generation === this.mangaGeneration) this.closeMangaMenu();
-    }, 750);
+    this.mangaCloseTimer = setTimeout((): void => this.finishMangaMenu(opening, generation), 750);
   }
 
   private closeMangaMenu(): void {
@@ -202,6 +221,21 @@ export struct ReaderFullDirectory {
     this.mangaMenu = false;
     this.mangaGeneration += 1;
     this.mangaLoading = false;
+  }
+
+  private finishMangaMenu(opening: string, generation: number): void {
+    if (!this.mounted || opening !== this.opening() || generation !== this.mangaGeneration) return;
+    this.closeMangaMenu();
+    if (!this.nativeTitle() || !this.catalogCurrent(opening)) return;
+    const closedGeneration = this.mangaGeneration;
+    const context = this.getUIContext();
+    try {
+      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
+        if (!this.catalogCurrent(opening) || this.mangaGeneration !== closedGeneration || !this.nativeTitle()) return;
+        try { context.getFocusController().requestFocus('reader-manga-download:' + opening); }
+        catch (_) { /* A retiring native title no longer owns focus. */ }
+      }));
+    } catch (_) { /* A detached directory cannot restore native focus. */ }
   }
 
   private async loadManga(chapter?: number): Promise<void> {
@@ -243,17 +277,44 @@ export struct ReaderFullDirectory {
     input.contentHorizontalPadding = 8;
     input.contentHorizontalSafeArea = 'interactive';
     input.contentMaxWidth = this.manga ? 1000 : 740;
-    input.contentGap = 8;
-    applyReaderPageChromeHeader(input, { floatingHeader: true, navigationPreferences: this.navigation,
-      topSafeInset: Math.max(0, this.headerTopSafeInset), measuredHeaderHeight: this.headerHeight });
+    if (this.nativeTitle()) {
+      input.contentGap = readerNativeSecondaryContentStartInset(this.safeTop());
+    } else {
+      input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
+      applyReaderPageChromeHeader(input, { floatingHeader: true, navigationPreferences: this.navigation,
+        chromeMode: this.chromeMode(), topSafeInset: this.safeTop(),
+        measuredHeaderHeight: this.headerHeightRevision === this.metricsRevision ? this.headerHeight : undefined,
+        fallbackFloatingHeight: 54 });
+      if (this.secondaryContract()) {
+        input.headerTop += this.safeTop();
+        input.headerInsetLeft = Math.max(input.headerInsetLeft, TOK_SCREEN_INSET);
+        input.headerInsetRight = Math.max(input.headerInsetRight, TOK_SCREEN_INSET);
+      }
+    }
     this.geometry = resolveReaderPageGeometry(input);
+  }
+
+  private secondaryContract(): boolean {
+    this.metricsRevision;
+    return this.secondaryChrome?.enabled() === true;
+  }
+
+  private nativeTitle(): boolean {
+    return this.secondaryContract() && this.secondaryChrome?.nativeTitle(this.navigation) === true;
+  }
+
+  private safeTop(): number { return Math.max(0, this.headerTopSafeInset); }
+
+  private chromeMode(): ReaderPageChromeMode {
+    if (!this.secondaryContract()) return 'auto';
+    return this.nativeTitle() ? 'nativeEdge' : 'floatingPill';
   }
 
   private frameStyle(): ReaderFrameStyle {
     const background = readerAppColor('TOK_PAPER', this.scheme);
     return resolveReaderPageChromeFrameStyle({ appThemeScheme: this.scheme, backgroundColor: background,
-      floatingHeader: true, navigationPreferences: this.navigation, scrolled: this.headerScrolled,
-      topSafeInset: Math.max(0, this.headerTopSafeInset) });
+      chromeMode: this.chromeMode(), floatingHeader: true, navigationPreferences: this.navigation,
+      scrolled: this.headerScrolled && !this.secondaryContract(), topSafeInset: this.safeTop() });
   }
 
   private subtitle(): string {
@@ -266,30 +327,72 @@ export struct ReaderFullDirectory {
   }
 
   @Builder
+  private mangaDownloadMenu($$: ReaderMangaDirectoryMenuInput) {
+    ReaderMangaDownloadPopup({ visible: this.mangaMenu, generation: this.mangaGeneration, anchorOnly: $$.anchorOnly,
+      reduceMotion: this.reduceMotion, availableWidth: this.geometry.content.frame.width,
+      focusId: 'reader-manga-download:' + $$.opening, actions: this.mangaActions, loading: this.mangaLoading,
+      failureMessage: this.mangaError, directoryRecovery: this.directoryRecovery, recoveryActive: this.current(),
+      onOpen: (): void => { if (this.catalogCurrent($$.opening)) void this.loadManga(); },
+      onClosed: (generation: number): void => this.finishMangaMenu($$.opening, generation),
+      onAction: (action: MangaDownloadActionId, generation: number): void => this.chooseManga(action, generation),
+      onRetry: (generation: number): void => {
+        if (this.catalogCurrent($$.opening) && generation === this.mangaGeneration) void this.loadManga(this.mangaChapter);
+      },
+      onReconcileOffline: (generation: number, id: string, popup: number): void => {
+        if (this.catalogCurrent($$.opening) && popup === this.mangaGeneration) this.onReconcileOffline(generation, id);
+      }, onContinueOffline: (generation: number, id: string, popup: number): void => {
+        if (this.catalogCurrent($$.opening) && popup === this.mangaGeneration) this.onContinueOffline(generation, id);
+      } });
+  }
+
+  @Builder
   private menuHeader(opening: string) {
     if (this.manga && this.mangaDownloadEnabled) {
-      ReaderMangaDownloadPopup({ visible: this.mangaMenu, generation: this.mangaGeneration,
-        reduceMotion: this.reduceMotion, availableWidth: this.geometry.content.frame.width,
-        focusId: 'reader-manga-download:' + opening, actions: this.mangaActions, loading: this.mangaLoading,
-        failureMessage: this.mangaError, directoryRecovery: this.directoryRecovery, recoveryActive: this.current(),
-        onOpen: (): void => { if (this.catalogCurrent(opening)) void this.loadManga(); },
-        onClosed: (generation: number): void => { if (generation === this.mangaGeneration) this.closeMangaMenu(); },
-        onAction: (action: MangaDownloadActionId, generation: number): void => this.chooseManga(action, generation),
-        onRetry: (generation: number): void => {
-          if (this.catalogCurrent(opening) && generation === this.mangaGeneration) void this.loadManga(this.mangaChapter);
-        },
-        onReconcileOffline: (generation: number, id: string, popup: number): void => {
-          if (this.catalogCurrent(opening) && popup === this.mangaGeneration) this.onReconcileOffline(generation, id);
-        }, onContinueOffline: (generation: number, id: string, popup: number): void => {
-          if (this.catalogCurrent(opening) && popup === this.mangaGeneration) this.onContinueOffline(generation, id);
-        } });
+      this.mangaDownloadMenu({ opening, anchorOnly: false });
     } else if (!this.manga && (this.sourceId !== 'local' || this.canEditRules())) {
-      ReaderButton({ label: this.canEditRules() ? '目录规则' : '更多', scheme: this.scheme,
-        actionEnabled: this.catalogCurrent(opening), onAction: (): void => {
-          if (!this.catalogCurrent(opening)) return;
-          if (this.canEditRules()) { this.rulesOpened = true; this.rules = true; }
-          else this.offlineMenu = !this.offlineMenu;
-        } });
+      if (this.canEditRules()) {
+        ReaderButton({ label: '目录规则', scheme: this.scheme, actionEnabled: this.catalogCurrent(opening),
+          onAction: (): void => this.openDirectoryActions(opening) });
+      } else {
+        ReaderIconButton({
+          symbol: readerMoreSymbol(this.moreUsesSystemSymbol()),
+          presentation: readerMorePresentation(this.moreUsesSystemSymbol()),
+          accessibilityLabel: '更多',
+          focusId: 'reader-directory-more',
+          actionEnabled: this.catalogCurrent(opening),
+          onTap: (): void => this.openDirectoryActions(opening),
+        });
+      }
+    }
+  }
+
+  private moreUsesSystemSymbol(): boolean {
+    return this.secondaryChrome?.nativeTitle(this.navigation) ?? isReaderNativeChromeStyle(this.navigation);
+  }
+
+  private secondaryActions(opening: string): ReaderSecondaryAction[] {
+    const enabled = this.catalogCurrent(opening);
+    if (this.manga) {
+      return this.mangaDownloadEnabled ? [{
+        label: '漫画下载管理', id: 'reader-manga-download:' + opening, enabled,
+        symbol: readerMoreSymbol(true), presentation: readerMorePresentation(true), onAction: (): void => { if (this.catalogCurrent(opening)) void this.loadManga(); },
+      }] : [];
+    }
+    if (this.canEditRules()) {
+      return [{ label: '目录规则', id: 'reader-directory-more', enabled, symbol: readerUiSymbol('settings'),
+        onAction: (): void => this.openDirectoryActions(opening) }];
+    }
+    return this.sourceId !== 'local' ? [{ label: '更多', id: 'reader-directory-more', enabled,
+      symbol: readerMoreSymbol(true), presentation: readerMorePresentation(true), onAction: (): void => this.openDirectoryActions(opening) }] : [];
+  }
+
+  private openDirectoryActions(opening: string): void {
+    if (!this.catalogCurrent(opening)) return;
+    if (this.canEditRules()) {
+      this.rulesOpened = true;
+      this.rules = true;
+    } else {
+      this.offlineMenu = !this.offlineMenu;
     }
   }
 
@@ -410,7 +513,11 @@ export struct ReaderFullDirectory {
   @Builder
   private directoryHeader() {
     PageBackBar({ title: this.rules ? '目录规则' : '目录', subtitle: this.subtitle(), floating: true, centered: true,
-      trailingWidthVp: 96, onBack: (): void => { this.back(this.mountIdentity); },
+      secondaryChrome: this.secondaryChrome, secondaryActions: this.secondaryActions(this.opening()),
+      secondaryHeaderCovered: !this.interactive || this.leaving || this.mangaMenu ||
+        this.mangaCloseTimer >= 0,
+      backFocusId: 'reader-directory-back', balancedCenteredSlots: true, trailingWidthVp: 96,
+      onBack: (): void => { this.back(this.mountIdentity); },
       trailing: (): void => { this.directoryHeaderTrailing(); } });
   }
 
@@ -440,14 +547,38 @@ export struct ReaderFullDirectory {
       .padding({ top: this.geometry.content.startInset, bottom: readerInteractiveSafeBottom(readerWindowMetrics()) });
   }
 
-  build() {
+  @Builder
+  private immersiveBody() {
+    if (this.secondaryChrome !== undefined) {
+      ReaderImmersiveTopContent({ immersiveEnabled: this.nativeTitle(), safeTop: this.safeTop(),
+        progress: this.topFadeProgress, scheme: this.scheme, effects: isReaderRealtimeBlurEnabled(this.navigation),
+        content: (): void => { this.pageContent(); } });
+    } else {
+      this.pageContent();
+    }
+  }
+
+  @Builder
+  private directoryFrame() {
     ReaderPageScaffold({ frameStyle: this.frameStyle(), geometry: this.geometry,
+      headerVisible: !this.nativeTitle(), headerPresentationOnly: this.nativeTitle(),
+      headerMeasurementKey: this.metricsRevision,
       header: (): void => { this.directoryHeader(); },
-      onHeaderHeightChange: (height: number): void => {
-        if (height > 0 && Math.abs(this.headerHeight - height) >= 1) { this.headerHeight = height; this.resize(); }
+      onHeaderHeightChange: (height: number, key: number): void => {
+        if (!this.mounted || key !== this.metricsRevision || this.nativeTitle() || height <= 0) return;
+        if (this.headerHeightRevision !== key || Math.abs(this.headerHeight - height) >= 1) {
+          this.headerHeight = height;
+          this.headerHeightRevision = key;
+          this.resize();
+        }
       },
-      content: (): void => { this.pageContent(); },
-    }).onAreaChange((_old: Area, area: Area): void => {
+      content: (): void => { this.immersiveBody(); },
+    }).onAreaChange(this.viewportAreaHandler(this.metricsRevision, this.mountIdentity));
+  }
+
+  private viewportAreaHandler(revision: number, mount: string): (_old: Area, area: Area) => void {
+    return (_old: Area, area: Area): void => {
+      if (!this.mounted || mount !== this.mountIdentity || revision !== this.metricsRevision) return;
       const width = readerPageAreaLength(area.width), height = readerPageAreaLength(area.height);
       const origin = readerPageAreaLength(area.globalPosition.x);
       if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0 &&
@@ -457,7 +588,22 @@ export struct ReaderFullDirectory {
         this.origin = Number.isFinite(origin) ? origin : 0;
         this.resize();
       }
-    }).hitTestBehavior(this.leaving || !this.interactive ? HitTestMode.None : HitTestMode.Default)
+    };
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.directoryFrame();
+      if (this.nativeTitle() && this.manga && this.mangaDownloadEnabled) {
+        Row() { this.mangaDownloadMenu({ opening: this.opening(), anchorOnly: true }); }
+          .width('100%').justifyContent(FlexAlign.End).padding({
+            right: readerSecondaryActionPadding(readerWindowMetrics()) + READER_FLOATING_ACTION_DISC_MARGIN_VP,
+          })
+          .margin({ top: this.safeTop() + READER_PRIMARY_ACTION_TOP_GAP_VP + READER_FLOATING_ACTION_DISC_MARGIN_VP })
+          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
+      }
+    }.width('100%').height('100%')
+      .hitTestBehavior(this.leaving || !this.interactive ? HitTestMode.None : HitTestMode.Default)
       .accessibilityLevel(this.leaving || !this.interactive ? 'no-hide-descendants' : 'auto');
   }
 }

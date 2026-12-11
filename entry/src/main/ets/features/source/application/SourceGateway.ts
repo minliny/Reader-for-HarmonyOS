@@ -240,7 +240,7 @@ export class SourceGateway {
     let complete = true;
     for (const id of ids) {
       if (!ReaderRuntimeOwner.isCurrent(this.runtimeOwner)) return false;
-      try { await this.runtimeOwner.clearSourceCookieSession(id); } catch (_) { complete = false; }
+      try { await this.runtimeOwner.sourceHost.clearSourceCookieSession(id); } catch (_) { complete = false; }
     }
     return complete;
   }
@@ -603,7 +603,7 @@ export class SourceGateway {
           confirmed();
         }, this.writeEvidence, patch.enabled === false ? async (): Promise<boolean> => {
           if (!ReaderRuntimeOwner.isCurrent(this.runtimeOwner)) return false;
-          try { await this.runtimeOwner.clearSourceCookieSession(sourceId); return true; } catch (_) { return false; }
+          try { await this.runtimeOwner.sourceHost.clearSourceCookieSession(sourceId); return true; } catch (_) { return false; }
         } : undefined);
       return;
     }
@@ -630,7 +630,7 @@ export class SourceGateway {
     this.writeEvidence?.confirmed();
     if (patch.enabled === false) {
       try {
-        await this.runtimeOwner.clearSourceCookieSession(sourceId);
+        await this.runtimeOwner.sourceHost.clearSourceCookieSession(sourceId);
       } catch (_) {
         // Core update is already durable; cookie cleanup failure must not roll back the source toggle.
       }
@@ -655,7 +655,7 @@ export class SourceGateway {
         }, this.writeEvidence, async (): Promise<boolean> => {
           for (const id of sourceIds) {
             if (!ReaderRuntimeOwner.isCurrent(this.runtimeOwner)) { cookieCleanupFailures += 1; continue; }
-            try { await this.runtimeOwner.clearSourceCookieSession(id); } catch (_) { cookieCleanupFailures += 1; }
+            try { await this.runtimeOwner.sourceHost.clearSourceCookieSession(id); } catch (_) { cookieCleanupFailures += 1; }
           }
           return cookieCleanupFailures === 0;
         });
@@ -673,7 +673,7 @@ export class SourceGateway {
     if (!this.supportsOriginalSourceManagement()) {
       for (const sourceId of sourceIds) {
         try {
-          await this.runtimeOwner.clearSourceCookieSession(sourceId);
+          await this.runtimeOwner.sourceHost.clearSourceCookieSession(sourceId);
         } catch (_) {
           // Core deletion is already durable. Surface cleanup separately rather
           // than misreporting the whole destructive operation as rolled back.
@@ -711,7 +711,7 @@ export class SourceGateway {
     this.applyCheckKeyword(params, keyword, mode);
     const result = await this.runtimeOwner.request('source.check.run', params,
       this.sourceCheckRequestOptions(shouldContinue, timeoutMs, onStage));
-    const diagnostics = this.runtimeOwner.takeSourceHttpDiagnostics(result.requestId);
+    const diagnostics = this.runtimeOwner.sourceHost.takeSourceHttpDiagnostics(result.requestId);
     return readSourceCheckResults(result.data, result.requestId, diagnostics, [sourceId], mode,
       selectedLevels, timeoutMs, reportVersion)[0];
   }
@@ -740,7 +740,7 @@ export class SourceGateway {
     this.applyCheckKeyword(params, keyword, mode);
     const result = await this.runtimeOwner.request('source.check.ephemeral.run', params,
       this.sourceCheckRequestOptions(shouldContinue, timeoutMs, onStage));
-    const diagnostics = this.runtimeOwner.takeSourceHttpDiagnostics(result.requestId);
+    const diagnostics = this.runtimeOwner.sourceHost.takeSourceHttpDiagnostics(result.requestId);
     return readSourceCheckResults(result.data, result.requestId, diagnostics, expected, mode, selected, timeoutMs, 2, true);
   }
 

@@ -1,4 +1,5 @@
-import { readerPaperActionSymbol } from '../foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerLineHeightFp, TYPE_SOURCE_SWITCH_HEADING, TYPE_READER_TTS_MANAGER_TITLE, TYPE_READER_TTS_CONFIGURATION_TITLE, TYPE_FILE_IMPORT_TITLE, TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
@@ -141,12 +142,11 @@ export struct ReaderBoundedSurfaceHeader {
 
   @Builder private drawerClose() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      SymbolGlyph(readerPaperActionSymbol('close'))
-        .fontSize(this.drawerSpec().closeIcon)
-        .fontWeight(FontWeight.Medium)
-        .fontColor([readerAppColor('TOK_INK', this.drawerScheme())])
-        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        .accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('close'),
+        iconSize: this.drawerSpec().closeIcon,
+        iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
+      });
     }.id(this.closeFocusId).width(this.drawerSpec().closeSize).height(this.drawerSpec().closeSize).padding(0)
       .enabled(this.actionEnabled)
       .attributeModifier(new ReaderDrawerCloseFocusModifier(this.placement, this.actionEnabled, this.drawerScheme()))
@@ -209,12 +209,11 @@ export struct ReaderBoundedSurfaceHeader {
 
   @Builder private sheetClose() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      SymbolGlyph(readerPaperActionSymbol('close'))
-        .fontSize(this.sheetSpec().closeIcon)
-        .fontWeight(FontWeight.Medium)
-        .fontColor([readerAppColor('TOK_INK', this.drawerScheme())])
-        .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-        .accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('close'),
+        iconSize: this.sheetSpec().closeIcon,
+        iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
+      });
     }.width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
       .enabled(this.actionEnabled).accessibilityText('关闭面板')
@@ -224,11 +223,19 @@ export struct ReaderBoundedSurfaceHeader {
   @Builder private headerRow() {
     Row({ space: this.specId === 'source-switch-window' ? 0 : 8 }) {
       if (this.specId === 'source-switch-window') {
-        Image(this.drawerScheme() === 'night' ? $r('app.media.reader_directory_switch_theme_night') : $r('app.media.reader_directory_switch'))
-          .width(18).height(18).margin({ left: 9 }).accessibilityLevel('no');
+        Row() {
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('switchHorizontal'),
+            iconSize: 18,
+            iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
+          });
+        }.margin({ left: 9 });
       } else if (this.specId === 'tts-config-manager') {
-        Image(this.drawerScheme() === 'night' ? $r('app.media.reader_tts_online_engine_theme_night') : $r('app.media.reader_tts_online_engine'))
-          .width(20).height(20).accessibilityLevel('no');
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('onlineEngine'),
+          iconSize: 20,
+          iconColor: readerAppColor('TOK_MUTED', this.drawerScheme()),
+        });
       }
       this.titleText();
       this.accessory();
@@ -256,8 +263,11 @@ export struct ReaderBoundedSurfaceHeader {
     if (this.specId === 'source-switch-window') {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Stack({ alignContent: Alignment.Center }) {
-          Image(this.drawerScheme() === 'night' ? $r('app.media.source_switch_close_theme_night') : $r('app.media.source_switch_close'))
-            .width(20).height(20).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('close'),
+            iconSize: 20,
+            iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
+          });
         }.width(22).height(22).borderRadius(8).backgroundColor(readerAppColor('TOK_SS_CLOSE_BG', this.drawerScheme()));
       }.width(44).height(44).padding(0).margin({ left: 1 })
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 8, 8, this.actionEnabled))
@@ -266,8 +276,11 @@ export struct ReaderBoundedSurfaceHeader {
         .onClick((): void => { if (this.actionEnabled) this.onClose(); });
     } else {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
-        Image(this.drawerScheme() === 'night' ? $r('app.media.reader_tts_make_close_theme_night') : $r('app.media.reader_tts_make_close'))
-          .width(16).height(16).accessibilityLevel('no');
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('close'),
+          iconSize: 16,
+          iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
+        });
       }.width(44).height(44).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
         .id(this.closeFocusId)

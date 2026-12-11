@@ -5,9 +5,9 @@ import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { ReaderPostLayoutFrame } from '../layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W, TOK_RADIUS_PILL } from '../foundation/ReaderTokens';
 import { TYPE_MAIN_TAB_LABEL } from '../foundation/ReaderTypography';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation, readerSurfaceElevation,
-  readerSurfaceLayerSpec }
-  from '../surfaces/ReaderSurfaceSpecs';
+import { readerClassicFloatingSurface, readerFrostedBarMaterial,
+  readerFrostedSurfaceElevation, readerSurfaceElevation, readerSurfaceLayerSpec } from '../surfaces/ReaderSurfaceSpecs';
+import { ReaderBackgroundEffectModifier } from '../layout/ReaderPageNativeAttributes';
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { readerFloatingTabBarHeight, readerMainTabItemHeight } from '../layout/ReaderFloatingBarMetrics';
 import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRaisedShape';
@@ -79,9 +79,9 @@ export struct ReaderBottomTabBar {
         .constraintSize({ minHeight: readerFloatingTabBarHeight(this.fontScale) })
         .padding(this.barPadding)
         .borderRadius(this.materialRadius())
-        .backgroundColor(this.material().frosted ? Color.Transparent :
-          readerSurfaceLayerSpec('chromeBar', this.scheme, 'solid').fill)
-        .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.scheme) : undefined, READER_EFFECT_SYS_OPTIONS)
+        .attributeModifier(new ReaderBackgroundEffectModifier(
+          this.material().frosted ? Color.Transparent : readerClassicFloatingSurface(this.scheme),
+          this.material().frosted ? readerFrostedBarMaterial(this.scheme) : undefined))
         .border({ width: TOK_BORDER_W, color: readerSurfaceLayerSpec('chromeBar', this.scheme,
           this.material().frosted ? 'frosted' : 'solid').outline })
         .clip(true)

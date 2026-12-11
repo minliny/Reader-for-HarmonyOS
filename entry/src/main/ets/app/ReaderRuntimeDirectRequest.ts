@@ -18,7 +18,7 @@ export interface ReaderDirectRequestPorts {
   readonly mangaProbes: ReaderMangaProbeRegistry;
   readonly start: () => Promise<void>;
   readonly currentRuntime: () => ReaderCoreRuntime | undefined;
-  readonly isReady: () => boolean;
+  readonly isReady: (method: string, params: JsonObject) => boolean;
   readonly readingEntryPreparations: () => ReadingEntryPreparation;
   readonly waitForDownloadStorageIdle: () => Promise<void>;
   readonly closeMangaPreparation: () => Promise<void>;
@@ -62,7 +62,7 @@ export class ReaderRuntimeDirectExecutor {
         method === 'reading.entry.prepare') {
         await this.ports.waitForDownloadStorageIdle();
       }
-      const canDispatch = (): boolean => this.ports.isReady() &&
+      const canDispatch = (): boolean => this.ports.isReady(method, params) &&
         options.shouldCancel?.() !== true && options.canContinue?.() !== false && options.canDispatch?.() !== false;
       if (!canDispatch()) throw new BookRequestNotDispatchedError('Reader Core request was not dispatched');
       if (preparationEffect === 'cache.clear' || preparationEffect === 'bookshelf.remove' || preparationEffect === 'bookshelf.removeBatch' ||

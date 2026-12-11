@@ -12,10 +12,13 @@ import { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { MangaReadingSurface } from '../../manga/ui/MangaReadingSurface';
 import type { MangaDownloadAction, MangaDownloadActionId } from '../../../common/MangaDownloadContracts';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderFrameStyle, readerFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
-import type { ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
+import { readerStableContentSafeTop, type ReaderWindowMetricsSnapshot } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReadingExperience, ReaderRetainedPresentation } from './LocalReadingExperience';
 import type { ReadingCommit } from '../application/ReadingCommit';
 import type { ReadingPrefetchActivity } from '../application/ReadingPrefetchHost';
@@ -52,6 +55,8 @@ export struct ReaderShell {
     readerAppColor('app.window.background', 'day');
   @StorageProp('readerWindowChromeThemeId') private chromePaperThemeId: string = '';
   @StorageProp('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @State private paneWidth: number = 0;
   @State private paneHeight: number = 0;
   @State private mangaSettingsReady: boolean = false;
@@ -175,6 +180,7 @@ export struct ReaderShell {
   onTogglePageBookmark: (request: ReaderPageBookmarkToggleRequest) => void =
     (_request: ReaderPageBookmarkToggleRequest): void => {};
   onCloseDirectory: () => void = (): void => {};
+  onDirectorySystemBack: () => boolean = (): boolean => false;
   onDirectoryBackBridge: (handler: (() => boolean) | undefined, identity: string, opening: number) => void = (): void => {};
   onOpenDirectory: () => void = (): void => {};
   onOpenBookInfo: () => void = (): void => {};
@@ -408,6 +414,7 @@ export struct ReaderShell {
       if (this.route === 'directory') {
         ReaderDirectoryDestination({ reduceMotion: this.reduceMotion,
           opening: this.directoryOpening, isOpeningCurrent: this.isDirectoryOpeningCurrent,
+          headerTopSafeInset: this.retainedDirectorySafeTop(),
           catalogContext: 'reader', contentKind: this.contentKind,
           sourceId: this.sourceId, bookId: this.bookId, bookKind: this.bookKind ?? '', bookTitle: this.bookTitle,
           chapterTitle: this.directoryChapterTitle, entries: this.tocEntries,
@@ -427,7 +434,8 @@ export struct ReaderShell {
           onOpenCacheManagement: this.onOpenDownloads,
           onDeleteBookmarks: this.onDeleteBookmarks, chapterStartBookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
           onCreateChapterStartBookmark: this.onCreateChapterStartBookmark,
-          onSwitchSource: this.onSwitchSource, onBack: this.onCloseDirectory, onTemporaryBackBridge: this.onDirectoryBackBridge,
+          onSwitchSource: this.onSwitchSource, onBack: this.onCloseDirectory, onSystemBack: this.onDirectorySystemBack,
+          onTemporaryBackBridge: this.onDirectoryBackBridge,
         });
       }
 
@@ -466,7 +474,7 @@ export struct ReaderShell {
         retainPreparationOnDisappear: (): boolean => this.keepsMangaReadingSession(_identity),
         reduceMotion: this.reduceMotion,
         offline: this.requestedMangaOfflineChapterId !== undefined ||
-          ReaderRuntimeOwner.current().mangaOfflineProbeFor?.(this.sourceId, this.bookId) === true ||
+          ReaderRuntimeOwner.current().mangaProbes.network?.matches(this.sourceId, this.bookId) === true ||
           (this.remoteSession?.acquisitionMode === 'offline' && this.remoteSession?.requiresContextRefresh !== true),
         settingsGateway: this.mangaSettingsGateway,
         bookTitle: this.bookTitle, sourceName: this.sourceName, inBookshelf: this.inBookshelf,
@@ -578,13 +586,22 @@ export struct ReaderShell {
     return ReaderWindowCoordinator.metrics();
   }
 
+  private retainedDirectorySafeTop(): number {
+    return this.expandedLayout ? -1 : readerStableContentSafeTop(this.chromeMetrics(this.windowMetricsRevision));
+  }
+
+  private retainedDirectoryHasNativeTitle(): boolean {
+    return !this.expandedLayout && readerHarmonyCapabilities().nativeNavigation &&
+      isReaderNativeChromeStyle(this.navigationPreferences);
+  }
+
   @Builder
   private overlayStatusBarUnderlay() {
     // Sibling directory and source-switch surfaces can paint over the band's
     // child in ReadingExperience. Repaint above those surfaces with the same
     // owner-requested color; do not derive an independent application tone.
     if (this.contentKind !== 'manga' && this.visible && this.ownsWindowChrome && this.route === 'directory' &&
-      !this.sourceSwitchPresented) {
+      !this.sourceSwitchPresented && !this.retainedDirectoryHasNativeTitle()) {
       ReaderStatusBarPaper({
         theme: this.chromePaperThemeId,
         fallbackColor: this.chromeUnderlayColor,

@@ -69,6 +69,7 @@ test('all directory route owners dispatch through the shared catalog and exact C
   const drawer = read('features/manga/ui/MangaReadingSurface.ets');
 
   assert.match(page, /ReaderPageScaffold\(\{/);
+  assert.match(page, /PageBackBar\(\{[^;]*centered: true,[^;]*balancedCenteredSlots: true, trailingWidthVp: 96/);
   assert.match(manga, /ReaderFullDirectory\(\{ manga: true,/);
   for (const shell of [page, control]) {
     assert.match(shell, /ReaderCatalogContent\(\{/);

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { readPreparedReadingEntrySnapshot, readReadingEntrySnapshot } from '../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 
 test('an explicit remote target known missing omits the optional entry snapshot request', async () => {
   const runtime = {
@@ -16,15 +17,14 @@ test('an explicit remote target known missing omits the optional entry snapshot 
 test('prepared entry I/O uses the asynchronous Core read and ignores a retired content epoch', async () => {
   const native = Promise.withResolvers<Record<string, unknown>>();
   let current = true;
-  const runtime: ReadingGatewayRuntime = {
-    supportsCoreCapability: capability => capability === 'reading.entry.firstFrame.v1',
-    captureReadingContentValidity: () => () => current,
+  const runtime = createDownloadRuntimePortFixture({
+    supportsCoreCapability: (capability: string) => capability === 'reading.entry.firstFrame.v1',
     request: () => assert.fail('prepared entries do not use the command queue'),
-    readPreparedEntryAsync: params => {
+    readPreparedEntryAsync: (params: Record<string, unknown>) => {
       assert.deepEqual(params, { sourceId: 'source', bookId: 'book', chapterIndex: 29, windowScalarLimit: 16384 });
       return native.promise;
     },
-  };
+  }, { preparations: { captureContentValidity: () => () => current } });
   let resolved = false;
   const pending = readPreparedReadingEntrySnapshot(runtime, 'source', 'book', 29, () => true, 'lineSeparated')
     .then(result => {

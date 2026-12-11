@@ -4,6 +4,12 @@ import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import type { MangaDisplaySessionScope, ReadingGatewayImage, ReadingGatewayImageCacheIdentity, ReadingGatewayImageChapterIdentity } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import {
+  readingEntryPreparationsOf,
+  readingImageResourcesOf,
+  type ReadingEntryPreparationsPort,
+  type ReadingImageResourcesPort,
+} from '../../../common/reading/ReadingFlowTypes';
 import type { MangaChapterWindow, MangaPreparedEntry, MangaChapterIdentity, MangaChapterResult, MangaLocation, MangaManifest, MangaManifestPage, MangaResourceRequest, MangaProgressState, MangaProgressToken, MangaProgressMapping, MangaAnchorMapping, MangaChapterAnchor } from '../../../common/MangaContracts';
 
 export type { MangaChapterWindow, MangaPreparedEntry } from '../../../common/MangaContracts';
@@ -319,24 +325,25 @@ export interface MangaResourceScope {
  * Loading one page does not certify a complete or offline chapter. */
 export class MangaResourceGateway {
   private readonly runtime: ReadingGatewayRuntime;
+  private readonly resources: ReadingImageResourcesPort;
   private displaySessionId: number | undefined;
 
   constructor(runtime: ReadingGatewayRuntime) {
     this.runtime = runtime;
+    this.resources = readingImageResourcesOf(runtime);
   }
 
   beginDisplaySession(scope: MangaResourceScope, current: () => boolean, preview: boolean = false): void {
     this.endDisplaySession();
     this.assertScope(scope);
-    if (this.runtime.beginMangaDisplaySession === undefined) return;
     const identity = this.displayScope(scope, preview);
-    this.displaySessionId = this.runtime.beginMangaDisplaySession(identity, current);
+    this.displaySessionId = this.resources.beginMangaDisplaySession(identity, current);
   }
 
   endDisplaySession(): void {
     const sessionId = this.displaySessionId;
     this.displaySessionId = undefined;
-    if (sessionId !== undefined) this.runtime.endMangaDisplaySession?.(sessionId);
+    if (sessionId !== undefined) this.resources.endMangaDisplaySession(sessionId);
   }
 
   tryAcquirePage(scope: MangaResourceScope, page: MangaResourcePage, current: () => boolean,
@@ -345,7 +352,7 @@ export class MangaResourceGateway {
     this.assertPage(scope, page);
     const identity = this.displayScope(scope, preview);
     if (page.resourceRef === undefined || this.displaySessionId === undefined) return undefined;
-    return this.runtime.tryAcquireMangaPreparedImage?.(this.displaySessionId, identity, page.resourceRef, mangaPosition, current);
+    return this.resources.tryAcquireMangaPreparedImage(this.displaySessionId, identity, page.resourceRef, mangaPosition, current);
   }
 
   private displayScope(scope: MangaResourceScope, preview: boolean): MangaDisplaySessionScope {
@@ -358,9 +365,7 @@ export class MangaResourceGateway {
     reusePrepared: boolean = true): Promise<ReadingGatewayImage> {
     this.assertCurrent(isCurrent);
     this.assertPage(scope, page);
-    if (this.runtime.loadReadingImage === undefined || this.runtime.releaseReadingImage === undefined)
-      throw new Error('MANGA_RESOURCE_HOST_UNAVAILABLE');
-    const image = await this.runtime.loadReadingImage(scope.sourceId, scope.bookId, scope.chapterIndex,
+    const image = await this.resources.loadReadingImage(scope.sourceId, scope.bookId, scope.chapterIndex,
       scope.contentVersion, page.requestRule ?? page.url, scope.chapterUrl, allowNetwork, isCurrent, page.resourceRef, mangaPosition,
       scope.sourceRuleVersion, mangaPreview, scope.decodeRevision,
       reusePrepared ? this.displaySessionId : undefined);
@@ -376,10 +381,9 @@ export class MangaResourceGateway {
    * explicit downloads, without a display lease or offline completion receipt. */
   async prefetchPage(scope: MangaResourceScope, page: MangaResourcePage, isCurrent: () => boolean,
     allowNetwork: boolean = true, priority: 'foreground' | 'chapter' | 'background' | 'download' = 'background'): Promise<void> {
-    if (this.runtime.prefetchReadingImage === undefined) return;
     this.assertCurrent(isCurrent);
     if (page.resourceRef === undefined || page.resourceRef.length === 0) throw new Error('MANGA_RESOURCE_IDENTITY_INVALID');
-    await this.runtime.prefetchReadingImage({ sourceId: scope.sourceId, bookId: scope.bookId,
+    await this.resources.prefetchReadingImage({ sourceId: scope.sourceId, bookId: scope.bookId,
       chapterId: scope.chapterUrl, chapterIndex: scope.chapterIndex, contentVersion: scope.contentVersion, imageUrl: page.requestRule ?? page.url,
       resourceRef: page.resourceRef, baseUrl: scope.chapterUrl, mangaDecodeRevision: scope.decodeRevision }, isCurrent, scope.sourceRuleVersion, allowNetwork, priority);
     this.assertCurrent(isCurrent);
@@ -409,7 +413,7 @@ export class MangaResourceGateway {
   }
 
   release(image: ReadingGatewayImage): void {
-    this.runtime.releaseReadingImage?.(image.fileUri, image.pixelMap);
+    this.resources.releaseReadingImage(image.fileUri, image.pixelMap);
   }
 
   private assertCurrent(isCurrent: () => boolean): void {
@@ -440,6 +444,8 @@ export class MangaChapterPreparationCoordinator {
   private static readonly owners: WeakMap<ReadingGatewayRuntime, MangaChapterPreparationCoordinator> = new WeakMap();
   private static readonly epochs: number[] = [0];
   private readonly runtime: ReadingGatewayRuntime;
+  private readonly images: ReadingImageResourcesPort;
+  private readonly preparations: ReadingEntryPreparationsPort;
   private readonly gateway: MangaSessionGateway;
   private readonly resources: MangaResourceGateway;
   private readonly lane: AsyncSerialLane = new AsyncSerialLane();
@@ -461,6 +467,8 @@ export class MangaChapterPreparationCoordinator {
 
   private constructor(runtime: ReadingGatewayRuntime) {
     this.runtime = runtime;
+    this.images = readingImageResourcesOf(runtime);
+    this.preparations = readingEntryPreparationsOf(runtime);
     this.gateway = new MangaSessionGateway(runtime);
     this.resources = new MangaResourceGateway(runtime);
     registerLibraryActivationCacheReset((): void => {
@@ -497,9 +505,9 @@ export class MangaChapterPreparationCoordinator {
       this.active = protectedChapter;
       this.history = proposed;
       this.foregroundRetry = allowNetwork ? (): void => {
-        if (this.active !== protectedChapter || this.runtime.isMangaPreparationForeground?.() === false) return;
+        if (this.active !== protectedChapter || !this.preparations.isMangaPreparationForeground()) return;
         const valid = (): boolean => this.active === protectedChapter && protectedChapter.current() &&
-          this.runtime.isMangaPreparationForeground?.() !== false;
+          this.preparations.isMangaPreparationForeground();
         void this.prepareCache(chapter, total, valid).catch((): void => {});
       } : undefined;
       return chapter;
@@ -587,10 +595,8 @@ export class MangaChapterPreparationCoordinator {
           chapterId: identity.chapterId, contentVersion: identity.contentVersion, mangaDecodeRevision: identity.mangaDecodeRevision,
           imageUrl: descriptor.requestRule ?? descriptor.url, baseUrl: scope.chapterUrl, resourceRef: page.resourceRef });
       }
-      if (this.runtime.markOfflineImageChapterComplete === undefined || this.runtime.isOfflineImageChapterComplete === undefined)
-        throw new Error('MANGA_CHAPTER_HOST_UNAVAILABLE');
-      await this.runtime.markOfflineImageChapterComplete(identity, resources, current);
-      if (!await this.runtime.isOfflineImageChapterComplete(identity, true, current)) throw new Error('MANGA_CHAPTER_HOST_INCOMPLETE');
+      await this.images.markOfflineImageChapterComplete(identity, resources, current);
+      if (!await this.images.isOfflineImageChapterComplete(identity, true, current)) throw new Error('MANGA_CHAPTER_HOST_INCOMPLETE');
       await ensureLease();
       if (token === undefined) throw new Error('MANGA_MATERIALIZATION_TOKEN_INVALID');
       await this.gateway.completeMaterialization(token, complete.manifest.pages.map(page => page.resourceRef), current);
@@ -679,6 +685,7 @@ export class MangaSessionController {
   private readonly gateway: MangaSessionGateway;
   private readonly resources: MangaResourceGateway;
   private readonly preparation: MangaChapterPreparationCoordinator | undefined;
+  private readonly preparations: ReadingEntryPreparationsPort | undefined;
   private readonly retained: MangaRetainedTileCache;
   private readonly facts: Map<number, MangaManifestPage> = new Map<number, MangaManifestPage>();
   private readonly requests: Map<string, MangaResourceRequest> = new Map<string, MangaResourceRequest>();
@@ -709,6 +716,7 @@ export class MangaSessionController {
     this.gateway = new MangaSessionGateway(runtime);
     this.resources = new MangaResourceGateway(runtime);
     this.preparation = runtime.requestBook === undefined ? undefined : MangaChapterPreparationCoordinator.forRuntime(runtime);
+    this.preparations = runtime.requestBook === undefined ? undefined : readingEntryPreparationsOf(runtime);
     this.retained = new MangaRetainedTileCache((tile: MangaTile): void => {
       if (tile.image !== undefined) this.resources.release(tile.image);
     });
@@ -805,7 +813,7 @@ export class MangaSessionController {
     location: MangaLocation | null, recovery: boolean, offline: boolean): Promise<void> {
     const generation = this.generation;
     const identity = chapter.manifest.chapter;
-    this.contentCurrent = this.runtime.captureReadingContentValidity?.(identity.sourceId, identity.bookId) ?? ((): boolean => true);
+    this.contentCurrent = this.preparations?.captureContentValidity(identity.sourceId, identity.bookId) ?? ((): boolean => true);
     const current = (): boolean => generation === this.generation && this.contentCurrent() && this.candidateCurrent?.() !== false;
     if (this.candidateCurrent === undefined)
       await this.preparation?.activate(chapter, total, this.contentCurrent, !offline, current);

@@ -131,6 +131,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
   let processId;
   let root;
   let sample;
+  let sampleDensity;
   let canCapture = false;
   let lastReason = 'No UI observation';
   let currentStep = 'fixture setup';
@@ -305,6 +306,7 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
           }
           root = afterRoot;
           sample = observed;
+          sampleDensity = density;
           return;
         }
       }
@@ -323,6 +325,11 @@ async function runJourney(id, run, candidate, options, outputDir, profile, relat
     has: selector => matchingNodes(root, selector).length > 0,
     scheme: () => sample?.scheme,
     environment: () => sample?.environment,
+    density: () => sampleDensity,
+    visibleFrame: selector => {
+      const matches = matchingNodes(root, selector);
+      return matches.length === 1 ? matches[0].bounds : undefined;
+    },
     profile: profile.dimensions,
     block: message => { throw new JourneyBlocked(message); },
     defer: (step, reason) => {

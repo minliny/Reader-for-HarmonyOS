@@ -69,15 +69,15 @@ test('closing the owner cancels each deferred import RPC and preserves unresolve
     const calls: string[] = [];
     let cancellation: Array<boolean | undefined> = [];
     const bookId = 'local:deferred';
-    const host = {
+    const host = { localBooks: {
       readPendingLocalImportFinalizes: async () => retiringAt === 'import.finalize'
         ? [{ transactionId: 'deferred-operation', rollbackToken: {} }] : [],
       removePendingLocalImportFinalize: async () => { removed = true; },
-      reconcileAbandonedLocalBookStages: async (inspect: (bookId: string) => Promise<boolean | undefined>) => {
+      reconcileAbandonedStagesWithCore: async (inspect: (bookId: string) => Promise<boolean | undefined>) => {
         reconciled = true;
         assert.equal(await inspect(bookId), undefined);
       },
-    };
+    } };
     const runtime = {
       request: async (method: string, _params: JsonObject, options: RequestOptions) => {
         calls.push(method);
@@ -100,6 +100,33 @@ test('closing the owner cancels each deferred import RPC and preserves unresolve
     assert.equal(ready, false);
     assert.equal(removed, false);
     assert.equal(reconciled, retiringAt === 'local_book.toc');
+  }
+});
+
+test('ReaderHostLocalBookAssets rejects new local-book work after runtime retirement', async () => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-local-book-admission-'));
+  try {
+    const assets = new ReaderHostLocalBookAssets(
+      { filesDir } as never,
+      undefined,
+      undefined,
+      undefined,
+      (): boolean => false,
+    );
+    await assert.rejects(assets.selectLocalBookInputs((): boolean => true),
+      /no longer available after teardown/);
+    await assert.rejects(assets.prepareSystemLocalBookInput('file:///late.txt'),
+      /no longer available after teardown/);
+    await assert.rejects(assets.commitLocalBookInput({
+      fileName: 'late.txt',
+      bookId: `local:${'a'.repeat(64)}`,
+      stagedPath: '/tmp/late.source',
+      assetKind: 'source',
+    }), /no longer available after teardown/);
+    await assert.rejects(assets.retainedLocalBookSourcePath(`local:${'a'.repeat(64)}`, (): boolean => true),
+      /no longer available after teardown/);
+  } finally {
+    await rm(filesDir, { recursive: true, force: true });
   }
 });
 
@@ -217,13 +244,15 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     const assets = new ReaderHostLocalBookAssets({ filesDir } as never);
     const host = {
       getContext: () => ({ filesDir }),
-      readPendingLocalImportFinalizes: async () => pending,
-      removePendingLocalImportFinalize: async (id: string) => {
-        assert.equal(id, transactionId);
-        pending = [];
+      localBooks: {
+        readPendingLocalImportFinalizes: async () => pending,
+        removePendingLocalImportFinalize: async (id: string) => {
+          assert.equal(id, transactionId);
+          pending = [];
+        },
+        reconcileAbandonedStagesWithCore: (fn: (bookId: string) => Promise<boolean | undefined>) =>
+          assets.reconcileAbandonedStagesWithCore(fn),
       },
-      reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
-        assets.reconcileAbandonedStagesWithCore(fn),
     };
 
     // 1. Active system migration manifest defers ALL staged files without querying Core.
@@ -269,8 +298,12 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     const freshAssets = new ReaderHostLocalBookAssets({ filesDir } as never);
     freshAssets.setCoreStageReconciler(() => recoverPendingLocalImportFinalizes({
       ...host,
-      reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
-        freshAssets.reconcileAbandonedStagesWithCore(fn),
+      localBooks: {
+        ...host.localBooks,
+        reconcileAbandonedStagesWithCore: (
+          fn: (bookId: string) => Promise<boolean | undefined>,
+        ) => freshAssets.reconcileAbandonedStagesWithCore(fn),
+      },
     } as never, cli as never, () => true));
     const rePrep = await freshAssets.prepareSystemLocalBookInput(`file://${reImportSourceFile}`);
     assert.equal(rePrep.state, 'ready');

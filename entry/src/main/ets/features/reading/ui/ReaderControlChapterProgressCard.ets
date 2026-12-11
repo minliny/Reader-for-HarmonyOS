@@ -2,6 +2,8 @@ import { RectShape } from '@ohos.arkui.shape';
 import { ReaderAccessibilityActions, type ReaderAccessibleAction } from '../../../ui/controls/ReaderAccessibilityActions';
 import { ReaderPaperMaterial } from '../../../ui/foundation/ReaderPaperMaterial';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerPressOpacity, readerPressScale, readerPressSurface } from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TYPE_READER_CONTROL_CHAPTER_TITLE, TYPE_READER_CONTROLS_RETAINED_PROGRESS_ROW_LABEL,
@@ -86,7 +88,7 @@ export struct ReaderControlChapterProgressCard {
   private chapterRow() {
     Row({ space: 8 }) {
       ReaderIconButton({ specId: 'reader-chapter-step', scheme: this.appScheme,
-        icon: $r(this.appScheme === 'night' ? 'app.media.rc_chevron_left_theme_night' : 'app.media.rc_chevron_left'),
+        symbol: readerUiSymbol('chevronLeft'),
         accessibilityLabel: '上一章', actionEnabled: this.previousEnabled,
         actionScope: this.actionScope,
         onTap: this.onPreviousChapter,
@@ -108,7 +110,7 @@ export struct ReaderControlChapterProgressCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis });
 
       ReaderIconButton({ specId: 'reader-chapter-step', scheme: this.appScheme,
-        icon: $r(this.appScheme === 'night' ? 'app.media.rc_chevron_right_theme_night' : 'app.media.rc_chevron_right'),
+        symbol: readerUiSymbol('chevronRight'),
         focusId: this.nextChapterFocusId(), accessibilityLabel: '下一章', actionEnabled: this.nextEnabled,
         actionScope: this.actionScope,
         onTap: this.onNextChapter,
@@ -144,11 +146,15 @@ export struct ReaderControlChapterProgressCard {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 4 }) {
           Stack({ alignContent: Alignment.TopStart }) {
-            Image(this.appScheme === 'night' ? $r('app.media.reader_control_bookmark_outline_theme_night') :
-              $r('app.media.reader_control_bookmark_outline')).width(14).height(14);
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('bookmark'), iconSize: 14,
+              iconColor: readerAppColor('TOK_READ_INK', this.appScheme),
+            });
             Stack({ alignContent: Alignment.TopStart }) {
-              Image(this.appScheme === 'night' ? $r('app.media.reader_control_bookmark_filled_theme_night') :
-                $r('app.media.reader_control_bookmark_filled')).width(14).height(14).position({ x: 0, y: 0 });
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('bookmarkFill'), iconSize: 14,
+                iconColor: readerAppColor('TOK_READ_PRIMARY', this.appScheme),
+              });
             }.width(14).height(14)
               .clipShape(this.reduceMotion ? undefined :
                 new RectShape().width('14vp').height(`${14 * Math.max(0, Math.min(1, this.pageBookmarkFill))}vp`))

@@ -2,8 +2,9 @@ import deviceInfo from '@ohos.deviceInfo';
 import lazy { uiMaterial } from '@kit.ArkUI';
 import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_NATIVE_MATERIAL } from '../foundation/ReaderLayoutInvariantSignals';
+import { ReaderBackgroundEffectModifier } from '../layout/ReaderPageNativeAttributes';
 import { READER_NO_SURFACE_SHADOW, readerSurfaceOutlinePaint } from './ReaderReadingPanelPaint';
-import { READER_EFFECT_SYS_OPTIONS, readerSurfaceShadowOptions } from './ReaderSurfaceSpecs';
+import { readerSurfaceShadowOptions } from './ReaderSurfaceSpecs';
 import {
   normalizeReaderNavigationPreferences,
   resolveReaderCustomSurfacePaint,
@@ -53,9 +54,8 @@ export class ReaderFrostedSurfaceModifier implements AttributeModifier<CommonAtt
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    instance.backgroundColor(this.fill)
-      .backgroundEffect(this.effect, READER_EFFECT_SYS_OPTIONS)
-      .border(this.border);
+    new ReaderBackgroundEffectModifier(this.fill, this.effect).applyNormalAttribute(instance);
+    instance.border(this.border);
     if (this.radius > 0) instance.borderRadius(this.radius).clip(this.clip);
     if (this.shadow !== undefined) instance.shadow(this.shadow);
   }
@@ -237,8 +237,13 @@ export class ReaderImmersiveMaterialModifier implements AttributeModifier<Common
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
+    this.applyMaterial(instance);
+  }
+
+  applyMaterial(instance: CommonAttribute): boolean {
     const applied = applyReaderImmersiveMaterial(instance, this.material, this.applyShadow);
     if (this.outline !== undefined) instance.outline(applied ? this.outline : undefined);
+    return applied;
   }
 }
 

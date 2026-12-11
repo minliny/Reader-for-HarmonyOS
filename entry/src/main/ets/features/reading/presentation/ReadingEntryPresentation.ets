@@ -201,7 +201,7 @@ export class ReadingEntryPresentation {
 
   startReading(owner: ReaderRuntimeOwner | undefined): void {
     this.sessionActive = true;
-    owner?.setDownloadReadingProtection?.(this.book?.sourceId, this.book?.bookId);
+    owner?.downloads.setDownloadReadingProtection(this.book?.sourceId, this.book?.bookId);
   }
 
   beginReading(owner: ReaderRuntimeOwner, chapterIndex: number | undefined,
@@ -261,18 +261,22 @@ export class ReadingEntryPresentation {
     // Reject duplicate exit acknowledgements for the same reader.
     this.acceptedExitIdentity = readerIdentity;
     const book = this.book;
-    if (this.contentKind === 'manga' && book !== undefined) owner.finishMangaOfflineProbe?.(book.sourceId, book.bookId);
+    if (this.contentKind === 'manga' && book !== undefined) {
+      owner.mangaProbes.network?.finish(book.sourceId, book.bookId);
+    }
     this.releaseReaderExit(owner);
     return true;
   }
 
   private releaseReaderExit(owner: ReaderRuntimeOwner | undefined): void {
-    owner?.setDownloadReadingProtection?.();
+    owner?.downloads.setDownloadReadingProtection();
     this.clearExitRequest();
   }
 
   private protectReadingChapter(owner: ReaderRuntimeOwner | undefined, chapterIndex: number): void {
-    if (this.sessionActive) owner?.setDownloadReadingProtection?.(this.book?.sourceId, this.book?.bookId, chapterIndex);
+    if (this.sessionActive) {
+      owner?.downloads.setDownloadReadingProtection(this.book?.sourceId, this.book?.bookId, chapterIndex);
+    }
   }
 
   attachExitRequest(request: ReaderExitRequest, current: () => boolean): (() => void) | undefined {
@@ -562,7 +566,7 @@ export class ReadingEntryPresentation {
       notice('暂不支持此类阅读', '书籍和已下载内容仍保留。');
       return false;
     }
-    owner.selectMangaOfflineProbe?.(book.sourceId, book.bookId, book.contentKind === 'manga');
+    owner.mangaProbes.network?.select(book.sourceId, book.bookId, book.contentKind === 'manga');
     return true;
   }
 

@@ -183,8 +183,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.ok(controlPanel.includes('readerSurfaceShadowOptions(layers.outerShadow), layers.outerClip'));
   const frostedModifier = surfaceMaterial.slice(surfaceMaterial.indexOf('export class ReaderFrostedSurfaceModifier'),
     surfaceMaterial.indexOf('export function readerClearSurfaceEffect'));
-  assert.match(frostedModifier, /\.backgroundEffect\(\s*this\.effect,\s*READER_EFFECT_SYS_OPTIONS\s*\)/,
-    'The frosted inner panel modifier must apply the configured effect without system adaptation');
+  assert.match(frostedModifier, /new ReaderBackgroundEffectModifier\(this\.fill, this\.effect\)\.applyNormalAttribute\(instance\)/,
+    'The frosted inner panel modifier must apply the configured effect through the shared adaptation policy');
   assert.ok(surfaceMaterial.includes('instance.borderRadius(this.radius).clip(this.clip)'));
   assert.ok(surfaceMaterial.includes('instance.shadow(this.shadow)'));
 
@@ -242,13 +242,11 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   assert.match(readingTopBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
     'ReaderReadingTopBar frosted inner container must enable .clip(true)');
 
-  const bottomTabBar = readFileSync(join(etsRoot, 'ui/patterns/ReaderBottomTabBar.ets'), 'utf8');
-  assert.match(bottomTabBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
-    'ReaderBottomTabBar frosted inner container must enable .clip(true)');
-
-  const mainTabBar = readFileSync(join(etsRoot, 'app/navigation/MainTabBar.ets'), 'utf8');
-  assert.match(mainTabBar, /\.backgroundEffect\([\s\S]*?\.clip\(true\)/,
-    'MainTabBar frosted rail container must enable .clip(true)');
+  for (const relative of ['ui/patterns/ReaderBottomTabBar.ets', 'app/navigation/MainTabBar.ets']) {
+    const source = readFileSync(join(etsRoot, relative), 'utf8');
+    assert.match(source, /\.attributeModifier\(new ReaderBackgroundEffectModifier\([^;]+?,\s*this\.material\(\)\.frosted \? readerFrostedBarMaterial\([^)]*\) : undefined\)\)\s*\.border\(\{[^}]*\}\)(?:\s*\.borderRadius\(this\.railRadius\(\)\))?\s*\.clip\(true\)/,
+      relative + ' must enable .clip(true) on the node that owns the frosted effect');
+  }
 
   assert.match(surfaceSpecs, /export function readerFrostedSurfaceElevation\([\s\S]*?fill:\s*false/,
     'readerFrostedSurfaceElevation must use fill: false so frosted outer shadows never bleed through translucent backing');

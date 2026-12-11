@@ -1,5 +1,7 @@
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { registerReaderFonts, prepareSourceSwitchNovelFonts, sourceSwitchNovelFontsReady } from '../../../ui/foundation/ReaderFonts';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -189,8 +191,10 @@ export struct SourceSwitchProgress {
       });
       if (this.allowCancel) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.source_switch_close_theme_night') : $r('app.media.source_switch_close'))
-            .width(SOURCE_SWITCH_VISUAL.closeIconSize).height(SOURCE_SWITCH_VISUAL.closeIconSize).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('close'), iconSize: SOURCE_SWITCH_VISUAL.closeIconSize,
+            iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
+          });
         }.width(44).height(44).padding(0)
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme,
             SOURCE_SWITCH_VISUAL.closeRadius, SOURCE_SWITCH_VISUAL.closeRadius, this.active))

@@ -20,8 +20,10 @@ import { isReaderNativeChromeStyle, type ReaderNavigationPreferenceChange,
 import type { ReaderControlAlignment } from '../../../common/reading/ReaderControlPlacement';
 import { AppTopBar } from '../../../ui/chrome/AppTopBar';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderVisualChoiceOption, ReaderVisualChoiceStrip } from '../../../ui/controls/ReaderVisualChoiceStrip';
@@ -33,6 +35,7 @@ import { readerAppColor, type ReaderAppThemeMode } from '../../../ui/foundation/
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { readerPageAreaLength, readerStandardPageContentEndInset } from '../../../ui/layout/ReaderPageShell';
+import { readerHomeScrollRestore, type ReaderHomeScrollSnapshot } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
@@ -102,7 +105,7 @@ export struct SettingsPage {
   @Prop wideWindow: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop sharedBottomNavigationHeight: number = -1;
-  @Prop homeScrollY: number = 0;
+  @Prop homeScroll: ReaderHomeScrollSnapshot | undefined = undefined;
   @Prop @Watch('scrollHome') homeScrollTopRequest: number = 0;
   @Prop @Watch('sectionChanged') activeSection: SettingsSection = 'home';
   @Prop @Watch('sectionChanged') navigationGeneration: number = 0;
@@ -156,7 +159,7 @@ export struct SettingsPage {
   isInputAllowed: (() => boolean) | undefined = undefined;
   onSectionChange: (section: SettingsSection) => void = (_section: SettingsSection): void => {};
   onBack: () => void = (): void => {};
-  onHomeScrollDeparture: (y: number) => void = (_y: number): void => {};
+  onHomeScrollDeparture: (snapshot: ReaderHomeScrollSnapshot) => void = (_snapshot: ReaderHomeScrollSnapshot): void => {};
   onOpenSourceManagement: () => void = (): void => {};
   onOpenRulesManagement: () => void = (): void => {};
   onOpenBookshelfSettings: () => void = (): void => {};
@@ -213,9 +216,14 @@ export struct SettingsPage {
     return { saving: this.saving, localBusy: this.localBusy, remoteBusy: this.remoteBusy,
       webdavBusy: this.webdavBusy };
   }
+  private nativeHomeTitle(): boolean {
+    return !this.embeddedWide && isReaderNativeChromeStyle(this.navigation);
+  }
   private saveHome(): void {
     const y = this.homeScroller.currentOffset()?.yOffset;
-    if (typeof y === 'number' && Number.isFinite(y)) this.onHomeScrollDeparture(y);
+    if (typeof y === 'number' && Number.isFinite(y)) {
+      this.onHomeScrollDeparture({ offsetY: y, nativeTitle: this.nativeHomeTitle() });
+    }
   }
   private scrollHome(): void { if (this.mounted && this.activeSection === 'home') this.homeScroller.scrollEdge(Edge.Top); }
   private popSubpage(): boolean {
@@ -279,7 +287,10 @@ export struct SettingsPage {
       surfaceId: this.embeddedWide ? `reader-wide-settings-${this.activeSection}-subroute-stack` : 'reader-settings-subroute-stack',
       extendsToWindowEdges: !this.embeddedWide, viewportWidth: this.paneWidth, reduceMotion: this.reduceMotion,
       backGestureEnabled: this.isOpeningCurrent() && !settingsBackGestureBlocked(this.busyState(), this.remoteRequestPending),
-      content: (route: ReaderRouteSurfaceKey): void => { this.scene(route); }, onBack: (): boolean => this.routeBack() })
+      secondaryChromeSafeTop: this.headerTopSafeInset,
+      content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome): void => {
+        this.scene(route, secondaryChrome);
+      }, onBack: (): boolean => this.routeBack() })
       .onAreaChange((_old: Area, next: Area): void => {
         this.paneWidth = readerPageAreaLength(next.width);
         this.paneX = readerPageAreaLength(next.globalPosition.x);
@@ -303,10 +314,10 @@ export struct SettingsPage {
     return readerStandardPageContentEndInset('settingsHome', readerWindowMetrics(), this.sharedBottomNavigationHeight);
   }
 
-  @Builder private scene(route: ReaderRouteSurfaceKey) {
+  @Builder private scene(route: ReaderRouteSurfaceKey, secondaryChrome: ReaderSecondaryChrome | undefined) {
     if (route === 'settings-webdav-config') {
       ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
-        headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editing, onBack: (): void => this.back(),
+        headerTopSafeInset: this.headerTopSafeInset, secondaryChrome, editingHost: this.editing, onBack: (): void => this.back(),
         onBusy: (busy: boolean): void => { this.webdavBusy = busy; },
         onSaved: (): void => {
           if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
@@ -314,30 +325,32 @@ export struct SettingsPage {
     } else if (route === 'settings-licenses' && this.subpage === 'license') {
       Column() {
         ReaderStandardPage({ variant: 'settingsGeneral', floatingHeader: true,
-          embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
+          embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset, secondaryChrome,
           scroller: this.licenseScroller, initialScrollY: 0, editingHost: this.editing,
-          header: (): void => { this.header(route); }, content: (): void => { this.content(route); } }).layoutWeight(1);
+          header: (): void => { this.header(route, secondaryChrome); }, content: (): void => { this.content(route); } }).layoutWeight(1);
       }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
     } else {
       Column() {
         ReaderStandardPage({ variant: route === 'settings-home' ? 'settingsHome' : 'settingsGeneral', floatingHeader: true,
-          embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset,
+          embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset, secondaryChrome,
+          immersiveTitle: route === 'settings-home' ? this.title(route) : '',
           contentEndInset: this.homeContentEndInset(route),
           auditFooterDock: !this.reservesHomeBottomNavigation(route),
           scroller: this.routeScroller(route),
-          initialScrollY: route === 'settings-home' ? this.homeScrollY : 0, editingHost: this.editing,
+          initialScrollY: route === 'settings-home' ? readerHomeScrollRestore(this.homeScroll, this.nativeHomeTitle()) : 0,
+          editingHost: this.editing,
           boundedOverlayVisible: ((route === 'settings-general' && this.activeSection === 'general') ||
             (route === 'settings-about' && this.activeSection === 'about')) && !this.saving && this.hasRecovery(route),
           boundedOverlayContent: (): void => { this.recovery(route); },
-          header: (): void => { this.header(route); }, content: (): void => { this.content(route); } }).layoutWeight(1);
+          header: (): void => { this.header(route, secondaryChrome); }, content: (): void => { this.content(route); } }).layoutWeight(1);
       }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
     }
   }
-  @Builder private header(route: ReaderRouteSurfaceKey) {
+  @Builder private header(route: ReaderRouteSurfaceKey, secondaryChrome: ReaderSecondaryChrome | undefined) {
     if (route === 'settings-home' && !this.embeddedWide) {
       AppTopBar({ title: this.title(route), floating: true, centered: true });
     } else {
-      PageBackBar({ title: this.title(route), floating: true, centered: true, elevation: 'floating',
+      PageBackBar({ title: this.title(route), floating: true, centered: true, secondaryChrome, embeddedWide: this.embeddedWide,
         showBack: route === 'settings-licenses' || !this.embeddedWide && route !== 'settings-home',
         paneOriginX: this.embeddedWide ? this.paneX : -1, paneWidthVp: this.embeddedWide ? this.paneWidth : -1,
         onBack: (): void => { if (this.route() === route) this.routeBack(); } });
@@ -352,7 +365,7 @@ export struct SettingsPage {
             ReaderFormRow({ label: row.label,
               secondaryText: row.id === 'general' ? '主题、外观、交互与缓存' : '',
               showTopDivider: index > 0, disclosure: true, actionId: row.actionId ?? '',
-              icon: $r(`app.media.${row.icon}${this.scheme === 'night' ? '_theme_night' : ''}`),
+              symbol: readerUiSymbol(row.symbol),
               onAction: (): void => this.open(row.id) });
           }, (row: SettingsNavigationItem): string => row.id);
         }

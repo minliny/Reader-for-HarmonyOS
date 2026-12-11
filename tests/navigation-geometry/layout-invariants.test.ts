@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { evaluateLayoutInvariants, READER_PAGED_INPUT_SCOPE } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
+import { READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_RADIUS_VP, READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
+  READER_CIRCULAR_ACTION_TARGET_VP } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
+import { evaluateLayoutInvariants, projectLayoutInvariantHitTarget,
+  READER_PAGED_INPUT_SCOPE } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
 import type { LayoutInvariantNode, LayoutInvariantSample } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
 
 const header: LayoutInvariantNode = {
@@ -232,4 +235,33 @@ test('absent data and a truncated scan stay incomplete with zero violations', ()
   assert.deepEqual(result.violations, []);
   assert.deepEqual(result.missing, ['frame-scan', 'window-metrics', 'header', 'first-content', 'key-control']);
   assert.deepEqual(result.observedRules, []);
+});
+
+test('native title pages admit a headerless viewport and require their actual floating actions', () => {
+  const more = { ...action, tag: { ...action.tag, id: 'more:42', floatingActionId: 'more' } };
+  const search: LayoutInvariantNode = { ...more, tag: { ...more.tag, id: 'search:41', floatingActionId: 'search' },
+    bounds: { x: 272, y: 36, width: 44, height: 44 } };
+  const native = { ...sample, requiresHeader: false, requiredFloatingActions: ['search', 'more'],
+    nodes: [body, search, more] };
+  assert.deepEqual(evaluateLayoutInvariants(native), { violations: [], missing: [], observedRules: ['R5', 'R7'] });
+  assert.deepEqual(evaluateLayoutInvariants({ ...native, nodes: [body, more] }).missing, ['floating-action:search']);
+  assert.deepEqual(evaluateLayoutInvariants({ ...native, requiresHeader: true }).missing, ['header']);
+  const clipped = { ...more, clipped: true };
+  const oversized = { ...search, bounds: { x: 272, y: 36, width: 56, height: 44 } };
+  assert.deepEqual(evaluateLayoutInvariants({ ...native, nodes: [body, oversized, clipped] }).violations.map(v => v.rule),
+    ['R5', 'R5', 'R7']);
+});
+
+test('a declared 44vp response target projects around a 36vp painted action', () => {
+  assert.equal(READER_CIRCULAR_ACTION_RADIUS_VP, 18);
+  assert.equal(READER_CIRCULAR_ACTION_TARGET_OFFSET_VP, -4);
+  const painted = { x: 276, y: 40, width: READER_CIRCULAR_ACTION_DISC_VP, height: READER_CIRCULAR_ACTION_DISC_VP };
+  const projected = projectLayoutInvariantHitTarget(painted, READER_CIRCULAR_ACTION_TARGET_VP);
+  assert.deepEqual(projected, { x: 272, y: 36, width: 44, height: 44 });
+  const compact: LayoutInvariantNode = { ...action, bounds: painted, hitTarget: projected,
+    tag: { role: 'key-control', id: 'glass:1', floatingActionId: 'glass', hitTargetVp: READER_CIRCULAR_ACTION_TARGET_VP } };
+  const native = { ...sample, requiresHeader: false, requiredFloatingActions: ['glass'], nodes: [body, compact] };
+  assert.deepEqual(evaluateLayoutInvariants(native), { violations: [], missing: [], observedRules: ['R5'] });
+  assert.deepEqual(evaluateLayoutInvariants({ ...native, nodes: [body, { ...compact, hitTarget: undefined }] })
+    .violations.map(violation => [violation.rule, violation.nodeId]), [['R5', 'glass:1']]);
 });

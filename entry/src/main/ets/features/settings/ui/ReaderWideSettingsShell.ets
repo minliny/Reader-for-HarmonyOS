@@ -1,6 +1,7 @@
 import { publishReaderMainViewport } from '../../../app/navigation/MainNavigationSpec';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerLineHeightFp, TYPE_APP_SECTION_LABEL, TYPE_PAGE_TITLE } from '../../../ui/foundation/ReaderTypography';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
@@ -49,15 +50,17 @@ export struct ReaderWideSettingsShell {
                   .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
               }
               Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Image(this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-                  .width(14).height(14).rotate({ angle: this.collapsed ? 0 : 180 })
-                  .attributeModifier(readerSvgTint(readerAppColor('TOK_PRIMARY_DARK', this.scheme)))
-                  .accessibilityLevel('no')
-                  .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
-                    typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined);
+                ReaderSymbolIcon({
+                  symbol: readerUiSymbol('chevronRight'),
+                  iconSize: 14,
+                  iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+                  iconRotation: this.collapsed ? 0 : 180,
+                });
               }.width(32).height(32).padding(0).borderRadius(9)
                 .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
                 .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) })
+                .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
+                  typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined)
                 .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
                 .accessibilityText(this.collapsed ? '展开设置栏' : '收起设置栏')
                 .onClick((): void => { if (this.interactive) this.onToggle(); });
@@ -116,10 +119,11 @@ export struct ReaderWideSettingsShell {
           .accessibilityLevel('no');
         Row({ space: 10 }) {
           Stack({ alignContent: Alignment.Center }) {
-            Image($r(`app.media.${item.icon}${this.scheme === 'night' ? '_theme_night' : ''}`))
-              .width(15).height(15).objectFit(ImageFit.Contain)
-              .attributeModifier(readerSvgTint(readerAppColor(this.pane === item.id ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_DARK', this.scheme)))
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol(item.symbol),
+              iconSize: 15,
+              iconColor: readerAppColor(this.pane === item.id ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_DARK', this.scheme),
+            });
           }
             .width(28).height(28).borderRadius(14).flexShrink(0)
             .backgroundColor(readerAppColor(this.pane === item.id ? 'TOK_PRIMARY_DARK' : 'TOK_PRIMARY_SOFT', this.scheme))

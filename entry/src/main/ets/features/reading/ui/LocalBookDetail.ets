@@ -3,12 +3,16 @@ import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfa
   readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, readerCustomSurfaceBackground, readerCustomSurfaceEffect,
   readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle,
+  type ReaderCustomSurfacePaint, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderActionMenuSurface, type ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { detailChapterPreview } from '../presentation/DetailChapterPreview';
 import { resolveReadingDetailShelfAction, type ReadingDetailShelfAction } from '../presentation/ReadingDetailShelfActionPolicy';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
@@ -50,8 +54,17 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import type { ReaderSecondaryAction, ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { DetailDirectoryFocusFrame, buildDetailMenuActions, detailBookIsAvailable, detailChapterCountText,
   detailChapterEmptyText, detailReadingActionText, type DetailDirectoryFocusContext } from './LocalBookDetailModel';
+
+const DETAIL_COVER_HEIGHT_VP = 118;
+const DETAIL_HERO_TOP_INSET_VP = 12;
+const DETAIL_TITLE_FADE_VP = 32;
+
+interface DetailMoreTriggerInput {
+  action: ReaderSecondaryAction;
+}
 
 interface DetailCoverSize {
   width: number;
@@ -129,6 +142,7 @@ export struct LocalBookDetail {
   @Prop loadingMessage: string = '';
   @Prop catalogBusy: boolean = false;
   @Prop headerTopSafeInset: number = -1;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   isDetailActionCurrent: () => boolean = (): boolean => true;
   retainedShareFile: RetainedShareFile | undefined = undefined;
   captureDocumentSave: (() => (() => boolean)) | undefined = undefined;
@@ -145,6 +159,7 @@ export struct LocalBookDetail {
   onCancelAdd: (identity?: string) => void = (_identity?: string): void => {};
   onBack: () => void = (): void => {};
   @State private introExpanded: boolean = false;
+  @State private detailTitleOpacity: number = 0;
   @State private previewChapters: LocalReadingTocEntry[] = [];
   @State private moreOpen: boolean = false;
   @State private moreSheetId: string = '';
@@ -184,6 +199,7 @@ export struct LocalBookDetail {
     const identity = this.detailScrollIdentity();
     if (identity !== this.shownBookIdentity) {
       this.shownBookIdentity = identity;
+      this.detailTitleOpacity = 0;
       this.failedCoverUrls = [];
       this.introExpanded = false;
     }
@@ -201,6 +217,10 @@ export struct LocalBookDetail {
   private wideDetail(): boolean {
     this.metricsRevision;
     return readerIsExpandedWidth(readerWindowMetrics().windowRect.width);
+  }
+
+  private detailHeroTopInset(): number {
+    return this.secondaryNativeTitle() && !this.wideDetail() ? 0 : DETAIL_HERO_TOP_INSET_VP;
   }
 
   private contentKindTag(): string {
@@ -238,7 +258,7 @@ export struct LocalBookDetail {
   @Builder
   private hero() {
     Row({ space: 16 }) {
-      this.detailCover({ width: 86, height: 118 });
+      this.detailCover({ width: 86, height: DETAIL_COVER_HEIGHT_VP });
       Column({ space: 7 }) {
         Text(this.book.title)
           .width('100%')
@@ -263,7 +283,7 @@ export struct LocalBookDetail {
           contentKindLabel: this.contentKindTag(),
         });
       }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
-    }.width('100%').constraintSize({ minHeight: 118 }).alignItems(VerticalAlign.Center);
+    }.width('100%').constraintSize({ minHeight: DETAIL_COVER_HEIGHT_VP }).alignItems(VerticalAlign.Center);
   }
 
   @Builder
@@ -325,8 +345,10 @@ export struct LocalBookDetail {
         if (this.sourceSwitchEnabled && this.book.sourceId !== 'local') {
           Button({ type: ButtonType.Normal, stateEffect: false }) {
             Row({ space: 4 }) {
-              Image(this.appThemeScheme === 'night' ? $r('app.media.rc_switch_horizontal_theme_night') : $r('app.media.rc_switch_horizontal'))
-                .width(14).height(14).objectFit(ImageFit.Contain).accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('switchHorizontal'), iconSize: 14,
+                iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
+              });
               Text('换源')
                 .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
                 .fontWeight(FontWeight.Medium)
@@ -397,8 +419,11 @@ export struct LocalBookDetail {
               .fontWeight(FontWeight.Medium)
               .fontSize(12).lineHeight('16fp')
               .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
-            Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
-              .width(12).height(12).rotate({ angle: this.introExpanded ? 180 : 0 }).accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('chevronDown'), iconSize: 12,
+              iconColor: readerAppColor('TOK_GREEN', this.appThemeScheme),
+              iconRotation: this.introExpanded ? 180 : 0,
+            });
           }.alignItems(VerticalAlign.Center);
         }
         .id('reader-detail-summary-toggle')
@@ -439,8 +464,10 @@ export struct LocalBookDetail {
             .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
             .borderRadius(5);
         } else {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-            .width(13).height(13).objectFit(ImageFit.Contain).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('chevronRight'), iconSize: 13,
+            iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme),
+          });
         }
       }
       .width('100%').constraintSize({ minHeight: $$.wide ? 42 : 46 })
@@ -485,8 +512,10 @@ export struct LocalBookDetail {
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Row({ space: 4 }) {
-            Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_directory_theme_night') : $r('app.media.reader_directory_directory'))
-              .width(13).height(13).objectFit(ImageFit.Contain).accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('directory'), iconSize: 13,
+              iconColor: readerAppColor('TOK_GREEN', this.appThemeScheme),
+            });
             Text('完整目录')
               .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
               .fontWeight(FontWeight.Medium)
@@ -552,7 +581,8 @@ export struct LocalBookDetail {
             ReaderPageState({ title: '书籍已移出书架', message: this.shelfMessage || '请返回书架重新导入本地文件后继续阅读。' });
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-      }.width('100%').constraintSize({ maxWidth: 880 }).alignItems(VerticalAlign.Top).padding({ top: 12, bottom: 16 });
+      }.width('100%').constraintSize({ maxWidth: 880 }).alignItems(VerticalAlign.Top)
+        .padding({ top: this.detailHeroTopInset(), bottom: 16 });
     } else {
       Column({ space: 14 }) {
         this.hero();
@@ -562,7 +592,8 @@ export struct LocalBookDetail {
         if (!this.detailBookAvailable()) {
           ReaderPageState({ title: '书籍已移出书架', message: this.shelfMessage || '请返回书架重新导入本地文件后继续阅读。' });
         }
-      }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 16 });
+      }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
+        .padding({ top: this.detailHeroTopInset(), bottom: 16 });
     }
   }
 
@@ -644,6 +675,7 @@ export struct LocalBookDetail {
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
       ReaderStandardPage({ headerTopSafeInset: Math.max(0, this.headerTopSafeInset), floatingHeader: true,
+        secondaryChrome: this.secondaryChrome, onSecondaryScroll: (offset: number): void => this.updateDetailTitle(offset),
         footerMode: 'floatingActionBar', header: (): void => this.detailHeader(),
         content: (): void => { this.detailContent(); }, footer: (): void => this.actionDock(),
       }).id(ReaderUIVerificationProbe.enabled() ? 'reader-book-detail-verification' : '')
@@ -860,22 +892,51 @@ export struct LocalBookDetail {
     } catch (_unmounted) { /* Detail page may be unmounted before the focus frame can be scheduled. */ }
   }
 
-  @Builder
-  private detailHeader() {
-    PageBackBar({ title: '书籍详情', floating: true, elevation: 'raised', material: 'veil',
-      centered: true, backFocusId: this.detailBackFocusKey(),
-      trailing: (): void => { this.detailMoreTrigger(); },
-      onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); } })
-      .id(readerTransitionsEnabled() ? READER_DETAIL_TRANSITION_HEADER : undefined);
+  private updateDetailTitle(offset: number): void {
+    const coverEnd = this.detailHeroTopInset() + DETAIL_COVER_HEIGHT_VP;
+    const opacity = Number.isFinite(offset) ? Math.max(0, Math.min(1, (offset - coverEnd) / DETAIL_TITLE_FADE_VP)) : 0;
+    if (opacity !== this.detailTitleOpacity) this.detailTitleOpacity = opacity;
+  }
+
+  private toggleDetailMore(): void {
+    if (this.moreOpen) this.closeMore(true);
+    else this.openMore();
+  }
+
+  private secondaryNativeTitle(): boolean {
+    this.metricsRevision;
+    return this.secondaryChrome?.nativeTitle(this.navigationPreferences) === true;
+  }
+
+  private detailMoreAction(): ReaderSecondaryAction {
+    const native = this.secondaryChrome?.enabled() === true ? this.secondaryNativeTitle() :
+      isReaderNativeChromeStyle(this.navigationPreferences);
+    return {
+      label: '更多操作', id: this.moreFocusKey(), symbol: readerMoreSymbol(native),
+      presentation: readerMorePresentation(native), enabled: this.detailKindConfirmed() && this.acceptsDetailInput(),
+      onAction: (): void => this.toggleDetailMore(),
+    };
   }
 
   @Builder
-  private detailMoreTrigger() {
-    ReaderIconButton({ icon: this.appThemeScheme === 'night' ? $r('app.media.rc_dots_theme_night') : $r('app.media.rc_dots'), specId: 'toolbar-standard',
-      accessibilityLabel: '更多操作', focusId: this.moreFocusKey(), actionScope: this.admissionIdentity,
-      actionEnabled: this.detailKindConfirmed() && this.acceptsDetailInput(),
-      selectionState: this.moreOpen ? 'selected' : 'none',
-      onTap: (): void => { if (this.moreOpen) this.closeMore(true); else this.openMore(); } });
+  private detailHeader() {
+    PageBackBar({
+      title: this.secondaryNativeTitle() ? this.book.title : '书籍详情',
+      floating: true, centered: true, backFocusId: this.detailBackFocusKey(),
+      secondaryChrome: this.secondaryChrome, secondaryTitleOpacity: this.detailTitleOpacity,
+      secondaryHeaderCovered: this.moreSheetId.length > 0,
+      secondaryActions: [this.detailMoreAction()],
+      trailing: (): void => { this.detailMoreTrigger({ action: this.detailMoreAction() }); },
+      onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); },
+    }).id(readerTransitionsEnabled() && !this.secondaryNativeTitle() ?
+      READER_DETAIL_TRANSITION_HEADER : undefined);
+  }
+
+  @Builder
+  private detailMoreTrigger($$: DetailMoreTriggerInput) {
+    ReaderIconButton({ symbol: $$.action.symbol!, presentation: $$.action.presentation, specId: 'toolbar-standard',
+      accessibilityLabel: $$.action.label, focusId: $$.action.id, actionScope: this.admissionIdentity,
+      actionEnabled: $$.action.enabled ?? true, selectionState: this.moreOpen ? 'selected' : 'none', onTap: $$.action.onAction });
   }
 
   private moreFocusKey(): string { return sourceSwitchTriggerFocusId(this.book.sourceId, this.book.bookId, 'detail-more'); }

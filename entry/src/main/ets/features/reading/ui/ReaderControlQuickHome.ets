@@ -8,12 +8,11 @@ import { triggerReaderHaptic } from '../../../ui/controls/ReaderTouchHaptic';
 import { readerFrostedInnerSurfaceColor, readerSurfaceLayerSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import {
-  TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL,
-  TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL,
-} from '../../../ui/foundation/ReaderTypography';
+import { TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL } from '../../../ui/foundation/ReaderTypography';
 import type {
   ReaderControlDocumentSnapshot,
   ReaderControlIntentHandler,
@@ -576,15 +575,6 @@ export class ReaderControlQuickHomeOwner {
     return false;
   }
 
-  quickActionIcon(icon: string): string {
-    if (this.host.geometry.scheme() === 'night') {
-      if (icon === 'rc_search') return 'rc_search_theme_night';
-      if (icon === 'rc_list') return 'rc_list_theme_night';
-      if (icon === 'rc_replace') return 'rc_replace_theme_night';
-    }
-    return icon;
-  }
-
   homeMetric(name: 'chapterTitleHeight' | 'chapterRowHeight' | 'progressHeight' | 'percentWidth' |
     'actionLabelHeight' | 'actionHeight' | 'minimumHeight', fallback: number): number {
     const scale = Math.max(1, this.host.geometry.fontScale());
@@ -599,15 +589,23 @@ interface ReaderQuickHomeProps { readonly quick: ReaderControlQuickHomeOwner; }
 
 interface ReaderQuickActionProps extends ReaderQuickHomeProps {
   readonly action: ReaderQuickAction;
-  readonly icon: string;
   readonly title: string;
+}
+
+function readerQuickActionSymbol(action: ReaderQuickAction): Resource {
+  if (action === 'search') return readerUiSymbol('search');
+  if (action === 'replace') return readerUiSymbol('replace');
+  return readerUiSymbol('directory');
 }
 
 @Builder
 function ReaderQuickActionButton($$: ReaderQuickActionProps) {
   Button({ type: ButtonType.Normal, stateEffect: false }) {
     Column({ space: 4 }) {
-      Image($r(`app.media.${$$.quick.quickActionIcon($$.icon)}`)).width(22).height(22).accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerQuickActionSymbol($$.action), iconSize: 22,
+        iconColor: readerAppColor('TOK_READ_INK', $$.quick.host.geometry.scheme()),
+      });
       Text($$.title)
         .fontFamily(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontFamily)
         .fontWeight(TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL.fontWeight)
@@ -628,9 +626,9 @@ function ReaderQuickActionButton($$: ReaderQuickActionProps) {
 @Builder
 export function ReaderControlQuickHomeActions($$: ReaderQuickHomeProps) {
   Row({ space: 8 }) {
-    ReaderQuickActionButton({ quick: $$.quick, icon: 'rc_list', title: '目录', action: 'directory' });
-    ReaderQuickActionButton({ quick: $$.quick, icon: 'rc_search', title: '搜索', action: 'search' });
-    ReaderQuickActionButton({ quick: $$.quick, icon: 'rc_replace', title: '替换', action: 'replace' });
+    ReaderQuickActionButton({ quick: $$.quick, title: '目录', action: 'directory' });
+    ReaderQuickActionButton({ quick: $$.quick, title: '搜索', action: 'search' });
+    ReaderQuickActionButton({ quick: $$.quick, title: '替换', action: 'replace' });
   }.width('100%').height($$.quick.homeMetric('actionHeight', READER_CONTROL_HOME_QUICK_ACTION_HEIGHT))
     .padding({ left: 8, right: 8 }).attributeModifier(new ReaderPanelFrame('reader-card',
       $$.quick.host.geometry.scheme(), false, undefined, undefined, $$.quick.host.geometry.frosted()));
@@ -708,13 +706,11 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
           .hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no');
         Stack({ alignContent: Alignment.Center }) {
-          Text('A')
-            .fontFamily(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontFamily)
-            .fontWeight(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontWeight)
-            .fontSize(TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.fontSizeFp)
-            .lineHeight(`${TYPE_READER_CONTROLS_RETAINED_BRIGHTNESS_RAIL_LABEL.lineHeightFp}fp`)
-            .fontColor($$.quick.brightnessAutoInkColor())
-            .textAlign(TextAlign.Center);
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('brightness'),
+            iconSize: 15,
+            iconColor: $$.quick.brightnessAutoInkColor(),
+          });
         }
           .width($$.quick.brightnessAutoVisualSize())
           .height($$.quick.brightnessAutoVisualSize())

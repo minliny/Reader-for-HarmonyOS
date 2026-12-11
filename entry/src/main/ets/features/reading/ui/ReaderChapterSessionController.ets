@@ -802,7 +802,7 @@ export class ReaderChapterSessionController {
           if (current() && opened !== undefined) this.installGateway(opened, { sourceId, bookId }, lc);
         },
         retirePreparedSession: (): void => { this.handoffPendingProgress(); this.closeGateway(); },
-        waitForContentIdle: (): Promise<void> => this.ctx.shared.replaceRuntime.waitForReadingContentIdle(
+        waitForContentIdle: (): Promise<void> => this.ctx.shared.replaceRuntime.readingEntryPreparations().waitForContentIdle(
           this.ctx.route.sourceId(), this.ctx.route.bookId()),
       },
       layout: {

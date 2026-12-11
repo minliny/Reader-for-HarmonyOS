@@ -11,6 +11,8 @@ import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDif
 import { ReaderDelayedRowPress, readerAnimatePress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
   TYPE_SEARCH_RESULT_AUTHOR,
@@ -445,8 +447,11 @@ export struct LibrarySearchResults {
               .fontSize(12).lineHeight('16fp')
               .fontColor(readerAppColor('TOK_MUTED', this.scheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-            Image(this.scheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-              .width(10).height(10).objectFit(ImageFit.Contain).accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('chevronRight'),
+              iconSize: 10,
+              iconColor: readerAppColor('TOK_MUTED', this.scheme),
+            });
           }.alignItems(VerticalAlign.Center);
         }
         .layoutWeight(1)
@@ -459,10 +464,11 @@ export struct LibrarySearchResults {
         .onClick((): void => { if (this.accepting()) this.panel = this.panel === 'tasks' ? 'none' : 'tasks'; });
 
         Button({ type: ButtonType.Circle, stateEffect: false }) {
-          Image(this.panel === 'filter' || this.filtered()
-            ? (this.scheme === 'night' ? $r('app.media.bookshelf_filter_active_theme_night') : $r('app.media.bookshelf_filter_active'))
-            : (this.scheme === 'night' ? $r('app.media.bookshelf_filter_theme_night') : $r('app.media.bookshelf_filter')))
-            .width(16).height(16).objectFit(ImageFit.Contain).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('filter'),
+            iconSize: 16,
+            iconColor: readerAppColor(this.panel === 'filter' || this.filtered() ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme),
+          });
         }
         .width(34).height(34).padding(0).borderRadius(17)
         .responseRegion({ x: -5, y: -5, width: 44, height: 44 })

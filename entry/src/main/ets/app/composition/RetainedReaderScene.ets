@@ -55,6 +55,7 @@ export struct RetainedReaderScene {
   @ObjectLink manga: MangaSourceSwitchPresentation;
   @Prop visibleRoute: 'reading' | 'directory' | undefined = undefined;
   @Prop ownsWindowChrome: boolean = true;
+  onBack: () => boolean = (): boolean => false;
   @Prop reduceMotion: boolean = false;
   @Prop expandedLayout: boolean = false;
   @Prop inputAllowed: boolean = true;
@@ -151,6 +152,7 @@ export struct RetainedReaderScene {
         directoryOpening: this.reading.directoryPresentationGeneration,
         isDirectoryOpeningCurrent: this.ports.isDirectoryOpeningCurrent, onDirectoryBackBridge: this.ports.directoryBack,
         onCloseDirectory: this.ports.closeDirectory, onOpenDirectory: this.ports.openDirectory,
+        onDirectorySystemBack: this.onBack,
         onSwitchSource: this.ports.openSourceSwitch,
         onCloseSourceSwitch: this.ports.sourceSwitch.close, onRetrySourceSwitch: this.ports.sourceSwitch.retry,
         onRefreshSourceSwitch: this.ports.sourceSwitch.refresh, onStopSourceSwitch: this.ports.sourceSwitch.stop,

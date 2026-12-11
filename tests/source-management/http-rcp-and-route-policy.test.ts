@@ -51,6 +51,15 @@ type MockNetState = {
   dnsLookups: string[];
   syntheticRoutes: { interface: string; destination: { prefixLength: number; address: { address: string } } }[];
   netListeners: Map<string, Array<() => void>>;
+  netRegisterError: Error | undefined;
+  netRegisterImpl: ((callback: (error?: Error) => void) => void) | undefined;
+  netRegisterCalls: number;
+  networkCap: number[] | undefined;
+  bearerTypes: number[] | undefined;
+  defaultNetLookup: (() => Promise<{ netId: number }>) | undefined;
+  capabilitiesByNetId: Map<number, { networkCap?: number[]; bearerTypes?: number[] }>;
+  capabilitiesLookup: ((network: { netId: number }) =>
+    Promise<{ networkCap?: number[]; bearerTypes?: number[] }>) | undefined;
 };
 
 const state: MockNetState = {
@@ -69,6 +78,14 @@ const state: MockNetState = {
   dnsLookups: [],
   syntheticRoutes: [],
   netListeners: new Map(),
+  netRegisterError: undefined,
+  netRegisterImpl: undefined,
+  netRegisterCalls: 0,
+  networkCap: undefined,
+  bearerTypes: undefined,
+  defaultNetLookup: undefined,
+  capabilitiesByNetId: new Map(),
+  capabilitiesLookup: undefined,
 };
 
 function resetMockState(): void {
@@ -90,6 +107,14 @@ function resetMockState(): void {
   state.dnsAddresses = ['93.184.216.34'];
   state.dnsLookups = [];
   state.syntheticRoutes = [];
+  state.netRegisterError = undefined;
+  state.netRegisterImpl = undefined;
+  state.netRegisterCalls = 0;
+  state.networkCap = undefined;
+  state.bearerTypes = undefined;
+  state.defaultNetLookup = undefined;
+  state.capabilitiesByNetId.clear();
+  state.capabilitiesLookup = undefined;
 }
 
 (globalThis as Record<string, unknown>)['__testNetState'] = state;
@@ -150,8 +175,10 @@ const stubModules = new Map<string, string>([
     export default {
       async getAppNet() { return { netId: 0 }; },
       async getDefaultNet() {
+        const st = globalThis.__testNetState;
+        const selected = st.defaultNetLookup === undefined ? { netId: 100 } : await st.defaultNetLookup();
         return {
-          netId: 100,
+          netId: selected.netId,
           async getAddressesByName() {
             return globalThis.__testNetState.dnsAddresses.map((address) => ({ address }));
           },
@@ -174,9 +201,26 @@ const stubModules = new Map<string, string>([
       async getConnectionProperties() {
         return { interfaceName: 'eth0', routes: globalThis.__testNetState.syntheticRoutes };
       },
+      async getNetCapabilities(network) {
+        const st = globalThis.__testNetState;
+        if (st.capabilitiesLookup !== undefined) return st.capabilitiesLookup(network);
+        return st.capabilitiesByNetId.get(network.netId) ?? {
+          networkCap: globalThis.__testNetState.networkCap,
+          bearerTypes: globalThis.__testNetState.bearerTypes,
+        };
+      },
       createNetConnection() {
         return {
-          register() {},
+          register(callback) {
+            const st = globalThis.__testNetState;
+            st.netRegisterCalls += 1;
+            if (st.netRegisterImpl !== undefined) {
+              st.netRegisterImpl(callback);
+              return;
+            }
+            callback(st.netRegisterError);
+          },
+          unregister() {},
           on(event, cb) {
             const st = globalThis.__testNetState;
             const list = st.netListeners.get(event) ?? [];
@@ -185,6 +229,8 @@ const stubModules = new Map<string, string>([
           },
         };
       },
+      NetCap: { NET_CAPABILITY_NOT_METERED: 11 },
+      NetBearType: { BEARER_CELLULAR: 0, BEARER_WIFI: 1 },
     };
   `],
 ]);
@@ -198,7 +244,9 @@ const { HttpExecuteHost } = await import('../../entry/src/main/ets/platform/netw
 const {
   NetworkEnvironmentError,
   prepareNetworkTarget,
+  readPreparationNetworkAdmission,
   resetNetworkDnsResolutionCacheForTests,
+  resetNetworkMetadataObserverForTests,
 } = await import('../../entry/src/main/ets/platform/network/NetworkRoutePolicy.ts');
 hooks.deregister();
 
@@ -434,6 +482,127 @@ test('NetworkRoutePolicy refreshes stale proxy cache on PAC toggle, admits PAC-o
   assert.equal(transientErr.retryable, true);
   const typeErr = NetworkEnvironmentError.fromPlatform('route', 'bad type', 'getPacFileUrl', new TypeError('bad'));
   assert.equal(typeErr.retryable, false);
+});
+
+test('optional preparation requires a registered observer and a current non-metered route', async () => {
+  resetMockState();
+  resetNetworkMetadataObserverForTests();
+  state.netRegisterError = new Error('observer unavailable');
+  assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: false, deep: false });
+  assert.equal(state.netRegisterCalls, 1);
+
+  state.netRegisterError = undefined;
+  state.networkCap = [11];
+  state.bearerTypes = [1];
+  assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: true });
+  assert.equal(state.netRegisterCalls, 2, 'registration failure must be retried');
+
+  state.bearerTypes = [1, 0];
+  assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: false });
+  state.networkCap = [];
+  state.bearerTypes = [1];
+  assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: false, deep: false });
+  resetNetworkMetadataObserverForTests();
+});
+
+test('network admission discards a stale in-flight selection after invalidation', async () => {
+  resetMockState();
+  resetNetworkMetadataObserverForTests();
+  state.networkCap = [11];
+  state.bearerTypes = [1];
+  try {
+    assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: true });
+    resetNetworkDnsResolutionCacheForTests();
+
+    const staleLookup = Promise.withResolvers<{ netId: number }>();
+    const lookupStarted = Promise.withResolvers<void>();
+    state.defaultNetLookup = () => {
+      lookupStarted.resolve();
+      return staleLookup.promise;
+    };
+    state.capabilitiesByNetId.set(100, { networkCap: [11], bearerTypes: [1] });
+    state.capabilitiesByNetId.set(200, { networkCap: [11], bearerTypes: [0] });
+    const staleAdmission = readPreparationNetworkAdmission();
+    await lookupStarted.promise;
+
+    state.defaultNetLookup = async () => ({ netId: 200 });
+    for (const listener of state.netListeners.get('netCapabilitiesChange') ?? []) listener();
+    staleLookup.resolve({ netId: 100 });
+
+    assert.deepEqual(await staleAdmission, { allowed: false, deep: false });
+    assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: false },
+      'the next admission must query the current cellular handle instead of reusing stale Wi-Fi cache');
+  } finally {
+    state.defaultNetLookup = undefined;
+    resetNetworkMetadataObserverForTests();
+  }
+});
+
+test('network admission fails closed when capabilities cross an invalidation', async () => {
+  resetMockState();
+  resetNetworkMetadataObserverForTests();
+  state.networkCap = [11];
+  state.bearerTypes = [1];
+  try {
+    assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: true });
+
+    const staleCapabilities = Promise.withResolvers<{ networkCap: number[]; bearerTypes: number[] }>();
+    const lookupStarted = Promise.withResolvers<void>();
+    state.capabilitiesLookup = () => {
+      lookupStarted.resolve();
+      return staleCapabilities.promise;
+    };
+    state.capabilitiesByNetId.set(200, { networkCap: [11], bearerTypes: [0] });
+    const crossingAdmission = readPreparationNetworkAdmission();
+    await lookupStarted.promise;
+
+    state.defaultNetLookup = async () => ({ netId: 200 });
+    for (const listener of state.netListeners.get('netCapabilitiesChange') ?? []) listener();
+    staleCapabilities.resolve({ networkCap: [11], bearerTypes: [1] });
+
+    assert.deepEqual(await crossingAdmission, { allowed: false, deep: false });
+    state.capabilitiesLookup = undefined;
+    assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: false });
+  } finally {
+    state.defaultNetLookup = undefined;
+    state.capabilitiesLookup = undefined;
+    resetNetworkMetadataObserverForTests();
+  }
+});
+
+test('observer registration completion does not invalidate an in-flight ordinary route read', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  resetNetworkMetadataObserverForTests();
+  let registrationCallback: ((error?: Error) => void) | undefined;
+  state.netRegisterImpl = callback => { registrationCallback = callback; };
+  const routeLookup = Promise.withResolvers<{ netId: number }>();
+  const lookupStarted = Promise.withResolvers<void>();
+  let lookupCalls = 0;
+  state.defaultNetLookup = async () => {
+    lookupCalls += 1;
+    if (lookupCalls === 1) {
+      lookupStarted.resolve();
+      return await routeLookup.promise;
+    }
+    return { netId: 100 };
+  };
+  try {
+    const preparation = prepareNetworkTarget('https://example.test/chapter');
+    await lookupStarted.promise;
+    assert.notEqual(registrationCallback, undefined);
+    registrationCallback!(undefined);
+    routeLookup.resolve({ netId: 100 });
+
+    const target = await preparation;
+    assert.equal(target.host, 'example.test');
+    assert.deepEqual(target.addresses, ['93.184.216.34']);
+    assert.equal(target.route, 'direct');
+  } finally {
+    routeLookup.resolve({ netId: 100 });
+    state.netRegisterImpl = undefined;
+    resetNetworkMetadataObserverForTests();
+  }
 });
 
 test('HTTPS PAC selection reaches RCP with its selected endpoint even when a default proxy exists', async () => {

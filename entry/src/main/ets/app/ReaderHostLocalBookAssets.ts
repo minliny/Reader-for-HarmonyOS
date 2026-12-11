@@ -89,6 +89,7 @@ export class ReaderHostLocalBookAssets {
   private readonly fixtureDirectory: string | undefined;
   private readonly publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined;
   private readonly publicSearchHttpIsCurrent: (() => boolean) | undefined;
+  private readonly startsNewWork: () => boolean;
   // Recovery is normally a single-flight startup task. Keep the reference
   // mutable so a transient filesystem/permission failure can be retried by a
   // later picker invocation in the same UIAbility instead of poisoning that
@@ -141,11 +142,13 @@ export class ReaderHostLocalBookAssets {
     fixtureDirectory: string | undefined,
     publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined,
     publicSearchHttpIsCurrent: (() => boolean) | undefined,
+    startsNewWork: () => boolean = (): boolean => true,
   ) {
     this.context = context;
     this.fixtureDirectory = fixtureDirectory;
     this.publicSearchHttpFixture = publicSearchHttpFixture;
     this.publicSearchHttpIsCurrent = publicSearchHttpIsCurrent;
+    this.startsNewWork = startsNewWork;
     const directory = this.localBookStageDirectory();
     this.stageRecovery = ReaderHostLocalBookAssets.stageRecoveryFor(
       directory,
@@ -175,6 +178,7 @@ export class ReaderHostLocalBookAssets {
   }
 
   async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
+    this.requireNewWork();
     const pickerWindowEpoch = ReaderDocumentPickerActivity.windowEpoch();
     await this.ensureStageRecovery();
     if (this.fixtureDirectory !== undefined && this.publicSearchHttpFixture === 'vm-journeys') {
@@ -249,6 +253,7 @@ export class ReaderHostLocalBookAssets {
 
   /** Same bounded read/hash/private staging as the picker, using the OS URI grant. */
   async prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation> {
+    this.requireNewWork();
     let fileName = '未命名文件';
     try {
       if (uri.length > 8192 || !uri.startsWith('file://') || /[\u0000\r\n]/.test(uri)) {
@@ -272,6 +277,7 @@ export class ReaderHostLocalBookAssets {
    * for resources, parser upgrades and interruption recovery.
    */
   async commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit> {
+    this.requireNewWork();
     const hash = this.requireLocalBookHash(input.bookId);
     const stagedPath = this.requireLocalBookStagePath(input, hash);
     const directory = this.localBookStageDirectory();
@@ -303,6 +309,7 @@ export class ReaderHostLocalBookAssets {
   /** Optional parser-upgrade input, confined to the retained immutable archive.
    * No picker permission, copying, hashing or parsing belongs on this Host path. */
   async retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined> {
+    this.requireNewWork();
     if (!isCurrent() || !/^local:[0-9a-f]{64}$/.test(bookId)) return undefined;
     const hash = this.requireLocalBookHash(bookId);
     for (const extension of ['source', 'epub']) {
@@ -398,6 +405,10 @@ export class ReaderHostLocalBookAssets {
         await this.writePendingLocalImportFinalizesUnsafe(remaining);
       }
     });
+  }
+
+  private requireNewWork(): void {
+    if (!this.startsNewWork()) throw new Error('Reader Host is no longer available after teardown');
   }
 
   private async ensureStageRecovery(): Promise<void> {

@@ -15,6 +15,10 @@ export interface LayoutInvariantTag {
   wrapGapVp?: number;
   wrapPart?: 'leading' | 'trailing';
   busy?: boolean;
+  floatingActionId?: string;
+  /** Declared square hit target when responseRegion intentionally exceeds the
+   * painted node. The observer projects this around the measured center. */
+  hitTargetVp?: number;
   unavailable?: boolean;
   modalControl?: boolean;
   expectsModalControl?: boolean;
@@ -26,6 +30,7 @@ export interface LayoutInvariantTag {
 export interface LayoutInvariantNode {
   tag: LayoutInvariantTag;
   bounds?: LayoutInvariantRect;
+  hitTarget?: LayoutInvariantRect;
   headerId?: string;
   opacity: number;
   enabled?: boolean;
@@ -40,6 +45,7 @@ export interface LayoutInvariantSample {
   scanComplete: boolean;
   requiresHeader: boolean;
   requiresControl: boolean;
+  requiredFloatingActions?: string[];
   requiresFirstContent: boolean;
   modalOpen: boolean;
   recoveryPending: boolean;
@@ -62,6 +68,15 @@ interface MeasuredControl {
 const BOUNDS_TOLERANCE_VP = 1;
 const SPEC_TOLERANCE_VP = 4;
 const NATIVE_MINIMUM_HIT_VP = 44;
+
+export function projectLayoutInvariantHitTarget(bounds: LayoutInvariantRect | undefined,
+  targetVp: number | undefined): LayoutInvariantRect | undefined {
+  if (bounds === undefined || targetVp === undefined || !Number.isFinite(targetVp) || targetVp <= 0) {
+    return undefined;
+  }
+  return { x: bounds.x - (targetVp - bounds.width) / 2, y: bounds.y - (targetVp - bounds.height) / 2,
+    width: targetVp, height: targetVp };
+}
 
 function overflows(inner: LayoutInvariantRect, outer: LayoutInvariantRect): boolean {
   return inner.x < outer.x - BOUNDS_TOLERANCE_VP || inner.y < outer.y - BOUNDS_TOLERANCE_VP ||
@@ -106,6 +121,11 @@ export function evaluateLayoutInvariants(sample: LayoutInvariantSample): LayoutI
     if (sample.requiresFirstContent && body.length === 0) missing.push('first-content');
     if (sample.requiresControl && !controls.some((node: LayoutInvariantNode): boolean => node.tag.modalControl !== true)) {
       missing.push('key-control');
+    }
+    for (const id of sample.requiredFloatingActions ?? []) {
+      if (!controls.some((control: LayoutInvariantNode): boolean => control.tag.floatingActionId === id)) {
+        missing.push(`floating-action:${id}`);
+      }
     }
   }
   if (expectsModalControl && !controls.some((node: LayoutInvariantNode): boolean => node.tag.modalControl === true)) {
@@ -182,14 +202,18 @@ export function evaluateLayoutInvariants(sample: LayoutInvariantSample): LayoutI
 
   for (const control of [...controls, ...recoveredPageInputs]) {
     const id = control.tag.id;
-    const frame = control.bounds;
-    if (frame === undefined) {
+    const painted = control.bounds;
+    if (painted === undefined) {
       missing.push(`control-bounds:${id}`);
       continue;
     }
+    const frame = control.hitTarget ?? painted;
     observed.add('R5');
+    const oversizedFloatingAction = control.tag.floatingActionId !== undefined && (
+      frame.width > NATIVE_MINIMUM_HIT_VP + BOUNDS_TOLERANCE_VP ||
+      frame.height > NATIVE_MINIMUM_HIT_VP + BOUNDS_TOLERANCE_VP);
     if (frame.width < NATIVE_MINIMUM_HIT_VP - BOUNDS_TOLERANCE_VP ||
-      frame.height < NATIVE_MINIMUM_HIT_VP - BOUNDS_TOLERANCE_VP || control.clipped === true) {
+      frame.height < NATIVE_MINIMUM_HIT_VP - BOUNDS_TOLERANCE_VP || oversizedFloatingAction || control.clipped === true) {
       violations.push({ rule: 'R5', nodeId: id, detail: `target=${frame.width}×${frame.height} clipped=${control.clipped === true}` });
     }
     if ((sample.modalOpen && control.tag.modalControl !== true) || sample.recoveryPending ||

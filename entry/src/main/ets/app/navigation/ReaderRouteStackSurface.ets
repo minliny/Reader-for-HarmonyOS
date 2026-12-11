@@ -1,13 +1,22 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import lazy { BlurStrategy, DividerShowType, HdsNavDestination, HdsNavDestinationTitleMode, HdsNavigation,
+  HdsNavigationTitleMode, hdsMaterial } from '@kit.UIDesignKit';
 import type { AnimatorResult } from '@ohos.animator';
+import { isReaderRealtimeBlurEnabled, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
+import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
+import { ReaderSecondaryChrome, ReaderSecondaryTitleBar } from '../../ui/chrome/ReaderSecondaryChrome';
+import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerSecondaryChromeRoute } from './ReaderRouteChromePolicy';
 import { readerRebaseSettingsViewport } from './ReaderSettingsPresentationPolicy';
 import type { ReaderRoute, ReaderRouteMotionKind } from './ReaderNavigation';
 import { READER_RETAINED_DETAIL_LANE, READER_ROUTE_EDGE_BACK_COMMIT_FRACTION, READER_ROUTE_PARENT_DIM,
   readerDetailSceneOpacity, readerRouteMotionPose, type ReaderDetailSceneSnapshot } from './ReaderRouteMotionModel';
 import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
+import { READER_TOP_BAR_HEIGHT_VP } from '../../ui/layout/ReaderScrollLayout';
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve } from '../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../ui/foundation/ReaderMotionPolicy';
 import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
-import { readerBeginTransition, readerRouteTransitionLaneId, readerTransitionActorX,
+import { READER_DETAIL_TRANSITION_HEADER, readerBeginTransition, readerRouteTransitionLaneId, readerTransitionActorX,
   readerTransitionFrameSamplingEnabled, readerTransitionsEnabled } from '../../ui/foundation/ReaderTransitionSignals';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 
@@ -52,6 +61,9 @@ interface ReaderRouteAnimation {
 @Component
 export struct ReaderRouteStackSurface {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop @Watch('onRouteChanged') route: ReaderRouteSurfaceKey = 'settings';
   @Prop surfaceId: string = '';
   // The outer route owns its own insets. Nested settings stacks are already inside that content.
@@ -63,10 +75,15 @@ export struct ReaderRouteStackSurface {
   @Prop @Watch('onEdgeAvailabilityChanged') reduceMotion: boolean = false;
   @Prop @Watch('onEdgeAvailabilityChanged') viewportWidth: number = 0;
   @Prop @Watch('onEdgeAvailabilityChanged') backGestureEnabled: boolean = false;
+  @Prop rootTitleBarActions: boolean = false;
+  @Prop rootTitleBarSafeTop: number = 0;
+  @Prop secondaryChromeSafeTop: number = -1;
+  @Prop useHdsNavigation: boolean = false;
+  @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
   @Prop @Watch('onRouteChanged') readerDetailActive: boolean = false;
   @Prop readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
-  @BuilderParam content: (route: ReaderRouteSurfaceKey) => void;
+  @BuilderParam content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome) => void;
   onBack: () => boolean = (): boolean => false;
 
   private readonly pathStack: NavPathStack = new NavPathStack();
@@ -94,7 +111,7 @@ export struct ReaderRouteStackSurface {
     this.appliedWideSettingsLayout = this.wideSettingsLayout;
     this.rootRoute = this.initialRoot ?? this.settingsPresentationRoot ?? this.route;
     if (this.rootRoute !== this.route) {
-      this.pathStack.pushPath({ name: this.route }, false);
+      this.pathStack.pushPath(this.routePath(this.route), false);
       this.hasDestination = true;
     }
   }
@@ -114,6 +131,14 @@ export struct ReaderRouteStackSurface {
     this.preview = undefined;
     this.paint = undefined;
     this.finishTabTransition();
+  }
+
+  private routePath(route: ReaderRouteSurfaceKey): NavPathInfo {
+    return {
+      name: route,
+      param: readerSecondaryChromeRoute(route, this.extendsToWindowEdges)
+        ? new ReaderSecondaryChrome(readerHarmonyCapabilities().nativeNavigation) : undefined,
+    };
   }
 
   private onEdgeAvailabilityChanged(): void {
@@ -166,7 +191,7 @@ export struct ReaderRouteStackSurface {
       this.setPendingPushLane(undefined);
       this.rootRoute = settingsRoot;
       this.pathStack.clear(false);
-      if (this.route !== settingsRoot) this.pathStack.pushPath({ name: this.route }, false);
+      if (this.route !== settingsRoot) this.pathStack.pushPath(this.routePath(this.route), false);
       this.hasDestination = this.pathStack.size() > 0;
       return;
     }
@@ -176,7 +201,7 @@ export struct ReaderRouteStackSurface {
     if (this.readerDetailActive && this.route === 'detail') {
       // Treat detail as the foreground even when a detail ancestor exists below a directory.
       // Index samples this lane's actual coverage, so there is no concurrent native push.
-      this.pathStack.pushPath({ name: this.route }, false);
+      this.pathStack.pushPath(this.routePath(this.route), false);
     } else if (this.routeMotion === 'tab') {
       if (names.length === 0) {
         this.switchRootTab(this.route);
@@ -197,13 +222,13 @@ export struct ReaderRouteStackSurface {
       this.pathStack.clear(animate);
     } else if (this.routeMotion === 'pop') {
       if (names.includes(this.route)) this.pathStack.popToName(this.route, animate);
-      else if (names.length > 0) this.pathStack.replacePath({ name: this.route }, animate);
+      else if (names.length > 0) this.pathStack.replacePath(this.routePath(this.route), animate);
       else this.rootRoute = this.route;
     } else if (names.includes(this.route)) {
       this.pathStack.popToName(this.route, animate);
     } else {
       if (animate) this.setPendingPushLane(this.route);
-      this.pathStack.pushPath({ name: this.route }, animate);
+      this.pathStack.pushPath(this.routePath(this.route), animate);
     }
     this.hasDestination = this.pathStack.size() > 0;
   }
@@ -247,6 +272,13 @@ export struct ReaderRouteStackSurface {
   private rootTabScale(route: ReaderRouteSurfaceKey): number {
     return this.reduceMotion || route !== this.rootRoute ? 1 : .992 + .008 * this.tabProgress;
   }
+
+  private rootTitleBarActive(): boolean {
+    return this.rootTitleBarActions && !this.hasDestination;
+  }
+
+  @Builder
+  private emptyTitleBarMenus() {}
 
   private settleAnimation(animation: ReaderRouteAnimation, finish: boolean): void {
     const proxy = animation.proxy;
@@ -564,9 +596,9 @@ export struct ReaderRouteStackSurface {
   }
 
   @Builder
-  private lane(route: ReaderRouteSurfaceKey, lane: string) {
+  private lane(route: ReaderRouteSurfaceKey, lane: string, chrome?: ReaderSecondaryChrome) {
     Stack({ alignContent: Alignment.TopStart }) {
-      this.content(route);
+      this.content(route, chrome);
       Column().width('100%').height('100%').backgroundColor(Color.Black)
         .opacity(this.laneDimOpacity(lane)).hitTestBehavior(HitTestMode.None)
         .accessibilityLevel('no-hide-descendants');
@@ -585,47 +617,188 @@ export struct ReaderRouteStackSurface {
   }
 
   @Builder
-  private destination(name: string) {
-    NavDestination() {
-      this.lane(name as ReaderRouteSurfaceKey, name);
-    }
-    .backgroundColor(Color.Transparent)
-    .hideTitleBar(true)
-    .hideToolBar(true)
-    .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
-      this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
-    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.extendsToWindowEdges ?
-      [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [])
-    .onBackPressed((): boolean => this.destinationBack(name as ReaderRouteSurfaceKey));
-  }
-
-  build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Navigation(this.pathStack) {
-        Stack() {
-          ForEach(this.rootTabs(), (route: ReaderRouteSurfaceKey): void => {
-            Stack() {
-              this.lane(route, ROOT_LANE);
-            }.width('100%').height('100%')
-              .zIndex(route === this.rootRoute ? 1 : 0)
-              .opacity(this.rootTabOpacity(route))
-              .scale({ x: this.rootTabScale(route), y: this.rootTabScale(route) })
-              .hitTestBehavior(route === this.rootRoute ? HitTestMode.Transparent : HitTestMode.None);
-          }, (route: ReaderRouteSurfaceKey): string => route);
-        }.width('100%').height('100%');
+  private destination(name: string, param?: Object) {
+    if (param instanceof ReaderSecondaryChrome && param.hdsAvailable) {
+      this.hdsDestination(name as ReaderRouteSurfaceKey, param);
+    } else {
+      NavDestination() {
+        this.lane(name as ReaderRouteSurfaceKey, name, param as ReaderSecondaryChrome | undefined);
       }
-      .mode(NavigationMode.Stack)
+      .backgroundColor(Color.Transparent)
       .hideTitleBar(true)
       .hideToolBar(true)
       .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
         this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
       .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.extendsToWindowEdges ?
         [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [])
-      .navDestination(this.destination)
-      .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation): NavigationAnimatedTransition =>
-        this.nativeTransition(from, to, operation))
-      .backgroundColor(Color.Transparent)
-      .width('100%').height('100%');
+      .onBackPressed((): boolean => this.destinationBack(name as ReaderRouteSurfaceKey));
+    }
+  }
+
+  private hideSecondaryTitle(chrome: ReaderSecondaryChrome): boolean {
+    this.windowMetricsRevision;
+    return !chrome.nativeTitle(this.navigationPreferences);
+  }
+
+  private destinationSafeTop(): number {
+    return this.secondaryChromeSafeTop >= 0 ? this.secondaryChromeSafeTop : this.rootTitleBarSafeTop;
+  }
+
+  @Builder
+  private secondaryTitleBar(route: ReaderRouteSurfaceKey, chrome: ReaderSecondaryChrome) {
+    Stack({ alignContent: Alignment.Top }) {
+      ReaderSecondaryTitleBar({ chrome, actionEnabled: this.laneAcceptsInput(route), viewportWidth: this.viewportWidth });
+    }
+    .id(route === 'detail' && !this.hideSecondaryTitle(chrome) && readerTransitionsEnabled() ? READER_DETAIL_TRANSITION_HEADER : undefined)
+    .width('100%').height(READER_TOP_BAR_HEIGHT_VP).clip(false)
+    .translate({ x: this.laneX(route, route) })
+    .opacity(this.laneOpacity(route, route))
+    .visibility(route === 'detail' && this.readerDetailScene?.phase === 'retired' ? Visibility.Hidden : Visibility.Visible)
+    .hitTestBehavior(this.laneAcceptsInput(route) ? HitTestMode.Transparent : HitTestMode.None)
+    .accessibilityLevel(this.laneAcceptsInput(route) ? 'auto' : 'no-hide-descendants');
+  }
+
+  @Builder
+  private hdsDestination(route: ReaderRouteSurfaceKey, chrome: ReaderSecondaryChrome) {
+    HdsNavDestination() {
+      this.lane(route, route, chrome);
+    }
+    .backgroundColor(Color.Transparent)
+    .hideTitleBar(this.hideSecondaryTitle(chrome))
+    .hideBackButton(true)
+    .hideToolBar(true)
+    .titleMode(HdsNavDestinationTitleMode.MINI)
+    .titleBar({
+      avoidLayoutSafeArea: this.destinationSafeTop() > 0,
+      enableComponentSafeArea: false,
+      padding: { start: LengthMetrics.vp(0), end: LengthMetrics.vp(0) },
+      style: {
+        blurStrategy: BlurStrategy.DISABLE,
+        scrollEffectOpts: { enableScrollEffect: false },
+        originalStyle: { backgroundStyle: { backgroundColor: Color.Transparent } },
+        systemMaterialEffect: {
+          materialType: isReaderRealtimeBlurEnabled(this.navigationPreferences)
+            ? hdsMaterial.MaterialType.IMMERSIVE : hdsMaterial.MaterialType.NONE,
+          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE,
+        },
+      },
+      content: {
+        title: { mainTitle: '' },
+        stackBuilder: (): void => this.secondaryTitleBar(route, chrome),
+        divider: { showType: DividerShowType.OFF },
+      },
+    })
+    .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    .onBackPressed((): boolean => this.destinationBack(route));
+  }
+
+  private paddedTitleBar(): boolean {
+    return !this.useHdsNavigation && this.rootTitleBarActive();
+  }
+
+  @Builder
+  private rootContent() {
+    Stack() {
+      ForEach(this.rootTabs(), (route: ReaderRouteSurfaceKey): void => {
+        Stack() {
+          this.lane(route, ROOT_LANE);
+        }.width('100%').height('100%')
+          .zIndex(route === this.rootRoute ? 1 : 0)
+          .opacity(this.rootTabOpacity(route))
+          .scale({ x: this.rootTabScale(route), y: this.rootTabScale(route) })
+          .hitTestBehavior(route === this.rootRoute ? HitTestMode.Transparent : HitTestMode.None);
+      }, (route: ReaderRouteSurfaceKey): string => route);
+    }
+    .width('100%').height(this.paddedTitleBar() ? LayoutPolicy.matchParent : '100%')
+    // The scroll layer owns the top bleed while the native title bar stays in the safe frame.
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.paddedTitleBar() && this.extendsToWindowEdges ?
+      [LayoutSafeAreaEdge.TOP] : [])
+    .expandSafeArea(this.paddedTitleBar() && this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+      this.paddedTitleBar() && this.extendsToWindowEdges ? [SafeAreaEdge.TOP] : []);
+  }
+
+  @Builder
+  private standardNavigation() {
+    Navigation(this.pathStack) {
+      this.rootContent();
+    }
+    .mode(NavigationMode.Stack)
+    .hideTitleBar(!this.rootTitleBarActive())
+    .hideBackButton(true)
+    .titleMode(NavigationTitleMode.Mini)
+    .title('', { barStyle: this.rootTitleBarActive() ? BarStyle.SAFE_AREA_PADDING : BarStyle.STACK,
+      backgroundColor: Color.Transparent })
+    .menus(this.titleBarMenus)
+    .hideToolBar(true)
+    // The page is already laid out edge to edge. Give only the system chrome a safe top.
+    .safeAreaPadding({ top: this.rootTitleBarActive() ? this.rootTitleBarSafeTop : 0 })
+    .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+      this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.extendsToWindowEdges ?
+      (this.rootTitleBarActive() ? [LayoutSafeAreaEdge.BOTTOM] : [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM]) : [])
+    .navDestination(this.destination)
+    .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation): NavigationAnimatedTransition =>
+      this.nativeTransition(from, to, operation))
+    .backgroundColor(Color.Transparent)
+    .width('100%').height('100%');
+  }
+
+  @Builder
+  private hdsTitleBarStack() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      this.titleBarMenus();
+    }
+    // HDS centers custom content inside the mini bar below the status inset.
+    .width('100%').height(READER_TOP_BAR_HEIGHT_VP)
+    .hitTestBehavior(HitTestMode.Transparent);
+  }
+
+  @Builder
+  private hdsNavigation() {
+    HdsNavigation(this.pathStack) {
+      this.rootContent();
+    }
+    .mode(NavigationMode.Stack)
+    .hideTitleBar(!this.rootTitleBarActive())
+    .hideBackButton(true)
+    .hideToolBar(true)
+    .titleMode(HdsNavigationTitleMode.MINI)
+    .titleBar({
+      avoidLayoutSafeArea: this.rootTitleBarSafeTop > 0,
+      enableComponentSafeArea: false,
+      padding: { start: LengthMetrics.vp(16), end: LengthMetrics.vp(16) },
+      style: {
+        blurStrategy: BlurStrategy.DISABLE,
+        scrollEffectOpts: { enableScrollEffect: false },
+        originalStyle: { backgroundStyle: { backgroundColor: Color.Transparent } },
+        systemMaterialEffect: {
+          materialType: hdsMaterial.MaterialType.IMMERSIVE,
+          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE,
+        },
+      },
+      content: {
+        title: { mainTitle: '' },
+        stackBuilder: (): void => this.hdsTitleBarStack(),
+        divider: { showType: DividerShowType.OFF },
+      },
+    })
+    .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    .navDestination(this.destination)
+    .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation): NavigationAnimatedTransition =>
+      this.nativeTransition(from, to, operation))
+    .backgroundColor(Color.Transparent)
+    .width('100%').height('100%');
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.useHdsNavigation) {
+        this.hdsNavigation();
+      } else {
+        this.standardNavigation();
+      }
       if (this.backGestureEnabled && !this.reduceMotion && this.hasDestination) {
         Row()
           .width(EDGE_WIDTH_VP).height('100%')

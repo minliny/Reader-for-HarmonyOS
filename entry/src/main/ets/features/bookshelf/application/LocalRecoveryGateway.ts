@@ -279,7 +279,8 @@ export class LocalRecoveryGateway {
   }
 
   private retained(original: Original, current: () => boolean): Promise<string | undefined> {
-    return (this.exportPort ?? this.requireRuntime()).retainedLocalBookSourcePath(`local:${original.sha256}`, current);
+    return (this.exportPort ?? this.requireRuntime().localBooks)
+      .retainedLocalBookSourcePath(`local:${original.sha256}`, current);
   }
 
   private async copyArchive(source: string, destination: string, current: () => boolean, sha256?: string,
@@ -664,14 +665,14 @@ export class LocalRecoveryGateway {
     if (receipt['status'] === 'finalized') return false;
     // Retain and verify original bytes before Core makes the book readable.
     const runtime = this.requireRuntime();
-    const materialized = await runtime.prepareSystemLocalBookInput(fileUri.getUriFromPath(path));
+    const materialized = await runtime.localBooks.prepareSystemLocalBookInput(fileUri.getUriFromPath(path));
     const hashBookId = `local:${original.sha256}`;
     if (materialized.state !== 'ready') throw new Error('Could not stage the original book');
     const input = materialized.input;
     try {
       if (input.bookId !== hashBookId) throw new Error('Original staging identity changed');
       if (admit !== undefined) await admit();
-      const commit = await runtime.commitLocalBookInput(input);
+      const commit = await runtime.localBooks.commitLocalBookInput(input);
       if (!await this.verifiedOriginal(commit.path, original))
         throw new Error('Retained original does not match the recovery receipt');
       if (receipt['status'] === 'missing') {
@@ -692,7 +693,7 @@ export class LocalRecoveryGateway {
       }
       if (receipt['status'] !== 'finalized') throw new Error('Original publication is unconfirmed');
       return true;
-    } finally { await runtime.discardLocalBookInput(input).catch(() => {}); }
+    } finally { await runtime.localBooks.discardLocalBookInput(input).catch(() => {}); }
   }
 
   private async resourceStatus(binding: JsonObject): Promise<JsonObject> {

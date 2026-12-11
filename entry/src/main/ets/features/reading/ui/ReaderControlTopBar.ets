@@ -1,14 +1,20 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
-import type { ReaderCustomSurfacePaint } from '../../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderCustomSurfacePaint,
+  type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderReadingTopBar } from '../../../ui/chrome/ReaderReadingTopBar';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TYPE_READER_CONTROL_SOURCE_ACTION } from '../../../ui/foundation/ReaderTypography';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import {
   type ReaderControlBackdropRect, READER_CONTROL_HOME_SHORT_ACTION_HEIGHT, type ReaderControlMotionFrame,
+  READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE,
 } from './ReaderControlLayout';
 import type {
   ReaderControlIntent,
@@ -222,12 +228,13 @@ export class ReaderControlTopBarOwner {
 
   readerMoreActions(): ReaderMenuActionView[] {
     const actions: ReaderMenuActionView[] = [
-      new ReaderMenuActionView('info', '书籍信息', this.readerMoreActionEnabled('info')),
-      new ReaderMenuActionView('refresh', '刷新本章', this.readerMoreActionEnabled('refresh')),
+      new ReaderMenuActionView('info', '书籍信息', this.readerMoreActionEnabled('info'), readerUiSymbol('info')),
+      new ReaderMenuActionView('refresh', '刷新本章', this.readerMoreActionEnabled('refresh'), readerUiSymbol('refresh')),
       new ReaderMenuActionView('download', this.facts().document.download.bookActive ? '正在下载章节…' : '下载全部章节',
-        this.readerMoreActionEnabled('download')),
+        this.readerMoreActionEnabled('download'), readerUiSymbol('download')),
     ];
-    if (this.facts().document.recovery.available) actions.push(new ReaderMenuActionView('recovery', '待处理事项', this.readerMoreActionEnabled('recovery')));
+    if (this.facts().document.recovery.available) actions.push(new ReaderMenuActionView('recovery', '待处理事项',
+      this.readerMoreActionEnabled('recovery'), readerUiSymbol('info')));
     return actions;
   }
 
@@ -247,6 +254,23 @@ export class ReaderControlTopBarOwner {
 
 export interface ReaderControlTopBarSlot {
   readonly owner: ReaderControlTopBarOwner;
+}
+
+@Component
+struct ReaderControlTopBarMoreSymbol {
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigationAppearance: ReaderNavigationPreferences = defaultNavigationPreferences();
+  @Prop scheme: string = 'day';
+  @Prop iconSize: number = 20;
+
+  build() {
+    ReaderSymbolIcon({
+      symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigationAppearance)),
+      iconSize: this.iconSize,
+      iconColor: readerAppColor('TOK_READ_INK', this.scheme),
+      presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigationAppearance)),
+    });
+  }
 }
 
 @Builder
@@ -282,16 +306,15 @@ function ReaderControlTopBarContent($$: ReaderControlTopBarSlot) {
 
 @Builder
 export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
-  // The 24vp Back glyph sits in a 36vp layout slot while extending its 44vp touch target into the bar's left inset.
   Button({ type: ButtonType.Normal, stateEffect: false }) {
-    Image($r($$.owner.scheme() === 'night' ? 'app.media.book_detail_back_theme_night' : 'app.media.book_detail_back'))
-      .width(24)
-      .height(24).accessibilityLevel('no');
+    ReaderSymbolIcon({
+      symbol: readerUiSymbol('back'), iconSize: 24,
+      iconColor: readerAppColor('TOK_READ_INK', $$.owner.scheme()),
+    });
   }
-  .width(36)
-  .height(44)
+  .width(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE)
+  .height(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE)
   .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-  .responseRegion({ x: -8, y: 0, width: 44, height: 44 })
   .attributeModifier(new ReaderActionAccessibility('退出阅读，返回上一页',
     true,
     false, true, new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
@@ -305,8 +328,12 @@ export function ReaderControlTopBarBack($$: ReaderControlTopBarSlot) {
 @Builder
 function ReaderControlSourceActionLabel($$: ReaderControlTopBarSlot) {
   Row({ space: 3 }) {
-    Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_switch_horizontal_theme_night' : 'app.media.rc_switch_horizontal'))
-      .width(14).height(14).flexShrink(0).accessibilityLevel('no');
+    Stack() {
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('switchHorizontal'), iconSize: 14,
+        iconColor: readerAppColor('TOK_READ_INK', $$.owner.scheme()),
+      });
+    }.width(14).height(14).flexShrink(0).accessibilityLevel('no');
     Text('换源').fontFamily(TYPE_READER_CONTROL_SOURCE_ACTION.fontFamily)
       .fontWeight(TYPE_READER_CONTROL_SOURCE_ACTION.fontWeight, { enableVariableFontWeight: true })
       .fontSize(TYPE_READER_CONTROL_SOURCE_ACTION.fontSizeFp)
@@ -337,16 +364,12 @@ export function ReaderControlTopBarActions($$: ReaderControlTopBarSlot) {
       }
     });
 
-    // 20vp 图标置于 36vp 布局槽内，右侧扩展至顶栏 8vp 内边距以保持 44vp 触控热区且不与「换源」重叠。
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_dots_theme_night' : 'app.media.rc_dots'))
-        .width(20)
-        .height(20).accessibilityLevel('no');
+      ReaderControlTopBarMoreSymbol({ scheme: $$.owner.scheme(), iconSize: 20 });
     }
-    .width(36)
-    .height(44)
+    .width(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE)
+    .height(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE)
     .padding(0).backgroundColor(Color.Transparent).borderRadius(0)
-    .responseRegion({ x: 0, y: 0, width: 44, height: 44 })
     .id('reader-control-more')
     .attributeModifier(new ReaderActionAccessibility('更多',
       $$.owner.topBarInputEnabled() && !$$.owner.facts().geometry.obscured && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), false, true,
@@ -360,9 +383,11 @@ export function ReaderControlShortWindowActions($$: ReaderControlTopBarSlot) {
   Scroll() {
   Row({ space: 8 }) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image($r($$.owner.scheme() === 'night' ? 'app.media.book_detail_back_theme_night' : 'app.media.book_detail_back'))
-        .width(24).height(24).accessibilityLevel('no');
-    }.width(44).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('back'), iconSize: 24,
+        iconColor: readerAppColor('TOK_READ_INK', $$.owner.scheme()),
+      });
+    }.width(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
         $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu')))
       .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
@@ -384,8 +409,8 @@ export function ReaderControlShortWindowActions($$: ReaderControlTopBarSlot) {
           $$.owner.switchSource(true);
       }));
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image($r($$.owner.scheme() === 'night' ? 'app.media.rc_dots_theme_night' : 'app.media.rc_dots')).width(20).height(20).accessibilityLevel('no');
-    }.width(44).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
+      ReaderControlTopBarMoreSymbol({ scheme: $$.owner.scheme(), iconSize: 20 });
+    }.width(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 999, 999,
         $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible())))
       .id('reader-control-more-short')

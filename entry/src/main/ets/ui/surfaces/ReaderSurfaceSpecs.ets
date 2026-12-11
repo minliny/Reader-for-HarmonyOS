@@ -26,6 +26,7 @@ export {
   readerSurfaceScheme,
   ReaderSurfaceLayerSpec,
 };
+export { READER_EFFECT_SYS_OPTIONS } from '../layout/ReaderPageNativeAttributes';
 export type {
   ReaderSurfaceLayerSpecInit,
   ReaderSurfaceTier,
@@ -200,13 +201,43 @@ export function readerHeaderVeilBorder(scheme: string): string {
   return readerAppColor(HEADER_VEIL_SPEC.borderRole, scheme);
 }
 
-export const READER_EFFECT_SYS_OPTIONS: SystemAdaptiveOptions = { disableSystemAdaptation: true };
-
 export const READER_GLASS_BLUR_VP = 20;
 export const READER_HEAVY_GLASS_BLUR_VP = 22;
 
 export function readerFrostedBarMaterial(scheme: string): BackgroundEffectOptions {
   return readerSurfaceLayerEffect('chromeBar', scheme, 'frosted');
+}
+
+export function readerFrostedFloatingButtonMaterial(scheme: string): BackgroundEffectOptions {
+  if (scheme === 'night') {
+    return { radius: 24, saturation: 1.3, brightness: 1.05, color: '#8C242B27',
+      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE };
+  }
+  return { radius: 24, saturation: 1.35, brightness: 1.06, color: '#80FFFDF9',
+    policy: BlurStyleActivePolicy.ALWAYS_ACTIVE };
+}
+
+export function readerFrostedFloatingButtonBorder(scheme: string): string {
+  // A hairline highlight, not a dark decorative stroke. It reads on both the
+  // warm day glass and the near-black night glass without becoming a rim.
+  return scheme === 'night' ? '#33FFFFFF' : '#5CFFFFFF';
+}
+
+export function readerFrostedFloatingButtonShadow(scheme: string): ShadowOptions {
+  const observedDensity = readerWindowMetrics().densityPixels;
+  const density = Number.isFinite(observedDensity) && observedDensity > 0 ? observedDensity : 1;
+  return {
+    radius: (scheme === 'night' ? 14 : 12) * density,
+    offsetX: 0,
+    offsetY: 4 * density,
+    color: scheme === 'night' ? '#47000000' : '#14181A18',
+    type: ShadowType.COLOR,
+    fill: false,
+  };
+}
+
+export function readerClassicFloatingSurface(scheme: string): string {
+  return readerSurfaceLayerSpec('chromeBar', scheme, 'solid').fill;
 }
 
 export function readerFrostedPanelMaterial(scheme: string,

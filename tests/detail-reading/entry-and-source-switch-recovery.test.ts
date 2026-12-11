@@ -33,14 +33,18 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
   let bookmarkQueryCount = 0;
   const snapshots: Array<{ loadingMessage: string; verdict: string }> = [];
   const runtime = {
-    async retainedLocalBookSourcePath() {
-      return '/files/reader-import/books/migr.source';
+    localBooks: {
+      async retainedLocalBookSourcePath() {
+        return '/files/reader-import/books/migr.source';
+      },
     },
     getUIAbilityContext() {
       return { filesDir: join(tmpdir(), 'entry-host-test') };
     },
     readingEntryPreparations() {
       return {
+        noteReadingPreparationIntent: () => {},
+        setForeground: () => {},
         setPaused: () => {},
         take: () => undefined,
         releaseOptionalMemory: () => {},
@@ -49,9 +53,6 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
         captureContentValidity: () => () => true,
       };
     },
-    noteReadingPreparationIntent() {},
-    setReadingPreparationContext() {},
-    mangaOfflineProbeFor() { return undefined; },
     bookAcquisitions() {
       return {
         readingProjectionRevision: () => 0,
@@ -62,7 +63,11 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
       };
     },
     getAppearanceStore() { return { async load() { return {}; } }; },
-    async drainLegacyReadingProgress() {},
+    background: {
+      drainLegacyReadingProgress: async () => {},
+      notifyBackgroundReadingProgressConfirmed: () => {},
+      getReadingRecordGateway: () => ({ currentDeviceId: async () => 'device' }),
+    },
     supportsCoreCapability() { return false; },
     async request(method: string) {
       if (method === 'bookshelf.get') {

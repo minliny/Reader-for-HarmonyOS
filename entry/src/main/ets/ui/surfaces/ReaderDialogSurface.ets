@@ -7,7 +7,8 @@ import { readerInteractiveSafeLeft, readerInteractiveSafeRight } from '../founda
 import { SurfaceHorizontalFrame, SurfaceWidthSpec, resolveHorizontalFrame } from '../layout/SurfaceHorizontalGeometry';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
-import { readerPaperActionSymbol } from '../foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
 import { DialogSpecId, DialogSurfaceSpec, readerSurfaceElevation, resolveDialogSpec }
@@ -144,12 +145,11 @@ export struct ReaderDialogSurface {
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
           .textAlign(this.spec().headerTextAlign);
         Button({ type: ButtonType.Normal, stateEffect: false }) {
-          SymbolGlyph(readerPaperActionSymbol('close'))
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .fontColor([readerAppColor('TOK_INK', this.appThemeScheme)])
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('close'),
+            iconSize: 15,
+            iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
+          });
         }.id(this.closeNativeId.length > 0 ? this.closeNativeId : undefined)
           .width(32).height(32).padding(0)
           .customProperty(READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_DEBUG_BUILD ? true : undefined)

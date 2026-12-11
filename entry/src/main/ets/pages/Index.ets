@@ -20,7 +20,7 @@ import { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import { readerSettingsPresentationPlan, type ReaderSettingsPresentationPlan } from '../app/navigation/ReaderSettingsPresentationPolicy';
 import { AppRouteCoordinator } from '../app/AppRouteCoordinator';
 import { ReaderWindowCoordinator } from '../app/ReaderWindowCoordinator';
-import { readerStableContentSafeTop, type ReaderRectVp } from '../ui/foundation/ReaderWindowMetrics';
+import { readerInteractiveSafeRight, readerStableContentSafeTop, type ReaderRectVp } from '../ui/foundation/ReaderWindowMetrics';
 import type { BookshelfDetailScenePorts, BookshelfScenePorts } from '../features/bookshelf/ui/BookshelfScene';
 import { DiscoverScenePresentation } from '../features/discover/presentation/DiscoverScenePresentation';
 import type { DiscoverBook } from '../features/discover/application/DiscoverGateway';
@@ -61,12 +61,21 @@ import {
 } from '../app/navigation/ReaderRouteMotionModel';
 import { motionAnimateParam } from '../ui/foundation/MotionSpec';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
+import type { ReaderSecondaryChrome } from '../ui/chrome/ReaderSecondaryChrome';
 import { resolveReaderRouteChromePolicy, type ReaderRouteChromeDecision } from '../app/navigation/ReaderRouteChromePolicy';
+import { readerRootTitleBarActionKind,
+  type ReaderRootTitleBarActionKind } from '../app/navigation/ReaderRootTitleBarActionPolicy';
 import { ReaderBottomNavigation } from '../app/navigation/ReaderBottomNavigation';
-import { readerMainNavigationMode } from '../app/navigation/MainNavigationSpec';
+import { readerDiscoverPageGeometryInput, readerMainNavigationMode, readerMainRailLeading } from '../app/navigation/MainNavigationSpec';
+import { resolveReaderPageGeometry } from '../ui/layout/ReaderPageGeometry';
 import { readerLayoutCarrierResponseRegion } from '../ui/layout/ReaderPageNativeAttributes';
+import { READER_PRIMARY_ACTION_TOP_GAP_VP, readerPrimaryActionRightInset } from '../ui/layout/ReaderScrollLayout';
 import { readerBeginTransition, readerTransitionsEnabled } from '../ui/foundation/ReaderTransitionSignals';
-import { type ReaderNavigationPreferences } from '../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../common/HarmonyCapabilityPolicy';
+import { readerHarmonyCapabilities } from '../common/HarmonyCapabilityProbe';
+import { ReaderFloatingGlassButton } from '../ui/controls/ReaderFloatingGlassButton';
+import { readerMoreSymbol, readerUiSymbol } from '../ui/foundation/ReaderActionIconResources';
+import { readerMorePresentation } from '../ui/foundation/ReaderUiSymbolCatalog';
 import { defaultNavigationPreferences } from '../ui/surfaces/ReaderSurfaceMaterial';
 
 @Entry
@@ -89,6 +98,7 @@ struct Index {
   });
 
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private navigationPreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
   @StorageLink('readerReduceMotion') @Watch('onReaderParentMotionPolicyChanged') private appReduceMotion: boolean = false;
@@ -408,7 +418,13 @@ struct Index {
           readerDetailActive: this.presentedReaderDetail() !== undefined,
           readerDetailScene: this.readerDetailScene,
           backGestureEnabled: this.appRouteBackGestureEnabled(),
-          content: (route: ReaderRouteSurfaceKey): void => { this.appRouteContent(route as ReaderRoute); },
+          rootTitleBarActions: this.rootTitleBarActionKind() !== 'none',
+          rootTitleBarSafeTop: this.appContentTopInset(),
+          useHdsNavigation: readerHarmonyCapabilities().nativeNavigation,
+          content: (route: ReaderRouteSurfaceKey, chrome?: ReaderSecondaryChrome): void => {
+            this.appRouteContent(route as ReaderRoute, chrome);
+          },
+          titleBarMenus: (): void => { this.rootTitleBarMenus(); },
           onBack: (): boolean => this.onBackPress(),
         });
         Column().opacity(this.readerParentMotionProgress() * READER_ROUTE_PARENT_DIM)
@@ -431,6 +447,7 @@ struct Index {
         reduceMotion: this.appReduceMotion, viewportWidth: this.routeViewportWidth(),
         ports: (): RetainedReaderScenePorts => this.journeys.retainedReaderPorts(),
         backGestureEnabled: this.readerDetailBackGestureEnabled(), detailMotion: this.readingMotion,
+        onBack: (): boolean => this.onBackPress(),
       });
       this.primaryBottomNavigation();
       this.pageOverlays();
@@ -519,11 +536,11 @@ struct Index {
   }
 
   @Builder
-  private appRouteContent(route: ReaderRoute) {
+  private appRouteContent(route: ReaderRoute, chrome?: ReaderSecondaryChrome) {
     Stack({ alignContent: Alignment.TopStart }) {
       if (route === 'bookshelf' || route === 'detail' || route === 'directory') {
         AppPrimaryRouteSurface({
-          paint: route, scope: this.primaryScope(),
+          paint: route, scope: this.primaryScope(), secondaryChrome: chrome,
           headerTopSafeInset: this.chromePolicy(route).headerTopSafeInset,
           presentations: { read: this.shelfRead, mutations: this.shelfMutations,
             search: this.librarySearch, entry: this.readingEntry, detail: this.detailShelf },
@@ -542,14 +559,22 @@ struct Index {
           navigationOwner: this.navigationOwner, libraryJourney: this.journeys.libraryJourney,
           acquisition: this.journeys.libraryAcquisition, directory: this.journeys.directoryJourney,
           bottomNavigationHeight: this.primaryTabFooterHeight, tapBottomScrollTop: this.settingsPresentation.snapshot.tapBottomScrollTop,
+          rootTitleBarActionsActive: this.rootTitleBarActionKind() !== 'none',
           renderSearchResults: (): void => this.renderSearchResults(),
         });
       } else if (route === 'settings' && this.expandedLayout()) {
         this.wideSettingsRoute();
       } else {
-        this.secondaryRouteSurface(route);
+        this.secondaryRouteSurface(route, false, undefined, chrome);
       }
-    }.width('100%').height('100%').padding({ top: this.appRouteSafeTop(route) });
+    }.width('100%').height('100%').padding({ top: this.secondaryRouteTopPadding(route, chrome) });
+  }
+
+  private secondaryRouteTopPadding(route: ReaderRoute, chrome?: ReaderSecondaryChrome): number {
+    if (chrome === undefined || this.expandedLayout() || route === 'detail' || route === 'directory') {
+      return this.appRouteSafeTop(route);
+    }
+    return chrome.nativeTitle(this.navigationPreferences) ? 0 : this.appContentTopInset();
   }
 
   private primaryScope(): AppPrimaryScope {
@@ -590,6 +615,7 @@ struct Index {
       directory: this.journeys.directoryJourney,
       bottomNavigationHeight: this.primaryTabFooterHeight,
       tapBottomScrollTop: this.settingsPresentation.snapshot.tapBottomScrollTop,
+      rootTitleBarActionsActive: this.rootTitleBarActionKind() !== 'none',
       renderSearchResults: (): void => this.renderSearchResults(),
     });
   }
@@ -629,10 +655,118 @@ struct Index {
     return this.journeys.bookshelfContentAcceptsInput(modalVisible);
   }
 
+  private nativeTitlePage(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences) && (
+      (this.route === 'bookshelf' && this.librarySearch.mode === 'idle') ||
+      this.route === 'discover' ||
+      (this.route === 'settings' && this.settingsSection === 'home' && !this.expandedLayout()));
+  }
+
+  private rootTitleBarOverlayPresented(): boolean {
+    return this.journeys.bookRemovalConfirmation.isOpen() ||
+      this.jsonImportPresentation.opening !== undefined ||
+      this.shelfMutations.snapshot.importPresentation !== undefined ||
+      this.shelfGroupPresentation.groupIdentity.length > 0 ||
+      this.sourceSwitchPresentation.isSurfacePresented() ||
+      this.mangaSourceSwitch.selectionVisible ||
+      ReaderNativeAlertWindow.isPresented();
+  }
+
+  private rootTitleBarActionKind(): ReaderRootTitleBarActionKind {
+    const capabilities = readerHarmonyCapabilities();
+    return readerRootTitleBarActionKind({
+      route: this.route,
+      bookshelfSearchMode: this.librarySearch.mode,
+      preferences: this.navigationPreferences,
+      appScheme: this.appThemeScheme,
+      systemScheme: this.systemScheme,
+      immersiveMaterialAvailable: capabilities.api26 && capabilities.immersiveSurfaceMaterial,
+      foreground: this.searchAppForeground,
+      covered: this.arkWebCapturesInput,
+      modalPresented: this.rootTitleBarOverlayPresented(),
+    });
+  }
+
+  private rootTitleBarInteractive(): boolean {
+    return this.searchAppForeground && !this.arkWebCapturesInput && this.journeys.journeyRecoveryInputAllowed();
+  }
+
+  private rootTitleBarMoreIdentity(): string {
+    return this.librarySearch.shelfMoreIdentity(this.navigationGeneration, this.detailShelfAdmissionMount);
+  }
+
+  private primaryActionRightInset(): number {
+    this.readerWindowMetricsRevision;
+    const metrics = ReaderWindowCoordinator.metrics();
+    const contentRight = this.route === 'discover' ? resolveReaderPageGeometry(
+      readerDiscoverPageGeometryInput(metrics, this.usesBottomMainNavigation() ? 0 : readerMainRailLeading())).content.frame.right : 0;
+    return readerPrimaryActionRightInset(readerInteractiveSafeRight(metrics), contentRight);
+  }
+
+  private discoverRouteIdentity(): string {
+    return this.routeCoordinator.extensionIdentity(this.journeys.instanceIdentity, this.detailShelfAdmissionMount,
+      this.discoverOpeningGeneration, 'discover');
+  }
+
+  @Builder
+  private rootTitleBarMenus() {
+    if (this.rootTitleBarActionKind() === 'bookshelf') {
+      Row({ space: 2 }) {
+        ReaderFloatingGlassButton({
+          symbol: readerUiSymbol('search'),
+          identity: 'reader-bookshelf-search-entry', label: '搜索书籍',
+          actionEnabled: this.rootTitleBarInteractive() && this.bookshelfContentAcceptsInput(),
+          scheme: this.appThemeScheme, systemScheme: this.systemScheme,
+          navigationPreferences: this.navigationPreferences, inNativeTitleBar: true,
+          onAction: (): void => {
+            this.journeys.libraryJourney.headerActions(this.journeys.runtime(), this.librarySearch.host)
+              .onOpen(this.librarySearch.identity, this.navigationGeneration, this.detailShelfAdmissionMount);
+          },
+        });
+        ReaderFloatingGlassButton({
+          symbol: readerMoreSymbol(true),
+          presentation: readerMorePresentation(true),
+          identity: this.rootTitleBarMoreIdentity(), label: '更多操作',
+          actionEnabled: this.rootTitleBarInteractive() && this.bookshelfContentAcceptsInput() &&
+            this.rootTitleBarMoreIdentity().length > 0,
+          scheme: this.appThemeScheme, systemScheme: this.systemScheme,
+          navigationPreferences: this.navigationPreferences, inNativeTitleBar: true,
+          onAction: (): void => {
+            this.journeys.libraryJourney.headerActions(this.journeys.runtime(), this.librarySearch.host)
+              .onMore(this.librarySearch.identity, this.navigationGeneration, this.detailShelfAdmissionMount,
+                this.rootTitleBarMoreIdentity());
+          },
+        });
+      }.margin({ top: READER_PRIMARY_ACTION_TOP_GAP_VP, right: this.primaryActionRightInset() });
+    } else if (this.rootTitleBarActionKind() === 'discover') {
+      Row() {
+        ReaderFloatingGlassButton({
+          symbol: readerUiSymbol('refresh'),
+          identity: 'reader-discover-refresh', label: '刷新',
+          actionEnabled: this.rootTitleBarInteractive() && !this.discoverPresentation.snapshot.loading,
+          scheme: this.appThemeScheme, systemScheme: this.systemScheme,
+          navigationPreferences: this.navigationPreferences, inNativeTitleBar: true,
+          onAction: (): void => { this.discoverPresentation.operations(this.discoverRouteIdentity())?.refresh(); },
+        });
+      }.margin({ top: READER_PRIMARY_ACTION_TOP_GAP_VP, right: this.primaryActionRightInset() });
+    }
+  }
+
+  private requiredFloatingActions(): string[] {
+    if (!this.nativeTitlePage()) return [];
+    if (this.route === 'discover') return ['reader-discover-refresh'];
+    if (this.route !== 'bookshelf') return [];
+    const more = this.librarySearch.shelfMoreIdentity(this.navigationGeneration, this.detailShelfAdmissionMount);
+    if (more.length > 0) return ['reader-bookshelf-search-entry', more];
+    return ['reader-bookshelf-search-entry'];
+  }
+
   @Builder
   private pageOverlays() {
     AppOverlayHost({
       route: this.route, generation: this.navigationGeneration,
+      requiresHeader: this.route !== 'reading' && !this.nativeTitlePage(),
+      requiredFloatingActions: this.requiredFloatingActions(),
       reduceMotion: this.appReduceMotion, topInset: this.overlaySafeTop(),
       sourceSwitch: {
         entry: this.readingEntry, source: this.sourceSwitchPresentation, manga: this.mangaSourceSwitch,
@@ -661,7 +795,7 @@ struct Index {
       feedback: {
         detail: this.detailShelf, messageTopInset: this.messageSafeTop(),
         startupVisible: this.bookshelfContentAcceptsInput(),
-        startup: readerLegacySnapshotRecoveryView(this.journeys.runtime()?.legacySnapshotMigrationRecovery()),
+        startup: readerLegacySnapshotRecoveryView(this.journeys.runtime()?.legacySnapshotRecovery),
         interactive: this.journeys.journeyRecoveryInputAllowed(), canInteract: (): boolean => this.journeys.journeyRecoveryInputAllowed(),
         mangaVisible: this.journeys.canPresentMangaRecovery(), canRetryManga: (): boolean => this.journeys.canPresentMangaRecovery(),
         firstContentRequired: (): boolean => this.route === 'bookshelf' &&
@@ -717,10 +851,12 @@ struct Index {
   }
 
   @Builder
-  private secondaryRouteSurface(route: ReaderRoute, embeddedWide: boolean = false, paneSection?: 'general' | 'backup' | 'about') {
+  private secondaryRouteSurface(route: ReaderRoute, embeddedWide: boolean = false, paneSection?: 'general' | 'backup' | 'about',
+    chrome?: ReaderSecondaryChrome) {
     AppSecondaryRouteStack({
-      paint: route, embeddedWide, paneSection,
-      headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
+      paint: route, embeddedWide, paneSection, secondaryChrome: chrome,
+      headerTopSafeInset: chrome !== undefined && !this.expandedLayout() && !chrome.nativeTitle(this.navigationPreferences) ?
+        0 : this.chromePolicy(route, embeddedWide).headerTopSafeInset,
       headerMode: this.chromePolicy(route, embeddedWide).headerMode,
       scope: this.secondaryScope(), coordinator: this.routeCoordinator,
       presentations: {
@@ -766,6 +902,7 @@ struct Index {
         downloadFeedback: (message: string): void => this.journeys.showOfflineDownloadFeedback(message),
         bookshelfFeedback: (message: string, current: () => boolean): void => this.journeys.showBookshelfFeedback(message, current),
       },
+      rootTitleBarActionsActive: this.rootTitleBarActionKind() !== 'none',
     });
   }
 

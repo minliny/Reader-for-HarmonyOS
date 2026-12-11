@@ -2,8 +2,9 @@ import { ReaderBottomNavigation } from './ReaderBottomNavigation';
 import { readerCustomTabIconResource } from './ReaderMainTabs';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 import { defaultNavigationPreferences, readerCustomSurfacePaint } from '../../ui/surfaces/ReaderSurfaceMaterial';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation,
+import { readerClassicFloatingSurface, readerFrostedBarMaterial, readerFrostedSurfaceElevation,
   readerSurfaceElevation, readerSurfaceLayerSpec } from '../../ui/surfaces/ReaderSurfaceSpecs';
+import { ReaderBackgroundEffectModifier } from '../../ui/layout/ReaderPageNativeAttributes';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences }
   from '../../common/HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
@@ -76,9 +77,9 @@ export struct MainTabBar {
     .padding(MAIN_TAB_RAIL_PADDING)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(this.material().frosted ?
-      Color.Transparent : readerSurfaceLayerSpec('chromeBar', this.appThemeScheme, 'solid').fill)
-    .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined, READER_EFFECT_SYS_OPTIONS)
+    .attributeModifier(new ReaderBackgroundEffectModifier(
+      this.material().frosted ? Color.Transparent : readerClassicFloatingSurface(this.appThemeScheme),
+      this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined))
     .border({ width: TOK_BORDER_W, color: readerSurfaceLayerSpec('chromeBar', this.appThemeScheme,
       this.material().frosted ? 'frosted' : 'solid').outline })
     .borderRadius(this.railRadius())

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { downloadChapterUrl, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   READING_COMMON_SPECIFIERS,
@@ -104,16 +105,23 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
   rpcCalls.length = 0;
   raceArmed = true;
 
-  const runtime = { ...cli, prefetchReadingImage: async () => {}, markOfflineImageChapterComplete: async () => {},
-    isOfflineImageChapterComplete: async () => true };
-  const bridge = makeBridge(runtime);
+  const bridge = makeBridge(cli, {
+    imageResources: {
+      prefetchReadingImage: async () => {},
+      markOfflineImageChapterComplete: async () => {},
+      isOfflineImageChapterComplete: async () => true,
+    },
+  });
   closeBridge = () => bridge.closeCoordinator();
   return { bridge, rpcCalls, getPhase };
 }
 
-function makeBridge(runtimePort: { request: (...args: never[]) => Promise<unknown> }) {
+function makeBridge(
+  runtimePort: { request: (...args: never[]) => Promise<unknown> },
+  overrides?: Parameters<typeof createDownloadRuntimePortFixture>[1],
+) {
   return new ReaderRuntimeDownloadsBridge({
-    runtime: runtimePort as never,
+    runtime: createDownloadRuntimePortFixture(runtimePort, overrides) as never,
     shelf: async () => [shelfBook as never],
     storage: () => ({}) as never,
     isCurrentReady: () => true,
@@ -181,7 +189,7 @@ test('R34: readDownloadStorageBindings fails closed with DownloadReceiptPending 
     },
   };
   const bridge = new ReaderRuntimeDownloadsBridge({
-    runtime: runtimePort as never,
+    runtime: createDownloadRuntimePortFixture(runtimePort) as never,
     shelf: async () => [shelfBook as never],
     storage: () => ({}) as never,
     isCurrentReady: () => true,

@@ -5,6 +5,8 @@ import { BookshelfSettingsPage } from '../../features/bookshelf/ui/BookshelfSeco
 import { SettingsPage } from '../../features/settings/ui/SettingsPage';
 import type { GeneralSettingsKey, SettingsSnapshot, SettingsOperationProjection, SettingsCacheCleanupSnapshot } from '../../features/settings/application/SettingsGateway';
 import { SettingsPresentation, type SettingsRoute } from '../../features/settings/presentation/SettingsPresentation';
+import { ReaderSecondaryChrome } from '../../ui/chrome/ReaderSecondaryChrome';
+import type { ReaderHomeScrollSnapshot } from '../../ui/layout/ReaderScrollLayout';
 import type { ReaderAppThemeMode } from '../../ui/foundation/ReaderAppColors';
 
 export type SettingsDestination = 'source' | 'rulesManagement' | 'sync' | 'bookshelfSettings' | 'downloads' | 'discover';
@@ -17,7 +19,7 @@ interface SettingsScenePaint {
   identity: string;
   generation: number;
   section: SettingsSection;
-  homeScrollY: number;
+  homeScroll: ReaderHomeScrollSnapshot | undefined;
   snapshot: SettingsSnapshot;
   operation: SettingsOperationProjection;
   cacheCleanup?: SettingsCacheCleanupSnapshot;
@@ -28,6 +30,7 @@ struct SettingsBookshelfScene {
   @Prop identity: string = '';
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop navigationGeneration: number = 0;
   @Prop autoCheckUpdate: boolean = false;
   @Prop operation: SettingsOperationProjection = { action: 'load' };
@@ -41,6 +44,7 @@ struct SettingsBookshelfScene {
     BookshelfSettingsPage({
       embeddedWide: this.embeddedWide,
       headerTopSafeInset: this.headerTopSafeInset,
+      secondaryChrome: this.secondaryChrome,
       navigationGeneration: this.navigationGeneration,
       autoCheckUpdate: this.autoCheckUpdate,
       operation: this.operation,
@@ -61,6 +65,7 @@ export struct SettingsScenes {
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop sharedBottomNavigationHeight: number = -1;
   @Prop homeScrollTopRequest: number = 0;
   @Prop @Watch('capturePaint') generation: number = 0;
@@ -91,7 +96,7 @@ export struct SettingsScenes {
     const identity = this.presentation.paintIdentity(this.route);
     // Keep the last live subtree while Navigation finishes painting this lane.
     if (identity.length === 0) return;
-    this.painted = { identity, generation: this.generation, section: this.section, homeScrollY: this.presentation.homeScrollY,
+    this.painted = { identity, generation: this.generation, section: this.section, homeScroll: this.presentation.homeScroll,
       snapshot: this.presentation.snapshot, operation: this.presentation.operation, cacheCleanup: this.presentation.cacheCleanup };
   }
 
@@ -111,7 +116,7 @@ export struct SettingsScenes {
   private settings(identity: string) {
     SettingsPage({
       navigationGeneration: this.painted?.generation ?? this.generation,
-      homeScrollY: this.painted?.homeScrollY ?? this.presentation.homeScrollY,
+      homeScroll: this.painted === undefined ? this.presentation.homeScroll : this.painted.homeScroll,
       sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
       homeScrollTopRequest: this.homeScrollTopRequest,
       activeSection: this.painted?.section ?? this.section,
@@ -135,9 +140,9 @@ export struct SettingsScenes {
         if (this.inputIsCurrent(identity)) this.onSectionChange(section);
       },
       onBack: (): void => { if (this.inputIsCurrent(identity)) this.onBack(); },
-      onHomeScrollDeparture: (y: number): void => {
+      onHomeScrollDeparture: (snapshot: ReaderHomeScrollSnapshot): void => {
         if (this.route === 'settings' && this.section === 'home' && this.inputIsCurrent(identity)) {
-          this.presentation.rememberHomeScroll(identity, y);
+          this.presentation.rememberHomeScroll(identity, snapshot);
         }
       },
       onOpenSourceManagement: (): void => this.open(identity, 'source'),
@@ -178,6 +183,7 @@ export struct SettingsScenes {
           identity,
           embeddedWide: this.embeddedWide,
           headerTopSafeInset: this.headerTopSafeInset,
+          secondaryChrome: this.secondaryChrome,
           navigationGeneration: this.painted?.generation ?? this.generation,
           autoCheckUpdate: (this.painted?.snapshot ?? this.presentation.snapshot).autoCheckUpdate,
           operation: this.painted?.operation ?? this.presentation.operation,

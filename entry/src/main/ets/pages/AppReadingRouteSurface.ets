@@ -236,6 +236,7 @@ export interface AppReadingRouteSurfaceInput {
   readonly reduceMotion: boolean;
   readonly viewportWidth: number;
   readonly ports: () => RetainedReaderScenePorts;
+  readonly onBack: () => boolean;
   readonly backGestureEnabled: boolean;
   readonly detailMotion: AppReadingDetailMotion;
 }
@@ -251,7 +252,7 @@ export function AppReadingRouteSurface($$: AppReadingRouteSurfaceInput) {
         ownsWindowChrome: retainedReaderRoute($$.route, $$.directoryTarget) !== undefined && $$.detail === undefined,
         expandedLayout: $$.expanded, reduceMotion: $$.reduceMotion,
         inputAllowed: $$.reading.sessionActive && $$.foreground && !$$.covered && $$.detail === undefined,
-        ports: $$.ports(),
+        ports: $$.ports(), onBack: $$.onBack,
       }).id(readerTransitionsEnabled() ? 'reader-transition-retained-scene' : undefined)
         .transition(readerSceneTransition($$.viewportWidth, $$.reduceMotion,
           readerConditionalSceneMotion($$.foreground, $$.detail !== undefined).enter === 'push'));

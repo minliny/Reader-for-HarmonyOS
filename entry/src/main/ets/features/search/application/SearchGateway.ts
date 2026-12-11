@@ -12,7 +12,6 @@ export type { SearchBook, SearchBookVariable, SearchSource, SearchSourceHealth }
 export interface SearchCore {
   request(method: string, params: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent>;
   supportsCoreCapability?(name: string): boolean;
-  observeSourceSearchPage?(route: 'search' | 'switch', page: number, received: number, admitted: number): void;
 }
 
 export interface SearchHistory { keywords: string[]; count: number; }
@@ -160,7 +159,6 @@ export class SearchGateway {
         try { results.push(decodeBookSearchResult(raw, source, identity)); }
         catch (_error) { /* Keep independently valid hits. */ }
       }
-      this.core.observeSourceSearchPage?.('search', page, rawBooks.length, results.length);
       if (rawBooks.length !== 0 && results.length === 0) throw new Error('Core search contained no valid books');
       return { ok: true, results, pageReceipt };
     } catch (error) {

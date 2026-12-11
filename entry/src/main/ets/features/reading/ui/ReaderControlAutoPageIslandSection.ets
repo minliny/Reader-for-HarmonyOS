@@ -154,6 +154,7 @@ export struct ReaderControlAutoPageIslandSection {
           this.timerSummaryText,
         ),
         moreText: '更多',
+        nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
         enabledInput: this.inputReady,
         timerEnabledInput: this.timerEditReady,
         reduceMotion: this.reducedMotion,

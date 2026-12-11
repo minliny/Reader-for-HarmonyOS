@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { applyMangaSnapshot, mangaManifest, mangaSourceVersion } from '../helpers/manga-core-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import type { JsonObject } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
@@ -56,16 +57,8 @@ async function fixture(t: TestContext, reading = false) {
   const disk = new Set(versions);
   const releases: string[] = [], removals: string[] = [], feedback: string[] = [];
   let protectedVersion: string | undefined;
-  const runtime = {
+  const runtime = createDownloadRuntimePortFixture({
     ...core,
-    listMangaDownloadChapters: async () => owners,
-    listMangaDownloadVersions: async (chapter: MangaChapterIdentity) =>
-      [...disk].filter(version => version.startsWith(`chapter-${owners.findIndex(owner => owner.chapterId === chapter.chapterId)}-`)),
-    deleteMangaDownload: async (chapter: MangaChapterIdentity, version: string) => {
-      assert.ok(owners.some(owner => owner.chapterId === chapter.chapterId));
-      removals.push(version);
-      return version === protectedVersion ? false : disk.delete(version);
-    },
     async request(method: string, params: JsonObject = {}) {
       if (method === 'manga.retention.set') {
         const chapter = params.chapter as MangaChapterIdentity;
@@ -77,7 +70,19 @@ async function fixture(t: TestContext, reading = false) {
       }
       return core.request(method, params);
     },
-  };
+  }, {
+    imageResources: {
+      listMangaDownloadChapters: async () => owners,
+      listMangaDownloadVersions: async (chapter: MangaChapterIdentity) =>
+        [...disk].filter(version =>
+          version.startsWith(`chapter-${owners.findIndex(owner => owner.chapterId === chapter.chapterId)}-`)),
+      deleteMangaDownload: async (chapter: MangaChapterIdentity, version: string) => {
+        assert.ok(owners.some(owner => owner.chapterId === chapter.chapterId));
+        removals.push(version);
+        return version === protectedVersion ? false : disk.delete(version);
+      },
+    },
+  });
   let scene: ReaderDirectoryScene = {
     owner: runtime as never, session, book: { ...identity, ...session.book } as never, retired: false,
     mount: 1, navigation: 2, presentation: 3, sessionGeneration: 4,

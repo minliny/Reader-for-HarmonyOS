@@ -1,6 +1,7 @@
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import type { ReaderFooterMode } from '../layout/ReaderPageChromeFrame';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation,
+import { ReaderBackgroundEffectModifier } from '../layout/ReaderPageNativeAttributes';
+import { readerClassicFloatingSurface, readerFrostedBarMaterial, readerFrostedSurfaceElevation,
   readerSurfaceElevation, readerSurfaceLayerSpec } from './ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from './ReaderSurfaceMaterial';
 
@@ -57,11 +58,10 @@ export struct ReaderBottomActionDock {
         right: this.paddingRight,
       })
       .borderRadius(this.effectiveRadius() > 0 ? { topLeft: this.effectiveRadius(), topRight: this.effectiveRadius() } : 0)
-      .backgroundColor(this.usesMaterialBacking() && this.material().frosted ? Color.Transparent :
-        readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(), 'solid').fill)
-      .backgroundEffect(this.usesMaterialBacking() && this.material().frosted
-        ? readerFrostedBarMaterial(this.effectiveScheme())
-        : undefined, READER_EFFECT_SYS_OPTIONS)
+      .attributeModifier(new ReaderBackgroundEffectModifier(
+        this.usesMaterialBacking() && this.material().frosted ? Color.Transparent :
+          readerClassicFloatingSurface(this.effectiveScheme()),
+        this.usesMaterialBacking() && this.material().frosted ? readerFrostedBarMaterial(this.effectiveScheme()) : undefined))
       .border({ width: { top: 1 }, color: readerSurfaceLayerSpec('chromeBar', this.effectiveScheme(),
         this.usesMaterialBacking() && this.material().frosted ? 'frosted' : 'solid').outline })
       .clip(this.effectiveRadius() > 0);

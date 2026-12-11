@@ -1,5 +1,6 @@
 import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -69,6 +70,7 @@ export struct SyncSurface {
   @ObjectLink presentation: SyncPresentation;
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop embeddedWide: boolean = false;
   @Prop identity: string = '';
   @State private viewportWidth: number = 0;
@@ -78,10 +80,11 @@ export struct SyncSurface {
   build() {
     if (this.presentation.ready) {
       SyncPage({ headerTopSafeInset: this.headerTopSafeInset, snapshot: this.presentation.snapshot,
+        secondaryChrome: this.secondaryChrome,
         embeddedWide: this.embeddedWide, operations: (): SyncOrchestrator | undefined => this.presentation.operations(this.identity),
         onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); } });
     } else {
-      ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+      ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, secondaryChrome: this.secondaryChrome,
         headerTopSafeInset: this.headerTopSafeInset, variant: 'sync',
         header: (): void => { this.preparingHeader(); },
         content: (): void => { this.preparingContent(); } })
@@ -94,7 +97,8 @@ export struct SyncSurface {
 
   @Builder
   private preparingHeader() {
-    PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '备份与同步',
+    PageBackBar({ floating: true, centered: true, title: '备份与同步', secondaryChrome: this.secondaryChrome,
+      embeddedWide: this.embeddedWide,
       showBack: !this.embeddedWide, paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
       paneWidthVp: this.embeddedWide ? this.viewportWidth : -1,
       onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); } });
@@ -118,6 +122,7 @@ export struct SyncSurface {
 struct SyncPage {
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
 
@@ -141,7 +146,7 @@ struct SyncPage {
   aboutToAppear(): void { this.onSnapshotChanged(); }
 
   build() {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, secondaryChrome: this.secondaryChrome,
       headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editingHost, variant: 'sync',
       header: (): void => { this.backBar(); },
       content: (): void => { this.content(); },
@@ -156,7 +161,8 @@ struct SyncPage {
 
   @Builder
   private backBar() {
-    PageBackBar({ floating: true, centered: true, elevation: 'floating', title: '备份与同步',
+    PageBackBar({ floating: true, centered: true, title: '备份与同步', secondaryChrome: this.secondaryChrome,
+      embeddedWide: this.embeddedWide,
       showBack: !this.embeddedWide, paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
       paneWidthVp: this.embeddedWide ? this.viewportWidth : -1, onBack: this.onBack });
   }

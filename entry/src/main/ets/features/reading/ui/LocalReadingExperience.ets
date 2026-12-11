@@ -294,7 +294,7 @@ export struct ReadingExperience {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   private readonly auxiliaryFlows: ReadingAuxiliaryFlowBridge = new ReadingAuxiliaryFlowBridge();
   private readonly quickSearchPublication: ReaderContentSearchPublication = new ReaderContentSearchPublication();
-  private readonly readingRecordGateway: ReadingRecordGateway = this.replaceRuntime.getReadingRecordGateway();
+  private readonly readingRecordGateway: ReadingRecordGateway = this.replaceRuntime.background.getReadingRecordGateway();
   private readingRecordTitle: string = '';
   private readonly progressProducers: ReaderProgressProducerHost = new ReaderProgressProducerHost();
   private readonly exitProgress: ReadingExitProgressCoordinator = new ReadingExitProgressCoordinator(this.progressProducers);

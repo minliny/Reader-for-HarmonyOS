@@ -46,6 +46,24 @@ const roleSpecs = [
   ['modalSheet', 'ultraThick', false],
 ] as const satisfies ReadonlyArray<readonly [ReaderSurfaceMaterialRole, string, boolean]>;
 
+test('floating glass uses the navigation material tiers with a themed fallback for unsupported hosts', () => {
+  const older = probeHarmonyCapabilities({ ...api26Port, distributionVersion: () => 60100 });
+  for (const scheme of ['day', 'night']) {
+    assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost', nativePreferences,
+      api26Capabilities, scheme, scheme).strategy, 'native');
+    assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost', nativePreferences,
+      older, scheme, scheme).strategy, 'frostedFallback');
+    assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'customContainer', nativePreferences,
+      api26Capabilities, scheme, scheme).strategy, 'frostedFallback');
+    assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost',
+      { override: 'systemNative', renderMode: 'performance' }, api26Capabilities, scheme, scheme).strategy, 'solidFallback');
+  }
+  assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost', nativePreferences,
+    api26Capabilities, 'night', 'day').strategy, 'frostedFallback');
+  assert.equal(resolveReaderSurfacePaintPolicy('navigationBar', 'nativeHost', { override: 'unset', renderMode: 'quality' },
+    api26Capabilities, 'night', 'night').strategy, 'solidFallback');
+});
+
 test('native scrolled header paint is distinct from paper in both schemes', () => {
   for (const [scheme, tint, backing] of [['day', '#CCF5EEE2', '#FFF8F2E8'], ['night', '#D1242B27', '#FF242B27']]) {
     const paper = readerAppColor('TOK_PAPER', scheme);

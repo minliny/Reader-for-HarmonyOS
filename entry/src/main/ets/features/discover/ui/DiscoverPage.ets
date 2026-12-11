@@ -20,24 +20,33 @@ import { readerSourceCategoryLabel } from '../../../common/ReaderSourceCategory'
 // Icons: existing media only (no new SVG assets).
 
 import { MainTabShell } from '../../../app/navigation/MainTabShell';
-import { readerMainNavigationMode, readerMainRailLeading, readerMainRailBottomInset } from '../../../app/navigation/MainNavigationSpec';
+import { readerDiscoverPageGeometryInput, readerMainNavigationMode, readerMainRailLeading,
+  readerMainRailBottomInset } from '../../../app/navigation/MainNavigationSpec';
 import { readerPageContentStartInset } from '../../../ui/layout/ReaderPageShell';
 import { ReaderMeasurementStore } from '../../../ui/layout/ReaderMeasurements';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
-import { readerScrollHeaderScrolled } from '../../../ui/layout/ReaderScrollLayout';
-import { ReaderPageGeometry, ReaderPageGeometryInput, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { READER_FLOATING_ACTION_DISC_MARGIN_VP, READER_PRIMARY_ACTION_TOP_GAP_VP,
+  readerPrimaryActionRightInset, readerScrollDistanceFromTop, readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
+import { ReaderImmersiveTopContent, ReaderTabLargeTitle } from '../../../ui/layout/ReaderImmersiveTopVeil';
+import { ReaderPageGeometry, resolveReaderPageGeometry } from '../../../ui/layout/ReaderPageGeometry';
+import { readerLayoutCarrierResponseRegion } from '../../../ui/layout/ReaderPageNativeAttributes';
+import { readerInteractiveSafeRight } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import {
   readerFloatingTabContentInset,
 } from '../../../ui/layout/ReaderFloatingBarMetrics';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
+import { ReaderFloatingGlassButton } from '../../../ui/controls/ReaderFloatingGlassButton';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { AppTopBar } from '../../../ui/chrome/AppTopBar';
+import { isReaderNativeChromeStyle, isReaderRealtimeBlurEnabled,
+  type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { SurfaceHorizontalFrame } from '../../../ui/layout/SurfaceHorizontalGeometry';
 import {
   TOK_BORDER_W,
-  TOK_CONTENT_RAIL_W_TABLET,
-  TOK_SCREEN_INSET,
   TOK_SPACE_CONTROL_INLINE,
   TOK_SPACE_ROW_BLOCK,
   TOK_SPACE_SM,
@@ -141,6 +150,9 @@ struct DiscoverBookRowCard {
 export struct DiscoverPage {
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageProp('readerAppScheme') @Watch('reloadBookDataSource') private appThemeScheme: string = 'day';
+  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') @Watch('onNavigationAppearanceChanged')
+  private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
 
   @StorageProp('readerWindowMetricsRevision') @Watch('onGeometryInputsChanged') private readerWindowMetricsRevision: number = 0;
   @StorageProp('readerMainViewportRevision') private mainViewportRevision: number = 0;
@@ -153,6 +165,7 @@ export struct DiscoverPage {
   @Prop @Watch('onGeometryInputsChanged') expandedLayout: boolean;
   @Prop headerTopSafeInset: number = 0;
   @Prop sharedBottomNavigationHeight: number = -1;
+  @Prop rootTitleBarActionsActive: boolean = false;
   onBack: () => void = (): void => {};
   onSettingsRequested: () => void = (): void => {};
   onRetryRead: (generation: number) => void = (_generation: number): void => {};
@@ -166,7 +179,7 @@ export struct DiscoverPage {
   private lastReadFeedback: string = '';
   @State @Watch('syncBookDataSource') private failedCoverUrls: string[] = BookCoverFailureCache.snapshotUrls();
   @State private failedCoverGeneration: number = -1;
-  @State private headerScrolled: boolean = false;
+  @State private topFadeProgress: number = 0;
   private scrollResetGeneration: number = 0;
   private scrollResetRequest: number = 0;
   private readonly discoverScroller: Scroller = new Scroller();
@@ -191,6 +204,7 @@ export struct DiscoverPage {
     this.failedCoverGeneration = -1;
     this.failedCoverUrls = [];
     this.mounted = false;
+    this.topFadeProgress = 0;
     this.scrollResetRequest += 1;
     this.measurementKey += 1;
     this.headerInputs = '';
@@ -221,10 +235,12 @@ export struct DiscoverPage {
     if (this.mounted && this.scrollResetGeneration !== this.presentation.scrollResetGeneration) {
       this.scrollResetGeneration = this.presentation.scrollResetGeneration;
       const request = ++this.scrollResetRequest;
-      this.headerScrolled = false;
       const ui = this.getUIContext();
       ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
-        if (this.mounted && this.scrollResetRequest === request) this.discoverScroller.scrollEdge(Edge.Top);
+        if (this.mounted && this.scrollResetRequest === request) {
+          this.discoverScroller.scrollEdge(Edge.Top);
+          this.topFadeProgress = 0;
+        }
       }));
     }
     const identity = this.readFeedbackIdentity();
@@ -236,36 +252,81 @@ export struct DiscoverPage {
     try { this.transientFeedback.show(() => this.getUIContext(), { message: this.recovery().message, duration: READER_FEEDBACK_EXTENDED_MS }, (): boolean => this.mounted); } catch (_) { /* Recovery toast is best-effort; recovery banner still shows the message. */ }
   }
 
-  private updateHeaderScrolled(): void {
-    if (!this.mounted) return;
+  private nativeChrome(): boolean {
+    return isReaderNativeChromeStyle(this.navigationPreferences);
+  }
+
+  private safeTop(): number {
+    return Math.max(0, this.headerTopSafeInset);
+  }
+
+  private refreshRightInset(_revision: number): number {
+    return readerPrimaryActionRightInset(readerInteractiveSafeRight(ReaderWindowCoordinator.metrics()), this.contentFrame().right);
+  }
+
+  private onNavigationAppearanceChanged(): void {
+    if (!this.nativeChrome()) this.topFadeProgress = 0;
+  }
+
+  private updateTopFadeProgress(): void {
+    if (!this.mounted || !this.nativeChrome()) return;
     try {
       const y = this.discoverScroller.currentOffset()?.yOffset;
-      const next = readerScrollHeaderScrolled(y, this.pageGeometry().content.startInset, 4);
-      if (next !== this.headerScrolled) this.headerScrolled = next;
+      const next = readerTopFadeProgress(readerScrollDistanceFromTop(y, this.safeTop()));
+      if (next !== this.topFadeProgress) this.topFadeProgress = next;
     } catch (_detached) { /* Scroller may be detached during teardown. */ }
   }
 
   build() {
     MainTabShell({
       activeTab: 'discover', headerKind: 'floating',
-      headerTopSafeInset: this.headerTopSafeInset,
+      headerVisible: !this.nativeChrome(),
       sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
-      headerScrolled: this.headerScrolled,
       headerMeasurementKey: this.measurementKey,
       onMainTab: (key: string): void => this.onMainTab(key),
       header: (): void => { this.homeTopBar(); },
-      content: (): void => { this.discoverContent(); },
+      content: (): void => { this.discoverBody(); },
+      overlayContent: (): void => { this.nativeRefreshOverlay(); },
       onHeaderHeightChange: (height: number, presentedKey?: number): void =>
         this.recordHeaderHeight(height, presentedKey ?? -1),
     });
   }
 
   @Builder
+  private discoverBody() {
+    ReaderImmersiveTopContent({
+      immersiveEnabled: this.nativeChrome(), safeTop: this.safeTop(), progress: this.topFadeProgress,
+      scheme: this.appThemeScheme, effects: isReaderRealtimeBlurEnabled(this.navigationPreferences),
+      content: (): void => { this.discoverContent(); },
+    });
+  }
+
+  @Builder
+  private nativeRefreshOverlay() {
+    if (this.nativeChrome() && !this.rootTitleBarActionsActive) {
+      Stack({ alignContent: Alignment.TopEnd }) {
+        ReaderFloatingGlassButton({
+          symbol: readerUiSymbol('refresh'),
+          identity: 'reader-discover-refresh', label: '刷新', actionEnabled: !this.presentation.loading,
+          scheme: this.appThemeScheme, systemScheme: this.systemScheme, navigationPreferences: this.navigationPreferences,
+          onAction: (): void => this.onRefresh(),
+        });
+      }
+      .width('100%').height('100%')
+      .padding({ top: this.safeTop() + READER_PRIMARY_ACTION_TOP_GAP_VP,
+        right: this.refreshRightInset(this.readerWindowMetricsRevision) })
+      .hitTestBehavior(HitTestMode.Transparent)
+      .responseRegion(readerLayoutCarrierResponseRegion());
+    }
+  }
+
+  @Builder
   private refreshAction() {
     ReaderIconButton({
-      icon: (this.appThemeScheme === 'night' ? $r('app.media.discover_refresh_theme_night') : $r('app.media.discover_refresh')),
+      symbol: readerUiSymbol('refresh'),
       specId: 'toolbar-standard',
       accessibilityLabel: '刷新',
+      focusId: 'reader-discover-refresh',
       actionEnabled: !this.presentation.loading,
       onTap: (): void => this.onRefresh(),
     });
@@ -280,6 +341,7 @@ export struct DiscoverPage {
           title: '发现',
           floating: true,
           centered: true,
+          floatingContentMaxWidth: this.contentFrame().width,
           trailing: (): void => { this.refreshAction(); },
         });
       }.layoutWeight(1);
@@ -289,6 +351,13 @@ export struct DiscoverPage {
   @Builder
   private discoverContent() {
     List({ space: 0, scroller: this.discoverScroller }) {
+      if (this.nativeChrome()) {
+        ListItem() {
+          ReaderTabLargeTitle({ title: '发现', scheme: this.appThemeScheme,
+            trailingReserve: 48 + Math.max(0, this.refreshRightInset(this.readerWindowMetricsRevision) +
+              READER_FLOATING_ACTION_DISC_MARGIN_VP - this.contentFrame().right) });
+        }
+      }
       if (this.presentation.books.length > 0 && this.recovery().canRetry) {
         ListItem() { Column() { this.operationFeedback(); }.width('100%').margin({ bottom: 7 }); }
       }
@@ -342,16 +411,18 @@ export struct DiscoverPage {
     .height('100%')
     .width('100%')
     .padding({ left: this.contentFrame().left, right: this.contentFrame().right })
-    .contentStartOffset(this.pageGeometry().content.startInset)
+    .contentStartOffset(this.nativeChrome() ? this.safeTop() : this.pageGeometry().content.startInset)
     .contentEndOffset(this.pageGeometry().content.endInset)
+    .maintainVisibleContentPosition(this.nativeChrome())
     .scrollBar(BarState.Off)
     .onWillStartDragging((): void => { this.scrollResetRequest += 1; })
     .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
       if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
         source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) this.scrollResetRequest += 1;
     })
-    .onDidScroll((): void => this.updateHeaderScrolled())
-    .onScrollStop((): void => this.updateHeaderScrolled());
+    .onDidScroll((): void => this.updateTopFadeProgress())
+    .onScrollIndex((): void => this.updateTopFadeProgress())
+    .onScrollStop((): void => this.updateTopFadeProgress());
   }
 
   private recovery(): ReaderRecoveryView {
@@ -380,14 +451,10 @@ export struct DiscoverPage {
 
   private pageGeometry(): ReaderPageGeometry {
     const metrics = ReaderWindowCoordinator.metrics();
-    const input = new ReaderPageGeometryInput(metrics);
-    input.viewportWidth = metrics.windowRect.width;
+    const input = readerDiscoverPageGeometryInput(metrics, this.isRailActive() ? readerMainRailLeading() : 0);
     input.measurementRevision = this.measurementRevision;
     input.headerHeight = this.measurements.readForGeneration('discover:header', this.measurementKey, readerPageContentStartInset());
     input.contentGap = TOK_SPACE_XS;
-    input.contentMaxWidth = TOK_CONTENT_RAIL_W_TABLET;
-    input.contentHorizontalPadding = TOK_SCREEN_INSET;
-    input.contentLeadingRail = this.isRailActive() ? readerMainRailLeading() : 0;
     input.contentEndInset = this.bottomContentInset();
     return resolveReaderPageGeometry(input);
   }
@@ -396,7 +463,11 @@ export struct DiscoverPage {
   private currentSourceCard() {
     Row({ space: TOK_SPACE_CONTROL_INLINE }) {
       Stack({ alignContent: Alignment.Center }) {
-        Image((this.appThemeScheme === 'night' ? $r('app.media.discover_source_stack_theme_night') : $r('app.media.discover_source_stack'))).width(20).height(20);
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('sourceStack'),
+          iconSize: 20,
+          iconColor: readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme),
+        });
       }
       .width(34)
       .constraintSize({ minHeight: 34 })
@@ -430,7 +501,11 @@ export struct DiscoverPage {
       .alignItems(HorizontalAlign.Start);
 
       if (this.presentation.sources.length > 1) {
-        Image((this.appThemeScheme === 'night' ? $r('app.media.discover_source_chevron_theme_night') : $r('app.media.discover_source_chevron'))).width(20).height(20);
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('chevronDown'),
+          iconSize: 20,
+          iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme),
+        });
       }
     }
     .width('100%')
@@ -469,7 +544,11 @@ export struct DiscoverPage {
   private filterRow() {
     Row({ space: 7 }) {
       Row() {
-        Image((this.appThemeScheme === 'night' ? $r('app.media.discover_filter_theme_night') : $r('app.media.discover_filter'))).width(14).height(14);
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('filter'),
+          iconSize: 14,
+          iconColor: readerAppColor('app.text.filter', this.appThemeScheme),
+        });
         Text('筛选')
           .fontFamily(TYPE_DISCOVER_FILTER_LABEL.fontFamily)
           .fontWeight(TYPE_DISCOVER_FILTER_LABEL.fontWeight)
@@ -499,7 +578,7 @@ export struct DiscoverPage {
       .borderRadius(8);
 
       ReaderLabeledIconAction({ scheme: this.appThemeScheme, specId: 'discover-apply', label: '应用',
-        icon: $r('app.media.discover_apply'), actionEnabled: !this.presentation.loading,
+        symbol: readerUiSymbol('apply'), actionEnabled: !this.presentation.loading,
         onAction: (): void => this.onRefresh() });
     }
     .width('100%')

@@ -2,6 +2,8 @@ import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPr
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerLineHeightFp, TYPE_APP_ROW_DETAIL, TYPE_APP_ROW_LABEL } from '../foundation/ReaderTypography';
 import { TOK_BORDER_W, TOK_SPACE_SM } from '../foundation/ReaderTokens';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 
 type ReaderFormRowKind = 'standard' | 'compact' | 'danger';
 
@@ -15,7 +17,7 @@ export struct ReaderFormRow {
     else readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = true; });
   });
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @Prop @Watch('refreshContentLayout') icon: Resource | undefined = undefined;
+  @Prop @Watch('refreshContentLayout') symbol: Resource | undefined = undefined;
   @Prop @Watch('refreshContentLayout') label: string = '';
   @Prop secondaryText: string = '';
   /** A known-width child may move below its label when the real text budget does not fit. */
@@ -111,8 +113,11 @@ export struct ReaderFormRow {
         }
         this.content();
         if (this.disclosure) {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-            .width(14).height(14).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('chevronRight'),
+            iconSize: 14,
+            iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme),
+          });
         }
       }
         .width('100%')
@@ -127,7 +132,7 @@ export struct ReaderFormRow {
   }
 
   private contentLayoutKey(): string {
-    return JSON.stringify([this.label, this.icon, this.kind, this.contentMinWidth, this.uiConfigurationRevision,
+    return JSON.stringify([this.label, this.symbol, this.kind, this.contentMinWidth, this.uiConfigurationRevision,
       this.windowLayoutRevision, this.contentStacked, this.contentAppearanceRevision]);
   }
 
@@ -153,7 +158,7 @@ export struct ReaderFormRow {
         fontFamily: TYPE_APP_ROW_LABEL.fontFamily, fontSize: `${TYPE_APP_ROW_LABEL.fontSizeFp}fp`,
         fontWeight: TYPE_APP_ROW_LABEL.fontWeight }));
       if (!Number.isFinite(labelWidth) || labelWidth <= 0) return;
-      const iconWidth = this.icon === undefined ? 0 : 32 + TOK_SPACE_SM;
+      const iconWidth = this.symbol === undefined ? 0 : 32 + TOK_SPACE_SM;
       const requiredWidth = 2 * this.contentInset() + iconWidth + labelWidth + TOK_SPACE_SM + this.contentMinWidth;
       this.contentStacked = this.contentRowWidth < Math.ceil(requiredWidth);
     } catch (_) { /* Keep the current layout until measurement is available. */ }
@@ -164,9 +169,13 @@ export struct ReaderFormRow {
   @Builder
   private labelContent() {
     Row({ space: TOK_SPACE_SM }) {
-      if (this.icon !== undefined) {
+      if (this.symbol !== undefined) {
         Stack({ alignContent: Alignment.Center }) {
-          Image(this.icon).width(16).height(16).objectFit(ImageFit.Contain).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: this.symbol!,
+            iconSize: 16,
+            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme),
+          });
         }
           .width(32).height(32).borderRadius(10)
           .backgroundColor(readerAppColor('TOK_SETTING_ICON_BG', this.appThemeScheme));

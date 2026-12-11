@@ -1,6 +1,7 @@
 import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
 import type { DownloadBookView } from '../application/DownloadCore';
@@ -82,10 +83,10 @@ export struct SharedDownloadBookRow {
       if (this.selecting) {
         Stack({ alignContent: Alignment.Center }) {
           if (this.selected) {
-            Image($r(`app.media.${this.scheme === 'night' ? 'reader_action_check_theme_night' : 'reader_action_check'}`))
-              .width(12).height(12).objectFit(ImageFit.Contain)
-              .attributeModifier(readerSvgTint(readerAppColor('TOK_ON_PRIMARY', this.scheme)))
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('check'), iconSize: 12,
+              iconColor: readerAppColor('TOK_ON_PRIMARY', this.scheme),
+            });
           }
         }
           .width(20).height(20).borderRadius(10).flexShrink(0)

@@ -8,6 +8,8 @@ import hilog from '@ohos.hilog';
 import { KeyCode } from '@kit.InputKit';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { ReaderEditingVisibility } from '../layout/ReaderEditingVisibility';
 import { ReaderEditableTarget } from '../layout/ReaderEditableTarget';
 import { DEBUG } from '../../common/BuildProfileFacade';
@@ -671,17 +673,23 @@ export struct ReaderSearchField {
 
   @Builder
   private magnifier() {
-    Image(this.searchIcon()).width(this.iconSize()).height(this.iconSize())
-      .margin({ right: this.iconGap() })
-      .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+    Row() {
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('search'),
+        iconSize: this.iconSize(),
+        iconColor: readerAppColor(this.readingPalette ? 'TOK_READ_MUTED' : 'TOK_MUTED', this.effectiveScheme()),
+      });
+    }.margin({ right: this.iconGap() }).accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
   }
 
   @Builder
   private clearButton() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image(this.effectiveScheme() === 'night' ? $r('app.media.search_clear_theme_night') : $r('app.media.search_clear'))
-        .width(this.clearIconSize()).height(this.clearIconSize())
-        .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('closeCircle'),
+        iconSize: this.clearIconSize(),
+        iconColor: readerAppColor('TOK_MUTED', this.effectiveScheme()),
+      });
     }.width(this.clearSlotWidth()).height(this.clearSlotWidth()).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.effectiveScheme(),
         this.clearSlotWidth() / 2, this.clearSlotWidth() / 2, this.editingCurrent?.() !== false))
@@ -719,14 +727,6 @@ export struct ReaderSearchField {
 
   private textStyle(): ReaderTextStyle {
     return this.compactSheet ? TYPE_SEARCH_DIRECTORY_SHEET_INPUT : TYPE_SEARCH_DIRECTORY_INPUT;
-  }
-
-  private searchIcon(): Resource {
-    if (this.readingPalette) {
-      return this.effectiveScheme() === 'night' ?
-        $r('app.media.reader_directory_input_search_theme_night') : $r('app.media.reader_directory_input_search');
-    }
-    return this.effectiveScheme() === 'night' ? $r('app.media.search_mag_theme_night') : $r('app.media.search_mag');
   }
 
   private isBookField(): boolean {
