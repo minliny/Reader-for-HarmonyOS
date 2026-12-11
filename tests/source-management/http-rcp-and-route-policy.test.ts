@@ -36,6 +36,7 @@ type MockNetState = {
   removeCustomDnsRuleCalls: string[];
   netListeners: Map<string, Array<() => void>>;
   netRegisterError: Error | undefined;
+  netRegisterImpl: ((callback: (error?: Error) => void) => void) | undefined;
   netRegisterCalls: number;
   networkCap: number[] | undefined;
   bearerTypes: number[] | undefined;
@@ -67,6 +68,7 @@ const state: MockNetState = {
   removeCustomDnsRuleCalls: [],
   netListeners: new Map(),
   netRegisterError: undefined,
+  netRegisterImpl: undefined,
   netRegisterCalls: 0,
   networkCap: undefined,
   bearerTypes: undefined,
@@ -100,6 +102,7 @@ function resetMockState(): void {
   state.addCustomDnsRuleCalls = [];
   state.removeCustomDnsRuleCalls = [];
   state.netRegisterError = undefined;
+  state.netRegisterImpl = undefined;
   state.netRegisterCalls = 0;
   state.networkCap = undefined;
   state.bearerTypes = undefined;
@@ -211,6 +214,10 @@ const stubModules = new Map<string, string>([
           register(callback) {
             const st = globalThis.__testNetState;
             st.netRegisterCalls += 1;
+            if (st.netRegisterImpl !== undefined) {
+              st.netRegisterImpl(callback);
+              return;
+            }
             callback(st.netRegisterError);
           },
           unregister() {},
@@ -482,6 +489,41 @@ test('network admission fails closed when capabilities cross an invalidation', a
   } finally {
     state.defaultNetLookup = undefined;
     state.capabilitiesLookup = undefined;
+    resetNetworkMetadataObserverForTests();
+  }
+});
+
+test('observer registration completion does not invalidate an in-flight ordinary route read', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  resetNetworkMetadataObserverForTests();
+  let registrationCallback: ((error?: Error) => void) | undefined;
+  state.netRegisterImpl = callback => { registrationCallback = callback; };
+  const routeLookup = Promise.withResolvers<{ netId: number }>();
+  const lookupStarted = Promise.withResolvers<void>();
+  let lookupCalls = 0;
+  state.defaultNetLookup = async () => {
+    lookupCalls += 1;
+    if (lookupCalls === 1) {
+      lookupStarted.resolve();
+      return await routeLookup.promise;
+    }
+    return { netId: 100 };
+  };
+  try {
+    const preparation = prepareNetworkTarget('https://example.test/chapter');
+    await lookupStarted.promise;
+    assert.notEqual(registrationCallback, undefined);
+    registrationCallback!(undefined);
+    routeLookup.resolve({ netId: 100 });
+
+    const target = await preparation;
+    assert.equal(target.host, 'example.test');
+    assert.deepEqual(target.addresses, ['93.184.216.34']);
+    assert.equal(target.route, 'direct');
+  } finally {
+    routeLookup.resolve({ netId: 100 });
+    state.netRegisterImpl = undefined;
     resetNetworkMetadataObserverForTests();
   }
 });

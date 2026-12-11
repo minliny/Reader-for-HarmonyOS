@@ -38,6 +38,10 @@ export function registerNetworkMetadataInvalidatedListener(listener: () => void)
 
 function invalidateNetworkMetadataCache(): void {
   networkMetadataGeneration += 1;
+  clearNetworkMetadataCache();
+}
+
+function clearNetworkMetadataCache(): void {
   cachedSelectedNetworkEntry = undefined;
   cachedDefaultHttpProxyEntry = undefined;
   lastObservedPacFileUrl = undefined;
@@ -75,7 +79,10 @@ function ensureNetConnectionObserver(): Promise<boolean> {
         if (retainedNetConnection === netConnection) retainedNetConnection = undefined;
         if (netMetadataObserverReady === registration) netMetadataObserverReady = undefined;
       } else {
-        invalidateNetworkMetadataCache();
+        // Registration installs the observer. It does not replace the active
+        // route, so cache freshness can be reset without fencing an in-flight
+        // ordinary HTTP request as a network switch.
+        clearNetworkMetadataCache();
       }
       resolveRegistration(netMetadataObserverRegistered);
     });

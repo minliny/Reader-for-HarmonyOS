@@ -1107,9 +1107,12 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       (!resume || this.resumeOnlyEntryScope === resumeScope);
     const runtime = this.runtimeOwner;
     const coordinator = runtime.bookAcquisitions?.();
+    const readingEntryPreparations = runtime.readingEntryPreparations;
     const projection: ReadingGatewayRuntime = {
       supportsCoreCapability: (capability: string): boolean => runtime.supportsCoreCapability?.(capability) === true,
-      readingEntryPreparations: () => runtime.readingEntryPreparations?.(),
+      ...(readingEntryPreparations === undefined ? {} : {
+        readingEntryPreparations: () => readingEntryPreparations.call(runtime),
+      }),
       request: (method: string, params: JsonObject = {}, options: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
         coordinator === undefined ? runtime.request(method, params, options) :
           coordinator.request(method, params, { ...options, canContinue: current }, priority),
