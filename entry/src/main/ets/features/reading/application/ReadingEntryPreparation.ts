@@ -436,9 +436,9 @@ export class ReadingEntryPreparation {
   }
 
   /** Pending displayed-position writes must survive their own ordinary save. */
-  captureContentValidity(sourceId: string, bookId: string): () => boolean {
+  captureContentValidity(sourceId: string, bookId: string, allowTeardownDrain: boolean = false): () => boolean {
     const valid = captureFence(this.fences, sourceId, bookId, 'content');
-    return (): boolean => !this.closed && this.lifecycle.retired?.() !== true && valid();
+    return (): boolean => !this.closed && (allowTeardownDrain || this.lifecycle.retired?.() !== true) && valid();
   }
 
   /** Immutable manga pixels survive catalog metadata acquisition. Destructive

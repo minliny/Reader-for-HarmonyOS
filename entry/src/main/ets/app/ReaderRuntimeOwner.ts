@@ -46,7 +46,7 @@ import type { ReaderWriteEvidence } from './ReaderWriteEvidence';
 import type {
   SharedDownloadStorageGateway,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
-import { flushReadingSessionProgress } from '../features/reading/application/ReadingSessionProgressOwner';
+import { flushReadingSessionProgress, freezeReadingSessionProgress } from '../features/reading/application/ReadingSessionProgressOwner';
 import type { ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
 import { ReaderPublicFixtureBridge } from './ReaderPublicFixtureBridge';
 import { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
@@ -112,6 +112,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   /** Serializes background storage flushes with teardown. */
   private flushTail: Promise<void> = Promise.resolve();
   private closeTask: Promise<void> | undefined = undefined;
+  private drainingReadingProgress: boolean = false;
   private postRecoveryBackgroundTasksStarted: boolean = false;
   private readonly activationScope: ReaderLibraryActivationScope = new ReaderLibraryActivationScope();
   private libraryOperations?: Promise<void>;
@@ -132,6 +133,13 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   private acceptsReadyWork(): boolean {
     return this.acceptsNewWork() && this.state === 'ready';
+  }
+
+  private acceptsDirectRequest(method: string, params: JsonObject): boolean {
+    if (this.acceptsReadyWork()) return true;
+    return this.drainingReadingProgress && this.state === 'ready' && params['kind'] !== 'manga' &&
+      (method === 'reading.progress.get' || method === 'reading.progress.update' ||
+        method === 'reading.progress.operation.query');
   }
 
   sourceManagementCatalogRevision(): number {
@@ -240,7 +248,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       mangaProbes: this.mangaProbes,
       start: (): Promise<void> => this.start(),
       currentRuntime: (): ReaderCoreRuntime | undefined => this.runtime,
-      isReady: (): boolean => this.acceptsReadyWork(),
+      isReady: (method: string, params: JsonObject): boolean => this.acceptsDirectRequest(method, params),
       readingEntryPreparations: (): ReadingEntryPreparation => this.readingEntryPreparations(),
       waitForDownloadStorageIdle: (): Promise<void> => this.downloads.waitForDownloadStorageIdle(),
       closeMangaPreparation: (): Promise<void> => MangaChapterPreparationCoordinator.forRuntime(this).close(),
@@ -613,17 +621,19 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   async close(): Promise<void> {
     if (this.closeTask !== undefined) return this.closeTask;
     if (this.state === 'closed') return;
+    freezeReadingSessionProgress(this);
+    this.drainingReadingProgress = this.state === 'ready';
     this.closeTask = this.closeAfterReadingProgress();
     return this.closeTask;
   }
 
   private async closeAfterReadingProgress(): Promise<void> {
-    if (this.state === 'ready') {
-      try {
-        await flushReadingSessionProgress(this, true);
-      } catch (error) {
-        hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress teardown flush failed: %{private}s', errorMessageOf(error));
-      }
+    try {
+      if (this.state === 'ready') await flushReadingSessionProgress(this, true);
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress teardown flush failed: %{private}s', errorMessageOf(error));
+    } finally {
+      this.drainingReadingProgress = false;
     }
     await this.finishShelfRemovalBeforeRetirement();
     while (this.libraryOperations !== undefined) await this.libraryOperations;

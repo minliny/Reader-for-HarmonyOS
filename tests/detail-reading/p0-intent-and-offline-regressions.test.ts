@@ -392,7 +392,7 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
     currentRuntime: () => ({
       request: (method: string, params: JsonObject) => coreHandler(method, params),
     }) as never,
-    isReady: () => true,
+    isReady: (_method: string, _params: JsonObject) => true,
     readingEntryPreparations: () => preparations,
     waitForDownloadStorageIdle: async () => {},
     closeMangaPreparation: async () => {},

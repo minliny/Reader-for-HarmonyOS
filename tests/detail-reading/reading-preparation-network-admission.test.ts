@@ -89,3 +89,34 @@ test('closing reading preparation prevents a late network result from publishing
   assert.equal(preparations.deepReadingPrefetchNetworkAllowed(), false);
   assert.equal(network.listener, undefined);
 });
+
+test('only progress drain keeps content validity after retirement until close or a book change', () => {
+  let retired = false;
+  const preparations = new ReadingEntryPreparation(runtime((): void => {}), false, {
+    retired: () => retired,
+  });
+  const removedBook = { sourceId: 'source', bookId: 'removed' };
+  const ordinary = preparations.captureContentValidity('source', 'retained');
+  const removed = preparations.captureContentValidity(removedBook.sourceId, removedBook.bookId, true);
+  const retained = preparations.captureContentValidity('source', 'retained', true);
+  const mangaImages = preparations.captureMangaImageContentValidity('source', 'retained');
+  assert.equal(ordinary(), true);
+  assert.equal(removed(), true);
+  assert.equal(retained(), true);
+  assert.equal(mangaImages(), true);
+
+  retired = true;
+  assert.equal(ordinary(), false);
+  assert.equal(removed(), true);
+  assert.equal(retained(), true);
+  assert.equal(mangaImages(), false);
+
+  assert.equal(preparations.beginRequest('bookshelf.remove', removedBook), true);
+  assert.equal(removed(), false);
+  preparations.finishRequest('bookshelf.remove', removedBook);
+  assert.equal(removed(), false);
+  assert.equal(retained(), true);
+
+  preparations.close();
+  assert.equal(retained(), false);
+});

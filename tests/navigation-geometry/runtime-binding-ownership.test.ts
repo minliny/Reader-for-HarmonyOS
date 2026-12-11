@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { JsonObject } from '@reader/core-harmony';
+import { LOCAL_SOURCE_ID } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   BookRequestNotDispatchedError as RealBookRequestNotDispatchedError,
@@ -13,6 +15,7 @@ import {
   registerStrictHarmonyHooks,
   READING_COMMON_SPECIFIERS,
   createRealCoreHarmonyIndexResolver,
+  createStrictOhosUtilStub,
   STRICT_ABILITY_KIT_STUB,
   STRICT_SHA256_CRYPTO_STUB,
 } from '../helpers/strict-harmony-hooks.ts';
@@ -25,7 +28,7 @@ interface RuntimeOwnershipSpy {
   committedInputs: string[];
   prepareSystemLocalBookInput: (uri: string) => Promise<{ state: 'ready'; input: { bookId: string } }>;
   loadShelfBook: (sourceId: string, bookId: string) => Promise<unknown>;
-  coreRequest?: (method: string) => Promise<{ data: Record<string, unknown> }>;
+  coreRequest?: (method: string, params: JsonObject) => Promise<{ data: JsonObject }>;
   pendingMangaGrants?: () => Promise<[]>;
   waitForImagesIdle?: () => Promise<void>;
   waitForDownloadStorageIdle?: () => Promise<void>;
@@ -33,7 +36,7 @@ interface RuntimeOwnershipSpy {
   ownershipEvents?: string[];
   entryPrepForegroundes: number;
   mangaExpiryStarts: number;
-  mangaContentCurrent: boolean;
+  contentCurrent: boolean;
   mangaCaptureCalls: number;
 }
 
@@ -45,7 +48,7 @@ const spy: RuntimeOwnershipSpy = {
   committedInputs: [],
   entryPrepForegroundes: 0,
   mangaExpiryStarts: 0,
-  mangaContentCurrent: true,
+  contentCurrent: true,
   mangaCaptureCalls: 0,
   prepareSystemLocalBookInput: async (uri: string) => ({ state: 'ready', input: { bookId: uri } }),
   loadShelfBook: async (sourceId: string, bookId: string) => ({
@@ -76,6 +79,7 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.file.picker': 'export default {};',
     '@ohos.file.fileuri': 'export default {};',
     '@ohos.security.cryptoFramework': STRICT_SHA256_CRYPTO_STUB,
+    '@ohos.util': createStrictOhosUtilStub({ uuidMode: 'sequence' }),
     'libreader_core_napi.so': `export default {
       async readLibraryBackupIdentityAsync() {
         return JSON.stringify({ schemaVersion: 1, libraryId: 'a'.repeat(32), writerInstanceId: 'b'.repeat(64) });
@@ -101,6 +105,7 @@ const hooks = registerStrictHarmonyHooks({
           deps.spy.entryPrepConstructions += 1;
           this.lifecycle = lifecycle;
           this.foreground = false;
+          this.closed = false;
         }
         setForeground(foreground) {
           this.foreground = foreground;
@@ -111,10 +116,13 @@ const hooks = registerStrictHarmonyHooks({
         }
         setPaused(paused) { deps.spy.entryPrepPauses.push(paused); }
         releaseOptionalMemory() {}
-        captureContentValidity() { return () => false; }
+        captureContentValidity(_sourceId, _bookId, allowTeardownDrain = false) {
+          const capturedCurrent = deps.spy.contentCurrent;
+          return () => !this.closed && (allowTeardownDrain || this.lifecycle.retired?.() !== true) && capturedCurrent;
+        }
         captureMangaImageContentValidity() {
           deps.spy.mangaCaptureCalls += 1;
-          const capturedCurrent = deps.spy.mangaContentCurrent;
+          const capturedCurrent = deps.spy.contentCurrent;
           return () => capturedCurrent;
         }
         waitForContentIdle() { return Promise.resolve(); }
@@ -123,7 +131,7 @@ const hooks = registerStrictHarmonyHooks({
         wakeReadingPreparations() {}
         isMangaPreparationForeground() { return this.foreground && this.lifecycle.retired?.() !== true; }
         maintainMangaExpiry() { this.lifecycle.maintainMangaExpiry?.(); }
-        close() {}
+        close() { this.closed = true; }
       }
     `,
     '/ReaderHostRegistry': `
@@ -259,7 +267,7 @@ const hooks = registerStrictHarmonyHooks({
       export async function startReaderCoreRuntime() {
         const deps = globalThis.__rtOwnershipDeps;
         return { capabilities: [], legacySnapshotRecovery: 'none', runtime: {
-          async request(method) { return await deps.spy.coreRequest?.(method) ?? { data: {} }; },
+          async request(method, params) { return await deps.spy.coreRequest?.(method, params) ?? { data: {} }; },
           close() { deps.spy.ownershipEvents?.push('runtime-close'); },
         } };
       }
@@ -276,6 +284,9 @@ const { ReaderCoreRequestError } = await import('@reader/core-harmony');
   ReadingImageDiskCache,
 };
 const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
+const { readingSessionProgressOwner } = await import(
+  '../../entry/src/main/ets/features/reading/application/ReadingSessionProgressOwner.ts'
+);
 const { registerLibraryActivationCacheReset } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 const { ReaderLibraryAcquisitionBinding } = await import(
   '../../entry/src/main/ets/app/composition/ReaderLibraryAcquisitionBinding.ts'
@@ -296,7 +307,7 @@ function resetSpy(): void {
   spy.committedInputs = [];
   spy.entryPrepForegroundes = 0;
   spy.mangaExpiryStarts = 0;
-  spy.mangaContentCurrent = true;
+  spy.contentCurrent = true;
   spy.mangaCaptureCalls = 0;
   spy.prepareSystemLocalBookInput = async (uri: string) => ({ state: 'ready', input: { bookId: uri } });
   spy.waitForDownloadStorageIdle = undefined;
@@ -393,6 +404,127 @@ test('ReaderRuntimeOwner closes new-work admission synchronously and exposes a r
   }
 });
 
+test('ReaderRuntimeOwner reconciles and stores admitted progress before flushing and closing Core', { timeout: 5000 }, async () => {
+  resetSpy();
+  const owner = await installFreshOwner('progress-close');
+  const firstCommitted = Promise.withResolvers<void>();
+  const loseFirstReply = Promise.withResolvers<void>();
+  const finishingShelfRemoval = Promise.withResolvers<void>();
+  const finishShelfRemoval = Promise.withResolvers<void>();
+  const identity = { sourceId: LOCAL_SOURCE_ID, bookId: 'progress-close-book' };
+  const events: string[] = [];
+  const commits: JsonObject[] = [];
+  let closing: Promise<void> | undefined;
+  try {
+    await owner.start();
+    await owner.trackLibraryOperation(Promise.resolve(), () => {
+      finishingShelfRemoval.resolve();
+      return finishShelfRemoval.promise;
+    });
+    spy.ownershipEvents = events;
+    spy.coreRequest = async (method, params) => {
+      switch (method) {
+        case 'reading.progress.get': {
+          const current = commits.at(-1);
+          events.push('progress-get');
+          return { data: { found: current !== undefined, progress: current ?? null,
+            progressRevision: current?.progressRevision ?? 'initial' } };
+        }
+        case 'reading.progress.update': {
+          const sequence = commits.length + 1;
+          assert.deepEqual([params.sourceId, params.bookId], [identity.sourceId, identity.bookId]);
+          assert.equal(params.expectedProgressRevision, commits.at(-1)?.progressRevision ?? 'initial');
+          assert.equal(typeof params.operationId, 'string');
+          const committed = {
+            ...identity, operationId: params.operationId, operationReplayed: false,
+            chapterIndex: params.chapterIndex, chapterOffset: params.chapterOffset, chapterProgress: params.chapterProgress,
+            updatedAt: sequence, progressRevision: `progress-${sequence}`, locationRevision: `location-${sequence}`,
+          };
+          commits.push(committed);
+          events.push(`progress-update-${sequence}`);
+          if (sequence === 1) {
+            firstCommitted.resolve();
+            await loseFirstReply.promise;
+            throw new Error('Reader-Core request timed out after commit');
+          }
+          return { data: { stored: true, ...committed } };
+        }
+        case 'reading.progress.operation.query': {
+          const committed = commits[0];
+          assert.deepEqual(params, { ...identity, operationId: committed.operationId });
+          events.push('progress-query');
+          return { data: { status: 'committed', receipt: {
+            ...identity, operationId: committed.operationId, sequence: 1,
+            committedRevision: committed.progressRevision, committedAt: committed.updatedAt, result: committed,
+          } } };
+        }
+        case 'runtime.storage.flush':
+          events.push(method);
+          return { data: {} };
+        default:
+          assert.fail(`Unexpected Core request during close: ${method}`);
+      }
+    };
+    const progress = readingSessionProgressOwner(owner, identity.sourceId, identity.bookId);
+    const preparations = owner.readingEntryPreparations();
+    const ordinaryContent = preparations.captureContentValidity(identity.sourceId, identity.bookId);
+    const drainingContent = preparations.captureContentValidity(identity.sourceId, identity.bookId, true);
+    assert.equal(ordinaryContent(), true);
+    assert.equal(drainingContent(), true);
+    const layout = { viewportWidth: 360, viewportHeight: 780, fontScale: 1 };
+    const firstAnchor = { chapterIndex: 0, chapterOffset: 2, chapterProgress: 0.2 };
+    const tailAnchor = { chapterIndex: 0, chapterOffset: 4, chapterProgress: 0.4 };
+    const active = progress.persistPresented('Opening', firstAnchor, layout);
+    await Promise.race([firstCommitted.promise, active]);
+    const tail = progress.persistPresented('Opening', tailAnchor, layout);
+    closing = owner.close();
+    assert.equal(ordinaryContent(), false);
+    assert.equal(drainingContent(), true);
+
+    const late = progress.persistPresented('Opening', tailAnchor, layout, undefined,
+      () => assert.fail('Closed admission must reject before evaluating a new presentation'));
+    await assert.rejects(late, { message: 'READING_PRESENTED_PROGRESS_INVALIDATED' });
+    const newBook = readingSessionProgressOwner(owner, identity.sourceId, 'new-book');
+    await assert.rejects(newBook.persistPresented('Opening', firstAnchor, layout), {
+      message: 'READING_PRESENTED_PROGRESS_INVALIDATED',
+    });
+    await assert.rejects(owner.request('bookshelf.get', {}), RealBookRequestNotDispatchedError);
+    for (const method of ['reading.progress.get', 'reading.progress.update']) {
+      await assert.rejects(owner.request(method, { kind: 'manga', ...identity }), RealBookRequestNotDispatchedError);
+    }
+    assert.deepEqual(events, ['progress-get', 'progress-update-1']);
+
+    loseFirstReply.resolve();
+    const [firstStored, tailStored] = await Promise.all([active, tail]);
+    assert.deepEqual([firstStored.chapterOffset, tailStored.chapterOffset], [2, 4]);
+    assert.deepEqual([firstStored.progressRevision, tailStored.progressRevision], ['progress-1', 'progress-2']);
+    assert.equal(firstStored.operationId, commits[0].operationId);
+    assert.notEqual(firstStored.operationId, tailStored.operationId);
+    await Promise.race([finishingShelfRemoval.promise, closing]);
+    await owner.start(); // The runtime is still ready while shelf cleanup holds teardown.
+    for (const method of ['reading.progress.get', 'reading.progress.update', 'reading.progress.operation.query']) {
+      await assert.rejects(owner.request(method, identity), RealBookRequestNotDispatchedError);
+    }
+
+    finishShelfRemoval.resolve();
+    await closing;
+    assert.equal(drainingContent(), false);
+    assert.deepEqual(events.filter(event => event.startsWith('progress-') || event.startsWith('runtime')), [
+      'progress-get', 'progress-update-1', 'progress-query', 'progress-get', 'progress-update-2',
+      'runtime.storage.flush', 'runtime-close',
+    ]);
+  } finally {
+    loseFirstReply.resolve();
+    finishShelfRemoval.resolve();
+    try {
+      await (closing ?? owner.close());
+    } finally {
+      delete spy.coreRequest;
+      delete spy.ownershipEvents;
+    }
+  }
+});
+
 test('ReaderRuntimeOwner starts manga expiry only after post-recovery admission', async () => {
   resetSpy();
   const owner = await installFreshOwner('manga-expiry-post-recovery');
@@ -425,7 +557,7 @@ test('ReaderRuntimeOwner captures one manga generation while retirement still re
     assert.equal(captured(), true);
     assert.equal(spy.mangaCaptureCalls, 1);
 
-    spy.mangaContentCurrent = false;
+    spy.contentCurrent = false;
     assert.equal(captured(), true);
     const later = images.captureMangaValidity();
     assert.equal(spy.mangaCaptureCalls, 2);

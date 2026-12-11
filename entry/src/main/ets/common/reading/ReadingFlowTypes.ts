@@ -327,7 +327,7 @@ export interface ReadingEntryPreparationsPort {
   deepReadingPrefetchNetworkAllowed(): boolean;
   canDeepReadingPrefetchWrite(current: () => boolean): Promise<boolean>;
   isMangaPreparationForeground(): boolean;
-  captureContentValidity(sourceId: string, bookId: string): () => boolean;
+  captureContentValidity(sourceId: string, bookId: string, allowTeardownDrain?: boolean): () => boolean;
   captureMangaImageContentValidity(sourceId: string, bookId: string): () => boolean;
   waitForContentIdle(sourceId: string, bookId: string): Promise<void>;
 }
