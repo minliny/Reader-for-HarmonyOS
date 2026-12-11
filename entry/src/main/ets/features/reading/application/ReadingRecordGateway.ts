@@ -1,560 +1,485 @@
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
 import util from '@ohos.util';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import type { ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
-import { openReaderHostPreferences, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
+import type { JsonObject } from '@reader/core-harmony';
+import type { LibraryActivationIdentity, ReaderRuntimeOwnerPort } from '../../../common/ReaderRuntimeOwnerPort';
+import { readerHostFilesDirectory } from '../../../common/diagnostics/ReaderPublicFixtureScope';
+import { openReaderHostPreferences, removeReaderHostPreferencesFromCache, type ReaderHostPreferencesStore } from '../../../app/ReaderHostPreferences';
 import { isCurrentRuntimeOwner } from '../../../app/ReaderRuntimeIdentity';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { requireNonNegativeInteger, requireObject, requireString } from './ReadingRpcCodec';
 
-type ReadingRecord = { deviceId: string; bookName: string; readTime: number; lastRead: number };
-type ReadingRecordReceipt = {
-  operationId: string; sequence: number; deviceId: string; bookName: string;
-  author: string; elapsedMillis: number; readAt: number;
-};
-
-/** Fixed UI-accepted delta. Native identity is assigned once before Core dispatch. */
-export class ReadingRecordIntent {
+export interface ReadingRecordIntent {
   readonly acceptanceId: string;
   readonly bookName: string;
   readonly elapsedMillis: number;
   readonly readAt: number;
-  operationId: string | undefined = undefined;
-  sequence: number | undefined = undefined;
-  deviceId: string | undefined = undefined;
-  constructor(acceptanceId: string, bookName: string, elapsedMillis: number, readAt: number) {
-    this.acceptanceId = acceptanceId; this.bookName = bookName;
-    this.elapsedMillis = elapsedMillis; this.readAt = readAt;
-  }
 }
 
-class ReadingRecordRecoveryError extends Error {
-  readonly kind: 'pending' | 'blocked';
-  readonly diagnostic: string;
-  constructor(kind: 'pending' | 'blocked', message: string, diagnostic: string = '') {
-    super(message); this.kind = kind; this.diagnostic = diagnostic;
-  }
+interface ReadingRecordBinding {
+  operationId: string;
+  sequence: number;
+  deviceId: string;
 }
 
-type ReadingRecordRecoveryState = { pendingBooks: number; memoryOnlyBooks: number; lastError: string };
-type ReadingRecordOutbox = { version: number; active?: ReadingRecordIntent; tail: ReadingRecordIntent[] };
-type LegacySlot = { acceptanceId: string; bookName: string; elapsedMillis: number; readAt: number };
-type LegacyJournal = LegacySlot & { phase?: string; deviceId?: string; sequence?: number; operationId?: string; receipt?: unknown };
-
-const PREFS_NAME = 'reader_read_record_host_v1';
-const DEVICE_ID_KEY = 'device-id';
-const LEGACY_JOURNAL_KEY = 'delta-journal-v1';
-const OUTBOX_KEY = 'delta-outbox-v2';
-const LEGACY_PENDING_KEY = 'delta-pending-v1';
-const OUTBOX_LIMIT = 128;
-const OUTBOX_BYTES = 1048576;
-
-class ReadingRecordProcessState {
-  readonly writeLane: AsyncSerialLane = new AsyncSerialLane();
-  readonly storeLane: AsyncSerialLane = new AsyncSerialLane();
-  readonly unconfirmedDeviceIds: Map<string, string> = new Map();
-  retiredMemory: ReadingRecordIntent[] = [];
-  currentReceiver: ReadingRecordGateway | undefined = undefined;
+interface LegacyDelta extends ReadingRecordIntent {
+  operationId?: string;
+  sequence?: number;
+  deviceId?: string;
 }
 
-/** Single durable idempotent outbox across Ability/Runtime lifetimes. */
-export class ReadingRecordGateway {
-  private readonly runtimeOwner: ReaderRuntimeOwnerPort;
-  private store: ReaderHostPreferencesStore | undefined = undefined;
-  private deviceIdTask: Promise<string> | undefined = undefined;
-  private static readonly shared: ReadingRecordProcessState = new ReadingRecordProcessState();
-  private readonly outboxLane: AsyncSerialLane = new AsyncSerialLane();
-  private outboxLoaded: boolean = false;
-  private legacyPendingNeedsClear: boolean = false;
-  private legacyPending: ReadingRecordIntent[] = [];
-  private legacyJournalNeedsClear: boolean = false;
-  private outboxActive: ReadingRecordIntent | undefined;
-  private disposeActivationReset?: () => void;
-  private outboxTail: ReadingRecordIntent[] = [];
-  private readonly acceptedObjects: WeakSet<ReadingRecordIntent> = new WeakSet<ReadingRecordIntent>();
-  private readonly inbox: Map<string, ReadingRecordIntent> = new Map<string, ReadingRecordIntent>();
-  private backgroundTask: Promise<void> | undefined;
-  private retryTimer: number = -1;
-  private retryDelay: number = 1000;
-  private stopped: boolean = false;
-  private lastError: string = '';
+interface PendingReadingRecord {
+  delta: LegacyDelta;
+  confirmed: () => void;
+  retired: (error: Error) => void;
+}
 
-  constructor(runtimeOwner: ReaderRuntimeOwnerPort) {
-    this.runtimeOwner = runtimeOwner;
-    if (isCurrentRuntimeOwner(runtimeOwner)) ReadingRecordGateway.shared.currentReceiver = this;
-    this.disposeActivationReset = registerLibraryActivationCacheReset((): void => {
-      this.outboxLoaded = false;
-      this.outboxActive = undefined;
-      this.outboxTail = [];
-      this.inbox.clear();
-      this.legacyPending = [];
-      this.legacyPendingNeedsClear = false;
-      this.legacyJournalNeedsClear = false;
-      this.lastError = '';
-      this.cancelRetry();
-      ReadingRecordGateway.shared.retiredMemory = [];
-      ReadingRecordGateway.shared.unconfirmedDeviceIds.clear();
-    }, runtimeOwner);
+interface ReadingRecordReceiver {
+  scope: string;
+  wake: () => void;
+}
+
+/** Keeps only an interrupted Runtime's live deltas until a verified same-process successor takes them. */
+export class ReadingRecordSuccessorHandoff {
+  private readonly retired: Map<string, Map<ReadingRecordIntent, PendingReadingRecord>> = new Map();
+  private receiver?: ReadingRecordReceiver;
+
+  observe(scope: string, wake: () => void): void { this.receiver = { scope, wake }; }
+
+  detach(wake: () => void): void {
+    if (this.receiver?.wake === wake) this.receiver = undefined;
   }
 
-  handoff(intent: ReadingRecordIntent): void {
-    if (this.acceptedObjects.has(intent)) return;
-    if (!this.stopped && isCurrentRuntimeOwner(this.runtimeOwner) &&
-      ReadingRecordGateway.shared.retiredMemory.includes(intent)) {
-      this.acceptedObjects.add(intent);
-      void this.recover();
-      return;
-    }
-    if (!this.validSlot(intent) || intent.operationId !== undefined || intent.sequence !== undefined || intent.deviceId !== undefined) {
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存身份无效，未覆盖原记录。');
-    }
-    if (this.stopped || !isCurrentRuntimeOwner(this.runtimeOwner)) {
-      const receiver = ReadingRecordGateway.shared.currentReceiver;
-      if (receiver !== undefined && receiver !== this && !receiver.stopped && isCurrentRuntimeOwner(receiver.runtimeOwner)) {
-        receiver.handoff(intent);
-      } else {
-        ReadingRecordGateway.shared.retiredMemory.push(intent);
-      }
-      this.acceptedObjects.add(intent);
-      return;
-    }
-    const existing = this.inbox.get(intent.bookName);
-    this.inbox.set(intent.bookName, existing === undefined ? intent : this.mergeElapsed(existing, intent));
-    this.acceptedObjects.add(intent);
-    void this.mutateOutbox((): void => this.admitInbox()).catch((error: Error): void => this.noteFailure(error));
-    void this.recover();
-  }
+  hasPending(): boolean { return this.retired.size > 0; }
 
-  recoveryState(): ReadingRecordRecoveryState {
-    return {
-      pendingBooks: new Set<string>(this.pendingIntents().map((item) => item.bookName)).size,
-      memoryOnlyBooks: this.inbox.size,
-      lastError: this.lastError,
-    };
-  }
-
-  recover(): Promise<void> {
-    if (this.stopped) return Promise.resolve();
-    if (this.backgroundTask !== undefined) return this.backgroundTask;
-    this.cancelRetry();
-    const work = this.drainOutbox().then((): void => {
-      this.retryDelay = 1000;
-      if (this.inbox.size === 0) this.lastError = '';
-    }).catch((error: Error): void => this.noteFailure(error));
-    const observed = work.finally((): void => {
-      if (this.backgroundTask === observed) this.backgroundTask = undefined;
-      if (!this.stopped && (this.lastError.length > 0 || this.inbox.size > 0 || this.outboxActive !== undefined)) {
-        this.retryTimer = setTimeout((): void => { this.retryTimer = -1; void this.recover(); }, this.retryDelay);
-        this.retryDelay = Math.min(60000, this.retryDelay * 2);
-      }
-    });
-    this.backgroundTask = observed;
-    return observed;
-  }
-
-  stopBackground(): void {
-    this.disposeActivationReset?.();
-    this.disposeActivationReset = undefined;
-    if (this.stopped) return;
-    this.stopped = true;
-    if (ReadingRecordGateway.shared.currentReceiver === this) ReadingRecordGateway.shared.currentReceiver = undefined;
-    this.cancelRetry();
-    for (const intent of this.pendingIntents()) {
-      if (!ReadingRecordGateway.shared.retiredMemory.some((item) => item.acceptanceId === intent.acceptanceId)) {
-        ReadingRecordGateway.shared.retiredMemory.push(intent);
-      }
-    }
-  }
-
-  currentDeviceId(): Promise<string> {
-    this.assertCurrent();
-    return this.deviceId().then((id: string): string => { this.assertCurrent(); return id; });
-  }
-
-  createIntent(bookName: string, elapsedMillis: number, readAt: number): ReadingRecordIntent {
-    const normalized = bookName.trim();
-    if (normalized.length === 0 || this.utf8Bytes(normalized) > 4096 || !Number.isSafeInteger(elapsedMillis) ||
-      elapsedMillis <= 0 || !Number.isSafeInteger(readAt) || readAt < 0) {
-      throw new Error('read-record delta requires valid identity/time');
-    }
-    return new ReadingRecordIntent(util.generateRandomUUID(), normalized, elapsedMillis, readAt);
-  }
-
-  private cancelRetry(): void {
-    if (this.retryTimer >= 0) clearTimeout(this.retryTimer);
-    this.retryTimer = -1;
-  }
-
-  private pendingIntents(): ReadingRecordIntent[] {
-    const pending = [...this.outboxTail, ...Array.from(this.inbox.values())];
-    if (this.outboxActive !== undefined) pending.unshift(this.outboxActive);
+  receive(scope: string): Map<ReadingRecordIntent, PendingReadingRecord> | undefined {
+    const pending = this.retired.get(scope);
+    this.retired.delete(scope);
     return pending;
   }
 
-  private async drainOutbox(): Promise<void> {
-    await this.mutateOutbox((): void => this.admitInbox());
-    while (!this.stopped && this.outboxActive !== undefined) {
-      const intent = this.outboxActive;
-      await this.assignIdentityBeforeDispatch(intent);
-      await ReadingRecordGateway.shared.writeLane.enqueue(async (): Promise<void> => this.commitActiveIntent(intent));
-      await this.mutateOutbox((): void => {
-        if (this.outboxActive?.acceptanceId === intent.acceptanceId) this.outboxActive = undefined;
-        this.admitInbox();
-      });
-    }
+  retain(scope: string, pending: Map<ReadingRecordIntent, PendingReadingRecord>): void {
+    const retired = this.retired.get(scope) ?? new Map<ReadingRecordIntent, PendingReadingRecord>();
+    for (const [intent, record] of pending) retired.set(intent, record);
+    this.retired.set(scope, retired);
+    if (this.receiver?.scope === scope) this.receiver.wake();
+  }
+}
+
+interface VerifiedReadingRecordScope {
+  key: string;
+  current: () => boolean;
+}
+
+export interface ReadingRecordSuccessorPort {
+  readonly handoff: ReadingRecordSuccessorHandoff;
+  readonly readIdentity: () => Promise<LibraryActivationIdentity | undefined>;
+}
+
+interface LegacyJournal extends LegacyDelta {
+  phase: string;
+  receipt?: unknown;
+}
+
+interface LegacyOutbox {
+  version: number;
+  active?: LegacyDelta;
+  tail: LegacyDelta[];
+}
+
+const PREFS_NAME = 'reader_read_record_host_v1';
+const DEVICE_ID = 'device-id';
+const JOURNAL = 'delta-journal-v1';
+const OUTBOX = 'delta-outbox-v2';
+const PENDING = 'delta-pending-v1';
+const LEGACY_OUTBOX_LIMIT = 128;
+const LEGACY_OUTBOX_BYTES = 1048576;
+
+class LegacyReadingRecordError extends Error {}
+
+/** Core owns the read-modify-write and the exact receipt. Only legacy deltas ever touch the old outbox. */
+export class ReadingRecordGateway {
+  private readonly runtime: ReaderRuntimeOwnerPort;
+  private readonly lane: AsyncSerialLane = new AsyncSerialLane();
+  private readonly pending: Map<ReadingRecordIntent, PendingReadingRecord> = new Map();
+  private readonly submitted: WeakMap<ReadingRecordIntent, Promise<void>> = new WeakMap();
+  private readonly clocks: Set<() => void> = new Set();
+  private retirement?: Promise<void>;
+  private device?: string;
+  private migrated: boolean = false;
+  private active: (() => boolean) | undefined;
+  private readonly disposeReset: () => void;
+  private readonly captureActivation: () => () => boolean;
+  private readonly successor?: ReadingRecordSuccessorPort;
+  private verifiedScope?: VerifiedReadingRecordScope;
+  private retiredScope?: string;
+  private readonly wakeSuccessor: () => void = (): void => {
+    if (this.retirement === undefined) void this.recover().catch((error: Error): void => this.report(error));
+  };
+
+  constructor(runtime: ReaderRuntimeOwnerPort, active: () => boolean = (): boolean => isCurrentRuntimeOwner(runtime),
+    captureActivation: () => () => boolean = (): (() => boolean) => (): boolean => true,
+    successor?: ReadingRecordSuccessorPort) {
+    this.runtime = runtime;
+    this.active = active;
+    this.captureActivation = captureActivation;
+    this.successor = successor;
+    this.disposeReset = registerLibraryActivationCacheReset((): void => {
+      this.verifiedScope = undefined;
+      this.successor?.handoff.detach(this.wakeSuccessor);
+      this.retirePending();
+    }, runtime);
   }
 
-  private async assignIdentityBeforeDispatch(intent: ReadingRecordIntent): Promise<void> {
-    if (intent.sequence !== undefined) return;
-    const assigned = await ReadingRecordGateway.shared.writeLane.enqueue(async (): Promise<boolean> => {
-      this.assertCurrent();
-      if (intent.sequence !== undefined) return false;
-      const head = await this.readHead();
-      const watermark = head?.sequence ?? 0;
-      if (!Number.isSafeInteger(watermark) || watermark >= Number.MAX_SAFE_INTEGER) {
-        throw new ReadingRecordRecoveryError('blocked', '阅读时长流水号已达到上限，不能重置或继续累计。');
-      }
-      const sequence = watermark + 1;
-      const deviceId = await this.deviceId();
-      intent.sequence = sequence;
-      intent.deviceId = deviceId;
-      intent.operationId = `${deviceId}/${sequence}`;
-      return true;
-    });
-    // Persist the assigned tuple to delta-outbox-v2 before RPC so lost ACKs reconcile idempotently.
-    if (assigned) await this.mutateOutbox();
-  }
-
-  private async commitActiveIntent(intent: ReadingRecordIntent): Promise<void> {
-    let stage = 'accumulate.owner';
-    try {
-      this.assertCurrent();
-      stage = 'receipt.read';
-      const head = await this.readHead();
-      stage = 'receipt.check';
-      if (intent.sequence === undefined || !intent.deviceId || intent.operationId !== `${intent.deviceId}/${intent.sequence}`) {
-        throw new ReadingRecordRecoveryError('blocked', '阅读时长流水身份尚未持久化，不能累计。');
-      }
-      if (head !== undefined && head.sequence > intent.sequence) {
-        throw new ReadingRecordRecoveryError('blocked', '当前流水已越过这段待核对时长，最新回执无法证明它是否已累计。请继续阅读并保留记录，不能按总时长推断或重写。');
-      }
-      if (head?.sequence === intent.sequence) {
-        this.checkReceipt(head, intent);
-        return;
-      }
-      if ((head?.sequence ?? 0) !== intent.sequence - 1) {
-        throw new ReadingRecordRecoveryError('blocked', '阅读时长水位与原流水不连续，无法安全继续。待核对记录已保留。');
-      }
-      this.assertCurrent();
-      stage = 'core.accumulate';
-      const result = await this.runtimeOwner.request('read-record.accumulate', {
-        operationId: intent.operationId, sequence: intent.sequence, deviceId: intent.deviceId,
-        bookName: intent.bookName, elapsedMillis: intent.elapsedMillis, readAt: intent.readAt,
-      }, { timeoutMs: 15000 });
-      stage = 'receipt.decode';
-      const receipt = this.decodeReceipt(result.data['receipt']);
-      this.checkReceipt(receipt, intent);
-    } catch (error) {
-      throw this.diagnosticError(stage, error);
-    }
-  }
-
-  private mutateOutbox(mutation?: () => void): Promise<void> {
-    return this.outboxLane.enqueue(async (): Promise<void> => {
-      let stage = 'outbox.owner';
-      try {
-        this.assertCurrent();
-        stage = 'store.open';
-        const store = await this.ensureStore();
-        stage = 'outbox.load';
-        if (!this.outboxLoaded) await this.loadOutboxAndMigrate(store);
-        this.assertCurrent();
-        mutation?.();
-        while (this.legacyPending.length && this.outboxTail.length + (this.outboxActive ? 1 : 0) < OUTBOX_LIMIT) {
-          const next = this.legacyPending.shift()!;
-          if (this.outboxActive === undefined) this.outboxActive = next;
-          else this.outboxTail.push(next);
-          this.legacyPendingNeedsClear = true;
-        }
-        const snapshot: ReadingRecordOutbox = { version: 2, active: this.outboxActive, tail: this.outboxTail };
-        stage = 'outbox.encode';
-        const encoded = JSON.stringify(snapshot);
-        if (this.utf8Bytes(encoded) > OUTBOX_BYTES) {
-          throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存超过容量，原记录与内存时长已保留。');
-        }
-        await ReadingRecordGateway.shared.storeLane.enqueue(async (): Promise<void> => {
-          this.assertCurrent();
-          stage = 'outbox.put';
-          await store.put(OUTBOX_KEY, encoded);
-          stage = 'outbox.flush';
-          await store.flush();
-          if (this.legacyPendingNeedsClear) {
-            await store.put(LEGACY_PENDING_KEY, this.legacyPending.length ? JSON.stringify(this.legacyPending) : '');
-          }
-          if (this.legacyJournalNeedsClear) await store.put(LEGACY_JOURNAL_KEY, '');
-          if (this.legacyPendingNeedsClear || this.legacyJournalNeedsClear) {
-            await store.flush();
-            this.legacyPendingNeedsClear = false;
-            this.legacyJournalNeedsClear = false;
-          }
-        });
-      } catch (error) {
-        throw this.diagnosticError(stage, error);
-      }
-    });
-  }
-
-  private async loadOutboxAndMigrate(store: ReaderHostPreferencesStore): Promise<void> {
-    const raw = await store.get(OUTBOX_KEY, '') as string;
-    this.assertCurrent();
-    if (typeof raw !== 'string') throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存格式无效，原记录已保留。');
-    const restored: ReadingRecordIntent[] = [];
-    if (raw.length > 0) {
-      if (this.utf8Bytes(raw) > OUTBOX_BYTES) throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存超过容量，原记录已保留。');
-      const parsed = JSON.parse(raw) as ReadingRecordOutbox;
-      if (parsed.version !== 2 || !Array.isArray(parsed.tail) || parsed.tail.length + (parsed.active === undefined ? 0 : 1) > OUTBOX_LIMIT) {
-        throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存格式无效，原记录已保留。');
-      }
-      if (parsed.active !== undefined) restored.push(this.decodeIntent(parsed.active));
-      for (const item of parsed.tail) restored.push(this.decodeIntent(item));
-    }
-    if (new Set(restored.map((item) => item.acceptanceId)).size !== restored.length) {
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存标识重复，原记录已保留。');
-    }
-    this.mergeRetiredMemory(restored);
-    const confirmed = await this.migrateLegacyJournal(store, restored);
-    await this.migrateLegacyPending(store, restored, confirmed);
-    this.outboxActive = restored.shift();
-    this.outboxTail = restored;
-    while (this.outboxTail.length + (this.outboxActive === undefined ? 0 : 1) > OUTBOX_LIMIT) {
-      this.legacyPending.unshift(this.outboxTail.pop()!);
-      this.legacyPendingNeedsClear = true;
-    }
-    this.outboxLoaded = true;
-    ReadingRecordGateway.shared.retiredMemory = [];
-  }
-
-  private async migrateLegacyJournal(store: ReaderHostPreferencesStore, restored: ReadingRecordIntent[]): Promise<string | undefined> {
-    const raw = await store.get(LEGACY_JOURNAL_KEY, '');
-    this.assertCurrent();
-    if (raw === '') { this.legacyJournalNeedsClear = true; return undefined; }
-    if (typeof raw !== 'string') throw new ReadingRecordRecoveryError('blocked', '旧阅读时长记录格式无效，已保留原件。');
-    const journal = JSON.parse(raw) as LegacyJournal;
-    const intent = this.decodeIntent(journal as ReadingRecordIntent);
-    if ((journal.phase !== 'pending' && journal.phase !== 'confirmed') || intent.sequence === undefined) {
-      throw new ReadingRecordRecoveryError('blocked', '旧阅读时长流水身份无效，已保留原件。');
-    }
-    const index = restored.findIndex((item) => item.acceptanceId === intent.acceptanceId);
-    const prior = restored[index];
-    if (prior !== undefined && (!this.sameDelta(prior, intent) ||
-      (prior.sequence !== undefined && prior.operationId !== intent.operationId))) {
-      throw new ReadingRecordRecoveryError('blocked', '旧阅读时长记录冲突，已保留原件。');
-    }
-    const confirmed = journal.phase === 'confirmed';
-    if (confirmed) this.checkReceipt(this.decodeReceipt(journal.receipt), intent);
-    if (index >= 0) restored.splice(index, 1);
-    if (!confirmed) restored.unshift(intent);
-    this.legacyJournalNeedsClear = true;
-    return confirmed ? intent.acceptanceId : undefined;
-  }
-
-  private async migrateLegacyPending(store: ReaderHostPreferencesStore, restored: ReadingRecordIntent[], confirmed?: string): Promise<void> {
-    const raw = await store.get(LEGACY_PENDING_KEY, '');
-    this.assertCurrent();
-    if (raw === '') return;
-    const values = typeof raw === 'string' ? JSON.parse(raw) as LegacySlot[] : undefined;
-    if (!Array.isArray(values)) throw new ReadingRecordRecoveryError('blocked', '旧阅读时长队列格式无效，已保留原件。');
-    const known = new Map<string, ReadingRecordIntent>();
-    for (const item of restored) known.set(item.acceptanceId, item);
-    const pending: ReadingRecordIntent[] = [];
-    for (const slot of values) {
-      if (!slot || !this.validSlot(slot)) throw new ReadingRecordRecoveryError('blocked', '旧阅读时长条目格式无效，已保留原件。');
-      if (slot.acceptanceId === confirmed) continue;
-      const prev = known.get(slot.acceptanceId);
-      if (prev !== undefined) {
-        if (!this.sameDelta(prev, slot)) {
-          throw new ReadingRecordRecoveryError('blocked', '旧阅读时长条目冲突，已保留原件。');
-        }
-        continue;
-      }
-      const intent = this.decodeIntent(slot as ReadingRecordIntent);
-      known.set(intent.acceptanceId, intent);
-      pending.push(intent);
-    }
-    this.legacyPending = pending;
-    this.legacyPendingNeedsClear = true;
-  }
-
-  private mergeRetiredMemory(restored: ReadingRecordIntent[]): void {
-    for (const intent of ReadingRecordGateway.shared.retiredMemory) {
-      this.decodeIntent(intent);
-      const index = restored.findIndex((item) => item.acceptanceId === intent.acceptanceId);
-      const prev = restored[index];
-      if (prev === undefined) restored.push(intent);
-      else if (prev.bookName === intent.bookName && prev.sequence === undefined && intent.sequence === undefined &&
-        prev.elapsedMillis <= intent.elapsedMillis && prev.readAt <= intent.readAt) {
-        restored[index] = intent;
-      } else if (this.sameDelta(prev, intent) && intent.sequence !== undefined) {
-        if (prev.sequence !== undefined && prev.operationId !== intent.operationId) {
-          throw new ReadingRecordRecoveryError('blocked', '交接的阅读时长流水身份冲突，已保留原件。');
-        }
-        prev.operationId = intent.operationId; prev.sequence = intent.sequence; prev.deviceId = intent.deviceId;
-      } else if (!this.sameDelta(prev, intent)) {
-        throw new ReadingRecordRecoveryError('blocked', '阅读时长内存与持久暂存内容冲突，原记录已保留。');
-      }
-      this.acceptedObjects.add(intent);
-    }
-  }
-
-  private admitInbox(): void {
-    for (const [bookName, intent] of this.inbox) {
-      const tailIndex = this.outboxTail.findIndex((item) => item.bookName === bookName && item.sequence === undefined);
-      if (tailIndex >= 0) this.outboxTail[tailIndex] = this.mergeElapsed(this.outboxTail[tailIndex], intent);
-      else {
-        if (this.outboxTail.length + (this.outboxActive === undefined ? 0 : 1) >= OUTBOX_LIMIT) continue;
-        this.outboxTail.push(intent);
-      }
-      this.inbox.delete(bookName);
-    }
-    if (this.outboxActive === undefined) this.outboxActive = this.outboxTail.shift();
-    if (this.inbox.size > 0) this.lastError = '阅读时长持久队列容量已满；额外时长仍在应用内存中等待恢复。';
-  }
-
-  private async readHead(): Promise<ReadingRecordReceipt | undefined> {
-    let stage = 'receipt.read';
-    try {
-      this.assertCurrent();
-      const result = await this.runtimeOwner.request('read-record.accumulate-receipt', {}, { timeoutMs: 15000 });
-      stage = 'receipt.decode';
-      return result.data['receipt'] === null ? undefined : this.decodeReceipt(result.data['receipt']);
-    } catch (error) {
-      throw this.diagnosticError(stage, error);
-    }
-  }
-
-  private decodeIntent(raw: ReadingRecordIntent): ReadingRecordIntent {
-    if (typeof raw !== 'object' || raw === null || !this.validSlot(raw)) {
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长暂存格式无效，原记录已保留。');
-    }
-    if ((raw.sequence !== undefined || raw.deviceId !== undefined || raw.operationId !== undefined) &&
-      (!Number.isSafeInteger(raw.sequence) || raw.sequence! <= 0 || typeof raw.deviceId !== 'string' ||
-      !raw.deviceId || raw.deviceId.length > 128 || raw.operationId !== `${raw.deviceId}/${raw.sequence}`)) {
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长流水信息不完整，已保留原件。');
-    }
-    const intent = new ReadingRecordIntent(raw.acceptanceId, raw.bookName, raw.elapsedMillis, raw.readAt);
-    intent.operationId = raw.operationId; intent.sequence = raw.sequence; intent.deviceId = raw.deviceId;
-    return intent;
-  }
-
-  private decodeReceipt(value: unknown): ReadingRecordReceipt {
-    const raw = requireObject(value, 'invalid reading delta receipt');
-    const rec = requireObject(raw['record'], 'read-record.accumulate returned an invalid record');
-    const record: ReadingRecord = {
-      deviceId: requireString(rec, 'deviceId', 'read-record protocol returned invalid deviceId'),
-      bookName: requireString(rec, 'bookName', 'read-record protocol returned invalid bookName'),
-      readTime: requireNonNegativeInteger(rec, 'readTime', 'read-record protocol returned invalid readTime'),
-      lastRead: requireNonNegativeInteger(rec, 'lastRead', 'read-record protocol returned invalid lastRead'),
-    };
-    if (typeof raw['author'] !== 'string') throw new Error('invalid reading delta author');
-    const receipt: ReadingRecordReceipt = {
-      operationId: requireString(raw, 'operationId', 'read-record protocol returned invalid operationId'),
-      sequence: requireNonNegativeInteger(raw, 'sequence', 'read-record protocol returned invalid sequence'),
-      deviceId: requireString(raw, 'deviceId', 'read-record protocol returned invalid deviceId'),
-      bookName: requireString(raw, 'bookName', 'read-record protocol returned invalid bookName'),
-      author: raw['author'] as string,
-      elapsedMillis: requireNonNegativeInteger(raw, 'elapsedMillis', 'read-record protocol returned invalid elapsedMillis'),
-      readAt: requireNonNegativeInteger(raw, 'readAt', 'read-record protocol returned invalid readAt'),
-    };
-    if (receipt.sequence <= 0 || receipt.elapsedMillis <= 0 || receipt.operationId !== `${receipt.deviceId}/${receipt.sequence}` ||
-      record.deviceId !== receipt.deviceId || record.bookName !== receipt.bookName ||
-      record.readTime < receipt.elapsedMillis || record.lastRead !== receipt.readAt) {
-      throw new Error('mismatched reading delta receipt');
-    }
-    return receipt;
-  }
-
-  private checkReceipt(receipt: ReadingRecordReceipt, intent: ReadingRecordIntent): void {
-    if (receipt.operationId !== intent.operationId || receipt.sequence !== intent.sequence ||
-      receipt.deviceId !== intent.deviceId || receipt.bookName !== intent.bookName || receipt.author !== '' ||
-      receipt.elapsedMillis !== intent.elapsedMillis || receipt.readAt !== intent.readAt) {
-      throw new ReadingRecordRecoveryError('blocked', '阅读时长回执与待核对记录不一致，已拒绝再次累计。');
-    }
-  }
-
-  private validSlot(slot: LegacySlot): boolean {
-    return typeof slot.acceptanceId === 'string' && slot.acceptanceId.length > 0 && slot.acceptanceId.length <= 256 &&
-      typeof slot.bookName === 'string' && slot.bookName.trim().length > 0 && this.utf8Bytes(slot.bookName) <= 4096 &&
-      Number.isSafeInteger(slot.elapsedMillis) && slot.elapsedMillis > 0 && Number.isSafeInteger(slot.readAt) && slot.readAt >= 0;
-  }
-
-  private sameDelta(prior: LegacySlot, next: LegacySlot): boolean {
-    return prior.bookName === next.bookName && prior.elapsedMillis === next.elapsedMillis && prior.readAt === next.readAt;
-  }
-
-  private mergeElapsed(prior: ReadingRecordIntent, next: ReadingRecordIntent): ReadingRecordIntent {
-    const elapsed = prior.elapsedMillis + next.elapsedMillis;
-    if (!Number.isSafeInteger(elapsed)) throw new ReadingRecordRecoveryError('blocked', '阅读时长合并超过整数范围，原记录已保留。');
-    return new ReadingRecordIntent(prior.acceptanceId, prior.bookName, elapsed, Math.max(prior.readAt, next.readAt));
+  currentDeviceId(): Promise<string> {
+    return this.lane.enqueue((): Promise<string> => this.deviceId());
   }
 
   private async deviceId(): Promise<string> {
-    if (this.deviceIdTask !== undefined) return this.deviceIdTask;
-    this.deviceIdTask = ReadingRecordGateway.shared.storeLane.enqueue(async (): Promise<string> => {
-      this.assertCurrent();
-      const filesDir = this.runtimeOwner.getUIAbilityContext().filesDir;
-      const store = await this.ensureStore();
-      const existing = ((await store.get(DEVICE_ID_KEY, '')) as string).trim();
-      this.assertCurrent();
-      const pending = ReadingRecordGateway.shared.unconfirmedDeviceIds.get(filesDir);
-      if (pending === undefined && existing.length > 0) return existing;
-      if (pending !== undefined && existing.length > 0 && existing !== pending) throw new Error('READING_RECORD_DEVICE_ID_CONFLICT');
-      const original = pending ?? `harmony-${util.generateRandomUUID()}`;
-      ReadingRecordGateway.shared.unconfirmedDeviceIds.set(filesDir, original);
-      await store.put(DEVICE_ID_KEY, original);
-      await store.flush();
-      ReadingRecordGateway.shared.unconfirmedDeviceIds.delete(filesDir);
-      return original;
+    this.assertCurrent();
+    return this.device ??= await this.loadDeviceId();
+  }
+
+  createIntent(bookName: string, elapsedMillis: number, readAt: number): ReadingRecordIntent {
+    const intent = { acceptanceId: util.generateRandomUUID(), bookName: bookName.trim(), elapsedMillis, readAt };
+    this.decodeDelta(intent);
+    return intent;
+  }
+
+  observeClockRetirement(retire: () => void): () => void {
+    this.clocks.add(retire);
+    return (): void => { this.clocks.delete(retire); };
+  }
+
+  handoff(intent: ReadingRecordIntent): Promise<void> {
+    const submitted = this.submitted.get(intent);
+    if (submitted !== undefined) return submitted;
+    const delta = this.decodeDelta(intent);
+    const retirement = this.retirement;
+    if (retirement === undefined) this.assertCurrent();
+    const confirmed = new Promise<void>((resolve: () => void, reject: (error: Error) => void): void => {
+      const record: PendingReadingRecord = { delta, confirmed: resolve, retired: reject };
+      if (retirement === undefined) {
+        this.pending.set(intent, record);
+        this.wakeSuccessor();
+      } else {
+        const forward = (): void => {
+          const scope = this.retiredScope;
+          if (scope === undefined || this.successor === undefined) {
+            reject(new Error('阅读时长没有可核验的后继服务。'));
+            return;
+          }
+          const late = new Map<ReadingRecordIntent, PendingReadingRecord>();
+          late.set(intent, record);
+          this.successor.handoff.retain(scope, late);
+        };
+        void retirement.then(forward, forward);
+      }
     });
-    try { return await this.deviceIdTask; } catch (error) { this.deviceIdTask = undefined; throw error; }
+    this.submitted.set(intent, confirmed);
+    return confirmed;
   }
 
-  private async ensureStore(): Promise<ReaderHostPreferencesStore> {
-    if (this.store === undefined) {
-      this.store = await openReaderHostPreferences(this.runtimeOwner.getUIAbilityContext(), PREFS_NAME);
+  recover(): Promise<void> {
+    const activation = this.captureActivation();
+    const current = (): boolean => this.current() && activation();
+    return this.lane.enqueue(async (): Promise<void> => {
+      if (!current()) return;
+      await this.receiveRetired(current);
+      if (!current()) return;
+      if (!this.migrated) {
+        try {
+          await this.drainLegacy(current);
+        } catch (error) {
+          // Invalid or superseded records cannot be replayed safely. Keep their
+          // bytes and let the current reader keep recording against Core's head.
+          if (!(error instanceof LegacyReadingRecordError)) throw error;
+          this.report(error);
+        }
+        this.migrated = true;
+      }
+      for (const [intent, pending] of this.pending) {
+        const delta = pending.delta;
+        const receipt = await this.readHead(current);
+        const sequence = this.sequence(receipt);
+        if (delta.sequence === undefined) Object.assign(delta, this.assign(await this.deviceId(), sequence));
+        await this.accumulate(delta, receipt, current);
+        this.pending.delete(intent);
+        pending.confirmed();
+      }
+    });
+  }
+
+  stopBackground(): Promise<void> {
+    if (this.retirement === undefined) {
+      for (const retire of this.clocks) retire();
+      this.clocks.clear();
+      this.successor?.handoff.detach(this.wakeSuccessor);
+      const activation = this.captureActivation();
+      const current = (): boolean => this.current() && activation();
+      this.retirement = this.recover().finally(async (): Promise<void> => {
+        const scope = await this.retirementScope(current);
+        if (scope !== undefined && this.successor !== undefined && current()) {
+          this.retiredScope = scope;
+          if (this.pending.size > 0) {
+            this.successor.handoff.retain(scope, this.pending);
+            this.pending.clear();
+          }
+        }
+        this.active = undefined;
+        this.disposeReset();
+        this.retirePending();
+      });
     }
-    return this.store;
+    return this.retirement;
   }
 
-  private noteFailure(error: Error): void {
-    const diagnostic = this.diagnosticError('recovery', error).diagnostic;
-    if (diagnostic !== this.lastError) {
-      try { hilog.warn(0x5244, 'Reader', 'Reading duration recovery: %{public}s', diagnostic); } catch (_e) { /* ignore hilog failure */ }
+  private async receiveRetired(current: () => boolean): Promise<void> {
+    const handoff = this.successor?.handoff;
+    if (handoff === undefined) return;
+    const hasRetired = handoff.hasPending();
+    if (!hasRetired && this.verifiedScope?.current() === true) return;
+    const scope = await this.successorScope(current);
+    if (scope === undefined || !current()) return;
+    if (this.verifiedScope?.current() !== true) this.verifiedScope = { key: scope, current };
+    if (this.retirement === undefined) handoff.observe(scope, this.wakeSuccessor);
+    if (!hasRetired) return;
+    const retired = handoff.receive(scope);
+    if (retired === undefined) return;
+    for (const [intent, record] of this.pending) retired.set(intent, record);
+    this.pending.clear();
+    for (const [intent, record] of retired) this.pending.set(intent, record);
+  }
+
+  private async retirementScope(current: () => boolean): Promise<string | undefined> {
+    const observed = await this.successorScope(current);
+    const verified = this.verifiedScope;
+    if (verified?.current() !== true) return observed;
+    // A temporary read failure does not revoke an identity already proved
+    // in this activation. A contradictory observation cannot inherit it.
+    return observed === undefined || observed === verified.key ? verified.key : undefined;
+  }
+
+  private async successorScope(current: () => boolean): Promise<string | undefined> {
+    if (!current() || this.successor === undefined) return undefined;
+    try {
+      const identity = await this.successor.readIdentity();
+      if (!current() || !identity?.libraryId || !identity.writerInstanceId) return undefined;
+      const directory = readerHostFilesDirectory(this.runtime.getUIAbilityContext().filesDir);
+      return JSON.stringify([directory, identity.libraryId, identity.writerInstanceId]);
+    } catch (error) {
+      this.report(error as Error);
+      return undefined;
     }
-    this.lastError = diagnostic;
   }
 
-  private diagnosticError(stage: string, error: unknown): ReadingRecordRecoveryError {
-    if (error instanceof ReadingRecordRecoveryError && error.diagnostic.length > 0) return error;
-    const raw = typeof error === 'object' && error !== null ? error as { name?: string; code?: string | number; event?: { error?: { code?: string } } } : undefined;
-    const names = ['Error', 'TypeError', 'RangeError', 'SyntaxError', 'BusinessError', 'ReaderCoreRequestError'];
-    const name = raw?.name !== undefined && names.includes(raw.name) ? raw.name : 'Other';
-    const candidate = raw?.event?.error?.code ?? raw?.code;
-    const codes = ['UNKNOWN_METHOD', 'INVALID_PARAMS', 'INVALID_PROTOCOL_VERSION', 'CANCELLED', 'TIMEOUT', 'INVALID_MESSAGE', 'INTERNAL', 'TRANSACTION_PENDING', 'BUSY', 'RESOURCE_EXHAUSTED'];
-    let code = typeof candidate === 'number' && Number.isSafeInteger(candidate) ? String(candidate) :
-      typeof candidate === 'string' && codes.includes(candidate) ? candidate : 'UNCLASSIFIED';
-    if (error instanceof Error && /^Reader-Core request timed out: [0-9]+$/.test(error.message)) code = 'TIMEOUT';
-    if (error instanceof Error && error.message === 'Reader-Core command was not admitted: runtime result reservation contract failed; drain and recreate') code = 'RESERVATION_CONTRACT_FAULT';
-    const kind = error instanceof ReadingRecordRecoveryError ? error.kind : 'pending';
-    return new ReadingRecordRecoveryError(kind, error instanceof ReadingRecordRecoveryError ? error.message : '阅读时长等待后台核对，待核对记录已保留。', `stage=${stage};kind=${kind};name=${name};code=${code}`);
+  private retirePending(): void {
+    for (const pending of this.pending.values()) pending.retired(new Error('阅读时长未获 Core 确认，服务已退役。'));
+    this.pending.clear();
   }
 
-  private assertCurrent(): void {
-    if (this.stopped || !isCurrentRuntimeOwner(this.runtimeOwner)) {
-      throw new ReadingRecordRecoveryError('pending', '阅读时长服务已退役，核对未完成；请由当前服务继续核对。');
+  private async loadDeviceId(): Promise<string> {
+    const store = await this.open();
+    const value = await store.get(DEVICE_ID, '');
+    this.assertCurrent();
+    if (typeof value !== 'string') throw new Error('Invalid reading record device identity');
+    const id = value.trim() || `harmony-${util.generateRandomUUID()}`;
+    if (id !== value) await store.put(DEVICE_ID, id);
+    await store.flush();
+    this.assertCurrent();
+    return id;
+  }
+
+  private async drainLegacy(current: () => boolean): Promise<void> {
+    // A failed flush can leave staged deletions visible in the hot handle.
+    // Reopen from disk before trusting absence or advancing Core's only receipt.
+    await removeReaderHostPreferencesFromCache(this.runtime.getUIAbilityContext(), PREFS_NAME);
+    const store = await this.open();
+    const rawOutbox = await this.readLegacy(store, OUTBOX);
+    const rawJournal = await this.readLegacy(store, JOURNAL);
+    const rawPending = await this.readLegacy(store, PENDING);
+    if (rawOutbox === undefined && rawJournal === undefined && rawPending === undefined) return;
+    const deltas = this.legacyDeltas(rawOutbox, rawJournal, rawPending);
+    // Consolidate only previously saved records before the first replay. One
+    // Preferences flush commits all three keys, including removals of aliases.
+    if (rawJournal !== undefined || rawPending !== undefined) {
+      await this.saveLegacy(store, deltas, current);
+    }
+    while (deltas.length > 0) {
+      const active = deltas[0];
+      const receipt = await this.readHead(current);
+      const sequence = this.sequence(receipt);
+      if (active.sequence === undefined) Object.assign(active, this.assign(await this.deviceId(), sequence));
+      // The legacy row and its exact Core identity must be durable before dispatch.
+      await this.saveLegacy(store, deltas, current);
+      await this.accumulate(active, receipt, current);
+      deltas.shift();
+      await this.saveLegacy(store, deltas, current);
     }
   }
 
-  private utf8Bytes(value: string): number {
-    return value.length === 0 ? 0 : (new util.TextEncoder().encodeInto(value)?.byteLength ?? 0);
+  private async readLegacy(store: ReaderHostPreferencesStore, key: string): Promise<unknown> {
+    const value = await store.get(key, '');
+    if (value === '') return undefined;
+    if (typeof value !== 'string') throw new LegacyReadingRecordError('旧阅读时长格式无效，原记录已保留。');
+    if (key === OUTBOX && this.byteLength(value) > LEGACY_OUTBOX_BYTES)
+      throw new LegacyReadingRecordError('旧阅读时长暂存超限，原记录已保留。');
+    try { return JSON.parse(value) as unknown; }
+    catch (_) { throw new LegacyReadingRecordError('旧阅读时长格式无效，原记录已保留。'); }
+  }
+
+  private legacyDeltas(rawOutbox: unknown, rawJournal: unknown, rawPending: unknown): LegacyDelta[] {
+    const deltas: Map<string, LegacyDelta> = new Map();
+    let confirmed: LegacyDelta | undefined;
+    if (rawJournal !== undefined) {
+      const journal = rawJournal as LegacyJournal;
+      const delta = this.decodeDelta(journal);
+      if (delta.sequence === undefined) throw new LegacyReadingRecordError('旧阅读时长流水身份缺失。');
+      if (journal.phase === 'confirmed') {
+        this.checkReceipt(journal.receipt, delta);
+        confirmed = delta;
+      } else if (journal.phase === 'pending') deltas.set(delta.acceptanceId, delta);
+      else throw new LegacyReadingRecordError('旧阅读时长流水阶段无效。');
+    }
+    const remaining: LegacyDelta[] = [];
+    if (rawOutbox !== undefined) {
+      const outbox = rawOutbox as LegacyOutbox;
+      if (!outbox || outbox.version !== 2 || !Array.isArray(outbox.tail) ||
+        outbox.tail.length + (outbox.active === undefined ? 0 : 1) > LEGACY_OUTBOX_LIMIT) {
+        throw new LegacyReadingRecordError('旧阅读时长暂存格式无效，原记录已保留。');
+      }
+      const ids = new Set<string>();
+      const rows = outbox.active === undefined ? outbox.tail : [outbox.active, ...outbox.tail];
+      for (const item of rows) {
+        const delta = this.decodeDelta(item);
+        if (ids.has(delta.acceptanceId)) {
+          throw new LegacyReadingRecordError('旧阅读时长暂存标识重复，原记录已保留。');
+        }
+        ids.add(delta.acceptanceId);
+        remaining.push(delta);
+      }
+    }
+    if (rawPending !== undefined) {
+      if (!Array.isArray(rawPending)) throw new LegacyReadingRecordError('旧阅读时长队列无效，原记录已保留。');
+      for (const item of rawPending as unknown[]) remaining.push(this.decodeDelta(item));
+    }
+    for (const delta of remaining) {
+      const prior = confirmed?.acceptanceId === delta.acceptanceId ? confirmed : deltas.get(delta.acceptanceId);
+      if (prior !== undefined) {
+        if (prior.bookName !== delta.bookName || prior.elapsedMillis !== delta.elapsedMillis || prior.readAt !== delta.readAt ||
+          (prior.sequence !== undefined && delta.sequence !== undefined && prior.operationId !== delta.operationId)) {
+          throw new LegacyReadingRecordError('旧阅读时长标识冲突，原记录已保留。');
+        }
+        if (prior.sequence === undefined && delta.sequence !== undefined) deltas.set(delta.acceptanceId, delta);
+      } else deltas.set(delta.acceptanceId, delta);
+    }
+    return Array.from(deltas.values());
+  }
+
+  private async saveLegacy(store: ReaderHostPreferencesStore, deltas: LegacyDelta[],
+    current: () => boolean): Promise<void> {
+    if (!current()) throw new Error('阅读时长服务已退役。');
+    const encodedDeltas = deltas.map((delta: LegacyDelta): string => JSON.stringify(delta));
+    let count = 0;
+    let bytes = 40;
+    while (count < encodedDeltas.length && count < LEGACY_OUTBOX_LIMIT) {
+      bytes += this.byteLength(encodedDeltas[count]) + 1;
+      if (bytes > LEGACY_OUTBOX_BYTES) break;
+      count += 1;
+    }
+    if (deltas.length > 0 && count === 0) throw new LegacyReadingRecordError('旧阅读时长暂存超限，原记录已保留。');
+    const pending = JSON.stringify(deltas.slice(count));
+    if (this.byteLength(pending) > LEGACY_OUTBOX_BYTES)
+      throw new LegacyReadingRecordError('旧阅读时长队列超限，原记录已保留。');
+    if (count === 0) await store.delete(OUTBOX);
+    else {
+      const snapshot: LegacyOutbox = { version: 2, active: deltas[0], tail: deltas.slice(1, count) };
+      await store.put(OUTBOX, JSON.stringify(snapshot));
+    }
+    if (count === deltas.length) await store.delete(PENDING);
+    else await store.put(PENDING, pending);
+    await store.delete(JOURNAL);
+    await store.flush();
+  }
+
+  private decodeDelta(raw: unknown): LegacyDelta {
+    const delta = raw as LegacyDelta;
+    if (!delta || typeof delta.acceptanceId !== 'string' || !delta.acceptanceId || delta.acceptanceId.length > 256 ||
+      typeof delta.bookName !== 'string' || !delta.bookName.trim() || this.byteLength(delta.bookName) > 4096 ||
+      !Number.isSafeInteger(delta.elapsedMillis) || delta.elapsedMillis <= 0 ||
+      !Number.isSafeInteger(delta.readAt) || delta.readAt < 0) {
+      throw new LegacyReadingRecordError('阅读时长条目无效，原记录已保留。');
+    }
+    if ((delta.sequence !== undefined || delta.deviceId !== undefined || delta.operationId !== undefined) &&
+      (!Number.isSafeInteger(delta.sequence) || (delta.sequence ?? 0) < 1 ||
+      typeof delta.deviceId !== 'string' || !delta.deviceId || this.byteLength(delta.deviceId) > 128 ||
+      delta.operationId !== `${delta.deviceId}/${delta.sequence}`)) {
+      throw new LegacyReadingRecordError('阅读时长流水身份无效，原记录已保留。');
+    }
+    return {
+      acceptanceId: delta.acceptanceId, bookName: delta.bookName, elapsedMillis: delta.elapsedMillis, readAt: delta.readAt,
+      operationId: delta.operationId, sequence: delta.sequence, deviceId: delta.deviceId,
+    };
+  }
+
+  private assign(deviceId: string, head: number): ReadingRecordBinding {
+    const sequence = head + 1;
+    if (!Number.isSafeInteger(sequence)) throw new Error('阅读时长流水号已达到上限。');
+    return { sequence, operationId: `${deviceId}/${sequence}`, deviceId };
+  }
+
+  private async readHead(current: () => boolean): Promise<JsonObject | undefined> {
+    const result = await this.runtime.request('read-record.accumulate-receipt', {}, {
+      canDispatch: current, timeoutMs: 15000,
+    });
+    const raw = result.data['receipt'];
+    return raw === null ? undefined : requireObject(raw, 'invalid reading record head');
+  }
+
+  private sequence(receipt?: JsonObject): number {
+    return receipt === undefined ? 0 : requireNonNegativeInteger(receipt, 'sequence', 'invalid reading record head');
+  }
+
+  private async accumulate(delta: LegacyDelta, receipt: JsonObject | undefined, current: () => boolean): Promise<void> {
+    if (!current()) throw new Error('阅读时长服务已退役。');
+    const sequence = delta.sequence;
+    const head = this.sequence(receipt);
+    if (sequence === undefined || sequence < head || sequence > head + 1) {
+      throw new LegacyReadingRecordError('旧阅读时长流水与 Core 水位不连续，原记录已保留。');
+    }
+    if (sequence === head) {
+      this.checkReceipt(receipt, delta);
+      return;
+    }
+    const result = await this.runtime.request('read-record.accumulate', {
+      operationId: delta.operationId, sequence, deviceId: delta.deviceId,
+      bookName: delta.bookName, elapsedMillis: delta.elapsedMillis, readAt: delta.readAt,
+    }, { canDispatch: current, timeoutMs: 15000 });
+    this.checkReceipt(result.data['receipt'], delta);
+  }
+
+  private checkReceipt(value: unknown, delta: LegacyDelta): void {
+    try {
+      const raw = requireObject(value, 'invalid reading record receipt');
+      const record = requireObject(raw['record'], 'invalid reading record');
+      if (raw['operationId'] !== delta.operationId || raw['sequence'] !== delta.sequence || raw['deviceId'] !== delta.deviceId ||
+        raw['bookName'] !== delta.bookName || raw['author'] !== '' || raw['elapsedMillis'] !== delta.elapsedMillis ||
+        raw['readAt'] !== delta.readAt || requireString(record, 'deviceId', '') !== delta.deviceId ||
+        requireString(record, 'bookName', '') !== delta.bookName || record['lastRead'] !== delta.readAt ||
+        requireNonNegativeInteger(record, 'readTime', '') < delta.elapsedMillis) throw new Error('receipt mismatch');
+    } catch (_) {
+      throw new LegacyReadingRecordError('阅读时长回执与原记录不一致，已拒绝再次累计。');
+    }
+  }
+
+  private open(): Promise<ReaderHostPreferencesStore> {
+    return openReaderHostPreferences(this.runtime.getUIAbilityContext(), PREFS_NAME);
+  }
+
+  private current(): boolean { return this.active?.() === true; }
+  private assertCurrent(): void { if (!this.current()) throw new Error('阅读时长服务已退役。'); }
+  private byteLength(value: string): number { return new util.TextEncoder().encodeInto(value)?.byteLength ?? 0; }
+  private report(error: Error): void {
+    hilog.warn(0x5244, 'Reader', 'Reading duration: %{private}s', error.message);
   }
 }

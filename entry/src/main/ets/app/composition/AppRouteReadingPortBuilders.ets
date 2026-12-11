@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../common/reading/ChapterPayActionPolicy';
 import { AppRouteFrameCallback } from './AppRouteLibraryPortBuilders';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
@@ -68,6 +69,7 @@ export interface AppRouteReadingPortHost {
   readonly transientFeedback: ReaderTransientFeedback;
   readonly readingEntry: () => ReadingEntryPresentation;
   readonly readingEntryActions: () => ReaderReadingEntryActions;
+  readonly confirmChapterPay: ChapterPayDecision;
   readonly readingEntryPorts: (owner: ReaderRuntimeOwner) => ReadingEntryPorts;
   readonly shelfRead: () => BookshelfReadPresentation;
   readonly shelfMutations: () => BookshelfMutationPresentation;
@@ -314,6 +316,7 @@ export function buildRetainedReaderPorts(host: AppRouteReadingPortHost): Retaine
       host.readingEntryActions().readingReadyCallback(sourceId, bookId, generation)(chapter),
     sessionReady: (session: RemoteReadingSession, refreshDirectoryDisplay?: boolean): void =>
       host.readingEntryActions().acceptReaderSession(session, refreshDirectoryDisplay),
+    confirmChapterPay: host.confirmChapterPay,
     resetFeedback: (): void => host.transientFeedback.reset(),
     openBookInfo: (): void => host.requestReaderBookInfo(),
     openDownloads: (): void => host.downloadNavigation().requestFromReader(),

@@ -57,7 +57,7 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
       return {
         readingProjectionRevision: () => 0,
         setPreparationVisible: () => {},
-        hasCurrentCatalogProjection: () => false,
+        hasCurrentCatalogProjection: async () => false,
         presentationContentKind: () => undefined,
         acquireBook: async () => { throw new Error('unused'); },
       };

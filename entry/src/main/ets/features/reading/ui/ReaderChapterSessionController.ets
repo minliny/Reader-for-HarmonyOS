@@ -1,3 +1,4 @@
+import { ChapterPayDeclinedError, RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { errorMessageOf } from '../../../common/ErrorMessage';
 import type {
@@ -128,6 +129,7 @@ export class ReaderChapterSessionController {
   private entryPresentation: ReaderRetainedPresentation | undefined = undefined;
   private remoteSessionSubscription: (() => void) | undefined = undefined;
   private exitRegistrationCleanup: (() => void) | undefined = undefined;
+  private retryCachedChapter: (() => void) | undefined;
   private sessionOpenedAtMs: number = 0;
 
   private readonly entryPreferences: ReaderChapterEntryPreferences;
@@ -404,6 +406,7 @@ export class ReaderChapterSessionController {
   // ---- Mount & Unmount ----
 
   beginMountSession(): void {
+    this.retryCachedChapter = undefined;
     this.lifecycleToken += 1;
     this.mountedState = true;
     this.exitingState = false;
@@ -447,11 +450,13 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.session.mounted = false;
     this.syncPublishedLifecycle();
     this.hydration.retireMount();
+    this.retryCachedChapter = undefined;
     this.exitRegistrationCleanup?.();
     this.exitRegistrationCleanup = undefined;
   }
 
   beginIdentityChange(): void {
+    this.retryCachedChapter = undefined;
     this.lifecycleToken += 1;
     this.ctx.route.advanceChapterSelectionToken();
     this.exitingState = false;
@@ -633,6 +638,9 @@ export class ReaderChapterSessionController {
   }
 
   retryLoad(): void {
+    const retry = this.retryCachedChapter;
+    this.retryCachedChapter = undefined;
+    if (retry !== undefined) { retry(); return; }
     this.entryPreferences.restartEntry();
     this.syncReadingRecordClock();
   }
@@ -802,8 +810,6 @@ export class ReaderChapterSessionController {
           if (current() && opened !== undefined) this.installGateway(opened, { sourceId, bookId }, lc);
         },
         retirePreparedSession: (): void => { this.handoffPendingProgress(); this.closeGateway(); },
-        waitForContentIdle: (): Promise<void> => this.ctx.shared.replaceRuntime.readingEntryPreparations().waitForContentIdle(
-          this.ctx.route.sourceId(), this.ctx.route.bookId()),
       },
       layout: {
         loadAppearance: this.entryPreferences.loadAppearance,
@@ -969,7 +975,7 @@ export class ReaderChapterSessionController {
       selectionToken === this.ctx.route.chapterSelectionToken() &&
       this.ctx.route.isReaderIdentityCurrent();
     const gateway = this.progressGateway();
-    const contentCurrent = gateway.captureEntryContentValidity();
+    let contentCurrent = gateway.captureEntryContentValidity();
     const restored = restoredProgress?.kind === 'restored' && restoredProgress.progress.chapterIndex === chapterIndex
       ? restoredProgress.progress : undefined;
     let openingProgress = restored === undefined ? undefined : restoredProgress;
@@ -986,7 +992,7 @@ export class ReaderChapterSessionController {
       this.ctx.shared.chapterWindow,
       {
         isCurrent,
-        contentCurrent,
+        contentCurrent: (): boolean => contentCurrent(),
         restartPreparedEntry: (): Promise<void> => this.hydration.restartPreparedEntry(
           lifecycleToken,
           selectionToken,
@@ -996,8 +1002,12 @@ export class ReaderChapterSessionController {
       },
       {
         chapterReady: (): void => this.effects.chapterBodyReady(lifecycleToken, selectionToken),
-        loadChapter: (ctx: RemoteReadingPositionContext | undefined): Promise<ReadingSessionChapter> =>
-          gateway.loadChapter(this.ctx.route.bookId(), chapterIndex, isCurrent, refreshContent, ctx),
+        loadChapter: async (ctx: RemoteReadingPositionContext | undefined): Promise<ReadingSessionChapter> => {
+          const chapter = await gateway.loadChapter(this.ctx.route.bookId(), chapterIndex, isCurrent,
+            refreshContent, ctx, undefined, this.ctx.route.confirmChapterPay);
+          if (refreshContent) contentCurrent = gateway.captureEntryContentValidity();
+          return chapter;
+        },
         boundaryMode: (): ReadingParagraphBoundaryMode =>
           readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
         confirmContentMetrics: (chapter: ReadingSessionChapter, map: ReadingSurfaceLayoutMap,
@@ -1031,6 +1041,24 @@ export class ReaderChapterSessionController {
           if (!isCurrent()) return;
           this.effects.finishChapterPresentation(lifecycleToken, selectionToken);
           const err = error instanceof Error ? error : new Error(errorMessageOf(error));
+          if (err instanceof ChapterPayDeclinedError) {
+            this.ctx.shared.directoryOps.selection.reset();
+            this.ctx.renderState.session.loadingChapterIndex = undefined;
+            if (this.ctx.renderState.published.currentChapter === undefined) this.requestExit();
+            return;
+          }
+          if (err instanceof RemoteChapterCacheRefreshError) {
+            this.ctx.shared.directoryOps.selection.reset();
+            this.onSessionFailure(error, lifecycleToken, !err.refreshPreserved);
+            if (err.refreshPreserved) return;
+            this.retryCachedChapter = (): void => {
+              if (!isCurrent()) return;
+              const retrySelection = this.ctx.route.advanceChapterSelectionToken();
+              void this.loadAndPresentChapter(chapterIndex, requestedOffset, retrySelection, lifecycleToken,
+                err.positionContext ?? positionContext, true, restoredProgress, requestedProgress);
+            };
+            return;
+          }
           if (this.ctx.shared.directoryOps.selection.ticket?.selectionToken === selectionToken) {
             this.ctx.shared.directoryOps.selection.recover(err, lifecycleToken);
           } else {
@@ -1304,8 +1332,9 @@ export class ReaderChapterSessionController {
     this.onSessionFailure(error, this.lifecycleToken);
   }
 
-  private onSessionFailure(error: Error, lifecycle: number): void {
+  private onSessionFailure(error: Error, lifecycle: number, canRetry: boolean = true): void {
     if (!this.mountedState || lifecycle !== this.lifecycleToken) return;
+    this.retryCachedChapter = undefined;
     this.ctx.shared.autoPage.stop('lifecycle');
     const message = errorMessageOf(error);
     hilog.warn(0x5244, 'Reader', 'Reading startup failure trace=%{public}d message=%{private}s', this.startupTraceId, message);
@@ -1315,7 +1344,7 @@ export class ReaderChapterSessionController {
     this.ctx.renderState.overlay.readerRecoveryView = {
       message,
       visible: true,
-      canRetry: true,
+      canRetry,
       generation: this.ctx.renderState.overlay.readerRecoveryView.generation + 1,
     };
     this.ctx.route.onReadingFailure(

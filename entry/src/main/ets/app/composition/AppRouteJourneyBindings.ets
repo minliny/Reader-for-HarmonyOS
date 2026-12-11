@@ -48,7 +48,7 @@ import { ReaderSourceSwitchJourney } from './ReaderSourceSwitchJourney';
 import { readerSourceSwitchActions, type ReaderSourceSwitchActions } from './ReaderSourceSwitchActions';
 import type { ReadingBookDetail } from '../../common/reading/ReadingBookDetail';
 import type { ReaderDirectoryTargetProof } from '../../common/reading/ReaderDirectoryTargetProof';
-import { chapterPayConfirmationMessage, chapterPayConfirmationTitle } from '../../features/reading/presentation/ChapterPayActionPolicy';
+import { chapterPayConfirmationMessage, chapterPayConfirmationTitle } from '../../common/reading/ChapterPayActionPolicy';
 import {
   ReadingEntryPresentation,
   type ReadingEntryPorts,
@@ -438,6 +438,7 @@ export class AppRouteJourneyBindings {
       transientFeedback: this.transientFeedback,
       readingEntry: (): ReadingEntryPresentation => this.readingEntry,
       readingEntryActions: (): ReaderReadingEntryActions => this.readingEntryActions,
+      confirmChapterPay: (title, kind, current): Promise<boolean> => this.confirmChapterPay(title, kind, current),
       readingEntryPorts: (owner: ReaderRuntimeOwner): ReadingEntryPorts => this.readingEntryPorts(owner),
       shelfRead: (): BookshelfReadPresentation => this.shelfRead,
       shelfMutations: (): BookshelfMutationPresentation => this.shelfMutations,
@@ -693,14 +694,6 @@ export class AppRouteJourneyBindings {
       afterOpening: (project: () => void): void => project(),
       postFrame: (action: () => void): void => this.getUIContext().postFrameCallback(new AppRouteFrameCallback(action)),
       refreshNearEnd: (session: RemoteReadingSession, chapterIndex: number): void => this.readingCommits.refreshNearEnd(session, chapterIndex),
-      confirmChapterPay: (title: string, contentKind: 'text' | 'manga', current: () => boolean, accept: () => void): void => {
-        this.showIndexAlert('confirmation-cancelable', {
-          title: chapterPayConfirmationTitle(contentKind),
-          message: chapterPayConfirmationMessage(title, contentKind),
-          primaryButton: { value: '取消', action: (): void => {} },
-          secondaryButton: { value: '继续阅读', action: accept },
-        }, current);
-      },
     };
   }
 
@@ -796,6 +789,16 @@ export class AppRouteJourneyBindings {
     return !this.shelfReceiptRetired && this.searchAppForeground && !this.arkWebCapturesInput;
   }
 
+  private async confirmChapterPay(title: string, kind: 'text' | 'manga', current: () => boolean): Promise<boolean> {
+    const lease = this.showIndexAlert('confirmation-cancelable', {
+      title: chapterPayConfirmationTitle(kind),
+      message: chapterPayConfirmationMessage(title, kind),
+      primaryButton: { value: '取消', action: (): void => {} },
+      secondaryButton: { value: '继续阅读', action: (): void => {} },
+    }, (): boolean => this.searchAppForeground && current());
+    return lease !== undefined && await lease.decision === 'secondary' && this.searchAppForeground && current();
+  }
+
   showIndexAlert(spec: ReaderNativeAlertSpecId, options: ReaderNativeAlertOptions,
     isCurrent: () => boolean = (): boolean => true): ReaderNativeAlertLease | undefined {
     return showAppIndexAlert(this.overlayHost, spec, options, isCurrent);
@@ -815,6 +818,7 @@ export class AppRouteJourneyBindings {
         generation === this.navigationGeneration && mounting === this.detailShelfAdmissionMount,
       projectionVisible: (): boolean => this.route === 'detail' && !this.readingEntry.sessionActive && !this.sourceSwitchPresentation.isSurfacePresented(),
       membership: () => this.detailShelf.readingMembership(),
+      confirmChapterPay: (title, kind, current): Promise<boolean> => this.confirmChapterPay(title, kind, current),
       cacheDecision: (error: RemoteChapterCacheRefreshError, current: () => boolean): Promise<boolean> =>
         chooseAppCachedChapterRefresh(this.readHost, error, current),
       notice: (title: string, message: string): void => showAppReadingFailure(this.overlayHost, title, message),

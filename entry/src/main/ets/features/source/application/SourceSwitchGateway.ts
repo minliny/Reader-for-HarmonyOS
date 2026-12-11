@@ -499,7 +499,12 @@ export class SourceSwitchGateway {
         (reason === 'caller_pending_busy' || reason === 'legacy_pending_busy') && params.operationId !== undefined &&
         error.event.error.details?.['transactionId'] === params.operationId) {
         evidence?.rejectedBeforeExecution();
-        return { status: 'failed', error: '还有换源待处理，请先返回对应书籍确认或撤销' };
+        return { status: 'failed', error: '还有换源待处理，请先返回对应书籍确认或撤销', rejectedBeforeExecution: true };
+      }
+      if (error instanceof ReaderCoreRequestError && error.event.error.code === 'INVALID_PARAMS' &&
+        reason === 'caller_sequence_not_next' && params.operationId !== undefined && error.event.error.details?.['transactionId'] === params.operationId) {
+        evidence?.rejectedBeforeExecution();
+        return { status: 'failed', error: '原换源流水已变更，请重新选择书源', rejectedBeforeExecution: true };
       }
       if (isReaderCoreTransactionPendingError(error)) evidence?.rejectedBeforeExecution();
       const message = errorMessageOf(error);

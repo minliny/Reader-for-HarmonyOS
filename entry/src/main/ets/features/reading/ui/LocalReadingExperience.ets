@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import { settings } from '@kit.BasicServicesKit';
 import { inputMethod } from '@kit.IMEKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -237,6 +238,7 @@ export struct ReadingExperience {
   onExitCancelled: () => void = (): void => {};
   onReadingReady: (chapterIndex: number) => void = (_chapterIndex: number): void => {};
   onReadingCommitted: (commit: ReadingCommit) => void = (_commit: ReadingCommit): void => {};
+  confirmChapterPay: ChapterPayDecision = async (): Promise<boolean> => false;
   onReadingFailure: (sourceId: string, bookId: string, message: string, kind: RemoteReadingFailureKind) => void =
     (): void => {};
   onChapterCommitted: (chapterIndex: number, chapterTitle: string) => void =
@@ -389,6 +391,7 @@ export struct ReadingExperience {
     onDownloadChapter: (ch) => this.onDownloadChapter(ch),
     onReadingReady: (ch) => this.onReadingReady(ch),
     onReadingCommitted: (commit) => this.onReadingCommitted(commit),
+    confirmChapterPay: (title, kind, current) => this.confirmChapterPay(title, kind, current),
     onReadingFailure: (src, bk, msg, kind) => this.onReadingFailure(src, bk, msg, kind),
     hasPrefetchListener: (): boolean => this.onReadingPrefetchActivity !== undefined,
     publishPrefetchActivity: (activity) => this.onReadingPrefetchActivity?.(activity),

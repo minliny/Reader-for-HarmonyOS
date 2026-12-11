@@ -1,6 +1,6 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownloadActionsGateway';
-import { CacheClearOperationIntentStore } from '../../reading/application/ReadingOperationIntents';
+import { CacheClearOperationIntentStore } from '../../reading/application/ReadingLegacyOperationDrain';
 import { ReadingOfflineGateway } from '../../reading/application/ReadingOfflineGateway';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import {
@@ -133,6 +133,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   }
 
   private resetLibraryScopedState(): void {
+    this.offline.retireLiveClears();
     this.core.resetLibraryCache();
     this.recoveringChapters.clear();
     for (const item of this.work.values()) {

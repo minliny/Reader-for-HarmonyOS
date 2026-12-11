@@ -14,9 +14,9 @@ const hooks = registerStrictHarmonyHooks({
   },
   suffixes: {
     ...READING_COMMON_SUFFIXES,
-    '/ReaderBundledBookSourceInstaller':
-      'export class ReaderBundledBookSourceInstaller {' +
-      ' async start() { const s = globalThis.__backgroundCoordinatorSpy; s.order.push("source"); s.source += 1; } }',
+    '/IncrementalBundledSourceSupply':
+      'export async function supplyBundledSources() { const s = globalThis.__backgroundCoordinatorSpy; s.order.push("source"); s.source += 1; return {}; }',
+    '/BundledBookSourceSupply': 'export class BundledSourceLedger {}',
     '/ReaderRuntimeStartup':
       'export async function recoverPendingLocalImportFinalizes() {' +
       ' const s = globalThis.__backgroundCoordinatorSpy; s.order.push("import"); s.importFinalize += 1; }',

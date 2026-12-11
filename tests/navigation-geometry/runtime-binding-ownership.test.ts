@@ -103,7 +103,8 @@ const hooks = registerStrictHarmonyHooks({
   },
   suffixes: {
     '/BundledBookSourceSupply': `import { createHash } from 'node:crypto';
-      export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`,
+      export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }
+      export class BundledSourceLedger {}`,
     '/BookRequestScheduler': `
       const deps = globalThis.__rtOwnershipDeps;
       export const BookRequestNotDispatchedError = deps.RealBookRequestNotDispatchedError;
@@ -143,7 +144,7 @@ const hooks = registerStrictHarmonyHooks({
           return () => capturedCurrent;
         }
         waitForContentIdle() { return Promise.resolve(); }
-        beginRequest() { return false; }
+        observeCoreChange() { return false; }
         invalidateCachedChapters() {}
         advanceIntentEpoch() {}
         wakeReadingPreparations() {}
@@ -228,10 +229,8 @@ const hooks = registerStrictHarmonyHooks({
         invalidateMangaClassifications() {}
       }
     `,
-    '/ReaderBundledBookSourceInstaller': `
-      export class ReaderBundledBookSourceInstaller {
-        async start() { await globalThis.__rtOwnershipDeps.spy.startBundledSources?.(); }
-      }
+    '/IncrementalBundledSourceSupply': `
+      export async function supplyBundledSources() { await globalThis.__rtOwnershipDeps.spy.startBundledSources?.(); return {}; }
     `,
     '/HarmonySystemTtsHost': 'export class HarmonySystemTtsHost {}',
     '/HarmonyHttpTtsHost': 'export class HarmonyHttpTtsHost {}',
@@ -265,7 +264,7 @@ const hooks = registerStrictHarmonyHooks({
     '/SharedDownloadCoordinator': 'export {}',
     '/ReaderWriteEvidence': 'export {}',
     '/SharedDownloadStorageGateway': 'export {}',
-    '/ReadingRecordGateway': 'export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
+    '/ReadingRecordGateway': 'export class ReadingRecordSuccessorHandoff {} export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
     '/ReaderMangaProbeRegistry': 'export class ReaderMangaProbeRegistry { network = undefined; bindReadingBody() {} beginRequest() { return undefined; } }',
     '/ReaderRuntimeDownloadsBridge': `export class ReaderRuntimeDownloadsBridge {
       getDownloadStorageGateway() { return {}; }
@@ -488,6 +487,7 @@ test('ReaderRuntimeOwner drains post-recovery work before closing downloads and 
   const releaseSource = Promise.withResolvers<void>();
   const events: string[] = [];
   spy.ownershipEvents = events;
+  spy.startupCapabilities = ['source.supply.v1'];
   spy.startBundledSources = async (): Promise<void> => {
     events.push('source-start');
     sourceEntered.resolve();
@@ -515,6 +515,7 @@ test('ReaderRuntimeOwner drains post-recovery work before closing downloads and 
   } finally {
     releaseSource.resolve();
     await owner.close();
+    delete spy.startupCapabilities;
     delete spy.startBundledSources;
     delete spy.ownershipEvents;
   }

@@ -6,7 +6,7 @@ import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../..
 import type { ReaderDirectoryChapterStartBookmarkRequest, ReaderPageBookmarkToggleRequest } from './ReaderBookmarkProjection';
 import { ReaderDirectoryHost, type ReaderDirectoryBinding, type ReaderDirectoryOperation } from '../application/ReaderDirectoryHost';
 import { ReadingOfflineHost, type ReadingOfflineBinding, type ReadingOfflineOperation } from '../application/ReadingOfflineHost';
-import { BookmarkOperationIntentStore, CacheClearOperationIntentStore } from '../application/ReadingOperationIntents';
+import { BookmarkOperationIntentStore, CacheClearOperationIntentStore } from '../application/ReadingLegacyOperationDrain';
 import { readingDirectoryRecovery, EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from './ReadingDirectoryRecovery';
 import { readingOfflineFailureHint } from './ReadingOfflineFailurePresentation';
 import type { ReadingOfflineBookProgress } from '../application/ReadingOfflineGateway';
@@ -280,7 +280,7 @@ export class ReaderDirectoryOperations {
         sourceId: operation.sourceId, bookId: operation.bookId, chapterIndex: operation.chapterIndex, generation: operation.generation,
         materialization: operation.materialization, materializationFailure: operation.materializationFailure,
         operationFailure: operation.operationFailure, canContinueOriginal: operation.canContinueOriginal,
-        canDiscardOriginal: operation.canDiscardOriginal, recoveryAction: operation.recoveryAction, blockingClear: operation.blockingClear,
+        canDiscardOriginal: operation.canDiscardOriginal, recoveryAction: operation.recoveryAction,
         progress: operation.progress, projection: operation.projection }, operation.materialization === 'running'),
       onProgress: (progress: ReadingOfflineBookProgress, finished: boolean): void => {
         if (finished && current()) this.ports.feedback(offlineDownloadFeedback(session, progress));

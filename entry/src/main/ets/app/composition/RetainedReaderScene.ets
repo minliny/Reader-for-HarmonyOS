@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../common/reading/ChapterPayActionPolicy';
 import type { ReaderRuntimeOwner } from '../ReaderRuntimeOwner';
 import { MangaSourceSwitchPresentation } from '../../features/manga/presentation/MangaSourceSwitchPresentation';
 import { readerEntryPresentation, type ReaderRetainedPresentation } from '../../features/reading/ui/LocalReadingExperience';
@@ -35,6 +36,7 @@ export interface RetainedReaderScenePorts {
   ready: (chapter: number, sourceId: string, bookId: string, generation: number) => void;
   sessionReady: (session: RemoteReadingSession, refreshDirectoryDisplay?: boolean) => void;
   resetFeedback: () => void;
+  confirmChapterPay: ChapterPayDecision;
   openBookInfo: () => void;
   openDownloads: () => void;
   isDirectoryOpeningCurrent: (opening: number) => boolean;
@@ -113,7 +115,7 @@ export struct RetainedReaderScene {
         sourceSwitchVisible: this.source.visible, sourceSwitchPresented: this.source.surfaceAttached || this.source.visible,
         sourceSwitchSurface: this.source, sourceSwitchCovered: this.manga.selectionVisible, sourceSwitchState: this.source.state,
         allowCancelSourceSwitchWhilePreparing: this.manga.canCancelPreparation() ||
-          this.source.host()?.canCancelPreparation(this.source.scopeId) === true,
+          this.source.host()?.canClose(this.source.scopeId) === true,
         onExitRequestHandler: this.ports.attachExit, onExit: this.ports.exit, onExitCancelled: this.ports.cancelExit,
         onOpenBookInfo: this.ports.openBookInfo, onOpenDownloads: this.ports.openDownloads,
         onToggleShelf: this.ports.toggleShelf, onOpenGroup: this.ports.openGroup, onMangaLogin: this.ports.loginMangaSource,
@@ -121,6 +123,7 @@ export struct RetainedReaderScene {
         onReadingCommitted: (commit: ReadingCommit): void => this.commits.accept(commit),
         onReadingPrefetchActivity: (sourceId: string, bookId: string, activity: ReadingPrefetchActivity): void =>
           this.commits.observeReading(sourceId, bookId, activity),
+        confirmChapterPay: this.ports.confirmChapterPay,
         onReadingFailure: (sourceId: string, bookId: string, message: string, kind?: RemoteReadingFailureKind): void => {
           if (this.ports?.runtime() !== undefined) this.reading.projectReaderFailure(sourceId, bookId, message, kind);
         },

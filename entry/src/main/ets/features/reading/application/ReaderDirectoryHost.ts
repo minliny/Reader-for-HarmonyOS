@@ -3,7 +3,7 @@ import {
   type BookmarkOperationIntentStore,
   type ReadingOperationContext,
   type ReadingOperationIntent,
-} from './ReadingOperationIntents';
+} from './ReadingLegacyOperationDrain';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
@@ -116,10 +116,7 @@ export class ReaderDirectoryHost {
     try { current = ownsRuntime(); } catch (_error) { return undefined; }
     if (!current) return undefined;
     let host = ReaderDirectoryHost.retainedHosts.get(runtime);
-    if (host !== undefined) {
-      if (intents !== undefined) host.dependencies.gateway.installBookmarkAuthority(intents);
-      return host;
-    }
+    if (host !== undefined) return host;
     host = new ReaderDirectoryHost({
       gateway: new ReadingBookmarkGateway(runtime, intents),
       ownsRuntime,
@@ -141,19 +138,18 @@ export class ReaderDirectoryHost {
   private recoveryAttempt: number = 0;
   private operation: ReaderDirectoryOperation | undefined;
   private bookmarkProjectionStale: boolean = false;
-  private pendingBookmarkIntent: boolean | undefined;
   private pendingBookmarkBook: ReadingOperationContext | undefined;
   private currentBook: ReadingBookDetail | undefined;
 
   constructor(dependencies: ReaderDirectoryDependencies) {
     this.dependencies = dependencies;
     registerLibraryActivationCacheReset((): void => {
+      this.dependencies.gateway.retireLiveBookmarkOperations?.();
       this.active = false;
       const pendingRead = this.pendingRead;
       this.pendingRead = undefined;
       this.operation = undefined;
       this.bookmarkProjectionStale = false;
-      this.pendingBookmarkIntent = undefined;
       this.pendingBookmarkBook = undefined;
       this.originalBookmarkIntent = undefined;
       this.originalBookmarkState = undefined;
@@ -210,7 +206,7 @@ export class ReaderDirectoryHost {
     this.setRecoveryAction(generation, 'continue', binding);
     return this.withBookmarkLock(binding, async (): Promise<boolean> => {
       try {
-        const pending = await this.dependencies.gateway.pendingBookmarkOperation();
+        const pending = await this.dependencies.gateway.pendingBookmarkOperation(this.context(binding));
         return await this.discardIntent(pending, binding, (): void => { this.operation = undefined; });
       } catch (_error) { return false; }
     }, (): void => { if (attempt === this.recoveryAttempt) this.setRecoveryAction(generation, undefined, binding); });
@@ -292,23 +288,17 @@ export class ReaderDirectoryHost {
 
   busy(): boolean { return this.active; }
   snapshot(): ReaderDirectoryOperation | undefined { return this.operation; }
-  /** Global owner fact. A hidden/foreign receipt and an unread intent file
-   * never grant a new write. Reading this projection performs no IO. */
   bookmarkWriteEnabled(): boolean {
     try {
-      const pendingBlocksCurrentBook = this.pendingBookmarkIntent !== false && (
-        this.pendingBookmarkIntent === undefined ||
-        this.pendingBookmarkBook === undefined ||
-        this.currentBook === undefined ||
-        (this.pendingBookmarkBook.sourceId === this.currentBook.sourceId &&
-          this.pendingBookmarkBook.bookId === this.currentBook.bookId)
-      );
-      const currentOpUnknown = this.operation !== undefined && this.currentBook !== undefined &&
-        this.sameBook(this.operation.book, this.currentBook) &&
-        this.operation.projection.receipt.confirmation === 'unknown';
+      const pending = this.pendingBookmarkBook;
+      const book = this.currentBook;
+      const pendingForBook = pending !== undefined && book !== undefined &&
+        pending.sourceId === book.sourceId && pending.bookId === book.bookId;
+      const awaitingReadback = this.operation !== undefined && book !== undefined &&
+        this.sameBook(this.operation.book, book) && this.operation.projection.receipt.confirmation === 'unknown' &&
+        this.operation.projection.receipt.readback !== 'succeeded';
       return this.dependencies.ownsRuntime() && this.dependencies.gateway.bookmarkAuthorityAvailable?.() === true &&
-        !pendingBlocksCurrentBook && !this.active &&
-        !this.bookmarkProjectionStale && !currentOpUnknown;
+        !pendingForBook && !this.active && !this.bookmarkProjectionStale && !awaitingReadback;
     } catch (_error) { return false; }
   }
 
@@ -322,7 +312,7 @@ export class ReaderDirectoryHost {
         binding.currentEntries().some(item => item.index === chapterIndex && item.title === chapterTitle && item.navigable !== false);
       await this.dependencies.gateway.createChapterStartBookmark({ bookName: book.title,
         bookAuthor: book.author, chapterIndex, chapterTitle }, chapterCurrent,
-        { sourceId: book.sourceId, bookId: book.bookId }, evidence, this.context(binding, 'createChapterStart'));
+        { sourceId: book.sourceId, bookId: book.bookId }, evidence, { ...this.context(binding), ownerAction: 'createChapterStart' });
     });
   }
 
@@ -337,7 +327,7 @@ export class ReaderDirectoryHost {
     const captured: LocalReadingPositionBookmarkInput = { ...input,
       positionScope: input.positionScope === undefined ? undefined : { ...input.positionScope } };
     await this.write('createPosition', 1, binding, async (evidence, current): Promise<void> => {
-      await this.dependencies.gateway.createPositionBookmark(captured, current, evidence, this.context(binding, 'createPosition'));
+      await this.dependencies.gateway.createPositionBookmark(captured, current, evidence, { ...this.context(binding), ownerAction: 'createPosition' });
     });
   }
 
@@ -353,7 +343,8 @@ export class ReaderDirectoryHost {
         // Admission only controls the next dispatch. A prior ACK remains a
         // confirmed fact even when navigation retired during its await.
         if (!current()) return;
-        const deleted = await this.dependencies.gateway.deleteBookmark(time, current, evidence, { ...this.context(binding, 'delete'), requestedCount: captured.length, confirmedBefore: evidence.confirmedCount });
+        const deleted = await this.dependencies.gateway.deleteBookmark(time, current, evidence, { ...this.context(binding), ownerAction: 'delete',
+          requestedCount: captured.length, confirmedBefore: evidence.confirmedCount });
         if (!deleted) throw new Error('bookmark.delete confirmed that the projected bookmark was already absent');
       }
     });
@@ -428,8 +419,8 @@ export class ReaderDirectoryHost {
     this.deliver(binding, (): void => binding.emitOperation?.(operation));
   }
 
-  private context(binding: ReaderDirectoryBinding, ownerAction?: ReadingOperationContext['ownerAction']): ReadingOperationContext {
-    return { sourceId: binding.book.sourceId, bookId: binding.book.bookId, title: binding.book.title, author: binding.book.author, ownerAction };
+  private context(binding: ReaderDirectoryBinding): ReadingOperationContext {
+    return { sourceId: binding.book.sourceId, bookId: binding.book.bookId, title: binding.book.title, author: binding.book.author };
   }
   private async recoverPending(binding: ReaderDirectoryBinding, continueOriginal: boolean): Promise<void> {
     if (this.active || !this.admitted(binding)) return;
@@ -440,7 +431,7 @@ export class ReaderDirectoryHost {
     const current = (): boolean => this.admitted(binding);
     if (previous !== undefined) this.updateReadback(binding, 'reading');
     try {
-      const pending = await this.readBookmarkAdmission();
+      const pending = await this.readBookmarkAdmission(binding);
       if (pending === undefined) return;
       const context = this.pendingBookmarkContext(pending);
       if (context.sourceId !== binding.book.sourceId || context.bookId !== binding.book.bookId ||
@@ -487,16 +478,15 @@ export class ReaderDirectoryHost {
         this.deliver(binding, (): void => binding.failed?.(error as Error));
       }
     } catch (error) {
-      this.pendingBookmarkIntent = undefined;
       this.pendingBookmarkBook = undefined;
       this.originalBookmarkIntent = undefined; this.originalBookmarkState = undefined;
-      this.bookmarkProjectionStale = true; const issue = error as ReadingOperationPendingError;
+      const issue = error as ReadingOperationPendingError;
       // A failed intent-file read supplies no transaction identity. Keep it a
       // retryable loading failure instead of inventing an unknown create for
       // this book. A previously accepted operation keeps its exact receipt.
       if (previous === undefined) {
         this.deliver(binding, (): void => binding.failed?.(error as Error));
-        throw error;
+        return;
       }
       const generation = previous.generation;
       this.operation = { action: previous.action, book: { ...binding.book }, generation,
@@ -524,7 +514,8 @@ export class ReaderDirectoryHost {
       this.deliver(binding, (): void => binding.failed?.(new Error('书签视图尚未刷新，请先重新载入核对')));
       this.settled(binding, false); return;
     }
-    if (this.operation?.projection.receipt.confirmation === 'unknown' && this.sameBook(this.operation.book, binding.book)) {
+    if (this.operation?.projection.receipt.confirmation === 'unknown' &&
+      this.operation.projection.receipt.readback !== 'succeeded' && this.sameBook(this.operation.book, binding.book)) {
       this.publishWriteAdmission(binding);
       this.deliver(binding, (): void => binding.failed?.(new Error('书签操作结果未确认，请重新载入核对，不要重复操作')));
       this.settled(binding, false); return;
@@ -549,7 +540,6 @@ export class ReaderDirectoryHost {
         this.deliver(binding, (): void => binding.failed?.(error as Error));
       }
     } finally {
-      await this.refreshWriteAdmission(binding);
       this.settled(binding, evidence.confirmation() === 'confirmed' && evidence.confirmedCount === requestedCount);
       if (writeLock === this.writeLockGeneration) this.active = false;
       this.publishWriteAdmission(binding);
@@ -616,21 +606,18 @@ export class ReaderDirectoryHost {
     return binding.currentEntries().find(entry => entry.index === index && entry.navigable !== false && entry.title.trim().length > 0);
   }
 
-  private async readBookmarkAdmission(): Promise<ReadingOperationIntent | undefined> {
+  private async readBookmarkAdmission(binding: ReaderDirectoryBinding): Promise<ReadingOperationIntent | undefined> {
     const gateway = this.dependencies.gateway;
-    const hasAuthority = gateway.bookmarkAuthorityAvailable?.() === true;
-    const pending = await gateway.pendingBookmarkOperation();
+    const pending = await gateway.pendingBookmarkOperation(this.context(binding));
     this.recordPendingBookmark(pending);
-    this.pendingBookmarkIntent = hasAuthority && gateway.bookmarkAuthorityAvailable?.() === true ? pending !== undefined : undefined;
     return pending;
   }
 
   private async refreshWriteAdmission(binding: ReaderDirectoryBinding): Promise<void> {
     try {
-      await this.readBookmarkAdmission();
+      await this.readBookmarkAdmission(binding);
     }
     catch (error) {
-      this.pendingBookmarkIntent = undefined;
       this.pendingBookmarkBook = undefined;
       this.originalBookmarkIntent = undefined; this.originalBookmarkState = undefined;
       this.deliver(binding, (): void => binding.failed?.(error as Error));

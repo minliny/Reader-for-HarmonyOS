@@ -11,7 +11,7 @@ import { MangaImageTransferHost } from '../platform/reading-resources/MangaImage
 import { ReadingImageDiskCache, type ReadingImageCacheIdentity, type ReadingImageChapterIdentity,
   type MangaStorageChapter, type MangaStorageGrant } from '../platform/reading-resources/ReadingImageDiskCache';
 import type { SharedDownloadStorageGateway } from '../features/downloads/application/SharedDownloadStorageGateway';
-import type { MangaDisplaySessionScope } from '../common/reading/ReadingFlowTypes';
+import type { MangaDisplaySessionScope, ReadingImageClearScope } from '../common/reading/ReadingFlowTypes';
 import type { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { MangaDisplayLeaseCache } from './MangaDisplayLeaseCache';
 
@@ -91,11 +91,13 @@ export class ReaderRuntimeImageResources {
   private bindMangaStorage(): void {
     const selector = (chapter: MangaStorageChapter): JsonObject => ({ chapter: { sourceId: chapter.sourceId,
       bookId: chapter.bookId, chapterId: chapter.chapterId }, manifestVersion: chapter.contentVersion });
-    const projectGrant = (value: JsonObject): MangaStorageGrant => {
+    const projectChapter = (value: JsonObject): MangaStorageChapter => {
       const chapter = value['chapter'] as JsonObject;
       return { sourceId: chapter['sourceId'] as string, bookId: chapter['bookId'] as string,
-        chapterId: chapter['chapterId'] as string, contentVersion: value['manifestVersion'] as string, grantToken: value['token'] as string };
+        chapterId: chapter['chapterId'] as string, contentVersion: value['manifestVersion'] as string };
     };
+    const projectGrant = (value: JsonObject): MangaStorageGrant =>
+      ({ ...projectChapter(value), grantToken: value['token'] as string });
     this.storage.setMangaStorageAuthority({
       classify: async (chapter) => (await this.ports.request('manga.cache.classify', selector(chapter))).data['status'] as
         'cache' | 'download' | 'protected' | 'unknown' | 'missing',
@@ -109,11 +111,8 @@ export class ReaderRuntimeImageResources {
         if (reason === 'expiry' && expiry === undefined) throw new Error('MANGA_CACHE_EXPIRY_POLICY_REQUIRED');
         const data = (await this.ports.request('manga.cache.evict', { nowSeconds: expiry?.nowSeconds ?? Math.floor(Date.now() / 1000),
           ttlSeconds: reason === 'expiry' ? expiry!.ttlSeconds : 0 })).data;
-        return (data['candidates'] as JsonObject[]).map(value => {
-          const chapter = value['chapter'] as JsonObject;
-          return { sourceId: chapter['sourceId'] as string, bookId: chapter['bookId'] as string,
-            chapterId: chapter['chapterId'] as string, contentVersion: value['manifestVersion'] as string };
-        }).filter(chapter => scope === undefined || (chapter.sourceId === scope.sourceId && chapter.bookId === scope.bookId));
+        return (data['candidates'] as JsonObject[]).map(projectChapter)
+          .filter(chapter => scope === undefined || (chapter.sourceId === scope.sourceId && chapter.bookId === scope.bookId));
       },
       claim: async (chapter, expiry) => {
         const input = selector(chapter);
@@ -158,21 +157,16 @@ export class ReaderRuntimeImageResources {
     mangaDisplaySessionId?: number,
   ): Promise<ReadingBodyImagePayload> {
     this.assertReadingImageCurrent(isCurrent);
-    if (resourceRef === undefined && imageUrl.trim().toLowerCase().startsWith('data:image/')) {
+    const embedded = resourceRef === undefined && imageUrl.trim().toLowerCase().startsWith('data:image/');
+    const local = sourceId === 'local' && (imageUrl.startsWith('reader-local-epub://') || imageUrl.startsWith('reader-local-mobi://'));
+    if (embedded || local) {
       await this.ports.downloadStorage()?.waitForActiveMutation();
       this.assertReadingImageCurrent(isCurrent);
-      const embedded = await (this.probe.readingSamplingEnabled() ?
-        this.probe.observeReadingImageWork(sourceId, bookId, false, () => ReadingBodyImageHost.instance.loadDataUri(imageUrl, isCurrent)) :
-        ReadingBodyImageHost.instance.loadDataUri(imageUrl, isCurrent));
-      return this.admitReadingImage(embedded, isCurrent);
-    }
-    if (sourceId === 'local' && (imageUrl.startsWith('reader-local-epub://') || imageUrl.startsWith('reader-local-mobi://'))) {
-      await this.ports.downloadStorage()?.waitForActiveMutation();
-      this.assertReadingImageCurrent(isCurrent);
-      const localImage = await (this.probe.readingSamplingEnabled() ?
-        this.probe.observeReadingImageWork(sourceId, bookId, false, () => this.localEpubResourceHost.load(imageUrl, isCurrent)) :
-        this.localEpubResourceHost.load(imageUrl, isCurrent));
-      return this.admitReadingImage(localImage, isCurrent);
+      const load = (): Promise<ReadingBodyImagePayload> => embedded ?
+        ReadingBodyImageHost.instance.loadDataUri(imageUrl, isCurrent) : this.localEpubResourceHost.load(imageUrl, isCurrent);
+      const image = await (this.probe.readingSamplingEnabled() ?
+        this.probe.observeReadingImageWork(sourceId, bookId, false, load) : load());
+      return this.admitReadingImage(image, isCurrent);
     }
     const identity = this.readingImageCacheIdentity(
       sourceId,
@@ -211,18 +205,14 @@ export class ReaderRuntimeImageResources {
         isCurrent ?? ((): boolean => true));
       if (prepared !== undefined) return prepared;
     }
-    if (resourceRef !== undefined || mangaPosition !== undefined) {
-      if (this.probe.readingSamplingEnabled()) return this.runMangaImageWork(cacheCurrent,
-        (work: MangaImageWork): Promise<ReadingBodyImagePayload> => this.probe.observeReadingImageWork(sourceId, bookId, resourceRef !== undefined,
-          (): Promise<ReadingBodyImagePayload> => this.loadReadingImageOwned(identity, allowNetwork, cacheCurrent,
-            mangaPosition, expectedSourceVersion, mangaPreview, work, persistCurrent), (): Promise<void> | undefined => work.drain));
-      return this.runMangaImageWork(cacheCurrent, (work: MangaImageWork): Promise<ReadingBodyImagePayload> =>
-        this.loadReadingImageOwned(identity, allowNetwork, cacheCurrent, mangaPosition, expectedSourceVersion, mangaPreview, work, persistCurrent));
-    }
-    if (this.probe.readingSamplingEnabled()) return this.probe.observeReadingImageWork(sourceId, bookId, false,
-      (): Promise<ReadingBodyImagePayload> => this.loadReadingImageOwned(identity, allowNetwork, cacheCurrent,
-        mangaPosition, expectedSourceVersion, mangaPreview));
-    return this.loadReadingImageOwned(identity, allowNetwork, cacheCurrent, mangaPosition, expectedSourceVersion, mangaPreview);
+    const sampled = this.probe.readingSamplingEnabled();
+    const load = (work?: MangaImageWork): Promise<ReadingBodyImagePayload> => {
+      const render = (): Promise<ReadingBodyImagePayload> => this.loadReadingImageOwned(identity, allowNetwork, cacheCurrent,
+        mangaPosition, expectedSourceVersion, mangaPreview, work, persistCurrent);
+      return sampled ? this.probe.observeReadingImageWork(sourceId, bookId, resourceRef !== undefined, render,
+        work === undefined ? undefined : (): Promise<void> | undefined => work.drain) : render();
+    };
+    return resourceRef !== undefined || mangaPosition !== undefined ? this.runMangaImageWork(cacheCurrent, load) : load();
   }
 
   /** Called only after the manga lane is acquired, or by the unchanged novel path. */
@@ -343,16 +333,15 @@ export class ReaderRuntimeImageResources {
       }
       // Capture the cache generation before waiting: a queued request cannot
       // become current again after a book clear or owner teardown.
-      if (this.probe.readingSamplingEnabled()) return this.runMangaImageWork(cacheCurrent,
-        (): Promise<void> => this.probe.observeReadingImageWork(ownedIdentity.sourceId, ownedIdentity.bookId, true,
-          (): Promise<void> => this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetched)), priority);
-      return this.runMangaImageWork(cacheCurrent, (): Promise<void> =>
-        this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetched), priority);
+      const prefetch = (): Promise<void> =>
+        this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork, priority, preFetched);
+      const run = this.probe.readingSamplingEnabled() ? (): Promise<void> =>
+        this.probe.observeReadingImageWork(ownedIdentity.sourceId, ownedIdentity.bookId, true, prefetch) : prefetch;
+      return this.runMangaImageWork(cacheCurrent, run, priority);
     }
-    if (this.probe.readingSamplingEnabled()) return this.probe.observeReadingImageWork(
-      ownedIdentity.sourceId, ownedIdentity.bookId, false,
-      (): Promise<void> => this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork));
-    return this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork);
+    const prefetch = (): Promise<void> => this.prefetchReadingImageOwned(ownedIdentity, cacheCurrent, expectedSourceVersion, allowNetwork);
+    return this.probe.readingSamplingEnabled() ?
+      this.probe.observeReadingImageWork(ownedIdentity.sourceId, ownedIdentity.bookId, false, prefetch) : prefetch();
   }
 
   private async prefetchReadingImageOwned(identity: ReadingImageCacheIdentity, cacheCurrent: () => boolean,
@@ -558,10 +547,19 @@ export class ReaderRuntimeImageResources {
   }
 
   async clearOfflineBookImages(sourceId: string, bookId: string, manga: boolean = false): Promise<void> {
-    for (const [sessionId, session] of this.mangaDisplaySessions ?? []) {
+    this.releaseImageClearSessions(sourceId, bookId);
+    await this.storage.clearBook(sourceId, bookId, manga);
+  }
+
+  async clearCapturedFiles(scope: ReadingImageClearScope, files: string[], current: () => boolean): Promise<void> {
+    if (scope.chapterIndex === undefined && current()) this.releaseImageClearSessions(scope.sourceId, scope.bookId);
+    await this.storage.clearCapturedFiles(scope, files, current);
+  }
+
+  private releaseImageClearSessions(sourceId: string, bookId: string): void {
+    for (const [sessionId, session] of this.mangaDisplaySessions) {
       if (session.scope.sourceId === sourceId && session.scope.bookId === bookId) this.endMangaDisplaySession(sessionId);
     }
-    await this.storage.clearBook(sourceId, bookId, manga);
   }
 
   async listMangaDownloadChapters(sourceId: string, bookId: string, isCurrent?: () => boolean):

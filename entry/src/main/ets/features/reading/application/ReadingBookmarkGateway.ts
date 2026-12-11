@@ -10,13 +10,14 @@ import {
 import { readCacheBookStatus, type RemoteReadingIdentity } from '../../../common/reading/RemoteReadingContract';
 import { decodeRemotePositionScope, encodeRemotePositionScope, type RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
+import { requestReadingMutation } from './ReadingMutationReceipt';
 import type {
   BookmarkOperationIntentStore,
   ReadingOperationContext,
   ReadingOperationIntent,
   ReadingReconciliationResult,
   ReadingRecoveredOperation,
-} from './ReadingOperationIntents';
+} from './ReadingLegacyOperationDrain';
 import {
   assertNonBlankString,
   assertNonNegativeInteger,
@@ -32,17 +33,11 @@ export type BookmarkRequestGuard = () => boolean;
 /** Source-independent Core bookmark CRUD, projection, and durable operation authority. */
 export class ReadingBookmarkGateway {
   private readonly runtimeOwner: ReadingGatewayRuntime;
-  private bookmarkIntents?: BookmarkOperationIntentStore;
+  private readonly bookmarkIntents?: BookmarkOperationIntentStore;
 
   constructor(runtimeOwner: ReadingGatewayRuntime, bookmarkIntents?: BookmarkOperationIntentStore) {
     this.runtimeOwner = runtimeOwner;
     this.bookmarkIntents = bookmarkIntents;
-  }
-
-  /** Read-only entry construction may precede the presentation. The production
-   * mutation owner attaches its single finite authority before any writes. */
-  installBookmarkAuthority(intents: BookmarkOperationIntentStore): void {
-    this.bookmarkIntents ??= intents;
   }
 
   async listBookmarks(
@@ -251,6 +246,7 @@ export class ReadingBookmarkGateway {
       sourceId: identity.sourceId,
       bookId: identity.bookId,
       chapterIndex,
+      cacheOnly: true,
     }, this.requestOptions(isCurrent));
     if (isCurrent?.() === false) throw new Error('bookmark creation superseded');
     if (result.data['sourceId'] !== identity.sourceId || result.data['bookId'] !== identity.bookId ||
@@ -294,13 +290,14 @@ export class ReadingBookmarkGateway {
     }
     if (isCurrent?.() === false) throw new Error('bookmark creation superseded before dispatch');
     if (this.bookmarkIntents !== undefined) {
-      if (context === undefined) throw new Error('bookmark mutation requires exact entity context');
-      return this.bookmarkIntents.execute('bookmark.create', params, context,
-        (data): LocalReadingBookmark => this.decodeCreatedBookmark(data, input), evidence, isCurrent ?? ((): boolean => true));
+      const identity = input.positionScope;
+      return this.bookmarkIntents.execute('bookmark.create', params, context ?? {
+        sourceId: identity?.sourceId ?? 'bookmark', bookId: identity?.bookId ?? input.bookName,
+        title: input.bookName, author: input.bookAuthor, ownerAction: 'createPosition',
+      }, (data): LocalReadingBookmark => this.decodeCreatedBookmark(data, input), isCurrent ?? ((): boolean => true), evidence);
     }
-    evidence?.dispatched();
-    const result = await this.runtimeOwner.request('bookmark.create', params, {});
-    const saved = this.decodeCreatedBookmark(result.data, input);
+    const data = await requestReadingMutation(this.runtimeOwner, 'bookmark.create', params, isCurrent, evidence);
+    const saved = this.decodeCreatedBookmark(data, input);
     evidence?.confirmed();
     return saved;
   }
@@ -343,14 +340,12 @@ export class ReadingBookmarkGateway {
       throw new Error('time must be a safe integer');
     }
     if (isCurrent?.() === false) throw new Error('bookmark deletion superseded before dispatch');
-    if (this.bookmarkIntents !== undefined) {
-      if (context === undefined) throw new Error('bookmark deletion requires exact entity context');
+    if (this.bookmarkIntents !== undefined && context !== undefined) {
       return this.bookmarkIntents.execute('bookmark.delete', { time }, context,
-        (data): boolean => this.decodeDeletedBookmark(data, time), evidence, isCurrent ?? ((): boolean => true));
+        (data): boolean => this.decodeDeletedBookmark(data, time), isCurrent ?? ((): boolean => true), evidence);
     }
-    evidence?.dispatched();
-    const result = await this.runtimeOwner.request('bookmark.delete', { time }, {});
-    const deleted = this.decodeDeletedBookmark(result.data, time);
+    const data = await requestReadingMutation(this.runtimeOwner, 'bookmark.delete', { time }, isCurrent, evidence);
+    const deleted = this.decodeDeletedBookmark(data, time);
     evidence?.confirmed();
     return deleted;
   }
@@ -363,12 +358,14 @@ export class ReadingBookmarkGateway {
     return deleted;
   }
 
+  retireLiveBookmarkOperations(): void { this.bookmarkIntents?.retireLive(); }
+
   bookmarkAuthorityAvailable(): boolean {
     return this.bookmarkIntents !== undefined;
   }
 
-  async pendingBookmarkOperation(): Promise<ReadingOperationIntent | undefined> {
-    return this.bookmarkIntents?.pending();
+  async pendingBookmarkOperation(context?: ReadingOperationContext): Promise<ReadingOperationIntent | undefined> {
+    return this.bookmarkIntents?.pending(context);
   }
 
   async reconcileBookmarkOperation(

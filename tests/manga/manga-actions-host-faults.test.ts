@@ -71,7 +71,6 @@ test('cold manga switch recovery preserves an original without an exact Core rec
   const reopened = new MangaSwitchOperations(runtime);
   const target = original.params.firstImage.chapter;
   assert.deepEqual(await reopened.inspectMangaRecovery(), [{ operationId: original.operationId, fact: 'unsupported' }]);
-  await assert.rejects(reopened.assertAvailable({ sourceId, bookId }, target), /仍需核对/);
   await assert.rejects(reopened.reconcile({ from: { sourceId, bookId }, target }), /缺少 Core 回执标识/);
   assert.deepEqual(await reopened.retryMangaRecovery(original.operationId), { operationId: original.operationId, fact: 'unsupported' });
 });
@@ -104,6 +103,8 @@ test('H14: MangaSourceSwitchGateway.prepare renews empty resources once on cache
       if (method === 'reading.progress.get') {
         return { data: { token: { epoch: 1, revision: 0 }, location: null } } as never;
       }
+      if (method === 'cache.book.status') return { data: { sourceId: 'target-src', bookId: 'target-book',
+        chapters: [{ chapterIndex: 0, title: 'Chapter 1', url: 'ch-0' }] } } as never;
       if (method === 'manga.chapter.get') {
         policies.push(String(params.policy));
         const renewed = params.policy === 'refresh';

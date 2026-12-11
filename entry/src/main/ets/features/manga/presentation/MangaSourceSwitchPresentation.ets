@@ -110,14 +110,6 @@ export class MangaSourceSwitchPresentation {
     let assertQualified: () => void = (): void => {};
     try {
       if (candidate.category !== 'comic') throw new Error('漫画只能切换至漫画书源');
-      if (opening.inBookshelf) {
-        try { await host.assertMangaSwitchAvailable(original, { sourceId: candidate.sourceId, bookId: candidate.bookUrl }); }
-        catch (error) {
-          if (current()) this.presentMangaSourceSwitchCommitRecovery(original, candidate, host, false, error);
-          return;
-        }
-        if (!current()) return;
-      }
       const sourceGateway = host.mangaPreparationGateway();
       // Qualification belongs to this click, including cold Core-only proof.
       // Keep the same resolved query after retiring the discovery overlay.
@@ -415,9 +407,11 @@ export class MangaSourceSwitchPresentation {
       this.offerConfirmedMangaReadback(target, host, current);
       return;
     }
+    const retryReceipt = error instanceof MangaSwitchRecoveryError ? error.reconcile : undefined;
     const reconcile = (): void => {
       if (!current()) return;
-      void host.reconcileMangaSwitch(original, target).then((saved: boolean): void => {
+      const receipt = retryReceipt !== undefined ? retryReceipt() : host.reconcileMangaSwitch(original, target);
+      void receipt.then((saved: boolean): void => {
         if (!current()) return;
         this.ports.refreshShelf();
         this.ports.savedRecovery(saved ? '漫画换源已确认，请从书架重新打开。' :

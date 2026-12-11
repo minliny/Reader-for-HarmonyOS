@@ -112,7 +112,7 @@ function startHarmonyRecovery(filesDir: string, owner: Pick<Runtime, 'getUIAbili
   return { gateway: new SyncGateway(owner as never, store), viewModeStore };
 }
 
-test('WebDAV cross-version flow: New initiates A -> Old settles A & changes settings -> Old queues B -> New recovers B without reviving A', async (t) => {
+test('WebDAV writes two fields and recovers a legacy Preferences anchor without reviving older settings', async (t) => {
   resetStrictHarmonyPreferences();
   const { filesDir, openCore: open } = await createCoreRestoreFixture(t);
   const { cli } = await open();
@@ -123,7 +123,8 @@ test('WebDAV cross-version flow: New initiates A -> Old settles A & changes sett
 
   const anchorA = await createInterruptedRestore(cli, 'old-restore-a');
   await credStore.saveRestoreJournal(anchorA);
-  assert.equal(prefData(filesDir).get('webdavRestoreJournal'), JSON.stringify(anchorA));
+  assert.deepEqual(JSON.parse(String(prefData(filesDir).get('webdavRestoreJournal'))),
+    { operationId: anchorA.operationId, checksum: anchorA.checksum });
   assert.equal(existsSync(anchorFile(filesDir)), false);
 
   const settledA = await cli.request('sync.webdav.transaction.commit', {
@@ -149,6 +150,44 @@ test('WebDAV cross-version flow: New initiates A -> Old settles A & changes sett
   assert.equal(await viewModeStore.load(), 'list');
   await viewModeStore.save('cover');
   assert.equal(await viewModeStore.load(), 'cover');
+});
+
+test('a two-field restore survives a lost completion acknowledgement and repeats guarded Host delivery', async (t) => {
+  resetStrictHarmonyPreferences();
+  const { filesDir, openCore: open } = await createCoreRestoreFixture(t);
+  const { cli } = await open();
+  const anchor = await createInterruptedRestore(cli, 'two-field-replay', hostSelection);
+  const themes: string[] = [];
+  globals['__wvThemes'] = themes;
+  globals['AppStorage'] = { setOrCreate() {} };
+  prefData(filesDir).set('bookshelfConfigVersion', 1);
+  prefData(filesDir).set('bookshelfViewMode', 'list');
+  const owner = {
+    getUIAbilityContext: cli.getUIAbilityContext,
+    async request(method: string, params: JsonObject = {}) {
+      const result = await cli.request(method, params);
+      if (method === 'sync.webdav.transaction.commit' && params['queryOnly'] !== true) {
+        throw new Error('completion acknowledgement lost');
+      }
+      return result;
+    },
+  };
+  const { gateway, viewModeStore } = startHarmonyRecovery(filesDir, owner);
+  await WebDavConfiguration.instance.saveRestoreJournal(anchor);
+  const persisted = { operationId: anchor.operationId, checksum: anchor.checksum };
+  await assert.rejects(() => gateway.recoverInterruptedRestore(), /completion acknowledgement lost/);
+  assert.deepEqual(JSON.parse(String(prefData(filesDir).get('webdavRestoreJournal'))), persisted);
+  await assert.rejects(() => viewModeStore.save('list'), /BOOKSHELF_RESTORE_PENDING/);
+
+  const restarted = await open();
+  simulatePreferencesProcessRestart();
+  const recovered = startHarmonyRecovery(filesDir, restarted.cli);
+  assert.equal(await recovered.gateway.recoverInterruptedRestore(), true);
+  assert.deepEqual(restarted.committed, [anchor.operationId]);
+  assert.deepEqual(themes, ['night', 'night']);
+  assert.equal(await recovered.viewModeStore.load(), 'cover');
+  assert.equal(prefData(filesDir).has('webdavRestoreJournal'), false);
+  await recovered.viewModeStore.save('list');
 });
 
 test('WebDAV residual file anchor A is retired via Core receipt without reviving A or dropping Preferences B', async (t) => {

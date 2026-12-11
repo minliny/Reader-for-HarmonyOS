@@ -11,7 +11,7 @@ import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitConfirmationKind, type OperationFacts } from '../../../app/ReaderOperationFacts';
 import type { PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
 import { formatDownloadStorageBytes } from '../../downloads/application/DownloadCore';
-import { CacheClearOperationIntentStore } from '../../reading/application/ReadingOperationIntents';
+import { CacheClearOperationIntentStore, ReadingOperationPendingError } from '../../reading/application/ReadingLegacyOperationDrain';
 import { BookCoverFailureCache } from '../../../app/library/BookCoverFailureCache';
 
 export interface SettingsSnapshot {
@@ -378,7 +378,7 @@ export class SettingsCacheCleanup {
   run(clear: boolean, current: () => boolean, changed: (snapshot: SettingsCacheCleanupSnapshot) => void,
     continuing: boolean = false): Promise<SettingsCacheCleanupSnapshot> {
     if (this.active !== undefined) return this.active;
-    if (!current() || (clear && this.snapshot.confirmation === 'unknown')) return Promise.resolve(this.snapshot);
+    if (!current()) return Promise.resolve(this.snapshot);
     if (continuing && !this.snapshot.canContinueOriginal) return Promise.resolve(this.snapshot);
     const previous = this.snapshot;
     const generation = previous.operation.generation + 1;
@@ -431,7 +431,6 @@ export class SettingsCacheCleanup {
     return this.snapshot;
   }
   private async clear(current: () => boolean, evidence: ReaderWriteEvidence): Promise<SettingsCacheClearReport> {
-    if (await this.legacy.pending() !== undefined) throw new CleanupOutcome('历史清理结果尚待核对', 'unknown', false);
     const previous = await this.owner.downloads.readSettingsTextCleanup();
     if (previous?.phase === 'pending') throw new CleanupOutcome('原清理结果尚待核对', 'unknown', true);
     if (previous !== undefined && previous.phase !== 'confirmed') {
@@ -461,12 +460,11 @@ export class SettingsCacheCleanup {
   }
   private async check(current: () => boolean, continuing: boolean, evidence: ReaderWriteEvidence,
     previous: SettingsCacheCleanupSnapshot): Promise<SettingsCacheClearReport | 'idle' | undefined> {
-    if (await this.legacy.pending() !== undefined) {
-      const receipt = await this.legacy.reconcile({ sourceId: 'cache', bookId: 'global-text' },
-        (data: JsonObject): SettingsCacheClearReport => this.legacyReport(data), current);
-      return receipt === undefined ? undefined : this.legacyReport(receipt.data);
-    }
     const entry = await this.owner.downloads.readSettingsTextCleanup();
+    if (entry === undefined || entry.phase === 'confirmed') {
+      const legacy = await this.drainLegacyTextCleanup(current, continuing, evidence);
+      if (legacy !== undefined) return legacy;
+    }
     if (continuing) {
       if (entry !== undefined && (entry.phase === 'pending' || entry.hasMore === true)) {
         return await this.reconcileAndProjectTextCleanup(current, true);
@@ -499,6 +497,23 @@ export class SettingsCacheCleanup {
       };
     }
     return await this.reconcileAndProjectTextCleanup(current, continuing);
+  }
+  private async drainLegacyTextCleanup(current: () => boolean, continuing: boolean,
+    evidence: ReaderWriteEvidence): Promise<SettingsCacheClearReport | undefined> {
+    try {
+      const pending = await this.legacy.pending();
+      if (pending?.params['scope'] !== 'cache' || pending.context.sourceId !== 'cache' ||
+        pending.context.bookId !== 'global-text') return undefined;
+      const qualify = (data: JsonObject): SettingsCacheClearReport => this.legacyReport(data);
+      const receipt = continuing ? await this.legacy.continueOriginal(pending.context, qualify, evidence, current) :
+        await this.legacy.reconcile(pending.context, qualify, current);
+      return receipt === undefined ? undefined : this.legacyReport(receipt.data);
+    } catch (error) {
+      if (!(error instanceof ReadingOperationPendingError)) throw error as Error;
+      if (error.intent !== undefined && !error.blocked && !error.confirmed)
+        throw new CleanupOutcome(error.message, 'unknown', true);
+      throw new CleanupOutcome(error.message, 'undispatched');
+    }
   }
   private legacyReport(data: JsonObject): SettingsCacheClearReport {
     const bytes = data['removedContentBytes'];

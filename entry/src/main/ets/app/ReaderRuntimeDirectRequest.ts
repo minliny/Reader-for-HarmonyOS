@@ -30,8 +30,8 @@ export interface ReaderDirectRequestPorts {
 }
 
 /**
- * Executes direct Core RPC calls with preparation invalidation, download-storage
- * mutation fencing, source-check/manga-probe routing, and cache cleanup receipts.
+ * Executes direct Core RPC calls with source-check and manga-probe routing,
+ * library replacement, and cache cleanup receipts.
  */
 export class ReaderRuntimeDirectExecutor {
   private readonly ports: ReaderDirectRequestPorts;
@@ -50,7 +50,6 @@ export class ReaderRuntimeDirectExecutor {
     const preparationEffect = effect.method;
     const replacesLibrary = preparationEffect === 'runtime.storage.apply' || preparationEffect === 'runtime.storage.restore';
     const preparations = this.ports.readingEntryPreparations();
-    let invalidatesPreparation = false;
     let dispatched = false;
     try {
       await this.ports.start();
@@ -71,10 +70,12 @@ export class ReaderRuntimeDirectExecutor {
         preparationEffect === 'source.switch.commit' || preparationEffect === 'source.switch.abort' || replacesLibrary) {
         this.ports.advancePreparationIntentEpoch();
       }
-      invalidatesPreparation = preparations.beginRequest(method, params);
-      this.ports.images.retireInvalidDisplaySessions();
       if (replacesLibrary) {
         let rejectedBeforeExecution = false;
+        const observeReplacement = (): void => {
+          preparations.observeCoreChange(preparationEffect, effect.params, {});
+          this.ports.images.retireInvalidDisplaySessions();
+        };
         return await this.ports.withLibraryReplacement(async (confirm: () => Promise<void>, current: () => boolean): Promise<ReaderCoreResultEvent> => {
           let reconciliationFailure: Error | undefined;
           await this.ports.closeMangaPreparation();
@@ -89,6 +90,7 @@ export class ReaderRuntimeDirectExecutor {
               result = await runtime.request(method, params, options);
             } catch (error) {
               if (error instanceof ReaderCoreRequestError && error.event.error.details?.['committed'] === true) {
+                observeReplacement();
                 try { await confirm(); }
                 catch (reconciliationError) { this.logRequestFailure(reconciliationError, method); }
               } else {
@@ -105,6 +107,7 @@ export class ReaderRuntimeDirectExecutor {
               }
               throw error as Error;
             }
+            observeReplacement();
             try { await confirm(); }
             catch (error) { reconciliationFailure = error as Error; throw reconciliationFailure; }
             return result;
@@ -114,7 +117,14 @@ export class ReaderRuntimeDirectExecutor {
       dispatched = true;
       options.onDispatch?.();
       const result = await this.dispatchToCore(runtime, method, params, options);
-      if (method === 'cache.clear') {
+      const mutationRejected = (method === 'rules.mutation.apply' || method === 'bookshelf.management.mutation.apply') &&
+        result.data['outcome'] === 'rejected';
+      if (!mutationRejected && preparations.observeCoreChange(preparationEffect, effect.params, result.data)) {
+        this.ports.images.retireInvalidDisplaySessions();
+      }
+      const imageOwnerHasReceipt = (params['scope'] === 'book' || params['scope'] === 'chapter') &&
+        typeof params['operationId'] === 'string' && typeof params['sequence'] === 'number';
+      if (method === 'cache.clear' && !imageOwnerHasReceipt) {
         await this.applyCacheClearCleanup(params, result);
       }
       if (method === 'cache.storage.cleanup') {
@@ -128,7 +138,6 @@ export class ReaderRuntimeDirectExecutor {
       }
       throw error;
     } finally {
-      if (invalidatesPreparation) preparations.finishRequest(method, params);
       if (dispatched && (preparationEffect === 'reading.progress.update' || preparationEffect === 'bookshelf.add' ||
         preparationEffect === 'source.update' || preparationEffect === 'source.supply' || preparationEffect === 'replace.persist' ||
         preparationEffect === 'replace.undo' || preparationEffect === 'reader.chinese-conversion.put')) {

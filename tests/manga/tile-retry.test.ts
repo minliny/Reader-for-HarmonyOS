@@ -160,6 +160,8 @@ test('refreshChapter clears/avoids stale pendingReplacement when replace() fails
   const controller = new MangaSessionController({
     supportsCoreCapability: () => true,
     request: async (method) => {
+      if (method === 'cache.book.status') return { data: { sourceId: 'source', bookId: 'book',
+        chapters: [{ chapterIndex: 0, title: 'Chapter 1', url: 'chapter' }] } } as never;
       if (method === 'manga.chapter.get') return { data: entry.chapter } as never;
       if (method === 'reading.progress.get') return { data: entry.progress } as never;
       throw new Error(`unexpected method ${method}`);
@@ -196,6 +198,8 @@ test('H15: MangaSessionController renews empty resources once on cache miss with
   const controller = new MangaSessionController({
     supportsCoreCapability: () => true,
     request: async (method, params: Record<string, unknown>) => {
+      if (method === 'cache.book.status') return { data: { sourceId: 'source', bookId: 'book',
+        chapters: [{ chapterIndex: 0, title: 'Chapter 1', url: 'chapter' }] } } as never;
       if (method === 'manga.chapter.get' && params.policy === 'refresh') {
         refreshCount += 1;
         return {
@@ -243,6 +247,8 @@ test('H15: retryTile succeeds after an initial refresh failure recovers instead 
   const controller = new MangaSessionController({
     supportsCoreCapability: () => true,
     request: async (method, params: Record<string, unknown>) => {
+      if (method === 'cache.book.status') return { data: { sourceId: 'source', bookId: 'book',
+        chapters: [{ chapterIndex: 0, title: 'Chapter 1', url: 'chapter' }] } } as never;
       if (method === 'manga.chapter.get' && params.policy === 'refresh') {
         refreshAttempt += 1;
         if (refreshAttempt === 1) throw new Error('TEMPORARY_OFFLINE');
@@ -303,6 +309,8 @@ test('M22 & M23: MangaSessionController unregisters reset callback only in close
   const controller = new MangaSessionController({
     supportsCoreCapability: () => true,
     request: async (method) => {
+      if (method === 'cache.book.status') return { data: { sourceId: 'source', bookId: 'book',
+        chapters: [{ chapterIndex: 0, title: 'Chapter 1', url: 'chapter' }] } } as never;
       if (method === 'manga.chapter.get') {
         refreshCalls += 1;
         return await new Promise((resolve) => {

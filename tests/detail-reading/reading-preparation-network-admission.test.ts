@@ -96,6 +96,8 @@ test('only progress drain keeps content validity after retirement until close or
     retired: () => retired,
   });
   const removedBook = { sourceId: 'source', bookId: 'removed' };
+  const unaffected = preparations.readingProjectionRevision('source', 'retained');
+  const affected = preparations.readingProjectionRevision(removedBook.sourceId, removedBook.bookId);
   const ordinary = preparations.captureContentValidity('source', 'retained');
   const removed = preparations.captureContentValidity(removedBook.sourceId, removedBook.bookId, true);
   const retained = preparations.captureContentValidity('source', 'retained', true);
@@ -111,9 +113,9 @@ test('only progress drain keeps content validity after retirement until close or
   assert.equal(retained(), true);
   assert.equal(mangaImages(), false);
 
-  assert.equal(preparations.beginRequest('bookshelf.remove', removedBook), true);
-  assert.equal(removed(), false);
-  preparations.finishRequest('bookshelf.remove', removedBook);
+  assert.equal(preparations.observeCoreChange('bookshelf.remove', removedBook, { removed: true }), true);
+  assert.ok(preparations.readingProjectionRevision(removedBook.sourceId, removedBook.bookId) > affected);
+  assert.equal(preparations.readingProjectionRevision('source', 'retained'), unaffected);
   assert.equal(removed(), false);
   assert.equal(retained(), true);
 

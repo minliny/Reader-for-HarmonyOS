@@ -58,6 +58,7 @@ import type { ReaderLibraryAcquisitionBinding } from './composition/ReaderLibrar
 import { startReaderCoreRuntime, type ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
 import { ReaderBackgroundTaskCoordinator } from './ReaderBackgroundTaskCoordinator';
 import { ReaderBackgroundTasks } from './ReaderBackgroundTasks';
+import { ReadingRecordSuccessorHandoff } from '../features/reading/application/ReadingRecordGateway';
 
 export type { ReaderLiveDatabaseProof } from '@reader/core-harmony';
 export type { ReaderLegacySnapshotRecovery } from './ReaderRuntimeStartup';
@@ -90,6 +91,7 @@ const READER_HOST_CAPABILITIES: string[] = [
  */
 export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRuntimeOwnerPort {
   private static instance: ReaderRuntimeOwner | undefined = undefined;
+  private static readonly readingRecordHandoff: ReadingRecordSuccessorHandoff = new ReadingRecordSuccessorHandoff();
 
   private readonly hostRegistry: ReaderHostRegistry;
   readonly jsonDocuments: ReaderJsonDocumentHost;
@@ -143,7 +145,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     if (this.drainingShelfRemoval) return method === 'bookshelf.management.mutation.query';
     return this.drainingReadingProgress && params['kind'] !== 'manga' &&
       (method === 'reading.progress.get' || method === 'reading.progress.update' ||
-        method === 'reading.progress.operation.query');
+        method === 'reading.progress.operation.query' || method === 'read-record.accumulate' ||
+        method === 'read-record.accumulate-receipt');
   }
 
   sourceManagementCatalogRevision(): number {
@@ -227,11 +230,18 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     }, this.mangaProbes);
     this.downloads.getDownloadStorageGateway();
     this.backgroundScheduler = new ReaderBackgroundTaskCoordinator();
+    const readingRecordCurrent = (): boolean => this.activationScope.isCurrent() &&
+      (this.drainingReadingProgress || ReaderRuntimeOwner.isCurrent(this) && this.acceptsReadyWork());
     this.background = new ReaderBackgroundTasks({
       scheduler: this.backgroundScheduler, runtime: this, host: this.hostRegistry,
       fixtures: this.fixtures, downloads: this.downloads, activation: this.activationScope,
       ready: (): boolean => this.acceptsReadyWork(),
       current: (): boolean => ReaderRuntimeOwner.isCurrent(this),
+      readingRecordCurrent,
+      readingRecordSuccessor: {
+        handoff: ReaderRuntimeOwner.readingRecordHandoff,
+        readIdentity: () => this.readLibraryBackupIdentityWhile(readingRecordCurrent),
+      },
       requestBundledSource: (params, options) => this.requestBook('source.supply', params, options, 'background'),
       onBundledSourcesChanged: (sourceIds: string[]): void => {
         this.bookAcquisitions().bundledSourcesChanged(sourceIds);
@@ -490,7 +500,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
         const runtime = this.runtime;
         if (runtime !== undefined && this.acceptsReadyWork()) {
           try {
-            await flushReadingSessionProgress(this);
+            await Promise.all([flushReadingSessionProgress(this), this.background.flushReadingRecord()]);
           } finally {
             await runtime.request('runtime.storage.flush', {}, { timeoutMs: readerCoreRequestTimeoutMs('runtime.storage.flush') });
           }
@@ -524,11 +534,15 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     return this.ttsRouter;
   }
 
-  async readLibraryBackupIdentity(): Promise<{ libraryId: string; writerInstanceId: string } | undefined> {
+  readLibraryBackupIdentity(): Promise<{ libraryId: string; writerInstanceId: string } | undefined> {
+    return this.readLibraryBackupIdentityWhile((): boolean => ReaderRuntimeOwner.isCurrent(this) && this.acceptsReadyWork());
+  }
+
+  private async readLibraryBackupIdentityWhile(current: () => boolean): Promise<{ libraryId: string; writerInstanceId: string } | undefined> {
     const filesDir = this.hostRegistry.getContext().filesDir;
     const directory = this.fixtures.dataDirectory(filesDir);
     if (directory === undefined) throw new Error('Reader library identity directory unavailable');
-    return readLibraryBackupIdentityAsync(directory, (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.acceptsReadyWork());
+    return readLibraryBackupIdentityAsync(directory, current);
   }
 
   currentLibraryActivationChecker(): () => boolean {
@@ -544,7 +558,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private async withLibraryReplacement(work: (confirm: () => Promise<void>, current: () => boolean) => Promise<ReaderCoreResultEvent>,
     originalLibraryIsSafe: () => boolean): Promise<ReaderCoreResultEvent> {
     const current = (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.closeTask === undefined;
-    if (current() && !this.isLibraryReplacementInProgress()) await this.finishShelfRemovalBeforeRetirement();
+    if (current() && !this.isLibraryReplacementInProgress()) {
+      await this.finishShelfRemovalBeforeRetirement();
+      await this.background.flushReadingRecord();
+    }
     while (this.libraryOperations !== undefined && !this.isLibraryReplacementInProgress()) await this.libraryOperations;
     if (!current()) throw new BookRequestNotDispatchedError('Reader library replacement was retired');
     const release = this.activationScope.holdForRestore();
@@ -657,9 +674,12 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   private async closeAfterReadingProgress(): Promise<void> {
     try {
-      if (this.state === 'ready') await flushReadingSessionProgress(this, true);
-    } catch (error) {
-      hilog.warn(LOG_DOMAIN, 'Reader', 'Reading progress teardown flush failed: %{private}s', errorMessageOf(error));
+      const settled = await Promise.allSettled([
+        this.state === 'ready' ? flushReadingSessionProgress(this, true) : Promise.resolve(),
+        this.background.stop(),
+      ]);
+      for (const result of settled) if (result.status === 'rejected')
+        hilog.warn(LOG_DOMAIN, 'Reader', 'Reading teardown flush failed: %{private}s', errorMessageOf(result.reason));
     } finally {
       this.drainingReadingProgress = false;
     }
@@ -670,7 +690,6 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       this.drainingShelfRemoval = false;
     }
     while (this.libraryOperations !== undefined) await this.libraryOperations;
-    this.background.stop();
     this.mangaProbes.network?.release('runtime-close');
     this.entryPreparations?.close();
     this.bookCoordinator?.close();

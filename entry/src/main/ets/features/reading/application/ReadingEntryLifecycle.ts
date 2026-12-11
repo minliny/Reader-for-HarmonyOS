@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import hilog from '@ohos.hilog';
 import type { JsonObject } from '@reader/core-harmony';
 import { bookCoverDisplayUrl } from '../../../app/library/BookCoverDisplay';
@@ -23,7 +24,7 @@ import type {
   RemoteReadingEntryInput,
   RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
-import { RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
+import { ChapterPayDeclinedError, RemoteChapterCacheRefreshError } from '../../../common/reading/RemoteReadingErrors';
 import {
   captureRemotePositionContext,
   type RemoteReadingPositionContext,
@@ -32,7 +33,7 @@ import { registerReaderSourceActionHandler } from '../../../ui/feedback/ReaderTr
 import { ReaderDirectoryHost, type ReaderDirectoryOperation } from './ReaderDirectoryHost';
 import type { ReadingEntrySeed } from './ReadingEntryPreparation';
 import { ReadingOfflineGateway } from './ReadingOfflineGateway';
-import { BookmarkOperationIntentStore } from './ReadingOperationIntents';
+import { BookmarkOperationIntentStore } from './ReadingLegacyOperationDrain';
 import { ReadingPositionGateway } from './ReadingPositionGateway';
 import { ReadingPrefetchHost } from './ReadingPrefetchHost';
 import { requireObject, optionalString } from './ReadingRpcCodec';
@@ -126,6 +127,7 @@ export interface ReadingEntryLease {
   changed: (snapshot: ReadingEntryLifecycleSnapshot) => void;
   bookmarkAdmission?: (enabled: boolean) => void;
   bookmarkOperation?: (operation: ReaderDirectoryOperation) => void;
+  confirmChapterPay?: ChapterPayDecision;
   cacheDecision: (error: RemoteChapterCacheRefreshError, current: () => boolean) => Promise<boolean>;
   notice: (title: string, message: string) => void;
   refreshShelf: () => void;
@@ -335,11 +337,11 @@ export class ReadingEntryHost {
       input.shelfSnapshot === undefined ? '正在获取在线目录…' : '正在读取本地目录…', seed, retained, [], input.displayCoverUrl);
     const current = (): boolean => this.isCurrent(scope, lease);
     const coordinator = this.runtime.bookAcquisitions();
-    const suppliedSession = (): RemoteReadingSession | undefined => {
+    const suppliedSession = async (): Promise<RemoteReadingSession | undefined> => {
       const session = input.validatedSession;
       return session !== undefined && this.sameBook(session, seed) &&
         (session.contentKind ?? 'text') === (seed.contentKind ?? 'text') &&
-        coordinator.hasCurrentCatalogProjection(session) ? session : undefined;
+        await coordinator.hasCurrentCatalogProjection(session, current) ? session : undefined;
     };
     if (input.resumeImmediately && !untypedShelf) {
       if (input.shelfSnapshot !== undefined && this.runtime.mangaProbes?.network?.matches(seed.sourceId, seed.bookId) !== true) {
@@ -349,7 +351,7 @@ export class ReadingEntryHost {
           }
         }, 0);
       }
-      const session = suppliedSession();
+      const session = await suppliedSession();
       if (session !== undefined) {
         this.install(session);
         this.state = { ...this.state, toc: this.catalog(session), catalogLoading: false };
@@ -393,9 +395,9 @@ export class ReadingEntryHost {
       this.publish(scope, lease);
       const choiceGeneration = lease.membership().generation;
       const admissionCurrent = (): boolean => current() && (!group || choiceGeneration === lease.membership().generation);
-      const supplied = input.validatedSession?.contentKind === 'manga' ? undefined : suppliedSession();
+      const supplied = input.validatedSession?.contentKind === 'manga' ? undefined : await suppliedSession();
       const admission = supplied !== undefined && preparedRemoteChapterMatches(
-        supplied.preparedChapter, supplied, undefined, coordinator.readingProjectionRevision()) ?
+        supplied.preparedChapter, supplied, undefined, coordinator.readingProjectionRevision(supplied.identity.sourceId, supplied.identity.bookId)) ?
         { session: supplied, backgroundRefresh: undefined } : group ?
         await coordinator.acquireCandidateGroup(candidates, {
           isCurrent: admissionCurrent,
@@ -583,11 +585,11 @@ export class ReadingEntryHost {
     positionContext = captureRemotePositionContext(positionContext);
     const generation = ++this.probeGeneration;
     const coordinator = this.runtime.bookAcquisitions();
-    const revision = coordinator.readingProjectionRevision();
+    const revision = coordinator.readingProjectionRevision(session.identity.sourceId, session.identity.bookId);
     const ownerCurrent = (): boolean => current() && generation === this.probeGeneration &&
       (this.state.session?.contentKind ?? 'text') === (session.contentKind ?? 'text') &&
       sameRemoteSessionEvidence(this.state.session, session);
-    const probeCurrent = (): boolean => ownerCurrent() && revision === coordinator.readingProjectionRevision();
+    const probeCurrent = (): boolean => ownerCurrent() && revision === coordinator.readingProjectionRevision(session.identity.sourceId, session.identity.bookId);
     if (session.contentKind === 'manga') {
       this.setVerdict('verifying', scope, lease);
       const entry = session.entries.find(row => row.navigable !== false && row.url.trim().length > 0);
@@ -759,10 +761,10 @@ export class ReadingEntryHost {
     const current = (): boolean => this.projectionCurrent(intent);
     const book = this.state.book!;
     try {
-      const revision = this.runtime.bookAcquisitions().readingProjectionRevision();
+      const revision = this.runtime.bookAcquisitions().readingProjectionRevision(book.sourceId, book.bookId);
       const row = await this.readAcquisitionProjection(book.sourceId, book.bookId, current);
       if (!current() || row?.acquisition === undefined) return;
-      if (revision !== this.runtime.bookAcquisitions().readingProjectionRevision()) { this.projectionPending ??= intent; return; }
+      if (revision !== this.runtime.bookAcquisitions().readingProjectionRevision(book.sourceId, book.bookId)) { this.projectionPending ??= intent; return; }
       const facts = row.acquisition;
       const previous = this.state.session;
       if (facts.stale === true) {
@@ -826,7 +828,7 @@ export class ReadingEntryHost {
         contentKind: detail.contentKind,
       }, current, true);
       if (!current()) return;
-      if (revision !== this.runtime.bookAcquisitions().readingProjectionRevision()) { this.projectionPending ??= intent; return; }
+      if (revision !== this.runtime.bookAcquisitions().readingProjectionRevision(book.sourceId, book.bookId)) { this.projectionPending ??= intent; return; }
       const merged: RemoteReadingSession = { ...session, book: this.bookMetadata(detail) };
       this.install(merged, wasReadable ? revision : undefined, row);
       this.state = { ...this.state, toc: this.catalog(merged), loadingMessage: '', catalogLoading: false };
@@ -959,7 +961,7 @@ export class ReadingEntryHost {
       this.readableRevision = -1;
       return;
     }
-    const revision = this.runtime.bookAcquisitions().readingProjectionRevision();
+    const revision = this.runtime.bookAcquisitions().readingProjectionRevision(session.identity.sourceId, session.identity.bookId);
     const prepared = session.contentKind === 'manga' ? undefined : session.preparedChapter ?? (same ? previous?.preparedChapter : undefined);
     const valid = preparedRemoteChapterMatches(prepared, session, undefined, revision);
     const installed = prepared === session.preparedChapter && (valid || session.preparedChapter === undefined) ? session :
@@ -992,19 +994,20 @@ export class ReadingEntryHost {
     if (!accepted || !current()) return undefined;
     this.setVerdict('verifying', scope, lease);
     try {
-      const coordinator = this.runtime.bookAcquisitions();
-      const revision = coordinator.readingProjectionRevision();
-      const chapter = await ReadingSessionGateway.loadRemoteChapter(this.runtime, error.session, error.chapterIndex,
-        (): boolean => current() && coordinator.readingProjectionRevision() <= revision + 2, true, error.positionContext);
+      let session = error.session;
+      const chapter = await ReadingSessionGateway.loadRemoteChapter(this.runtime, session, error.chapterIndex,
+        current, true, error.positionContext,
+        (fresh: RemoteReadingSession): void => { session = fresh; }, lease.confirmChapterPay);
       if (!current()) return undefined;
-      const completed = coordinator.readingProjectionRevision();
-      if (completed !== revision + 2) throw new Error('正文配置已变化，请重新读取本章');
-      this.install(withPreparedRemoteChapter(error.session, chapter, completed));
+      const revision = this.runtime.bookAcquisitions().readingProjectionRevision(session.identity.sourceId, session.identity.bookId);
+      this.install(withPreparedRemoteChapter(session, chapter, revision, error.positionContext));
       this.state = { ...this.state, verdict: 'readable', loadingMessage: '', catalogLoading: false };
       this.publish(scope, lease);
       return chapter.chapterIndex;
     } catch (failure) {
-      if (current()) {
+      if (current() && failure instanceof ChapterPayDeclinedError) {
+        this.setVerdict('contentUnavailable', scope, lease);
+      } else if (current()) {
         this.setVerdict(verdictForFailureKind(remoteReadingFailureKindOf(failure)), scope, lease);
         this.notice(lease, '正文未更新', errorMessageOf(failure));
       }

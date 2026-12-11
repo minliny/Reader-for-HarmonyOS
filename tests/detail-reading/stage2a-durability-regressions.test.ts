@@ -48,7 +48,7 @@ const hooks = registerStrictHarmonyHooks({
 const { classifyRemoteReadingCommandFailure, isRemoteReadingCacheFallbackEligible } =
   await import('../../entry/src/main/ets/common/reading/RemoteReadingContract.ts');
 const { BookmarkOperationIntentStore, ReadingOperationPendingError } =
-  await import('../../entry/src/main/ets/features/reading/application/ReadingOperationIntents.ts');
+  await import('../../entry/src/main/ets/features/reading/application/ReadingLegacyOperationDrain.ts');
 const { RulesMutationOwner } =
   await import('../../entry/src/main/ets/features/settings/application/RulesManagementGateway.ts');
 const { SharedDownloadStorageGateway } =
@@ -99,7 +99,7 @@ test('RemoteReadingContract preserves non-fallback failure categories so cache f
   }
 });
 
-test('ReadingOperationIntents handles durability errors, corrupt quarantine, and confirmed orphans safely', async () => {
+test('ReadingLegacyOperationDrain handles durability errors, corrupt quarantine, and confirmed orphans safely', async () => {
   resetFsControl();
   const root = makeTempDir('reader-stage2a-intents-');
   const dir = join(root, 'host-files');

@@ -148,3 +148,30 @@ test('bookshelf audit only demands action identities the surface can publish', (
   const titles = findNodes(required, node => ts.isIdentifier(node) && node.text === 'shelfMoreIdentity');
   assert.equal(titles.length, 1, 'Use the mounted shelf More identity');
 });
+
+test('shipping reader entry points bind a cancellable paid chapter decision before network reads', () => {
+  const journey = source('app/composition/AppRouteJourneyBindings');
+  const confirm = method(journey, 'confirmChapterPay');
+  const [dialog] = findNodes(confirm, node => attributeName(node) === 'showIndexAlert');
+  assert.equal(dialog.arguments[0].text, 'confirmation-cancelable');
+  const choices = dialog.arguments[1].properties.filter(property =>
+    property.name?.getText() === 'primaryButton' || property.name?.getText() === 'secondaryButton');
+  assert.deepEqual(choices.map(choice => choice.initializer.properties.find(property =>
+    property.name?.getText() === 'value')?.initializer.text), ['取消', '继续阅读']);
+  assert.ok(findNodes(confirm, node => ts.isBinaryExpression(node) && node.right.text === 'secondary')
+    .some(node => node.left.getText() === 'await lease.decision'));
+  const ports = method(journey, 'readingPortHost');
+  assert.ok(findNodes(ports, node => attributeName(node) === 'confirmChapterPay').length === 1);
+
+  const controller = source('features/reading/ui/ReaderChapterSessionController');
+  const opening = method(controller, 'loadAndPresentChapter');
+  assert.ok(findNodes(opening, node => attributeName(node) === 'loadChapter').some(call =>
+    call.arguments.some(arg => arg.getText() === 'this.ctx.route.confirmChapterPay')));
+
+  const manga = source('features/manga/ui/MangaReadingSurface');
+  for (const [entryPoint, read] of [['open', 'open'], ['openAdjacent', 'chapter'], ['refreshCurrentChapter', 'refreshChapter']]) {
+    const body = method(manga, entryPoint);
+    assert.ok(findNodes(body, node => attributeName(node) === read).some(call =>
+      call.arguments.some(arg => arg.getText() === 'this.confirmChapterPay')), entryPoint);
+  }
+});

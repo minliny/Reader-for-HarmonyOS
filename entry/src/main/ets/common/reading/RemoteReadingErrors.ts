@@ -21,3 +21,10 @@ export class RemoteChapterCacheRefreshError extends RemoteReadingGatewayError {
     this.refreshPreserved = refreshPreserved;
   }
 }
+
+export class ChapterPayDeclinedError extends RemoteReadingGatewayError {
+  constructor() {
+    super('cancelled', '已取消购买章节', 'chapter.content');
+    this.name = 'ChapterPayDeclinedError';
+  }
+}

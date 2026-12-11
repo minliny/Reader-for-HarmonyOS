@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import hilog from '@ohos.hilog';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
@@ -26,7 +27,6 @@ import { remoteReadingFailureKindOf } from '../../../common/reading/RemoteConten
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation';
 import { ReadingEntryHost, type ReadingEntryLease, type ReadingEntryMembership,
   type BookAcquisitionDetailProjection, type ReadingEntryLifecycleSnapshot, type ReadingPreparationContext, type ReadingSharedShelfSeeds } from '../application/ReadingEntryLifecycle';
-import { needsChapterPayConfirmation } from './ChapterPayActionPolicy';
 
 const DOMAIN = 0x5244;
 
@@ -41,6 +41,7 @@ export interface ReadingEntryPorts {
   current: () => boolean;
   projectionVisible: () => boolean;
   membership: () => ReadingEntryMembership;
+  confirmChapterPay: ChapterPayDecision;
   cacheDecision: (error: RemoteChapterCacheRefreshError, current: () => boolean) => Promise<boolean>;
   notice: (title: string, message: string) => void;
   refreshShelf: () => void;
@@ -214,12 +215,6 @@ export class ReadingEntryPresentation {
     this.requestedBookmarkAnchor = undefined;
     this.resetDirectoryPosition();
     this.startReading(owner);
-  }
-
-  chapterRequiresPayConfirmation(chapterIndex: number | undefined): boolean {
-    const entry = chapterIndex === undefined ? this.toc.find((item: LocalReadingTocEntry): boolean => item.navigable !== false) :
-      this.toc.find((item: LocalReadingTocEntry): boolean => item.index === chapterIndex);
-    return needsChapterPayConfirmation(this.contentKind, entry);
   }
 
   endReading(owner?: ReaderRuntimeOwner): void {
@@ -935,6 +930,8 @@ export class ReadingEntryPresentation {
             canContinueOriginal: operation.canContinueOriginal, recoveryAction: operation.recoveryAction, projection: operation.projection };
         }
       },
+      confirmChapterPay: (title, kind, guard): Promise<boolean> =>
+        ports.confirmChapterPay(title, kind, (): boolean => current() && guard()),
       cacheDecision: (error: RemoteChapterCacheRefreshError, guard: () => boolean): Promise<boolean> =>
         ports.cacheDecision(error, (): boolean => current() && guard()),
       notice: (title: string, message: string): void => { if (current()) ports.notice(title, message); },

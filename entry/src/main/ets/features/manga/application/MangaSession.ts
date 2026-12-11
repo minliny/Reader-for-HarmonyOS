@@ -1,3 +1,5 @@
+import { admitChapterPay, type ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
+import { readCacheBookStatus, type CacheChapterStatus } from '../../../common/reading/RemoteReadingContract';
 import { encodeReaderDirectoryTargetProof, type ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof.ts';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
@@ -29,15 +31,22 @@ export class MangaSessionGateway {
   async chapter(sourceId: string, bookId: string, chapterIndex: number,
     policy: 'cacheOnly' | 'cacheFirst' | 'refresh', isCurrent: () => boolean,
     expectedManifestVersion?: string, preparationRevision?: number, anchor?: MangaChapterAnchor,
-    directoryTargetProof?: ReaderDirectoryTargetProof, priority: 'foreground' | 'background' = 'foreground'): Promise<MangaChapterResult> {
+    directoryTargetProof?: ReaderDirectoryTargetProof, priority: 'foreground' | 'background' = 'foreground',
+    confirmPay?: ChapterPayDecision): Promise<MangaChapterResult> {
     this.current(isCurrent);
     if (this.runtime.supportsCoreCapability?.('manga.chapter.v1') !== true) throw new Error('MANGA_CORE_CAPABILITY_REQUIRED');
+    const valid = policy === 'cacheOnly' ? undefined : this.runtime.readingEntryPreparations?.()?.captureContentValidity(sourceId, bookId);
+    const contentCurrent = (): boolean => isCurrent() && (policy === 'cacheOnly' || valid?.() !== false);
+    if (policy !== 'cacheOnly' && !await admitChapterPay('manga', async (): Promise<CacheChapterStatus | undefined> =>
+      (await readCacheBookStatus((method, query) => this.request(method, query, contentCurrent, priority), { sourceId, bookId }, false))
+        .chapters.find(row => row.index === chapterIndex && (directoryTargetProof === undefined || row.url === directoryTargetProof.url)),
+      contentCurrent, policy === 'cacheFirst', confirmPay)) policy = 'cacheOnly';
     const params: JsonObject = { sourceId, bookId, chapterIndex, policy };
     if (expectedManifestVersion !== undefined) params['expectedManifestVersion'] = expectedManifestVersion;
     if (preparationRevision !== undefined) params['preparationRevision'] = preparationRevision;
     if (anchor !== undefined) params['anchor'] = { pageId: anchor.pageId, ordinal: anchor.ordinal };
     if (directoryTargetProof !== undefined) params['directoryTargetProof'] = encodeReaderDirectoryTargetProof(directoryTargetProof);
-    const result = await this.request('manga.chapter.get', params, isCurrent, priority);
+    const result = await this.request('manga.chapter.get', params, contentCurrent, priority);
     this.current(isCurrent);
     const data = requireObject(result.data, 'MANGA_CHAPTER_INVALID') as unknown as MangaChapterResult;
     return this.validateChapter(data, sourceId, bookId, chapterIndex);
@@ -749,13 +758,14 @@ export class MangaSessionController {
   private key(ordinal: number, tileIndex: number): string { return `${ordinal}:${tileIndex}`; }
 
   async open(sourceId: string, bookId: string, chapterIndex: number, offline: boolean = false, resume: boolean = false,
-    directoryProof?: ReaderDirectoryTargetProof, start: boolean = false, offlineChapterId?: string): Promise<void> {
+    directoryProof?: ReaderDirectoryTargetProof, start: boolean = false, offlineChapterId?: string,
+    confirmPay?: ChapterPayDecision): Promise<void> {
     this.releaseView();
     const generation = this.generation;
     const current = (): boolean => generation === this.generation;
     await this.awaitPendingProgress(sourceId, bookId);
     const chapter = await this.gateway.chapter(sourceId, bookId, chapterIndex, offline ? 'cacheOnly' : 'cacheFirst', current,
-      undefined, undefined, undefined, directoryProof);
+      undefined, undefined, undefined, directoryProof, 'foreground', confirmPay);
     if (offlineChapterId !== undefined && chapter.manifest.chapter.chapterId !== offlineChapterId)
       throw new Error('MANGA_SESSION_IDENTITY_MISMATCH');
     const progress = await this.gateway.progress(sourceId, bookId, current);
@@ -992,7 +1002,7 @@ export class MangaSessionController {
       pageId: page.pageId, pageOrdinalFallback: page.ordinal, x, y, progressRevision: revision };
   }
 
-  async refreshChapter(anchorOrdinal: number = this.ordinal): Promise<void> {
+  async refreshChapter(anchorOrdinal: number = this.ordinal, confirmPay?: ChapterPayDecision): Promise<void> {
     const chapter = this.chapterData, anchor = this.facts.get(anchorOrdinal);
     if (chapter === undefined || !this.network) throw new Error('MANGA_REFRESH_REQUIRES_NETWORK');
     if (anchor === undefined) throw new Error('MANGA_REFRESH_ANCHOR_REQUIRED');
@@ -1000,7 +1010,8 @@ export class MangaSessionController {
     const current = (): boolean => this.generation === generation && this.pageGeneration === selection;
     const id = chapter.manifest.chapter;
     const updated = await this.gateway.chapter(id.sourceId, id.bookId, chapter.chapterIndex, 'refresh',
-      current, chapter.manifest.manifestVersion, undefined, { pageId: anchor.pageId, ordinal: anchor.ordinal });
+      current, chapter.manifest.manifestVersion, undefined, { pageId: anchor.pageId, ordinal: anchor.ordinal },
+      undefined, 'foreground', confirmPay);
     const progress = await this.gateway.progress(id.sourceId, id.bookId, current);
     const mapping = updated.anchorMapping;
     const target = updated.manifest.pages.find(page => updated.manifest.manifestVersion === chapter.manifest.manifestVersion ?

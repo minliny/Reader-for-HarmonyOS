@@ -33,6 +33,7 @@ function acquisitionFixture(sourceIds: string[], pausePublicationFor?: string, p
   const factReadStarts: string[] = [];
   const releaseRead = Promise.withResolvers<void>();
   const tocFailures = new Map<string, Error>();
+  const installedCatalogs = new Set<string>();
   const detailRequests: string[] = [];
   let requestId = 0;
   const coordinator = new BookAcquisitionCoordinator(async (method, params, options) => {
@@ -56,7 +57,7 @@ function acquisitionFixture(sourceIds: string[], pausePublicationFor?: string, p
           },
         }),
         isReady: () => true,
-        readingEntryPreparations: () => ({ beginRequest: () => false }),
+        readingEntryPreparations: () => ({ observeCoreChange: () => false }),
         images: { retireInvalidDisplaySessions() {} },
         mangaProbes: { beginRequest: () => undefined },
       } as never);
@@ -66,7 +67,9 @@ function acquisitionFixture(sourceIds: string[], pausePublicationFor?: string, p
     const seed = bySource.get(sourceId);
     assert.ok(seed, method);
     const identity = { sourceId, bookId: seed.bookId };
+    const chapter = { title: '第一章', url: `${seed.bookId}/1`, variables: {} };
     if (method === 'cache.book.status') {
+      if (installedCatalogs.has(sourceId)) return receipt({ ...identity, chapters: [{ ...chapter, chapterIndex: 0 }] });
       throw new RemoteReadingGatewayError('cachedSessionUnavailable', 'fixture has no cached catalog', 'cache.book.status');
     }
     if (method === 'book.detail') {
@@ -77,8 +80,9 @@ function acquisitionFixture(sourceIds: string[], pausePublicationFor?: string, p
     if (method === 'book.toc') {
       const failure = tocFailures.get(sourceId);
       if (failure !== undefined) throw failure;
+      installedCatalogs.add(sourceId);
       return receipt({ ...identity, sourceVersion: 'v1', catalogVersion: 'catalog-v1', contextVersion: 'context-v1',
-        toc: [{ index: 0, title: '第一章', url: `${seed.bookId}/1`, variables: {} }] });
+        toc: [{ ...chapter, index: 0 }] });
     }
     if (method === 'chapter.content') {
       return new Promise((resolve, reject) => chapters.set(sourceId, {

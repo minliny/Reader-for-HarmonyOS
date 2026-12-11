@@ -240,7 +240,7 @@ export class SyncOrchestrator {
   }
 
   testConnection(url: string, user: string, pass: string, directory: string, allowInsecureTls?: boolean): void {
-    if (!this.beginOperation(true)) return;
+    if (!this.beginOperation(true, true)) return;
     const session = this.session;
     this.requestFacts = projectOperationFacts<boolean>({ phase: 'loading', generation: ++syncProjectionGeneration, message: '正在测试 WebDAV 连接…' });
     this.deliver(session);
@@ -302,7 +302,7 @@ export class SyncOrchestrator {
 
   private enqueue(action: SyncOperationAction, run: (observation: SyncWriteObservation, admitted: () => boolean) => Promise<string>,
     allowWithoutSnapshot: boolean = false): void {
-    if (!this.beginOperation(allowWithoutSnapshot)) return;
+    if (!this.beginOperation(allowWithoutSnapshot, action === 'saveConfig')) return;
     const session = this.session;
     const observation = new SyncWriteObservation();
     this.requestFacts = undefined;
@@ -348,7 +348,7 @@ export class SyncOrchestrator {
   private async load(session: number): Promise<void> {
     if (!this.currentOwner()) return;
     try {
-      // Startup owns automatic journal recovery. A page read is read-only.
+      // Startup settles approved restores. Panel reload compares local backup receipts only.
       const snapshot = await this.gateway.loadSnapshot(false);
       // A new owner/process may see an atomic committed save even if its ACK
       // was lost. Publish only the ID actually read, never an old/matching intent.
@@ -372,6 +372,10 @@ export class SyncOrchestrator {
         observation.write.dispatched();
         this.publishReceipt(session, 'resolveRestore', observation, 'failed',
           '配置恢复已中断，请核对已有恢复记录');
+      }
+      if (snapshot.backupReceipt === undefined && this.latestOperation?.action === 'backup' &&
+        !this.latestOperation.completed && !this.latestOperation.retentionSkipped) {
+        this.latestOperation = undefined;
       }
       if (this.latestOperation === undefined && snapshot.backupReceipt !== undefined) {
         this.publishBackupReceipt(session, snapshot.backupReceipt);
@@ -456,17 +460,17 @@ export class SyncOrchestrator {
     this.deliver(session);
   }
 
-  private beginOperation(allowWithoutSnapshot: boolean = false): boolean {
-    if (!this.currentSession(this.session) || this.operationLocked() ||
+  private beginOperation(allowWithoutSnapshot: boolean = false, configuring: boolean = false): boolean {
+    if (!this.currentSession(this.session) || this.operationLocked(configuring) ||
       (this.lastSnapshot === undefined && !(allowWithoutSnapshot && this.readFacts.fact === 'failed'))) return false;
     this.operationInFlight = true;
     return true;
   }
 
-  private operationLocked(): boolean {
+  private operationLocked(configuring: boolean = false): boolean {
     if (this.operationInFlight) return true;
     const operation = this.latestOperation;
-    if (operation === undefined) return false;
+    if (operation === undefined || (configuring && operation.action === 'backup')) return false;
     const confirmation = operation.projection.receipt.confirmation;
     return confirmation === 'unknown' || (!operation.completed && (operation.coreApplied ||
       (operation.action === 'saveConfig' && confirmation !== 'undispatched') ||
@@ -497,7 +501,7 @@ export class SyncOrchestrator {
     const canAct = !this.operationLocked();
     const facts: SyncPresentationFacts = { read: this.readFacts, operation, request: this.requestFacts, busy: this.operationInFlight,
       canMutate: canAct && this.lastSnapshot !== undefined,
-      canConfigure: canAct && (this.lastSnapshot !== undefined || this.readFacts.fact === 'failed') };
+      canConfigure: !this.operationLocked(true) && (this.lastSnapshot !== undefined || this.readFacts.fact === 'failed') };
     this.presentation?.emit(this.patchedSnapshot(source, { facts }));
   }
   private patchedSnapshot(source: SyncSnapshot, patch: SyncSnapshotPatch): SyncSnapshot {

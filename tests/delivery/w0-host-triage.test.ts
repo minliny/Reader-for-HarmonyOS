@@ -16,14 +16,16 @@ import { MangaChapterPreparationCoordinator, MangaSessionGateway } from '../../e
 import { SearchHost } from '../../entry/src/main/ets/features/search/application/SearchHost.ts';
 import {
   classifyReadingMutationEffects,
-  beginRequest, finishRequest, captureFence, createReadingMutationFenceRegistry,
   mutationScopes,
-} from '../../entry/src/main/ets/features/reading/application/ReadingMutationFences.ts';
+} from '../../entry/src/main/ets/features/reading/application/ReadingPreparationEffects.ts';
+import { canAppendRemoteReadingCatalog } from '../../entry/src/main/ets/features/reading/application/RemoteReadingEvidence.ts';
 import { bookAdmissionNeedsBackgroundRefresh } from '../../entry/src/main/ets/features/reading/application/BookAdmissionRefreshPolicy.ts';
 import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
+import { ChapterPayDeclinedError, RemoteChapterCacheRefreshError } from '../../entry/src/main/ets/common/reading/RemoteReadingErrors.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
+import { cacheDownloadChapter, downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -56,6 +58,7 @@ const hooks = registerStrictHarmonyHooks({
   suffixes: READING_COMMON_SUFFIXES,
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
 });
+const { ReadingEntryPreparation } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryPreparation.ts');
 const { BookAcquisitionCoordinator } =
   await import('../../entry/src/main/ets/features/reading/application/BookAcquisitionCoordinator.ts');
 const { ReadingSessionGateway, remoteReadingRefreshSeed } =
@@ -240,10 +243,10 @@ test('a cancelled request is never dispatched and settles as not dispatched', as
   }
 });
 
-test('mutation fences keep dictionary/import/supply and single-book changes local', () => {
+test('confirmed reading changes keep dictionary/import/supply and single-book changes local', () => {
   const dictionary = classifyReadingMutationEffects('dict-rule.put', { dictId: 'dictionary' });
   assert.equal(dictionary.changesSources, false);
-  assert.equal(dictionary.changesProjection, false);
+  assert.equal(dictionary.changesAddedBook, false);
 
   assert.deepEqual(mutationScopes('import.source', { bookId: 'local-book' }),
     [{ kind: 'book', sourceId: 'local', bookId: 'local-book' }]);
@@ -257,30 +260,108 @@ test('mutation fences keep dictionary/import/supply and single-book changes loca
   assert.equal(supplyFinish.changesSourceReceipts, false);
   assert.equal(supplyFinish.changesSources, false);
 
-  const singleRemove = classifyReadingMutationEffects('bookshelf.remove', { sourceId: 'source-a', bookId: 'book-a' });
-  assert.equal(singleRemove.changesProjection, false);
+  const removal = { sourceId: 'source-a', bookId: 'book-a' };
+  const singleRemove = classifyReadingMutationEffects('bookshelf.remove', removal);
   assert.equal(singleRemove.changesAddedBook, true);
-  const registry = createReadingMutationFenceRegistry();
-  const unrelated = captureFence(registry, 'source-b', 'book-a', 'mangaImages');
+  assert.deepEqual(mutationScopes('bookshelf.remove', removal), [{ kind: 'book', ...removal }]);
+  const preparations = new ReadingEntryPreparation({ request: async () => { throw new Error('unexpected Core read'); } }, false);
+  const unrelated = preparations.captureMangaImageContentValidity('source-b', 'book-a');
   for (const operation of ['apply', 'withdraw']) {
-    const affected = captureFence(registry, 'source-a', 'book-a', 'content');
+    const affected = preparations.captureContentValidity('source-a', 'book-a');
     const params = { operation, sourceId: 'source-a' };
-    assert.equal(beginRequest(registry, 'source.supply', params), true);
+    assert.equal(affected(), true);
+    assert.equal(preparations.observeCoreChange('source.supply', params, {}), true);
     assert.equal(affected(), false);
     assert.equal(unrelated(), true);
-    finishRequest(registry, 'source.supply', params);
-    assert.equal(affected(), false);
   }
-  assert.equal(beginRequest(registry, 'source.supply', { operation: 'finish' }), false);
-  const batched = captureFence(registry, 'source-c', 'book-a', 'content');
+  assert.equal(preparations.observeCoreChange('source.supply', { operation: 'finish' }, {}), false);
+  const batched = preparations.captureContentValidity('source-c', 'book-a');
   const batchParams = { operation: 'applyBatch', items: [{ sourceId: 'source-a' }, { sourceId: 'source-c' }] };
-  assert.equal(beginRequest(registry, 'source.supply', batchParams), true);
+  assert.equal(preparations.observeCoreChange('source.supply', batchParams, {}), true);
   assert.equal(batched(), false);
   assert.equal(unrelated(), true);
-  finishRequest(registry, 'source.supply', batchParams);
-  assert.equal(beginRequest(registry, 'dict-rule.put', {}), false);
+  assert.equal(preparations.observeCoreChange('dict-rule.put', {}, {}), false);
   assert.equal(unrelated(), true);
 });
+
+test('shipping direct requests keep read-only switch queries harmless and leave exact image scopes to their owner',
+  { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false }, async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'reader-w3a2-direct-'));
+    const cli = await createRealCoreCliRuntime({ dataDirectory: directory, ErrorClass: ReaderCoreRequestError });
+    t.after(async () => { await cli.close(); await rm(directory, { recursive: true, force: true }); });
+    const preparations = new ReadingEntryPreparation(cli, false);
+    const target = { sourceId: 'cache-source', bookId: 'cache-target' };
+    const targetCurrent = preparations.captureContentValidity(target.sourceId, target.bookId);
+    const otherCurrent = preparations.captureContentValidity(target.sourceId, 'cache-other');
+    let displayRetirements = 0;
+    const direct = new ReaderRuntimeDirectExecutor({
+      start: async () => {}, currentRuntime: () => cli, isReady: () => true,
+      readingEntryPreparations: () => preparations, advancePreparationIntentEpoch: () => {},
+      images: { retireInvalidDisplaySessions() { displayRetirements++; },
+        storage: { clearMangaRebuildableCache: () => assert.fail('exact image scope belongs to the captured file owner') } },
+      mangaProbes: { beginRequest: () => undefined },
+    } as never);
+    const query = await direct.execute('source.switch.transaction.query', { operationId: '12345678-dead-4bad-8000-123456789abc/1' });
+    assert.equal(query.data['transaction'], null);
+    assert.equal(targetCurrent(), true);
+    assert.equal(otherCurrent(), true);
+    assert.equal(displayRetirements, 0);
+    const receipt = await direct.execute('cache.clear', { scope: 'book', ...target,
+      operationId: '12345678-dead-4bad-8000-123456789abc/1', sequence: 1 });
+    assert.equal(receipt.data['scope'], 'book');
+    assert.equal(targetCurrent(), false);
+    assert.equal(otherCurrent(), true);
+    assert.equal(displayRetirements, 1);
+  });
+
+test('appended chapter addresses survive a rotated continuation token', () => {
+  const previous = { ...sessionFixture(), catalogVersion: 'catalog-1', contextVersion: 'context-1' };
+  const appended = { ...previous, catalogVersion: 'catalog-2', contextVersion: 'context-2',
+    continuationVariables: [{ name: 'csrf', value: 'token-2' }],
+    entries: [...previous.entries, { index: 2, url: 'https://catalog.test/three', title: 'Three' }] };
+  assert.equal(canAppendRemoteReadingCatalog(previous, appended), true);
+  assert.equal(canAppendRemoteReadingCatalog(previous, { ...appended, sourceVersion: 'changed' }), false);
+  assert.equal(canAppendRemoteReadingCatalog(previous, {
+    ...appended, entries: [{ ...appended.entries[0], url: 'https://replaced.test/chapter' }, ...appended.entries.slice(1)],
+  }), false);
+});
+
+test('a Core catalog append with a new continuation token keeps existing chapter addresses',
+  { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false }, async t => {
+    const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-w3a2-catalog-'));
+    const cli = await createRealCoreCliRuntime({ dataDirectory, ErrorClass: ReaderCoreRequestError });
+    t.after(async () => {
+      await cli.close();
+      await rm(dataDirectory, { recursive: true, force: true });
+    });
+    const book = { sourceId: 'source-catalog-rotation', bookId: 'book-catalog-rotation', title: 'Book', author: 'Author' };
+    await importDownloadSource(cli, book.sourceId);
+    await installDownloadCatalog(cli, book, 1);
+    const detailUrl = 'https://example.test/book-catalog-rotation';
+    const source = await cli.request('source.list', { sourceId: book.sourceId, includeBookSource: false });
+    const sourceVersion = (source.data['sources'] as JsonObject[])[0]['sourceVersion'] as string;
+    const chapter = (index: number) => `<li><a href="${downloadChapterUrl(book.bookId, index)}">Chapter ${index}</a></li>`;
+    const publish = (token: string, chapters: string) => cli.request('book.toc', {
+      sourceId: book.sourceId, bookId: book.bookId, tocUrl: detailUrl,
+      tocResponse: `<ol>${chapters}</ol>`, variables: { csrf: token },
+    });
+    const seed = { ...book, contentKind: 'text' as const, detailUrl, sourceVersion };
+    const coordinator = new BookAcquisitionCoordinator((method, params, options) => cli.request(method, params, options));
+    t.after(() => coordinator.close());
+    await publish('token-1', chapter(0));
+    const previous = await ReadingSessionGateway.openCachedCatalogSession(cli, seed, () => true, true);
+    assert.equal(await coordinator.hasCurrentCatalogProjection(previous, () => true), true);
+    await publish('token-2', chapter(0) + chapter(1));
+    const next = await ReadingSessionGateway.openCachedCatalogSession(cli, seed, () => true, true);
+    assert.equal(await coordinator.hasCurrentCatalogProjection(previous, () => true), false);
+    assert.equal(await coordinator.hasCurrentCatalogProjection(next, () => true), true);
+    assert.equal(previous.continuationVariables.find(variable => variable.name === 'csrf')?.value, 'token-1');
+    assert.equal(next.continuationVariables.find(variable => variable.name === 'csrf')?.value, 'token-2');
+    assert.notEqual(previous.contextVersion, next.contextVersion);
+    assert.notEqual(previous.catalogVersion, next.catalogVersion);
+    assert.equal(next.entries.length, 2);
+    assert.equal(canAppendRemoteReadingCatalog(previous, next), true);
+  });
 
 test('offline/context-stale admissions always require one background refresh', () => {
   const session = sessionFixture();
@@ -316,6 +397,11 @@ test('cache misses refresh once and publish a session with variables bound to th
           assert.deepEqual(params['variables'], { csrf: 'token-2' });
           data = { ...identity, sourceVersion: currentVersion, toc: [{ ...entries[0], variables: {} }] };
           break;
+        case 'cache.book.status':
+          assert.equal(params['includeChapterStates'], false);
+          assert.ok(calls.includes('book.toc'));
+          data = { ...identity, chapters: [{ chapterIndex: entries[0].index, title: entries[0].title, url: entries[0].url }] };
+          break;
         case 'chapter.content':
           if (params['cacheOnly'] === true) throw new RemoteReadingGatewayError('chapterNotDownloaded', 'fixture miss');
           assert.deepEqual(params['variables'], { csrf: 'token-2' });
@@ -346,6 +432,135 @@ test('cache misses refresh once and publish a session with variables bound to th
     }
   });
 });
+
+test('real Core text reader gates VIP recovery and replaces a rejected cached body only after confirmation',
+  { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false }, async t => {
+    const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-w3a2-paid-cache-'));
+    const cli = await createRealCoreCliRuntime({ dataDirectory, ErrorClass: ReaderCoreRequestError });
+    t.after(async () => {
+      await cli.close();
+      await rm(dataDirectory, { recursive: true, force: true });
+    });
+    const book = { sourceId: 'source-paid-cache', bookId: 'book-paid-cache', title: 'Book', author: 'Author' };
+    const detailUrl = 'https://example.test/book-paid-cache';
+    await cli.request('source.import', { sourceId: book.sourceId, baseUrl: detailUrl, bookSource: {
+      bookSourceName: 'VIP fixture', bookSourceUrl: detailUrl, bookSourceType: 0,
+      ruleToc: { chapterList: 'ol li', chapterName: 'a@text', chapterUrl: 'a@href', isVip: 'a@data-vip', isPay: 'a@data-pay' },
+      ruleContent: { content: 'article@text' },
+    } });
+    await cli.request('book.detail', { sourceId: book.sourceId, book: { bookId: book.bookId, title: book.title, author: book.author }, bookUrl: detailUrl,
+      detailResponse: '<main>Book detail</main>' });
+    const chapterUrl = downloadChapterUrl(book.bookId, 0);
+    const publishPayFlags = (vip: boolean, paid: boolean) => cli.request('book.toc',
+      { sourceId: book.sourceId, bookId: book.bookId, tocUrl: detailUrl,
+        tocResponse: `<ol><li><a href="${chapterUrl}" data-vip="${vip}" data-pay="${paid}">Chapter 0</a></li></ol>` });
+    await publishPayFlags(false, false);
+    const cached = '请先登录';
+    await cacheDownloadChapter(cli, book, 0, cached);
+    const source = await cli.request('source.list', { sourceId: book.sourceId, includeBookSource: false });
+    const sourceVersion = (source.data['sources'] as JsonObject[])[0]['sourceVersion'] as string;
+    const seed = { ...book, detailUrl, sourceVersion, contentKind: 'text' } as const;
+    const formerlyFree = await ReadingSessionGateway.openCachedCatalogSession(cli, seed, () => true, true);
+    assert.equal(formerlyFree.entries[0].isVip, false);
+    await publishPayFlags(true, false);
+    const session = await ReadingSessionGateway.openCachedCatalogSession(cli, seed, () => true, true);
+    assert.equal(session.sourceVersion, formerlyFree.sourceVersion);
+    assert.equal(session.entries[0].index, formerlyFree.entries[0].index);
+    assert.equal(session.entries[0].url, formerlyFree.entries[0].url);
+    assert.equal(session.entries[0].isVip, true);
+    assert.equal(session.entries[0].isPay, false);
+    // These paths share Core's exact catalog facts. Automatic manga descriptor
+    // renewal must stop before a content rule can execute a pay action.
+    const mangaRequests: string[] = [];
+    const manga = new MangaSessionGateway({
+      supportsCoreCapability: capability => capability === 'manga.chapter.v1',
+      request: (method, params, options) => {
+        mangaRequests.push(method);
+        return cli.request(method, params, options);
+      },
+    });
+    await assert.rejects(manga.chapter(book.sourceId, book.bookId, 0, 'refresh', () => true), /请在阅读器中确认/);
+    assert.deepEqual(mangaRequests, ['cache.book.status']);
+
+    const replacement = '这段正文来自显式刷新请求，经真实 Core 解析并写回缓存。'.repeat(8);
+    const requests: JsonObject[] = [];
+    const runtime: ReadingGatewayRuntime = {
+      request(method, params, options) {
+        if (method === 'cache.book.status') return cli.request(method, params, options);
+        assert.equal(method, 'chapter.content');
+        assert.ok(params);
+        requests.push(params);
+        return cli.request(method, params['forceRefresh'] === true
+          ? { ...params, chapterResponse: `<article>${replacement}</article>` } : params, options);
+      },
+    };
+    let refresh: RemoteChapterCacheRefreshError | undefined;
+    await assert.rejects(ReadingSessionGateway.loadRemoteChapter(runtime, session, 0), error => {
+      assert.ok(error instanceof RemoteChapterCacheRefreshError);
+      assert.equal(error.session, session);
+      assert.equal(error.chapterIndex, 0);
+      assert.ok(error.positionContext?.bodyVersion);
+      assert.ok(error.positionContext.processingVersion);
+      refresh = error;
+      return true;
+    });
+    assert.deepEqual(requests.map(params => [params['cacheOnly'], params['forceRefresh']]), [[true, undefined]]);
+
+    const current = () => true;
+    let confirmations = 0;
+    const confirmPay = (allowed: boolean) => async (title: string, kind: string, admitted: () => boolean) => {
+      assert.equal(title, 'Chapter 0');
+      assert.equal(kind, 'text');
+      assert.equal(admitted(), true);
+      confirmations += 1;
+      return allowed;
+    };
+    await assert.rejects(ReadingSessionGateway.loadRemoteChapter(runtime, formerlyFree, 0, current, true,
+      undefined, undefined, confirmPay(false)), ChapterPayDeclinedError);
+    assert.equal(confirmations, 1);
+    assert.equal(requests.length, 1);
+
+    const changePayWhileConfirming = async (): Promise<boolean> => {
+      await publishPayFlags(true, true);
+      return true;
+    };
+    await assert.rejects(ReadingSessionGateway.loadRemoteChapter(runtime, formerlyFree, 0, current, true,
+      undefined, undefined, changePayWhileConfirming), /目录章节已更新/);
+    assert.equal(requests.length, 1);
+    await publishPayFlags(true, false);
+    await assert.rejects(manga.chapter(book.sourceId, book.bookId, 0, 'refresh', current,
+      undefined, undefined, undefined, undefined, 'foreground', changePayWhileConfirming), /目录章节已更新/);
+    assert.deepEqual(mangaRequests, ['cache.book.status', 'cache.book.status', 'cache.book.status']);
+    await publishPayFlags(true, false);
+    confirmations = 0;
+
+    const originalPosition = refresh?.positionContext;
+    assert.ok(originalPosition);
+    const position = { ...originalPosition, anchors: [{ id: 'reading-position', offset: 2 }] };
+    await assert.rejects(ReadingSessionGateway.loadRemoteChapter(runtime, session, 0, current, true,
+      position, undefined, confirmPay(false)), ChapterPayDeclinedError);
+    assert.equal(requests.length, 1);
+    assert.equal(confirmations, 1);
+
+    const refreshed = await ReadingSessionGateway.loadRemoteChapter(runtime, session, 0, current, true,
+      position, undefined, confirmPay(true));
+    assert.equal(confirmations, 2);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[1], {
+      sourceId: book.sourceId, bookId: book.bookId,
+      chapterIndex: 0, chapterTitle: 'Chapter 0', chapterUrl, forceRefresh: true,
+      variables: { book: JSON.stringify({ author: book.author, bookUrl: book.bookId, name: book.title }) },
+      positionContext: position,
+    });
+    assert.equal(refreshed.content, replacement);
+    assert.equal(refreshed.positionMigration?.status, 'committed');
+    assert.equal(refreshed.positionMigration?.previousBodyVersion, position.bodyVersion);
+    assert.equal(refreshed.positionMigration?.reason, 'positions_partially_restored');
+    assert.deepEqual(refreshed.positionMigration?.anchors, [{ id: 'reading-position', previousOffset: 2, offset: 0 }]);
+    const cachedAfterRefresh = await ReadingSessionGateway.loadRemoteChapter(runtime, session, 0);
+    assert.equal(cachedAfterRefresh.content, replacement);
+    assert.equal(requests[2]['cacheOnly'], true);
+  });
 
 async function verifyPreparationRetirement(failure: Error): Promise<void> {
   const book = { sourceId: 'source-a', bookId: 'book-a' };
@@ -565,7 +780,7 @@ test('cleanup protection readback runs while offline verification occupies both 
     start: async () => {},
     currentRuntime: () => transport,
     isReady: () => true,
-    readingEntryPreparations: () => ({ beginRequest: () => false, invalidateCachedChapters() {} }),
+    readingEntryPreparations: () => ({ observeCoreChange: () => false, invalidateCachedChapters() {} }),
     images: { retireInvalidDisplaySessions() {} },
     mangaProbes: { beginRequest: () => undefined },
     waitForDownloadStorageIdle: () => {

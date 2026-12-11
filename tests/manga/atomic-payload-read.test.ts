@@ -219,6 +219,28 @@ test('cold cleanup accepts a deployed physical key and keeps the shared inode un
   } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
 });
 
+test('captured image clear keeps newer and replaced physical files in the same book', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-image-captured-clear-'));
+  const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
+    { getFreeBytes: async (): Promise<number> => 2 * 1024 ** 3 });
+  const chapter = { sourceId: 'source', bookId: 'book', chapterIndex: 0, contentVersion: 'edition' };
+  const old = { ...chapter, imageUrl: 'https://fixture.invalid/old.png' };
+  const replaced = { ...chapter, imageUrl: 'https://fixture.invalid/replaced.png' };
+  const added = { ...chapter, imageUrl: 'https://fixture.invalid/new.png' };
+  const scope = { sourceId: chapter.sourceId, bookId: chapter.bookId, manga: false };
+  try {
+    await cache.storeResource(old, Uint8Array.of(1, 2, 3));
+    await cache.storeResource(replaced, Uint8Array.of(1, 2, 3));
+    const captured = await cache.captureClearFiles(scope);
+    await cache.storeResource(replaced, Uint8Array.of(4, 5, 6));
+    await cache.storeResource(added, Uint8Array.of(7, 8, 9));
+    await cache.clearCapturedFiles(scope, captured, () => true);
+    assert.equal(await cache.loadResource(old), undefined);
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(replaced) ?? []), Uint8Array.of(4, 5, 6));
+    assert.deepEqual(Uint8Array.from(await cache.loadResource(added) ?? []), Uint8Array.of(7, 8, 9));
+  } finally { cache.close(); await rm(filesDir, { recursive: true, force: true }); }
+});
+
 test('manga cache clear reports physical deletions for the authorized book', async () => {
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-manga-clear-'));
   const cache = new ReadingImageDiskCache({ filesDir } as ConstructorParameters<typeof ReadingImageDiskCache>[0],
@@ -241,6 +263,13 @@ test('manga cache clear reports physical deletions for the authorized book', asy
       async complete(_grant, removed) { assert.equal(removed, true); },
       async pending() { return []; },
     });
+    const scope = { sourceId: target.sourceId, bookId: target.bookId, manga: true };
+    const captured = await cache.captureClearFiles(scope);
+    const pin = await cache.reserveExternalWrite(target, 100);
+    try {
+      await assert.rejects(cache.clearCapturedFiles(scope, captured, () => true), /READING_IMAGE_CLEAR_ASSETS_DEFERRED/);
+      assert.deepEqual(Uint8Array.from(await cache.loadResource(target) ?? []), image);
+    } finally { pin.release(); }
     assert.deepEqual(await cache.clearMangaRebuildableCache(target), {
       deletedFiles: owned.length, deletedBytes: owned.reduce((bytes, file) => bytes + file.size, 0),
     });

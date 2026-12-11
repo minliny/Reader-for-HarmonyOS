@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { readerMorePresentation, type ReaderUiSymbolKind } from '../../../ui/foundation/ReaderUiSymbolCatalog';
@@ -107,6 +108,7 @@ export struct MangaReadingSurface {
   onChapterCommitted: (index: number, title: string) => void = (): void => {};
   onAdjacentChapterCommitted: (index: number, title: string) => void = (): void => {};
   offline: boolean = false;
+  confirmChapterPay: ChapterPayDecision = async (): Promise<boolean> => false;
   onSaveFailure: (message: string) => void = (_message: string): void => {};
   onBack: () => void = (): void => {};
   @Prop bookTitle: string = '';
@@ -285,7 +287,7 @@ export struct MangaReadingSurface {
           catalog?.entries.find(item => item.navigable !== false && item.url.length > 0)?.index;
         if (index === undefined) throw new Error('MANGA_CATALOG_REQUIRED');
         await controller.open(this.sourceId, this.bookId, index, this.offline, this.chapterIndex === undefined,
-          this.directoryTargetProof, this.startAtChapterFirst, this.expectedOfflineChapterId);
+          this.directoryTargetProof, this.startAtChapterFirst, this.expectedOfflineChapterId, this.confirmChapterPay);
       } else {
         if (this.expectedOfflineChapterId !== undefined && prepared.chapter.manifest.chapter.chapterId !== this.expectedOfflineChapterId)
           throw new Error('MANGA_SESSION_IDENTITY_MISMATCH');
@@ -455,7 +457,8 @@ export struct MangaReadingSurface {
     const gateway = new MangaSessionGateway(this.runtime);
     let entry = await gateway.entry(this.sourceId, this.bookId, selected.index, current);
     if (entry === null) {
-      const chapter = await gateway.chapter(this.sourceId, this.bookId, selected.index, this.offline ? 'cacheOnly' : 'cacheFirst', current);
+      const chapter = await gateway.chapter(this.sourceId, this.bookId, selected.index, this.offline ? 'cacheOnly' : 'cacheFirst', current,
+        undefined, undefined, undefined, undefined, 'foreground', this.confirmChapterPay);
       entry = await gateway.entry(chapter.manifest.chapter.sourceId, chapter.manifest.chapter.bookId, chapter.chapterIndex, current);
     }
     if (!current() || entry === null || entry.chapter.manifest.chapter.chapterId !== selected.url ||
@@ -693,7 +696,7 @@ export struct MangaReadingSurface {
     void this.act(async (): Promise<void> => {
       this.refreshingChapter = true;
       try {
-        await this.controller?.refreshChapter(this.ordinal(this.revision));
+        await this.controller?.refreshChapter(this.ordinal(this.revision), this.confirmChapterPay);
         if (this.controller?.replacementRecoveryRequired !== true) {
           const saved = this.controller?.savedLocation;
           this.resetViewport(this.ordinal(this.revision), saved?.x ?? 0, saved?.y ?? 0);

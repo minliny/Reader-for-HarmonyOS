@@ -54,6 +54,8 @@ const { ReaderDirectoryOperations } =
   await import('../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryOperations.ts');
 const { replaceReaderAtomicSnapshot, quarantineCorruptSnapshotFile } =
   await import('../../entry/src/main/ets/app/ReaderAtomicSnapshotFile.ts');
+const { ReadingEntryPreparation } =
+  await import('../../entry/src/main/ets/features/reading/application/ReadingEntryPreparation.ts');
 hooks.deregister();
 
 test('directory downloads open progress only after shared queue acceptance', async () => {
@@ -167,25 +169,19 @@ test('post-rename sync failure reports a visible write with unconfirmed durabili
   } finally { fsMock.syncFailure = false; }
 });
 
-test('source-switch progress dispatch notifies persistedSeeds invalidation without invalidating content or manga fences', async () => {
-  const { beginRequest, finishRequest, captureFence, createReadingMutationFenceRegistry } = await import(
-    '../../entry/src/main/ets/features/reading/application/ReadingMutationFences.ts');
-  const contents: boolean[] = [];
-  const registry = createReadingMutationFenceRegistry((_scope, content) => contents.push(content));
-  const entryValid = captureFence(registry, 'one', 'book', 'entry');
-  const contentValid = captureFence(registry, 'one', 'book', 'content');
-  const mangaValid = captureFence(registry, 'one', 'book', 'mangaImages');
+test('confirmed ordinary and source-switch progress retire an entry snapshot without expiring content or images', async () => {
+  const preparations = new ReadingEntryPreparation({ request: async () => { throw new Error('unexpected Core read'); } }, false);
+  const contentValid = preparations.captureContentValidity('one', 'book');
+  const mangaValid = preparations.captureMangaImageContentValidity('one', 'book');
   for (const extra of [{}, { transactionId: 'switch-1' }]) {
     const params = { sourceId: 'one', bookId: 'book', ...extra };
-    assert.equal(beginRequest(registry, 'reading.progress.update', params), true);
+    const entryValid = preparations.captureValidity('one', 'book');
+    assert.equal(entryValid(), true);
+    assert.equal(preparations.observeCoreChange('reading.progress.update', params, {}), true);
+    assert.equal(entryValid(), false);
     assert.equal(contentValid(), true);
     assert.equal(mangaValid(), true);
-    finishRequest(registry, 'reading.progress.update', params);
   }
-  assert.equal(entryValid(), false);
-  assert.equal(contentValid(), true);
-  assert.equal(mangaValid(), true);
-  assert.deepEqual(contents, [false, false, true, true]);
 });
 
 test('replaceReaderAtomicSnapshot clears to empty file under real HarmonyOS SDK empty-chunk contract', async (t) => {

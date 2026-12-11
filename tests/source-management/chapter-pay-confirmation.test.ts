@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readFileSync } from 'node:fs';
 import {
+  authorizeChapterPay,
   chapterPayConfirmationMessage,
   chapterPayConfirmationTitle,
   needsChapterPayConfirmation,
-} from '../../entry/src/main/ets/features/reading/presentation/ChapterPayActionPolicy.ts';
+} from '../../entry/src/main/ets/common/reading/ChapterPayActionPolicy.ts';
 
 test('pay confirmation is required for unpaid VIP text and manga chapters only', () => {
   assert.equal(needsChapterPayConfirmation('text', { isVip: true, isPay: false }), true);
@@ -29,13 +29,20 @@ test('unknown or incomplete catalog metadata fails closed', () => {
   assert.equal(needsChapterPayConfirmation('text', { isVip: false }), false);
 });
 
-test('reading entry gates Core chapter.content behind a cancellable Host decision', () => {
-  const actions = readFileSync(new URL('../../entry/src/main/ets/app/composition/ReaderReadingEntryActions.ets', import.meta.url), 'utf8');
-  const bindings = readFileSync(new URL('../../entry/src/main/ets/app/composition/AppRouteJourneyBindings.ets', import.meta.url), 'utf8');
-  assert.match(actions, /chapterRequiresPayConfirmation/);
-  assert.match(actions, /confirmChapterPay/);
-  assert.match(actions, /startReading\(owner, chapterIndex, proof, mangaOfflineChapterId\)/);
-  assert.match(bindings, /confirmation-cancelable/);
-  assert.match(bindings, /继续阅读/);
-  assert.match(bindings, /取消/);
+test('a synchronous or late decline leaves no authorized chapter request', async () => {
+  const paidChapter = { isVip: true, isPay: false };
+  const title = 'Chapter 12';
+  let active = true;
+  const allow = () => active;
+  const decide = async (actualTitle: string, kind: 'text' | 'manga', current: () => boolean) => {
+    assert.equal(actualTitle, title);
+    assert.equal(kind, 'manga');
+    assert.equal(current(), true);
+    return false;
+  };
+  assert.equal(await authorizeChapterPay('manga', paidChapter, title, allow, decide), false);
+  assert.equal(await authorizeChapterPay('text', paidChapter, title, allow), false);
+  assert.equal(await authorizeChapterPay('text', paidChapter, title, allow, async () => true), true);
+  assert.equal(await authorizeChapterPay('text', paidChapter, title, allow, async () => { active = false; return true; }), false);
+  assert.equal(await authorizeChapterPay('text', {}, title, () => true, async () => assert.fail('no prompt')), true);
 });

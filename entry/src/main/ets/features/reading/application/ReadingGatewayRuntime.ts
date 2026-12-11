@@ -32,7 +32,6 @@ export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort,
   /** Read one bounded persisted entry through the dedicated storage operation. */
   readPreparedEntryAsync?(params: JsonObject): Promise<JsonObject>;
   /** Read-only catalog proof for preparation runtimes without acquisition authority. */
-  hasCurrentCatalogProjection?(session: RemoteReadingSession): boolean;
   bookAcquisitions?(): ReadingBookAcquisitionPort;
   request(
     method: string,

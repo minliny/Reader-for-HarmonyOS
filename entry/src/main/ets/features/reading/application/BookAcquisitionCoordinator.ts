@@ -1,4 +1,4 @@
-import { classifyReadingMutationEffects, mutationScopes, type PreparationMutationScope } from './ReadingMutationFences';
+import { classifyReadingMutationEffects, mutationScopes, type PreparationMutationScope } from './ReadingPreparationEffects';
 import { objectValue, stringValue } from './ReadingRpcCodec';
 import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
 import { classifyReaderSource, readerSourceCategoryIsReadable, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
@@ -13,7 +13,6 @@ import { errorMessageOf, isDomainResolutionFailure } from '../../../common/Error
 import { ReadingPreparationRunner, decodeReadingPreparationIntents, type ReadingPreparationIntent } from '../../../app/ReadingPreparationRunner';
 import { isRemoteSourceFailureKind, remoteReadingFailureKindOf, RemoteReadingSourceError } from '../../../common/reading/RemoteContentAdmission';
 import { preparedRemoteChapterMatches, withPreparedRemoteChapter } from './RemoteReadingEvidence';
-import { readingChapterRetainedBytes, type ReadingSessionChapter } from './ReadingChapterWindow';
 import { ReadingSessionGateway } from './ReadingSessionGateway';
 import { decodeRemoteReadingVariables, RemoteReadingGatewayError, classifyRemoteReadingCommandFailure,
   isRemoteReadingCacheRecoveryEligible,
@@ -26,7 +25,6 @@ export type {
   BookPreparationOpenOptions,
 };
 
-const PREPARED_SESSION_LIMIT = 32;
 const CACHE_FRESH_MS = 24 * 60 * 60 * 1000;
 const CANDIDATE_HEDGE_DELAY_MS = 800;
 const HEDGED_CANDIDATE_LIMIT = 3;
@@ -46,7 +44,6 @@ type Preparation = { candidates: BookAcquisitionCandidate[]; scope: number; forc
 type BookConsumer = { active: boolean; isCurrent?: () => boolean; canDispatch?: () => boolean };
 type BookJob = { id: number; promise: Promise<RemoteReadingSession>; priority: BookRequestPriority;
   started: boolean; consumers: BookConsumer[]; sourceId: string; bookId: string; preempted: boolean; cancelled: boolean; preparationRevision?: number };
-type PreparedSession = { session: RemoteReadingSession; at: number; projectionRevision: number };
 type ReadableBookAddition = { active: boolean; promise: Promise<ReaderCoreResultEvent>;
   begin?: Promise<ReaderCoreResultEvent> };
 type PreparationRequest = { sourceId: string; bookId: string; requestId?: number; uncertain: boolean; recovery?: Promise<void> };
@@ -148,11 +145,9 @@ export class BookAcquisitionCoordinator {
   private readonly dirtySources = new Set<string>();
   private registryReady: boolean = false;
   private registryRevision: number = 0;
-  private projectionRevision: number = 0;
   private nextAcquisitionId: number = 0;
   private jobs: Map<string, BookJob> = new Map();
   private refreshes: Map<string, BookJob> = new Map();
-  private prepared: Map<string, PreparedSession> = new Map();
   private pending: Map<string, Preparation> = new Map();
   private attempted: Set<string> = new Set();
   private preparationActive: number = 0;
@@ -174,11 +169,11 @@ export class BookAcquisitionCoordinator {
 
   private execute: BookRequestExecutor;
   private supportsCapability: (capability: string) => boolean;
-  private readonly mangaRuntime: ReadingGatewayRuntime | undefined;
+  private readonly runtime: ReadingGatewayRuntime | undefined;
 
   constructor(execute: BookRequestExecutor, supportsCapability: (capability: string) => boolean = (): boolean => false,
-    mangaRuntime?: ReadingGatewayRuntime) {
-    this.mangaRuntime = mangaRuntime;
+    runtime?: ReadingGatewayRuntime) {
+    this.runtime = runtime;
     this.execute = execute;
     this.supportsCapability = supportsCapability;
     this.scheduler = new BookRequestScheduler(execute);
@@ -238,20 +233,30 @@ export class BookAcquisitionCoordinator {
     return undefined;
   }
 
-  readingProjectionRevision(): number { return this.projectionRevision; }
+  readingProjectionRevision(sourceId: string, bookId: string): number {
+    return this.runtime?.readingEntryPreparations?.()?.readingProjectionRevision?.(sourceId, bookId) ?? 0;
+  }
 
-  /** Only reuse the exact Core projection still owned by this coordinator. */
-  hasCurrentCatalogProjection(session: RemoteReadingSession): boolean {
-    if (this.closed || session.catalogVersion === undefined || session.contextVersion === undefined ||
-      !this.sourceIsReadable(session.identity.sourceId) ||
-      this.versions.get(session.identity.sourceId) !== session.sourceVersion) return false;
-    const key = JSON.stringify([session.identity.sourceId, session.identity.bookId, session.sourceVersion]);
-    const ready = this.prepared.get(key);
-    return ready !== undefined && ready.projectionRevision === this.projectionRevision &&
-      (ready.session.contentKind ?? 'text') === (session.contentKind ?? 'text') &&
-      ready.session.entries === session.entries && ready.session.catalogVersion === session.catalogVersion &&
-      ready.session.contextVersion === session.contextVersion &&
-      !this.jobs.has(key);
+  /** Reuse a passed admission only while its exact Core catalog is current. */
+  async hasCurrentCatalogProjection(session: RemoteReadingSession, current: () => boolean): Promise<boolean> {
+    const { sourceId, bookId } = session.identity;
+    if (!current() || this.closed || session.sourceVersion === undefined ||
+      session.catalogVersion === undefined || session.contextVersion === undefined) return false;
+    const revision = this.readingProjectionRevision(sourceId, bookId);
+    try {
+      const result = await this.request('search-book.get', { origin: sourceId, bookUrl: bookId },
+        { shouldCancel: (): boolean => !current() });
+      const book = objectValue(result.data['book']);
+      const facts = objectValue(book?.['acquisition']);
+      return current() && revision === this.readingProjectionRevision(sourceId, bookId) &&
+        book?.['origin'] === sourceId && book?.['bookUrl'] === bookId && facts?.['stale'] !== true &&
+        facts?.['sourceVersion'] === session.sourceVersion && facts?.['catalogVersion'] === session.catalogVersion &&
+        facts?.['contextVersion'] === session.contextVersion &&
+        (facts?.['contentKind'] ?? 'text') === (session.contentKind ?? 'text');
+    } catch (_) {
+      // A failed optional reuse falls through to the ordinary Core admission.
+      return false;
+    }
   }
 
   private invalidateSourceRegistry(): void {
@@ -261,7 +266,6 @@ export class BookAcquisitionCoordinator {
     this.sourceCategories.clear();
     this.knownSources.clear();
     this.dirtySources.clear();
-    this.prepared.clear();
     this.attempted.clear();
   }
 
@@ -271,9 +275,6 @@ export class BookAcquisitionCoordinator {
     this.versions.delete(sourceId);
     this.sourceCategories.delete(sourceId);
     this.knownSources.delete(sourceId);
-    for (const [key, ready] of Array.from(this.prepared.entries())) {
-      if (ready.session.identity.sourceId === sourceId) this.prepared.delete(key);
-    }
     for (const key of Array.from(this.attempted)) {
       if (key.includes(`[${JSON.stringify(sourceId)},`)) this.attempted.delete(key);
     }
@@ -282,7 +283,7 @@ export class BookAcquisitionCoordinator {
   async request(method: string, params: JsonObject = {}, options: BookRequestOptions = {},
     priority?: BookRequestPriority, acquisitionId?: number): Promise<ReaderCoreResultEvent> {
     if (this.closed) throw new Error('书籍任务已关闭');
-    const { method: effectMethod, params: effectParams, changesSources, changesSourceReceipts, changesProjection, changesAddedBook } =
+    const { method: effectMethod, params: effectParams, changesSources, changesSourceReceipts, changesAddedBook } =
       classifyReadingMutationEffects(method, params);
     const sourceId = stringValue(params['sourceId']) ?? '';
     // Cancellation happens before a destructive/configuration request begins.
@@ -293,7 +294,6 @@ export class BookAcquisitionCoordinator {
       this.readingPreparations.suspend();
       this.scheduler.visibilityChanged();
     }
-    if (changesProjection) this.projectionRevision += 1;
     if (changesSourceReceipts && sourceId.length > 0) this.invalidateSourceReceipt(sourceId);
     if (changesSources) { this.invalidateSourceRegistry(); this.books.signal(true); }
     const registryAtStart = this.registryRevision;
@@ -371,28 +371,12 @@ export class BookAcquisitionCoordinator {
           this.dirtySources.delete(exactSource);
         }
       }
-      if (method === 'book.toc' && result.data['catalogInstalled'] !== false) {
-        const book = objectValue(params['book']);
-        const bookId = params['bookId'] ?? book?.['bookId'];
-        if (typeof bookId === 'string') {
-          for (const [key, ready] of this.prepared) {
-            // A detail alone is never a replacement for a complete session.
-            // Our own refresh publishes its new session only after the whole
-            // gateway has validated it. An external TOC invalidates projection.
-            if (ready.session.identity.sourceId === sourceId && ready.session.identity.bookId === bookId &&
-              !this.jobs.has(key) && !this.refreshes.has(key)) this.prepared.delete(key);
-          }
-        }
-      }
       if (method === 'book.search' || method === 'book.detail' || method === 'book.toc' || method === 'bookshelf.add' ||
         method === 'search-book.put' || method === 'search-book.delete' || method === 'change.bookSource') {
         this.observeChangedBooks(method, params, result.data);
         this.books.signal(false, method === 'bookshelf.add', method === 'book.search');
       }
-      if (effectMethod === 'manga.sourceSwitch.commit') {
-        this.prepared.clear();
-        this.books.signal(true, true);
-      }
+      if (effectMethod === 'manga.sourceSwitch.commit') this.books.signal(true, true);
       return result;
     } finally {
       if (changesAddedBook) {
@@ -405,7 +389,6 @@ export class BookAcquisitionCoordinator {
         this.scheduler.visibilityChanged();
         this.drainPreparations();
       }
-      if (changesProjection) this.projectionRevision += 1;
       if (changesSourceReceipts && sourceId.length > 0) this.invalidateSourceReceipt(sourceId);
       if (changesSources) { this.invalidateSourceRegistry(); this.books.signal(true); }
     }
@@ -785,9 +768,10 @@ export class BookAcquisitionCoordinator {
   private async verifyCandidateBody(session: RemoteReadingSession, options: BookPreparationOpenOptions,
     priority: BookRequestPriority): Promise<RemoteReadingSession> {
     this.assertReadableSource(session.identity.sourceId);
-    const revision = this.readingProjectionRevision();
-    const isCurrent = (): boolean => options.isCurrent?.() !== false && revision === this.readingProjectionRevision() &&
-      this.sourceIsReadable(session.identity.sourceId);
+    const { sourceId, bookId } = session.identity;
+    const revision = this.readingProjectionRevision(sourceId, bookId);
+    const isCurrent = (): boolean => options.isCurrent?.() !== false && this.sourceIsReadable(sourceId) &&
+      revision === this.readingProjectionRevision(sourceId, bookId);
     if (session.contentKind === 'manga') {
       await this.mangaGateway(options, priority, isCurrent).verify(session, isCurrent, options.preparationRevision);
       return session;
@@ -806,20 +790,7 @@ export class BookAcquisitionCoordinator {
       try {
         const chapter = await ReadingSessionGateway.loadRemoteChapter(gatewayRuntime, session, entries[index].index, isCurrent);
         if (!isCurrent()) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
-        const admitted = withPreparedRemoteChapter(session, chapter, revision);
-        // Search validation, detail, add-to-shelf and reading must share the
-        // exact admitted body, not just the earlier catalog-only session.
-        // A concurrent catalog publication must never be overwritten here.
-        const key = JSON.stringify([session.identity.sourceId, session.identity.bookId, session.sourceVersion]);
-        const ready = this.prepared.get(key);
-        if (ready !== undefined && ready.projectionRevision === revision &&
-          (ready.session.contentKind ?? 'text') === (session.contentKind ?? 'text') &&
-          ready.session.entries === session.entries && ready.session.catalogVersion === session.catalogVersion &&
-          ready.session.contextVersion === session.contextVersion &&
-          this.versions.get(session.identity.sourceId) === session.sourceVersion && this.canRetainPreparedBody(key, chapter)) {
-          this.prepared.set(key, { ...ready, session: admitted });
-        }
-        return admitted;
+        return withPreparedRemoteChapter(session, chapter, revision);
       } catch (error) {
         if (!isCurrent()) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
         if (remoteReadingFailureKindOf(error) === 'SOURCE_CONTENT_EMPTY' && index + 1 < entries.length) continue;
@@ -831,7 +802,7 @@ export class BookAcquisitionCoordinator {
 
   private mangaGateway(options: BookPreparationOpenOptions, priority: BookRequestPriority,
     current: () => boolean): MangaAdmissionGateway {
-    const owner = this.mangaRuntime;
+    const owner = this.runtime;
     if (owner === undefined) throw new Error('MANGA_ADMISSION_HOST_REQUIRED');
     return new MangaAdmissionGateway({
       supportsCoreCapability: (capability: string): boolean => this.supportsCapability(capability),
@@ -839,17 +810,6 @@ export class BookAcquisitionCoordinator {
         this.request(method, params, { ...requestOptions, canContinue: current, canDispatch: options.canDispatch }, priority),
       imageResources: readingImageResourcesOf(owner),
     });
-  }
-
-  private canRetainPreparedBody(key: string, chapter: ReadingSessionChapter): boolean {
-    let bytes = readingChapterRetainedBytes(chapter);
-    if (bytes > 1024 * 1024) return false;
-    for (const [otherKey, ready] of this.prepared) {
-      const body = ready.session.preparedChapter?.chapter;
-      if (otherKey !== key && body !== undefined) bytes += readingChapterRetainedBytes(body);
-      if (bytes > 4 * 1024 * 1024) return false;
-    }
-    return true;
   }
 
   async acquireBook(seed: RemoteReadingBookSeed, options: BookPreparationOpenOptions = {},
@@ -860,7 +820,7 @@ export class BookAcquisitionCoordinator {
     // in this same turn, but must not orphan a request this caller now needs.
     if (!this.registryReady || this.dirtySources.has(seed.sourceId)) await this.ensureSources(seed.sourceId);
     if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
-    // Apply the same category boundary before prepared or on-disk cache reuse.
+    // Apply the same category boundary before on-disk cache reuse.
     // A type-0 review directory is not a novel even when its old body is cached.
     this.assertReadableSource(seed.sourceId);
     const declaredContentKind = seed.contentKind;
@@ -869,19 +829,7 @@ export class BookAcquisitionCoordinator {
     const contentKind = this.presentationContentKind(seed);
     if (contentKind !== seed.contentKind) seed = { ...seed, contentKind };
     const version = this.versions.get(seed.sourceId);
-    const cacheKey = JSON.stringify([seed.sourceId, seed.bookId, version]);
-    const key = options.preparationRevision === undefined ? cacheKey : JSON.stringify([seed.sourceId, seed.bookId, version, options.preparationRevision]);
-    let ready = this.prepared.get(cacheKey);
-    if (ready !== undefined && (ready.session.contentKind ?? 'text') !== (seed.contentKind ?? 'text')) {
-      this.prepared.delete(cacheKey);
-      ready = undefined;
-    }
-    if (!options.forceRefresh && ready !== undefined && Date.now() - ready.at < CACHE_FRESH_MS) {
-      const session = this.withCatalogFreshness(ready.session);
-      this.prepared.delete(cacheKey);
-      this.prepared.set(cacheKey, { ...ready, session });
-      return session;
-    }
+    const key = JSON.stringify([seed.sourceId, seed.bookId, version, options.preparationRevision ?? null]);
     const consumer: BookConsumer = { active: true, isCurrent: options.isCurrent, canDispatch: options.canDispatch };
     const jobs = options.forceRefresh ? this.refreshes : this.jobs;
     let job = jobs.get(key) ?? (!options.forceRefresh ? this.refreshes.get(key) : undefined);
@@ -909,18 +857,10 @@ export class BookAcquisitionCoordinator {
       promise: Promise.resolve(undefined as unknown as RemoteReadingSession) };
     // The process shares one detail→TOC chain only while a real consumer owns it.
     // Starting a request does not grant it a lifetime beyond every caller.
-    const projectionAtStart = this.projectionRevision;
     next.promise = this.openBook(seed, version, next, options.forceRefresh === true)
       .then((session: RemoteReadingSession): RemoteReadingSession => {
         if (declaredContentKind !== undefined && (session.contentKind ?? 'text') !== declaredContentKind)
           throw new RemoteReadingGatewayError('invalidInput', '书籍类型与当前请求不一致，请重新打开书籍。');
-        if (this.versions.get(seed.sourceId) === version && !this.bookJobCancelled(next)) {
-          this.prepared.set(cacheKey, { session, at: Date.now(), projectionRevision: projectionAtStart });
-          while (this.prepared.size > PREPARED_SESSION_LIMIT) {
-            const oldest = this.prepared.keys().next().value;
-            if (oldest !== undefined) this.prepared.delete(oldest);
-          }
-        }
         return session;
       }).finally((): void => {
         if (jobs.get(key) === next) jobs.delete(key);
@@ -1003,8 +943,6 @@ export class BookAcquisitionCoordinator {
     options: RemoteReadingOpenOptions = {}, priority: BookRequestPriority = 'foreground',
     canDispatchBackground?: () => boolean):
     Promise<BookAcquisitionAdmission> {
-    if (!this.registryReady || this.dirtySources.has(seed.sourceId)) await this.ensureSources(seed.sourceId);
-    if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
     const session = await this.acquireBook(seed, options, priority);
     if (options.isCurrent?.() === false || this.closed) throw new RemoteReadingGatewayError('cancelled', '书籍请求已取消');
     if (!bookAdmissionNeedsBackgroundRefresh(session, options.forceRefresh === true) ||
@@ -1054,7 +992,6 @@ export class BookAcquisitionCoordinator {
     this.scope += 1;
     this.pending.clear();
     this.scheduler.close();
-    this.prepared.clear();
     this.jobs.clear();
     this.refreshes.clear();
     this.books.close();

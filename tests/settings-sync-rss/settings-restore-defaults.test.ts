@@ -98,7 +98,8 @@ const hooks = registerStrictHarmonyHooks({
         c.set('bookshelfViewMode', (c.get('bookshelfViewMode') ?? 0) + 1);
       }
     }`,
-    '/ReadingOperationIntents': `export class CacheClearOperationIntentStore {
+    '/ReadingLegacyOperationDrain': `export class ReadingOperationPendingError extends Error {}
+    export class CacheClearOperationIntentStore {
       constructor(owner) { this.owner = owner; }
       pending() { return this.owner.legacyPending?.(); }
       reconcile(...args) { return this.owner.legacyReconcile?.(...args); }
@@ -286,14 +287,25 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
   assert.equal(continuedR15.confirmation, 'confirmed');
   assert.equal(continuedR15.canContinueOriginal, false);
 
-  const legacyOwner = {
-    legacyPending: async () => ({ version: 1, method: 'cache.clear' }),
-    readSettingsTextCleanup: async () => undefined,
+  let legacyPending = {
+    version: 1, method: 'cache.clear', params: { scope: 'cache' }, context: { sourceId: 'cache', bookId: 'global-text' },
   };
+  const legacyOwner = {
+    legacyPending: async () => legacyPending,
+    legacyReconcile: async () => undefined,
+    downloads: owner.downloads,
+  };
+  journal = undefined;
   const legacyCleanup = SettingsCacheCleanup.use(legacyOwner as never);
-  const legacyBlocked = await legacyCleanup.run(true, () => true, () => {});
-  assert.equal(legacyBlocked.confirmation, 'unknown');
-  assert.equal(legacyBlocked.canContinueOriginal, false);
+  const cleared = await legacyCleanup.run(true, () => true, () => {});
+  assert.equal(cleared.confirmation, 'confirmed');
+  assert.equal(cleared.operation.value?.removedContentBytes, 42);
+  legacyPending = { ...legacyPending, context: { sourceId: 'other', bookId: 'other-book' } };
+  let legacyQueries = 0;
+  legacyOwner.legacyReconcile = async () => { legacyQueries += 1; return undefined; };
+  await legacyCleanup.run(false, () => true, () => {});
+  assert.equal(legacyQueries, 0);
+
 });
 
 test('R18: SettingsRestoreDefaultsCursor persists per-step progress, requires beforeClear, and ignores removed legacy marker', async () => {

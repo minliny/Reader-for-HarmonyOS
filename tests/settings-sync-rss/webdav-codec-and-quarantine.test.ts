@@ -237,7 +237,7 @@ test('WebDavConfiguration quarantines corrupt restore/backup journals while keep
   // saveRestoreJournal writes only Preferences webdavRestoreJournal; clearRestoreJournal clears it.
   const atomicRestore = { operationId: 'restore-op-2', checksum: 'b'.repeat(64) };
   await store.saveRestoreJournal(atomicRestore);
-  assert.equal(prefData(filesDir).get('webdavRestoreJournal'), JSON.stringify({ version: 1, operationId: atomicRestore.operationId, checksum: atomicRestore.checksum }));
+  assert.equal(prefData(filesDir).get('webdavRestoreJournal'), JSON.stringify(atomicRestore));
   assert.equal(existsSync(anchorPath), false);
   assert.deepEqual(await store.loadRestoreJournal(), atomicRestore);
   await store.clearRestoreJournal('restore-op-2');
@@ -451,11 +451,13 @@ test('save/clear backup and restore journals quarantine corrupt JSON and surface
 
   prefData(filesDir).set('webdavBackupJournal', '{bad-json');
   const opId = 'webdav-' + '1'.repeat(32);
-  await assert.rejects(() => store.saveBackupJournal({ version: 1, operationId: opId, phase: 'prepared' }),
+  await assert.rejects(() => store.saveBackupJournal({ operationId: opId, checksum: 'e'.repeat(64) }),
     (err: unknown) => err instanceof WebDavJournalCorruptError);
   assert.equal(prefData(filesDir).has('webdavBackupJournal'), false);
-  await store.saveBackupJournal({ version: 1, operationId: opId, phase: 'prepared' });
-  assert.match(String(prefData(filesDir).get('webdavBackupJournal')), new RegExp(opId));
+  const publication = { operationId: opId, checksum: 'e'.repeat(64) };
+  await store.saveBackupJournal(publication);
+  assert.deepEqual(JSON.parse(String(prefData(filesDir).get('webdavBackupJournal'))), publication);
+  assert.deepEqual(await store.loadBackupJournal(), publication);
 });
 
 test('validateStoredWebDavConfig enforces 1024-byte UTF-8 backupPassword limit', () => {

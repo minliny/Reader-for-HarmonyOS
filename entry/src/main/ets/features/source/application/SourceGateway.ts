@@ -15,7 +15,7 @@ import type {
   SourceSubscriptionDocument,
 } from '../../../common/SourceContracts';
 import {
-  MAX_BOOK_SOURCE_DOCUMENT_ENTRIES, parseBookSourceDocument,
+  MAX_BOOK_SOURCE_DOCUMENT_ENTRIES,
   prepareGroupedSourceDocument as parseGroupedSourceDocument, prepareImportCandidate as buildImportCandidate,
   prepareSubscriptionDocument as parseSubscriptionDocument, requireBookSourceObject, requireBookSourceUrl,
   type SourceParsedUrl,
@@ -154,48 +154,23 @@ export class SourceGateway {
     shouldContinue: () => boolean = (): boolean => true,
   ): Promise<SourceImportSummary> {
     if (this.supportsOriginalSourceImport()) return this.importOriginalSourceDocument(text, shouldContinue);
-    const rawSources = parseBookSourceDocument(text);
-
-    // Non-abort item admission: one invalid or failing source must never
-    // prevent the remaining items from importing. Each item is validated and
-    // persisted independently; failures are collected on the summary so the
-    // caller can report exact counts instead of a single aborting error.
+    const { items, failures } = this.prepareSubscriptionDocument(text);
     const sourceIds: string[] = [];
-    const failures: SourceImportFailure[] = [];
-    for (let index = 0; index < rawSources.length; index++) {
-      let bookSource: JsonObject;
-      let sourceId: string;
-      try {
-        bookSource = requireBookSourceObject(rawSources[index], index);
-        sourceId = requireBookSourceUrl(bookSource, index);
-      } catch (error) {
-        const message = errorMessageOf(error);
-        failures.push({ index, sourceId: '', message });
-        continue;
-      }
+    for (const { index, sourceId, bookSource } of items) {
       this.assertImportCurrent(shouldContinue, sourceIds.length);
+      const params = { sourceId, bookSource };
       try {
-        const result = await this.runtimeOwner.request('source.import', {
-          sourceId,
-          bookSource,
-        }, { canDispatch: shouldContinue, onDispatch: (): void => this.writeEvidence?.dispatched() });
-        const imported = result.data['imported'];
-        const echoedSourceId = optionalString(result.data, 'sourceId');
-        const echoedName = optionalString(result.data, 'name');
-        if (imported !== true || echoedSourceId !== sourceId || echoedName === undefined ||
-          echoedName.trim().length === 0) {
-          throw new Error('source.import returned invalid or mismatched data');
-        }
-        sourceIds.push(echoedSourceId);
+        const result = await this.runtimeOwner.request('source.import', params,
+          { canDispatch: shouldContinue, onDispatch: (): void => this.writeEvidence?.dispatched() });
+        this.qualifyOriginalSource('source.import', params, result.data);
+        sourceIds.push(sourceId);
         this.writeEvidence?.confirmed();
       } catch (error) {
-        // An indeterminate dispatched item is a write barrier for this
-        // admitted document. Later rows must not hide or overtake that ACK.
         if (this.writeEvidence?.confirmation() === 'unknown') throw error;
-        const message = errorMessageOf(error);
-        failures.push({ index, sourceId, message });
+        failures.push({ index, sourceId, message: errorMessageOf(error) });
       }
     }
+    failures.sort((left: SourceImportFailure, right: SourceImportFailure): number => left.index - right.index);
     return {
       importedCount: sourceIds.length,
       sourceIds,
@@ -268,10 +243,8 @@ export class SourceGateway {
         ? { sourceId: item.sourceId, bookSource: item.bookSource }
         : { sourceId: editedSource.sourceId, bookSource: item.bookSource, expectedVersion: editedSource.expectedVersion },
     }));
-    const result = await RulesMutationOwner.forRuntime(this.runtimeOwner).runSubscription(
-      3,
-      steps,
-      prepared.failures.map((failure): { index: number; message: string } => ({ index: failure.index, message: failure.message })),
+    const result = await RulesMutationOwner.forRuntime(this.runtimeOwner).runSourceImport(
+      steps, failures.length,
       current,
       (method: string, params: JsonObject, data: JsonObject): void => {
         this.qualifyOriginalSource(method, params, data);

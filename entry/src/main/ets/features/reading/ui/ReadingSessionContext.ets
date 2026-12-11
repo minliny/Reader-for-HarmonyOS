@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
@@ -137,6 +138,7 @@ export interface ReadingSessionRoute {
   readonly onDownloadChapter: (chapter: number) => void;
   readonly onReadingReady: (chapter: number) => void;
   readonly onReadingCommitted: (commit: ReadingCommit) => void;
+  readonly confirmChapterPay: ChapterPayDecision;
   readonly onReadingFailure: (source: string, book: string, code: string, kind: RemoteReadingFailureKind) => void;
   readonly hasPrefetchListener: () => boolean;
   readonly publishPrefetchActivity: (activity: ReadingPrefetchActivity) => void;

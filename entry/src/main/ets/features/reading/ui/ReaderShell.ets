@@ -1,3 +1,4 @@
+import type { ChapterPayDecision } from '../../../common/reading/ChapterPayActionPolicy';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
 import type { SourceSwitchPresentation } from '../../source/presentation/SourceSwitchPresentation';
 import type { ReaderExitRequest } from '../presentation/ReadingEntryPresentation';
@@ -152,6 +153,7 @@ export struct ReaderShell {
     (_sourceId: string, _bookId: string): Promise<string | undefined> => Promise.resolve(undefined);
   onReadingCommitted: (commit: ReadingCommit) => void = (_commit: ReadingCommit): void => {};
   onReadingPrefetchActivity?: (sourceId: string, bookId: string, activity: ReadingPrefetchActivity) => void;
+  confirmChapterPay: ChapterPayDecision = async (): Promise<boolean> => false;
   onReadingFailure: (sourceId: string, bookId: string, message: string,
     failureKind?: RemoteReadingFailureKind) => void =
     (_sourceId: string, _bookId: string, _message: string,
@@ -342,6 +344,8 @@ export struct ReaderShell {
           onReadingPrefetchActivity: (activity: ReadingPrefetchActivity): void => {
             if (_identity === this.readingIdentityKey()) this.onReadingPrefetchActivity?.(this.sourceId, this.bookId, activity);
           },
+          confirmChapterPay: (title, kind, current): Promise<boolean> => this.confirmChapterPay(title, kind,
+            (): boolean => _identity === this.readingIdentityKey() && current()),
           onReadingFailure: (sourceId: string, bookId: string, message: string,
             failureKind?: RemoteReadingFailureKind): void => {
             if (_identity === this.readingIdentityKey()) this.onReadingFailure(sourceId, bookId, message, failureKind);
@@ -502,6 +506,8 @@ export struct ReaderShell {
         onSwitchSource: (focusId?: string): void => { if (this.acceptsMangaInput(_identity)) this.onSwitchSource(focusId); },
         onLoginSource: (): Promise<void> => this.acceptsMangaInput(_identity) ?
           this.onMangaLogin() : Promise.reject(new Error('MANGA_SESSION_CANCELLED')),
+        confirmChapterPay: (title, kind, current): Promise<boolean> => this.confirmChapterPay(title, kind,
+          (): boolean => this.isMangaSurfaceCurrent(_identity) && current()),
         onSaveFailure: (message: string): void => {
           if (this.isMangaSurfaceCurrent(_identity)) this.onReadingFailure(this.sourceId, this.bookId, message);
         },

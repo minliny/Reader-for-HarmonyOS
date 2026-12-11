@@ -55,7 +55,7 @@ export struct ReaderSourceSwitchSurfaces {
         currentChapterTitle: this.reading.directoryChapterTitle || this.reading.book.mangaPosition?.chapterTitle || '',
         contentKind: this.reading.book.contentKind ?? 'text',
         allowCancelWhileSwitching: this.manga.canCancelPreparation() ||
-          this.source.host()?.canCancelPreparation(this.source.scopeId) === true,
+          this.source.host()?.canClose(this.source.scopeId) === true,
         reduceMotion: this.reduceMotion, consumeTopInset: this.consumeTopInset,
         interactive: this.interactive,
         onStop: this.actions.stop, onClose: this.actions.close, onRetry: this.actions.retry, onRefresh: this.actions.refresh,

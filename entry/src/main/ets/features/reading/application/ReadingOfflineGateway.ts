@@ -1,4 +1,6 @@
-import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingRecoveredOperation } from './ReadingOperationIntents';
+import { needsChapterPayConfirmation } from '../../../common/reading/ChapterPayActionPolicy';
+import { finishReadingImageClear, requestReadingMutation } from './ReadingMutationReceipt';
+import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOperationIntent, ReadingRecoveredOperation } from './ReadingLegacyOperationDrain';
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
@@ -9,6 +11,7 @@ import {
   type ReadingEntryPreparationsPort,
   type ReadingGatewayImageCacheIdentity,
   type ReadingGatewayImageChapterIdentity,
+  type ReadingImageClearScope,
   type ReadingImageResourcesPort,
   type RemoteReadingSession,
 } from '../../../common/reading/ReadingFlowTypes';
@@ -109,7 +112,7 @@ export class ReadingOfflineGateway {
   private backgroundWindow: ReadingOfflineGateway | undefined;
   private refreshedMangaSession?: RemoteReadingSession;
 
-  private clearIntents?: CacheClearOperationIntentStore;
+  private readonly clearIntents?: CacheClearOperationIntentStore;
   private readonly downloadOwned: boolean;
   private readonly downloadRequest?: ReadingGatewayRuntime['request'];
 
@@ -130,8 +133,6 @@ export class ReadingOfflineGateway {
         coordinator.request(method, params, options, 'background'),
     };
   }
-
-  installClearAuthority(intents: CacheClearOperationIntentStore): void { this.clearIntents ??= intents; }
 
   async loadProjection(
     session: RemoteReadingSession,
@@ -464,6 +465,7 @@ export class ReadingOfflineGateway {
     const readable = session.entries.find(entry => entry.index === chapterIndex &&
       entry.navigable !== false && entry.url.trim().length > 0);
     if (readable === undefined) throw new Error('MANGA_UPDATE_REQUIRES_READABLE_CHAPTER');
+    if (needsChapterPayConfirmation('manga', readable)) throw new Error('请先在阅读器确认购买该章节');
     const valid = this.preparations.captureContentValidity(session.identity.sourceId, session.identity.bookId);
     const current = (): boolean => isCurrent?.() !== false && valid();
     this.assertCurrent(current);
@@ -486,8 +488,15 @@ export class ReadingOfflineGateway {
     isCurrent?: OfflineRequestGuard): Promise<ReadingOfflineBookProgress> {
     const gateway = this.backgroundWindow ??= new ReadingOfflineGateway(this.runtime, undefined, false, undefined, true);
     const current = gateway.contentGuard(session, isCurrent);
+    this.assertRange(session, startInclusive, endExclusive);
     const proofs = new Map<string, OfflineChapterProof>();
-    const materialized = await gateway.materializeRange(session, startInclusive, endExclusive, current, proofs);
+    let materialized = session;
+    let start = startInclusive;
+    for (let index = start; index <= endExclusive; index += 1) {
+      if (index !== endExclusive && !needsChapterPayConfirmation(session.contentKind ?? 'text', session.entries[index])) continue;
+      if (start < index) materialized = await gateway.materializeRange(materialized, start, index, current, proofs);
+      start = index + 1;
+    }
     const window = { ...materialized, entries: materialized.entries.slice(startInclusive, endExclusive) };
     return gateway.loadProjectionResult(window, current, proofs);
   }
@@ -575,8 +584,8 @@ export class ReadingOfflineGateway {
     if (!session.entries.some(entry => entry.index >= startInclusive && entry.index < endExclusive && entry.navigable !== false && entry.url.trim().length > 0)) {
       return session;
     }
-    evidence?.dispatched();
     const params = this.prefetchParams(session, startInclusive, endExclusive);
+    evidence?.dispatched();
     if (session.contentKind === 'manga') params['contentKind'] = 'manga';
     const result = await this.requestDownload('cache.book.prefetch', params,
       evidence === undefined ? this.requestOptions(current, 300000) : { timeoutMs: 300000 });
@@ -658,11 +667,8 @@ export class ReadingOfflineGateway {
     let identity: ReadingGatewayImageChapterIdentity | undefined = undefined;
     try {
       this.assertCurrent(current);
-      // Old exact leases omit the image flag. The installed body is their
-      // evidence. Preserve the original token and disable context fallback.
-      const chapter = legacyEvidenceNeeded
-        ? await this.readLegacyMaterializationChapter(session, materialization.chapterIndex, current)
-        : await ReadingSessionGateway.loadRemoteChapter(this.commands, session, materialization.chapterIndex, current);
+      // The Core lease already owns the installed body.
+      const chapter = await this.readMaterializationChapter(session, materialization.chapterIndex, current);
       this.assertCurrent(current);
       identity = this.chapterIdentity(chapter);
       const resources = this.imageResources(chapter);
@@ -700,14 +706,13 @@ export class ReadingOfflineGateway {
     return undefined;
   }
 
-  private readLegacyMaterializationChapter(session: RemoteReadingSession, chapterIndex: number,
+  private readMaterializationChapter(session: RemoteReadingSession, chapterIndex: number,
     current: OfflineRequestGuard): Promise<ReadingSessionChapter> {
     const cachedReader: ReadingGatewayRuntime = {
       request: (method, params, options): Promise<ReaderCoreResultEvent> => this.commands.request(method, params, options),
     };
-    const cachedSession: RemoteReadingSession = { ...session, acquisitionMode: 'offline', hostRequirements: [] };
-    return ReadingSessionGateway.loadRemoteChapter(cachedReader, cachedSession, chapterIndex, current,
-      false, undefined, undefined, false);
+    return ReadingSessionGateway.loadRemoteChapter(cachedReader,
+      { ...session, acquisitionMode: 'offline', requiresContextRefresh: false, hostRequirements: [] }, chapterIndex, current);
   }
 
   private async forEachConcurrent<T>(
@@ -747,19 +752,10 @@ export class ReadingOfflineGateway {
     if (!session.entries.some(entry => entry.index === chapterIndex && entry.navigable !== false)) throw new Error('目标章节不可用');
     if (session.identity.sourceId === 'local') throw new Error('本地导入正文不是临时下载内容');
     this.assertCurrent(isCurrent);
-    const params: JsonObject = { scope: 'chapter', ...session.identity, chapterIndex };
-    const qualify = (data: JsonObject): JsonObject => this.qualifyClear(data, 'chapter');
-    if (this.clearIntents !== undefined) await this.clearIntents.execute('cache.clear', params, session.identity,
-      qualify, evidence, isCurrent ?? ((): boolean => true));
-    else {
-      evidence?.dispatched(); const result = await this.runtime.request('cache.clear', params, this.requestOptions(isCurrent));
-      qualify(result.data); evidence?.confirmed();
-    }
-    this.assertCurrent(isCurrent);
-    if (session.contentKind !== 'manga') {
-      await this.images.storage.clearChapter(session.identity.sourceId, session.identity.bookId, chapterIndex);
-    }
-    this.assertCurrent(isCurrent);
+    const identity = { ...session.identity };
+    const manga = session.contentKind === 'manga';
+    const params: JsonObject = { scope: 'chapter', ...identity, chapterIndex };
+    await this.clearWithImages(params, identity, 'chapter', isCurrent, evidence, manga ? undefined : false, chapterIndex);
   }
 
   async clearBookIdentity(
@@ -774,32 +770,49 @@ export class ReadingOfflineGateway {
     }
     this.assertCurrent(isCurrent);
     const params: JsonObject = { scope: 'book', sourceId, bookId };
-    const qualify = (data: JsonObject): JsonObject => this.qualifyClear(data, 'book');
-    if (this.clearIntents !== undefined) {
-      await this.clearIntents.execute('cache.clear', params, { sourceId, bookId }, qualify, evidence, isCurrent ?? ((): boolean => true));
-    } else {
-      // Legacy API compatibility; current production owner supplies the
-      // shared Reading/Settings finite cache-clear authority.
-      evidence?.dispatched(); const result = await this.runtime.request('cache.clear', params, evidence === undefined ? this.requestOptions(isCurrent) : {});
-      if (result.data['scope'] !== 'book') throw new Error('cache.clear did not confirm the exact book scope'); evidence?.confirmed();
-    }
-    this.assertCurrent(isCurrent);
-    // Core confirmation and platform image cleanup are independent. Recovery
-    // never silently repeats either destructive step.
-    await this.images.clearOfflineBookImages(sourceId, bookId, manga);
-    this.assertCurrent(isCurrent);
+    await this.clearWithImages(params, { sourceId, bookId }, 'book', isCurrent, evidence, manga);
   }
 
-  async pendingClearOperation(): Promise<ReadingOperationIntent | undefined> { return this.clearIntents?.pending(); }
+  private async clearWithImages(params: JsonObject, context: ReadingOperationContext, scope: 'chapter' | 'book',
+    isCurrent: OfflineRequestGuard | undefined, evidence: ReaderWriteEvidence | undefined,
+    manga: boolean | undefined, chapterIndex?: number): Promise<void> {
+    const imageScope: ReadingImageClearScope | undefined = manga === undefined ? undefined :
+      { sourceId: context.sourceId, bookId: context.bookId, manga, chapterIndex };
+    const files = imageScope === undefined ? undefined : await this.images.storage.captureClearFiles?.(imageScope);
+    const complete = imageScope === undefined ? undefined : (current: () => boolean): Promise<void> =>
+      finishReadingImageClear(this.images, imageScope, current, files);
+    const qualify = (data: JsonObject): JsonObject => this.qualifyClear(data, scope);
+    const current = isCurrent ?? ((): boolean => true);
+    if (this.clearIntents !== undefined) {
+      await this.clearIntents.execute('cache.clear', params, context, qualify, current, evidence, complete, manga, files);
+      return;
+    }
+    qualify(await requestReadingMutation(this.runtime, 'cache.clear', params, isCurrent, evidence));
+    evidence?.confirmed();
+    await complete?.(current);
+  }
+
+  retireLiveClears(): void { this.clearIntents?.retireLive(); }
+
+  async pendingClearOperation(context?: ReadingOperationContext): Promise<ReadingOperationIntent | undefined> { return this.clearIntents?.pending(context); }
   async discardBlockedClearOperation(expected: ReadingOperationIntent): Promise<boolean> {
     if (this.clearIntents === undefined) return false;
     return this.clearIntents.discardBlocked(expected);
   }
   async reconcileClearOperation(context: ReadingOperationContext, current: () => boolean,
-    evidence?: ReaderWriteEvidence, continueOriginal: boolean = false): Promise<ReadingRecoveredOperation | undefined> {
+    evidence?: ReaderWriteEvidence, continueOriginal: boolean = false, manga: boolean = false): Promise<ReadingRecoveredOperation | undefined> {
     const qualify = (data: JsonObject, intent: ReadingOperationIntent): JsonObject =>
       this.qualifyClear(data, intent.params['scope']);
-    return continueOriginal ? this.clearIntents?.continueOriginal(context, qualify, evidence, current) : this.clearIntents?.reconcile(context, qualify, current);
+    if (!continueOriginal) return this.clearIntents?.reconcile(context, qualify, current);
+    return this.clearIntents?.continueOriginal(context, qualify, evidence, current, async (intent): Promise<void> => {
+      const chapterIndex = intent.params['chapterIndex'];
+      if (intent.params['sourceId'] !== context.sourceId || intent.params['bookId'] !== context.bookId ||
+        (intent.params['scope'] === 'chapter' && (typeof chapterIndex !== 'number' || !Number.isSafeInteger(chapterIndex) || chapterIndex < 0)))
+        throw new Error('旧图片清理范围不匹配');
+      if (intent.params['scope'] === 'chapter' && manga) return;
+      await finishReadingImageClear(this.images, { sourceId: context.sourceId, bookId: context.bookId, manga,
+        chapterIndex: typeof chapterIndex === 'number' ? chapterIndex : undefined }, current);
+    });
   }
   private qualifyClear(data: JsonObject, scope: unknown): JsonObject {
     if (data['scope'] !== scope) throw new Error('cache.clear receipt scope mismatch');
@@ -962,6 +975,8 @@ export class ReadingOfflineGateway {
   }
 
   private prefetchParams(session: RemoteReadingSession, start: number, end: number): JsonObject {
+    if (session.entries.slice(start, end).some(entry => needsChapterPayConfirmation(session.contentKind ?? 'text', entry)))
+      throw new Error('请先在阅读器确认购买该章节');
     return { sourceId: session.identity.sourceId, bookId: session.identity.bookId,
       chapterRange: [start, end], priority: 0, requestedAt: Date.now() };
   }
