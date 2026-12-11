@@ -1054,24 +1054,21 @@ export function resolveDeployment(options, mode = 'inspect', deps = {}) {
 
 export function inspectDeployment(options) {
   const resolved = resolveDeployment(options);
-  try {
-    const observed = resolved.storageAdmission?.status === 'OBSERVED';
-    console.log(JSON.stringify({
-      status: observed ? 'OBSERVED' : 'STOP',
-      runId: resolved.verified.manifest.runId,
-      targetKind: resolved.targetKind,
-      ...hdcRouteEvidence(resolved.hdcRoute),
-      targetRef: resolved.targetRef,
-      artifact: { kind: resolved.artifact.kind, sha256: resolved.artifact.sha256, signature: resolved.artifact.signature },
-      installed: resolved.installed,
-      route: resolved.route,
-      readiness: resolved.readiness,
-      storageAdmission: resolved.storageAdmission ?? { status: 'STOP', reason: resolved.route.reason },
-    }, null, 2));
-    if (!observed) process.exitCode = 3;
-  } finally {
-    releaseStorageAdmission(resolved.storageAdmission);
-  }
+  const observed = resolved.storageAdmission?.status === 'OBSERVED';
+  releaseStorageAdmission(resolved.storageAdmission, { requireRecovery: observed });
+  console.log(JSON.stringify({
+    status: observed ? 'OBSERVED' : 'STOP',
+    runId: resolved.verified.manifest.runId,
+    targetKind: resolved.targetKind,
+    ...hdcRouteEvidence(resolved.hdcRoute),
+    targetRef: resolved.targetRef,
+    artifact: { kind: resolved.artifact.kind, sha256: resolved.artifact.sha256, signature: resolved.artifact.signature },
+    installed: resolved.installed,
+    route: resolved.route,
+    readiness: resolved.readiness,
+    storageAdmission: resolved.storageAdmission ?? { status: 'STOP', reason: resolved.route.reason },
+  }, null, 2));
+  if (!observed) process.exitCode = 3;
 }
 
 export function assertInstalledAppVersion(expected, installed) {
@@ -1164,12 +1161,13 @@ export function installDeployment(options, deps = {}) {
     startedAt: new Date().toISOString(),
   }, false);
   let storageAdmission;
-  let useExternalBackup = false;
+  let pendingStorageRelease;
   try {
     const resolved = d.resolveDeployment(options, 'install', deps);
     storageAdmission = resolved.storageAdmission;
-    useExternalBackup = resolved.backupStorage === true ||
+    const useExternalBackup = resolved.backupStorage === true ||
       (resolved.backupStorage === undefined && Boolean(storageAdmission));
+    if (useExternalBackup) pendingStorageRelease = storageAdmission;
     if (!resolved.route.allowed) d.fail(`deployment stopped: ${resolved.route.reason}`, 3);
     // A successful install followed by a failed launch must still protect the
     // package. Keep this marker across errors/crashes until a full receipt exists.
@@ -1300,6 +1298,11 @@ export function installDeployment(options, deps = {}) {
       resolved.verified.directory,
       `deploy-${resolved.targetKind}-${resolved.targetRef}-${d.timestampId()}.json`,
     );
+    if (pendingStorageRelease) {
+      const session = pendingStorageRelease;
+      pendingStorageRelease = undefined;
+      d.releaseStorageAdmission(session, { requireRecovery: true });
+    }
     d.writeJson(receiptPath, receipt);
     d.rmSync(installProtection);
     d.console.log(JSON.stringify({
@@ -1318,7 +1321,8 @@ export function installDeployment(options, deps = {}) {
       process.exitCode = 1;
     }
   } finally {
-    if (useExternalBackup) d.releaseStorageAdmission(storageAdmission);
-    d.rmSync(lockDir, { recursive: true, force: true });
+    try {
+      if (pendingStorageRelease) d.releaseStorageAdmission(pendingStorageRelease);
+    } finally { d.rmSync(lockDir, { recursive: true, force: true }); }
   }
 }

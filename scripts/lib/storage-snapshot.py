@@ -53,20 +53,24 @@ def main():
     logical = admission / "reader-core.sqlite3"
     if (raw / "storage-meta.json").exists():
         shutil.copyfile(raw / "storage-meta.json", admission / "storage-meta.json")
-    source = sqlite3.connect((work / "reader-core.sqlite3").resolve().as_uri() + "?mode=rw", uri=True)
     try:
-        source.execute("PRAGMA query_only=ON")
-        destination = sqlite3.connect(logical)
+        source = sqlite3.connect((work / "reader-core.sqlite3").resolve().as_uri() + "?mode=rw", uri=True)
         try:
-            destination.execute("PRAGMA synchronous=NORMAL")
-            source.backup(destination)
-            checked = destination.execute("PRAGMA quick_check").fetchall()
-            if checked != [("ok",)]:
-                raise RuntimeError("SQLite logical snapshot quick_check failed")
+            source.execute("PRAGMA query_only=ON")
+            destination = sqlite3.connect(logical)
+            try:
+                destination.execute("PRAGMA synchronous=NORMAL")
+                source.backup(destination)
+                checked = destination.execute("PRAGMA quick_check").fetchall()
+                if checked != [("ok",)]:
+                    raise RuntimeError("SQLite logical snapshot quick_check failed")
+            finally:
+                destination.close()
         finally:
-            destination.close()
+            source.close()
     finally:
-        source.close()
+        for suffix in ("", "-wal", "-shm"):
+            (work / f"reader-core.sqlite3{suffix}").unlink(missing_ok=True)
     after_paths = sorted(raw.iterdir(), key=lambda value: value.name)
     if [p.name for p in after_paths] != [p.name for p in raw_paths] or [stat_token(p) for p in after_paths] != before_stats:
         raise RuntimeError("raw storage backup changed while constructing analysis copy")

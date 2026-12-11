@@ -21,7 +21,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  appendFileSync, mkdirSync, readFileSync, renameSync,
+  appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync,
   rmSync, writeFileSync,
 } from 'node:fs';
 import { isAbsolute, parse, resolve } from 'node:path';
@@ -33,6 +33,7 @@ const DEFAULT_ROOT = resolve(process.env.READER_LOCK_DIR || tmpdir(), 'reader-hd
 const DEFAULT_WAIT_MS = 30000;
 const DEFAULT_SERVER_KEY = '127.0.0.1:8710';
 const POLL_MS = 100;
+const leaseRoot = configured => resolve(configured ?? process.env.READER_HDC_LEASE_ROOT ?? DEFAULT_ROOT);
 
 const fail = message => { throw new Error(message); };
 const targetRef = target => createHash('sha256').update(target).digest('hex').slice(0, 12);
@@ -124,7 +125,7 @@ function parseArgs(argv) {
   for (const key of ['--target', '--hdc']) if (typeof options[key] !== 'string' || !options[key]) fail(`${key} is required`);
   if (!/^[A-Za-z0-9._:\[\]-]{1,256}$/.test(options['--target']) || options['--target'].startsWith('-')) fail('invalid exact target');
   if (!isAbsolute(options['--hdc']) || /[\0\r\n]/.test(options['--hdc'])) fail('--hdc must be an absolute path');
-  const root = resolve(options['--lock-root'] ?? process.env.READER_HDC_LEASE_ROOT ?? DEFAULT_ROOT);
+  const root = leaseRoot(options['--lock-root']);
   if (root === parse(root).root) fail('lock root cannot be filesystem root');
   const waitMs = Number(options['--wait-ms'] ?? DEFAULT_WAIT_MS);
   if (!Number.isInteger(waitMs) || waitMs < 0 || waitMs > 3600000) fail('--wait-ms must be an integer in 0..3600000');
@@ -151,6 +152,20 @@ function readOwner(lockDir) {
     if (!Number.isInteger(owner.pid) || owner.pid <= 0 || typeof owner.token !== 'string') return null;
     return owner;
   } catch (_) { return null; }
+}
+
+export function otherHdcLeaseActive({ serverKey, target } = {}) {
+  const root = leaseRoot();
+  try {
+    return readdirSync(root).some(name => {
+      if (!/^[a-f0-9]{12}\.lock$/.test(name)) return false;
+      const owner = readOwner(resolve(root, name));
+      if (owner?.pid === process.pid && owner.purpose === 'bounded-storage-deployment' &&
+          owner.serverKey === serverKey && owner.target === target) return false;
+      return !owner || owner.foregroundStartPending || owner.commandStartPending ||
+        pidAlive(owner.pid) || (owner.childPid && pidAlive(owner.childPid));
+    });
+  } catch (error) { return error.code !== 'ENOENT'; }
 }
 
 async function acquireLease({ root, target, targetRefValue, lockRefValue, waitMs, owner }) {
