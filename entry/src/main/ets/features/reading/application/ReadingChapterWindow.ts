@@ -221,7 +221,7 @@ export class ReadingChapterWindow {
       throw new Error('reading chapter does not belong to the configured session');
     }
     requireNonBlank(chapter.chapterTitle, 'chapterTitle');
-    requireNonBlank(chapter.content, 'content');
+    if (typeof chapter.content !== 'string') throw new Error('content must be a string');
     requireNonBlank(chapter.contentVersion, 'contentVersion');
     if (!Number.isSafeInteger(chapter.chapterIndex) || chapter.chapterIndex < 0) {
       throw new Error('chapterIndex must be a non-negative safe integer');

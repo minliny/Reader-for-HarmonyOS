@@ -6,6 +6,7 @@ import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
 import {
   createDefaultReaderAppearanceSnapshot,
+  resolveMeasuredReaderAppearanceSnapshot,
   type ReaderAppearanceSnapshot,
 } from '../application/ReaderAppearanceState';
 import {
@@ -390,7 +391,7 @@ export struct ReaderPageTurnStage {
       chromeTopTranslateY: this.topInfoMovesWithPage ? 0 : -this.translateY,
       pageFragmentsProvider: (): ReadingSurfacePageFragment[] => this.slotPage(slot).fragments,
       layout: this.layout,
-      appearance: this.slotPage(slot).appearance ?? this.appearance,
+      appearance: resolveMeasuredReaderAppearanceSnapshot(this.slotPage(slot).appearance, this.appearance),
       facingChapter: this.slotPage(slot).facingChapter,
       bookmark: this.slotPage(slot).bookmark,
       bookmarkMode: this.currentPageSlot === slot && this.turnDirection === undefined ? this.bookmarkMode : undefined,

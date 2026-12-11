@@ -251,7 +251,10 @@ test('R21: ReaderTtsSessionCoordinator attaches sessionGeneration to ReaderTtsPr
     commits.push(progress);
   });
   try {
-    await session.start({ chapter, content: 'headtail', contentVersion: 'v1', scalarPosition: 0 });
+    session.setTimer(60_000);
+    assert.equal(session.getTransportState().timerDeadlineMs, undefined, 'idle settings cannot arm a speech timer');
+    await session.start({ chapter, content: 'headtail', contentVersion: 'v1', scalarPosition: 0, timerDurationMs: 60_000 });
+    assert.ok(session.getTransportState().timerDeadlineMs);
     event?.({ type: 'start', requestId: playback[0].requestId });
     await session.whenSettled();
     const activeGen = session.getState().sessionGeneration;
@@ -262,6 +265,7 @@ test('R21: ReaderTtsSessionCoordinator attaches sessionGeneration to ReaderTtsPr
     // Stopping synchronously bumps sessionGeneration and marks status stopping before progressLane drains.
     const stopping = session.stop('user');
     assert.equal(session.getState().status, 'stopping');
+    assert.equal(session.getTransportState().timerDeadlineMs, undefined);
     assert.notEqual(session.getState().sessionGeneration, commits[0]?.sessionGeneration);
     await stopping;
   } finally {

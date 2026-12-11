@@ -4,7 +4,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
 import { readerRegisteredFontFamily } from '../../../ui/foundation/ReaderFonts';
 import type { ReaderAppearanceSnapshot } from '../application/ReaderAppearanceState';
-import { ParagraphRange, type MeasuredReadingLine } from '../application/ReadingMeasurementFacts';
+import { ParagraphRange, type MeasuredReadingLine, READER_MEASUREMENT_BATCH_PARAGRAPHS,
+  READER_MEASUREMENT_BATCH_UTF16, reverseReadingBatchStart } from '../application/ReadingMeasurementFacts';
 import { collectForwardMeasuredLines, collectReverseMeasuredLines, type ReaderNativeLineExtents } from '../application/ReadingMeasuredLineTraversal';
 import { ReadingSurfaceLayoutMap, type ReadingSurfaceLineMetric } from '../application/ReadingSurfaceLayoutMap';
 import { READER_MEASUREMENT_UNICODE_PROBE, ReaderMeasurementRun,
@@ -23,11 +24,6 @@ import {
 import { ReaderNativeTextMeasurement, READER_CHAPTER_TITLE_FONT_SIZE_FP, type ReaderNativeTextStyle } from './ReaderNativeTextMeasurement';
 import type { ReaderMeasuredBatchResult, ReaderMeasuredParagraphResult, ReaderPhysicalPaginationOwner } from './ReaderPhysicalPaginationOwner';
 import { ReadingSurfacePageFragment } from '../presentation/ReadingPhysicalPageModels';
-
-// These limits bound allocation. One original paragraph stays whole so native
-// shaping retains its bidi and grapheme context across an interior anchor.
-const MAX_MEASUREMENT_BATCH_PARAGRAPHS = 8;
-const MAX_MEASUREMENT_BATCH_UTF16 = 12 * 1024;
 
 /** Shaping uses the complete original paragraph even for an interior resume target. */
 export interface MeasurementParagraph {
@@ -102,7 +98,6 @@ export class ReaderReadingMeasurementNative {
   clear(): void { this.nodes.clear(); }
 
   get hasBatch(): boolean { return this.batch.length > 0; }
-  get firstParagraph(): MeasurementParagraph | undefined { return this.batch[0]; }
 
   clearBatch(): void { this.batch.length = 0; }
 
@@ -143,7 +138,7 @@ export class ReaderReadingMeasurementNative {
     this.clear();
     this.clearBatch();
     let totalUtf16 = 0;
-    while (this.nextRangeIndex < ranges.length && this.batch.length < MAX_MEASUREMENT_BATCH_PARAGRAPHS) {
+    while (this.nextRangeIndex < ranges.length && this.batch.length < READER_MEASUREMENT_BATCH_PARAGRAPHS) {
       const range = ranges[this.nextRangeIndex];
       const startScalar = Math.max(range.startScalar, this.firstRangeStartScalar);
       const utf16Length = range.endUtf16 - range.startUtf16;
@@ -153,7 +148,7 @@ export class ReaderReadingMeasurementNative {
         continue;
       }
       // Shape a large paragraph in full so bidi and grapheme context stay intact.
-      if (this.batch.length > 0 && totalUtf16 + utf16Length > MAX_MEASUREMENT_BATCH_UTF16) break;
+      if (this.batch.length > 0 && totalUtf16 + utf16Length > READER_MEASUREMENT_BATCH_UTF16) break;
       this.batch.push(this.measurementParagraph(content, range, this.nextRangeIndex,
         startScalar, `${range.id}:${startScalar}`));
       totalUtf16 += utf16Length;
@@ -165,10 +160,14 @@ export class ReaderReadingMeasurementNative {
 
   preparePrevious(content: string, ranges: ParagraphRange[], index: number): number | undefined {
     if (index < 0) return undefined;
-    const range = ranges[index];
     this.clear();
-    this.batch.splice(0, this.batch.length, this.measurementParagraph(content, range, index, range.startScalar, range.id));
-    return index - 1;
+    this.clearBatch();
+    const first = reverseReadingBatchStart(ranges, index);
+    for (let rangeIndex = index; rangeIndex >= first; rangeIndex -= 1) {
+      const range = ranges[rangeIndex];
+      this.batch.push(this.measurementParagraph(content, range, rangeIndex, range.startScalar, range.id));
+    }
+    return first - 1;
   }
 
   private measurementParagraph(content: string, range: ParagraphRange, index: number,
@@ -204,15 +203,18 @@ export class ReaderReadingMeasurementNative {
 
   titleHeight(): number { return this.measuredTitleHeight; }
 
-  beginBatch(titleRequired: () => boolean, title: () => string): void {
+  beginBatch(titleRequired: () => boolean, title: () => string,
+    shapeReverseText?: (startScalar: number) => boolean): void {
     this.clear();
     const style = this.bodyStyle();
     if (this.run.requiresUnicodeProbe()) {
       this.nodes.measure(this.surface.context(), READER_MEASUREMENT_UNICODE_PROBE, this.unicodeProbe, style);
     }
     this.measureTitle(titleRequired, title);
-    // Shape the paragraph lazily when page admission reaches it.
-    for (const paragraph of this.batch) paragraph.nativeMeasured = false;
+    for (const paragraph of this.batch) {
+      paragraph.nativeMeasured = false;
+      if (shapeReverseText?.(paragraph.chapterStartScalar) === true) this.measureParagraph(paragraph);
+    }
   }
 
   readUnicode(): ReaderUnicodeMeasurement {

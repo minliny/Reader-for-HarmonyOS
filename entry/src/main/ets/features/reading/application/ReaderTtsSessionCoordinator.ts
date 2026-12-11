@@ -739,17 +739,19 @@ export class ReaderTtsSessionCoordinator {
   private resetMediaMetadata(): void { this.host.updateMediaMetadata?.(DEFAULT_TTS_MEDIA_METADATA); }
 
   setTimer(duration: number | undefined): void {
-    const deadline = duration === undefined ? undefined : Date.now() + duration;
-    if (duration !== undefined && (!Number.isSafeInteger(duration) || duration <= 0 || !Number.isSafeInteger(deadline))) {
+    const activeDuration = this.session === undefined ? undefined : duration;
+    const deadline = activeDuration === undefined ? undefined : Date.now() + activeDuration;
+    if (activeDuration !== undefined &&
+      (!Number.isSafeInteger(activeDuration) || activeDuration <= 0 || !Number.isSafeInteger(deadline))) {
       throw new Error('定时停止时长无效');
     }
     this.clearTimer();
     this.publish({ timerDeadlineMs: deadline });
-    if (duration === undefined) return;
+    if (activeDuration === undefined) return;
     const revision = this.timerRevision;
     this.timer = setTimeout((): void => {
       if (revision === this.timerRevision && !this.disposed) this.voidLogged(this.stop('timer'), 'timer');
-    }, duration);
+    }, activeDuration);
   }
 
   private clearTimer(): void {

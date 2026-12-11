@@ -13,6 +13,7 @@ export interface ReaderAppearancePersistence {
 
 export type ReaderAppearanceChange = (current: ReaderAppearanceSnapshot) => ReaderAppearanceSnapshot;
 export type ReaderAppearanceChangeGuard = (current: ReaderAppearanceSnapshot) => boolean;
+export type ReaderAppearanceRevisionListener = (revision: number) => void;
 
 export class ReaderAppearanceCommit {
   readonly revision: number;
@@ -149,7 +150,8 @@ export class ReaderAppearanceStore {
     try { listener(state); } catch (_) { /* Presentation cannot change a durable write receipt. */ }
   }
 
-  async change(change: ReaderAppearanceChange, guard?: ReaderAppearanceChangeGuard):
+  async change(change: ReaderAppearanceChange, guard?: ReaderAppearanceChangeGuard,
+    onAccepted?: ReaderAppearanceRevisionListener):
     Promise<ReaderAppearanceCommit | undefined> {
     const applied = this.changeTail.then(async (): Promise<ReaderAppearanceCommit | undefined> => {
       await this.ensureLoaded();
@@ -164,6 +166,8 @@ export class ReaderAppearanceStore {
       }
       this.snapshot = next;
       this.revision += 1;
+      // The originating view must acknowledge its write before the shared revision reaches its watcher.
+      try { onAccepted?.(this.revision); } catch (_) { /* A view cannot reject an accepted preference. */ }
       this.publish();
       return new ReaderAppearanceCommit(this.revision, this.enqueueSave());
     });

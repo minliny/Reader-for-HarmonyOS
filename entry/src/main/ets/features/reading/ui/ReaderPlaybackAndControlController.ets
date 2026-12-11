@@ -1,4 +1,5 @@
 import type { ReaderContentSearchGateway } from '../presentation/ReaderContentSearchPublication';
+import type { ReadingPlaybackOwner } from '../application/ReadingAuxiliaryFlowBridge';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ReaderTtsPrivacyPreferences } from '../../../app/ReaderTtsPrivacyPreferences';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
@@ -106,6 +107,7 @@ export interface ReaderPlaybackEffects {
   readonly refreshChapter: () => void;
   readonly hydrateCatalog: () => Promise<void> | undefined;
   readonly advanceSpeechChapter: (index: number, offset: number) => void;
+  readonly retireStalePlaybackChapter: () => void;
   readonly commitSpeechProgress: (chapter: ReadingSessionChapter, anchor: CoreReadingAnchor,
     layout: CoreReadingLayout, current: () => boolean, selection: number) => Promise<void>;
   readonly completeEntryWindow: (chapter: ReadingSessionChapter) => Promise<void>;
@@ -399,6 +401,30 @@ export class ReaderPlaybackAndControlController {
 
   // ---- Auto-page, Prefetch & Capsule Visibility ----
 
+  retireNavigationPlayback(owner?: ReadingPlaybackOwner): void {
+    this.ctx.shared.auxiliaryFlows.retirePlayback({
+      retirePendingStarts: (): void => this.retirePendingStarts(),
+      stopSpeech: (): void => {
+        this.invalidateSpeechFollow();
+        this.clearTtsChapterEndTimer();
+        const status = this.ctx.renderState.session.ttsState.status;
+        if (status === 'playing' || status === 'preparing' || status === 'paused' ||
+          status === 'resuming' || status === 'interrupted') {
+          this.stopTtsSession('contentChanged', (error: Error): void => {
+            hilog.warn(0x5244, 'Reader', 'TTS navigation stop warning: %{private}s', errorMessageOf(error));
+          });
+        } else {
+          this.stopReaderTtsAudition();
+        }
+      },
+      stopAutomaticPage: (): void => {
+        this.ctx.shared.autoPage.reset();
+        this.effects.cancelAutomaticPageStart('autoTimer');
+        this.launchMotion.onSessionStopped('autoPage');
+      },
+    }, owner);
+  }
+
   retirePendingStarts(): void {
     const startPending = this.ttsStartGeneration;
     const autoPending = this.ctx.shared.autoPage.pendingStart();
@@ -552,6 +578,9 @@ export class ReaderPlaybackAndControlController {
       (state: ReaderTtsState): void => {
         if (!active()) return;
         this.ctx.renderState.session.ttsState = state;
+        const follow = this.ctx.renderState.published.activeTtsFollowLease;
+        if (follow !== undefined && !this.ctx.renderState.isTtsFollowCurrent(follow)) this.invalidateSpeechFollow();
+        else this.effects.retireStalePlaybackChapter();
         this.launchMotion.syncTtsLaunchState(state.status);
         this.refreshTtsWindowPolicy();
         this.syncTtsFollowState(state);
@@ -761,6 +790,7 @@ export class ReaderPlaybackAndControlController {
     this.ctx.shared.ttsFollow.positioning = undefined;
     this.ctx.renderState.published.activeTtsFollowLease = undefined;
     this.effects.cancelAutomaticPageStart('ttsFollow');
+    this.effects.retireStalePlaybackChapter();
   }
 
   scheduleTtsFollow(): void {
@@ -906,7 +936,7 @@ export class ReaderPlaybackAndControlController {
     });
   }
 
-  private stopTtsSession(source: 'user' | 'screenOff', onFailure: (error: Error) => void): void {
+  private stopTtsSession(source: 'user' | 'screenOff' | 'contentChanged', onFailure: (error: Error) => void): void {
     this.ttsStartGeneration += 1;
     this.launchMotion.onSessionStopped('tts');
     void this.ttsCoordinatorValue?.stop(source).catch(onFailure);
@@ -1340,6 +1370,7 @@ export class ReaderPlaybackAndControlController {
     this.ctx.shared.autoPage.reset();
     this.resetQuickSearch();
     this.invalidateSpeechFollow();
+    this.clearTtsChapterEndTimer();
     this.ttsStartGeneration += 1;
     this.ttsPreparation.reset();
     this.ttsPreferences?.retireChoiceObservations();

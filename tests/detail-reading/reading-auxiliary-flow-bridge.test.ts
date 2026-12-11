@@ -145,3 +145,61 @@ test('capsule geometry retains the latest frozen sample but validates its identi
   assert.equal(measurements.flush(current, committed)?.width, 152);
   assert.equal(measurements.flush(current, committed), undefined);
 });
+
+test('chapter travel preserves only the owning playback and other navigation boundaries stop both', () => {
+  const bridge = new ReadingAuxiliaryFlowBridge();
+  const calls: string[] = [];
+  const host = {
+    retirePendingStarts: () => { calls.push('retire'); },
+    stopSpeech: () => { calls.push('stop speech'); },
+    stopAutomaticPage: () => { calls.push('stop automatic paging'); },
+  };
+  bridge.retirePlayback(host, 'speech');
+  bridge.retirePlayback(host, 'automaticPage');
+  bridge.retirePlayback(host);
+  assert.deepEqual(calls, ['retire', 'stop automatic paging', 'retire', 'stop speech',
+    'retire', 'stop speech', 'stop automatic paging']);
+});
+
+test('source or mode retirement cancels both automatic deadlines and fences late chapter completion', () => {
+  let now = 0;
+  let nextTimer = 0;
+  const timers = new Map<number, () => void>();
+  let turns = 0;
+  const automaticPage = new ReaderAutoPageCoordinator({
+    now: () => now,
+    schedule: callback => { timers.set(++nextTimer, callback); return nextTimer; },
+    cancel: timer => { timers.delete(timer); }, active: () => true, ready: () => true,
+    canResumeTurn: () => true, turn: () => { turns += 1; return { kind: 'busy' }; }, changed: () => {},
+  });
+  automaticPage.start();
+  const previousGeneration = automaticPage.snapshot().generation;
+  automaticPage.armPageTimer(true);
+  automaticPage.armSessionTimer(true);
+  assert.equal(timers.size, 2);
+  const lateCallback = timers.get(1)!;
+  automaticPage.reset();
+  assert.equal(timers.size, 0);
+  const retiredStart = automaticPage.beginStart();
+  automaticPage.reset();
+  assert.equal(automaticPage.admitStart(retiredStart), false);
+  automaticPage.start();
+  automaticPage.armPageTimer(true);
+  now = 8000;
+  lateCallback();
+  assert.equal(turns, 0);
+  const [timer, due] = [...timers.entries()][0];
+  timers.delete(timer);
+  due();
+  assert.equal(turns, 1);
+  assert.equal(automaticPage.snapshot().awaitingPageCommit, true);
+  automaticPage.requestTurn(previousGeneration);
+  automaticPage.retryTurn(previousGeneration);
+  assert.equal(turns, 1);
+  assert.equal(automaticPage.snapshot().awaitingPageCommit, true);
+  automaticPage.resumePendingTurn();
+  assert.equal(turns, 2);
+  automaticPage.dispose();
+  assert.equal(timers.size, 0);
+  assert.equal(automaticPage.snapshot().status, 'stopped');
+});

@@ -1,4 +1,11 @@
-import { ReaderContinuousViewport, type ReaderContinuousImageAnchor } from './ReaderContinuousReadingProjection';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { errorMessageOf } from '../../../common/ErrorMessage';
+import {
+  readerContinuousListIdentity,
+  ReaderContinuousViewport,
+  type ReaderContinuousAnchorTarget,
+  type ReaderContinuousImageAnchor,
+} from './ReaderContinuousReadingProjection';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderUIFrameCallback } from './ReaderUIFrameCallback';
 import type { ReaderQuoteCardAction } from '../application/ReaderShareActions';
@@ -31,6 +38,7 @@ import {
   ReadingSurface,
   ReadingSurfacePageFragment,
   readerReadingImageSource,
+  ReaderUnavailableReadingFragment,
 } from './ReadingSurface';
 
 const CONTINUOUS_TAP_SLOP = 12;
@@ -221,7 +229,10 @@ export struct ReaderContinuousReadingStage {
               if ((fragment.continuousSpaceBefore ?? (index > (this.hasTitleItem() ? 1 : 0))) && fragment.isParagraphStart) {
                 Blank().height(this.appearance.paragraphSpacing);
               }
-              if (readerReadingImageSource(fragment) !== undefined) {
+              if (fragment.unavailable !== undefined) {
+                ReaderUnavailableReadingFragment({ kind: fragment.unavailable, heightVp: fragment.layoutHeight,
+                  ink: readerAppearanceThemeStyle(this.appearance.activeTheme).ink });
+              } else if (readerReadingImageSource(fragment) !== undefined) {
                 Image(readerReadingImageSource(fragment)!)
                   .width(`${fragment.imageWidthBasisPoints / 100}%`)
                   .height(fragment.imageHeight)
@@ -367,7 +378,7 @@ export struct ReaderContinuousReadingStage {
     // replace its former Blank branch; untouched text/image rows keep keys.
     const imageRevision = fragment.text.length === 0 ?
       `:${fragment.fileUri ?? ''}:${fragment.imageHeight}:${fragment.imageWidthBasisPoints}` : '';
-    return `${mountIdentity}:${fragment.id}${imageRevision}`;
+    return `${mountIdentity}:${fragment.id}${imageRevision}:${fragment.unavailable ?? ''}`;
   }
 
   private hasTitleItem(): boolean {
@@ -565,11 +576,26 @@ export struct ReaderContinuousReadingStage {
 
   private onContentRevisionChanged(): void {
     if (!this.mounted) return;
-    const frame = this.frameProvider();
-    if (frame === undefined || frame.fragments.length === 0) return;
-    const identity = JSON.stringify([frame.chapterIdentity, frame.geometryKey, frame.initialAnchorRevision]);
+    try {
+      const frame = this.frameProvider();
+      if (frame === undefined || frame.fragments.length === 0) return;
+      this.applyContentFrame(frame);
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'Continuous content update failed: %{private}s', errorMessageOf(error));
+    }
+  }
+
+  private applyContentFrame(frame: ReaderContinuousRenderFrame): void {
+    const identity = readerContinuousListIdentity(frame.chapterIdentity, frame.geometryKey);
     if (identity !== this.listMountIdentity) {
       this.mountListAtAnchor(frame, identity);
+      return;
+    }
+    if (frame.initialAnchorRevision !== this.renderFrame?.initialAnchorRevision) {
+      this.prepareInitialAnchor(frame);
+      this.renderFrame = frame;
+      this.reloadFragments();
+      this.tryApplyInitialScroll(this.viewport.initialGeneration);
       return;
     }
     this.renderFrame = frame;
@@ -681,46 +707,48 @@ export struct ReaderContinuousReadingStage {
   }
 
   private mountListAtAnchor(frame: ReaderContinuousRenderFrame, identity: string): void {
-    this.viewport.beginInitialScroll();
-    this.viewport.retireImageAnchor();
     this.viewport.clearParagraphPositions();
+    this.prepareInitialAnchor(frame);
     this.listAttached = false;
     this.onScrollerReady(undefined);
+    this.renderFrame = frame;
+    // The old native List keeps its own rows and Scroller until disposal.
+    this.fragmentDataSource = new ContinuousFragmentDataSource(this.continuousListItems());
+    this.listScroller = new Scroller();
+    this.titleItemCount = frame.chapterTitle.length > 0 ? 1 : 0;
+    this.viewport.reindex(frame.fragments);
+    this.lastAppliedContentRevision = this.contentRevision;
+    this.listMountIdentity = identity;
+  }
+
+  private prepareInitialAnchor(frame: ReaderContinuousRenderFrame): void {
+    this.viewport.retireImageAnchor();
     this.completedStationaryTouch = false;
     this.resetTouch();
     this.programmaticScrollPending = false;
     this.releaseInitialParagraph();
-    const target = this.viewport.initialTarget(frame.fragments, frame.initialFragmentIndex,
-      (): number => frame.initialFragmentProgress, (): number => this.appearance.paragraphSpacing);
-    const fragment = target.fragment;
-    let y: number;
-    if (fragment.nativeParagraph !== undefined) {
-      this.initialParagraph = prepareReaderNativeParagraph(this.getUIContext(), fragment.nativeParagraph);
-      this.initialParagraphKey = fragment.nativeParagraph.key;
-      const position = this.initialParagraph.position;
-      y = position.yForScalar(target.scalar);
-      this.viewport.bindParagraphPosition(fragment.id, fragment.nativeParagraph.key, position);
-    } else if (fragment.imageHeight > 0) {
-      y = fragment.imageHeight * target.progress;
-    } else throw new Error('CONTINUOUS_INITIAL_GEOMETRY_UNAVAILABLE');
-    if (!Number.isFinite(y) || y < 0) {
+    const issue = this.viewport.prepareInitialScroll(frame.fragments,
+      { index: frame.initialFragmentIndex, progress: frame.initialFragmentProgress },
+      frame.chapterTitle.length > 0, this.appearance.paragraphSpacing,
+      (target: ReaderContinuousAnchorTarget<ReadingSurfacePageFragment>): number | undefined =>
+        this.initialAnchorOffset(target));
+    if (issue !== undefined) {
       this.releaseInitialParagraph();
-      throw new Error('CONTINUOUS_INITIAL_GEOMETRY_INVALID');
+      hilog.warn(0x5244, 'Reader', 'Continuous initial anchor fallback: %{public}s', issue);
+    } else if (this.initialParagraph !== undefined) {
+      this.viewport.bindParagraphPosition(frame.fragments[this.viewport.visibleStart].id,
+        this.initialParagraphKey, this.initialParagraph.position);
     }
-    const hasTitle = (): boolean => frame.chapterTitle.length > 0;
-    const index = this.viewport.listIndex(frame.fragments, frame.initialFragmentIndex,
-      (): number => frame.initialFragmentProgress, hasTitle);
-    this.viewport.setInitialCommand(index, y, target.paragraphSpace, hasTitle);
+  }
 
-    // The old native List keeps its own rows and Scroller until disposal.
-    // Attach the destination with the exact index and offset already prepared.
-    this.renderFrame = frame;
-    this.fragmentDataSource = new ContinuousFragmentDataSource(this.continuousListItems());
-    this.listScroller = new Scroller();
-    this.titleItemCount = hasTitle() ? 1 : 0;
-    this.viewport.reindex(frame.fragments);
-    this.lastAppliedContentRevision = this.contentRevision;
-    this.listMountIdentity = identity;
+  private initialAnchorOffset(target: ReaderContinuousAnchorTarget<ReadingSurfacePageFragment>): number | undefined {
+    const fragment = target.fragment;
+    if (fragment.nativeParagraph === undefined) {
+      return fragment.imageHeight > 0 ? fragment.imageHeight * target.progress : undefined;
+    }
+    this.initialParagraph = prepareReaderNativeParagraph(this.getUIContext(), fragment.nativeParagraph);
+    this.initialParagraphKey = fragment.nativeParagraph.key;
+    return this.initialParagraph.position.yForScalar(target.scalar);
   }
 
   private tryApplyInitialScroll(generation: number): void {
@@ -728,12 +756,17 @@ export struct ReaderContinuousReadingStage {
     // API >= 14: onAttach runs before the first List layout, and a nonanimated
     // jump overrides initialIndex. Both coordinates are already prepared.
     // No child onAppear or native resolver may issue the initial command.
-    this.listScroller.scrollToIndex(this.viewport.initialListIndex, false, ScrollAlign.START,
-      { extraOffset: LengthMetrics.vp(this.viewport.initialOffset) });
-    this.viewport.markInitialScrollIssued();
-    this.getUIContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
-      if (this.confirmInitialScroll(generation)) this.onContentScrollStopped();
-    }));
+    try {
+      this.listScroller.scrollToIndex(this.viewport.initialListIndex, false, ScrollAlign.START,
+        { extraOffset: LengthMetrics.vp(this.viewport.initialOffset) });
+      this.viewport.markInitialScrollIssued();
+      this.getUIContext().postFrameCallback(new ReaderUIFrameCallback((): void => {
+        if (this.confirmInitialScroll(generation)) this.onContentScrollStopped();
+      }));
+    } catch (error) {
+      this.viewport.abandonInitialScroll();
+      hilog.warn(0x5244, 'Reader', 'Continuous initial scroll failed: %{private}s', errorMessageOf(error));
+    }
   }
 
   private confirmInitialScroll(generation: number): boolean {

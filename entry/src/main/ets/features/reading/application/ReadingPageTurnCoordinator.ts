@@ -6,6 +6,7 @@ import { READER_PAGE_SETTLE_MAX_MS, READER_PAGE_SETTLE_MIN_MS,
   READER_PAGE_SETTLE_RAPID_MS, READER_PAGE_SETTLE_WIDTH_FACTOR } from '../../../ui/foundation/ProductMotionTiming.ts';
 import { ReaderPreparedPageSettlement, type ReaderPreparedPageJoin } from './ReaderPreparedPageSettlement.ts';
 import type { ReadingPaginationKey } from './ReadingPaginationIndex';
+import type { ReaderPageTurnOrigin } from '../presentation/ReaderReadingFollowTypes';
 const RAPID_RETRY_LIMIT = 3;
 
 /** Presentation-only clock. The last published position remains available
@@ -401,6 +402,11 @@ export class ReadingPageTurnCoordinator<TLayout, TPage, TPrepared extends Reader
 
   canRegrab(active: boolean, direction: ReaderPageTurnDirection | undefined): boolean {
     return active && !this.settlement.commitStarted && !this.animationFinished && direction !== undefined;
+  }
+
+  canRetireAutomaticTurn(active: boolean, origin: ReaderPageTurnOrigin, requested?: ReaderPageTurnOrigin): boolean {
+    return active && origin !== 'manual' && (requested === undefined || requested === origin) &&
+      this.settlement.prepared !== undefined && !this.settlement.commitStarted;
   }
 
   canStagePrepared(fresh: boolean, width: number): boolean {

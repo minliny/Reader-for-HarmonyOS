@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import {
-  ReaderReadingImageResources, type ReaderGeometryImageResolution,
+  failedReaderReadingImage, ReaderReadingImageResources, type ReaderGeometryImageResolution,
 } from '../../entry/src/main/ets/features/reading/application/ReaderReadingImageResources.ts';
 import type { ReadingSessionChapter, ReadingSessionImage } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 
@@ -261,4 +261,43 @@ test('H-4169-1: ReaderReadingImageResources.close() releases all retained resour
   assert.equal(owner.length, 1);
   owner.close();
   assert.deepEqual(released, ['book-a-img.png', 'book-b-img.png']);
+});
+
+test('an active single image failure admits the failed image at its original scalar span', async () => {
+  const images = resources([]);
+  const pending = requested(7, false);
+  const body = chapter([pending]);
+  images.indexChapter(body);
+  const errors: string[] = [];
+  const failed = await images.resolveMeasured(body, pending, () => true,
+    async () => { throw new Error('decode failed'); }, error => { errors.push(error.message); });
+  assert.deepEqual(errors, ['decode failed']);
+  assert.equal(failed?.state, 'failed');
+  assert.equal(failed?.startScalar, 7);
+  assert.equal(failed?.endScalar, 8);
+  assert.equal(images.atScalar(7), failed);
+  assert.equal(body.images[0], failed);
+});
+
+test('geometry-known pending images can fail without changing the next image or acquiring a pixel lease', async () => {
+  const images = resources([]);
+  const pending = requested(7);
+  const next = ready(requested(8), 'next-image');
+  const body = chapter([pending, next]);
+  images.indexChapter(body);
+  assert.equal(pending.fileUri, '');
+  const settled = Promise.withResolvers<void>();
+  images.resolveGeometry(body, pending, {
+    captureCurrent: () => () => true,
+    ownerCandidates: () => [body],
+    load: async (_chapter, image) => failedReaderReadingImage(image),
+    ready: () => settled.resolve(),
+    fail: error => assert.fail(error.message),
+  });
+  await settled.promise;
+  assert.equal(images.flushGeometry(() => [body], (_chapter, _owners, image) =>
+    image.startScalar === 7 && image.endScalar === 8 && image.state === 'failed'), true);
+  assert.equal(body.images[0].state, 'failed');
+  assert.equal(body.images[1], next);
+  assert.equal(images.length, 0);
 });

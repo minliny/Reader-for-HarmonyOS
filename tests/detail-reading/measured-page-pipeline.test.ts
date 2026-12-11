@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { MeasuredReadingLine } from '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
+import { MeasuredReadingLine, ParagraphRange, reverseReadingBatchStart } from
+  '../../entry/src/main/ets/features/reading/application/ReadingMeasurementFacts.ts';
+import { ReadingChapterWindow } from '../../entry/src/main/ets/features/reading/application/ReadingChapterWindow.ts';
 import { ReadingPaginationPrefix, type ReadingPaginationKey } from '../../entry/src/main/ets/features/reading/application/ReadingPaginationIndex.ts';
 import { admittedMeasuredPageCapacity, ReaderPhysicalPaginationOwner,
   type ReaderMeasuredPageEndInput } from '../../entry/src/main/ets/features/reading/ui/ReaderPhysicalPaginationOwner.ts';
@@ -12,6 +14,51 @@ function measuredLine(index: number, startScalar: number, endScalar: number): Me
 function paginationKey(): ReadingPaginationKey {
   return { sourceId: 'local', bookId: 'book', chapterIndex: 5, layoutSignature: 'layout', contentVersion: 'version' };
 }
+
+test('an unindexed previous-chapter tail backtracks its own pages before moving across the TOC', () => {
+  const owner = new ReaderPhysicalPaginationOwner<number>();
+  const window = new ReadingChapterWindow();
+  window.configure('local', 'book', [90, 5, 12]);
+  const page = { chapterIndex: 5, startScalar: 118, endScalar: 150, window,
+    currentKey: paginationKey, chapterKey: () => undefined, lastVisibleScalar: () => 149 };
+  assert.equal(owner.unindexedPreviousChapter(page, 0), 5);
+  assert.equal(owner.unindexedPreviousChapter({ ...page, startScalar: 20 }, undefined), 5);
+  assert.equal(owner.unindexedPreviousChapter({ ...page, startScalar: 0 }, 0), 90);
+});
+
+test('reverse shaping batches multiple tail paragraphs and keeps a pending image in the unconsumed suffix', () => {
+  const ranges = Array.from({ length: 12 }, (_, index) =>
+    new ParagraphRange(String(index), index * 10, (index + 1) * 10, index * 10, (index + 1) * 10));
+  const first = reverseReadingBatchStart(ranges, ranges.length - 1);
+  assert.equal(first, 4);
+  const giant = [...ranges, new ParagraphRange('large', 120, 20000, 120, 20000)];
+  assert.equal(reverseReadingBatchStart(giant, 12), 12);
+  const batch = ranges.slice(first).reverse();
+  const read: string[] = [];
+  const owner = new ReaderPhysicalPaginationOwner<ParagraphRange>();
+  let imageSettled = false;
+  owner.endScalar = 120;
+  const host = {
+    paragraphStart: (range: ParagraphRange) => range.startScalar,
+    knownEnd: () => undefined,
+    consumeParagraph: (range: ParagraphRange): 'continue' | 'waiting' | 'page-ready' => {
+      read.push(range.id);
+      if (range.id === '9' && !imageSettled) return 'waiting';
+      if (range.id === '7') return 'page-ready';
+      owner.prependFragments([range], range.startScalar, 1, 0);
+      return 'continue';
+    },
+    releaseMeasurement: () => assert.fail('a full page stops within this measured batch'),
+    prepareNextBatch: () => assert.fail('a full page does not measure any earlier batch'),
+  };
+  assert.equal(owner.advanceMeasuredReadingBatch(batch, host), 'waiting');
+  imageSettled = true;
+  assert.equal(owner.advanceMeasuredReadingBatch(batch, host), 'page-ready');
+  assert.deepEqual(read, ['11', '10', '9', '9', '8', '7']);
+  assert.deepEqual(owner.fragments.map(range => range.id), ['8', '9', '10', '11']);
+  assert.equal(owner.startScalar, 80);
+  assert.equal(owner.endScalar, 120);
+});
 
 test('a complete page stops before touching the native paragraph at a known end', () => {
   const owner = new ReaderPhysicalPaginationOwner<number>();

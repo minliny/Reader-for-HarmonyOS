@@ -60,9 +60,43 @@ export interface ReadingReplaceReloadHost {
   reopenMappedPosition(): void;
 }
 
+export type ReadingPlaybackOwner = 'speech' | 'automaticPage';
+
+export interface ReadingPlaybackChapterRequest {
+  readonly owner: ReadingPlaybackOwner;
+  readonly automaticGeneration?: number;
+  current(): boolean;
+}
+
+export interface ReadingPlaybackChapterSelection {
+  readonly request: ReadingPlaybackChapterRequest;
+  readonly selection: number;
+  readonly lifecycle: number;
+  readonly originLayoutSignature?: string;
+}
+
+export function readingPlaybackChapterDisposition(lease: ReadingPlaybackChapterSelection, mounted: boolean,
+  exiting: boolean, selection: number, lifecycle: number, published: boolean): 'current' | 'restore' | 'retire' {
+  if (!mounted || exiting || selection !== lease.selection || lifecycle !== lease.lifecycle) return 'retire';
+  if (lease.request.current()) return 'current';
+  return published ? 'retire' : 'restore';
+}
+
+export interface ReadingPlaybackBoundaryHost {
+  retirePendingStarts(): void;
+  stopSpeech(): void;
+  stopAutomaticPage(): void;
+}
+
 /** Arbitrates auxiliary work with the already-presented page and the single
  * durable progress owner. Platform actors own timers, feedback and rendering. */
 export class ReadingAuxiliaryFlowBridge {
+  retirePlayback(host: ReadingPlaybackBoundaryHost, owner?: ReadingPlaybackOwner): void {
+    host.retirePendingStarts();
+    if (owner !== 'speech') host.stopSpeech();
+    if (owner !== 'automaticPage') host.stopAutomaticPage();
+  }
+
   toggleAutomaticPaging(host: ReadingAutomaticPageHost): void {
     if (!host.inputAllowed()) {
       host.retirePendingStarts();

@@ -364,6 +364,11 @@ export class ReaderPhysicalPaginationOwner<TFragment> {
       new ReaderPageTurnTarget(previous.page.key.chapterIndex, previous.page.startScalar) : undefined;
   }
 
+  unindexedPreviousChapter(page: ReaderAdjacentPageEvidence, firstChapterStart: number | undefined): number | undefined {
+    if (firstChapterStart === undefined || page.startScalar > firstChapterStart) return page.chapterIndex;
+    return page.window.adjacentChapterIndex(page.chapterIndex, -1);
+  }
+
   /** Returns a boundary only from the Host's admitted physical-page evidence. */
   knownBoundary(direction: ReaderPageTurnDirection, page: ReaderAdjacentPageEvidence,
     firstParagraphStart: () => number | undefined): 'start' | 'end' | undefined {

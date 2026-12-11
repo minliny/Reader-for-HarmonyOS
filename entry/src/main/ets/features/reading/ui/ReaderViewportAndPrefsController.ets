@@ -46,7 +46,7 @@ import {
   type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import type { ReaderAppearanceChange, ReaderAppearanceCommit, ReaderAppearanceSaveState } from '../application/ReaderAppearanceStore';
-import { commitReadingAppearance, loadReadingAppearance } from '../application/ReadingAppearanceAdmission';
+import { commitReadingAppearance, loadReadingAppearance, ReadingAppearanceRevision } from '../application/ReadingAppearanceAdmission';
 import { ReaderChineseConversionGateway } from '../application/ReaderChineseConversionGateway';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import { readingGestureInset, type ReadingWindowLayoutInput } from '../application/ReadingMeasurementPipeline';
@@ -57,6 +57,7 @@ import { readerSmartGestureAction, type ReaderSmartGesture,
 import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertWindow';
 import { completeReaderWindowSettingsCommit } from '../application/ReaderWindowSettingsCommit';
 import {
+  classifyReaderAppearanceUpdate,
   readerAppearanceSnapshotFontFamily,
   readerAppearanceChromeTone,
   readerAppearanceThemeStyle,
@@ -68,14 +69,16 @@ import type { ReadingSessionResources } from './ReadingSessionContext';
 
 export interface ReaderViewportEffects {
   readonly rememberWindowLayout: (layout: ReadingWindowLayoutInput) => void;
-  readonly reflowWindow: (layout: () => ReadingWindowLayoutInput, applyChrome: () => void, reproject: () => void) => void;
+  readonly reflowWindow: (layout: () => ReadingWindowLayoutInput, applyChrome: () => void, scalar: number) => void;
   readonly reprojectChapter: (scalar: number) => void;
   readonly deferViewport: (width: number, height: number) => void;
   readonly invalidateTurn: (preserveTtsFollow: boolean) => void;
   readonly deferAppearance: (snapshot: ReaderAppearanceSnapshot) => void;
+  readonly refreshPageAppearance: () => void;
   readonly settleContinuousProgress: () => Promise<void>;
   readonly deferWindowSettings: () => void;
   readonly resumeAutomaticPlayback: () => void;
+  readonly retireNavigationPlayback: () => void;
   readonly stopTtsOnScreenOff: () => void;
   readonly pauseAutomaticForScreenLock: () => void;
   readonly observePrefetchActivity: () => void;
@@ -102,6 +105,7 @@ export class ReaderViewportAndPrefsController {
   private settingsMutationGeneration: number = 0;
   private windowPolicyGeneration: number = 0;
   private appearanceGeneration: number = 0;
+  private readonly appearanceRevision: ReadingAppearanceRevision = new ReadingAppearanceRevision();
   private pageStyleChangeGeneration: number = 0;
   private conversionMutationGeneration: number = 0;
   private systemEvents: ReaderReadingSystemEventHost | undefined = undefined;
@@ -116,7 +120,8 @@ export class ReaderViewportAndPrefsController {
 
   private appearanceGateway(): ReaderAppearanceGateway {
     if (this.appearanceGatewayValue === undefined) {
-      this.appearanceGatewayValue = new ReaderAppearanceGateway(this.ctx.shared.replaceRuntime);
+      this.appearanceGatewayValue = new ReaderAppearanceGateway(this.ctx.shared.replaceRuntime,
+        (revision: number): void => this.appearanceRevision.acceptLocal(revision));
     }
     return this.appearanceGatewayValue;
   }
@@ -160,22 +165,16 @@ export class ReaderViewportAndPrefsController {
     if (prevW === width && prevH === height) return;
     this.ctx.renderState.chrome.viewportWidth = width;
     this.ctx.renderState.chrome.viewportHeight = height;
-    this.layoutSnapshot();
-    this.effects.invalidateTurn(false);
-    if (this.ctx.renderState.published.ready) {
-      this.effects.reprojectChapter(this.visibleScalar());
-    }
+    this.reflowAfterWindowGeometryChange();
   }
 
   reflowAfterWindowGeometryChange(): void {
-    if (!this.ctx.renderState.published.mounted) return;
+    const published = this.ctx.renderState.published;
+    if (!published.mounted || published.exiting) return;
     this.effects.reflowWindow(
       (): ReadingWindowLayoutInput => this.windowMetricsLayoutInput(),
-      (): void => {
-        this.layoutSnapshot();
-        this.requestReaderWindowChrome();
-      },
-      (): void => this.effects.reprojectChapter(this.visibleScalar()),
+      (): void => this.requestReaderWindowChrome(),
+      this.visibleScalar(),
     );
   }
 
@@ -295,7 +294,8 @@ export class ReaderViewportAndPrefsController {
     this.publishLoadedReaderSettings(loaded);
   }
 
-  onSharedAppearanceChanged(): void {
+  onSharedAppearanceChanged(revision: number): void {
+    if (!this.ctx.renderState.published.mounted || !this.appearanceRevision.shouldReload(revision)) return;
     this.hasLoadedAppearance = false;
     void this.ensureAppearanceLoaded();
   }
@@ -306,12 +306,15 @@ export class ReaderViewportAndPrefsController {
       return;
     }
     const copy = copyReaderAppearanceSnapshot(snapshot);
+    const update = classifyReaderAppearanceUpdate(this.appearanceSnapshot(), copy);
     this.ctx.renderState.chrome.appearanceSnapshot = copy;
-    this.layoutSnapshot();
+    if (update === 'layout') this.layoutSnapshot();
     this.requestReaderWindowChrome();
-    if (this.ctx.renderState.published.ready) {
+    if (update === 'layout') {
       this.effects.invalidateTurn(true);
       this.effects.reprojectChapter(this.visibleScalar());
+    } else if (update === 'palette' && this.ctx.renderState.published.ready) {
+      this.effects.refreshPageAppearance();
     }
   }
 
@@ -362,21 +365,8 @@ export class ReaderViewportAndPrefsController {
   }
 
   importReaderCustomFont(): void {
-    const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
-    const guard = this.beginAppearanceMutation(lifecycle);
-    void this.appearanceGateway().importCustomFont(this.ctx.route.uiContext().getFont(), guard)
-      .then(async (commit): Promise<void> => {
-        if (commit === undefined || !guard()) return;
-        this.observeAppearanceSave(commit.saved, lifecycle);
-        const snapshot = this.appearanceGateway().current();
-        await prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot));
-        if (!guard()) return;
-        const latest = this.appearanceGateway().current();
-        if (sameReaderAppearanceFont(snapshot, latest)) this.admitAppearanceSnapshot(latest);
-      })
-      .catch((error: Error): void => {
-        this.showAppearanceFailure('字体导入失败', error);
-      });
+    void this.commitAppearanceRunner((current: () => boolean): Promise<ReaderAppearanceCommit | undefined> =>
+      this.appearanceGateway().importCustomFont(this.ctx.route.uiContext().getFont(), current), '字体导入失败');
   }
 
   changeAppearanceIndent(indent: ReaderAppearanceIndent): void {
@@ -404,18 +394,23 @@ export class ReaderViewportAndPrefsController {
 
   private async commitAppearanceRunner(
     commitChange: (current: () => boolean) => Promise<ReaderAppearanceCommit | undefined>,
+    failureMessage: string = '外观设置暂时无法修改，请重试',
   ): Promise<ReaderAppearanceSnapshot | undefined> {
     const lifecycle = this.ctx.renderState.published.lifecycleGeneration;
     const guard = this.beginAppearanceMutation(lifecycle);
     const gateway = this.appearanceGateway();
     return commitReadingAppearance(gateway, commitChange, {
-      sessionCurrent: guard,
-      mutationCurrent: guard,
+      inputCurrent: guard,
+      acceptedCurrent: (revision: number): boolean => this.isAppearanceSessionCurrent(lifecycle) &&
+        gateway.currentRevision() === revision,
       prepareFont: (snapshot: ReaderAppearanceSnapshot): Promise<void> =>
         prepareReaderFontFamily(readerAppearanceSnapshotFontFamily(snapshot)),
-      admit: (snapshot: ReaderAppearanceSnapshot): void => this.admitAppearanceSnapshot(snapshot),
+      admit: (snapshot: ReaderAppearanceSnapshot): void => {
+        this.hasLoadedAppearance = true;
+        this.admitAppearanceSnapshot(snapshot);
+      },
       observeSave: (saved: Promise<void>): void => this.observeAppearanceSave(saved, lifecycle),
-      mutationFailed: (error: Error): void => this.showAppearanceFailure('外观设置暂时无法修改，请重试', error),
+      mutationFailed: (error: Error): void => this.showAppearanceFailure(failureMessage, error),
     });
   }
 
@@ -423,10 +418,12 @@ export class ReaderViewportAndPrefsController {
     this.appearanceGeneration = this.appearanceGeneration >= Number.MAX_SAFE_INTEGER ?
       1 : this.appearanceGeneration + 1;
     const generation = this.appearanceGeneration;
-    return (): boolean =>
-      this.ctx.renderState.published.mounted &&
-      lifecycleToken === this.ctx.renderState.published.lifecycleGeneration &&
-      generation === this.appearanceGeneration;
+    return (): boolean => this.isAppearanceSessionCurrent(lifecycleToken) && generation === this.appearanceGeneration;
+  }
+
+  private isAppearanceSessionCurrent(lifecycle: number): boolean {
+    const session = this.ctx.renderState.published;
+    return session.mounted && !session.exiting && lifecycle === session.lifecycleGeneration;
   }
 
   private observeAppearanceSave(saved: Promise<void>, lifecycleToken: number): void {
@@ -619,6 +616,7 @@ export class ReaderViewportAndPrefsController {
   }
 
   private refreshReaderWindowLayout(before: ReaderSettingsSnapshot, after: ReaderSettingsSnapshot, scalar: number): void {
+    if (before.navigationMode !== after.navigationMode) this.effects.retireNavigationPlayback();
     this.syncSystemPreferences(after);
     const bodyLayoutChanged =
       before.navigationMode !== after.navigationMode ||

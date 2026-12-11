@@ -10,6 +10,7 @@ import { ReaderNativeAlertWindow } from '../../../ui/platform/ReaderNativeAlertW
 import { formatReaderPageClock } from '../application/ReaderPageClock';
 import { hasKnownReadingImageGeometry, type ReadingSessionChapter, type ReadingSessionImage } from '../application/ReadingChapterWindow';
 import type { ReaderTextSelectionActivity } from '../application/ReaderKeyboardShortcuts';
+import { emptyReadingChapterEnd } from '../application/ReadingMeasurementFacts';
 import type { ReaderReadingImageResources } from '../application/ReaderReadingImageResources';
 import type { ReadingPaginationKey } from '../application/ReadingPaginationIndex';
 import type { ReaderProgressProducerGateway } from '../application/ReadingProgressCoordinator';
@@ -449,6 +450,16 @@ export class ReaderPageChromeAndContinuousController {
       (id: string, text: string, startScalar: number, endScalar: number): ReadingSurfacePageFragment =>
         this.materializeContinuousText(id, text, startScalar, endScalar, style),
     );
+    const emptyEnd = emptyReadingChapterEnd(chapter.content, published.currentLayoutMap);
+    if (emptyEnd !== undefined) {
+      const retained = retainFragments ? this.projection.fragments[0] : undefined;
+      const fallback = retained?.unavailable === 'chapter' ? retained :
+        new ReadingSurfacePageFragment(`continuous:${chapter.chapterIndex}:empty`, '', true, 0, emptyEnd,
+          undefined, style.lineHeight, undefined, style.lineHeight);
+      fallback.unavailable = 'chapter';
+      fragments.length = 0;
+      fragments.push(fallback);
+    }
     const measuredTitle = this.measurement.title();
     this.continuousTitleRecipe = measuredTitle?.text === chapter.chapterTitle ? measuredTitle : {
       key: readerNativeParagraphKey(), text: chapter.chapterTitle, startScalar: 0, firstLine: 0, lastLine: 0, wholeParagraph: true,
@@ -494,7 +505,7 @@ export class ReaderPageChromeAndContinuousController {
     const ready = image.state === 'ready';
     const knownHeight = image.displayHeight ?? 0;
     const height = (ready || hasKnownReadingImageGeometry(image)) && knownHeight > 0 ? Math.min(heightLimit, knownHeight) : lineHeight;
-    return new ReadingSurfacePageFragment(
+    const fragment = new ReadingSurfacePageFragment(
       id,
       '',
       true,
@@ -506,6 +517,8 @@ export class ReaderPageChromeAndContinuousController {
       height,
       image.imageWidthBasisPoints,
     );
+    if (image.state === 'failed') fragment.unavailable = 'image';
+    return fragment;
   }
 
   refreshContinuousImageFragment(image: ReadingSessionImage): boolean {

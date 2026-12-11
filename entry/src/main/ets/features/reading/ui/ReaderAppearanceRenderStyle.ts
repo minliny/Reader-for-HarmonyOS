@@ -31,6 +31,12 @@ export function sameReaderAppearanceLayout(left: ReaderAppearanceSnapshot, right
     left.indent === right.indent && left.alignment === right.alignment;
 }
 
+export function classifyReaderAppearanceUpdate(previous: ReaderAppearanceSnapshot,
+  next: ReaderAppearanceSnapshot): 'layout' | 'palette' | 'controls' {
+  if (!sameReaderAppearanceLayout(previous, next)) return 'layout';
+  return previous.activeTheme === next.activeTheme ? 'controls' : 'palette';
+}
+
 /**
  * Reading-surface values resolve from the shared registry. User correction
  * PH43 makes the original Make V9 swatches authoritative for paper base

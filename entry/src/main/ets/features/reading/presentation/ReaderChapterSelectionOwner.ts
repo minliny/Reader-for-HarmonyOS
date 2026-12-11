@@ -7,6 +7,7 @@ import {
   type ReaderControlSelectionOwner, type ReaderControlSelectionStoredProgress, type ReaderControlSelectionTicket,
 } from '../application/ReaderControlSelectionTransaction.ts';
 import type { ReaderTtsFollowLease } from './ReaderReadingFollowTypes';
+import type { ReadingPlaybackChapterRequest } from '../application/ReadingAuxiliaryFlowBridge';
 import type { ReaderControlDeferredCatalogSelection } from './ReaderControlSelectionRouting';
 
 /** Request retained either by a page settlement or by the selection's retry. */
@@ -21,6 +22,7 @@ export class ReaderDeferredChapterSelection {
   refreshContent: boolean;
   positionContext?: RemoteReadingPositionContext;
   ttsOwner?: ReaderTtsFollowLease;
+  playbackRequest?: ReadingPlaybackChapterRequest;
 
   constructor(
     chapterIndex: number,

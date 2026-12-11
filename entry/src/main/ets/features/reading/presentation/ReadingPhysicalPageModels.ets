@@ -52,6 +52,7 @@ export class ReadingSurfacePageFragment {
   nativeTitle: ReaderNativeParagraphRecipe | undefined;
   nativeParagraphFirst: boolean = false;
   continuousSpaceBefore: boolean | undefined = undefined;
+  unavailable: 'chapter' | 'image' | undefined = undefined;
 
   constructor(
     id: string,

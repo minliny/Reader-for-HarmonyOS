@@ -290,12 +290,19 @@ export class BookTurnPresentationSession implements BookTurnTextureCache<image.P
   }
 
   configure(widthVp: number, heightVp: number): boolean {
+    if (!bookTurnNative.configure(this.componentId, widthVp, heightVp)) return false;
     if (widthVp !== this.configuredWidth || heightVp !== this.configuredHeight) {
       this.highlightIdentity = '';
       this.configuredWidth = widthVp;
       this.configuredHeight = heightVp;
     }
-    return bookTurnNative.configure(this.componentId, widthVp, heightVp);
+    return true;
+  }
+
+  updateViewport(width: number, height: number): boolean {
+    if (this.ownership !== 'active' || width <= 0 || height <= 0 ||
+      (width === this.configuredWidth && height === this.configuredHeight)) return false;
+    return this.configure(width, height);
   }
 
   isReady(): boolean { return bookTurnNative.isReady(this.componentId); }
@@ -536,6 +543,15 @@ export class BookTurnNativeBridge<TPrepared> {
   surfaceLoaded(): void {
     if (!this.host.mounted() || !this.host.simulation()) return;
     this.session.configure(this.host.viewportWidth(), this.host.viewportHeight());
+    this.scheduleTextures();
+  }
+
+  refreshViewport(): void {
+    if (!this.host.mounted() || !this.host.surfaceMounted() || !this.host.simulation()) return;
+    if (!this.session.updateViewport(this.host.viewportWidth(), this.host.viewportHeight())) return;
+    this.highlightIdentity = '';
+    this.highlightValues = [];
+    this.invalidateTextures(true);
     this.scheduleTextures();
   }
 

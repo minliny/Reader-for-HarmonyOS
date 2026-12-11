@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ReaderContinuousViewport,
+import { readerContinuousListIdentity, ReaderContinuousViewport,
   type ReaderContinuousViewportFragment } from '../../entry/src/main/ets/features/reading/ui/ReaderContinuousReadingProjection.ts';
 
 const paragraph: ReaderContinuousViewportFragment = {
@@ -10,17 +10,71 @@ const image: ReaderContinuousViewportFragment = {
   id: 'image', startScalar: 9, endScalar: 10, isParagraphStart: true,
 };
 
+test('an empty frame or non-finite initial anchor cannot throw into the render watcher', () => {
+  const viewport = new ReaderContinuousViewport<ReaderContinuousViewportFragment>();
+  const measure = () => assert.fail('an invalid anchor cannot request native measurement');
+  assert.equal(viewport.prepareInitialScroll([], { index: 0, progress: 0 }, false, 0, measure), 'content-unavailable');
+  assert.equal(viewport.canIssueInitialScroll(viewport.initialGeneration), false);
+  assert.equal(viewport.initialPending, false);
+  assert.equal(viewport.prepareInitialScroll([paragraph], { index: Number.NaN, progress: Number.NaN }, false, 0, measure),
+    'anchor-invalid');
+  assert.equal(viewport.initialListIndex, 0);
+  assert.equal(viewport.initialOffset, 0);
+});
+
+test('a native geometry failure mounts at the row start and keeps the canonical anchor until movement', () => {
+  const viewport = new ReaderContinuousViewport<ReaderContinuousViewportFragment>();
+  const anchor = { index: 1, progress: 0.6 };
+  assert.equal(viewport.prepareInitialScroll([paragraph, image], anchor, true, 12, () => { throw Error('unavailable'); }),
+    'geometry-unavailable');
+  const oldGeneration = viewport.initialGeneration;
+  assert.equal(viewport.initialListIndex, 2);
+  assert.equal(viewport.initialOffset, 0);
+  assert.equal(viewport.canIssueInitialScroll(oldGeneration), true);
+  viewport.markInitialScrollIssued();
+  assert.equal(viewport.admitInitialGeometry({ y: 20, height: 50 }, () => 20, () => false, () => 100), 'fallback');
+  assert.equal(viewport.initialPending, false);
+  assert.equal(viewport.allowSemanticReport, false);
+  viewport.admitListMovement();
+  assert.equal(viewport.allowSemanticReport, true);
+  assert.equal(viewport.prepareInitialScroll([paragraph, image], anchor, true, 12, () => Number.NaN), 'geometry-invalid');
+  assert.equal(viewport.initialOffset, 0);
+  assert.equal(viewport.prepareInitialScroll([paragraph, image], anchor, true, 12, () => 14), undefined);
+  assert.equal(viewport.initialOffset, 26);
+  assert.equal(viewport.canConfirmInitialScroll(oldGeneration), false);
+  const pendingGeneration = viewport.initialGeneration;
+  viewport.abandonInitialScroll();
+  assert.equal(viewport.canIssueInitialScroll(pendingGeneration), false);
+  assert.equal(viewport.initialPending, false);
+  assert.equal(viewport.allowSemanticReport, false);
+});
+
+test('the mounted List identity follows chapter and layout instead of anchor or content revisions', () => {
+  const before = { chapterIdentity: 'source/chapter', geometryKey: 'portrait', initialAnchorRevision: 3, contentRevision: 5 };
+  const updated = { ...before, initialAnchorRevision: 4, contentRevision: 6 };
+  assert.equal(readerContinuousListIdentity(before.chapterIdentity, before.geometryKey),
+    readerContinuousListIdentity(updated.chapterIdentity, updated.geometryKey));
+  assert.notEqual(readerContinuousListIdentity(before.chapterIdentity, before.geometryKey),
+    readerContinuousListIdentity(updated.chapterIdentity, 'landscape'));
+  assert.notEqual(readerContinuousListIdentity(before.chapterIdentity, before.geometryKey),
+    readerContinuousListIdentity('source/next-chapter', updated.geometryKey));
+});
+
 test('initial scroll uses the real chapter head and leaves an exact receipt unprotected', () => {
   const viewport = new ReaderContinuousViewport<ReaderContinuousViewportFragment>();
   assert.equal(viewport.allowSemanticReport, false);
-  viewport.beginInitialScroll();
+  assert.equal(viewport.canIssueInitialScroll(viewport.initialGeneration), false);
+  viewport.prepareInitialScroll([paragraph, image], { index: 0, progress: 0 }, true, 12,
+    () => assert.fail('chapter head starts at the title'));
+  assert.equal(viewport.initialListIndex, 0);
+  viewport.prepareInitialScroll([paragraph, image], { index: 0, progress: 0.5 }, true, 12, () => 0);
+  assert.equal(viewport.initialListIndex, 1);
+  viewport.prepareInitialScroll([paragraph, image], { index: 99, progress: 0.6 }, true, 12, target => {
+    assert.deepEqual(target, { fragment: image, progress: 0.6, scalar: 10 });
+    return 14;
+  });
   const generation = viewport.initialGeneration;
-  assert.equal(viewport.canIssueInitialScroll(generation), false);
-  assert.equal(viewport.listIndex([paragraph, image], 0, () => 0, () => true), 0);
-  assert.equal(viewport.listIndex([paragraph, image], 0, () => 0.5, () => true), 1);
-  const target = viewport.initialTarget([paragraph, image], 99, () => 0.6, () => 12);
-  assert.deepEqual(target, { fragment: image, progress: 0.6, scalar: 10, paragraphSpace: 12 });
-  viewport.setInitialCommand(2, 14, target.paragraphSpace, () => true);
+  assert.equal(viewport.initialListIndex, 2);
   assert.equal(viewport.initialOffset, 26);
   assert.equal(viewport.canIssueInitialScroll(generation), true);
   viewport.markInitialScrollIssued();
@@ -33,8 +87,7 @@ test('initial scroll uses the real chapter head and leaves an exact receipt unpr
 
 test('EOF clamp protects the canonical line until observed movement and a pointer retires an old receipt', () => {
   const viewport = new ReaderContinuousViewport<ReaderContinuousViewportFragment>();
-  viewport.beginInitialScroll();
-  viewport.setInitialCommand(1, 14, 10, () => true);
+  viewport.prepareInitialScroll([paragraph, image], { index: 0, progress: 0.5 }, true, 10, () => 24);
   const generation = viewport.initialGeneration;
   viewport.markInitialScrollIssued();
   assert.equal(viewport.admitInitialGeometry({ y: 40, height: 20 }, () => 20, () => true, () => 100), undefined);
@@ -48,8 +101,7 @@ test('EOF clamp protects the canonical line until observed movement and a pointe
   viewport.admitListMovement();
   assert.equal(viewport.allowSemanticReport, true);
 
-  viewport.beginInitialScroll();
-  viewport.setInitialCommand(1, 10, 0, () => false);
+  viewport.prepareInitialScroll([paragraph, image], { index: 1, progress: 0.5 }, false, 0, () => 10);
   viewport.markInitialScrollIssued();
   const nextGeneration = viewport.initialGeneration;
   viewport.retireInitialReceipt();

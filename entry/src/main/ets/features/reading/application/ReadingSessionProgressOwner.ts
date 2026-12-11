@@ -24,6 +24,7 @@ class PresentedProgressIntent {
   readonly layout: LocalReadingLayout;
   readonly valid: () => boolean;
   readonly sourceSwitch: ReadingSessionProgressAccess | undefined;
+  readonly transferOnHandoff: boolean;
   baseline: LocalReadingProgressState | undefined;
   firstUncertainty: Error | undefined;
   awaitingAdmission: boolean = false;
@@ -39,7 +40,7 @@ class PresentedProgressIntent {
 
   constructor(title: string | undefined, anchor: LocalReadingAnchor, layout: LocalReadingLayout,
     valid: () => boolean, sourceSwitch: ReadingSessionProgressAccess | undefined, admitted: () => boolean,
-    baseline: LocalReadingProgressState | undefined) {
+    baseline: LocalReadingProgressState | undefined, transferOnHandoff: boolean) {
     this.title = title;
     this.anchor = { ...anchor };
     if (anchor.retainedProgressReceipt !== undefined) this.anchor.retainedProgressReceipt = { ...anchor.retainedProgressReceipt };
@@ -49,6 +50,7 @@ class PresentedProgressIntent {
     this.sourceSwitch = sourceSwitch;
     this.admitted = admitted;
     this.baseline = baseline;
+    this.transferOnHandoff = transferOnHandoff;
     this.completion = new Promise<LocalReadingProgress>((resolve, reject): void => {
       this.resolve = resolve;
       this.reject = (reason: Error): void => { this.rejected = true; reject(reason); };
@@ -143,7 +145,7 @@ export class ReadingSessionProgressOwner {
 
   persistPresented(title: string | undefined, anchor: LocalReadingAnchor, layout: LocalReadingLayout,
     sourceSwitch?: ReadingSessionProgressAccess, admitted: () => boolean = (): boolean => true,
-    baseline?: LocalReadingProgressState): Promise<LocalReadingProgress> {
+    baseline?: LocalReadingProgressState, transferOnHandoff: boolean = true): Promise<LocalReadingProgress> {
     if (this.retired || !this.acceptingNew) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
     if (this.serialBoundaries > 0) return Promise.reject(anchor.retainedProgressReceipt !== undefined ?
       new BookRequestNotDispatchedError('READING_RETAINED_RECENCY_NOT_DISPATCHED') :
@@ -151,7 +153,7 @@ export class ReadingSessionProgressOwner {
     if (!admitted()) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_SUPERSEDED'));
     const valid = this.runtime.readingEntryPreparations?.().captureContentValidity(
       this.identity.sourceId, this.identity.bookId, true) ?? ((): boolean => true);
-    const intent = new PresentedProgressIntent(title, anchor, layout, valid, sourceSwitch, admitted, baseline);
+    const intent = new PresentedProgressIntent(title, anchor, layout, valid, sourceSwitch, admitted, baseline, transferOnHandoff);
     this.tail?.reject(new Error('READING_PRESENTED_PROGRESS_SUPERSEDED'));
     this.tail = intent;
     this.startDrain();
@@ -162,8 +164,10 @@ export class ReadingSessionProgressOwner {
   handoff(): void {
     for (const intent of [this.active, this.tail]) {
       if (intent === undefined) continue;
-      intent.background = true;
-      intent.admitted = (): boolean => true;
+      // An unseen playback destination still needs its live owner to dispatch.
+      // An existing dispatch keeps its receipt and retry identity.
+      if (intent.transferOnHandoff) intent.admitted = (): boolean => true;
+      intent.background = intent.transferOnHandoff || intent.dispatched;
     }
     this.backgroundAttempts = 0;
     if (!this.retired) this.startDrain();

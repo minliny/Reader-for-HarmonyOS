@@ -2,7 +2,7 @@ import type { RemoteReadingPositionContext } from '../../../common/reading/Remot
 import type { ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass';
 import { retainReadingEntryImageHandles, type ReadingSessionChapter, type ReadingSessionImage } from './ReadingChapterWindow';
 import type { ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
-import { ParagraphRange } from './ReadingMeasurementFacts';
+import { emptyReadingChapterEnd, ParagraphRange } from './ReadingMeasurementFacts';
 import type { ReadingPaginationKey, ReadingPaginationPrefix } from './ReadingPaginationIndex';
 import {
   prepareReadingParagraphUtf16Ranges,
@@ -87,12 +87,14 @@ export interface ReadingMeasurementDocument {
 
 export interface ReadingMeasurementContent {
   prepare(): void;
-  hasParagraphs(): boolean;
+  presentEmpty(endScalar: number): void;
   hasPreviousPage(): boolean;
   document(): ReadingMeasurementDocument;
   measurePrevious(): void;
   expand(direction: 'before' | 'after'): void;
   measureForward(start: ReadingMeasurementStart): void;
+  isContinuous(): boolean;
+  presentContinuous(start: ReadingMeasurementStart): void;
 }
 
 export interface ReadingMeasurementStartHost {
@@ -146,13 +148,10 @@ export interface ReadingWindowReflowHost {
   hasTurnInFlight(): boolean;
   deferForTurn(): void;
   windowLayout(): ReadingWindowLayoutInput;
+  captureRestart(): (() => void) | undefined;
   invalidateTurn(): void;
   invalidatePagination(): void;
   applyChrome(): void;
-  hasMaterializedChapter(): boolean;
-  isCompleting(): boolean;
-  deferMeasurement(): void;
-  beginMeasurement(): void;
 }
 
 export interface ReadingAppearanceRestoreHost {
@@ -570,13 +569,26 @@ export class ReadingMeasurementCoordinator {
     const content = host.captureContent();
     if (content === undefined) return;
     try {
+      if (content.isContinuous()) {
+        const document = content.document();
+        const offset = Math.max(0, Math.min(document.offset, document.map.scalarCount()));
+        if (offset < document.map.residentStart()) content.expand('before');
+        else if (offset > document.map.residentEnd() ||
+          (offset === document.map.residentEnd() && offset < document.map.scalarCount())) content.expand('after');
+        else content.presentContinuous({ expand: undefined, offset, progress: offset / Math.max(1, document.map.scalarCount()) });
+        return;
+      }
       content.prepare();
-      if (!content.hasParagraphs()) throw new Error('READING_CONTENT_EMPTY');
       if (content.hasPreviousPage()) {
         content.measurePrevious();
         return;
       }
       const document = content.document();
+      const emptyEnd = emptyReadingChapterEnd(document.content, document.map);
+      if (emptyEnd !== undefined) {
+        content.presentEmpty(emptyEnd);
+        return;
+      }
       const start = planForwardReadingMeasurement(document.offset, document.content, document.map, document.ranges);
       if (start.expand !== undefined) content.expand(start.expand);
       else content.measureForward(start);
@@ -655,13 +667,12 @@ export class ReadingMeasurementCoordinator {
       host.applyChrome();
       return;
     }
-    host.invalidateTurn();
+    const restart = host.captureRestart();
     this.lastWindowLayoutKey = next;
+    host.invalidateTurn();
     host.invalidatePagination();
     host.applyChrome();
-    if (!host.hasMaterializedChapter()) return;
-    if (host.isCompleting()) host.deferMeasurement();
-    else host.beginMeasurement();
+    restart?.();
   }
 
   restoreAfterAppearanceChange(measuredLayout: string, host: ReadingAppearanceRestoreHost): boolean {

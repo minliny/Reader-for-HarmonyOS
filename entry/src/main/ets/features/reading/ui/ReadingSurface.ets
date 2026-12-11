@@ -39,6 +39,23 @@ export function readerReadingImageSource(fragment: ReadingSurfacePageFragment): 
 }
 
 @Component
+export struct ReaderUnavailableReadingFragment {
+  @Prop kind: string = '';
+  @Prop heightVp: number = 0;
+  @Prop ink: ResourceColor = Color.Black;
+
+  build() {
+    Text(this.kind === 'chapter' ? '本章暂无正文' : '图片加载失败')
+      .fontColor(this.ink)
+      .width('100%')
+      .height(this.heightVp)
+      .textAlign(TextAlign.Center)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .maxLines(1);
+  }
+}
+
+@Component
 export struct ReadingSurface {
   @Prop transitionBodyId: string = '';
   @Prop transitionChapterIndex: number = -1;
@@ -162,7 +179,10 @@ export struct ReadingSurface {
               if (index > 0 && this.currentFragment(fragment).isParagraphStart) {
                 Blank().height(this.appearance.paragraphSpacing);
               }
-              if (readerReadingImageSource(this.currentFragment(fragment)) !== undefined) {
+              if (this.currentFragment(fragment).unavailable !== undefined) {
+                ReaderUnavailableReadingFragment({ kind: this.currentFragment(fragment).unavailable ?? '',
+                  heightVp: this.currentFragment(fragment).layoutHeight, ink: this.themeStyle().ink });
+              } else if (readerReadingImageSource(this.currentFragment(fragment)) !== undefined) {
                 Image(readerReadingImageSource(this.currentFragment(fragment))!)
                   .syncLoad(this.snapshotSynchronousImages)
                   .width(`${this.currentFragment(fragment).imageWidthBasisPoints / 100}%`)

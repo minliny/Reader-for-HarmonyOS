@@ -58,6 +58,7 @@ import {
   type RemoteReadingPositionScope,
 } from '../../../common/reading/RemoteReadingPositionMigration';
 import { hasKnownReadingImageGeometry, readingChapterMatchesDirectoryProof, readingSessionDocuments, type ReadingSessionChapter, type ReadingSessionImage } from './ReadingChapterWindow';
+import { failedReaderReadingImage } from './ReaderReadingImageResources';
 import { extendReadingParagraphWindow, materializeReadingDocument, type ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
 import { qualifyOrExtendReadingEntryWindow, readReadingCatalog, readReadingEntrySnapshot, readingEntryToc, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
 import { readingImageResourcesOf } from '../../../common/reading/ReadingFlowTypes';
@@ -1432,8 +1433,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
     if (image.state !== 'pending') return image;
     const resources = this.runtimeOwner.imageResources;
-    if (resources === undefined) throw new Error('READING_IMAGE_RESOURCES_UNAVAILABLE');
     try {
+      if (resources === undefined) throw new Error('READING_IMAGE_RESOURCES_UNAVAILABLE');
       const payload = await resources.loadReadingImage(
         this.sourceId,
         this.bookId,
@@ -1467,7 +1468,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     } catch (error) {
       if (isCurrent !== undefined && !isCurrent()) throw error;
       console.error(`reading image resolve failed: ${diagnosticCodeOf(errorMessageOf(error))}`);
-      return this.failedReadingImage(image);
+      return failedReaderReadingImage(image);
     }
   }
 
@@ -1594,7 +1595,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
 
   persistPresentedProgress(bookId: string, chapterTitle: string | undefined,
     anchor: LocalReadingAnchor, layout: LocalReadingLayout,
-    isAdmitted?: () => boolean): Promise<LocalReadingProgress> {
+    isAdmitted?: () => boolean, transferOnHandoff: boolean = true): Promise<LocalReadingProgress> {
     this.assertBook(bookId);
     if (this.sourceSwitchTransactionId !== undefined || this.pendingSourceSwitchResolver !== undefined) {
       if (anchor.retainedProgressReceipt !== undefined) {
@@ -1602,7 +1603,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       }
       throw new Error('READING_PRESENTED_PROGRESS_TRANSACTION_PENDING');
     }
-    return this.progressOwner.persistPresented(chapterTitle, anchor, layout, undefined, isAdmitted);
+    return this.progressOwner.persistPresented(chapterTitle, anchor, layout, undefined, isAdmitted,
+      undefined, transferOnHandoff);
   }
 
   handoffPresentedProgress(bookId: string, chapterTitle: string | undefined,
@@ -1624,7 +1626,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   }
 
   async persistCanonicalProgress(bookId: string, title: string | undefined, anchor: LocalReadingAnchor,
-    layout: LocalReadingLayout, isAdmitted: () => boolean): Promise<ReadingSessionCommittedProgress> {
+    layout: LocalReadingLayout, isAdmitted: () => boolean, transferOnHandoff: boolean = true): Promise<ReadingSessionCommittedProgress> {
     this.assertBook(bookId);
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isAdmitted);
     const expectedTransaction = this.sourceSwitchTransactionId;
@@ -1650,13 +1652,15 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
     if (!isAdmitted()) throw new Error('READING_PRESENTED_PROGRESS_SUPERSEDED');
     const transactionId = this.sourceSwitchTransactionId;
-    if (transactionId === undefined) return this.persistPresentedProgress(bookId, title, anchor, layout, isAdmitted);
+    if (transactionId === undefined) {
+      return this.persistPresentedProgress(bookId, title, anchor, layout, isAdmitted, transferOnHandoff);
+    }
     if (this.runtimeOwner.supportsCoreCapability?.('reading.progress.sourceFinalizeReceipt.v1') !== true ||
       this.runtimeOwner.supportsCoreCapability?.('reading.progress.compareAndSet.v1') !== true) {
       throw new Error('READING_SOURCE_CANONICAL_RECEIPT_REQUIRED');
     }
     return this.progressOwner.persistPresented(title, anchor, layout,
-      this.sourceCanonicalProgressAccess(transactionId), isAdmitted);
+      this.sourceCanonicalProgressAccess(transactionId), isAdmitted, undefined, transferOnHandoff);
   }
 
   private sourceCanonicalProgressAccess(transactionId: string): ReadingSessionProgressAccess {
@@ -1679,21 +1683,6 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     }
   }
 
-  private failedReadingImage(image: ReadingSessionImage): ReadingSessionImage {
-    return {
-      source: image.source,
-      baseUrl: image.baseUrl,
-      startScalar: image.startScalar,
-      endScalar: image.endScalar,
-      state: 'failed',
-      pixelMap: undefined,
-      fileUri: '',
-      intrinsicWidth: image.intrinsicWidth,
-      intrinsicHeight: image.intrinsicHeight,
-      imageWidthBasisPoints: image.imageWidthBasisPoints,
-      revision: 'body-image-failed-v1',
-    };
-  }
 }
 
 function sourceCanonicalProgressAccess(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,

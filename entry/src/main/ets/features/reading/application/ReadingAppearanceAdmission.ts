@@ -5,6 +5,19 @@ import {
 } from './ReaderAppearanceState';
 import type { ReaderAppearanceChange, ReaderAppearanceChangeGuard, ReaderAppearanceCommit } from './ReaderAppearanceStore';
 
+/** Shared revisions at or before this reader's accepted write cannot supersede its own admission. */
+export class ReadingAppearanceRevision {
+  private localRevision: number = -1;
+
+  acceptLocal(revision: number): void {
+    this.localRevision = revision;
+  }
+
+  shouldReload(revision: number): boolean {
+    return revision > this.localRevision;
+  }
+}
+
 export interface ReadingAppearanceStorePort {
   load(): Promise<ReaderAppearanceSnapshot>;
   current(): ReaderAppearanceSnapshot;
@@ -60,8 +73,8 @@ export async function loadReadingAppearance(
 }
 
 export interface ReadingAppearanceMutationPort {
-  sessionCurrent(): boolean;
-  mutationCurrent(): boolean;
+  inputCurrent(): boolean;
+  acceptedCurrent(revision: number): boolean;
   prepareFont(snapshot: ReaderAppearanceSnapshot): Promise<void>;
   admit(snapshot: ReaderAppearanceSnapshot): void;
   observeSave(saved: Promise<void>): void;
@@ -74,20 +87,20 @@ export async function commitReadingAppearance(
   host: ReadingAppearanceMutationPort,
 ): Promise<ReaderAppearanceSnapshot | undefined> {
   try {
-    const commit = await change(host.sessionCurrent);
+    const commit = await change(host.inputCurrent);
     if (commit === undefined) return undefined;
     host.observeSave(commit.saved);
     const snapshot = store.current();
     await host.prepareFont(snapshot);
-    if (host.mutationCurrent()) {
+    if (host.acceptedCurrent(commit.revision)) {
       const latest = store.current();
       if (sameReaderAppearanceFont(snapshot, latest)) {
         host.admit(latest);
-        return latest;
+        return host.inputCurrent() ? latest : undefined;
       }
     }
   } catch (error) {
-    if (host.mutationCurrent()) host.mutationFailed(error as Error);
+    if (host.inputCurrent()) host.mutationFailed(error as Error);
   }
   return undefined;
 }
