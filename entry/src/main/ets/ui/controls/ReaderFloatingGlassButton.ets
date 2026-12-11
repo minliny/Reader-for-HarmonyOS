@@ -64,6 +64,14 @@ class ReaderFloatingGlassPaint implements AttributeModifier<CommonAttribute> {
   }
 }
 
+export function readerFloatingGlassPaint(navigationPreferences: ReaderNavigationPreferences, scheme: string,
+  systemScheme: string, inNativeTitleBar: boolean, pressed: boolean = false): AttributeModifier<CommonAttribute> {
+  const material = inNativeTitleBar
+    ? readerNativeHostMaterial('navigationBar', navigationPreferences, scheme, systemScheme) : undefined;
+  const fallback = readerCustomSurfacePaint('navigationBar', navigationPreferences);
+  return new ReaderFloatingGlassPaint(material, fallback.frosted, scheme, pressed);
+}
+
 /** Independent chrome action whose label and hit target belong to the native Button. */
 @Component
 export struct ReaderFloatingGlassButton {
@@ -81,11 +89,9 @@ export struct ReaderFloatingGlassButton {
 
   private clearPress(): void { this.pressPointer = -1; }
 
-  private paint(): ReaderFloatingGlassPaint {
-    const material = this.inNativeTitleBar
-      ? readerNativeHostMaterial('navigationBar', this.navigationPreferences, this.scheme, this.systemScheme) : undefined;
-    const fallback = readerCustomSurfacePaint('navigationBar', this.navigationPreferences);
-    return new ReaderFloatingGlassPaint(material, fallback.frosted, this.scheme, this.pressPointer >= 0);
+  private paint(): AttributeModifier<CommonAttribute> {
+    return readerFloatingGlassPaint(this.navigationPreferences, this.scheme, this.systemScheme, this.inNativeTitleBar,
+      this.pressPointer >= 0);
   }
 
   build() {

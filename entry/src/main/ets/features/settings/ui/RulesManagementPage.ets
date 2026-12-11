@@ -5,6 +5,7 @@ import { parseRulesIntegerDraft, type DictRuleDraft, type ManagedDictRule, type 
   type RuleSubscriptionType, type TxtTocRuleDraft } from '../../../common/RulesManagementContracts';
 import { diffKeyedList } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import { ReaderSecondaryChrome, type ReaderSecondaryAction } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
@@ -256,6 +257,7 @@ export struct RulesManagementSurface {
   @Prop inputEnabled: boolean = true;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop identity: string = '';
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
     (_handler: (() => boolean) | undefined, _identity: string, _blocks?: () => boolean): void => {};
@@ -263,7 +265,7 @@ export struct RulesManagementSurface {
   onImport: () => void = (): void => {};
   build() {
     RulesManagementPage({ snapshot: this.presentation.snapshot, identity: this.identity, embeddedWide: this.embeddedWide,
-      headerTopSafeInset: this.headerTopSafeInset, inputEnabled: this.inputEnabled,
+      headerTopSafeInset: this.headerTopSafeInset, secondaryChrome: this.secondaryChrome, inputEnabled: this.inputEnabled,
       actions: (): RulesManagementPresentation | undefined => this.presentation.inputOperations(this.identity),
       onTemporaryBackBridge: this.onTemporaryBackBridge, onBack: this.onBack, onImport: this.onImport });
   }
@@ -276,6 +278,7 @@ export struct RulesManagementPage {
   @Prop embeddedWide: boolean = false;
   @Prop inputEnabled: boolean = true;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @State private tab: RulesTab = 'replace';
   @State private query: string = '';
@@ -387,6 +390,7 @@ export struct RulesManagementPage {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       ReaderStandardPage({ variant: 'management', floatingHeader: true, embeddedWide: this.embeddedWide,
+        secondaryChrome: this.secondaryChrome,
         headerTopSafeInset: this.headerTopSafeInset, scrollOwner: 'native-list', scroller: this.listScroller,
         scrollResetKey: this.tab,
         onNativeListUserScroll: (): void => { this.scrollResetRequest += 1; },
@@ -414,15 +418,25 @@ export struct RulesManagementPage {
     return new ReaderRectVp(this.originX, this.originY, this.widthVp, this.heightVp);
   }
   @Builder private pageHeader() {
-    PageBackBar({ title: '规则与订阅', floating: true, centered: true, elevation: 'floating', showBack: !this.embeddedWide,
+    PageBackBar({ title: '规则与订阅', floating: true, centered: true, showBack: !this.embeddedWide,
+      secondaryChrome: this.secondaryChrome, secondaryActions: this.headerActions(), embeddedWide: this.embeddedWide,
+      secondaryHeaderCovered: this.editor || this.snapshot.preview !== undefined,
       balancedCenteredSlots: !this.embeddedWide, paneOriginX: this.embeddedWide ? this.originX : -1,
       paneWidthVp: this.embeddedWide ? this.widthVp : -1, backFocusId: rulesManagementImportFocus(this.identity).fallback,
       trailingWidthVp: 56, onBack: (): void => { if (this.current() && !this.consumeTemporaryBack()) this.onBack(); },
       trailing: (): void => { this.trailingAction(); } });
   }
+  private canAddRule(): boolean {
+    return this.inputEnabled && !this.snapshot.busy && !this.submitting &&
+      this.snapshot.mutation?.blocked !== true && !this.editor && this.snapshot.preview === undefined;
+  }
+  private headerActions(): ReaderSecondaryAction[] {
+    return [{ label: '新增', id: 'reader-rules-add', enabled: this.canAddRule(),
+      onAction: (): void => { if (this.canAddRule()) this.openEditor(); } }];
+  }
   @Builder private trailingAction() {
     ReaderButton({ scheme: this.scheme, variant: 'primary', visualSize: 'small', label: '新增',
-      actionEnabled: !this.snapshot.busy && this.snapshot.mutation?.blocked !== true,
+      actionEnabled: this.canAddRule(),
       onAction: (): void => this.openEditor() });
   }
   @Builder private pageListItems() {

@@ -5,6 +5,7 @@ import { BookshelfSettingsPage } from '../../features/bookshelf/ui/BookshelfSeco
 import { SettingsPage } from '../../features/settings/ui/SettingsPage';
 import type { GeneralSettingsKey, SettingsSnapshot, SettingsOperationProjection, SettingsCacheCleanupSnapshot } from '../../features/settings/application/SettingsGateway';
 import { SettingsPresentation, type SettingsRoute } from '../../features/settings/presentation/SettingsPresentation';
+import { ReaderSecondaryChrome } from '../../ui/chrome/ReaderSecondaryChrome';
 import type { ReaderHomeScrollSnapshot } from '../../ui/layout/ReaderScrollLayout';
 import type { ReaderAppThemeMode } from '../../ui/foundation/ReaderAppColors';
 
@@ -29,6 +30,7 @@ struct SettingsBookshelfScene {
   @Prop identity: string = '';
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop navigationGeneration: number = 0;
   @Prop autoCheckUpdate: boolean = false;
   @Prop operation: SettingsOperationProjection = { action: 'load' };
@@ -42,6 +44,7 @@ struct SettingsBookshelfScene {
     BookshelfSettingsPage({
       embeddedWide: this.embeddedWide,
       headerTopSafeInset: this.headerTopSafeInset,
+      secondaryChrome: this.secondaryChrome,
       navigationGeneration: this.navigationGeneration,
       autoCheckUpdate: this.autoCheckUpdate,
       operation: this.operation,
@@ -62,6 +65,7 @@ export struct SettingsScenes {
   @Prop expandedLayout: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop sharedBottomNavigationHeight: number = -1;
   @Prop homeScrollTopRequest: number = 0;
   @Prop @Watch('capturePaint') generation: number = 0;
@@ -179,6 +183,7 @@ export struct SettingsScenes {
           identity,
           embeddedWide: this.embeddedWide,
           headerTopSafeInset: this.headerTopSafeInset,
+          secondaryChrome: this.secondaryChrome,
           navigationGeneration: this.painted?.generation ?? this.generation,
           autoCheckUpdate: (this.painted?.snapshot ?? this.presentation.snapshot).autoCheckUpdate,
           operation: this.painted?.operation ?? this.presentation.operation,

@@ -48,7 +48,7 @@ const BUILTIN_ARKUI_CONTAINERS = [
   'Button', 'Image', 'SymbolGlyph', 'Toggle', 'Checkbox', 'CheckboxGroup', 'Radio', 'Slider', 'Select',
   'TextInput', 'TextArea', 'Search', 'Progress', 'LoadingProgress', 'Divider', 'Blank', 'Spacer',
   'List', 'ListItem', 'ListItemGroup', 'Scroll', 'Grid', 'GridItem', 'WaterFlow', 'FlowItem', 'Swiper',
-  'Tabs', 'TabContent', 'ForEach', 'LazyForEach', 'If', 'NavDestination',
+  'Tabs', 'TabContent', 'ForEach', 'LazyForEach', 'If', 'NavDestination', 'HdsNavDestination',
 ];
 const REGEX_PRECEDING_KEYWORDS = new Set([
   'return', 'throw', 'case', 'in', 'of', 'typeof', 'void', 'delete', 'await', 'yield', 'else', 'new', 'do',

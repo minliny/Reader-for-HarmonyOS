@@ -2,19 +2,18 @@ import type { AnimatorResult } from '@ohos.animator';
 import { LengthMetrics } from '@kit.ArkUI';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor, type ReaderAppColorRole } from '../../../ui/foundation/ReaderAppColors';
-import { TOK_CONTENT_MAX_W_TABLET, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_SURFACE_HINT } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantRect, LayoutInvariantSurfaceHint } from '../../../ui/layout/LayoutInvariantTypes';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { readerTopFadeProgress } from '../../../ui/layout/ReaderScrollLayout';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
-import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
-import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import type { ReaderButtonLayout, ReaderButtonSize, ReaderButtonVariant } from '../../../ui/controls/ReaderControlSpecs';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
@@ -39,14 +38,10 @@ import { SourceOrchestrator, type SourceV9CheckOptions, type SourceSubscriptionR
   type SourceManagementSnapshot } from '../application/SourceOrchestrator';
 import { EMPTY_SOURCE_JOURNEY, SourceJourneyPresentation, type SourceJourneySnapshot } from '../presentation/SourceJourneyPresentation';
 
+import { SourceJourneyPageChrome, type SourceJourneyMenuAction } from './SourceJourneyPageChrome';
+
 type SourcePane = 'catalog' | 'groups' | 'group-detail' | 'import' | 'subscriptions' | 'review' | 'editor';
 let sourceFocusGeneration: number = 0;
-
-interface SourceMoreMenuItemInput {
-  readonly label: string;
-  readonly focusId: string;
-  readonly action: () => void;
-}
 
 @Component
 struct SourceSelectionMark {
@@ -1171,6 +1166,7 @@ export struct SourceJourneySurface {
   @Prop headerTopSafeInset: number = 0;
   @Prop reduceMotion: boolean = false;
   @Prop @Watch('onListInputsChanged') inputEnabled: boolean = true;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   presentation: SourceJourneyPresentation = new SourceJourneyPresentation();
   identity: string = '';
   showingTools: boolean = false;
@@ -1213,6 +1209,7 @@ export struct SourceJourneySurface {
   @State private login: SourceLoginFormState | undefined = undefined;
   @State private rowActionSource: BookSource | undefined = undefined;
   @State private scrollCancelSeq: number = 0;
+  @State private topFadeProgress: number = 0;
   private groupsBackHandler: (() => boolean) | undefined = undefined;
   private mounted: boolean = false;
   private projectingRows: boolean = false;
@@ -1222,6 +1219,7 @@ export struct SourceJourneySurface {
   private paneAnimator: AnimatorResult | undefined = undefined;
   private unsubscribe: (() => void) | undefined;
   private readonly listScroller: Scroller = new Scroller();
+  private readonly detailScroller: Scroller = new Scroller();
   private readonly rows = new ReaderArrayDataSource<BookSource>();
   private readonly focus = `source-back:${++sourceFocusGeneration}`;
 
@@ -1402,11 +1400,25 @@ export struct SourceJourneySurface {
     if (this.mounted && this.pane === 'catalog' && this.visibleCount > 0) {
       try { this.listScroller.scrollEdge(Edge.Top); } catch (_) { /* Scroller may be detaching while rows rebuild. */ }
     }
+    this.topFadeProgress = 0;
+  }
+
+  private nativeSecondaryTitle(): boolean {
+    return !this.embeddedWide && this.secondaryChrome?.nativeTitle(this.navigationAppearance) === true;
+  }
+
+  private updateTopFade(scroller: Scroller): void {
+    if (!this.nativeSecondaryTitle()) return;
+    try {
+      const next = readerTopFadeProgress(scroller.currentOffset()?.yOffset ?? 0);
+      if (next !== this.topFadeProgress) this.topFadeProgress = next;
+    } catch (_) { /* The lane can detach before its final scroll notification. */ }
   }
 
   private setPane(next: SourcePane): void {
     if (this.addingGroupMembers && next !== 'group-detail') this.editGroupMembers(false);
     if (this.pane === 'review' && next !== 'review') this.reviews = [];
+    this.topFadeProgress = 0;
     this.pane = next;
     this.projectRows();
     this.publishBack();
@@ -1611,71 +1623,26 @@ export struct SourceJourneySurface {
     });
   }
 
-  @Builder
-  private headerTrailing() {
-    if (this.pane === 'catalog') {
-      Button({ type: ButtonType.Normal, stateEffect: false }) {
-        ReaderSymbolIcon({
-          symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigationAppearance)), iconSize: 20,
-          iconColor: readerAppColor('TOK_INK', this.scheme),
-          presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigationAppearance)),
-        });
-      }
-        .id(`${this.focus}:tools:header`)
-        .width(44).height(44).borderRadius(22).padding(0)
-        .backgroundColor(Color.Transparent)
-        .accessibilityText('书源管理更多操作')
-        .enabled(!this.busy)
-        .onClick((): void => {
-          if (this.acceptsAction()) {
-            this.groupPanel = false;
-            this.more = !this.more;
-            this.publishBack();
-          }
-        });
-    }
+  private headerObscured(): boolean {
+    return this.pendingDeleteIds.length > 0 || this.checkIds.length > 0 || this.login !== undefined;
   }
 
-  @Builder
-  private moreMenuItem($$: SourceMoreMenuItemInput) {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Text($$.label).fontSize(14).lineHeight('20fp').fontWeight(FontWeight.Medium)
-        .width('100%').textAlign(TextAlign.Start)
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontColor(readerAppColor('TOK_INK', this.scheme));
-    }
-      .id($$.focusId)
-      .width('100%').height(42).padding({ left: 12, right: 12 }).borderRadius(10)
-      .backgroundColor(Color.Transparent)
-      .onClick((): void => {
-        if (this.acceptsAction()) $$.action();
-      });
+  private toggleHeaderMenu(): void {
+    if (!this.acceptsAction() || this.headerObscured() || this.pane !== 'catalog') return;
+    this.groupPanel = false;
+    this.more = !this.more;
+    this.publishBack();
   }
 
-  @Builder
-  private moreMenuOverlay() {
-    Stack({ alignContent: Alignment.TopEnd }) {
-      Column().width('100%').height('100%').backgroundColor(Color.Transparent)
-        .onClick((): void => { this.more = false; this.publishBack(); });
-      Column({ space: 2 }) {
-        this.moreMenuItem({ label: '分组管理', focusId: 'reader-source-v9-open-groups',
-          action: (): void => { this.more = false; this.open('groups'); } });
-        Row().width('100%').height(TOK_BORDER_W).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
-        this.moreMenuItem({ label: '书源订阅', focusId: '',
-          action: (): void => { this.more = false; this.open('subscriptions'); } });
-        Row().width('100%').height(TOK_BORDER_W).backgroundColor(readerAppColor('TOK_LINE', this.scheme));
-        this.moreMenuItem({ label: '导出全部书源', focusId: '',
-          action: (): void => {
-            this.more = false;
-            this.publishBack();
-            void this.run((host): Promise<void> => host.exportSources(this.identity, undefined));
-          } });
-      }
-        .width(196).padding(6).borderRadius(14)
-        .margin({ top: this.headerTopSafeInset + 50, right: TOK_SCREEN_INSET })
-        .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE_STRONG', this.scheme) });
-    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Default);
+  private openHeaderMenuAction(action: SourceJourneyMenuAction): void {
+    if (!this.acceptsAction()) return;
+    this.more = false;
+    if (action === 'export') {
+      this.publishBack();
+      void this.run((host): Promise<void> => host.exportSources(this.identity, undefined));
+    } else {
+      this.open(action);
+    }
   }
 
   private rowMenuActions(source: BookSource): ReaderMenuActionView[] {
@@ -1893,7 +1860,8 @@ export struct SourceJourneySurface {
             this.snapshot().original?.blocked === true,
           ]));
         }.id('reader-source-content').layoutWeight(1).width('100%')
-          .onScrollStart((): void => { this.scrollCancelSeq += 1; });
+          .onScrollStart((): void => { this.scrollCancelSeq += 1; })
+          .onDidScroll((): void => this.updateTopFade(this.listScroller));
       } else {
         Column() {
           ReaderPageState({ variant: 'inline', loading: this.snapshot().statusKind === 'loading',
@@ -2124,7 +2092,7 @@ export struct SourceJourneySurface {
 
   @Builder
   private details() {
-    Scroll() {
+    Scroll(this.detailScroller) {
       Column({ space: 10 }) {
         if (this.pane === 'groups') {
           SourceGroupsPane({
@@ -2205,7 +2173,8 @@ export struct SourceJourneySurface {
         }
       }.width('100%').padding({ bottom: 16 });
     }.id(this.pane === 'groups' ? 'reader-source-v9-groups' : this.pane === 'import' ? 'reader-source-v9-import' : undefined)
-      .align(Alignment.TopStart).width('100%').layoutWeight(1);
+      .align(Alignment.TopStart).width('100%').layoutWeight(1)
+      .onDidScroll((): void => this.updateTopFade(this.detailScroller));
   }
 
   @Builder
@@ -2275,56 +2244,61 @@ export struct SourceJourneySurface {
     });
   }
 
+  @Builder
+  private pageContent() {
+    if (this.snapshot().original?.blocked === true) {
+      ReaderPageState({ variant: 'inline', title: '核对上次操作', message: this.snapshot().original?.message ?? '',
+        actionLabel: '核对结果', secondaryActionLabel: this.snapshot().original?.canRetryOriginal === true ? '继续原操作' : '',
+        actionEnabled: !this.busy, secondaryActionEnabled: !this.busy,
+        onAction: (): void => { void this.run((host): Promise<void> => host.loadOriginal(this.identity, false)); },
+        onSecondaryAction: (): void => { void this.run((host): Promise<void> => host.loadOriginal(this.identity, true)); } });
+    } else if (this.error.length > 0 || this.snapshot().statusMessage.length > 0) {
+      ReaderPageState({ variant: 'inline', message: this.error || this.snapshot().statusMessage, padded: false,
+        actionLabel: this.view.searchActionLabel, actionGeneration: this.view.searchActionRevision,
+        onAction: (revision: number): void => this.presentation.runSearchAction(this.identity, revision) });
+    } else if (this.view.searchActionLabel.length > 0) {
+      SourceActionButton({
+        label: this.view.searchActionLabel,
+        scheme: this.scheme,
+        busy: this.busy,
+        acceptsAction: (): boolean => this.acceptsAction(),
+        onAction: (): void => this.presentation.runSearchAction(this.identity, this.view.searchActionRevision),
+      });
+    }
+    if (this.pane === 'catalog') this.catalog();
+    else if (this.pane === 'group-detail') {
+      Column() {
+        Column() { this.catalog(); }.id('reader-source-v9-groups').width('100%').layoutWeight(1);
+      }.id('reader-source-v9-group-detail-motion').width('100%').layoutWeight(1)
+        .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) * ReaderWindowCoordinator.metrics().windowRect.width })
+        .opacity(this.reduceMotion ? this.paneCoverage : 1)
+        .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
+    } else {
+      Column() {
+        this.details();
+      }.id(`reader-source-v9-${this.pane}-motion`).width('100%').layoutWeight(1)
+        .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) * ReaderWindowCoordinator.metrics().windowRect.width })
+        .opacity(this.reduceMotion ? this.paneCoverage : 1)
+        .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Column({ space: 10 }) {
-        PageBackBar({ title: this.title(), showBack: !this.embeddedWide || this.pane !== 'catalog',
-          backFocusId: 'reader-source-back', balancedCenteredSlots: true, floating: true, centered: true,
-          trailingWidthVp: 44,
-          onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
-          trailing: (): void => { this.headerTrailing(); } });
-        if (this.snapshot().original?.blocked === true) {
-          ReaderPageState({ variant: 'inline', title: '核对上次操作', message: this.snapshot().original?.message ?? '',
-            actionLabel: '核对结果', secondaryActionLabel: this.snapshot().original?.canRetryOriginal === true ? '继续原操作' : '',
-            actionEnabled: !this.busy, secondaryActionEnabled: !this.busy,
-            onAction: (): void => { void this.run((host): Promise<void> => host.loadOriginal(this.identity, false)); },
-            onSecondaryAction: (): void => { void this.run((host): Promise<void> => host.loadOriginal(this.identity, true)); } });
-        } else if (this.error.length > 0 || this.snapshot().statusMessage.length > 0) {
-          ReaderPageState({ variant: 'inline', message: this.error || this.snapshot().statusMessage, padded: false,
-            actionLabel: this.view.searchActionLabel, actionGeneration: this.view.searchActionRevision,
-            onAction: (revision: number): void => this.presentation.runSearchAction(this.identity, revision) });
-        } else if (this.view.searchActionLabel.length > 0) {
-          SourceActionButton({
-            label: this.view.searchActionLabel,
-            scheme: this.scheme,
-            busy: this.busy,
-            acceptsAction: (): boolean => this.acceptsAction(),
-            onAction: (): void => this.presentation.runSearchAction(this.identity, this.view.searchActionRevision),
-          });
-        }
-        if (this.pane === 'catalog') this.catalog();
-        else if (this.pane === 'group-detail') {
-          Column() {
-            Column() { this.catalog(); }.id('reader-source-v9-groups').width('100%').layoutWeight(1);
-          }.id('reader-source-v9-group-detail-motion').width('100%').layoutWeight(1)
-            .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) * ReaderWindowCoordinator.metrics().windowRect.width })
-            .opacity(this.reduceMotion ? this.paneCoverage : 1)
-            .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
-        } else {
-          Column() {
-            this.details();
-          }.id(`reader-source-v9-${this.pane}-motion`).width('100%').layoutWeight(1)
-            .translate({ x: this.reduceMotion ? 0 : (1 - this.paneCoverage) * ReaderWindowCoordinator.metrics().windowRect.width })
-            .opacity(this.reduceMotion ? this.paneCoverage : 1)
-            .hitTestBehavior(this.paneMoving ? HitTestMode.None : HitTestMode.Default);
-        }
-      }.width('100%').height('100%').constraintSize({ maxWidth: this.expandedLayout ? TOK_CONTENT_MAX_W_TABLET : 640 })
-        .padding({ left: TOK_SCREEN_INSET, right: TOK_SCREEN_INSET, top: this.headerTopSafeInset, bottom: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()) })
-        .accessibilityLevel(this.pendingDeleteIds.length > 0 || this.checkIds.length > 0 || this.login !== undefined ? 'no-hide-descendants' : 'auto')
-        .hitTestBehavior(!this.inputEnabled || this.pendingDeleteIds.length > 0 || this.checkIds.length > 0 || this.login !== undefined ? HitTestMode.None : HitTestMode.Default);
-      if (this.more && this.pane === 'catalog') {
-        this.moreMenuOverlay();
-      }
+      SourceJourneyPageChrome({
+        scheme: this.scheme, title: this.title(), showBack: !this.embeddedWide || this.pane !== 'catalog',
+        expandedLayout: this.expandedLayout, nativeTitle: this.nativeSecondaryTitle(), secondaryChrome: this.secondaryChrome,
+        topSafeInset: this.headerTopSafeInset, bottomSafeInset: readerInteractiveSafeBottom(ReaderWindowCoordinator.metrics()),
+        menuId: this.pane === 'catalog' ? `${this.focus}:tools:header` : '',
+        menuEnabled: !this.busy, menuVisible: this.more && this.pane === 'catalog',
+        inputEnabled: this.inputEnabled, contentCovered: this.headerObscured(),
+        topFadeProgress: this.topFadeProgress,
+        onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
+        onToggleMenu: (): void => this.toggleHeaderMenu(),
+        onDismissMenu: (): void => { this.more = false; this.publishBack(); },
+        onMenuAction: (action: SourceJourneyMenuAction): void => this.openHeaderMenuAction(action),
+        content: (): void => { this.pageContent(); },
+      });
       ReaderBottomSheet({
         visible: this.rowActionSource !== undefined && this.current(),
         specId: 'download-sheet',

@@ -45,6 +45,7 @@ export struct ReaderMangaDownloadPopup {
   @State private anchor: ReaderRectVp | undefined = undefined;
   @Prop specId: 'manga-download' = 'manga-download';
   @Prop visible: boolean = false;
+  @Prop anchorOnly: boolean = false;
   @Prop reduceMotion: boolean = false;
   @Prop generation: number = 0;
   @Prop focusId: string = '';
@@ -78,10 +79,12 @@ export struct ReaderMangaDownloadPopup {
         iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
         presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigationAppearance)),
       });
-    }.id(this.focusId).width(this.spec().anchorSize).height(this.spec().anchorSize).padding(0)
+    }.id(this.anchorOnly ? '' : this.focusId).width(this.spec().anchorSize).height(this.spec().anchorSize).padding(0)
+      .opacity(this.anchorOnly ? 0 : 1).hitTestBehavior(this.anchorOnly ? HitTestMode.None : HitTestMode.Default)
+      .focusable(!this.anchorOnly).accessibilityLevel(this.anchorOnly ? 'no-hide-descendants' : 'auto')
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, this.spec().anchorSize / 2))
       .accessibilityText('漫画下载管理')
-      .onClick((): void => { if (this.mounted) this.onOpen(); })
+      .onClick((): void => { if (this.mounted && !this.anchorOnly) this.onOpen(); })
       .onAreaChange((_old: Area, current: Area): void => this.recordAnchor(current))
       .bindPopup(this.mounted && this.visible, this.popupOptions(this.generation));
   }

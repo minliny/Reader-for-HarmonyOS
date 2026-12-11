@@ -1,4 +1,5 @@
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
@@ -17,6 +18,7 @@ export struct ReaderWebDavConfigPage {
   @Prop current: boolean = false;
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   editingHost: ReaderEditingVisibility | undefined;
   onBack: () => void = (): void => {};
   onSaved: () => void = (): void => {};
@@ -26,7 +28,8 @@ export struct ReaderWebDavConfigPage {
 
   @Builder
   private header() {
-    PageBackBar({ floating: true, centered: true, elevation: 'floating', showBack: true, title: 'WebDAV 配置',
+    PageBackBar({ floating: true, centered: true, showBack: true, title: 'WebDAV 配置',
+      secondaryChrome: this.secondaryChrome, embeddedWide: this.embeddedWide,
       paneOriginX: this.embeddedWide ? this.paneOriginX : -1,
       paneWidthVp: this.embeddedWide ? this.paneWidthVp : -1,
       onBack: (): void => { if (this.current && !this.busy) this.onBack(); } });
@@ -42,7 +45,7 @@ export struct ReaderWebDavConfigPage {
   }
 
   build() {
-    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide,
+    ReaderStandardPage({ floatingHeader: true, embeddedWide: this.embeddedWide, secondaryChrome: this.secondaryChrome,
       headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editingHost, variant: 'settingsGeneral',
       header: (): void => { this.header(); }, content: (): void => { this.content(); },
     }).onAreaChange((_old: Area, next: Area): void => {

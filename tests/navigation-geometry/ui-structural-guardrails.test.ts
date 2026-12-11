@@ -377,12 +377,14 @@ test('production UI code must not reintroduce opaque bottom fade veil overlays o
 });
 
 test('footer surface is owned by ReaderFooterHost without solid+frosted contradictions or position+TOK_PAPER overlays', () => {
+  const readRel = (rel: string): string => fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
   const scaffold = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderPageScaffold.ets'), 'utf8');
   assert.match(scaffold, /\bReaderFooterHost\s*\(\s*\{/, 'ReaderPageScaffold must host footers via ReaderFooterHost');
   assert.match(scaffold, /@BuilderParam\s+subHeader\s*:\s*\(\)\s*=>\s*void/, 'ReaderPageScaffold must declare @BuilderParam subHeader');
 
   const source = fs.readFileSync(path.join(ETS_ROOT, 'features/source/ui/SourceJourneySurface.ets'), 'utf8');
-  assert.match(source, /bottom: readerInteractiveSafeBottom\(ReaderWindowCoordinator\.metrics\(\)\)/);
+  assert.match(source, /SourceJourneyPageChrome\(\{[^;]*?bottomSafeInset: readerInteractiveSafeBottom\(ReaderWindowCoordinator\.metrics\(\)\)/);
+  assert.match(readRel('features/source/ui/SourceJourneyPageChrome.ets'), /bottom: this\.bottomSafeInset\b/);
   assert.match(source, /\.id\('reader-source-footer'\)/);
   assert.doesNotMatch(source, /\.id\('reader-source-footer'\)[^;]*(?:TOK_PAPER|\.backgroundEffect\()/);
 
@@ -770,7 +772,7 @@ test('primary native shelves replace their fixed chrome without adding classic e
   assert.match(search, /if \(this\.nativeChrome\(\) && this\.mode === 'idle'\) \{\s*if \(!this\.rootTitleBarActionsActive\) \{\s*this\.floatingIdleActions\(\);\s*\}\s*\} else \{[\s\S]*?ReaderFixedHeaderHost\(/);
   assert.match(search, /else \{\s*Column\(\) \{\s*if \(this\.mode === 'idle'\) this\.classicLibraryBar\(\)/);
   assert.match(veil, /this\.immersiveEnabled && this\.effects\s*\? readerTopGradientBlurOptions/);
-  assert.match(action, /this\.inNativeTitleBar\s*\? readerNativeHostMaterial\('navigationBar',[^;]*: undefined/);
+  assert.match(action, /const material = inNativeTitleBar\s*\? readerNativeHostMaterial\('navigationBar',[^;]*: undefined/);
   assert.match(action, /@Prop symbol: Resource/);
   assert.match(action, /ReaderSymbolIcon\(\{/);
   assert.match(action, /Button\(\{ type: ButtonType\.Circle, stateEffect: false \}\)/);
@@ -818,7 +820,7 @@ test('classic floating chrome resolves the same solid surface in each scheme', (
   assert.match(appTop, /this\.effectiveFloating\(\) \?\s*readerClassicFloatingSurface\(this\.appThemeScheme\)/);
   const pageBack = read('ui/chrome/PageBackBar.ets');
   assert.match(pageBack, /this\.surfaceMaterial\(\)\?\.frosted !== true \?\s*readerClassicFloatingSurface\(this\.appThemeScheme\) : Color\.Transparent/);
-  assert.match(pageBack, /readerSurfaceElevation\(this\.raised\(\) \|\| \(this\.effectiveFloating\(\) && this\.elevation === 'floating'\) \?\s*'raised' : 'fixed', this\.appThemeScheme\)/);
+  assert.match(pageBack, /readerSurfaceElevation\(this\.raised\(\) \|\| \(this\.effectiveFloating\(\) && this\.effectiveElevation\(\) === 'floating'\) \?\s*'raised' : 'fixed', this\.appThemeScheme\)/);
   for (const [source, scheme] of [
     [read('ui/patterns/ReaderBottomTabBar.ets'), 'scheme'],
     [read('app/navigation/MainTabBar.ets'), 'appThemeScheme'],

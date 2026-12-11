@@ -1,5 +1,6 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import type { ReaderSecondaryAction, ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
@@ -51,6 +52,7 @@ export struct SharedDownloadScene {
   @Prop reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   isPaintCurrent: (() => boolean) | undefined = undefined;
   onBack: () => void = (): void => {};
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void =
@@ -576,13 +578,35 @@ export struct SharedDownloadScene {
         }
       } else {
         SharedDownloadActionButton({ label: '管理', controlId: 'reader-download:manage',
-          isCurrent: (): boolean => this.current(), onAction: (): void => {
-            this.targetBook = '';
-            this.selected = [];
-            this.selecting = true;
-          } });
+          isCurrent: (): boolean => this.current(), onAction: (): void => this.startSelection() });
       }
     }
+  }
+
+  private startSelection(): void {
+    if (!this.current() || this.view.detailKey.length > 0) return;
+    this.targetBook = '';
+    this.selected = [];
+    this.selecting = true;
+  }
+
+  private headerActions(): ReaderSecondaryAction[] {
+    if (this.view.detailKey.length > 0) return [];
+    if (!this.selecting) {
+      return [{ label: '管理', id: 'reader-download:manage', enabled: this.current(),
+        onAction: (): void => this.startSelection() }];
+    }
+    return [
+      {
+        label: this.allVisibleSelected() ? '取消全选' : '全选', id: 'reader-download:select-all',
+        enabled: this.current() && this.visibleSelectableBookKeys().length > 0,
+        onAction: (): void => { if (this.selecting) this.toggleSelectAllBooks(); },
+      },
+      {
+        label: '取消', id: 'reader-download:manage-cancel', enabled: this.current(),
+        onAction: (): void => { if (this.current() && this.selecting) this.resetSelectionState(); },
+      },
+    ];
   }
 
   @Builder
@@ -638,6 +662,8 @@ export struct SharedDownloadScene {
   private pageHeader() {
     PageBackBar({
       title: this.view.detailKey.length > 0 ? '章节下载' : '下载管理',
+      secondaryChrome: this.secondaryChrome, secondaryActions: this.headerActions(),
+      secondaryHeaderCovered: this.covered || this.sheet.length > 0,
       backFocusId: 'reader-download:page-back', showBack: !this.embeddedWide || this.view.detailKey.length > 0,
       floating: true, centered: true, trailingWidthVp: this.selecting ? 156 : 64,
       onBack: (): void => { if (this.current() && !this.consumeBack()) this.onBack(); },
@@ -651,6 +677,7 @@ export struct SharedDownloadScene {
     Stack() {
       ReaderStandardPage({
         variant: 'management', scrollOwner: 'native-list', scroller: this.scroll,
+        secondaryChrome: this.secondaryChrome,
         scrollResetKey: this.view.detailKey,
         onContentStartInsetChange: (startInset: number, contentWidth: number): void => {
           this.startInset = startInset;

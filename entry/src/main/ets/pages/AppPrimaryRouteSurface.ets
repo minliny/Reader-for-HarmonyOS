@@ -21,6 +21,7 @@ import type { SearchHost } from '../features/search/application/SearchHost';
 import type { SearchBook } from '../features/search/application/SearchGateway';
 import type { ReadingEntryPresentation } from '../features/reading/presentation/ReadingEntryPresentation';
 import { DetailDirectoryScene } from '../features/reading/ui/DetailDirectoryScene';
+import type { ReaderSecondaryChrome } from '../ui/chrome/ReaderSecondaryChrome';
 import { READER_LAYOUT_DEBUG_BUILD } from '../ui/foundation/ReaderLayoutInvariantSignals';
 
 export interface AppPrimaryScope {
@@ -59,6 +60,7 @@ export interface AppPrimaryRouteInput {
   readonly paint: ReaderRoute;
   readonly scope: AppPrimaryScope;
   readonly headerTopSafeInset?: number;
+  readonly secondaryChrome?: ReaderSecondaryChrome;
   readonly presentations: AppPrimaryPresentations;
   readonly actions: AppPrimaryActions;
   readonly navigationOwner: ReaderNavigation;
@@ -239,6 +241,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
     BookshelfDetailScene({
       entry: $$.presentations.entry, detail: $$.presentations.detail,
       identity: $$.presentations.detail.identity(), foreground: $$.actions.detailIsForeground,
+      secondaryChrome: $$.secondaryChrome,
       directoryRetained: $$.actions.detailDirectoryActive || $$.navigationOwner.retainsDetailDirectory(),
       headerTopSafeInset: $$.headerTopSafeInset ?? -1,
       mutationEnabled: $$.presentations.entry.book !== undefined &&
@@ -247,7 +250,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
     });
   } else if ($$.paint === 'directory' && $$.presentations.entry.book !== undefined) {
     DetailDirectoryScene({
-      reduceMotion: $$.scope.reduceMotion, reading: $$.presentations.entry,
+      reduceMotion: $$.scope.reduceMotion, reading: $$.presentations.entry, secondaryChrome: $$.secondaryChrome,
       headerTopSafeInset: $$.headerTopSafeInset ?? -1,
       operations: $$.directory.operations,
       navigation: $$.directory.navigationPorts(),

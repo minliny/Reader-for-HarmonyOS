@@ -6,6 +6,7 @@ import {
   type ReaderDirectoryActions,
   type ReadingDirectoryNavigationPorts,
 } from '../presentation/ReadingEntryPresentation';
+import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderDirectoryDestination } from './ReaderDirectoryDestination';
 
 @Component
@@ -15,6 +16,7 @@ export struct DetailDirectoryScene {
   @Prop interactive: boolean = true;
   @Prop mangaDownloadEnabled: boolean = false;
   @Prop headerTopSafeInset: number = -1;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   operations: ReaderDirectoryOperations | undefined = undefined;
   navigation: ReadingDirectoryNavigationPorts | undefined = undefined;
   isOpeningCurrent: (opening: number) => boolean = (): boolean => false;
@@ -28,7 +30,7 @@ export struct DetailDirectoryScene {
   build() {
     if (this.reading.book !== undefined) {
       ReaderDirectoryDestination({ reduceMotion: this.reduceMotion,
-        opening: this.reading.detailDirectoryPresentationGeneration,
+        opening: this.reading.detailDirectoryPresentationGeneration, secondaryChrome: this.secondaryChrome,
         headerTopSafeInset: this.headerTopSafeInset,
         isOpeningCurrent: (opening: number): boolean => this.isOpeningCurrent(opening),
         catalogContext: 'detail', contentKind: this.reading.book.contentKind === 'manga' ? 'manga' : 'text',

@@ -48,6 +48,7 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
 import { readerIsExpandedWidth } from '../../../ui/foundation/ReaderWidthClass';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
+import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { readerInteractiveSafeRight, readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
 import type { ReaderSurfaceRect } from '../../../ui/layout/ReaderSurfaceRect';
@@ -1357,6 +1358,7 @@ export struct BookshelfDetailScene {
   @Prop mutationEnabled: boolean = false;
   @Prop headerTopSafeInset: number = -1;
   ports: BookshelfDetailScenePorts | undefined;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
 
   // Adapt stable feature DTO references to the V1 child @Prop source contract.
   // Membership/busy updates still reach the detail, while the SDK can retain
@@ -1403,7 +1405,7 @@ export struct BookshelfDetailScene {
   @Builder private detailSurface() {
     ForEach([bookIdentity(this.bodyBook!)], (key: string): void => {
       LocalBookDetail({
-        book: this.bodyBook!,
+        book: this.bodyBook!, secondaryChrome: this.secondaryChrome,
         directoryFocusContext: this.foreground ? 'detail' : this.directoryRetained ? 'directory' : 'inactive',
         toc: this.bodyToc,
         currentChapterIndex: this.bodyBook!.contentKind === 'manga' ?

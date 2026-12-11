@@ -54,8 +54,17 @@ import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingF
 import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import type { ReaderSecondaryAction, ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { DetailDirectoryFocusFrame, buildDetailMenuActions, detailBookIsAvailable, detailChapterCountText,
   detailChapterEmptyText, detailReadingActionText, type DetailDirectoryFocusContext } from './LocalBookDetailModel';
+
+const DETAIL_COVER_HEIGHT_VP = 118;
+const DETAIL_HERO_TOP_INSET_VP = 12;
+const DETAIL_TITLE_FADE_VP = 32;
+
+interface DetailMoreTriggerInput {
+  action: ReaderSecondaryAction;
+}
 
 interface DetailCoverSize {
   width: number;
@@ -133,6 +142,7 @@ export struct LocalBookDetail {
   @Prop loadingMessage: string = '';
   @Prop catalogBusy: boolean = false;
   @Prop headerTopSafeInset: number = -1;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   isDetailActionCurrent: () => boolean = (): boolean => true;
   retainedShareFile: RetainedShareFile | undefined = undefined;
   captureDocumentSave: (() => (() => boolean)) | undefined = undefined;
@@ -149,6 +159,7 @@ export struct LocalBookDetail {
   onCancelAdd: (identity?: string) => void = (_identity?: string): void => {};
   onBack: () => void = (): void => {};
   @State private introExpanded: boolean = false;
+  @State private detailTitleOpacity: number = 0;
   @State private previewChapters: LocalReadingTocEntry[] = [];
   @State private moreOpen: boolean = false;
   @State private moreSheetId: string = '';
@@ -188,6 +199,7 @@ export struct LocalBookDetail {
     const identity = this.detailScrollIdentity();
     if (identity !== this.shownBookIdentity) {
       this.shownBookIdentity = identity;
+      this.detailTitleOpacity = 0;
       this.failedCoverUrls = [];
       this.introExpanded = false;
     }
@@ -205,6 +217,10 @@ export struct LocalBookDetail {
   private wideDetail(): boolean {
     this.metricsRevision;
     return readerIsExpandedWidth(readerWindowMetrics().windowRect.width);
+  }
+
+  private detailHeroTopInset(): number {
+    return this.secondaryNativeTitle() && !this.wideDetail() ? 0 : DETAIL_HERO_TOP_INSET_VP;
   }
 
   private contentKindTag(): string {
@@ -242,7 +258,7 @@ export struct LocalBookDetail {
   @Builder
   private hero() {
     Row({ space: 16 }) {
-      this.detailCover({ width: 86, height: 118 });
+      this.detailCover({ width: 86, height: DETAIL_COVER_HEIGHT_VP });
       Column({ space: 7 }) {
         Text(this.book.title)
           .width('100%')
@@ -267,7 +283,7 @@ export struct LocalBookDetail {
           contentKindLabel: this.contentKindTag(),
         });
       }.layoutWeight(1).constraintSize({ minWidth: 0 }).alignItems(HorizontalAlign.Start);
-    }.width('100%').constraintSize({ minHeight: 118 }).alignItems(VerticalAlign.Center);
+    }.width('100%').constraintSize({ minHeight: DETAIL_COVER_HEIGHT_VP }).alignItems(VerticalAlign.Center);
   }
 
   @Builder
@@ -565,7 +581,8 @@ export struct LocalBookDetail {
             ReaderPageState({ title: '书籍已移出书架', message: this.shelfMessage || '请返回书架重新导入本地文件后继续阅读。' });
           }
         }.layoutWeight(1).alignItems(HorizontalAlign.Start);
-      }.width('100%').constraintSize({ maxWidth: 880 }).alignItems(VerticalAlign.Top).padding({ top: 12, bottom: 16 });
+      }.width('100%').constraintSize({ maxWidth: 880 }).alignItems(VerticalAlign.Top)
+        .padding({ top: this.detailHeroTopInset(), bottom: 16 });
     } else {
       Column({ space: 14 }) {
         this.hero();
@@ -575,7 +592,8 @@ export struct LocalBookDetail {
         if (!this.detailBookAvailable()) {
           ReaderPageState({ title: '书籍已移出书架', message: this.shelfMessage || '请返回书架重新导入本地文件后继续阅读。' });
         }
-      }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 16 });
+      }.width('100%').constraintSize({ maxWidth: 680 }).alignItems(HorizontalAlign.Start)
+        .padding({ top: this.detailHeroTopInset(), bottom: 16 });
     }
   }
 
@@ -657,6 +675,7 @@ export struct LocalBookDetail {
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
       ReaderStandardPage({ headerTopSafeInset: Math.max(0, this.headerTopSafeInset), floatingHeader: true,
+        secondaryChrome: this.secondaryChrome, onSecondaryScroll: (offset: number): void => this.updateDetailTitle(offset),
         footerMode: 'floatingActionBar', header: (): void => this.detailHeader(),
         content: (): void => { this.detailContent(); }, footer: (): void => this.actionDock(),
       }).id(ReaderUIVerificationProbe.enabled() ? 'reader-book-detail-verification' : '')
@@ -873,23 +892,51 @@ export struct LocalBookDetail {
     } catch (_unmounted) { /* Detail page may be unmounted before the focus frame can be scheduled. */ }
   }
 
-  @Builder
-  private detailHeader() {
-    PageBackBar({ title: '书籍详情', floating: true, elevation: 'raised', material: 'veil',
-      centered: true, backFocusId: this.detailBackFocusKey(),
-      trailing: (): void => { this.detailMoreTrigger(); },
-      onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); } })
-      .id(readerTransitionsEnabled() ? READER_DETAIL_TRANSITION_HEADER : undefined);
+  private updateDetailTitle(offset: number): void {
+    const coverEnd = this.detailHeroTopInset() + DETAIL_COVER_HEIGHT_VP;
+    const opacity = Number.isFinite(offset) ? Math.max(0, Math.min(1, (offset - coverEnd) / DETAIL_TITLE_FADE_VP)) : 0;
+    if (opacity !== this.detailTitleOpacity) this.detailTitleOpacity = opacity;
+  }
+
+  private toggleDetailMore(): void {
+    if (this.moreOpen) this.closeMore(true);
+    else this.openMore();
+  }
+
+  private secondaryNativeTitle(): boolean {
+    this.metricsRevision;
+    return this.secondaryChrome?.nativeTitle(this.navigationPreferences) === true;
+  }
+
+  private detailMoreAction(): ReaderSecondaryAction {
+    const native = this.secondaryChrome?.enabled() === true ? this.secondaryNativeTitle() :
+      isReaderNativeChromeStyle(this.navigationPreferences);
+    return {
+      label: '更多操作', id: this.moreFocusKey(), symbol: readerMoreSymbol(native),
+      presentation: readerMorePresentation(native), enabled: this.detailKindConfirmed() && this.acceptsDetailInput(),
+      onAction: (): void => this.toggleDetailMore(),
+    };
   }
 
   @Builder
-  private detailMoreTrigger() {
-    ReaderIconButton({ symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigationPreferences)),
-      presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigationPreferences)), specId: 'toolbar-standard',
-      accessibilityLabel: '更多操作', focusId: this.moreFocusKey(), actionScope: this.admissionIdentity,
-      actionEnabled: this.detailKindConfirmed() && this.acceptsDetailInput(),
-      selectionState: this.moreOpen ? 'selected' : 'none',
-      onTap: (): void => { if (this.moreOpen) this.closeMore(true); else this.openMore(); } });
+  private detailHeader() {
+    PageBackBar({
+      title: this.secondaryNativeTitle() ? this.book.title : '书籍详情',
+      floating: true, centered: true, backFocusId: this.detailBackFocusKey(),
+      secondaryChrome: this.secondaryChrome, secondaryTitleOpacity: this.detailTitleOpacity,
+      secondaryHeaderCovered: this.moreSheetId.length > 0,
+      secondaryActions: [this.detailMoreAction()],
+      trailing: (): void => { this.detailMoreTrigger({ action: this.detailMoreAction() }); },
+      onBack: (): void => { if (this.moreOpen) this.closeMore(true); else this.onBack(); },
+    }).id(readerTransitionsEnabled() && !this.secondaryNativeTitle() ?
+      READER_DETAIL_TRANSITION_HEADER : undefined);
+  }
+
+  @Builder
+  private detailMoreTrigger($$: DetailMoreTriggerInput) {
+    ReaderIconButton({ symbol: $$.action.symbol!, presentation: $$.action.presentation, specId: 'toolbar-standard',
+      accessibilityLabel: $$.action.label, focusId: $$.action.id, actionScope: this.admissionIdentity,
+      actionEnabled: $$.action.enabled ?? true, selectionState: this.moreOpen ? 'selected' : 'none', onTap: $$.action.onAction });
   }
 
   private moreFocusKey(): string { return sourceSwitchTriggerFocusId(this.book.sourceId, this.book.bookId, 'detail-more'); }

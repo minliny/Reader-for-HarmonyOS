@@ -1,3 +1,5 @@
+import { ReaderSecondaryActionGroup, ReaderSecondaryChrome, readerSecondaryActionGroupWidth, readerSecondaryActionSideWidth,
+  readerSecondaryBackAction, type ReaderSecondaryAction } from './ReaderSecondaryChrome';
 import { isReaderNativeChromeStyle } from '../../common/HarmonyCapabilityPolicy';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
@@ -17,6 +19,7 @@ import { ReaderRaisedShape, resolveReaderRaisedShape } from '../layout/ReaderRai
 import { readerPageAreaLength } from '../layout/ReaderPageShell';
 import { readerActionTouchRegion } from '../controls/ReaderActionAccessibility';
 import { TOK_SPACE_CONTROL_INLINE } from '../foundation/ReaderTokens';
+import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import {
   readerInteractiveSafeLeft,
@@ -50,11 +53,16 @@ export struct PageBackBar {
   private navigationAppearance: ReaderNavigationPreferences = defaultNavigationPreferences();
 
   @StorageProp('readerWindowMetricsRevision') readerWindowMetricsRevision: number = 0;
-  @Prop title: string = '';
-  @Prop subtitle: string = '';
+  @Prop @Watch('publishSecondaryHeader') title: string = '';
+  @Prop @Watch('publishSecondaryHeader') subtitle: string = '';
   @Prop trailingWidthVp: number = 44;
-  @Prop leadingActionLabel: string = '';
+  @Prop @Watch('publishSecondaryHeader') leadingActionLabel: string = '';
   onLeadingAction: () => void = (): void => {};
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
+  @Prop @Watch('publishSecondaryHeader') secondaryTitleOpacity: number = 1;
+  @Prop @Watch('publishSecondaryHeader') secondaryHeaderCovered: boolean = false;
+  @Prop @Watch('publishSecondaryHeader') secondaryActions: ReaderSecondaryAction[] = [];
+  private secondaryPublishPending: boolean = false;
   @Prop balancedCenteredSlots: boolean = false;
   @Prop centered: boolean = false;
   @Prop chromeMode: 'auto' | 'nativeEdge' | 'floatingPill' = 'auto';
@@ -65,6 +73,7 @@ export struct PageBackBar {
   @Prop @Watch('onRaisedRecipeChanged') floating: boolean = false;
   /** Rounded fixed bars keep their geometry without inheriting lift. */
   @Prop elevation: 'fixed' | 'floating' | 'raised' = 'fixed';
+  @Prop embeddedWide: boolean = false;
   @Prop material: 'solid' | 'veil' = 'solid';
   @State private raisedShape: ReaderRaisedShape | undefined = undefined;
   @State private measuredTrailingWidthVp: number = -1;
@@ -81,19 +90,56 @@ export struct PageBackBar {
   @Prop surface: 'solid' | 'transparent' = 'solid';
   /** 可选父页面颜色；默认颜色在渲染时读取当前主题，不能冻结在构造阶段。 */
   @Prop titleColor: string = '';
-  @Prop backLabel: string = '返回';
-  @Prop backFocusId: string = '';
-  @Prop showBack: boolean = true;
+  @Prop @Watch('publishSecondaryHeader') backLabel: string = '返回';
+  @Prop @Watch('publishSecondaryHeader') backFocusId: string = '';
+  @Prop @Watch('publishSecondaryHeader') showBack: boolean = true;
   onBack: () => void = (): void => {};
   onHeightChange: (height: number) => void = (_height: number): void => {};
   /** 可选尾部槽 (如 SourceManagement 的 44×44 more 钮); 未传时不渲染。 */
   @BuilderParam trailing?: () => void;
 
-  aboutToAppear(): void { this.appearanceEpoch += 1; this.raisedShape = undefined; this.measuredTrailingWidthVp = -1; this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToAppear(): void {
+    this.appearanceEpoch += 1;
+    this.raisedShape = undefined;
+    this.measuredTrailingWidthVp = -1;
+    this.mounted = true;
+    this.publishSecondaryHeader();
+  }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.secondaryChrome?.release(this);
+  }
+
+  private secondaryLeadingAction(): ReaderSecondaryAction | undefined {
+    if (this.leadingActionLabel.length > 0) {
+      return { label: this.leadingActionLabel, id: this.backFocusId || 'reader-secondary-leading-action',
+        onAction: (): void => this.onLeadingAction() };
+    }
+    return this.showBack ? readerSecondaryBackAction(this.backLabel, this.backFocusId || 'reader-secondary-back',
+      (): void => this.onBack()) : undefined;
+  }
+
+  private publishSecondaryHeader(): void {
+    const chrome = this.secondaryChrome;
+    if (chrome === undefined || !chrome.hdsAvailable || !this.mounted || this.secondaryPublishPending) return;
+    this.secondaryPublishPending = true;
+    void Promise.resolve().then((): void => {
+      this.secondaryPublishPending = false;
+      if (!this.mounted) return;
+      chrome.publish(this, {
+        title: this.title, subtitle: this.subtitle, opacity: this.secondaryTitleOpacity,
+        covered: this.secondaryHeaderCovered,
+        leading: this.secondaryLeadingAction(), trailing: this.secondaryActions,
+      });
+    });
+  }
 
   build() {
-    if (this.raised()) {
+    if (this.secondaryNativeTitle()) {
+      // The destination renders this mounted header's actions in its title bar.
+      Blank().width(0).height(0).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+    } else if (this.raised()) {
       Stack({ alignContent: Alignment.TopStart }) {
         this.panel();
       }.width('100%').clip(false).hitTestBehavior(HitTestMode.Default)
@@ -123,7 +169,7 @@ export struct PageBackBar {
       } else if (this.variant === 'download') {
         this.downloadBack();
       } else {
-        if (this.centered && this.balancedCenteredSlots) {
+        if (this.centered && (this.secondaryContract() || this.balancedCenteredSlots)) {
           Row() { this.backButton(); }.width(this.resolvedSlotWidth());
         } else {
           this.backButton();
@@ -199,6 +245,11 @@ export struct PageBackBar {
           Blank().layoutWeight(1);
           if (this.trailing !== undefined) { this.trailing(); }
         }.width(DOWNLOAD_HEADER_SLOT_WIDTH);
+      } else if (this.usesSharedTextActions()) {
+        Row() {
+          ReaderSecondaryActionGroup({ actions: this.secondaryActions, widthLimit: this.textActionWidthLimit(),
+            active: !this.secondaryHeaderCovered, nativeTitle: false });
+        }.width(this.resolvedSlotWidth()).justifyContent(FlexAlign.End);
       } else if (this.trailing !== undefined) {
         if (this.variant === 'mangaDirectory') {
           Stack({ alignContent: Alignment.Center }) { this.trailing(); }
@@ -233,7 +284,7 @@ export struct PageBackBar {
           color: this.veil() ?
             readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
       .borderRadius(this.panelRadius())
-      .clip(this.panelRadius() > 0 || (this.variant === 'download' && this.elevation === 'fixed' && !this.veil() && this.surface === 'solid'));
+      .clip(this.panelRadius() > 0 || (this.variant === 'download' && this.effectiveElevation() === 'fixed' && !this.veil() && this.surface === 'solid'));
     }
     .width('100%')
     .customProperty('readerLayoutInvariant', typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
@@ -245,12 +296,14 @@ export struct PageBackBar {
     .borderRadius(this.panelRadius())
     .shadow(this.nativeChrome() ? READER_NO_SHADOW :
       this.surfaceMaterial()?.frosted === true ?
-        (this.raised() || (this.effectiveFloating() && this.elevation === 'floating') ?
+        (this.raised() || (this.effectiveFloating() && this.effectiveElevation() === 'floating') ?
           readerFrostedSurfaceElevation(this.raised() ? 'raised' : 'floating', this.appThemeScheme) : READER_NO_SHADOW) :
-      readerSurfaceElevation(this.raised() || (this.effectiveFloating() && this.elevation === 'floating') ?
+      readerSurfaceElevation(this.raised() || (this.effectiveFloating() && this.effectiveElevation() === 'floating') ?
         'raised' : 'fixed', this.appThemeScheme))
     .clip(false)
-    .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion(this.nativeChrome() || this.veil() || this.surface === 'solid'))
+    .hitTestBehavior(this.secondaryHeaderCovered ? HitTestMode.None : HitTestMode.Default)
+    .accessibilityLevel(this.secondaryHeaderCovered ? 'no-hide-descendants' : 'auto')
+    .responseRegion(readerLayoutCarrierResponseRegion(this.nativeChrome() || this.veil() || this.surface === 'solid'))
     .onTouch((): void => {})
     .onAreaChange(this.panelAreaChangeHandler());
   }
@@ -293,27 +346,63 @@ export struct PageBackBar {
     }.width(DOWNLOAD_HEADER_SLOT_WIDTH);
   }
 
+  private effectiveElevation(): 'fixed' | 'floating' | 'raised' {
+    return this.embeddedWide ? 'floating' : this.elevation;
+  }
+
+  private secondaryContract(): boolean {
+    this.readerWindowMetricsRevision;
+    return this.secondaryChrome?.enabled() === true;
+  }
+
+  private secondaryNativeTitle(): boolean {
+    return this.secondaryContract() && this.secondaryChrome?.nativeTitle(this.navigationAppearance) === true;
+  }
+
   private nativeChrome(): boolean {
+    if (this.secondaryContract()) return false;
     if (this.chromeMode === 'nativeEdge') return true;
     if (this.chromeMode === 'floatingPill') return false;
     return this.variant === 'standard' && this.floating && isReaderNativeChromeStyle(this.navigationAppearance);
   }
-  private effectiveFloating(): boolean { return this.floating && !this.nativeChrome(); }
+  private effectiveFloating(): boolean {
+    return this.secondaryContract() || (this.floating && !this.nativeChrome());
+  }
   private framed(): boolean { return this.effectiveFloating() || this.variant === 'download'; }
   private multilineTitle(): boolean { return this.variant === 'standard'; }
+  private usesSharedTextActions(): boolean {
+    return this.secondaryContract() && this.trailing !== undefined && this.secondaryActions.length > 0 &&
+      this.secondaryActions.every((action: ReaderSecondaryAction): boolean => action.symbol === undefined);
+  }
+
+  private textActionWidthLimit(): number {
+    const metrics = readerWindowMetrics();
+    const fallback = metrics.windowRect.width - Math.max(TOK_SCREEN_INSET, readerInteractiveSafeLeft(metrics)) -
+      Math.max(TOK_SCREEN_INSET, readerInteractiveSafeRight(metrics));
+    const measured = this.currentRaisedShape();
+    const width = measured?.identity === this.raisedShapeIdentity() ? measured.width : fallback;
+    return readerSecondaryActionSideWidth(width, this.leftInset() + this.rightInset() + 2 * TOK_SPACE_CONTROL_INLINE);
+  }
+
   private resolvedSlotWidth(): number {
+    if (this.usesSharedTextActions()) {
+      return Math.max(44, readerSecondaryActionGroupWidth(this.getUIContext(), this.secondaryActions, this.textActionWidthLimit()));
+    }
     return this.trailing !== undefined ? Math.max(44, this.trailingWidthVp, this.measuredTrailingWidthVp) : this.trailingWidthVp;
   }
   private adaptsTitleSize(): boolean { return this.multilineTitle() && this.fontScale() > 1; }
   private standardTitleHeightLimit(): number { return APP_HEADER_BAR_HEIGHT * 2; }
   private verticalInset(): number { return this.variant === 'download' ? DOWNLOAD_HEADER_PADDING_Y : 0; }
-  private raised(): boolean { return this.variant === 'standard' && this.elevation === 'raised' && !this.nativeChrome(); }
+  private raised(): boolean {
+    return this.secondaryContract() ||
+      (this.variant === 'standard' && this.effectiveElevation() === 'raised' && !this.nativeChrome());
+  }
   private veil(): boolean {
     return this.effectiveFloating() || (!this.nativeChrome() && this.variant === 'standard' && this.material === 'veil');
   }
 
   private surfaceMaterial(): ReaderCustomSurfacePaint | undefined {
-    return this.veil() ?
+    return !this.secondaryContract() && this.veil() ?
       readerCustomSurfacePaint('chromeBar', this.navigationAppearance) : undefined;
   }
 
@@ -334,7 +423,7 @@ export struct PageBackBar {
 
   private raisedShapeIdentity(): string {
     return JSON.stringify(['page-back', this.appearanceEpoch, this.readerWindowMetricsRevision,
-      this.variant, this.effectiveFloating(), this.elevation, this.barHeight(), this.requestedRadius()]);
+      this.variant, this.effectiveFloating(), this.effectiveElevation(), this.barHeight(), this.requestedRadius()]);
   }
 
   private currentRaisedShape(): ReaderRaisedShape | undefined {
@@ -343,8 +432,10 @@ export struct PageBackBar {
 
   private onRaisedRecipeChanged(): void {
     const shape = this.raisedShape;
-    if (shape !== undefined) this.raisedShape = resolveReaderRaisedShape(this.raisedShapeIdentity(),
-      shape.width, shape.height, this.requestedRadius());
+    if (shape !== undefined) {
+      const identity = this.secondaryChrome === undefined ? this.raisedShapeIdentity() : shape.identity;
+      this.raisedShape = resolveReaderRaisedShape(identity, shape.width, shape.height, this.requestedRadius());
+    }
   }
 
   private panelRadius(): number {

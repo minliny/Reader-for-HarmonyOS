@@ -6,8 +6,15 @@ import type {
 } from '../presentation/ReaderBookmarkProjection';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import { EMPTY_READING_DIRECTORY_RECOVERY, type ReadingDirectoryRecovery } from '../presentation/ReadingDirectoryRecovery';
+import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../../../app/navigation/ReaderRouteStackSurface';
+import { readerHarmonyCapabilities } from '../../../common/HarmonyCapabilityProbe';
+import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderFullDirectory } from './ReaderFullDirectory';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
+
+interface ReaderDirectoryContentInput {
+  secondaryChrome?: ReaderSecondaryChrome;
+}
 
 interface ReaderDirectoryBackBridge {
   readonly opening: number;
@@ -20,6 +27,7 @@ interface ReaderDirectoryBackBridge {
 export struct ReaderDirectoryDestination {
   @Prop reduceMotion: boolean = false;
   @Prop headerTopSafeInset: number = -1;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop opening: number = 0;
   @Prop catalogContext: 'detail' | 'reader' = 'reader';
   @Prop contentKind: 'text' | 'manga' = 'text';
@@ -65,6 +73,7 @@ export struct ReaderDirectoryDestination {
   onRetryCatalog: () => void = (): void => {};
   onSwitchSource: () => void = (): void => {};
   onBack: () => void = (): void => {};
+  onSystemBack: () => boolean = (): boolean => false;
   onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string, opening: number) => void = (): void => {};
 
   aboutToAppear(): void { this.mounted = true; }
@@ -102,18 +111,40 @@ export struct ReaderDirectoryDestination {
   }
 
   build() {
+    if (this.catalogContext === 'reader') {
+      ReaderRouteStackSurface({
+        route: 'directory', initialRoot: 'reading', surfaceId: 'reader-retained-directory-route-stack',
+        extendsToWindowEdges: true, secondaryChromeSafeTop: this.headerTopSafeInset,
+        useHdsNavigation: readerHarmonyCapabilities().nativeNavigation,
+        content: (route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome): void => {
+          this.retainedDirectoryLane(route, secondaryChrome);
+        },
+        onBack: this.onSystemBack,
+      });
+    } else {
+      this.directoryContent({ secondaryChrome: this.secondaryChrome });
+    }
+  }
+
+  @Builder
+  private retainedDirectoryLane(route: ReaderRouteSurfaceKey, secondaryChrome?: ReaderSecondaryChrome) {
+    if (route === 'directory') this.directoryContent({ secondaryChrome });
+  }
+
+  @Builder
+  private directoryContent($$: ReaderDirectoryContentInput) {
     ForEach([this.opening], (opening: number): void => {
-      this.catalog(opening);
+      this.catalog(opening, $$.secondaryChrome);
     }, (opening: number): string => opening.toString());
   }
 
   @Builder
-  private catalog(opening: number) {
+  private catalog(opening: number, secondaryChrome?: ReaderSecondaryChrome) {
     ReaderFullDirectory({ reduceMotion: this.reduceMotion, manga: this.contentKind === 'manga',
       currentPageOrdinal: this.currentPageOrdinal, currentPageTotal: this.currentPageTotal,
       mangaDownloadEnabled: this.mangaDownloadEnabled,
       onLoadDownloadActions: this.onLoadDownloadActions, onDownloadAction: this.onDownloadAction,
-      headerTopSafeInset: this.headerTopSafeInset,
+      headerTopSafeInset: this.headerTopSafeInset, secondaryChrome,
       sourceId: this.sourceId, bookId: this.bookId, bookTitle: this.bookTitle, bookKind: this.bookKind,
       interactive: this.interactive, isOpeningCurrent: (): boolean => this.canHandle(opening),
       chapterTitle: this.chapterTitle, catalogContext: this.catalogContext,

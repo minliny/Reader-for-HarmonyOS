@@ -7,6 +7,7 @@ import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibil
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import type { ReaderPageChromeMode } from '../../../ui/layout/ReaderPageChromeFrame';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
+import type { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { CategorySection } from '../../../ui/patterns/CategorySection';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
@@ -36,6 +37,8 @@ import { NoCoverCover } from '../../../ui/patterns/NoCoverCover';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderCard } from '../../../ui/surfaces/ReaderCard';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import type { ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { SettingsOperationProjection } from '../../settings/application/SettingsGateway';
 import type { BookGroup, ShelfReadRecord } from '../application/BookshelfManagementGateway';
 import { BookshelfManagementPresentation } from '../presentation/BookshelfPresentations';
@@ -172,6 +175,7 @@ export struct BookshelfMultiSelectPage {
   @Prop chromeMode: ReaderPageChromeMode = 'auto';
   @Prop busy: boolean = false;
   @Prop ready: boolean = true;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   isInputAllowed?: () => boolean = undefined;
   onCancel: () => void = (): void => {};
   onRemoveSelected: (keys: string[]) => void = (_keys: string[]): void => {};
@@ -206,11 +210,36 @@ export struct BookshelfMultiSelectPage {
     this.selected = this.selected.includes(key) ? this.selected.filter((item: string): boolean => item !== key) : this.selected.concat(key);
   }
 
+  private selectAllLabel(): string {
+    return this.books.length > 0 && this.selected.length === this.books.length ? '取消全选' : '全选';
+  }
+
+  private toggleAll(): void {
+    if (!this.inputAllowed() || this.books.length === 0) return;
+    this.waitingForInitial = false;
+    this.selected = this.selected.length === this.books.length ? [] : this.books.map(selectionKey);
+  }
+
+  private cancelSelection(): void {
+    if (this.isInputAllowed?.() ?? true) this.onCancel();
+  }
+
   @Builder
   private selectionHeader() {
     PageBackBar({ floating: true, centered: true, chromeMode: this.chromeMode,
+      secondaryChrome: this.secondaryChrome,
       title: '已选择 ' + this.selected.length.toString() + ' 本',
-      onBack: (): void => { if (this.isInputAllowed?.() ?? true) this.onCancel(); } });
+      secondaryActions: [
+        {
+          id: 'reader-bookshelf-multiselect-select-all', label: this.selectAllLabel(),
+          enabled: this.inputAllowed() && this.books.length > 0, onAction: (): void => this.toggleAll(),
+        },
+        {
+          id: 'reader-bookshelf-multiselect-cancel', label: '取消',
+          enabled: this.isInputAllowed?.() ?? true, onAction: (): void => this.cancelSelection(),
+        },
+      ],
+      onBack: (): void => this.cancelSelection() });
   }
 
   @Builder
@@ -248,13 +277,8 @@ export struct BookshelfMultiSelectPage {
       wrap: FlexWrap.Wrap,
       space: { main: LengthMetrics.vp(TOK_SPACE_SM), cross: LengthMetrics.vp(TOK_SPACE_XS) },
     }) {
-      ReaderButton({ scheme: this.scheme, variant: 'subtle',
-        label: this.selected.length > 0 && this.selected.length === this.books.length ? '取消全选' : '全选',
-        actionEnabled: this.inputAllowed() && this.books.length > 0, onAction: (): void => {
-          if (!this.inputAllowed()) return;
-          this.waitingForInitial = false;
-          this.selected = this.selected.length === this.books.length ? [] : this.books.map(selectionKey);
-        } });
+      ReaderButton({ scheme: this.scheme, variant: 'subtle', label: this.selectAllLabel(),
+        actionEnabled: this.inputAllowed() && this.books.length > 0, onAction: (): void => this.toggleAll() });
       ReaderButton({ scheme: this.scheme, variant: 'tonal', label: '分组',
         focusId: 'reader-bookshelf-multiselect-group',
         actionEnabled: this.inputAllowed() && this.selected.length > 0,
@@ -269,6 +293,7 @@ export struct BookshelfMultiSelectPage {
 
   build() {
     ReaderStandardPage({ variant: 'management', floatingHeader: true, chromeMode: this.chromeMode,
+      secondaryChrome: this.secondaryChrome,
       headerTopSafeInset: this.headerTopSafeInset,
       footerMode: 'floatingActionBar', scrollOwner: 'native-list',
       onNativeListScrollStart: (): void => this.rowPress.cancel(),
@@ -283,7 +308,10 @@ export struct BookshelfMultiSelectPage {
 export struct BookshelfManagementSurface {
   @ObjectLink presentation: BookshelfManagementPresentation;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private name: string = '';
   @State private order: string = '0';
   @State private groupId: number = 0;
@@ -343,7 +371,7 @@ export struct BookshelfManagementSurface {
 
   @Builder
   private managementHeader() {
-    PageBackBar({ floating: true, centered: true, title: '书架数据管理',
+    PageBackBar({ floating: true, centered: true, title: '书架数据管理', secondaryChrome: this.secondaryChrome,
       onBack: (): void => { if (this.presentation.host(this.presentation.identity) !== undefined) this.onBack(); } });
   }
 
@@ -363,6 +391,11 @@ export struct BookshelfManagementSurface {
       .fontSize(TYPE_SHELF_MANAGEMENT_HEADING.fontSizeFp)
       .lineHeight(readerLineHeightFp(TYPE_SHELF_MANAGEMENT_HEADING.lineHeightFp, TYPE_SHELF_MANAGEMENT_HEADING.fontSizeFp))
       .fontColor(readerAppColor('TOK_INK', this.scheme));
+  }
+
+  private contentTopPadding(): number {
+    this.metricsRevision;
+    return this.secondaryChrome?.nativeTitle(this.navigation) === true ? 0 : TOK_SPACE_MD;
   }
 
   @Builder
@@ -528,12 +561,14 @@ export struct BookshelfManagementSurface {
           }.width('100%').padding(TOK_SPACE_SM).alignItems(HorizontalAlign.Start);
         }
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(TOK_SPACE_MD);
+    }.width('100%').alignItems(HorizontalAlign.Start)
+      .padding({ top: this.contentTopPadding(), left: TOK_SPACE_MD, right: TOK_SPACE_MD, bottom: TOK_SPACE_MD });
   }
 
   build() {
     ForEach([this.presentation.identity], (identity: string): void => {
       ReaderStandardPage({ variant: 'management', floatingHeader: true, headerTopSafeInset: this.headerTopSafeInset,
+        secondaryChrome: this.secondaryChrome,
         editingHost: this.editing, header: (): void => { this.managementHeader(); },
         content: (): void => { this.main(identity); } });
     }, (identity: string): string => identity);
@@ -544,10 +579,13 @@ export struct BookshelfManagementSurface {
 export struct BookshelfSettingsPage {
   @Prop embeddedWide: boolean = false;
   @Prop headerTopSafeInset: number = 0;
+  secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
   @Prop autoCheckUpdate: boolean = true;
   @Prop navigationGeneration: number = 0;
   @Prop operation: SettingsOperationProjection = { action: 'load' };
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences') private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
+  @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageLink('readerBookshelfViewMode') private mode: string = 'list';
   @State private viewModeStatus: BookshelfViewModeSnapshot = { canonical: undefined };
   private mounted: boolean = false;
@@ -584,9 +622,14 @@ export struct BookshelfSettingsPage {
     return this.operation.canRetryAccepted === true || this.operation.receipt?.receipt.confirmation === 'unknown' ||
       this.operation.receipt?.facts.blocked === true || this.operation.receipt?.facts.fact === 'refreshing';
   }
+  private contentTopPadding(): number {
+    this.metricsRevision;
+    return !this.embeddedWide && this.secondaryChrome?.nativeTitle(this.navigation) === true ? 0 : TOK_SPACE_MD;
+  }
   @Builder
   private settingsHeader() {
     PageBackBar({ floating: true, centered: true, showBack: !this.embeddedWide, title: '书架设置',
+      secondaryChrome: this.secondaryChrome,
       onBack: (): void => { if (this.inputAllowed(this.navigationGeneration)) this.onBack(); } });
   }
   @Builder
@@ -627,10 +670,12 @@ export struct BookshelfSettingsPage {
         onSecondaryAction: (generation: number): void => {
           if (this.inputAllowed(this.navigationGeneration)) this.onRetryAccepted(generation, this.navigationGeneration);
         } });
-    }.width('100%').padding(TOK_SPACE_MD);
+    }.width('100%')
+      .padding({ top: this.contentTopPadding(), left: TOK_SPACE_MD, right: TOK_SPACE_MD, bottom: TOK_SPACE_MD });
   }
   build() {
     ReaderStandardPage({ variant: 'settings', embeddedWide: this.embeddedWide, floatingHeader: true,
+      secondaryChrome: this.secondaryChrome,
       headerTopSafeInset: this.headerTopSafeInset,
       header: (): void => { this.settingsHeader(); },
       content: (): void => { this.preferences(); } });
