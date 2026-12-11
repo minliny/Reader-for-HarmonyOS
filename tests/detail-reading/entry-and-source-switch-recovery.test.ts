@@ -53,7 +53,6 @@ test('ReadingEntryHost runs at most one local rematerialize and one deferred dir
         captureContentValidity: () => () => true,
       };
     },
-    mangaOfflineProbeFor() { return undefined; },
     bookAcquisitions() {
       return {
         readingProjectionRevision: () => 0,

@@ -23,8 +23,9 @@ export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort,
   /** Existing Ability context supplies only platform IO to finite mutation intents. */
   getUIAbilityContext?(): common.UIAbilityContext;
   /** Ephemeral debug observation; never part of the persisted reading contract. */
-  subscribeMangaOfflineProbe?(listener: (state: string) => void): () => void;
-  finishMangaOfflineProbe?(sourceId: string, bookId: string): void;
+  readonly mangaProbes?: {
+    readonly network?: { finish(sourceId: string, bookId: string): void };
+  };
   /** Optional preparation has read authority only; foreground gateways own repairs. */
   readonly allowSourceContentCorrection?: boolean;
   supportsCoreCapability?(capability: string): boolean;

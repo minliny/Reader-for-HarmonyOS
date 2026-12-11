@@ -85,6 +85,33 @@ test('all app overlay callers use acquireAppOverlayChrome lease handles instead 
   }
 });
 
+test('manga reading exit releases its offline probe through the direct sub-owner port', () => {
+  const mangaPath = path.join(ETS_ROOT, 'features/manga/ui/MangaReadingSurface.ets');
+  const manga = fs.readFileSync(mangaPath, 'utf8');
+  const lifecycleStart = manga.indexOf('  aboutToDisappear(): void {');
+  assert.notEqual(lifecycleStart, -1);
+  const lifecycleEnd = manga.indexOf('\n  }\n', lifecycleStart);
+  assert.notEqual(lifecycleEnd, -1);
+  const lifecycle = manga.slice(lifecycleStart, lifecycleEnd);
+  assert.match(lifecycle, /const retain = this\.retainPreparationOnDisappear\(\);/);
+  assert.match(lifecycle,
+    /if \(!retain\) this\.runtime\?\.mangaProbes\?\.network\?\.finish\(this\.sourceId, this\.bookId\);/);
+  assert.doesNotMatch(lifecycle, /finishMangaOfflineProbe/);
+
+  const runtimePort = fs.readFileSync(
+    path.join(ETS_ROOT, 'features/reading/application/ReadingGatewayRuntime.ts'), 'utf8');
+  assert.match(runtimePort,
+    /readonly mangaProbes\?: \{[\s\S]*?readonly network\?: \{ finish\(sourceId: string, bookId: string\): void \};[\s\S]*?\};/);
+  for (const file of ALL_FILES) {
+    const content = fs.readFileSync(file, 'utf8');
+    const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');
+    assert.equal(content.includes('subscribeMangaOfflineProbe'), false,
+      `${rel} must not restore the retired Owner-level probe subscription proxy`);
+    assert.equal(content.includes('finishMangaOfflineProbe'), false,
+      `${rel} must call the cohesive manga probe port directly`);
+  }
+});
+
 test('shared ui components must not mix fp fontSize strings with bare numeric lineHeight', () => {
   for (const file of SHARED_UI_FILES) {
     const rel = path.relative(ETS_ROOT, file).split(path.sep).join('/');

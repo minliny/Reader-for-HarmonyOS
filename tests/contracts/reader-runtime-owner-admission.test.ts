@@ -90,6 +90,28 @@ test('conflicting exact or selection scopes create no manga probe and never reso
   }
 });
 
+test('manga reader-left releases only the exact active probe once', () => {
+  const scope = { sourceId: 'source', bookId: 'book' };
+  const registry = new ReaderMangaProbeRegistry(() => assert.fail('reader-left cannot mount the body sampler'),
+    () => {}, scope);
+  const probe = registry.network!;
+  probe.select(scope.sourceId, scope.bookId, true);
+  const beforeForeignFinish = JSON.parse(probe.snapshot()) as MangaOfflineProbeSnapshot;
+
+  probe.finish('other-source', scope.bookId);
+  probe.finish(scope.sourceId, 'other-book');
+
+  assert.deepEqual(JSON.parse(probe.snapshot()), beforeForeignFinish);
+  probe.finish(scope.sourceId, scope.bookId);
+  const released = JSON.parse(probe.snapshot()) as MangaOfflineProbeSnapshot;
+  assert.equal(released.state, 'released');
+  assert.equal(released.reason, 'reader-left');
+  assert.equal(released.revision, beforeForeignFinish.revision + 1);
+
+  probe.finish(scope.sourceId, scope.bookId);
+  assert.deepEqual(JSON.parse(probe.snapshot()), released);
+});
+
 test('reading samples follow deferred display work and retire on overlap without changing image results', async () => {
   const scope = { sourceId: 'source', bookId: 'book' };
   let observer: MangaPlatformObserver | undefined;

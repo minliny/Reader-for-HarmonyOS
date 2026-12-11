@@ -982,3 +982,92 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
     await owner2.close();
   }
 });
+
+test('mounted system-file navigation rebinds when the replacing UIAbility disposes the prior queue', async () => {
+  resetSpy();
+  const owner = await installFreshOwner('nav-replacement-empty');
+  const opened: string[] = [];
+  const viewState = {
+    foreground: true,
+    reading: false,
+    navigationGeneration: 1,
+    readerIdentity: '',
+    switchBlocked: false,
+    openBlocked: false,
+  };
+  try {
+    const firstHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
+    owner.systemFileOpenHost = firstHost;
+    let delivered!: () => void;
+    const deliveredPromise = new Promise<void>(resolve => { delivered = resolve; });
+    const navigation = new ReaderSystemFileOpenNavigationHost(owner, {
+      isCurrent: () => true,
+      view: () => viewState,
+      resolveReaderTransaction: async () => {},
+      notice: () => {},
+      open: book => {
+        opened.push(book.bookId);
+        delivered();
+        return true;
+      },
+    });
+    navigation.mount();
+
+    const replacementHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
+    owner.systemFileOpenHost = replacementHost;
+    firstHost.dispose();
+    replacementHost.receive({ action: 'ohos.want.action.viewData', uri: 'file:///second-ability.txt' });
+    await deliveredPromise;
+
+    assert.deepEqual(opened, ['file:///second-ability.txt']);
+    assert.equal(firstHost.peek(), undefined);
+    assert.equal(replacementHost.peek(), undefined);
+    assert.equal(replacementHost.ownsNavigation(navigation), true);
+  } finally {
+    await owner.close();
+  }
+});
+
+test('stale system-file navigation disposal does not replace a newer mounted navigation', async () => {
+  resetSpy();
+  const owner = await installFreshOwner('nav-replacement-occupied');
+  const viewState = {
+    foreground: true,
+    reading: false,
+    navigationGeneration: 1,
+    readerIdentity: '',
+    switchBlocked: false,
+    openBlocked: false,
+  };
+  try {
+    const firstHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
+    owner.systemFileOpenHost = firstHost;
+    const oldNavigation = new ReaderSystemFileOpenNavigationHost(owner, {
+      isCurrent: () => true,
+      view: () => viewState,
+      resolveReaderTransaction: async () => {},
+      notice: () => {},
+      open: () => true,
+    });
+    oldNavigation.mount();
+
+    const replacementHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
+    owner.systemFileOpenHost = replacementHost;
+    const newNavigation = new ReaderSystemFileOpenNavigationHost(owner, {
+      isCurrent: () => true,
+      view: () => viewState,
+      resolveReaderTransaction: async () => {},
+      notice: () => {},
+      open: () => true,
+    });
+    newNavigation.mount();
+    assert.equal(replacementHost.ownsNavigation(newNavigation), true);
+
+    firstHost.dispose();
+
+    assert.equal(replacementHost.ownsNavigation(newNavigation), true);
+    assert.equal(replacementHost.ownsNavigation(oldNavigation), false);
+  } finally {
+    await owner.close();
+  }
+});

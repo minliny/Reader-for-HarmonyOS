@@ -427,22 +427,6 @@ export class ReaderHostRegistry {
   }
 
   /**
-   * The system picker is a Host-owned UI, not a Core NAPI capability. It is
-   * deliberately confined here because DocumentViewPicker requires a
-   * UIAbilityContext. ArkUI pages only ask their gateway to begin an import.
-   */
-  selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
-    this.requireLiveHost();
-    return this.localBooks.selectLocalBookInputs(canOpenPicker);
-  }
-
-  /** Same bounded read/hash/private staging as the picker, using the OS URI grant. */
-  prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation> {
-    this.requireLiveHost();
-    return this.localBooks.prepareSystemLocalBookInput(uri, admitFileName);
-  }
-
-  /**
    * Select and decode one Legado BookSource JSON document. The Host owns only
    * document authorization and bounded UTF-8 byte access; JSON shape and
    * `source.import` semantics remain in the source feature gateway / Rust Core.
@@ -478,42 +462,6 @@ export class ReaderHostRegistry {
   saveRuleBundleJson(text: string, suggestedFileName: string): Promise<string | undefined> {
     this.requireLiveHost();
     return this.jsonDocuments.saveRuleBundleJson(text, suggestedFileName);
-  }
-
-  /**
-   * Commit the Host-owned source asset only after Core has accepted and
-   * persisted the parsed book. All formats retain their immutable original
-   * for resources, parser upgrades and interruption recovery.
-   */
-  commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit> {
-    this.requireLiveHost();
-    return this.localBooks.commitLocalBookInput(input);
-  }
-
-  /** Optional parser-upgrade input, confined to the retained immutable archive.
-   * No picker permission, copying, hashing or parsing belongs on this Host path. */
-  retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined> {
-    this.requireLiveHost();
-    return this.localBooks.retainedLocalBookSourcePath(bookId, isCurrent);
-  }
-
-  discardLocalBookInput(input: LocalBookInput): Promise<void> {
-    return this.localBooks.discardLocalBookInput(input);
-  }
-
-  releaseActiveLocalBookStage(input: LocalBookInput): void {
-    this.localBooks.releaseActiveLocalBookStage(input);
-  }
-
-  rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void> {
-    return this.localBooks.rollbackLocalBookAsset(commit);
-  }
-
-  /** Reconcile completed staged local books only after verifying Core shelf state. */
-  reconcileAbandonedLocalBookStages(
-    isBookExpected: (bookId: string) => Promise<boolean | undefined>,
-  ): Promise<boolean> {
-    return this.localBooks.reconcileAbandonedStagesWithCore(isBookExpected);
   }
 
   private requireLiveHost(): void {

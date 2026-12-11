@@ -262,7 +262,7 @@ export async function recoverPendingLocalImportFinalizes(
   } catch (_) {
     // Unavailable or partial shelf listing leaves staged files deferred rather than risking deletion.
   }
-  await host.reconcileAbandonedLocalBookStages(async (bookId: string): Promise<boolean | undefined> => {
+  await host.localBooks.reconcileAbandonedStagesWithCore(async (bookId: string): Promise<boolean | undefined> => {
     if (!isReady() || localBookIds === undefined) return undefined;
     if (localBookIds.has(bookId)) return true;
     // Crash between `import.persist` and `bookshelf.upsertBook` leaves the local book
