@@ -1,6 +1,5 @@
-import { READER_EFFECT_SYS_OPTIONS } from '../surfaces/ReaderSurfaceSpecs';
 import { readerPageAreaLength } from './ReaderPageShell';
-import { ReaderHeaderFrameModifier, readerLayoutCarrierResponseRegion } from './ReaderPageNativeAttributes';
+import { ReaderBackgroundEffectModifier, ReaderHeaderFrameModifier, readerLayoutCarrierResponseRegion } from './ReaderPageNativeAttributes';
 import { ReaderHeaderFrameStyle } from './ReaderFrameStyle';
 import { ReaderNativeSlotMeasurement } from './ReaderNativeSlotMeasurement';
 
@@ -44,9 +43,9 @@ export struct ReaderFixedHeaderHost {
         .accessibilityLevel('no')
         .expandSafeArea(this.style.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
           this.style.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
-        .backgroundColor(this.style.transparent || this.hasBackdropBlur()
-          ? Color.Transparent : this.style.backgroundColor)
-        .backgroundEffect(this.backdropEffect(), READER_EFFECT_SYS_OPTIONS);
+        .attributeModifier(new ReaderBackgroundEffectModifier(
+          this.style.transparent || this.hasBackdropBlur() ? Color.Transparent : this.style.backgroundColor,
+          this.backdropEffect()));
       Column() { this.content(); }
         .width('100%')
         .padding({ top: this.style.topSafeInset });

@@ -2,7 +2,11 @@ import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { prepareReaderFontFamily, registerReaderFonts, readerFontFamilyReady } from '../../../ui/foundation/ReaderFonts';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { READER_THEME_DEFINITIONS, type ReaderThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import { isReaderPageTurnStyleAvailable, type ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
@@ -47,6 +51,7 @@ const TRANSITIONS: ReaderPageTurnStyle[] = ['cover', 'slide', 'simulation', 'scr
 struct ReaderAppearanceChoiceButton {
   @Prop scheme: string = 'day';
   @Prop label: string = '';
+  @Prop icon: Resource | undefined = undefined;
   @Prop selected: boolean = false;
   @Prop available: boolean = true;
   @Prop actionEnabled: boolean = true;
@@ -55,13 +60,22 @@ struct ReaderAppearanceChoiceButton {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Text(this.label).fontSize(12.5).lineHeight('17fp')
-        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-        .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
-        .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      if (this.icon !== undefined) {
+        ReaderSymbolIcon({
+          symbol: this.icon,
+          iconSize: 16,
+          iconColor: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme),
+        });
+      } else {
+        Text(this.label).fontSize(12.5).lineHeight('17fp')
+          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+          .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
+          .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+      }
     }
       .id(this.buttonId)
+      .accessibilityText(this.label)
       .padding({ left: 10, right: 10 }).height(34).constraintSize({ minWidth: 36 })
       .borderRadius(10)
       .border({ width: TOK_BORDER_W, color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
@@ -76,6 +90,8 @@ struct ReaderAppearanceChoiceButton {
 @Component
 export struct ReaderControlAppearanceContent {
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop moreSheetMode: boolean = false;
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
@@ -239,7 +255,7 @@ export struct ReaderControlAppearanceContent {
           Text(metricLabel(metric)).fontSize(13.5).lineHeight('18fp')
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1)
           ReaderAppearanceChoiceButton({
-            scheme: this.appScheme, label: '−', selected: false,
+            scheme: this.appScheme, label: '减少' + metricLabel(metric), icon: readerUiSymbol('minus'), selected: false,
             available: readerAppearanceCanStep(this.snapshot, metric, -1), actionEnabled: this.actionable(),
             buttonId: 'reader-control-appearance-metric-step-' + metric + '-minus',
             onChoose: (): void => this.onMetricStep(metric, -1),
@@ -248,7 +264,7 @@ export struct ReaderControlAppearanceContent {
             .fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).width(46).textAlign(TextAlign.Center)
           ReaderAppearanceChoiceButton({
-            scheme: this.appScheme, label: '+', selected: false,
+            scheme: this.appScheme, label: '增加' + metricLabel(metric), icon: readerUiSymbol('plus'), selected: false,
             available: readerAppearanceCanStep(this.snapshot, metric, 1), actionEnabled: this.actionable(),
             buttonId: 'reader-control-appearance-metric-step-' + metric + '-plus',
             onChoose: (): void => this.onMetricStep(metric, 1),
@@ -317,9 +333,11 @@ export struct ReaderControlAppearanceContent {
                 Row({ space: 2 }) {
                   Text('更多设置').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
                     .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
-                  Image($r(`app.media.${this.appScheme === 'night' ? 'reader_chevron_right_theme_night' : 'reader_chevron_right'}`))
-                    .width(12).height(12).attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.appScheme)))
-                    .accessibilityLevel('no');
+                  ReaderSymbolIcon({
+                    symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigation)), iconSize: 12,
+                    iconColor: readerAppColor('TOK_READ_PRIMARY', this.appScheme),
+                    presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigation)),
+                  });
                 }.alignItems(VerticalAlign.Center);
               }
                 .id('reader-control-appearance-more')

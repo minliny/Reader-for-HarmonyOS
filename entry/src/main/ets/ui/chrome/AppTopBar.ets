@@ -1,8 +1,10 @@
 import { isReaderNativeChromeStyle } from '../../common/HarmonyCapabilityPolicy';
 import { READER_LAYOUT_DEBUG_BUILD } from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../ui/layout/LayoutInvariantEvaluator';
+import { READER_STANDARD_FLOATING_HEADER_INSET } from '../layout/ReaderPageGeometry';
 import { readerLayoutCarrierResponseRegion } from '../layout/ReaderPageNativeAttributes';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
+import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
 import {
   TOK_HOME_TOP_BAR_INSET,
 } from '../foundation/ReaderTokens';
@@ -15,12 +17,14 @@ import { TYPE_APP_HOME_TITLE, TYPE_PAGE_TITLE } from '../foundation/ReaderTypogr
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD } from '../foundation/ReaderFontFamilies.ts';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_FLOATING_HEADER_TOP_GAP, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { readerScaledBarHeight } from '../foundation/ReaderSurfaceResolvers';
-import { readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
+import { readerClassicFloatingSurface, readerHeaderVeilBorder, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
 import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import {
   defaultNavigationPreferences,
   READER_NO_SHADOW,
 } from '../surfaces/ReaderSurfaceMaterial';
+
+const CLASSIC_HOME_BAR_CONTROL_INSET = TOK_SCREEN_INSET - READER_STANDARD_FLOATING_HEADER_INSET;
 
 export class ReaderClassicFloatingPillModifier implements AttributeModifier<CommonAttribute> {
   private readonly scheme: string;
@@ -42,7 +46,7 @@ export class ReaderClassicFloatingPillModifier implements AttributeModifier<Comm
         .shadow(READER_NO_SHADOW);
       return;
     }
-    instance.backgroundColor(readerAppColor('app.navigation.floatingSurface', this.scheme))
+    instance.backgroundColor(readerClassicFloatingSurface(this.scheme))
       .border({ width: 1, color: readerHeaderVeilBorder(this.scheme) })
       .borderRadius(this.radius)
       .clip(false)
@@ -66,6 +70,8 @@ export struct AppTopBar {
   /** Visible boundary for a fixed header, requested by the bookshelf review. */
   divider: boolean = false;
   @Prop floating: boolean = false;
+  /** Zero lets the control slots track an uncapped page grid. */
+  @Prop floatingContentMaxWidth: number = 576;
   /** Fixed app headers use a solid surface by default. Transparent is an
    * explicit overlay variant and must be selected by the owning page. */
   @Prop surface: 'solid' | 'transparent' = 'solid';
@@ -91,6 +97,13 @@ export struct AppTopBar {
     return this.effectiveFloating()
       ? readerScaledBarHeight(APP_FLOATING_HEADER_BAR_HEIGHT, 28, scale, 0)
       : readerScaledBarHeight(APP_HEADER_BAR_HEIGHT, TYPE_APP_HOME_TITLE.lineHeightFp as number, scale, 6);
+  }
+
+  private floatingControlInset(left: boolean): number {
+    if (this.readerWindowMetricsRevision < 0) return CLASSIC_HOME_BAR_CONTROL_INSET;
+    const metrics = readerWindowMetrics();
+    const safeEdge = left ? readerInteractiveSafeLeft(metrics) : readerInteractiveSafeRight(metrics);
+    return Math.max(0, TOK_SCREEN_INSET - Math.max(READER_STANDARD_FLOATING_HEADER_INSET, safeEdge));
   }
 
   build() {
@@ -143,17 +156,22 @@ export struct AppTopBar {
         ? { role: this.effectiveFloating() ? 'floating-header' : 'fixed-header', id: this.headerInvariantId,
           scope: this.headerInvariantScope.length > 0 ? this.headerInvariantScope : undefined,
           expectedHeightVp: this.barHeight(), expectedTopGapVp: this.effectiveFloating() ? APP_FLOATING_HEADER_TOP_GAP : 0 } as LayoutInvariantTag : undefined)
-    .constraintSize({ minHeight: this.barHeight(), maxWidth: this.effectiveFloating() ? 580 : undefined })
-    .padding({ left: this.effectiveFloating() ? 9 : this.leftInset(), right: this.effectiveFloating() ? 9 : this.rightInset(), top: this.effectiveFloating() ? 0 : 6 })
+    .constraintSize({ minHeight: this.barHeight(), maxWidth: this.effectiveFloating() && this.floatingContentMaxWidth > 0
+      ? this.floatingContentMaxWidth + 2 * CLASSIC_HOME_BAR_CONTROL_INSET : undefined })
+    .padding({ left: this.effectiveFloating() ? this.floatingControlInset(true) : this.leftInset(),
+      right: this.effectiveFloating() ? this.floatingControlInset(false) : this.rightInset(),
+      top: this.effectiveFloating() ? 0 : 6 })
     .alignItems(VerticalAlign.Center)
     .backgroundColor(this.nativeChrome() ? Color.Transparent :
       this.effectiveFloating() ?
-        readerAppColor('app.navigation.floatingSurface', this.appThemeScheme) :
+        readerClassicFloatingSurface(this.appThemeScheme) :
         (!this.floating && this.surface === 'solid') ?
           readerAppColor('TOK_PAPER', this.appThemeScheme) : Color.Transparent)
-    .border({ width: this.nativeChrome() ? 0 : this.effectiveFloating() ? 1 : { bottom: this.divider ? 1 : 0 },
-      color: this.nativeChrome() ? Color.Transparent : this.effectiveFloating() ?
-        readerHeaderVeilBorder(this.appThemeScheme) : readerAppColor('TOK_LINE', this.appThemeScheme) })
+    .border({ width: this.nativeChrome() || this.effectiveFloating() ? 0 : { bottom: this.divider ? 1 : 0 },
+      color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+    // Keep the stroke in paint so it cannot inset the control slots.
+    .outline(this.effectiveFloating() ? { width: 1, color: readerHeaderVeilBorder(this.appThemeScheme),
+      radius: this.barHeight() / 2 } : undefined)
     .borderRadius(this.effectiveFloating() ? this.barHeight() / 2 : 0)
     .clip(false)
     .shadow(this.nativeChrome() ? READER_NO_SHADOW :

@@ -1,4 +1,6 @@
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
@@ -169,8 +171,11 @@ export struct ReaderSessionCapsuleLeading {
           .backgroundColor(readerSessionCapsuleColor('primary', this.themeScheme, this.primaryColor)).borderRadius(this.countdownSize / 2);
       } else {
         Stack({ alignContent: Alignment.Center }) {
-          Image(this.themeScheme === 'night' ? $r('app.media.reader_tts_headphones_theme_night') :
-            $r('app.media.reader_tts_headphones')).id(this.nativeIconId.length > 0 ? this.nativeIconId : undefined).width(11).height(11);
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('headphones'), iconSize: 11,
+            iconColor: this.textColor.length > 0 ? this.textColor : readerSessionCapsuleColor('ink', this.themeScheme),
+            nativeId: this.nativeIconId,
+          });
         }.width(16).height(16);
       }
       Text(this.type === 'autoPage' ? '自动翻页' : '朗读')
@@ -202,12 +207,13 @@ export struct ReaderSessionCapsulePause {
 
   build() {
     Stack({ alignContent: Alignment.Center }) {
-      Image(this.sessionState === 'playing' ||
-        (this.sessionState === 'preparing' && this.desiredPlaying) ?
-        (this.themeScheme === 'night' ? $r('app.media.reader_session_pause_theme_night') : $r('app.media.reader_session_pause')) :
-        (this.themeScheme === 'night' ? $r('app.media.reader_session_play_theme_night') : $r('app.media.reader_session_play')))
-        .id(`reader-session-capsule-state-${this.sessionState}`)
-        .width(8).height(8);
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol(this.sessionState === 'playing' ||
+          (this.sessionState === 'preparing' && this.desiredPlaying) ? 'pause' : 'play'),
+        iconSize: 8,
+        iconColor: readerSessionCapsuleColor('onPrimary', this.themeScheme, this.onPrimaryColor),
+        nativeId: `reader-session-capsule-state-${this.sessionState}`,
+      });
     }
     .id(this.nativeId.length > 0 ? this.nativeId : undefined)
     .width(16).height(16).backgroundColor(readerSessionCapsuleColor('primary', this.themeScheme, this.primaryColor)).borderRadius(8)

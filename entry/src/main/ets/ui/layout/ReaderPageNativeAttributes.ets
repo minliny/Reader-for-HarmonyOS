@@ -1,4 +1,49 @@
 import { ReaderFooterFrameStyle, ReaderFrameStyle, ReaderHeaderFrameStyle } from './ReaderFrameStyle';
+import type { ReaderTopGradientBlur } from './ReaderScrollLayout';
+
+export const READER_EFFECT_SYS_OPTIONS: SystemAdaptiveOptions = { disableSystemAdaptation: true };
+
+export class ReaderBackgroundEffectModifier implements AttributeModifier<CommonAttribute> {
+  private readonly background: ResourceColor;
+  private readonly effect: BackgroundEffectOptions | undefined;
+
+  constructor(background: ResourceColor, effect: BackgroundEffectOptions | undefined) {
+    this.background = background;
+    this.effect = effect;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    if (this.effect === undefined) {
+      instance.backgroundColor(this.background).backgroundEffect(undefined);
+    } else {
+      instance.backgroundColor(this.background).backgroundEffect(this.effect, READER_EFFECT_SYS_OPTIONS);
+    }
+  }
+}
+
+/** One attachment record follows the mounted scroll layer across modifier updates. */
+export class ReaderTopBlurAttachment {
+  attached: boolean = false;
+}
+
+export class ReaderTopBlurModifier implements AttributeModifier<CommonAttribute> {
+  private readonly blur: ReaderTopGradientBlur | undefined;
+  private readonly attachment: ReaderTopBlurAttachment;
+  constructor(blur: ReaderTopGradientBlur | undefined, attachment: ReaderTopBlurAttachment) {
+    this.blur = blur;
+    this.attachment = attachment;
+  }
+
+  applyNormalAttribute(instance: CommonAttribute): void {
+    if (this.blur !== undefined) {
+      instance.linearGradientBlur(this.blur.radius, this.blur.options);
+      this.attachment.attached = true;
+    } else if (this.attachment.attached) {
+      instance.linearGradientBlur(undefined, undefined);
+      this.attachment.attached = false;
+    }
+  }
+}
 
 /** Keep normal sibling ordering when a descendant is hit. An unpainted,
  * unclipped carrier has a zero-size response region of its own. */

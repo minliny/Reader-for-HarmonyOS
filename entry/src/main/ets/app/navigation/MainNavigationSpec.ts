@@ -1,4 +1,5 @@
 import { readerMainTabItemHeight } from '../../ui/layout/ReaderFloatingBarMetrics';
+import { ReaderPageGeometryInput } from '../../ui/layout/ReaderPageGeometry';
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
 import { effectiveReaderWideNavigationRail } from '../ReaderProductScope';
 import { MAIN_TABS } from './ReaderMainTabs';
@@ -8,7 +9,9 @@ import {
   readerStableInteractiveSafeBottom,
   readerInteractiveSafeLeft,
   readerStableContentSafeTop,
+  type ReaderWindowMetricsSnapshot,
 } from '../../ui/foundation/ReaderWindowMetrics';
+import { TOK_CONTENT_RAIL_W_TABLET, TOK_SCREEN_INSET } from '../../ui/foundation/ReaderLayoutTokens';
 import { readerIsExpandedWidth } from '../../ui/foundation/ReaderWidthClass';
 
 export type MainNavigationMode = 'rail' | 'bottom';
@@ -108,4 +111,14 @@ export function readerMainRailTop(revision: number = 0, _metricsRevision: number
 
 export function readerMainRailBottomInset(): number {
   return Math.max(24, readerStableInteractiveSafeBottom(ReaderWindowCoordinator.metrics()));
+}
+
+/** Shared frame for Discover's scrolling content and the root Navigation menu. */
+export function readerDiscoverPageGeometryInput(metrics: ReaderWindowMetricsSnapshot,
+  leadingRail: number): ReaderPageGeometryInput {
+  const input = new ReaderPageGeometryInput(metrics);
+  input.contentMaxWidth = TOK_CONTENT_RAIL_W_TABLET;
+  input.contentHorizontalPadding = TOK_SCREEN_INSET;
+  input.contentLeadingRail = leadingRail;
+  return input;
 }

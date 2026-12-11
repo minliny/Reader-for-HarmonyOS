@@ -129,11 +129,14 @@ export function applyReaderPageChromeFooter(input: ReaderPageGeometryInput, mode
   input.contentEndInset = isReaderSolidFooterMode(mode) ? 0 : height + effectiveBottom + gap;
 }
 
+export const READER_STANDARD_FLOATING_HEADER_INSET = 14;
+
 /** Standard floating page chrome starts below the route's already safe top. */
 export function applyReaderStandardFloatingHeader(input: ReaderPageGeometryInput): void {
   input.headerTop = APP_FLOATING_HEADER_TOP_GAP;
-  input.headerInsetLeft = Math.max(14, readerPageSafeLeft(input.metrics, input.originX, true));
-  input.headerInsetRight = Math.max(14, readerPageSafeRight(input.metrics, input.originX, input.viewportWidth, true));
+  input.headerInsetLeft = Math.max(READER_STANDARD_FLOATING_HEADER_INSET, readerPageSafeLeft(input.metrics, input.originX, true));
+  input.headerInsetRight = Math.max(READER_STANDARD_FLOATING_HEADER_INSET,
+    readerPageSafeRight(input.metrics, input.originX, input.viewportWidth, true));
 }
 
 export function readerPageSafeLeft(metrics: ReaderWindowMetricsSnapshot, originX?: number, interactive: boolean = false): number {

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
@@ -31,12 +32,51 @@ const hooks = registerStrictHarmonyHooks({
   },
 });
 
-const { BookshelfMutationPresentation } =
+const { BookshelfMutationPresentation, BookshelfReadPresentation } =
   await import('../../entry/src/main/ets/features/bookshelf/presentation/BookshelfPresentations.ets');
+const { BookshelfProjectionSnapshot } =
+  await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfFlowGateway');
 const { BookshelfHost } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfHost.ets');
 const { clearLibraryActivationCacheResets, flushRegisteredLibraryCaches, ReaderLibraryActivationScope } =
   await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 hooks.deregister();
+
+test('bookshelf book rows follow the title, continue card, admitted toolbar, optional filters and recovery', () => {
+  const read = new BookshelfReadPresentation({} as never);
+  const filter = { readingState: 'all', sourceKind: 'all' };
+  read.snapshot = new BookshelfProjectionSnapshot(0, filter, false);
+  assert.equal(read.preambleCount(false, true), 1);
+  assert.equal(read.preambleCount(true, true), 2);
+
+  read.snapshot = new BookshelfProjectionSnapshot(0, filter, false, {
+    kind: 'populated',
+    shelf: { books: [], total: 1, offset: 0, unfilteredTotal: 1 } as never,
+    continueReading: { sourceId: 'local', bookId: 'continue' } as never,
+  });
+  assert.equal(read.preambleCount(false, false), 3);
+  assert.equal(read.preambleCount(true, false), 4);
+  assert.equal(read.preambleCount(false, true), 4);
+  assert.equal(read.preambleCount(true, true), 5);
+});
+
+test('both bookshelf return-to-top entry points clear the anchor, scrolled header and fade and use the native top edge', () => {
+  const read = new BookshelfReadPresentation({} as never);
+  read.anchorKey = '["local","continue"]';
+  read.headerScrolled = true;
+  read.resetScrollPosition();
+  assert.equal(read.anchorKey, '');
+  assert.equal(read.headerScrolled, false);
+
+  const source = readFileSync(new URL(
+    '../../entry/src/main/ets/features/bookshelf/ui/BookshelfScene.ets', import.meta.url), 'utf8');
+  assert.match(source, /this\.appliedScrollTop !== this\.read\.scrollTopToken[\s\S]*?this\.resetScrollTop\(navigation\)/);
+  assert.match(source, /onCurrentTabTap:[\s\S]*?this\.resetScrollTop\(currentNavigation\)/);
+  assert.match(source, /private resetScrollTop\([^\n]*\n\s*this\.alignTopAfterLayout\(navigation\);[\s\S]*?this\.topFadeProgress = 0;\s*this\.read\.resetScrollPosition\(\)/);
+  assert.match(source, /private alignTopAfterLayout\([^\n]*\n[\s\S]*?this\.scroller\.scrollEdge\(Edge\.Top\)/);
+  assert.match(source, /private preambleCount\([^\n]*\n\s*return this\.read\.preambleCount\(this\.immersiveTop\(\), this\.filters\)/);
+  assert.match(source, /scrollToIndex\(this\.preambleCount\(\) \+ Math\.floor\(index \/ this\.columnsCount\(\)\)\)/);
+  assert.match(source, /const preamble = this\.preambleCount\(\);[\s\S]*?if \(first >= preamble && book !== undefined\) this\.read\.anchorKey = bookIdentity\(book\)/);
+});
 
 test('M14: continueDetailRemoval and reconcileDetail clear detail membership and refresh search only on confirmed removal', async () => {
   const detailBook = {

@@ -16,7 +16,6 @@ import { readerWindowMetrics } from '../../ui/foundation/ReaderWindowEnvironment
 import { readerStableContentSafeTop } from '../../ui/foundation/ReaderWindowMetrics';
 import { readerPresentedHeaderBottom, type ReaderStandardPageVariant } from '../../ui/layout/ReaderPageShell';
 import { ReaderFrameStyle, readerFrameStyle } from '../../ui/layout/ReaderFrameStyle';
-import { resolveReaderPageChromeFrameStyle } from '../../ui/layout/ReaderPageChromeFrame';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../ui/surfaces/ReaderSurfaceMaterial';
@@ -52,7 +51,6 @@ export struct MainTabShell {
   onCurrentTabTap: (key: string, presentedGeneration?: number) => void = (_key: string): void => {};
   @Prop headerKind: MainTabHeaderKind = 'home';
   @Prop headerVisible: boolean = true;
-  @Prop headerScrolled: boolean = false;
   @Prop headerTop: number = 0;
   @Prop headerMeasurementKey: number = 0;
   @Prop footerMeasurementKey: number = 0;
@@ -118,10 +116,6 @@ export struct MainTabShell {
       readerFloatingTabOccupiedHeight(readerWindowMetrics());
   }
 
-  private resolvedHeaderTopSafeInset(): number {
-    return Number.isFinite(this.headerTopSafeInset) && this.headerTopSafeInset > 0 ? this.headerTopSafeInset : 0;
-  }
-
   private frameStyle(): ReaderFrameStyle {
     const pageBackground = readerAppColor('TOK_PAPER', this.appThemeScheme);
     const solidHeader = this.headerKind === 'standard' || this.headerKind === 'directoryTools' ?
@@ -129,24 +123,8 @@ export struct MainTabShell {
       this.headerKind === 'download' ? readerAppColor('TOK_DOWNLOAD_PAPER', this.appThemeScheme) : pageBackground;
     const transparent = this.headerKind === 'floating' || this.headerKind === 'mangaDirectory' ||
       this.headerKind === 'reader';
-    const nativeStyle = isReaderNativeChromeStyle(this.navigationPreferences);
-    if (nativeStyle && this.headerVisible && this.activeTab === 'discover') {
-      return resolveReaderPageChromeFrameStyle({
-        appThemeScheme: this.appThemeScheme,
-        navigationPreferences: this.navigationPreferences,
-        backgroundColor: pageBackground,
-        floatingHeader: true,
-        embeddedWide: false,
-        scrolled: this.headerScrolled,
-        topSafeInset: this.resolvedHeaderTopSafeInset(),
-        edgeToEdgeNativeTop: true,
-        headerTransparent: true,
-        headerBackground: solidHeader,
-        footerBackground: pageBackground,
-        footerMode: 'floating',
-      });
-    }
-    const nativeEdgeTop = this.activeTab === 'bookshelf' && !this.headerVisible && nativeStyle;
+    const nativeEdgeTop = (this.activeTab === 'bookshelf' || this.activeTab === 'discover') &&
+      !this.headerVisible && isReaderNativeChromeStyle(this.navigationPreferences);
     return readerFrameStyle({ backgroundColor: pageBackground,
       safeArea: nativeEdgeTop ? 'systemVertical' : 'none',
       headerBackground: solidHeader,

@@ -139,6 +139,23 @@ test('compact reading top bar uses 13vp side gaps and scales up to 560vp while p
   assert.equal(resolveReaderControlLayout(760, 960, true, metrics).topBarWidth, 702);
 });
 
+test('reading top bar gives Back and More matching 44vp layout and touch slots', () => {
+  const source = readFileSync(
+    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlTopBar.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /const READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE = 44;/);
+  const edgeSlots = source.match(/\.width\(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE\)\s*\.height\(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE\)/g);
+  assert.equal(edgeSlots?.length, 2);
+  assert.doesNotMatch(source, /\.width\(36\)|\.responseRegion\(\{ x: -8/);
+  const chrome = readFileSync(
+    new URL('../../entry/src/main/ets/ui/chrome/ReaderReadingTopBar.ets', import.meta.url),
+    'utf8',
+  );
+  assert.match(chrome, /Row\(\)\s*\{ this\.leading\(\); \}\s*\.constraintSize\(\{ minWidth: this\.trailingSlotWidthVp \}\)/);
+  assert.match(chrome, /Row\(\)\s*\{ this\.trailing\(\); \}\s*\.onAreaChange\([^]*?this\.trailingSlotWidthVp = width;/);
+});
+
 test('ReaderReadingTopBar renders subtitle reactively inline and always captures width in onAreaChange', () => {
   const source = readFileSync(
     new URL('../../entry/src/main/ets/ui/chrome/ReaderReadingTopBar.ets', import.meta.url),
@@ -174,7 +191,7 @@ test('manga top bar aligns left and matches novel top bar source subtitle and tr
   );
   assert.equal(mangaChromeSource.includes('Blank().width(44)'), false);
   assert.match(mangaChromeSource, /ReaderReadingTopBar\(\{\s*variant: 'manga',[\s\S]*?subtitleSource:\s*this\.sourceName,[\s\S]*?leading:[\s\S]*?this\.topBarBack\(\),?[\s\S]*?trailing:[\s\S]*?this\.topBarActions\(\)/);
-  assert.match(mangaChromeSource, /app\.media\.rc_switch_horizontal/);
+  assert.match(mangaChromeSource, /readerUiSymbol\('switchHorizontal'\)/);
   assert.match(mangaChromeSource, /TYPE_READER_CONTROL_SOURCE_ACTION/);
-  assert.match(mangaChromeSource, /app\.media\.rc_dots/);
+  assert.match(mangaChromeSource, /readerMoreSymbol\(isReaderNativeChromeStyle\(this\.navigationAppearance\)\)/);
 });

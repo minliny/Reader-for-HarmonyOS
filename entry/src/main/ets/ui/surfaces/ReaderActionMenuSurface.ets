@@ -1,7 +1,8 @@
 import { PopupSurfaceSpec, resolvePopupSpec, ActionSheetSurfaceSpec, resolveActionSheetSpec, type ActionSheetSpecId } from './ReaderSurfaceSpecs';
 import { readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderAppColors';
-import { readerSvgTint } from '../foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerOverlayListHeight, readerOverlayViewport } from '../layout/ReaderOverlayGeometry';
@@ -22,7 +23,7 @@ export class ReaderMenuActionView {
   readonly id: string;
   readonly label: string;
   readonly enabled: boolean;
-  readonly icon: Resource | undefined;
+  readonly symbol: Resource | undefined;
   readonly accessibilityLabel: string;
   readonly section: string;
   readonly secondary: string;
@@ -30,18 +31,16 @@ export class ReaderMenuActionView {
   readonly tone: ReaderActionTone;
   readonly showChevron: boolean;
   readonly busy: boolean;
-  readonly symbol: Resource | undefined;
   constructor(
     id: string, label: string, enabled: boolean = true,
-    icon: Resource | undefined = undefined, accessibilityLabel: string = label,
+    symbol: Resource | undefined = undefined, accessibilityLabel: string = label,
     section: string = '', secondary: string = '', trailing: string = '',
     tone: ReaderActionTone = 'default', showChevron: boolean = false, busy: boolean = false,
-    symbol: Resource | undefined = undefined,
   ) {
     this.id = id; this.label = label; this.enabled = enabled;
-    this.icon = icon; this.accessibilityLabel = accessibilityLabel;
+    this.symbol = symbol; this.accessibilityLabel = accessibilityLabel;
     this.section = section; this.secondary = secondary; this.trailing = trailing;
-    this.tone = tone; this.showChevron = showChevron; this.busy = busy; this.symbol = symbol;
+    this.tone = tone; this.showChevron = showChevron; this.busy = busy;
   }
 }
 
@@ -114,23 +113,17 @@ export struct ReaderActionMenuSurface {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
     Stack({ alignContent: Alignment.TopStart }) {
       Row({ space: this.spec().actionIconSize > 0 ? this.spec().actionIconGap : 0 }) {
-        if (this.spec().actionIconSize > 0 && (this.action(id).icon !== undefined || this.action(id).symbol !== undefined)) {
+        if (this.spec().actionIconSize > 0 && this.action(id).symbol !== undefined) {
           if (this.action(id).busy) {
             LoadingProgress().width(this.spec().actionIconSize).height(this.spec().actionIconSize)
               .color(readerAppColor(this.spec().actionTextRole, this.effectiveScheme()))
               .enableLoading(this.foreground && !this.reduceMotion).accessibilityLevel('no');
-          } else if (this.action(id).symbol !== undefined) {
-            SymbolGlyph(this.action(id).symbol!)
-              .fontSize(this.spec().actionIconSize)
-              .fontWeight(FontWeight.Medium)
-              .fontColor([readerAppColor(this.spec().actionTextRole, this.effectiveScheme())])
-              .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-              .accessibilityLevel('no');
           } else {
-            Image(this.action(id).icon)
-              .width(this.spec().actionIconSize).height(this.spec().actionIconSize)
-              .attributeModifier(readerSvgTint(readerAppColor(this.spec().actionTextRole, this.effectiveScheme())))
-              .objectFit(ImageFit.Contain).accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: this.action(id).symbol!,
+              iconSize: this.spec().actionIconSize,
+              iconColor: readerAppColor(this.spec().actionTextRole, this.effectiveScheme()),
+            });
           }
         }
         Text(this.action(id).label)
@@ -170,19 +163,13 @@ export struct ReaderActionMenuSurface {
     Column({ space: 0 }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: this.actionSheetSpec().rowGap }) {
-        if (this.action(id).icon !== undefined || this.action(id).symbol !== undefined) {
+        if (this.action(id).symbol !== undefined) {
           Stack({ alignContent: Alignment.Center }) {
-            if (this.action(id).symbol !== undefined) {
-              SymbolGlyph(this.action(id).symbol!)
-                .fontSize(this.actionSheetSpec().iconSize)
-                .fontWeight(FontWeight.Medium)
-                .fontColor([readerAppColor('TOK_ON_PRIMARY', this.effectiveScheme())])
-                .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-                .accessibilityLevel('no');
-            } else {
-              Image(this.action(id).icon).width(this.actionSheetSpec().iconSize).height(this.actionSheetSpec().iconSize)
-                .objectFit(ImageFit.Contain).accessibilityLevel('no');
-            }
+            ReaderSymbolIcon({
+              symbol: this.action(id).symbol!,
+              iconSize: this.actionSheetSpec().iconSize,
+              iconColor: readerAppColor('TOK_ON_PRIMARY', this.effectiveScheme()),
+            });
           }.width(this.actionSheetSpec().iconContainer).height(this.actionSheetSpec().iconContainer)
             .backgroundColor(readerAppColor(this.action(id).tone === 'danger' ? 'TOK_DOWNLOAD_DANGER' : 'TOK_GREEN', this.effectiveScheme()))
             .borderRadius(this.actionSheetSpec().iconRadius);
@@ -208,12 +195,11 @@ export struct ReaderActionMenuSurface {
           }.alignItems(HorizontalAlign.End).constraintSize({ maxWidth: '42%' }).flexShrink(1);
         }
         if (this.action(id).showChevron) {
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(this.actionSheetSpec().chevronSize)
-            .fontWeight(FontWeight.Medium)
-            .fontColor([this.color('muted')])
-            .renderingStrategy(SymbolRenderingStrategy.SINGLE)
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('chevronRight'),
+            iconSize: this.actionSheetSpec().chevronSize,
+            iconColor: this.color('muted'),
+          });
         }
       }.width('100%').constraintSize({ minHeight: readerScaledControlHeight(this.actionSheetSpec().rowHeight,
         this.actionSheetSpec().labelLineHeight, this.fontScale()) })

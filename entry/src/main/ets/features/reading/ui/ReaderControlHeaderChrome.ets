@@ -1,4 +1,5 @@
-import { readerPaperActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
@@ -92,23 +93,24 @@ function headerActionStyle(module: ReaderControlModule): ReaderTextStyle {
 
 function headerIcon(scene: ReaderControlHeaderScene): Resource {
   const location = scene.read.location();
-  const night = scene.read.scheme() === 'night';
-  if (location.module === 'directory') return location.directoryTab === 'bookmarks' ?
-    $r(night ? 'app.media.reader_directory_marker_bookmark_theme_night' : 'app.media.reader_directory_marker_bookmark') :
-    $r(night ? 'app.media.reader_directory_directory_theme_night' : 'app.media.reader_directory_directory');
-  if (location.module === 'tts') return $r(night ? 'app.media.reader_tts_header_theme_night' : 'app.media.reader_tts_header');
-  if (location.module === 'appearance') return $r(night ? 'app.media.reader_appearance_header_theme_night' : 'app.media.reader_appearance_header');
-  if (location.module === 'settings') return $r(night ? 'app.media.reader_settings_header_theme_night' : 'app.media.reader_settings_header');
-  if (location.module === 'autoPage') return $r(night ? 'app.media.rc_autopage_theme_night' : 'app.media.rc_autopage');
-  if (location.module === 'replace') return $r(night ? 'app.media.reader_control_replace_header_theme_night' : 'app.media.reader_control_replace_header');
-  return $r(night ? 'app.media.rc_search_theme_night' : 'app.media.rc_search');
+  if (location.module === 'directory') return readerUiSymbol(location.directoryTab === 'bookmarks' ? 'bookmark' : 'directory');
+  if (location.module === 'tts') return readerUiSymbol('headphones');
+  if (location.module === 'appearance') return readerUiSymbol('palette');
+  if (location.module === 'settings') return readerUiSymbol('settings');
+  if (location.module === 'autoPage') return readerUiSymbol('autoPage');
+  if (location.module === 'replace') return readerUiSymbol('replace');
+  return readerUiSymbol('search');
 }
 
 @Builder
 export function ReaderControlHeaderChrome($$: ReaderControlHeaderInput) {
   Row() {
-    Image(headerIcon($$.scene)).width(16).height(16).margin({ right: 8 })
-      .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+    Row() {
+      ReaderSymbolIcon({
+        symbol: headerIcon($$.scene), iconSize: 16,
+        iconColor: readerAppColor('TOK_READ_INK', $$.scene.read.scheme()),
+      });
+    }.margin({ right: 8 }).hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
     Text(headerTitle($$.scene.read.location()))
       .fontFamily(headerTitleStyle($$.scene.read.location().module).fontFamily)
       .fontWeight(headerTitleStyle($$.scene.read.location().module).fontWeight,
@@ -155,7 +157,10 @@ function ReaderControlHeaderAction($$: ReaderControlHeaderInput) {
 function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
   if ($$.scene.read.directSheetVisible()) {
     Stack({ alignContent: Alignment.Center }) {
-      Image(readerPaperActionIcon('close', $$.scene.read.scheme())).width(16).height(16);
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('close'), iconSize: 16,
+        iconColor: readerAppColor('TOK_READ_INK', $$.scene.read.scheme()),
+      });
     }.width(32).height(32).borderRadius(16)
       .backgroundColor(headerActionFill('soft', $$.scene))
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');

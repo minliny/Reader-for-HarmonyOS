@@ -3,12 +3,16 @@ import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfa
   readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import { defaultNavigationPreferences, readerCustomSurfaceBackground, readerCustomSurfaceEffect,
   readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
+import { isReaderNativeChromeStyle,
+  type ReaderCustomSurfacePaint, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
 import { ReaderActionMenuSurface, type ReaderMenuActionView } from '../../../ui/surfaces/ReaderActionMenuSurface';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { detailChapterPreview } from '../presentation/DetailChapterPreview';
 import { resolveReadingDetailShelfAction, type ReadingDetailShelfAction } from '../presentation/ReadingDetailShelfActionPolicy';
 import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceLifecycle';
@@ -325,8 +329,10 @@ export struct LocalBookDetail {
         if (this.sourceSwitchEnabled && this.book.sourceId !== 'local') {
           Button({ type: ButtonType.Normal, stateEffect: false }) {
             Row({ space: 4 }) {
-              Image(this.appThemeScheme === 'night' ? $r('app.media.rc_switch_horizontal_theme_night') : $r('app.media.rc_switch_horizontal'))
-                .width(14).height(14).objectFit(ImageFit.Contain).accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('switchHorizontal'), iconSize: 14,
+                iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
+              });
               Text('换源')
                 .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
                 .fontWeight(FontWeight.Medium)
@@ -397,8 +403,11 @@ export struct LocalBookDetail {
               .fontWeight(FontWeight.Medium)
               .fontSize(12).lineHeight('16fp')
               .fontColor(readerAppColor('TOK_GREEN', this.appThemeScheme));
-            Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
-              .width(12).height(12).rotate({ angle: this.introExpanded ? 180 : 0 }).accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('chevronDown'), iconSize: 12,
+              iconColor: readerAppColor('TOK_GREEN', this.appThemeScheme),
+              iconRotation: this.introExpanded ? 180 : 0,
+            });
           }.alignItems(VerticalAlign.Center);
         }
         .id('reader-detail-summary-toggle')
@@ -439,8 +448,10 @@ export struct LocalBookDetail {
             .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme))
             .borderRadius(5);
         } else {
-          Image(this.appThemeScheme === 'night' ? $r('app.media.reader_chevron_right_theme_night') : $r('app.media.reader_chevron_right'))
-            .width(13).height(13).objectFit(ImageFit.Contain).accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('chevronRight'), iconSize: 13,
+            iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme),
+          });
         }
       }
       .width('100%').constraintSize({ minHeight: $$.wide ? 42 : 46 })
@@ -485,8 +496,10 @@ export struct LocalBookDetail {
           .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme));
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Row({ space: 4 }) {
-            Image(this.appThemeScheme === 'night' ? $r('app.media.reader_directory_directory_theme_night') : $r('app.media.reader_directory_directory'))
-              .width(13).height(13).objectFit(ImageFit.Contain).accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('directory'), iconSize: 13,
+              iconColor: readerAppColor('TOK_GREEN', this.appThemeScheme),
+            });
             Text('完整目录')
               .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily)
               .fontWeight(FontWeight.Medium)
@@ -871,7 +884,8 @@ export struct LocalBookDetail {
 
   @Builder
   private detailMoreTrigger() {
-    ReaderIconButton({ icon: this.appThemeScheme === 'night' ? $r('app.media.rc_dots_theme_night') : $r('app.media.rc_dots'), specId: 'toolbar-standard',
+    ReaderIconButton({ symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigationPreferences)),
+      presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigationPreferences)), specId: 'toolbar-standard',
       accessibilityLabel: '更多操作', focusId: this.moreFocusKey(), actionScope: this.admissionIdentity,
       actionEnabled: this.detailKindConfirmed() && this.acceptsDetailInput(),
       selectionState: this.moreOpen ? 'selected' : 'none',

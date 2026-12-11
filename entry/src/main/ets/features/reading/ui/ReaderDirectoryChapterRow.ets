@@ -3,6 +3,8 @@ import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
@@ -11,7 +13,7 @@ import { readerDirectoryChapterTitle } from '../presentation/ReaderDirectoryProj
 @Component
 struct ReaderDirectoryRowAccessory {
   @Prop scheme: string = 'day';
-  @Prop icon: Resource;
+  @Prop symbol: Resource;
   @Prop label: string = '';
   @Prop rowHeight: number = 44;
   @Prop actionEnabled: boolean = true;
@@ -21,7 +23,10 @@ struct ReaderDirectoryRowAccessory {
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      Image(this.icon).width(16).height(16).accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: this.symbol, iconSize: 16,
+        iconColor: readerAppColor('TOK_READ_INK', this.scheme),
+      });
     }.width(44).height(this.rowHeight).padding(0).accessibilityText(this.label)
       .attributeModifier(new ReaderActionAccessibility(this.label, this.actionEnabled, false, true,
         new ReaderPressFeedback(Color.Transparent, this.scheme, 6, 6, this.actionEnabled, this.isPressed, false), 'nativeButton'))
@@ -85,15 +90,11 @@ export struct ReaderDirectoryChapterRow {
   }
 
   private bookmarkIcon(active: boolean): Resource {
-    return active ? this.scheme === 'night' ? $r('app.media.reader_directory_marker_bookmark_active_theme_night') :
-      $r('app.media.reader_directory_marker_bookmark_active') : this.scheme === 'night' ?
-      $r('app.media.reader_directory_marker_bookmark_theme_night') : $r('app.media.reader_directory_marker_bookmark');
+    return readerUiSymbol(active ? 'bookmarkFill' : 'bookmark');
   }
 
   private downloadIcon(): Resource {
-    return this.entry.downloadState === 'completed' ? this.scheme === 'night' ?
-      $r('app.media.reader_directory_marker_check_theme_night') : $r('app.media.reader_directory_marker_check') :
-      this.scheme === 'night' ? $r('app.media.reader_directory_marker_download_theme_night') : $r('app.media.reader_directory_marker_download');
+    return readerUiSymbol(this.entry.downloadState === 'completed' ? 'check' : 'download');
   }
 
   build() {
@@ -133,7 +134,7 @@ export struct ReaderDirectoryChapterRow {
       if (this.chapterDownloadEnabled && this.entry.downloadState !== 'unknown' && this.entry.navigable !== false) {
         ReaderDirectoryRowAccessory({
           scheme: this.scheme,
-          icon: this.downloadIcon(),
+          symbol: this.downloadIcon(),
           label: this.downloadLabel(),
           rowHeight: this.rowHeight,
           actionEnabled: this.downloadEnabled(),
@@ -145,7 +146,7 @@ export struct ReaderDirectoryChapterRow {
       if (this.bookmarkActionsEnabled && this.entry.bookmarks !== undefined && (this.entry.bookmarks.length > 0 || this.chapterStartBookmarkCreationEnabled)) {
         ReaderDirectoryRowAccessory({
           scheme: this.scheme,
-          icon: this.bookmarkIcon(this.entry.bookmarks.length > 0),
+          symbol: this.bookmarkIcon(this.entry.bookmarks.length > 0),
           label: this.entry.bookmarks.length > 0 ? '删除本章已有书签' : '添加本章章首书签',
           rowHeight: this.rowHeight,
           actionEnabled: this.current(),

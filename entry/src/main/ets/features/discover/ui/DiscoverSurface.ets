@@ -8,6 +8,7 @@ export struct DiscoverSurface {
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop sharedBottomNavigationHeight: number = -1;
+  @Prop rootTitleBarActionsActive: boolean = false;
   @Prop identity: string = '';
   onBack: () => void = (): void => {};
   onSettings: () => void = (): void => {};
@@ -19,6 +20,7 @@ export struct DiscoverSurface {
       sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
       presentation: this.presentation.snapshot,
       expandedLayout: this.expandedLayout,
+      rootTitleBarActionsActive: this.rootTitleBarActionsActive,
       onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); },
       onSettingsRequested: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onSettings(); },
       onRetryRead: (expected: number): void => this.presentation.operations(this.identity)?.retryRead(expected),

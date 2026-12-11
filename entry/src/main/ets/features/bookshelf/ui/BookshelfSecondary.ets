@@ -15,10 +15,10 @@ import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderVisualChoiceOption, ReaderVisualChoiceStrip } from '../../../ui/controls/ReaderVisualChoiceStrip';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
-import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { TOK_BORDER_W, TOK_SPACE_MD, TOK_SPACE_SM, TOK_SPACE_XS } from '../../../ui/foundation/ReaderTokens';
 import {
@@ -92,10 +92,11 @@ struct BookshelfMultiSelectRow {
 
         Stack({ alignContent: Alignment.Center }) {
           if (this.isSelected) {
-            Image(readerActionIcon('check', this.scheme))
-              .width(12).height(12).objectFit(ImageFit.Contain)
-              .attributeModifier(readerSvgTint(readerAppColor('TOK_ON_PRIMARY', this.scheme)))
-              .accessibilityLevel('no');
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('check'),
+              iconSize: 12,
+              iconColor: readerAppColor('TOK_ON_PRIMARY', this.scheme),
+            });
           }
         }
         .width(20).height(20).margin({ right: 3, bottom: 3 })

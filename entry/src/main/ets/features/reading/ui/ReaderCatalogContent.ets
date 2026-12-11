@@ -36,9 +36,9 @@ import {
   type ReaderBookmarkRowModel,
   type ReaderDirectoryChapterStartBookmarkRequest,
 } from '../presentation/ReaderBookmarkProjection';
-import { readerActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { ReaderPanelFrame } from '../../../ui/surfaces/ReaderPanelFrame';
@@ -444,10 +444,10 @@ export struct ReaderCatalogContent {
         Row({ space: 6 }) {
           if (this.onOpenCacheManagement !== undefined) {
             Button({ type: ButtonType.Circle, stateEffect: false }) {
-              Image(readerActionIcon('download', this.scheme))
-                .width(16).height(16).objectFit(ImageFit.Contain)
-                .attributeModifier(readerSvgTint(readerAppColor('TOK_INK', this.scheme)))
-                .accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('download'), iconSize: 16,
+                iconColor: readerAppColor('TOK_INK', this.scheme),
+              });
             }
             .width(36).height(36).padding(0).borderRadius(18)
             .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
@@ -460,8 +460,11 @@ export struct ReaderCatalogContent {
           }
           Button({ type: ButtonType.Normal, stateEffect: false }) {
             Row({ space: 4 }) {
-              Image(this.scheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
-                .width(12).height(12).rotate({ angle: this.ascending ? 0 : 180 }).accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('chevronDown'), iconSize: 12,
+                iconColor: readerAppColor(this.ascending ? 'TOK_INK' : 'TOK_PRIMARY_DARK', this.scheme),
+                iconRotation: this.ascending ? 0 : 180,
+              });
               Text(this.ascending ? '正序' : '倒序')
                 .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
                 .fontSize(12).lineHeight('16fp')
@@ -490,10 +493,10 @@ export struct ReaderCatalogContent {
     Row({ space: 6 }) {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 6 }) {
-          Image(this.scheme === 'night' ? $r('app.media.reader_directory_list_active_theme_night') : $r('app.media.reader_directory_list_active'))
-            .width(14).height(14).objectFit(ImageFit.Contain)
-            .attributeModifier(readerSvgTint(readerAppColor('TOK_PRIMARY_DARK', this.scheme)))
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('list'), iconSize: 14,
+            iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
+          });
           Text(`在读：${this.currentLocateLabel()}`)
             .layoutWeight(1).constraintSize({ minWidth: 0 })
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -514,8 +517,10 @@ export struct ReaderCatalogContent {
       .onClick((): void => this.locate());
 
       Button({ type: ButtonType.Circle, stateEffect: false }) {
-        Image(this.scheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
-          .width(14).height(14).rotate({ angle: 180 }).objectFit(ImageFit.Contain).accessibilityLevel('no');
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('chevronDown'), iconSize: 14,
+          iconColor: readerAppColor('TOK_INK', this.scheme), iconRotation: 180,
+        });
       }
       .width(40).height(40).padding(0).borderRadius(20)
       .responseRegion({ x: -2, y: -2, width: 44, height: 44 })
@@ -525,8 +530,10 @@ export struct ReaderCatalogContent {
       .onClick((): void => this.scrollEdge(Edge.Top));
 
       Button({ type: ButtonType.Circle, stateEffect: false }) {
-        Image(this.scheme === 'night' ? $r('app.media.reader_chevron_down_theme_night') : $r('app.media.reader_chevron_down'))
-          .width(14).height(14).objectFit(ImageFit.Contain).accessibilityLevel('no');
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('chevronDown'), iconSize: 14,
+          iconColor: readerAppColor('TOK_INK', this.scheme),
+        });
       }
       .width(40).height(40).padding(0).borderRadius(20)
       .responseRegion({ x: -2, y: -2, width: 44, height: 44 })
@@ -543,10 +550,10 @@ export struct ReaderCatalogContent {
     Row() {
       Button({ type: ButtonType.Normal, stateEffect: false }) {
         Row({ space: 6 }) {
-          Image($r(`app.media.${this.scheme === 'night' ? 'reader_control_bookmark_outline_theme_night' : 'reader_control_bookmark_outline'}`))
-            .width(15).height(15).objectFit(ImageFit.Contain)
-            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_PRIMARY', this.scheme)))
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('bookmark'), iconSize: 15,
+            iconColor: readerAppColor('TOK_READ_PRIMARY', this.scheme),
+          });
           Text('添加当前页书签')
             .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
             .fontSize(13).lineHeight('18fp')

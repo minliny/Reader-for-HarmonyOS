@@ -41,9 +41,56 @@ import { readerStandardPageContentEndInset } from '../../entry/src/main/ets/ui/l
 import { captureDownloadScroll, downloadScrollLayoutKey, downloadScrollRestoreDelta }
   from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
 import { readerScrollBottomPadding, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollHeaderScrolled,
-  readerScrollLayout, readerScrollRawOffsetForDistance, readerScrollStartOffset, readerScrollTopPadding }
+  readerScrollLayout, readerScrollRawOffsetForDistance, readerScrollStartOffset, readerScrollTopPadding,
+  readerHomeScrollRestore, readerTopFadeProgress, readerTopGradientBlurOptions, readerTopPaperVeilStops }
   from '../../entry/src/main/ets/ui/layout/ReaderScrollLayout.ts';
 import { resolveReaderCustomSurfacePaint, type ReaderSurfaceMaterialRole } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
+import { registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
+
+test('the mounted top blur modifier only clears a previously attached filter', async () => {
+  const hooks = registerStrictHarmonyHooks({ loadEts: true });
+  try {
+    const { ReaderTopBlurAttachment, ReaderTopBlurModifier } = await import(
+      '../../entry/src/main/ets/ui/layout/ReaderPageNativeAttributes.ets'
+    );
+    const attachment = new ReaderTopBlurAttachment();
+    const calls: unknown[][] = [];
+    const attributes = { linearGradientBlur: (...args: unknown[]): void => { calls.push(args); } };
+    const blur = readerTopGradientBlurOptions(700, 30, 1);
+    assert.ok(blur);
+    new ReaderTopBlurModifier(undefined, attachment).applyNormalAttribute(attributes);
+    assert.deepEqual(calls, []);
+    new ReaderTopBlurModifier(blur, attachment).applyNormalAttribute(attributes);
+    assert.deepEqual(calls, [[blur.radius, blur.options]]);
+    new ReaderTopBlurModifier(undefined, attachment).applyNormalAttribute(attributes);
+    assert.deepEqual(calls, [[blur.radius, blur.options], [undefined, undefined]]);
+    new ReaderTopBlurModifier(undefined, attachment).applyNormalAttribute(attributes);
+    assert.deepEqual(calls, [[blur.radius, blur.options], [undefined, undefined]]);
+  } finally {
+    hooks.deregister();
+  }
+});
+
+test('the background modifier disables system adaptation only when it applies a real effect', async () => {
+  const hooks = registerStrictHarmonyHooks({ loadEts: true });
+  try {
+    const { ReaderBackgroundEffectModifier, READER_EFFECT_SYS_OPTIONS } = await import(
+      '../../entry/src/main/ets/ui/layout/ReaderPageNativeAttributes.ets'
+    );
+    const calls: unknown[][] = [];
+    const attributes = {
+      backgroundColor(color: string) { calls.push(['color', color]); return this; },
+      backgroundEffect(...args: unknown[]) { calls.push(['effect', ...args]); return this; },
+    };
+    const effect = { radius: 24 };
+    new ReaderBackgroundEffectModifier('#00000000', effect).applyNormalAttribute(attributes);
+    new ReaderBackgroundEffectModifier(readerAppColor('TOK_SURFACE_SOLID', 'day'), undefined).applyNormalAttribute(attributes);
+    assert.deepEqual(calls, [['color', '#00000000'], ['effect', effect, READER_EFFECT_SYS_OPTIONS],
+      ['color', '#FFFFFDF9'], ['effect', undefined]]);
+  } finally {
+    hooks.deregister();
+  }
+});
 
 function approx(actual: number, expected: number): void {
   assert.ok(Math.abs(actual - expected) <= 1e-6, `expected ${expected}, received ${actual}`);
@@ -557,4 +604,61 @@ test('resolveReaderCustomSurfacePaint derives custom container paint without dea
     const unified = resolveReaderCustomSurfacePaint(role, { override: 'unset', renderMode: 'quality' });
     assert.deepEqual(unified, { role, frosted: false, performanceMode: false });
   }
+});
+
+test('primary top effects use ten steps of normalized scroll distance and clamp at both edges', () => {
+  assert.equal(readerTopFadeProgress(-4), 0);
+  assert.equal(readerTopFadeProgress(0), 0);
+  assert.equal(readerTopFadeProgress(2), 0);
+  assert.equal(readerTopFadeProgress(3), 0.1);
+  assert.equal(readerTopFadeProgress(22), 0.5);
+  assert.equal(readerTopFadeProgress(44), 1);
+  assert.equal(readerTopFadeProgress(900), 1);
+  assert.equal(readerTopFadeProgress(30, 60), 0.5);
+  assert.equal(readerTopFadeProgress(4, 0), 0);
+  assert.equal(readerTopFadeProgress(NaN), 0);
+});
+
+test('native primary blur uses four ordered stops and skips inactive or short viewports', () => {
+  const full = readerTopGradientBlurOptions(400, 28, 1)!;
+  assert.equal(full.radius, 28);
+  assert.equal(full.options.direction, 3); // The SDK's GradientDirection.Bottom.
+  assert.deepEqual(full.options.fractionStops, [[1, 0], [0.72, 28 / 400], [0.28, 84 / 400], [0, 112 / 400]]);
+  const noSafeInset = readerTopGradientBlurOptions(400, 0, 0.5)!;
+  assert.equal(noSafeInset.radius, 14);
+  assert.deepEqual(noSafeInset.options.fractionStops, [[1, 0], [0.28, 56 / 400], [0, 84 / 400]]);
+  for (const blur of [full, noSafeInset]) {
+    let previous = -1;
+    for (const [, stop] of blur.options.fractionStops) {
+      assert.ok(stop > previous && stop >= 0 && stop <= 1);
+      previous = stop;
+    }
+  }
+  for (const height of [0, 50, 112, NaN, Infinity]) {
+    assert.equal(readerTopGradientBlurOptions(height, 28, 1), undefined);
+  }
+  assert.equal(readerTopGradientBlurOptions(400, 28, 0), undefined);
+  assert.equal(readerTopGradientBlurOptions(400, 28, 1, 0), undefined);
+  assert.equal(readerTopGradientBlurOptions(400, 28, 1, 56, 0), undefined);
+});
+
+test('primary veil maintains the real paper RGB at each day and night ramp stop', () => {
+  assert.deepEqual(readerTopPaperVeilStops('day', 28, 112, 1),
+    [['#B8ECE5D8', 0], ['#66ECE5D8', 0.25], ['#00ECE5D8', 1]]);
+  assert.deepEqual(readerTopPaperVeilStops('night', 28, 112, 1),
+    [['#D10F1110', 0], ['#8C0F1110', 0.25], ['#000F1110', 1]]);
+  assert.deepEqual(readerTopPaperVeilStops('night', 28, 112, 0.5),
+    [['#690F1110', 0], ['#460F1110', 0.25], ['#000F1110', 1]]);
+  assert.deepEqual(readerTopPaperVeilStops('day', 28, 112, 0),
+    [['#00ECE5D8', 0], ['#00ECE5D8', 0.25], ['#00ECE5D8', 1]]);
+  assert.deepEqual(readerTopPaperVeilStops('night', 0, 84, 1), [['#D10F1110', 0], ['#000F1110', 1]]);
+});
+
+test('Settings Home restores its offset only when returning to the same title layout', () => {
+  for (const nativeTitle of [false, true]) {
+    const saved = { offsetY: 23, nativeTitle };
+    assert.equal(readerHomeScrollRestore(saved, nativeTitle), 23);
+    assert.equal(readerHomeScrollRestore(saved, !nativeTitle), 0);
+  }
+  assert.equal(readerHomeScrollRestore(undefined, true), 0);
 });

@@ -96,6 +96,7 @@ export struct ReaderReadingTopBar {
   @BuilderParam leading: () => void = this.empty;
   @BuilderParam trailing: () => void = this.empty;
   @State private subtitleWidthVp: number = 0;
+  @State private trailingSlotWidthVp: number = 0;
 
   @Builder private empty() {}
 
@@ -166,7 +167,13 @@ export struct ReaderReadingTopBar {
     Stack({ alignContent: Alignment.Center }) {
       Stack({ alignContent: Alignment.Center }) {
         Row({ space: isReadingControlTopBarVariant(this.variant) ? 4 : 0 }) {
-          this.leading();
+          if (this.variant === 'reading') {
+            Row() { this.leading(); }
+              .constraintSize({ minWidth: this.trailingSlotWidthVp })
+              .hitTestBehavior(HitTestMode.Transparent);
+          } else {
+            this.leading();
+          }
           Column({ space: isReadingControlTopBarVariant(this.variant) ? 5 : 6 }) {
             Text(this.bookTitle).attributeModifier(new ReaderReadingTopBarTitle(this.variant, true, this.scheme, this.titleFontScale()));
             if (this.resolvedSubtitle().showSource) {
@@ -194,7 +201,17 @@ export struct ReaderReadingTopBar {
                 this.subtitleWidthVp = width;
               }
             });
-          this.trailing();
+          if (this.variant === 'reading') {
+            Row() { this.trailing(); }
+              .onAreaChange((_previous: Area, current: Area): void => {
+                const width = Number(current.width);
+                if (Number.isFinite(width) && width > 0 && Math.abs(width - this.trailingSlotWidthVp) > 0.5) {
+                  this.trailingSlotWidthVp = width;
+                }
+              });
+          } else {
+            this.trailing();
+          }
         }.width('100%').height('100%')
           .padding(isReadingControlTopBarVariant(this.variant) ? { left: 8, right: 8 } : 0)
           .alignItems(VerticalAlign.Center).hitTestBehavior(this.inputEnabled ? HitTestMode.Default : HitTestMode.None)

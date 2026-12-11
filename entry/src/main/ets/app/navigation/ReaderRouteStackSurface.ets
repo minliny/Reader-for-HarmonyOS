@@ -1,9 +1,12 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import lazy { BlurStrategy, DividerShowType, HdsNavigation, HdsNavigationTitleMode, hdsMaterial } from '@kit.UIDesignKit';
 import type { AnimatorResult } from '@ohos.animator';
 import { readerRebaseSettingsViewport } from './ReaderSettingsPresentationPolicy';
 import type { ReaderRoute, ReaderRouteMotionKind } from './ReaderNavigation';
 import { READER_RETAINED_DETAIL_LANE, READER_ROUTE_EDGE_BACK_COMMIT_FRACTION, READER_ROUTE_PARENT_DIM,
   readerDetailSceneOpacity, readerRouteMotionPose, type ReaderDetailSceneSnapshot } from './ReaderRouteMotionModel';
 import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
+import { READER_TOP_BAR_HEIGHT_VP } from '../../ui/layout/ReaderScrollLayout';
 import { motionAnimateParam, motionSpecGet, readerMotionStandardCurve } from '../../ui/foundation/MotionSpec';
 import { readerMotionReducedFadeParam } from '../../ui/foundation/ReaderMotionPolicy';
 import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
@@ -63,6 +66,10 @@ export struct ReaderRouteStackSurface {
   @Prop @Watch('onEdgeAvailabilityChanged') reduceMotion: boolean = false;
   @Prop @Watch('onEdgeAvailabilityChanged') viewportWidth: number = 0;
   @Prop @Watch('onEdgeAvailabilityChanged') backGestureEnabled: boolean = false;
+  @Prop rootTitleBarActions: boolean = false;
+  @Prop rootTitleBarSafeTop: number = 0;
+  @Prop useHdsNavigation: boolean = false;
+  @BuilderParam titleBarMenus: () => void = this.emptyTitleBarMenus;
   // The detail cover is a single live destination above an external retained reader.
   @Prop @Watch('onRouteChanged') readerDetailActive: boolean = false;
   @Prop readerDetailScene: ReaderDetailSceneSnapshot | undefined = undefined;
@@ -247,6 +254,13 @@ export struct ReaderRouteStackSurface {
   private rootTabScale(route: ReaderRouteSurfaceKey): number {
     return this.reduceMotion || route !== this.rootRoute ? 1 : .992 + .008 * this.tabProgress;
   }
+
+  private rootTitleBarActive(): boolean {
+    return this.rootTitleBarActions && !this.hasDestination;
+  }
+
+  @Builder
+  private emptyTitleBarMenus() {}
 
   private settleAnimation(animation: ReaderRouteAnimation, finish: boolean): void {
     const proxy = animation.proxy;
@@ -599,33 +613,112 @@ export struct ReaderRouteStackSurface {
     .onBackPressed((): boolean => this.destinationBack(name as ReaderRouteSurfaceKey));
   }
 
+  private paddedTitleBar(): boolean {
+    return !this.useHdsNavigation && this.rootTitleBarActive();
+  }
+
+  @Builder
+  private rootContent() {
+    Stack() {
+      ForEach(this.rootTabs(), (route: ReaderRouteSurfaceKey): void => {
+        Stack() {
+          this.lane(route, ROOT_LANE);
+        }.width('100%').height('100%')
+          .zIndex(route === this.rootRoute ? 1 : 0)
+          .opacity(this.rootTabOpacity(route))
+          .scale({ x: this.rootTabScale(route), y: this.rootTabScale(route) })
+          .hitTestBehavior(route === this.rootRoute ? HitTestMode.Transparent : HitTestMode.None);
+      }, (route: ReaderRouteSurfaceKey): string => route);
+    }
+    .width('100%').height(this.paddedTitleBar() ? LayoutPolicy.matchParent : '100%')
+    // The scroll layer owns the top bleed while the native title bar stays in the safe frame.
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.paddedTitleBar() && this.extendsToWindowEdges ?
+      [LayoutSafeAreaEdge.TOP] : [])
+    .expandSafeArea(this.paddedTitleBar() && this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+      this.paddedTitleBar() && this.extendsToWindowEdges ? [SafeAreaEdge.TOP] : []);
+  }
+
+  @Builder
+  private standardNavigation() {
+    Navigation(this.pathStack) {
+      this.rootContent();
+    }
+    .mode(NavigationMode.Stack)
+    .hideTitleBar(!this.rootTitleBarActive())
+    .hideBackButton(true)
+    .titleMode(NavigationTitleMode.Mini)
+    .title('', { barStyle: this.rootTitleBarActive() ? BarStyle.SAFE_AREA_PADDING : BarStyle.STACK,
+      backgroundColor: Color.Transparent })
+    .menus(this.titleBarMenus)
+    .hideToolBar(true)
+    // The page is already laid out edge to edge. Give only the system chrome a safe top.
+    .safeAreaPadding({ top: this.rootTitleBarActive() ? this.rootTitleBarSafeTop : 0 })
+    .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
+      this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.extendsToWindowEdges ?
+      (this.rootTitleBarActive() ? [LayoutSafeAreaEdge.BOTTOM] : [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM]) : [])
+    .navDestination(this.destination)
+    .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation): NavigationAnimatedTransition =>
+      this.nativeTransition(from, to, operation))
+    .backgroundColor(Color.Transparent)
+    .width('100%').height('100%');
+  }
+
+  @Builder
+  private hdsTitleBarStack() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      this.titleBarMenus();
+    }
+    // HDS centers custom content inside the mini bar below the status inset.
+    .width('100%').height(READER_TOP_BAR_HEIGHT_VP)
+    .hitTestBehavior(HitTestMode.Transparent);
+  }
+
+  @Builder
+  private hdsNavigation() {
+    HdsNavigation(this.pathStack) {
+      this.rootContent();
+    }
+    .mode(NavigationMode.Stack)
+    .hideTitleBar(!this.rootTitleBarActive())
+    .hideBackButton(true)
+    .hideToolBar(true)
+    .titleMode(HdsNavigationTitleMode.MINI)
+    .titleBar({
+      avoidLayoutSafeArea: this.rootTitleBarSafeTop > 0,
+      enableComponentSafeArea: false,
+      padding: { start: LengthMetrics.vp(16), end: LengthMetrics.vp(16) },
+      style: {
+        blurStrategy: BlurStrategy.DISABLE,
+        scrollEffectOpts: { enableScrollEffect: false },
+        originalStyle: { backgroundStyle: { backgroundColor: Color.Transparent } },
+        systemMaterialEffect: {
+          materialType: hdsMaterial.MaterialType.IMMERSIVE,
+          materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE,
+        },
+      },
+      content: {
+        title: { mainTitle: '' },
+        stackBuilder: (): void => this.hdsTitleBarStack(),
+        divider: { showType: DividerShowType.OFF },
+      },
+    })
+    .expandSafeArea([SafeAreaType.SYSTEM, SafeAreaType.CUTOUT], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+    .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    .navDestination(this.destination)
+    .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation): NavigationAnimatedTransition =>
+      this.nativeTransition(from, to, operation))
+    .backgroundColor(Color.Transparent)
+    .width('100%').height('100%');
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      Navigation(this.pathStack) {
-        Stack() {
-          ForEach(this.rootTabs(), (route: ReaderRouteSurfaceKey): void => {
-            Stack() {
-              this.lane(route, ROOT_LANE);
-            }.width('100%').height('100%')
-              .zIndex(route === this.rootRoute ? 1 : 0)
-              .opacity(this.rootTabOpacity(route))
-              .scale({ x: this.rootTabScale(route), y: this.rootTabScale(route) })
-              .hitTestBehavior(route === this.rootRoute ? HitTestMode.Transparent : HitTestMode.None);
-          }, (route: ReaderRouteSurfaceKey): string => route);
-        }.width('100%').height('100%');
+      if (this.useHdsNavigation) {
+        this.hdsNavigation();
+      } else {
+        this.standardNavigation();
       }
-      .mode(NavigationMode.Stack)
-      .hideTitleBar(true)
-      .hideToolBar(true)
-      .expandSafeArea(this.extendsToWindowEdges ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
-        this.extendsToWindowEdges ? [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM] : [])
-      .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], this.extendsToWindowEdges ?
-        [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM] : [])
-      .navDestination(this.destination)
-      .customNavContentTransition((from: NavContentInfo, to: NavContentInfo, operation: NavigationOperation): NavigationAnimatedTransition =>
-        this.nativeTransition(from, to, operation))
-      .backgroundColor(Color.Transparent)
-      .width('100%').height('100%');
       if (this.backGestureEnabled && !this.reduceMotion && this.hasDestination) {
         Row()
           .width(EDGE_WIDTH_VP).height('100%')

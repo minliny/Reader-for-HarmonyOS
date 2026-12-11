@@ -1,6 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyVmJourneyProfile } from './vm-journey-cases.mjs';
+import { applyVmJourneyProfile, journeys } from './vm-journey-cases.mjs';
+
+test('J7 requires only the chrome rules and title placement supported by the observed environment', async () => {
+  for (const [nativeChrome, widthVp, fontScale, within, discoverRules] of [
+    [true, 599, 1, { type: 'Scroll' }, ['R5']],
+    [true, 600, 1, undefined, ['R5']],
+    [false, 320, 1, undefined, ['R1', 'R2', 'R3', 'R4']],
+    [false, 320, 0.85, undefined, ['R1', 'R2', 'R4']],
+  ]) {
+    const reachedSettings = new Error('captured Settings expectation');
+    const ui = {
+      environment: () => ({ nativeChrome, widthVp, fontScale }),
+      has: () => true,
+      async wait() {},
+      async tap(_description, _selector, outcome) {
+        if (outcome.route === 'discover') assert.deepEqual(outcome.requiredRules, discoverRules);
+        if (outcome.route !== 'settings') return;
+        assert.equal(outcome.all[0].text, '设置');
+        assert.deepEqual(outcome.all[0].within, within);
+        assert.deepEqual(outcome.requiredRules, ['R12', 'R13']);
+        throw reachedSettings;
+      },
+    };
+    await assert.rejects(journeys.J7(ui), failure => failure === reachedSettings);
+  }
+});
 
 test('the journey waits for render controls and toggles only the settings that need changing', async () => {
   const cases = [

@@ -4,6 +4,7 @@ import { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { projectOperationFacts, type CommitReadbackSummary } from '../../../app/ReaderOperationFacts';
 import { projectPersistedReceipt } from '../../../app/ReaderPersistedReceiptProjection';
 import { effectiveReaderWideNavigationRail, isReaderProductSurfaceEnabled } from '../../../app/ReaderProductScope';
+import type { ReaderHomeScrollSnapshot } from '../../../ui/layout/ReaderScrollLayout';
 import { READER_REDUCE_MOTION_STORAGE_KEY, READER_SYSTEM_REDUCE_MOTION_STORAGE_KEY } from '../../../ui/foundation/ReaderMotionPolicy';
 import { watchReaderSystemReduceMotion } from '../../../platform/accessibility/ReaderSystemReduceMotion';
 import { AsyncSerialLane } from '../../../common/AsyncSerialLane';
@@ -25,7 +26,7 @@ export class SettingsPresentation {
   operation: SettingsOperationProjection = { action: 'load' };
   cacheCleanup: SettingsCacheCleanupSnapshot | undefined;
   identity: string = '';
-  homeScrollY: number = 0;
+  homeScroll: ReaderHomeScrollSnapshot | undefined = undefined;
   private opening: SettingsOpening | undefined;
   private gateway: SettingsGateway | undefined;
   private confirmed: SettingsSnapshot | undefined;
@@ -40,7 +41,7 @@ export class SettingsPresentation {
 
   mount(owner: ReaderRuntimeOwner, changed: () => void): void {
     this.dispose();
-    this.homeScrollY = 0;
+    this.homeScroll = undefined;
     this.systemMotion = false;
     const gateway = new SettingsGateway(owner.getUIAbilityContext());
     this.gateway = gateway;
@@ -72,7 +73,7 @@ export class SettingsPresentation {
     const opening: SettingsOpening = { owner, route, identity, current };
     this.opening = opening;
     this.identity = identity;
-    if (freshHome && route === 'settings') this.homeScrollY = 0;
+    if (freshHome && route === 'settings') this.homeScroll = undefined;
     const write = this.write;
     if (route === 'settings') {
       this.cacheCleanup = SettingsCacheCleanup.use(owner).snapshot;
@@ -90,8 +91,10 @@ export class SettingsPresentation {
     return identity.length > 0 && opening?.identity === identity && opening.current() && ReaderRuntimeOwner.isCurrent(opening.owner);
   }
   paintIdentity(route: SettingsRoute): string { return this.opening?.route === route && this.isCurrent(this.identity) ? this.identity : ''; }
-  rememberHomeScroll(identity: string, y: number): void {
-    if (this.opening?.route === 'settings' && this.isCurrent(identity) && Number.isFinite(y)) this.homeScrollY = Math.max(0, y);
+  rememberHomeScroll(identity: string, snapshot: ReaderHomeScrollSnapshot): void {
+    if (this.opening?.route === 'settings' && this.isCurrent(identity) && Number.isFinite(snapshot.offsetY)) {
+      this.homeScroll = { offsetY: Math.max(0, snapshot.offsetY), nativeTitle: snapshot.nativeTitle };
+    }
   }
   retire(): void { this.identity = ''; this.opening = undefined; }
   dispose(): void {

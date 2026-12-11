@@ -2,7 +2,8 @@ import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
@@ -233,10 +234,10 @@ export struct ReaderControlSearchContent {
     Row({ space: 6 }) {
       if (this.motionProgress === 0) {
         Button({ type: ButtonType.Circle, stateEffect: false }) {
-          Image($r(`app.media.${this.appScheme === 'night' ? 'book_detail_back_theme_night' : 'book_detail_back'}`))
-            .width(16).height(16).objectFit(ImageFit.Contain)
-            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.appScheme)))
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('back'), iconSize: 16,
+            iconColor: readerAppColor('TOK_READ_INK', this.appScheme),
+          });
         }
           .width(36).height(36).padding(0).borderRadius(18)
           .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
@@ -256,10 +257,10 @@ export struct ReaderControlSearchContent {
       }).layoutWeight(1).id('reader-control-search-field')
       if (this.query.length > 0) {
         Button({ type: ButtonType.Circle, stateEffect: false }) {
-          Image($r(`app.media.${this.appScheme === 'night' ? 'source_switch_close_theme_night' : 'source_switch_close'}`))
-            .width(12).height(12).objectFit(ImageFit.Contain)
-            .attributeModifier(readerSvgTint(readerAppColor('TOK_READ_INK', this.appScheme)))
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('close'), iconSize: 12,
+            iconColor: readerAppColor('TOK_READ_INK', this.appScheme),
+          });
         }
           .width(32).height(32).padding(0).borderRadius(16)
           .responseRegion({ x: -6, y: -6, width: 44, height: 44 })

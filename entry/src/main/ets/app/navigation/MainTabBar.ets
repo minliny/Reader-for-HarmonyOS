@@ -3,7 +3,9 @@ import { readerCustomTabIconResource } from './ReaderMainTabs';
 import { readerAppColor } from '../../ui/foundation/ReaderThemeRegistry';
 import { ReaderRaisedSurface } from '../../ui/surfaces/ReaderRaisedSurface';
 import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../ui/surfaces/ReaderSurfaceMaterial';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerClassicFloatingSurface, readerFrostedBarMaterial,
+  readerFrostedSurfaceElevation } from '../../ui/surfaces/ReaderSurfaceSpecs';
+import { ReaderBackgroundEffectModifier } from '../../ui/layout/ReaderPageNativeAttributes';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences }
   from '../../common/HarmonyCapabilityPolicy';
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
@@ -80,9 +82,9 @@ export struct MainTabBar {
     .padding(MAIN_TAB_RAIL_PADDING)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(this.material().frosted ?
-      Color.Transparent : readerAppColor('app.navigation.floatingSurface', this.appThemeScheme))
-    .backgroundEffect(this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined, READER_EFFECT_SYS_OPTIONS)
+    .attributeModifier(new ReaderBackgroundEffectModifier(
+      this.material().frosted ? Color.Transparent : readerClassicFloatingSurface(this.appThemeScheme),
+      this.material().frosted ? readerFrostedBarMaterial(this.appThemeScheme) : undefined))
     .border({ width: TOK_BORDER_W, color: readerAppColor('app.navigation.floatingBorder', this.appThemeScheme) })
     .borderRadius(this.railRadius())
     .clip(true)

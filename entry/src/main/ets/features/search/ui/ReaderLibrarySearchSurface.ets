@@ -3,9 +3,12 @@ import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { ReaderActionAccessibility } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderFloatingGlassButton } from '../../../ui/controls/ReaderFloatingGlassButton';
+import { readerMoreSymbol, readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderSearchField, type ReaderSearchEditorEvent, type ReaderSearchEditorObservation } from '../../../ui/controls/ReaderSearchField';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { readerPaperActionIcon } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { consumeReaderControlKeyboardBack, hideReaderControlKeyboard, type ReaderControlKeyboardHost } from '../../../ui/foundation/ReaderKeyboardBack';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -23,7 +26,10 @@ import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerInteractiveSafeLeft, readerInteractiveSafeRight, readerStableContentSafeTop } from '../../../ui/foundation/ReaderWindowMetrics';
 import { ReaderFixedHeaderHost } from '../../../ui/layout/ReaderFixedHeaderHost';
 import { ReaderHeaderFrameStyle } from '../../../ui/layout/ReaderFrameStyle';
+import { READER_STANDARD_FLOATING_HEADER_INSET } from '../../../ui/layout/ReaderPageGeometry';
 import { resolveReaderPageChromeFrameStyle } from '../../../ui/layout/ReaderPageChromeFrame';
+import { readerLayoutCarrierResponseRegion } from '../../../ui/layout/ReaderPageNativeAttributes';
+import { READER_PRIMARY_ACTION_TOP_GAP_VP, readerPrimaryActionRightInset } from '../../../ui/layout/ReaderScrollLayout';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import type { LayoutInvariantTag } from '../../../ui/layout/LayoutInvariantEvaluator';
@@ -195,8 +201,12 @@ struct LibrarySearchHistoryBody {
           Blank();
           Button({ type: ButtonType.Normal, stateEffect: false }) {
             Row({ space: 4 }) {
-              Image(readerPaperActionIcon('trash', this.scheme))
-                .width(13).height(13).opacity(0.65).objectFit(ImageFit.Contain).accessibilityLevel('no');
+              ReaderSymbolIcon({
+                symbol: readerUiSymbol('trash'),
+                iconSize: 13,
+                iconColor: readerAppColor('TOK_MUTED', this.scheme),
+                iconOpacity: 0.65,
+              });
               Text('清空')
                 .fontFamily(TYPE_APP_ROW_DETAIL.fontFamily)
                 .fontWeight(FontWeight.Medium)
@@ -216,9 +226,12 @@ struct LibrarySearchHistoryBody {
                 Row({ space: 8 }) {
                   Button({ type: ButtonType.Normal, stateEffect: false }) {
                     Row({ space: 8 }) {
-                      Image(this.scheme === 'night' ?
-                        $r('app.media.reader_auto_full_clock_theme_night') : $r('app.media.reader_auto_full_clock'))
-                        .width(14).height(14).opacity(0.55).objectFit(ImageFit.Contain).accessibilityLevel('no');
+                      ReaderSymbolIcon({
+                        symbol: readerUiSymbol('clock'),
+                        iconSize: 14,
+                        iconColor: readerAppColor('TOK_MUTED', this.scheme),
+                        iconOpacity: 0.55,
+                      });
                       Text(word)
                         .fontFamily(TYPE_SEARCH_HISTORY_KEYWORD.fontFamily)
                         .fontWeight(TYPE_SEARCH_HISTORY_KEYWORD.fontWeight)
@@ -233,8 +246,12 @@ struct LibrarySearchHistoryBody {
                     .onClick((): void => this.onSubmitHistory(word));
 
                   Button({ type: ButtonType.Normal, stateEffect: false }) {
-                    Image(readerPaperActionIcon('close', this.scheme))
-                      .width(13).height(13).opacity(0.6).objectFit(ImageFit.Contain).accessibilityLevel('no');
+                    ReaderSymbolIcon({
+                      symbol: readerUiSymbol('close'),
+                      iconSize: 13,
+                      iconColor: readerAppColor('TOK_MUTED', this.scheme),
+                      iconOpacity: 0.6,
+                    });
                   }.width(32).height(44).padding(0).borderRadius(16)
                     .responseRegion({ x: -6, y: 0, width: 44, height: 44 })
                     .backgroundColor(Color.Transparent)
@@ -259,6 +276,7 @@ struct LibrarySearchHistoryBody {
 @Component
 export struct ReaderLibrarySearchSurface {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
+  @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @StorageProp('readerNavigationAppearancePreferences') @Watch('onAppearanceChanged')
   private appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
@@ -271,8 +289,8 @@ export struct ReaderLibrarySearchSurface {
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = -1;
   @Prop interactive: boolean = true;
+  @Prop rootTitleBarActionsActive: boolean = false;
   @Prop moreIdentity: string = '';
-  @Prop headerScrolled: boolean = false;
   @Prop continueReading: ShelfBook | undefined = undefined;
   @State private draft: string = '';
   @State private measurement: number = 0;
@@ -398,11 +416,16 @@ export struct ReaderLibrarySearchSurface {
     return isReaderNativeChromeStyle(this.appearance);
   }
 
-  private classicFloatingInset(left: boolean): number {
+  private floatingHorizontalInset(left: boolean): number {
     this.metricsRevision;
     const metrics = ReaderWindowCoordinator.metrics();
     const safe = left ? readerInteractiveSafeLeft(metrics) : readerInteractiveSafeRight(metrics);
-    return Math.max(14, safe);
+    return Math.max(READER_STANDARD_FLOATING_HEADER_INSET, safe);
+  }
+
+  private floatingActionRightInset(): number {
+    this.metricsRevision;
+    return readerPrimaryActionRightInset(readerInteractiveSafeRight(ReaderWindowCoordinator.metrics()));
   }
 
   private headerFrameStyle(): ReaderHeaderFrameStyle {
@@ -417,7 +440,7 @@ export struct ReaderLibrarySearchSurface {
       navigationPreferences: this.appearance,
       backgroundColor: readerAppColor('TOK_PAPER', this.scheme),
       floatingHeader: true,
-      scrolled: this.mode !== 'idle' || this.headerScrolled,
+      scrolled: this.mode !== 'idle',
       topSafeInset: this.topInset(),
       edgeToEdgeNativeTop: true,
     }).header;
@@ -440,8 +463,11 @@ export struct ReaderLibrarySearchSurface {
   @Builder
   private librarySearchAction() {
     Button({ type: ButtonType.Circle, stateEffect: false }) {
-      Image(this.scheme === 'night' ? $r('app.media.search_mag_theme_night') : $r('app.media.search_mag'))
-        .width(20).height(20).objectFit(ImageFit.Contain).accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('search'),
+        iconSize: 20,
+        iconColor: readerAppColor('TOK_INK', this.scheme),
+      });
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id('reader-bookshelf-search-entry')
@@ -455,8 +481,12 @@ export struct ReaderLibrarySearchSurface {
   @Builder
   private libraryMoreAction() {
     Button({ type: ButtonType.Circle, stateEffect: false }) {
-      Image(this.scheme === 'night' ? $r('app.media.rc_dots_theme_night') : $r('app.media.rc_dots'))
-        .width(20).height(20).objectFit(ImageFit.Contain).accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
+        iconSize: 20,
+        iconColor: readerAppColor('TOK_INK', this.scheme),
+        presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
+      });
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id(this.moreIdentity)
@@ -470,44 +500,52 @@ export struct ReaderLibrarySearchSurface {
   }
 
   @Builder
-  private libraryNativeActions() {
-    Row({ space: 4 }) {
-      this.librarySearchAction();
-      this.libraryMoreAction();
+  private floatingIdleActions() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      Row({ space: 2 }) {
+        ReaderFloatingGlassButton({
+          symbol: readerUiSymbol('search'),
+          identity: 'reader-bookshelf-search-entry', label: '搜索书籍', actionEnabled: this.interactive,
+          scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.appearance,
+          onAction: (): void => this.onOpen(this.identity, this.navigationGeneration, this.mounting),
+        });
+        ReaderFloatingGlassButton({
+          symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.appearance)),
+          presentation: readerMorePresentation(isReaderNativeChromeStyle(this.appearance)),
+          identity: this.moreIdentity, label: '更多操作', actionEnabled: this.interactive && this.moreIdentity.length > 0,
+          scheme: this.scheme, systemScheme: this.systemScheme, navigationPreferences: this.appearance,
+          onAction: (): void => this.onMore(this.identity, this.navigationGeneration, this.mounting, this.moreIdentity),
+        });
+      }.margin({ top: this.topInset() + READER_PRIMARY_ACTION_TOP_GAP_VP, right: this.floatingActionRightInset() })
+        .hitTestBehavior(HitTestMode.Transparent).responseRegion(readerLayoutCarrierResponseRegion(false));
     }
+    .width('100%').height('100%')
+    .hitTestBehavior(HitTestMode.Transparent).responseRegion(readerLayoutCarrierResponseRegion(false));
   }
 
   @Builder
-  private libraryBar() {
-    if (this.nativeChrome()) {
-      AppTopBar({
-        title: '书架',
-        floating: true,
-        centered: true,
-        headerInvariantId: 'bookshelf-search-header',
-        headerInvariantScope: 'bookshelf',
-        titleInvariantId: 'bookshelf-title',
-        trailing: (): void => { this.libraryNativeActions(); },
-      });
-    } else {
-      AppTopBar({
-        title: '书架',
-        floating: true,
-        centered: true,
-        headerInvariantId: 'bookshelf-search-header',
-        headerInvariantScope: 'bookshelf',
-        titleInvariantId: 'bookshelf-title',
-        leading: (): void => { this.librarySearchAction(); },
-        trailing: (): void => { this.libraryMoreAction(); },
-      });
-    }
+  private classicLibraryBar() {
+    AppTopBar({
+      title: '书架',
+      floating: true,
+      centered: true,
+      floatingContentMaxWidth: 0,
+      headerInvariantId: 'bookshelf-search-header',
+      headerInvariantScope: 'bookshelf',
+      titleInvariantId: 'bookshelf-title',
+      leading: (): void => { this.librarySearchAction(); },
+      trailing: (): void => { this.libraryMoreAction(); },
+    });
   }
 
   @Builder
   private searchBarContent() {
     Button({ type: ButtonType.Circle, stateEffect: false }) {
-      Image(this.scheme === 'night' ? $r('app.media.book_detail_back_theme_night') : $r('app.media.book_detail_back'))
-        .width(20).height(20).objectFit(ImageFit.Contain).accessibilityLevel('no');
+      ReaderSymbolIcon({
+        symbol: readerUiSymbol('back'),
+        iconSize: 20,
+        iconColor: readerAppColor('TOK_INK', this.scheme),
+      });
     }
     .width(44).height(44).padding(0).borderRadius(22)
     .id('reader-library-search-back')
@@ -571,49 +609,55 @@ export struct ReaderLibrarySearchSurface {
   @Builder
   private headerBar() {
     if (this.nativeChrome()) {
-      if (this.mode === 'idle') this.libraryBar();
-      else this.searchBar();
+      this.searchBar();
     } else {
       Column() {
-        if (this.mode === 'idle') this.libraryBar();
+        if (this.mode === 'idle') this.classicLibraryBar();
         else this.searchBar();
       }
       .width('100%')
       .alignItems(HorizontalAlign.Center)
-      .padding({ top: APP_FLOATING_HEADER_TOP_GAP, left: this.classicFloatingInset(true), right: this.classicFloatingInset(false) })
+      .padding({ top: APP_FLOATING_HEADER_TOP_GAP, left: this.floatingHorizontalInset(true), right: this.floatingHorizontalInset(false) })
       .hitTestBehavior(HitTestMode.Transparent);
     }
   }
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.mode === 'results') this.results();
-      Column() {
-        ReaderFixedHeaderHost({
-          style: this.headerFrameStyle(),
-          measurementKey: this.measurement,
-          onHeightChange: (height: number, key: number): void => this.measure(height, key),
-          content: (): void => { this.headerBar(); },
-        });
-        if (this.mode === 'input') {
-          LibrarySearchHistoryBody({
-            presentation: this.presentation,
-            mode: this.mode,
-            identity: this.identity,
-            navigationGeneration: this.navigationGeneration,
-            mounting: this.mounting,
-            scopeKey: this.scopeKey,
-            expandedLayout: this.expandedLayout,
-            interactive: this.interactive,
-            onSubmitHistory: (word: string): void => this.submit(word, 'history'),
-            onManageSources: (): void => this.onManageSources(),
-          });
+      if (this.nativeChrome() && this.mode === 'idle') {
+        if (!this.rootTitleBarActionsActive) {
+          this.floatingIdleActions();
         }
-      }.width('100%').height(this.mode === 'input' ? '100%' : undefined)
+      } else {
+        if (this.mode === 'results') this.results();
+        Column() {
+          ReaderFixedHeaderHost({
+            style: this.headerFrameStyle(),
+            measurementKey: this.measurement,
+            onHeightChange: (height: number, key: number): void => this.measure(height, key),
+            content: (): void => { this.headerBar(); },
+          });
+          if (this.mode === 'input') {
+            LibrarySearchHistoryBody({
+              presentation: this.presentation,
+              mode: this.mode,
+              identity: this.identity,
+              navigationGeneration: this.navigationGeneration,
+              mounting: this.mounting,
+              scopeKey: this.scopeKey,
+              expandedLayout: this.expandedLayout,
+              interactive: this.interactive,
+              onSubmitHistory: (word: string): void => this.submit(word, 'history'),
+              onManageSources: (): void => this.onManageSources(),
+            });
+          }
+        }
+        .width('100%').height(this.mode === 'input' ? '100%' : undefined)
         .expandSafeArea(this.nativeChrome() && this.topInset() > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
           this.nativeChrome() && this.topInset() > 0 ? [SafeAreaEdge.TOP] : [])
         .backgroundColor(this.mode === 'input' ? readerAppColor('TOK_PAPER', this.scheme) : Color.Transparent)
         .hitTestBehavior(this.mode === 'input' ? HitTestMode.Default : HitTestMode.Transparent);
+      }
     }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent);
   }
 }

@@ -222,8 +222,13 @@ export class ReaderImmersiveMaterialModifier implements AttributeModifier<Common
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
+    this.applyMaterial(instance);
+  }
+
+  applyMaterial(instance: CommonAttribute): boolean {
     const applied = applyReaderImmersiveMaterial(instance, this.material, this.applyShadow);
     if (this.outline !== undefined) instance.outline(applied ? this.outline : undefined);
+    return applied;
   }
 }
 

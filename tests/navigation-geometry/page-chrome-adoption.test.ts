@@ -3,6 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { normalizeReaderNavigationPreferences, probeHarmonyCapabilities, type HarmonyCapabilityPort } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
+import { readerRootTitleBarActionKind,
+  type ReaderRootTitleBarActionInput } from '../../entry/src/main/ets/app/navigation/ReaderRootTitleBarActionPolicy.ts';
+import { READER_FLOATING_ACTION_DISC_MARGIN_VP,
+  readerPrimaryActionRightInset } from '../../entry/src/main/ets/ui/layout/ReaderScrollLayout.ts';
 
 const ETS_ROOT = fileURLToPath(new URL('../../entry/src/main/ets', import.meta.url));
 
@@ -10,22 +15,24 @@ function readEts(relPath: string): string {
   return fs.readFileSync(path.join(ETS_ROOT, relPath), 'utf8');
 }
 
-test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of ad-hoc chrome offsets', () => {
-  for (const rel of [
-    'app/navigation/MainTabShell.ets',
-    'features/reading/ui/ReaderFullDirectory.ets',
-  ]) {
-    const content = readEts(rel);
-    assert.match(
-      content,
-      /ReaderPageChromeFrame/,
-      `${rel} must adopt ReaderPageChromeFrame helpers`,
-    );
-  }
+function readPrivateBuilder(source: string, name: string): string {
+  const builder = new RegExp('@Builder\\s+private ' + name + '\\([^)]*\\) \\{').exec(source);
+  assert.ok(builder, name);
+  const open = builder.index + builder[0].length - 1;
+  const end = findMatchingBraceEnd(source, open);
+  assert.ok(end > open, name);
+  return source.slice(open + 1, end);
+}
+
+test('the main tab shell and directory use shared chrome geometry', () => {
+  const mainTabShell = readEts('app/navigation/MainTabShell.ets');
+  assert.match(mainTabShell, /resolvedHeaderGeometry\(\)[\s\S]*?applyReaderStandardFloatingHeader\(input\)/);
+  assert.match(mainTabShell, /ReaderPageScaffold\(\{ frameStyle: this\.frameStyle\(\), headerVisible: this\.headerVisible,/);
 
   const bookDirectory = readEts('features/reading/ui/BookDirectoryPage.ets');
   assert.match(bookDirectory, /ReaderFullDirectory\(\{ manga: true,[^;]*headerTopSafeInset: this\.headerTopSafeInset/);
   const fullDirectory = readEts('features/reading/ui/ReaderFullDirectory.ets');
+  assert.match(fullDirectory, /ReaderPageChromeFrame/);
   assert.match(fullDirectory, /ReaderPageScaffold\(\{ frameStyle: this\.frameStyle\(\), geometry: this\.geometry/);
   assert.match(fullDirectory, /\.padding\(\{ top: this\.geometry\.content\.startInset, bottom: readerInteractiveSafeBottom\(/);
 
@@ -36,6 +43,194 @@ test('feature shells and secondary pages adopt ReaderPageChromeFrame instead of 
     /private appRouteSafeTop\(route: ReaderRoute\): number\s*\{\s*return this\.chromePolicy\(route\)\.indexTopSafeInset;/,
     'Index.ets appRouteSafeTop must delegate directly to ReaderRouteChromePolicy indexTopSafeInset',
   );
+});
+
+test('Discover native chrome scrolls its title and places refresh above the shared top fade', () => {
+  const shell = readEts('app/navigation/MainTabShell.ets');
+  const scaffold = readEts('ui/layout/ReaderPageScaffold.ets');
+  const discover = readEts('features/discover/ui/DiscoverPage.ets');
+  assert.match(discover, /MainTabShell\(\{[^;]*headerVisible: !this\.nativeChrome\(\)/);
+  assert.match(shell, /this\.activeTab === 'discover'\) &&\s*!this\.headerVisible && isReaderNativeChromeStyle/);
+  assert.match(shell, /safeArea: nativeEdgeTop \? 'systemVertical' : 'none'/);
+  assert.match(scaffold, /if \(this\.headerVisible\) \{[\s\S]*?ReaderFixedHeaderHost\(/);
+  assert.doesNotMatch(discover, /ReaderFixedHeaderHost/);
+  assert.match(discover, /private discoverBody\(\) \{\s*ReaderImmersiveTopContent\(\{\s*immersiveEnabled: this\.nativeChrome\(\),[^;]*this\.discoverContent\(\)/);
+  assert.match(discover, /\.maintainVisibleContentPosition\(this\.nativeChrome\(\)\)/);
+  assert.match(discover, /List\(\{ space: 0, scroller: this\.discoverScroller \}\) \{\s*if \(this\.nativeChrome\(\)\) \{\s*ListItem\(\) \{\s*ReaderTabLargeTitle\(\{ title: '发现'/);
+  assert.match(discover, /\.contentStartOffset\(this\.nativeChrome\(\) \? this\.safeTop\(\) : this\.pageGeometry\(\)\.content\.startInset\)/);
+  assert.match(discover, /overlayContent: \(\): void => \{ this\.nativeRefreshOverlay\(\); \}/);
+  assert.match(discover, /private nativeRefreshOverlay\(\) \{\s*if \(this\.nativeChrome\(\) && !this\.rootTitleBarActionsActive\) \{[\s\S]*?ReaderFloatingGlassButton\(\{[\s\S]*?identity: 'reader-discover-refresh', label: '刷新', actionEnabled: !this\.presentation\.loading/);
+  assert.match(discover, /\.padding\(\{ top: this\.safeTop\(\) \+ READER_PRIMARY_ACTION_TOP_GAP_VP,\s*right: this\.refreshRightInset\(this\.readerWindowMetricsRevision\) \}\)/);
+  assert.match(discover, /trailingReserve: 48 \+ Math\.max\(0, this\.refreshRightInset\(this\.readerWindowMetricsRevision\) \+\s*READER_FLOATING_ACTION_DISC_MARGIN_VP - this\.contentFrame\(\)\.right\)/);
+  assert.match(discover, /\.hitTestBehavior\(HitTestMode\.Transparent\)\s*\.responseRegion\(readerLayoutCarrierResponseRegion\(\)\)/);
+  assert.match(discover, /readerTopFadeProgress\(readerScrollDistanceFromTop\(y, this\.safeTop\(\)\)\)/);
+  assert.match(discover, /scrollResetGeneration !== this\.presentation\.scrollResetGeneration[\s\S]*?scrollEdge\(Edge\.Top\);\s*this\.topFadeProgress = 0;/);
+  assert.match(discover, /AppTopBar\(\{\s*title: '发现',\s*floating: true,\s*centered: true/);
+});
+
+test('Bookshelf and Discover align floating action disks and reserve space for their hit targets', () => {
+  const bookshelf = readEts('features/bookshelf/ui/BookshelfScene.ets');
+  const search = readEts('features/search/ui/ReaderLibrarySearchSurface.ets');
+  const discover = readEts('features/discover/ui/DiscoverPage.ets');
+  const index = readEts('pages/Index.ets');
+  const floatingButton = readEts('ui/controls/ReaderFloatingGlassButton.ets');
+  assert.match(search, /private floatingIdleActions\(\) \{\s*Stack\(\{ alignContent: Alignment\.TopEnd \}\) \{\s*Row\(\{ space: 2 \}\)/);
+  assert.match(search, /\.margin\(\{ top: this\.topInset\(\) \+ READER_PRIMARY_ACTION_TOP_GAP_VP, right: this\.floatingActionRightInset\(\) \}\)/);
+  assert.equal([...index.matchAll(/\.margin\(\{ top: READER_PRIMARY_ACTION_TOP_GAP_VP, right: this\.primaryActionRightInset\(\) \}\)/g)].length, 2);
+  assert.match(search, /private floatingActionRightInset\(\): number \{[^}]*readerPrimaryActionRightInset\(readerInteractiveSafeRight\(ReaderWindowCoordinator\.metrics\(\)\)\)/);
+  assert.match(discover, /private refreshRightInset\([^)]*\): number \{[^}]*readerPrimaryActionRightInset\(readerInteractiveSafeRight\(ReaderWindowCoordinator\.metrics\(\)\), this\.contentFrame\(\)\.right\)/);
+  assert.match(index, /private primaryActionRightInset\(\): number \{[^}]*readerDiscoverPageGeometryInput\([^;]*\.content\.frame\.right[^;]*;\s*return readerPrimaryActionRightInset\(readerInteractiveSafeRight\(metrics\), contentRight\)/);
+  assert.match(discover, /private pageGeometry\(\): ReaderPageGeometry \{[^}]*readerDiscoverPageGeometryInput\(/);
+  assert.match(floatingButton, /\.margin\(READER_FLOATING_ACTION_DISC_MARGIN_VP\)/);
+  assert.match(bookshelf, /private titleTrailingReserve\(\): number \{\s*this\.metricsRevision;\s*return 94 \+ Math\.max\(0, readerInteractiveSafeRight\(readerWindowMetrics\(\)\) - TOK_SPACE_MD\)/);
+  assert.match(bookshelf, /ReaderTabLargeTitle\(\{ title: '书架', [^}]*trailingReserve: this\.titleTrailingReserve\(\)/);
+});
+
+test('painted primary actions align to the compact 16vp grid and clear wider safe edges', () => {
+  for (const [safeRight, paintedInset] of [[0, 16], [12, 16], [16, 16], [31.5, 31.5],
+    [-2, 16], [NaN, 16], [Infinity, 16]]) {
+    assert.equal(readerPrimaryActionRightInset(safeRight) + READER_FLOATING_ACTION_DISC_MARGIN_VP, paintedInset);
+  }
+  assert.equal(readerPrimaryActionRightInset(0, 90) + READER_FLOATING_ACTION_DISC_MARGIN_VP, 90);
+  assert.equal(readerPrimaryActionRightInset(24, 20) + READER_FLOATING_ACTION_DISC_MARGIN_VP, 24);
+});
+
+function rootTitleBarInput(overrides: Partial<ReaderRootTitleBarActionInput> = {}): ReaderRootTitleBarActionInput {
+  return {
+    route: 'bookshelf',
+    bookshelfSearchMode: 'idle',
+    preferences: normalizeReaderNavigationPreferences({ override: 'systemNative', renderMode: 'quality' }),
+    appScheme: 'day',
+    systemScheme: 'day',
+    immersiveMaterialAvailable: true,
+    foreground: true,
+    covered: false,
+    modalPresented: false,
+    ...overrides,
+  };
+}
+
+test('root title bar ownership is limited to the native quality same-theme API 26 path', () => {
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput()), 'bookshelf');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ route: 'discover', bookshelfSearchMode: 'results' })), 'discover');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ bookshelfSearchMode: 'input' })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ bookshelfSearchMode: 'results' })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ route: 'settings' })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ route: 'bookshelfMultiSelect' })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({
+    preferences: normalizeReaderNavigationPreferences({ override: 'unset', renderMode: 'quality' }),
+  })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({
+    preferences: normalizeReaderNavigationPreferences({ override: 'systemNative', renderMode: 'performance' }),
+  })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ systemScheme: 'night' })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ appScheme: 'night', systemScheme: 'night' })), 'bookshelf');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ appScheme: 'sepia', systemScheme: 'sepia' })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ immersiveMaterialAvailable: false })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ foreground: false })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ covered: true })), 'none');
+  assert.equal(readerRootTitleBarActionKind(rootTitleBarInput({ modalPresented: true })), 'none');
+});
+
+test('the HDS capability is gated independently of immersive surface availability', () => {
+  let materialCalls = 0;
+  const port: HarmonyCapabilityPort = {
+    distributionVersion: () => 260000,
+    api26: () => true,
+    navigation: () => false,
+    material: () => { materialCalls += 1; return 'unavailable'; },
+    grip: () => false,
+    surfaceMaterial: () => true,
+  };
+  const unsupported = probeHarmonyCapabilities(port);
+  assert.equal(unsupported.nativeNavigation, false);
+  assert.equal(unsupported.immersiveSurfaceMaterial, true);
+  assert.equal(probeHarmonyCapabilities({
+    ...port, distributionVersion: () => 60000, navigation: () => true,
+  }).nativeNavigation, false);
+  assert.equal(materialCalls, 0);
+  assert.equal(probeHarmonyCapabilities({
+    ...port, navigation: () => true, surfaceMaterial: () => false,
+  }).nativeNavigation, true);
+  assert.equal(materialCalls, 1);
+});
+
+test('the capability-gated root navigation preserves the standard fallback and the shared route stack', () => {
+  const index = readEts('pages/Index.ets');
+  const routeStack = readEts('app/navigation/ReaderRouteStackSurface.ets');
+  const hds = readPrivateBuilder(routeStack, 'hdsNavigation');
+  const standard = readPrivateBuilder(routeStack, 'standardNavigation');
+  const rootContent = readPrivateBuilder(routeStack, 'rootContent');
+
+  assert.match(index, /useHdsNavigation: readerHarmonyCapabilities\(\)\.nativeNavigation/);
+  assert.match(routeStack, /@Prop useHdsNavigation: boolean = false;/);
+  assert.match(routeStack, /if \(this\.useHdsNavigation\) \{\s*this\.hdsNavigation\(\);\s*\} else \{\s*this\.standardNavigation\(\);\s*\}/);
+  assert.match(routeStack, /private rootTitleBarActive\(\): boolean \{\s*return this\.rootTitleBarActions && !this\.hasDestination;/);
+  assert.match(standard, /\bNavigation\(this\.pathStack\) \{\s*this\.rootContent\(\);\s*\}/);
+  assert.match(hds, /\bHdsNavigation\(this\.pathStack\) \{\s*this\.rootContent\(\);\s*\}/);
+  for (const navigator of [hds, standard]) {
+    assert.match(navigator, /\.mode\(NavigationMode\.Stack\)/);
+    assert.match(navigator, /\.hideTitleBar\(!this\.rootTitleBarActive\(\)\)/);
+    assert.match(navigator, /\.hideBackButton\(true\)/);
+    assert.match(navigator, /\.hideToolBar\(true\)/);
+    assert.match(navigator, /\.navDestination\(this\.destination\)/);
+    assert.match(navigator, /\.customNavContentTransition\([^;]*this\.nativeTransition\(/);
+  }
+
+  assert.match(standard, /\.titleMode\(NavigationTitleMode\.Mini\)\s*\.title\('', \{ barStyle: this\.rootTitleBarActive\(\) \? BarStyle\.SAFE_AREA_PADDING : BarStyle\.STACK,\s*backgroundColor: Color\.Transparent \}\)\s*\.menus\(this\.titleBarMenus\)/);
+  assert.match(standard, /\.safeAreaPadding\(\{ top: this\.rootTitleBarActive\(\) \? this\.rootTitleBarSafeTop : 0 \}\)/);
+  assert.match(standard, /\.expandSafeArea\(this\.extendsToWindowEdges \? \[SafeAreaType\.SYSTEM, SafeAreaType\.CUTOUT\] : \[\],\s*this\.extendsToWindowEdges \? \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\] : \[\]\)/);
+  assert.match(standard, /\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], this\.extendsToWindowEdges \?\s*\(this\.rootTitleBarActive\(\) \? \[LayoutSafeAreaEdge\.BOTTOM\] : \[LayoutSafeAreaEdge\.TOP, LayoutSafeAreaEdge\.BOTTOM\]\) : \[\]\)/);
+
+  assert.match(routeStack, /private paddedTitleBar\(\): boolean \{\s*return !this\.useHdsNavigation && this\.rootTitleBarActive\(\);\s*\}/);
+  assert.match(rootContent, /ForEach\(this\.rootTabs\(\)/);
+  assert.match(rootContent, /\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], this\.paddedTitleBar\(\) && this\.extendsToWindowEdges \?\s*\[LayoutSafeAreaEdge\.TOP\] : \[\]\)/);
+  assert.match(rootContent, /\.expandSafeArea\(this\.paddedTitleBar\(\) && this\.extendsToWindowEdges \? \[SafeAreaType\.SYSTEM, SafeAreaType\.CUTOUT\] : \[\],\s*this\.paddedTitleBar\(\) && this\.extendsToWindowEdges \? \[SafeAreaEdge\.TOP\] : \[\]\)/);
+});
+
+test('the HDS root title bar is clear, full bleed and bound to the shared action builder', () => {
+  const routeStack = readEts('app/navigation/ReaderRouteStackSurface.ets');
+  const hds = readPrivateBuilder(routeStack, 'hdsNavigation');
+  const stackBuilder = readPrivateBuilder(routeStack, 'hdsTitleBarStack');
+  assert.match(routeStack, /import lazy \{ BlurStrategy, DividerShowType, HdsNavigation, HdsNavigationTitleMode(?:, hdsMaterial)? \} from '@kit\.UIDesignKit';/);
+  assert.match(hds, /\.titleMode\(HdsNavigationTitleMode\.MINI\)/);
+  assert.match(hds, /avoidLayoutSafeArea: this\.rootTitleBarSafeTop > 0/);
+  assert.match(hds, /enableComponentSafeArea: false/);
+  assert.match(hds, /\.expandSafeArea\(\[SafeAreaType\.SYSTEM, SafeAreaType\.CUTOUT\], \[SafeAreaEdge\.TOP, SafeAreaEdge\.BOTTOM\]\)/);
+  assert.match(hds, /\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], \[LayoutSafeAreaEdge\.TOP, LayoutSafeAreaEdge\.BOTTOM\]\)/);
+  assert.doesNotMatch(hds, /\.safeAreaPadding\(/);
+  assert.match(hds, /stackBuilder: \(\): void => this\.hdsTitleBarStack\(\)/);
+  assert.match(stackBuilder, /Stack\(\{ alignContent: Alignment\.TopEnd \}\) \{\s*this\.titleBarMenus\(\);\s*\}/);
+  assert.match(stackBuilder, /\.height\(READER_TOP_BAR_HEIGHT_VP\)/);
+  assert.match(hds, /divider: \{ showType: DividerShowType\.OFF \}/);
+  assert.match(hds, /blurStrategy: BlurStrategy\.DISABLE/);
+  assert.match(hds, /scrollEffectOpts: \{ enableScrollEffect: false \}/);
+  assert.match(hds, /originalStyle: \{ backgroundStyle: \{ backgroundColor: Color\.Transparent \} \}/);
+  assert.doesNotMatch(hds, /\b(?:IMMERSIVE_GRADIENT_BLUR|linearGradientBlur|backdropBlur|backgroundBlurStyle)\b/);
+});
+
+test('root title bar host scopes the same floating buttons and hides duplicate content actions', () => {
+  const index = readEts('pages/Index.ets');
+  const search = readEts('features/search/ui/ReaderLibrarySearchSurface.ets');
+  const discover = readEts('features/discover/ui/DiscoverPage.ets');
+
+  assert.match(index, /rootTitleBarActions: this\.rootTitleBarActionKind\(\) !== 'none'/);
+  assert.match(index, /rootTitleBarSafeTop: this\.appContentTopInset\(\)/);
+  assert.match(index, /titleBarMenus: \(\): void => \{ this\.rootTitleBarMenus\(\); \}/);
+  assert.match(index, /private rootTitleBarActionKind\(\): ReaderRootTitleBarActionKind \{\s*const capabilities = readerHarmonyCapabilities\(\);\s*return readerRootTitleBarActionKind\(\{/);
+  assert.match(index, /private rootTitleBarMenus\(\) \{\s*if \(this\.rootTitleBarActionKind\(\) === 'bookshelf'\) \{[\s\S]*?ReaderFloatingGlassButton\(\{\s*symbol: readerUiSymbol\('search'\),\s*identity: 'reader-bookshelf-search-entry', label: '搜索书籍'/);
+  assert.match(index, /symbol: readerMoreSymbol\(true\),\s*presentation: readerMorePresentation\(true\),\s*identity: this\.rootTitleBarMoreIdentity\(\), label: '更多操作'/);
+  assert.match(index, /symbol: readerUiSymbol\('refresh'\),\s*identity: 'reader-discover-refresh', label: '刷新'/);
+  assert.match(index, /rootTitleBarActionsActive: this\.rootTitleBarActionKind\(\) !== 'none'/);
+
+  const nativeIdleBranch = search.match(
+    /if \(this\.nativeChrome\(\) && this\.mode === 'idle'\) \{([\s\S]*?)\} else \{/,
+  )?.[1] ?? '';
+  assert.match(nativeIdleBranch, /if \(!this\.rootTitleBarActionsActive\) \{\s*this\.floatingIdleActions\(\);\s*\}/);
+  assert.doesNotMatch(nativeIdleBranch, /ReaderFixedHeaderHost/);
+  assert.match(discover, /if \(this\.nativeChrome\(\) && !this\.rootTitleBarActionsActive\) \{/);
+  assert.match(search, /private classicLibraryBar\(\) \{[\s\S]*?this\.libraryMoreAction\(\)/);
+  assert.match(search, /private libraryMoreAction\(\) \{[\s\S]*?readerMoreSymbol\(isReaderNativeChromeStyle\(this\.appearance\)\)/);
 });
 
 test('manga catalog is a sibling of the viewport and does not block child hit-testing', () => {
@@ -474,10 +669,11 @@ test('UI foundation hygiene: no inverted feature visual imports, retired hex col
     'Shared dialog scrim must expand across system and cutout safe areas');
 });
 
-test('shared action menus tint stroke SVGs and source management delegates check dialog and input chrome', () => {
+test('shared action menus render semantic symbols and source management delegates check dialog and input chrome', () => {
   const menu = readEts('ui/surfaces/ReaderActionMenuSurface.ets');
   assert.doesNotMatch(menu, /\.fillColor\(/);
-  assert.match(menu, /readerSvgTint\(/);
+  assert.match(menu, /ReaderSymbolIcon\(\{/);
+  assert.equal(menu.includes('readerSvgTint('), false);
   const source = readEts('features/source/ui/SourceJourneySurface.ets');
   const secondaryRoutes = readEts('pages/AppSecondaryRouteStack.ets');
   assert.match(secondaryRoutes, /SourceJourneySurface\(\{[^;]*?headerTopSafeInset:\s*input\.headerTopSafeInset/);
@@ -485,4 +681,29 @@ test('shared action menus tint stroke SVGs and source management delegates check
   assert.match(source, /ReaderDialogHost\(\{[^;]*transitionSubject: 'source-check'[^;]*overlayChromeToken:/);
   assert.match(source, /ReaderInlineSelect\(\{/);
   assert.doesNotMatch(source, /\.fillColor\(|charCodeAt\(/);
+});
+
+test('settings home opts into a native narrow scrolling title while preserving fixed chrome and the footer budget', () => {
+  const settings = readEts('features/settings/ui/SettingsPage.ets');
+  assert.match(settings, /immersiveTitle: route === 'settings-home' \? this\.title\(route\) : ''/);
+  assert.match(settings, /if \(route === 'settings-home' && !this\.embeddedWide\) \{\s*AppTopBar\([\s\S]*?\} else \{\s*PageBackBar\(/);
+  assert.match(settings, /this\.onHomeScrollDeparture\(\{ offsetY: y, nativeTitle: this\.nativeHomeTitle\(\) \}\)/);
+  assert.match(settings, /initialScrollY: route === 'settings-home' \? readerHomeScrollRestore\(this\.homeScroll, this\.nativeHomeTitle\(\)\) : 0/);
+  assert.match(settings, /contentEndInset: this\.homeContentEndInset\(route\)/);
+  assert.doesNotMatch(settings, /Row\(\)\.height\(this\.sharedBottomNavigationHeight\)/);
+
+  const standard = readEts('ui/layout/ReaderStandardPage.ets');
+  const scaffold = readEts('ui/layout/ReaderPageScaffold.ets');
+  assert.match(standard, /return this\.nativeChrome\(\) && !this\.embeddedWide;/);
+  assert.match(standard, /return this\.immersiveTitle\.length > 0 && this\.edgeToEdgeNativeTop\(\);/);
+  assert.match(standard, /headerVisible: !this\.usesImmersiveTop\(\)/);
+  assert.match(scaffold, /if \(this\.headerVisible\) \{\s*Column\(\) \{\s*ReaderFixedHeaderHost\(/);
+  assert.match(standard, /if \(this\.usesImmersiveTop\(\)\) \{\s*input\.contentGap = this\.resolvedHeaderTopSafeInset\(\);\s*\} else \{\s*applyReaderPageChromeHeader\(/);
+  assert.match(standard, /else if \(this\.immersiveTitle\.length > 0\) \{\s*ReaderImmersiveTopContent\(\{ immersiveEnabled: this\.usesImmersiveTop\(\),[\s\S]*?effects: isReaderRealtimeBlurEnabled\(this\.navigationPreferences\)/);
+  assert.match(standard, /private pageContent\(\) \{\s*Column\(\) \{\s*if \(this\.usesImmersiveTop\(\)\) \{\s*ReaderTabLargeTitle\([\s\S]*?\}\s*Column\(\{ space: readerStandardPageSpec\(this\.variant\)\.space \}\) \{\s*this\.content\(\);/);
+  assert.match(standard, /onScrollOffsetChange: \(offset: number\): void => \{\s*if \(!this\.usesImmersiveTop\(\)\) return;\s*const next = readerTopFadeProgress\(offset\);/);
+  assert.match(standard, /if \(immersiveTop !== this\.lastImmersiveTop\) \{\s*this\.lastImmersiveTop = immersiveTop;\s*this\.onScrollResetKeyChanged\(\);\s*try \{ this\.scroller\.scrollEdge\(Edge\.Top\); \}/);
+  const scroll = readEts('ui/layout/ReaderPageScrollHost.ets');
+  assert.match(scroll, /padding\(\{ top: readerScrollTopPadding\(this\.layout\), bottom: readerScrollBottomPadding\(this\.layout\) \}\)/);
+  assert.match(scroll, /onDidScroll\([\s\S]*?readReaderScrollerOffsetY\(this\.scroller\);\s*if \(offset !== undefined\) this\.onScrollOffsetChange\?\.\(offset\);/);
 });

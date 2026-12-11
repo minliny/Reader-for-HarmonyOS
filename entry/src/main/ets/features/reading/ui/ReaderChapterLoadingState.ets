@@ -1,4 +1,5 @@
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
@@ -80,7 +81,7 @@ export struct ReaderChapterLoadingState {
       ReaderIconButton({
         specId: 'navigation-back',
         scheme: readerAppearanceChromeTone(this.theme) === 'light' ? 'night' : 'day',
-        icon: readerAppearanceChromeTone(this.theme) === 'light' ? $r('app.media.book_detail_back_theme_night') : $r('app.media.book_detail_back'),
+        symbol: readerUiSymbol('back'),
         accessibilityLabel: '取消加载并返回',
         onTap: (): void => this.onBack(),
       }).position({ x: this.leftInset + 12, y: this.topInset + 8 });

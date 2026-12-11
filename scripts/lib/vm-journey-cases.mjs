@@ -1,4 +1,5 @@
 import { nativeBounds } from '../../tools/lib/native-ui-evidence.mjs';
+import { readerIsExpandedWidth } from '../../foundation-contracts/src/main/ets/contracts/ReaderWidthClass.ts';
 
 const SHELF_NOVEL = 'ReaderShelfNovel';
 const NEW_NOVEL = 'ReaderNewNovel';
@@ -12,10 +13,12 @@ const THIRD_LOCAL_CHAPTER = '第三章 测试编号 03';
 
 const id = id => ({ id });
 const text = text => ({ text });
+const scrollingTitle = (title, type) => ({ type: 'Text', text: title, within: { type } });
 const action = label => ({ label, enabled: 'true', type: 'Button' });
 const tab = route => ({ id: `reader-main-tab-${route}`, enabled: 'true' });
 const searchField = id('reader-book-search-input');
 const searchEntry = id('reader-bookshelf-search-entry');
+const discoverRefresh = id('reader-discover-refresh');
 const searchSubmit = id('reader-bookshelf-search-submit');
 const shelfMore = { id: /^bookshelf-back:\d+:\d+$/, enabled: 'true' };
 const shelfMoreSheet = id('reader-bookshelf-more-sheet');
@@ -624,11 +627,21 @@ export const journeys = {
 
   async J7(ui) {
     await coldShelf(ui);
+    const discoverEnvironment = ui.environment();
+    const nativeChrome = discoverEnvironment?.nativeChrome === true;
+    const classicHeaderRules = ['R1', 'R2', ...((discoverEnvironment?.fontScale ?? 1) >= 1 ? ['R3'] : []), 'R4'];
     await ui.tap('切换到发现', tab('discover'), {
-      route: 'discover', all: [text('发现'), tab('settings')],
+      route: 'discover',
+      all: [nativeChrome ? scrollingTitle('发现', 'List') : text('发现'), discoverRefresh, tab('settings')],
+      requiredRules: nativeChrome ? ['R5'] : classicHeaderRules,
     });
+    const settingsWidth = ui.environment()?.widthVp;
+    const scrollingSettingsTitle = nativeChrome && Number.isFinite(settingsWidth) && settingsWidth > 0 &&
+      !readerIsExpandedWidth(settingsWidth);
     await ui.tap('切换到设置', tab('settings'), {
-      ...settingsHome, requiredRules: ['R12', 'R13'], screenCapture: true,
+      ...settingsHome,
+      all: scrollingSettingsTitle ? [scrollingTitle('设置', 'Scroll'), tab('settings')] : settingsHome.all,
+      requiredRules: ['R12', 'R13'], screenCapture: true,
     });
     await reveal(ui, general, settingsScroll, '设置首页', 'down');
     for (const [heading, endpoint] of [['通用与界面', general], ['内容与阅读', enabled('reader-settings-source-management')],

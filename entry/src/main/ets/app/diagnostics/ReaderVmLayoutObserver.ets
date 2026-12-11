@@ -10,7 +10,8 @@ import { readerMotionNowMs } from '../../ui/foundation/ReaderMotionClock';
 import { readerFrameChildQueryRange } from '../../ui/layout/ReaderFrameChildQueryRange';
 import { ReaderPostLayoutFrame } from '../../ui/layout/ReaderPostLayoutFrame';
 import { READER_LAYOUT_INVARIANT_PROPERTY, readerLayoutOverlayRoots, readerOwnedLayoutModals } from '../../ui/foundation/ReaderLayoutInvariantSignals';
-import { READER_PAGED_INPUT_SCOPE, type LayoutInvariantNode, type LayoutInvariantTag, type LayoutInvariantRect } from '../../ui/layout/LayoutInvariantEvaluator';
+import { READER_PAGED_INPUT_SCOPE, projectLayoutInvariantHitTarget, type LayoutInvariantNode,
+  type LayoutInvariantTag, type LayoutInvariantRect } from '../../ui/layout/LayoutInvariantEvaluator';
 import { evaluateLayoutAndNativeInvariants, type LayoutInvariantFullResult } from './LayoutInvariantNativeAudit';
 
 interface LayoutNodeVisit {
@@ -80,7 +81,8 @@ export struct ReaderVmLayoutObserver {
   @StorageProp('readerLayoutInvariantRevision') @Watch('scheduleInvariantScan') private invariantRevision: number = 0;
   @Prop @Watch('routeChanged') route: string = '';
   @Prop @Watch('scheduleInvariantScan') mainInputEnabled: boolean = true;
-  @Prop requiresHeader: boolean = true;
+  @Prop @Watch('scheduleInvariantScan') requiresHeader: boolean = true;
+  @Prop @Watch('scheduleInvariantScan') requiredFloatingActions: string[] = [];
   @Prop requiresFirstContent: boolean = false;
   @Prop requiresControl: boolean = false;
   private frameScanIssue: FrameScanIssue | undefined;
@@ -192,6 +194,7 @@ export struct ReaderVmLayoutObserver {
       safeTopVp: metrics.ready ? readerVisualSafeTop(metrics) : undefined,
       fontScale: metrics.ready ? metrics.systemFontScale : undefined,
       requiresHeader: this.requiresHeader, requiresControl: this.requiresControl,
+      requiredFloatingActions: this.requiredFloatingActions,
       requiresFirstContent: this.requiresFirstContent, modalOpen, recoveryPending,
       checkRecovery: recovery || this.modalRecoveryVerified,
       mainInputEnabled: this.mainInputEnabled, requiresNativeMainInput: this.route === 'reading',
@@ -348,7 +351,8 @@ export struct ReaderVmLayoutObserver {
         if (node.getCustomProperty('readerLayoutDebugExcluded') === true) {
           // Keep the native admission receipt for an excluded/disabled reader, but omit its hidden child geometry.
           if (invariantTag?.role === 'main-input') {
-            this.recordInvariantNode(node, uniqueId, invariantTag, undefined, visit.clip, visit.invariantHeaderId, visit.opacity);
+            this.recordInvariantNode(node, uniqueId, invariantTag, undefined, undefined, visit.clip,
+              visit.invariantHeaderId, visit.opacity);
           }
           continue;
         }
@@ -394,6 +398,7 @@ export struct ReaderVmLayoutObserver {
       }
       const bounds: LayoutInvariantRect | undefined =
         Number.isFinite(x) && Number.isFinite(y) && width > 0 && height > 0 ? { x, y, width, height } : undefined;
+      const hitTarget = projectLayoutInvariantHitTarget(invariantBounds, invariantTag?.hitTargetVp);
       const isHeader = invariantTag?.role === 'fixed-header' || invariantTag?.role === 'floating-header';
       const invariantHeaderId = isHeader ? `${invariantTag?.id}:${uniqueId}` : visit.invariantHeaderId;
       let firstChildIndex: number = -1;
@@ -423,7 +428,8 @@ export struct ReaderVmLayoutObserver {
         continue;
       }
       if (invariantTag !== undefined) {
-        this.recordInvariantNode(node, uniqueId, invariantTag, invariantBounds, visit.clip, visit.invariantHeaderId, effectiveOpacity);
+        this.recordInvariantNode(node, uniqueId, invariantTag, invariantBounds, hitTarget, visit.clip,
+          visit.invariantHeaderId, effectiveOpacity);
       }
       let childClip = visit.clip;
       let childNonScrollClip = visit.nonScrollClip;
@@ -505,8 +511,8 @@ export struct ReaderVmLayoutObserver {
   }
 
   private recordInvariantNode(node: FrameNode, nativeId: number, tag: LayoutInvariantTag,
-    bounds: LayoutInvariantRect | undefined, clip: LayoutInvariantRect | undefined, headerId: string | undefined,
-    opacity: number): void {
+    bounds: LayoutInvariantRect | undefined, hitTarget: LayoutInvariantRect | undefined,
+    clip: LayoutInvariantRect | undefined, headerId: string | undefined, opacity: number): void {
     let enabled: boolean | undefined;
     let intercepts: boolean | undefined = tag.intercepts;
     if (tag.role === 'key-control' || tag.role === 'modal-overlay' || tag.role === 'main-input') {
@@ -527,16 +533,19 @@ export struct ReaderVmLayoutObserver {
       }
     }
     let clipped = false;
-    if (bounds !== undefined && clip !== undefined) {
-      const effective = this.intersectBounds(bounds, clip);
-      clipped = bounds.width - effective.width > 1 || bounds.height - effective.height > 1;
+    const targetBounds = hitTarget ?? bounds;
+    if (targetBounds !== undefined && clip !== undefined) {
+      const effective = this.intersectBounds(targetBounds, clip);
+      clipped = targetBounds.width - effective.width > 1 || targetBounds.height - effective.height > 1;
     }
     const reportTag: LayoutInvariantTag = { id: `${tag.id}:${nativeId}`, role: tag.role, scope: tag.scope,
       expectedHeightVp: tag.expectedHeightVp, expectedTopGapVp: tag.expectedTopGapVp,
       expectedContentGapVp: tag.expectedContentGapVp, wrapGapVp: tag.wrapGapVp, wrapPart: tag.wrapPart,
-      busy: tag.busy, unavailable: tag.unavailable, modalControl: tag.modalControl, expectsModalControl: tag.expectsModalControl,
+      busy: tag.busy, unavailable: tag.unavailable, floatingActionId: tag.floatingActionId,
+      hitTargetVp: tag.hitTargetVp,
+      modalControl: tag.modalControl, expectsModalControl: tag.expectsModalControl,
       active: tag.active, closeDurationMs: tag.closeDurationMs, intercepts: tag.intercepts };
-    this.invariantNodes.push({ tag: reportTag, bounds, clipped, headerId, enabled, opacity, intercepts });
+    this.invariantNodes.push({ tag: reportTag, bounds, hitTarget, clipped, headerId, enabled, opacity, intercepts });
   }
 
   private debugNodeLabel(node: FrameNode): string {

@@ -10,6 +10,7 @@ import {
 import type { ReaderHttpTtsConfig } from '../../../common/tts/ReaderHttpTtsTypes';
 import type { ReaderTtsVoiceOption } from '../../../common/tts/ReaderTtsPreferencesState';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
+import { ReaderSymbolStepButton } from '../../../ui/controls/ReaderSymbolStepButton';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -17,7 +18,8 @@ import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderK
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
-import { readerSvgTint } from '../../../ui/foundation/ReaderSvgTint';
+import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
+import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
@@ -169,9 +171,10 @@ struct ReaderTtsFieldButton {
           .borderRadius(8)
           .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme))
           .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        Image($r(`app.media.${this.scheme === 'night' ? 'reader_chevron_right_theme_night' : 'reader_chevron_right'}`))
-          .width(12).height(12).attributeModifier(readerSvgTint(readerAppColor('TOK_READ_MUTED', this.scheme)))
-          .accessibilityLevel('no');
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('chevronRight'), iconSize: 12,
+          iconColor: readerAppColor('TOK_READ_MUTED', this.scheme),
+        });
       }.width('100%').padding({ left: 12, right: 12 });
     }
       .id(this.buttonId)
@@ -643,47 +646,31 @@ export struct ReaderControlTtsContent {
       }.width('100%');
       if (this.showFull()) {
         Row({ space: 6 }) {
-          Button('−').accessibilityText('减少五分钟')
-            .width(36).height(36).padding(0).borderRadius(18)
-            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-            .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-            .enabled(this.canControl() && this.speech.timerMinutes > 0)
-            .opacity(this.speech.timerMinutes > 0 ? 1 : 0.45)
-            .onClick((): void => this.stepTimer(true, -1));
+          ReaderSymbolStepButton({
+            symbol: readerUiSymbol('minus'), scheme: this.appScheme, accessibilityLabel: '减少五分钟',
+            actionEnabled: this.canControl() && this.speech.timerMinutes > 0,
+            onAction: (): void => this.stepTimer(true, -1),
+          });
           Text(String(this.speech.timerMinutes) + ' 分').fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-          Button('+').accessibilityText('增加五分钟')
-            .width(36).height(36).padding(0).borderRadius(18)
-            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-            .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-            .enabled(this.canControl() && this.speech.timerMinutes < READER_TTS_TIMER_MAX_MINUTES)
-            .opacity(this.speech.timerMinutes < READER_TTS_TIMER_MAX_MINUTES ? 1 : 0.45)
-            .onClick((): void => this.stepTimer(true, 1));
+          ReaderSymbolStepButton({
+            symbol: readerUiSymbol('plus'), scheme: this.appScheme, accessibilityLabel: '增加五分钟',
+            actionEnabled: this.canControl() && this.speech.timerMinutes < READER_TTS_TIMER_MAX_MINUTES,
+            onAction: (): void => this.stepTimer(true, 1),
+          });
           Blank().layoutWeight(1);
-          Button('−').accessibilityText('减少一秒')
-            .width(36).height(36).padding(0).borderRadius(18)
-            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-            .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-            .enabled(this.canControl() && this.speech.timerSeconds > 0)
-            .opacity(this.speech.timerSeconds > 0 ? 1 : 0.45)
-            .onClick((): void => this.stepTimer(false, -1));
+          ReaderSymbolStepButton({
+            symbol: readerUiSymbol('minus'), scheme: this.appScheme, accessibilityLabel: '减少一秒',
+            actionEnabled: this.canControl() && this.speech.timerSeconds > 0,
+            onAction: (): void => this.stepTimer(false, -1),
+          });
           Text(String(this.speech.timerSeconds) + ' 秒').fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-          Button('+').accessibilityText('增加一秒')
-            .width(36).height(36).padding(0).borderRadius(18)
-            .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-            .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-            .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.appScheme))
-            .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-            .enabled(this.canControl() && this.speech.timerSeconds < READER_TTS_TIMER_MAX_SECONDS)
-            .opacity(this.speech.timerSeconds < READER_TTS_TIMER_MAX_SECONDS ? 1 : 0.45)
-            .onClick((): void => this.stepTimer(false, 1));
+          ReaderSymbolStepButton({
+            symbol: readerUiSymbol('plus'), scheme: this.appScheme, accessibilityLabel: '增加一秒',
+            actionEnabled: this.canControl() && this.speech.timerSeconds < READER_TTS_TIMER_MAX_SECONDS,
+            onAction: (): void => this.stepTimer(false, 1),
+          });
         }.width('100%').alignItems(VerticalAlign.Center);
       }
     }
@@ -1088,10 +1075,10 @@ export struct ReaderControlTtsContent {
           .fontSize(17).lineHeight('22fp').fontWeight(FontWeight.Bold).layoutWeight(1)
           .fontColor(readerAppColor('TOK_INK', this.appScheme));
         Button({ type: ButtonType.Circle, stateEffect: false }) {
-          Image($r(`app.media.${this.appScheme === 'night' ? 'source_switch_close_theme_night' : 'source_switch_close'}`))
-            .width(14).height(14).objectFit(ImageFit.Contain)
-            .attributeModifier(readerSvgTint(readerAppColor('TOK_INK', this.appScheme)))
-            .accessibilityLevel('no');
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('close'), iconSize: 14,
+            iconColor: readerAppColor('TOK_INK', this.appScheme),
+          });
         }
           .id(this.focusPrefix + ':close')
           .width(32).height(32).padding(0).borderRadius(16)
@@ -1220,6 +1207,7 @@ export struct ReaderControlTtsContent {
               frosted: this.isFrosted(),
               timerText: readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds),
               moreText: '更多设置',
+              nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
               enabledInput: this.canControl(),
               timerEnabledInput: this.canControl(),
               reduceMotion: this.reduceMotion,

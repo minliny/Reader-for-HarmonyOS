@@ -245,6 +245,17 @@ export class BookshelfReadPresentation {
 
   constructor(ports: BookshelfReadPorts) { this.ports = ports; }
 
+  preambleCount(hasLargeTitle: boolean, filtersVisible: boolean): number {
+    const toolbar = this.snapshot.visualAdmitted;
+    return 1 + Number(hasLargeTitle) + Number(this.snapshot.continueReading !== undefined) +
+      Number(toolbar) + Number(toolbar && filtersVisible);
+  }
+
+  resetScrollPosition(): void {
+    this.anchorKey = '';
+    this.headerScrolled = false;
+  }
+
   get failed(): boolean { return this.snapshot.facts?.fact === 'failed'; }
   canCheckUpdates(): boolean { return this.snapshot.visualAdmitted && (this.snapshot.hasOnlineBooks ||
     this.snapshot.revision === '' && this.snapshot.books.some((book: ShelfBook): boolean => book.sourceId !== 'local')); }
