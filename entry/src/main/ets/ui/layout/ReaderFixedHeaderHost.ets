@@ -31,7 +31,8 @@ export struct ReaderFixedHeaderHost {
       saturation: this.style.blurSaturation,
       brightness: this.style.blurBrightness,
       color: this.style.blurColor,
-      policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
+      inactiveColor: this.style.backgroundColor,
+      policy: BlurStyleActivePolicy.FOLLOWS_WINDOW_ACTIVE_STATE,
     };
   }
 

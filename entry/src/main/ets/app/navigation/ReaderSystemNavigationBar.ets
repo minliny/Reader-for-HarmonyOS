@@ -1,11 +1,12 @@
 import lazy { HdsTabs, hdsMaterial } from '@kit.UIDesignKit';
 import type { HdsTabsFloatingStyle } from '@kit.UIDesignKit';
 import { MAIN_TABS, readerNativeMainTabIconResource, type MainTabDef } from './ReaderMainTabs';
-import { isReaderRealtimeBlurEnabled, type ReaderNavigationAppearance, type ReaderNavigationPreferences,
-  type ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
+import { resolveReaderBottomNavigationPaint, resolveReaderNavigationRailPaint, type ReaderNavigationAppearance, type ReaderNavigationPreferences,
+  type ReaderSurfaceMaterialDecision, type ReaderSurfacePaintStrategy } from '../../common/HarmonyCapabilityPolicy';
 import { readerHarmonyCapabilities } from '../../common/HarmonyCapabilityProbe';
 import { readerAppColor } from '../../ui/foundation/ReaderAppColors';
 import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerNativeHostMaterial } from '../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerFrostedBarMaterial, readerSurfaceLayerSpec, READER_EFFECT_SYS_OPTIONS } from '../../ui/surfaces/ReaderSurfaceSpecs';
 
 const NATIVE_FLOATING_SHADOW_BLEED_X: number = 28;
 const NATIVE_FLOATING_SHADOW_BLEED_TOP: number = 12;
@@ -67,6 +68,8 @@ export struct ReaderSystemNavigationBar {
         .position({ x: -NATIVE_FLOATING_SHADOW_BLEED_X, y: -NATIVE_FLOATING_SHADOW_BLEED_TOP })
         .vertical(false).barPosition(BarPosition.End).barOverlap(true)
         .backgroundColor(Color.Transparent)
+        .barBackgroundColor(this.bottomPaint() === 'solid' ? this.solidFill() : Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
         .divider(undefined)
         .clip(false)
         .responseRegion({
@@ -88,19 +91,22 @@ export struct ReaderSystemNavigationBar {
   @Builder
   private rail() {
     Stack() {
+      if (this.railPaint() === 'frostedFallback') {
+        Row() {}
+          .width(this.surfaceWidth).height(this.surfaceHeight)
+          .backgroundColor(Color.Transparent)
+          .backgroundEffect(readerFrostedBarMaterial(this.scheme), READER_EFFECT_SYS_OPTIONS)
+          .hitTestBehavior(HitTestMode.None).accessibilityLevel('no');
+      }
       ForEach([`${this.scheme}:${this.appearance}:${this.navigationAppearance.renderMode}`], (_renderKey: string): void => {
         HdsTabs({ index: this.selectedIndex() }) {
           this.tabItems();
         }.width(this.surfaceWidth).height(this.surfaceHeight)
         .vertical(true).barPosition(BarPosition.Start).barOverlap(false).barMode(BarMode.Fixed)
         .barWidth(this.surfaceWidth).barHeight(this.surfaceHeight)
-        .barBackgroundColor(!this.railMaterial()?.native && !isReaderRealtimeBlurEnabled(this.navigationAppearance)
-          ? readerAppColor('TOK_SURFACE_SOLID', this.scheme) : Color.Transparent)
-        .barBackgroundBlurStyle(this.railMaterial()?.native ? BlurStyle.NONE :
-          (isReaderRealtimeBlurEnabled(this.navigationAppearance) ? BlurStyle.COMPONENT_THIN : BlurStyle.NONE),
-          { policy: BlurStyleActivePolicy.ALWAYS_ACTIVE,
-            colorMode: this.scheme === 'night' ? ThemeColorMode.DARK : ThemeColorMode.LIGHT })
-        .backgroundEffect(undefined).backgroundColor(Color.Transparent)
+        .barBackgroundColor(this.railPaint() === 'solidFallback' ? this.solidFill() : Color.Transparent)
+        .barBackgroundBlurStyle(BlurStyle.NONE)
+        .backgroundColor(Color.Transparent)
         .border({ width: 0, color: Color.Transparent }).shadow(undefined)
         .attributeModifier(new ReaderImmersiveMaterialModifier(this.railMaterial()))
         .scrollable(false).animationDuration(0)
@@ -118,18 +124,33 @@ export struct ReaderSystemNavigationBar {
       undefined;
   }
 
+  private railPaint(): ReaderSurfacePaintStrategy {
+    return resolveReaderNavigationRailPaint(this.appearance, this.navigationAppearance,
+      readerHarmonyCapabilities(), this.scheme, this.systemScheme);
+  }
+
+  private bottomPaint(): 'solid' | 'adaptive' | 'immersive' {
+    return resolveReaderBottomNavigationPaint(this.appearance, this.navigationAppearance, readerHarmonyCapabilities());
+  }
+
+  private solidFill(): string {
+    return readerSurfaceLayerSpec('chromeBar', this.scheme, 'solid').fill;
+  }
+
   private selectedIndex(): number {
     return Math.max(0, MAIN_TABS.findIndex((tab: MainTabDef): boolean => tab.key === this.current));
   }
 
   private floatingStyle(): HdsTabsFloatingStyle {
+    const paint = this.bottomPaint();
     return {
       barWidth: { smallWidth: this.surfaceWidth, mediumWidth: this.surfaceWidth, largeWidth: this.surfaceWidth },
       barBottomMargin: NATIVE_FLOATING_SHADOW_BLEED_BOTTOM,
       gradientMask: { maskColor: Color.Transparent, maskHeight: 0 },
       adaptToHandedness: readerHarmonyCapabilities().grip,
       systemMaterialEffect: {
-        materialType: this.appearance === 'immersive' ? hdsMaterial.MaterialType.IMMERSIVE : hdsMaterial.MaterialType.ADAPTIVE,
+        materialType: paint === 'solid' ? hdsMaterial.MaterialType.NONE :
+          paint === 'immersive' ? hdsMaterial.MaterialType.IMMERSIVE : hdsMaterial.MaterialType.ADAPTIVE,
         materialLevel: hdsMaterial.MaterialLevel.ADAPTIVE,
       },
     };

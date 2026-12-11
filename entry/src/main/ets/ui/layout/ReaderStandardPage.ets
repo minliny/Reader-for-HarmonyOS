@@ -5,8 +5,8 @@ import { ReaderMeasurementStore } from './ReaderMeasurements';
 import { ReaderPageGeometry, ReaderPageGeometryInput, readerPageSafeLeft,
   readerPageSafeRight, resolveReaderPageGeometry } from './ReaderPageGeometry';
 import { ReaderStandardPageVariant, readerStandardPageSpec,
-  readerPageAreaLength, readerStandardPageContentEndInset, readerStandardPageFooterBottom,
-  READER_STANDARD_PAGE_CONTENT_GAP } from './ReaderPageShell';
+  readerPageAreaLength, readerStandardPageFooterBottom,
+  readerStandardPageResolvedContentEndInset, READER_STANDARD_PAGE_CONTENT_GAP } from './ReaderPageShell';
 import { ReaderFrameStyle } from './ReaderFrameStyle';
 import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, isReaderPageNativeChromeActive,
   resolveReaderPageChromeFrameStyle, type ReaderFooterMode, type ReaderPageChromeMode } from './ReaderPageChromeFrame';
@@ -135,7 +135,7 @@ export struct ReaderStandardPage {
       readerPageSafeLeft(metrics, originX, true), readerPageSafeRight(metrics, originX, this.viewportWidth, true),
       this.variant, this.effectiveFloatingHeader(), this.resolvedHeaderTopSafeInset()]);
     const footerInputs = JSON.stringify([headerInputs, this.contentLeadingRail > 0,
-      this.initialFooterHeight, this.footerMode,
+      this.initialFooterHeight, this.footerMode, this.contentEndInset,
       readerStandardPageFooterBottom(this.variant, metrics, this.footerMode)]);
     if (headerInputs !== this.headerInputs) {
       this.headerInputs = headerInputs;
@@ -183,10 +183,11 @@ export struct ReaderStandardPage {
     input.contentGap = READER_STANDARD_PAGE_CONTENT_GAP;
     input.footerSafeBottom = readerStandardPageFooterBottom(this.variant, metrics, this.footerMode);
     applyReaderPageChromeFooter(input, this.footerMode, this.footerHeight(), 0);
+    const footerReservedInset = input.contentEndInset;
     input.contentLeadingRail = this.contentLeadingRail;
     if (this.footerMode !== 'solid') {
-      input.contentEndInset = this.contentEndInset >= 0 ? this.contentEndInset :
-        readerStandardPageContentEndInset(this.variant, metrics, input.footerHeight);
+      input.contentEndInset = readerStandardPageResolvedContentEndInset(this.variant, metrics, this.footerMode,
+        input.footerHeight, footerReservedInset, this.contentEndInset);
     }
     input.contentMaxWidth = readerStandardPageSpec(this.variant).maxWidth;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;

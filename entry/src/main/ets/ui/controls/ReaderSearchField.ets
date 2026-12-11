@@ -98,7 +98,7 @@ class ReaderSearchFocusFrame extends FrameCallback {
 @Component
 export struct ReaderSearchField {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
-  @StorageProp('readerWindowMetricsRevision') @Watch('editingGeometryChanged') private readerWindowMetricsRevision: number = 0;
+  @StorageProp('readerWindowAvoidanceRevision') @Watch('editingGeometryChanged') private editingGeometryRevision: number = 0;
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
 
   @Prop surfaceRole: '' | 'card' = '';

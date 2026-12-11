@@ -32,6 +32,10 @@ type ReaderNativeStrokeValue = number | string | ReaderNativeStrokeEdges | undef
 type ReaderNativeStrokeSide = keyof ReaderNativeStrokeEdges;
 
 const nativeStrokeSides: ReaderNativeStrokeSide[] = ['left', 'top', 'right', 'bottom', 'start', 'end'];
+const READER_MIN_VISIBLE_STROKE_WIDTH = 0.5;
+const READER_MIN_VISIBLE_STROKE_ALPHA = 0.04;
+const READER_MIN_VISIBLE_SHADOW_RADIUS = 0.5;
+const READER_MIN_VISIBLE_SHADOW_ALPHA = 0.02;
 
 function readDimension(value?: number | string): number | undefined {
   if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
@@ -63,8 +67,10 @@ function readStroke(width: ReaderNativeStrokeValue, color: ReaderNativeStrokeVal
     const dimension = readDimension(strokeSide(width, side));
     const alpha = readAlpha(strokeSide(color, side));
     const shape = strokeSide(style, side);
-    if (dimension === 0 || alpha === 0 || shape === 3 || (typeof shape === 'string' && /(?:^|\.)none$/i.test(shape))) continue;
-    if (dimension !== undefined && dimension > 0 && alpha !== undefined && alpha > 0) return true;
+    if ((dimension !== undefined && dimension < READER_MIN_VISIBLE_STROKE_WIDTH) ||
+      (alpha !== undefined && alpha < READER_MIN_VISIBLE_STROKE_ALPHA) ||
+      shape === 3 || (typeof shape === 'string' && /(?:^|\.)none$/i.test(shape))) continue;
+    if (dimension !== undefined && alpha !== undefined) return true;
     unknown = true;
   }
   return unknown ? undefined : false;
@@ -78,10 +84,11 @@ function readShadow(shadow: ReaderNativeMaterialAttributes['shadow']): boolean |
   if (shadow === undefined || shadow === null) return undefined;
   const radius = readDimension(shadow.radius);
   const alpha = readAlpha(shadow.color);
-  if (radius === 0 || alpha === 0) return false;
-  if (radius === undefined || radius < 0) return undefined;
+  if (alpha !== undefined && alpha < READER_MIN_VISIBLE_SHADOW_ALPHA) return false;
+  if (radius !== undefined && radius < READER_MIN_VISIBLE_SHADOW_RADIUS) return false;
+  if (radius === undefined) return undefined;
   if (shadow.color === 'ColoringStrategy.AVERAGE' || shadow.color === 'ColoringStrategy.PRIMARY') return true;
-  return alpha === undefined ? undefined : alpha > 0;
+  return alpha === undefined ? undefined : alpha >= READER_MIN_VISIBLE_SHADOW_ALPHA;
 }
 
 /** Decode the render properties serialized by FrameNode.getInspectorInfo().

@@ -1,4 +1,3 @@
-import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
@@ -11,17 +10,15 @@ import type { UIContext } from '@ohos.arkui.UIContext';
 import { measureReaderControlText } from './ReaderControlLayout';
 import { READER_SESSION_CAPSULE_MIN_TARGET_HEIGHT } from './ReaderPageChromeLayout';
 import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
-import { defaultNavigationPreferences, READER_NO_SHADOW, readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { READER_EFFECT_SYS_OPTIONS, readerFrostedBarMaterial, readerFrostedSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { defaultNavigationPreferences, ReaderFrostedSurfaceModifier, readerClearSurfaceEffect,
+  readerCustomSurfacePaint } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerSurfaceLayerEffect, readerSurfaceShadowOptions } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerSessionCapsuleSurfacePaint, type ReaderSessionCapsuleSurfacePaint } from '../../../ui/surfaces/ReaderReadingPanelPaint';
 import { readerTransitionsEnabled } from '../../../ui/foundation/ReaderTransitionSignals';
 import { READER_LAUNCH_LEADING_ICON, READER_LAUNCH_LEADING_LABEL } from '../../../ui/layout/TransitionInvariantEvaluator';
 
 export const READER_SESSION_CAPSULE_TOGGLE_ID = 'reader-session-launch-toggle';
 export const READER_SESSION_CAPSULE_RADIUS = 12;
-interface ReaderSessionCapsuleShadow { radius: number; offsetY: number; }
-export const READER_SESSION_CAPSULE_SHADOW: ReaderSessionCapsuleShadow = {
-  radius: 8, offsetY: 3,
-};
 
 export interface ReaderSessionCapsuleMetrics {
   width: number;
@@ -109,27 +106,24 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
   }
 
   applyNormalAttribute(instance: CommonAttribute): void {
-    if (this.material?.frosted === true) {
+    const frosted = this.material?.frosted === true;
+    const paint = readerSessionCapsuleSurfacePaint(this.scheme, frosted, this.density, this.shadow, this.border);
+    const border: BorderOptions = { width: paint.border.width, color: paint.border.color };
+    if (frosted) {
       const press = new ReaderPressFeedback(Color.Transparent, this.scheme, READER_SESSION_CAPSULE_RADIUS,
         READER_SESSION_CAPSULE_RADIUS, true, this.pressed);
-      instance.backgroundColor(this.pressed ? press.pressedSurface() : Color.Transparent)
-        .backgroundEffect(readerFrostedBarMaterial(this.scheme), READER_EFFECT_SYS_OPTIONS)
-        .border({ width: 1, color: readerSessionCapsuleColor('border', this.scheme, this.border) })
-        .borderRadius(READER_SESSION_CAPSULE_RADIUS)
-        .shadow(READER_NO_SHADOW)
-        .clip(true);
+      new ReaderFrostedSurfaceModifier(this.pressed ? press.pressedSurface() : Color.Transparent,
+        readerSurfaceLayerEffect('innerCard', this.scheme),
+        border, READER_SESSION_CAPSULE_RADIUS, paint.innerClip, readerSurfaceShadowOptions(paint.innerShadow)).applyNormalAttribute(instance);
       return;
     }
     const fill = readerSessionCapsuleColor('surface', this.scheme, this.surface);
-    instance.backgroundEffect(undefined);
+    readerClearSurfaceEffect(instance);
     new ReaderPressFeedback(fill, this.scheme, READER_SESSION_CAPSULE_RADIUS,
       READER_SESSION_CAPSULE_RADIUS, true, this.pressed).applyNormalAttribute(instance);
-    instance.border({ width: 1, color: readerSessionCapsuleColor('border', this.scheme, this.border) })
-      .shadow({ radius: READER_SESSION_CAPSULE_SHADOW.radius * this.density,
-        color: this.shadow.length > 0 ? this.shadow : readerAppColor('app.shadow.menu', this.scheme),
-        offsetX: 0, offsetY: READER_SESSION_CAPSULE_SHADOW.offsetY * this.density,
-        type: ShadowType.COLOR, fill: false })
-      .clip(false);
+    instance.border(border)
+      .shadow(readerSurfaceShadowOptions(paint.innerShadow))
+      .clip(paint.innerClip);
   }
 }
 
@@ -260,6 +254,11 @@ export struct ReaderSessionCapsule {
     return readerCustomSurfacePaint('sessionCapsule', this.navigationPreferences);
   }
 
+  private capsuleLayers(): ReaderSessionCapsuleSurfacePaint {
+    return readerSessionCapsuleSurfacePaint(this.themeScheme, this.capsuleMaterial().frosted,
+      this.metricsRevision < 0 ? 1 : readerWindowMetrics().densityPixels);
+  }
+
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Stack() {
@@ -283,9 +282,8 @@ export struct ReaderSessionCapsule {
       }
       .width(this.finalWidth()).height(this.metrics().paintHeight)
       .borderRadius(READER_SESSION_CAPSULE_RADIUS)
-      .shadow(this.capsuleMaterial().frosted ?
-        readerFrostedSurfaceElevation('popover', this.themeScheme) : READER_NO_SHADOW)
-      .clip(false)
+      .shadow(readerSurfaceShadowOptions(this.capsuleLayers().outerShadow))
+      .clip(this.capsuleLayers().outerClip)
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }
     .id(READER_SESSION_CAPSULE_TOGGLE_ID)

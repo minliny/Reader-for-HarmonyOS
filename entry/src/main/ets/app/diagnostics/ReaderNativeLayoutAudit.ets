@@ -1,6 +1,7 @@
 import type { UIContext } from '@ohos.arkui.UIContext';
 import type { FrameNode } from '@ohos.arkui.node';
 import { text as graphicsText } from '@kit.ArkGraphics2D';
+import type { ReaderNavigationPreferences } from '../../common/HarmonyCapabilityPolicy';
 import { readerOverlayViewport } from '../../ui/layout/ReaderOverlayGeometry';
 import { READER_THEME_DEFINITIONS, type ReaderThemeDefinition } from '../../ui/foundation/ReaderThemeRegistry';
 import { readerInteractiveSafeBottom, readerStableInteractiveSafeTop, readerStableInteractiveSafeBottom, type ReaderWindowMetricsSnapshot }
@@ -11,7 +12,8 @@ import { READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_FOOTER, READER_LAYOUT_NATIVE
   READER_LAYOUT_READING_PAPER, READER_LAYOUT_ROTATION_ENVELOPE, READER_LAYOUT_SURFACE_HINT }
   from '../../ui/foundation/ReaderLayoutInvariantSignals';
 import { inspectReaderNativeMaterialPaint, type ReaderNativeMaterialAttributes } from '../../ui/layout/ReaderNativeMaterialPaint';
-import { evaluateReaderIslandContrast, readerIslandContrastPalette } from '../../ui/layout/ReaderIslandContrastEvaluator';
+import { evaluateReaderIslandContrast, evaluateReadingDialogBackdropContrast, readerIslandContrastPalette }
+  from '../../ui/layout/ReaderIslandContrastEvaluator';
 import { measureMountedTextEvidence, measuredTextReflowClips, READER_LAYOUT_IMPORT_HINT_TEXT_ID,
   READER_LAYOUT_IMPORT_LABEL_TEXT_ID, READER_LAYOUT_MOUNTED_TEXT_CONTROLLER,
   type LayoutAuditClose, type LayoutAuditHitTest, type LayoutInvariantDensityAudit,
@@ -583,8 +585,12 @@ export class ReaderNativeLayoutAudit {
     const visibleTextReader = route === 'reading' && stage !== undefined && stage.opacity >= .1 && hasArea(stage.bounds);
     const themeId = visibleTextReader ? stage?.readingPaperTheme : undefined;
     const paper = READER_THEME_DEFINITIONS.find((theme: ReaderThemeDefinition): boolean => theme.id === themeId);
+    const preferences = AppStorage.get<ReaderNavigationPreferences>('readerNavigationAppearancePreferences');
     const readingPaletteChecks = evaluateReaderIslandContrast(readerIslandContrastPalette(appScheme),
-      paper === undefined ? [] : [paper]);
+      paper === undefined ? [] : [paper], preferences);
+    if (paper !== undefined) {
+      readingPaletteChecks.push(evaluateReadingDialogBackdropContrast(appScheme, paper.paperStart, preferences));
+    }
     const compactViewport = metrics.windowRect.width > 0 && metrics.windowRect.width < 600;
     const settingsHomeVisible = route === 'settings' && this.nodes.some((node: LayoutInvariantNativeNode): boolean =>
       node.opacity >= .1 && hasArea(node.bounds) &&
