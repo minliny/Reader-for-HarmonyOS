@@ -201,9 +201,10 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
       localBooks: {
         readPendingLocalImportFinalizes: async () => [],
         removePendingLocalImportFinalize: async () => {},
+        reconcileAbandonedStagesWithCore: (
+          fn: (bookId: string) => Promise<boolean | undefined>,
+        ) => assets.reconcileAbandonedStagesWithCore(fn),
       },
-      reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
-        assets.reconcileAbandonedStagesWithCore(fn),
     };
 
     // 1. Active system migration manifest defers ALL staged files without querying Core.
@@ -238,8 +239,12 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     const freshAssets = new ReaderHostLocalBookAssets({ filesDir } as never);
     freshAssets.setCoreStageReconciler(() => recoverPendingLocalImportFinalizes({
       ...host,
-      reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
-        freshAssets.reconcileAbandonedStagesWithCore(fn),
+      localBooks: {
+        ...host.localBooks,
+        reconcileAbandonedStagesWithCore: (
+          fn: (bookId: string) => Promise<boolean | undefined>,
+        ) => freshAssets.reconcileAbandonedStagesWithCore(fn),
+      },
     } as never, cli as never, () => true));
     const rePrep = await freshAssets.prepareSystemLocalBookInput(`file://${reImportSourceFile}`);
     assert.equal(rePrep.state, 'ready');
