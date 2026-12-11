@@ -14,6 +14,7 @@ export struct ReaderPageScaffold {
   @Prop pageVisible: boolean = true;
   /** A surrounding surface may own the sole fixed header for this content. */
   @Prop headerVisible: boolean = true;
+  @Prop headerPresentationOnly: boolean = false;
   /** Transparent content hosts let a lower overlay receive taps outside children. */
   @Prop transparentContent: boolean = false;
   @Prop frameStyle: ReaderFrameStyle;
@@ -70,7 +71,7 @@ export struct ReaderPageScaffold {
   private observeMount(): void {
     if (!readerTransitionsEnabled() || !this.pageVisible) return;
     const nodes: string[] = [];
-    if (this.headerVisible && this.geometry.header.height > 0) nodes.push(this.transitionHeaderId());
+    if (this.headerVisible && !this.headerPresentationOnly && this.geometry.header.height > 0) nodes.push(this.transitionHeaderId());
     if (this.geometry.footer.height > 0) nodes.push(this.footerTransitionId);
     if (nodes.length > 0) readerBeginTransition({ kind: 'surface', action: 'mount', subject: 'page-scaffold',
       scope: this.footerTransitionId, nodes, axis: 'x' });
@@ -83,7 +84,7 @@ export struct ReaderPageScaffold {
           `calc(100% - ${this.geometry.content.nativeEndInset}vp)` : '100%')
         .clip(this.geometry.content.nativeEndInset > 0).zIndex(0)
         .hitTestBehavior(this.transparentContent ? HitTestMode.Transparent : HitTestMode.Default);
-      if (this.headerVisible) {
+      if (this.headerVisible || this.headerPresentationOnly) {
         Column() {
           ReaderFixedHeaderHost({ style: this.frameStyle.header, measurementKey: this.headerMeasurementKey,
             content: (): void => {
@@ -96,7 +97,9 @@ export struct ReaderPageScaffold {
           .margin({ top: this.geometry.header.top }).zIndex(10)
           .expandSafeArea(this.frameStyle.header.topSafeInset > 0 ? [SafeAreaType.SYSTEM, SafeAreaType.CUTOUT] : [],
             this.frameStyle.header.topSafeInset > 0 ? [SafeAreaEdge.TOP] : [])
-          .hitTestBehavior(HitTestMode.Default).responseRegion(readerLayoutCarrierResponseRegion());
+          .visibility(this.headerPresentationOnly ? Visibility.None : Visibility.Visible)
+          .hitTestBehavior(this.headerPresentationOnly ? HitTestMode.None : HitTestMode.Default)
+          .responseRegion(readerLayoutCarrierResponseRegion());
       }
       // Keep sibling blocking on a child hit. A layout carrier's empty lane
       // has no hit region of its own, even when it spans the viewport width.

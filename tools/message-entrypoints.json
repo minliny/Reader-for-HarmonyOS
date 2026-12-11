@@ -1090,10 +1090,10 @@
       "status": "registered-source-entry"
     },
     {
-      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.build::shared.page-state",
+      "id": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets#SourceJourneySurface.pageContent::shared.page-state",
       "file": "entry/src/main/ets/features/source/ui/SourceJourneySurface.ets",
       "owner": "SourceJourneySurface",
-      "member": "build",
+      "member": "pageContent",
       "family": "shared.page-state",
       "category": "当前页面的加载、空态或错误态占位表面",
       "effectiveHost": "当前路由/组件渲染周期内的页面读态与重试入口。",

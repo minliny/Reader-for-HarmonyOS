@@ -9,6 +9,7 @@ import { readerRootTitleBarActionKind,
 import {
   READER_FLOATING_ACTION_DISC_MARGIN_VP,
   readerPrimaryActionRightInset,
+  readerNativeSecondaryContentStartInset,
   readerScrollDistanceFromTop,
   readerTopFadeProgress,
   readerTopGradientBlurOptions,
@@ -58,7 +59,7 @@ test('Discover native chrome gives its title and refresh action one owner each',
   assert.match(discover, /MainTabShell\(\{[^;]*headerVisible: !this\.nativeChrome\(\)/);
   assert.match(shell, /this\.activeTab === 'discover'\) &&\s*!this\.headerVisible && isReaderNativeChromeStyle/);
   assert.match(shell, /safeArea: nativeEdgeTop \? 'systemVertical' : 'none'/);
-  assert.match(scaffold, /if \(this\.headerVisible\) \{[\s\S]*?ReaderFixedHeaderHost\(/);
+  assert.match(scaffold, /if \(this\.headerVisible \|\| this\.headerPresentationOnly\) \{\s*Column\(\) \{\s*ReaderFixedHeaderHost\(/);
   assert.doesNotMatch(discover, /ReaderFixedHeaderHost/);
   assert.match(discover, /private discoverBody\(\) \{\s*ReaderImmersiveTopContent\(\{\s*immersiveEnabled: this\.nativeChrome\(\),[^;]*this\.discoverContent\(\)/);
   assert.match(discover, /List\(\{ space: 0, scroller: this\.discoverScroller \}\) \{\s*if \(this\.nativeChrome\(\)\) \{\s*ListItem\(\) \{\s*ReaderTabLargeTitle\(\{ title: '发现'/);
@@ -67,6 +68,12 @@ test('Discover native chrome gives its title and refresh action one owner each',
   assert.match(discover, /readerTopFadeProgress\(readerScrollDistanceFromTop\(y, this\.safeTop\(\)\)\)/);
   assert.match(discover, /scrollResetGeneration !== this\.presentation\.scrollResetGeneration[\s\S]*?scrollEdge\(Edge\.Top\);\s*this\.topFadeProgress = 0;/);
   assert.match(discover, /AppTopBar\(\{\s*title: '发现',\s*floating: true,\s*centered: true/);
+});
+
+test('native secondary content clears the 44vp painted action bottom by 8vp', () => {
+  assert.equal(readerNativeSecondaryContentStartInset(0), 52);
+  const safeTop = 136 / 3.5;
+  assert.equal(readerNativeSecondaryContentStartInset(safeTop) * 3.5, 318);
 });
 
 test('Discover top blur starts when content moves past its inset-adjusted top', () => {
@@ -200,7 +207,12 @@ test('the HDS root title bar is clear, full bleed and bound to the shared action
   const routeStack = readEts('app/navigation/ReaderRouteStackSurface.ets');
   const hds = readPrivateMethod(routeStack, 'hdsNavigation');
   const stackBuilder = readPrivateMethod(routeStack, 'hdsTitleBarStack');
-  assert.match(routeStack, /import lazy \{ BlurStrategy, DividerShowType, HdsNavigation, HdsNavigationTitleMode(?:, hdsMaterial)? \} from '@kit\.UIDesignKit';/);
+  const lazyHdsImports = /import\s+lazy\s*\{([^{}]+)\}\s*from\s+'@kit\.UIDesignKit';/.exec(routeStack)?.[1];
+  assert.ok(lazyHdsImports);
+  const names = lazyHdsImports.split(',').map(name => name.trim());
+  for (const name of ['BlurStrategy', 'DividerShowType', 'HdsNavigation', 'HdsNavigationTitleMode']) {
+    assert.ok(names.includes(name), name);
+  }
   assert.match(hds, /\.titleMode\(HdsNavigationTitleMode\.MINI\)/);
   assert.match(hds, /avoidLayoutSafeArea: this\.rootTitleBarSafeTop > 0/);
   assert.match(hds, /enableComponentSafeArea: false/);
@@ -393,11 +405,9 @@ test('ReaderStandardPage receives headerTopSafeInset from Index chromePolicy ins
   );
 
   const indexSource = readEts('pages/Index.ets');
-  assert.match(
-    indexSource,
-    /headerTopSafeInset\s*:\s*this\.chromePolicy\(route,\s*embeddedWide\)\.headerTopSafeInset\b/,
-    'Index.ets must pass this.chromePolicy(route, embeddedWide).headerTopSafeInset into AppSecondaryRouteStack',
-  );
+  assert.match(indexSource,
+    /AppSecondaryRouteStack\(\{[^;]*?headerTopSafeInset:\s*chrome !== undefined && !this\.expandedLayout\(\) && !chrome\.nativeTitle\(this\.navigationPreferences\)\s*\?\s*0\s*:\s*this\.chromePolicy\(route,\s*embeddedWide\)\.headerTopSafeInset\b/,
+    'Index must forward its route safe-top policy when the outer frame does not consume the inset');
 
   let standardPageCallCount = 0;
   for (const file of collectEtsFiles(ETS_ROOT)) {
@@ -684,7 +694,8 @@ test('shared action menus render semantic symbols and source management delegate
   const source = readEts('features/source/ui/SourceJourneySurface.ets');
   const secondaryRoutes = readEts('pages/AppSecondaryRouteStack.ets');
   assert.match(secondaryRoutes, /SourceJourneySurface\(\{[^;]*?headerTopSafeInset:\s*input\.headerTopSafeInset/);
-  assert.match(source, /PageBackBar\(\{/);
+  assert.match(source, /SourceJourneyPageChrome\(\{[^;]*?secondaryChrome:\s*this\.secondaryChrome/);
+  assert.match(readEts('features/source/ui/SourceJourneyPageChrome.ets'), /PageBackBar\(\{/);
   assert.match(source, /ReaderDialogHost\(\{[^;]*transitionSubject: 'source-check'[^;]*overlayChromeToken:/);
   assert.match(source, /ReaderInlineSelect\(\{/);
   assert.doesNotMatch(source, /\.fillColor\(|charCodeAt\(/);
@@ -699,15 +710,17 @@ test('settings home chooses its scrolling or fixed title and delegates the resto
   assert.match(settings, /contentEndInset: this\.homeContentEndInset\(route\)/);
 
   const standard = readEts('ui/layout/ReaderStandardPage.ets');
-  const scaffold = readEts('ui/layout/ReaderPageScaffold.ets');
   assert.match(standard, /return this\.nativeChrome\(\) && !this\.embeddedWide;/);
   assert.match(standard, /return this\.immersiveTitle\.length > 0 && this\.edgeToEdgeNativeTop\(\);/);
   assert.match(standard, /headerVisible: !this\.usesImmersiveTop\(\)/);
-  assert.match(scaffold, /if \(this\.headerVisible\) \{\s*Column\(\) \{\s*ReaderFixedHeaderHost\(/);
+  const scaffold = readEts('ui/layout/ReaderPageScaffold.ets');
+  assert.match(scaffold, /if \(this\.headerVisible \|\| this\.headerPresentationOnly\) \{\s*Column\(\) \{\s*ReaderFixedHeaderHost\(/);
   assert.match(standard, /if \(this\.usesImmersiveTop\(\)\) \{\s*input\.contentGap = this\.resolvedHeaderTopSafeInset\(\);\s*\} else \{\s*applyReaderPageChromeHeader\(/);
-  assert.match(standard, /else if \(this\.immersiveTitle\.length > 0\) \{\s*ReaderImmersiveTopContent\(\{ immersiveEnabled: this\.usesImmersiveTop\(\),[\s\S]*?effects: isReaderRealtimeBlurEnabled\(this\.navigationPreferences\)/);
+  assert.match(standard,
+    /if \(this\.secondaryChrome !== undefined \|\| \(this\.scrollOwner !== 'native-list' && this\.immersiveTitle\.length > 0\)\) \{\s*ReaderImmersiveTopContent\(\{ immersiveEnabled: this\.usesImmersiveTop\(\) \|\| this\.nativeSecondary\(\),[^;]*?effects: isReaderRealtimeBlurEnabled\(this\.navigationPreferences\)/);
   assert.match(standard, /private pageContent\(\) \{\s*Column\(\) \{\s*if \(this\.usesImmersiveTop\(\)\) \{\s*ReaderTabLargeTitle\([\s\S]*?\}\s*Column\(\{ space: readerStandardPageSpec\(this\.variant\)\.space \}\) \{\s*this\.content\(\);/);
-  assert.match(standard, /onScrollOffsetChange: \(offset: number\): void => \{\s*if \(!this\.usesImmersiveTop\(\)\) return;\s*const next = readerTopFadeProgress\(offset\);/);
+  assert.match(standard, /onScrollOffsetChange: \(offset: number\): void => this\.updateTopFade\(offset\)/);
+  assert.match(standard, /private updateTopFade\(offset: number\): void \{\s*if \(this\.secondaryChrome !== undefined\) this\.onSecondaryScroll\(offset\);\s*if \(this\.secondaryChrome === undefined && !this\.usesImmersiveTop\(\)\) return;\s*const next = readerTopFadeProgress\(offset\);/);
   assert.match(standard, /if \(immersiveTop !== this\.lastImmersiveTop\) \{\s*this\.lastImmersiveTop = immersiveTop;\s*this\.onScrollResetKeyChanged\(\);\s*try \{ this\.scroller\.scrollEdge\(Edge\.Top\); \}/);
   const scroll = readEts('ui/layout/ReaderPageScrollHost.ets');
   assert.match(scroll, /onDidScroll\([\s\S]*?readReaderScrollerOffsetY\(this\.scroller\);\s*if \(offset !== undefined\) this\.onScrollOffsetChange\?\.\(offset\);/);

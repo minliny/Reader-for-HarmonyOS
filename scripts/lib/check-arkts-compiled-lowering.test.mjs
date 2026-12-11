@@ -81,6 +81,24 @@ test('passes on lowered release cache when at least one live file is scanned', (
   });
 });
 
+test('rejects a residual HDS destination call alongside a lowered destination', () => {
+  withTempWorkspace((dir) => {
+    const etsDir = join(dir, 'entry/src/main/ets/pages');
+    const cacheDir = join(resolveCompiledCacheRoot(dir, 'debug'), 'pages');
+    mkdirSync(etsDir, { recursive: true });
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(join(etsDir, 'Index.ets'), '@Component struct Index { build() {} }\n');
+    writeFileSync(
+      join(cacheDir, 'Index.ts'),
+      'HdsNavDestination.create(() => {}); HdsNavDestination.pop();\nHdsNavDestination(() => {});\n',
+    );
+
+    const cli = spawnSync(process.execPath, [SCRIPT_PATH, '--root', dir], { encoding: 'utf8' });
+    assert.equal(cli.status, 1);
+    assert.match(cli.stderr, /Index\.ts:2 .*HdsNavDestination/);
+  });
+});
+
 test('flags unlowered container call inside single/multiline ternaries while exempting real TS method signatures', () => {
   withTempWorkspace((dir) => {
     const etsDir = join(dir, 'entry/src/main/ets/pages');

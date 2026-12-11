@@ -1,6 +1,8 @@
 import type { ReaderPageGeometry } from './ReaderPageGeometry';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { TOK_SCREEN_INSET } from '../foundation/ReaderLayoutTokens';
+import { READER_CIRCULAR_ACTION_DISC_VP } from '../foundation/ReaderSurfaceResolvers';
+import { READER_STANDARD_PAGE_CONTENT_GAP } from './ReaderPageShell';
 
 /** How a native scrollable consumes the resolved content insets. */
 export type ReaderScrollInsetMode = 'padding' | 'contentOffset';
@@ -75,6 +77,12 @@ export const READER_TOP_BAR_HEIGHT_VP = 56;
 export const READER_TOP_FEATHER_VP = 28;
 export const READER_FLOATING_ACTION_DISC_MARGIN_VP = 4;
 export const READER_PRIMARY_ACTION_TOP_GAP_VP = 4;
+
+/** Native secondary pages clear the painted title-bar actions. */
+export function readerNativeSecondaryContentStartInset(safeTop: number): number {
+  return safeTop + READER_PRIMARY_ACTION_TOP_GAP_VP + READER_FLOATING_ACTION_DISC_MARGIN_VP +
+    READER_CIRCULAR_ACTION_DISC_VP + READER_STANDARD_PAGE_CONTENT_GAP;
+}
 
 /** The surrounding action row places the painted disc on the content grid. */
 export function readerPrimaryActionRightInset(safeRight: number, contentRight: number = 0): number {

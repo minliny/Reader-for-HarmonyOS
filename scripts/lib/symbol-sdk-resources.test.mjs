@@ -162,6 +162,28 @@ function matchingMorePresentation(symbol, presentation, moreCall) {
   );
 }
 
+function secondaryActionMethod(descriptor) {
+  let current = descriptor;
+  let array = false;
+  while (current.parent) {
+    const parent = current.parent;
+    if (ts.isArrayLiteralExpression(parent) && !array) {
+      array = true;
+    } else if (!ts.isParenthesizedExpression(parent) &&
+      !(ts.isConditionalExpression(parent) && (parent.whenTrue === current || parent.whenFalse === current))) {
+      break;
+    }
+    current = parent;
+  }
+  if (!ts.isReturnStatement(current.parent)) return undefined;
+  for (let parent = current.parent.parent; parent; parent = parent.parent) {
+    if (!ts.isFunctionLike(parent)) continue;
+    return ts.isMethodDeclaration(parent) && parent.type?.getText() ===
+      (array ? 'ReaderSecondaryAction[]' : 'ReaderSecondaryAction') ? parent : undefined;
+  }
+  return undefined;
+}
+
 test('More callers pair resource and presentation, and icon buttons forward the pair', () => {
   for (const file of [iconFile, ...buttonFiles]) {
     const nodes = files.get(file);
@@ -184,13 +206,35 @@ test('More callers pair resource and presentation, and icon buttons forward the 
   assert.equal(callName(kind), 'readerMoreSymbolKind');
   assert.equal(textOf(kind.arguments[0]), adapter.parameters[0].name.getText());
 
+  const chromeNodes = files.get('ui/chrome/ReaderSecondaryChrome.ets');
+  const secondaryAction = chromeNodes.find(node => node.kind === ts.SyntaxKind.StructDeclaration &&
+    propName(node) === 'ReaderSecondaryTitleAction');
+  assert.ok(secondaryAction, 'Identify the shared secondary descriptor renderer');
+  const secondaryIcon = nodesIn(secondaryAction).filter(node => callName(node) === 'ReaderFloatingGlassButton');
+  assert.equal(secondaryIcon.length, 1);
+  const options = secondaryIcon[0].arguments[0];
+  assert.equal(textOf(property(options, 'symbol')), 'this.action.symbol');
+  assert.equal(textOf(property(options, 'presentation')), "this.action.presentation ?? 'system'");
+
   const callers = new Set();
   for (const call of allNodes.filter(node => callName(node) === 'readerMoreSymbol')) {
     let field = call.parent;
     while (field && !ts.isPropertyAssignment(field)) field = field.parent;
     assert.ok(field && propName(field) === 'symbol' && ts.isObjectLiteralExpression(field.parent), position(call));
-    assert.ok(['ReaderSymbolIcon', 'ReaderIconButton', 'ReaderFloatingGlassButton'].includes(callName(field.parent.parent)),
-      position(call));
+    const descriptorOwner = secondaryActionMethod(field.parent);
+    if (descriptorOwner !== undefined) {
+      const owner = descriptorOwner.parent;
+      const dispatch = `this.${descriptorOwner.name.getText()}`;
+      assert.ok(nodesIn(owner).some(node => {
+        if (callName(node) !== 'PageBackBar') return false;
+        const actions = property(node.arguments[0], 'secondaryActions');
+        return actions !== undefined && nodesIn(actions).some(call => ts.isCallExpression(call) &&
+          call.expression.getText() === dispatch);
+      }), position(call));
+    } else {
+      assert.ok(['ReaderSymbolIcon', 'ReaderIconButton', 'ReaderFloatingGlassButton'].includes(callName(field.parent.parent)),
+        position(call));
+    }
     assert.ok(matchingMorePresentation(field.initializer, property(field.parent, 'presentation'), call), position(field));
     callers.add(call.getSourceFile().fileName);
   }

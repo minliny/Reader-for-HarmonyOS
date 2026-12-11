@@ -61,6 +61,7 @@ import {
 } from '../app/navigation/ReaderRouteMotionModel';
 import { motionAnimateParam } from '../ui/foundation/MotionSpec';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
+import type { ReaderSecondaryChrome } from '../ui/chrome/ReaderSecondaryChrome';
 import { resolveReaderRouteChromePolicy, type ReaderRouteChromeDecision } from '../app/navigation/ReaderRouteChromePolicy';
 import { readerRootTitleBarActionKind,
   type ReaderRootTitleBarActionKind } from '../app/navigation/ReaderRootTitleBarActionPolicy';
@@ -420,7 +421,9 @@ struct Index {
           rootTitleBarActions: this.rootTitleBarActionKind() !== 'none',
           rootTitleBarSafeTop: this.appContentTopInset(),
           useHdsNavigation: readerHarmonyCapabilities().nativeNavigation,
-          content: (route: ReaderRouteSurfaceKey): void => { this.appRouteContent(route as ReaderRoute); },
+          content: (route: ReaderRouteSurfaceKey, chrome?: ReaderSecondaryChrome): void => {
+            this.appRouteContent(route as ReaderRoute, chrome);
+          },
           titleBarMenus: (): void => { this.rootTitleBarMenus(); },
           onBack: (): boolean => this.onBackPress(),
         });
@@ -444,6 +447,7 @@ struct Index {
         reduceMotion: this.appReduceMotion, viewportWidth: this.routeViewportWidth(),
         ports: (): RetainedReaderScenePorts => this.journeys.retainedReaderPorts(),
         backGestureEnabled: this.readerDetailBackGestureEnabled(), detailMotion: this.readingMotion,
+        onBack: (): boolean => this.onBackPress(),
       });
       this.primaryBottomNavigation();
       this.pageOverlays();
@@ -532,11 +536,11 @@ struct Index {
   }
 
   @Builder
-  private appRouteContent(route: ReaderRoute) {
+  private appRouteContent(route: ReaderRoute, chrome?: ReaderSecondaryChrome) {
     Stack({ alignContent: Alignment.TopStart }) {
       if (route === 'bookshelf' || route === 'detail' || route === 'directory') {
         AppPrimaryRouteSurface({
-          paint: route, scope: this.primaryScope(),
+          paint: route, scope: this.primaryScope(), secondaryChrome: chrome,
           headerTopSafeInset: this.chromePolicy(route).headerTopSafeInset,
           presentations: { read: this.shelfRead, mutations: this.shelfMutations,
             search: this.librarySearch, entry: this.readingEntry, detail: this.detailShelf },
@@ -561,9 +565,16 @@ struct Index {
       } else if (route === 'settings' && this.expandedLayout()) {
         this.wideSettingsRoute();
       } else {
-        this.secondaryRouteSurface(route);
+        this.secondaryRouteSurface(route, false, undefined, chrome);
       }
-    }.width('100%').height('100%').padding({ top: this.appRouteSafeTop(route) });
+    }.width('100%').height('100%').padding({ top: this.secondaryRouteTopPadding(route, chrome) });
+  }
+
+  private secondaryRouteTopPadding(route: ReaderRoute, chrome?: ReaderSecondaryChrome): number {
+    if (chrome === undefined || this.expandedLayout() || route === 'detail' || route === 'directory') {
+      return this.appRouteSafeTop(route);
+    }
+    return chrome.nativeTitle(this.navigationPreferences) ? 0 : this.appContentTopInset();
   }
 
   private primaryScope(): AppPrimaryScope {
@@ -840,10 +851,12 @@ struct Index {
   }
 
   @Builder
-  private secondaryRouteSurface(route: ReaderRoute, embeddedWide: boolean = false, paneSection?: 'general' | 'backup' | 'about') {
+  private secondaryRouteSurface(route: ReaderRoute, embeddedWide: boolean = false, paneSection?: 'general' | 'backup' | 'about',
+    chrome?: ReaderSecondaryChrome) {
     AppSecondaryRouteStack({
-      paint: route, embeddedWide, paneSection,
-      headerTopSafeInset: this.chromePolicy(route, embeddedWide).headerTopSafeInset,
+      paint: route, embeddedWide, paneSection, secondaryChrome: chrome,
+      headerTopSafeInset: chrome !== undefined && !this.expandedLayout() && !chrome.nativeTitle(this.navigationPreferences) ?
+        0 : this.chromePolicy(route, embeddedWide).headerTopSafeInset,
       headerMode: this.chromePolicy(route, embeddedWide).headerMode,
       scope: this.secondaryScope(), coordinator: this.routeCoordinator,
       presentations: {

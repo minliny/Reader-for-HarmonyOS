@@ -11,6 +11,7 @@ import { SyncSurface } from '../features/sync/ui/SyncSurface';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
 import type { ReaderRoute, ReaderRouteMotionKind, SettingsSection, TemporaryBackScope } from '../app/navigation/ReaderNavigation';
 import type { ReaderRouteHeaderMode } from '../app/navigation/ReaderRouteChromePolicy';
+import type { ReaderSecondaryChrome } from '../ui/chrome/ReaderSecondaryChrome';
 import type { AppRouteCoordinator } from '../app/AppRouteCoordinator';
 import type { ReaderNativeAlertOptions } from '../ui/platform/ReaderNativeAlertOwner';
 import { readerAppColor } from '../ui/foundation/ReaderAppColors';
@@ -96,6 +97,7 @@ export interface AppSecondaryRouteInput {
   readonly embeddedWide: boolean;
   readonly headerTopSafeInset: number;
   readonly headerMode?: ReaderRouteHeaderMode;
+  readonly secondaryChrome?: ReaderSecondaryChrome;
   readonly paneSection?: 'general' | 'backup' | 'about';
   readonly scope: AppSecondaryScope;
   readonly presentations: AppSecondaryPresentations;
@@ -167,6 +169,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
         initialSelectedKey: $$.presentations.selection.selection.initialKey,
         busy: $$.presentations.selection.snapshot.batchRemovalBusy || $$.presentations.selection.selectionVerifying,
         headerTopSafeInset: $$.headerTopSafeInset,
+        secondaryChrome: $$.secondaryChrome,
         chromeMode: $$.headerMode === 'floatingPill' ? 'floatingPill' : $$.headerMode === 'nativeEdge' ? 'nativeEdge' : 'auto',
         isInputAllowed: (): boolean => {
           const current = $$.actions.current();
@@ -203,7 +206,8 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       });
     }, (identity: number): string => identity.toString());
   } else if ($$.paint === 'bookshelfManagement') {
-    BookshelfManagementSurface({ presentation: $$.presentations.shelfManagement, headerTopSafeInset: $$.headerTopSafeInset, onBack: $$.actions.showBookshelf });
+    BookshelfManagementSurface({ presentation: $$.presentations.shelfManagement, headerTopSafeInset: $$.headerTopSafeInset,
+      secondaryChrome: $$.secondaryChrome, onBack: $$.actions.showBookshelf });
   } else if (isReaderProductSurfaceEnabled('discover') && $$.paint === 'discover') {
     DiscoverSurface({
       presentation: $$.presentations.discover,
@@ -220,6 +224,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       presentation: $$.presentations.downloads, reduceMotion: $$.scope.reduceMotion, headerTopSafeInset: $$.headerTopSafeInset,
       active: $$.scope.route === 'downloads', isPaintCurrent: (): boolean => $$.actions.current().route === 'downloads',
       covered: $$.scope.covered, embeddedWide: $$.embeddedWide,
+      secondaryChrome: $$.secondaryChrome,
       onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
         blocksSettingsSwitch?: () => boolean): void => {
         const current = $$.actions.current();
@@ -238,6 +243,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
   } else if (isReaderProductSurfaceEnabled('sync') && $$.paint === 'sync') {
     SyncSurface({
       presentation: $$.presentations.sync,
+      secondaryChrome: $$.secondaryChrome,
       headerTopSafeInset: $$.headerTopSafeInset,
       identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.syncOpening, 'sync'),
       expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide,
@@ -256,6 +262,7 @@ function SecondarySettingsScene($$: AppSecondaryRouteInput) {
     expandedLayout: $$.scope.expandedLayout, embeddedWide: $$.embeddedWide, generation: $$.scope.generation,
     sharedBottomNavigationHeight: $$.scope.footerHeight, homeScrollTopRequest: $$.scope.settingsScrollTop,
     headerTopSafeInset: $$.headerTopSafeInset,
+    secondaryChrome: $$.secondaryChrome,
     isInputAllowed: (): boolean => $$.actions.settingsInput($$.paint as SettingsRoute),
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, identity: string,
       blocksSettingsSwitch?: () => boolean): void => {
@@ -279,6 +286,7 @@ function SecondaryRulesScene($$: AppSecondaryRouteInput) {
     inputEnabled: $$.scope.foreground && !$$.scope.covered && $$.presentations.json.opening === undefined,
     embeddedWide: $$.embeddedWide,
     headerTopSafeInset: $$.headerTopSafeInset,
+    secondaryChrome: $$.secondaryChrome,
     onTemporaryBackBridge: (handler: (() => boolean) | undefined, bridgeIdentity: string,
       blocksSettingsSwitch?: () => boolean): void => {
       const current = $$.actions.current();
@@ -307,6 +315,7 @@ function SecondarySourceScene(input: AppSecondaryRouteInput) {
         showingTools: input.paint === 'sourceTools',
         expandedLayout: input.scope.expandedLayout, embeddedWide: input.embeddedWide,
         headerTopSafeInset: input.headerTopSafeInset,
+        secondaryChrome: input.secondaryChrome,
         reduceMotion: input.scope.reduceMotion,
         inputEnabled: input.scope.foreground && !input.scope.covered && input.presentations.json.opening === undefined,
         isInputAllowed: (): boolean => {
