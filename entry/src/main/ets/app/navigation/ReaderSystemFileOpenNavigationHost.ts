@@ -49,12 +49,21 @@ export class ReaderSystemFileOpenNavigationHost {
   mount(): void {
     if (this.mounted || !this.ownsRuntime()) return;
     this.mounted = true;
+    this.bind(this.owner.systemFileOpenHost);
+  }
+
+  private bind(host: ReaderSystemFileOpenHost | undefined, preserveExisting: boolean = false): boolean {
     // Replace the previous root before subscribing. A retained queue head can
     // be delivered synchronously, including during an overlapping remount.
-    const host = this.owner.systemFileOpenHost;
-    this.host = host;
     const previous = host?.claimNavigation(this);
-    previous?.dispose();
+    if (preserveExisting && previous !== undefined && previous !== this) {
+      host?.claimNavigation(previous);
+      return false;
+    }
+    this.unsubscribe?.();
+    this.unsubscribe = undefined;
+    this.host = host;
+    if (previous !== undefined && previous !== this) previous.dispose();
     const generation = ++this.mountGeneration;
     const unsubscribe = host?.subscribe((): void => {
       if (generation === this.mountGeneration) this.consume();
@@ -62,9 +71,23 @@ export class ReaderSystemFileOpenNavigationHost {
     // Subscription can deliver synchronously and retire this mount.
     if (generation === this.mountGeneration) this.unsubscribe = unsubscribe;
     else unsubscribe();
+    return true;
   }
 
   dispose(): void {
+    const replacement = this.owner.systemFileOpenHost;
+    if (this.mounted && replacement !== undefined && replacement !== this.host) {
+      // EntryAbility installs the successor queue before disposing the previous
+      // Ability's queue. Keep the mounted UI alive and move its navigation lease
+      // so a Want received during the Ability handoff cannot strand.
+      this.exitId = 0;
+      this.exitReaderIdentity = '';
+      this.noticeId = 0;
+      this.rejectedOpenId = 0;
+      this.checking = '';
+      this.checked = '';
+      if (this.bind(replacement, true)) return;
+    }
     this.mounted = false;
     this.host?.releaseNavigation(this);
     this.host = undefined;
