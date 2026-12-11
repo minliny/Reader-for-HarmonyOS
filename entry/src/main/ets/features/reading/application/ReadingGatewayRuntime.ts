@@ -46,8 +46,8 @@ export interface ReadingGatewayRuntime extends ReaderOperationRuntimePort {
   waitForDownloadStorageIdle?(): Promise<void>;
   releaseLegacyDownloadProtection?(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void>;
   supportsCoreCapability?(capability: string): boolean;
-  /** One bounded, read-only persisted entry; never dispatches asynchronous work. */
-  readPreparedEntry?(params: JsonObject): JsonObject;
+  /** Read one bounded persisted entry through the dedicated storage operation. */
+  readPreparedEntryAsync?(params: JsonObject): Promise<JsonObject>;
   /** Existing immutable local archive for optional background parser upgrades. */
   retainedLocalBookSourcePath?(bookId: string, isCurrent: () => boolean): Promise<string | undefined>;
   /** Read-only catalog proof for preparation runtimes without acquisition authority. */

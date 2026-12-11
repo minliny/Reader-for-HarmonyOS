@@ -296,19 +296,18 @@ export class ReaderHostRegistry {
         if (request === undefined || current === undefined) {
           return Promise.reject(new Error('PUBLIC_FIXTURE_NETWORK_DISABLED'));
         }
-        return HttpExecuteHost.instance.execute(request, event.requestId, (): boolean => !current(), sourceCheck);
-      }
-      this.mangaOfflineProbe?.beforeCoreHttp(event.requestId);
-      if (this.responseAssetBridge !== undefined && event.params['responseAsset'] === true) {
         return HttpExecuteHost.instance.executeForCore(
-          this.injectSourceLoginHeaders(event.params),
-          event.requestId,
-          event.operationId,
-          this.responseAssetBridge,
-          undefined, sourceCheck,
+          request, event.requestId, event.operationId, undefined, (): boolean => !current(), sourceCheck,
         );
       }
-      return HttpExecuteHost.instance.execute(this.injectSourceLoginHeaders(event.params), event.requestId, undefined, sourceCheck);
+      this.mangaOfflineProbe?.beforeCoreHttp(event.requestId);
+      return HttpExecuteHost.instance.executeForCore(
+        this.injectSourceLoginHeaders(event.params),
+        event.requestId,
+        event.operationId,
+        event.params['responseAsset'] === true ? this.responseAssetBridge : undefined,
+        undefined, sourceCheck,
+      );
     }, (event: ReaderCoreHostRequestEvent): void => {
       HttpExecuteHost.instance.cancel(event.requestId);
     });

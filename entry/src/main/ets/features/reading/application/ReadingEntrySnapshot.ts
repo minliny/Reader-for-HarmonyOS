@@ -81,12 +81,12 @@ export async function readReadingEntrySnapshot(runtime: ReadingGatewayRuntime, s
 }
 
 /** Does not touch optional preparation. Every ready result came from one
- * persisted read transaction and is decoded before the caller's first build. */
-export function readPreparedReadingEntrySnapshot(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
+ * persisted read transaction. Decode it before publishing reading content. */
+export async function readPreparedReadingEntrySnapshot(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
   chapterIndex: number | undefined, isCurrent: () => boolean, mode: ReadingParagraphBoundaryMode,
-  positionContext?: RemoteReadingPositionContext): ReadingEntrySnapshot | undefined {
+  positionContext?: RemoteReadingPositionContext): Promise<ReadingEntrySnapshot | undefined> {
   if (!isCurrent() || runtime.supportsCoreCapability?.('reading.entry.firstFrame.v1') !== true ||
-    runtime.readPreparedEntry === undefined) return undefined;
+    runtime.readPreparedEntryAsync === undefined) return undefined;
   const contentCurrent = runtime.captureReadingContentValidity?.(sourceId, bookId);
   const current = (): boolean => isCurrent() && contentCurrent?.() !== false;
   if (!current()) return undefined;
@@ -96,11 +96,11 @@ export function readPreparedReadingEntrySnapshot(runtime: ReadingGatewayRuntime,
   const context = captureRemotePositionContext(positionContext);
   if (context?.directoryTargetProof !== undefined) return undefined;
   appendReadingSelectionContext(params, context);
-  const data = runtime.readPreparedEntry(params);
+  const data = await runtime.readPreparedEntryAsync(params);
   if (!current()) return undefined;
   if (data['sourceId'] !== sourceId || data['bookId'] !== bookId) throw new Error('prepared entry identity mismatch');
   // A known damaged cache must enter the foreground position transaction before
-  // it can supply a first frame. Ordinary prepared chapters keep this sync path.
+  // it can supply a first frame.
   if (data['sourceCorrectionRequired'] === true) return undefined;
   if (data['kind'] === 'unavailable') {
     if (!['storageUnsupported', 'storageBusy', 'runtimeClosed', 'catalogMissing', 'documentMissing',

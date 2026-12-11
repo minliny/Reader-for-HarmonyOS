@@ -161,13 +161,30 @@ export type CoreStorageFormatInfo = {
 
 export type NativeRuntimeHandle = unknown;
 
+export type ReaderCoreHttpResponseMetadata = {
+  status: number;
+  headers?: Record<string, string>;
+  finalUrl?: string;
+  charset?: string;
+  charsetHint?: string;
+  session?: JsonObject;
+  redirects?: JsonObject[];
+  cookies?: JsonObject[];
+};
+
+/** Host handler result for the raw-text http.execute completion lane. */
+export type ReaderCoreHttpBytesResponse = JsonObject & {
+  metadata: ReaderCoreHttpResponseMetadata;
+  bodyBytes: ArrayBuffer | Uint8Array;
+};
+
 /** Bounded Core-owned bytes used by Host responses that exceed JSON comfort. */
 export type ReaderCoreAssetBridge = {
-  begin(requestId: number, operationId: number, declaredBytes: number): number;
-  write(requestId: number, operationId: number, assetId: number, chunk: Uint8Array): number;
-  commit(requestId: number, operationId: number, assetId: number): number;
+  begin(requestId: number, operationId: number, declaredBytes: number): Promise<number>;
+  write(requestId: number, operationId: number, assetId: number, chunk: Uint8Array): Promise<number>;
+  commit(requestId: number, operationId: number, assetId: number): Promise<number>;
   read?(requestId: number, operationId: number, assetId: number, offset: number, limit: number): Promise<Uint8Array>;
-  release(requestId: number, operationId: number, assetId: number): void;
+  release(requestId: number, operationId: number, assetId: number): Promise<void>;
 };
 
 export type NativeReaderCoreModule = {
@@ -185,6 +202,7 @@ export type NativeReaderCoreModule = {
   releaseRuntime(runtime: NativeRuntimeHandle): void;
   sendCommand(runtime: NativeRuntimeHandle, command: JsonObject | string): void;
   readPreparedEntry?(runtime: NativeRuntimeHandle, paramsJson: string): string;
+  readPreparedEntryAsync?(runtime: NativeRuntimeHandle, paramsJson: string): Promise<string>;
   cancelRequest(runtime: NativeRuntimeHandle, requestId: number): void;
   readEvent(runtime: NativeRuntimeHandle, timeoutMs?: number): string | null;
   setEventWakeup?(runtime: NativeRuntimeHandle, callback: (() => void) | null): void;
@@ -192,17 +210,24 @@ export type NativeReaderCoreModule = {
   /** Both functions must be present before selecting receipt-based delivery. */
   enableEventAcknowledgements?(runtime: NativeRuntimeHandle): void;
   acknowledgeEvent?(runtime: NativeRuntimeHandle, deliveryId: number): void;
-  beginAsset?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, declaredBytes: number): number;
-  writeAsset?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, assetId: number, chunk: Uint8Array): number;
+  beginAsset?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, declaredBytes: number): Promise<number>;
+  writeAsset?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, assetId: number, chunk: Uint8Array): Promise<number>;
   readAssetAsync?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, assetId: number, offset: number, limit: number): Promise<Uint8Array>;
-  commitAsset?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, assetId: number): number;
-  releaseAsset?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, assetId: number): void;
+  commitAsset?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, assetId: number): Promise<number>;
+  releaseAsset?(runtime: NativeRuntimeHandle, requestId: number, operationId: number, assetId: number): Promise<void>;
   completeHostRequest(
     runtime: NativeRuntimeHandle,
     operationId: number,
     result: JsonObject | string,
     requestId?: number
   ): void;
+  completeHostRequestBytes?(
+    runtime: NativeRuntimeHandle,
+    operationId: number,
+    metadataJson: string,
+    body: ArrayBuffer | Uint8Array,
+    requestId?: number
+  ): Promise<void>;
   failHostRequest(
     runtime: NativeRuntimeHandle,
     operationId: number,
@@ -477,6 +502,8 @@ export type CapabilityCancellationHandler = (
  *     `HostHttpResponse.final_url` reads this key (camelCase) to back the
  *     Legado idiom `resp.raw().request().url()`. Omit when no redirect was
  *     observed and Core will fall back to the request URL.
+ * Use `ReaderCoreHttpBytesResponse` to pass raw response text bytes for
+ * decoding in Core.
  */
 export interface HttpFetchRequest {
     url: string;
@@ -578,6 +605,7 @@ export class CapabilityRouter {
 
 const NATIVE_EVENT_READ_LIMIT = 64;
 const RESULT_EVENT_YIELD_LIMIT = 16;
+const MAX_ACTIVE_HTTP_PER_REQUEST = 3;
 
 type QueuedReaderCoreEvent = {
   event: ReaderCoreEvent;
@@ -587,6 +615,7 @@ type ResultWaiter = {
   requestId: number;
   interruption?: Error;
   wake?: () => void;
+  hostInterruptions?: Set<() => void>;
 };
 
 type NativePollWait = {
@@ -619,6 +648,7 @@ export class ReaderCoreRuntime {
   private readonly abandonedRequestIds = new Set<number>();
   private nextRequestId = 1;
   private closed = false;
+  private nativeReleaseNeedsRetry = false;
   private readonly hasPushWakeup: boolean;
   private capabilityRouter: CapabilityRouter | null = null;
   private readonly activeHostRequests = new Map<number, ReaderCoreHostRequestEvent>();
@@ -677,6 +707,7 @@ export class ReaderCoreRuntime {
    * an older native module has no asset ABI.
    */
   assetBridge(): ReaderCoreAssetBridge {
+    this.ensureOpen();
     const native = this.native;
     const runtime = this.runtime;
     if (native.beginAsset === undefined || native.writeAsset === undefined ||
@@ -684,19 +715,26 @@ export class ReaderCoreRuntime {
       throw new Error('Reader-Core native module does not support response assets');
     }
     return {
-      begin: (requestId, operationId, declaredBytes): number =>
-        native.beginAsset!(runtime, requestId, operationId, declaredBytes),
-      write: (requestId, operationId, assetId, chunk): number =>
-        native.writeAsset!(runtime, requestId, operationId, assetId, chunk),
-      commit: (requestId, operationId, assetId): number =>
-        native.commitAsset!(runtime, requestId, operationId, assetId),
+      begin: (requestId, operationId, declaredBytes): Promise<number> =>
+        this.runAssetOperation(() => native.beginAsset!(runtime, requestId, operationId, declaredBytes)),
+      write: (requestId, operationId, assetId, chunk): Promise<number> =>
+        this.runAssetOperation(() => native.writeAsset!(runtime, requestId, operationId, assetId, chunk)),
+      commit: (requestId, operationId, assetId): Promise<number> =>
+        this.runAssetOperation(() => native.commitAsset!(runtime, requestId, operationId, assetId)),
       read: native.readAssetAsync === undefined ? undefined : (requestId, operationId, assetId, offset, limit): Promise<Uint8Array> => {
         if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit <= 0 || limit > 1048576) return Promise.reject(new Error('Invalid asset read range'));
-        return native.readAssetAsync!(runtime, requestId, operationId, assetId, offset, limit);
+        return this.runAssetOperation(() => native.readAssetAsync!(runtime, requestId, operationId, assetId, offset, limit));
       },
-      release: (requestId, operationId, assetId): void =>
-        native.releaseAsset!(runtime, requestId, operationId, assetId),
+      release: (requestId, operationId, assetId): Promise<void> =>
+        this.runAssetOperation(() => native.releaseAsset!(runtime, requestId, operationId, assetId)),
     };
+  }
+
+  private async runAssetOperation<T>(operation: () => Promise<T>): Promise<T> {
+    this.ensureOpen();
+    const result = await operation();
+    this.ensureOpen();
+    return result;
   }
 
   get pendingEventCount(): number {
@@ -710,6 +748,7 @@ export class ReaderCoreRuntime {
 
   close(): void {
     if (this.closed) {
+      if (this.nativeReleaseNeedsRetry) this.releaseNativeRuntime();
       return;
     }
     this.closed = true;
@@ -744,36 +783,48 @@ export class ReaderCoreRuntime {
         // Ignore teardown wakeup unregister errors during runtime close.
       }
     }
-    this.native.releaseRuntime(this.runtime);
+    this.releaseNativeRuntime();
   }
 
-  /** Prepared-only synchronous lane; never dispatches or polls ordinary requests. */
-  readPreparedEntry(params: JsonObject): JsonObject {
-    this.ensureOpen();
-    const read = this.native.readPreparedEntry;
-    if (read === undefined) return { kind: "unavailable", sourceId: params["sourceId"],
-      bookId: params["bookId"], reason: "storageUnsupported" };
-    const encoded = JSON.stringify(params);
-    // Native validates UTF-8 bytes before copying. This cheap check also rejects
-    // large ASCII payloads before crossing the bridge.
-    if (encoded.length > 8192) throw new Error("prepared entry params exceed limit");
-    let raw: string;
-    try { raw = this.native.readPreparedEntry!(this.runtime, encoded); }
-    catch (error) {
-      if (error !== null && typeof error === "object" && (error as JsonObject)["code"] === "READING_ENTRY_BUSY")
-        return { kind: "unavailable", sourceId: params["sourceId"], bookId: params["bookId"], reason: "storageBusy" };
+  private releaseNativeRuntime(): void {
+    this.nativeReleaseNeedsRetry = false;
+    try {
+      this.native.releaseRuntime(this.runtime);
+    } catch (error) {
+      // Native keeps ownership if it fails to queue teardown.
+      this.nativeReleaseNeedsRetry = true;
       throw error;
     }
-    if (typeof raw !== "string" || raw.length > 1024 * 1024) throw new Error("invalid prepared entry result");
-    const result: unknown = JSON.parse(raw);
-    if (result === null || typeof result !== "object" || Array.isArray(result)) throw new Error("invalid prepared entry result");
-    const data = result as JsonObject;
-    if (data["sourceId"] !== params["sourceId"] || data["bookId"] !== params["bookId"] ||
-        (data["kind"] !== "ready" && data["kind"] !== "unavailable")) throw new Error("invalid prepared entry identity or outcome");
-    if (data["kind"] === "unavailable" && !["storageUnsupported", "storageBusy", "runtimeClosed", "catalogMissing",
-      "documentMissing", "sourceSwitchPending", "positionUnresolved", "resourceLimit", "corruptDocument"].includes(data["reason"] as string))
-      throw new Error("unknown prepared entry outcome");
-    return data;
+  }
+
+  /** Synchronous compatibility entry. Use readPreparedEntryAsync on the UI thread. */
+  readPreparedEntry(params: JsonObject): JsonObject {
+    this.ensureOpen();
+    if (this.native.readPreparedEntry === undefined) return preparedEntryUnavailable(params, "storageUnsupported");
+    const encoded = encodePreparedEntryParams(params);
+    let raw: string;
+    try { raw = this.native.readPreparedEntry(this.runtime, encoded); }
+    catch (error) {
+      if (isPreparedEntryBusy(error)) return preparedEntryUnavailable(params, "storageBusy");
+      throw error;
+    }
+    return parsePreparedEntry(raw, params);
+  }
+
+  /** Read prepared state without dispatching a command or polling events. */
+  async readPreparedEntryAsync(params: JsonObject): Promise<JsonObject> {
+    this.ensureOpen();
+    if (this.native.readPreparedEntryAsync === undefined) return preparedEntryUnavailable(params, "storageUnsupported");
+    const encoded = encodePreparedEntryParams(params);
+    let raw: string;
+    try { raw = await this.native.readPreparedEntryAsync(this.runtime, encoded); }
+    catch (error) {
+      this.ensureOpen();
+      if (isPreparedEntryBusy(error)) return preparedEntryUnavailable(params, "storageBusy");
+      throw error;
+    }
+    this.ensureOpen();
+    return parsePreparedEntry(raw, params);
   }
 
   send(method: string, params: JsonObject = {}, requestId = this.allocateRequestId()): number {
@@ -874,6 +925,34 @@ export class ReaderCoreRuntime {
     this.kickNativePoll();
   }
 
+  async completeHostRequestBytes(
+    eventOrOperationId: ReaderCoreHostRequestEvent | number,
+    metadata: ReaderCoreHttpResponseMetadata,
+    body: ArrayBuffer | Uint8Array,
+    requestId?: number
+  ): Promise<void> {
+    this.ensureOpen();
+    if (this.native.completeHostRequestBytes === undefined) {
+      throw new Error("Reader-Core native module does not support raw HTTP completion");
+    }
+    let operationId: number;
+    if (typeof eventOrOperationId === "number") {
+      operationId = eventOrOperationId;
+    } else {
+      if (eventOrOperationId.capability !== CapabilityRouter.httpExecuteCapability) {
+        throw new Error("raw host completion requires http.execute");
+      }
+      operationId = eventOrOperationId.operationId;
+    }
+    assertNonNegativeSafeInteger(operationId, "operationId");
+    if (requestId !== undefined) assertNonNegativeSafeInteger(requestId, "requestId");
+    const { status, headers, finalUrl, charset, charsetHint, session, redirects, cookies } = metadata;
+    const encoded = JSON.stringify({ status, headers, finalUrl, charset, charsetHint, session, redirects, cookies });
+    await this.native.completeHostRequestBytes(this.runtime, operationId, encoded, body, requestId);
+    this.ensureOpen();
+    this.kickNativePoll();
+  }
+
   failHostRequest(
     eventOrOperationId: ReaderCoreHostRequestEvent | number,
     error: ReaderCoreError | Error | string,
@@ -920,6 +999,7 @@ export class ReaderCoreRuntime {
     this.resultWaiters.set(requestId, waiters);
     let immediateTurns = 0;
     let parkedForNative = false;
+    const httpReplies = new Set<Promise<void>>();
 
     try {
       while (Date.now() <= deadline) {
@@ -949,44 +1029,21 @@ export class ReaderCoreRuntime {
         immediateTurns++;
 
         if (event.type === "host.request") {
-          const routerHandler = this.capabilityRouter?.has(event.capability)
-            ? this.capabilityRouter
-            : undefined;
-          const inlineHandler = options.hostRequest;
-          if (routerHandler === undefined && inlineHandler === undefined) {
-            this.acknowledgeConsumedEvent(event);
-            this.cancelPendingRequest(requestId);
-            throw new Error(`Reader-Core host.request requires a handler: ${event.operationId}`);
-          }
-          try {
-            const result = await this.awaitHostHandler(
-              event,
-              routerHandler !== undefined
-                ? () => routerHandler.route(event)
-                : () => inlineHandler!(event),
-              deadline,
-              pollMs,
-              options.shouldCancel,
-              waiter
-            );
-            this.checkWaiter(waiter);
-            if (Date.now() >= deadline) {
-              const error = new Error(`Reader-Core request timed out: ${requestId}`);
-              this.cancelPendingRequest(requestId, error);
-              throw error;
-            }
-            if (options.shouldCancel?.()) {
-              this.cancelPendingRequest(requestId);
-              throw new Error(`Reader-Core request cancelled by caller: ${requestId}`);
-            }
-            this.completeHostRequest(event, result);
-          } catch (error) {
-            if (this.closed || waiter.interruption !== undefined || this.abandonedRequestIds.has(requestId)) {
-              throw error;
-            }
-            this.failHostRequest(event, normalizeHostError(error));
-          } finally {
-            this.acknowledgeConsumedEvent(event);
+          const work = this.handleHostRequest(event, options, deadline, pollMs, waiter);
+          if (event.capability === CapabilityRouter.httpExecuteCapability) {
+            // Core can deliver a window of HTTP operations for one request.
+            // Keep pumping sibling events while each operation owns its receipt.
+            const reply: Promise<void> = work.catch((cause: unknown) => {
+              const error = cause instanceof Error ? cause : new Error(String(cause));
+              // A failure to submit a Host reply leaves the original command
+              // and other operations pending in Core. Retire the entire window.
+              try { this.cancelPendingRequest(requestId, error); }
+              catch (_) { this.interruptWaiter(waiter, error); }
+            }).finally(() => httpReplies.delete(reply));
+            httpReplies.add(reply);
+            if (httpReplies.size >= MAX_ACTIVE_HTTP_PER_REQUEST) await Promise.race(httpReplies);
+          } else {
+            await work;
           }
           continue;
         }
@@ -1007,26 +1064,82 @@ export class ReaderCoreRuntime {
     }
   }
 
-  private async awaitHostHandler(
+  private async handleHostRequest(
     event: ReaderCoreHostRequestEvent,
-    handler: () => JsonObject | Promise<JsonObject>,
+    options: RequestOptions,
+    deadline: number,
+    pollMs: number,
+    waiter: ResultWaiter
+  ): Promise<void> {
+    const requestId = event.requestId;
+    const routerHandler = this.capabilityRouter?.has(event.capability)
+      ? this.capabilityRouter
+      : undefined;
+    const inlineHandler = options.hostRequest;
+    if (routerHandler === undefined && inlineHandler === undefined) {
+      this.acknowledgeConsumedEvent(event);
+      const error = new Error(`Reader-Core host.request requires a handler: ${event.operationId}`);
+      this.cancelPendingRequest(requestId, error);
+      throw error;
+    }
+    try {
+      const result = await this.awaitHostHandler(
+        event,
+        routerHandler !== undefined
+          ? () => routerHandler.route(event)
+          : () => inlineHandler!(event),
+        deadline,
+        pollMs,
+        options.shouldCancel,
+        waiter
+      );
+      this.checkWaiter(waiter);
+      if (Date.now() >= deadline) {
+        const error = new Error(`Reader-Core request timed out: ${requestId}`);
+        this.cancelPendingRequest(requestId, error);
+        throw error;
+      }
+      if (options.shouldCancel?.()) {
+        this.cancelPendingRequest(requestId);
+        throw new Error(`Reader-Core request cancelled by caller: ${requestId}`);
+      }
+      if (event.capability === CapabilityRouter.httpExecuteCapability && isHttpBytesResponse(result)) {
+        await this.awaitHostHandler(event,
+          () => this.completeHostRequestBytes(event, result.metadata, result.bodyBytes),
+          deadline, pollMs, options.shouldCancel, waiter);
+      } else {
+        this.completeHostRequest(event, result);
+      }
+    } catch (error) {
+      if (this.closed || waiter.interruption !== undefined || this.abandonedRequestIds.has(requestId)) {
+        throw error;
+      }
+      this.failHostRequest(event, normalizeHostError(error));
+    } finally {
+      this.acknowledgeConsumedEvent(event);
+    }
+  }
+
+  private async awaitHostHandler<T>(
+    event: ReaderCoreHostRequestEvent,
+    handler: () => T | Promise<T>,
     deadline: number,
     pollMs: number,
     shouldCancel: (() => boolean) | undefined,
     waiter: ResultWaiter
-  ): Promise<JsonObject> {
-    this.activeHostRequests.set(event.requestId, event);
+  ): Promise<T> {
+    this.activeHostRequests.set(event.operationId, event);
     try {
-      return await new Promise<JsonObject>((resolve, reject) => {
+      return await new Promise<T>((resolve, reject) => {
         let settled = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const finish = (value: JsonObject | undefined, error?: unknown, failed = false): void => {
+        const finish = (value: T | undefined, error?: unknown, failed = false): void => {
           if (settled) return;
           settled = true;
           if (timer !== undefined) clearTimeout(timer);
-          if (waiter.wake === checkInterruption) waiter.wake = undefined;
+          waiter.hostInterruptions?.delete(checkInterruption);
           if (failed) reject(error);
-          else resolve(value as JsonObject);
+          else resolve(value as T);
         };
         const checkInterruption = (): boolean => {
           if (settled) return true;
@@ -1057,7 +1170,7 @@ export class ReaderCoreRuntime {
         };
         // Install cancellation/close wakeup before invoking even a synchronous
         // handler. Completion uses this same once-only finish, never a poll tick.
-        waiter.wake = checkInterruption;
+        (waiter.hostInterruptions ??= new Set()).add(checkInterruption);
         if (checkInterruption()) return;
         scheduleCheck();
         Promise.resolve().then(() => checkInterruption() ? undefined : handler()).then(
@@ -1070,8 +1183,8 @@ export class ReaderCoreRuntime {
         );
       });
     } finally {
-      if (this.activeHostRequests.get(event.requestId) === event) {
-        this.activeHostRequests.delete(event.requestId);
+      if (this.activeHostRequests.get(event.operationId) === event) {
+        this.activeHostRequests.delete(event.operationId);
       }
     }
   }
@@ -1080,11 +1193,11 @@ export class ReaderCoreRuntime {
     requestId: number,
     error = new Error(`Reader-Core request cancelled by caller: ${requestId}`)
   ): void {
-    const active = this.activeHostRequests.get(requestId);
+    const active = [...this.activeHostRequests.values()].filter((event) => event.requestId === requestId);
     const waiters = this.resultWaiters.get(requestId);
     const alreadyCancelled = this.abandonedRequestIds.has(requestId) ||
       (waiters !== undefined && Array.from(waiters).every((waiter) => waiter.interruption !== undefined));
-    if (!alreadyCancelled && (this.acceptedRequestIds.has(requestId) || active !== undefined)) {
+    if (!alreadyCancelled && (this.acceptedRequestIds.has(requestId) || active.length > 0)) {
       this.abandonedRequestIds.add(requestId);
     }
     if (waiters !== undefined) {
@@ -1093,7 +1206,13 @@ export class ReaderCoreRuntime {
     if (alreadyCancelled || this.closed) return;
     try {
       this.discardAbandonedPendingEvents(requestId);
-      if (active !== undefined) this.capabilityRouter?.cancel(active);
+      for (const event of active) {
+        try {
+          this.capabilityRouter?.cancel(event);
+        } catch (_) {
+          // A failed platform abort must leave sibling operations cancellable.
+        }
+      }
     } finally {
       if (!this.closed) {
         try { this.native.cancelRequest(this.runtime, requestId); }
@@ -1106,6 +1225,7 @@ export class ReaderCoreRuntime {
     if (waiter.interruption !== undefined) return;
     waiter.interruption = error;
     waiter.wake?.();
+    waiter.hostInterruptions?.forEach((interrupt) => interrupt());
   }
 
   private checkWaiter(waiter: ResultWaiter): void {
@@ -1503,6 +1623,45 @@ function assertJsonObjectValue(value: unknown, name: string): asserts value is J
   if (!isJsonObject(value)) {
     throw new Error(`${name} must be a JSON object`);
   }
+}
+
+function isHttpBytesResponse(result: JsonObject): result is ReaderCoreHttpBytesResponse {
+  if (!isJsonObject(result) || !Object.prototype.hasOwnProperty.call(result, "metadata") ||
+      !Object.prototype.hasOwnProperty.call(result, "bodyBytes") ||
+      result["body"] !== undefined || result["bodyBase64"] !== undefined ||
+      result["bodyAsset"] !== undefined || !isJsonObject(result["metadata"])) {
+    return false;
+  }
+  const bytes = result["bodyBytes"];
+  return bytes instanceof ArrayBuffer || bytes instanceof Uint8Array;
+}
+
+function preparedEntryUnavailable(params: JsonObject, reason: "storageUnsupported" | "storageBusy"): JsonObject {
+  return { kind: "unavailable", sourceId: params["sourceId"], bookId: params["bookId"], reason };
+}
+
+function isPreparedEntryBusy(error: unknown): boolean {
+  return isJsonObject(error) && error["code"] === "READING_ENTRY_BUSY";
+}
+
+function encodePreparedEntryParams(params: JsonObject): string {
+  const encoded = JSON.stringify(params);
+  // Native checks UTF-8 bytes before copying. This rejects large ASCII payloads before crossing the bridge.
+  if (encoded.length > 8192) throw new Error("prepared entry params exceed limit");
+  return encoded;
+}
+
+function parsePreparedEntry(raw: string, params: JsonObject): JsonObject {
+  if (typeof raw !== "string" || raw.length > 1024 * 1024) throw new Error("invalid prepared entry result");
+  const data: unknown = JSON.parse(raw);
+  if (!isJsonObject(data)) throw new Error("invalid prepared entry result");
+  if (data["sourceId"] !== params["sourceId"] || data["bookId"] !== params["bookId"] ||
+      (data["kind"] !== "ready" && data["kind"] !== "unavailable")) throw new Error("invalid prepared entry identity or outcome");
+  if (data["kind"] === "unavailable" && !["storageUnsupported", "storageBusy", "runtimeClosed", "catalogMissing",
+    "documentMissing", "sourceSwitchPending", "positionUnresolved", "resourceLimit", "corruptDocument"].includes(data["reason"] as string)) {
+    throw new Error("unknown prepared entry outcome");
+  }
+  return data;
 }
 
 function readTimeoutMs(value: number | undefined): number {

@@ -128,19 +128,19 @@ function fixture() {
   begin(1, 41);
   const read: ReadingFirstFrameRead = {
     sourceId: 'source', bookId: 'book', requestedChapter: undefined, bookmark: undefined,
-    pendingProgress: { kind: 'restored', progress: olderProgress }, navigationMode: 'paged',
+    pendingProgress: () => ({ kind: 'restored', progress: olderProgress }), navigationMode: 'paged',
     isCurrent: () => true, windowIsCurrent: () => true,
-    read: () => snapshot, install: () => true,
+    read: async () => snapshot, install: () => true,
     publish: () => undefined, measure: () => 'ready', fail: (error) => assert.fail(error.message),
   };
   return { coordinator, begin, events, frames, timers, read, catalogReads, windowRead };
 }
 
-test('synchronous persisted restore chooses bookmark evidence and traces actual first-frame milestones', () => {
+test('persisted restore chooses bookmark evidence and traces actual first-frame milestones', async () => {
   const { coordinator, read, events } = fixture();
-  const result = coordinator.restoreFirstFrame(1, bounds, () => ({
+  const result = await coordinator.restoreFirstFrame(1, bounds, () => ({
     ...read, bookmark: { chapterIndex: 4, chapterOffset: 3, requestId: 51, positionScope: scope },
-    read: (index, isCurrent, context) => {
+    read: async (index, isCurrent, context) => {
       assert.equal(isCurrent(), true);
       assert.equal(index, 4);
       assert.deepEqual(context, { bodyVersion: 'body', processingVersion: 'rules', anchors: [{ id: 'requested', offset: 3 }] });
@@ -167,25 +167,66 @@ test('synchronous persisted restore chooses bookmark evidence and traces actual 
   ]);
 });
 
-test('an unscoped positive bookmark, a stale window, and old mount callbacks fail closed before publication', () => {
+test('an unscoped positive bookmark, a stale window, and old mount callbacks fail closed before publication', async () => {
   const { coordinator, begin, read, events } = fixture();
-  assert.equal(coordinator.restoreFirstFrame(1, bounds, () => ({
+  assert.equal(await coordinator.restoreFirstFrame(1, bounds, () => ({
     ...read, bookmark: { chapterIndex: 4, chapterOffset: 3, requestId: 51 },
-    read: () => assert.fail('positive entry offset requires a versioned scope'),
+    read: async () => { events.push('unscoped-read'); return snapshot; },
   })), 'unavailable');
-  assert.equal(coordinator.restoreFirstFrame(1, bounds, () => ({
+  let requested: [number | undefined, unknown] | undefined;
+  assert.equal(await coordinator.restoreFirstFrame(1, bounds, () => ({
     ...read, requestedChapter: 4,
-    read: (index, _isCurrent, context) => {
-      assert.equal(index, 4);
-      assert.equal(context, undefined);
+    read: async (index, _isCurrent, context) => {
+      requested = [index, context];
       return snapshot;
     },
     windowIsCurrent: () => false,
-    install: () => assert.fail('expired viewport cannot install'),
+    install: () => { events.push('stale-install'); return true; },
   })), 'unavailable');
+  assert.deepEqual(requested, [4, undefined]);
   begin(2, 42);
-  assert.equal(coordinator.restoreFirstFrame(1, bounds, () => assert.fail('retired entry cannot capture')), 'unavailable');
+  assert.equal(await coordinator.restoreFirstFrame(1, bounds, () => {
+    events.push('retired-capture');
+    return read;
+  }), 'unavailable');
   coordinator.trace(1, 'late-observer');
+  assert.deepEqual(events, ['mark:41:persisted-entry-read:event']);
+});
+
+test('a suspended prepared read cannot publish after a replacement mount starts', async () => {
+  const { coordinator, begin, read, events } = fixture();
+  const nativeRead = Promise.withResolvers<ReadingEntrySnapshot | undefined>();
+  let checkRead: (() => boolean) | undefined;
+  const pending = coordinator.restoreFirstFrame(1, bounds, () => ({
+    ...read,
+    read: (_index, isCurrent) => { checkRead = isCurrent; return nativeRead.promise; },
+    install: () => { events.push('retired-install'); return true; },
+    publish: () => { events.push('retired-publish'); },
+  }));
+  assert.equal(checkRead?.(), true);
+  begin(2, 42);
+  assert.equal(checkRead?.(), false);
+  nativeRead.resolve(snapshot);
+  assert.equal(await pending, 'unavailable');
+  assert.deepEqual(events, ['mark:41:persisted-entry-read:event']);
+});
+
+test('a newer presented position takes precedence while the prepared read is pending', async () => {
+  const { coordinator, read, events } = fixture();
+  const nativeRead = Promise.withResolvers<ReadingEntrySnapshot | undefined>();
+  let chapterIndex = 3;
+  let requestedChapter: number | undefined;
+  const pending = coordinator.restoreFirstFrame(1, bounds, () => ({
+    ...read,
+    pendingProgress: () => ({ kind: 'restored', progress: { ...olderProgress, chapterIndex } }),
+    read: index => { requestedChapter = index; return nativeRead.promise; },
+    install: () => { events.push('superseded-install'); return true; },
+    publish: () => { events.push('superseded-publish'); },
+  }));
+  assert.equal(requestedChapter, 3);
+  chapterIndex = 4;
+  nativeRead.resolve(snapshot);
+  assert.equal(await pending, 'unavailable');
   assert.deepEqual(events, ['mark:41:persisted-entry-read:event']);
 });
 

@@ -6,7 +6,7 @@ import type { MangaImageMetadataProof, MangaImageDecodeProfile } from './Reading
 
 const MAX_BYTES = 16 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
-type ImagePhase = 'new' | 'fetching' | 'uploaded' | 'downloading' | 'complete';
+type ImagePhase = 'new' | 'fetching' | 'uploading' | 'uploaded' | 'downloading' | 'complete';
 interface ImageTransfer {
   inspect: boolean;
   identity: string;
@@ -128,9 +128,11 @@ export class MangaImageTransferHost {
     const asset = params['assetId'], operation = params['operationId'], count = params['bytes'];
     if (!integer(asset) || !integer(operation) || !integer(count)) throw new Error('MANGA_DECODE_RECEIPT');
     transfer.phase = 'downloading';
+    let bytes: Uint8Array;
+    let failed = false;
     try {
       if (transfer.limit === undefined || count > transfer.limit) this.rejectBudget(transfer);
-      let bytes = new Uint8Array(count);
+      bytes = new Uint8Array(count);
       for (let offset = 0; offset < count; offset += CHUNK) {
         requireImageCurrent(current);
         const limit = Math.min(CHUNK, count - offset), chunk = await bridge.read(requestId, operation, asset, offset, limit);
@@ -145,15 +147,30 @@ export class MangaImageTransferHost {
         if (bytes.length > transfer.limit) this.rejectBudget(transfer);
       }
       requireImageCurrent(current);
-      transfer.bytes = bytes; transfer.phase = 'complete';
-      return { consumed: true, assetId: asset, bytes: count, preparedBytes: bytes.length };
-    } finally { bridge.release(requestId, operation, asset); }
+    } catch (error) {
+      failed = true;
+      throw error;
+    } finally {
+      try { await bridge.release(requestId, operation, asset); }
+      catch (error) { if (!failed) throw error; }
+    }
+    requireImageCurrent(current);
+    transfer.bytes = bytes;
+    transfer.phase = 'complete';
+    return { consumed: true, assetId: asset, bytes: count, preparedBytes: bytes.length };
   }
-  private upload(event: ReaderCoreHostRequestEvent, bridge: ReaderCoreAssetBridge, transfer: ImageTransfer, bytes: Uint8Array,
-    current: () => boolean, size?: MangaGraphicsDimensions): JsonObject {
+  private async upload(event: ReaderCoreHostRequestEvent, bridge: ReaderCoreAssetBridge, transfer: ImageTransfer, bytes: Uint8Array,
+    current: () => boolean, size?: MangaGraphicsDimensions): Promise<JsonObject> {
     const { requestId, operationId } = event;
-    const assetId = publishCoreResponseAsset({ bridge, requestId, operationId }, bytes, (): void => requireImageCurrent(current));
-    transfer.requestId = requestId; transfer.phase = 'uploaded';
+    transfer.requestId = requestId;
+    transfer.phase = 'uploading';
+    const assetId = await publishCoreResponseAsset({ bridge, requestId, operationId }, bytes,
+      (): void => requireImageCurrent(current));
+    if (!current()) {
+      try { await bridge.release(requestId, operationId, assetId); } catch (_) { /* Core teardown owns cleanup. */ }
+      throw new Error('MANGA_DECODE_CANCELLED');
+    }
+    transfer.phase = 'uploaded';
     const response: JsonObject = { assetId, operationId, bytes: bytes.length };
     if (size !== undefined) { response['width'] = size.width; response['height'] = size.height; }
     return response;

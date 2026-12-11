@@ -329,20 +329,22 @@ export function httpDeadlineState(
 }
 
 /** Transfer owned bytes to Core without copying the whole response into JSON. */
-export function publishCoreResponseAsset(sink: HttpAssetSink, bytes: Uint8Array, admit?: () => void): number {
+export async function publishCoreResponseAsset(sink: HttpAssetSink, bytes: Uint8Array, admit?: () => void): Promise<number> {
   const { bridge, requestId, operationId } = sink;
   admit?.();
-  const assetId = bridge.begin(requestId, operationId, bytes.byteLength), chunk = 1024 * 1024;
+  const assetId = await bridge.begin(requestId, operationId, bytes.byteLength);
+  const chunk = 1024 * 1024;
   try {
     for (let offset = 0; offset < bytes.byteLength; offset += chunk) {
       admit?.();
-      bridge.write(requestId, operationId, assetId, bytes.subarray(offset, Math.min(bytes.byteLength, offset + chunk)));
+      await bridge.write(requestId, operationId, assetId, bytes.subarray(offset, Math.min(bytes.byteLength, offset + chunk)));
     }
-    if (bridge.commit(requestId, operationId, assetId) !== bytes.byteLength) throw new Error('Core response asset length mismatch after commit');
+    admit?.();
+    if (await bridge.commit(requestId, operationId, assetId) !== bytes.byteLength) throw new Error('Core response asset length mismatch after commit');
     admit?.();
     return assetId;
   } catch (error) {
-    try { bridge.release(requestId, operationId, assetId); } catch (_) { /* Core teardown owns cleanup. */ }
+    try { await bridge.release(requestId, operationId, assetId); } catch (_) { /* Core teardown owns cleanup. */ }
     throw error;
   }
 }

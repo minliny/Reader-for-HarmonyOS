@@ -7,3 +7,16 @@ Rust Reader Core 的 HarmonyOS NAPI/ArkTS 包。源码入口为 `native/reader_n
 
 此包通过不代表 HarmonyOS App 通过。消费端仍须验证包内 Core identity、NAPI SHA-256 和最终
 HAP SHA-256 是同一构建链。
+
+## Host 异步接口
+
+- `http.execute` handler 可返回 `ReaderCoreHttpBytesResponse`。`metadata` 携带状态、响应头、
+  最终 URL 和可选字符集，`bodyBytes` 携带原始 `ArrayBuffer` 或 `Uint8Array` 视图。
+  SDK 只序列化元信息，Core 在后台解码正文。手动读取 Host 事件的调用方也可等待
+  `runtime.completeHostRequestBytes(event, metadata, bodyBytes)`。既有 JSON handler 和
+  `completeHostRequest` 继续使用原接口。
+- `runtime.assetBridge()` 的 `begin`、`write`、`commit`、`read`（如可用）和 `release` 返回
+  Promise。调用方按顺序等待写入与提交，并在清理路径处理释放失败。
+- 首帧读取使用 `runtime.readPreparedEntryAsync(params)`。同步 `readPreparedEntry(params)`
+  保留给旧调用方。旧 Native 缺少异步入口时，异步接口返回 `storageUnsupported`。
+- `runtime.close()` 立即关闭调用入口，Native 在后台释放运行时。

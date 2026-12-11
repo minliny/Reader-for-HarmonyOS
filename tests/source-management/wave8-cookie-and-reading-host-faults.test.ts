@@ -6,7 +6,6 @@ import { test } from 'node:test';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_ARKTS_UTIL_STUB,
-  STRICT_OHOS_HTTP_STUB,
   STRICT_OHOS_URL_STUB,
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
@@ -65,7 +64,6 @@ const hooks = registerStrictHarmonyHooks({
     `,
     '@ohos.url': STRICT_OHOS_URL_STUB,
     '@ohos.util': STRICT_OHOS_UTIL_STUB,
-    '@ohos.net.http': STRICT_OHOS_HTTP_STUB,
     '@ohos.file.fs': createStrictHarmonyFsStub({ hooksGlobal: '__wave8CookieFsHooks' }),
   },
   suffixes: {

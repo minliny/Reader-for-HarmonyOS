@@ -36,6 +36,7 @@ import { validateContentMetricsAgainstToc, LocalReadingContentMetricIndex } from
 import { ReadingCommit } from '../application/ReadingCommit';
 import {
   ReadingEntryHydrationCoordinator,
+  type ReadingFirstBuild,
   admitObservedReadingCatalog,
   type ReadingCatalogProtectedWindow,
   type ReadingFirstFrameRead,
@@ -429,9 +430,14 @@ export class ReaderChapterSessionController {
     this.startupTraceId += 1;
     const lifecycle = this.lifecycleToken;
     this.hydration.beginMount(lifecycle, this.startupTraceId);
-    if (this.tryRestorePersistedFirstFrame(lifecycle) === 'unavailable' && this.mountedState && lifecycle === this.lifecycleToken) {
-      void loadInitialReading(lifecycle, this.initialChapterHost());
-    }
+    const selection = this.ctx.route.chapterSelectionToken();
+    const current = (): boolean => this.mountedState && lifecycle === this.lifecycleToken &&
+      selection === this.ctx.route.chapterSelectionToken();
+    void this.tryRestorePersistedFirstFrame(lifecycle).then(async (outcome: ReadingFirstBuild): Promise<void> => {
+      if (outcome === 'unavailable' && current()) await loadInitialReading(lifecycle, this.initialChapterHost());
+    }).catch((error: Error): void => {
+      if (current()) this.onSessionFailure(error, lifecycle);
+    });
   }
 
   unmountSession(): void {
@@ -642,7 +648,7 @@ export class ReaderChapterSessionController {
 
   // ---- Initial hydration host & persisted entry ----
 
-  private tryRestorePersistedFirstFrame(lifecycle: number): string {
+  private async tryRestorePersistedFirstFrame(lifecycle: number): Promise<ReadingFirstBuild> {
     const preferencesReady = this.entryPreferences.admitCached();
     const settings = this.ctx.renderState.chrome.readerSettingsSnapshot;
     const metrics = ReaderWindowCoordinator.metrics();
@@ -668,17 +674,17 @@ export class ReaderChapterSessionController {
         bookId,
         requestedChapter: this.ctx.route.requestedChapterIndex(),
         bookmark: this.ctx.route.requestedBookmarkAnchor(),
-        pendingProgress: gateway.pendingPresentedProgress(),
+        pendingProgress: (): LocalReadingProgressState | undefined => gateway.pendingPresentedProgress(),
         navigationMode: settings.navigationMode,
         isCurrent,
         windowIsCurrent: (): boolean => ReaderWindowCoordinator.metrics().revision === metrics.revision,
         read: (chapterIndex, isCurrent, context) => readPreparedReadingEntrySnapshot(
           this.ctx.shared.replaceRuntime as ReadingGatewayRuntime,
-          this.ctx.route.sourceId(),
-          this.ctx.route.bookId(),
+          sourceId,
+          bookId,
           chapterIndex,
           isCurrent,
-          readingParagraphBoundaryMode(this.ctx.route.sourceId(), this.ctx.route.bookKind()),
+          readingParagraphBoundaryMode(sourceId, this.ctx.route.bookKind()),
           context,
         ),
         install: (snapshot: ReadingEntrySnapshot): boolean => {

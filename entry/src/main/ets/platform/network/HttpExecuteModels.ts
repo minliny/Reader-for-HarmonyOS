@@ -1,4 +1,3 @@
-import http from '@ohos.net.http';
 import url from '@ohos.url';
 import { type JsonObject, type ReaderCoreAssetBridge } from '@reader/core-harmony';
 
@@ -10,11 +9,10 @@ export const SOURCE_CHECK_CONNECT_TIMEOUT_MS = 8000;
 export const SEARCH_CONNECT_TIMEOUT_MS = 5000;
 export const DEFAULT_READ_TIMEOUT_MS = 60000;
 export const MAX_RETRY_BACKOFF_MILLIS = 3000;
-export const DNS_MUTATION_TIMEOUT_MS = 3000;
 export const MAX_RETRY_ATTEMPTS = 5;
 export const MAX_REDIRECTS = 20;
 export const DEFAULT_MAX_REDIRECTS = 10;
-// Applied to the platform's maxLimit and checked again before TextDecoder/base64.
+// Applied while receiving bytes and checked before decoding or returning the response.
 export const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
 export const MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024;
 export const MAX_REQUEST_HEADERS = 128;
@@ -71,7 +69,6 @@ export type DeadlineState = {
   rawBinaryPayload?: ArrayBuffer;
   cancelled: boolean;
   failureReason?: string;
-  activeRequest: http.HttpRequest | null;
   activeRcpCancel?: (() => void) | null;
   timer: number | undefined;
   expired: Promise<JsonObject>;
@@ -86,8 +83,6 @@ export type EncodedBody =
 
 export type ParsedMethod = {
   wireMethod: string;
-  enumMethod: http.RequestMethod;
-  customVerb: string | undefined;
 };
 
 export type RedirectHop = {
@@ -138,23 +133,6 @@ export type SourceHttpDiagnosticRecord = {
   finalUrl?: string;
   errorMessage?: string;
 };
-
-/**
- * API 23 exposes redirect interception before the platform follows a hop.
- * Returning false terminates the platform chain and returns that redirect
- * response to `request()`, which lets the Host apply method/header/cookie
- * policy itself without relying on the unsupported `maxRedirects: 0` trick.
- */
-export class StopBeforeRedirectInterceptor implements http.HttpInterceptor {
-  interceptorType: http.InterceptorType = http.InterceptorType.REDIRECTION;
-
-  async interceptorHandle(
-    _request: http.HttpRequestContext,
-    _response: http.HttpResponse,
-  ): Promise<http.ChainContinue> {
-    return false;
-  }
-}
 
 export function isProxyTransportFailureCode(platformCode: number | undefined): boolean {
   return platformCode !== undefined &&

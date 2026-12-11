@@ -6,15 +6,32 @@ import {
   STRICT_OHOS_UTIL_STUB,
   STRICT_PERFORMANCE_KIT_STUB,
   createRealCoreHarmonyIndexResolver,
-  createStrictOhosHttpStub,
   registerStrictHarmonyHooks,
 } from '../helpers/strict-harmony-hooks.ts';
+
+type MockRcpRequest = {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  content?: ArrayBuffer;
+  configuration: {
+    proxy: unknown;
+    dns?: { dnsRules: Array<{ host: string; port: number; ipAddresses: string[] }> };
+    security?: { remoteValidation: string };
+    transfer: { autoRedirect: boolean; connectionReusePolicy?: string };
+    tracing: { httpEventsHandler: {
+      onStatusCodeReceive: (status: number) => void;
+      onHeaderReceive: (headers: Record<string, string>) => void;
+      onDataReceive: (chunk: ArrayBuffer) => number;
+    } };
+  };
+};
 
 type MockRcpSession = {
   id: number;
   closed: boolean;
-  fetch: (req: unknown) => Promise<unknown>;
-  cancel: (req: unknown) => void;
+  fetch: (req: MockRcpRequest) => Promise<unknown>;
+  cancel: (req: MockRcpRequest) => void;
   close: () => void;
 };
 
@@ -25,15 +42,14 @@ type MockNetState = {
   createdSessions: MockRcpSession[];
   activeRcpFetches: number;
   maxConcurrentRcpFetches: number;
-  rcpFetchImpl: (session: MockRcpSession, req: unknown) => Promise<unknown>;
-  httpRequestCalls: number;
-  httpRequestImpl: (url: string, options: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  rcpFetchImpl: (session: MockRcpSession, req: MockRcpRequest) => Promise<unknown>;
+  cancelledRequests: MockRcpRequest[];
   defaultProxy: { host: string; port: number; exclusionList: string[] };
   pacFileUrl: string;
   findProxyForUrlImpl: (url: string) => string;
   dnsAddresses: string[];
-  addCustomDnsRuleCalls: Array<{ host: string; addresses: string[] }>;
-  removeCustomDnsRuleCalls: string[];
+  dnsLookups: string[];
+  syntheticRoutes: { interface: string; destination: { prefixLength: number; address: { address: string } } }[];
   netListeners: Map<string, Array<() => void>>;
 };
 
@@ -45,18 +61,13 @@ const state: MockNetState = {
   activeRcpFetches: 0,
   maxConcurrentRcpFetches: 0,
   rcpFetchImpl: async () => ({ statusCode: 200, headers: { 'content-type': 'text/plain' }, body: Uint8Array.from(Buffer.from('ok')).buffer }),
-  httpRequestCalls: 0,
-  httpRequestImpl: async () => ({
-    responseCode: 200,
-    header: { 'content-type': 'application/octet-stream' },
-    result: new Uint8Array([1, 2, 3]).buffer,
-  }),
+  cancelledRequests: [],
   defaultProxy: { host: '', port: 0, exclusionList: [] },
   pacFileUrl: '',
   findProxyForUrlImpl: () => 'DIRECT',
   dnsAddresses: ['93.184.216.34'],
-  addCustomDnsRuleCalls: [],
-  removeCustomDnsRuleCalls: [],
+  dnsLookups: [],
+  syntheticRoutes: [],
   netListeners: new Map(),
 };
 
@@ -72,18 +83,13 @@ function resetMockState(): void {
     headers: { 'content-type': 'text/plain' },
     body: Uint8Array.from(Buffer.from('ok')).buffer,
   });
-  state.httpRequestCalls = 0;
-  state.httpRequestImpl = async () => ({
-    responseCode: 200,
-    header: { 'content-type': 'application/octet-stream' },
-    result: new Uint8Array([1, 2, 3]).buffer,
-  });
+  state.cancelledRequests = [];
   state.defaultProxy = { host: '', port: 0, exclusionList: [] };
   state.pacFileUrl = '';
   state.findProxyForUrlImpl = () => 'DIRECT';
   state.dnsAddresses = ['93.184.216.34'];
-  state.addCustomDnsRuleCalls = [];
-  state.removeCustomDnsRuleCalls = [];
+  state.dnsLookups = [];
+  state.syntheticRoutes = [];
 }
 
 (globalThis as Record<string, unknown>)['__testNetState'] = state;
@@ -95,7 +101,6 @@ const stubModules = new Map<string, string>([
   ['@ohos.util', STRICT_OHOS_UTIL_STUB],
   ['@ohos.security.asset', 'const enums = new Proxy({}, { get: () => new Proxy({}, { get: (_t, k) => String(k) }) }); export default new Proxy({ async query() { return []; }, async add() {}, async update() {}, async remove() {} }, { get(target, prop) { return prop in target ? target[prop] : enums[prop]; } });'],
   ['libreader_core_napi.so', STRICT_CORE_NAPI_HOST_STUB],
-  ['@ohos.net.http', createStrictOhosHttpStub({ stateGlobal: '__testNetState' })],
   ['@kit.RemoteCommunicationKit', `
     export const rcp = {
       Request: class {
@@ -120,7 +125,7 @@ const stubModules = new Map<string, string>([
           async fetch(req) {
             if (session.closed) {
               const err = new Error('session closed');
-              err.code = 1007900999;
+              err.code = 1007900993;
               throw err;
             }
             st.activeRcpFetches += 1;
@@ -131,7 +136,7 @@ const stubModules = new Map<string, string>([
               st.activeRcpFetches -= 1;
             }
           },
-          cancel() {},
+          cancel(req) { st.cancelledRequests.push(req); },
           close() {
             session.closed = true;
           },
@@ -152,7 +157,8 @@ const stubModules = new Map<string, string>([
           },
         };
       },
-      async getAddressesByName() {
+      async getAddressesByName(host) {
+        globalThis.__testNetState.dnsLookups.push(host);
         return globalThis.__testNetState.dnsAddresses.map((address) => ({ address }));
       },
       async getDefaultHttpProxy() {
@@ -166,13 +172,7 @@ const stubModules = new Map<string, string>([
         return globalThis.__testNetState.findProxyForUrlImpl(url);
       },
       async getConnectionProperties() {
-        return { interfaceName: 'eth0', routes: [] };
-      },
-      async addCustomDnsRule(host, addresses) {
-        globalThis.__testNetState.addCustomDnsRuleCalls.push({ host, addresses: [...addresses] });
-      },
-      async removeCustomDnsRule(host) {
-        globalThis.__testNetState.removeCustomDnsRuleCalls.push(host);
+        return { interfaceName: 'eth0', routes: globalThis.__testNetState.syntheticRoutes };
       },
       createNetConnection() {
         return {
@@ -205,26 +205,27 @@ hooks.deregister();
 test('RCP session recovers from transient createSession failure and rebuilds cleanly without premature close across concurrent fetches', async () => {
   resetMockState();
   resetNetworkDnsResolutionCacheForTests();
-  (HttpExecuteHost as unknown as { resetRcpSession?: () => void }).resetRcpSession?.();
+  HttpExecuteHost.resetRcpSession();
 
-  // 1. Transient createSession failure falls back to @ohos.net.http, then recovers on next call.
   state.createSessionFailCount = 1;
-  const fallbackResp = await HttpExecuteHost.instance.execute({ url: 'https://book1.example/a', method: 'GET' });
-  assert.equal(fallbackResp['status'], 200);
-  assert.equal(state.httpRequestCalls, 1);
+  await assert.rejects(
+    () => HttpExecuteHost.instance.execute({ url: 'https://book1.example/a', method: 'GET' }),
+    (error: NetworkEnvironmentError) => error.details.operation === 'session.create' && error.retryable,
+  );
 
   const rcpResp = await HttpExecuteHost.instance.execute({ url: 'https://book2.example/b', method: 'GET' });
   assert.equal(rcpResp['status'], 200);
   assert.equal(state.createdSessions.length, 1);
+  assert.equal(state.createSessionCalls, 2);
 
-  // 2. Concurrent RCP fetches share session 1 without a global mutex; retiring/resetting session 1
+  // Concurrent RCP fetches share session 1 without a global mutex; retiring/resetting session 1
   // defers close() until the in-flight request completes, and session 2 is created for subsequent calls.
   const slowGate = Promise.withResolvers<void>();
   const slowStarted = Promise.withResolvers<void>();
   let callIndex = 0;
   state.rcpFetchImpl = async (session, req) => {
     const idx = ++callIndex;
-    const reqUrl = (req as { url: string }).url;
+    const reqUrl = req.url;
     if (reqUrl.includes('/slow')) {
       slowStarted.resolve();
       await slowGate.promise;
@@ -234,8 +235,8 @@ test('RCP session recovers from transient createSession failure and rebuilds cle
       throw err;
     }
     if (idx === 2) {
-      const err = new Error('session transport reset') as Error & { code?: number };
-      err.code = 1007900999;
+      const err = new Error('native transport error') as Error & { code?: number };
+      err.code = 1007900993;
       throw err;
     }
     return { statusCode: 200, headers: { 'content-type': 'text/plain' }, body: Uint8Array.from(Buffer.from(`ok-${session.id}`)).buffer };
@@ -270,51 +271,126 @@ test('RCP session recovers from transient createSession failure and rebuilds cle
   assert.equal(state.createdSessions.length, 3);
 });
 
-test('concurrent RCP and @ohos.net.http requests execute in parallel without global lock and honor dnsPins boundary', async () => {
+test('configured retry can recover from a transient session initialization failure before dispatch', async () => {
   resetMockState();
   resetNetworkDnsResolutionCacheForTests();
-  (HttpExecuteHost as unknown as { resetRcpSession?: () => void }).resetRcpSession?.();
+  state.createSessionFailCount = 1;
+  const result = await HttpExecuteHost.instance.execute({
+    url: 'https://retry-session.example/a',
+    retry: { maxAttempts: 2 },
+  });
+  assert.equal(result['status'], 200);
+  assert.equal(state.createSessionCalls, 2);
+  assert.equal(state.createdSessions.length, 1);
+});
 
-  const rcpGate = Promise.withResolvers<void>();
-  const rcpTwoEntered = Promise.withResolvers<void>();
-  const httpGate = Promise.withResolvers<void>();
-  const httpEntered = Promise.withResolvers<void>();
-  let rcpEnteredCount = 0;
+test('concurrent text and bounded-byte requests keep independent DNS pins in one RCP session', { timeout: 3000 }, async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  HttpExecuteHost.resetRcpSession();
 
-  state.rcpFetchImpl = async () => {
-    rcpEnteredCount += 1;
-    if (rcpEnteredCount === 2) rcpTwoEntered.resolve();
-    await rcpGate.promise;
+  const gate = Promise.withResolvers<void>();
+  const entered = Promise.withResolvers<void>();
+  const requests: MockRcpRequest[] = [];
+  state.rcpFetchImpl = async (_session, request) => {
+    requests.push(request);
+    if (requests.length === 3) entered.resolve();
+    await gate.promise;
+    if (request.url.endsWith('/bin')) {
+      return { statusCode: 200, headers: { 'content-type': 'application/octet-stream' }, body: new Uint8Array([9, 8]).buffer };
+    }
     return { statusCode: 200, headers: { 'content-type': 'text/plain' }, body: Uint8Array.from(Buffer.from('rcp-ok')).buffer };
   };
-  state.httpRequestImpl = async () => {
-    httpEntered.resolve();
-    await httpGate.promise;
-    return {
-      responseCode: 200,
-      header: { 'content-type': 'application/octet-stream' },
-      result: new Uint8Array([9, 8]).buffer,
-    };
-  };
 
-  // Start 2 concurrent RCP requests + 1 concurrent @ohos.net.http request (executeBytes) simultaneously.
-  const r1 = HttpExecuteHost.instance.execute({ url: 'https://rcp-a.example/1', method: 'GET', timeoutMs: 2000 });
-  const r2 = HttpExecuteHost.instance.execute({ url: 'https://rcp-b.example/2', method: 'GET', timeoutMs: 2000 });
-  const h1 = HttpExecuteHost.instance.executeBytes({ url: 'https://http-c.example/bin', method: 'GET', timeoutMs: 2000 }, 1024);
-
+  const r1 = HttpExecuteHost.instance.execute({ url: 'https://rcp-a.example/1', timeoutMs: 2000 });
+  const r2 = HttpExecuteHost.instance.execute({ url: 'https://rcp-a.example:8443/2', timeoutMs: 2000 });
+  const r3 = HttpExecuteHost.instance.executeBytes({ url: 'http://rcp-b.example/bin', timeoutMs: 2000 }, 1024);
+  const all = Promise.all([r1, r2, r3]);
   try {
-    await Promise.all([rcpTwoEntered.promise, httpEntered.promise]);
-    assert.equal(state.maxConcurrentRcpFetches, 2, 'RCP requests must run concurrently without a global mutex');
-    assert.equal(state.addCustomDnsRuleCalls.length, 1);
+    await Promise.race([entered.promise, all]);
+    assert.equal(state.maxConcurrentRcpFetches, 3);
+    assert.equal(state.createdSessions.length, 1);
+    const pinsByUrl = Object.fromEntries(requests.map((request) => [request.url, request.configuration.dns?.dnsRules]));
+    assert.deepEqual(pinsByUrl, {
+      'http://rcp-b.example/bin': [{ host: 'rcp-b.example', port: 80, ipAddresses: ['93.184.216.34'] }],
+      'https://rcp-a.example/1': [{ host: 'rcp-a.example', port: 443, ipAddresses: ['93.184.216.34'] }],
+      'https://rcp-a.example:8443/2': [{ host: 'rcp-a.example', port: 8443, ipAddresses: ['93.184.216.34'] }],
+    });
+    assert.ok(requests.every((request) => request.configuration.proxy === 'no-proxy'));
   } finally {
-    rcpGate.resolve();
-    httpGate.resolve();
+    gate.resolve();
+    await all.catch(() => {});
   }
-  const [res1, res2, resH] = await Promise.all([r1, r2, h1]);
+  const [res1, res2, res3] = await all;
   assert.equal(res1['body'], 'rcp-ok');
   assert.equal(res2['body'], 'rcp-ok');
-  assert.deepEqual(Array.from(resH.bytes), [9, 8]);
-  assert.deepEqual(state.removeCustomDnsRuleCalls, ['http-c.example']);
+  assert.deepEqual([...res3.bytes], [9, 8]);
+});
+
+test('literal, disallowed private, and synthetic DNS targets obey the same direct RCP policy', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  const sent: MockRcpRequest[] = [];
+  state.rcpFetchImpl = async (_session, request) => {
+    sent.push(request);
+    return { statusCode: 200, headers: {} };
+  };
+
+  await HttpExecuteHost.instance.execute({ url: 'https://93.184.216.34/text' });
+  assert.equal(sent[0].configuration.dns, undefined);
+
+  state.dnsAddresses = ['192.168.7.10'];
+  await assert.rejects(() => HttpExecuteHost.instance.execute({ url: 'https://private.example/text' }), /resolves to a private/);
+  assert.equal(sent.length, 1);
+
+  state.dnsAddresses = ['198.18.0.12'];
+  await assert.rejects(() => HttpExecuteHost.instance.execute({ url: 'https://no-system-route.example/text' }), NetworkEnvironmentError);
+  assert.equal(sent.length, 1);
+
+  state.syntheticRoutes = [{ interface: 'eth0', destination: {
+    prefixLength: 15, address: { address: '198.18.0.0' },
+  } }];
+  resetNetworkDnsResolutionCacheForTests();
+  await HttpExecuteHost.instance.execute({ url: 'https://system-route.example/text' });
+  assert.deepEqual(sent[1].configuration.dns?.dnsRules, [
+    { host: 'system-route.example', port: 443, ipAddresses: ['198.18.0.12'] },
+  ]);
+  assert.equal(sent[1].configuration.transfer.connectionReusePolicy, 'forbidden');
+});
+
+test('cancellation targets only the owned RCP request and keeps its retired session until native settles', { timeout: 3000 }, async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  const bothEntered = Promise.withResolvers<void>();
+  const delayed = Promise.withResolvers<void>();
+  const sibling = Promise.withResolvers<void>();
+  const requests: MockRcpRequest[] = [];
+  state.rcpFetchImpl = async (_session, request) => {
+    requests.push(request);
+    if (requests.length === 2) bothEntered.resolve();
+    await (request.url.endsWith('/cancel') ? delayed.promise : sibling.promise);
+    return { statusCode: 200, headers: {}, body: new ArrayBuffer(0) };
+  };
+  const host = HttpExecuteHost.instance;
+  const cancelled = host.execute({ url: 'https://same.example/cancel', timeoutMs: 2000 }, 301);
+  const peer = host.execute({ url: 'https://same.example/keep', timeoutMs: 2000 }, 302);
+  try {
+    await Promise.race([bothEntered.promise, cancelled, peer]);
+    HttpExecuteHost.resetRcpSession();
+    host.cancel(301);
+    await assert.rejects(cancelled, /cancelled by Core request/);
+    assert.equal(state.createdSessions[0].closed, false);
+    assert.deepEqual(state.cancelledRequests, [requests.find((request) => request.url.endsWith('/cancel'))]);
+    sibling.resolve();
+    assert.equal((await peer)['status'], 200);
+    assert.equal(state.createdSessions[0].closed, false);
+  } finally {
+    delayed.resolve();
+    sibling.resolve();
+    await Promise.allSettled([cancelled, peer]);
+  }
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(state.createdSessions[0].closed, true);
 });
 
 test('NetworkRoutePolicy refreshes stale proxy cache on PAC toggle, admits PAC-only DIRECT/PROXY, and classifies retryable', async () => {
@@ -331,7 +407,7 @@ test('NetworkRoutePolicy refreshes stale proxy cache on PAC toggle, admits PAC-o
   state.findProxyForUrlImpl = () => 'PROXY 127.0.0.1:7890';
   const pacProxyTarget = await prepareNetworkTarget('https://novel.example/2');
   assert.equal(pacProxyTarget.route, 'systemProxy');
-  assert.equal(pacProxyTarget.systemProxy?.host, '127.0.0.1');
+  assert.equal(pacProxyTarget.proxyUrl, 'http://127.0.0.1:7890');
 
   // 2. PAC-only configuration (defaultProxy empty, PAC returns DIRECT or PROXY host:port)
   resetNetworkDnsResolutionCacheForTests();
@@ -340,17 +416,18 @@ test('NetworkRoutePolicy refreshes stale proxy cache on PAC toggle, admits PAC-o
   state.findProxyForUrlImpl = () => 'DIRECT';
   const pacDirectTarget = await prepareNetworkTarget('https://novel.example/direct');
   assert.equal(pacDirectTarget.route, 'direct');
+  assert.equal(pacDirectTarget.bypassSystemProxy, true);
 
   state.findProxyForUrlImpl = () => 'PROXY 127.0.0.1:8888; DIRECT';
   const pacParsedProxy = await prepareNetworkTarget('https://novel.example/proxied');
   assert.equal(pacParsedProxy.route, 'systemProxy');
-  assert.deepEqual(pacParsedProxy.systemProxy, { host: '127.0.0.1', port: 8888, exclusionList: [] });
+  assert.equal(pacParsedProxy.proxyUrl, 'http://127.0.0.1:8888');
 
   // PAC HTTPS proxy directive must preserve https:// scheme and never downgrade to bare plaintext host.
   state.findProxyForUrlImpl = () => 'HTTPS proxy.example:8443; DIRECT';
   const pacHttpsProxy = await prepareNetworkTarget('https://novel.example/https-proxied');
   assert.equal(pacHttpsProxy.route, 'systemProxy');
-  assert.deepEqual(pacHttpsProxy.systemProxy, { host: 'https://proxy.example', port: 8443, exclusionList: [] });
+  assert.equal(pacHttpsProxy.proxyUrl, 'https://proxy.example:8443');
 
   // 3. NetworkEnvironmentError.fromPlatform marks non-transient TypeError as retryable=false, while transient errors remain retryable=true.
   const transientErr = new NetworkEnvironmentError('route', '系统网络已切换，请稍后重试');
@@ -359,91 +436,222 @@ test('NetworkRoutePolicy refreshes stale proxy cache on PAC toggle, admits PAC-o
   assert.equal(typeErr.retryable, false);
 });
 
-test('RCP singleHopRcp enforces streaming response byte limits via tracing.httpEventsHandler and cancels overflow', async () => {
+test('HTTPS PAC selection reaches RCP with its selected endpoint even when a default proxy exists', async () => {
   resetMockState();
   resetNetworkDnsResolutionCacheForTests();
-  (HttpExecuteHost as unknown as { resetRcpSession?: () => void }).resetRcpSession?.();
+  HttpExecuteHost.resetRcpSession();
+  state.pacFileUrl = 'http://127.0.0.1:9000/auto.pac';
+  state.defaultProxy = { host: '127.0.0.1', port: 8899, exclusionList: [] };
+  state.findProxyForUrlImpl = () => 'HTTPS proxy.example:8443; DIRECT';
+  let dispatchedProxy: unknown;
+  state.rcpFetchImpl = async (_session, request) => {
+    dispatchedProxy = request.configuration.proxy;
+    assert.equal(request.configuration.dns, undefined);
+    return { statusCode: 200, headers: {}, body: new ArrayBuffer(0) };
+  };
 
-  // 1. Streaming chunks under maxBytes reassemble cleanly even when response.body is undefined per RCP spec.
-  state.rcpFetchImpl = async (_session, req) => {
-    const handler = (req as {
-      configuration?: {
-        tracing?: {
-          httpEventsHandler?: {
-            onStatusCodeReceive?: (status: number) => void;
-            onHeaderReceive?: (headers: Record<string, string>) => void;
-            onDataReceive?: (buf: ArrayBuffer) => number;
-          };
-        };
-      };
-    }).configuration?.tracing?.httpEventsHandler;
-    assert.ok(handler?.onHeaderReceive && handler?.onDataReceive);
-    handler.onStatusCodeReceive?.(200);
+  const response = await HttpExecuteHost.instance.execute({ url: 'https://pac-proxy.example/text' });
+  assert.equal(response['status'], 200);
+  assert.deepEqual(dispatchedProxy, { url: 'https://proxy.example:8443' });
+  assert.deepEqual(state.dnsLookups, []);
+});
+
+test('system proxy defaults, exclusions, and PAC DIRECT use only their admitted RCP route', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  state.defaultProxy = { host: '2001:db8::17', port: 8080, exclusionList: ['*.excluded.example'] };
+  const calls: MockRcpRequest[] = [];
+  state.rcpFetchImpl = async (_session, request) => {
+    calls.push(request);
+    return { statusCode: 200, headers: {} };
+  };
+  const host = HttpExecuteHost.instance;
+  await host.execute({ url: 'https://default-proxy.example/a' });
+  assert.deepEqual(calls[0].configuration.proxy, { url: 'http://[2001:db8::17]:8080' });
+  assert.equal(calls[0].configuration.dns, undefined);
+  assert.deepEqual(state.dnsLookups, []);
+
+  await host.execute({ url: 'https://local.excluded.example/b' });
+  state.pacFileUrl = 'http://127.0.0.1:9000/auto.pac';
+  state.findProxyForUrlImpl = () => 'DIRECT; PROXY proxy.example:8888';
+  await host.execute({ url: 'https://pac-direct.example/c' });
+  assert.equal(calls[1].configuration.proxy, 'no-proxy');
+  assert.equal(calls[2].configuration.proxy, 'no-proxy');
+  assert.deepEqual(state.dnsLookups, ['local.excluded.example', 'pac-direct.example']);
+});
+
+test('PAC directives handled by the system proxy keep its current endpoint and fail closed without one', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  state.pacFileUrl = 'http://127.0.0.1:9000/auto.pac';
+  state.defaultProxy = { host: 'os-pac-proxy.example', port: 8080, exclusionList: [] };
+  state.findProxyForUrlImpl = () => 'SOCKS proxy.example:1080; DIRECT';
+  const calls: MockRcpRequest[] = [];
+  state.rcpFetchImpl = async (_session, request) => {
+    calls.push(request);
+    return { statusCode: 200, headers: {} };
+  };
+  const host = HttpExecuteHost.instance;
+  await host.execute({ url: 'https://system-selected.example/a' });
+  assert.deepEqual(calls[0].configuration.proxy, { url: 'http://os-pac-proxy.example:8080' });
+  assert.equal(calls[0].configuration.dns, undefined);
+
+  state.defaultProxy = { host: '', port: 0, exclusionList: [] };
+  resetNetworkDnsResolutionCacheForTests();
+  await assert.rejects(
+    () => host.execute({ url: 'https://system-selected.example/b' }),
+    (error: NetworkEnvironmentError) => error.details.operation === 'proxy.configuration',
+  );
+  assert.equal(calls.length, 1);
+  assert.deepEqual(state.dnsLookups, []);
+});
+
+test('configured WebDAV origin forwards custom verbs and exact payloads without the system proxy', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  state.defaultProxy = { host: 'proxy.example', port: 8080, exclusionList: [] };
+  state.dnsAddresses = ['192.168.7.10'];
+  const calls: MockRcpRequest[] = [];
+  state.rcpFetchImpl = async (_session, request) => {
+    calls.push(request);
+    return { statusCode: 207, headers: { 'content-type': 'application/xml' }, body: new Uint8Array([60, 97, 47, 62]).buffer };
+  };
+  const host = HttpExecuteHost.instance;
+  const endpoint = 'https://nas.example:8443/dav/';
+  const auth = { Authorization: 'Basic test-token' };
+  const result = await host.executeWebDav(endpoint, { url: endpoint, method: 'PROPFIND', headers: auth }, 1024);
+  assert.equal(result.status, 207);
+  assert.deepEqual([...result.bytes], [60, 97, 47, 62]);
+  assert.equal(calls[0].method, 'PROPFIND');
+  assert.equal(calls[0].configuration.proxy, 'no-proxy');
+  assert.equal(calls[0].configuration.transfer.autoRedirect, false);
+  assert.equal(calls[0].configuration.transfer.connectionReusePolicy, 'forbidden');
+  assert.equal(calls[0].configuration.security, undefined);
+  assert.deepEqual(calls[0].configuration.dns?.dnsRules, [
+    { host: 'nas.example', port: 8443, ipAddresses: ['192.168.7.10'] },
+  ]);
+  assert.deepEqual(calls[0].headers, auth);
+
+  const upload = new Uint8Array([9, 0, 255, 9]).subarray(1, 3);
+  await host.executeWebDav(endpoint, { url: endpoint, method: 'PUT' }, 1024, undefined, true, upload);
+  assert.equal(calls[1].method, 'PUT');
+  assert.deepEqual([...new Uint8Array(calls[1].content!)], [0, 255]);
+  assert.equal(calls[1].configuration.security?.remoteValidation, 'skip');
+  assert.equal(calls[1].configuration.transfer.connectionReusePolicy, 'forbidden');
+
+  await host.executeWebDav(endpoint, { url: endpoint, method: 'MKCOL' }, 1024);
+  assert.equal(calls[2].method, 'MKCOL');
+  assert.equal(calls[2].configuration.security, undefined);
+  await assert.rejects(
+    () => host.executeWebDav(endpoint, { url: 'https://another.example/dav', method: 'PROPFIND', headers: auth }, 1024),
+    /outside the configured HTTPS origin/,
+  );
+  assert.equal(calls.length, 3);
+});
+
+test('RCP streams exact bytes and enforces both chunked and declared limits', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+
+  state.rcpFetchImpl = async (_session, request) => {
+    const handler = request.configuration.tracing.httpEventsHandler;
+    handler.onStatusCodeReceive(200);
     handler.onHeaderReceive({ 'content-type': 'text/plain', 'content-length': '11' });
     handler.onDataReceive(Uint8Array.from(Buffer.from('hello')).buffer);
     handler.onDataReceive(Uint8Array.from(Buffer.from(' world')).buffer);
-    return { statusCode: 200, headers: { 'content-type': 'text/plain' }, body: undefined };
+    return { statusCode: 200, headers: { 'content-type': 'text/plain' } };
   };
-  const streamed = await HttpExecuteHost.instance.execute({ url: 'https://stream.example/ok', method: 'GET' });
+  const host = HttpExecuteHost.instance;
+  const streamed = await host.execute({ url: 'https://stream.example/ok' });
   assert.equal(streamed['body'], 'hello world');
+  const bounded = await host.executeBounded({ url: 'https://stream.example/ok' }, 11);
+  assert.equal(bounded['body'], 'hello world');
 
-  // 2. Streaming chunk exceeding maxBytes triggers session.cancel and fails without allocating unbounded body.
-  let cancelledOnChunk = false;
-  state.rcpFetchImpl = async (session, req) => {
-    const origCancel = session.cancel;
-    session.cancel = (target) => {
-      cancelledOnChunk = true;
-      origCancel.call(session, target);
-    };
-    const handler = (req as {
-      configuration?: {
-        tracing?: {
-          httpEventsHandler?: {
-            onStatusCodeReceive?: (status: number) => void;
-            onHeaderReceive?: (headers: Record<string, string>) => void;
-            onDataReceive?: (buf: ArrayBuffer) => number;
-          };
-        };
-      };
-    }).configuration?.tracing?.httpEventsHandler;
-    handler?.onStatusCodeReceive?.(200);
-    handler?.onHeaderReceive?.({ 'content-type': 'application/octet-stream' });
-    const halfPlusOne = new ArrayBuffer(32 * 1024 * 1024 + 1);
-    handler?.onDataReceive?.(halfPlusOne);
-    handler?.onDataReceive?.(halfPlusOne);
+  state.rcpFetchImpl = async (_session, request) => {
+    const handler = request.configuration.tracing.httpEventsHandler;
+    handler.onStatusCodeReceive(200);
+    handler.onHeaderReceive({ 'content-type': 'application/octet-stream' });
+    handler.onDataReceive(new ArrayBuffer(3));
+    handler.onDataReceive(new ArrayBuffer(3));
     throw new Error('request canceled');
   };
   await assert.rejects(
-    () => HttpExecuteHost.instance.execute({ url: 'https://stream.example/too-big', method: 'GET' }),
-    /exceeds 67108864 byte limit/,
+    () => host.executeBytes({ url: 'https://stream.example/too-big' }, 5),
+    /exceeds 5 byte limit/,
   );
-  assert.equal(cancelledOnChunk, true);
+  assert.deepEqual(state.cancelledRequests.map((request) => request.url), ['https://stream.example/too-big']);
 
-  // 3. Declared Content-Length exceeding maxBytes triggers session.cancel in onHeaderReceive.
-  let cancelledOnHeader = false;
-  state.rcpFetchImpl = async (session, req) => {
-    const origCancel = session.cancel;
-    session.cancel = (target) => {
-      cancelledOnHeader = true;
-      origCancel.call(session, target);
-    };
-    const handler = (req as {
-      configuration?: {
-        tracing?: {
-          httpEventsHandler?: {
-            onStatusCodeReceive?: (status: number) => void;
-            onHeaderReceive?: (headers: Record<string, string>) => void;
-          };
-        };
-      };
-    }).configuration?.tracing?.httpEventsHandler;
-    handler?.onStatusCodeReceive?.(200);
-    handler?.onHeaderReceive?.({ 'content-length': '67108865' });
+  state.rcpFetchImpl = async (_session, request) => {
+    const handler = request.configuration.tracing.httpEventsHandler;
+    handler.onStatusCodeReceive(200);
+    handler.onHeaderReceive({ 'content-type': 'application/octet-stream' });
+    const chunk = new ArrayBuffer(32 * 1024 * 1024 + 1);
+    handler.onDataReceive(chunk);
+    handler.onDataReceive(chunk);
     throw new Error('request canceled');
   };
   await assert.rejects(
-    () => HttpExecuteHost.instance.execute({ url: 'https://stream.example/header-too-big', method: 'GET' }),
-    /exceeds 67108864 byte limit/,
+    () => host.execute({ url: 'https://stream.example/over-default-limit' }),
+    /response exceeds 67108864 byte limit/,
   );
-  assert.equal(cancelledOnHeader, true);
+
+  state.rcpFetchImpl = async (_session, request) => {
+    const handler = request.configuration.tracing.httpEventsHandler;
+    handler.onStatusCodeReceive(200);
+    handler.onHeaderReceive({ 'content-length': '67108865' });
+    throw new Error('request canceled');
+  };
+  await assert.rejects(
+    () => host.execute({ url: 'https://stream.example/header-too-big' }),
+    /declared response exceeds 67108864 byte limit/,
+  );
+  assert.deepEqual(state.cancelledRequests.map((request) => request.url), [
+    'https://stream.example/too-big', 'https://stream.example/over-default-limit', 'https://stream.example/header-too-big',
+  ]);
+});
+
+test('Core receives native response bytes and actual status and headers for empty HTTP errors', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  const sample = new Uint8Array([0xff, 0xa8, 0, 5]).buffer;
+  state.rcpFetchImpl = async (_session, request) => {
+    const statusCode = request.url.endsWith('/raw') ? 200 : Number(new URL(request.url).pathname.slice(1));
+    return { statusCode, headers: { 'content-type': 'text/html', 'x-actual-status': `${statusCode}` },
+      body: statusCode === 200 ? sample : undefined };
+  };
+  const host = HttpExecuteHost.instance;
+  const raw = await host.executeForCore({ url: 'https://raw.example/raw' }, 400, 401);
+  const body = raw['bodyBytes'] as Uint8Array;
+  assert.equal(body.buffer, sample);
+  assert.deepEqual([...body], [0xff, 0xa8, 0, 5]);
+  assert.equal(raw['body'], undefined);
+  for (const status of [404, 407, 503]) {
+    const result = await host.executeForCore({ url: `https://raw.example/${status}` }, 400, 401);
+    const metadata = result['metadata'] as { status: number; headers: Record<string, string> };
+    assert.equal(metadata.status, status);
+    assert.equal(metadata.headers['x-actual-status'], `${status}`);
+    assert.equal((result['bodyBytes'] as Uint8Array).byteLength, 0);
+  }
+});
+
+test('system proxy authentication sends HTTP status to Core and preserves Host-only guidance', async () => {
+  resetMockState();
+  resetNetworkDnsResolutionCacheForTests();
+  state.defaultProxy = { host: 'proxy.example', port: 8080, exclusionList: [] };
+  const headers = { 'proxy-authenticate': 'Basic realm="reader test"' };
+  const proxies: unknown[] = [];
+  state.rcpFetchImpl = async (_session, request) => {
+    proxies.push(request.configuration.proxy);
+    return { statusCode: 407, headers };
+  };
+
+  const host = HttpExecuteHost.instance;
+  const request = { url: 'https://proxy-required.example/' };
+  const response = await host.executeForCore(request, 402, 403);
+  assert.deepEqual(response['metadata'], {
+    status: 407, headers, finalUrl: request.url, redirects: [], cookies: [], charsetHint: undefined,
+  });
+  assert.equal((response['bodyBytes'] as Uint8Array).byteLength, 0);
+  await assert.rejects(() => host.execute(request), /系统代理需要认证/);
+  assert.deepEqual(proxies, [{ url: 'http://proxy.example:8080' }, { url: 'http://proxy.example:8080' }]);
 });

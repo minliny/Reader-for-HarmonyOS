@@ -552,25 +552,31 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     );
   }
 
-  readPreparedEntry(params: JsonObject): JsonObject {
+  async readPreparedEntryAsync(params: JsonObject): Promise<JsonObject> {
     const trace = ReaderStartupTrace.current();
     const entryId = trace?.currentEntryId() ?? 0;
     const traceStartedAt = trace?.begin('reader.prepared-storage', entryId) ?? -1;
     const runtime = this.runtime;
-    if (this.state !== 'ready' || runtime === undefined ||
-      !this.supportsCoreCapability('reading.entry.firstFrame.v1')) {
+    const activationCurrent = this.currentLibraryActivationChecker();
+    const current = (): boolean => this.state === 'ready' && this.closeTask === undefined && this.runtime === runtime &&
+      ReaderRuntimeOwner.isCurrent(this) && activationCurrent();
+    const unavailable: JsonObject = { kind: 'unavailable', sourceId: params['sourceId'], bookId: params['bookId'],
+      reason: 'runtimeClosed' };
+    if (runtime === undefined || !current() || !this.supportsCoreCapability('reading.entry.firstFrame.v1')) {
       trace?.end('reader.prepared-storage', traceStartedAt, 'unavailable.runtimeClosed', entryId);
-      return { kind: 'unavailable', sourceId: params['sourceId'], bookId: params['bookId'], reason: 'runtimeClosed' };
+      return unavailable;
     }
-    // This facade must not start the runtime, join the request queue, wait on
-    // an acquisition, or opportunistically populate optional entry memory.
+    // Use the dedicated storage read without starting the runtime or joining the command queue.
     const started = Date.now();
-    let result: JsonObject;
+    let result = unavailable;
     try {
-      result = runtime.readPreparedEntry(params);
+      const prepared = await runtime.readPreparedEntryAsync(params);
+      if (current()) result = prepared;
     } catch (error) {
-      trace?.end('reader.prepared-storage', traceStartedAt, 'failed', entryId);
-      throw error;
+      if (current()) {
+        trace?.end('reader.prepared-storage', traceStartedAt, 'failed', entryId);
+        throw error;
+      }
     }
     trace?.end('reader.prepared-storage', traceStartedAt,
       `${String(result['kind'] ?? '')}.${String(result['reason'] ?? '')}`, entryId);

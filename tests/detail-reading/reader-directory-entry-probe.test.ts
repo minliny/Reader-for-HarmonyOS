@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readReadingEntrySnapshot } from '../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts';
+import { setImmediate } from 'node:timers/promises';
+import { readPreparedReadingEntrySnapshot, readReadingEntrySnapshot } from '../../entry/src/main/ets/features/reading/application/ReadingEntrySnapshot.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
 
 test('an explicit remote target known missing omits the optional entry snapshot request', async () => {
@@ -10,4 +11,29 @@ test('an explicit remote target known missing omits the optional entry snapshot 
   } as unknown as ReadingGatewayRuntime;
   assert.equal(await readReadingEntrySnapshot(runtime, 'source', 'book', 29,
     () => true, undefined, undefined, 'missing'), undefined);
+});
+
+test('prepared entry I/O uses the asynchronous Core read and ignores a retired content epoch', async () => {
+  const native = Promise.withResolvers<Record<string, unknown>>();
+  let current = true;
+  const runtime: ReadingGatewayRuntime = {
+    supportsCoreCapability: capability => capability === 'reading.entry.firstFrame.v1',
+    captureReadingContentValidity: () => () => current,
+    request: () => assert.fail('prepared entries do not use the command queue'),
+    readPreparedEntryAsync: params => {
+      assert.deepEqual(params, { sourceId: 'source', bookId: 'book', chapterIndex: 29, windowScalarLimit: 16384 });
+      return native.promise;
+    },
+  };
+  let resolved = false;
+  const pending = readPreparedReadingEntrySnapshot(runtime, 'source', 'book', 29, () => true, 'lineSeparated')
+    .then(result => {
+      resolved = true;
+      return result;
+    });
+  await setImmediate();
+  assert.equal(resolved, false);
+  current = false;
+  native.resolve({});
+  assert.equal(await pending, undefined);
 });

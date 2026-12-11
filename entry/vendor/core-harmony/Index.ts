@@ -48,6 +48,8 @@ export {
   type ReaderCoreErrorEvent,
   type ReaderCoreEvent,
   type ReaderCoreHostRequestEvent,
+  type ReaderCoreHttpBytesResponse,
+  type ReaderCoreHttpResponseMetadata,
   type ReaderCoreLastError,
   type ReaderCoreLibraryBackupIdentity,
   type ReaderLiveDatabaseProof,

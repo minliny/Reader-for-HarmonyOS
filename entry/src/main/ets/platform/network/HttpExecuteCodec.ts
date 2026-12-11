@@ -1,7 +1,11 @@
-import http from '@ohos.net.http';
 import url from '@ohos.url';
 import util from '@ohos.util';
-import { encodeSharedText, type JsonObject } from '@reader/core-harmony';
+import {
+  encodeSharedText,
+  type JsonObject,
+  type ReaderCoreHttpBytesResponse,
+  type ReaderCoreHttpResponseMetadata,
+} from '@reader/core-harmony';
 import { errorMessageOf } from '../../common/ErrorMessage';
 import {
   isPrivateNetworkTarget,
@@ -45,13 +49,10 @@ export function buildResponse(
   sessionId: string | null,
   requestCharset: string | undefined,
   binarySink?: BinaryResponseSink,
-  assetSink?: HttpAssetSink,
 ): JsonObject {
   const contentType = headerValue(response.headers, 'content-type');
-  // Binary payloads (images, fonts, downloads) have no text representation;
-  // the strict TextDecoder below must never be asked to fail on them. The
-  // reading body image flow consumes `bodyBase64`, so `body` is left empty
-  // and the raw bytes remain the authoritative transport value.
+  // Binary payloads retain their bytes for Host consumers and inline
+  // binary completions.
   const binaryBody = contentType !== null && isBinaryContentType(contentType);
   let responseCharset = 'utf-8';
   let decoded = '';
@@ -66,29 +67,66 @@ export function buildResponse(
     decoded = decodeTextStrictly(response.bytes, responseCharset, requestCharset);
   }
   const result: JsonObject = {
-    status: response.status,
+    ...httpResponseMetadata(response, finalUrl, redirects, cookies, sessionId, responseCharset),
     body: decoded,
+  };
+  if (binaryBody && response.bytes.length > 0 && binarySink === undefined) {
+    result['bodyBase64'] = new util.Base64Helper().encodeToStringSync(response.bytes);
+  }
+  return result;
+}
+
+function httpResponseMetadata(
+  response: HopResponse,
+  finalUrl: string,
+  redirects: RedirectHop[],
+  cookies: JsonObject[],
+  sessionId: string | null,
+  charsetHint: string | undefined,
+): ReaderCoreHttpResponseMetadata {
+  const metadata: ReaderCoreHttpResponseMetadata = {
+    status: response.status,
     headers: response.headers,
-    charsetHint: responseCharset,
     finalUrl,
+    charsetHint,
     redirects,
     cookies,
   };
-  // Text rules consume the already-decoded body. Keeping a second Base64
-  // string for the same payload adds another full encoding pass and roughly
-  // four thirds of the response size. Binary consumers still need it.
-  if (binaryBody && response.bytes.length > 0 && binarySink === undefined && assetSink === undefined) {
-    result['bodyBase64'] = new util.Base64Helper().encodeToStringSync(response.bytes);
-  }
-  if (binaryBody && response.bytes.length > 0 && binarySink === undefined && assetSink !== undefined) {
-    const assetId = publishCoreResponseAsset(assetSink, response.bytes);
-    result['body'] = '';
-    result['bodyAsset'] = { assetId, operationId: assetSink.operationId, bytes: response.bytes.byteLength,
-      contentType: contentType ?? undefined };
-  }
   if (sessionId !== null) {
-    result['session'] = { id: sessionId };
+    metadata.session = { id: sessionId };
   }
+  return metadata;
+}
+
+export async function buildCoreHttpResponse(
+  response: HopResponse,
+  finalUrl: string,
+  redirects: RedirectHop[],
+  cookies: JsonObject[],
+  sessionId: string | null,
+  requestCharset: string | undefined,
+  assetSink?: HttpAssetSink,
+  admit?: () => void,
+): Promise<JsonObject> {
+  const contentType = headerValue(response.headers, 'content-type');
+  if (response.bytes.byteLength > 0 && contentType !== null && isBinaryContentType(contentType)) {
+    // Core's raw HTTP completion decodes text. Binary consumers still need
+    // the asset reference or the existing inline representation.
+    if (assetSink === undefined) {
+      return buildResponse(response, finalUrl, redirects, cookies, sessionId, requestCharset);
+    }
+    const assetId = await publishCoreResponseAsset(assetSink, response.bytes, admit);
+    return {
+      ...httpResponseMetadata(response, finalUrl, redirects, cookies, sessionId, 'utf-8'),
+      body: '',
+      bodyAsset: { assetId, operationId: assetSink.operationId, bytes: response.bytes.byteLength, contentType },
+    };
+  }
+
+  const result: ReaderCoreHttpBytesResponse = {
+    metadata: httpResponseMetadata(response, finalUrl, redirects, cookies, sessionId, requestCharset),
+    bodyBytes: response.bytes,
+  };
   return result;
 }
 
@@ -175,29 +213,20 @@ export function parseMethod(value: unknown): ParsedMethod {
   }
   switch (raw.toUpperCase()) {
     case 'GET':
-      return { wireMethod: 'GET', enumMethod: http.RequestMethod.GET, customVerb: undefined };
     case 'POST':
-      return { wireMethod: 'POST', enumMethod: http.RequestMethod.POST, customVerb: undefined };
     case 'PUT':
-      return { wireMethod: 'PUT', enumMethod: http.RequestMethod.PUT, customVerb: undefined };
     case 'DELETE':
-      return { wireMethod: 'DELETE', enumMethod: http.RequestMethod.DELETE, customVerb: undefined };
     case 'HEAD':
-      return { wireMethod: 'HEAD', enumMethod: http.RequestMethod.HEAD, customVerb: undefined };
     case 'OPTIONS':
-      return { wireMethod: 'OPTIONS', enumMethod: http.RequestMethod.OPTIONS, customVerb: undefined };
     case 'CONNECT':
-      return { wireMethod: 'CONNECT', enumMethod: http.RequestMethod.CONNECT, customVerb: undefined };
     case 'TRACE':
-      return { wireMethod: 'TRACE', enumMethod: http.RequestMethod.TRACE, customVerb: undefined };
+      return { wireMethod: raw.toUpperCase() };
     default:
       if (!isValidHttpToken(raw)) {
         throw new Error('http.execute: method must be a valid HTTP token');
       }
-      // WebDAV/PATCH verbs are not in the enum; API 23's customMethod passes
-      // the exact token through (HTTP methods are case-sensitive). Never
-      // send a wrong substitute method.
-      return { wireMethod: raw, enumMethod: http.RequestMethod.GET, customVerb: raw };
+      // WebDAV and other custom verbs keep their exact case-sensitive token.
+      return { wireMethod: raw };
   }
 }
 

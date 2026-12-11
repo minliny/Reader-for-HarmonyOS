@@ -25,6 +25,7 @@ interface RuntimeOwnershipSpy {
   committedInputs: string[];
   prepareSystemLocalBookInput: (uri: string) => Promise<{ state: 'ready'; input: { bookId: string } }>;
   loadShelfBook: (sourceId: string, bookId: string) => Promise<unknown>;
+  readPrepared?: (params: Record<string, unknown>) => Promise<Record<string, unknown>>;
   coreRequest?: (method: string) => Promise<{ data: Record<string, unknown> }>;
   pendingMangaGrants?: () => Promise<[]>;
   waitForImagesIdle?: () => Promise<void>;
@@ -187,7 +188,14 @@ const hooks = registerStrictHarmonyHooks({
       export function recoverPendingLocalImportFinalizes() { return Promise.resolve(); }
       export async function startReaderCoreRuntime() {
         const deps = globalThis.__rtOwnershipDeps;
-        return { capabilities: [], runtime: { async request(method) { return await deps.spy.coreRequest?.(method) ?? { data: {} }; }, close() {} } };
+        return {
+          capabilities: deps.spy.readPrepared ? ['reading.entry.firstFrame.v1'] : [],
+          runtime: {
+            async request(method) { return await deps.spy.coreRequest?.(method) ?? { data: {} }; },
+            readPreparedEntryAsync(params) { return deps.spy.readPrepared(params); },
+            close() {},
+          },
+        };
       }
     `,
   },
@@ -255,6 +263,42 @@ test('committed restore retires prior activation even if a retained sidecar cann
     assert.equal(owner.currentLibraryActivationChecker()(), true);
   } finally {
     await owner.close();
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
+test('prepared storage reads lose admission on library activation change and runtime close', async () => {
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-prepared-entry-'));
+  const params = { sourceId: 'source', bookId: 'book' };
+  const unavailable = { kind: 'unavailable', ...params, reason: 'runtimeClosed' };
+  const firstRead = Promise.withResolvers<Record<string, unknown>>();
+  const secondRead = Promise.withResolvers<Record<string, unknown>>();
+  let dispatched = 0;
+  spy.readPrepared = input => {
+    assert.deepEqual(input, params);
+    return ++dispatched === 1 ? firstRead.promise : secondRead.promise;
+  };
+  const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+  try {
+    assert.deepEqual(await owner.readPreparedEntryAsync(params), unavailable);
+    assert.equal(dispatched, 0);
+    await owner.start();
+
+    const obsolete = owner.readPreparedEntryAsync(params);
+    assert.equal(dispatched, 1);
+    await owner.reconcileLibraryActivationFence(true);
+    firstRead.resolve({});
+    assert.deepEqual(await obsolete, unavailable);
+
+    const closing = owner.readPreparedEntryAsync(params);
+    assert.equal(dispatched, 2);
+    const close = owner.close();
+    secondRead.reject(new Error('obsolete native read'));
+    assert.deepEqual(await closing, unavailable);
+    await close;
+  } finally {
+    await owner.close();
+    spy.readPrepared = undefined;
     await rm(filesDir, { recursive: true, force: true });
   }
 });

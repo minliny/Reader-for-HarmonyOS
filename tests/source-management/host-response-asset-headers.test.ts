@@ -4,8 +4,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { READING_COMMON_SPECIFIERS, STRICT_OHOS_URL_STUB, registerStrictHarmonyHooks } from '../helpers/strict-harmony-hooks.ts';
 
-const capturedForCoreCalls: Array<{ params: Record<string, unknown>; requestId?: number; operationId?: number }> = [];
-const capturedNormalCalls: Array<{ params: Record<string, unknown> }> = [];
+const capturedForCoreCalls: Array<{
+  params: Record<string, unknown>;
+  requestId: number;
+  operationId: number;
+  bridge: unknown;
+}> = [];
+const rawResponse = { metadata: { status: 503, headers: { 'retry-after': '8' } }, bodyBytes: new Uint8Array(0) };
 const capturedBytesCalls: Array<{ params: Record<string, unknown> }> = [];
 
 const hooks = registerStrictHarmonyHooks({
@@ -18,13 +23,10 @@ const hooks = registerStrictHarmonyHooks({
     '../platform/network/HttpExecuteHost': `
       export class HttpExecuteHost {
         static instance = new HttpExecuteHost();
-        async execute(params) {
-          globalThis.__hostAssetTestState.normalCalls.push({ params });
-          return { ok: true };
-        }
-        async executeForCore(params, requestId, operationId) {
-          globalThis.__hostAssetTestState.forCoreCalls.push({ params, requestId, operationId });
-          return { status: 200, assetId: 'asset-1' };
+        async executeForCore(params, requestId, operationId, bridge) {
+          const state = globalThis.__hostAssetTestState;
+          state.forCoreCalls.push({ params, requestId, operationId, bridge });
+          return bridge === undefined ? state.rawResponse : { status: 200, assetId: 'asset-1' };
         }
         async executeBytes(params) {
           globalThis.__hostAssetTestState.bytesCalls.push({ params });
@@ -74,7 +76,7 @@ const hooks = registerStrictHarmonyHooks({
 
 (globalThis as Record<string, unknown>).__hostAssetTestState = {
   forCoreCalls: capturedForCoreCalls,
-  normalCalls: capturedNormalCalls,
+  rawResponse,
   bytesCalls: capturedBytesCalls,
 };
 
@@ -83,9 +85,9 @@ hooks.deregister();
 
 test('http.execute responseAsset branch injects updated source login headers', async () => {
   capturedForCoreCalls.length = 0;
-  capturedNormalCalls.length = 0;
   const registry = new ReaderHostRegistry({ filesDir: join(tmpdir(), 'reader-host-test') } as never);
-  registry.setResponseAssetBridge({} as never);
+  const bridge = {};
+  registry.setResponseAssetBridge(bridge as never);
   registry.rememberSourceLoginState('src-login', { Cookie: 'session=secret123', 'X-Token': 'abc' }, undefined);
 
   const router = registry.createCapabilityRouter();
@@ -103,11 +105,31 @@ test('http.execute responseAsset branch injects updated source login headers', a
   } as never);
 
   assert.equal(capturedForCoreCalls.length, 1);
-  assert.equal(capturedNormalCalls.length, 0);
+  assert.equal(capturedForCoreCalls[0].bridge, bridge);
   const passedHeaders = capturedForCoreCalls[0].params['headers'] as Record<string, string>;
   assert.equal(passedHeaders['Cookie'], 'session=secret123');
   assert.equal(passedHeaders['X-Token'], 'abc');
   assert.equal(passedHeaders['Referer'], 'https://example.test/');
+});
+
+test('Host http.execute routes a non-asset response with its original byte view', async () => {
+  capturedForCoreCalls.length = 0;
+  const registry = new ReaderHostRegistry({ filesDir: join(tmpdir(), 'reader-host-test') } as never);
+  registry.setResponseAssetBridge({} as never);
+  const result = await registry.createCapabilityRouter().route({
+    protocolVersion: 1,
+    type: 'host.request',
+    requestId: 92,
+    operationId: 8,
+    capability: 'http.execute',
+    params: { url: 'https://example.test/chapter/1' },
+  });
+
+  assert.deepEqual(capturedForCoreCalls, [{
+    params: { url: 'https://example.test/chapter/1' }, requestId: 92, operationId: 8, bridge: undefined,
+  }]);
+  assert.equal(result.bodyBytes, rawResponse.bodyBytes);
+  assert.equal(result.metadata, rawResponse.metadata);
 });
 
 test('N11: fetchReadingImageBytes and requests omitting headers still inject source login headers', async () => {
