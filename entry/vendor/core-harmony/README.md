@@ -19,4 +19,11 @@ HAP SHA-256 是同一构建链。
   Promise。调用方按顺序等待写入与提交，并在清理路径处理释放失败。
 - 首帧读取使用 `runtime.readPreparedEntryAsync(params)`。同步 `readPreparedEntry(params)`
   保留给旧调用方。旧 Native 缺少异步入口时，异步接口返回 `storageUnsupported`。
+- `runtime.trimMemory(targetBytes)` 同步调整进程内共享读取投影的缓存预算。传入 `0`
+  暂停保留投影，省略参数恢复默认值。该方法不产生事件。
+- `runtime.request(method, params, { onUpdate })` 在终态前接收增量事件。
+  `source.supply` 的 `applyBatch` 在源变更提交后发送 `sourceChanged`。
+  文本预取可以传入 `progressEvents: true`，按提交批次收到 `downloadProgress`，
+  并在首次提交正文后收到一条标识该书的 `bookChanged`。
+  SDK 按现有显式 ACK 模式签收增量事件。
 - `runtime.close()` 立即关闭调用入口，Native 在后台释放运行时。

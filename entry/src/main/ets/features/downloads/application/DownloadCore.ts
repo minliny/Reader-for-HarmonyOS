@@ -1,5 +1,5 @@
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
-import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
+import { BookRequestNotDispatchedError, type BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import util from '@ohos.util';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
@@ -38,6 +38,10 @@ interface Original {
   operationId: string;
   sequence: number;
 }
+
+// The operation ID records the original wire shape for cold receipt recovery.
+const SINGLE_PREFETCH_TAG = '7d1a';
+const RANGE_PREFETCH_TAG = '7d1b';
 
 export class DownloadReceiptPending extends Error {
   constructor() { super('上次下载尚未取得 Core 完成回执'); }
@@ -85,9 +89,25 @@ export class DownloadCore {
     this.materialized.clear();
   }
 
-  status(book: DownloadIdentity, current: () => boolean): Promise<CacheBookStatus> {
+  status(book: DownloadIdentity, current: () => boolean, background: boolean = true): Promise<CacheBookStatus> {
     const options: BookRequestOptions = { shouldCancel: (): boolean => !current() };
-    return readCacheBookStatus((method, params) => this.request(method, params, options), book);
+    const request = background ? this.request : this.requestDirect;
+    return readCacheBookStatus((method, params) => request(method, params, options), book);
+  }
+
+  prioritizeRange(book: DownloadIdentity, range: [number, number]): void {
+    this.promoteLane({ sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' });
+    for (let index = range[0]; index < range[1]; index += 1) {
+      this.promoteLane({ sourceId: book.sourceId, bookId: book.bookId, action: 'report', chapterIndex: index });
+    }
+  }
+
+  private promoteLane(scope: OperationScope): void {
+    const lane = this.lanes.get(this.receiptKey(scope));
+    if (lane !== undefined) {
+      lane.foregroundTail = lane.tail;
+      lane.promoteQueued?.();
+    }
   }
 
   /** The current production Core supports exact text receipts. Manga uses
@@ -168,15 +188,17 @@ export class DownloadCore {
         await this.confirm(priorScope, prior, request);
       }
     }
+    if (options?.shouldCancel?.() === true) throw new BookRequestNotDispatchedError('书籍请求已取消');
     const sequence = (observed.head?.sequence ?? 0) + 1;
-    const operationId = this.operationId(sequence, action === 'prefetch' ? params['requestedAt'] as number : undefined);
+    const operationId = this.operationId(sequence, action === 'prefetch' ? params['requestedAt'] as number : undefined,
+      params['progressEvents'] === true);
     const exact: JsonObject = {};
     Object.assign(exact, params);
     exact['operationId'] = operationId;
     exact['sequence'] = sequence;
     const original: Original = { method, scope, params: exact, operationId, sequence };
     this.inFlight.set(key, original);
-    const event = await this.reconcile(original, options, request);
+    const event = await this.reconcile(original, options, request, observed);
     this.inFlight.delete(key);
     return event;
   }
@@ -213,32 +235,39 @@ export class DownloadCore {
     return chapters;
   }
 
-  async recoverTextPrefetch(book: DownloadIdentity, materialize: (data: JsonObject) => Promise<void>): Promise<void> {
-    if (await this.finishWithdrawnPrefetch(book)) return;
+  async recoverTextPrefetch(book: DownloadIdentity, materialize: (data: JsonObject, legacySingle: boolean) => Promise<void>,
+    background: boolean = true, replayPending: boolean = true): Promise<void> {
+    if (await this.finishWithdrawnPrefetch(book, background)) return;
+    const request = background ? this.request : this.requestDirect;
     const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
-    const head = (await this.query(scope)).head;
+    const head = (await this.query(scope, undefined, undefined, request)).head;
     if (head === undefined) return;
-    const prior = (await this.query(scope, head.operationId)).receipt;
+    const prior = (await this.query(scope, head.operationId, undefined, request)).receipt;
     if (prior === undefined) throw new DownloadReceiptPending();
     if (prior.phase === 'settled') return;
     if (prior.data === undefined) throw new DownloadReceiptPending();
     this.assertIdentity(scope, prior.data);
-    if (prior.phase === 'pending') {
-      const timestamp = /^([0-9a-f]{8})-([0-9a-f]{4})-7d1a-/.exec(head.operationId);
+    const timestamp = /^([0-9a-f]{8})-([0-9a-f]{4})-(7d1a|7d1b)-/.exec(head.operationId);
+    const legacySingle = timestamp?.[3] === SINGLE_PREFETCH_TAG;
+    if (prior.phase === 'pending' && replayPending) {
       const range = prior.data['chapterRange'];
+      const pipeline = timestamp?.[3] === RANGE_PREFETCH_TAG;
       if (timestamp === null || !Array.isArray(range) || range.length !== 2 ||
-        !Number.isSafeInteger(range[0]) || range[1] !== (range[0] as number) + 1) throw new DownloadReceiptPending();
+        typeof range[0] !== 'number' || !Number.isSafeInteger(range[0]) || range[0] < 0 ||
+        typeof range[1] !== 'number' || !Number.isSafeInteger(range[1]) || range[1] <= range[0] ||
+        (!pipeline && range[1] !== range[0] + 1)) throw new DownloadReceiptPending();
       // This exact DTO can be recovered from Core's stored range and the
       // original UUID time field. Core verifies every field before replay.
       const params: JsonObject = { sourceId: book.sourceId, bookId: book.bookId, chapterRange: range, priority: 0,
         requestedAt: Number.parseInt(timestamp[1] + timestamp[2], 16), operationId: head.operationId, sequence: head.sequence };
-      const checked = await this.query(scope, head.operationId, params);
+      if (pipeline) params['progressEvents'] = true;
+      const checked = await this.query(scope, head.operationId, params, request);
       if (checked.receipt?.phase === 'pending' && !checked.canResumeOriginal) {
         const leases = checked.receipt.data?.['materializations'];
         if (Array.isArray(leases) && leases.length > 0 && checked.receipt.data !== undefined) {
-          await materialize(checked.receipt.data);
+          await materialize(checked.receipt.data, legacySingle);
         }
-        await this.confirm(scope, checked.receipt);
+        await this.confirm(scope, checked.receipt, request);
         this.inFlight.delete(this.receiptKey(scope));
         this.completedPrefetch.delete(this.receiptKey(scope));
         this.materialized.delete(downloadKey(book.sourceId, book.bookId));
@@ -246,19 +275,19 @@ export class DownloadCore {
       }
       const original: Original = { method: 'cache.book.prefetch', scope, params, operationId: head.operationId,
         sequence: head.sequence };
-      const result = await this.reconcile(original, { timeoutMs: 300000 });
-      await materialize(result.data);
-      await this.finishTextPrefetch(book);
+      const result = await this.reconcile(original, { timeoutMs: 300000 }, request);
+      await materialize(result.data, legacySingle);
+      await this.finishTextPrefetch(book, background);
       return;
     }
-    await materialize(prior.data);
-    await this.confirm(scope, prior);
+    await materialize(prior.data, legacySingle);
+    await this.confirm(scope, prior, request);
     this.inFlight.delete(this.receiptKey(scope));
     this.completedPrefetch.delete(this.receiptKey(scope));
     this.materialized.delete(downloadKey(book.sourceId, book.bookId));
   }
 
-  async finishWithdrawnPrefetch(book: DownloadIdentity): Promise<boolean> {
+  async finishWithdrawnPrefetch(book: DownloadIdentity, background: boolean = true): Promise<boolean> {
     const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
     const receipt = this.completedPrefetch.get(this.receiptKey(scope));
     const leases = receipt?.data?.['materializations'];
@@ -268,29 +297,33 @@ export class DownloadCore {
       const token = lease?.['token'];
       return lease?.['materializationCompleted'] !== true && (typeof token !== 'string' || tokens?.has(token) !== true);
     })) return false;
-    await this.finishTextPrefetch(book);
+    await this.finishTextPrefetch(book, background);
     return true;
   }
 
-  async finishTextPrefetch(book: DownloadIdentity): Promise<void> {
+  async finishTextPrefetch(book: DownloadIdentity, background: boolean = true): Promise<void> {
     const scope: OperationScope = { sourceId: book.sourceId, bookId: book.bookId, action: 'prefetch' };
     const key = this.receiptKey(scope);
     const prior = this.completedPrefetch.get(key);
     if (prior === undefined) throw new DownloadReceiptPending();
-    await this.confirm(scope, prior);
+    await this.confirm(scope, prior, background ? this.request : this.requestDirect);
     this.completedPrefetch.delete(key);
     this.inFlight.delete(key);
     this.materialized.delete(downloadKey(book.sourceId, book.bookId));
   }
 
   private async reconcile(original: Original, options?: BookRequestOptions,
-    request: DownloadRequest = this.request): Promise<ReaderCoreResultEvent> {
+    request: DownloadRequest = this.request, initial?: ReceiptRead): Promise<ReaderCoreResultEvent> {
     const exact = (): Promise<ReceiptRead> => this.query(original.scope, original.operationId, original.params, request);
-    let state = await exact();
+    let state = initial ?? await exact();
     let event: ReaderCoreResultEvent | undefined;
     if (state.canResumeOriginal || (state.receipt === undefined && (state.head?.sequence ?? 0) < original.sequence)) {
       try { event = await request(original.method, original.params, options); }
       catch (error) {
+        if (initial !== undefined && error instanceof BookRequestNotDispatchedError) {
+          this.inFlight.delete(this.receiptKey(original.scope));
+          throw error;
+        }
         state = await exact();
         if (state.receipt === undefined && (state.head?.sequence ?? 0) < original.sequence) {
           this.inFlight.delete(this.receiptKey(original.scope));
@@ -346,11 +379,12 @@ export class DownloadCore {
       settled.binding.payloadFingerprint !== receipt.binding.payloadFingerprint) throw new Error('下载结算回执与原操作不匹配');
   }
 
-  private operationId(sequence: number, requestedAt?: number): string {
+  private operationId(sequence: number, requestedAt?: number, pipeline: boolean = false): string {
     const random = util.generateRandomUUID().toLowerCase();
     if (requestedAt === undefined) return `${random}/${sequence}`;
     const time = requestedAt.toString(16).padStart(12, '0');
-    return `${time.slice(0, 8)}-${time.slice(8)}-7d1a-${random.slice(19)}/${sequence}`;
+    const tag = pipeline ? RANGE_PREFETCH_TAG : SINGLE_PREFETCH_TAG;
+    return `${time.slice(0, 8)}-${time.slice(8)}-${tag}-${random.slice(19)}/${sequence}`;
   }
 
   private readonly request: DownloadRequest = (method, params, options) => this.runtime.requestBook !== undefined ?
@@ -373,9 +407,9 @@ export class DownloadCore {
       (scope.chapterIndex !== undefined && data['chapterIndex'] !== scope.chapterIndex)) throw new Error('下载结果与当前书籍不匹配');
   }
 
-  async rows(book: ShelfBook, current: () => boolean): Promise<DownloadBookView> {
+  async rows(book: ShelfBook, current: () => boolean, background: boolean = true): Promise<DownloadBookView> {
     const result = new DownloadBookView(book);
-    const status = await this.status(book, current);
+    const status = await this.status(book, current, background);
     const manga = book.contentKind === 'manga' || (book.contentKind === undefined &&
       status.chapters.some(chapter => chapter.mangaManifestVersion !== undefined));
     if (manga) result.kind = 'manga';

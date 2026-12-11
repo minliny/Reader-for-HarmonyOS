@@ -36,8 +36,10 @@ type LegacyCoreStorageCapabilities = {
   externalFilesIncluded: false;
 };
 
+type ManagedLibraryStorageFormat = 'library47' | 'library48' | 'library49' | 'library50';
+
 export type LegacyCoreStorageFormat = {
-  format: 'legacy' | 'library47' | 'library48' | 'library49';
+  format: 'legacy' | ManagedLibraryStorageFormat;
   portableSnapshotSupported: boolean;
   capabilities?: LegacyCoreStorageCapabilities;
 };
@@ -107,8 +109,19 @@ export function requireCoreBuildIdentity(value: unknown): CoreBuildIdentity {
   return result;
 }
 
-export function isManagedLibraryStorageFormat(format: unknown): format is 'library47' | 'library48' | 'library49' {
-  return format === 'library47' || format === 'library48' || format === 'library49';
+export function readerCoreStartupConfig(dataDirectory: string,
+  observation: Pick<ReaderCoreStorageProbe['observation'], 'freshStorage' | 'requiresMigration' | 'explicitMigration'>): JsonObject {
+  const config: JsonObject = { dataDirectory };
+  if (observation.requiresMigration && observation.explicitMigration !== null) {
+    config['storageMigration'] = observation.explicitMigration;
+  } else if (observation.freshStorage) {
+    config['freshStorageFormat'] = 'library50';
+  }
+  return config;
+}
+
+export function isManagedLibraryStorageFormat(format: unknown): format is ManagedLibraryStorageFormat {
+  return format === 'library47' || format === 'library48' || format === 'library49' || format === 'library50';
 }
 
 export function requireCoreStorageFormat(value: unknown): LegacyCoreStorageFormat | undefined {

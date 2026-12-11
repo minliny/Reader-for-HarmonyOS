@@ -56,6 +56,7 @@ export {
   type ReaderCoreReadOnlyLibraryExport,
   type ReaderCoreStorageProbe,
   type ReaderCoreResultEvent,
+  type ReaderCoreUpdateEvent,
   type ReaderCoreTransactionKind,
   type ReaderCoreTransactionPendingDetails,
   type RequestOptions,

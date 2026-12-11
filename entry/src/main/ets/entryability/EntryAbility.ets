@@ -558,6 +558,7 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('readerAppForeground', true);
     ReaderDocumentPickerActivity.setForeground(true);
     ReaderKnockShareHost.setForeground(true);
+    this.runtimeOwner?.restoreCoreMemoryBudget();
     this.runtimeOwner?.setReadingPreparationContext(true, false);
     ReaderWindowCoordinator.reapplyChrome();
     ReaderWindowCoordinator.reapplyWindowPolicy();
@@ -586,6 +587,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onMemoryLevel(level: AbilityConstant.MemoryLevel): void {
+    if (this.fixtureAdmissionRejected) return;
     switch (level) {
       case AbilityConstant.MemoryLevel.MEMORY_LEVEL_CRITICAL:
         this.runtimeOwner?.trimMemory('critical'); break;

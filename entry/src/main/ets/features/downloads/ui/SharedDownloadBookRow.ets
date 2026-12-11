@@ -132,7 +132,7 @@ export struct SharedDownloadBookRow {
             .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.scheme));
         }
         if (this.job?.status === 'downloading') {
-          Text(`下载中 ${this.job?.completedChapters ?? 0} / ${this.job?.totalChapters ?? 0}`)
+          Text(`下载中 · 已处理 ${this.job?.processedChapters ?? 0} / ${this.job?.totalChapters ?? 0} 章`)
             .fontSize(12).lineHeight('16fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor('app.status.good', this.scheme));
         } else if (this.job?.status === 'failed') {

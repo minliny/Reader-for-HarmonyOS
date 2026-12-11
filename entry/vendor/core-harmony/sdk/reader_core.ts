@@ -1,3 +1,5 @@
+import { READER_UPDATE_KINDS, type ReaderUpdateEvent } from "./generated/ReaderProtocolModels";
+
 export type JsonObject = { [key: string]: unknown };
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -110,7 +112,7 @@ export type SourceGroupedImportData = { version: 1; revision: number; importedCo
 
 export type ReaderCoreStorageMigration = { sourceSchemaVersion: number; targetSchemaVersion: number };
 export type ReaderCoreRuntimeConfig = JsonObject & {
-  dataDirectory?: string; cacheDirectory?: string; freshStorageFormat?: "library47" | "library48" | "library49"; storageMigration?: ReaderCoreStorageMigration;
+  dataDirectory?: string; cacheDirectory?: string; freshStorageFormat?: "library47" | "library48" | "library49" | "library50"; storageMigration?: ReaderCoreStorageMigration;
 };
 
 /** Core-owned local recovery only. No path, nonce or remote URL is accepted. */
@@ -119,8 +121,8 @@ export type RuntimeStorageBackupCreateData = {
   backupId: string;
   sha256: string;
   bytes: number;
-  format: "library47" | "library48" | "library49";
-  schemaUserVersion: 47 | 48 | 49;
+  format: "library47" | "library48" | "library49" | "library50";
+  schemaUserVersion: 47 | 48 | 49 | 50;
 };
 export type RuntimeStorageBackupRestoreParams = {
   backupId: string;
@@ -130,8 +132,8 @@ export type RuntimeStorageBackupRestoreData = {
   restored: boolean;
   backupId: string;
   sha256: string;
-  format: "library47" | "library48" | "library49";
-  schemaUserVersion: 47 | 48 | 49;
+  format: "library47" | "library48" | "library49" | "library50";
+  schemaUserVersion: 47 | 48 | 49 | 50;
   revokedResourceGrants: number;
   resourceEvidenceRequiringValidation: number;
 };
@@ -146,14 +148,14 @@ export type CoreStorageCapabilities = {
   webdavConfigRestore: boolean;
   activeLibrarySync: false;
   logicalExportRequiresDataPreflight: true;
-  /** Always true for Library47; both values are accepted for Legacy declarations. */
+  /** Always true for managed library formats. Legacy declarations allow both values. */
   logicalRestoreRequiresCompleteCoverage: boolean;
   resourceEvidenceOnly: true;
   externalFilesIncluded: false;
 };
 /** Missing matrix is an old declaration, not permission for new operations. */
 export type CoreStorageFormatInfo = {
-  format: "legacy" | "library47" | "library48" | "library49";
+  format: "legacy" | "library47" | "library48" | "library49" | "library50";
   /** Equals logicalExport && logicalRestore && legacyHostImport when matrix is present. */
   portableSnapshotSupported: boolean;
   capabilities?: CoreStorageCapabilities;
@@ -200,6 +202,7 @@ export type NativeReaderCoreModule = {
   createRuntime(config?: JsonObject | string): NativeRuntimeHandle;
   createRuntimeAsync?(config?: JsonObject | string): Promise<NativeRuntimeHandle>;
   releaseRuntime(runtime: NativeRuntimeHandle): void;
+  trimMemory?(runtime: NativeRuntimeHandle, targetBytes?: number): void;
   sendCommand(runtime: NativeRuntimeHandle, command: JsonObject | string): void;
   readPreparedEntry?(runtime: NativeRuntimeHandle, paramsJson: string): string;
   readPreparedEntryAsync?(runtime: NativeRuntimeHandle, paramsJson: string): Promise<string>;
@@ -461,10 +464,13 @@ export type ReaderCoreHostRequestEvent = {
   params: JsonObject;
 };
 
+export type ReaderCoreUpdateEvent = ReaderUpdateEvent;
+
 export type ReaderCoreEvent =
   | ReaderCoreResultEvent
   | ReaderCoreErrorEvent
-  | ReaderCoreHostRequestEvent;
+  | ReaderCoreHostRequestEvent
+  | ReaderCoreUpdateEvent;
 
 export type HostRequestHandler = (
   event: ReaderCoreHostRequestEvent
@@ -474,6 +480,7 @@ export type RequestOptions = {
   timeoutMs?: number;
   pollMs?: number;
   hostRequest?: HostRequestHandler;
+  onUpdate?: (event: ReaderCoreUpdateEvent) => void;
   /**
    * Polled while waiting for Core or an active Host capability. Returning
    * true cancels both layers before this Promise rejects, so obsolete route,
@@ -797,6 +804,14 @@ export class ReaderCoreRuntime {
     }
   }
 
+  /** Set the shared read-projection budget. Zero suspends retention. Omit to restore the default. */
+  trimMemory(targetBytes?: number): void {
+    this.ensureOpen();
+    if (targetBytes !== undefined) assertNonNegativeSafeInteger(targetBytes, "targetBytes");
+    if (this.native.trimMemory === undefined) throw new Error("Reader-Core native trimMemory unavailable");
+    this.native.trimMemory(this.runtime, targetBytes);
+  }
+
   /** Synchronous compatibility entry. Use readPreparedEntryAsync on the UI thread. */
   readPreparedEntry(params: JsonObject): JsonObject {
     this.ensureOpen();
@@ -1050,6 +1065,16 @@ export class ReaderCoreRuntime {
 
         this.acknowledgeConsumedEvent(event);
         if (event.type === "error") throw new ReaderCoreRequestError(event);
+        if (event.type === "update") {
+          try {
+            options.onUpdate?.(event);
+          } catch (cause) {
+            const error = cause instanceof Error ? cause : new Error(String(cause));
+            this.cancelPendingRequest(requestId, error);
+            throw error;
+          }
+          continue;
+        }
         return event;
       }
 
@@ -1590,6 +1615,14 @@ export function parseReaderCoreEvent(raw: string): ReaderCoreEvent {
       throw new Error("invalid Reader-Core error event");
     }
     return value as ReaderCoreErrorEvent;
+  }
+
+  if (value.type === "update") {
+    if (requestId === 0 || !READER_UPDATE_KINDS.some((kind) => kind === value.kind)
+      || !isJsonObject(value.data)) {
+      throw new Error("invalid Reader-Core update event");
+    }
+    return value as unknown as ReaderCoreUpdateEvent;
   }
 
   if (value.type === "host.request") {

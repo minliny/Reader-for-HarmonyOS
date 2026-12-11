@@ -10,6 +10,7 @@ import {
 import { errorMessageOf } from '../common/ErrorMessage';
 import {
   isManagedLibraryStorageFormat,
+  readerCoreStartupConfig,
   requireCoreBuildIdentity,
   requireCoreStorageFormat,
   requireSourceSwitchRecoveryCount,
@@ -71,11 +72,7 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
     admittedBuild = requireCoreBuildIdentity(storageProbe.buildIdentity);
     await requireStorageProbeIdentity(storageProbe, isCurrent,
       (): Promise<string> => params.host.readBundledRawFileText('reader-core-storage-identity.v1.json'));
-    const startupConfig: JsonObject = { dataDirectory: dataDirectory };
-    // Core owns the explicit migration plan and revalidates it on open.
-    if (storageProbe.observation.requiresMigration && storageProbe.observation.explicitMigration !== null) {
-      startupConfig['storageMigration'] = storageProbe.observation.explicitMigration;
-    }
+    const startupConfig = readerCoreStartupConfig(dataDirectory, storageProbe.observation);
     runtime = await ReaderStartupTrace.measure('startup.native-open',
       (): Promise<ReaderCoreRuntime> => createReaderCoreRuntimeAsync(startupConfig, isCurrent));
   } catch (error) {
@@ -131,7 +128,7 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
     let legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
     if (startupReads[1]) {
       // Portable export/restore support is not permission to replay this old
-      // Host file into a current Library47 store. Keep its original data and
+      // Host file into a managed library. Keep its original data and
       // migration marker intact; any explicit import remains Core-owned.
       const operation = storageFormat?.capabilities;
       if (operation === undefined || storageFormat?.format !== 'legacy' || !operation.legacyHostImport) {

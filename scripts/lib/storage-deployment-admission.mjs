@@ -53,8 +53,13 @@ function checkFacts(context, facts) {
   if (facts.explicitMigration !== undefined && facts.explicitMigration !== null) throw new Error('storage migration plan and observation disagree');
   requireStorageSha(facts.layout?.schemaFingerprint, 'actual storage layout fingerprint');
   if (!Number.isSafeInteger(facts.layout.schemaCookie) || facts.layout.schemaCookie < 0) throw new Error('storage schema cookie is missing');
-  const layout = contract.layouts.find(value => value.schemaVersion === facts.layout.schemaVersion && value.layoutId === facts.layout.layoutId);
-  if (!layout || !contract.normalOpen.acceptedLayouts.includes(layout.schemaVersion) || !layout.read || !layout.write ||
+  // The verified contract admits both normal opens and in-place promotion of
+  // the exact managed predecessor layouts declared by the candidate.
+  const { schemaVersion, layoutId } = facts.layout;
+  const layouts = contract.normalOpen.acceptedLayouts.includes(schemaVersion) ? contract.layouts :
+    (contract.migrations.remoteUpgrade?.sourceLayouts ?? []);
+  const layout = layouts.find(value => value.schemaVersion === schemaVersion && value.layoutId === layoutId);
+  if (!layout || !layout.read || !layout.write ||
       layout.syncEpochOwner !== facts.layout.syncEpochOwner) throw new Error('candidate cannot read and write the observed storage layout');
   if (layout.schemaProfileSha256 !== undefined && layout.schemaProfileSha256 !== facts.layout.schemaFingerprint) {
     throw new Error('observed storage layout does not match the candidate schema profile');

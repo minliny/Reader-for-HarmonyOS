@@ -237,6 +237,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private deepReadingPrefetchObservers?: Set<() => void>;
   private preparationWakeTimer: number = -1;
   private preparationForeground: boolean = false;
+  private coreProjectionBudget: number | undefined = undefined;
   private readonly mangaNeighborMemory: MangaNeighborMemoryAdmission = new MangaNeighborMemoryAdmission();
   private preparationCatalogAllowed: boolean = false;
   private preparationIntentEpoch: number = 0;
@@ -711,6 +712,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     if (!ReaderRuntimeOwner.isCurrent(this) || this.state === 'closing' || this.state === 'closed') return;
     this.releaseOptionalReadingEntryMemory();
     if (level !== 'background') {
+      const targetBytes = level === 'critical' ? 0 : (level === 'low' ? 4 : 12) * 1024 * 1024;
+      if (this.coreProjectionBudget === undefined || targetBytes < this.coreProjectionBudget) {
+        this.applyCoreProjectionBudget(targetBytes);
+      }
       this.mangaNeighborMemory.update(level);
       MangaRetainedTileCache.setMemoryBudget(level === 'moderate' ? 'normal' : level);
       if (level !== 'moderate') {
@@ -721,6 +726,20 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     MangaRetainedTileCache.trimUnprotectedAll();
     try { notifyReaderMemoryTrim(); } catch (_) { /* Trim observer failures must not abort background storage flushes. */ }
     this.images.trimVerifiedImageFacts();
+  }
+
+  restoreCoreMemoryBudget(): void {
+    if (!ReaderRuntimeOwner.isCurrent(this) || this.closeTask !== undefined || this.coreProjectionBudget === undefined) return;
+    this.applyCoreProjectionBudget(undefined);
+  }
+
+  private applyCoreProjectionBudget(targetBytes: number | undefined): void {
+    try {
+      this.runtime?.trimMemory(targetBytes);
+      this.coreProjectionBudget = targetBytes;
+    } catch (error) {
+      hilog.warn(LOG_DOMAIN, 'Reader', 'Core projection cache trim failed: %{private}s', errorMessageOf(error));
+    }
   }
 
   captureReadingContentValidity(sourceId: string, bookId: string): () => boolean {
@@ -1231,6 +1250,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     }
     this.legacySnapshotRecovery = started.legacySnapshotRecovery;
     this.runtime = started.runtime;
+    if (this.coreProjectionBudget !== undefined) this.applyCoreProjectionBudget(this.coreProjectionBudget);
     this.postRecoveryTasksStarted = false;
     this.state = 'ready';
     ReaderStartupTrace.current()?.mark('startup.runtime-published', 'ready');
@@ -1250,8 +1270,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       this.maintainMangaExpiryInBackground();
     }
     this.scheduleImportFinalizeCleanup(runtime);
-    // A 1,951-record collection must not hold the first frame or turn a
-    // single malformed/dead source into an application startup failure.
+    // Bundled source import starts after the first frame and reports its own failures.
     if (!this.fixtures.allowsBundledSources()) return;
     this.sourceSupplyTask = new ReaderBundledBookSourceInstaller(this.host, {
       request: (method: string, params: JsonObject, options?: BookRequestOptions,

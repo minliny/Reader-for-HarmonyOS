@@ -74,17 +74,17 @@ async function openFixture(t: TestContext) {
     }
   });
   await mkdir(journalDirectory, { recursive: true });
-  cli = await createRealCoreCliRuntime({ dataDirectory, filesDir, freshStorageFormat: 'library49' });
+  cli = await createRealCoreCliRuntime({ dataDirectory, filesDir, freshStorageFormat: 'library50' });
   const { data: info } = await cli.request('core.info');
   const storage = info['storageFormat'] as JsonObject;
-  assert.equal(storage['format'], 'library49');
+  assert.equal(storage['format'], 'library50');
   assert.equal((storage['capabilities'] as JsonObject)['physicalBackup'], true);
   await importDownloadSource(cli, sourceId);
   await addShelfBook(cli, 'before-restore');
   const { data: backup } = await cli.request('runtime.storage.backup.create');
   const { backupId, sha256 } = backup;
-  assert.equal(backup['format'], 'library49');
-  assert.equal(backup['schemaUserVersion'], 49);
+  assert.equal(backup['format'], 'library50');
+  assert.equal(backup['schemaUserVersion'], 50);
   assert.ok(typeof backupId === 'string');
   assert.match(backupId, /^[0-9a-f]{32}$/);
   assert.ok(typeof sha256 === 'string');

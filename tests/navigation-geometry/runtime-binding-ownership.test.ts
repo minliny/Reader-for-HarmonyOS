@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { JsonObject, RequestOptions } from '@reader/core-harmony';
+import type { JsonObject, ReaderCoreUpdateEvent, RequestOptions } from '@reader/core-harmony';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
   BookRequestNotDispatchedError as RealBookRequestNotDispatchedError,
@@ -30,6 +30,7 @@ interface RuntimeOwnershipSpy {
   coreRequest?: (method: string, params: JsonObject, options: RequestOptions) => Promise<{ data: Record<string, unknown> }>;
   pendingMangaGrants?: () => Promise<[]>;
   waitForImagesIdle?: () => Promise<void>;
+  trimCoreMemory?: (targetBytes?: number) => void;
 }
 
 const spy: RuntimeOwnershipSpy = {
@@ -178,7 +179,6 @@ const hooks = registerStrictHarmonyHooks({
     '/ReaderAppearancePreferences': 'export class ReaderAppearancePreferences {}',
     '/ReaderPreparationNetworkHost': 'export class ReaderPreparationNetworkHost { setForeground() {} close() {} allowed() { return false; } deepAllowed() { return false; } }',
     '/MangaSession': 'export class MangaChapterPreparationCoordinator { static forRuntime() { return { close() { return Promise.resolve(); }, networkChanged() {}, trimOptionalAdjacentPreparation() {} }; } } export class MangaRetainedTileCache { static setMemoryBudget() {} static trimUnprotectedAll() {} }',
-    '/ReaderMemoryTrim': 'export class MangaNeighborMemoryAdmission { allows() { return false; } capture(fn) { return fn; } update() {} } export function notifyReaderMemoryTrim() {}',
     '/ReadingGatewayRuntime': 'export {}',
     '/SharedDownloadCoordinator': 'export {}',
     '/ReaderWriteEvidence': 'export {}',
@@ -195,6 +195,7 @@ const hooks = registerStrictHarmonyHooks({
           runtime: {
             async request(method, params, options) { return await deps.spy.coreRequest?.(method, params, options) ?? { data: {} }; },
             readPreparedEntryAsync(params) { return deps.spy.readPrepared(params); },
+            trimMemory(targetBytes) { deps.spy.trimCoreMemory?.(targetBytes); },
             close() {},
           },
         };
@@ -249,6 +250,31 @@ async function installFreshOwner(tag: string) {
   const owner = ReaderRuntimeOwner.install(fakeContext(tag));
   return owner;
 }
+
+test('Runtime memory pressure bounds the Core projection cache until the app returns to foreground', async () => {
+  const owner = await installFreshOwner('memory-pressure');
+  const budgets: Array<number | undefined> = [];
+  spy.trimCoreMemory = budget => budgets.push(budget);
+  try {
+    owner.trimMemory('moderate');
+    assert.deepEqual(budgets, [], 'pressure can arrive before Core publishes a runtime');
+    await owner.start();
+    owner.trimMemory('background');
+    owner.trimMemory('low');
+    owner.trimMemory('critical');
+    owner.trimMemory('moderate');
+    assert.deepEqual(budgets, [12_582_912, 4_194_304, 0]);
+
+    owner.restoreCoreMemoryBudget();
+    owner.restoreCoreMemoryBudget();
+    assert.deepEqual(budgets, [12_582_912, 4_194_304, 0, undefined]);
+    owner.trimMemory('moderate');
+    assert.equal(budgets.at(-1), 12_582_912);
+  } finally {
+    await owner.close();
+    spy.trimCoreMemory = undefined;
+  }
+});
 
 test('the real Runtime owner passes the timeout for each RPC family to Core', { timeout: 5000 }, async () => {
   const owner = await installFreshOwner('command-timeouts');
@@ -333,6 +359,31 @@ test('identical scheduled RPCs with different overrides retain their own budgets
     assert.deepEqual(observed, [5_000, 150_000]);
   } finally {
     complete.resolve();
+    delete spy.coreRequest;
+    await owner.close();
+  }
+});
+
+test('a scheduled prefetch forwards the Core delta to its request subscriber', async () => {
+  const owner = await installFreshOwner('scheduled-download-update');
+  const delta: ReaderCoreUpdateEvent = {
+    type: 'update', protocolVersion: 1, requestId: 7, kind: 'downloadProgress',
+    data: { sourceId: 'source', bookId: 'book', chapterRange: [0, 1],
+      prefetchedCount: 1, completedIndexes: [0], failed: [] },
+  };
+  const updates: ReaderCoreUpdateEvent[] = [];
+  try {
+    await owner.start();
+    spy.coreRequest = async (_method, _params, options) => {
+      assert.deepEqual(updates, []);
+      options.onUpdate?.(delta);
+      assert.deepEqual(updates, [delta]);
+      return { data: {} };
+    };
+    await owner.requestBook('cache.book.prefetch', {
+      sourceId: 'source', bookId: 'book', chapterRange: [0, 1], progressEvents: true,
+    }, { onUpdate: event => updates.push(event) }, 'background');
+  } finally {
     delete spy.coreRequest;
     await owner.close();
   }

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -270,6 +271,12 @@ test('mutation fences keep dictionary/import/supply and single-book changes loca
     assert.equal(affected(), false);
   }
   assert.equal(beginRequest(registry, 'source.supply', { operation: 'finish' }), false);
+  const batched = captureFence(registry, 'source-c', 'book-a', 'content');
+  const batchParams = { operation: 'applyBatch', items: [{ sourceId: 'source-a' }, { sourceId: 'source-c' }] };
+  assert.equal(beginRequest(registry, 'source.supply', batchParams), true);
+  assert.equal(batched(), false);
+  assert.equal(unrelated(), true);
+  finishRequest(registry, 'source.supply', batchParams);
   assert.equal(beginRequest(registry, 'dict-rule.put', {}), false);
   assert.equal(unrelated(), true);
 });
@@ -663,24 +670,103 @@ test('source supply admits only a generation-current version read even when the 
   } finally { coordinator.close(); }
 });
 
-test('bundled source supply refreshes open searches once after committed item updates', { timeout: 3000 }, async (t) => {
+test('bundled source supply applies the shipped collection in one Core transaction',
+  { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false }, async () => {
   const rawFiles = new URL('../../entry/src/main/resources/rawfile/', import.meta.url);
   const read = (file: string) => readFile(new URL(file, rawFiles), 'utf8');
   const index = JSON.parse(await read('bundled-sources/index.json')) as {
-    bundleId: string; digest: string; items: { sourceId: string; itemDigest: string }[];
+    digest: string; items: { sourceId: string }[];
+  };
+  const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-core-bundled-source-batch-'));
+  const operations: unknown[] = [];
+  const updates: unknown[] = [];
+  const refreshes: string[][] = [];
+  const failures: string[] = [];
+  const cli = await createRealCoreCliRuntime({ dataDirectory });
+  try {
+    const resources = {
+      digest: index.digest, read, legacyIds: async () => [], current: () => true,
+      request: (params: JsonObject, onUpdate?: NonNullable<BookRequestOptions['onUpdate']>) => {
+        operations.push(params['operation']);
+        return cli.request('source.supply', params, { onUpdate: event => {
+          updates.push(event.kind);
+          onUpdate?.(event);
+        } });
+      },
+      onSourcesChanged: (ids: string[]) => { refreshes.push(ids); },
+      failure: (sourceId: string, error: Error) => { failures.push(`${sourceId}: ${error.message}`); },
+    };
+    const summary = await supplyBundledSources(resources);
+    assert.deepEqual(failures, []);
+    assert.equal(summary.processed, 160);
+    assert.equal(summary.installedOrUpgraded, 160);
+    assert.equal(summary.failed, 0);
+    assert.deepEqual(operations, ['status', 'status', 'applyBatch']);
+    assert.deepEqual(updates, ['sourceChanged']);
+    assert.deepEqual(refreshes, [index.items.map(item => item.sourceId)]);
+    const listed = await cli.request('source.list');
+    assert.equal((listed.data['sources'] as JsonObject[]).length, 160);
+    assert.equal((await supplyBundledSources(resources)).installedOrUpgraded, 0);
+    assert.deepEqual(operations, ['status', 'status', 'applyBatch', 'status']);
+    assert.equal(refreshes.length, 1);
+  } finally {
+    await cli.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('real Core validates and publishes 161 source supply items atomically',
+  { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false }, async () => {
+  const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-core-source-batch-capacity-'));
+  const cli = await createRealCoreCliRuntime({ dataDirectory });
+  const items = Array.from({ length: 161 }, (_, index) => {
+    const sourceId = `https://sources.example.test/${index}`;
+    const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+    const rules = { bookSourceUrl: sourceId };
+    const document = JSON.stringify({ ...rules, bookSourceName: `Example ${index}`,
+      builtinId: `fixture-${index}`, builtinVersion: 1, ruleFingerprint: sha256(JSON.stringify(rules)) });
+    return { sourceId, document, itemDigest: sha256(document) };
+  });
+  const batch = { operation: 'applyBatch', bundleId: 'fixture', digest: 'fixture-v1', items };
+  const updates: unknown[] = [];
+  const options: BookRequestOptions = { onUpdate: event => updates.push(event.data['sourceIds']) };
+  try {
+    await assert.rejects(cli.request('source.supply', { ...batch,
+      items: [...items.slice(0, -1), { ...items[160], itemDigest: '0'.repeat(64) }] }, options), /resource digest mismatch/);
+    assert.deepEqual(updates, []);
+    assert.deepEqual((await cli.request('source.list')).data['sources'], []);
+    const accepted = await cli.request('source.supply', batch, options);
+    assert.equal(accepted.data['complete'], true);
+    assert.equal((accepted.data['items'] as JsonObject[]).filter(item => item['changed'] === true).length, 161);
+    assert.deepEqual(updates, [items.map(item => item.sourceId)]);
+    assert.deepEqual((await cli.request('source.supply', { operation: 'status', bundleId: batch.bundleId,
+      digest: batch.digest })).data, { complete: true });
+  } finally {
+    await cli.close();
+    await rm(dataDirectory, { recursive: true, force: true });
+  }
+});
+
+test('bundled source supply refreshes open searches once after committed batch updates', { timeout: 3000 }, async (t) => {
+  const rawFiles = new URL('../../entry/src/main/resources/rawfile/', import.meta.url);
+  const read = (file: string) => readFile(new URL(file, rawFiles), 'utf8');
+  const index = JSON.parse(await read('bundled-sources/index.json')) as {
+    bundleId: string; digest: string; items: { sourceId: string; itemDigest: string; file: string }[];
   };
   const [first, second, ...unchanged] = index.items;
-  for (const outcome of ['item failure', 'interruption', 'complete', 'commit with lost acknowledgment', 'timeout without a commit']) await t.test(outcome, async () => {
+  for (const outcome of ['item failure', 'resource failure', 'interruption', 'complete', 'commit with lost acknowledgment', 'update with lost acknowledgment', 'timeout without a commit']) await t.test(outcome, async () => {
     const sources = new Map([first, second].map(({ sourceId }) => [sourceId, 'v1']));
     const receipts = new Map(unchanged.map(item => [item.sourceId, item.itemDigest]));
     receipts.set(first.sourceId, '0'.repeat(64));
     const updates: string[] = [];
-    let sourceReads = 0, finished = 0, publications = 0, resets = 0, readbacks = 0;
+    let sourceReads = 0, publications = 0, resets = 0, readbacks = 0;
     let current = true;
-    const committedDespiteTimeout = outcome === 'commit with lost acknowledgment';
+    const committedDespiteTimeout = outcome === 'commit with lost acknowledgment' || outcome === 'update with lost acknowledgment';
     const noCommit = outcome === 'timeout without a commit';
-    const failsSecondItem = outcome === 'item failure' || committedDespiteTimeout || noCommit;
-    const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
+    const itemFailure = outcome === 'item failure';
+    const resourceFailure = outcome === 'resource failure';
+    const committed = outcome === 'complete' || committedDespiteTimeout;
+    const coordinator = new BookAcquisitionCoordinator(async (method, params, options) => {
       switch (method) {
         case 'source.list':
           sourceReads += 1;
@@ -698,18 +784,23 @@ test('bundled source supply refreshes open searches once after committed item up
             }
             return result(method, 3, { items: Array.from(receipts, ([sourceId, itemDigest]) => ({ sourceId, itemDigest, dirty: false })) });
           }
-          if (operation === 'finish') { finished += 1; return result(method, 4, { complete: true }); }
-          assert.equal(operation, 'apply');
+          assert.equal(operation, 'applyBatch');
           assert.equal(publications, 0);
-          const sourceId = params['sourceId'] as string;
-          updates.push(sourceId);
-          if (failsSecondItem && sourceId === second.sourceId) throw new Error('Second item failed');
+          const items = params['items'] as JsonObject[];
+          updates.push(...items.map(item => item['sourceId'] as string));
+          if (itemFailure) throw new Error('Second item rejected the batch');
           if (noCommit) throw new Error('Reader-Core request timed out: 5');
-          sources.set(sourceId, 'v2');
-          receipts.set(sourceId, params['itemDigest'] as string);
-          if (committedDespiteTimeout && sourceId === first.sourceId) throw new Error('Reader-Core request timed out: 5');
-          if (outcome === 'interruption') current = false;
-          return result(method, 5, { accepted: true, changed: true });
+          const applied = items.map(item => {
+            const sourceId = item['sourceId'] as string;
+            sources.set(sourceId, 'v2');
+            receipts.set(sourceId, item['itemDigest'] as string);
+            return { sourceId, accepted: true, changed: true };
+          });
+          if (outcome === 'commit with lost acknowledgment') throw new Error('Reader-Core request timed out: 5');
+          options.onUpdate?.({ protocolVersion: 1, type: 'update', requestId: 5, kind: 'sourceChanged',
+            data: { bundleId: index.bundleId, sourceIds: updates } });
+          if (outcome === 'update with lost acknowledgment') throw new Error('Reader-Core request timed out: 5');
+          return result(method, 5, { complete: true, items: applied });
         }
         default: return assert.fail(method);
       }
@@ -727,21 +818,26 @@ test('bundled source supply refreshes open searches once after committed item up
       await setImmediate();
       assert.equal(search.sources().find(source => source.sourceId === first.sourceId)?.sourceVersion, 'v1');
       const summary = await supplyBundledSources({
-        digest: index.digest, read, legacyIds: async () => [], current: () => current,
-        request: params => coordinator.request('source.supply', params, {}, 'background'),
+        digest: index.digest, legacyIds: async () => [], current: () => current,
+        read: async file => {
+          if (resourceFailure && file === second.file) throw new Error('Bundle document unavailable');
+          const text = await read(file);
+          if (outcome === 'interruption' && file !== 'bundled-sources/index.json') current = false;
+          return text;
+        },
+        request: (params, onUpdate) => coordinator.request('source.supply', params, { onUpdate }, 'background'),
         onSourcesChanged: ids => { publications += 1; coordinator.bundledSourcesChanged(ids); },
       });
-      assert.deepEqual(updates, outcome === 'interruption' ? [first.sourceId] : [first.sourceId, second.sourceId]);
-      assert.equal(summary.failed, committedDespiteTimeout || noCommit ? 2 : outcome === 'item failure' ? 1 : 0);
+      assert.deepEqual(updates, outcome === 'interruption' || resourceFailure ? [] : [first.sourceId, second.sourceId]);
+      assert.equal(summary.failed, resourceFailure ? 1 : itemFailure || committedDespiteTimeout || noCommit ? 2 : 0);
       assert.equal(summary.interrupted, outcome === 'interruption');
-      assert.equal(summary.installedOrUpgraded, committedDespiteTimeout || noCommit ? 0 : outcome === 'complete' ? 2 : 1);
-      assert.equal(finished, outcome === 'complete' ? 1 : 0);
-      assert.equal(readbacks, failsSecondItem ? 1 : 0);
-      assert.equal(publications, noCommit ? 0 : 1);
-      if (!noCommit) await refreshed.promise;
-      assert.equal(resets, noCommit ? 0 : 1);
-      assert.equal(sourceReads, noCommit ? 1 : 2);
-      const version = noCommit ? 'v1' : 'v2';
+      assert.equal(summary.installedOrUpgraded, outcome === 'complete' ? 2 : 0);
+      assert.equal(readbacks, itemFailure || committedDespiteTimeout || noCommit ? 1 : 0);
+      assert.equal(publications, committed ? 1 : 0);
+      if (committed) await refreshed.promise;
+      assert.equal(resets, committed ? 1 : 0);
+      assert.equal(sourceReads, committed ? 2 : 1);
+      const version = committed ? 'v2' : 'v1';
       assert.equal(search.sources().find(source => source.sourceId === first.sourceId)?.sourceVersion, version);
       assert.equal(await coordinator.currentSourceVersion(first.sourceId), version);
     } finally {
@@ -752,7 +848,85 @@ test('bundled source supply refreshes open searches once after committed item up
   });
 });
 
-test('a reconciled supply commit invalidates the old versions cached after item timeouts without an open search', { timeout: 3000 }, async () => {
+test('bundled source supply resumes older receipts without restoring predecessor withdrawals', async () => {
+  const rawFiles = new URL('../../entry/src/main/resources/rawfile/', import.meta.url);
+  const read = (file: string) => readFile(new URL(file, rawFiles), 'utf8');
+  const index = JSON.parse(await read('bundled-sources/index.json')) as {
+    bundleId: string; digest: string; items: { sourceId: string; itemDigest: string; file: string }[];
+  };
+  const [withdrawn, pending, ...settled] = index.items;
+  const retired = 'https://retired.example.test';
+  const operations: unknown[] = [];
+  const published: string[][] = [];
+  const summary = await supplyBundledSources({
+    digest: index.digest, read, legacyIds: async () => [pending.sourceId], current: () => true,
+    async request(params, onUpdate) {
+      operations.push(params['operation']);
+      switch (params['operation']) {
+        case 'status': {
+          const items = params['bundleId'] === index.bundleId
+            ? [...settled.map(item => ({ ...item, dirty: false })),
+              { sourceId: pending.sourceId, itemDigest: 'prior', dirty: true },
+              { sourceId: retired, itemDigest: 'prior', dirty: true }]
+            : [{ sourceId: withdrawn.sourceId, itemDigest: 'withdrawn', dirty: false }];
+          return result('source.supply', 1, { items });
+        }
+        case 'withdraw': {
+          assert.equal(params['sourceId'], retired);
+          return result('source.supply', 2, { accepted: true, changed: true });
+        }
+        case 'applyBatch': {
+          assert.deepEqual(params['items'], [{ sourceId: pending.sourceId, itemDigest: pending.itemDigest,
+            document: await read(pending.file), legacyManaged: true }]);
+          onUpdate?.({ protocolVersion: 1, type: 'update', requestId: 3, kind: 'sourceChanged',
+            data: { bundleId: index.bundleId, sourceIds: [pending.sourceId] } });
+          return result('source.supply', 3, { complete: true,
+            items: [{ sourceId: pending.sourceId, accepted: true, changed: true }] });
+        }
+        default: return assert.fail(String(params['operation']));
+      }
+    },
+    onSourcesChanged: ids => published.push(ids),
+  });
+  assert.deepEqual(operations, ['status', 'status', 'withdraw', 'applyBatch']);
+  assert.equal(summary.processed, 160);
+  assert.equal(summary.installedOrUpgraded, 2);
+  assert.deepEqual(published, [[retired, pending.sourceId]]);
+});
+
+test('a complete older source supply with an unsealed digest only seals its receipt', async () => {
+  const rawFiles = new URL('../../entry/src/main/resources/rawfile/', import.meta.url);
+  const index = JSON.parse(await readFile(new URL('bundled-sources/index.json', rawFiles), 'utf8')) as {
+    bundleId: string; digest: string; items: Array<{ sourceId: string; itemDigest: string }>;
+  };
+  const expected = index.items.map(({ sourceId, itemDigest }) => ({ sourceId, itemDigest }));
+  const operations: unknown[] = [];
+  const summary = await supplyBundledSources({
+    digest: index.digest, legacyIds: async () => [], current: () => true,
+    read: file => {
+      assert.equal(file, 'bundled-sources/index.json');
+      return readFile(new URL(file, rawFiles), 'utf8');
+    },
+    async request(params) {
+      const operation = params['operation'];
+      operations.push(operation);
+      if (operation === 'status') {
+        const items = params['bundleId'] === index.bundleId ? expected.map(item => ({ ...item, dirty: false })) : [];
+        return result('source.supply', 1, { items });
+      }
+      assert.equal(operation, 'finish');
+      assert.equal(params['bundleId'], index.bundleId);
+      assert.deepEqual(params['expected'], expected);
+      return result('source.supply', 2, { complete: true });
+    },
+    onSourcesChanged: () => assert.fail('sealing old item receipts must not reload sources'),
+  });
+  assert.deepEqual(operations, ['status', 'status', 'finish']);
+  assert.equal(summary.processed, expected.length);
+  assert.equal(summary.failed, 0);
+});
+
+test('a reconciled supply commit invalidates the old versions cached after a batch timeout without an open search', { timeout: 3000 }, async () => {
   const rawFiles = new URL('../../entry/src/main/resources/rawfile/', import.meta.url);
   const read = (file: string) => readFile(new URL(file, rawFiles), 'utf8');
   const index = JSON.parse(await read('bundled-sources/index.json')) as {
@@ -777,8 +951,8 @@ test('a reconciled supply commit invalidates the old versions cached after item 
       return result(method, 1, { sources: sourceId === undefined ? rows : rows.filter(row => row.sourceId === sourceId) });
     }
     assert.equal(method, 'source.supply');
-    if (params['operation'] === 'apply') {
-      requested.push(params['sourceId'] as string);
+    if (params['operation'] === 'applyBatch') {
+      requested.push(...(params['items'] as JsonObject[]).map(item => item['sourceId'] as string));
       throw new Error('Reader-Core request timed out: 2');
     }
     assert.equal(params['operation'], 'status');
@@ -822,7 +996,7 @@ test('a reconciled supply commit invalidates the old versions cached after item 
   }
 });
 
-test('lost supply ACKs with failed readback invalidate all unresolved sources once', async () => {
+test('a lost supply batch ACK with failed readback invalidates all unresolved sources once', async () => {
   const rawFiles = new URL('../../entry/src/main/resources/rawfile/', import.meta.url);
   const read = (file: string) => readFile(new URL(file, rawFiles), 'utf8');
   const index = JSON.parse(await read('bundled-sources/index.json')) as {
@@ -835,8 +1009,8 @@ test('lost supply ACKs with failed readback invalidate all unresolved sources on
   const summary = await supplyBundledSources({
     digest: index.digest, read, legacyIds: async () => [], current: () => true,
     async request(params) {
-      if (params['operation'] === 'apply') {
-        attempted.push(params['sourceId'] as string);
+      if (params['operation'] === 'applyBatch') {
+        attempted.push(...(params['items'] as JsonObject[]).map(item => item['sourceId'] as string));
         throw new Error('Source supply ACK lost');
       }
       assert.equal(params['operation'], 'status');
@@ -870,6 +1044,7 @@ async function verifySaturatedDownloadControls(withQueuedReport: boolean): Promi
   const settle = 'cache.download.operation.settle';
   const report = 'cache.chapter.materialization.report';
   let receipt: { binding: JsonObject; action: string; phase: string; data: JsonObject } | undefined;
+  const originals = new Map<string, JsonObject>();
   const coordinator = new BookAcquisitionCoordinator(async (method, params) => {
     calls.push(method);
     const id = calls.length;
@@ -879,6 +1054,11 @@ async function verifySaturatedDownloadControls(withQueuedReport: boolean): Promi
       case 'cache.book.status': return result(method, id, { ...book, chapters: [] });
       case query: {
         const head = params['action'] === 'prefetch' ? undefined : receipt;
+        if (params['expected'] !== undefined) {
+          const original = originals.get(String(params['operationId']));
+          assert.ok(original, 'read back the exact admitted operation');
+          assert.deepEqual(params['expected'], { action: params['action'], params: original });
+        }
         return result(method, id, { head: head?.binding ?? null,
           receipt: head !== undefined && head.binding['operationId'] === params['operationId'] ? head : null });
       }
@@ -889,6 +1069,7 @@ async function verifySaturatedDownloadControls(withQueuedReport: boolean): Promi
         const sequence = action === 'report' ? 1 : Number(withQueuedReport) + (action === 'pause' ? 1 : 2);
         assert.equal(params['sequence'], sequence);
         assert.equal(receipt?.phase, sequence === 1 ? undefined : 'settled');
+        originals.set(String(params['operationId']), params);
         const data = { ...chapter, state: action === 'report' ? 'completed' : action === 'pause' ? 'paused' : 'cancelled' };
         receipt = { binding: { operationId: params['operationId']!, sequence: params['sequence']!, payloadFingerprint: 'fingerprint' },
           action, phase: 'committed', data };
@@ -923,10 +1104,10 @@ async function verifySaturatedDownloadControls(withQueuedReport: boolean): Promi
     const controls = Promise.all([core.control(book, 0, 'pause'), core.control(book, 0, 'cancel')]);
     void controls.catch(() => {});
     await setImmediate();
-    const reportCalls = withQueuedReport ? [query, query, report, query, settle] : [];
-    const pauseQueries = withQueuedReport ? [query, query, query] : [query, query];
+    const reportCalls = withQueuedReport ? [query, report, query, settle] : [];
+    const pauseQueries = withQueuedReport ? [query, query] : [query];
     assert.deepEqual(calls, [...blockers, ...reportCalls, ...pauseQueries, 'cache.download.pause', query, settle,
-      query, query, query, 'cache.download.cancel', query, settle]);
+      query, query, 'cache.download.cancel', query, settle]);
     if (materialization !== undefined) assert.deepEqual((await materialization).data, { ...chapter, state: 'completed' });
     assert.deepEqual(await controls, [{ ...chapter, state: 'paused' }, { ...chapter, state: 'cancelled' }]);
     release.resolve(result('held', 1));

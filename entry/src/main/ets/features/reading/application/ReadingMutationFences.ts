@@ -72,7 +72,7 @@ export function classifyReadingMutationEffects(method: string, params: JsonObjec
   const effectMethod = resolved.method;
   const effectParams = resolved.params;
   const sourceSupplyReceipt = effectMethod === 'source.supply' &&
-    (effectParams['operation'] === 'apply' || effectParams['operation'] === 'withdraw');
+    (effectParams['operation'] === 'apply' || effectParams['operation'] === 'applyBatch' || effectParams['operation'] === 'withdraw');
   const changesSources =
     effectMethod === 'source.import' ||
     effectMethod === 'source.update' ||
@@ -130,6 +130,17 @@ function bookScope(params: JsonObject): PreparationMutationScope {
 }
 
 export function mutationScopes(method: string, params: JsonObject): PreparationMutationScope[] {
+  if (method === 'source.supply' && params['operation'] === 'applyBatch') {
+    const items = params['items'];
+    if (!Array.isArray(items) || items.length === 0) return [{ kind: 'global' }];
+    const sourceIds = new Set<string>();
+    for (const raw of items) {
+      const sourceId = fenceObject(raw)['sourceId'];
+      if (typeof sourceId !== 'string' || sourceId.trim().length === 0) return [{ kind: 'global' }];
+      sourceIds.add(sourceId);
+    }
+    return Array.from(sourceIds).map((sourceId: string): PreparationMutationScope => ({ kind: 'source', sourceId }));
+  }
   if (method === 'source.update' || method === 'source.supply') return sourceScope(params['sourceId']);
   if (method === 'source.delete') {
     const ids = params['sourceIds'];

@@ -1,9 +1,9 @@
-import type { JsonObject, ReaderCoreResultEvent, ReaderCoreRuntime } from '@reader/core-harmony';
+import type { JsonObject, ReaderCoreResultEvent, ReaderCoreRuntime, ReaderCoreUpdateEvent } from '@reader/core-harmony';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import type { ReaderHostRegistry } from './ReaderHostRegistry';
 import type { BookRequestOptions } from './BookRequestScheduler';
 import { errorMessageOf } from '../common/ErrorMessage';
-import { supplyBundledSources } from './IncrementalBundledSourceSupply';
+import { supplyBundledSources, type IncrementalSupplySummary } from './IncrementalBundledSourceSupply';
 import { BundledSourceLedger } from './BundledBookSourceSupply';
 
 const LOG_DOMAIN = 0x5244;
@@ -16,14 +16,7 @@ interface BundledBookSourceInstallerPorts {
   readonly onSourcesChanged: (reconciledSourceIds: string[]) => void;
 }
 
-export type BundledSourceInstallSummary = {
-  collectionRecords: number;
-  uniqueSourceIds: number;
-  processed: number;
-  installedOrUpgraded: number;
-  failed: number;
-  interrupted: boolean;
-};
+export type BundledSourceInstallSummary = IncrementalSupplySummary;
 
 /** Reconciles the shipped sources against Core and the legacy managed-copy ledger. */
 export class ReaderBundledBookSourceInstaller {
@@ -51,8 +44,8 @@ export class ReaderBundledBookSourceInstaller {
     return supplyBundledSources({
       digest: this.digest,
       read: (file: string): Promise<string> => this.host.readBundledRawFileText(file),
-      request: (params: JsonObject): Promise<ReaderCoreResultEvent> =>
-        this.ports.request('source.supply', params, { timeoutMs: 30000 }, 'background'),
+      request: (params: JsonObject, onUpdate?: (event: ReaderCoreUpdateEvent) => void): Promise<ReaderCoreResultEvent> =>
+        this.ports.request('source.supply', params, { timeoutMs: 30000, onUpdate }, 'background'),
       legacyIds: async (): Promise<string[]> => (await BundledSourceLedger.load(this.host.getContext())).persistedSourceIds(),
       current: (): boolean => this.ports.ready(),
       onSourcesChanged: this.ports.onSourcesChanged,

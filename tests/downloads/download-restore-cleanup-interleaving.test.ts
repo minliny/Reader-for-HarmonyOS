@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { downloadChapterUrl, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   READING_COMMON_SPECIFIERS,
@@ -78,14 +78,19 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
   });
   closeCore = () => cli.close();
   const { sourceId, bookId } = shelfBook;
-  await importDownloadSource(cli, sourceId);
+  const baseUrl = `https://example.test/${sourceId}`;
+  await cli.request('source.import', { sourceId, baseUrl, bookSource: {
+    bookSourceName: 'Restore race source', bookSourceUrl: baseUrl, bookSourceType: 0,
+    ruleToc: { chapterList: 'ol li', chapterName: 'a@text', chapterUrl: 'a@href' },
+    ruleContent: { content: 'article@html' },
+  } });
   await installDownloadCatalog(cli, shelfBook, 4);
   // Seed the body before the race is armed. The cached Core body lets the
   // prefetch issue a real materialization lease without a Host callback.
   const chapterUrl = downloadChapterUrl(bookId, 3);
   await cli.request('chapter.content', {
     sourceId, bookId, chapterIndex: 3, chapterUrl, chapterTitle: 'Chapter 3',
-    chapterResponse: '<article>A complete, readable chapter body for the restore race.</article>',
+    chapterResponse: '<article>A complete, readable chapter body for the restore race.<img src="https://example.test/restore.png"></article>',
   });
   const operationId = '12345678-1234-4234-8123-123456789abc/1';
   await cli.request('cache.book.prefetch', {
@@ -99,7 +104,9 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
   rpcCalls.length = 0;
   raceArmed = true;
 
-  const bridge = makeBridge(cli);
+  const runtime = { ...cli, prefetchReadingImage: async () => {}, markOfflineImageChapterComplete: async () => {},
+    isOfflineImageChapterComplete: async () => true };
+  const bridge = makeBridge(runtime);
   closeBridge = () => bridge.closeCoordinator();
   return { bridge, rpcCalls, getPhase };
 }

@@ -85,7 +85,7 @@ export class BookRequestScheduler {
     // Each check owns its original Core request and diagnostics, even when
     // two callers happen to select the same sources and capability levels.
     const shareable = options.hostRequest === undefined && options.onCoreAccepted === undefined && options.onQueued === undefined &&
-      !usesBackgroundSourceCheckLane(method) && !isIndependentBookRequest(method);
+      options.onUpdate === undefined && !usesBackgroundSourceCheckLane(method) && !isIndependentBookRequest(method);
     // A catalog join may promote its queued work without promoting an
     // independent read with identical wire parameters. Sharing also requires
     // the same timeout so the first caller's budget cannot override another's.
@@ -183,6 +183,7 @@ export class BookRequestScheduler {
       }
       const requestOptions: BookRequestOptions = { timeoutMs: job.options.timeoutMs,
         pollMs: job.options.pollMs, hostRequest: job.options.hostRequest,
+        onUpdate: job.options.onUpdate,
         onSourceCheckStage: job.options.onSourceCheckStage,
         onCoreAccepted: job.options.onCoreAccepted,
         shouldCancel: (): boolean => this.cancelled(job) };
