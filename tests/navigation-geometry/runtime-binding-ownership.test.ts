@@ -31,6 +31,7 @@ interface RuntimeOwnershipSpy {
   waitForDownloadStorageIdle?: () => Promise<void>;
   startBundledSources?: () => Promise<void>;
   ownershipEvents?: string[];
+  entryPrepForegroundes: number;
 }
 
 const spy: RuntimeOwnershipSpy = {
@@ -39,6 +40,7 @@ const spy: RuntimeOwnershipSpy = {
   schedulerVisibilityChanged: 0,
   releasedUnusedCount: 0,
   committedInputs: [],
+  entryPrepForegroundes: 0,
   prepareSystemLocalBookInput: async (uri: string) => ({ state: 'ready', input: { bookId: uri } }),
   loadShelfBook: async (sourceId: string, bookId: string) => ({
     sourceId,
@@ -89,7 +91,13 @@ const hooks = registerStrictHarmonyHooks({
     '/ReadingEntryPreparation': `
       const deps = globalThis.__rtOwnershipDeps;
       export class ReadingEntryPreparation {
-        constructor() { deps.spy.entryPrepConstructions += 1; }
+        constructor(_runtime, _memory, lifecycle) {
+          deps.spy.entryPrepConstructions += 1;
+          this.lifecycle = lifecycle;
+        }
+        setForeground() {
+          if (this.lifecycle.retired?.() !== true) deps.spy.entryPrepForegroundes += 1;
+        }
         setPaused(paused) { deps.spy.entryPrepPauses.push(paused); }
         releaseOptionalMemory() {}
         captureContentValidity() { return () => false; }
@@ -108,21 +116,24 @@ const hooks = registerStrictHarmonyHooks({
         constructor(ctx, _network, _fixture, _searchReady, acceptsWork) {
           this.ctx = ctx;
           this.acceptsWork = acceptsWork;
+          const assets = new deps.ReaderHostLocalBookAssets(ctx);
+          this.localBooks = {
+            prepareSystemLocalBookInput: (uri) => acceptsWork()
+              ? deps.spy.prepareSystemLocalBookInput(uri)
+              : Promise.reject(new Error('Reader Host is no longer available after teardown')),
+            commitLocalBookInput: async (input) => {
+              if (!acceptsWork()) throw new Error('Reader Host is no longer available after teardown');
+              deps.spy.committedInputs.push(input.bookId);
+              return { bookId: input.bookId };
+            },
+            releaseLocalBookAsset: (bookId) => assets.releaseLocalBookAsset(bookId),
+            setCoreStageReconciler: (reconcile) => assets.setCoreStageReconciler(reconcile),
+          };
         }
         getContext() { return this.ctx; }
         attachAbilityContext(ctx) { this.ctx = ctx; }
         canAcceptRead() { return this.acceptsWork(); }
         setResponseAssetBridge() {}
-        setLocalBookStageReconciler(reconcile) { this.reconcileLocalBookStage = reconcile; }
-        releaseLocalBookAsset(bookId) {
-          this.localAssets ??= new deps.ReaderHostLocalBookAssets(this.ctx);
-          return this.localAssets.releaseLocalBookAsset(bookId);
-        }
-        async prepareSystemLocalBookInput(uri) { return deps.spy.prepareSystemLocalBookInput(uri); }
-        async commitLocalBookInput(input) {
-          deps.spy.committedInputs.push(input.bookId);
-          return { bookId: input.bookId };
-        }
       }
     `,
     '/ReaderCoreGateway': `
@@ -264,6 +275,7 @@ function resetSpy(): void {
   spy.schedulerVisibilityChanged = 0;
   spy.releasedUnusedCount = 0;
   spy.committedInputs = [];
+  spy.entryPrepForegroundes = 0;
   spy.prepareSystemLocalBookInput = async (uri: string) => ({ state: 'ready', input: { bookId: uri } });
   spy.waitForDownloadStorageIdle = undefined;
   spy.loadShelfBook = async (sourceId: string, bookId: string) => ({
@@ -330,6 +342,8 @@ test('ReaderRuntimeOwner closes new-work admission synchronously and exposes a r
   try {
     await owner.start();
     assert.equal(owner.legacySnapshotRecovery, 'none');
+    owner.readingEntryPreparations().setForeground(true, true);
+    assert.equal(spy.entryPrepForegroundes, 1);
     const host = (owner as unknown as { hostRegistry: { canAcceptRead(): boolean } }).hostRegistry;
     const closing = owner.close();
 
@@ -337,6 +351,16 @@ test('ReaderRuntimeOwner closes new-work admission synchronously and exposes a r
     // already admitted progress flush. Every new-work entry is already closed.
     assert.equal(host.canAcceptRead(), false);
     assert.throws(() => owner.ttsHost, /no longer available after teardown/);
+    owner.readingEntryPreparations().setForeground(true, true);
+    assert.equal(spy.entryPrepForegroundes, 1);
+    await assert.rejects(owner.localBooks.prepareSystemLocalBookInput('file:///late.txt'),
+      /no longer available after teardown/);
+    await assert.rejects(owner.localBooks.commitLocalBookInput({
+      fileName: 'late.txt',
+      bookId: `local:${'a'.repeat(64)}`,
+      stagedPath: '/tmp/late.source',
+      assetKind: 'source',
+    }), /no longer available after teardown/);
     owner.startPostRecoveryBackgroundTasks();
     await new Promise<void>(resolve => setImmediate(resolve));
     assert.equal(bundledStarts, 0);
@@ -848,7 +872,8 @@ test('real ReaderRuntimeOwner owns the active system file host and disposes it o
     hostA.receive({ action: 'ohos.want.action.viewData', uri: 'file:///self-reinstall.txt' });
     await delivered;
     unsub();
-    assert.equal(hostA.peek()?.book?.bookId, 'file:///self-reinstall.txt');
+    assert.equal(hostA.peek()?.book?.bookId, 'file:///self-reinstall.txt',
+      `unexpected delivery: ${JSON.stringify(hostA.peek())}`);
 
     // close() disposes and clears hostA.
     await owner.close();

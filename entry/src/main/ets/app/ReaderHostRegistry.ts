@@ -42,7 +42,6 @@ import {
   type LocalBookAssetCommit,
   type LocalBookInput,
   type LocalBookPreparation,
-  type PendingLocalImportFinalize,
 } from './ReaderHostLocalBookAssets';
 import { ReaderHostSnapshotStore } from './ReaderHostSnapshotStore';
 
@@ -105,7 +104,7 @@ export class ReaderHostRegistry {
   private readonly sourceChecks = new Map<number, { onStage?: (stage: string) => void }>();
   private readonly snapshots: ReaderHostSnapshotStore;
   private readonly jsonDocuments: ReaderHostJsonDocuments;
-  private readonly localBooks: ReaderHostLocalBookAssets;
+  readonly localBooks: ReaderHostLocalBookAssets;
 
   constructor(context: common.UIAbilityContext, mangaOfflineProbe?: MangaOfflineNetworkProbe,
     publicFixture?: ReaderPublicFixtureScope, publicSearchHttpIsCurrent?: () => boolean,
@@ -132,6 +131,7 @@ export class ReaderHostRegistry {
       this.fixtureDirectory,
       this.publicSearchHttpFixture,
       publicSearchHttpIsCurrent,
+      startsNewWork,
     );
   }
 
@@ -509,43 +509,11 @@ export class ReaderHostRegistry {
     return this.localBooks.rollbackLocalBookAsset(commit);
   }
 
-  /**
-   * Release the Host-owned source archive after Core has committed a local
-   * book deletion. The legacy EPUB name remains eligible for cleanup after migration.
-   */
-  releaseLocalBookAsset(bookId: string): Promise<void> {
-    return this.localBooks.releaseLocalBookAsset(bookId);
-  }
-
-  /**
-   * Retain one opaque Core compensation token when the visible shelf commit
-   * succeeded but `import.finalize` did not receive an acknowledgement.
-   * This file is app-private, bounded, and atomically replaced; no token is
-   * written to logs, diagnostics, page state, or user export files.
-   */
-  enqueuePendingLocalImportFinalize(rollbackToken: JsonObject): Promise<void> {
-    return this.localBooks.enqueuePendingLocalImportFinalize(rollbackToken);
-  }
-
-  /** Read validated opaque cleanup work for the runtime startup drain. */
-  readPendingLocalImportFinalizes(): Promise<PendingLocalImportFinalize[]> {
-    return this.localBooks.readPendingLocalImportFinalizes();
-  }
-
-  /** Remove one cleanup entry only after Core has accepted `import.finalize`. */
-  removePendingLocalImportFinalize(transactionId: string): Promise<void> {
-    return this.localBooks.removePendingLocalImportFinalize(transactionId);
-  }
-
   /** Reconcile completed staged local books only after verifying Core shelf state. */
   reconcileAbandonedLocalBookStages(
     isBookExpected: (bookId: string) => Promise<boolean | undefined>,
   ): Promise<boolean> {
     return this.localBooks.reconcileAbandonedStagesWithCore(isBookExpected);
-  }
-
-  setLocalBookStageReconciler(reconciler: (() => Promise<void>) | undefined): void {
-    this.localBooks.setCoreStageReconciler(reconciler);
   }
 
   private requireLiveHost(): void {

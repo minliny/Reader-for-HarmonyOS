@@ -184,7 +184,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       (): boolean => this.fixtures.searchHttpReady(),
       (): boolean => this.acceptsNewWork());
     this.jsonDocuments = this.hostRegistry;
-    this.localBooks = this.hostRegistry;
+    this.localBooks = this.hostRegistry.localBooks;
     this.sourceHost = this.hostRegistry;
     this.ttsRouter = new HarmonyTtsHostRouter(
       new HarmonySystemTtsHost(),
@@ -426,7 +426,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   readingEntryPreparations(): ReadingEntryPreparation {
     if (this.entryPreparations === undefined) {
       this.entryPreparations = new ReadingEntryPreparation(this, this.optionalEntryMemoryEnabled, {
-        retired: (): boolean => this.state === 'closing' || this.state === 'closed',
+        retired: (): boolean => !this.acceptsNewWork(),
         foregroundEntered: (): void => this.background.foregroundEntered(),
         maintainMangaExpiry: (): void => {
           this.backgroundScheduler.runSingleFlight('mangaExpiry',
@@ -602,7 +602,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       ? ReaderRuntimeOwner.isCurrent(this) && this.acceptsReadyWork() && this.activationScope.isCurrent()
       : this.libraryOperations !== undefined && this.runtime !== undefined && originalLibrary();
     if (!current) throw new Error('BOOKSHELF_REMOVAL_CLEANUP_RETIRED');
-    return this.trackLibraryOperation(this.hostRegistry.releaseLocalBookAsset(bookId));
+    return this.trackLibraryOperation(this.hostRegistry.localBooks.releaseLocalBookAsset(bookId));
   }
 
   trackLibraryOperation<T>(task: Promise<T>, finishShelfRemoval?: () => Promise<void>): Promise<T> {
@@ -628,7 +628,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     // Host app-private storage remains valid during teardown; allowing this
     // write while the Core runtime is closing closes the last crash window
     // between the visible shelf commit and the deferred cleanup enqueue.
-    await this.hostRegistry.enqueuePendingLocalImportFinalize(rollbackToken);
+    await this.hostRegistry.localBooks.enqueuePendingLocalImportFinalize(rollbackToken);
   }
 
   async close(): Promise<void> {

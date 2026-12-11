@@ -189,6 +189,30 @@ test('R34: ReaderBackgroundTaskCoordinator deduplicates single-flight slots, pru
   assert.equal(coordinator.isRunning('mangaExpiry'), false);
 });
 
+test('R34: ReaderBackgroundTaskCoordinator drains work appended during an active drain', async () => {
+  const coordinator = new ReaderBackgroundTaskCoordinator();
+  const initial = Promise.withResolvers<void>();
+  const appended = Promise.withResolvers<void>();
+  let secondStarted = false;
+
+  coordinator.track(initial.promise);
+  const draining = coordinator.drain();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  coordinator.track(appended.promise.then(() => { secondStarted = true; }));
+
+  initial.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(secondStarted, false);
+  assert.equal(coordinator.activeCount(), 1);
+
+  appended.resolve();
+  const results = await draining;
+  assert.equal(secondStarted, true);
+  assert.equal(results.length, 2);
+  assert.ok(results.every(result => result.status === 'fulfilled'));
+  assert.equal(coordinator.activeCount(), 0);
+});
+
 test('R34: background owner starts once, preserves order, and stops safely', async () => {
   const spy = {
     order: [] as string[],
@@ -210,9 +234,7 @@ test('R34: background owner starts once, preserves order, and stops safely', asy
       supportsCoreCapability: () => true,
       getUIAbilityContext: () => ({ filesDir: '/tmp/reader' }),
     },
-    host: {
-      setLocalBookStageReconciler(_reconciler: () => Promise<void>) {},
-    },
+    host: { localBooks: { setCoreStageReconciler(_reconciler: () => Promise<void>) {} } },
     publisher: {
       request: async () => ({ data: {} }),
       supportsCoreCapability: () => true,

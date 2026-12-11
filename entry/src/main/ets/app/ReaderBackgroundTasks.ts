@@ -65,7 +65,7 @@ export class ReaderBackgroundTasks {
     this.state = 'running';
     this.recoverReadingRecord();
     void this.drainLegacyReadingProgress();
-    ports.host.setLocalBookStageReconciler((): Promise<void> => ports.ready() && this.state === 'running'
+    ports.host.localBooks.setCoreStageReconciler((): Promise<void> => ports.ready() && this.state === 'running'
       ? recoverPendingLocalImportFinalizes(ports.host, runtime, ports.ready) : Promise.resolve());
     if (ports.fixtures.allowsBundledSources()) {
       this.schedule((): Promise<void> => new ReaderBundledBookSourceInstaller(ports.host, {
