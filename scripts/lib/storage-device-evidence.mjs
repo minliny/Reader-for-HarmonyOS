@@ -2,14 +2,15 @@
 // complete DB/WAL/SHM bytes, then the candidate's compiled read-only inspector.
 // There is deliberately no CLI argument for an externally asserted PASS JSON.
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { otherHdcLeaseActive } from '../../tools/reader-hdc-lease.mjs';
 import { portableSpawnSync, resolveHarmonyTool } from './harmony-toolchain.mjs';
 import { storageSha256 as sha } from '../../../Reader-Core/scripts/storage-build-contract.mjs';
 import { verifyStorageInspector } from '../../../Reader-Core/scripts/storage-inspector-identity.mjs';
+import { resolveCargoTargetDir } from './cargo-target-dir.mjs';
 import { installedStorageIdentity } from './storage-deployment-admission.mjs';
 import { assertSameTargetBoot } from './hap-delivery-evidence.mjs';
 import { restrictPrivateDirectoryPermissions } from './private-file.cjs';
@@ -294,8 +295,15 @@ function deviceFiles(context) {
     names.map(name => { const path = `${storageRoot}/${name}`; return `if test -e ${quote(path)}; then test -f ${quote(path)}; test ! -L ${quote(path)}; sha256sum ${quote(path)}; else printf 'MISSING ${name}\\n'; fi`; }).join('; '), 'official sandbox storage file observation', true);
   return parseStorageFileObservation(output);
 }
-function probeCopy(inspector, database) {
-  const output = localCommand(inspector.binaryPath, [dirname(database)], 'candidate Core storage inspector');
+function probeCopy(inspectorBytes, database) {
+  // Recovery storage may be on a noexec mount.
+  const commandDirectory = mkdtempSync(resolve(tmpdir(), 'reader-storage-inspector-'));
+  const executable = resolve(commandDirectory, 'storage_inspect');
+  let output;
+  try {
+    writeFileSync(executable, inspectorBytes, { flag: 'wx', mode: 0o700 });
+    output = localCommand(executable, [dirname(database)], 'candidate Core storage inspector');
+  } finally { rmSync(commandDirectory, { recursive: true, force: true }); }
   const observed = JSON.parse(output);
   const admission = observed.admission;
   if (observed.format !== 'reader.storage-observation' || observed.version !== 1 || observed.admitted !== true ||
@@ -337,7 +345,12 @@ export function collectStorageDeviceEvidence(context) {
   const deploymentRoot = resolveStorageDeploymentRoot();
   const keepRuns = storageDeploymentLimit(process.env);
   // Missing/stale tools fail before stopping the application or acquiring data.
-  const inspector = verifyStorageInspector(resolve(coreRoot, process.env.CARGO_TARGET_DIR || 'target', 'storage-inspector'), context.candidate);
+  const inspector = verifyStorageInspector(resolve(resolveCargoTargetDir(coreRoot), 'storage-inspector'), context.candidate);
+  // A concurrent Core build can replace the executable at the shared path.
+  const inspectorBytes = readFileSync(inspector.binaryPath);
+  if (inspectorBytes.length !== inspector.identity.binaryBytes || sha(inspectorBytes) !== inspector.identity.binarySha256) {
+    throw new Error('storage inspector changed during admission');
+  }
   const python = resolveHarmonyTool('python', { cwd: hostRoot });
   const bundle = bundleDetails(context);
   let sandboxRestored = false;
@@ -395,7 +408,7 @@ export function collectStorageDeviceEvidence(context) {
     const sourceSidecar = before.find(record => record.name === 'storage-meta.json');
     const sidecarRecord = sourceSidecar.sha256 !== null ? localRecord(sidecar) : null;
     if (sidecarRecord && sidecarRecord.sha256 !== sourceSidecar.sha256) throw new Error('storage admission sidecar is not the captured source');
-    const observation = probeCopy(inspector, database);
+    const observation = probeCopy(inspectorBytes, database);
     const layout = observation.layout === null ? null : { ...observation.layout, dataFormatGeneration: observation.observedDataFormatGeneration };
     const backupBytes = JSON.stringify(backup, null, 2) + '\n';
     writeFileSync(resolve(staging, 'backup.json'), backupBytes, { flag: 'wx', mode: 0o600 });

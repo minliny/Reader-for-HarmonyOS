@@ -253,6 +253,10 @@ prepare_tools() {
 
 build_native() {
   cd "$core"
+  local cargo_dirs
+  cargo_dirs=$("$READER_NODE" "$host/scripts/lib/cargo-target-dir.mjs" --json)
+  CARGO_BUILD_BUILD_DIR=$("$READER_NODE" -p 'JSON.parse(process.argv[1]).buildDir' "$cargo_dirs")
+  export CARGO_BUILD_BUILD_DIR
   timeout --kill-after=30s 45m bash scripts/build-harmony-napi.sh --abi "$abi"
 }
 

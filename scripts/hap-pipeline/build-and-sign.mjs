@@ -21,7 +21,7 @@ import { startRegularInputSnapshots } from '../lib/regular-input-snapshot.mjs';
 import { STORAGE_BOOTSTRAP_RESOURCE, publishStorageDeliveryContract } from '../lib/storage-delivery-contract.mjs';
 import { DEFAULT_ARTIFACT_ROOT, acquireHapBuildWorkspace, applyHapRetention, planHapRetention,
   timestampId, writeJson } from './locks-and-retention.mjs';
-import { checkNativeInputs, generateAcceptanceProvenance, nativeProvenanceArguments,
+import { checkNativeInputs, generateAcceptanceProvenance, harmonySccacheEnv, nativeProvenanceArguments,
   resolveBookturnCxxSccacheLauncher, resolveCoreProfile, requireAcceptanceInputs,
   resolveStorageBootstrapIdentityPath } from './native-inputs.mjs';
 import { BUNDLE_NAME, DEFAULT_SIGNING_PROFILE, beginBuildTracking, buildTimingBreakdown,
@@ -412,11 +412,13 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
     measureBuildStep('toolchain.prepare', () =>
       prepareHvigorWrapperTools(sharedHvigorTools, isolatedHvigorTools, wrapperToolFingerprint, sourceTools, stopSandboxDaemon));
     const signingKey = Buffer.from(sha256Bytes(JSON.stringify([signingMode, signingBefore, effectiveProfile.sha256])));
+    const sccacheEnv = harmonySccacheEnv(buildLease.env);
     const pipelineToken = incremental ? incrementalDaemonToken(sandboxRoot, {
       abi, coreProfile, signing: signingKey.toString(), wrapperToolFingerprint,
       sdkHome: resolveHarmonyTool('sdkHome', { cwd: REPO_ROOT }), toolchain: appIdentity.contentSnapshot.buildIdentityInputs.toolchain,
       jobs: buildLease.env.READER_BUILD_JOBS, cargo: buildLease.env.CARGO_BUILD_JOBS,
       cmake: buildLease.env.CMAKE_BUILD_PARALLEL_LEVEL, lowPriority: buildLease.env.READER_BUILD_LOW_PRIORITY === '1',
+      sccacheCacheSize: sccacheEnv.SCCACHE_CACHE_SIZE,
     }, stopSandboxDaemon) : randomUUID();
     activeBuildAttempt?.protect(pipelineToken);
     writeSandboxFile(pipelineMarker, Buffer.from(JSON.stringify({
@@ -430,7 +432,7 @@ async function buildImpl(options, inputs, buildStarted, verifyManifestWithInspec
       ? buildLease.env[pathKey]
       : [javaBinDir, ...currentPathEntries].join(delimiter);
     const buildEnvironment = {
-      ...buildLease.env,
+      ...sccacheEnv,
       [pathKey]: hvigorPath,
       ...sdkEnvironment,
       READER_HARMONY_ABI: abi,

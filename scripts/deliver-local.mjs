@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, win32 } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { latestHapInstallReceipt, latestPublishedSignedHap } from './hap-pipeline/locks-and-retention.mjs';
-import { nativeInputPaths } from './hap-pipeline/native-inputs.mjs';
+import { harmonySccacheEnv, nativeInputPaths } from './hap-pipeline/native-inputs.mjs';
 import { sha256Bytes } from './hap-pipeline/workspace-fingerprint.mjs';
 import { parseConnectedTargets } from './hap-pipeline/deploy-and-verify.mjs';
+import { resolveCargoBuildDir, resolveCargoTargetDir } from './lib/cargo-target-dir.mjs';
 import { parsePackageManifest } from './lib/native-package-manifest.mjs';
 import { portableSpawnSync, resolveHarmonyTool } from './lib/harmony-toolchain.mjs';
 
@@ -131,9 +132,14 @@ function shQuote(value) {
   return `'${String(value).replaceAll("'", "'\\''")}'`;
 }
 
-function toPosixPath(inputPath) {
+function toPosixPath(inputPath, wslDistro) {
   if (inputPath.startsWith('/')) return inputPath;
-  const resolved = resolve(inputPath);
+  const resolved = win32.isAbsolute(inputPath) ? inputPath : resolve(inputPath);
+  const wslShare = /^\\\\(?:wsl\.localhost|wsl\$)\\([^\\]+)(\\.*)$/i.exec(resolved);
+  if (wslShare) {
+    if (wslShare[1].toLowerCase() !== wslDistro?.toLowerCase()) fail('The path belongs to another WSL distribution');
+    return wslShare[2].replaceAll('\\', '/');
+  }
   const match = /^([A-Za-z]):[\\/](.*)$/.exec(resolved);
   if (!match) return resolved.replaceAll('\\', '/');
   return `/mnt/${match[1].toLowerCase()}/${match[2].replaceAll('\\', '/')}`;
@@ -161,26 +167,41 @@ function runPosixShell(wslDistro, script) {
   return ['wsl.exe', ['-d', wslDistro, '--', 'bash', '-lc', script]];
 }
 
-function queryPosixShell(wslDistro, script) {
+export function queryPosixShell(wslDistro, script) {
   const [command, args] = runPosixShell(wslDistro, script);
   const result = portableSpawnSync(command, args, { encoding: 'utf8' });
   if (result.error || result.status !== 0) return '';
-  return cleanWslText(result.stdout).trim();
+  const output = cleanWslText(result.stdout);
+  return output.endsWith('\n') ? output.slice(0, -1) : output;
 }
 
-function resolvePosixCargoTargetDir(wslDistro) {
-  if (process.env.READER_WSL_CARGO_TARGET_DIR?.trim()) {
-    return process.env.READER_WSL_CARGO_TARGET_DIR.trim();
+export function wslCargoDirectoryCommand(wslDistro, corePosix, hostPosix, env = process.env) {
+  const translateOverride = value => value && !value.startsWith('/') ? toPosixPath(resolve(CORE_ROOT, value), wslDistro) : value;
+  const intermediate = env.CARGO_BUILD_BUILD_DIR;
+  // Cargo expands relative expressions and templates from the WSL workspace.
+  const buildDir = intermediate?.startsWith('/') ? intermediate : win32.isAbsolute(intermediate ?? '')
+    ? toPosixPath(intermediate, wslDistro) : intermediate?.replaceAll('\\', '/');
+  const overrides = Object.entries({
+    CARGO_TARGET_DIR: translateOverride(env.CARGO_TARGET_DIR) ?? env.READER_WSL_CARGO_TARGET_DIR,
+    CARGO_BUILD_TARGET_DIR: translateOverride(env.CARGO_BUILD_TARGET_DIR),
+    CARGO_BUILD_BUILD_DIR: buildDir,
+  }).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${shQuote(value)} `).join('');
+  const resolver = `${hostPosix}/scripts/lib/cargo-target-dir.mjs`;
+  const fallback = /^\/mnt\/[a-z](?:\/|$)/i.test(corePosix) ? ' "$HOME/.cache/reader-cargo-target"' : '';
+  return `cd ${shQuote(corePosix)} && ${overrides}node ${shQuote(resolver)} --json ${shQuote(corePosix)}${fallback}`;
+}
+
+function resolvePosixCargoDirs(wslDistro, corePosix, hostPosix) {
+  if (!wslDistro) {
+    const targetDir = resolveCargoTargetDir(CORE_ROOT);
+    return { targetDir, buildDir: resolveCargoBuildDir(CORE_ROOT, { ...process.env, CARGO_TARGET_DIR: targetDir }) };
   }
-  if (process.platform !== 'win32') {
-    return process.env.CARGO_TARGET_DIR?.trim() || resolve(homedir(), '.cache/reader-cargo-target');
-  }
-  const detected = queryPosixShell(wslDistro, 'printf %s "${CARGO_TARGET_DIR:-$HOME/.cache/reader-cargo-target}"');
-  return detected || resolve(CORE_ROOT, 'target');
+  const result = queryPosixShell(wslDistro, wslCargoDirectoryCommand(wslDistro, corePosix, hostPosix));
+  if (result) return JSON.parse(result);
 }
 
 function resolveWslHostHdcServer(wslDistro) {
-  const gateway = queryPosixShell(wslDistro, "ip route show default 2>/dev/null | awk '{print $3; exit}'");
+  const gateway = queryPosixShell(wslDistro, "ip route show default 2>/dev/null | awk '{print $3; exit}'").trim();
   return gateway ? `${gateway}:8710` : '127.0.0.1:8710';
 }
 
@@ -197,20 +218,15 @@ function discoverWindowsDevEcoSdk() {
 }
 
 function resolveHostBuildEnv(baseEnv, wslDistro, posixCargoTargetDir) {
-  if (process.platform !== 'win32') {
-    if (!baseEnv.CARGO_TARGET_DIR && posixCargoTargetDir) {
-      return { ...baseEnv, CARGO_TARGET_DIR: posixCargoTargetDir };
-    }
-    return baseEnv;
-  }
-  const env = { ...baseEnv };
+  const targetDir = wslDistro && posixCargoTargetDir
+    ? `\\\\wsl.localhost\\${wslDistro}${posixCargoTargetDir.replaceAll('/', '\\')}`
+    : posixCargoTargetDir ?? resolveCargoTargetDir(CORE_ROOT, baseEnv);
+  const env = harmonySccacheEnv({ ...baseEnv, CARGO_TARGET_DIR: targetDir });
+  if (process.platform !== 'win32') return env;
   const discovered = discoverWindowsDevEcoSdk();
   if (discovered && (!env.READER_HARMONY_SDK_HOME || /harmony-clt-6\.1\.0/i.test(env.READER_HARMONY_SDK_HOME))) {
     env.READER_DEVECO_HOME = env.READER_DEVECO_HOME || discovered.studioDir;
     env.READER_HARMONY_SDK_HOME = discovered.sdkDir;
-  }
-  if (!env.CARGO_TARGET_DIR && posixCargoTargetDir?.startsWith('/') && wslDistro) {
-    env.CARGO_TARGET_DIR = `\\\\wsl.localhost\\${wslDistro}${posixCargoTargetDir.replaceAll('/', '\\')}`;
   }
   return env;
 }
@@ -332,7 +348,11 @@ function main() {
     fail(`Reader-Core sibling repository not found: ${CORE_ROOT}`, 1);
   }
   const wslDistro = detectWslDistro(options.wslDistro);
-  const posixCargoTargetDir = resolvePosixCargoTargetDir(wslDistro);
+  const corePosix = toPosixPath(CORE_ROOT, wslDistro);
+  const hostPosix = toPosixPath(REPO_ROOT, wslDistro);
+  const { targetDir: posixCargoTargetDir, buildDir: posixCargoBuildDir } = resolvePosixCargoDirs(wslDistro, corePosix, hostPosix) ?? {};
+  const needsPosixCargo = options.rebuildCore || (options.backupStorage && (options.installVm || options.installPhysical));
+  if (needsPosixCargo && (!posixCargoTargetDir || !posixCargoBuildDir)) fail('Could not resolve the WSL Cargo directories');
   const hostBaseEnv = resolveHostBuildEnv(process.env, wslDistro, posixCargoTargetDir);
   const hostBuildEnv = options.timings ? { ...hostBaseEnv, READER_HAP_TIMINGS: '1' } : hostBaseEnv;
   const localServerKey = options.vmServer || '127.0.0.1:8710';
@@ -347,9 +367,11 @@ function main() {
   }
 
   const pipeline = resolve(REPO_ROOT, 'scripts/hap-pipeline.mjs');
-  const corePosix = toPosixPath(CORE_ROOT);
-  const hostPosix = toPosixPath(REPO_ROOT);
-  const posixCargoEnv = `CARGO_TARGET_DIR=${shQuote(posixCargoTargetDir)}`;
+  const posixCargoEnv = posixCargoTargetDir ? `CARGO_TARGET_DIR=${shQuote(posixCargoTargetDir)}` : '';
+  const buildDirEnv = posixCargoBuildDir ? ` CARGO_BUILD_BUILD_DIR=${shQuote(posixCargoBuildDir)}` : '';
+  const cacheLimit = shQuote(hostBaseEnv.SCCACHE_CACHE_SIZE);
+  const posixBuildEnv = `${posixCargoEnv}${buildDirEnv} SCCACHE_CACHE_SIZE=${wslDistro && !process.env.SCCACHE_CACHE_SIZE
+    ? `\${SCCACHE_CACHE_SIZE:-${cacheLimit}}` : cacheLimit}`;
 
   const plannedSteps = [];
   let hostVendorDirty = false;
@@ -383,7 +405,7 @@ function main() {
     if (options.rebuildCore) {
       const [cmd, args] = runPosixShell(
         wslDistro,
-        `cd ${shQuote(corePosix)} && ${posixCargoEnv} bash scripts/build-harmony-napi.sh --abi ${shQuote(abi)} --profile ${shQuote(options.coreProfile)}`,
+        `cd ${shQuote(corePosix)} && ${posixBuildEnv} bash scripts/build-harmony-napi.sh --abi ${shQuote(abi)} --profile ${shQuote(options.coreProfile)}`,
       );
       plannedSteps.push({ name: `core-napi-${abi}`, command: cmd, args, cwd: WORKSPACE_ROOT });
       plannedSteps.push({
@@ -441,7 +463,7 @@ function main() {
   if (options.dryRun) {
     const backupPlan = [];
     if (options.backupStorage && options.installVm) {
-      const vmLogPosix = vmLog ? toPosixPath(vmLog) : '';
+      const vmLogPosix = vmLog ? toPosixPath(vmLog, wslDistro) : '';
       backupPlan.push({
         abi: 'x86_64',
         kind: 'vm',
@@ -476,6 +498,7 @@ function main() {
       platform: process.platform,
       wslDistro: wslDistro ?? null,
       posixCargoTargetDir,
+      posixCargoBuildDir,
       abis: options.abis,
       incremental: options.incremental,
       fast: options.fast,
@@ -530,7 +553,7 @@ function main() {
   if (options.backupStorage && (options.installVm || options.installPhysical)) {
     const backupTargets = [];
     if (options.installVm) {
-      backupTargets.push({ abi: 'x86_64', kind: 'vm', target: vmTarget, vmLocation: 'remote', vmLog: vmLog ? toPosixPath(vmLog) : '' });
+      backupTargets.push({ abi: 'x86_64', kind: 'vm', target: vmTarget, vmLocation: 'remote', vmLog: vmLog ? toPosixPath(vmLog, wslDistro) : '' });
     }
     if (options.installPhysical) {
       backupTargets.push({ abi: 'arm64-v8a', kind: 'physical', target: physicalTarget });
@@ -539,7 +562,7 @@ function main() {
     for (const item of backupTargets) {
       const runInfo = runs[item.abi];
       if (!runInfo) fail(`missing ${item.abi} run for ${item.kind} install`, 1);
-      const manifestPosix = toPosixPath(runInfo.manifest);
+      const manifestPosix = toPosixPath(runInfo.manifest, wslDistro);
       if (!inspectorChecked) {
         const inspectorVerifyScript =
           `cd ${shQuote(corePosix)} && ${posixCargoEnv} node --input-type=module -e ` +
@@ -558,7 +581,7 @@ function main() {
         if (checkResult.status !== 0) {
           const [buildCmd, buildArgs] = runPosixShell(
             wslDistro,
-            `cd ${shQuote(corePosix)} && ${posixCargoEnv} bash scripts/build-storage-inspector.sh`,
+            `cd ${shQuote(corePosix)} && ${posixBuildEnv} bash scripts/build-storage-inspector.sh`,
           );
           timingsMs.storageInspectorBuild = runStep('storage-inspector-build', buildCmd, buildArgs).milliseconds;
         }
@@ -603,9 +626,11 @@ function main() {
   }, null, 2));
 }
 
-try {
-  main();
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exitCode = Number.isInteger(error?.exitCode) ? error.exitCode : 1;
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  try {
+    main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = Number.isInteger(error?.exitCode) ? error.exitCode : 1;
+  }
 }

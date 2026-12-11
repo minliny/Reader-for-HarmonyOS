@@ -33,9 +33,12 @@ function fixtureEnv(t, key, value) {
   });
 }
 
-function prepareToolInputs(t, { python = process.execPath, binary = 'unexecuted test inspector' } = {}) {
+function prepareToolInputs(t, { python = process.execPath, binary = 'unexecuted test inspector', useCargoConfig = false } = {}) {
   const cache = temporaryDirectory(t);
-  fixtureEnv(t, 'CARGO_TARGET_DIR', cache);
+  if (useCargoConfig) {
+    fixtureEnv(t, 'CARGO_TARGET_DIR', undefined);
+    fixtureEnv(t, 'CARGO_BUILD_TARGET_DIR', cache);
+  } else fixtureEnv(t, 'CARGO_TARGET_DIR', cache);
   fixtureEnv(t, 'READER_PYTHON', python);
 
   const candidate = {
@@ -51,13 +54,14 @@ function prepareToolInputs(t, { python = process.execPath, binary = 'unexecuted 
     fingerprint: candidate.coreInputFingerprint,
     files: [{ path: 'storage/storage-contract.v1.json', sha256: candidate.contractSha256 }],
   });
-  writeFileSync(join(examples, 'storage_inspect'), binary, { mode: 0o700 });
+  const inspectorPath = join(examples, 'storage_inspect');
+  writeFileSync(inspectorPath, binary, { mode: 0o700 });
   writeFileSync(join(inspector, 'core-input-snapshot.json'), snapshot);
   writeFileSync(join(inspector, 'identity.json'), JSON.stringify({
     format: 'reader.storage-inspector-build', version: 1, platform: process.platform, arch: process.arch, host: `${process.platform}-${process.arch}`,
     binarySha256: hash(binary), binaryBytes: Buffer.byteLength(binary), snapshotSha256: hash(snapshot), ...candidate,
   }));
-  return candidate;
+  return { candidate, inspectorPath };
 }
 
 function checkedResult(command, output) {
@@ -68,7 +72,7 @@ function checkedResult(command, output) {
 
 function collectorFixture(t, { access, files, transfer, mode = 'install', targetKind, vmLocation, noLaunch, queryOther, applicationInfo, toolInputs }) {
   const calls = [];
-  const candidate = prepareToolInputs(t, toolInputs);
+  const { candidate, inspectorPath } = prepareToolInputs(t, toolInputs);
   const installed = { bundlePresent: true, uid };
   const initialReadiness = {
     status: 'PASS', bootCompleted: true, sceneBoardStable: true, bootIdentitySource: 'kernel-boot-id',
@@ -113,7 +117,7 @@ function collectorFixture(t, { access, files, transfer, mode = 'install', target
       return files(command);
     },
   };
-  return { context, calls };
+  return { context, calls, inspectorPath };
 }
 
 test('storage deployment root resolves linked worktrees and honors an explicit override', t => {
@@ -350,7 +354,7 @@ test('SQLite snapshot removes working copies and preserves the raw DB, WAL, SHM 
   for (const [name, contents] of files) assert.deepEqual(readFileSync(join(raw, name)), contents);
 });
 
-function capturedStorageFixture(t) {
+function capturedStorageFixture(t, duringTransfer) {
   const { python, root, raw, files } = sqliteStorageFixture(t);
   const deploymentRoot = join(root, 'deployments');
   const leases = temporaryDirectory(t);
@@ -361,6 +365,8 @@ function capturedStorageFixture(t) {
     admission: { freshStorage: false, requiresMigration: false, layout: {}, explicitMigration: null, observedDataFormatGeneration: 1 } };
   const binary = `#!/bin/sh
 set -eu
+analysis=\${1%/*}
+case "$0" in "\${analysis%/*}"/*) exit 96 ;; esac
 test -f "$1/reader-core.sqlite3"
 test -f "$1/storage-meta.json"
 printf '%s\\n' '${JSON.stringify(observation)}'
@@ -370,11 +376,12 @@ printf '%s\\n' '${JSON.stringify(observation)}'
     ...[...files].map(([name, contents]) => `${hash(contents)}  ${deviceRoot}/${name}`),
     `MISSING ${databaseName}-journal`,
   ].join('\n');
-  const { context } = collectorFixture(t, {
-    toolInputs: { python, binary },
+  const { context, inspectorPath } = collectorFixture(t, {
+    toolInputs: { python, binary, useCargoConfig: true },
     access: command => checkedResult(command, ''),
     files: command => checkedResult(command, observationLines),
     transfer(source, destination) {
+      duringTransfer?.(inspectorPath);
       assert.equal(source, `${deviceRoot}/${basename(destination)}`);
       const staging = join(destination, '..', '..');
       assert.deepEqual(JSON.parse(readFileSync(join(staging, 'capture.json'), 'utf8')), {
@@ -389,6 +396,18 @@ printf '%s\\n' '${JSON.stringify(observation)}'
   const directory = collector.recovery.directory;
   return { collector, deploymentRoot, directory, staging: join(deploymentRoot, `.capture-${basename(directory)}`), files, leases };
 }
+
+test('the collector executes the verified inspector despite replacement in the configured shared target', { skip: process.platform === 'win32' }, t => {
+  let replaced = false;
+  const { collector, directory, staging } = capturedStorageFixture(t, inspectorPath => {
+    writeFileSync(inspectorPath, '#!/bin/sh\nexit 99\n');
+    replaced = true;
+  });
+  assert.ok(replaced);
+  assert.equal(existsSync(join(staging, 'analysis', 'storage_inspect')), false);
+  collector.release({ requireRecovery: true });
+  assert.equal(existsSync(join(directory, 'analysis')), false);
+});
 
 test('release keeps the current unchanged recovery bytes and enforces the cap even with newer history', { skip: process.platform === 'win32' }, t => {
   const { collector, deploymentRoot, directory, staging, files, leases } = capturedStorageFixture(t);
