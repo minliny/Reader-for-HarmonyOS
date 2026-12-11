@@ -71,26 +71,28 @@ async function createRig(t: TestContext, options: {
   let stagedCount = 0;
   const sourcePath = (bookId: string) => join(assetDir, bookId.replace(/^local:/, '') + '.source');
   const runtime = {
-    async retainedLocalBookSourcePath(bookId: string) {
-      const path = sourcePath(bookId);
-      try {
-        return (await stat(path)).isFile() ? path : undefined;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
-        throw error;
-      }
-    },
-    async commitLocalBookInput(input: BookInput) {
-      const path = sourcePath(input.bookId);
-      await rename(input.stagedPath, path);
-      commits.push(path);
-      return { bookId: input.bookId, assetKind: input.assetKind, path, created: true };
-    },
-    async discardLocalBookInput(input: BookInput) {
-      await rm(input.stagedPath, { force: true });
-    },
-    async rollbackLocalBookAsset(input: { path: string }) {
-      await rm(input.path, { force: true });
+    localBooks: {
+      async retainedLocalBookSourcePath(bookId: string) {
+        const path = sourcePath(bookId);
+        try {
+          return (await stat(path)).isFile() ? path : undefined;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+          throw error;
+        }
+      },
+      async commitLocalBookInput(input: BookInput) {
+        const path = sourcePath(input.bookId);
+        await rename(input.stagedPath, path);
+        commits.push(path);
+        return { bookId: input.bookId, assetKind: input.assetKind, path, created: true };
+      },
+      async discardLocalBookInput(input: BookInput) {
+        await rm(input.stagedPath, { force: true });
+      },
+      async rollbackLocalBookAsset(input: { path: string }) {
+        await rm(input.path, { force: true });
+      },
     },
     async request(method: string, params: JsonObject) {
       calls.push({ method, params });

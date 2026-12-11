@@ -24,7 +24,8 @@ let cachedDefaultHttpProxyEntry: CachedMetadataEntry<connection.HttpProxy> | und
 let lastObservedPacFileUrl: string | undefined;
 const cachedConnectionPropertiesByNetId = new Map<number, CachedMetadataEntry<connection.ConnectionProperties>>();
 let retainedNetConnection: connection.NetConnection | undefined;
-let netMetadataObserverInstalled = false;
+let netMetadataObserverReady: Promise<boolean> | undefined;
+let netMetadataObserverRegistered = false;
 const networkMetadataInvalidatedListeners = new Set<() => void>();
 
 export function registerNetworkMetadataInvalidatedListener(listener: () => void): () => void {
@@ -53,26 +54,68 @@ function readFreshPacFileUrl(): string {
   return pacFileUrl;
 }
 
-function ensureNetConnectionObserver(): void {
-  if (netMetadataObserverInstalled) return;
-  netMetadataObserverInstalled = true;
+function ensureNetConnectionObserver(): Promise<boolean> {
+  if (netMetadataObserverReady !== undefined) return netMetadataObserverReady;
+  let resolveRegistration: (registered: boolean) => void = (): void => {};
+  const registration = new Promise<boolean>((resolve): void => { resolveRegistration = resolve; });
+  netMetadataObserverReady = registration;
   try {
     const netConnection = connection.createNetConnection();
     retainedNetConnection = netConnection;
-    netConnection.register((): void => {});
     netConnection.on('netAvailable', invalidateNetworkMetadataCache);
     netConnection.on('netCapabilitiesChange', invalidateNetworkMetadataCache);
     netConnection.on('netConnectionPropertiesChange', invalidateNetworkMetadataCache);
     netConnection.on('netLost', invalidateNetworkMetadataCache);
     netConnection.on('netUnavailable', invalidateNetworkMetadataCache);
+    netConnection.register((error): void => {
+      netMetadataObserverRegistered = !error;
+      if (error) {
+        if (retainedNetConnection === netConnection) retainedNetConnection = undefined;
+        if (netMetadataObserverReady === registration) netMetadataObserverReady = undefined;
+      } else {
+        invalidateNetworkMetadataCache();
+      }
+      resolveRegistration(netMetadataObserverRegistered);
+    });
   } catch (_) {
-    // Mock/test environments may not provide active NetConnection observers; TTL remains bounded.
+    netMetadataObserverRegistered = false;
+    retainedNetConnection = undefined;
+    if (netMetadataObserverReady === registration) netMetadataObserverReady = undefined;
+    resolveRegistration(false);
   }
+  return registration;
+}
+
+/** Optional preparation requires an installed process observer and a current
+ * non-metered route. Deep prefetch narrows the same route to Wi-Fi without a
+ * simultaneous cellular bearer. */
+export async function readPreparationNetworkAdmission(): Promise<{ allowed: boolean; deep: boolean }> {
+  if (!await ensureNetConnectionObserver()) return { allowed: false, deep: false };
+  const selected = await selectedNetwork();
+  const capabilities = await connection.getNetCapabilities(selected.handle);
+  const allowed = capabilities.networkCap?.includes(connection.NetCap.NET_CAPABILITY_NOT_METERED) === true;
+  const bearers = capabilities.bearerTypes;
+  return {
+    allowed,
+    deep: allowed && bearers?.includes(connection.NetBearType.BEARER_WIFI) === true &&
+      !bearers.includes(connection.NetBearType.BEARER_CELLULAR),
+  };
 }
 
 export function resetNetworkDnsResolutionCacheForTests(): void {
   networkDnsLookupCoordinator.clearCache();
   invalidateNetworkMetadataCache();
+}
+
+export function resetNetworkMetadataObserverForTests(): void {
+  const retained = retainedNetConnection;
+  retainedNetConnection = undefined;
+  netMetadataObserverReady = undefined;
+  netMetadataObserverRegistered = false;
+  if (retained === undefined) return;
+  try { retained.unregister((): void => {}); } catch (_) {
+    // A native monitor can already be retired while its process route is released.
+  }
 }
 
 export type NetworkTarget = {
@@ -169,7 +212,7 @@ function ownsSyntheticAddress(route: connection.RouteInfo, address: string): boo
 type SelectedNetwork = { handle: connection.NetHandle; appBound: boolean };
 
 async function selectedNetwork(bypassCache: boolean = false): Promise<SelectedNetwork> {
-  ensureNetConnectionObserver();
+  void ensureNetConnectionObserver();
   const now = Date.now();
   if (!bypassCache && cachedSelectedNetworkEntry !== undefined && cachedSelectedNetworkEntry.expiresAt > now) {
     return cachedSelectedNetworkEntry.value;
@@ -191,7 +234,7 @@ async function selectedNetwork(bypassCache: boolean = false): Promise<SelectedNe
 }
 
 async function cachedDefaultHttpProxy(bypassCache: boolean = false): Promise<connection.HttpProxy> {
-  ensureNetConnectionObserver();
+  void ensureNetConnectionObserver();
   const now = Date.now();
   if (!bypassCache && cachedDefaultHttpProxyEntry !== undefined && cachedDefaultHttpProxyEntry.expiresAt > now) {
     return cachedDefaultHttpProxyEntry.value;
@@ -225,7 +268,7 @@ function parsePacProxyEndpoint(pacResult: string, exclusionList: string[]): conn
 }
 
 async function cachedConnectionProperties(network: connection.NetHandle): Promise<connection.ConnectionProperties> {
-  ensureNetConnectionObserver();
+  void ensureNetConnectionObserver();
   const now = Date.now();
   const cached = cachedConnectionPropertiesByNetId.get(network.netId);
   if (cached !== undefined && cached.expiresAt > now) {

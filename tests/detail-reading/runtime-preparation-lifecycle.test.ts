@@ -6,7 +6,6 @@ import type {
   ReadingPreparationContext,
   ReadingSharedShelfSeeds,
 } from '../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts';
-import { ReaderBackgroundTaskCoordinator } from '../../entry/src/main/ets/app/ReaderBackgroundTaskCoordinator.ts';
 
 const hooks = registerStrictHarmonyHooks({
   specifiers: {
@@ -15,11 +14,32 @@ const hooks = registerStrictHarmonyHooks({
   },
   suffixes: {
     ...READING_COMMON_SUFFIXES,
+    '/ReaderBundledBookSourceInstaller':
+      'export class ReaderBundledBookSourceInstaller {' +
+      ' async start() { const s = globalThis.__backgroundCoordinatorSpy; s.order.push("source"); s.source += 1; } }',
+    '/ReaderRuntimeStartup':
+      'export async function recoverPendingLocalImportFinalizes() {' +
+      ' const s = globalThis.__backgroundCoordinatorSpy; s.order.push("import"); s.importFinalize += 1; }',
+    '/ReadingRecordGateway':
+      'export class ReadingRecordGateway {' +
+      ' async recover() { const s = globalThis.__backgroundCoordinatorSpy; s.order.push("record"); s.record += 1; }' +
+      ' currentDeviceId() { return Promise.resolve("device"); }' +
+      ' stopBackground() { globalThis.__backgroundCoordinatorSpy.stop += 1; } }',
+    '/ReadingLegacyProgressDrain':
+      'export class ReadingLegacyProgressDrain {' +
+      ' completion = Promise.resolve();' +
+      ' constructor() { const s = globalThis.__backgroundCoordinatorSpy; s.order.push("legacy"); s.legacy += 1; }' +
+      ' async forBook() {} }\n' +
+      'export class ReadingLegacyProgressRecovery {' +
+      ' recover() { const s = globalThis.__backgroundCoordinatorSpy; s.order.push("legacy"); s.legacy += 1; return Promise.resolve(undefined); } }\n' +
+      'export function readingLegacyProgressStorage() { return {}; }',
     '/ReaderTransientFeedback': 'export function registerReaderSourceActionHandler() { return () => {}; }',
   },
 });
 
 const { ReadingEntryHost } = await import('../../entry/src/main/ets/features/reading/application/ReadingEntryLifecycle.ts');
+const { ReaderBackgroundTaskCoordinator } = await import('../../entry/src/main/ets/app/ReaderBackgroundTaskCoordinator.ts');
+const { ReaderBackgroundTasks } = await import('../../entry/src/main/ets/app/ReaderBackgroundTasks.ts');
 hooks.deregister();
 
 function makeContext(overrides: Partial<ReadingPreparationContext> = {}): ReadingPreparationContext {
@@ -39,11 +59,11 @@ test('R34: preparationVisibilityChanged calls setReadingPreparationContext once 
   const calls: Array<{ foreground: boolean; catalogAllowed: boolean }> = [];
   const paused: boolean[] = [];
   const fakeRuntime = {
-    setReadingPreparationContext(foreground: boolean, catalogAllowed: boolean) {
-      calls.push({ foreground, catalogAllowed });
-    },
     readingEntryPreparations() {
       return {
+        setForeground(foreground: boolean, catalogAllowed: boolean) {
+          calls.push({ foreground, catalogAllowed });
+        },
         setPaused(value: boolean) { paused.push(value); },
         async preparePersistedShelf() {},
         prepareVisible() {},
@@ -167,4 +187,69 @@ test('R34: ReaderBackgroundTaskCoordinator deduplicates single-flight slots, pru
   assert.equal(coordinator.activeCount(), 0);
   assert.equal(coordinator.isRunning('readingProgress'), false);
   assert.equal(coordinator.isRunning('mangaExpiry'), false);
+});
+
+test('R34: background owner starts once, preserves order, and stops safely', async () => {
+  const spy = {
+    order: [] as string[],
+    record: 0,
+    legacy: 0,
+    importFinalize: 0,
+    source: 0,
+    stop: 0,
+    restoreLegacy: 0,
+    reconcile: 0,
+    restoreCoordinator: 0,
+  };
+  (globalThis as Record<string, unknown>)['__backgroundCoordinatorSpy'] = spy;
+  const scheduler = new ReaderBackgroundTaskCoordinator();
+  const background = new ReaderBackgroundTasks({
+    scheduler,
+    runtime: {
+      request: async () => ({ data: {} }),
+      supportsCoreCapability: () => true,
+      getUIAbilityContext: () => ({ filesDir: '/tmp/reader' }),
+    },
+    host: {
+      setLocalBookStageReconciler(_reconciler: () => Promise<void>) {},
+    },
+    publisher: {
+      request: async () => ({ data: {} }),
+      supportsCoreCapability: () => true,
+    },
+    fixtures: { allowsBundledSources: () => true, hasPublicFixture: () => false },
+    downloads: {
+      async recoverAfterStartup() {
+        spy.order.push('download', 'reconcile', 'restore-coordinator');
+        spy.restoreLegacy += 1;
+        spy.reconcile += 1;
+        spy.restoreCoordinator += 1;
+      },
+    },
+    activation: { isCurrent: () => true, generation: () => 7 },
+    ready: () => true,
+    current: () => true,
+    trackLibraryTask: async (task: Promise<void>) => task,
+    bundledSourceSha256: 'source-sha',
+  } as never);
+  background.start({} as never);
+  background.start({} as never);
+  await scheduler.drain();
+  assert.deepEqual(spy.order.slice(0, 7), [
+    'record', 'legacy', 'source', 'import', 'download', 'reconcile', 'restore-coordinator',
+  ]);
+  assert.deepEqual([spy.record, spy.legacy, spy.importFinalize, spy.source, spy.restoreLegacy, spy.reconcile,
+    spy.restoreCoordinator], [1, 1, 1, 1, 1, 1, 1]);
+
+  background.foregroundEntered();
+  await scheduler.drain();
+  assert.equal(spy.record, 2);
+
+  background.stop();
+  background.foregroundEntered();
+  background.start({} as never);
+  await scheduler.drain();
+  assert.equal(spy.record, 2);
+  assert.equal(spy.stop, 1);
+  delete (globalThis as Record<string, unknown>)['__backgroundCoordinatorSpy'];
 });

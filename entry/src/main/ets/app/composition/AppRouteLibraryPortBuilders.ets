@@ -338,7 +338,7 @@ export function buildDetailScenePorts(host: AppRouteLibraryPortHost): BookshelfD
     },
     retainedShareFile: async (bookId: string, current: () => boolean): Promise<string | undefined> => {
       const owner = host.currentReadingRuntime();
-      return owner === undefined || !current() ? undefined : owner.retainedLocalBookSourcePath(bookId, current);
+      return owner === undefined || !current() ? undefined : owner.localBooks.retainedLocalBookSourcePath(bookId, current);
     },
     openReading: (chapterIndex?: number): void => host.openReading(chapterIndex),
     openDirectory: (): void => host.openFullDirectory(),

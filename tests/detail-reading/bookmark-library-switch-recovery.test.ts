@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { ATOMIC_FILE_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   STRICT_PERFORMANCE_KIT_STUB,
@@ -86,7 +87,7 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
 
     let activeCli = cliOld;
     let overrideWriterId: string | undefined;
-    const runtime = {
+    const runtime = createDownloadRuntimePortFixture({
       getUIAbilityContext: () => ({ filesDir }),
       readLibraryBackupIdentity: async () => {
         const id = await activeCli.readLibraryBackupIdentity();
@@ -96,7 +97,7 @@ test('R23 (real Core): cross-library & restore recovery preserves confirmed mess
       },
       request: (method: string, params: Record<string, unknown>, options?: unknown) =>
         activeCli.request(method, params, options as never),
-    };
+    });
 
     const bookOne = { sourceId: 'local', bookId: 'book-1', title: 'Book One', author: 'Author One' };
     const createContext = {
@@ -513,10 +514,10 @@ test('R17 (real Core): legacy unscoped bookmark intent survives load(), reconcil
 });
 
 test('M26 & M27: ReaderDirectoryHost and ReadingOfflineHost settle queued load() and unregister scope on close', async () => {
-  const runtimeOwner = {
+  const runtimeOwner = createDownloadRuntimePortFixture({
     getUIAbilityContext: () => ({ filesDir: path.join(os.tmpdir(), 'unused-m26') }),
     request: async () => ({ data: {} }),
-  };
+  });
   const dirHost = ReaderDirectoryHost.forRuntime(runtimeOwner as never, () => true)!;
   const offlineHost = ReadingOfflineHost.forRuntime(runtimeOwner as never, () => true)!;
 

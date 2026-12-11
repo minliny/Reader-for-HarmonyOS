@@ -1104,7 +1104,7 @@ export class ReaderTtsSessionCoordinator {
 }
 
 interface ReaderSpeechRuntime extends ReaderTtsRuntime, ReaderHttpTtsRuntime {
-  getTtsHost(): ReaderTtsHost;
+  readonly ttsHost: ReaderTtsHost;
 }
 
 /** The original runtime owns all gateways and the native listener together. */
@@ -1120,7 +1120,7 @@ export class ReaderTtsRuntimeBinding {
     options: ReaderTtsCoordinatorOptions) {
     this.gateway = new ReaderTtsGateway(runtime);
     this.httpGateway = new ReaderHttpTtsGateway(runtime);
-    this.coordinator = new ReaderTtsSessionCoordinator(this.gateway, runtime.getTtsHost(), commit, publish, advance, options);
+    this.coordinator = new ReaderTtsSessionCoordinator(this.gateway, runtime.ttsHost, commit, publish, advance, options);
   }
 }
 

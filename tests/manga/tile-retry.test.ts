@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MangaSessionController } from '../../entry/src/main/ets/features/manga/application/MangaSession.ts';
 import type { MangaPreparedEntry } from '../../entry/src/main/ets/common/MangaContracts.ts';
+import { createReadingImageResourcesFixture } from '../helpers/reading-image-resources-fixture.ts';
 
 test('a native-failed visible tile supports forced retry while a retired tile cannot acquire again', async () => {
   let acquired = 0;
@@ -23,19 +24,21 @@ test('a native-failed visible tile supports forced retry while a retired tile ca
   };
   const controller = new MangaSessionController({
     request: async () => assert.fail('prepared Host rendering does not use a Core RPC'),
-    beginMangaDisplaySession: () => 7,
-    tryAcquireMangaPreparedImage: () => {
-      if (failedPreparedAlias === undefined) return undefined;
-      preparedReads++;
-      return { pixelMap: undefined, fileUri: failedPreparedAlias, width: 600, height: 600, revision: '1' };
-    },
-    loadReadingImage: async (_source, _book, _chapter, _version, _image, _base, _network, _current,
-      _ref, _position, _rules, _preview, _decode, session) => {
-      loadSessions.push(session);
-      const revision = `${++acquired}`;
-      return { pixelMap: undefined, fileUri: `file:///tile-${revision}.png`, width: 600, height: 600, revision };
-    },
-    releaseReadingImage: uri => { released.push(uri); },
+    imageResources: createReadingImageResourcesFixture({
+      beginMangaDisplaySession: () => 7,
+      tryAcquireMangaPreparedImage: () => {
+        if (failedPreparedAlias === undefined) return undefined;
+        preparedReads++;
+        return { pixelMap: undefined, fileUri: failedPreparedAlias, width: 600, height: 600, revision: '1' };
+      },
+      loadReadingImage: async (_source, _book, _chapter, _version, _image, _base, _network, _current,
+        _ref, _position, _rules, _preview, _decode, session) => {
+        loadSessions.push(session);
+        const revision = `${++acquired}`;
+        return { pixelMap: undefined, fileUri: `file:///tile-${revision}.png`, width: 600, height: 600, revision };
+      },
+      releaseReadingImage: uri => { released.push(uri); },
+    }),
   });
   const tile = { ordinal: 0, tileIndex: 0 };
   try {
@@ -65,9 +68,11 @@ test('an unpainted adjacent chapter holds its own image and cannot overwrite the
   const released: string[] = [];
   const runtime: ConstructorParameters<typeof MangaSessionController>[0] = {
     request: async () => assert.fail('prepared chapters are read-only before a confirmed native paint'),
-    loadReadingImage: async (_source, _book, chapter) =>
-      ({ pixelMap: undefined, fileUri: `file:///chapter-${chapter}.png`, width: 600, height: 600, revision: 'p1' }),
-    releaseReadingImage: uri => released.push(uri),
+    imageResources: createReadingImageResourcesFixture({
+      loadReadingImage: async (_source, _book, chapter) =>
+        ({ pixelMap: undefined, fileUri: `file:///chapter-${chapter}.png`, width: 600, height: 600, revision: 'p1' }),
+      releaseReadingImage: uri => released.push(uri),
+    }),
   };
   const first = new MangaSessionController(runtime);
   const next = new MangaSessionController(runtime);
@@ -109,17 +114,18 @@ test('setTileWindow loads visible non-zero tiles concurrently after geometry is 
   const resolvers: Array<() => void> = [];
   const controller = new MangaSessionController({
     request: async () => assert.fail('prepared Host rendering does not use a Core RPC'),
-    loadReadingImage: async (_source, _book, _chapter, _version, _image, _base, _network, _current, _ref, position) => {
-      if ((position ?? 0) === 0) {
-        return { pixelMap: undefined, fileUri: 'file:///tile-0.png', width: 600, height: 600, intrinsicWidth: 600, intrinsicHeight: 1800, revision: '0' };
-      }
-      inflight++;
-      maxInflight = Math.max(maxInflight, inflight);
-      await new Promise<void>(resolve => { resolvers.push(resolve); });
-      inflight--;
-      return { pixelMap: undefined, fileUri: `file:///tile-${position}.png`, width: 600, height: 600, intrinsicWidth: 600, intrinsicHeight: 1800, revision: String(position) };
-    },
-    releaseReadingImage: () => {},
+    imageResources: createReadingImageResourcesFixture({
+      loadReadingImage: async (_source, _book, _chapter, _version, _image, _base, _network, _current, _ref, position) => {
+        if ((position ?? 0) === 0) {
+          return { pixelMap: undefined, fileUri: 'file:///tile-0.png', width: 600, height: 600, intrinsicWidth: 600, intrinsicHeight: 1800, revision: '0' };
+        }
+        inflight++;
+        maxInflight = Math.max(maxInflight, inflight);
+        await new Promise<void>(resolve => { resolvers.push(resolve); });
+        inflight--;
+        return { pixelMap: undefined, fileUri: `file:///tile-${position}.png`, width: 600, height: 600, intrinsicWidth: 600, intrinsicHeight: 1800, revision: String(position) };
+      },
+    }),
   });
   try {
     await controller.openPrepared(entry);
@@ -158,11 +164,12 @@ test('refreshChapter clears/avoids stale pendingReplacement when replace() fails
       if (method === 'reading.progress.get') return { data: entry.progress } as never;
       throw new Error(`unexpected method ${method}`);
     },
-    loadReadingImage: async () => {
-      if (failNextLoad) throw new Error('REPLACE_IMAGE_FAILED');
-      return { pixelMap: undefined, fileUri: 'file:///tile-0.png', width: 600, height: 600, revision: '0' };
-    },
-    releaseReadingImage: () => {},
+    imageResources: createReadingImageResourcesFixture({
+      loadReadingImage: async () => {
+        if (failNextLoad) throw new Error('REPLACE_IMAGE_FAILED');
+        return { pixelMap: undefined, fileUri: 'file:///tile-0.png', width: 600, height: 600, revision: '0' };
+      },
+    }),
   });
   try {
     await controller.openPrepared(entry);
@@ -200,11 +207,12 @@ test('H15: MangaSessionController renews empty resources once on cache miss with
       }
       throw new Error(`unexpected method ${method}`);
     },
-    loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
-      if (!allowNetwork || stillFailsAfterRefresh) throw new Error('CACHE_MISS');
-      return { pixelMap: undefined, fileUri: 'file:///renewed.png', width: 600, height: 600, revision: 'r1' };
-    },
-    releaseReadingImage: () => {},
+    imageResources: createReadingImageResourcesFixture({
+      loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
+        if (!allowNetwork || stillFailsAfterRefresh) throw new Error('CACHE_MISS');
+        return { pixelMap: undefined, fileUri: 'file:///renewed.png', width: 600, height: 600, revision: 'r1' };
+      },
+    }),
   });
   try {
     await controller.openPrepared(entry, false);
@@ -247,11 +255,12 @@ test('H15: retryTile succeeds after an initial refresh failure recovers instead 
       }
       throw new Error(`unexpected method ${method}`);
     },
-    loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
-      if (!allowNetwork) throw new Error('CACHE_MISS');
-      return { pixelMap: undefined, fileUri: 'file:///recovered.png', width: 600, height: 600, revision: 'r2' };
-    },
-    releaseReadingImage: () => {},
+    imageResources: createReadingImageResourcesFixture({
+      loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
+        if (!allowNetwork) throw new Error('CACHE_MISS');
+        return { pixelMap: undefined, fileUri: 'file:///recovered.png', width: 600, height: 600, revision: 'r2' };
+      },
+    }),
   });
   try {
     await controller.openPrepared(entry, false);
@@ -303,13 +312,14 @@ test('M22 & M23: MangaSessionController unregisters reset callback only in close
       }
       throw new Error(`unexpected method ${method}`);
     },
-    loadReadingImage: async (_s, _b, _ci, _cv, url, _cu, allowNetwork) => {
-      if (!allowNetwork) throw new Error('CACHE_MISS');
-      loadedUrls.push(url);
-      return { pixelMap: undefined, fileUri: `file:///loaded-${loadedUrls.length}.png`, width: 600, height: 600, revision: 'r1' };
-    },
-    releaseReadingImage: () => {},
-    releaseMangaDisplaySession: () => { releaseViewCalls += 1; },
+    imageResources: createReadingImageResourcesFixture({
+      loadReadingImage: async (_s, _b, _ci, _cv, url, _cu, allowNetwork) => {
+        if (!allowNetwork) throw new Error('CACHE_MISS');
+        loadedUrls.push(url);
+        return { pixelMap: undefined, fileUri: `file:///loaded-${loadedUrls.length}.png`, width: 600, height: 600, revision: 'r1' };
+      },
+      endMangaDisplaySession: () => { releaseViewCalls += 1; },
+    }),
   });
 
   // M23: tile 0 starts refresh -> window moves away before refresh resolves -> refresh completes -> tile 1 loads using admitted descriptors.

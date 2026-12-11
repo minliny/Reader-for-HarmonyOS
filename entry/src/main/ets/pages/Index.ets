@@ -661,7 +661,7 @@ struct Index {
       feedback: {
         detail: this.detailShelf, messageTopInset: this.messageSafeTop(),
         startupVisible: this.bookshelfContentAcceptsInput(),
-        startup: readerLegacySnapshotRecoveryView(this.journeys.runtime()?.legacySnapshotMigrationRecovery()),
+        startup: readerLegacySnapshotRecoveryView(this.journeys.runtime()?.legacySnapshotRecovery),
         interactive: this.journeys.journeyRecoveryInputAllowed(), canInteract: (): boolean => this.journeys.journeyRecoveryInputAllowed(),
         mangaVisible: this.journeys.canPresentMangaRecovery(), canRetryManga: (): boolean => this.journeys.canPresentMangaRecovery(),
         firstContentRequired: (): boolean => this.route === 'bookshelf' &&

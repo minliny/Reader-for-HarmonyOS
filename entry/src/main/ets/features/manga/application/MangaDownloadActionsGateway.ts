@@ -1,5 +1,6 @@
 import type { JsonObject } from '@reader/core-harmony';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import { readingImageResourcesOf, type ReadingImageResourcesPort } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
 import type { MangaChapterIdentity } from '../../../common/MangaContracts';
 import type { MangaDownloadAction, MangaDownloadChapterState, MangaDownloadChapterStatus,
@@ -28,7 +29,11 @@ function requireObject(value: unknown, code: string): JsonObject {
 
 export class MangaDownloadActionsGateway {
   private readonly runtime: ReadingGatewayRuntime;
-  constructor(runtime: ReadingGatewayRuntime) { this.runtime = runtime; }
+  private readonly images: ReadingImageResourcesPort;
+  constructor(runtime: ReadingGatewayRuntime) {
+    this.runtime = runtime;
+    this.images = readingImageResourcesOf(runtime);
+  }
 
   private async request(method: string, params: JsonObject, current?: () => boolean): Promise<JsonObject> {
     if (current?.() === false) throw new Error('CANCELLED');
@@ -53,8 +58,7 @@ export class MangaDownloadActionsGateway {
         !this.integer(row.retainedAt, Number.MAX_SAFE_INTEGER)) throw new Error(INVALID);
       retentions.push(row);
     }
-    const downloadChapters = this.runtime.listMangaDownloadChapters === undefined ? retentions.map(row => row.chapter) :
-      await this.runtime.listMangaDownloadChapters(sourceId, bookId, current);
+    const downloadChapters = await this.images.listMangaDownloadChapters(sourceId, bookId, current);
     if (current?.() === false || !Array.isArray(downloadChapters) || downloadChapters.some(row => !this.owned(session, row))) throw new Error(INVALID);
     return { chapters, retentions, downloadChapters };
   }
@@ -126,11 +130,9 @@ export class MangaDownloadActionsGateway {
     const snapshot = await this.snapshot(session, current);
     const targets = this.removalTargets(snapshot, session, indexes, expected);
 
-    const inventory = this.runtime.listMangaDownloadVersions, remove = this.runtime.deleteMangaDownload;
-    if (inventory === undefined || remove === undefined) throw new Error('当前暂时无法删除漫画下载，请稍后重试');
     const prepared: ChapterVersions[] = [];
     for (const chapter of targets) {
-      const owned = await this.runtime.listMangaDownloadVersions?.(chapter, current);
+      const owned = await this.images.listMangaDownloadVersions(chapter, current);
       if (current?.() === false || !Array.isArray(owned) || owned.some(version => !this.identity(version))) throw new Error(INVALID);
       const retained = snapshot.retentions.filter(row => row.chapter.chapterId === chapter.chapterId).map(row => row.manifestVersion);
       prepared.push({ chapter, versions: Array.from(new Set(owned.concat(retained))) });
@@ -156,14 +158,14 @@ export class MangaDownloadActionsGateway {
       try {
         for (const version of entry.versions) {
           if (current?.() === false) throw new Error('CANCELLED');
-          const removed = await this.runtime.deleteMangaDownload?.(entry.chapter, version, current);
+          const removed = await this.images.deleteMangaDownload(entry.chapter, version, current);
           if (current?.() === false || typeof removed !== 'boolean') throw new Error(INVALID);
           if (removed) {
             removedVersions++;
             if (version === previousRetention?.manifestVersion) {
               retainedVersionDeleted = true;
             }
-            this.runtime.invalidateMangaStorageClassifications?.(entry.chapter);
+            this.images.invalidateMangaClassifications(entry.chapter);
           } else {
             protectedVersions++;
             entryProtected = true;
@@ -189,14 +191,14 @@ export class MangaDownloadActionsGateway {
   private async release(chapter: MangaChapterIdentity, current?: () => boolean): Promise<void> {
     const outcome = await this.request('manga.retention.set', { chapter: chapter as unknown as JsonObject, retain: false }, current);
     if (outcome['retention'] !== null) throw new Error(INVALID);
-    this.runtime.invalidateMangaStorageClassifications?.(chapter);
+    this.images.invalidateMangaClassifications(chapter);
   }
 
   private async retain(chapter: MangaChapterIdentity, retainedAt: number, current?: () => boolean): Promise<void> {
     const outcome = await this.request('manga.retention.set',
       { chapter: chapter as unknown as JsonObject, retain: true, retainedAt }, current);
     if (outcome['retention'] === null) throw new Error(INVALID);
-    this.runtime.invalidateMangaStorageClassifications?.(chapter);
+    this.images.invalidateMangaClassifications(chapter);
   }
   private removalTargets(snapshot: MangaDownloadSnapshot, session: RemoteReadingSession, indexes?: number[],
     expected?: ReadingDownloadExpectedChapter[]): MangaChapterIdentity[] {
@@ -217,7 +219,6 @@ export class MangaDownloadActionsGateway {
       return row.chapter;
     });
     if (indexes !== undefined) return selected;
-    if (this.runtime.listMangaDownloadChapters === undefined) throw new Error('当前暂时无法管理本书全部下载，请稍后重试');
     const owners = new Map<string, MangaChapterIdentity>();
     for (const item of snapshot.downloadChapters.concat(snapshot.retentions.map(row => row.chapter))) owners.set(item.chapterId, item);
     return Array.from(owners.values());

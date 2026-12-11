@@ -28,6 +28,9 @@ interface RuntimeOwnershipSpy {
   coreRequest?: (method: string) => Promise<{ data: Record<string, unknown> }>;
   pendingMangaGrants?: () => Promise<[]>;
   waitForImagesIdle?: () => Promise<void>;
+  waitForDownloadStorageIdle?: () => Promise<void>;
+  startBundledSources?: () => Promise<void>;
+  ownershipEvents?: string[];
 }
 
 const spy: RuntimeOwnershipSpy = {
@@ -93,15 +96,22 @@ const hooks = registerStrictHarmonyHooks({
         captureMangaImageContentValidity() { return () => false; }
         waitForContentIdle() { return Promise.resolve(); }
         beginRequest() { return false; }
+        advanceIntentEpoch() {}
+        wakeReadingPreparations() {}
+        isMangaPreparationForeground() { return false; }
         close() {}
       }
     `,
     '/ReaderHostRegistry': `
       const deps = globalThis.__rtOwnershipDeps;
       export class ReaderHostRegistry {
-        constructor(ctx) { this.ctx = ctx; }
+        constructor(ctx, _network, _fixture, _searchReady, acceptsWork) {
+          this.ctx = ctx;
+          this.acceptsWork = acceptsWork;
+        }
         getContext() { return this.ctx; }
         attachAbilityContext(ctx) { this.ctx = ctx; }
+        canAcceptRead() { return this.acceptsWork(); }
         setResponseAssetBridge() {}
         setLocalBookStageReconciler(reconcile) { this.reconcileLocalBookStage = reconcile; }
         releaseLocalBookAsset(bookId) {
@@ -150,6 +160,7 @@ const hooks = registerStrictHarmonyHooks({
             complete: async () => {},
             pending: async () => await deps.spy.pendingMangaGrants?.() ?? [],
           });
+          this.storage.close = () => deps.spy.ownershipEvents?.push('storage-close');
         }
         attachAbilityContext() {}
         waitForIdle() { return deps.spy.waitForImagesIdle?.() ?? Promise.resolve(); }
@@ -160,10 +171,20 @@ const hooks = registerStrictHarmonyHooks({
         invalidateMangaClassifications() {}
       }
     `,
-    '/ReaderBundledBookSourceInstaller': 'export class ReaderBundledBookSourceInstaller {}',
+    '/ReaderBundledBookSourceInstaller': `
+      export class ReaderBundledBookSourceInstaller {
+        async start() { await globalThis.__rtOwnershipDeps.spy.startBundledSources?.(); }
+      }
+    `,
     '/HarmonySystemTtsHost': 'export class HarmonySystemTtsHost {}',
     '/HarmonyHttpTtsHost': 'export class HarmonyHttpTtsHost {}',
-    '/HarmonyTtsHostRouter': 'export class HarmonyTtsHostRouter { attachAbilityContext() {} close() { return Promise.resolve(); } }',
+    '/HarmonyTtsHostRouter': `export class HarmonyTtsHostRouter {
+      attachAbilityContext() {}
+      close() {
+        globalThis.__rtOwnershipDeps.spy.ownershipEvents?.push('tts-close');
+        return Promise.resolve();
+      }
+    }`,
     '/HarmonyTtsMediaSession': 'export class HarmonyTtsMediaSession {}',
     '/HarmonyTtsBackgroundSession': 'export class HarmonyTtsBackgroundSession {}',
     '/ReadingBodyImageHost': 'export class ReadingBodyImageHost { static instance = { setMangaMetadataInspector() {}, releaseAllDisplayFiles() {} }; }',
@@ -173,21 +194,44 @@ const hooks = registerStrictHarmonyHooks({
     '/HttpExecuteHost': 'export class HttpExecuteHost {}',
     '/ReaderAppearanceStore': 'export class ReaderAppearanceStore { flush() { return Promise.resolve(); } }',
     '/ReaderAppearancePreferences': 'export class ReaderAppearancePreferences {}',
-    '/ReaderPreparationNetworkHost': 'export class ReaderPreparationNetworkHost { setForeground() {} close() {} allowed() { return false; } deepAllowed() { return false; } }',
+    '/NetworkRoutePolicy': `
+      export function registerNetworkMetadataInvalidatedListener() { return () => {}; }
+      export async function readPreparationNetworkAdmission() { return { allowed: false, deep: false }; }
+    `,
     '/MangaSession': 'export class MangaChapterPreparationCoordinator { static forRuntime() { return { close() { return Promise.resolve(); }, networkChanged() {}, trimOptionalAdjacentPreparation() {} }; } } export class MangaRetainedTileCache { static setMemoryBudget() {} static trimUnprotectedAll() {} }',
     '/ReaderMemoryTrim': 'export class MangaNeighborMemoryAdmission { allows() { return false; } capture(fn) { return fn; } update() {} } export function notifyReaderMemoryTrim() {}',
-    '/ReadingGatewayRuntime': 'export {}',
+    '/ReadingGatewayRuntime': `
+      export function readingImageResourcesOf(runtime) { return runtime.imageResources; }
+      export function readingDownloadsOf(runtime) { return runtime.downloads; }
+      export function readingEntryPreparationsOf(runtime) { return runtime.readingEntryPreparations(); }
+    `,
     '/SharedDownloadCoordinator': 'export {}',
     '/ReaderWriteEvidence': 'export {}',
     '/SharedDownloadStorageGateway': 'export {}',
     '/ReadingRecordGateway': 'export class ReadingRecordGateway { stopBackground() {} recover() { return Promise.resolve(); } }',
     '/ReaderMangaProbeRegistry': 'export class ReaderMangaProbeRegistry { network = undefined; bindReadingBody() {} beginRequest() { return undefined; } }',
-    '/ReaderRuntimeDownloadsBridge': 'export class ReaderRuntimeDownloadsBridge { getDownloadStorageGateway() { return {}; } currentStorageGateway() { return undefined; } closeCoordinator() { return Promise.resolve(); } waitForDownloadStorageIdle() { return Promise.resolve(); } }',
+    '/ReaderRuntimeDownloadsBridge': `export class ReaderRuntimeDownloadsBridge {
+      getDownloadStorageGateway() { return {}; }
+      currentStorageGateway() { return undefined; }
+      closeCoordinator() {
+        globalThis.__rtOwnershipDeps.spy.ownershipEvents?.push('download-close');
+        return Promise.resolve();
+      }
+      waitForDownloadStorageIdle() {
+        globalThis.__rtOwnershipDeps.spy.ownershipEvents?.push('download-idle');
+        return globalThis.__rtOwnershipDeps.spy.waitForDownloadStorageIdle?.() ?? Promise.resolve();
+      }
+      recoverAfterStartup() { return Promise.resolve(); }
+      stopScheduledMaintenance() {}
+    }`,
     '/ReaderRuntimeStartup': `
       export function recoverPendingLocalImportFinalizes() { return Promise.resolve(); }
       export async function startReaderCoreRuntime() {
         const deps = globalThis.__rtOwnershipDeps;
-        return { capabilities: [], runtime: { async request(method) { return await deps.spy.coreRequest?.(method) ?? { data: {} }; }, close() {} } };
+        return { capabilities: [], legacySnapshotRecovery: 'none', runtime: {
+          async request(method) { return await deps.spy.coreRequest?.(method) ?? { data: {} }; },
+          close() { deps.spy.ownershipEvents?.push('runtime-close'); },
+        } };
       }
     `,
   },
@@ -221,6 +265,7 @@ function resetSpy(): void {
   spy.releasedUnusedCount = 0;
   spy.committedInputs = [];
   spy.prepareSystemLocalBookInput = async (uri: string) => ({ state: 'ready', input: { bookId: uri } });
+  spy.waitForDownloadStorageIdle = undefined;
   spy.loadShelfBook = async (sourceId: string, bookId: string) => ({
     sourceId,
     bookId,
@@ -239,6 +284,88 @@ async function installFreshOwner(tag: string) {
   const owner = ReaderRuntimeOwner.install(fakeContext(tag));
   return owner;
 }
+
+test('ReaderRuntimeOwner drains post-recovery work before closing downloads and Core exactly once', async () => {
+  const sourceEntered = Promise.withResolvers<void>();
+  const releaseSource = Promise.withResolvers<void>();
+  const events: string[] = [];
+  spy.ownershipEvents = events;
+  spy.startBundledSources = async (): Promise<void> => {
+    events.push('source-start');
+    sourceEntered.resolve();
+    await releaseSource.promise;
+    events.push('source-done');
+  };
+  const owner = await installFreshOwner('post-recovery-close');
+  try {
+    await owner.start();
+    owner.startPostRecoveryBackgroundTasks();
+    await sourceEntered.promise;
+    const closing = owner.close();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(events.includes('download-close'), false);
+    assert.equal(events.includes('runtime-close'), false);
+    releaseSource.resolve();
+    await closing;
+    assert.equal(events.filter(event => event === 'download-close').length, 1);
+    assert.equal(events.filter(event => event === 'runtime-close').length, 1);
+    assert.ok(events.indexOf('source-done') < events.indexOf('download-close'));
+    assert.ok(events.indexOf('download-close') < events.indexOf('runtime-close'));
+    assert.throws(() => owner.ttsHost, /no longer available after teardown/);
+    await owner.close();
+    assert.equal(events.filter(event => event === 'download-close').length, 1);
+  } finally {
+    releaseSource.resolve();
+    await owner.close();
+    delete spy.startBundledSources;
+    delete spy.ownershipEvents;
+  }
+});
+
+test('ReaderRuntimeOwner closes new-work admission synchronously and exposes a read-only startup projection', async () => {
+  resetSpy();
+  const owner = await installFreshOwner('close-admission');
+  let bundledStarts = 0;
+  spy.startBundledSources = async (): Promise<void> => { bundledStarts += 1; };
+  try {
+    await owner.start();
+    assert.equal(owner.legacySnapshotRecovery, 'none');
+    const host = (owner as unknown as { hostRegistry: { canAcceptRead(): boolean } }).hostRegistry;
+    const closing = owner.close();
+
+    // close() has begun while the runtime remains available only for the
+    // already admitted progress flush. Every new-work entry is already closed.
+    assert.equal(host.canAcceptRead(), false);
+    assert.throws(() => owner.ttsHost, /no longer available after teardown/);
+    owner.startPostRecoveryBackgroundTasks();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(bundledStarts, 0);
+    await closing;
+  } finally {
+    await owner.close();
+    delete spy.startBundledSources;
+  }
+});
+
+test('ReaderRuntimeOwner always retires storage and Core when the download idle fence rejects', async () => {
+  resetSpy();
+  const events: string[] = [];
+  const refusal = new Error('download storage idle refused');
+  spy.ownershipEvents = events;
+  spy.waitForDownloadStorageIdle = async (): Promise<void> => { throw refusal; };
+  const owner = await installFreshOwner('close-storage-refusal');
+  await owner.start();
+  try {
+    await assert.rejects(owner.close(), error => error === refusal);
+    assert.deepEqual(events, ['download-close', 'download-idle', 'storage-close', 'tts-close', 'runtime-close']);
+    await assert.rejects(owner.close(), error => error === refusal);
+    assert.deepEqual(events, ['download-close', 'download-idle', 'storage-close', 'tts-close', 'runtime-close']);
+  } finally {
+    try { await owner.close(); } catch (_) { /* The original teardown refusal remains asserted above. */ }
+    delete spy.waitForDownloadStorageIdle;
+    delete spy.ownershipEvents;
+  }
+});
 
 test('committed restore retires prior activation even if a retained sidecar cannot be read', async () => {
   const filesDir = await mkdtemp(join(tmpdir(), 'reader-activation-restore-'));
@@ -630,7 +757,7 @@ test('real ReaderRuntimeOwner.close() disconnects mounted ReaderLibraryAcquisiti
     // Closing must have cleared the slot and unsubscribed BEFORE dispose(),
     // so neither ReadingEntryPreparation nor endSearch()/BookRequestScheduler.drain() runs.
     assert.equal(binding.currentOwner(), undefined);
-    assert.equal(owner.currentLibraryAcquisition(), undefined);
+    assert.equal(owner.activeLibraryAcquisition, undefined);
     assert.equal(spy.entryPrepConstructions, 0);
     assert.deepEqual(spy.entryPrepPauses, []);
     assert.equal(spy.schedulerVisibilityChanged, 0);
@@ -678,8 +805,8 @@ test('remounting the same ReaderLibraryAcquisitionBinding across ownerA -> owner
       refreshDetail: () => {},
     });
 
-    assert.equal(ownerA.currentLibraryAcquisition(), undefined);
-    assert.equal(ownerB.currentLibraryAcquisition(), binding);
+    assert.equal(ownerA.activeLibraryAcquisition, undefined);
+    assert.equal(ownerB.activeLibraryAcquisition, binding);
     assert.equal(binding.currentOwner(), ownerB);
     assert.equal(spy.entryPrepConstructions, spyPrepAfterA);
     assert.equal(spy.schedulerVisibilityChanged, schedulerCallsAfterA);
@@ -687,7 +814,7 @@ test('remounting the same ReaderLibraryAcquisitionBinding across ownerA -> owner
     // Calling ownerA.close() again cannot touch live ownerB's binding or coordinators.
     await ownerA.close();
     assert.equal(binding.currentOwner(), ownerB);
-    assert.equal(ownerB.currentLibraryAcquisition(), binding);
+    assert.equal(ownerB.activeLibraryAcquisition, binding);
 
     ownerA.bookAcquisitions().backgroundReadingProgressConfirmed('src-1', 'book-a');
     assert.equal(refreshesOnA, 0);
@@ -706,20 +833,12 @@ test('remounting the same ReaderLibraryAcquisitionBinding across ownerA -> owner
   }
 });
 
-test('real ReaderRuntimeOwner guards installSystemFileOpen self-reinstall, identity-guarded detach, and close() disposal', async () => {
+test('real ReaderRuntimeOwner owns the active system file host and disposes it on close', async () => {
   resetSpy();
   const owner = await installFreshOwner('host-guard');
   try {
-    const hostA = owner.installSystemFileOpen(new ReaderSystemFileOpenHost(owner, Promise.resolve()));
-    const hostWrong = new ReaderSystemFileOpenHost(owner, Promise.resolve());
-
-    // Self-reinstall returns the same instance without disposing its queue.
-    const reinstalled = owner.installSystemFileOpen(hostA);
-    assert.equal(reinstalled, hostA);
-
-    // Wrong-host detach leaves active hostA intact.
-    owner.detachSystemFileOpen(hostWrong);
-    assert.equal(owner.systemFileOpen(), hostA);
+    const hostA = new ReaderSystemFileOpenHost(owner, Promise.resolve());
+    owner.systemFileOpenHost = hostA;
 
     let notified!: () => void;
     const delivered = new Promise<void>(resolve => { notified = resolve; });
@@ -733,7 +852,7 @@ test('real ReaderRuntimeOwner guards installSystemFileOpen self-reinstall, ident
 
     // close() disposes and clears hostA.
     await owner.close();
-    assert.equal(owner.systemFileOpen(), undefined);
+    assert.equal(owner.systemFileOpenHost, undefined);
     assert.equal(hostA.peek(), undefined);
   } finally {
     await owner.close();
@@ -757,7 +876,8 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
 
   let releaseReady!: () => void;
   const readyGate = new Promise<void>(resolve => { releaseReady = resolve; });
-  const host1 = owner1.installSystemFileOpen(new ReaderSystemFileOpenHost(owner1, readyGate));
+  const host1 = new ReaderSystemFileOpenHost(owner1, readyGate);
+  owner1.systemFileOpenHost = host1;
 
   // Cold-start receive happens BEFORE navigation host mounts.
   host1.receive({ action: 'ohos.want.action.viewData', uri: 'file:///cold-start.txt' });
@@ -788,12 +908,27 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
   await nav1Delivered;
   assert.deepEqual(opened1, ['file:///cold-start.txt']);
   assert.equal(host1.peek(), undefined);
+  assert.equal(host1.ownsNavigation(nav1), true);
 
-  // Close owner1 and install owner2 to verify zero cross-owner state leakage.
+  const replacement = new ReaderSystemFileOpenNavigationHost(owner1, {
+    isCurrent: () => true,
+    view: () => viewState,
+    resolveReaderTransaction: async () => {},
+    notice: () => {},
+    open: () => true,
+  });
+  replacement.mount();
+  assert.equal(host1.ownsNavigation(nav1), false);
+  assert.equal(host1.ownsNavigation(replacement), true);
+
+  // Close owner1: its queue host disposes the active navigation lease. Install
+  // owner2 to verify zero cross-owner state leakage.
   await owner1.close();
+  assert.equal(host1.ownsNavigation(replacement), false);
   const owner2 = await installFreshOwner('nav-2');
   try {
-    const host2 = owner2.installSystemFileOpen(new ReaderSystemFileOpenHost(owner2, Promise.resolve()));
+    const host2 = new ReaderSystemFileOpenHost(owner2, Promise.resolve());
+    owner2.systemFileOpenHost = host2;
     let ackedOnNav2!: () => void;
     const nav2Delivered = new Promise<void>(resolve => { ackedOnNav2 = resolve; });
     const nav2 = new ReaderSystemFileOpenNavigationHost(owner2, {
@@ -813,11 +948,11 @@ test('cold-start ReaderSystemFileOpenHost.receive() delivers end-to-end when Rea
 
     assert.deepEqual(opened1, ['file:///cold-start.txt']);
     assert.deepEqual(opened2, ['file:///owner-2.txt']);
-    assert.equal(owner1.isSystemFileNavigationActive(nav1), false);
-    assert.equal(owner2.isSystemFileNavigationActive(nav2), true);
+    assert.equal(host1.ownsNavigation(nav1), false);
+    assert.equal(host2.ownsNavigation(nav2), true);
 
     nav2.dispose();
-    assert.equal(owner2.isSystemFileNavigationActive(nav2), false);
+    assert.equal(host2.ownsNavigation(nav2), false);
   } finally {
     await owner2.close();
   }

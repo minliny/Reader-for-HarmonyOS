@@ -445,7 +445,7 @@ export struct ReaderShell {
         retainPreparationOnDisappear: (): boolean => this.keepsMangaReadingSession(_identity),
         reduceMotion: this.reduceMotion,
         offline: this.requestedMangaOfflineChapterId !== undefined ||
-          ReaderRuntimeOwner.current().mangaOfflineProbeFor?.(this.sourceId, this.bookId) === true ||
+          ReaderRuntimeOwner.current().mangaProbes.network?.matches(this.sourceId, this.bookId) === true ||
           (this.remoteSession?.acquisitionMode === 'offline' && this.remoteSession?.requiresContextRefresh !== true),
         settingsGateway: this.mangaSettingsGateway,
         bookTitle: this.bookTitle, sourceName: this.sourceName, inBookshelf: this.inBookshelf,

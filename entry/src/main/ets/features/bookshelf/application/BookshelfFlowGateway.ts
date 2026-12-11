@@ -455,7 +455,7 @@ export class BookshelfCatalogOwner {
         if (book.sourceId === 'local') return false;
         return !automatic || (this.now() - (this.failed.get(shelfKey(book)) ?? -Infinity) >= scan.intervalMs &&
           this.now() - (book.lastCheckAt ?? -Infinity) * 1000 >= scan.intervalMs &&
-          !this.owner.mangaOfflineProbeProtectsAutomaticCatalog(book.sourceId, book.bookId));
+          this.owner.mangaProbes.network?.protectsAutomaticCatalog(book.sourceId, book.bookId) !== true);
       });
       s.total = result.total = targets.length;
       s.automaticRunning = automatic && targets.length > 0;

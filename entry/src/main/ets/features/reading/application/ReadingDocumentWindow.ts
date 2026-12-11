@@ -42,7 +42,7 @@ export async function readReadingDocumentWindow(runtime: ReadingGatewayRuntime, 
   integer(startScalar); integer(scalarLimit);
   if (scalarLimit === 0 || scalarLimit > 65536) throw new Error('invalid document window limit');
   if (runtime.supportsCoreCapability?.('reading.document.window.v1') !== true) return undefined;
-  const contentValid = runtime.captureReadingContentValidity?.(scope.sourceId, scope.bookId);
+  const contentValid = runtime.readingEntryPreparations?.().captureContentValidity(scope.sourceId, scope.bookId);
   const current = (): boolean => isCurrent() && contentValid?.() !== false;
   if (!current()) throw new Error('reading document window was cancelled');
   const result = await runtime.request('reading.document.window', {
@@ -94,7 +94,7 @@ export async function extendReadingParagraphWindow(runtime: ReadingGatewayRuntim
   isCurrent: () => boolean, provenEdges: boolean = true): Promise<ReadingSessionChapter> {
   integer(anchorScalar);
   if (direction !== 'before' && direction !== 'after') throw new Error('invalid paragraph window direction');
-  const contentValid = runtime.captureReadingContentValidity?.(chapter.sourceId, chapter.bookId);
+  const contentValid = runtime.readingEntryPreparations?.().captureContentValidity(chapter.sourceId, chapter.bookId);
   const current = (): boolean => isCurrent() && contentValid?.() !== false;
   const check = (): void => { if (!current()) throw new Error('reading paragraph window was cancelled'); };
   check();

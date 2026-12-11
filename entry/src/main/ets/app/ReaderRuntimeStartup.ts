@@ -187,6 +187,7 @@ export async function recoverPendingLocalImportFinalizes(
     hilog.error(LOG_DOMAIN, 'Reader', 'Pending local import finalize queue could not be loaded');
     return;
   }
+
   let finalized = 0;
   let deferred = 0;
   for (const entry of pending) {

@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test';
 import { MangaDownloadActionsGateway } from '../../entry/src/main/ets/features/manga/application/MangaDownloadActionsGateway.ts';
 import type { JsonObject } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import { applyMangaSnapshot, mangaManifest, mangaSourceVersion } from '../helpers/manga-core-fixture.ts';
 
@@ -42,22 +43,24 @@ async function openMangaDownloads(
   await cli.request('manga.retention.set', { chapter, retain: true, retainedAt });
 
   const retentionCalls: Array<{ retain: boolean; retainedAt?: number }> = [];
-  const gateway = new MangaDownloadActionsGateway({
+  const gateway = new MangaDownloadActionsGateway(createDownloadRuntimePortFixture({
     ...cli,
-    // These three operations belong to the Harmony offline image store.
-    listMangaDownloadChapters: async () => [chapter],
-    listMangaDownloadVersions: async () => versions,
-    deleteMangaDownload: async (owner: typeof chapter, version: string) => {
-      assert.deepEqual(owner, chapter);
-      return remove(version);
-    },
     async request(method: string, params: JsonObject) {
       if (method === 'manga.retention.set') {
         retentionCalls.push({ retain: Boolean(params['retain']), retainedAt: params['retainedAt'] as number | undefined });
       }
       return cli.request(method, params);
     },
-  });
+  }, {
+    imageResources: {
+      listMangaDownloadChapters: async () => [chapter],
+      listMangaDownloadVersions: async () => versions,
+      deleteMangaDownload: async (owner: typeof chapter, version: string) => {
+        assert.deepEqual(owner, chapter);
+        return remove(version);
+      },
+    },
+  }));
   const getRetention = async () => (await cli.request('manga.retention.get', { chapter })).data['retention'];
   assert.deepEqual(await getRetention(), retained);
   return { gateway, retentionCalls, retained, getRetention };

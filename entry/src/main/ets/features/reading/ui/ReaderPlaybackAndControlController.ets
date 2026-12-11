@@ -321,12 +321,12 @@ export class ReaderPlaybackAndControlController {
   }
 
   importControlReplace(): Promise<void> {
-    return this.ctx.shared.replacePanel.importBundle(() => this.ctx.shared.replaceRuntime.selectRuleBundleJson());
+    return this.ctx.shared.replacePanel.importBundle(() => this.ctx.shared.replaceRuntime.jsonDocuments.selectRuleBundleJson());
   }
 
   exportControlReplace(): Promise<void> {
     return this.ctx.shared.replacePanel.exportBundle((json: string): Promise<string | undefined> =>
-      this.ctx.shared.replaceRuntime.saveRuleBundleJson(json, 'reader-replace-rules.json'));
+      this.ctx.shared.replaceRuntime.jsonDocuments.saveRuleBundleJson(json, 'reader-replace-rules.json'));
   }
 
   resetQuickSearch(): void {
@@ -715,7 +715,7 @@ export class ReaderPlaybackAndControlController {
       isCurrent: current,
       loadMetadata: (): Promise<void> => this.requireTtsPreferences().refreshMetadata(current,
         (): Promise<void> => configuration.refreshMetadata(),
-        (): Promise<ReaderTtsVoiceOption[]> => this.ctx.shared.replaceRuntime.getTtsHost().listSystemVoices(),
+        (): Promise<ReaderTtsVoiceOption[]> => this.ctx.shared.replaceRuntime.ttsHost.listSystemVoices(),
         (message: string): void => hilog.warn(0x5244, 'Reader', '%{private}s', message)),
       admitConfig: (config: ReaderTtsConfig | undefined): void => configuration.admitInitialConfig(config),
       reportFailure: (stage, error: Error): void => this.logTtsFailure(stage, error),
@@ -1104,7 +1104,7 @@ export class ReaderPlaybackAndControlController {
         this.ctx.route.appForeground() || this.ttsCoordinatorValue !== coordinator) return;
       void coordinator.pauseForBackground().catch((error: Error): void => this.logTtsFailure('background pause', error));
     };
-    const host = this.ctx.shared.replaceRuntime.getTtsHost();
+    const host = this.ctx.shared.replaceRuntime.ttsHost;
     if (!this.ctx.renderState.session.ttsBackgroundPlayback) {
       pause();
     } else if (!host.isBackgroundPlaybackActive()) {

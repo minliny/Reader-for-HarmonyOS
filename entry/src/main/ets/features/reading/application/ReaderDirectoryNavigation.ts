@@ -405,8 +405,8 @@ export async function backfillRetainedReaderDirectoryNavigation(runtime: Reading
     if (response.data['status'] === 'ready') return { status: 'ready' };
     return { status: 'unavailable', reason: typeof response.data['reason'] === 'string' ? response.data['reason'] : undefined };
   }
-  if (runtime.retainedLocalBookSourcePath === undefined || !isCurrent()) return { status: 'unavailable' };
-  const filePath = await runtime.retainedLocalBookSourcePath(bookId, isCurrent);
+  if (runtime.localBooks === undefined || !isCurrent()) return { status: 'unavailable' };
+  const filePath = await runtime.localBooks.retainedLocalBookSourcePath(bookId, isCurrent);
   if (filePath === undefined || !isCurrent()) return { status: 'unavailable' };
   const response = await runtime.request('local_book.navigation.backfill.v1', { bookId, filePath },
     { shouldCancel: (): boolean => !isCurrent() });

@@ -80,3 +80,9 @@ export interface ReaderRuntimeOwnerPort extends ReaderOperationRuntimePort {
   supportsCoreCapability(capability: string): boolean;
   getUIAbilityContext(): common.UIAbilityContext;
 }
+
+export interface ReaderBackgroundTaskScheduler {
+  track(task: Promise<void>): void;
+  runSingleFlight(key: string, work: () => Promise<void>, onError?: (error: Error) => void): boolean;
+  drain(): Promise<PromiseSettledResult<void>[]>;
+}

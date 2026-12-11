@@ -7,6 +7,7 @@ import type { JsonObject } from '../../entry/vendor/core-harmony/sdk/reader_core
 import type { MangaSwitchCommitParams, MangaSwitchProposal } from '../../entry/src/main/ets/features/manga/application/MangaSourceSwitchGateway.ts';
 import type { MangaFirstImageReceipt, MangaProgressToken } from '../../entry/src/main/ets/common/MangaContracts.ts';
 import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { applyMangaSnapshot, mangaManifest, mangaSourceVersion } from '../helpers/manga-core-fixture.ts';
 import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
@@ -298,20 +299,23 @@ test('P0-4: selected download keeps its confirmed text body when inline images f
     sourceVersion: await mangaSourceVersion(cli, identity.sourceId), detailUrl: 'https://example.test/book-text',
     hostRequirements: [], continuationVariables: [], entries: [entry],
   };
-  const runtime = {
+  const runtime = createDownloadRuntimePortFixture({
     ...cli,
     request(method: string, params: JsonObject = {}, options?: Parameters<Core['request']>[2]) {
       assert.ok(['cache.book.prefetch', 'chapter.content', 'cache.chapter.materialization.report', 'cache.book.status'].includes(method),
         `unexpected request ${method}`);
       return cli.request(method, params, options);
     },
-    prefetchReadingImage: async (resource: { imageUrl: string }) => {
-      images.push(resource.imageUrl);
-      if (imagePrefetchShouldFail) throw new Error('HTTP status 504 network timeout');
+  }, {
+    imageResources: {
+      prefetchReadingImage: async (resource: { imageUrl: string }) => {
+        images.push(resource.imageUrl);
+        if (imagePrefetchShouldFail) throw new Error('HTTP status 504 network timeout');
+      },
+      markOfflineImageChapterComplete: async () => {},
+      isOfflineImageChapterComplete: async () => !imagePrefetchShouldFail,
     },
-    markOfflineImageChapterComplete: async () => {},
-    isOfflineImageChapterComplete: async () => !imagePrefetchShouldFail,
-  };
+  });
   const gateway = new ReadingOfflineGateway(runtime as never);
 
   const failedResult = await gateway.prefetchSelectedChapter(session as never, 0, () => true);
@@ -406,10 +410,15 @@ test('ReaderRuntimeDirectExecutor + ReadingSessionProgressOwner complete source-
   const runtime = {
     request: (method: string, params: Record<string, unknown>, opts: Record<string, unknown>) =>
       executor.execute(method, params as never, opts as never),
-    captureReadingContentValidity: (sourceId: string, bookId: string) =>
-      preparations.captureContentValidity(sourceId, bookId),
+    readingEntryPreparations: () => preparations,
     supportsCoreCapability: (cap: string) => cap === 'reading.progress.compareAndSet.v1',
-    notifyBackgroundReadingProgressConfirmed: () => { notifications += 1; },
+    bookAcquisitions: () => ({
+      backgroundReadingProgressConfirmed: () => { notifications += 1; },
+    }),
+    background: {
+      drainLegacyReadingProgress: async () => undefined,
+      getReadingRecordGateway: () => ({ currentDeviceId: async () => 'device' }),
+    },
   } as never;
   preparations = new ReadingEntryPreparation(runtime, true);
 

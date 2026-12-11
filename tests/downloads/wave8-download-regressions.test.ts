@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { cacheDownloadChapter, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
@@ -210,16 +211,23 @@ test('H-4163-12 & H-4163-13: SharedDownloadCoordinator admits null bookSourceTyp
   assert.equal(source.bookSource.bookSourceType, null);
   const runtime = {
     ...cli,
-    async waitForDownloadStorageIdle() {},
-    async clearOfflineChapterImages(_sourceId: string, _bookId: string, chapterIndex: number) {
-      if (chapterIndex === 1) throw new Error('DISK_ERROR_AT_CH1');
-    },
     async releaseLegacyDownloadProtection(sourceId: string, bookId: string, indexes?: number[]) {
       releasedLegacy.push({ sourceId, bookId, indexes });
     },
   };
 
-  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(runtime, {
+    imageResources: {
+      storage: {
+        clearChapter: async (_sourceId: string, _bookId: string, chapterIndex: number): Promise<void> => {
+          if (chapterIndex === 1) throw new Error('DISK_ERROR_AT_CH1');
+        },
+      },
+    },
+    downloads: {
+      releaseLegacyDownloadProtection: runtime.releaseLegacyDownloadProtection,
+    },
+  }), () => true);
   try {
     await assert.rejects(() => coordinator.operate('delete', { book, chapterIndexes: [0, 1] }), /DISK_ERROR_AT_CH1/);
     assert.deepEqual(clearedCoreChapters, [0, 1]);
@@ -518,7 +526,7 @@ test('M24: stale SharedDownloadCoordinator.restore() cannot clobber a new librar
     supportsCoreCapability: () => false,
     request: async () => ({ data: {} }),
   };
-  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true, async () => {
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(runtime), () => true, async () => {
     shelfCalls += 1;
     if (shelfCalls === 1) {
       return await new Promise((_resolve, reject) => {

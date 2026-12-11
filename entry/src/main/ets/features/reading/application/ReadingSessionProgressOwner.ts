@@ -128,7 +128,8 @@ export class ReadingSessionProgressOwner {
       new BookRequestNotDispatchedError('READING_RETAINED_RECENCY_NOT_DISPATCHED') :
       new Error('READING_PRESENTED_PROGRESS_TRANSACTION_PENDING'));
     if (!admitted()) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_SUPERSEDED'));
-    const valid = this.runtime.captureReadingContentValidity?.(this.identity.sourceId, this.identity.bookId) ?? ((): boolean => true);
+    const valid = this.runtime.readingEntryPreparations?.().captureContentValidity(
+      this.identity.sourceId, this.identity.bookId) ?? ((): boolean => true);
     const intent = new PresentedProgressIntent(title, anchor, layout, valid, sourceSwitch, admitted, baseline);
     this.tail?.reject(new Error('READING_PRESENTED_PROGRESS_SUPERSEDED'));
     this.tail = intent;
@@ -186,7 +187,7 @@ export class ReadingSessionProgressOwner {
 
   private async drain(): Promise<LocalReadingProgress | undefined> {
     let confirmed: LocalReadingProgress | undefined;
-    await this.runtime.drainLegacyReadingProgress?.(this.identity.sourceId, this.identity.bookId);
+    await this.runtime.background?.drainLegacyReadingProgress(this.identity.sourceId, this.identity.bookId);
     while (!this.retired && (this.active !== undefined || this.tail !== undefined)) {
       if (this.active === undefined) {
         this.active = this.tail;
@@ -223,7 +224,7 @@ export class ReadingSessionProgressOwner {
         intent.resolve(progress);
         if (intent.background && intent.valid() && (progress as ReadingSessionProgressReceipt).sourceCanonicalHistorical !== true) {
           try {
-            this.runtime.notifyBackgroundReadingProgressConfirmed?.(this.identity.sourceId, this.identity.bookId);
+            this.runtime.bookAcquisitions?.().backgroundReadingProgressConfirmed(this.identity.sourceId, this.identity.bookId);
           } catch (_) {
             // A projection observer cannot revoke Core's receipt.
           }
@@ -309,7 +310,7 @@ export class ReadingSessionProgressOwner {
     const canPrepare = (): boolean => !this.retired && this.tail === undefined && intent.valid() && intent.admitted();
     if (!canPrepare()) throw new Error('READING_PRESENTED_PROGRESS_SUPERSEDED');
     if (intent.anchor.retainedProgressReceipt !== undefined && intent.anchor.deviceId === undefined) {
-      const record = this.runtime.getReadingRecordGateway?.();
+      const record = this.runtime.background?.getReadingRecordGateway();
       if (record === undefined) throw new BookRequestNotDispatchedError('READING_RETAINED_RECENCY_NOT_DISPATCHED');
       intent.anchor.deviceId = await record.currentDeviceId();
     }

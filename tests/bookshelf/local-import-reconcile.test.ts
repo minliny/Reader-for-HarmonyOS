@@ -102,31 +102,33 @@ function createRealImportRuntime(options: {
     supportsCoreCapability: () => false,
     currentLibraryActivationChecker: () => () => true,
     isLibraryReplacementInProgress: () => false,
-    async selectLocalBookInputs() {
-      return inputs.map(item => {
-        const stagedPath = join(stagedDir, item.fileName);
-        writeFileSync(stagedPath, SAMPLE_LOCAL_BOOK_TEXT, 'utf8');
-        return {
-          state: 'ready',
-          fileName: item.fileName,
-          input: {
-            bookId: item.bookId,
-            stagedPath,
+    localBooks: {
+      async selectLocalBookInputs() {
+        return inputs.map(item => {
+          const stagedPath = join(stagedDir, item.fileName);
+          writeFileSync(stagedPath, SAMPLE_LOCAL_BOOK_TEXT, 'utf8');
+          return {
+            state: 'ready',
             fileName: item.fileName,
-          },
-        };
-      });
+            input: {
+              bookId: item.bookId,
+              stagedPath,
+              fileName: item.fileName,
+            },
+          };
+        });
+      },
+      async commitLocalBookInput(input: { fileName: string; stagedPath?: string }) {
+        const committedPath = join(committedDir, input.fileName);
+        writeFileSync(committedPath, SAMPLE_LOCAL_BOOK_TEXT, 'utf8');
+        return { path: committedPath };
+      },
+      async discardLocalBookInput() {},
+      releaseActiveLocalBookStage(input: { bookId: string }) {
+        options.onReleaseActiveStage?.(input.bookId);
+      },
+      async rollbackLocalBookAsset() {},
     },
-    async commitLocalBookInput(input: { fileName: string; stagedPath?: string }) {
-      const committedPath = join(committedDir, input.fileName);
-      writeFileSync(committedPath, SAMPLE_LOCAL_BOOK_TEXT, 'utf8');
-      return { path: committedPath };
-    },
-    async discardLocalBookInput() {},
-    releaseActiveLocalBookStage(input: { bookId: string }) {
-      options.onReleaseActiveStage?.(input.bookId);
-    },
-    async rollbackLocalBookAsset() {},
     async enqueuePendingLocalImportFinalize() {},
     async __testLoadToc(bookId: string) {
       const defaultLoad = async () => {

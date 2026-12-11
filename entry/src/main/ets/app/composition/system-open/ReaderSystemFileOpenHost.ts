@@ -8,16 +8,21 @@ import { ReaderSystemFileOpenQueue, type ReaderSystemFileOpenOutcome,
   type ReaderSystemFileOpenResult } from './ReaderSystemFileOpenQueue';
 import { extractSystemFileOpenUris } from './SystemFileOpenUriParser';
 
+export interface ReaderSystemFileOpenNavigationLease {
+  dispose(): void;
+}
+
 /** Platform Want/URI handling remains outside ArkUI. Original files are read-only. */
 export class ReaderSystemFileOpenHost {
   private readonly queue: ReaderSystemFileOpenQueue;
+  private activeNavigation: ReaderSystemFileOpenNavigationLease | undefined = undefined;
 
   constructor(owner: ReaderRuntimeOwner, ready: Promise<void> | (() => Promise<void>)) {
     this.queue = new ReaderSystemFileOpenQueue(async (uri: string,
       isCurrent: () => boolean): Promise<ReaderSystemFileOpenOutcome> => {
       // Copy while the system's temporary URI grant is live; Core mutation
       // waits for the existing restore/reset recovery barrier.
-      const selection = await owner.prepareSystemLocalBookInput(uri);
+      const selection = await owner.localBooks.prepareSystemLocalBookInput(uri);
       if (selection.state === 'failed') return { failure: selection.failure };
       const gateway = new LocalBookImportGateway(owner);
       let handedToImport = false;
@@ -34,7 +39,7 @@ export class ReaderSystemFileOpenHost {
         if (existing !== undefined) {
           // Content hash is the Core identity. Opening the same bytes again
           // must not reparse/upsert metadata, migrate positions or reset progress.
-          await owner.commitLocalBookInput(selection.input);
+          await owner.localBooks.commitLocalBookInput(selection.input);
           return { book: existing };
         }
         handedToImport = true;
@@ -75,5 +80,24 @@ export class ReaderSystemFileOpenHost {
 
   acknowledge(id: number): void { this.queue.acknowledge(id); }
 
-  dispose(): void { this.queue.dispose(); }
+  claimNavigation(host: ReaderSystemFileOpenNavigationLease): ReaderSystemFileOpenNavigationLease | undefined {
+    const previous = this.activeNavigation;
+    this.activeNavigation = host;
+    return previous;
+  }
+
+  releaseNavigation(host: ReaderSystemFileOpenNavigationLease): void {
+    if (this.activeNavigation === host) this.activeNavigation = undefined;
+  }
+
+  ownsNavigation(host: ReaderSystemFileOpenNavigationLease): boolean {
+    return this.activeNavigation === host;
+  }
+
+  dispose(): void {
+    const activeNavigation = this.activeNavigation;
+    this.activeNavigation = undefined;
+    activeNavigation?.dispose();
+    this.queue.dispose();
+  }
 }

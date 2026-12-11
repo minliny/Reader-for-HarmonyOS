@@ -26,7 +26,7 @@ export function readingEntryHandoff(owner: ReaderRuntimeOwner): ReadingEntryHand
 
 export function readerEntryPresentation(sourceId: string, bookId: string): ReaderRetainedPresentation | undefined {
   const owner = ReaderRuntimeOwner.current();
-  if (!owner.optionalReadingEntryMemoryEnabled()) return undefined;
+  if (!owner.optionalEntryMemoryEnabled) return undefined;
   return readingEntryHandoff(owner).current(sourceId, bookId);
 }
 

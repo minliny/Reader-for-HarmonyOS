@@ -2,17 +2,22 @@ import type { CacheClearOperationIntentStore, ReadingOperationContext, ReadingOp
 import type { BookRequestOptions } from '../../../app/BookRequestScheduler';
 import type { ReaderWriteEvidence } from '../../../app/ReaderWriteEvidence';
 import { diagnosticCodeOf } from '../../../app/LogPrivacy';
-import type { ReadingBookAcquisitionPort, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
+import {
+  readingEntryPreparationsOf,
+  readingImageResourcesOf,
+  type ReadingBookAcquisitionPort,
+  type ReadingEntryPreparationsPort,
+  type ReadingGatewayImageCacheIdentity,
+  type ReadingGatewayImageChapterIdentity,
+  type ReadingImageResourcesPort,
+  type RemoteReadingSession,
+} from '../../../common/reading/ReadingFlowTypes';
 import { MangaChapterPreparationCoordinator, MangaSessionGateway } from '../../manga/application/MangaSession';
 import type { MangaChapterResult, MangaPreparedEntry } from '../../../common/MangaContracts';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
 import type { LocalReadingDownloadState, LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReadingSessionGateway } from './ReadingSessionGateway';
-import type {
-  ReadingGatewayImageCacheIdentity,
-  ReadingGatewayImageChapterIdentity,
-  ReadingGatewayRuntime,
-} from './ReadingGatewayRuntime';
+import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { ReadingSessionChapter, ReadingSessionImage } from './ReadingChapterWindow';
 import { materializeReadingDocument } from './ReadingDocumentWindow';
 import { remoteReadingDirectoryRow } from './RemoteReadingEvidence';
@@ -79,6 +84,8 @@ const READER_OFFLINE_IMAGE_CONCURRENCY = 3;
 export class ReadingOfflineGateway {
   private readonly runtime: ReadingGatewayRuntime;
   private readonly commands: ReadingGatewayRuntime;
+  private readonly images: ReadingImageResourcesPort;
+  private readonly preparations: ReadingEntryPreparationsPort;
   private backgroundWindow: ReadingOfflineGateway | undefined;
   private refreshedMangaSession?: RemoteReadingSession;
 
@@ -90,6 +97,8 @@ export class ReadingOfflineGateway {
     downloadRequest?: ReadingGatewayRuntime['request'], background: boolean = false) {
     this.downloadRequest = downloadRequest;
     this.runtime = runtime; this.clearIntents = clearIntents;
+    this.images = readingImageResourcesOf(runtime);
+    this.preparations = readingEntryPreparationsOf(runtime);
     this.downloadOwned = downloadOwned;
     const coordinator = background ? runtime.bookAcquisitions?.() : undefined;
     // Route only Core requests into the scheduler lane. Exact image resources
@@ -99,13 +108,6 @@ export class ReadingOfflineGateway {
       supportsCoreCapability: (capability: string): boolean => runtime.supportsCoreCapability?.(capability) === true,
       request: (method: string, params: JsonObject = {}, options: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
         coordinator.request(method, params, options, 'background'),
-      prefetchReadingImage: runtime.prefetchReadingImage === undefined ? undefined :
-        (identity, current, sourceVersion, allowNetwork): Promise<void> =>
-          runtime.prefetchReadingImage!(identity, current, sourceVersion, allowNetwork),
-      markOfflineImageChapterComplete: runtime.markOfflineImageChapterComplete === undefined ? undefined :
-        (identity, resources, current): Promise<void> => runtime.markOfflineImageChapterComplete!(identity, resources, current),
-      isOfflineImageChapterComplete: runtime.isOfflineImageChapterComplete === undefined ? undefined :
-        (identity, manga, current): Promise<boolean> => runtime.isOfflineImageChapterComplete!(identity, manga, current),
     };
   }
 
@@ -179,13 +181,8 @@ export class ReadingOfflineGateway {
       if (session.contentKind !== 'manga' && (status?.cachedBytes ?? 0) > 0 && state !== 'completed' && state !== 'paused') state = 'cached';
       if (session.contentKind === 'manga' && state === 'completed' &&
         retained.get(tocEntry.url) !== status?.mangaManifestVersion) state = 'cached';
-      if (state === 'completed' && verifyImages &&
-        this.runtime.isOfflineImageChapterComplete !== undefined) {
+      if (state === 'completed' && verifyImages) {
         manifestChecks.push(position);
-      } else if (state === 'completed') {
-        // Core completion proves the body transaction only. Without the Host
-        // manifest capability, images have not been proven offline-safe.
-        state = 'cached';
       }
       entries.push(remoteReadingDirectoryRow(tocEntry, state));
     }
@@ -204,7 +201,7 @@ export class ReadingOfflineGateway {
             } catch (_) { this.assertCurrent(current); }
           }
           const materialized = prepared !== null && prepared.chapter.manifest.manifestVersion === version &&
-            await this.runtime.isOfflineImageChapterComplete!({ sourceId: session.identity.sourceId,
+            await this.images.isOfflineImageChapterComplete({ sourceId: session.identity.sourceId,
               bookId: session.identity.bookId, chapterIndex: entry.index, chapterId: prepared.chapter.manifest.chapter.chapterId, contentVersion: version!,
               mangaDecodeRevision: prepared.chapter.manifest.decodeRevision }, true, current);
           this.assertCurrent(current);
@@ -220,7 +217,7 @@ export class ReadingOfflineGateway {
           entry.downloadState = 'cached';
           return;
         }
-        const materialized = await this.runtime.isOfflineImageChapterComplete!(identity);
+        const materialized = await this.images.isOfflineImageChapterComplete(identity);
         this.assertCurrent(current);
         if (saved !== undefined && identity === saved.identity) this.assertCurrent(saved.isCurrent);
         // The map belongs only to this explicit download. Every use still
@@ -290,10 +287,10 @@ export class ReadingOfflineGateway {
   private contentGuard(session: RemoteReadingSession, isCurrent?: OfflineRequestGuard): OfflineRequestGuard {
     // Persistent downloads survive catalog/detail reads and navigation, while
     // the shared resource epoch still revokes real source/clear/restore writes.
-    const contentCurrent = this.downloadOwned && this.runtime.captureMangaImageContentValidity !== undefined ?
-      this.runtime.captureMangaImageContentValidity(session.identity.sourceId, session.identity.bookId) :
-      this.runtime.captureReadingContentValidity?.(session.identity.sourceId, session.identity.bookId);
-    return (): boolean => isCurrent?.() !== false && contentCurrent?.() !== false;
+    const contentCurrent = this.downloadOwned ?
+      this.preparations.captureMangaImageContentValidity(session.identity.sourceId, session.identity.bookId) :
+      this.preparations.captureContentValidity(session.identity.sourceId, session.identity.bookId);
+    return (): boolean => isCurrent?.() !== false && contentCurrent();
   }
 
   private proofKey(session: RemoteReadingSession, chapterIndex: number): string {
@@ -360,8 +357,8 @@ export class ReadingOfflineGateway {
     const readable = session.entries.find(entry => entry.index === chapterIndex &&
       entry.navigable !== false && entry.url.trim().length > 0);
     if (readable === undefined) throw new Error('MANGA_UPDATE_REQUIRES_READABLE_CHAPTER');
-    const valid = this.runtime.captureReadingContentValidity?.(session.identity.sourceId, session.identity.bookId);
-    const current = (): boolean => isCurrent?.() !== false && valid?.() !== false;
+    const valid = this.preparations.captureContentValidity(session.identity.sourceId, session.identity.bookId);
+    const current = (): boolean => isCurrent?.() !== false && valid();
     this.assertCurrent(current);
     const statuses = await this.loadCoreStatuses(session, current);
     if (statuses.some(status => status.index === chapterIndex && status.state === 'paused'))
@@ -382,7 +379,7 @@ export class ReadingOfflineGateway {
     isCurrent?: OfflineRequestGuard): Promise<ReadingOfflineBookProgress> {
     const gateway = this.backgroundWindow ??= new ReadingOfflineGateway(this.runtime, undefined, false, undefined, true);
     const current = gateway.contentGuard(session, isCurrent);
-    const proofs = this.runtime.captureReadingContentValidity === undefined ? undefined : new Map<string, OfflineChapterProof>();
+    const proofs = new Map<string, OfflineChapterProof>();
     const materialized = await gateway.materializeRange(session, startInclusive, endExclusive, current, proofs);
     const window = { ...materialized, entries: materialized.entries.slice(startInclusive, endExclusive) };
     return gateway.loadProjectionResult(window, current, proofs);
@@ -525,8 +522,7 @@ export class ReadingOfflineGateway {
     isCurrent: OfflineRequestGuard): Promise<void> {
     try {
       this.assertCurrent(isCurrent);
-      if (this.runtime.prefetchReadingImage === undefined || this.runtime.markOfflineImageChapterComplete === undefined ||
-        this.runtime.isOfflineImageChapterComplete === undefined || lease.manga === undefined) throw new Error('MANGA_OFFLINE_HOST_REQUIRED');
+      if (lease.manga === undefined) throw new Error('MANGA_OFFLINE_HOST_REQUIRED');
       const data = lease.manga;
       await MangaChapterPreparationCoordinator.forRuntime(this.runtime).prepareDownload(data, data.manifest.pages.length,
         (): boolean => isCurrent?.() !== false);
@@ -561,20 +557,15 @@ export class ReadingOfflineGateway {
       this.assertCurrent(current);
       identity = this.chapterIdentity(chapter);
       const resources = this.imageResources(chapter);
-      if (resources.length > 0) {
-        this.requireImagePersistenceCapabilities();
-      }
       await this.forEachConcurrent(resources, READER_OFFLINE_IMAGE_CONCURRENCY,
         async (resource: ReadingGatewayImageCacheIdentity): Promise<void> => {
-          await this.runtime.prefetchReadingImage!(resource, current);
+          await this.images.prefetchReadingImage(resource, current);
           this.assertCurrent(current);
         });
-      if (this.runtime.markOfflineImageChapterComplete !== undefined) {
-        await this.runtime.markOfflineImageChapterComplete(identity, resources, current);
-        if (resources.length > 0 && !await this.runtime.isOfflineImageChapterComplete!(identity, false, current))
-          throw new Error('offline reading image manifest verification failed');
-        this.assertCurrent(current);
-      }
+      await this.images.markOfflineImageChapterComplete(identity, resources, current);
+      if (resources.length > 0 && !await this.images.isOfflineImageChapterComplete(identity, false, current))
+        throw new Error('offline reading image manifest verification failed');
+      this.assertCurrent(current);
     } catch (error) {
       const failure = normalizeReadingOfflineMaterializationError(error as Error);
       try {
@@ -634,7 +625,6 @@ export class ReadingOfflineGateway {
     if (!session.entries.some(entry => entry.index === chapterIndex && entry.navigable !== false)) throw new Error('目标章节不可用');
     if (session.identity.sourceId === 'local') throw new Error('本地导入正文不是临时下载内容');
     this.assertCurrent(isCurrent);
-    if (this.runtime.clearOfflineChapterImages === undefined) throw new Error('章节图片删除能力尚未就绪');
     const params: JsonObject = { scope: 'chapter', ...session.identity, chapterIndex };
     const qualify = (data: JsonObject): JsonObject => this.qualifyClear(data, 'chapter');
     if (this.clearIntents !== undefined) await this.clearIntents.execute('cache.clear', params, session.identity,
@@ -644,7 +634,9 @@ export class ReadingOfflineGateway {
       qualify(result.data); evidence?.confirmed();
     }
     this.assertCurrent(isCurrent);
-    await this.runtime.clearOfflineChapterImages(session.identity.sourceId, session.identity.bookId, chapterIndex, session.contentKind === 'manga');
+    if (session.contentKind !== 'manga') {
+      await this.images.storage.clearChapter(session.identity.sourceId, session.identity.bookId, chapterIndex);
+    }
     this.assertCurrent(isCurrent);
   }
 
@@ -657,9 +649,6 @@ export class ReadingOfflineGateway {
   ): Promise<void> {
     if (sourceId.trim().length === 0 || bookId.trim().length === 0) {
       throw new Error('offline book identity must be non-blank');
-    }
-    if (this.runtime.clearOfflineBookImages === undefined) {
-      throw new Error('offline reading image clear capability is unavailable');
     }
     this.assertCurrent(isCurrent);
     const params: JsonObject = { scope: 'book', sourceId, bookId };
@@ -675,7 +664,7 @@ export class ReadingOfflineGateway {
     this.assertCurrent(isCurrent);
     // Core confirmation and platform image cleanup are independent. Recovery
     // never silently repeats either destructive step.
-    await this.runtime.clearOfflineBookImages(sourceId, bookId, manga);
+    await this.images.clearOfflineBookImages(sourceId, bookId, manga);
     this.assertCurrent(isCurrent);
   }
 
@@ -837,14 +826,6 @@ export class ReadingOfflineGateway {
       if (session.entries[chapterIndex].index !== chapterIndex) {
         throw new Error('offline prefetch requires a contiguous zero-based TOC');
       }
-    }
-  }
-
-  private requireImagePersistenceCapabilities(): void {
-    if (this.runtime.prefetchReadingImage === undefined ||
-      this.runtime.markOfflineImageChapterComplete === undefined ||
-      this.runtime.isOfflineImageChapterComplete === undefined) {
-      throw new Error('offline reading image persistence capability is unavailable');
     }
   }
 

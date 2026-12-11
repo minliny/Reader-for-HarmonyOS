@@ -35,6 +35,10 @@ type MockNetState = {
   addCustomDnsRuleCalls: Array<{ host: string; addresses: string[] }>;
   removeCustomDnsRuleCalls: string[];
   netListeners: Map<string, Array<() => void>>;
+  netRegisterError: Error | undefined;
+  netRegisterCalls: number;
+  networkCap: number[] | undefined;
+  bearerTypes: number[] | undefined;
 };
 
 const state: MockNetState = {
@@ -58,6 +62,10 @@ const state: MockNetState = {
   addCustomDnsRuleCalls: [],
   removeCustomDnsRuleCalls: [],
   netListeners: new Map(),
+  netRegisterError: undefined,
+  netRegisterCalls: 0,
+  networkCap: undefined,
+  bearerTypes: undefined,
 };
 
 function resetMockState(): void {
@@ -84,6 +92,10 @@ function resetMockState(): void {
   state.dnsAddresses = ['93.184.216.34'];
   state.addCustomDnsRuleCalls = [];
   state.removeCustomDnsRuleCalls = [];
+  state.netRegisterError = undefined;
+  state.netRegisterCalls = 0;
+  state.networkCap = undefined;
+  state.bearerTypes = undefined;
 }
 
 (globalThis as Record<string, unknown>)['__testNetState'] = state;
@@ -168,6 +180,12 @@ const stubModules = new Map<string, string>([
       async getConnectionProperties() {
         return { interfaceName: 'eth0', routes: [] };
       },
+      async getNetCapabilities() {
+        return {
+          networkCap: globalThis.__testNetState.networkCap,
+          bearerTypes: globalThis.__testNetState.bearerTypes,
+        };
+      },
       async addCustomDnsRule(host, addresses) {
         globalThis.__testNetState.addCustomDnsRuleCalls.push({ host, addresses: [...addresses] });
       },
@@ -176,7 +194,12 @@ const stubModules = new Map<string, string>([
       },
       createNetConnection() {
         return {
-          register() {},
+          register(callback) {
+            const st = globalThis.__testNetState;
+            st.netRegisterCalls += 1;
+            callback(st.netRegisterError);
+          },
+          unregister() {},
           on(event, cb) {
             const st = globalThis.__testNetState;
             const list = st.netListeners.get(event) ?? [];
@@ -185,6 +208,8 @@ const stubModules = new Map<string, string>([
           },
         };
       },
+      NetCap: { NET_CAPABILITY_NOT_METERED: 11 },
+      NetBearType: { BEARER_CELLULAR: 0, BEARER_WIFI: 1 },
     };
   `],
 ]);
@@ -198,7 +223,9 @@ const { HttpExecuteHost } = await import('../../entry/src/main/ets/platform/netw
 const {
   NetworkEnvironmentError,
   prepareNetworkTarget,
+  readPreparationNetworkAdmission,
   resetNetworkDnsResolutionCacheForTests,
+  resetNetworkMetadataObserverForTests,
 } = await import('../../entry/src/main/ets/platform/network/NetworkRoutePolicy.ts');
 hooks.deregister();
 
@@ -357,6 +384,27 @@ test('NetworkRoutePolicy refreshes stale proxy cache on PAC toggle, admits PAC-o
   assert.equal(transientErr.retryable, true);
   const typeErr = NetworkEnvironmentError.fromPlatform('route', 'bad type', 'getPacFileUrl', new TypeError('bad'));
   assert.equal(typeErr.retryable, false);
+});
+
+test('optional preparation requires a registered observer and a current non-metered route', async () => {
+  resetMockState();
+  resetNetworkMetadataObserverForTests();
+  state.netRegisterError = new Error('observer unavailable');
+  assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: false, deep: false });
+  assert.equal(state.netRegisterCalls, 1);
+
+  state.netRegisterError = undefined;
+  state.networkCap = [11];
+  state.bearerTypes = [1];
+  assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: true });
+  assert.equal(state.netRegisterCalls, 2, 'registration failure must be retried');
+
+  state.bearerTypes = [1, 0];
+  assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: true, deep: false });
+  state.networkCap = [];
+  state.bearerTypes = [1];
+  assert.deepEqual(await readPreparationNetworkAdmission(), { allowed: false, deep: false });
+  resetNetworkMetadataObserverForTests();
 });
 
 test('RCP singleHopRcp enforces streaming response byte limits via tracing.httpEventsHandler and cancels overflow', async () => {

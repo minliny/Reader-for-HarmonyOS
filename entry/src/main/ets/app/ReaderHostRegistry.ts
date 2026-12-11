@@ -17,8 +17,9 @@ import { headerValue } from '../platform/network/HttpExecuteCodec';
 import { MAX_READING_IMAGE_BYTES } from '../platform/reading-resources/ReadingImageDiskCache';
 import { HttpExecuteHost, type SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
 import { CookieSessionStore } from '../platform/network/CookieSessionStore';
-import { ArkWebExecutor } from '../platform/network/ArkWebExecutor';
+import { ArkWebExecutor, type ArkWebLoginClearOutcome } from '../platform/network/ArkWebExecutor';
 import { SourceLoginScopedState } from '../common/SourceLoginSession';
+import { sourceLoginPageUrl } from './SourceLoginPageProjection';
 import { ReadingBodyImageHost } from '../platform/reading-resources/ReadingBodyImageHost';
 import type { MangaOfflineNetworkProbe } from './MangaOfflineNetworkProbe';
 import { buildReaderPublicFixtureDirectory, type ReaderPublicFixtureScope } from '../common/diagnostics/ReaderPublicFixtureScope';
@@ -53,6 +54,36 @@ export type {
   PendingLocalImportFinalize,
 } from './ReaderHostLocalBookAssets';
 
+/** User-authorized JSON selection and byte transport only. */
+export interface ReaderJsonDocumentHost {
+  selectBookSourceJson(): Promise<BookSourceJsonSelection | undefined>;
+  selectRuleBundleJson(): Promise<BookSourceJsonSelection | undefined>;
+  loadOnlineJsonDocument(onlineUrl: string): Promise<JsonImportDocument>;
+  saveBookSourceJson(text: string, suggestedFileName: string): Promise<string | undefined>;
+  saveRuleBundleJson(text: string, suggestedFileName: string): Promise<string | undefined>;
+}
+
+/** Local-book picker, staging and retained-original facts only. */
+export interface ReaderLocalBookHost {
+  selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]>;
+  prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation>;
+  commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit>;
+  retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined>;
+  discardLocalBookInput(input: LocalBookInput): Promise<void>;
+  releaseActiveLocalBookStage(input: LocalBookInput): void;
+  rollbackLocalBookAsset(commit: LocalBookAssetCommit): Promise<void>;
+}
+
+/** Source login and sanitized transport diagnostics only. */
+export interface ReaderSourceHost {
+  clearSourceCookieSession(sourceId: string): Promise<void>;
+  rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined): void;
+  openSourceLogin(sourceId: string, loginUrl: string, sourceName: string,
+    isCurrent?: () => boolean, clearReport?: () => Promise<boolean>): Promise<void>;
+  executeSourceLoginRequest(request: JsonObject, current?: () => boolean): Promise<JsonObject>;
+  takeSourceHttpDiagnostics(requestId: number): SourceHttpDiagnosticRecord[];
+}
+
 /**
  * The only Host capability registry in this application slice.
  *
@@ -67,6 +98,7 @@ export class ReaderHostRegistry {
   private readonly fixtureDirectory: string | undefined;
   private readonly publicSearchHttpFixture: ReaderPublicSearchHttpFixture | undefined;
   private readonly publicSearchHttpIsCurrent: (() => boolean) | undefined;
+  private readonly startsNewWork: () => boolean;
   /** Updated login callbacks are Host-owned process state. They are keyed by
    * the opaque source/session id and are never placed in Core snapshots. */
   private readonly sourceLoginState: SourceLoginScopedState = new SourceLoginScopedState();
@@ -76,11 +108,13 @@ export class ReaderHostRegistry {
   private readonly localBooks: ReaderHostLocalBookAssets;
 
   constructor(context: common.UIAbilityContext, mangaOfflineProbe?: MangaOfflineNetworkProbe,
-    publicFixture?: ReaderPublicFixtureScope, publicSearchHttpIsCurrent?: () => boolean) {
+    publicFixture?: ReaderPublicFixtureScope, publicSearchHttpIsCurrent?: () => boolean,
+    startsNewWork: () => boolean = (): boolean => true) {
     this.context = context;
     this.mangaOfflineProbe = mangaOfflineProbe;
     this.publicSearchHttpFixture = readerPublicSearchHttpFixtureMode(publicFixture?.id);
     this.publicSearchHttpIsCurrent = publicSearchHttpIsCurrent;
+    this.startsNewWork = startsNewWork;
     this.fixtureDirectory = publicFixture === undefined ? undefined :
       buildReaderPublicFixtureDirectory(context.filesDir, publicFixture.id);
     if (publicFixture !== undefined && this.fixtureDirectory === undefined) {
@@ -150,6 +184,7 @@ export class ReaderHostRegistry {
   }
 
   rememberSourceLoginState(sourceId: string, header: JsonObject | undefined, info: JsonObject | undefined): void {
+    this.requireLiveHost();
     this.sourceLoginState.remember(sourceId, {
       sourceId, mode: 'form', updatedLoginHeader: header, updatedLoginInfo: info,
     });
@@ -157,10 +192,39 @@ export class ReaderHostRegistry {
 
   sourceLoginInfo(sourceId: string): JsonObject | undefined { return this.sourceLoginState.info(sourceId); }
 
+  async openSourceLogin(sourceId: string, loginUrl: string, sourceName: string,
+    isCurrent?: () => boolean, clearReport?: () => Promise<boolean>): Promise<void> {
+    this.requireLiveHost();
+    const clearSession = clearReport === undefined ? undefined : async (): Promise<ArkWebLoginClearOutcome> => {
+      let cookiesCleared = false;
+      try {
+        await this.clearSourceCookieSession(sourceId);
+        cookiesCleared = true;
+      } catch (_) {
+        // Cookie cleanup and report persistence are reported independently.
+      }
+      let report: 'cleared' | 'unsupported' | 'failed' = 'failed';
+      try {
+        report = await clearReport() ? 'cleared' : 'unsupported';
+      } catch (_) {
+        // A failed report write remains explicit in the returned outcome.
+      }
+      return { cookiesCleared, report };
+    };
+    await ArkWebExecutor.instance.openInteractive(
+      sourceLoginPageUrl(sourceId, loginUrl),
+      sourceId,
+      `${sourceName} · 登录 / 验证`,
+      isCurrent,
+      clearSession,
+    );
+  }
+
   /** Execute the request descriptor returned by source.login.submit directly
    * through the Host transport. `http.execute` is a capability callback, not
    * a public Core command and must never be sent back through runtime.request. */
   async executeSourceLoginRequest(request: JsonObject, current?: () => boolean): Promise<JsonObject> {
+    this.requireLiveHost();
     return HttpExecuteHost.instance.execute(this.injectSourceLoginHeaders(request), undefined,
       current === undefined ? undefined : (): boolean => !current());
   }
@@ -368,11 +432,13 @@ export class ReaderHostRegistry {
    * UIAbilityContext. ArkUI pages only ask their gateway to begin an import.
    */
   selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
+    this.requireLiveHost();
     return this.localBooks.selectLocalBookInputs(canOpenPicker);
   }
 
   /** Same bounded read/hash/private staging as the picker, using the OS URI grant. */
   prepareSystemLocalBookInput(uri: string, admitFileName?: (fileName: string) => boolean): Promise<LocalBookPreparation> {
+    this.requireLiveHost();
     return this.localBooks.prepareSystemLocalBookInput(uri, admitFileName);
   }
 
@@ -382,16 +448,19 @@ export class ReaderHostRegistry {
    * `source.import` semantics remain in the source feature gateway / Rust Core.
    */
   selectBookSourceJson(): Promise<BookSourceJsonSelection | undefined> {
+    this.requireLiveHost();
     return this.jsonDocuments.selectBookSourceJson();
   }
 
   /** Select one Core-owned portable rule bundle; Host only transports bytes. */
   selectRuleBundleJson(): Promise<BookSourceJsonSelection | undefined> {
+    this.requireLiveHost();
     return this.jsonDocuments.selectRuleBundleJson();
   }
 
   /** Acquire a portable JSON document from an HTTP(S) URL through Host I/O. */
   loadOnlineJsonDocument(onlineUrl: string): Promise<JsonImportDocument> {
+    this.requireLiveHost();
     return this.jsonDocuments.loadOnlineJsonDocument(onlineUrl);
   }
 
@@ -401,11 +470,13 @@ export class ReaderHostRegistry {
    * destination selection and byte-exact UTF-8 I/O.
    */
   saveBookSourceJson(text: string, suggestedFileName: string): Promise<string | undefined> {
+    this.requireLiveHost();
     return this.jsonDocuments.saveBookSourceJson(text, suggestedFileName);
   }
 
   /** Save a byte-exact Core rule bundle through the system document picker. */
   saveRuleBundleJson(text: string, suggestedFileName: string): Promise<string | undefined> {
+    this.requireLiveHost();
     return this.jsonDocuments.saveRuleBundleJson(text, suggestedFileName);
   }
 
@@ -415,12 +486,14 @@ export class ReaderHostRegistry {
    * for resources, parser upgrades and interruption recovery.
    */
   commitLocalBookInput(input: LocalBookInput): Promise<LocalBookAssetCommit> {
+    this.requireLiveHost();
     return this.localBooks.commitLocalBookInput(input);
   }
 
   /** Optional parser-upgrade input, confined to the retained immutable archive.
    * No picker permission, copying, hashing or parsing belongs on this Host path. */
   retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined> {
+    this.requireLiveHost();
     return this.localBooks.retainedLocalBookSourcePath(bookId, isCurrent);
   }
 
@@ -473,6 +546,10 @@ export class ReaderHostRegistry {
 
   setLocalBookStageReconciler(reconciler: (() => Promise<void>) | undefined): void {
     this.localBooks.setCoreStageReconciler(reconciler);
+  }
+
+  private requireLiveHost(): void {
+    if (!this.startsNewWork()) throw new Error('Reader Host is no longer available after teardown');
   }
 }
 

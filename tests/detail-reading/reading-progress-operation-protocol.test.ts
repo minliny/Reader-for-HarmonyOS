@@ -28,7 +28,7 @@ test('real Core commits, queries and replays the production operation while keep
       let committed: JsonObject | undefined;
       const runtime = {
         supportsCoreCapability: (capability: string) => cli.supportsCoreCapability(capability),
-        captureReadingContentValidity: () => () => true,
+        readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
         async request(method: string, params: JsonObject) {
           calls.push({ method, params: structuredClone(params) });
           const result = await cli.request(method, params);

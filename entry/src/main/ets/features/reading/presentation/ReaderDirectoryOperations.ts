@@ -1,3 +1,4 @@
+import { readingDownloadsOf } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime';
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -93,8 +94,7 @@ export class ReaderDirectoryOperations {
       return;
     }
     try {
-      const coordinator = owner.getDownloadCoordinator?.();
-      if (coordinator === undefined) return;
+      const coordinator = readingDownloadsOf(owner).getDownloadCoordinator();
       const receipt = await coordinator.submit(session, chapterIndex === undefined ? undefined : [chapterIndex]);
       if (!current()) return;
       if (!receipt.accepted) { this.ports.feedback('下载请求尚未确认，请重试'); return; }

@@ -34,6 +34,7 @@ export class ReaderRuntimeDownloadsBridge {
   private downloadReadingProtection: { sourceId: string; bookId: string; chapterIndex?: number } | undefined;
   private downloadProtectionRevision: number = 0;
   private unregisterActivationReset: (() => void) | undefined;
+  private automaticMaintenanceTimer: number = -1;
 
   constructor(ports: ReaderRuntimeDownloadsPorts) {
     this.ports = ports;
@@ -63,6 +64,7 @@ export class ReaderRuntimeDownloadsBridge {
       this.downloadStorageGateway = new SharedDownloadStorageGateway(
         this.ports.runtime,
         this.ports.storage(),
+        this,
       );
     }
     return this.downloadStorageGateway;
@@ -75,7 +77,27 @@ export class ReaderRuntimeDownloadsBridge {
   closeCoordinator(): Promise<void> {
     this.unregisterActivationReset?.();
     this.unregisterActivationReset = undefined;
+    this.stopScheduledMaintenance();
     return this.downloadCoordinator?.close() ?? Promise.resolve();
+  }
+
+  async recoverAfterStartup(current: () => boolean, onCleanupError: (error: Error) => void): Promise<void> {
+    const gateway = this.getDownloadStorageGateway();
+    await gateway.restoreLegacyProtection();
+    await gateway.reconcilePendingCleanup(current).catch(onCleanupError);
+    await this.getDownloadCoordinator().restore();
+    if (!current()) return;
+    if (this.automaticMaintenanceTimer >= 0) clearTimeout(this.automaticMaintenanceTimer);
+    this.automaticMaintenanceTimer = setTimeout((): void => {
+      this.automaticMaintenanceTimer = -1;
+      if (!current()) return;
+      void gateway.maintainAutomaticStorage().catch(onCleanupError);
+    }, 15_000);
+  }
+
+  stopScheduledMaintenance(): void {
+    if (this.automaticMaintenanceTimer >= 0) clearTimeout(this.automaticMaintenanceTimer);
+    this.automaticMaintenanceTimer = -1;
   }
 
   releaseLegacyDownloadProtection(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void> {

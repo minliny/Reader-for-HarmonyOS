@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createReadingImageResourcesFixture } from '../helpers/reading-image-resources-fixture.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
 import {
   STRICT_OHOS_UTIL_STUB,
@@ -96,10 +97,11 @@ test('MangaSourceSwitchGateway allows unread manga (previous.location === null) 
       }
       throw new Error(`unexpected method ${method}`);
     },
-    async loadReadingImage() {
-      return { fileUri: 'file:///tmp/page0.webp', revision: 'img-rev-1', width: 800, height: 1200 };
-    },
-    releaseReadingImage() {},
+    imageResources: createReadingImageResourcesFixture({
+      async loadReadingImage() {
+        return { fileUri: 'file:///tmp/page0.webp', revision: 'img-rev-1', width: 800, height: 1200 };
+      },
+    }),
   } as never);
 
   const target = {

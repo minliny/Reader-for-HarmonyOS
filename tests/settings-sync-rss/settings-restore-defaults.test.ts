@@ -229,25 +229,27 @@ test('SettingsCacheCleanup recovers undispatched and pending v2 journals without
   let continueCalls = 0;
   let passivePendingHasMore = false;
   const owner = {
-    readSettingsTextCleanup: async () => journal,
-    clearTextRebuildableCache: async (evidence: ReaderWriteEvidence) => {
-      if (failClear) throw new Error('network unavailable before dispatch');
-      evidence.dispatched();
-      evidence.confirmed();
-      return { removedContentBytes: 42, deletedBytes: 8, deletedFiles: 1 };
-    },
-    reconcileSettingsTextCleanup: async (_current: () => boolean, continuePending?: boolean) => {
-      if (continuePending) {
-        continueCalls += 1;
-        journal = { version: 2, scope: 'text', phase: 'confirmed', result: { removedContentBytes: 12, deletedBytes: 2, deletedFiles: 1 } };
-        return journal.result;
-      }
-      if (passivePendingHasMore) {
-        passivePendingHasMore = false;
-        journal = { version: 2, scope: 'text', phase: 'host_completed', hasMore: true };
-        return { removedContentBytes: 10, deletedBytes: 2, deletedFiles: 1, cleanupError: 'TEXT_CACHE_CLEANUP_PARTIAL' };
-      }
-      return undefined;
+    downloads: {
+      readSettingsTextCleanup: async () => journal,
+      clearTextRebuildableCache: async (evidence: ReaderWriteEvidence) => {
+        if (failClear) throw new Error('network unavailable before dispatch');
+        evidence.dispatched();
+        evidence.confirmed();
+        return { removedContentBytes: 42, deletedBytes: 8, deletedFiles: 1 };
+      },
+      reconcileSettingsTextCleanup: async (_current: () => boolean, continuePending?: boolean) => {
+        if (continuePending) {
+          continueCalls += 1;
+          journal = { version: 2, scope: 'text', phase: 'confirmed', result: { removedContentBytes: 12, deletedBytes: 2, deletedFiles: 1 } };
+          return journal.result;
+        }
+        if (passivePendingHasMore) {
+          passivePendingHasMore = false;
+          journal = { version: 2, scope: 'text', phase: 'host_completed', hasMore: true };
+          return { removedContentBytes: 10, deletedBytes: 2, deletedFiles: 1, cleanupError: 'TEXT_CACHE_CLEANUP_PARTIAL' };
+        }
+        return undefined;
+      },
     },
   };
   const cleanup = SettingsCacheCleanup.use(owner as never);

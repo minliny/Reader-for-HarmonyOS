@@ -257,6 +257,8 @@ export interface ReadingBookAcquisitionPort {
     canDispatchBackground?: () => boolean,
   ): Promise<BookAcquisitionAdmission>;
   visibilityChanged?(): void;
+  resumeReadingPreparations?(allowed: () => boolean, allowCatalogAcquisition?: () => boolean): Promise<void>;
+  backgroundReadingProgressConfirmed?(sourceId: string, bookId: string): void;
   currentSourceVersion(sourceId: string): Promise<string | undefined>;
   beginAttempt(): number;
   reportVerdict(
@@ -270,4 +272,88 @@ export interface ReadingBookAcquisitionPort {
     checkedAt?: number,
   ): Promise<void>;
   request(method: string, params?: JsonObject, options?: BookRequestOptions, priority?: BookRequestPriority): Promise<ReaderCoreResultEvent>;
+}
+
+export interface ReadingImageResourcesPort {
+  readonly storage: {
+    clearChapter(sourceId: string, bookId: string, chapterIndex: number): Promise<void>;
+  };
+  loadReadingImage(sourceId: string, bookId: string, chapterIndex: number, contentVersion: string,
+    imageUrl: string, baseUrl: string | undefined, allowNetwork: boolean, isCurrent?: () => boolean,
+    resourceRef?: string, mangaPosition?: number, expectedSourceVersion?: string, mangaPreview?: boolean,
+    mangaDecodeRevision?: string, mangaDisplaySessionId?: number): Promise<ReadingGatewayImage>;
+  readMangaImageForSave(identity: ReadingGatewayImageCacheIdentity, sourceRuleVersion: string,
+    allowNetwork: boolean, current: () => boolean): Promise<Uint8Array | undefined>;
+  prefetchReadingImage(identity: ReadingGatewayImageCacheIdentity, isCurrent?: () => boolean,
+    expectedSourceVersion?: string, allowNetwork?: boolean,
+    priority?: 'foreground' | 'chapter' | 'background' | 'download'): Promise<void>;
+  beginMangaDisplaySession(scope: MangaDisplaySessionScope, isCurrent: () => boolean): number;
+  endMangaDisplaySession(sessionId: number): void;
+  tryAcquireMangaPreparedImage(sessionId: number, scope: MangaDisplaySessionScope, resourceRef: string,
+    mangaPosition: number, isCurrent: () => boolean): ReadingGatewayImage | undefined;
+  markOfflineImageChapterComplete(chapter: ReadingGatewayImageChapterIdentity,
+    resources: ReadingGatewayImageCacheIdentity[], isCurrent?: () => boolean): Promise<void>;
+  isOfflineImageChapterComplete(chapter: ReadingGatewayImageChapterIdentity, manga?: boolean,
+    isCurrent?: () => boolean): Promise<boolean>;
+  clearOfflineBookImages(sourceId: string, bookId: string, manga?: boolean): Promise<void>;
+  listMangaDownloadChapters(sourceId: string, bookId: string, isCurrent?: () => boolean):
+    Promise<Array<{ sourceId: string; bookId: string; chapterId: string; }>>;
+  listMangaDownloadVersions(chapter: { sourceId: string; bookId: string; chapterId: string; },
+    isCurrent?: () => boolean): Promise<string[]>;
+  deleteMangaDownload(chapter: { sourceId: string; bookId: string; chapterId: string; },
+    manifestVersion: string, isCurrent?: () => boolean): Promise<boolean>;
+  invalidateMangaClassifications(scope?: { sourceId: string; bookId: string; chapterId?: string; }): void;
+  releaseReadingImage(fileUri: string, pixelMap?: image.PixelMap): void;
+}
+
+export interface ReadingDownloadsPort {
+  getDownloadCoordinator(): ReadingDownloadCoordinatorPort;
+  waitForDownloadStorageIdle(): Promise<void>;
+  releaseLegacyDownloadProtection(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void>;
+}
+
+export interface ReadingLocalBookFilesPort {
+  retainedLocalBookSourcePath(bookId: string, isCurrent: () => boolean): Promise<string | undefined>;
+}
+
+export interface ReadingEntryPreparationsPort {
+  setForeground(foreground: boolean, catalogAllowed: boolean): void;
+  setPaused(paused: boolean): void;
+  setVisibleBooks(seeds: RemoteReadingBookSeed[]): void;
+  noteReadingPreparationIntent(sourceId: string, bookId: string): void;
+  preparePersistedShelf(revision: string, loadSeeds: (current: () => boolean) =>
+    Promise<RemoteReadingBookSeed[] | undefined>, allowed: () => boolean): Promise<void>;
+  observeDeepReadingPrefetchNetwork(advance: () => void): () => void;
+  deepReadingPrefetchNetworkAllowed(): boolean;
+  canDeepReadingPrefetchWrite(current: () => boolean): Promise<boolean>;
+  isMangaPreparationForeground(): boolean;
+  captureContentValidity(sourceId: string, bookId: string): () => boolean;
+  captureMangaImageContentValidity(sourceId: string, bookId: string): () => boolean;
+  waitForContentIdle(sourceId: string, bookId: string): Promise<void>;
+}
+
+export interface ReadingResourceRuntimePort {
+  readonly imageResources?: ReadingImageResourcesPort;
+  readonly downloads?: ReadingDownloadsPort;
+  readonly localBooks?: ReadingLocalBookFilesPort;
+}
+
+export interface ReadingEntryPreparationRuntimePort {
+  readingEntryPreparations?(): ReadingEntryPreparationsPort;
+}
+
+export function readingImageResourcesOf(runtime: ReadingResourceRuntimePort): ReadingImageResourcesPort {
+  if (runtime.imageResources === undefined) throw new Error('READING_IMAGE_RESOURCES_UNAVAILABLE');
+  return runtime.imageResources;
+}
+
+export function readingDownloadsOf(runtime: ReadingResourceRuntimePort): ReadingDownloadsPort {
+  if (runtime.downloads === undefined) throw new Error('READING_DOWNLOADS_UNAVAILABLE');
+  return runtime.downloads;
+}
+
+export function readingEntryPreparationsOf(runtime: ReadingEntryPreparationRuntimePort): ReadingEntryPreparationsPort {
+  const preparations = runtime.readingEntryPreparations?.();
+  if (preparations === undefined) throw new Error('READING_ENTRY_PREPARATIONS_UNAVAILABLE');
+  return preparations;
 }

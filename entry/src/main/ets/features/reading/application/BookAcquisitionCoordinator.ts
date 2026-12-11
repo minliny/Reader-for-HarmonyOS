@@ -2,8 +2,8 @@ import { classifyReadingMutationEffects } from './ReadingMutationFences';
 import { objectValue, stringValue } from './ReadingRpcCodec';
 import { readBookAuthorIdentity, bookAuthorIdentity, bookIdentityText } from '../../../app/library/BookAuthorMetadata';
 import { classifyReaderSource, readerSourceCategoryIsReadable, type ReaderSourceCategory } from '../../../common/ReaderSourceCategory';
-import type { ReadingGatewayRuntime, ReadingGatewayImage } from './ReadingGatewayRuntime';
-import type { image } from '@kit.ImageKit';
+import { readingImageResourcesOf } from '../../../common/reading/ReadingFlowTypes';
+import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import { MangaAdmissionGateway } from '../../manga/application/MangaAdmissionGateway';
 import { acquisitionFailureCategoryConfirmed } from '../../../app/library/BookAcquisitionPresentation';
 import type { JsonObject, ReaderCoreResultEvent, RequestOptions } from '@reader/core-harmony';
@@ -659,14 +659,7 @@ export class BookAcquisitionCoordinator {
       supportsCoreCapability: (capability: string): boolean => this.supportsCapability(capability),
       request: (method: string, params: JsonObject = {}, requestOptions: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
         this.request(method, params, { ...requestOptions, canContinue: current, canDispatch: options.canDispatch }, priority),
-      loadReadingImage: async (sourceId: string, bookId: string, chapterIndex: number, contentVersion: string,
-        imageUrl: string, baseUrl: string | undefined, allowNetwork: boolean, isCurrent?: () => boolean,
-        resourceRef?: string, mangaPosition?: number, expectedSourceVersion?: string, mangaPreview?: boolean, mangaDecodeRevision?: string): Promise<ReadingGatewayImage> => {
-        if (owner.loadReadingImage === undefined) throw new Error('MANGA_RESOURCE_HOST_UNAVAILABLE');
-        return owner.loadReadingImage(sourceId, bookId, chapterIndex, contentVersion, imageUrl, baseUrl,
-          allowNetwork, isCurrent, resourceRef, mangaPosition, expectedSourceVersion, mangaPreview, mangaDecodeRevision);
-      },
-      releaseReadingImage: (fileUri: string, pixelMap?: image.PixelMap): void => owner.releaseReadingImage?.(fileUri, pixelMap),
+      imageResources: readingImageResourcesOf(owner),
     });
   }
 
