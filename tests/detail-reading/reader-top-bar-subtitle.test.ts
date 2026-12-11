@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE } from '../../entry/src/main/ets/features/reading/ui/ReaderControlLayout.ts';
 import { resolveReaderControlLayout } from '../../entry/src/main/ets/features/reading/ui/ReaderLayoutGeometry.ts';
 import { createDefaultReaderWindowMetrics } from '../../entry/src/main/ets/ui/foundation/ReaderWindowMetrics.ts';
 import {
@@ -139,21 +140,8 @@ test('compact reading top bar uses 13vp side gaps and scales up to 560vp while p
   assert.equal(resolveReaderControlLayout(760, 960, true, metrics).topBarWidth, 702);
 });
 
-test('reading top bar gives Back and More matching 44vp layout and touch slots', () => {
-  const source = readFileSync(
-    new URL('../../entry/src/main/ets/features/reading/ui/ReaderControlTopBar.ets', import.meta.url),
-    'utf8',
-  );
-  assert.match(source, /const READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE = 44;/);
-  const edgeSlots = source.match(/\.width\(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE\)\s*\.height\(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE\)/g);
-  assert.equal(edgeSlots?.length, 2);
-  assert.doesNotMatch(source, /\.width\(36\)|\.responseRegion\(\{ x: -8/);
-  const chrome = readFileSync(
-    new URL('../../entry/src/main/ets/ui/chrome/ReaderReadingTopBar.ets', import.meta.url),
-    'utf8',
-  );
-  assert.match(chrome, /Row\(\)\s*\{ this\.leading\(\); \}\s*\.constraintSize\(\{ minWidth: this\.trailingSlotWidthVp \}\)/);
-  assert.match(chrome, /Row\(\)\s*\{ this\.trailing\(\); \}\s*\.onAreaChange\([^]*?this\.trailingSlotWidthVp = width;/);
+test('reading top bar edge actions share a 44vp square budget', () => {
+  assert.equal(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE, 44);
 });
 
 test('ReaderReadingTopBar renders subtitle reactively inline and always captures width in onAreaChange', () => {

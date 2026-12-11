@@ -169,6 +169,7 @@ export struct ReaderReadingTopBar {
         Row({ space: isReadingControlTopBarVariant(this.variant) ? 4 : 0 }) {
           if (this.variant === 'reading') {
             Row() { this.leading(); }
+              .id('reader-control-topbar-leading')
               .constraintSize({ minWidth: this.trailingSlotWidthVp })
               .hitTestBehavior(HitTestMode.Transparent);
           } else {
@@ -203,6 +204,7 @@ export struct ReaderReadingTopBar {
             });
           if (this.variant === 'reading') {
             Row() { this.trailing(); }
+              .id('reader-control-topbar-trailing')
               .onAreaChange((_previous: Area, current: Area): void => {
                 const width = Number(current.width);
                 if (Number.isFinite(width) && width > 0 && Math.abs(width - this.trailingSlotWidthVp) > 0.5) {

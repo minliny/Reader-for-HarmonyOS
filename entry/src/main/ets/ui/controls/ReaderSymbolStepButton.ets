@@ -1,3 +1,5 @@
+import { READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_RADIUS_VP, READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
+  READER_CIRCULAR_ACTION_TARGET_VP } from '../foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../foundation/ReaderTokens';
@@ -19,12 +21,13 @@ export struct ReaderSymbolStepButton {
         iconColor: readerAppColor('TOK_READ_INK', this.scheme),
       });
     }
-      .width(36).height(36).padding(0)
-      .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
+      .width(READER_CIRCULAR_ACTION_DISC_VP).height(READER_CIRCULAR_ACTION_DISC_VP).padding(0)
+      .responseRegion({ x: READER_CIRCULAR_ACTION_TARGET_OFFSET_VP, y: READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
+        width: READER_CIRCULAR_ACTION_TARGET_VP, height: READER_CIRCULAR_ACTION_TARGET_VP })
       .accessibilityText(this.accessibilityLabel)
       .backgroundColor(readerAppColor('TOK_READ_ELEVATED', this.scheme))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-      .borderRadius(18)
+      .borderRadius(READER_CIRCULAR_ACTION_RADIUS_VP)
       .enabled(this.actionEnabled)
       .opacity(this.actionEnabled ? 1 : 0.45)
       .onClick((): void => { if (this.actionEnabled) this.onAction(); });

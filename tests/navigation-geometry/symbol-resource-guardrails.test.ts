@@ -5,18 +5,30 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  readerCustomTabIconResource,
+  readerMainTabIconResource,
+  readerNativeMainTabIconResource,
+} from '../../entry/src/main/ets/app/navigation/ReaderMainTabs.ts';
+import {
   READER_UI_SYMBOL_KINDS,
   readerMorePresentation,
-  readerMoreSymbolName,
+  readerMoreSymbolKind,
   readerUiSymbolName,
 } from '../../entry/src/main/ets/ui/foundation/ReaderUiSymbolCatalog.ts';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const ETS_ROOT = path.join(ROOT, 'entry/src/main/ets');
-const MAIN_ROOT = path.join(ROOT, 'entry/src/main');
-const MEDIA_ROOT = path.join(MAIN_ROOT, 'resources/base/media');
+const MEDIA_ROOT = path.join(ROOT, 'entry/src/main/resources/base/media');
 const TAB_KEYS = ['bookshelf', 'discover', 'settings'] as const;
 const TAB_SCHEMES = ['day', 'night'] as const;
+const CLASSIC_MORE_FILE = 'reader_more_three_dots.svg';
+const NON_ICON_MEDIA_FILES = [
+  'reading_paper_phone_highlight.svg',
+  'reading_paper_phone_shade.svg',
+  'reading_paper_tablet_highlight.svg',
+  'reading_paper_tablet_shade.svg',
+  'reading_paper_texture.png',
+  'start_icon.png',
+];
 const CLASSIC_TAB_ROOTS: Readonly<Record<string, string>> = {
   bookshelf: 'library',
   discover: 'compass',
@@ -31,64 +43,26 @@ function nativeTabResource(key: string, active: boolean, scheme: string): string
   return `bookshelf_${CLASSIC_TAB_ROOTS[key]}_native_${active ? 'active' : 'outline'}${scheme === 'night' ? '_theme_night' : ''}`;
 }
 
-function collectFiles(root: string, extensions: readonly string[]): string[] {
-  const files: string[] = [];
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    const full = path.join(root, entry.name);
-    if (entry.isDirectory()) files.push(...collectFiles(full, extensions));
-    else if (extensions.some((extension: string): boolean => entry.name.endsWith(extension))) files.push(full);
-  }
-  return files;
-}
-
 function resourceStem(file: string): string {
   return path.basename(file, path.extname(file));
 }
 
-function supportedTabResourceStems(): Set<string> {
-  const stems = new Set<string>();
-  for (const key of TAB_KEYS) {
-    for (const scheme of TAB_SCHEMES) {
-      for (const active of [false, true]) {
-        stems.add(classicTabResource(key, active, scheme));
-        stems.add(nativeTabResource(key, active, scheme));
-      }
-    }
-  }
-  return stems;
-}
-
-test('every semantic icon kind maps to the resource declared by its catalog', () => {
-  const resources = fs.readFileSync(path.join(ETS_ROOT, 'ui/foundation/ReaderActionIconResources.ets'), 'utf8');
-  const resourceMappings = new Map<string, string>();
-  for (const match of resources.matchAll(/case '([A-Za-z0-9_]+)': return \$r\('sys\.symbol\.([A-Za-z0-9_]+)'\)/g)) {
-    resourceMappings.set(match[1], match[2]);
-  }
-  assert.equal(resourceMappings.size, READER_UI_SYMBOL_KINDS.length,
-    'ReaderActionIconResources must map every closed semantic kind exactly once');
+test('every catalog kind is unique and has a system symbol name', () => {
+  assert.equal(new Set(READER_UI_SYMBOL_KINDS).size, READER_UI_SYMBOL_KINDS.length);
   for (const kind of READER_UI_SYMBOL_KINDS) {
-    assert.equal(resourceMappings.get(kind), readerUiSymbolName(kind), `${kind} resource mapping drifted from its host-testable catalog`);
+    assert.match(readerUiSymbolName(kind), /^[a-z][a-z0-9_]*$/, kind);
   }
 });
 
 test('the more action splits between Huawei four dots and the documented classic three-dot SVG', () => {
-  assert.equal(readerMoreSymbolName(true), 'dot_grid_2x2');
-  assert.equal(readerMoreSymbolName(false), 'more');
+  assert.equal(readerMoreSymbolKind(true), 'moreNative');
+  assert.equal(readerMoreSymbolKind(false), 'more');
+  assert.equal(readerUiSymbolName(readerMoreSymbolKind(true)), 'dot_grid_2x2');
+  assert.equal(readerUiSymbolName(readerMoreSymbolKind(false)), 'more');
   assert.equal(readerMorePresentation(true), 'system');
   assert.equal(readerMorePresentation(false), 'classicMore');
 
-  const iconSource = fs.readFileSync(path.join(ETS_ROOT, 'ui/foundation/ReaderSymbolIcon.ets'), 'utf8');
-  assert.match(iconSource, /@Prop presentation: ReaderSymbolPresentation = 'system';/);
-  assert.match(iconSource, /Image\(\$r\('app\.media\.reader_more_three_dots'\)\)/);
-  assert.match(iconSource, /\.supportSvg2\(true\)/);
-  assert.match(iconSource, /\.antialiased\(true\)/);
-  assert.match(iconSource, /\.interpolation\(ImageInterpolation\.High\)/);
-  assert.match(iconSource, /createBlendModeColorFilter\(/);
-  assert.match(iconSource, /ColorMetrics\.resourceColor\(color\)/);
-  assert.match(iconSource, /\.fontSize\(`\$\{this\.iconSize\}vp`\)/);
-  assert.match(iconSource, /\.minFontScale\(1\)\s*\.maxFontScale\(1\)/);
-
-  const svg = fs.readFileSync(path.join(MEDIA_ROOT, 'reader_more_three_dots.svg'), 'utf8');
+  const svg = fs.readFileSync(path.join(MEDIA_ROOT, CLASSIC_MORE_FILE), 'utf8');
   assert.match(svg, /width="24" height="24" viewBox="0 0 24 24"/);
   const circles = [...svg.matchAll(/<circle\s+cx="([0-9.]+)"\s+cy="([0-9.]+)"\s+r="([0-9.]+)"/g)];
   assert.equal(circles.length, 3, 'the fallback must be a plain three-dot glyph');
@@ -97,96 +71,27 @@ test('the more action splits between Huawei four dots and the documented classic
   for (const circle of circles) assert.equal(circle[2], centerY, 'all three dots must share one baseline');
   const xs = circles.map((circle: RegExpMatchArray): number => Number(circle[1]));
   assert.ok(xs[0] < xs[1] && xs[1] < xs[2], 'three dots must run left to right');
+});
 
-  const moreCallers = collectFiles(ETS_ROOT, ['.ets']).filter((file: string): boolean =>
-    !file.endsWith('ui/foundation/ReaderActionIconResources.ets') &&
-      fs.readFileSync(file, 'utf8').includes('readerMoreSymbol('));
-  assert.ok(moreCallers.length >= 11, `expected all more actions to use the split, found ${moreCallers.length}`);
-  for (const file of moreCallers) {
-    const source = fs.readFileSync(file, 'utf8');
-    const calls = source.split('readerMoreSymbol(').slice(1);
-    assert.ok(calls.length > 0, 'each more caller must render the more action through the split');
-    for (let i = 0; i < calls.length; i++) {
-      assert.match(calls[i].slice(0, 500), /presentation:[^\n]*readerMorePresentation\(/,
-        `${path.relative(ROOT, file)}: more call must pair the resource with the closed presentation variant`);
+test('tab resource policy selects protected assets and the packaged inventory stays closed', () => {
+  const expected = [...NON_ICON_MEDIA_FILES, CLASSIC_MORE_FILE];
+  for (const key of TAB_KEYS) {
+    for (const scheme of TAB_SCHEMES) {
+      for (const active of [false, true]) {
+        const classic = classicTabResource(key, active, scheme);
+        const native = nativeTabResource(key, active, scheme);
+        assert.equal(readerMainTabIconResource(key, active, scheme), classic);
+        assert.equal(readerNativeMainTabIconResource(key, active, scheme), native);
+        assert.equal(readerCustomTabIconResource(key, active, scheme, false), classic);
+        assert.equal(readerCustomTabIconResource(key, active, scheme, true), native);
+        expected.push(classic + '.svg', native + '.png');
+      }
     }
   }
-  for (const rel of ['ui/controls/ReaderIconButton.ets', 'ui/controls/ReaderFloatingGlassButton.ets']) {
-    const source = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
-    assert.match(source, /@Prop presentation: ReaderSymbolPresentation = 'system';/);
-    assert.match(source, /presentation: this\.presentation/);
-  }
-});
 
-test('text-only more labels and glyph buttons cannot bypass the symbol renderer', () => {
-  const sourceFiles = collectFiles(ETS_ROOT, ['.ets']);
-  for (const file of sourceFiles) {
-    const source = fs.readFileSync(file, 'utf8');
-    if (/(?:Text|Button)\(\s*['"]更多[^'"]*['"]/.test(source)) {
-      assert.match(source, /readerMoreSymbol\(/,
-        `${path.relative(ROOT, file)}: a textual more action must include the shared more symbol split`);
-    }
-    assert.doesNotMatch(source,
-      /(?:Text|Button)\(\s*['"](?:\+|−|-|A|✓|!)['"]\s*\)|label:\s*['"](?:\+|−|-|A|✓|!)['"]/,
-      `${path.relative(ROOT, file)}: icon-only glyphs must use ReaderSymbolIcon`);
-  }
-});
-
-test('no production SymbolGlyph bypasses the shared ReaderSymbolIcon renderer', () => {
-  const direct: string[] = [];
-  for (const file of collectFiles(ETS_ROOT, ['.ets', '.ts'])) {
-    if (file.endsWith('ui/foundation/ReaderSymbolIcon.ets')) continue;
-    if (/\bSymbolGlyph\s*\(/.test(fs.readFileSync(file, 'utf8'))) direct.push(file);
-  }
-  assert.deepEqual(direct, [], `Direct SymbolGlyph nodes bypass ReaderSymbolIcon: ${direct.join(', ')}`);
-});
-
-test('select and choice chevrons keep a square 12-unit symbol box', () => {
-  const select = fs.readFileSync(path.join(ETS_ROOT, 'ui/controls/ReaderSelect.ets'), 'utf8');
-  assert.match(select, /const CHEVRON_SIZE = 12;/);
-  assert.doesNotMatch(select, /CHEVRON_(?:W|H)\b/);
-  assert.match(select, /iconSize: CHEVRON_SIZE,/);
-  assert.match(select, /\.width\(CHEVRON_SIZE\)\.height\(CHEVRON_SIZE\)\.flexShrink\(0\)/);
-
-  const choice = fs.readFileSync(path.join(ETS_ROOT, 'ui/controls/ReaderChoiceRow.ets'), 'utf8');
-  assert.match(choice, /iconSize: number;/);
-  assert.doesNotMatch(choice, /iconWidth|iconHeight/);
-  assert.match(choice, /CHOICE_DEFAULT_SELECTED\.iconSize = 12;/);
-  assert.equal((choice.match(/iconSize: this\.spec\(\)\.iconSize/g) ?? []).length, 2);
-  assert.equal((choice.match(/\.width\(this\.spec\(\)\.iconSize\)\.height\(this\.spec\(\)\.iconSize\)/g) ?? []).length,
-    2);
-});
-
-test('all shipped media references exist and no icon asset is orphaned', () => {
-  const supportedTabStems = supportedTabResourceStems();
-  const dynamicTabReferences = [
-    'app/navigation/MainTabBar.ets',
-    'app/navigation/ReaderBottomNavigation.ets',
-    'app/navigation/ReaderSystemNavigationBar.ets',
-  ];
-  for (const rel of dynamicTabReferences) {
-    const source = fs.readFileSync(path.join(ETS_ROOT, rel), 'utf8');
-    assert.match(source, /\$r\(`app\.media\.\$\{(?:readerCustomTabIconResource|readerNativeMainTabIconResource)\(/,
-      `${rel} must keep its tab icon resource name in the reviewed helper`);
-  }
-
-  const referencedStems = new Set<string>(supportedTabStems);
-  for (const file of collectFiles(MAIN_ROOT, ['.ets', '.ts', '.json', '.json5'])) {
-    const source = fs.readFileSync(file, 'utf8');
-    for (const match of source.matchAll(/app\.media\.([A-Za-z0-9_]+)/g)) referencedStems.add(match[1]);
-    for (const match of source.matchAll(/\$media:([A-Za-z0-9_]+)/g)) referencedStems.add(match[1]);
-  }
-
-  const mediaFiles = fs.readdirSync(MEDIA_ROOT, { withFileTypes: true })
-    .filter((entry: fs.Dirent): boolean => entry.isFile())
-    .map((entry: fs.Dirent): string => entry.name)
-    .sort();
-  const mediaStems = new Set(mediaFiles.map(resourceStem));
-  const missingResources = [...referencedStems].filter((stem: string): boolean => !mediaStems.has(stem)).sort();
-  assert.deepEqual(missingResources, [], `Missing media resources: ${missingResources.join(', ')}`);
-
-  const orphaned = mediaFiles.filter((name: string): boolean => !referencedStems.has(resourceStem(name)));
-  assert.deepEqual(orphaned, [], `Zero-reference media assets must be removed: ${orphaned.join(', ')}`);
+  const mediaEntries = fs.readdirSync(MEDIA_ROOT, { withFileTypes: true });
+  assert.ok(mediaEntries.every(entry => entry.isFile()), 'packaged media entries must be regular files');
+  assert.deepEqual(mediaEntries.map(entry => entry.name).sort(), expected.sort());
 });
 
 test('bottom navigation assets remain present at their committed dimensions', () => {

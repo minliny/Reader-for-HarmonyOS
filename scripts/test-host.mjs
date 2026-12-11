@@ -92,6 +92,8 @@ export const CORE_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
 
 export const SDK_DEPENDENT_SCRIPTS_LIB_TESTS = new Set([
   'scripts/lib/check-message-entrypoints.test.mjs',
+  'scripts/lib/chrome-sdk-contracts.test.mjs',
+  'scripts/lib/control-sdk-contracts.test.mjs',
   'scripts/lib/symbol-sdk-resources.test.mjs',
 ]);
 

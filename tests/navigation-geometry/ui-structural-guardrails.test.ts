@@ -765,18 +765,15 @@ test('primary native shelves replace their fixed chrome without adding classic e
   assert.match(shelf, /private nativeChrome\(\)[^}]*return isReaderNativeChromeStyle\(this\.appearance\)/);
   assert.match(shelf, /private immersiveTop\(\)[^}]*return this\.nativeChrome\(\) && this\.searchIdle/);
   assert.match(shelf, /content: \(\): void => \{ this\.shelfBody\(\); \}/);
-  assert.match(shelf, /@Builder\s+private shelfBody\(\) \{\s*ReaderImmersiveTopContent/);
   assert.match(shelf, /ReaderImmersiveTopContent\(\{ immersiveEnabled: this\.immersiveTop\(\)/);
   assert.match(shelf, /if \(this\.immersiveTop\(\)\) \{\s*ListItem\(\) \{\s*ReaderTabLargeTitle\(/);
   assert.match(search, /if \(this\.nativeChrome\(\) && this\.mode === 'idle'\) \{\s*if \(!this\.rootTitleBarActionsActive\) \{\s*this\.floatingIdleActions\(\);\s*\}\s*\} else \{[\s\S]*?ReaderFixedHeaderHost\(/);
   assert.match(search, /else \{\s*Column\(\) \{\s*if \(this\.mode === 'idle'\) this\.classicLibraryBar\(\)/);
   assert.match(veil, /this\.immersiveEnabled && this\.effects\s*\? readerTopGradientBlurOptions/);
-  assert.match(veil, /if \(this\.immersiveEnabled && this\.progress > 0\)[\s\S]*?\.hitTestBehavior\(HitTestMode\.None\)/);
   assert.match(action, /this\.inNativeTitleBar\s*\? readerNativeHostMaterial\('navigationBar',[^;]*: undefined/);
   assert.match(action, /@Prop symbol: Resource/);
   assert.match(action, /ReaderSymbolIcon\(\{/);
   assert.match(action, /Button\(\{ type: ButtonType\.Circle, stateEffect: false \}\)/);
-  assert.match(action, /\.hitTestBehavior\(HitTestMode\.Block\)/);
   for (const caller of [search, read('features/discover/ui/DiscoverPage.ets')]) {
     assert.doesNotMatch(caller, /inNativeTitleBar:/);
   }
@@ -785,45 +782,30 @@ test('primary native shelves replace their fixed chrome without adding classic e
   assert.match(action, /if \(frosted\) \{[\s\S]*?instance\.backgroundEffect\(readerFrostedFloatingButtonMaterial\(this\.scheme\), READER_EFFECT_SYS_OPTIONS\)/);
   assert.match(action, /instance\.backgroundColor\(readerClassicFloatingSurface\(this\.scheme\)\)/);
   assert.match(action, /app\.navigation\.floatingBorder/);
-  assert.match(action, /instance\.opacity\(this\.pressed \? 0\.86 : 1\)/);
   assert.doesNotMatch(action, /feedback\.pressedSurface\(\)/);
-  assert.match(action, /Button\(\{ type: ButtonType\.Circle, stateEffect: false \}\) \{\s*ReaderSymbolIcon\(\{[\s\S]*?\}\);\s*\}\s*\.allowForceDark\(false\)\s*\.width\(GLASS_BUTTON_DISC_VP\)\.height\(GLASS_BUTTON_DISC_VP\)\s*\.margin\(READER_FLOATING_ACTION_DISC_MARGIN_VP\)\s*\.padding\(0\)\s*\.clip\(false\)\s*\.responseRegion\(\{ x: -\(GLASS_BUTTON_TARGET_VP - GLASS_BUTTON_DISC_VP\) \/ 2,\s*y: -\(GLASS_BUTTON_TARGET_VP - GLASS_BUTTON_DISC_VP\) \/ 2,\s*width: GLASS_BUTTON_TARGET_VP, height: GLASS_BUTTON_TARGET_VP \}\)\s*\.attributeModifier\(this\.paint\(\)\)/);
   assert.match(shell, /overlayContent: /);
 });
 
-test('standalone native header actions keep their hit target, disk and icon at separate sizes', () => {
+test('native header actions publish audit identities and keep their material paint', () => {
   const read = (relative: string): string => fs.readFileSync(path.join(ETS_ROOT, relative), 'utf8');
   const action = read('ui/controls/ReaderFloatingGlassButton.ets');
   const observer = read('app/diagnostics/ReaderVmLayoutObserver.ets');
   const specs = read('ui/surfaces/ReaderSurfaceSpecs.ets');
-  assert.match(action, /const GLASS_BUTTON_TARGET_VP = 44;\s*const GLASS_BUTTON_DISC_VP = 36;\s*const GLASS_BUTTON_RADIUS_VP = GLASS_BUTTON_DISC_VP \/ 2;/);
   assert.match(action, /ReaderSymbolIcon\(\{\s*symbol: this\.symbol,\s*iconSize: 18,\s*iconColor: readerAppColor\('TOK_INK', this\.scheme\),\s*iconOpacity: this\.actionEnabled \? 1 : 0\.45,\s*presentation: this\.presentation,\s*\}\)/);
-  assert.match(action, /\.width\(GLASS_BUTTON_DISC_VP\)\.height\(GLASS_BUTTON_DISC_VP\)\s*\.margin\(READER_FLOATING_ACTION_DISC_MARGIN_VP\)\s*\.padding\(0\)\s*\.clip\(false\)\s*\.responseRegion\(\{ x: -\(GLASS_BUTTON_TARGET_VP - GLASS_BUTTON_DISC_VP\) \/ 2,\s*y: -\(GLASS_BUTTON_TARGET_VP - GLASS_BUTTON_DISC_VP\) \/ 2,\s*width: GLASS_BUTTON_TARGET_VP, height: GLASS_BUTTON_TARGET_VP \}\)/);
   assert.match(action, /\.id\(this\.identity\)\s*\.accessibilityText\(this\.label\)\s*\.accessibilityRole\(AccessibilityRoleType\.BUTTON\)\s*\.customProperty\([^;]+role: 'key-control'[^;]+\.onTouch\(/);
-  assert.match(action, /hitTargetVp: GLASS_BUTTON_TARGET_VP/);
+  assert.match(action, /hitTargetVp: READER_CIRCULAR_ACTION_TARGET_VP/);
   assert.match(observer, /projectLayoutInvariantHitTarget\(invariantBounds, invariantTag\?\.hitTargetVp\)/);
   assert.match(observer, /const targetBounds = hitTarget \?\? bounds;\s*if \(targetBounds !== undefined && clip !== undefined\) \{\s*const effective = this\.intersectBounds\(targetBounds, clip\);/);
   assert.match(observer, /invariantNodes\.push\(\{ tag: reportTag, bounds, hitTarget,/);
-  assert.equal(action.match(/instance\.opacity\(this\.pressed \? 0\.86 : 1\)/g)?.length, 1,
-    'all material paths must share one whole-node press treatment');
   assert.match(action, /instance\.backgroundColor\(readerClassicFloatingSurface\(this\.scheme\)\)/);
-  assert.match(action, /\.border\(\{ width: 0\.75, color: readerFrostedFloatingButtonBorder\(this\.scheme\) \}\)\s*\.borderRadius\(GLASS_BUTTON_RADIUS_VP\)\s*\.shadow\(readerFrostedFloatingButtonShadow\(this\.scheme\)\)/);
-  assert.match(action, /else \{[\s\S]*?instance\.backgroundColor\(readerClassicFloatingSurface\(this\.scheme\)\)\s*\.backgroundEffect\(undefined\)\s*\.backdropBlur\(0\)\s*\.border\(\{ width: 0\.75, color: readerAppColor\('app\.navigation\.floatingBorder', this\.scheme\) \}\)\s*\.borderRadius\(GLASS_BUTTON_RADIUS_VP\)\s*\.shadow\(readerSurfaceElevation\('raised', this\.scheme\)\)/);
+  assert.match(action, /\.border\(\{ width: 0\.75, color: readerFrostedFloatingButtonBorder\(this\.scheme\) \}\)\s*\.borderRadius\(READER_CIRCULAR_ACTION_RADIUS_VP\)\s*\.shadow\(readerFrostedFloatingButtonShadow\(this\.scheme\)\)/);
+  assert.match(action, /else \{[\s\S]*?instance\.backgroundColor\(readerClassicFloatingSurface\(this\.scheme\)\)\s*\.backgroundEffect\(undefined\)\s*\.backdropBlur\(0\)\s*\.border\(\{ width: 0\.75, color: readerAppColor\('app\.navigation\.floatingBorder', this\.scheme\) \}\)\s*\.borderRadius\(READER_CIRCULAR_ACTION_RADIUS_VP\)\s*\.shadow\(readerSurfaceElevation\('raised', this\.scheme\)\)/);
   assert.match(specs, /function readerFrostedFloatingButtonMaterial\([^)]*\): BackgroundEffectOptions \{\s*if \(scheme === 'night'\) \{\s*return \{ radius: 24, saturation: 1\.3, brightness: 1\.05, color: '#8C242B27',\s*policy: BlurStyleActivePolicy\.ALWAYS_ACTIVE \};\s*\}\s*return \{ radius: 24, saturation: 1\.35, brightness: 1\.06, color: '#80FFFDF9',\s*policy: BlurStyleActivePolicy\.ALWAYS_ACTIVE \};/);
   assert.match(specs, /function readerFrostedFloatingButtonBorder\([^)]*\): string \{[^}]*return scheme === 'night' \? '#33FFFFFF' : '#5CFFFFFF';/);
   const shadow = specs.slice(specs.indexOf('export function readerFrostedFloatingButtonShadow'),
     specs.indexOf('export function readerClassicFloatingSurface'));
   assert.match(shadow, /^export function readerFrostedFloatingButtonShadow\(scheme: string\): ShadowOptions/);
   assert.match(shadow, /radius: \(scheme === 'night' \? 14 : 12\) \* density,\s*offsetX: 0,\s*offsetY: 4 \* density,\s*color: scheme === 'night' \? '#47000000' : '#14181A18',\s*type: ShadowType\.COLOR,\s*fill: false/);
-});
-
-test('bookshelf floating actions require only identities the mounted surface can publish', () => {
-  const index = fs.readFileSync(path.join(ETS_ROOT, 'pages/Index.ets'), 'utf8');
-  const required = index.slice(index.indexOf('private requiredFloatingActions()'),
-    index.indexOf('@Builder\n  private pageOverlays()'));
-  assert.match(required, /if \(more\.length > 0\) return \['reader-bookshelf-search-entry', more\];/);
-  assert.match(required, /return \['reader-bookshelf-search-entry'\];/);
-  assert.doesNotMatch(required, /'bookshelf-more'/);
 });
 
 test('classic floating chrome resolves the same solid surface in each scheme', () => {
@@ -849,14 +831,6 @@ test('classic floating chrome resolves the same solid surface in each scheme', (
   }
 });
 
-test('immersive blur updates its modifier on the mounted scroll node', () => {
-  const veil = fs.readFileSync(path.join(ETS_ROOT, 'ui/layout/ReaderImmersiveTopVeil.ets'), 'utf8');
-  assert.match(veil, /import \{ ReaderTopBlurAttachment, ReaderTopBlurModifier \} from '\.\/ReaderPageNativeAttributes';/);
-  assert.match(veil, /private readonly blurAttachment: ReaderTopBlurAttachment = new ReaderTopBlurAttachment\(\)/);
-  assert.match(veil, /build\(\) \{\s*Stack\(\{ alignContent: Alignment\.TopStart \}\) \{\s*Stack\(\{ alignContent: Alignment\.TopStart \}\) \{\s*this\.content\(\);\s*\}\s*\.width\('100%'\)\.height\('100%'\)\s*\.attributeModifier\(new ReaderTopBlurModifier\(this\.gradientBlurSpec\(\), this\.blurAttachment\)\)/);
-  assert.equal(veil.match(/this\.content\(\)/g)?.length, 1);
-});
-
 test('chrome supplies system adaptation options only for real background effects', () => {
   const read = (relative: string): string => fs.readFileSync(path.join(ETS_ROOT, relative), 'utf8');
   for (const rel of ['ui/patterns/ReaderBottomTabBar.ets', 'ui/chrome/PageBackBar.ets',
@@ -872,7 +846,7 @@ test('chrome supplies system adaptation options only for real background effects
   const fallbackAt = action.indexOf('this.applyFallback(instance, true);', applyAt + nativeApply.length);
   assert.ok(nativeStart >= 0 && applyAt > nativeStart && fallbackAt > applyAt);
   const nativeBranch = action.slice(nativeStart, applyAt);
-  assert.match(nativeBranch, /instance\.backgroundColor\(Color\.Transparent\)\s*\.backgroundEffect\(undefined\)\s*\.border\(\{ width: 0, color: Color\.Transparent \}\)\s*\.borderRadius\(GLASS_BUTTON_RADIUS_VP\)\s*\.shadow\(undefined\)\s*\.outline\(undefined\)/);
+  assert.match(nativeBranch, /instance\.backgroundColor\(Color\.Transparent\)\s*\.backgroundEffect\(undefined\)\s*\.border\(\{ width: 0, color: Color\.Transparent \}\)\s*\.borderRadius\(READER_CIRCULAR_ACTION_RADIUS_VP\)\s*\.shadow\(undefined\)\s*\.outline\(undefined\)/);
   assert.doesNotMatch(nativeBranch, /\.backdropBlur\(/);
   const afterNativeApply = action.slice(applyAt + nativeApply.length, fallbackAt);
   assert.doesNotMatch(afterNativeApply, /\.\s*(?:backgroundColor|backgroundEffect|backdropBlur|border|borderRadius|shadow|outline)\s*\(/,
@@ -880,12 +854,6 @@ test('chrome supplies system adaptation options only for real background effects
   assert.match(afterNativeApply, /^\s*(?:return;|\{\s*return;\s*\})\s*$/);
   assert.match(action, /private applyFallback\(instance: CommonAttribute, frosted: boolean\): void \{[\s\S]*?else \{[\s\S]*?\.backgroundEffect\(undefined\)\s*\.backdropBlur\(0\)/);
   assert.doesNotMatch(action, /\.backgroundEffect\(undefined,/, 'solid and native paths clear with one argument');
-});
-
-test('symbol step buttons apply the corner radius after the native border', () => {
-  const button = fs.readFileSync(path.join(ETS_ROOT, 'ui/controls/ReaderSymbolStepButton.ets'), 'utf8');
-  assert.match(button, /\.width\(36\)\.height\(36\)\.padding\(0\)\s*\.responseRegion\(\{ x: -4, y: -4, width: 44, height: 44 \}\)/);
-  assert.match(button, /\.border\(\{ width: TOK_BORDER_W, color: readerAppColor\('TOK_LINE', this\.scheme\) \}\)\s*\.borderRadius\(18\)/);
 });
 
 test('appearance icon step buttons retain their accessible names', () => {

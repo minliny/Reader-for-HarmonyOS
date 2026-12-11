@@ -8,4 +8,6 @@ Trusted `main` pushes, non-draft same-repository PRs with code changes and the d
 
 The manual `contracts.yml` workflow takes a Host domain or the complete Host suite and an independent source-hygiene option. Locally, use `node scripts/test-host.mjs --domain <name>` for targeted work or `node scripts/test-host.mjs --changed-from <baseRef>` to include relevant working-tree changes. The workspace verification index covers Core contracts and remote VM journeys. [Verification index](../../GATE_INDEX.md)
 
+The `api26r` unsigned HAP job runs the SDK source contracts for chrome assembly, native controls and symbol resources during workspace admission. Run them locally with the installed SDK via `node scripts/test-host.mjs --scripts-lib`. Native rendering and input observations come from VM journeys.
+
 Native synchronization uses `node scripts/hap-pipeline.mjs sync-native`. The previous `sync-core` spelling delegates to the same provenance checker and transactional replacement. Inputs must come from a fresh matching Core build, with `core-input-snapshot.json` and SDK smoke evidence. Older generated SO/SDK packages are retained for recovery and are not accepted as inputs for new source.

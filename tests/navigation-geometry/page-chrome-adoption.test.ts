@@ -6,8 +6,13 @@ import { fileURLToPath } from 'node:url';
 import { normalizeReaderNavigationPreferences, probeHarmonyCapabilities, type HarmonyCapabilityPort } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 import { readerRootTitleBarActionKind,
   type ReaderRootTitleBarActionInput } from '../../entry/src/main/ets/app/navigation/ReaderRootTitleBarActionPolicy.ts';
-import { READER_FLOATING_ACTION_DISC_MARGIN_VP,
-  readerPrimaryActionRightInset } from '../../entry/src/main/ets/ui/layout/ReaderScrollLayout.ts';
+import {
+  READER_FLOATING_ACTION_DISC_MARGIN_VP,
+  readerPrimaryActionRightInset,
+  readerScrollDistanceFromTop,
+  readerTopFadeProgress,
+  readerTopGradientBlurOptions,
+} from '../../entry/src/main/ets/ui/layout/ReaderScrollLayout.ts';
 
 const ETS_ROOT = fileURLToPath(new URL('../../entry/src/main/ets', import.meta.url));
 
@@ -15,10 +20,11 @@ function readEts(relPath: string): string {
   return fs.readFileSync(path.join(ETS_ROOT, relPath), 'utf8');
 }
 
-function readPrivateBuilder(source: string, name: string): string {
-  const builder = new RegExp('@Builder\\s+private ' + name + '\\([^)]*\\) \\{').exec(source);
-  assert.ok(builder, name);
-  const open = builder.index + builder[0].length - 1;
+function readPrivateMethod(source: string, name: string): string {
+  const signature = `private ${name}() {`;
+  const start = source.indexOf(signature);
+  assert.ok(start >= 0, name);
+  const open = start + signature.length - 1;
   const end = findMatchingBraceEnd(source, open);
   assert.ok(end > open, name);
   return source.slice(open + 1, end);
@@ -45,7 +51,7 @@ test('the main tab shell and directory use shared chrome geometry', () => {
   );
 });
 
-test('Discover native chrome scrolls its title and places refresh above the shared top fade', () => {
+test('Discover native chrome gives its title and refresh action one owner each', () => {
   const shell = readEts('app/navigation/MainTabShell.ets');
   const scaffold = readEts('ui/layout/ReaderPageScaffold.ets');
   const discover = readEts('features/discover/ui/DiscoverPage.ets');
@@ -55,35 +61,37 @@ test('Discover native chrome scrolls its title and places refresh above the shar
   assert.match(scaffold, /if \(this\.headerVisible\) \{[\s\S]*?ReaderFixedHeaderHost\(/);
   assert.doesNotMatch(discover, /ReaderFixedHeaderHost/);
   assert.match(discover, /private discoverBody\(\) \{\s*ReaderImmersiveTopContent\(\{\s*immersiveEnabled: this\.nativeChrome\(\),[^;]*this\.discoverContent\(\)/);
-  assert.match(discover, /\.maintainVisibleContentPosition\(this\.nativeChrome\(\)\)/);
   assert.match(discover, /List\(\{ space: 0, scroller: this\.discoverScroller \}\) \{\s*if \(this\.nativeChrome\(\)\) \{\s*ListItem\(\) \{\s*ReaderTabLargeTitle\(\{ title: '发现'/);
-  assert.match(discover, /\.contentStartOffset\(this\.nativeChrome\(\) \? this\.safeTop\(\) : this\.pageGeometry\(\)\.content\.startInset\)/);
   assert.match(discover, /overlayContent: \(\): void => \{ this\.nativeRefreshOverlay\(\); \}/);
   assert.match(discover, /private nativeRefreshOverlay\(\) \{\s*if \(this\.nativeChrome\(\) && !this\.rootTitleBarActionsActive\) \{[\s\S]*?ReaderFloatingGlassButton\(\{[\s\S]*?identity: 'reader-discover-refresh', label: '刷新', actionEnabled: !this\.presentation\.loading/);
-  assert.match(discover, /\.padding\(\{ top: this\.safeTop\(\) \+ READER_PRIMARY_ACTION_TOP_GAP_VP,\s*right: this\.refreshRightInset\(this\.readerWindowMetricsRevision\) \}\)/);
-  assert.match(discover, /trailingReserve: 48 \+ Math\.max\(0, this\.refreshRightInset\(this\.readerWindowMetricsRevision\) \+\s*READER_FLOATING_ACTION_DISC_MARGIN_VP - this\.contentFrame\(\)\.right\)/);
-  assert.match(discover, /\.hitTestBehavior\(HitTestMode\.Transparent\)\s*\.responseRegion\(readerLayoutCarrierResponseRegion\(\)\)/);
   assert.match(discover, /readerTopFadeProgress\(readerScrollDistanceFromTop\(y, this\.safeTop\(\)\)\)/);
   assert.match(discover, /scrollResetGeneration !== this\.presentation\.scrollResetGeneration[\s\S]*?scrollEdge\(Edge\.Top\);\s*this\.topFadeProgress = 0;/);
   assert.match(discover, /AppTopBar\(\{\s*title: '发现',\s*floating: true,\s*centered: true/);
 });
 
-test('Bookshelf and Discover align floating action disks and reserve space for their hit targets', () => {
-  const bookshelf = readEts('features/bookshelf/ui/BookshelfScene.ets');
+test('Discover top blur starts when content moves past its inset-adjusted top', () => {
+  const safeTop = 30;
+  const viewportHeight = 400;
+  const progress = (offset: number) => readerTopFadeProgress(readerScrollDistanceFromTop(offset, safeTop));
+  assert.equal(readerTopGradientBlurOptions(viewportHeight, safeTop, progress(-safeTop)), undefined);
+  assert.equal(readerTopGradientBlurOptions(viewportHeight, safeTop, progress(-safeTop - 12)), undefined);
+  assert.deepEqual(readerTopGradientBlurOptions(viewportHeight, safeTop, progress(-safeTop + 22)), {
+    radius: 14,
+    options: {
+      fractionStops: [[1, 0], [0.72, 30 / 400], [0.28, 86 / 400], [0, 114 / 400]],
+      direction: 3,
+    },
+  });
+});
+
+test('Bookshelf and Discover share the primary action inset policy', () => {
   const search = readEts('features/search/ui/ReaderLibrarySearchSurface.ets');
   const discover = readEts('features/discover/ui/DiscoverPage.ets');
   const index = readEts('pages/Index.ets');
-  const floatingButton = readEts('ui/controls/ReaderFloatingGlassButton.ets');
-  assert.match(search, /private floatingIdleActions\(\) \{\s*Stack\(\{ alignContent: Alignment\.TopEnd \}\) \{\s*Row\(\{ space: 2 \}\)/);
-  assert.match(search, /\.margin\(\{ top: this\.topInset\(\) \+ READER_PRIMARY_ACTION_TOP_GAP_VP, right: this\.floatingActionRightInset\(\) \}\)/);
-  assert.equal([...index.matchAll(/\.margin\(\{ top: READER_PRIMARY_ACTION_TOP_GAP_VP, right: this\.primaryActionRightInset\(\) \}\)/g)].length, 2);
   assert.match(search, /private floatingActionRightInset\(\): number \{[^}]*readerPrimaryActionRightInset\(readerInteractiveSafeRight\(ReaderWindowCoordinator\.metrics\(\)\)\)/);
   assert.match(discover, /private refreshRightInset\([^)]*\): number \{[^}]*readerPrimaryActionRightInset\(readerInteractiveSafeRight\(ReaderWindowCoordinator\.metrics\(\)\), this\.contentFrame\(\)\.right\)/);
   assert.match(index, /private primaryActionRightInset\(\): number \{[^}]*readerDiscoverPageGeometryInput\([^;]*\.content\.frame\.right[^;]*;\s*return readerPrimaryActionRightInset\(readerInteractiveSafeRight\(metrics\), contentRight\)/);
   assert.match(discover, /private pageGeometry\(\): ReaderPageGeometry \{[^}]*readerDiscoverPageGeometryInput\(/);
-  assert.match(floatingButton, /\.margin\(READER_FLOATING_ACTION_DISC_MARGIN_VP\)/);
-  assert.match(bookshelf, /private titleTrailingReserve\(\): number \{\s*this\.metricsRevision;\s*return 94 \+ Math\.max\(0, readerInteractiveSafeRight\(readerWindowMetrics\(\)\) - TOK_SPACE_MD\)/);
-  assert.match(bookshelf, /ReaderTabLargeTitle\(\{ title: '书架', [^}]*trailingReserve: this\.titleTrailingReserve\(\)/);
 });
 
 test('painted primary actions align to the compact 16vp grid and clear wider safe edges', () => {
@@ -158,9 +166,9 @@ test('the HDS capability is gated independently of immersive surface availabilit
 test('the capability-gated root navigation preserves the standard fallback and the shared route stack', () => {
   const index = readEts('pages/Index.ets');
   const routeStack = readEts('app/navigation/ReaderRouteStackSurface.ets');
-  const hds = readPrivateBuilder(routeStack, 'hdsNavigation');
-  const standard = readPrivateBuilder(routeStack, 'standardNavigation');
-  const rootContent = readPrivateBuilder(routeStack, 'rootContent');
+  const hds = readPrivateMethod(routeStack, 'hdsNavigation');
+  const standard = readPrivateMethod(routeStack, 'standardNavigation');
+  const rootContent = readPrivateMethod(routeStack, 'rootContent');
 
   assert.match(index, /useHdsNavigation: readerHarmonyCapabilities\(\)\.nativeNavigation/);
   assert.match(routeStack, /@Prop useHdsNavigation: boolean = false;/);
@@ -190,8 +198,8 @@ test('the capability-gated root navigation preserves the standard fallback and t
 
 test('the HDS root title bar is clear, full bleed and bound to the shared action builder', () => {
   const routeStack = readEts('app/navigation/ReaderRouteStackSurface.ets');
-  const hds = readPrivateBuilder(routeStack, 'hdsNavigation');
-  const stackBuilder = readPrivateBuilder(routeStack, 'hdsTitleBarStack');
+  const hds = readPrivateMethod(routeStack, 'hdsNavigation');
+  const stackBuilder = readPrivateMethod(routeStack, 'hdsTitleBarStack');
   assert.match(routeStack, /import lazy \{ BlurStrategy, DividerShowType, HdsNavigation, HdsNavigationTitleMode(?:, hdsMaterial)? \} from '@kit\.UIDesignKit';/);
   assert.match(hds, /\.titleMode\(HdsNavigationTitleMode\.MINI\)/);
   assert.match(hds, /avoidLayoutSafeArea: this\.rootTitleBarSafeTop > 0/);
@@ -200,8 +208,7 @@ test('the HDS root title bar is clear, full bleed and bound to the shared action
   assert.match(hds, /\.ignoreLayoutSafeArea\(\[LayoutSafeAreaType\.SYSTEM\], \[LayoutSafeAreaEdge\.TOP, LayoutSafeAreaEdge\.BOTTOM\]\)/);
   assert.doesNotMatch(hds, /\.safeAreaPadding\(/);
   assert.match(hds, /stackBuilder: \(\): void => this\.hdsTitleBarStack\(\)/);
-  assert.match(stackBuilder, /Stack\(\{ alignContent: Alignment\.TopEnd \}\) \{\s*this\.titleBarMenus\(\);\s*\}/);
-  assert.match(stackBuilder, /\.height\(READER_TOP_BAR_HEIGHT_VP\)/);
+  assert.match(stackBuilder, /this\.titleBarMenus\(\);/);
   assert.match(hds, /divider: \{ showType: DividerShowType\.OFF \}/);
   assert.match(hds, /blurStrategy: BlurStrategy\.DISABLE/);
   assert.match(hds, /scrollEffectOpts: \{ enableScrollEffect: false \}/);
@@ -683,14 +690,13 @@ test('shared action menus render semantic symbols and source management delegate
   assert.doesNotMatch(source, /\.fillColor\(|charCodeAt\(/);
 });
 
-test('settings home opts into a native narrow scrolling title while preserving fixed chrome and the footer budget', () => {
+test('settings home chooses its scrolling or fixed title and delegates the restore policy', () => {
   const settings = readEts('features/settings/ui/SettingsPage.ets');
   assert.match(settings, /immersiveTitle: route === 'settings-home' \? this\.title\(route\) : ''/);
   assert.match(settings, /if \(route === 'settings-home' && !this\.embeddedWide\) \{\s*AppTopBar\([\s\S]*?\} else \{\s*PageBackBar\(/);
   assert.match(settings, /this\.onHomeScrollDeparture\(\{ offsetY: y, nativeTitle: this\.nativeHomeTitle\(\) \}\)/);
   assert.match(settings, /initialScrollY: route === 'settings-home' \? readerHomeScrollRestore\(this\.homeScroll, this\.nativeHomeTitle\(\)\) : 0/);
   assert.match(settings, /contentEndInset: this\.homeContentEndInset\(route\)/);
-  assert.doesNotMatch(settings, /Row\(\)\.height\(this\.sharedBottomNavigationHeight\)/);
 
   const standard = readEts('ui/layout/ReaderStandardPage.ets');
   const scaffold = readEts('ui/layout/ReaderPageScaffold.ets');
@@ -704,6 +710,5 @@ test('settings home opts into a native narrow scrolling title while preserving f
   assert.match(standard, /onScrollOffsetChange: \(offset: number\): void => \{\s*if \(!this\.usesImmersiveTop\(\)\) return;\s*const next = readerTopFadeProgress\(offset\);/);
   assert.match(standard, /if \(immersiveTop !== this\.lastImmersiveTop\) \{\s*this\.lastImmersiveTop = immersiveTop;\s*this\.onScrollResetKeyChanged\(\);\s*try \{ this\.scroller\.scrollEdge\(Edge\.Top\); \}/);
   const scroll = readEts('ui/layout/ReaderPageScrollHost.ets');
-  assert.match(scroll, /padding\(\{ top: readerScrollTopPadding\(this\.layout\), bottom: readerScrollBottomPadding\(this\.layout\) \}\)/);
   assert.match(scroll, /onDidScroll\([\s\S]*?readReaderScrollerOffsetY\(this\.scroller\);\s*if \(offset !== undefined\) this\.onScrollOffsetChange\?\.\(offset\);/);
 });

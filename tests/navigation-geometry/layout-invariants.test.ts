@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_RADIUS_VP, READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
+  READER_CIRCULAR_ACTION_TARGET_VP } from '../../entry/src/main/ets/ui/foundation/ReaderSurfaceResolvers.ts';
 import { evaluateLayoutInvariants, projectLayoutInvariantHitTarget,
   READER_PAGED_INPUT_SCOPE } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
 import type { LayoutInvariantNode, LayoutInvariantSample } from '../../entry/src/main/ets/ui/layout/LayoutInvariantEvaluator.ts';
@@ -251,11 +253,13 @@ test('native title pages admit a headerless viewport and require their actual fl
 });
 
 test('a declared 44vp response target projects around a 36vp painted action', () => {
-  const painted = { x: 276, y: 40, width: 36, height: 36 };
-  const projected = projectLayoutInvariantHitTarget(painted, 44);
+  assert.equal(READER_CIRCULAR_ACTION_RADIUS_VP, 18);
+  assert.equal(READER_CIRCULAR_ACTION_TARGET_OFFSET_VP, -4);
+  const painted = { x: 276, y: 40, width: READER_CIRCULAR_ACTION_DISC_VP, height: READER_CIRCULAR_ACTION_DISC_VP };
+  const projected = projectLayoutInvariantHitTarget(painted, READER_CIRCULAR_ACTION_TARGET_VP);
   assert.deepEqual(projected, { x: 272, y: 36, width: 44, height: 44 });
   const compact: LayoutInvariantNode = { ...action, bounds: painted, hitTarget: projected,
-    tag: { role: 'key-control', id: 'glass:1', floatingActionId: 'glass', hitTargetVp: 44 } };
+    tag: { role: 'key-control', id: 'glass:1', floatingActionId: 'glass', hitTargetVp: READER_CIRCULAR_ACTION_TARGET_VP } };
   const native = { ...sample, requiresHeader: false, requiredFloatingActions: ['glass'], nodes: [body, compact] };
   assert.deepEqual(evaluateLayoutInvariants(native), { violations: [], missing: [], observedRules: ['R5'] });
   assert.deepEqual(evaluateLayoutInvariants({ ...native, nodes: [body, { ...compact, hitTarget: undefined }] })

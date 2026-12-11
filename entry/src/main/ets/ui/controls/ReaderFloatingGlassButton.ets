@@ -1,3 +1,5 @@
+import { READER_CIRCULAR_ACTION_DISC_VP, READER_CIRCULAR_ACTION_RADIUS_VP, READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
+  READER_CIRCULAR_ACTION_TARGET_VP } from '../foundation/ReaderSurfaceResolvers';
 import type { ReaderNavigationPreferences, ReaderSurfaceMaterialDecision } from '../../common/HarmonyCapabilityPolicy';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_INVARIANT_PROPERTY } from '../foundation/ReaderLayoutInvariantSignals';
@@ -10,10 +12,6 @@ import { defaultNavigationPreferences, ReaderImmersiveMaterialModifier, readerCu
   readerNativeHostMaterial } from '../surfaces/ReaderSurfaceMaterial';
 import { READER_EFFECT_SYS_OPTIONS, readerClassicFloatingSurface, readerFrostedFloatingButtonBorder,
   readerFrostedFloatingButtonMaterial, readerFrostedFloatingButtonShadow, readerSurfaceElevation } from '../surfaces/ReaderSurfaceSpecs';
-
-const GLASS_BUTTON_TARGET_VP = 44;
-const GLASS_BUTTON_DISC_VP = 36;
-const GLASS_BUTTON_RADIUS_VP = GLASS_BUTTON_DISC_VP / 2;
 
 class ReaderFloatingGlassPaint implements AttributeModifier<CommonAttribute> {
   private readonly material: ReaderSurfaceMaterialDecision | undefined;
@@ -37,7 +35,7 @@ class ReaderFloatingGlassPaint implements AttributeModifier<CommonAttribute> {
       instance.backgroundColor(Color.Transparent)
         .backgroundEffect(undefined)
         .border({ width: 0, color: Color.Transparent })
-        .borderRadius(GLASS_BUTTON_RADIUS_VP)
+        .borderRadius(READER_CIRCULAR_ACTION_RADIUS_VP)
         .shadow(undefined)
         .outline(undefined);
       if (new ReaderImmersiveMaterialModifier(interactiveMaterial).applyMaterial(instance)) return;
@@ -53,14 +51,14 @@ class ReaderFloatingGlassPaint implements AttributeModifier<CommonAttribute> {
       instance.backgroundColor(Color.Transparent);
       instance.backgroundEffect(readerFrostedFloatingButtonMaterial(this.scheme), READER_EFFECT_SYS_OPTIONS)
         .border({ width: 0.75, color: readerFrostedFloatingButtonBorder(this.scheme) })
-        .borderRadius(GLASS_BUTTON_RADIUS_VP)
+        .borderRadius(READER_CIRCULAR_ACTION_RADIUS_VP)
         .shadow(readerFrostedFloatingButtonShadow(this.scheme));
     } else {
       instance.backgroundColor(readerClassicFloatingSurface(this.scheme))
         .backgroundEffect(undefined)
         .backdropBlur(0)
         .border({ width: 0.75, color: readerAppColor('app.navigation.floatingBorder', this.scheme) })
-        .borderRadius(GLASS_BUTTON_RADIUS_VP)
+        .borderRadius(READER_CIRCULAR_ACTION_RADIUS_VP)
         .shadow(readerSurfaceElevation('raised', this.scheme));
     }
   }
@@ -101,13 +99,13 @@ export struct ReaderFloatingGlassButton {
       });
     }
     .allowForceDark(false)
-    .width(GLASS_BUTTON_DISC_VP).height(GLASS_BUTTON_DISC_VP)
+    .width(READER_CIRCULAR_ACTION_DISC_VP).height(READER_CIRCULAR_ACTION_DISC_VP)
     .margin(READER_FLOATING_ACTION_DISC_MARGIN_VP)
     .padding(0)
     .clip(false)
-    .responseRegion({ x: -(GLASS_BUTTON_TARGET_VP - GLASS_BUTTON_DISC_VP) / 2,
-      y: -(GLASS_BUTTON_TARGET_VP - GLASS_BUTTON_DISC_VP) / 2,
-      width: GLASS_BUTTON_TARGET_VP, height: GLASS_BUTTON_TARGET_VP })
+    .responseRegion({ x: READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
+      y: READER_CIRCULAR_ACTION_TARGET_OFFSET_VP,
+      width: READER_CIRCULAR_ACTION_TARGET_VP, height: READER_CIRCULAR_ACTION_TARGET_VP })
     .attributeModifier(this.paint())
     .enabled(this.actionEnabled)
     .hitTestBehavior(HitTestMode.Block)
@@ -116,7 +114,7 @@ export struct ReaderFloatingGlassButton {
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD ?
       { role: 'key-control', id: this.identity, floatingActionId: this.identity,
-        hitTargetVp: GLASS_BUTTON_TARGET_VP, unavailable: !this.actionEnabled } as LayoutInvariantTag :
+        hitTargetVp: READER_CIRCULAR_ACTION_TARGET_VP, unavailable: !this.actionEnabled } as LayoutInvariantTag :
       undefined)
     .onTouch((event: TouchEvent): void => {
       const pointer = readerPressPointer(event, this.pressPointer, this.actionEnabled);

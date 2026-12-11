@@ -10,6 +10,7 @@ const FIRST_REMOTE_CHAPTER = '第一章 启程';
 const SECOND_REMOTE_CHAPTER = '第二章 校验';
 const SECOND_LOCAL_CHAPTER = '第二章 测试编号 02';
 const THIRD_LOCAL_CHAPTER = '第三章 测试编号 03';
+const READING_TOP_BAR_EDGE_SIZE_VP = 44;
 
 const id = id => ({ id });
 const text = text => ({ text });
@@ -145,6 +146,19 @@ export function fontReorderPair(viewportBounds, cards, requiredPair) {
     return [left.slot, right.slot];
   }
   return undefined;
+}
+
+/** Check clipped native frames and the leading/trailing space reserved for the actions. */
+export function readerTopBarEdgesAligned({ back, more, leading, trailing, density }) {
+  if (!back || !more || !leading || !trailing || !Number.isFinite(density) || density <= 0) return false;
+  const edgePx = READING_TOP_BAR_EDGE_SIZE_VP * density;
+  const near = (left, right) => Math.abs(left - right) <= 1;
+  const width = frame => frame[2] - frame[0];
+  const height = frame => frame[3] - frame[1];
+  return [back, more].every(frame => near(width(frame), edgePx) && near(height(frame), edgePx)) &&
+    back[2] <= more[0] && near(back[1], more[1]) && near(back[3], more[3]) &&
+    width(leading) >= width(back) - 1 && width(trailing) >= width(more) - 1 &&
+    near(width(leading), width(trailing));
 }
 
 async function revealFontReorderPair(ui, requiredPair) {
@@ -984,7 +998,22 @@ export const journeys = {
   async J12(ui) {
     const mode = await openLocalReader(ui);
     await ui.tap('从正文打开阅读控制', readingStage, { route: 'reading', all: [enabled(/^reader-control-more(?:-short)?$/)] });
-    const more = ui.has(enabled('reader-control-more')) ? enabled('reader-control-more') : enabled('reader-control-more-short');
+    const fullMore = enabled('reader-control-more');
+    const more = ui.has(fullMore) ? fullMore : enabled('reader-control-more-short');
+    if (more === fullMore) {
+      const topBar = id('reader-control-motion-topbar');
+      const leading = { ...id('reader-control-topbar-leading'), within: topBar };
+      const trailing = { ...id('reader-control-topbar-trailing'), within: topBar };
+      const back = { ...action('退出阅读，返回上一页'), within: leading };
+      const scopedMore = { ...more, within: trailing };
+      await ui.wait('核对完整阅读顶栏中的返回与更多', { route: 'reading', all: [back, scopedMore] });
+      const frames = { back: ui.visibleFrame(back), more: ui.visibleFrame(scopedMore),
+        leading: ui.visibleFrame(leading), trailing: ui.visibleFrame(trailing), density: ui.density() };
+      if (!readerTopBarEdgesAligned(frames)) {
+        throw Error(`阅读顶栏原生动作尺寸或左右预留不一致 ${JSON.stringify(frames)}`);
+      }
+      ui.note('阅读顶栏原生动作对齐', frames);
+    }
     const menu = id('reader-control-more-menu');
     const bookInfo = { ...action('书籍信息'), within: menu };
     await ui.tap('打开正文更多菜单', more, { route: 'reading', all: [menu, bookInfo], requiredRules: ['R9', 'R10'] });

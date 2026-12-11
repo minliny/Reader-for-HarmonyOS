@@ -14,6 +14,7 @@ import { sourceSwitchTriggerFocusId } from '../../../common/SourceSwitchSurfaceL
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import {
   type ReaderControlBackdropRect, READER_CONTROL_HOME_SHORT_ACTION_HEIGHT, type ReaderControlMotionFrame,
+  READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE,
 } from './ReaderControlLayout';
 import type {
   ReaderControlIntent,
@@ -22,8 +23,6 @@ import type {
   ReaderControlSessionState,
 } from '../presentation/ReaderControlState';
 import type { ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry';
-
-const READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE = 44;
 
 /** The mounted panel owns the @State reference. Only facts that affect native
  * popup painting are tracked. Tickets and measured-width reuse are private. */
