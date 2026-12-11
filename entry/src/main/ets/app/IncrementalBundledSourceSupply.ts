@@ -111,7 +111,7 @@ export async function supplyBundledSources(resources: SupplyResources): Promise<
     }
     return summary;
   } finally {
-    const reconciledSourceIds: string[] = [];
+    let affectedSourceIds: string[] = [];
     if (uncertain.size > 0) {
       try {
         // Read item receipts even if the collection has since been sealed.
@@ -120,13 +120,16 @@ export async function supplyBundledSources(resources: SupplyResources): Promise<
           const after = readback.get(sourceId);
           const before = receipts.get(sourceId);
           if (after?.itemDigest === itemDigest && (before?.itemDigest !== itemDigest || (before.dirty && !after.dirty))) {
-            reconciledSourceIds.push(sourceId);
+            affectedSourceIds.push(sourceId);
           }
         }
-      } catch (error) { resources.failure?.(bundleId, error as Error); }
+      } catch (error) {
+        affectedSourceIds = [...uncertain.keys()];
+        resources.failure?.(bundleId, error as Error);
+      }
     }
     // Core commits the source and receipt together. The receipt confirms the
     // publication decision, while only the write response proves replacement.
-    if (reconciledSourceIds.length > 0 || summary.installedOrUpgraded > 0) resources.onSourcesChanged(reconciledSourceIds);
+    if (affectedSourceIds.length > 0 || summary.installedOrUpgraded > 0) resources.onSourcesChanged(affectedSourceIds);
   }
 }

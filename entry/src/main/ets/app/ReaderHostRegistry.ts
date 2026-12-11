@@ -338,8 +338,8 @@ export class ReaderHostRegistry {
         return executeBrowserInteractiveCapability(
           event.params,
           event.requestId,
-          (targetUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
-            ArkWebExecutor.instance.openInteractive(targetUrl, profileId, title, undefined, undefined, reqId),
+          (targetUrl: string, profileId: string, title: string, reqId?: number, subresourceUrls?: string[]): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(targetUrl, profileId, title, undefined, undefined, reqId, subresourceUrls),
           (targetUrl: string): string => url.URL.parseURL(targetUrl).hostname,
         );
       },
@@ -351,8 +351,8 @@ export class ReaderHostRegistry {
         return executeCaptchaVerifyCapability(
           event.params,
           event.requestId,
-          (imageUrl: string, profileId: string, title: string, reqId?: number): Promise<JsonObject> =>
-            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId, undefined, true),
+          (imageUrl: string, profileId: string, title: string, reqId?: number, subresourceUrls?: string[]): Promise<JsonObject> =>
+            ArkWebExecutor.instance.openInteractive(imageUrl, profileId, title, undefined, undefined, reqId, subresourceUrls, true),
           (imageUrl: string): string => url.URL.parseURL(imageUrl).hostname,
         );
       },

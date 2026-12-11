@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 import type { JsonObject, ReaderCoreCommand, ReaderCoreResultEvent } from '@reader/core-harmony';
@@ -9,7 +11,7 @@ import type { RemoteReadingSession } from '../../entry/src/main/ets/common/readi
 import { BookRequestNotDispatchedError, BookRequestScheduler } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
 import { ReaderCoreGateway } from '../../entry/src/main/ets/app/ReaderCoreGateway.ts';
 import { settingsBackGestureBlocked, settingsBackMustConsume } from '../../entry/src/main/ets/features/settings/presentation/SettingsBackPolicy.ts';
-import { MangaSessionGateway } from '../../entry/src/main/ets/features/manga/application/MangaSession.ts';
+import { MangaChapterPreparationCoordinator, MangaSessionGateway } from '../../entry/src/main/ets/features/manga/application/MangaSession.ts';
 import { SearchHost } from '../../entry/src/main/ets/features/search/application/SearchHost.ts';
 import {
   classifyReadingMutationEffects,
@@ -19,6 +21,7 @@ import {
 import { bookAdmissionNeedsBackgroundRefresh } from '../../entry/src/main/ets/features/reading/application/BookAdmissionRefreshPolicy.ts';
 import { RemoteReadingGatewayError } from '../../entry/src/main/ets/common/reading/RemoteReadingContract.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
+import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   READING_COMMON_SPECIFIERS,
   READING_COMMON_SUFFIXES,
@@ -121,6 +124,30 @@ test('runtime startup dispatches one Host capability registration after reading 
     }
   });
 });
+
+test('real Core RPC accepts startup Host capabilities and reports an empty source-switch recovery',
+  { skip: process.env['READER_HOST_TEST_TIER'] === 't0' ? 'requires real reader-cli (T1)' : false }, async () => {
+    const dataDirectory = await mkdtemp(join(tmpdir(), 'reader-w0-startup-'));
+    try {
+      const cli = await createRealCoreCliRuntime({ dataDirectory });
+      try {
+        const capabilities = [
+          'persistence.get', 'persistence.put', 'http.execute', 'manga.resource.transfer',
+          'cookie.get', 'cookie.set', 'webview.evaluateJavaScript', 'browser.interactive', 'captcha.verify', 'source.action',
+        ];
+        const params: JsonObject = { capabilities, platform: 'harmonyos' };
+        if (cli.supportsCoreCapability('host.http.timeout.v1')) params['extensions'] = ['http.execute.timeoutMs.v1'];
+        const registration = await cli.request('runtime.setHostCapabilities', params);
+        assert.deepEqual(registration.data, { applied: true, capabilities: capabilities.length, lanes: 0 });
+        const recovery = await cli.request('source.switch.recover');
+        assert.deepEqual(recovery.data, { recovered: [] });
+      } finally {
+        await cli.close();
+      }
+    } finally {
+      await rm(dataDirectory, { recursive: true, force: true });
+    }
+  });
 
 function sessionFixture(): RemoteReadingSession {
   return {
@@ -381,6 +408,39 @@ test('explicit pre-dispatch rejection and a structured terminal error release pr
       assert.deepEqual(calls, ['chapter.content', 'bookshelf.remove']);
     } finally { coordinator.close(); }
   }
+});
+
+test('adjacent manga lease acquisition is foreground and session materialization is background', async () => {
+  const identity = { ...sessionFixture().identity, chapterId: 'https://reader.test/chapter' };
+  const pageId = `mp1:${'a'.repeat(64)}`;
+  const chapter = { chapterIndex: 0, chapterTitle: 'Chapter 1', resources: [], cached: true,
+    manifest: { chapter: identity, manifestVersion: 'manifest-1', sourceRuleVersion: 'source-1',
+      decodeRevision: 'identity-v1' as const, pages: [{ ordinal: 0, pageId, resourceRef: `manga:${pageId}` }] } };
+  const calls: [string, string | undefined][] = [];
+  const runtime: ReadingGatewayRuntime = {
+    request: async method => assert.fail(`Unexpected direct request: ${method}`),
+    requestBook: async (method, params, options, priority) => {
+      calls.push([method, priority]);
+      if (method === 'manga.cache.materialization.prepare') {
+        assert.deepEqual(options, {});
+        assert.deepEqual(params, { chapter: identity, manifestVersion: 'manifest-1', intent: calls.length === 1 ? 'cache' : 'download' });
+        return result(method, calls.length, { ...params, token: `lease-${calls.length}` });
+      }
+      assert.equal(method, 'manga.cache.materialization.complete');
+      assert.equal(params?.['token'], 'lease-2');
+      return result(method, calls.length, { completed: true, manifestVersion: 'manifest-1' });
+    },
+    markOfflineImageChapterComplete: async () => {},
+    isOfflineImageChapterComplete: async () => true,
+  };
+  const current = () => true;
+  await new MangaSessionGateway(runtime).prepareMaterialization(chapter, 'cache', current, 'foreground');
+  await MangaChapterPreparationCoordinator.forRuntime(runtime).prepareDownload(chapter, 1, current);
+  assert.deepEqual(calls, [
+    ['manga.cache.materialization.prepare', 'foreground'],
+    ['manga.cache.materialization.prepare', 'background'],
+    ['manga.cache.materialization.complete', 'background'],
+  ]);
 });
 
 test('foreground catalog joins leave manga pagination and download readback in the background', async (t) => {
@@ -760,6 +820,40 @@ test('a reconciled supply commit invalidates the old versions cached after item 
     commit.resolve();
     coordinator.close();
   }
+});
+
+test('lost supply ACKs with failed readback invalidate all unresolved sources once', async () => {
+  const rawFiles = new URL('../../entry/src/main/resources/rawfile/', import.meta.url);
+  const read = (file: string) => readFile(new URL(file, rawFiles), 'utf8');
+  const index = JSON.parse(await read('bundled-sources/index.json')) as {
+    bundleId: string; digest: string; items: { sourceId: string; itemDigest: string }[];
+  };
+  const expectedIds = index.items.slice(0, 2).map(item => item.sourceId);
+  const attempted: string[] = [];
+  const notices: string[][] = [];
+  let readbacks = 0;
+  const summary = await supplyBundledSources({
+    digest: index.digest, read, legacyIds: async () => [], current: () => true,
+    async request(params) {
+      if (params['operation'] === 'apply') {
+        attempted.push(params['sourceId'] as string);
+        throw new Error('Source supply ACK lost');
+      }
+      assert.equal(params['operation'], 'status');
+      if (params['bundleId'] !== index.bundleId) return result('source.supply', 1, { items: [] });
+      if (String(params['digest']).endsWith(':readback')) {
+        readbacks += 1;
+        throw new Error('Source supply readback unavailable');
+      }
+      return result('source.supply', 2, { items: index.items.slice(2).map(item => ({ ...item, dirty: false })) });
+    },
+    onSourcesChanged: ids => notices.push(ids),
+  });
+  assert.deepEqual(attempted, expectedIds);
+  assert.equal(readbacks, 1);
+  assert.deepEqual(notices, [expectedIds]);
+  assert.equal(summary.failed, 2);
+  assert.equal(summary.installedOrUpgraded, 0);
 });
 
 test('explicit pause and cancel finish while both background slots are occupied', async t => {

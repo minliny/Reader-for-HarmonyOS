@@ -43,6 +43,7 @@ import {
 import { ArkWebExecutor, type ArkWebLoginClearOutcome } from '../platform/network/ArkWebExecutor';
 import { CookieSessionStore } from '../platform/network/CookieSessionStore';
 import { sourceLoginPageUrl } from './SourceLoginPageProjection';
+import { approvedInteractiveSubresourceUrls } from '../platform/network/InteractiveNetworkPolicy';
 import type { SourceHttpDiagnosticRecord } from '../platform/network/HttpExecuteHost';
 import { image } from '@kit.ImageKit';
 import { ReaderAppearanceStore } from '../features/reading/application/ReaderAppearanceStore';
@@ -765,7 +766,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   /** Open a user-operated source login/challenge page on the shared Host jar. */
   async openSourceLogin(sourceId: string, loginUrl: string, sourceName: string,
-    isCurrent?: () => boolean, clearReport?: () => Promise<boolean>): Promise<void> {
+    isCurrent?: () => boolean, clearReport?: () => Promise<boolean>, subresourceUrls?: string[]): Promise<void> {
     const clearSession = clearReport === undefined ? undefined : async (): Promise<ArkWebLoginClearOutcome> => {
       let cookiesCleared = false;
       try {
@@ -782,6 +783,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       `${sourceName} · 登录 / 验证`,
       isCurrent,
       clearSession,
+      undefined,
+      approvedInteractiveSubresourceUrls(subresourceUrls),
     );
   }
 

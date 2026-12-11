@@ -456,7 +456,7 @@ export struct MangaReadingSurface {
     if (!current() || entry === null || entry.chapter.manifest.chapter.chapterId !== selected.url ||
       entry.chapter.manifest.sourceRuleVersion !== origin.manifest.sourceRuleVersion || entry.chapter.manifest.decodeRevision !== origin.manifest.decodeRevision)
       throw new Error('MANGA_SESSION_IDENTITY_MISMATCH');
-    const token = await gateway.prepareMaterialization(entry.chapter, 'cache', current);
+    const token = await gateway.prepareMaterialization(entry.chapter, 'cache', current, 'foreground');
     const candidate = new MangaSessionController(this.runtime);
     try {
       await candidate.openCandidate(entry, direction > 0 ? 'first' : 'last', this.offline, current);

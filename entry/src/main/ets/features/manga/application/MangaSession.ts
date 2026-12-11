@@ -143,14 +143,14 @@ export class MangaSessionGateway {
   }
 
   async prepareMaterialization(chapter: MangaChapterResult, intent: 'cache' | 'download',
-    isCurrent: () => boolean): Promise<MangaMaterializationToken> {
+    isCurrent: () => boolean, priority: 'foreground' | 'background' = 'background'): Promise<MangaMaterializationToken> {
     this.current(isCurrent);
     const params: JsonObject = { chapter: chapter.manifest.chapter as unknown as JsonObject,
       manifestVersion: chapter.manifest.manifestVersion, intent };
     // This command acquires a lease. Drain its receipt even if the consumer
     // becomes stale, so the caller can abort that exact token in finally.
     const result = this.runtime.requestBook === undefined ? await this.runtime.request('manga.cache.materialization.prepare', params) :
-      await this.runtime.requestBook('manga.cache.materialization.prepare', params, {}, 'background');
+      await this.runtime.requestBook('manga.cache.materialization.prepare', params, {}, priority);
     const receipt = requireObject(result.data, 'MANGA_MATERIALIZATION_TOKEN_INVALID') as unknown as MangaMaterializationToken;
     if (typeof receipt.token !== 'string' || receipt.token.trim().length === 0 || receipt.intent !== intent ||
       receipt.manifestVersion !== chapter.manifest.manifestVersion || !this.sameChapter(receipt.chapter, chapter.manifest.chapter)) throw new Error('MANGA_MATERIALIZATION_TOKEN_INVALID');

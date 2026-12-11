@@ -1,5 +1,6 @@
 import { NetworkEnvironmentError, prepareNetworkTarget, type NetworkTarget } from './NetworkRoutePolicy';
-import { httpUrlHostname, isPrivateNetworkTarget, redactedHttpUrl } from './HttpTransportPolicy';
+import { httpUrlHostname, redactedHttpUrl } from './HttpTransportPolicy';
+import { approvedInteractiveSubresourceUrls, isBlockedInteractiveHost } from './InteractiveNetworkPolicy';
 import { arkWebEvaluationReady, arkWebMatchesLoadedHtml, arkWebUrlDisposition, ArkWebJobQueue, ArkWebProxyAdmission, type ArkWebProxyAttempt } from './ArkWebAdmission';
 import systemDateTime from '@ohos.systemDateTime';
 import webview from '@ohos.web.webview';
@@ -274,9 +275,8 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
       this.active?.surface === surface && !this.active.cancelled;
   }
 
-  /** The admitted document host is DNS-validated and pinned before loading.
-   * Navigation and resources are same-host only, so a page cannot introduce
-   * an unpinned DNS name or redirect into a different network target.
+  /** Documents and explicitly approved dependencies are validated before loading.
+   * Interactive GET redirects must pass a separate admission before reloading.
    */
   blockNetworkUrl(value: string, surface: ArkWebSurface, mainFrame: boolean, method?: string): boolean {
     if (!this.isSurfaceCurrent(surface)) return true;
@@ -285,8 +285,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     const host = httpUrlHostname(value);
     if (host === undefined) return disposition !== 'allow' &&
       !(mainFrame && job !== undefined && this.matchesHostInlineLoad(job, value));
-    if (isPrivateNetworkTarget(host) ||
-      host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+    if (isBlockedInteractiveHost(host)) return true;
     if (job?.interactive === true) {
       if (job.pinnedHosts.has(host)) {
         if (mainFrame) job.observedHosts.add(host);
@@ -704,7 +703,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
     job.interactive = true;
     job.interactiveCurrent = isCurrent;
     job.clearInteractiveSession = clearSession;
-    job.subresourceUrls = subresourceUrls;
+    job.subresourceUrls = approvedInteractiveSubresourceUrls(subresourceUrls);
     job.requireCodeInput = requireCodeInput === true;
     job.presentationTitle = title.trim().length > 0 ? title : '书源登录 / 验证';
     this.jobs.set(interactiveRequestId, job);
@@ -1434,7 +1433,7 @@ export class ArkWebExecutor implements ArkWebExecutionHostPort {
 
   private requireHttpUrl(value: string): void {
     const host = httpUrlHostname(value);
-    if (host === undefined || isPrivateNetworkTarget(host)) {
+    if (host === undefined || isBlockedInteractiveHost(host)) {
       throw new Error('webview document URL must use http or https on a public host');
     }
   }

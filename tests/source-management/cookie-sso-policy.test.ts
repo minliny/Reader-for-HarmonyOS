@@ -174,7 +174,7 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
       () => true,
       undefined,
       undefined,
-      ['https://cdn.captcha.example/challenge.png'],
+      ['https://cdn.captcha.example/challenge.png', 'http://192.168.1.1/router', 'http://login.localhost./x'],
     );
     // Wait until initial loadUrl runs (meaning both login.jjwxc.net and cdn.captcha.example are pinned).
     await initialLoad;
@@ -187,9 +187,12 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
 
     // 1. Pinned subresource host allowed on subresource (mainFrame=false), NOT added to observedHosts.
     assert.equal(executor.blockNetworkUrl('https://cdn.captcha.example/challenge.png', attachedSurface as never, false), false);
+    assert.equal(executor.blockNetworkUrl('https://cdn.captcha.example/submit', attachedSurface as never, true, 'POST'), false);
     // 2. Private IP & unpinned third-party subresource are blocked.
     assert.equal(executor.blockNetworkUrl('http://127.0.0.1/admin', attachedSurface as never, true), true);
     assert.equal(executor.blockNetworkUrl('http://192.168.1.1/router', attachedSurface as never, false), true);
+    assert.equal(executor.blockNetworkUrl('http://login.localhost./x', attachedSurface as never, false), true);
+    assert.equal(executor.blockNetworkUrl('https://unpinned-tracker.example/submit', attachedSurface as never, true, 'POST'), true);
     assert.equal(executor.blockNetworkUrl('https://unpinned-tracker.example/x.js', attachedSurface as never, false), true);
 
     // 3. Unpinned main-frame redirect returns true synchronously, validates DNS + pins IP + reloads.

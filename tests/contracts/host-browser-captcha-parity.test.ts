@@ -81,6 +81,31 @@ test('browser.interactive rejects blank url', async () => {
   );
 });
 
+test('interactive browser and CAPTCHA forward only bounded, approved HTTP dependencies', async () => {
+  const approved = ['https://cdn.example.test/challenge.js', 'http://sso.example.test:8080/submit', 'https://login.example.test./style.css'];
+  const subresourceUrls = [
+    '  HTTPS://CDN.example.test:443/challenge.js  ', approved[0], approved[1], 18,
+    'file:///private', 'https://', 'http://127.0.0.1/x', 'https://[::1]/x', 'http://192.168.1.1/x',
+    'https://login.localhost./x', 'http://printer.local/x', 'http://0x7f000001/x',
+    'https://%31%32%37.0.0.1/x', 'https://example.test:99999/x', 'https://example.test\\@127.0.0.1/x',
+    approved[2], 'https://outside-limit.example.test/x',
+  ];
+  const target = 'https://login.example.test/challenge';
+  const params = { url: target, subresourceUrls };
+  for (const execute of [executeBrowserInteractiveCapability, executeCaptchaVerifyCapability]) {
+    let calls = 0;
+    await execute(params, 42, async (url, profileId, _title, requestId, urls) => {
+      calls += 1;
+      assert.equal(url, target);
+      assert.equal(profileId, 'interactive:login.example.test');
+      assert.equal(requestId, 42);
+      assert.deepEqual(urls, approved);
+      return { code: '123456' };
+    });
+    assert.equal(calls, 1);
+  }
+});
+
 test('captcha.verify consumes Core authoritative imageUrl, returns strict { code }, and rejects outerHTML-only value', async () => {
   const coreCaptcha = fixture.hostCapabilities.captchaVerify;
   const calls: Array<{ url: string; profileId: string; title: string; requestId?: number }> = [];
