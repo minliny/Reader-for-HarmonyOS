@@ -22,14 +22,14 @@ export class ReaderLibraryAcquisitionBinding {
     const priorOwner = this.owner;
     if (priorOwner !== undefined && priorOwner !== owner) {
       this.disconnect();
-      priorOwner.releaseLibraryAcquisition(this);
+      if (priorOwner.activeLibraryAcquisition === this) priorOwner.activeLibraryAcquisition = undefined;
     }
-    const previous = owner.currentLibraryAcquisition();
+    const previous = owner.activeLibraryAcquisition;
     const replacesSameRuntime = previous?.currentOwner() === owner;
     previous?.disconnect();
     this.owner = owner;
     this.ports = ports;
-    owner.setLibraryAcquisition(this);
+    owner.activeLibraryAcquisition = this;
     const current = (): boolean => this.ports === ports && this.currentOwner() === owner;
     if (replacesSameRuntime) {
       owner.readingEntryPreparations().setPaused(true);
@@ -51,7 +51,7 @@ export class ReaderLibraryAcquisitionBinding {
 
   currentOwner(): ReaderRuntimeOwner | undefined {
     const owner = this.owner;
-    return owner !== undefined && owner.currentLibraryAcquisition() === this && this.ports?.ownsRuntime(owner) === true ?
+    return owner !== undefined && owner.activeLibraryAcquisition === this && this.ports?.ownsRuntime(owner) === true ?
       owner : undefined;
   }
 
@@ -77,10 +77,11 @@ export class ReaderLibraryAcquisitionBinding {
   dispose(): void {
     const boundOwner = this.owner, owner = this.currentOwner(), ports = this.ports;
     this.disconnect();
-    if (!boundOwner?.releaseLibraryAcquisition(this)) return;
+    if (boundOwner?.activeLibraryAcquisition !== this) return;
+    boundOwner.activeLibraryAcquisition = undefined;
     if (owner === undefined || ports === undefined) return;
     owner.readingEntryPreparations().setPaused(true);
-    if (owner.currentLibraryAcquisition() === undefined && ports.ownsRuntime(owner)) owner.bookAcquisitions().endSearch();
+    if (owner.activeLibraryAcquisition === undefined && ports.ownsRuntime(owner)) owner.bookAcquisitions().endSearch();
   }
 
   private disconnect(): void {

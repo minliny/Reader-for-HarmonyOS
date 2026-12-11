@@ -16,11 +16,12 @@ export interface SharedDownloadStorageBindings {
   retainedChapters: ReadingTextStorageChapter[];
   protectedChapters: ReadingTextStorageChapter[];
 }
-export interface SharedDownloadStorageRuntime extends ReadingGatewayRuntime {
+export interface SharedDownloadStorageProtectionPort {
   readDownloadStorageBindings(): Promise<SharedDownloadStorageBindings>;
   captureDownloadStorageValidity?(): () => boolean;
   protectsDownloadStorageChapter?(chapter: ReadingTextStorageChapter): boolean;
 }
+export interface SharedDownloadStorageRuntime extends ReadingGatewayRuntime {}
 export interface DownloadStorageSummary {
   totalBytes?: number;
   retainedBytes?: number;
@@ -118,10 +119,13 @@ export class SharedDownloadStorageGateway {
 
   private readonly runtime: SharedDownloadStorageRuntime;
   private readonly disk: ReadingImageDiskCache;
+  private readonly protection: SharedDownloadStorageProtectionPort;
 
-  constructor(runtime: SharedDownloadStorageRuntime, disk: ReadingImageDiskCache) {
+  constructor(runtime: SharedDownloadStorageRuntime, disk: ReadingImageDiskCache,
+    protection: SharedDownloadStorageProtectionPort = runtime as unknown as SharedDownloadStorageProtectionPort) {
     this.runtime = runtime;
     this.disk = disk;
+    this.protection = protection;
     this.disk.setStorageLimits(async (): Promise<ReadingStorageLimits> => {
       const settings = await this.readLimits();
       return { capacityBytes: settings.limitMb === undefined ? undefined : settings.limitMb * MIB, expiryDays: settings.cleanupAfterDays };
@@ -187,7 +191,7 @@ export class SharedDownloadStorageGateway {
     if (!current() || this.hasActiveMutation()) return false;
     const revision = this.revision;
     try {
-      const owned = this.runtime.captureDownloadStorageValidity?.();
+      const owned = this.protection.captureDownloadStorageValidity?.();
       const capacity = await this.disk.mangaStorageCapacity();
       const required = capacity.systemReserveBytes + PREFETCH_HEADROOM;
       if (capacity.freeBytes < required || capacity.cacheBudgetBytes < PREFETCH_HEADROOM || !current()) return false;
@@ -254,7 +258,7 @@ export class SharedDownloadStorageGateway {
 
   summary(): Promise<DownloadStorageSummary> {
     if (this.measured !== undefined) return this.measured;
-    const current = this.runtime.captureDownloadStorageValidity?.() ?? ((): boolean => true);
+    const current = this.protection.captureDownloadStorageValidity?.() ?? ((): boolean => true);
     const work = async (): Promise<DownloadStorageSummary> => {
       if (this.supportsCleanupOperation() && !this.hasActiveMutation()) {
         const cursor = await this.readCleanupCursor().catch((): CleanupCursor | undefined => undefined);
@@ -290,7 +294,7 @@ export class SharedDownloadStorageGateway {
       if (!this.supportsCleanupOperation() || !current()) return false;
       const cursor = await this.readCleanupCursor();
       if (cursor.activeOperationId === undefined || !current()) return false;
-      const owned = this.runtime.captureDownloadStorageValidity?.();
+      const owned = this.protection.captureDownloadStorageValidity?.();
       const valid = (): boolean => current() && owned?.() !== false;
       const view = await this.storageView(valid);
       const recovered = await this.recoverTrackedCleanup(cursor.activeOperationId, view, valid);
@@ -345,7 +349,7 @@ export class SharedDownloadStorageGateway {
       const tracked = this.supportsCleanupOperation();
       let cursor = tracked ? await this.readCleanupCursor() : { version: 1 as const, lastSequence: 0 };
       if (tracked && cursor.activeOperationId !== undefined) {
-        const view = await this.storageView(this.runtime.captureDownloadStorageValidity?.());
+        const view = await this.storageView(this.protection.captureDownloadStorageValidity?.());
         const recovered = await this.recoverTrackedCleanup(cursor.activeOperationId, view, view.current);
         removed = this.sum(removed, recovered.removedBytes);
         cursor = { version: 1, lastSequence: Math.max(cursor.lastSequence, recovered.sequence),
@@ -355,7 +359,7 @@ export class SharedDownloadStorageGateway {
       }
       let tokenOverflowDeferred = false;
       for (;;) {
-        const view = await this.storageView(this.runtime.captureDownloadStorageValidity?.());
+        const view = await this.storageView(this.protection.captureDownloadStorageValidity?.());
         let capacity = policy.capacityBytes;
         if (reason === 'capacity') {
           const images = view.images;
@@ -570,7 +574,7 @@ export class SharedDownloadStorageGateway {
     sequence = Math.max(sequence, receiptSeq);
     const receiptRemoved = this.bytes(receipt['removedContentBytes']);
     const chapters = this.chapters(receipt['removedChapters']).filter(chapter => !held.has(this.key(chapter)));
-    const owned = this.runtime.captureDownloadStorageValidity?.();
+    const owned = this.protection.captureDownloadStorageValidity?.();
     const view = await this.storageView((): boolean => current() && owned?.() !== false);
     const keys = new Set(chapters.map(chapter => this.key(chapter)));
     const files = view.inventory.files.filter(file => file.textOwner !== undefined && keys.has(this.key(file.textOwner)));
@@ -724,7 +728,7 @@ export class SharedDownloadStorageGateway {
     const failedPendingHostFiles = new Map<string, JsonObject>();
     let unsettledPendingHostFiles: JsonObject[] = (resume?.unsettledPendingHostFiles ?? []).slice();
     if (trackOperation && cursor.activeOperationId !== undefined && resume === undefined) {
-      const owned = this.runtime.captureDownloadStorageValidity?.();
+      const owned = this.protection.captureDownloadStorageValidity?.();
       const view = await this.storageView((): boolean => current() && owned?.() !== false);
       const recovered = await this.recoverTrackedCleanup(cursor.activeOperationId, view, current);
       removed = this.sum(removed, recovered.removedBytes);
@@ -752,7 +756,7 @@ export class SharedDownloadStorageGateway {
         partial = true;
         break;
       }
-      const owned = this.runtime.captureDownloadStorageValidity?.();
+      const owned = this.protection.captureDownloadStorageValidity?.();
       const view = await this.storageView((): boolean => current() && owned?.() !== false);
       if (!view.current()) {
         if (held.size === 0 && !partial) throw new Error('TEXT_CACHE_CLEANUP_NOT_DISPATCHED');
@@ -886,7 +890,7 @@ export class SharedDownloadStorageGateway {
     if (journal.beforeTextFiles === undefined || journal.pendingHostChapters === undefined) throw new Error('TEXT_CACHE_CLEANUP_JOURNAL_INVALID');
     let hostFailed = false;
     let error = journal.cleanupError;
-    const view = await this.storageView(this.runtime.captureDownloadStorageValidity?.());
+    const view = await this.storageView(this.protection.captureDownloadStorageValidity?.());
     const hold = this.holdSet(view);
     const tokenMap = this.tokenMapFromPendingHostFiles(journal.pendingHostFiles);
     const failedChapters: ReadingTextStorageChapter[] = [];
@@ -1117,7 +1121,7 @@ export class SharedDownloadStorageGateway {
 
   private async storageView(current: () => boolean = (): boolean => true): Promise<StorageView> {
     const [inventory, legacyProtection, binding] = await Promise.all([
-      this.disk.captureReadingStorageInventory(), this.completedQueue(), this.runtime.readDownloadStorageBindings(),
+      this.disk.captureReadingStorageInventory(), this.completedQueue(), this.protection.readDownloadStorageBindings(),
     ]);
     const facts = await this.disk.readingStorageFacts(inventory);
     const protectedText = this.unique(binding.protectedChapters.concat(legacyProtection));
@@ -1150,7 +1154,7 @@ export class SharedDownloadStorageGateway {
           }
           chapters.set(key, row); textChapters.add(key);
           books.add(JSON.stringify([chapter.sourceId, chapter.bookId]));
-          if (file.live || aliases.length > 1 || this.runtime.protectsDownloadStorageChapter?.(chapter) === true) active.set(key, chapter);
+          if (file.live || aliases.length > 1 || this.protection.protectsDownloadStorageChapter?.(chapter) === true) active.set(key, chapter);
           if (chapter.sourceId === 'local' || retained.has(key)) keep = true;
           if (protectedText.has(key) || active.has(key)) release = false;
         } else if (file.owners.length > 0) {
@@ -1263,7 +1267,7 @@ export class SharedDownloadStorageGateway {
       return true;
     });
     if (selected.length === 0) return true;
-    const guarded = (): boolean => current() && this.runtime.protectsDownloadStorageChapter?.(chapter) !== true;
+    const guarded = (): boolean => current() && this.protection.protectsDownloadStorageChapter?.(chapter) !== true;
     if (!guarded()) return false;
     await this.disk.clearChapter(chapter.sourceId, chapter.bookId, chapter.chapterIndex, selected, guarded);
     return true;

@@ -35,7 +35,7 @@ export async function readReadingEntrySnapshot(runtime: ReadingGatewayRuntime, s
   positionContext?: RemoteReadingPositionContext, windowScalarLimit?: number,
   knownDownloadState?: LocalReadingDownloadState): Promise<ReadingEntrySnapshot | undefined> {
   if (!isCurrent() || runtime.supportsCoreCapability?.('reading.entry.snapshot.v1') !== true) return undefined;
-  const contentCurrent = runtime.captureReadingContentValidity?.(sourceId, bookId);
+  const contentCurrent = runtime.readingEntryPreparations?.().captureContentValidity(sourceId, bookId);
   const current = (): boolean => isCurrent() && contentCurrent?.() !== false;
   const params: JsonObject = { sourceId, bookId };
   const windowRequested = windowScalarLimit !== undefined && runtime.supportsCoreCapability?.('reading.entry.snapshot.window.v1') === true;
@@ -87,7 +87,7 @@ export function readPreparedReadingEntrySnapshot(runtime: ReadingGatewayRuntime,
   positionContext?: RemoteReadingPositionContext): ReadingEntrySnapshot | undefined {
   if (!isCurrent() || runtime.supportsCoreCapability?.('reading.entry.firstFrame.v1') !== true ||
     runtime.readPreparedEntry === undefined) return undefined;
-  const contentCurrent = runtime.captureReadingContentValidity?.(sourceId, bookId);
+  const contentCurrent = runtime.readingEntryPreparations?.().captureContentValidity(sourceId, bookId);
   const current = (): boolean => isCurrent() && contentCurrent?.() !== false;
   if (!current()) return undefined;
   const limit = 16384;
@@ -244,7 +244,7 @@ function integer(raw: JsonObject, key: string): number {
 export async function readReadingCatalog(runtime: ReadingGatewayRuntime, sourceId: string, bookId: string,
   isCurrent: () => boolean): Promise<{ bookId: string; entries: LocalReadingTocEntry[]; revision: string } | undefined> {
   if (runtime.supportsCoreCapability?.('reading.catalog.page.v1') !== true) return undefined;
-  const valid = runtime.captureReadingContentValidity?.(sourceId, bookId);
+  const valid = runtime.readingEntryPreparations?.().captureContentValidity(sourceId, bookId);
   const current = (): boolean => isCurrent() && valid?.() !== false;
   const entries: LocalReadingTocEntry[] = [];
   const ids = new Set<number>();

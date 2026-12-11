@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { cacheDownloadChapter, downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
 import {
@@ -84,7 +85,7 @@ test('a lost control reply is settled and read back from the exact Core-generate
     operationId: 'abcd5678-1234-4234-8123-123456789abc/1', sequence: 1,
   });
   requests.length = 0;
-  const gateway = new DownloadCore(cli as never);
+  const gateway = new DownloadCore(createDownloadRuntimePortFixture(cli));
   assert.deepEqual((await gateway.requestExact('cache.download.pause', {
     sourceId: 'source', bookId: 'book', chapterIndex: 2, now: 20,
   })).data, wire.events[1].data);
@@ -111,7 +112,7 @@ test('cold recovery reconstructs a single pending original and settles after the
   let phase = 'pending';
   let handedOff = false;
   let dispatched = 0;
-  const gateway = new DownloadCore({
+  const gateway = new DownloadCore(createDownloadRuntimePortFixture({
     async request(method: string, params: Payload) {
       if (method === query) {
         if (params.operationId === undefined) return { data: { head: binding, receipt: null, canResumeOriginal: false } };
@@ -132,7 +133,7 @@ test('cold recovery reconstructs a single pending original and settles after the
       }
       throw new Error(`unexpected request ${method}`);
     },
-  } as never);
+  }));
   await gateway.recoverTextPrefetch(book, async original => {
     assert.deepEqual(original, data);
     handedOff = true;
@@ -197,7 +198,7 @@ test('a 48 chapter batch reports every exact materialization before settlement w
   await installDownloadCatalog(cli, book, session.entries.length);
   for (const chapter of session.entries) await cacheDownloadChapter(cli, book, chapter.index, 'Body for materialization');
 
-  const coordinator = new SharedDownloadCoordinator(cli as never, () => true);
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(cli), () => true);
   try {
     const terminal = new Promise((resolve) => {
       const unbind = coordinator.subscribe(snapshot => {
@@ -309,8 +310,8 @@ test('an unconfirmed resume leaves no runnable job for an unrelated download to 
   });
   methods.length = 0;
   await cacheDownloadChapter(cli, other, 0, 'Other chapter');
-  const coordinator = new SharedDownloadCoordinator(cli as never, () => true);
-  await new DownloadCore(cli as never).requestExact('cache.download.pause', {
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(cli), () => true);
+  await new DownloadCore(createDownloadRuntimePortFixture(cli)).requestExact('cache.download.pause', {
     sourceId: paused.sourceId, bookId: paused.bookId, chapterIndex: 0, now: 20,
   });
   try {
@@ -380,7 +381,7 @@ test('pause fences the active chapter through Core before draining, then settles
       return { data };
     },
   };
-  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(runtime), () => true);
   try {
     await coordinator.submit({ identity: { sourceId: book.sourceId, bookId: book.bookId },
       acquisitionMode: 'offline', contentKind: 'text', detailUrl: book.bookId, tocUrl: '', book,
@@ -418,7 +419,7 @@ test('cold-start resume rejects undownloaded books and action policy gates contr
 
   const cli = await openDownloadCore(t);
   await installDownloadCatalog(cli, book, 1);
-  const coordinator = new SharedDownloadCoordinator(cli as never, () => true);
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(cli), () => true);
   try {
     await assert.rejects(coordinator.operate('resume', { book }), (err: unknown) =>
       err instanceof SharedDownloadAdmissionError && err.message === '没有可继续的下载任务');
@@ -434,17 +435,19 @@ test('delete removes completed job from work and text jobs use text content-vali
   await cacheDownloadChapter(cli, book, 0, 'A text body!');
   const runtime = {
     ...cli,
-    clearOfflineBookImages: async () => {},
-    captureReadingContentValidity() {
-      validityCalls.push('text');
-      return () => true;
-    },
-    captureMangaImageContentValidity() {
-      validityCalls.push('manga');
-      return () => true;
-    },
   };
-  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(runtime, {
+    preparations: {
+      captureContentValidity: (): (() => boolean) => {
+        validityCalls.push('text');
+        return () => true;
+      },
+      captureMangaImageContentValidity: (): (() => boolean) => {
+        validityCalls.push('manga');
+        return () => true;
+      },
+    },
+  }), () => true);
   try {
     const done = new Promise((resolve) => {
       const unbind = coordinator.subscribe(snapshot => {
@@ -502,7 +505,13 @@ function mangaDownloadDeletionFixture() {
       throw new Error('unexpected operation ' + method);
     },
   };
-  const coordinator = new SharedDownloadCoordinator(runtime as never, () => true);
+  const coordinator = new SharedDownloadCoordinator(createDownloadRuntimePortFixture(runtime, {
+    imageResources: {
+      listMangaDownloadChapters: runtime.listMangaDownloadChapters,
+      listMangaDownloadVersions: runtime.listMangaDownloadVersions,
+      deleteMangaDownload: runtime.deleteMangaDownload,
+    },
+  }), () => true);
   const target = {
     book: { ...book, contentKind: 'manga' as const },
     chapterIndexes: [0],
@@ -553,7 +562,7 @@ test('cold recovery settles an unresumable pending prefetch without replaying ca
   const binding = { operationId: '00000000-0014-7d1a-8123-123456789abc/1', sequence: 1, payloadFingerprint: fingerprint };
   const data = { sourceId: 'source', bookId: 'book', chapterRange: [2, 3], materializations: [] };
   const requests: string[] = [];
-  const gateway = new DownloadCore({
+  const gateway = new DownloadCore(createDownloadRuntimePortFixture({
     async request(method: string, params: Payload) {
       requests.push(method);
       if (method === query) {
@@ -567,14 +576,14 @@ test('cold recovery settles an unresumable pending prefetch without replaying ca
       }
       throw new Error(`unexpected request ${method}`);
     },
-  } as never);
+  }));
   let materialized = false;
   await gateway.recoverTextPrefetch(book, async () => { materialized = true; });
   assert.equal(materialized, false);
   assert.equal(requests.includes('cache.book.prefetch'), false);
   assert.equal(requests.filter(method => method === settle).length, 1);
 
-  const rejectingGateway = new DownloadCore({
+  const rejectingGateway = new DownloadCore(createDownloadRuntimePortFixture({
     async request(method: string, params: Payload) {
       if (method === query) {
         if (params.operationId === undefined) return { data: { head: binding, receipt: null, canResumeOriginal: false } };
@@ -584,6 +593,6 @@ test('cold recovery settles an unresumable pending prefetch without replaying ca
       if (method === settle) throw new Error('original download operation still pending');
       throw new Error(`unexpected request ${method}`);
     },
-  } as never);
+  }));
   await assert.rejects(rejectingGateway.recoverTextPrefetch(book, async () => {}), /still pending/);
 });

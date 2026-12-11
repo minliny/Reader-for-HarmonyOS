@@ -57,7 +57,21 @@ class PresentedProgressIntent {
   }
 }
 
-const owners: WeakMap<ReadingGatewayRuntime, Map<string, ReadingSessionProgressOwner>> = new WeakMap();
+interface RuntimeProgressOwners {
+  acceptingNew: boolean;
+  readonly books: Map<string, ReadingSessionProgressOwner>;
+}
+
+const owners: WeakMap<ReadingGatewayRuntime, RuntimeProgressOwners> = new WeakMap();
+
+function runtimeProgressOwners(runtime: ReadingGatewayRuntime): RuntimeProgressOwners {
+  let progress = owners.get(runtime);
+  if (progress === undefined) {
+    progress = { acceptingNew: true, books: new Map() };
+    owners.set(runtime, progress);
+  }
+  return progress;
+}
 
 /** One in-flight request and the latest unsent presentation, sharing the source-switch serial lane. */
 export class ReadingSessionProgressOwner {
@@ -67,6 +81,7 @@ export class ReadingSessionProgressOwner {
   private readonly unregister: () => void;
   private readonly serialize: (operation: () => Promise<void>) => Promise<void>;
   private retired: boolean = false;
+  private acceptingNew: boolean = true;
   private active: PresentedProgressIntent | undefined;
   private tail: PresentedProgressIntent | undefined;
   private work: Promise<LocalReadingProgress | undefined> | undefined;
@@ -83,15 +98,21 @@ export class ReadingSessionProgressOwner {
     this.unregister = registerLibraryActivationCacheReset((): void => this.retire(), runtime);
   }
 
+  freezeAdmission(): void {
+    this.acceptingNew = false;
+  }
+
   retire(): void {
     this.retired = true;
+    this.acceptingNew = false;
     this.active?.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
     this.tail?.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
     this.active = undefined;
     this.tail = undefined;
     this.clearBackgroundTimer();
     const key = JSON.stringify([this.identity.sourceId, this.identity.bookId]);
-    if (owners.get(this.runtime)?.get(key) === this) owners.get(this.runtime)?.delete(key);
+    const books = owners.get(this.runtime)?.books;
+    if (books?.get(key) === this) books.delete(key);
     this.unregister();
   }
 
@@ -123,12 +144,13 @@ export class ReadingSessionProgressOwner {
   persistPresented(title: string | undefined, anchor: LocalReadingAnchor, layout: LocalReadingLayout,
     sourceSwitch?: ReadingSessionProgressAccess, admitted: () => boolean = (): boolean => true,
     baseline?: LocalReadingProgressState): Promise<LocalReadingProgress> {
-    if (this.retired) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
+    if (this.retired || !this.acceptingNew) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_INVALIDATED'));
     if (this.serialBoundaries > 0) return Promise.reject(anchor.retainedProgressReceipt !== undefined ?
       new BookRequestNotDispatchedError('READING_RETAINED_RECENCY_NOT_DISPATCHED') :
       new Error('READING_PRESENTED_PROGRESS_TRANSACTION_PENDING'));
     if (!admitted()) return Promise.reject(new Error('READING_PRESENTED_PROGRESS_SUPERSEDED'));
-    const valid = this.runtime.captureReadingContentValidity?.(this.identity.sourceId, this.identity.bookId) ?? ((): boolean => true);
+    const valid = this.runtime.readingEntryPreparations?.().captureContentValidity(
+      this.identity.sourceId, this.identity.bookId, true) ?? ((): boolean => true);
     const intent = new PresentedProgressIntent(title, anchor, layout, valid, sourceSwitch, admitted, baseline);
     this.tail?.reject(new Error('READING_PRESENTED_PROGRESS_SUPERSEDED'));
     this.tail = intent;
@@ -186,7 +208,7 @@ export class ReadingSessionProgressOwner {
 
   private async drain(): Promise<LocalReadingProgress | undefined> {
     let confirmed: LocalReadingProgress | undefined;
-    await this.runtime.drainLegacyReadingProgress?.(this.identity.sourceId, this.identity.bookId);
+    await this.runtime.background?.drainLegacyReadingProgress(this.identity.sourceId, this.identity.bookId);
     while (!this.retired && (this.active !== undefined || this.tail !== undefined)) {
       if (this.active === undefined) {
         this.active = this.tail;
@@ -223,7 +245,7 @@ export class ReadingSessionProgressOwner {
         intent.resolve(progress);
         if (intent.background && intent.valid() && (progress as ReadingSessionProgressReceipt).sourceCanonicalHistorical !== true) {
           try {
-            this.runtime.notifyBackgroundReadingProgressConfirmed?.(this.identity.sourceId, this.identity.bookId);
+            this.runtime.bookAcquisitions?.().backgroundReadingProgressConfirmed(this.identity.sourceId, this.identity.bookId);
           } catch (_) {
             // A projection observer cannot revoke Core's receipt.
           }
@@ -309,7 +331,7 @@ export class ReadingSessionProgressOwner {
     const canPrepare = (): boolean => !this.retired && this.tail === undefined && intent.valid() && intent.admitted();
     if (!canPrepare()) throw new Error('READING_PRESENTED_PROGRESS_SUPERSEDED');
     if (intent.anchor.retainedProgressReceipt !== undefined && intent.anchor.deviceId === undefined) {
-      const record = this.runtime.getReadingRecordGateway?.();
+      const record = this.runtime.background?.getReadingRecordGateway();
       if (record === undefined) throw new BookRequestNotDispatchedError('READING_RETAINED_RECENCY_NOT_DISPATCHED');
       intent.anchor.deviceId = await record.currentDeviceId();
     }
@@ -400,23 +422,26 @@ export class ReadingSessionProgressOwner {
 
 export function readingSessionProgressOwner(runtime: ReadingGatewayRuntime, sourceId: string,
   bookId: string): ReadingSessionProgressOwner {
-  let books = owners.get(runtime);
-  if (books === undefined) {
-    books = new Map();
-    owners.set(runtime, books);
-  }
+  const progress = runtimeProgressOwners(runtime);
   const key = JSON.stringify([sourceId, bookId]);
-  let owner = books.get(key);
+  let owner = progress.books.get(key);
   if (owner === undefined) {
     owner = new ReadingSessionProgressOwner(runtime, sourceId, bookId);
-    books.set(key, owner);
+    if (progress.acceptingNew) progress.books.set(key, owner);
+    else owner.retire();
   }
   return owner;
 }
 
+export function freezeReadingSessionProgress(runtime: ReadingGatewayRuntime): void {
+  const progress = runtimeProgressOwners(runtime);
+  progress.acceptingNew = false;
+  for (const owner of progress.books.values()) owner.freezeAdmission();
+}
+
 /** Background and orderly runtime close wait for admitted writes before flushing Core storage. */
 export async function flushReadingSessionProgress(runtime: ReadingGatewayRuntime, retire = false): Promise<void> {
-  const books = owners.get(runtime);
+  const books = owners.get(runtime)?.books;
   if (books === undefined) return;
   const results = await Promise.allSettled(Array.from(books.values()).map(owner => owner.awaitPersistence()));
   if (retire) {

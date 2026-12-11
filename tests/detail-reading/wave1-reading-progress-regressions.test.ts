@@ -104,11 +104,15 @@ test('H04: quarantining corrupt legacy progress cannot deadlock production progr
   };
   let drain: Promise<void> | undefined;
   const runtime = {
-    drainLegacyReadingProgress() {
-      drain ??= drainLegacyReadingProgress(runtime, storage, () => true);
-      return drain;
+    background: {
+      drainLegacyReadingProgress() {
+        drain ??= drainLegacyReadingProgress(runtime, storage, () => true);
+        return drain;
+      },
+      getReadingRecordGateway: () => ({ currentDeviceId: async () => 'device' }),
     },
-    captureReadingContentValidity: () => () => true,
+    bookAcquisitions: () => ({ backgroundReadingProgressConfirmed: () => {} }),
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
     supportsCoreCapability: cli.supportsCoreCapability,
     async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
       if (method === 'reading.progress.get') return cli.request(method, params, options);
@@ -225,7 +229,7 @@ test('R18 & M28: library reset rejects queued progress and unregistering its run
   let releaseRead = Promise.withResolvers<void>();
   const writes: Record<string, unknown>[] = [];
   const runtime = {
-    captureReadingContentValidity: () => () => true,
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
     supportsCoreCapability: cli.supportsCoreCapability,
     async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
       if (method === 'reading.progress.get') {
@@ -299,7 +303,7 @@ test('runtime flush waits for the original receipt and advances an exit handoff 
   const queries: unknown[] = [];
   const runtime = {
     supportsCoreCapability: cli.supportsCoreCapability,
-    captureReadingContentValidity: () => () => true,
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
     async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
       if (method === 'reading.progress.get') return cli.request(method, params, options);
       if (method === 'reading.progress.operation.query') {
@@ -383,7 +387,7 @@ test('an exit handoff retries a temporary Core admission rejection without inven
   let updates = 0;
   let recoveredRevision: unknown;
   const runtime = {
-    captureReadingContentValidity: () => () => true,
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
     supportsCoreCapability: cli.supportsCoreCapability,
     async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
       if (method === 'reading.progress.get') return cli.request(method, params, options);
@@ -465,14 +469,17 @@ test('source canonical progress joins the same legacy transaction while preservi
       let published = 0;
       const runtime = {
         supportsCoreCapability: cli.supportsCoreCapability,
-        captureReadingContentValidity: () => () => true,
-        drainLegacyReadingProgress(sourceId?: string, bookId?: string) {
-          drain ??= new ReadingLegacyProgressDrain(runtime, storage, () => true);
-          return sourceId === undefined || bookId === undefined
-            ? Promise.resolve(undefined)
-            : drain.forBook(sourceId, bookId);
+        readingEntryPreparations: () => ({ captureContentValidity: () => () => true } as never),
+        background: {
+          drainLegacyReadingProgress(sourceId?: string, bookId?: string) {
+            drain ??= new ReadingLegacyProgressDrain(runtime, storage, () => true);
+            return sourceId === undefined || bookId === undefined
+              ? Promise.resolve(undefined)
+              : drain.forBook(sourceId, bookId);
+          },
+          getReadingRecordGateway: () => ({ currentDeviceId: async () => 'device' }),
         },
-        notifyBackgroundReadingProgressConfirmed: () => { published += 1; },
+        bookAcquisitions: () => ({ backgroundReadingProgressConfirmed: () => { published += 1; } }),
         async request(method: string, params: JsonObject, options?: { onDispatch?: () => void }) {
           requests.push({ method, params });
           if (method === 'reading.progress.get') return cli.request(method, params, options);
@@ -512,7 +519,7 @@ test('source canonical progress joins the same legacy transaction while preservi
       });
       const gateway = new ReadingSessionGateway(identity.sourceId, identity.bookId, { kind: 'remote' }, runtime, transactionId);
       const pendingTarget = scenario === 'changed target' ? { ...target, chapterOffset: 20, chapterProgress: 0.2 } : target;
-      await runtime.drainLegacyReadingProgress?.();
+      await runtime.background?.drainLegacyReadingProgress();
       assert.ok(drain);
       await waitForPhase(started.promise, drain.completion, 'the legacy source switch replay');
       const canonical = gateway.persistCanonicalProgress(identity.bookId, 'Chapter', pendingTarget, layout, () => true);

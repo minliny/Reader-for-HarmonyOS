@@ -342,10 +342,10 @@ export class ReadingEntryHost {
         coordinator.hasCurrentCatalogProjection(session) ? session : undefined;
     };
     if (input.resumeImmediately && !untypedShelf) {
-      if (input.shelfSnapshot !== undefined && this.runtime.mangaOfflineProbeFor?.(seed.sourceId, seed.bookId) !== true) {
+      if (input.shelfSnapshot !== undefined && this.runtime.mangaProbes?.network?.matches(seed.sourceId, seed.bookId) !== true) {
         setTimeout((): void => {
           if (current()) {
-            this.runtime.noteReadingPreparationIntent(seed.sourceId, seed.bookId);
+            this.runtime.readingEntryPreparations().noteReadingPreparationIntent(seed.sourceId, seed.bookId);
           }
         }, 0);
       }
@@ -536,7 +536,7 @@ export class ReadingEntryHost {
     const generation = this.state.sessionGeneration;
     const current = (): boolean => this.isCurrent(scope, lease) && generation === this.state.sessionGeneration && this.state.session === session;
     const allowNetwork = allowCatalogNetwork && session.acquisitionMode !== 'offline' &&
-      this.runtime.mangaOfflineProbeFor?.(session.identity.sourceId, session.identity.bookId) !== true;
+      this.runtime.mangaProbes?.network?.matches(session.identity.sourceId, session.identity.bookId) !== true;
     this.mangaDisplayRefreshSession = session;
     const task: Promise<void> = ReadingSessionGateway.refreshMangaDirectoryDisplaySession(this.runtime, session, current, allowNetwork)
       .then((refreshed: RemoteReadingSession): void => {
@@ -848,7 +848,7 @@ export class ReadingEntryHost {
   preparePersisted(context: ReadingPreparationContext, shared?: ReadingSharedShelfSeeds, syncContext: boolean = true): void {
     if (!this.runtimeCurrent() || !context.isCurrent()) return;
     if (syncContext) {
-      this.runtime.setReadingPreparationContext(context.foreground(), !context.readingActive() && context.shelfVisible());
+      this.runtime.readingEntryPreparations().setForeground(context.foreground(), !context.readingActive() && context.shelfVisible());
     }
     const revision = context.revision();
     const generation = this.preparationGeneration;
@@ -880,7 +880,7 @@ export class ReadingEntryHost {
 
   preparationVisibilityChanged(context: ReadingPreparationContext, shared?: ReadingSharedShelfSeeds): void {
     if (!this.runtimeCurrent() || !context.isCurrent()) return;
-    this.runtime.setReadingPreparationContext(context.foreground(), !context.readingActive() && context.shelfVisible());
+    this.runtime.readingEntryPreparations().setForeground(context.foreground(), !context.readingActive() && context.shelfVisible());
     this.runtime.readingEntryPreparations().setPaused(!context.shelfVisible() || !context.foreground());
     this.preparePersisted(context, shared, false);
   }

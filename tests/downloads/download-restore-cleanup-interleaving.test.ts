@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
+import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import {
   READING_COMMON_SPECIFIERS,
@@ -106,7 +107,7 @@ async function makeRealRuntimeBridge(t: TestContext, options: {
 
 function makeBridge(runtimePort: { request: (...args: never[]) => Promise<unknown> }) {
   return new ReaderRuntimeDownloadsBridge({
-    runtime: runtimePort as never,
+    runtime: createDownloadRuntimePortFixture(runtimePort) as never,
     shelf: async () => [shelfBook as never],
     storage: () => ({}) as never,
     isCurrentReady: () => true,
@@ -174,7 +175,7 @@ test('R34: readDownloadStorageBindings fails closed with DownloadReceiptPending 
     },
   };
   const bridge = new ReaderRuntimeDownloadsBridge({
-    runtime: runtimePort as never,
+    runtime: createDownloadRuntimePortFixture(runtimePort) as never,
     shelf: async () => [shelfBook as never],
     storage: () => ({}) as never,
     isCurrentReady: () => true,

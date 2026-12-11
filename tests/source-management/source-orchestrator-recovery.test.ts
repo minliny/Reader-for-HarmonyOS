@@ -123,10 +123,14 @@ function createOwner() {
     __current: true,
     sourceManagementCatalogRevision: () => 1,
     observeSourceManagementChanges: () => () => {},
-    rememberSourceLoginState: (sourceId: string, header?: Record<string, string>) => {
-      rememberedLogins.push({ sourceId, header });
+    sourceHost: {
+      rememberSourceLoginState: (sourceId: string, header?: Record<string, string>) => {
+        rememberedLogins.push({ sourceId, header });
+      },
+      executeSourceLoginRequest: async () => ({ body: '{"token":"ok"}' }),
+      async openSourceLogin() {},
     },
-    executeSourceLoginRequest: async () => ({ body: '{"token":"ok"}' }),
+    jsonDocuments: {},
   };
 }
 
@@ -182,7 +186,9 @@ test('SourceOrchestrator routes type=2 replaceRule subscriptions through Core pr
   currentSnapshot = { blocked: false, method: '', message: '', subscription: undefined };
   phase1Request = undefined;
   const owner = createOwner();
-  (owner as Record<string, unknown>).loadOnlineJsonDocument = async () => ({ text: '[{"id":1,"name":"RuleA","pattern":"alpha","replacement":"beta"}]' });
+  owner.jsonDocuments = {
+    loadOnlineJsonDocument: async () => ({ text: '[{"id":1,"name":"RuleA","pattern":"alpha","replacement":"beta"}]' }),
+  } as never;
   const orch = new SourceOrchestrator(owner as never);
   orch.attach('id-r72', () => true, () => {});
   const sub2 = { id: 44, name: 'ReplaceSub', url: 'https://example.test/r.json', type: 2 as const, autoUpdate: false, customOrder: 0, update: 1 };

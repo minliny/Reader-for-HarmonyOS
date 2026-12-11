@@ -6,6 +6,7 @@ import { ReadingSessionGateway } from '../../reading/application/ReadingSessionG
 import { registerLibraryActivationCacheReset } from '../../../app/ReaderLibraryActivationRegistry';
 import { MangaSessionGateway as MangaSessionClient } from '../../manga/application/MangaSession';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import { readingImageResourcesOf, type ReadingImageResourcesPort } from '../../../common/reading/ReadingFlowTypes';
 import { readCacheBookStatus, type CacheBookStatus } from '../../../common/reading/RemoteReadingContract';
 import type { LocalReadingDownloadState } from '../../../common/reading/LocalReadingFlowTypes';
 
@@ -61,6 +62,7 @@ function binding(value: unknown): ReceiptBinding | undefined {
 
 export class DownloadCore {
   private readonly runtime: ReadingGatewayRuntime;
+  private readonly images: ReadingImageResourcesPort;
   private readonly inFlight: Map<string, Original> = new Map();
   private readonly lanes: Map<string, Promise<void>> = new Map();
   private readonly completedPrefetch: Map<string, Receipt> = new Map();
@@ -68,6 +70,7 @@ export class DownloadCore {
 
   constructor(runtime: ReadingGatewayRuntime) {
     this.runtime = runtime;
+    this.images = readingImageResourcesOf(runtime);
     registerLibraryActivationCacheReset((): void => {
       this.resetLibraryCache();
     });
@@ -371,7 +374,7 @@ export class DownloadCore {
             const entry = (await client.entry(book.sourceId, book.bookId, row.index, current))?.chapter.manifest;
             if (entry === undefined || entry.chapter.chapterId !== chapter.chapterId ||
               entry.manifestVersion !== row.mangaManifestVersion) return;
-            chapter.saved = await this.runtime.isOfflineImageChapterComplete?.({
+            chapter.saved = await this.images.isOfflineImageChapterComplete({
               sourceId: book.sourceId, bookId: book.bookId, chapterIndex: row.index, chapterId: chapter.chapterId,
               contentVersion: entry.manifestVersion, mangaDecodeRevision: entry.decodeRevision,
             }, true, current) === true;

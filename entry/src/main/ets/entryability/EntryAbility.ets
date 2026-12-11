@@ -272,7 +272,6 @@ export default class EntryAbility extends UIAbility {
         .then(async (): Promise<void> => {
           if (this.runtimeOwner === owner) {
             owner.startPostRecoveryBackgroundTasks();
-            owner.startPostStartupDownloadRestore();
             // Reader-only fonts can prepare after confirmed recovery without
             // withholding the bookshelf. The reader still checks the native
             // receipt before it admits text layout.
@@ -306,9 +305,12 @@ export default class EntryAbility extends UIAbility {
     // Method-level probes may execute onCreate without private helpers; the
     // production class still owns the concrete scheduler below.
     if (this.publicFixture === undefined) this.scheduleRebuildableCacheClear?.(want, owner);
-    this.systemFileOpenHost = owner.installSystemFileOpen(new ReaderSystemFileOpenHost(owner, (): Promise<void> => this.recoveryReady));
+    const previousSystemFileOpenHost = owner.systemFileOpenHost;
+    this.systemFileOpenHost = new ReaderSystemFileOpenHost(owner, (): Promise<void> => this.recoveryReady);
+    owner.systemFileOpenHost = this.systemFileOpenHost;
+    if (previousSystemFileOpenHost !== this.systemFileOpenHost) previousSystemFileOpenHost?.dispose();
     if (this.publicFixture === undefined) {
-      owner.systemFileOpen()?.receive(want);
+      owner.systemFileOpenHost?.receive(want);
       ReaderAppShortcutHost.receive(want);
       if (_launchParam.launchReason === AbilityConstant.LaunchReason.CONTINUATION ||
         want.parameters?.['readerContinuationPayload'] !== undefined) {
@@ -371,7 +373,7 @@ export default class EntryAbility extends UIAbility {
       void readerVmJourneyInvalidBookUri(this.context.cacheDir).then((uri: string): void => {
         if (owner !== undefined && this.runtimeOwner === owner && ReaderRuntimeOwner.isCurrent(owner)) {
           const input: Want = { action: 'ohos.want.action.viewData', uri };
-          owner.systemFileOpen()?.receive(input);
+          owner.systemFileOpenHost?.receive(input);
         }
       }).catch((): void => { hilog.error(DOMAIN, 'Reader', 'VM invalid book fixture preparation failed'); });
       return;
@@ -396,7 +398,7 @@ export default class EntryAbility extends UIAbility {
     // Never reload the window or route directly; Index saves the active
     // reading session before presenting a successfully imported file.
     this.scheduleRebuildableCacheClear?.(want, this.runtimeOwner);
-    this.runtimeOwner?.systemFileOpen()?.receive(want);
+    this.runtimeOwner?.systemFileOpenHost?.receive(want);
     ReaderAppShortcutHost.receive(want);
     if (_launchParam.launchReason === AbilityConstant.LaunchReason.CONTINUATION ||
       want.parameters?.['readerContinuationPayload'] !== undefined) {
@@ -419,7 +421,7 @@ export default class EntryAbility extends UIAbility {
     void this.recoveryReady.then(async (): Promise<void> => {
       if (this.runtimeOwner !== owner || !ReaderRuntimeOwner.isCurrent(owner)) return;
       try {
-        const result = await owner.clearRebuildableCachesForVerification();
+        const result = await owner.downloads.clearRebuildableCachesForVerification();
         hilog.info(DOMAIN, 'Reader', 'READER_VM_CACHE_CLEAR %{public}s', JSON.stringify({
           result: 'completed', ordinaryBytes: result.ordinaryBytes, derivedDisplayFiles: result.derivedDisplayFiles,
           remainingAutomaticBytes: result.ordinaryBytes, removedContentBytes: result.removedContentBytes,
@@ -562,7 +564,7 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('readerAppForeground', true);
     ReaderDocumentPickerActivity.setForeground(true);
     ReaderKnockShareHost.setForeground(true);
-    this.runtimeOwner?.setReadingPreparationContext(true, false);
+    this.runtimeOwner?.readingEntryPreparations().setForeground(true, false);
     ReaderWindowCoordinator.reapplyChrome();
     ReaderWindowCoordinator.reapplyWindowPolicy();
     this.triggerWebDavAutoBackup('foreground');
@@ -573,9 +575,9 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate('readerAppForeground', false);
     ReaderDocumentPickerActivity.setForeground(false);
     ReaderKnockShareHost.setForeground(false);
-    this.runtimeOwner?.setReadingPreparationContext(false, false);
+    this.runtimeOwner?.readingEntryPreparations().setForeground(false, false);
     this.runtimeOwner?.trimMemory('background');
-    this.runtimeOwner?.releaseMangaOfflineProbe();
+    this.runtimeOwner?.mangaProbes.network?.release('ability-background');
     this.triggerWebDavAutoBackup('background');
     this.runtimeOwner?.flush().catch((error: Error): void => {
       hilog.error(DOMAIN, 'Reader', 'Core storage flush failed: %{private}s', error.message);
@@ -630,7 +632,10 @@ export default class EntryAbility extends UIAbility {
       ReaderControlPlacementPreferences.detach(this.context);
     }
     if (this.systemFileOpenHost !== undefined) {
-      owner?.detachSystemFileOpen(this.systemFileOpenHost);
+      if (owner?.systemFileOpenHost === this.systemFileOpenHost) {
+        owner.systemFileOpenHost = undefined;
+        this.systemFileOpenHost.dispose();
+      }
       this.systemFileOpenHost = undefined;
     }
     this.runtimeOwner = undefined;

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import { createReadingImageResourcesFixture } from '../helpers/reading-image-resources-fixture.ts';
 import {
   STRICT_HILOG_STUB,
   STRICT_OHOS_URL_STUB,
@@ -63,20 +64,23 @@ test('directory downloads open progress only after shared queue acceptance', asy
   const opened: string[] = [];
   let submits = 0;
   const owner = {
-    getDownloadCoordinator: () => ({
-      submit: async (selected: unknown, indexes?: number[]) => {
-        assert.equal(selected, session);
-        assert.equal(indexes, undefined);
-        submits++;
-        return admission.promise;
-      },
-    }),
+    downloads: {
+      getDownloadCoordinator: () => ({
+        submit: async (selected: unknown, indexes?: number[]) => {
+          assert.equal(selected, session);
+          assert.equal(indexes, undefined);
+          submits++;
+          return admission.promise;
+        },
+      }),
+    },
     request: async () => assert.fail('the reader cannot dispatch a second queue mutation'),
   };
   const scene = { owner, session, book: identity, directoryVisible: true, retired: false,
     mount: 1, navigation: 1, sessionGeneration: 1, presentation: 1, foreground: true, acceptsProjection: true };
   const operations = new ReaderDirectoryOperations({ scene: () => scene, ownsRuntime: () => true,
-    openDownloadProgress: (key: string) => opened.push(key), diagnostic: assert.fail } as never);
+    feedback: assert.fail, openDownloadProgress: (key: string) => opened.push(key),
+    diagnostic: assert.fail } as never);
   operations.downloadBook();
   assert.equal(submits, 1);
   assert.deepEqual(opened, []);
@@ -90,7 +94,10 @@ test('reader prefetch settles retired window work before publishing the latest e
   type Session = Parameters<typeof ReadingPrefetchHost.prototype.prefetch>[0];
   const held = Promise.withResolvers<void>();
   const firstDispatched = Promise.withResolvers<void>();
-  const runtime = { captureReadingContentValidity: () => () => true };
+  const runtime = {
+    imageResources: createReadingImageResourcesFixture(),
+    readingEntryPreparations: () => ({ captureContentValidity: () => () => true }),
+  };
   registerRuntimeOwnerAccessors(() => runtime, (candidate) => candidate === runtime);
   const session: Session = {
     identity: { sourceId: 'source', bookId: 'book' }, book: { title: 'Novel', author: '' },

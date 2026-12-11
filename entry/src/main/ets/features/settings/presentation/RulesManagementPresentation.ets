@@ -76,7 +76,7 @@ export class RulesManagementPresentation {
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       if (subscription.type === 1) throw new Error('当前版本暂未开放 RSS 订阅');
       const expected = await opening.gateway.captureSourceSubscription(subscription, current);
-      const document = await opening.owner.loadOnlineJsonDocument(subscription.url);
+      const document = await opening.owner.jsonDocuments.loadOnlineJsonDocument(subscription.url);
       if (!current()) return '';
       const preview = subscription.type === 2
         ? await opening.gateway.previewReplaceRuleSubscription(subscription.id, document.text, expected, current)
@@ -107,13 +107,14 @@ export class RulesManagementPresentation {
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
       const bundle = await opening.gateway.exportBundle(current);
       if (!current()) return '';
-      const saved = await opening.owner.saveRuleBundleJson(bundle.json, `reader-rules-${Date.now()}.json`);
+      const saved = await opening.owner.jsonDocuments.saveRuleBundleJson(bundle.json, `reader-rules-${Date.now()}.json`);
       return saved === undefined ? '' : `已导出 ${bundle.summary}`;
     }, false);
   }
   importBundle(onlineUrl: string | undefined, identity: string): void {
     void this.perform(identity, async (opening: RulesOpening, current: () => boolean): Promise<string> => {
-      const document = onlineUrl === undefined ? await opening.owner.selectRuleBundleJson() : await opening.owner.loadOnlineJsonDocument(onlineUrl);
+      const document = onlineUrl === undefined ? await opening.owner.jsonDocuments.selectRuleBundleJson() :
+        await opening.owner.jsonDocuments.loadOnlineJsonDocument(onlineUrl);
       return document === undefined || !current() ? '' : opening.gateway.importBundle(document.text, false);
     }, true, false, true);
   }

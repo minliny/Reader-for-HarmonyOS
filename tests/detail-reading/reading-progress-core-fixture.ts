@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import type { JsonObject, ReaderCoreResultEvent } from '@reader/core-harmony';
 import type { BookRequestOptions } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
 import type { LocalReadingAnchor, LocalReadingProgress } from '../../entry/src/main/ets/common/reading/LocalReadingFlowTypes.ts';
+import type { ReadingEntryPreparationsPort } from '../../entry/src/main/ets/common/reading/ReadingFlowTypes.ts';
 import type { ReadingGatewayRuntime } from '../../entry/src/main/ets/features/reading/application/ReadingGatewayRuntime.ts';
 import type { createRealCoreCliRuntime } from '../helpers/real-core-cli-runtime.ts';
 import { STRICT_HARMONY_FS_STUB } from '../helpers/atomic-file-fs-stub.ts';
@@ -139,8 +140,11 @@ export async function createProgressRuntime(t: TestContext, openCli: typeof crea
     return storage.cli.request('reading.progress.update', params);
   }
   const initial = await rig.setPosition({ ...anchor(1, 10, 0.1), updatedAt: 100 });
+  const preparations = {
+    captureContentValidity: () => () => true,
+  } as ReadingEntryPreparationsPort;
   const runtime = {
-    captureReadingContentValidity: () => () => true,
+    readingEntryPreparations: () => preparations,
     supportsCoreCapability: (capability: string) => storage.cli.supportsCoreCapability(capability),
     async request(method: string, params: JsonObject, options?: BookRequestOptions) {
       if (options?.canDispatch?.() === false) throw new BookRequestNotDispatchedError('retired before dispatch');
@@ -164,6 +168,7 @@ export async function createProgressRuntime(t: TestContext, openCli: typeof crea
   owner = new ReadingSessionProgressOwner(runtime, identity.sourceId, identity.bookId, serialize);
   return {
     runtime,
+    preparations,
     commit,
     rig,
     initial,

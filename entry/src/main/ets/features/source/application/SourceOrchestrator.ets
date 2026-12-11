@@ -238,7 +238,7 @@ export class SourceOrchestrator {
     if (!current()) return;
     try {
       const result = await this.gateway.exportBookSources(sourceIds, current);
-      if (current() && await this.owner.saveBookSourceJson(result.data, '书源.json') !== undefined && current()) {
+      if (current() && await this.owner.jsonDocuments.saveBookSourceJson(result.data, '书源.json') !== undefined && current()) {
         this.publish('success', `已导出 ${result.count} 个书源`);
       }
     } catch (error) { if (current()) this.publish('error', errorMessageOf(error)); }
@@ -253,8 +253,8 @@ export class SourceOrchestrator {
   async fetchDocument(identity: string, url: string): Promise<string | undefined> {
     if (!this.isCurrent(identity)) return undefined;
     const doc = url.trim().length > 0
-      ? await this.owner.loadOnlineJsonDocument(url.trim())
-      : await this.owner.selectBookSourceJson();
+      ? await this.owner.jsonDocuments.loadOnlineJsonDocument(url.trim())
+      : await this.owner.jsonDocuments.selectBookSourceJson();
     return this.isCurrent(identity) ? doc?.text : undefined;
   }
 
@@ -318,7 +318,7 @@ export class SourceOrchestrator {
   async openLoginPage(identity: string, source: BookSource, address: string): Promise<void> {
     if (!this.isCurrent(identity) || address.length === 0) return;
     const current = (): boolean => this.isCurrent(identity);
-    await this.owner.openSourceLogin(source.sourceId, address, source.name, current,
+    await this.owner.sourceHost.openSourceLogin(source.sourceId, address, source.name, current,
       async (): Promise<boolean> => (await this.gateway.clearSourceCheckReports([source.sourceId], current)).supported);
     await this.reload(identity);
   }
@@ -330,14 +330,14 @@ export class SourceOrchestrator {
       const values = this.loginSession.beginSubmit(form.sourceId, form.generation);
       let result = await this.gateway.submitLogin(form.sourceId, values, action, undefined, active);
       if (!active()) return undefined;
-      this.owner.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
+      this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
       if (result.request !== undefined) {
-        const httpResp = await this.owner.executeSourceLoginRequest(result.request, active);
+        const httpResp = await this.owner.sourceHost.executeSourceLoginRequest(result.request, active);
         if (!active()) return undefined;
         const responseBody = typeof httpResp['body'] === 'string' ? httpResp['body'] : undefined;
         result = await this.gateway.submitLogin(form.sourceId, values, action, responseBody, active);
         if (!active()) return undefined;
-        this.owner.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
+        this.owner.sourceHost.rememberSourceLoginState(form.sourceId, result.updatedLoginHeader, result.updatedLoginInfo);
       }
       await this.gateway.clearSourceCheckReports([form.sourceId], active).catch((): void => {
         /* Report clearing failure does not undo an accepted login. */

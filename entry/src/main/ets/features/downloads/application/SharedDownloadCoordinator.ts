@@ -3,6 +3,12 @@ import { MangaDownloadActionsGateway } from '../../manga/application/MangaDownlo
 import { CacheClearOperationIntentStore } from '../../reading/application/ReadingOperationIntents';
 import { ReadingOfflineGateway } from '../../reading/application/ReadingOfflineGateway';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
+import {
+  readingDownloadsOf,
+  readingEntryPreparationsOf,
+  type ReadingDownloadsPort,
+  type ReadingEntryPreparationsPort,
+} from '../../../common/reading/ReadingFlowTypes';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
 import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
 import type {
@@ -83,12 +89,16 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   private error: string = '';
 
   private readonly runtime: ReadingGatewayRuntime;
+  private readonly downloads: ReadingDownloadsPort;
+  private readonly preparations: ReadingEntryPreparationsPort;
   private readonly ownsRuntime: () => boolean;
   private readonly shelf: (current: () => boolean) => Promise<ShelfBook[]>;
 
   constructor(runtime: ReadingGatewayRuntime, ownsRuntime: () => boolean,
     shelf: (current: () => boolean) => Promise<ShelfBook[]> = async (): Promise<ShelfBook[]> => []) {
     this.runtime = runtime;
+    this.downloads = readingDownloadsOf(runtime);
+    this.preparations = readingEntryPreparationsOf(runtime);
     this.ownsRuntime = ownsRuntime;
     this.shelf = shelf;
     this.core = new DownloadCore(runtime);
@@ -269,7 +279,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const book: ShelfBook = { sourceId: session.identity.sourceId, bookId: session.identity.bookId,
       title: session.book.title, author: session.book.author, coverUrl: session.book.coverUrl,
       kind: session.book.kind, contentKind: session.contentKind, addedAt: Date.now() };
-    await this.runtime.waitForDownloadStorageIdle?.();
+    await this.downloads.waitForDownloadStorageIdle();
     await this.restore();
     const key = downloadKey(book.sourceId, book.bookId);
     return this.serial(key, (): Promise<SharedDownloadAcceptance> => this.admit(book, session, indexes));
@@ -277,7 +287,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
 
   async submitBook(book: ShelfBook, indexes?: number[], expectedChapters?: SharedDownloadExpectedChapter[]): Promise<SharedDownloadAcceptance> {
     this.assertBook(book);
-    await this.runtime.waitForDownloadStorageIdle?.();
+    await this.downloads.waitForDownloadStorageIdle();
     await this.restore();
     return this.serial(downloadKey(book.sourceId, book.bookId), async (): Promise<SharedDownloadAcceptance> => {
       const session = await this.resolve(book);
@@ -335,7 +345,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     if (action === 'download') return this.submitBook(target.book, target.chapterIndexes, target.expectedChapters);
     const book = target.book;
     this.assertBook(book);
-    await this.runtime.waitForDownloadStorageIdle?.();
+    await this.downloads.waitForDownloadStorageIdle();
     await this.restore();
     const key = downloadKey(book.sourceId, book.bookId);
     return this.serial(key, async (): Promise<SharedDownloadAcceptance | undefined> => {
@@ -436,7 +446,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
             } else {
               if (target.chapterIndexes === undefined) {
                 await this.offline.clearBook(session, current);
-                await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, undefined);
+                await this.downloads.releaseLegacyDownloadProtection(book.sourceId, book.bookId, undefined);
                 if (item !== undefined) {
                   item.job.retainedIndexes = item.job.retainedIndexes.filter(index => !selectedSet.has(index));
                   selected.forEach(index => item.completed.delete(index));
@@ -454,13 +464,13 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
                 }
                 if (cleared.length > 0) {
                   const prefix = cleared.splice(0);
-                  await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, prefix);
+                  await this.downloads.releaseLegacyDownloadProtection(book.sourceId, book.bookId, prefix);
                 }
               }
             }
           } catch (error) {
             if (session.contentKind !== 'manga' && target.chapterIndexes !== undefined && cleared.length > 0) {
-              await this.runtime.releaseLegacyDownloadProtection?.(book.sourceId, book.bookId, cleared).catch((): void => {
+              await this.downloads.releaseLegacyDownloadProtection(book.sourceId, book.bookId, cleared).catch((): void => {
                 /* Best-effort legacy protection release for already-deleted chapter prefix. */
               });
             }
@@ -531,9 +541,9 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item.job.status = 'downloading';
       this.publish(item);
       const owns = item.session.contentKind === 'manga'
-        ? this.runtime.captureMangaImageContentValidity?.(item.job.sourceId, item.job.bookId)
-        : this.runtime.captureReadingContentValidity?.(item.job.sourceId, item.job.bookId);
-      const current = (): boolean => this.current() && owns?.() !== false;
+        ? this.preparations.captureMangaImageContentValidity(item.job.sourceId, item.job.bookId)
+        : this.preparations.captureContentValidity(item.job.sourceId, item.job.bookId);
+      const current = (): boolean => this.current() && owns();
       item.busy = this.run(item, current).finally((): void => {
         item.busy = undefined;
         this.active -= 1;

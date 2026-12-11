@@ -9,10 +9,8 @@ import {
   type SettingsTextCleanupJournal,
   type SharedDownloadCleanupResult,
   type SharedDownloadStorageBindings,
-  type SharedDownloadStoragePolicyResult,
   type SharedDownloadStorageRuntime,
 } from '../features/downloads/application/SharedDownloadStorageGateway';
-import type { DownloadStorageSummary } from '../features/downloads/application/SharedDownloadStorageGateway';
 import type { ReadingImageDiskCache, ReadingTextStorageChapter } from '../platform/reading-resources/ReadingImageDiskCache';
 
 export interface ReaderRuntimeDownloadsPorts {
@@ -34,6 +32,7 @@ export class ReaderRuntimeDownloadsBridge {
   private downloadReadingProtection: { sourceId: string; bookId: string; chapterIndex?: number } | undefined;
   private downloadProtectionRevision: number = 0;
   private unregisterActivationReset: (() => void) | undefined;
+  private automaticMaintenanceTimer: number = -1;
 
   constructor(ports: ReaderRuntimeDownloadsPorts) {
     this.ports = ports;
@@ -63,6 +62,7 @@ export class ReaderRuntimeDownloadsBridge {
       this.downloadStorageGateway = new SharedDownloadStorageGateway(
         this.ports.runtime,
         this.ports.storage(),
+        this,
       );
     }
     return this.downloadStorageGateway;
@@ -75,7 +75,27 @@ export class ReaderRuntimeDownloadsBridge {
   closeCoordinator(): Promise<void> {
     this.unregisterActivationReset?.();
     this.unregisterActivationReset = undefined;
+    this.stopScheduledMaintenance();
     return this.downloadCoordinator?.close() ?? Promise.resolve();
+  }
+
+  async recoverAfterStartup(current: () => boolean, onCleanupError: (error: Error) => void): Promise<void> {
+    const gateway = this.getDownloadStorageGateway();
+    await gateway.restoreLegacyProtection();
+    await gateway.reconcilePendingCleanup(current).catch(onCleanupError);
+    await this.getDownloadCoordinator().restore();
+    if (!current()) return;
+    if (this.automaticMaintenanceTimer >= 0) clearTimeout(this.automaticMaintenanceTimer);
+    this.automaticMaintenanceTimer = setTimeout((): void => {
+      this.automaticMaintenanceTimer = -1;
+      if (!current()) return;
+      void gateway.maintainAutomaticStorage().catch(onCleanupError);
+    }, 15_000);
+  }
+
+  stopScheduledMaintenance(): void {
+    if (this.automaticMaintenanceTimer >= 0) clearTimeout(this.automaticMaintenanceTimer);
+    this.automaticMaintenanceTimer = -1;
   }
 
   releaseLegacyDownloadProtection(sourceId: string, bookId: string, chapterIndexes?: number[]): Promise<void> {
@@ -164,18 +184,6 @@ export class ReaderRuntimeDownloadsBridge {
     };
   }
 
-  async clearDownloadRebuildableCache(): Promise<JsonObject> {
-    if (!this.ports.isCurrentReady()) throw new Error('READER_RUNTIME_NOT_READY');
-    const cleanup = await this.getDownloadStorageGateway().cleanup();
-    return {
-      scope: 'cache',
-      removedContentBytes: cleanup.removedContentBytes,
-      deletedBytes: cleanup.deletedBytes,
-      deletedFiles: cleanup.deletedFiles,
-      ...(cleanup.cleanupError === undefined ? {} : { cleanupError: cleanup.cleanupError }),
-    };
-  }
-
   clearTextRebuildableCache(evidence: ReaderWriteEvidence, current: () => boolean): Promise<SharedDownloadCleanupResult> {
     if (!this.ports.isCurrentReady()) throw new Error('READER_RUNTIME_NOT_READY');
     return this.getDownloadStorageGateway().cleanupSettingsText(evidence, current);
@@ -191,38 +199,4 @@ export class ReaderRuntimeDownloadsBridge {
     return this.getDownloadStorageGateway().reconcileSettingsTextCleanup(current, continuePending);
   }
 
-  async configureDownloadStorage(limitMb: number, cleanupAfterDays: number): Promise<SharedDownloadStoragePolicyResult> {
-    if (!this.ports.isCurrentReady()) throw new Error('READER_RUNTIME_NOT_READY');
-    return this.getDownloadStorageGateway().configurePolicy({
-      capacityBytes: limitMb * 1024 * 1024,
-      expiryDays: cleanupAfterDays,
-    });
-  }
-
-  async controlDownloadTask(
-    action: 'pause' | 'resume' | 'cancel',
-    sourceId: string,
-    bookId: string,
-    chapterIndex: number,
-  ): Promise<JsonObject> {
-    if (!this.ports.isCurrentReady()) throw new Error('READER_RUNTIME_NOT_READY');
-    const method = action === 'pause' ? 'cache.download.pause' : action === 'resume' ? 'cache.download.resume' : 'cache.download.cancel';
-    const result = await this.ports.request(method, { sourceId, bookId, chapterIndex, now: Date.now() });
-    if (result.data['sourceId'] !== sourceId || result.data['bookId'] !== bookId || result.data['chapterIndex'] !== chapterIndex) {
-      throw new Error('cache.download task identity mismatch');
-    }
-    return result.data;
-  }
-
-  async clearDownloadBook(sourceId: string, bookId: string): Promise<JsonObject> {
-    if (!this.ports.isCurrentReady()) throw new Error('READER_RUNTIME_NOT_READY');
-    const result = await this.ports.request('cache.clear', { scope: 'book', sourceId, bookId });
-    if (result.data['scope'] !== 'book') throw new Error('cache.clear book returned an unexpected scope');
-    return result.data;
-  }
-
-  async mangaStorageSummary(): Promise<DownloadStorageSummary> {
-    if (!this.ports.isCurrentReady()) throw new Error('READER_RUNTIME_NOT_READY');
-    return this.getDownloadStorageGateway().summary();
-  }
 }

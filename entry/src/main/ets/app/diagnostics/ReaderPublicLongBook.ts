@@ -91,7 +91,7 @@ async function preparePublicBooks(owner: ReaderRuntimeOwner, fixture: ReaderPubl
   if (before.total === books.length) return;
   for (let index = before.total; index < books.length; index += 1) {
     const book = books[index];
-    const retained = await owner.retainedLocalBookSourcePath(bookId(book), current);
+    const retained = await owner.localBooks.retainedLocalBookSourcePath(bookId(book), current);
     if (retained !== undefined) await verifyRetainedBook(retained, root, book);
     if (!current()) throw new Error('PUBLIC_LONG_BOOK_SCOPE_NOT_CURRENT');
     await importBook(owner, root, book, resources[index], current);
@@ -126,7 +126,7 @@ async function verifyImportedBook(owner: ReaderRuntimeOwner, book: PublicLocalBo
     kind['format'] !== 'txt' || kind['reimportRequired'] !== false) {
     throw new Error('PUBLIC_LONG_BOOK_UNEXPECTED_PRESENTATION');
   }
-  await verifyRetainedBook(await owner.retainedLocalBookSourcePath(id, current), root, book);
+  await verifyRetainedBook(await owner.localBooks.retainedLocalBookSourcePath(id, current), root, book);
   if (!current()) throw new Error('PUBLIC_LONG_BOOK_SCOPE_NOT_CURRENT');
 }
 
@@ -152,7 +152,7 @@ async function importBook(owner: ReaderRuntimeOwner, root: string, book: PublicL
       await closeBookFile(file, writeFailed);
     }
     if (!current()) throw new Error('PUBLIC_LONG_BOOK_SCOPE_NOT_CURRENT');
-    const selection = await owner.prepareSystemLocalBookInput(fileUri.getUriFromPath(path));
+  const selection = await owner.localBooks.prepareSystemLocalBookInput(fileUri.getUriFromPath(path));
     if (selection.state !== 'ready' || !selection.input.stagedPath.startsWith(`${root}/reader-import/staging/`)) {
       throw new Error('PUBLIC_LONG_BOOK_STAGING_NOT_ISOLATED');
     }

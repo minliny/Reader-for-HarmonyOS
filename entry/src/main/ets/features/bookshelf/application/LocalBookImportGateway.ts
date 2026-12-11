@@ -77,7 +77,7 @@ export class LocalBookImportGateway {
   }
 
   async selectLocalBookInputs(canOpenPicker: () => boolean): Promise<LocalBookPreparation[]> {
-    return this.runtimeOwner.selectLocalBookInputs(canOpenPicker);
+    return this.runtimeOwner.localBooks.selectLocalBookInputs(canOpenPicker);
   }
 
   async prepareDroppedBookInputs(uris: string[], isCurrent: () => boolean): Promise<LocalBookPreparation[]> {
@@ -87,7 +87,7 @@ export class LocalBookImportGateway {
       for (const uri of uris) {
         if (!isCurrent()) break;
         // Drag import accepts TXT, EPUB, MOBI, AZW and AZW3.
-        selections.push(await this.runtimeOwner.prepareSystemLocalBookInput(uri,
+        selections.push(await this.runtimeOwner.localBooks.prepareSystemLocalBookInput(uri,
           (fileName: string): boolean => !fileName.toLowerCase().endsWith('.kf8')));
       }
       return selections;
@@ -99,7 +99,7 @@ export class LocalBookImportGateway {
 
   async releaseUnusedSelections(selections: LocalBookPreparation[]): Promise<void> {
     for (const selection of selections) {
-      if (selection.state !== 'failed') await this.runtimeOwner.discardLocalBookInput(selection.input);
+      if (selection.state !== 'failed') await this.runtimeOwner.localBooks.discardLocalBookInput(selection.input);
     }
   }
 
@@ -131,7 +131,7 @@ export class LocalBookImportGateway {
     try {
       const input = selection.input;
       if (preserveExisting && await this.readableOriginal(input.bookId)) {
-        await this.runtimeOwner.commitLocalBookInput(input);
+        await this.runtimeOwner.localBooks.commitLocalBookInput(input);
         return { fileName: input.fileName, state: 'success', disposition: 'existing' };
       }
       const parsed = await this.parse(input.bookId, input.stagedPath, input.fileName);
@@ -140,7 +140,7 @@ export class LocalBookImportGateway {
       const persisted = await this.persist(input.bookId, parsed);
       rollbackToken = this.requiredObject(persisted.data, 'rollbackToken');
       const shelfParams = this.shelfAddParams(persisted);
-      assetCommit = await this.runtimeOwner.commitLocalBookInput(selection.input);
+      assetCommit = await this.runtimeOwner.localBooks.commitLocalBookInput(selection.input);
       shelfAddStarted = true;
       // Reuse the existing full composite-key ACK decoder.
       const added = await this.bookshelf.upsertBook(shelfParams);
@@ -153,17 +153,17 @@ export class LocalBookImportGateway {
       let recoveryPending = ((persistenceStarted && rollbackToken === undefined) || shelfAddStarted) &&
         !this.isDeterministicCoreRejection(error);
       if (recoveryPending && assetCommit === undefined) {
-        this.runtimeOwner.releaseActiveLocalBookStage?.(selection.input);
+        this.runtimeOwner.localBooks.releaseActiveLocalBookStage(selection.input);
       } else if (!recoveryPending) {
         try {
           if (rollbackToken !== undefined) await this.runtimeOwner.request('import.rollback', { rollbackToken });
-          if (assetCommit === undefined) await this.runtimeOwner.discardLocalBookInput(selection.input);
-          else await this.runtimeOwner.rollbackLocalBookAsset(assetCommit);
+          if (assetCommit === undefined) await this.runtimeOwner.localBooks.discardLocalBookInput(selection.input);
+          else await this.runtimeOwner.localBooks.rollbackLocalBookAsset(assetCommit);
         } catch (rollbackError) {
           hilog.warn(DOMAIN, 'Reader', 'Local import rollback failed: %{private}s', errorMessageOf(rollbackError));
           recoveryPending = true;
           if (assetCommit === undefined) {
-            this.runtimeOwner.releaseActiveLocalBookStage?.(selection.input);
+            this.runtimeOwner.localBooks.releaseActiveLocalBookStage(selection.input);
           }
         }
       }
@@ -335,7 +335,7 @@ export class LocalBookImportGateway {
 
   private async runRematerializeRetainedLocalBook(bookId: string, fileNameHint?: string): Promise<boolean> {
     clearLocalBookRematerializeFailureMessage(bookId);
-    const filePath = await this.runtimeOwner.retainedLocalBookSourcePath?.(bookId, (): boolean => true);
+    const filePath = await this.runtimeOwner.localBooks.retainedLocalBookSourcePath(bookId, (): boolean => true);
     if (filePath === undefined || filePath.trim().length === 0) return false;
     let rawHint = fileNameHint?.trim() ?? '';
     if (rawHint.length === 0) {

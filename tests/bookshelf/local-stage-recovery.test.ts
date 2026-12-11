@@ -60,6 +60,33 @@ function sha256Hex(payload: string): string {
   return createHash('sha256').update(payload, 'utf8').digest('hex');
 }
 
+test('ReaderHostLocalBookAssets rejects new local-book work after runtime retirement', async () => {
+  const filesDir = await mkdtemp(path.join(os.tmpdir(), 'reader-local-book-admission-'));
+  try {
+    const assets = new ReaderHostLocalBookAssets(
+      { filesDir } as never,
+      undefined,
+      undefined,
+      undefined,
+      (): boolean => false,
+    );
+    await assert.rejects(assets.selectLocalBookInputs((): boolean => true),
+      /no longer available after teardown/);
+    await assert.rejects(assets.prepareSystemLocalBookInput('file:///late.txt'),
+      /no longer available after teardown/);
+    await assert.rejects(assets.commitLocalBookInput({
+      fileName: 'late.txt',
+      bookId: `local:${'a'.repeat(64)}`,
+      stagedPath: '/tmp/late.source',
+      assetKind: 'source',
+    }), /no longer available after teardown/);
+    await assert.rejects(assets.retainedLocalBookSourcePath(`local:${'a'.repeat(64)}`, (): boolean => true),
+      /no longer available after teardown/);
+  } finally {
+    await rm(filesDir, { recursive: true, force: true });
+  }
+});
+
 test('R33: active .book stage survives concurrent Core reconciliation while orphans unlink and accepted books promote', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-r33-stage-'));
   try {
@@ -171,10 +198,13 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     const assets = new ReaderHostLocalBookAssets({ filesDir } as never);
     const host = {
       getContext: () => ({ filesDir }),
-      readPendingLocalImportFinalizes: async () => [],
-      removePendingLocalImportFinalize: async () => {},
-      reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
-        assets.reconcileAbandonedStagesWithCore(fn),
+      localBooks: {
+        readPendingLocalImportFinalizes: async () => [],
+        removePendingLocalImportFinalize: async () => {},
+        reconcileAbandonedStagesWithCore: (
+          fn: (bookId: string) => Promise<boolean | undefined>,
+        ) => assets.reconcileAbandonedStagesWithCore(fn),
+      },
     };
 
     // 1. Active system migration manifest defers ALL staged files without querying Core.
@@ -209,8 +239,12 @@ test('R33 (real Core): startup recovery promotes Core-materialized pre-shelf boo
     const freshAssets = new ReaderHostLocalBookAssets({ filesDir } as never);
     freshAssets.setCoreStageReconciler(() => recoverPendingLocalImportFinalizes({
       ...host,
-      reconcileAbandonedLocalBookStages: (fn: (bookId: string) => Promise<boolean | undefined>) =>
-        freshAssets.reconcileAbandonedStagesWithCore(fn),
+      localBooks: {
+        ...host.localBooks,
+        reconcileAbandonedStagesWithCore: (
+          fn: (bookId: string) => Promise<boolean | undefined>,
+        ) => freshAssets.reconcileAbandonedStagesWithCore(fn),
+      },
     } as never, cli as never, () => true));
     const rePrep = await freshAssets.prepareSystemLocalBookInput(`file://${reImportSourceFile}`);
     assert.equal(rePrep.state, 'ready');

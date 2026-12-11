@@ -26,7 +26,9 @@ hooks.deregister();
 test('rematerializeRetainedLocalBook returns false when retained .source file is missing', async () => {
   const calls: string[] = [];
   const runtime = {
-    async retainedLocalBookSourcePath() { return undefined; },
+    localBooks: {
+      async retainedLocalBookSourcePath() { return undefined; },
+    },
     async request(method: string) { calls.push(method); assert.fail('unexpected method: ' + method); },
   };
   const gateway = new LocalBookImportGateway(runtime as never);

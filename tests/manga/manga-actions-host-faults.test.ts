@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { createStrictHarmonyFsStub } from '../helpers/atomic-file-fs-stub.ts';
+import { createReadingImageResourcesFixture } from '../helpers/reading-image-resources-fixture.ts';
 import { registerRuntimeRequestPort } from '../../entry/src/main/ets/app/ReaderRuntimePort.ts';
 import { MangaDownloadActionsGateway } from '../../entry/src/main/ets/features/manga/application/MangaDownloadActionsGateway.ts';
 import { MangaSessionController } from '../../entry/src/main/ets/features/manga/application/MangaSession.ts';
@@ -16,7 +17,10 @@ const sourceId = 'source', bookId = 'book';
 const chapter = { sourceId, bookId, chapterId: 'chapter-2' };
 
 test('download actions follow the selected queue state and the independently retained version', () => {
-  const gateway = new MangaDownloadActionsGateway({ request: async () => assert.fail('menu rendering is a pure projection') });
+  const gateway = new MangaDownloadActionsGateway({
+    request: async () => assert.fail('menu rendering is a pure projection'),
+    imageResources: createReadingImageResourcesFixture(),
+  });
   const snapshot: MangaDownloadSnapshot = {
     chapters: [{ chapter, chapterIndex: 2, state: 'paused', attempts: 1, maxAttempts: 3 }],
     retentions: [{ chapter, manifestVersion: 'old-edition', retainedAt: 1 }], downloadChapters: [],
@@ -83,6 +87,7 @@ test('MangaSessionGateway and MangaDownloadActionsGateway reject malformed non-o
   const downloadGateway = new MangaDownloadActionsGateway({
     supportsCoreCapability: () => true,
     request: async () => ({ data: { sourceId, bookId, chapters: [null], retentions: [] } }) as never,
+    imageResources: createReadingImageResourcesFixture(),
   });
   await assert.rejects(downloadGateway.snapshot({
     identity: { sourceId, bookId }, contentKind: 'manga', sourceVersion: 'v1', book: { title: 'b', author: 'a' }, entries: [],
@@ -122,12 +127,13 @@ test('H14: MangaSourceSwitchGateway.prepare renews empty resources once on cache
       }
       throw new Error(`unexpected ${method}`);
     },
-    loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
-      loadCalls.push(allowNetwork);
-      if (!allowNetwork) throw new Error('CACHE_MISS');
-      return { pixelMap: undefined, fileUri: 'file:///p0.png', width: 500, height: 800, revision: 'rev-1' };
-    },
-    releaseReadingImage: () => {},
+    imageResources: createReadingImageResourcesFixture({
+      loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu, allowNetwork) => {
+        loadCalls.push(allowNetwork);
+        if (!allowNetwork) throw new Error('CACHE_MISS');
+        return { pixelMap: undefined, fileUri: 'file:///p0.png', width: 500, height: 800, revision: 'rev-1' };
+      },
+    }),
   });
   const proposal = await gateway.prepare('old-src', 'old-book', {
     identity: { sourceId: 'target-src', bookId: 'target-book' },
@@ -155,14 +161,15 @@ test('MangaSessionController enforces page boundary range, boundary navigation v
   const session = new MangaSessionController({
     supportsCoreCapability: () => true,
     request: async () => ({ data: {} }) as never,
-    loadReadingImage: async (_s, _b, _ci, _cv, _u, _cu) => ({
-      pixelMap: { mock: true } as never,
-      fileUri: 'file:///mock-page.png',
-      width: 600,
-      height: 900,
-      revision: 'rev-page',
+    imageResources: createReadingImageResourcesFixture({
+      loadReadingImage: async () => ({
+        pixelMap: { mock: true } as never,
+        fileUri: 'file:///mock-page.png',
+        width: 600,
+        height: 900,
+        revision: 'rev-page',
+      }),
     }),
-    releaseReadingImage: () => {},
   });
 
   await session.openPrepared({

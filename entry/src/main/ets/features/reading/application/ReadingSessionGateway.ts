@@ -59,6 +59,7 @@ import {
 import { hasKnownReadingImageGeometry, readingChapterMatchesDirectoryProof, readingSessionDocuments, type ReadingSessionChapter, type ReadingSessionImage } from './ReadingChapterWindow';
 import { extendReadingParagraphWindow, materializeReadingDocument, type ReadingParagraphWindowDirection } from './ReadingDocumentWindow';
 import { qualifyOrExtendReadingEntryWindow, readReadingCatalog, readReadingEntrySnapshot, readingEntryToc, type ReadingEntrySnapshot } from './ReadingEntrySnapshot';
+import { readingImageResourcesOf } from '../../../common/reading/ReadingFlowTypes';
 import type { ReadingGatewayRuntime } from './ReadingGatewayRuntime';
 import type { ReadingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import { ReadingPositionGateway } from './ReadingPositionGateway';
@@ -87,7 +88,7 @@ import type {
 import { readingSessionProgressOwner, ReadingSessionProgressOwner, type ReadingSessionProgressAccess, type ReadingSessionProgressReceipt } from './ReadingSessionProgressOwner';
 import { prepareReadingChapterLayoutMap } from './ReadingSurfaceLayoutMap';
 import { classifyChapterBody, RemoteReadingSourceError } from '../../../common/reading/RemoteContentAdmission';
-import { canAppendRemoteReadingCatalog, preparedRemoteChapterMatches, preparedRemoteChapterPositionMatches, remoteReadingDirectoryRow, sameRemoteSessionEvidence } from './RemoteReadingEvidence';
+import { preparedRemoteChapterMatches, preparedRemoteChapterPositionMatches, remoteReadingDirectoryRow, sameRemoteSessionEvidence } from './RemoteReadingEvidence';
 
 export type {
   ReadingContentSearchCacheScope,
@@ -945,7 +946,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     positionContext?: RemoteReadingPositionContext, windowMode?: ReadingParagraphBoundaryMode,
     knownDownloadState?: LocalReadingDownloadState): Promise<ReadingEntrySnapshot | undefined> {
     if (this.hasPendingSourceSwitch()) return undefined;
-    await this.runtimeOwner.drainLegacyReadingProgress?.(this.sourceId, this.bookId);
+    await this.runtimeOwner.background?.drainLegacyReadingProgress(this.sourceId, this.bookId);
     const pending = chapterIndex === undefined ? this.progressOwner.pendingProgress() : undefined;
     if (pending?.kind === 'restored') chapterIndex = pending.progress.chapterIndex;
     let snapshot = await readReadingEntrySnapshot(this.runtimeOwner, this.sourceId, this.bookId,
@@ -1060,7 +1061,8 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   }
 
   captureEntryContentValidity(): () => boolean {
-    return this.runtimeOwner.captureReadingContentValidity?.(this.sourceId, this.bookId) ?? ((): boolean => true);
+    return this.runtimeOwner.readingEntryPreparations?.().captureContentValidity(this.sourceId, this.bookId) ??
+      ((): boolean => true);
   }
 
   /** The caller has synchronously validated the dedicated Core read receipt.
@@ -1105,10 +1107,12 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       (!resume || this.resumeOnlyEntryScope === resumeScope);
     const runtime = this.runtimeOwner;
     const coordinator = runtime.bookAcquisitions?.();
+    const readingEntryPreparations = runtime.readingEntryPreparations;
     const projection: ReadingGatewayRuntime = {
       supportsCoreCapability: (capability: string): boolean => runtime.supportsCoreCapability?.(capability) === true,
-      captureReadingContentValidity: (source: string, book: string): (() => boolean) =>
-        runtime.captureReadingContentValidity?.(source, book) ?? ((): boolean => true),
+      ...(readingEntryPreparations === undefined ? {} : {
+        readingEntryPreparations: () => readingEntryPreparations.call(runtime),
+      }),
       request: (method: string, params: JsonObject = {}, options: RequestOptions = {}): Promise<ReaderCoreResultEvent> =>
         coordinator === undefined ? runtime.request(method, params, options) :
           coordinator.request(method, params, { ...options, canContinue: current }, priority),
@@ -1142,26 +1146,6 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     const source = this.source;
     source.onSessionReady = observer;
     return (): void => { if (source.onSessionReady === observer) source.onSessionReady = undefined; };
-  }
-
-  admitRemoteCatalog(session: RemoteReadingSession): boolean {
-    if (this.source.kind !== 'remote' || this.hasPendingSourceSwitch() ||
-      session.identity.sourceId !== this.sourceId || session.identity.bookId !== this.bookId) return false;
-    const previous = this.source.session;
-    if (previous === undefined) return false;
-    if (sameRemoteSessionEvidence(previous, session)) {
-      const valid = this.runtimeOwner.captureReadingContentValidity?.(this.sourceId, this.bookId);
-      if (valid !== undefined) {
-        readingSessionDocuments(this.runtimeOwner).configureOwnedCatalogWithoutBodies(
-          this.sourceId, this.bookId, session.entries.filter((entry): boolean => entry.url.trim().length > 0)
-            .map((entry): number => entry.index), valid);
-      }
-      return true;
-    }
-    if (!canAppendRemoteReadingCatalog(previous, session)) return false;
-    this.source.session = session;
-    this.configureDocumentIndexes(session.entries.filter(entry => entry.url.trim().length > 0).map(entry => entry.index));
-    return true;
   }
 
   async ensureRemoteSession(isCurrent?: () => boolean,
@@ -1223,7 +1207,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       readingSessionDocuments(this.runtimeOwner).clear();
       return;
     }
-    const valid = this.runtimeOwner.captureReadingContentValidity?.(this.sourceId, this.bookId);
+    const valid = this.runtimeOwner.readingEntryPreparations?.().captureContentValidity(this.sourceId, this.bookId);
     if (valid === undefined || this.hasPendingSourceSwitch()) return;
     readingSessionDocuments(this.runtimeOwner).configure(this.sourceId, this.bookId, indexes, valid);
   }
@@ -1258,7 +1242,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   async loadProgress(bookId: string, isCurrent?: () => boolean): Promise<LocalReadingProgressState> {
     this.assertBook(bookId);
     if (isCurrent?.() === false) throw new Error('reading progress request was cancelled');
-    await this.runtimeOwner.drainLegacyReadingProgress?.(this.sourceId, this.bookId);
+    await this.runtimeOwner.background?.drainLegacyReadingProgress(this.sourceId, this.bookId);
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isCurrent);
     const pending = this.sourceSwitchTransactionId === undefined ? this.progressOwner.pendingProgress() : undefined;
     return pending ?? this.position.read(this.identity, isCurrent);
@@ -1403,9 +1387,10 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
       throw new Error('reading image chapter identity mismatch');
     }
     if (image.state !== 'pending') return image;
-    if (this.runtimeOwner.loadReadingImage === undefined) return this.failedReadingImage(image);
+    const resources = this.runtimeOwner.imageResources;
+    if (resources === undefined) throw new Error('READING_IMAGE_RESOURCES_UNAVAILABLE');
     try {
-      const payload = await this.runtimeOwner.loadReadingImage(
+      const payload = await resources.loadReadingImage(
         this.sourceId,
         this.bookId,
         chapter.chapterIndex,
@@ -1416,12 +1401,12 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
         isCurrent,
       );
       if (isCurrent !== undefined && !isCurrent()) {
-        this.runtimeOwner.releaseReadingImage?.(payload.fileUri, payload.pixelMap);
+        resources.releaseReadingImage(payload.fileUri, payload.pixelMap);
         throw new Error('reading body image request was cancelled');
       }
       if (hasKnownReadingImageGeometry(image) &&
         (payload.intrinsicWidth !== image.intrinsicWidth || payload.intrinsicHeight !== image.intrinsicHeight)) {
-        this.runtimeOwner.releaseReadingImage?.(payload.fileUri, payload.pixelMap);
+        resources.releaseReadingImage(payload.fileUri, payload.pixelMap);
         throw new Error('READING_IMAGE_INTRINSIC_GEOMETRY_MISMATCH');
       }
       return {
@@ -1443,7 +1428,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
   }
 
   releaseReadingImage(fileUri: string, pixelMap?: image.PixelMap): void {
-    this.runtimeOwner.releaseReadingImage?.(fileUri, pixelMap);
+    readingImageResourcesOf(this.runtimeOwner).releaseReadingImage(fileUri, pixelMap);
   }
 
   async readContentSearchCacheScope(bookId: string,
@@ -1451,7 +1436,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     this.assertBook(bookId);
     if (this.sourceId === 'local' || this.runtimeOwner.supportsCoreCapability?.('reading.catalog.page.v1') !== true ||
       !isCurrent()) return undefined;
-    const contentCurrent = this.runtimeOwner.captureReadingContentValidity?.(this.sourceId, bookId);
+    const contentCurrent = this.runtimeOwner.readingEntryPreparations?.().captureContentValidity(this.sourceId, bookId);
     const current = (): boolean => isCurrent() && contentCurrent?.() !== false;
     const status = await readCacheBookStatus((method, params) => this.runtimeOwner.request(method, params,
       { timeoutMs: 1500, shouldCancel: (): boolean => !current() }), { sourceId: this.sourceId, bookId }).catch((error: Error) => {
@@ -1600,7 +1585,7 @@ export class ReadingSessionGateway implements ReadingInitialEntryGateway {
     if (this.pendingSourceSwitchResolver !== undefined) await this.ensureSourceSwitchAdmission(isAdmitted);
     const expectedTransaction = this.sourceSwitchTransactionId;
     const legacy = expectedTransaction === undefined ? undefined :
-      await this.runtimeOwner.drainLegacyReadingProgress?.(this.sourceId, this.bookId);
+      await this.runtimeOwner.background?.drainLegacyReadingProgress(this.sourceId, this.bookId);
     const fromLegacy = legacy !== undefined && legacy.sourceSwitchTransactionId === expectedTransaction;
     const recovered = fromLegacy ? legacy :
       await this.progressOwner.awaitPersistence() as ReadingSessionCommittedProgress | undefined;

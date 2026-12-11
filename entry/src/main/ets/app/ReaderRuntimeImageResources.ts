@@ -11,7 +11,7 @@ import { MangaImageTransferHost } from '../platform/reading-resources/MangaImage
 import { ReadingImageDiskCache, type ReadingImageCacheIdentity, type ReadingImageChapterIdentity,
   type MangaStorageChapter, type MangaStorageGrant } from '../platform/reading-resources/ReadingImageDiskCache';
 import type { SharedDownloadStorageGateway } from '../features/downloads/application/SharedDownloadStorageGateway';
-import type { MangaDisplaySessionScope } from '../features/reading/application/ReadingGatewayRuntime';
+import type { MangaDisplaySessionScope } from '../common/reading/ReadingFlowTypes';
 import type { ReaderMangaProbeRegistry } from './ReaderMangaProbeRegistry';
 import { MangaDisplayLeaseCache } from './MangaDisplayLeaseCache';
 

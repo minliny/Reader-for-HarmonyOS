@@ -150,13 +150,14 @@ export class ReadingPrefetchHost {
     if (prior === undefined || !prior.current() || !sameRemoteSessionEvidence(prior.session, session)) {
       if (!activity.active) return;
       this.interruptDeep();
-      const contentCurrent = this.runtime.captureReadingContentValidity(session.identity.sourceId, session.identity.bookId);
+      const contentCurrent = this.runtime.readingEntryPreparations?.().captureContentValidity(
+        session.identity.sourceId, session.identity.bookId) ?? ((): boolean => true);
       this.deep = { session, lease, onShelf, chapterIndex: activity.chapterIndex, progressChapterIndex: activity.chapterIndex,
         chapterOffset: activity.chapterOffset,
         active: false, playing: false, refilling: false, settled: false, attempted: new Set<number>(),
         current: (): boolean => isCurrentRuntimeOwner(this.runtime) && contentCurrent() &&
           lease.isCurrent() && sameRemoteSessionEvidence(lease.displayedSession(), session) };
-      this.stopDeepNetwork ??= this.runtime.observeDeepReadingPrefetchNetwork((): void => {
+      this.stopDeepNetwork ??= this.runtime.readingEntryPreparations().observeDeepReadingPrefetchNetwork((): void => {
         this.interruptDeep();
         this.wakeDeep();
       });
@@ -255,7 +256,7 @@ export class ReadingPrefetchHost {
   private deepEligible(work: DeepReadingWindow): boolean {
     return work === this.deep && work.active && work.current() && work.lease.manualBusy?.() !== true &&
       this.task === undefined && !this.runtime.bookAcquisitions().hasForegroundReadingWork() &&
-      this.runtime.deepReadingPrefetchNetworkAllowed();
+      this.runtime.readingEntryPreparations().deepReadingPrefetchNetworkAllowed();
   }
 
   private async runDeepStep(work: DeepReadingWindow, position: number, current: () => boolean): Promise<void> {
@@ -278,7 +279,8 @@ export class ReadingPrefetchHost {
         headroomNow - this.deepHeadroomCache.at < DEEP_PREFETCH_HEADROOM_CACHE_MS) {
         admitted = this.deepHeadroomCache.allowed;
       } else {
-        admitted = await this.runtime.canDeepReadingPrefetchWrite(current).catch((): boolean => false);
+        admitted = await this.runtime.readingEntryPreparations().canDeepReadingPrefetchWrite(current)
+          .catch((): boolean => false);
         if (current()) this.deepHeadroomCache = { at: Date.now(), allowed: admitted };
       }
       if (!admitted) {
@@ -397,7 +399,7 @@ export class ReadingPrefetchHost {
     protectContent: boolean): () => boolean {
     const lifecycle = this.lifecycle;
     const valid = protectContent ?
-      this.runtime.captureReadingContentValidity?.(session.identity.sourceId, session.identity.bookId) : undefined;
+      this.runtime.readingEntryPreparations?.().captureContentValidity(session.identity.sourceId, session.identity.bookId) : undefined;
     return (): boolean => {
       if (lifecycle !== this.lifecycle || !isCurrentRuntimeOwner(this.runtime) || session.contentKind === 'manga' ||
         valid?.() === false || !lease.isCurrent()) return false;

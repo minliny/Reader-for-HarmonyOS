@@ -180,13 +180,14 @@ export async function recoverPendingLocalImportFinalizes(
 ): Promise<void> {
   let pending: PendingLocalImportFinalize[];
   try {
-    pending = await host.readPendingLocalImportFinalizes();
+    pending = await host.localBooks.readPendingLocalImportFinalizes();
   } catch (_) {
     // Keep a corrupt queue for forensic repair, but never make startup
     // fail or print its opaque token contents.
     hilog.error(LOG_DOMAIN, 'Reader', 'Pending local import finalize queue could not be loaded');
     return;
   }
+
   let finalized = 0;
   let deferred = 0;
   for (const entry of pending) {
@@ -211,7 +212,7 @@ export async function recoverPendingLocalImportFinalizes(
       // success for this cleanup queue, not a reason to retry forever.
       if (isAlreadyFinalizedLocalImportError(error)) {
         try {
-          await host.removePendingLocalImportFinalize(entry.transactionId);
+          await host.localBooks.removePendingLocalImportFinalize(entry.transactionId);
           finalized += 1;
         } catch (_) {
           deferred += 1;
@@ -222,7 +223,7 @@ export async function recoverPendingLocalImportFinalizes(
       continue;
     }
     try {
-      await host.removePendingLocalImportFinalize(entry.transactionId);
+      await host.localBooks.removePendingLocalImportFinalize(entry.transactionId);
       finalized += 1;
     } catch (_) {
       // Core accepted the cleanup, but retain the queue entry if the atomic
@@ -261,7 +262,7 @@ export async function recoverPendingLocalImportFinalizes(
   } catch (_) {
     // Unavailable or partial shelf listing leaves staged files deferred rather than risking deletion.
   }
-  await host.reconcileAbandonedLocalBookStages(async (bookId: string): Promise<boolean | undefined> => {
+  await host.localBooks.reconcileAbandonedStagesWithCore(async (bookId: string): Promise<boolean | undefined> => {
     if (!isReady() || localBookIds === undefined) return undefined;
     if (localBookIds.has(bookId)) return true;
     // Crash between `import.persist` and `bookshelf.upsertBook` leaves the local book

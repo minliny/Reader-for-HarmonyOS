@@ -591,7 +591,7 @@ export class MangaSourceLogin {
       if (inspection.mode === 'form') throw new Error('MANGA_SOURCE_LOGIN_FORM_REQUIRED');
       const url = inspection.loginUrl ?? source.loginUrl;
       if (inspection.mode !== 'webview' || url === undefined || url.trim().length === 0) throw new Error('MANGA_SOURCE_LOGIN_UNAVAILABLE');
-      await owner.openSourceLogin(sourceId, url, source.name, current, async (): Promise<boolean> =>
+      await owner.sourceHost.openSourceLogin(sourceId, url, source.name, current, async (): Promise<boolean> =>
         (await gateway.clearSourceCheckReports([sourceId], current)).supported);
       ensureMangaInput(current);
     } finally { this.opening = false; }

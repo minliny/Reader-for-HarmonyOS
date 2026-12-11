@@ -10,6 +10,12 @@ import type { RemoteReadingBookSeed, RemoteReadingSession } from '../../../commo
 import { qualifyOrExtendReadingEntryWindow, readReadingEntrySnapshot, readingEntryToc, type ReadingEntryNavigation } from './ReadingEntrySnapshot';
 import { readingParagraphBoundaryMode } from './ReadingParagraphProjection';
 import type { ReadingSessionChapter } from './ReadingChapterWindow';
+import {
+  readPreparationNetworkAdmission,
+  registerNetworkMetadataInvalidatedListener,
+} from '../../../platform/network/NetworkRoutePolicy';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 
 export interface ReadingEntrySeed {
   sourceId: string;
@@ -58,6 +64,16 @@ interface PreparedShelfTargets {
   offsets: number;
 }
 
+interface ReadingPreparationLifecycle {
+  retired?: () => boolean;
+  foregroundEntered?: () => void;
+  maintainMangaExpiry?: () => void;
+  networkChanged?: () => void;
+  downloadStorage?: () => {
+    canPrefetchTextChapter(current: () => boolean): Promise<boolean>;
+  };
+}
+
 /** Core reports a successful command even when its bounded preparation could
  * not publish a document. Only a ready document or a nonexistent neighbour
  * satisfies this pass; other outcomes need a later shelf/idle admission. */
@@ -93,6 +109,7 @@ const VISIBLE_BOOK_LIMIT = 6;
 const PREPARATION_CONCURRENCY = 2;
 const PREPARATION_ITEM_BYTES = 1024 * 1024;
 const PREPARATION_RETAINED_BYTES = 4 * 1024 * 1024;
+const LOG_DOMAIN = 0x5244;
 
 /** Optional work owned by the actual shelf viewport, never a navigation gate.
  * There is no age/LRU policy: callers supply the complete visible book window.
@@ -118,10 +135,22 @@ export class ReadingEntryPreparation {
   private readonly persistedTargets: Map<string, PreparedShelfTargets> = new Map();
   private persistedSeeds: ReadingEntrySeed[] | undefined;
   private activeIdleWaiters: Array<() => void> = [];
+  private deepReadingPrefetchObservers?: Set<() => void>;
+  private preparationWakeTimer: number = -1;
+  private preparationForeground: boolean = false;
+  private preparationCatalogAllowed: boolean = false;
+  private preparationIntentEpoch: number = 0;
+  private preparationNetworkEpoch: number = 0;
+  private preparationNetworkAllowed: boolean = false;
+  private preparationNetworkDeepAllowed: boolean = false;
+  private unregisterPreparationNetwork: (() => void) | undefined;
+  private readonly lifecycle: ReadingPreparationLifecycle;
 
-  constructor(runtime: ReadingGatewayRuntime, optionalMemoryEnabled: boolean = true) {
+  constructor(runtime: ReadingGatewayRuntime, optionalMemoryEnabled: boolean = true,
+    lifecycle: ReadingPreparationLifecycle = {}) {
     this.runtime = runtime;
     this.optionalMemoryEnabled = optionalMemoryEnabled;
+    this.lifecycle = lifecycle;
     this.fences = createReadingMutationFenceRegistry(
       (scope: PreparationMutationScope, content: boolean, method: string): void =>
         this.invalidateScope(scope, content, method),
@@ -213,7 +242,7 @@ export class ReadingEntryPreparation {
           };
           if (neighborOffset === 0 && seed.sourceId === 'local' &&
             this.runtime.supportsCoreCapability?.('reading.entry.localImageStyle.v1') === true) {
-            const sourcePath = await this.runtime.retainedLocalBookSourcePath?.(seed.bookId, requestCurrent);
+            const sourcePath = await this.runtime.localBooks?.retainedLocalBookSourcePath(seed.bookId, requestCurrent);
             if (!requestCurrent()) return;
             if (sourcePath !== undefined) params['localSourcePath'] = sourcePath;
           }
@@ -320,6 +349,77 @@ export class ReadingEntryPreparation {
     this.notifyActiveIdleWaiters();
   }
 
+  setForeground(foreground: boolean, catalogAllowed: boolean): void {
+    if (this.closed || this.lifecycle.retired?.() === true) return;
+    const changed = this.preparationForeground !== foreground;
+    this.preparationForeground = foreground;
+    this.preparationCatalogAllowed = catalogAllowed;
+    if (changed) {
+      this.preparationNetworkEpoch += 1;
+      this.publishPreparationNetwork(false, false);
+      if (foreground) {
+        this.unregisterPreparationNetwork ??= registerNetworkMetadataInvalidatedListener((): void => {
+          void this.refreshPreparationNetwork();
+        });
+        void this.refreshPreparationNetwork();
+      }
+      this.lifecycle.networkChanged?.();
+    }
+    this.runtime.bookAcquisitions?.().visibilityChanged();
+    this.wakeReadingPreparations();
+    if (changed && foreground) {
+      this.lifecycle.foregroundEntered?.();
+      this.maintainMangaExpiry();
+    }
+  }
+
+  noteReadingPreparationIntent(sourceId: string, bookId: string): void {
+    if (sourceId === 'local' || this.runtime.supportsCoreCapability?.('reading.preparation.v1') !== true) return;
+    const epoch = this.preparationIntentEpoch;
+    setTimeout((): void => {
+      if (this.closed || this.lifecycle.retired?.() === true || epoch !== this.preparationIntentEpoch) return;
+      void this.runtime.request('reading.preparation', {
+        action: 'begin',
+        sourceId,
+        bookId,
+        reason: 'read',
+      }).then((): void => this.wakeReadingPreparations())
+        .catch((error: Error): void => {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'Reading preparation intent: %{private}s', errorMessageOf(error));
+        });
+    }, 0);
+  }
+
+  advanceIntentEpoch(): void {
+    this.preparationIntentEpoch += 1;
+  }
+
+  observeDeepReadingPrefetchNetwork(advance: () => void): () => void {
+    if (this.closed || this.lifecycle.retired?.() === true) return (): void => {};
+    const observers = this.deepReadingPrefetchObservers ??= new Set<() => void>();
+    observers.add(advance);
+    return (): void => { observers.delete(advance); };
+  }
+
+  deepReadingPrefetchNetworkAllowed(): boolean {
+    return !this.closed && this.lifecycle.retired?.() !== true && this.preparationForeground &&
+      this.preparationNetworkDeepAllowed;
+  }
+
+  canDeepReadingPrefetchWrite(current: () => boolean): Promise<boolean> {
+    return this.lifecycle.downloadStorage?.().canPrefetchTextChapter(
+      (): boolean => current() && this.deepReadingPrefetchNetworkAllowed(),
+    ) ?? Promise.resolve(false);
+  }
+
+  isMangaPreparationForeground(): boolean {
+    return !this.closed && this.lifecycle.retired?.() !== true && this.preparationForeground;
+  }
+
+  maintainMangaExpiry(): void {
+    if (!this.closed && this.lifecycle.retired?.() !== true) this.lifecycle.maintainMangaExpiry?.();
+  }
+
   take(sourceId: string, bookId: string): PreparedReadingEntrySnapshot | undefined {
     if (!this.optionalMemoryEnabled) return undefined;
     const key = this.key(sourceId, bookId);
@@ -336,14 +436,16 @@ export class ReadingEntryPreparation {
   }
 
   /** Pending displayed-position writes must survive their own ordinary save. */
-  captureContentValidity(sourceId: string, bookId: string): () => boolean {
-    return captureFence(this.fences, sourceId, bookId, 'content');
+  captureContentValidity(sourceId: string, bookId: string, allowTeardownDrain: boolean = false): () => boolean {
+    const valid = captureFence(this.fences, sourceId, bookId, 'content');
+    return (): boolean => !this.closed && (allowTeardownDrain || this.lifecycle.retired?.() !== true) && valid();
   }
 
   /** Immutable manga pixels survive catalog metadata acquisition. Destructive
    * content mutations still revoke their original epoch, including failures. */
   captureMangaImageContentValidity(sourceId: string, bookId: string): () => boolean {
-    return captureFence(this.fences, sourceId, bookId, 'mangaImages');
+    const valid = captureFence(this.fences, sourceId, bookId, 'mangaImages');
+    return (): boolean => !this.closed && this.lifecycle.retired?.() !== true && valid();
   }
 
   /** A global cleanup receipt expires only matching cached preparation; it
@@ -375,6 +477,15 @@ export class ReadingEntryPreparation {
 
   close(): void {
     this.closed = true;
+    this.preparationForeground = false;
+    this.preparationNetworkEpoch += 1;
+    this.preparationNetworkAllowed = false;
+    this.preparationNetworkDeepAllowed = false;
+    this.unregisterPreparationNetwork?.();
+    this.unregisterPreparationNetwork = undefined;
+    this.deepReadingPrefetchObservers?.clear();
+    if (this.preparationWakeTimer >= 0) clearTimeout(this.preparationWakeTimer);
+    this.preparationWakeTimer = -1;
     this.persistedPending = undefined;
     closeMutationFenceRegistry(this.fences);
     this.visible.clear();
@@ -382,6 +493,50 @@ export class ReadingEntryPreparation {
     this.persistedSeeds = undefined;
     this.persistedTargets.clear();
     this.notifyActiveIdleWaiters();
+  }
+
+  wakeReadingPreparations(): void {
+    if (this.closed || !this.preparationForeground || this.preparationWakeTimer >= 0 ||
+      this.runtime.supportsCoreCapability?.('reading.preparation.v1') !== true) return;
+    this.preparationWakeTimer = setTimeout((): void => {
+      this.preparationWakeTimer = -1;
+      const allowed = (): boolean => !this.closed && this.preparationForeground &&
+        this.preparationNetworkAllowed;
+      if (!allowed()) return;
+      const coordinator = this.runtime.bookAcquisitions?.();
+      void coordinator?.resumeReadingPreparations(allowed,
+        (): boolean => this.preparationCatalogAllowed).catch((error: Error): void => {
+        if (!this.closed) {
+          hilog.warn(LOG_DOMAIN, 'Reader', 'Shelf preparation: %{private}s', errorMessageOf(error));
+        }
+      });
+    }, 250);
+  }
+
+  private async refreshPreparationNetwork(): Promise<void> {
+    const epoch = ++this.preparationNetworkEpoch;
+    this.publishPreparationNetwork(false, false);
+    if (this.closed || !this.preparationForeground || this.lifecycle.retired?.() === true) return;
+    try {
+      const admission = await readPreparationNetworkAdmission();
+      if (this.closed || !this.preparationForeground || epoch !== this.preparationNetworkEpoch) return;
+      this.publishPreparationNetwork(admission.allowed, admission.deep);
+    } catch (_) {
+      // Optional preparation remains denied while platform network facts are unavailable.
+      if (epoch === this.preparationNetworkEpoch) this.publishPreparationNetwork(false, false);
+    }
+  }
+
+  private publishPreparationNetwork(allowed: boolean, deep: boolean): void {
+    if (this.closed || this.preparationNetworkAllowed === allowed && this.preparationNetworkDeepAllowed === deep) return;
+    this.preparationNetworkAllowed = allowed;
+    this.preparationNetworkDeepAllowed = deep;
+    this.runtime.bookAcquisitions?.().visibilityChanged();
+    this.lifecycle.networkChanged?.();
+    this.wakeReadingPreparations();
+    this.deepReadingPrefetchObservers?.forEach((observer: () => void): void => {
+      try { observer(); } catch (_) { /* A network observer cannot break the runtime. */ }
+    });
   }
 
   private invalidateImagePresentation(sourceId: string, bookId: string): void {

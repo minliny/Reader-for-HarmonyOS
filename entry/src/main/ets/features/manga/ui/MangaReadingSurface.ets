@@ -212,7 +212,7 @@ export struct MangaReadingSurface {
     if (this.controller !== undefined) this.controller.onChange = undefined;
     const retain = this.retainPreparationOnDisappear();
     void this.controller?.close(retain ? 'chapter' : 'exit').catch((): void => {});
-    if (!retain) this.runtime?.finishMangaOfflineProbe?.(this.sourceId, this.bookId);
+    if (!retain) this.runtime?.mangaProbes?.network?.finish(this.sourceId, this.bookId);
   }
 
   private current(generation: number = this.generation): boolean {

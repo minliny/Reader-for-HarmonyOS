@@ -176,7 +176,7 @@ async function settle(position: ReadingPositionGateway, identity: RemoteReadingI
 async function drainBook(runtime: ReadingGatewayRuntime, position: ReadingPositionGateway, record: LegacyRecord,
   current: () => boolean): Promise<LegacyBookResult> {
   const book: LegacyBookResult = {};
-  const contentCurrent = runtime.captureReadingContentValidity?.(record.sourceId, record.bookId);
+  const contentCurrent = runtime.readingEntryPreparations?.().captureContentValidity(record.sourceId, record.bookId);
   const valid = (): boolean => current() && contentCurrent?.() !== false;
   try {
     let predecessor: LegacyPredecessor | undefined;
@@ -251,6 +251,35 @@ export class ReadingLegacyProgressDrain {
   async forBook(sourceId: string, bookId: string): Promise<ReadingSessionProgressReceipt | undefined> {
     const plan = await this.plan;
     return (await plan?.books.get(JSON.stringify([sourceId, bookId])))?.sourceSwitchReceipt;
+  }
+}
+
+/** One process-owner generation and its shared legacy-file drain. */
+export class ReadingLegacyProgressRecovery {
+  private activation: number = -1;
+  private drain: ReadingLegacyProgressDrain | undefined;
+
+  start(generation: number, runtime: ReadingGatewayRuntime, storage: ReadingLegacyProgressStorage,
+    current: () => boolean, track: (task: Promise<void>) => Promise<void>,
+    onError: (error: Error) => void): ReadingLegacyProgressDrain {
+    if (this.activation !== generation) {
+      this.activation = generation;
+      const drain = new ReadingLegacyProgressDrain(runtime, storage, current);
+      this.drain = drain;
+      void track(drain.completion.catch(onError));
+    }
+    if (this.drain === undefined) throw new Error('READING_LEGACY_PROGRESS_DRAIN_UNAVAILABLE');
+    return this.drain;
+  }
+
+  recover(generation: number, runtime: ReadingGatewayRuntime, storage: ReadingLegacyProgressStorage,
+    current: () => boolean, track: (task: Promise<void>) => Promise<void>,
+    onError: (error: Error) => void, sourceId?: string, bookId?: string): Promise<ReadingSessionProgressReceipt | undefined> {
+    const drain = this.start(generation, runtime, storage, current, track, onError);
+    if (sourceId === undefined || bookId === undefined) return Promise.resolve(undefined);
+    return drain.forBook(sourceId, bookId)
+      .then((receipt): ReadingSessionProgressReceipt | undefined => current() ? receipt : undefined)
+      .catch((): undefined => undefined);
   }
 }
 

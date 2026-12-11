@@ -58,4 +58,18 @@ export class ReaderBundledBookSourceInstaller {
       },
     });
   }
+
+  async start(runtime: ReaderCoreRuntime): Promise<void> {
+    try {
+      const summary = await this.install(runtime);
+      hilog.info(LOG_DOMAIN, 'Reader',
+        'Bundled source collection completed: records=%{public}d unique=%{public}d processed=%{public}d imported=%{public}d failed=%{public}d interrupted=%{private}s',
+        summary.collectionRecords, summary.uniqueSourceIds, summary.processed,
+        summary.installedOrUpgraded, summary.failed, String(summary.interrupted));
+    } catch (error) {
+      hilog.error(LOG_DOMAIN, 'Reader',
+        'Bundled source collection failed without blocking Reader: %{private}s',
+        errorMessageOf(error as Error));
+    }
+  }
 }
