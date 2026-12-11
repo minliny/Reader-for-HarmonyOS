@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,7 @@ import {
   BookRequestScheduler as RealBookRequestScheduler,
   usesBackgroundSourceCheckLane as realUsesBackgroundSourceCheckLane,
 } from '../../entry/src/main/ets/app/BookRequestScheduler.ts';
+import { ReaderWriteEvidence } from '../../entry/src/main/ets/app/ReaderWriteEvidence.ts';
 import {
   registerStrictHarmonyHooks,
   READING_COMMON_SPECIFIERS,
@@ -29,6 +31,8 @@ interface RuntimeOwnershipSpy {
   prepareSystemLocalBookInput: (uri: string) => Promise<{ state: 'ready'; input: { bookId: string } }>;
   loadShelfBook: (sourceId: string, bookId: string) => Promise<unknown>;
   coreRequest?: (method: string, params: JsonObject) => Promise<{ data: JsonObject }>;
+  startupCapabilities?: string[];
+  beforeCoreStartupResult?: () => Promise<void>;
   pendingMangaGrants?: () => Promise<[]>;
   waitForImagesIdle?: () => Promise<void>;
   waitForDownloadStorageIdle?: () => Promise<void>;
@@ -68,8 +72,17 @@ const spy: RuntimeOwnershipSpy = {
   spy,
 };
 
+const resolveCoreHarmony = createRealCoreHarmonyIndexResolver(import.meta.url);
 const hooks = registerStrictHarmonyHooks({
-  resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
+  resolve(specifier, context, nextResolve) {
+    if (specifier === '../../../app/ReaderCoreGateway' &&
+      (context as { parentURL?: string }).parentURL?.endsWith('/BookshelfManagementGateway.ts')) {
+      return nextResolve(new URL('../../entry/src/main/ets/app/ReaderCoreGateway.ts', import.meta.url).href, context) as {
+        url: string; shortCircuit: true;
+      };
+    }
+    return resolveCoreHarmony(specifier, context, nextResolve);
+  },
   specifiers: {
     ...READING_COMMON_SPECIFIERS,
     '@ohos.app.ability.common': 'export default {}',
@@ -87,6 +100,8 @@ const hooks = registerStrictHarmonyHooks({
     }`,
   },
   suffixes: {
+    '/BundledBookSourceSupply': `import { createHash } from 'node:crypto';
+      export async function sha256Hex(value) { return createHash('sha256').update(value).digest('hex'); }`,
     '/BookRequestScheduler': `
       const deps = globalThis.__rtOwnershipDeps;
       export const BookRequestNotDispatchedError = deps.RealBookRequestNotDispatchedError;
@@ -266,7 +281,8 @@ const hooks = registerStrictHarmonyHooks({
       export function recoverPendingLocalImportFinalizes() { return Promise.resolve(); }
       export async function startReaderCoreRuntime() {
         const deps = globalThis.__rtOwnershipDeps;
-        return { capabilities: [], legacySnapshotRecovery: 'none', runtime: {
+        if (deps.spy.beforeCoreStartupResult !== undefined) await deps.spy.beforeCoreStartupResult();
+        return { capabilities: deps.spy.startupCapabilities ?? [], legacySnapshotRecovery: 'none', runtime: {
           async request(method, params) { return await deps.spy.coreRequest?.(method, params) ?? { data: {} }; },
           close() { deps.spy.ownershipEvents?.push('runtime-close'); },
         } };
@@ -286,6 +302,9 @@ const { ReaderCoreRequestError } = await import('@reader/core-harmony');
 const { ReaderRuntimeOwner } = await import('../../entry/src/main/ets/app/ReaderRuntimeOwner.ts');
 const { readingSessionProgressOwner } = await import(
   '../../entry/src/main/ets/features/reading/application/ReadingSessionProgressOwner.ts'
+);
+const { BookshelfManagementGateway } = await import(
+  '../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementGateway.ts'
 );
 const { registerLibraryActivationCacheReset } = await import('../../entry/src/main/ets/app/ReaderLibraryActivationRegistry.ts');
 const { ReaderLibraryAcquisitionBinding } = await import(
@@ -309,6 +328,7 @@ function resetSpy(): void {
   spy.mangaExpiryStarts = 0;
   spy.contentCurrent = true;
   spy.mangaCaptureCalls = 0;
+  spy.startupCapabilities = undefined;
   spy.prepareSystemLocalBookInput = async (uri: string) => ({ state: 'ready', input: { bookId: uri } });
   spy.waitForDownloadStorageIdle = undefined;
   spy.loadShelfBook = async (sourceId: string, bookId: string) => ({
@@ -329,6 +349,44 @@ async function installFreshOwner(tag: string) {
   const owner = ReaderRuntimeOwner.install(fakeContext(tag));
   return owner;
 }
+
+test('ReaderRuntimeOwner closes a startup candidate that finishes during teardown', { timeout: 5000 }, async () => {
+  resetSpy();
+  const owner = await installFreshOwner('startup-during-close');
+  const opening = Promise.withResolvers<void>();
+  const finishOpen = Promise.withResolvers<void>();
+  const finishTrackedWork = Promise.withResolvers<void>();
+  const events: string[] = [];
+  const capability = 'reader.test.startup.v1';
+  spy.ownershipEvents = events;
+  spy.startupCapabilities = [capability];
+  spy.beforeCoreStartupResult = async () => {
+    opening.resolve();
+    await finishOpen.promise;
+  };
+  const starting = owner.start();
+  let closing: Promise<void> | undefined;
+  try {
+    await opening.promise;
+    void owner.trackLibraryOperation(finishTrackedWork.promise);
+    closing = owner.close();
+    finishOpen.resolve();
+    await assert.rejects(starting, /closed before startup completed/);
+    assert.equal(owner.supportsCoreCapability(capability), false);
+    assert.deepEqual(events, ['runtime-close']);
+    await assert.rejects(owner.start(), /no longer available after teardown/);
+    finishTrackedWork.resolve();
+    await closing;
+    assert.equal(events.filter(event => event === 'runtime-close').length, 1);
+  } finally {
+    finishOpen.resolve();
+    finishTrackedWork.resolve();
+    await Promise.allSettled([starting, closing ?? owner.close()]);
+    delete spy.beforeCoreStartupResult;
+    delete spy.startupCapabilities;
+    delete spy.ownershipEvents;
+  }
+});
 
 test('ReaderRuntimeOwner drains post-recovery work before closing downloads and Core exactly once', async () => {
   const sourceEntered = Promise.withResolvers<void>();
@@ -521,6 +579,97 @@ test('ReaderRuntimeOwner reconciles and stores admitted progress before flushing
     } finally {
       delete spy.coreRequest;
       delete spy.ownershipEvents;
+    }
+  }
+});
+
+test('runtime teardown reconciles the exact lost shelf removal receipt before unlinking the original', { timeout: 5000 }, async () => {
+  resetSpy();
+  const filesDir = await mkdtemp(join(tmpdir(), 'reader-shelf-removal-teardown-'));
+  const owner = ReaderRuntimeOwner.install({ filesDir, cacheDir: filesDir } as never);
+  const hash = 'a'.repeat(64);
+  const identity = { sourceId: 'local', bookId: 'local:' + hash };
+  const assetDir = join(filesDir, 'reader-import', 'books');
+  const source = join(assetDir, hash + '.source');
+  const epub = join(assetDir, hash + '.epub');
+  const queryMethod = 'bookshelf.management.mutation.query';
+  const removalMethod = 'bookshelf.remove';
+  const exactQueryEntered = Promise.withResolvers<void>();
+  const releaseReceipt = Promise.withResolvers<void>();
+  const flushEntered = Promise.withResolvers<void>();
+  const releaseFlush = Promise.withResolvers<void>();
+  let original: JsonObject | undefined;
+  let receipt: JsonObject | undefined;
+  let exactQueries = 0;
+  let applyCount = 0;
+  let closing: Promise<void> | undefined;
+  try {
+    await mkdir(assetDir, { recursive: true });
+    await Promise.all([writeFile(source, 'new-format original'), writeFile(epub, 'legacy original')]);
+    spy.startupCapabilities = ['bookshelf.removalMutation.v1'];
+    await owner.start();
+    spy.coreRequest = async (method, params) => {
+      switch (method) {
+        case 'bookshelf.management.mutation.apply': {
+          applyCount += 1;
+          assert.deepEqual(params['mutation'], { method: removalMethod, params: identity });
+          original = params;
+          const binding = { operationId: params['operationId'], sequence: params['sequence'], payloadFingerprint: 'b'.repeat(64) };
+          const data = { removed: true };
+          const ackFingerprint = createHash('sha256').update(JSON.stringify([removalMethod, 'applied', data])).digest('hex');
+          receipt = { binding, method: removalMethod, outcome: 'applied', data, ackFingerprint };
+          throw new Error('DELETE_ACK_LOST');
+        }
+        case queryMethod:
+          if (params['operationId'] === undefined) return { data: { head: null, receipt: null, canApplySameOriginal: false } };
+          assert.ok(original && receipt);
+          assert.deepEqual(params, { operationId: original['operationId'], expected: original });
+          exactQueries += 1;
+          if (exactQueries === 1) throw new Error('DELETE_QUERY_REPLY_LOST');
+          exactQueryEntered.resolve();
+          await releaseReceipt.promise;
+          return { data: { head: receipt['binding'], receipt, canApplySameOriginal: false } };
+        case 'runtime.storage.flush':
+          flushEntered.resolve();
+          await releaseFlush.promise;
+          return { data: {} };
+        default:
+          assert.fail(`Unexpected Core dispatch while closing shelf: ${method}`);
+      }
+    };
+    const gateway = BookshelfManagementGateway.forRuntime(owner);
+    const evidence = new ReaderWriteEvidence();
+    await assert.rejects(gateway.write(removalMethod, identity, evidence, () => true), /DELETE_ACK_LOST/);
+    assert.equal(gateway.mutationSnapshot('removal').confirmation, 'unknown');
+    assert.equal(exactQueries, 1);
+    assert.equal(await readFile(source, 'utf8'), 'new-format original');
+
+    closing = owner.close();
+    const entered = await Promise.race([exactQueryEntered.promise.then(() => 'query'), flushEntered.promise.then(() => 'flush')]);
+    assert.equal(entered, 'query', 'teardown must reconcile the original before flushing Core storage');
+    for (const method of ['bookshelf.get', 'bookshelf.remove']) {
+      await assert.rejects(owner.request(method, identity), RealBookRequestNotDispatchedError);
+    }
+    assert.equal(await readFile(source, 'utf8'), 'new-format original');
+    releaseReceipt.resolve();
+    await flushEntered.promise;
+    await Promise.all([assert.rejects(readFile(source), { code: 'ENOENT' }), assert.rejects(readFile(epub), { code: 'ENOENT' })]);
+    assert.ok(original);
+    await assert.rejects(owner.request(queryMethod, { operationId: original['operationId'], expected: original }),
+      /no longer available after teardown/);
+    assert.equal(exactQueries, 2);
+    assert.equal(applyCount, 1);
+    releaseFlush.resolve();
+    await closing;
+  } finally {
+    releaseReceipt.resolve();
+    releaseFlush.resolve();
+    try {
+      await (closing ?? owner.close());
+    } finally {
+      delete spy.coreRequest;
+      delete spy.startupCapabilities;
+      await rm(filesDir, { recursive: true, force: true });
     }
   }
 });
@@ -1267,6 +1416,69 @@ test('stale system-file navigation disposal does not replace a newer mounted nav
 
     assert.equal(replacementHost.ownsNavigation(newNavigation), true);
     assert.equal(replacementHost.ownsNavigation(oldNavigation), false);
+  } finally {
+    await owner.close();
+  }
+});
+
+test('system-file UI unmount does not claim a queue installed after mount', { timeout: 5000 }, async () => {
+  resetSpy();
+  const owner = await installFreshOwner('nav-unmount-missing-host');
+  const delivered = Promise.withResolvers<string>();
+  const navigation = new ReaderSystemFileOpenNavigationHost(owner, {
+    isCurrent: () => true,
+    view: () => ({ foreground: true, reading: false, navigationGeneration: 1, readerIdentity: '',
+      switchBlocked: false, openBlocked: false }),
+    resolveReaderTransaction: async () => {},
+    notice: () => {},
+    open: book => {
+      delivered.resolve(book.bookId);
+      return true;
+    },
+  });
+  try {
+    assert.equal(owner.systemFileOpenHost, undefined);
+    navigation.mount();
+    const newHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
+    owner.systemFileOpenHost = newHost;
+
+    navigation.dispose();
+    assert.equal(newHost.ownsNavigation(navigation), false);
+
+    navigation.mount();
+    newHost.receive({ action: 'ohos.want.action.viewData', uri: 'file:///after-unmount.txt' });
+    assert.equal(await delivered.promise, 'file:///after-unmount.txt');
+    assert.equal(newHost.peek(), undefined);
+  } finally {
+    await owner.close();
+  }
+});
+
+test('disposing a system-file queue does not migrate navigation from a stale Ability', async () => {
+  resetSpy();
+  const owner = await installFreshOwner('nav-stale-ability');
+  let abilityCurrent = true;
+  const navigation = new ReaderSystemFileOpenNavigationHost(owner, {
+    isCurrent: () => abilityCurrent,
+    view: () => ({ foreground: true, reading: false, navigationGeneration: 1, readerIdentity: '',
+      switchBlocked: false, openBlocked: false }),
+    resolveReaderTransaction: async () => {},
+    notice: () => {},
+    open: () => true,
+  });
+  try {
+    const oldHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
+    owner.systemFileOpenHost = oldHost;
+    navigation.mount();
+    assert.equal(oldHost.ownsNavigation(navigation), true);
+
+    const newHost = new ReaderSystemFileOpenHost(owner, Promise.resolve());
+    owner.systemFileOpenHost = newHost;
+    abilityCurrent = false;
+    oldHost.dispose();
+
+    assert.equal(oldHost.ownsNavigation(navigation), false);
+    assert.equal(newHost.ownsNavigation(navigation), false);
   } finally {
     await owner.close();
   }

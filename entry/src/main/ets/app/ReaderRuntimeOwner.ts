@@ -113,6 +113,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   private flushTail: Promise<void> = Promise.resolve();
   private closeTask: Promise<void> | undefined = undefined;
   private drainingReadingProgress: boolean = false;
+  private drainingShelfRemoval: boolean = false;
   private postRecoveryBackgroundTasksStarted: boolean = false;
   private readonly activationScope: ReaderLibraryActivationScope = new ReaderLibraryActivationScope();
   private libraryOperations?: Promise<void>;
@@ -137,7 +138,9 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
 
   private acceptsDirectRequest(method: string, params: JsonObject): boolean {
     if (this.acceptsReadyWork()) return true;
-    return this.drainingReadingProgress && this.state === 'ready' && params['kind'] !== 'manga' &&
+    if (this.state !== 'ready') return false;
+    if (this.drainingShelfRemoval) return method === 'bookshelf.management.mutation.query';
+    return this.drainingReadingProgress && params['kind'] !== 'manga' &&
       (method === 'reading.progress.get' || method === 'reading.progress.update' ||
         method === 'reading.progress.operation.query');
   }
@@ -635,7 +638,12 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     } finally {
       this.drainingReadingProgress = false;
     }
-    await this.finishShelfRemovalBeforeRetirement();
+    this.drainingShelfRemoval = this.state === 'ready';
+    try {
+      await this.finishShelfRemovalBeforeRetirement();
+    } finally {
+      this.drainingShelfRemoval = false;
+    }
     while (this.libraryOperations !== undefined) await this.libraryOperations;
     this.background.stop();
     this.mangaProbes.network?.release('runtime-close');
@@ -744,7 +752,7 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     const startedAt = trace?.begin('startup.predecessor-close') ?? -1;
     await this.waitForPredecessorClose();
     trace?.end('startup.predecessor-close', startedAt);
-    if (this.state !== 'starting') {
+    if (this.state !== 'starting' || !this.acceptsNewWork()) {
       throw new Error('Reader Core runtime was closed before successor startup');
     }
     await this.startRuntime();
@@ -755,10 +763,10 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
       host: this.hostRegistry,
       fixtures: this.fixtures,
       capabilities: READER_HOST_CAPABILITIES,
-      isCurrentStarting: (): boolean => this.state === 'starting' && ReaderRuntimeOwner.isCurrent(this),
-      resetToNewOnOpenFailure: (): void => { if (this.state === 'starting') this.state = 'new'; },
+      isCurrentStarting: (): boolean => this.state === 'starting' && this.acceptsNewWork() && ReaderRuntimeOwner.isCurrent(this),
+      resetToNewOnOpenFailure: (): void => { if (this.state === 'starting' && this.acceptsNewWork()) this.state = 'new'; },
     });
-    if (this.state !== 'starting' || !ReaderRuntimeOwner.isCurrent(this)) {
+    if (this.state !== 'starting' || !this.acceptsNewWork() || !ReaderRuntimeOwner.isCurrent(this)) {
       try { started.runtime.close(); } catch (_) { /* Teardown already closed or superseded this runtime. */ }
       throw new Error('Reader Core runtime was closed before startup completed');
     }

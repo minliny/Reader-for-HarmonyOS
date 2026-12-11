@@ -10,6 +10,7 @@ import { extractSystemFileOpenUris } from './SystemFileOpenUriParser';
 
 export interface ReaderSystemFileOpenNavigationLease {
   dispose(): void;
+  onHostDisposed(host: ReaderSystemFileOpenHost): void;
 }
 
 /** Platform Want/URI handling remains outside ArkUI. Original files are read-only. */
@@ -97,7 +98,7 @@ export class ReaderSystemFileOpenHost {
   dispose(): void {
     const activeNavigation = this.activeNavigation;
     this.activeNavigation = undefined;
-    activeNavigation?.dispose();
+    activeNavigation?.onHostDisposed(this);
     this.queue.dispose();
   }
 }

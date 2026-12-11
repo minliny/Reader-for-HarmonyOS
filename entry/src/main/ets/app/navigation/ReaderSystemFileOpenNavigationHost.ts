@@ -74,31 +74,37 @@ export class ReaderSystemFileOpenNavigationHost {
     return true;
   }
 
-  dispose(): void {
+  onHostDisposed(disposedHost: ReaderSystemFileOpenHost): void {
     const replacement = this.owner.systemFileOpenHost;
-    if (this.mounted && replacement !== undefined && replacement !== this.host) {
+    if (this.mounted && this.host === disposedHost && this.ownsRuntime() &&
+      replacement !== undefined && replacement !== disposedHost) {
       // EntryAbility installs the successor queue before disposing the previous
       // Ability's queue. Keep the mounted UI alive and move its navigation lease
       // so a Want received during the Ability handoff cannot strand.
-      this.exitId = 0;
-      this.exitReaderIdentity = '';
-      this.noticeId = 0;
-      this.rejectedOpenId = 0;
-      this.checking = '';
-      this.checked = '';
+      this.resetTransientState();
       if (this.bind(replacement, true)) return;
     }
+    this.dispose();
+  }
+
+  dispose(): void {
     this.mounted = false;
     this.host?.releaseNavigation(this);
     this.host = undefined;
     this.mountGeneration += 1;
-    this.checking = '';
-    this.checked = '';
-    this.exitId = 0;
-    this.exitReaderIdentity = '';
+    this.resetTransientState();
     this.unsubscribe?.();
     this.unsubscribe = undefined;
     // Do not acknowledge or discard a retained queue result for a rebuilt UI.
+  }
+
+  private resetTransientState(): void {
+    this.exitId = 0;
+    this.exitReaderIdentity = '';
+    this.noticeId = 0;
+    this.rejectedOpenId = 0;
+    this.checking = '';
+    this.checked = '';
   }
 
   hasPendingExit(): boolean {
