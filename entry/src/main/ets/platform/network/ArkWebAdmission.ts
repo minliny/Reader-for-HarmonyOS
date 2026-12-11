@@ -72,10 +72,22 @@ export class ArkWebProxyAdmission {
 
 export type ArkWebUrlDisposition = 'allow' | 'denyPage' | 'denyResource';
 
+export function arkWebMatchesLoadedHtml(value: string, html: string): boolean {
+  const delimiter = value.indexOf(',');
+  if (delimiter < 0 || value.length - delimiter - 1 > html.length * 12) return false;
+  const mime = value.slice(0, delimiter).toLowerCase();
+  if (mime !== 'data:text/html' && mime !== 'data:text/html;charset=utf-8') return false;
+  const payload = value.slice(delimiter + 1);
+  if (payload === html) return true;
+  try { return decodeURIComponent(payload) === html; }
+  catch (_) { return false; }
+}
+
 export function arkWebUrlDisposition(value: string, admittedHost: string | undefined,
-  mainFrame: boolean): ArkWebUrlDisposition {
+  mainFrame: boolean, bootstrapping: boolean = false): ArkWebUrlDisposition {
   const normalized = value.trim().toLowerCase();
-  if (normalized === 'about:blank' || normalized.startsWith('data:') || normalized.startsWith('blob:')) return 'allow';
+  if ((bootstrapping && normalized === 'about:blank') ||
+    (!mainFrame && (normalized.startsWith('data:') || normalized.startsWith('blob:')))) return 'allow';
   const host = httpUrlHostname(value);
   return host === undefined || isPrivateNetworkTarget(host) || admittedHost === undefined || host !== admittedHost ?
     (mainFrame ? 'denyPage' : 'denyResource') : 'allow';

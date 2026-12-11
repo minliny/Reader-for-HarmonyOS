@@ -274,17 +274,8 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     );
     this.downloads = new ReaderRuntimeDownloadsBridge({
       runtime: this,
-      shelf: async (current: () => boolean): Promise<ShelfBook[]> => {
-        const gateway = new ReaderCoreGateway(this);
-        const books: ShelfBook[] = [];
-        for (let offset = 0; current();) {
-          const page = await gateway.loadBookshelf({ offset, limit: 48 }, current, true);
-          books.push(...page.books);
-          offset += page.books.length;
-          if (page.books.length === 0 || offset >= page.total) break;
-        }
-        return books;
-      },
+      shelf: (current: () => boolean, background: boolean): Promise<ShelfBook[]> =>
+        new ReaderCoreGateway(this).loadDownloadShelf(current, background),
       storage: (): typeof this.images.storage => this.images.storage,
       isCurrentReady: (): boolean => ReaderRuntimeOwner.isCurrent(this) && this.state === 'ready',
       request: (method: string, params?: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>
@@ -673,11 +664,15 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
   noteReadingPreparationIntent(sourceId: string, bookId: string): void {
     if (sourceId === 'local' || !this.supportsCoreCapability('reading.preparation.v1')) return;
     const epoch = this.preparationIntentEpoch;
+    const current = (): boolean => this.state === 'ready' && ReaderRuntimeOwner.isCurrent(this) &&
+      epoch === this.preparationIntentEpoch;
     setTimeout((): void => {
-      if (this.state !== 'ready' || epoch !== this.preparationIntentEpoch) return;
-      void this.request('reading.preparation', { action: 'begin', sourceId, bookId, reason: 'read' })
-        .then((): void => this.wakeReadingPreparations())
+      if (!current()) return;
+      void this.requestBook('reading.preparation', { action: 'begin', sourceId, bookId, reason: 'read' },
+        { shouldCancel: (): boolean => !current() }, 'background')
+        .then((): void => { if (current()) this.wakeReadingPreparations(); })
         .catch((error: Error): void => {
+          if (!current() || error instanceof BookRequestNotDispatchedError) return;
           hilog.warn(LOG_DOMAIN, 'Reader', 'Reading preparation intent: %{private}s', error.message);
         });
     }, 0);
@@ -1248,11 +1243,16 @@ export class ReaderRuntimeOwner implements ReaderRuntimeRequestPort, ReaderRunti
     // single malformed/dead source into an application startup failure.
     if (!this.fixtures.allowsBundledSources()) return;
     this.sourceSupplyTask = new ReaderBundledBookSourceInstaller(this.host, {
-      request: (method: string, params: JsonObject, options?: BookRequestOptions): Promise<ReaderCoreResultEvent> =>
-        this.request(method, params, options),
+      request: (method: string, params: JsonObject, options?: BookRequestOptions,
+        priority?: 'foreground' | 'background'): Promise<ReaderCoreResultEvent> =>
+        this.requestBook(method, params, options, priority ?? 'background'),
       supportsCapability: (capability: string): boolean => this.supportsCoreCapability(capability),
       ready: (): boolean => this.state === 'ready',
-      retired: (): boolean => this.state === 'closing' || this.state === 'closed',
+      onSourcesChanged: (reconciledSourceIds: string[]): void => {
+        if (this.state !== 'ready' || !ReaderRuntimeOwner.isCurrent(this)) return;
+        this.bookAcquisitions().bundledSourcesChanged(reconciledSourceIds);
+        this.notifySourceManagementChanged();
+      },
     }, BUNDLED_RAW_FILE_SHA256).install(runtime)
       .then((summary: BundledSourceInstallSummary): void => {
         hilog.info(LOG_DOMAIN, 'Reader',

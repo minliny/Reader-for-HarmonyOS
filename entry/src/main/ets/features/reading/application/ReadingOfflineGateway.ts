@@ -145,7 +145,7 @@ export class ReadingOfflineGateway {
       const retained = new Map<string, string>();
       failureStage = 'retention';
       if (session.contentKind === 'manga') {
-        const result = await this.commands.request('manga.retention.list', {
+        const result = await this.backgroundRequest('manga.retention.list', {
           sourceId: session.identity.sourceId, bookId: session.identity.bookId,
         }, this.requestOptions(current));
         this.assertCurrent(current);
@@ -260,7 +260,7 @@ export class ReadingOfflineGateway {
     this.assertCurrent(current);
     // Never use online loadChapter here: this is a read-only projection, even
     // when a body disappears after cache.book.status. Core enforces cacheOnly.
-    const result = await this.commands.request('chapter.content', {
+    const result = await this.backgroundRequest('chapter.content', {
       sourceId: session.identity.sourceId, bookId: session.identity.bookId,
       chapterIndex: chapter.index, chapterTitle: chapter.title, chapterUrl: chapter.url,
       cacheOnly: true,
@@ -699,7 +699,15 @@ export class ReadingOfflineGateway {
 
   private loadCoreStatuses(session: RemoteReadingSession, isCurrent?: OfflineRequestGuard): Promise<CacheChapterStatus[]> {
     return ReadingSessionGateway.loadDownloadStatuses((method, params) =>
-      this.commands.request(method, params, this.requestOptions(isCurrent)), session.identity, true);
+      this.backgroundRequest(method, params, this.requestOptions(isCurrent)), session.identity, true);
+  }
+
+  private backgroundRequest(method: string, params: JsonObject,
+    options?: BookRequestOptions): Promise<ReaderCoreResultEvent> {
+    const coordinator = this.runtime.bookAcquisitions?.();
+    if (coordinator !== undefined) return coordinator.request(method, params, options, 'background');
+    return this.runtime.requestBook === undefined ? this.runtime.request(method, params, options) :
+      this.runtime.requestBook(method, params, options, 'background');
   }
 
   private imageResources(chapter: ReadingSessionChapter): ReadingGatewayImageCacheIdentity[] {

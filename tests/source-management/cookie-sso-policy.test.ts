@@ -25,6 +25,9 @@ const state = {
   setHostIpCalls: [] as Array<{ host: string; ip: string; ttl: number }>,
   clearHostIpCalls: [] as string[],
   dnsTargets: new Map<string, DnsRecord>(),
+  dnsLookups: [] as string[],
+  cookies: [] as { name: string; value: string; domain: string; path: string; isSecure: boolean;
+    isHttpOnly: boolean; isSessionCookie: boolean }[],
   loadUrlCalls: [] as Array<{ url: string; headers: unknown }>,
   navigation: new EventEmitter(),
   stopCalls: 0,
@@ -50,7 +53,7 @@ const hooks = registerStrictHarmonyHooks({
           clearAllCookiesSync() {},
           configCookieSync() {},
           fetchCookieSync() { return ''; },
-          fetchAllCookies() { return Promise.resolve([]); },
+          fetchAllCookies() { return Promise.resolve(s.cookies); },
         },
         ProxyConfig: class { insertDirectRule() {} },
         ProxyController: {
@@ -62,7 +65,7 @@ const hooks = registerStrictHarmonyHooks({
             s.loadUrlCalls.push({ url, headers });
             s.navigation.emit('loadUrl', url);
           }
-          loadData() {}
+          loadData(body) { s.navigation.emit('loadData', body); }
           runJavaScript() { return Promise.resolve('"<html></html>"'); }
           getUrl() { return 'https://sso.partner.example/done'; }
           getTitle() { return 'Login'; }
@@ -82,6 +85,7 @@ const hooks = registerStrictHarmonyHooks({
       }
       export async function prepareNetworkTarget(rawUrl) {
         const host = new URL(rawUrl).hostname;
+        s.dnsLookups.push(host);
         if (s.dnsFailures?.has(host)) throw new NetworkEnvironmentError('dns', 'DNS_FAILED');
         const custom = s.dnsTargets.get(host);
         if (custom !== undefined) return custom;
@@ -93,6 +97,7 @@ const hooks = registerStrictHarmonyHooks({
   resolve: createRealCoreHarmonyIndexResolver(import.meta.url),
 });
 const { ArkWebExecutor } = await import('../../entry/src/main/ets/platform/network/ArkWebExecutor.ts');
+const { CookieSessionStore } = await import('../../entry/src/main/ets/platform/network/CookieSessionStore.ts');
 hooks.deregister();
 
 function nextLoadUrl(): Promise<unknown[]> {
@@ -116,6 +121,32 @@ test('public second-level suffixes and script visibility remain fail-closed', ()
   assert.ok(!interactiveCookieDomainScopes(observed).includes('co.uk'));
   assert.equal(isCookieVisibleToScript(false), true);
   assert.equal(isCookieVisibleToScript(true), false);
+});
+
+test('only the original Host loadData document can supply the initial main-frame receipt', async () => {
+  const executor = new ArkWebExecutor();
+  let attached: Parameters<typeof executor.attachController>[0] | undefined;
+  const listener = (surface?: Parameters<typeof executor.attachController>[0]): void => {
+    if (surface === undefined) return;
+    attached = surface;
+    executor.attachController(surface);
+  };
+  executor.attachSurfaceHost(listener);
+  try {
+    const html = '<p>验证码</p>';
+    const loaded = once(state.navigation, 'loadData', { signal: AbortSignal.timeout(5000) });
+    const evaluation = executor.execute({ document: { kind: 'html', body: html }, javaScript: 'fixture', timeoutMillis: 5000 }, 501);
+    void evaluation.catch(() => undefined);
+    assert.deepEqual(await loaded, [html]);
+    assert.ok(attached);
+    assert.equal(executor.blockNetworkUrl('data:text/html,other', attached, true), true);
+    assert.equal(executor.onPageEnd('data:text/html,other', attached), false);
+    const ownDocument = `data:text/html;charset=UTF-8,${encodeURIComponent(html)}`;
+    assert.equal(executor.blockNetworkUrl(ownDocument, attached, true), false);
+    assert.equal(executor.onPageEnd(ownDocument, attached), true);
+    assert.equal(executor.blockNetworkUrl(ownDocument, attached, true), true);
+    assert.equal((await evaluation)['value'], '<html></html>');
+  } finally { executor.detachSurfaceHost(listener); }
 });
 
 test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks unpinned requests & private IPs, and DNS-pins main-frame SSO redirects before reloading', async () => {
@@ -163,7 +194,7 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
 
     // 3. Unpinned main-frame redirect returns true synchronously, validates DNS + pins IP + reloads.
     const redirectLoad = nextLoadUrl();
-    assert.equal(executor.blockNetworkUrl('https://sso.partner.example/oauth', attachedSurface as never, true), true);
+    assert.equal(executor.blockNetworkUrl('https://sso.partner.example/oauth', attachedSurface as never, true, 'GET'), true);
     assert.deepEqual(await redirectLoad, ['https://sso.partner.example/oauth']);
     assert.ok(state.setHostIpCalls.some((c) => c.host === 'sso.partner.example' && c.ip === '203.0.113.20'));
     // Once pinned, sso.partner.example is now admitted synchronously!
@@ -176,8 +207,9 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
     assert.ok(state.clearHostIpCalls.includes('cdn.captcha.example'));
     assert.ok(state.clearHostIpCalls.includes('sso.partner.example'));
 
-    // 4. Default interactive mode (no subresourceUrls) admits unpinned public third-party CDN subresources,
-    // while DNS failure does NOT poison pinnedHosts or route.
+    // 4. Default interactive mode (no subresourceUrls) cannot synchronously
+    // DNS-validate an unpinned public host, so it fails closed. Inline page
+    // schemes remain usable for base64/blob captcha assets.
     state.setHostIpCalls.length = 0;
     state.loadUrlCalls.length = 0;
     const freeExecutor = new ArkWebExecutor();
@@ -199,14 +231,20 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
       );
       await freeLoad;
       assert.ok(freeSurface !== undefined);
-      assert.equal(freeExecutor.blockNetworkUrl('https://public-cdn.example/challenge.js', freeSurface as never, false), false);
+      assert.equal(freeExecutor.blockNetworkUrl('https://public-cdn.example/challenge.js', freeSurface as never, false), true);
+      assert.equal(freeExecutor.blockNetworkUrl('data:image/png;base64,AA==', freeSurface as never, false), false);
+      assert.equal(freeExecutor.blockNetworkUrl('blob:https://login.jjwxc.net/captcha', freeSurface as never, false), false);
+      assert.equal(freeExecutor.blockNetworkUrl('about:blank', freeSurface as never, true), true);
+      assert.equal(freeExecutor.blockNetworkUrl('data:text/html,inline', freeSurface as never, true), true);
+      assert.equal(freeExecutor.blockNetworkUrl('blob:https://login.jjwxc.net/captcha', freeSurface as never, true), true);
+      assert.equal(freeExecutor.blockNetworkUrl('javascript:alert(1)', freeSurface as never, false), true);
       assert.equal(freeExecutor.blockNetworkUrl('http://127.0.0.1/private.js', freeSurface as never, false), true);
       assert.equal(freeExecutor.blockNetworkUrl('http://localhost/secret.js', freeSurface as never, false), true);
       assert.equal(freeExecutor.blockNetworkUrl('https://sub.localhost/x.js', freeSurface as never, false), true);
       // DNS lookup failure for unpinned main-frame redirect rejects the active job and must NOT poison setHostIpCalls.
       const freeRejection = assert.rejects(freePromise, /DNS_FAILED/);
       (state as { dnsFailures?: Set<string> }).dnsFailures = new Set(['fail.partner.example']);
-      assert.equal(freeExecutor.blockNetworkUrl('https://fail.partner.example/oauth', freeSurface as never, true), true);
+      assert.equal(freeExecutor.blockNetworkUrl('https://fail.partner.example/oauth', freeSurface as never, true, 'GET'), true);
       await freeRejection;
       assert.equal(state.setHostIpCalls.some((c) => c.host === 'fail.partner.example'), false);
     } finally {
@@ -275,7 +313,62 @@ test('H-4167-4: ArkWebExecutor pins interactive hosts and subresources, blocks u
   }
 });
 
-test('R28 & M39: interactive POST form submits bypass GET redirect replay, while retired surfaces abort before setHostIP', async () => {
+test('only GET main-frame redirects are replayed and interactive completion excludes cookies from unpinned domains', async () => {
+  const executor = new ArkWebExecutor();
+  let surface: Parameters<typeof executor.attachController>[0] | undefined;
+  const listener = (next?: Parameters<typeof executor.attachController>[0]): void => {
+    if (next === undefined) return;
+    surface = next;
+    executor.attachController(next);
+  };
+  executor.attachSurfaceHost(listener);
+  const loginUrl = 'https://login.partner.example/form';
+  const unpinnedUrl = 'https://submit.partner.example/auth';
+  const redirectUrl = 'https://sso.partner.example/complete';
+  const profileId = 'profile-method-and-cookie-policy';
+  try {
+    const loaded = nextLoadUrl();
+    const completed = executor.openInteractive(loginUrl, profileId, 'Login', () => true);
+    void completed.catch(() => undefined);
+    await loaded;
+    assert.ok(surface);
+    const previousLoads = state.loadUrlCalls.length;
+    const previousLookups = state.dnsLookups.length;
+    for (const method of [undefined, '', 'HEAD', 'POST']) {
+      assert.equal(executor.blockNetworkUrl(unpinnedUrl, surface, true, method), true, String(method));
+    }
+    await nextTurn();
+    assert.equal(state.loadUrlCalls.length, previousLoads);
+    assert.equal(state.dnsLookups.length, previousLookups);
+    executor.observeDiagnosticPageBegin(unpinnedUrl, surface);
+    executor.onSameDocumentNavigation(unpinnedUrl + '#next', surface);
+    assert.equal(executor.onPageEnd(unpinnedUrl, surface), false);
+    assert.equal(executor.blockNetworkUrl('http://127.0.0.1/submit', surface, true, 'POST'), true);
+    assert.equal(executor.blockNetworkUrl(loginUrl, surface, true, 'POST'), false);
+
+    const redirected = nextLoadUrl();
+    assert.equal(executor.blockNetworkUrl(redirectUrl, surface, true, 'GET'), true);
+    assert.deepEqual(await redirected, [redirectUrl]);
+    assert.deepEqual(state.dnsLookups.slice(previousLookups), ['sso.partner.example']);
+    state.cookies = [
+      { name: 'login', value: 'one', domain: 'login.partner.example' },
+      { name: 'redirect', value: 'two', domain: 'sso.partner.example' },
+      { name: 'denied', value: 'three', domain: 'submit.partner.example' },
+    ].map(cookie => ({ ...cookie, path: '/', isSecure: true, isHttpOnly: true, isSessionCookie: true }));
+    assert.equal(executor.onPageEnd(redirectUrl, surface), true);
+    executor.finishInteractive(surface);
+    await completed;
+    const store = CookieSessionStore.instance;
+    assert.equal(await store.cookieHeader(profileId, loginUrl), 'login=one');
+    assert.equal(await store.cookieHeader(profileId, redirectUrl), 'redirect=two');
+    assert.equal(await store.cookieHeader(profileId, unpinnedUrl), '');
+  } finally {
+    state.cookies = [];
+    executor.detachSurfaceHost(listener);
+  }
+});
+
+test('M39: retiring the interactive surface during GET redirect admission aborts before setHostIP', async () => {
   state.setHostIpCalls.length = 0;
   state.loadUrlCalls.length = 0;
   delete (state as { dnsFailures?: Set<string> }).dnsFailures;
@@ -305,12 +398,6 @@ test('R28 & M39: interactive POST form submits bypass GET redirect replay, while
     await loginLoad;
     const surface = activeSurface!;
     assert.ok(surface !== undefined);
-
-    // R28: Cross-origin main-frame POST must NOT be blocked or replayed via GET, while private POST targets remain denied.
-    const loadUrlBeforePost = state.loadUrlCalls.length;
-    assert.equal(executor.blockNetworkUrl('https://submit.partner.example/auth', surface as never, true, 'POST'), false);
-    assert.equal(state.loadUrlCalls.length, loadUrlBeforePost);
-    assert.equal(executor.blockNetworkUrl('http://127.0.0.1/submit', surface as never, true, 'POST'), true);
 
     // M39: Async DNS lookup for a main-frame GET redirect whose surface detaches mid-flight must NOT call setHostIP.
     const lookup = new EventEmitter();

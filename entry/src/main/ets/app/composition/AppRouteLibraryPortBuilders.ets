@@ -113,7 +113,8 @@ export interface AppRouteLibraryPortHost {
   readonly openDetailSourceSwitch: (focusId?: string) => void;
   readonly openCurrentDetailGroup: (identity: string, focusId?: string) => Promise<void>;
   readonly registerDetailMoreBack: (handler: (() => boolean) | undefined, identity: string) => void;
-  readonly registerTemporaryBackBridge: (scope: TemporaryBackScope, generation: number, owner: ReaderRuntimeOwner | undefined, handler: (() => boolean) | undefined, identity: string) => void;
+  readonly registerTemporaryBackBridge: (scope: TemporaryBackScope, generation: number, owner: ReaderRuntimeOwner | undefined,
+    handler: (() => boolean) | undefined, identity: string, blocksSettingsSwitch?: () => boolean) => void;
   readonly traceStartupStage: (stage: string, status?: string) => void;
   readonly beginStartupStage: (stage: string) => number;
   readonly endStartupStage: (stage: string, startedAt: number, status: string) => void;

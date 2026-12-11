@@ -122,6 +122,7 @@ export type RemoteReadingSession = {
   book: RemoteReadingBookDetail;
   /** Search + detail variables, ready to be overridden by a TOC entry. */
   continuationVariables: RemoteReadingVariable[];
+  continuationSourceVersion?: string | null;
   entries: RemoteReadingTocEntry[];
   hostRequirements: RemoteReadingHostCapabilityId[];
   requiresContextRefresh?: boolean;

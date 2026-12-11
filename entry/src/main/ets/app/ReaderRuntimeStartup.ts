@@ -93,12 +93,6 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
       MangaImageTransferHost.instance.inspect(bytes, digest,
         (inspectParams: JsonObject): Promise<ReaderCoreResultEvent> => runtime.request('manga.resource.inspect', inspectParams,
           { timeoutMs: 15000, shouldCancel: (): boolean => !current() }), current));
-    const hostCapabilities: JsonObject = {
-      capabilities: params.capabilities,
-      platform: 'harmonyos',
-    };
-    await ReaderStartupTrace.measure('startup.host-capabilities', (): Promise<ReaderCoreResultEvent> =>
-      runtime.request('runtime.setHostCapabilities', hostCapabilities, { timeoutMs: 5000 }));
     // Build identity and the Host migration marker are independent reads.
     // Settle them together before the optional restore barrier.
     const startupReads = await Promise.all([
@@ -124,10 +118,17 @@ export async function startReaderCoreRuntime(params: ReaderRuntimeStartupParams)
       sqliteUserVersion > 0 && sqliteUserVersion <= 0x7fffffff) {
       buildIdentity.sqliteUserVersion = sqliteUserVersion;
     }
+    const hostCapabilities: JsonObject = {
+      capabilities: params.capabilities,
+      platform: 'harmonyos',
+    };
     if (parsedCapabilities.includes('host.http.timeout.v1')) {
       hostCapabilities['extensions'] = ['http.execute.timeoutMs.v1'];
-      await runtime.request('runtime.setHostCapabilities', hostCapabilities, { timeoutMs: 5000 });
     }
+    // Publish the negotiated extensions once. A second unconditional call
+    // used to race the first before Core's capability list was known.
+    await ReaderStartupTrace.measure('startup.host-capabilities', (): Promise<ReaderCoreResultEvent> =>
+      runtime.request('runtime.setHostCapabilities', hostCapabilities, { timeoutMs: 5000 }));
     hilog.info(LOG_DOMAIN, 'Reader', 'Core build identity: %{public}s', JSON.stringify(buildIdentity));
     let legacySnapshotRecovery: ReaderLegacySnapshotRecovery = 'none';
     if (startupReads[1]) {

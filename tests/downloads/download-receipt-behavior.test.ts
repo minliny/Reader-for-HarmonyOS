@@ -61,6 +61,33 @@ function textSession(seed: typeof book, count: number) {
   };
 }
 
+test('an unavailable source version preserves the error on a download request', async () => {
+  const failure = new Error('source list transport unavailable');
+  const coordinator = new SharedDownloadCoordinator({
+    bookAcquisitions: () => ({ currentSourceVersion: async (sourceId: string) => {
+      assert.equal(sourceId, book.sourceId);
+      throw failure;
+    } }),
+    request: async () => assert.fail('a download must not proceed to the cached or online catalog'),
+  } as never, () => true);
+  try {
+    await assert.rejects(coordinator.submitBook(book), (error: unknown) => error === failure);
+  } finally { await coordinator.close(); }
+});
+
+test('storage protection queries the original receipt outside the background lane', async () => {
+  const calls: string[] = [];
+  const core = new DownloadCore({
+    request: async (method: string) => {
+      calls.push(method);
+      return { data: { head: null, receipt: null, canResumeOriginal: false } };
+    },
+    requestBook: async () => assert.fail('cleanup cannot wait for background chapter requests blocked by cleanup'),
+  } as never);
+  assert.deepEqual(await core.pendingTextPrefetchChapters(book, () => true), []);
+  assert.deepEqual(calls, [query]);
+});
+
 test('a lost control reply is settled and read back from the exact Core-generated pause receipt', async (t) => {
   const wire = JSON.parse(readFileSync(new URL('./downloads-core-wire.json', import.meta.url), 'utf8'));
   const requests: Array<{ method: string; params: Payload }> = [];

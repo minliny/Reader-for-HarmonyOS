@@ -31,6 +31,17 @@ export class ReaderCoreGateway {
     this.runtimeOwner = runtimeOwner;
   }
 
+  async loadDownloadShelf(current: () => boolean, background: boolean): Promise<ShelfBook[]> {
+    const books: ShelfBook[] = [];
+    for (let offset = 0; current();) {
+      const page = await this.loadBookshelf({ offset, limit: 48 }, current, background);
+      books.push(...page.books);
+      offset += page.books.length;
+      if (page.books.length === 0 || offset >= page.total) break;
+    }
+    return books;
+  }
+
   async loadBookshelf(params: BookshelfListParams = {}, isCurrent?: () => boolean, background: boolean = false): Promise<BookshelfState> {
     if (isCurrent?.() === false) throw new Error('BOOKSHELF_READ_CANCELLED');
     if (params.contentKind !== undefined && params.contentKind !== 'all' &&

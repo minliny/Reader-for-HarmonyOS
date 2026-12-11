@@ -26,6 +26,12 @@ test('createRealCoreCliRuntime reuses one --session-ndjson process across RPCs a
     const ping1 = await runtime.request('runtime.ping', {});
     assert.equal(ping1.type, 'result');
     assert.equal(runtime.sessionPid, initialPid);
+    const retired = await runtime.request('runtime.cancel', { requestId: ping1.requestId });
+    assert.equal(retired.data['cancelled'], false);
+    const status = (await runtime.request('runtime.status', {})).data;
+    assert.deepEqual(status['activeRequestIds'], []);
+    assert.equal(status['activeRequestCount'], 0);
+    assert.equal(status['shuttingDown'], false);
 
     const opId = '12345678-1234-4234-8123-123456789abc/1';
     const applied = await runtime.request('rules.mutation.apply', {

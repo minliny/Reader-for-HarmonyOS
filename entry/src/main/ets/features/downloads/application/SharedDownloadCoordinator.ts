@@ -4,6 +4,8 @@ import { CacheClearOperationIntentStore } from '../../reading/application/Readin
 import { ReadingOfflineGateway } from '../../reading/application/ReadingOfflineGateway';
 import type { ReadingGatewayRuntime } from '../../reading/application/ReadingGatewayRuntime';
 import { ReadingSessionGateway } from '../../reading/application/ReadingSessionGateway';
+import { diagnosticCodeOf } from '../../../app/LogPrivacy';
+import { errorMessageOf } from '../../../common/ErrorMessage';
 import { readingOfflineFailureHint } from '../../reading/presentation/ReadingOfflineFailurePresentation';
 import type {
   ReadingDownloadAction,
@@ -84,10 +86,10 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
 
   private readonly runtime: ReadingGatewayRuntime;
   private readonly ownsRuntime: () => boolean;
-  private readonly shelf: (current: () => boolean) => Promise<ShelfBook[]>;
+  private readonly shelf: (current: () => boolean, background: boolean) => Promise<ShelfBook[]>;
 
   constructor(runtime: ReadingGatewayRuntime, ownsRuntime: () => boolean,
-    shelf: (current: () => boolean) => Promise<ShelfBook[]> = async (): Promise<ShelfBook[]> => []) {
+    shelf: (current: () => boolean, background: boolean) => Promise<ShelfBook[]> = async (): Promise<ShelfBook[]> => []) {
     this.runtime = runtime;
     this.ownsRuntime = ownsRuntime;
     this.shelf = shelf;
@@ -142,7 +144,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
   async reconcileReceipts(): Promise<void> {
     const epoch = this.restoreEpoch;
     const current = (): boolean => this.current() && epoch === this.restoreEpoch;
-    const candidates = new Map((await this.shelf(current)).concat(this.books())
+    const candidates = new Map((await this.shelf(current, true)).concat(this.books())
       .map(book => [downloadKey(book.sourceId, book.bookId), book]));
     if (!current()) return;
     this.error = '';
@@ -220,7 +222,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     }
     const current = (): boolean => this.current();
     if (current()) {
-      const candidates = new Map((await this.shelf(current)).concat(this.books())
+      const candidates = new Map((await this.shelf(current, false)).concat(this.books())
         .map(book => [downloadKey(book.sourceId, book.bookId), book]));
       const books = Array.from(candidates.values()).filter(book =>
         book.sourceId !== 'local' && book.contentKind !== 'manga' && book.contentKind !== 'audio');
@@ -321,7 +323,7 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
       item = { job, session, remaining: selected.filter(index => !completed.has(index)), completed, stopped: false, controlling: false };
       for (const chapter of status.chapters) {
         if (selectedSet.has(chapter.index) && chapter.state === 'paused')
-          await this.core.control(book, chapter.index, 'resume');
+          await this.core.control(book, chapter.index, 'resume', true);
       }
       this.assertCurrent();
       this.work.set(key, item);
@@ -587,10 +589,22 @@ export class SharedDownloadCoordinator implements ReadingDownloadCoordinatorPort
     const current = (): boolean => this.current();
     const kind = book.contentKind ?? await this.sourceKind(book.sourceId);
     if (kind !== 'text' && kind !== 'manga') throw new SharedDownloadAdmissionError('当前下载页不支持此类内容');
+    const acquisition = this.runtime.bookAcquisitions?.();
+    let sourceVersion: string | undefined;
+    let sourceVersionUnavailable = false;
+    try { sourceVersion = await acquisition?.currentSourceVersion(book.sourceId); }
+    catch (error) {
+      if (!cacheOnly || book.contentKind === undefined) throw error;
+      sourceVersionUnavailable = true;
+      console.warn(`Download source version unavailable: ${diagnosticCodeOf(errorMessageOf(error))}`);
+    }
     const seed: RemoteReadingBookSeed = { title: book.title, author: book.author, coverUrl: book.coverUrl,
-      sourceId: book.sourceId, bookId: book.bookId, detailUrl: book.bookId, contentKind: kind };
+      sourceId: book.sourceId, bookId: book.bookId, detailUrl: book.bookId, contentKind: kind,
+      sourceVersion };
     try {
-      const session = await ReadingSessionGateway.openCachedCatalogSession(this.runtime, seed, current, true, kind === 'manga');
+      const contextIsCurrent = !sourceVersionUnavailable && (acquisition === undefined || sourceVersion !== undefined);
+      const session = await ReadingSessionGateway.openCachedCatalogSession(this.runtime, seed, current, contextIsCurrent,
+        kind === 'manga', sourceVersionUnavailable);
       if (session.contentKind === undefined) session.contentKind = kind;
       if (session.contentKind !== kind) throw new SharedDownloadAdmissionError('书源内容类型已变化');
       return session;

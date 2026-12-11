@@ -574,7 +574,7 @@ export class MangaChapterPreparationCoordinator {
           }
           descriptorsRenewed = true;
           const renewed = await this.gateway.chapter(scope.sourceId, scope.bookId, scope.chapterIndex, 'refresh',
-            current, complete.manifest.manifestVersion);
+            current, complete.manifest.manifestVersion, undefined, undefined, undefined, 'background');
           if (renewed.manifest.manifestVersion !== complete.manifest.manifestVersion) {
             throw new Error('MANGA_SESSION_CONTENT_CHANGED');
           }

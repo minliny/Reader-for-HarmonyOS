@@ -46,13 +46,17 @@ type PreparedReaderRoute = 'reading' | 'directory';
 
 @Component
 export struct ReaderShell {
-  private readonly mangaSettingsGateway: ReaderSettingsGateway = new ReaderSettingsGateway(ReaderRuntimeOwner.current());
+  private readonly runtimeOwner: ReaderRuntimeOwner = ReaderRuntimeOwner.current();
+  private readonly mangaSettingsGateway: ReaderSettingsGateway = new ReaderSettingsGateway(this.runtimeOwner);
   @StorageProp('readerWindowChromeUnderlayColor') private chromeUnderlayColor: string =
     readerAppColor('app.window.background', 'day');
   @StorageProp('readerWindowChromeThemeId') private chromePaperThemeId: string = '';
   @StorageProp('readerWindowMetricsRevision') private windowMetricsRevision: number = 0;
   @State private paneWidth: number = 0;
   @State private paneHeight: number = 0;
+  @State private mangaSettingsReady: boolean = false;
+  private settingsMount: number = 0;
+  private mounted: boolean = false;
 
   // 阅读内容。
   @Prop bookId: string = '';
@@ -62,7 +66,7 @@ export struct ReaderShell {
   @Prop sourceName: string = '';
   @Prop bookKind: string | undefined = undefined;
   // Explicit Core content fact; never infer this from the free-form genre.
-  @Prop contentKind: 'text' | 'manga' = 'text';
+  @Prop @Watch('prepareMangaSettings') contentKind: 'text' | 'manga' = 'text';
   @Prop inBookshelf: boolean = true;
   @Prop bookAuthor: string = '';
   @Prop bookCoverUrl: string = '';
@@ -183,6 +187,23 @@ export struct ReaderShell {
   onPickSource: (candidate: SourceSwitchCandidate, scopeId?: number) => void = (_candidate: SourceSwitchCandidate): void => {};
   onRollbackSourceSwitch: (scopeId?: number) => void = (): void => {};
 
+  aboutToAppear(): void { this.mounted = true; this.prepareMangaSettings(); }
+
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.settingsMount += 1;
+  }
+
+  private prepareMangaSettings(): void {
+    if (!this.mounted || this.contentKind !== 'manga' || this.mangaSettingsReady) return;
+    const mount = this.settingsMount;
+    const current = (): boolean => this.mounted && this.settingsMount === mount && this.contentKind === 'manga' &&
+      ReaderRuntimeOwner.isCurrent(this.runtimeOwner);
+    void this.mangaSettingsGateway.waitForMangaSettings(current).then((ready: boolean): void => {
+      if (ready && current()) this.mangaSettingsReady = true;
+    });
+  }
+
   private frameStyle(): ReaderFrameStyle {
     return readerFrameStyle({ backgroundColor: this.chromeUnderlayColor, clip: false,
       alignment: 'topStart', safeArea: this.contentKind === 'manga' ? 'systemCutoutAll' : 'systemVertical',
@@ -226,7 +247,7 @@ export struct ReaderShell {
         // A new source/book needs fresh gateways and lifecycle tokens. Theme,
         // font, chapter and overlay changes retain this same reading owner.
         if (this.contentKind === 'manga') {
-          this.mangaSurface()
+          if (this.mangaSettingsReady) this.mangaSurface();
         } else {
         ForEach([this.readingIdentityKey()], (_identity: string) => {
         ReadingExperience({

@@ -40,6 +40,7 @@ import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurface
 import { createDefaultSettingsSnapshot, type GeneralSettingsKey, type SettingsSnapshot, type SettingsOperationProjection,
   type SettingsCacheCleanupSnapshot } from '../application/SettingsGateway';
 import { settingsNavigationGroups, type SettingsNavigationGroup, type SettingsNavigationItem, type SettingsPane } from '../presentation/SettingsNavigationItems';
+import { settingsBackGestureBlocked, settingsBackMustConsume, type SettingsBackBusyState } from '../presentation/SettingsBackPolicy';
 import { copyReaderBuildIdentity, emptyReaderAppBuildInfo, readReaderAppBuildInfo, readerAppBuildCopy,
   readerAppBuildDisplay, type ReaderAppBuildInfo } from '../presentation/SettingsPresentation';
 
@@ -126,6 +127,8 @@ export struct SettingsPage {
   @State private saving: boolean = false;
   @State private localBusy: boolean = false;
   @State private remoteBusy: boolean = false;
+  @State private remoteRequestPending: boolean = false;
+  @State private webdavBusy: boolean = false;
   @State private configRevision: number = 0;
   @State private restoreRevision: number = 0;
   @State private license: LicenseDocument | undefined = undefined;
@@ -148,6 +151,7 @@ export struct SettingsPage {
   private versionTapTimestamp: number = 0;
   private mounted: boolean = false;
   private bridge: string = '';
+  private remoteBack: (() => boolean) | undefined;
   isOpeningCurrent: () => boolean = (): boolean => false;
   isInputAllowed: (() => boolean) | undefined = undefined;
   onSectionChange: (section: SettingsSection) => void = (_section: SettingsSection): void => {};
@@ -184,6 +188,7 @@ export struct SettingsPage {
     this.licenseRequest += 1;
     this.versionTapCount = 0;
     this.versionTapTimestamp = 0;
+    if (this.subpage === 'webdav') this.webdavBusy = false;
     this.subpage = 'root';
     this.alerts.retire();
     if (this.activeSection === 'about') this.buildInfo = readReaderAppBuildInfo();
@@ -191,12 +196,22 @@ export struct SettingsPage {
     const generation = this.navigationGeneration;
     const section = this.activeSection;
     this.bridge = `settings:${generation}:${section}`;
-    this.onTemporaryBackBridge((): boolean => this.current(generation, section) && this.popSubpage(), this.bridge,
-      (): boolean => this.subpage !== 'root' || this.saving || this.localBusy || this.remoteBusy);
+    this.onTemporaryBackBridge((): boolean => {
+      if (!this.openingCurrent(generation, section)) return false;
+      return this.consumeTemporaryBack();
+    }, this.bridge,
+    (): boolean => this.subpage !== 'root' || settingsBackMustConsume(this.busyState()));
   }
   private current(generation: number = this.navigationGeneration, section: SettingsSection = this.activeSection): boolean {
+    return this.openingCurrent(generation, section) && this.isInputAllowed?.() !== false;
+  }
+  private openingCurrent(generation: number = this.navigationGeneration, section: SettingsSection = this.activeSection): boolean {
     return this.mounted && generation === this.navigationGeneration && section === this.activeSection &&
-      this.isOpeningCurrent() && this.isInputAllowed?.() !== false;
+      this.isOpeningCurrent();
+  }
+  private busyState(): SettingsBackBusyState {
+    return { saving: this.saving, localBusy: this.localBusy, remoteBusy: this.remoteBusy,
+      webdavBusy: this.webdavBusy };
   }
   private saveHome(): void {
     const y = this.homeScroller.currentOffset()?.yOffset;
@@ -210,8 +225,12 @@ export struct SettingsPage {
     this.license = undefined;
     return true;
   }
+  private consumeTemporaryBack(): boolean {
+    const remoteBack = this.subpage === 'root' ? this.remoteBack : undefined;
+    return settingsBackMustConsume(this.busyState(), remoteBack) || (this.current() && this.popSubpage());
+  }
   private back(): void {
-    if (!this.current() || this.saving || this.popSubpage()) return;
+    if (!this.openingCurrent() || this.consumeTemporaryBack() || !this.current()) return;
     this.onBack();
   }
   private open(pane: SettingsPane): void {
@@ -247,8 +266,9 @@ export struct SettingsPage {
     return this.rootRoute();
   }
   private routeBack(): boolean {
-    if (!this.current() || this.saving || this.localBusy || this.remoteBusy) return false;
-    if (this.popSubpage()) return true;
+    if (!this.openingCurrent()) return false;
+    if (this.consumeTemporaryBack()) return true;
+    if (!this.current()) return false;
     if (this.activeSection === 'home') return false;
     if (this.embeddedWide) this.onBack();
     else this.onSectionChange('home');
@@ -258,7 +278,7 @@ export struct SettingsPage {
     ReaderRouteStackSurface({ route: this.route(), initialRoot: this.embeddedWide ? this.rootRoute() : 'settings-home', routeMotion: 'push',
       surfaceId: this.embeddedWide ? `reader-wide-settings-${this.activeSection}-subroute-stack` : 'reader-settings-subroute-stack',
       extendsToWindowEdges: !this.embeddedWide, viewportWidth: this.paneWidth, reduceMotion: this.reduceMotion,
-      backGestureEnabled: this.isOpeningCurrent() && !this.saving && !this.localBusy && !this.remoteBusy,
+      backGestureEnabled: this.isOpeningCurrent() && !settingsBackGestureBlocked(this.busyState(), this.remoteRequestPending),
       content: (route: ReaderRouteSurfaceKey): void => { this.scene(route); }, onBack: (): boolean => this.routeBack() })
       .onAreaChange((_old: Area, next: Area): void => {
         this.paneWidth = readerPageAreaLength(next.width);
@@ -287,6 +307,7 @@ export struct SettingsPage {
     if (route === 'settings-webdav-config') {
       ReaderWebDavConfigPage({ current: this.subpage === 'webdav' && this.current(), embeddedWide: this.embeddedWide,
         headerTopSafeInset: this.headerTopSafeInset, editingHost: this.editing, onBack: (): void => this.back(),
+        onBusy: (busy: boolean): void => { this.webdavBusy = busy; },
         onSaved: (): void => {
           if (this.current() && this.subpage === 'webdav') { this.configRevision += 1; this.popSubpage(); this.notice('WebDAV 配置已保存'); }
         } });
@@ -515,7 +536,11 @@ export struct SettingsPage {
       editingHost: this.editing, externalBusy: this.localBusy || this.saving,
       isInputAllowed: (): boolean => this.current() && this.subpage === 'root' && !this.localBusy && !this.saving,
       onOpenConfig: (): void => { if (this.current() && !this.localBusy && !this.remoteBusy) this.subpage = 'webdav'; },
-      onBusyChange: (busy: boolean): void => { this.remoteBusy = busy; },
+      onBackConsumer: (handler: (() => boolean) | undefined): void => { this.remoteBack = handler; },
+      onBusyChange: (busy: boolean, requestPending: boolean): void => {
+        this.remoteBusy = busy;
+        this.remoteRequestPending = requestPending;
+      },
       onRestoreStateChanged: (): void => { if (this.current()) this.restoreRevision += 1; } });
     CategorySection({ title: this.migrationState === 'interrupted' ? '系统迁移待完成' : '系统迁移' }) {
       SettingsSwitchRow({ label: '包含本地原书', value: this.migrationOriginals,

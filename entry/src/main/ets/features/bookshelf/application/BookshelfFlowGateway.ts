@@ -481,7 +481,7 @@ export class BookshelfCatalogOwner {
         }
       };
       await Promise.all([worker(), worker()]);
-      if (current() && result.total > 0) projected = await this.readback(binding, current);
+      if (current() && result.total > 0) projected = await this.readback(binding, current, automatic);
       result.cancelled = !current();
       if (!automatic && alive()) this.finish(result, !result.cancelled && result.total > 0 && !projected);
     } catch (error) {
@@ -511,9 +511,10 @@ export class BookshelfCatalogOwner {
         (result.preparationFailed > 0 ? `；${result.preparationFailed} 本章节预加载未完成` : '') +
         (readbackFailed ? '；刷新失败，保留原书架，可只读刷新' : '') });
   }
-  private async readback(binding: BookshelfCatalogBinding, current: () => boolean): Promise<boolean> {
+  private async readback(binding: BookshelfCatalogBinding, current: () => boolean,
+    background: boolean = false): Promise<boolean> {
     try {
-      const state = await this.gateway(binding.filter(), false).load(current);
+      const state = await this.gateway(binding.filter(), background).load(current);
       if (!current()) return false;
       binding.project(state);
       return true;

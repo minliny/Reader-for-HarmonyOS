@@ -37,6 +37,7 @@ export interface ReaderSettingsWriteFacts {
  * independent facts; an unknown flush never authorizes old compensation. */
 class ReaderSettingsGatewayState {
   readonly writeLane: AsyncSerialLane = new AsyncSerialLane();
+  readonly startupLoads = new WeakMap<ReaderRuntimeOwner, Promise<ReaderSettingsSnapshot>>();
   accepted: ReaderSettingsSnapshot | undefined = undefined;
   saved: ReaderSettingsSnapshot | undefined = undefined;
   acceptedRevision: number = 0;
@@ -74,7 +75,26 @@ export class ReaderSettingsGateway {
   /** Startup has already completed configuration recovery. Re-entering its
    * user-change barrier here would recursively wait on the same recovery. */
   loadAfterConfigurationRecovery(isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {
-    return this.loadAdmittedSnapshot(isCurrentOwner);
+    const state = ReaderSettingsGateway.state;
+    const existing = state.startupLoads.get(this.runtimeOwner);
+    if (existing !== undefined) return existing;
+    const load = this.loadAdmittedSnapshot(isCurrentOwner);
+    state.startupLoads.set(this.runtimeOwner, load);
+    void load.catch((): void => {
+      if (state.startupLoads.get(this.runtimeOwner) === load) state.startupLoads.delete(this.runtimeOwner);
+    });
+    return load;
+  }
+
+  async waitForMangaSettings(current: () => boolean): Promise<boolean> {
+    if (!this.admitted(current)) return false;
+    const state = ReaderSettingsGateway.state;
+    try {
+      await (state.startupLoads.get(this.runtimeOwner) ?? this.load());
+    } catch (error) {
+      hilog.warn(0x5244, 'Reader', 'Manga reading settings unavailable: %{private}s', (error as Error).message);
+    }
+    return this.admitted(current);
   }
 
   private loadAdmittedSnapshot(isCurrentOwner: () => boolean): Promise<ReaderSettingsSnapshot> {

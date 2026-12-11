@@ -17,7 +17,7 @@ import type { ReadingImageDiskCache, ReadingTextStorageChapter } from '../platfo
 
 export interface ReaderRuntimeDownloadsPorts {
   readonly runtime: SharedDownloadStorageRuntime;
-  readonly shelf: (current: () => boolean) => Promise<ShelfBook[]>;
+  readonly shelf: (current: () => boolean, background: boolean) => Promise<ShelfBook[]>;
   readonly storage: () => ReadingImageDiskCache;
   readonly isCurrentReady: () => boolean;
   readonly request: (method: string, params?: JsonObject, options?: BookRequestOptions) => Promise<ReaderCoreResultEvent>;
