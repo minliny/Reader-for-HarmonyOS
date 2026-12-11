@@ -142,17 +142,7 @@ async function inspect(option) {
     note('proxy-env', 'note', 'no proxy env vars; stripping is not proof that no system TUN proxy exists');
   }
 
-  // 5. Target/server location consistency (heuristic, never a hard block).
-  if (endpoint && inputOk) {
-    if (localServer && isLanAddress(target.split(':')[0])) {
-      note('consistency', 'warn', `local server ${serverKey} with LAN-looking target ${target}`,
-        'Confirm the device actually attaches to this server; a LAN target is not a local-server device by default.');
-    } else if (!localServer && /^127\./.test(target)) {
-      note('consistency', 'note', `loopback target ${target} is scoped to remote server ${serverKey}`);
-    }
-  }
-
-  // 6. checkserver through the lease (host-only, bounded).
+  // 5. checkserver through the lease (host-only, bounded).
   let serverOk = false;
   if (inputOk && reachable) {
     const result = runLease(hdc, target, serverKey, ['checkserver'], 10000);
@@ -163,7 +153,7 @@ async function inspect(option) {
       serverOk ? undefined : 'Start the server through the lease maintenance path, or fix the endpoint. Do not loop-kill or change ports.');
   }
 
-  // 7. Target state via `list targets -v`.
+  // 6. Target state via `list targets -v`.
   let targetState = 'unknown';
   if (serverOk) {
     const result = runLease(hdc, target, serverKey, ['list', 'targets', '-v'], 10000);
@@ -184,6 +174,20 @@ async function inspect(option) {
         else note('targets', 'warn', `${target} reported ${targetState}`,
           'Offline/Unknown does not prove the phone denied authorization. Check device TCP and authorization separately; do not reconnect in a loop.');
       }
+    }
+  }
+
+  // 7. Target/server location consistency, using the selected server's target state.
+  if (endpoint && inputOk) {
+    if (localServer && isLanAddress(target.split(':')[0])) {
+      if (targetState === 'connected') {
+        note('consistency', 'note', `LAN target ${target} is connected to local server ${serverKey}`);
+      } else {
+        note('consistency', 'warn', `local server ${serverKey} with LAN-looking target ${target}`,
+          'Confirm the device actually attaches to this server; a LAN target is not a local-server device by default.');
+      }
+    } else if (!localServer && /^127\./.test(target)) {
+      note('consistency', 'note', `loopback target ${target} is scoped to remote server ${serverKey}`);
     }
   }
 
