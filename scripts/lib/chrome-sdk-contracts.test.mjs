@@ -608,8 +608,11 @@ test('secondary title actions budget from measured title or pill width and reser
   expectCall(metrics.initializer, 'readerWindowMetrics');
   const [safeFallback] = fallback.declarationList.declarations;
   assert.equal(safeFallback.name.text, 'fallback');
-  assert.match(safeFallback.initializer.getText(),
-    /^metrics\.windowRect\.width - Math\.max\(TOK_SCREEN_INSET, readerInteractiveSafeLeft\(metrics\)\) -\s*Math\.max\(TOK_SCREEN_INSET, readerInteractiveSafeRight\(metrics\)\)$/);
+  assert.equal(
+    safeFallback.initializer.getText().replace(/\s+/g, ' '),
+    'metrics.windowRect.width - Math.max(TOK_SCREEN_INSET, readerInteractiveSafeLeft(metrics)) - ' +
+      'Math.max(TOK_SCREEN_INSET, readerInteractiveSafeRight(metrics))',
+  );
   const [shape] = measurement.declarationList.declarations;
   expectCall(shape.initializer, 'currentRaisedShape', 'this');
   const [classicWidth] = classicMeasure.declarationList.declarations;
