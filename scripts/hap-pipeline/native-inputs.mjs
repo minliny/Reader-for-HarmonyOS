@@ -5,6 +5,7 @@ import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node
 import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
 import { assertWorkspaceLayout } from '../../../Reader-Core/scripts/lib/development-environment.mjs';
 import { generateBuildProvenance } from '../../tools/generate-build-provenance-manifest.mjs';
+import { completeNativeSyncBackup, nativeSyncBackupLimit } from '../lib/build-artifact-retention.mjs';
 import { computeCoreDependencyUpdate, readCoreRustToolchain } from '../lib/core-dependency-sync.mjs';
 import { portableSpawnSync, resolveHarmonyTool } from '../lib/harmony-toolchain.mjs';
 import { STORAGE_BOOTSTRAP_RESOURCE, storageBootstrapIdentityBytes } from '../lib/storage-delivery-contract.mjs';
@@ -155,6 +156,7 @@ export function preflightIdeNative(env = process.env) {
 // Synchronize local build inputs through the same provenance checker used by
 // HAP builds. Never download a binary or silently accept an older package.
 export function syncNative(env = process.env) {
+  const keepBackups = nativeSyncBackupLimit(env);
   const abi = resolveHarmonyAbi(env.READER_HARMONY_ABI);
   const inputs = requireAcceptanceInputs(CORE_ROOT, env);
   const packageRoot = resolve(dirname(inputs.packageManifest), 'package');
@@ -261,6 +263,7 @@ export function syncNative(env = process.env) {
     if (bootstrapMoved) renameSync(bootstrapBackup, bootstrap);
     throw error;
   }
+  completeNativeSyncBackup(stage, abi, keepBackups);
 }
 
 export function generateAcceptanceProvenance(runDir, hap, hvigorVersion, buildCommand, buildClass, evidence, sdk, env, provenanceOptions = {}) {

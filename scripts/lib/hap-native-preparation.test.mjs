@@ -1,11 +1,70 @@
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
 import { prepareDuringNativePreflight } from '../hap-pipeline.mjs';
 import { resolveBookturnCxxSccacheLauncher } from '../hap-pipeline/native-inputs.mjs';
+import { beginBuildTracking, endBuildTracking, finishBuildAttempt } from '../hap-pipeline/pipeline-runtime.mjs';
+import { hapStageReceipt } from './hap-stage-receipt.mjs';
+
+test('sync-native rejects an invalid backup budget before looking up Native inputs', t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-native-sync-budget-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const pipeline = fileURLToPath(new URL('../hap-pipeline.mjs', import.meta.url));
+  const result = spawnSync(process.execPath, [pipeline, 'sync-native'], { encoding: 'utf8', env: {
+    ...process.env, CARGO_TARGET_DIR: root, READER_LOCK_DIR: root, READER_BUILD_LEASE_TOKEN: '',
+    READER_NATIVE_SYNC_KEEP_RUNS: '0',
+  } });
+  assert.ifError(result.error);
+  assert.match(result.stderr, /READER_NATIVE_SYNC_KEEP_RUNS must be a positive integer/);
+  assert.equal(result.status, 2);
+});
+
+test('a busy build lease keeps the failure diagnostic and a later prune protects its live owner', t => {
+  const root = mkdtempSync(join(tmpdir(), 'reader-attempt-build-lease-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const attempts = join(root, 'hap-attempts');
+  const env = { READER_LOCK_DIR: root };
+  const history = Array.from({ length: 5 }, (_, index) => {
+    const receipt = hapStageReceipt(attempts, {});
+    // Historical receipt times ahead of the current wall clock make sorting
+    // by completion time alone unsafe for the still-publishing process.
+    const endedAt = new Date(Date.now() + 86400000 + index * 1000).toISOString();
+    writeFileSync(receipt.file, JSON.stringify({ ...receipt.report, status: 'PASS', endedAt }));
+    return receipt.file;
+  });
+
+  const failure = hapStageReceipt(attempts, {});
+  const held = acquireBuildLease(env);
+  try {
+    beginBuildTracking(failure);
+    finishBuildAttempt(new Error('build lease was occupied'), env);
+    for (const file of history) assert.equal(existsSync(file), true, 'pruned without holding the build lease');
+    const report = JSON.parse(readFileSync(failure.file, 'utf8'));
+    assert.equal(report.status, 'FAIL');
+    assert.equal(report.failure, 'build lease was occupied');
+  } finally { endBuildTracking(); held.release(); }
+
+  const pipelineRuntimeUrl = new URL('../hap-pipeline/pipeline-runtime.mjs', import.meta.url).href;
+  const stageReceiptUrl = new URL('./hap-stage-receipt.mjs', import.meta.url).href;
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', [
+    'const { beginBuildTracking, finishBuildAttempt } = await import(process.argv[1]);',
+    'const { hapStageReceipt } = await import(process.argv[2]);',
+    'beginBuildTracking(hapStageReceipt(process.argv[3], {}));',
+    'finishBuildAttempt(undefined, { READER_LOCK_DIR: process.argv[4] });',
+  ].join('\n'), pipelineRuntimeUrl, stageReceiptUrl, attempts, root], { encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const current = JSON.parse(result.stdout);
+  assert.notEqual(JSON.parse(readFileSync(current.receipt, 'utf8')).ownerPid, process.pid);
+  for (const file of [current.receipt, failure.file, ...history.slice(2)]) assert.equal(existsSync(file), true);
+  for (const file of history.slice(0, 2)) assert.equal(existsSync(file), false);
+});
 
 function childFixture(t, exitCode = 0) {
   const root = mkdtempSync(join(tmpdir(), 'reader-native-preparation-'));

@@ -41,6 +41,7 @@ HAP 构建只执行产物构建与校验，嵌入式业务回归记为 `NOT_RUN`
 | `HVIGOR_SHARED_TOOLS` / `HVIGOR_USER_HOME` | 已准备的 Hvigor wrapper tools／用户目录 |
 | `CARGO_TARGET_DIR` | Core 构建输出根目录；HAP 构建、IDE preflight 与 `sync-native` 读取同一目录。相对路径以 Core 仓根目录为基准 |
 | `READER_LOCK_DIR` | 跨进程锁根目录，默认使用宿主系统临时目录；所有协作进程须使用同一配置 |
+| `READER_NATIVE_SYNC_KEEP_RUNS` | Native 同步完成后按目录 mtime 保留的备份数，默认 `3`，必须是正整数 |
 | `READER_HDC_SERVER_KEY` | HDC server 端点；目标仍必须通过 CLI 明确指定 |
 | `READER_HARMONY_SIGNING_PROFILE` | 私有签名配置路径；默认仍在本仓忽略的 `.reader-local/signing` 内 |
 
@@ -50,7 +51,9 @@ Windows 的 `.exe`、`.cmd`、`.bat` 按平台发现，工具 Node CLI 直接由
 
 SDK priority is `READER_HARMONY_SDK_HOME` → `HARMONY_SDK_HOME` → `DEVECO_SDK_HOME` → `OHOS_SDK_HOME`, then `local.properties` and discovered Studio SDKs. The shared environment contract is generated from Core and checked by workspace sync; this local copy keeps standalone Host source tools independent. HAP/IDE Native admission requires the canonical adjacent Core and Host workspace; Reader-UI is required only by explicitly selected checks that consume it. `READER_CORE_ROOT`, `READER_HARMONY_ROOT`, `READER_UI_ROOT` may identify the same real checkouts but cannot redirect full gates to unrelated repositories.
 
-Core gate receipts are validated and their stage logs copied only when `--core-gate-receipt <receipt.json>` is explicitly supplied. An absent receipt remains `NOT_RUN`; missing complete Host/Core evidence keeps `acceptanceEligible: false`, including when the requested class is `acceptance`. The build does not generate missing full-suite evidence automatically. HAP resources include an explicit font/license list whose bytes are checked inside each package. Failed build attempts retain redacted stage logs under `.reader-artifacts/hap-attempts/`.
+Core gate receipts are validated and their stage logs copied only when `--core-gate-receipt <receipt.json>` is explicitly supplied. An absent receipt remains `NOT_RUN`; missing complete Host/Core evidence keeps `acceptanceEligible: false`, including when the requested class is `acceptance`. The build does not generate missing full-suite evidence automatically. HAP resources include an explicit font/license list whose bytes are checked inside each package. `.reader-artifacts/hap-attempts/` keeps the five latest completed build attempts with their redacted stage logs. Attempts without a valid terminal receipt are left for manual diagnosis.
+
+Native sync marks successful replacements in `.reader-local/native-sync/sync-*/sync-complete.json` before pruning older completed backups. A legacy directory is eligible when its preflight receipt matches the stage, all staged inputs have been consumed, and the expected previous inputs are still present. Indeterminate directories are left for manual inspection.
 
 For local VM inspect/install, supply `--vm-log <current-emulator.log>` from the operator-confirmed current instance. The remote VM route may omit this log and records `guest-only` evidence. A supplied VM log is checked for the current Guest OS boot marker and subsequent signs of instability. All targets require completed boot, stable boot identity and stable SceneBoard across observations before any Bundle Manager operation. Interaction acceptance is verified separately.
 

@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { coreBuildSnapshot } from '../../../Reader-Core/scripts/build-input-snapshot.mjs';
+import { acquireBuildLease } from '../../../Reader-Core/scripts/lib/build-resource-lock.mjs';
 import { portableSpawnSync } from '../lib/harmony-toolchain.mjs';
 import { DEFAULT_RETAIN_RUNS } from './locks-and-retention.mjs';
 import { CORE_ROOT, HAP_PIPELINE_ENTRY, REPO_ROOT, fail } from './workspace-fingerprint.mjs';
@@ -81,9 +82,18 @@ export function recordBuildElapsed(label, started) {
   if (steps) steps.set(label, (steps.get(label) ?? 0) + performance.now() - started);
 }
 
-export function finishBuildAttempt(error) {
+export function finishBuildAttempt(error, env = process.env) {
   if (activeBuildTimings) activeBuildAttempt.report.timingBreakdownMs = buildTimingBreakdown();
-  activeBuildAttempt.finish(error);
+  let lease;
+  try { lease = acquireBuildLease(env); }
+  catch { /* A busy lease may have caused this failure. Preserve the receipt and defer pruning. */ }
+  try {
+    activeBuildAttempt.finish(error);
+    if (lease) activeBuildAttempt.prune();
+  } finally {
+    try { lease?.release(); }
+    catch (releaseError) { console.warn(`Reader HAP attempt retention could not release the build lease: ${releaseError.message}`); }
+  }
 }
 
 export function run(binary, args, options = {}) {
