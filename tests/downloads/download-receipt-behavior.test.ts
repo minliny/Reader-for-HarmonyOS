@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import type { ReaderCoreUpdateEvent } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
+import { ReaderCoreRequestError, type ReaderCoreUpdateEvent } from '../../entry/vendor/core-harmony/sdk/reader_core.ts';
 import { cacheDownloadChapter, downloadChapterUrl, importDownloadSource, installDownloadCatalog } from '../helpers/download-book-fixture.ts';
 import { createDownloadRuntimePortFixture } from '../helpers/download-runtime-ports-fixture.ts';
 import { createRealCoreCliRuntime, type RealCoreCliRuntimeOptions } from '../helpers/real-core-cli-runtime.ts';
@@ -145,6 +145,92 @@ test('a lost control reply is settled and read back from the exact Core-generate
   assert.equal(settlements[0].params.operationId, expected.operationId);
   const { data } = await cli.request(query, expected);
   assert.equal((data.receipt as Payload).phase, 'settled');
+});
+
+test('real Core settles the newly fetched body and its own token after logical library restore', async t => {
+  const exactReads: Payload[] = [];
+  const cli = await openDownloadCore(t, {
+    freshStorageFormat: 'library50',
+    onResult(method, params, event) {
+      if (method === query && params.expected !== undefined) {
+        assert.equal((event.data.receipt as Payload).phase, 'committed');
+        exactReads.push(params);
+      }
+    },
+  });
+  const { sourceId, bookId, title, author } = book;
+  const identity = { sourceId, bookId };
+  const bookUrl = `https://example.test/${bookId}`;
+  const oldBody = 'Public old chapter body';
+  const newBody = 'Different public body fetched after restore.';
+  // Keep the same URL across restore. Core decodes its inline body during
+  // prefetch, without an HTTP callback or a second chapter.content write.
+  const chapterUrl = `data:text/html,${encodeURIComponent(`<article>${newBody}</article>`)}`;
+  const chapter = { ...identity, chapterIndex: 0, chapterTitle: 'Chapter', chapterUrl };
+  const refreshCatalog = async () => {
+    await cli.request('book.detail', {
+      sourceId, book: { bookId, title, author }, bookUrl, detailResponse: '<main>Book detail</main>',
+    });
+    const { data } = await cli.request('book.toc', {
+      ...identity, tocUrl: bookUrl, tocResponse: `<ol><li><a href="${chapterUrl}">Chapter</a></li></ol>`,
+    });
+    assert.equal(data.catalogInstalled, true);
+  };
+  const checkChapter = async (runtime: typeof cli, state: string, body: string) => {
+    const { data } = await runtime.request('cache.book.status', { ...identity, includeChapterStates: true });
+    const [row] = data.chapters as Payload[];
+    assert.equal(row.chapterIndex, 0);
+    assert.equal(row.state, state);
+    assert.equal(row.cachedBytes, Buffer.byteLength(body));
+  };
+  await refreshCatalog();
+  await cli.request('bookshelf.add', { ...identity, title, author });
+  await cli.request('chapter.content', { ...chapter, chapterResponse: `<article>${oldBody}</article>` });
+  await checkChapter(cli, 'cached', oldBody);
+
+  const password = 'public restore download fixture';
+  const { data: archive } = await cli.request('library.package.export', { password });
+  const { data: restored } = await cli.request('library.package.restore.apply', {
+    operationId: 'quarantined-v1-restore-download', password, quarantineRestoredRules: true,
+    content: archive.content, packageSha256: archive.packageSha256,
+  });
+  assert.equal(restored.status, 'committedCurrent');
+  await refreshCatalog();
+  await checkChapter(cli, 'missing', '');
+  await assert.rejects(cli.request('chapter.content', { ...chapter, cacheOnly: true }),
+    (error: unknown) => error instanceof ReaderCoreRequestError && error.event.error.details?.category === 'CACHE_MISSING');
+
+  const gateway = new DownloadCore(createDownloadRuntimePortFixture(cli));
+  t.after(() => gateway.dispose());
+  const { data: prefetch } = await gateway.requestExact('cache.book.prefetch', {
+    ...identity, chapterRange: [0, 1], priority: 0, requestedAt: Date.now(), progressEvents: true,
+  });
+  const leases = prefetch.materializations as Payload[];
+  assert.equal(leases.length, 1);
+  const [{ chapterIndex, token, hasImages }] = leases;
+  assert.equal(chapterIndex, 0);
+  assert.equal(hasImages, false);
+  assert.ok(typeof token === 'string' && token.length > 0);
+  await checkChapter(cli, 'inProgress', newBody);
+  const { data: report } = await gateway.requestExact('cache.chapter.materialization.report', {
+    ...identity, chapterIndex, token, outcome: 'completed', reportedAt: Date.now(),
+  });
+  assert.equal(report.state, 'completed');
+  assert.equal(report.retainedCachedBody, true);
+  await gateway.finishTextPrefetch(identity);
+  assert.deepEqual(exactReads.map(params => params.action), ['prefetch', 'report']);
+
+  await cli.close();
+  const cold = await createRealCoreCliRuntime({ dataDirectory: cli.getUIAbilityContext().filesDir });
+  try {
+    for (const params of exactReads) {
+      const { data } = await cold.request(query, params);
+      assert.equal((data.receipt as Payload).phase, 'settled');
+    }
+    await checkChapter(cold, 'completed', newBody);
+    const { data } = await cold.request('chapter.content', { ...chapter, cacheOnly: true });
+    assert.equal(data.content, newBody);
+  } finally { await cold.close(); }
 });
 
 // The existing CLI waits for the terminal result and cannot answer the Host
