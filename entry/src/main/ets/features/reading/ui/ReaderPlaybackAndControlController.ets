@@ -178,9 +178,12 @@ export class ReaderPlaybackAndControlController {
         next.transition.intent = 'forward';
       }
     }
-    this.prepareControlPage(readerControlHostPage(next));
+    const previousVisit = this.ctx.shared.controlDirectory.visitRevision();
     this.ctx.renderState.chrome.controlOpenRevision += 1;
     this.ctx.shared.controlDirectory.request(next);
+    if (this.ctx.shared.controlDirectory.visitRevision() === previousVisit) {
+      this.prepareControlPage(readerControlHostPage(next));
+    }
     this.syncControlWindowChrome(false);
   }
 
@@ -250,7 +253,6 @@ export class ReaderPlaybackAndControlController {
     const timing = this.controlTiming();
     const next = setReaderControlHostPage(this.ctx.shared.controlDirectory.visualSession(), page, timing);
     this.requestControlSession(next);
-    this.prepareControlPage(page);
   }
 
   requestControlSession(next: ReaderControlSessionState): void {

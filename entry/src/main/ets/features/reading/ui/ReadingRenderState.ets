@@ -47,6 +47,14 @@ import type { ReadingSurfacePageFragment } from './ReadingSurface';
 
 export type ReaderBookmarkHintTone = 'meta' | 'primary' | 'accent';
 
+export interface ReaderBookmarkViewportRange {
+  chapterIndex: number;
+  startScalar: number;
+  endScalar: number;
+  continuous: boolean;
+  anchorToken: string;
+}
+
 export function readBatteryPercentSafe(): number {
   try {
     return Number.isFinite(batteryInfo.batterySOC) && batteryInfo.batterySOC >= 0 ?
@@ -453,6 +461,37 @@ export class ReadingRenderState {
       (mark.positionScope.sourceId === identity.sourceId && mark.positionScope.bookId === identity.bookId);
   }
 
+  bookmarkViewportRange(): ReaderBookmarkViewportRange | undefined {
+    const chapter = this.published.currentChapter;
+    if (chapter === undefined) return undefined;
+    if (this.continuousActive()) {
+      const projection = this.published.continuousProjection;
+      if (projection.fragments.length === 0 || projection.chapterIndex !== chapter.chapterIndex) {
+        return undefined;
+      }
+      const rawScalar = this.published.continuousVisibleScalar;
+      const startScalar = Number.isFinite(rawScalar) ? Math.max(0, Math.round(rawScalar)) : 0;
+      const endIdx = Math.min(projection.fragments.length - 1, Math.max(0, projection.visibleEnd));
+      const endScalar = Math.max(startScalar + 1, projection.fragments[endIdx]?.endScalar ?? startScalar + 1);
+      return {
+        chapterIndex: chapter.chapterIndex,
+        startScalar,
+        endScalar,
+        continuous: true,
+        anchorToken: `c:${startScalar}:${endScalar}`,
+      };
+    }
+    const page = this.published.currentPage;
+    if (page === undefined) return undefined;
+    return {
+      chapterIndex: chapter.chapterIndex,
+      startScalar: page.startScalar,
+      endScalar: page.endScalar,
+      continuous: false,
+      anchorToken: `${page.startScalar}:${page.endScalar}`,
+    };
+  }
+
   pageBookmarkEnabled(route: ReadingSessionRoute): boolean {
     const anchor = this.bookmarkFeedbackAnchor(route);
     return anchor.length > 0 && route.bookmarkIdentity() !== undefined &&
@@ -460,21 +499,20 @@ export class ReadingRenderState {
   }
 
   pageBookmarkStatus(route: ReadingSessionRoute): ReaderBookmarkStatus {
-    const page = this.published.currentPage;
-    if (page === undefined) return 'unknown';
+    const range = this.bookmarkViewportRange();
+    if (range === undefined) return 'unknown';
     return readerBookmarkPageStatus(
       this.published.chapterBookmarks,
-      page.startScalar,
-      page.endScalar,
+      range.startScalar,
+      range.endScalar,
       (mark: LocalReadingBookmark): boolean => this.matchesBookmarkChapter(mark, route),
     );
   }
 
   bookmarkFeedbackAnchor(route: ReadingSessionRoute): string {
-    const page = this.published.currentPage;
-    const chapter = this.published.currentChapter;
-    if (page === undefined || chapter === undefined) return '';
-    return `${route.sourceId()}:${route.bookId()}:${chapter.chapterIndex}:${page.startScalar}:${page.endScalar}`;
+    const range = this.bookmarkViewportRange();
+    if (range === undefined) return '';
+    return `${route.sourceId()}:${route.bookId()}:${range.chapterIndex}:${range.anchorToken}`;
   }
 
   bookmarkPendingAt(anchor: string): boolean {

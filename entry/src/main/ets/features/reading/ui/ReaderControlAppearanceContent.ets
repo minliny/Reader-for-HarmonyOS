@@ -12,13 +12,18 @@ import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerMorePresentation } from '../../../ui/foundation/ReaderUiSymbolCatalog';
 import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { READER_THEME_DEFINITIONS, type ReaderThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
+import {
+  findReaderTheme,
+  READER_THEME_DEFINITIONS,
+  type ReaderThemeDefinition,
+} from '../../../ui/foundation/ReaderThemeRegistry';
 import type { ReaderChineseConversionMode } from '../../../common/reading/ReaderChineseConversionTypes';
 import { isReaderPageTurnStyleAvailable, type ReaderPageTurnStyle } from '../../../common/reading/ReaderSettingsState';
 import {
-  createDefaultReaderAppearanceSnapshot, moveReaderAppearanceFontSlot, readerAppearanceCanStep,
-  type ReaderAppearanceAlignment, type ReaderAppearanceFont, type ReaderAppearanceFontSlot, type ReaderAppearanceIndent,
-  type ReaderAppearanceMetric, type ReaderAppearanceSnapshot, type ReaderAppearanceStepDirection, type ReaderAppearanceTheme,
+  createDefaultReaderAppearanceSnapshot, formatReaderAppearanceMetricValue, moveReaderAppearanceFontSlot,
+  readerAppearanceCanStep, type ReaderAppearanceAlignment, type ReaderAppearanceFont, type ReaderAppearanceFontSlot,
+  type ReaderAppearanceIndent, type ReaderAppearanceMetric, type ReaderAppearanceSnapshot,
+  type ReaderAppearanceStepDirection, type ReaderAppearanceTheme,
 } from '../application/ReaderAppearanceState';
 import { readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
 import type { ReaderControlFontOrderPresentation } from '../presentation/ReaderControlState';
@@ -41,11 +46,7 @@ function metricLabel(metric: ReaderAppearanceMetric): string {
 }
 
 function metricValueText(snapshot: ReaderAppearanceSnapshot, metric: ReaderAppearanceMetric): string {
-  if (metric === 'fontSize') return `${snapshot.fontSize}`;
-  if (metric === 'lineHeightMultiplier') return snapshot.lineHeightMultiplier.toFixed(1);
-  if (metric === 'paragraphSpacing') return `${snapshot.paragraphSpacing}`;
-  if (metric === 'letterSpacing') return snapshot.letterSpacing.toFixed(1);
-  return `${snapshot.pageMarginOffset ?? 0}`;
+  return formatReaderAppearanceMetricValue(snapshot, metric);
 }
 
 function themeSummaryText(snapshot: ReaderAppearanceSnapshot): string {
@@ -449,14 +450,16 @@ export struct ReaderControlAppearanceContent {
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
             ReaderPanelChoiceButton({
               scheme: this.appScheme, label: '设为日间主题',
-              selected: this.snapshot.dayTheme === this.snapshot.activeTheme, available: true,
+              selected: this.snapshot.dayTheme === this.snapshot.activeTheme,
+              available: findReaderTheme(this.snapshot.activeTheme)?.scheme === 'day',
               actionEnabled: this.actionable(),
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onSetDayTheme(this.snapshot.activeTheme),
             })
             ReaderPanelChoiceButton({
               scheme: this.appScheme, label: '设为夜间主题',
-              selected: this.snapshot.nightTheme === this.snapshot.activeTheme, available: true,
+              selected: this.snapshot.nightTheme === this.snapshot.activeTheme,
+              available: findReaderTheme(this.snapshot.activeTheme)?.scheme === 'night',
               actionEnabled: this.actionable(),
               inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onSetNightTheme(this.snapshot.activeTheme),

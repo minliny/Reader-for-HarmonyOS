@@ -53,6 +53,7 @@ export struct ReaderControlDirectoryContent {
   @Prop chapterDownloadEnabled: boolean = false;
   @Prop mangaSearch: boolean = false;
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
+  @Prop currentPageBookmarkEnabled: boolean = true;
   @Prop bookmarkLoadFailed: boolean = false;
   @Prop bookmarkLoadMessage: string = '';
   @Prop bookmarkRecovery: ReadingDirectoryRecovery = EMPTY_READING_DIRECTORY_RECOVERY;
@@ -75,6 +76,7 @@ export struct ReaderControlDirectoryContent {
   onDeleteBookmarks: (times: number[]) => void = (_times: number[]): void => {};
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void =
     (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+  onCreateCurrentPageBookmark: (() => void) | undefined = undefined;
   onRetryBookmarkLoad: () => void = (): void => {};
   private mounted: boolean = false;
   private editorFocused: boolean = false;
@@ -214,6 +216,10 @@ export struct ReaderControlDirectoryContent {
         catalogComplete: this.catalogComplete,
         catalogBusy: this.catalogLoading,
         catalogMessage: this.catalogLoadFailed ? '目录加载失败，已保留当前条目' : '',
+        catalogChapterCount: this.catalogChapterCount,
+        catalogCurrentPosition: this.catalogCurrentPosition,
+        catalogReadableChapterCount: this.catalogReadableChapterCount,
+        catalogReadablePosition: this.catalogReadablePosition,
         bookmarkLoadFailed: this.bookmarkLoadFailed,
         bookmarkLoadMessage: this.bookmarkLoadMessage,
         interactionEnabled: this.interactionEnabled,
@@ -223,6 +229,7 @@ export struct ReaderControlDirectoryContent {
         downloadEnabled: this.chapterDownloadEnabled && this.bookmarkRecovery.offlineBlocked !== true,
         bookmarkWriteEnabled: this.bookmarkRecovery.bookmarkWriteEnabled === true,
         bookmarkCreationEnabled: this.chapterStartBookmarkCreationEnabled,
+        currentPageBookmarkEnabled: this.currentPageBookmarkEnabled,
         onRequireCatalog: this.onRequireCompleteCatalog,
         onRetryBookmarks: this.onRetryBookmarkLoad,
         onReturnDirectory: (): void => { if (this.canAct()) this.onTabChange('directory'); },
@@ -232,6 +239,7 @@ export struct ReaderControlDirectoryContent {
         onDownloadChapter: this.onDownloadChapter,
         onDeleteBookmarks: this.onDeleteBookmarks,
         onCreateBookmark: this.onCreateChapterStartBookmark,
+        onCreateCurrentPageBookmark: this.onCreateCurrentPageBookmark,
       }).width('100%');
     }.width('100%');
   }

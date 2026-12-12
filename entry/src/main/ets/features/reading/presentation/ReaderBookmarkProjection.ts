@@ -432,6 +432,17 @@ export type ReaderDirectoryChapterStartBookmarkRequest = {
   chapterTitle: string;
 };
 
+/** Exact current-page reading anchor emitted by adding a bookmark from the bookmarks tab. */
+export type ReaderCurrentPageBookmarkRequest = {
+  positionScope?: RemoteReadingPositionScope;
+  chapterIndex: number;
+  chapterOffset: number;
+  chapterTitle: string;
+  /** Captured original text from this exact visible page; never a user note. */
+  bookText?: string;
+  onSettled?: (success: boolean) => void;
+};
+
 /**
  * One physical-page bookmark toggle emitted by the reading gesture layer.
  * Existing bookmarks are identified only by Core-owned primary keys; an empty
