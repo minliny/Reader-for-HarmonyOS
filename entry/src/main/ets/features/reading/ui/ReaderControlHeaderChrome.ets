@@ -1,3 +1,5 @@
+import { readerPressOpacity, readerPressScale }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
@@ -25,6 +27,9 @@ interface ReaderControlHeaderRead {
   readonly directSheetVisible: () => boolean;
   readonly directSheetClosing: () => boolean;
   readonly actionInputEnabled: () => boolean;
+  readonly pressed: () => boolean;
+  readonly reduceMotion: () => boolean;
+  readonly observePress: (event: TouchEvent, enabled: boolean) => void;
 }
 
 interface ReaderControlHeaderActions {
@@ -142,7 +147,8 @@ function ReaderControlHeaderAction($$: ReaderControlHeaderInput) {
       ReaderControlHeaderActionPaint({ scene: $$.scene });
     }.constraintSize({ minWidth: READER_CONTROL_HEADER_TOUCH_SIZE, minHeight: READER_CONTROL_HEADER_TOUCH_SIZE })
       .padding(0)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.scene.read.scheme(), 8, 8, $$.scene.actionEnabled()))
+      .backgroundColor(Color.Transparent)
+      .onTouch((event: TouchEvent): void => $$.scene.read.observePress(event, $$.scene.actionEnabled()))
       .id('reader-control-collapse').enabled($$.scene.actionEnabled())
       .hitTestBehavior($$.scene.actionEnabled() ? HitTestMode.Block : HitTestMode.None)
       .accessibilityText($$.scene.read.directSheetVisible() ? '关闭' + headerTitle($$.scene.read.location()) : '返回阅读主控')
@@ -162,7 +168,10 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
         iconColor: readerAppColor('TOK_READ_INK', $$.scene.read.scheme()),
       });
     }.width(32).height(32).borderRadius(16)
-      .backgroundColor(headerActionFill('soft', $$.scene))
+      .attributeModifier(new ReaderPressFeedback(headerActionFill('soft', $$.scene), $$.scene.read.scheme(),
+        16, 16, $$.scene.actionEnabled(), $$.scene.read.pressed(), false))
+      .scale(readerPressScale($$.scene.read.pressed(), $$.scene.read.reduceMotion()))
+      .opacity(readerPressOpacity($$.scene.read.pressed(), $$.scene.read.reduceMotion()))
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
   } else {
     Text('返回').fontFamily(headerActionStyle($$.scene.read.location().module).fontFamily)
@@ -172,7 +181,10 @@ function ReaderControlHeaderActionPaint($$: ReaderControlHeaderInput) {
       .fontColor(readerAppColor('app.readerIsland.controlInk', $$.scene.read.scheme()))
       .constraintSize({ minWidth: $$.scene.read.location().module === 'tts' ? 54 : 40, minHeight: 26 })
       .padding({ left: 10, right: 10 })
-      .backgroundColor(headerActionFill('elevated', $$.scene)).borderRadius(8)
+      .attributeModifier(new ReaderPressFeedback(headerActionFill('elevated', $$.scene), $$.scene.read.scheme(),
+        8, 8, $$.scene.actionEnabled(), $$.scene.read.pressed(), false))
+      .scale(readerPressScale($$.scene.read.pressed(), $$.scene.read.reduceMotion()))
+      .opacity(readerPressOpacity($$.scene.read.pressed(), $$.scene.read.reduceMotion()))
       .border({ width: TOK_BORDER_W, color: readerAppColor('app.readerIsland.controlBorder', $$.scene.read.scheme()) })
       .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
   }

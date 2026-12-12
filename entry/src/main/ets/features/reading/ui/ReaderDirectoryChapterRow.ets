@@ -1,4 +1,5 @@
-import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
+import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderActionAccessibility, readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
@@ -12,6 +13,7 @@ import { readerDirectoryChapterTitle } from '../presentation/ReaderDirectoryProj
 
 @Component
 struct ReaderDirectoryRowAccessory {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop scheme: string = 'day';
   @Prop symbol: Resource;
   @Prop label: string = '';
@@ -30,6 +32,8 @@ struct ReaderDirectoryRowAccessory {
     }.width(44).height(this.rowHeight).padding(0).accessibilityText(this.label)
       .attributeModifier(new ReaderActionAccessibility(this.label, this.actionEnabled, false, true,
         new ReaderPressFeedback(Color.Transparent, this.scheme, 6, 6, this.actionEnabled, this.isPressed, false), 'nativeButton'))
+      .scale(readerPressScale(this.isPressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.isPressed, this.reduceMotion))
       .onTouch((event: TouchEvent): void => this.onPress(event))
       .onClick(this.onAction);
   }
@@ -37,6 +41,7 @@ struct ReaderDirectoryRowAccessory {
 
 @Component
 export struct ReaderDirectoryChapterRow {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop @Watch('clearPress') entry: LocalReadingTocEntry;
   @Prop rowHeight: number = 44;
@@ -54,7 +59,9 @@ export struct ReaderDirectoryChapterRow {
   onDeleteBookmarks: (times: number[]) => void = (_times: number[]): void => {};
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void = (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
   @State private pressed: string = '';
-  private readonly press = new ReaderDelayedRowPress((key: string): void => { this.pressed = key; });
+  private readonly press = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
+  });
 
   aboutToDisappear(): void { this.clearPress(); }
   private clearPress(): void { this.press.cancel(); }
@@ -156,8 +163,11 @@ export struct ReaderDirectoryChapterRow {
         });
       }
     }.width('100%').height(this.rowHeight)
-      .backgroundColor(readerAppColor(this.pressed === 'chapter' ? 'TOK_READ_ACTIVE_SOFT' :
-        this.entry.index === this.currentChapterIndex ? 'TOK_READ_ACTIVE_SOFT' : 'app.surface.transparent', this.scheme))
+      .attributeModifier(new ReaderPressFeedback(readerAppColor(this.entry.index === this.currentChapterIndex ?
+        'TOK_READ_ACTIVE_SOFT' : 'app.surface.transparent', this.scheme), this.scheme, 0, 0, this.current(),
+        this.pressed === 'chapter', false))
+      .scale(readerPressScale(this.pressed === 'chapter', this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed === 'chapter', this.reduceMotion))
       .border({
         width: { bottom: TOK_BORDER_W },
         color: readerAppColor('TOK_LINE', this.scheme),

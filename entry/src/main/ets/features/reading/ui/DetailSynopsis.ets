@@ -8,6 +8,11 @@ import { READER_ACTION_MIN_TARGET, readerUnionTouchRegion } from '../../../ui/co
 import { DETAIL_SYNOPSIS_COLLAPSED_LINES, resolveDetailSynopsis,
   type DetailSynopsis as DetailSynopsisState } from '../presentation/DetailSynopsisPolicy';
 
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerAnimatePress, ReaderDelayedRowPress, readerPressOpacity, readerPressScale }
+  from '../../../ui/foundation/ReaderPressMotion';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+
 const DETAIL_SYNOPSIS_TOGGLE_HEIGHT = 26;
 
 @Component
@@ -20,12 +25,33 @@ export struct DetailSynopsis {
   @State private synopsis: DetailSynopsisState = { text: '', kind: 'hidden' };
   @State private expanded: boolean = false;
   private textWidth: number = 0;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressed: boolean = false;
+  private readonly rowPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key.length > 0; });
+  });
+
+  aboutToDisappear(): void { this.rowPress.cancel(); }
 
   aboutToAppear(): void { this.refreshSynopsis(); }
 
-  private resetExpansion(): void { this.expanded = false; }
+  private resetExpansion(): void { this.rowPress.cancel(); this.expanded = false; }
+
+  private toggleExpansion(): void {
+    if (!this.canToggle() || this.synopsis.kind !== 'long') return;
+    const next = !this.expanded;
+    if (this.reduceMotion) {
+      this.expanded = next;
+      return;
+    }
+    const motion = readerMotionAnimateParam(next ? 'dropdown.menu.expand' : 'dropdown.menu.collapse', false);
+    try {
+      this.getUIContext().animateTo(motion, (): void => { this.expanded = next; });
+    } catch (_) { this.expanded = next; }
+  }
 
   private refreshSynopsis(): void {
+    this.rowPress.cancel();
     const fallback = resolveDetailSynopsis(this.intro);
     const lines = fallback.kind === 'hidden' || this.textWidth <= 0 ? undefined : this.measureLines(fallback.text);
     if (lines !== undefined) {
@@ -85,6 +111,7 @@ export struct DetailSynopsis {
         if (this.collapsed()) {
           Column().width('100%').height('18fp')
             .linearGradient(this.paperFade())
+            .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('dropdown.menu.collapse', this.reduceMotion)))
             .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
         }
       }
@@ -102,16 +129,23 @@ export struct DetailSynopsis {
           .fontWeight(FontWeight.Medium).fontSize(12).lineHeight('16fp')
           .fontColor(readerAppColor('TOK_GREEN', this.scheme));
         ReaderSymbolIcon({ symbol: readerUiSymbol('chevronDown'), iconSize: 12,
-          iconColor: readerAppColor('TOK_GREEN', this.scheme), iconRotation: this.expanded ? 180 : 0 });
+          iconColor: readerAppColor('TOK_GREEN', this.scheme) })
+          .rotate({ angle: this.expanded ? 180 : 0 });
       }.alignItems(VerticalAlign.Center);
     }
+    .scale(readerPressScale(this.pressed, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
     .id('reader-detail-summary-toggle')
     .width('100%').constraintSize({ minHeight: DETAIL_SYNOPSIS_TOGGLE_HEIGHT })
     .padding(0).margin({ top: 3 })
     .responseRegion(readerUnionTouchRegion('100%', DETAIL_SYNOPSIS_TOGGLE_HEIGHT))
-    .backgroundColor(Color.Transparent)
+    .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme,
+      DETAIL_SYNOPSIS_TOGGLE_HEIGHT / 2, DETAIL_SYNOPSIS_TOGGLE_HEIGHT / 2, this.canToggle(), this.pressed, false))
+    .onTouch((event: TouchEvent): void => {
+      this.rowPress.observe(event, 'summary', this.canToggle() && this.synopsis.kind === 'long');
+    })
     .accessibilityText(this.expanded ? '收起内容简介' : '展开全部内容简介')
-    .onClick((): void => { if (this.canToggle() && this.synopsis.kind === 'long') this.expanded = !this.expanded; });
+    .onClick((): void => this.toggleExpansion());
   }
 
   build() {

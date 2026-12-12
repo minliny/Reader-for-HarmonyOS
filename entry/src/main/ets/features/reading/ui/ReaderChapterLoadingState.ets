@@ -1,3 +1,5 @@
+import { readerPressOpacity, readerPressScale, readerPressAnimation, readerPressTarget, ReaderPressTarget }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderIconButton } from '../../../ui/controls/ReaderIconButton';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { readerAppColor, readerThemeDefinition } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -11,6 +13,9 @@ import { ReaderPaperBackground } from './ReaderPaperBackground';
 /** A pending chapter is visible navigation, not an admitted reading position. */
 @Component
 export struct ReaderChapterLoadingState {
+  @State private pressTarget: ReaderPressTarget | undefined = undefined;
+  aboutToDisappear(): void { this.pressTarget = undefined; }
+
   @Prop theme: ReaderAppearanceTheme = 'day';
   @Prop expanded: boolean = false;
   @Prop chapterTitle: string = '';
@@ -65,13 +70,13 @@ export struct ReaderChapterLoadingState {
           .height(38)
           .padding({ left: 18, right: 18 })
           .border({ width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme()) })
-          .attributeModifier(new ReaderPressFeedback(
-            readerAppColor('TOK_PRIMARY_SOFT', this.scheme()),
-            this.scheme(),
-            19,
-            19,
-            this.active,
-          ))
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme()),
+            this.scheme(), 19, 19, this.active, this.pressTarget?.key === 'switch', false))
+          .scale(readerPressScale(this.pressTarget?.key === 'switch', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressTarget?.key === 'switch', this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'switch', this.active); })
+          .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
           .accessibilityText('切换书源')
           .onClick((): void => { this.onSwitchSource?.(); });
         }
