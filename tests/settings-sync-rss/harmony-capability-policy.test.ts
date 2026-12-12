@@ -452,7 +452,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
 
   const manga = readFileSync(join(etsRoot, 'features/manga/ui/MangaReadingSurface.ets'), 'utf8');
   const mangaTools = manga.slice(manga.indexOf('private tools()'), manga.indexOf('private moreMenuRow('));
-  assert.match(mangaTools, /\.padding\(resolveMangaToolsPadding\(\s*this\.insets\(this\.metrics\)\.top,\s*this\.insets\(this\.metrics\)\.left,\s*this\.insets\(this\.metrics\)\.right,?\s*\)\)/);
+  assert.ok(mangaTools.includes('.padding(resolveMangaToolsPadding('));
+  assert.match(mangaTools, /resolveMangaToolsPadding\(\s*this\.insets\(this\.metrics\)\.top,\s*this\.insets\(this\.metrics\)\.left,\s*this\.insets\(this\.metrics\)\.right,?\s*\)/);
   assert.match(mangaTools, /ReaderReadingTopBar\(\{\s*variant:\s*'manga'/);
   assert.doesNotMatch(mangaTools, /\.backgroundEffect\(|\.shadow\(/);
   assert.match(manga, /\.backgroundColor\(this\.paper\(\)\)/);

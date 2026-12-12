@@ -32,36 +32,13 @@ import { READER_CONTROL_MR1_DOCK_TRANSLATE_Y } from '../../entry/src/main/ets/fe
 import { buildReaderSessionLaunchGeometry } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchPresentation.ts';
 import { ReaderSessionLaunchController } from '../../entry/src/main/ets/features/reading/ui/ReaderSessionLaunchController.ts';
 
-function stripArkUiStructsAndBuilders(source: string): string {
-  // Strip @Component struct ... { ... } and @Builder functions so non-UI classes
-  // in .ets files can be executed directly under Node's TypeScript stripper.
-  let out = source.replace(/@(?:Observed|Track|State|Prop|Link|Provide|Consume|Watch|StorageLink|StorageProp|Local|Param|Once|Event)\b(?:\([^)\n]*\))?[ \t]*(?:\r?\n)?/g, '');
-  const removeBlock = (text: string, markerRe: RegExp): string => {
-    let result = text;
-    while (true) {
-      const m = markerRe.exec(result);
-      if (!m) break;
-      const braceStart = result.indexOf('{', m.index);
-      if (braceStart < 0) break;
-      let depth = 0;
-      let end = braceStart;
-      for (let i = braceStart; i < result.length; i += 1) {
-        if (result[i] === '{') depth += 1;
-        else if (result[i] === '}') {
-          depth -= 1;
-          if (depth === 0) {
-            end = i + 1;
-            break;
-          }
-        }
-      }
-      result = result.slice(0, m.index) + result.slice(end);
-    }
-    return result;
-  };
-  out = removeBlock(out, /@Component\s+(?:export\s+)?struct\s+[A-Za-z0-9_]+\s*\{/);
-  out = removeBlock(out, /@Builder\s+(?:export\s+)?function\s+[A-Za-z0-9_]+\s*\([^)]*\)\s*\{/);
-  return out;
+function stripControlPanelScrimBuilder(source: string): string {
+  const scrimStart = source.indexOf('\ninterface ReaderControlPanelScrimProps');
+  const trimmed = scrimStart >= 0 ? source.slice(0, scrimStart) : source;
+  return trimmed.replace(
+    /@(?:Observed|Track|State|Prop|Link|Provide|Consume|Watch|StorageLink|StorageProp|Local|Param|Once|Event)\b(?:\([^)\n]*\))?[ \t]*(?:\r?\n)?/g,
+    '',
+  );
 }
 
 const hooks = registerStrictHarmonyHooks({
@@ -75,20 +52,14 @@ const hooks = registerStrictHarmonyHooks({
     '@ohos.vibrator': 'export default { startVibration: async () => {} };',
     '../../../ui/foundation/ReaderMotionPolicy': 'export function readerMotionReducedFadeParam(onFinish) { return { duration: 150, onFinish }; }',
     '../application/ReadingPlatformBridge': 'export function subscribeReaderHoldingHand() { return () => {}; }',
-    './ReaderControlPanelHost': 'export class ReaderControlPanelFrame { constructor(facts) { Object.assign(this, facts); } } export function ReaderControlPanel() {}',
   },
   load(url) {
     const parsed = new URL(url);
-    if (
-      parsed.protocol === 'file:' &&
-      (parsed.pathname.endsWith('/ReaderControlPanelSurface.ets') ||
-        parsed.pathname.endsWith('/ReaderControlDirectoryHost.ets'))
-    ) {
+    if (parsed.protocol === 'file:' && parsed.pathname.endsWith('/ReaderControlPanelSurface.ets')) {
       const raw = readFileSync(fileURLToPath(parsed), 'utf8');
-      const stripped = stripArkUiStructsAndBuilders(raw);
       return {
         format: 'module',
-        source: stripTypeScriptTypes(stripped, { mode: 'strip', sourceUrl: parsed.href }),
+        source: stripTypeScriptTypes(stripControlPanelScrimBuilder(raw), { mode: 'strip', sourceUrl: parsed.href }),
         shortCircuit: true,
       };
     }
@@ -100,7 +71,7 @@ const { ReaderControlPanelMotionPaint, ReaderControlPanelRuntimeHost } = await i
   '../../entry/src/main/ets/features/reading/ui/ReaderControlPanelSurface.ets'
 );
 const { ReaderControlDirectorySession } = await import(
-  '../../entry/src/main/ets/features/reading/ui/ReaderControlDirectoryHost.ets'
+  '../../entry/src/main/ets/features/reading/presentation/ReaderControlDirectorySession.ts'
 );
 hooks.deregister();
 
