@@ -70,9 +70,9 @@ export struct ReaderWebDavLibraryPanel {
   @State @Watch('reportBusy') private editing: boolean = false;
   @State @Watch('reportBusy') private action: LibraryAction | 'configure' | 'preferences' | undefined = undefined;
   @State @Watch('reportBusy') private preview: SyncLibraryBackupResult | undefined = undefined;
+  @State @Watch('reportBusy') private confirmation: boolean = false;
   @State private previewTime: string = '';
   private mounted: boolean = false;
-  private confirmation: boolean = false;
   private formBusy: boolean = false;
   private reportedBusy: boolean = false;
   private reportedRequestPending: boolean = false;
@@ -324,8 +324,7 @@ export struct ReaderWebDavLibraryPanel {
         candidate.fileName === row?.fileName && candidate.providerIdentity === row?.providerIdentity));
     if (!current()) return;
     this.confirmation = true;
-    this.reportBusy();
-    const close = (): void => { this.confirmation = false; this.reportBusy(); };
+    const close = (): void => { this.confirmation = false; };
     const recover = (): void => {
       if (!this.current(opening)) return;
       close();
@@ -476,9 +475,9 @@ export struct ReaderWebDavLibraryPanel {
         secondaryText: `包含原书 ${this.preview.included ?? 0} 本，缺少原书 ${this.preview.missing ?? 0} 本` });
       Row({ space: TOK_SPACE_SM }) {
         ReaderButton({ scheme: this.scheme, variant: 'subtle', label: '取消', layout: 'equal',
-          onAction: (): void => { if (this.canAct()) this.cancelPreview(); } });
+          actionEnabled: this.canAct(), onAction: (): void => this.cancelPreview() });
         ReaderButton({ scheme: this.scheme, variant: 'primary', label: '恢复…', layout: 'equal',
-          onAction: (): void => this.confirm('apply') });
+          actionEnabled: this.canAct(), onAction: (): void => this.confirm('apply') });
       }.width('100%').padding(TOK_SPACE_SM);
     } else {
       this.summary();

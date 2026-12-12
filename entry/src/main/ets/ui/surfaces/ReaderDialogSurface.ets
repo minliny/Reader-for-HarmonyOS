@@ -10,6 +10,8 @@ import type { ReaderAppColorRole } from '../foundation/ReaderAppColors';
 import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
+  from '../foundation/ReaderPressMotion';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
 import { DialogSpecId, DialogSurfaceSpec, readerSurfaceElevation, resolveDialogSpec }
   from './ReaderSurfaceSpecs';
@@ -76,6 +78,8 @@ export class DialogActionView {
  */
 @Component
 export struct ReaderDialogSurface {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private press: ReaderPressTarget | undefined = undefined;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerWindowMetricsRevision') private readerWindowMetricsRevision: number = 0;
   @Prop specId: DialogSpecId = 'book-removal';
@@ -84,18 +88,19 @@ export struct ReaderDialogSurface {
   @Prop containerWidthVp: number = 0;
   @Prop leadingActionWidthVp: number = 0;
   @Prop primarySurfaceColor: string | undefined = undefined;
-  @Prop showCloseButton: boolean = false;
-  @Prop closeEnabled: boolean = true;
+  @Prop @Watch('resetPress') showCloseButton: boolean = false;
+  @Prop @Watch('resetPress') closeEnabled: boolean = true;
   @Prop nativeId: string = '';
   @Prop closeNativeId: string = '';
-  @Prop actions: DialogActionView[] = [];
+  @Prop @Watch('resetPress') actions: DialogActionView[] = [];
   @BuilderParam body: () => void = this.defaultBody;
   onAction: (id: string) => void = (): void => {};
   onClose: () => void = (): void => {};
   private mounted: boolean = false;
 
   aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
+  private resetPress(): void { this.press = undefined; }
 
   @Builder
   private defaultBody() {
@@ -150,11 +155,18 @@ export struct ReaderDialogSurface {
             iconSize: 15,
             iconColor: readerAppColor('TOK_INK', this.appThemeScheme),
           });
-        }.id(this.closeNativeId.length > 0 ? this.closeNativeId : undefined)
+        }
+          .scale(readerPressScale(this.press?.key === 'close', this.reduceMotion))
+          .opacity(readerPressOpacity(this.press?.key === 'close', this.reduceMotion, this.closeEnabled ? 1 : 0.45))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .id(this.closeNativeId.length > 0 ? this.closeNativeId : undefined)
           .width(32).height(32).padding(0)
           .customProperty(READER_LAYOUT_CLOSE_CONTROL, READER_LAYOUT_DEBUG_BUILD ? true : undefined)
           .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-          .enabled(this.closeEnabled).opacity(this.closeEnabled ? 1 : 0.45)
+          .enabled(this.closeEnabled)
+          .onTouch((event: TouchEvent): void => {
+            this.press = readerPressTarget(event, this.press, 'close', this.mounted && this.closeEnabled);
+          })
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme),
             this.appThemeScheme, 16, 16, this.closeEnabled))
           .accessibilityText('关闭')
@@ -207,10 +219,15 @@ export struct ReaderDialogSurface {
         .maxLines(this.stackActions() ? undefined : 1).wordBreak(WordBreak.BREAK_ALL)
         .textOverflow({ overflow: TextOverflow.Ellipsis }).textAlign(TextAlign.Center);
     }
+    .scale(readerPressScale(this.press?.key === 'action:' + id, this.reduceMotion))
+    .opacity(readerPressOpacity(this.press?.key === 'action:' + id, this.reduceMotion, this.action(id).enabled ? 1 : 0.45))
+    .animation(readerPressAnimation(this.reduceMotion))
     .width(this.stackActions() ? '100%' : this.fixedActionWidth(id))
     .layoutWeight(this.stackActions() || this.fixedActionWidth(id) !== undefined ? undefined : 1)
     .constraintSize({ minHeight: this.actionHeight() }).padding({ left: 10, right: 10, top: 6, bottom: 6 })
-    .opacity(this.action(id).enabled ? 1 : 0.45)
+    .onTouch((event: TouchEvent): void => {
+      this.press = readerPressTarget(event, this.press, 'action:' + id, this.mounted && this.action(id).enabled);
+    })
     .enabled(this.action(id).enabled)
     .attributeModifier(this.actionModifier(this.action(id)))
     .id(this.action(id).nativeId)

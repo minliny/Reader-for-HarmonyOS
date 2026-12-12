@@ -1,3 +1,6 @@
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress, readerPressAnimation, readerPressTarget, ReaderPressTarget }
+  from '../../../ui/foundation/ReaderPressMotion';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteReadingPositionMigration';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
@@ -11,7 +14,6 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
-import { ReaderDelayedRowPress } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderDirectoryList } from '../../../ui/patterns/ReaderDirectoryList';
 import { MangaDirectoryEntryRow } from '../../../ui/patterns/MangaDirectoryEntryRow';
 import { mangaDirectoryContextEntries } from '../../../ui/patterns/MangaDirectoryState';
@@ -59,9 +61,18 @@ interface CatalogSlotHeight {
   height: number;
 }
 
+@Extend(Button)
+function readerCatalogMotion(pressed: boolean, reduceMotion: boolean) {
+  .scale(readerPressScale(pressed, reduceMotion))
+  .opacity(readerPressOpacity(pressed, reduceMotion))
+  .animation(readerPressAnimation(reduceMotion))
+}
+
 @Component
 export struct ReaderCatalogContent {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressTarget: ReaderPressTarget | undefined = undefined;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
@@ -141,7 +152,7 @@ export struct ReaderCatalogContent {
   private pointerMoved: boolean = false;
 
   aboutToAppear(): void { this.active = true; this.reset(); }
-  aboutToDisappear(): void { this.active = false; this.rowRevision += 1; }
+  aboutToDisappear(): void { this.pressTarget = undefined; this.active = false; this.rowRevision += 1; }
 
   private reset(): void {
     this.query = '';
@@ -157,6 +168,7 @@ export struct ReaderCatalogContent {
 
   private changeTab(): void {
     this.layoutEpoch++;
+    this.pressTarget = undefined;
     this.layoutReady = false;
     this.positioned = false;
     this.pointerMoved = false;
@@ -490,7 +502,9 @@ export struct ReaderCatalogContent {
             .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
             .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme,
-              18, 18, this.current()))
+              18, 18, this.current(), this.pressTarget?.key === 'cache', false))
+            .readerCatalogMotion(this.pressTarget?.key === 'cache', this.reduceMotion)
+            .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'cache', this.current()); })
             .enabled(this.current())
             .accessibilityText('缓存管理')
             .onClick((): void => { if (this.current()) this.onOpenCacheManagement?.(); });
@@ -500,8 +514,8 @@ export struct ReaderCatalogContent {
               ReaderSymbolIcon({
                 symbol: readerUiSymbol('chevronDown'), iconSize: 12,
                 iconColor: readerAppColor(this.ascending ? 'TOK_INK' : 'TOK_PRIMARY_DARK', this.scheme),
-                iconRotation: this.ascending ? 0 : 180,
-              });
+              }).rotate({ angle: this.ascending ? 0 : 180 })
+                .animation(this.reduceMotion ? null : readerMotionAnimateParam('manga.directory.fold', false));
               Text(this.ascending ? '正序' : '倒序')
                 .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontWeight(FontWeight.Medium)
                 .fontSize(12).lineHeight('16fp')
@@ -513,7 +527,9 @@ export struct ReaderCatalogContent {
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.ascending ? 'TOK_LINE' : 'TOK_PRIMARY_BORDER', this.scheme) })
           .attributeModifier(new ReaderPressFeedback(
             readerAppColor(this.ascending ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme),
-            this.scheme, 18, 18, this.current()))
+            this.scheme, 18, 18, this.current(), this.pressTarget?.key === 'sort', false))
+          .readerCatalogMotion(this.pressTarget?.key === 'sort', this.reduceMotion)
+          .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'sort', this.current()); })
           .enabled(this.current())
           .accessibilityText(this.ascending ? '按章节倒序排列' : '按章节正序排列')
           .accessibilitySelected(!this.ascending)
@@ -553,7 +569,10 @@ export struct ReaderCatalogContent {
       .layoutWeight(1).constraintSize({ minHeight: this.systemFontScale >= 1.6 ? 44 : 40 }).padding(0).borderRadius(20)
       .responseRegion(readerUnionTouchRegion('100%', this.systemFontScale >= 1.6 ? 44 : 40))
       .accessibilityText(`定位在读章节，${this.currentLocateLabel()}，${this.currentLocateOrdinal()}`)
-      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 20, 20, this.current()))
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme, 20, 20,
+        this.current(), this.pressTarget?.key === 'locate', false))
+      .readerCatalogMotion(this.pressTarget?.key === 'locate', this.reduceMotion)
+      .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'locate', this.current()); })
       .enabled(this.current())
       .onClick((): void => this.locate());
 
@@ -565,7 +584,9 @@ export struct ReaderCatalogContent {
       }
       .width(40).height(40).padding(0).borderRadius(20)
       .responseRegion({ x: -2, y: -2, width: 44, height: 44 })
-      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 20, 20, this.current()))
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 20, 20, this.current(), this.pressTarget?.key === 'top', false))
+      .readerCatalogMotion(this.pressTarget?.key === 'top', this.reduceMotion)
+      .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'top', this.current()); })
       .enabled(this.current())
       .accessibilityText('回到目录顶部')
       .onClick((): void => this.scrollEdge(Edge.Top));
@@ -578,7 +599,9 @@ export struct ReaderCatalogContent {
       }
       .width(40).height(40).padding(0).borderRadius(20)
       .responseRegion({ x: -2, y: -2, width: 44, height: 44 })
-      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 20, 20, this.current()))
+      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.scheme), this.scheme, 20, 20, this.current(), this.pressTarget?.key === 'bottom', false))
+      .readerCatalogMotion(this.pressTarget?.key === 'bottom', this.reduceMotion)
+      .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'bottom', this.current()); })
       .enabled(this.current())
       .accessibilityText('前往目录底部')
       .onClick((): void => this.scrollEdge(Edge.Bottom));
@@ -607,7 +630,9 @@ export struct ReaderCatalogContent {
       .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme), this.scheme, 19, 19,
-        this.current() && this.currentChapterIndex >= 0))
+        this.current() && this.currentChapterIndex >= 0, this.pressTarget?.key === 'add', false))
+      .readerCatalogMotion(this.pressTarget?.key === 'add', this.reduceMotion)
+      .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'add', this.current() && this.currentChapterIndex >= 0); })
       .enabled(this.current() && this.currentChapterIndex >= 0)
       .accessibilityText('添加当前页书签')
       .onClick((): void => {
@@ -727,6 +752,7 @@ export struct ReaderCatalogContent {
 @Component
 export struct ReaderBookmarkRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop @Watch('cancelPress') row: ReaderBookmarkRowModel = {
     bookmarkId: '', identityStatus: 'confirmed', chapterIndex: 0, chapterOffset: 0,
@@ -735,7 +761,9 @@ export struct ReaderBookmarkRow {
   @Prop actionEnabled: boolean = true;
   onSelectBookmark: (id: string, chapter: number, offset: number, scope?: RemoteReadingPositionScope) => void = (): void => {};
   @State private pressed: boolean = false;
-  private readonly press = new ReaderDelayedRowPress((key: string): void => { this.pressed = key.length > 0; });
+  private readonly press = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key.length > 0; });
+  });
 
   aboutToDisappear(): void { this.cancelPress(); }
   private cancelPress(): void { this.press.cancel(); }
@@ -775,12 +803,13 @@ export struct ReaderBookmarkRow {
         }
       }.layoutWeight(1).alignItems(HorizontalAlign.Start).padding({ left: 10, right: 12, top: 10, bottom: 10 });
     }.width('100%').constraintSize({ minHeight: 68 }).borderRadius(12).clip(true)
-      .backgroundColor(this.pressed ? readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme) :
-        readerAppColor('TOK_READ_STRIP', this.scheme))
+      .scale(readerPressScale(this.pressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
       .alignItems(VerticalAlign.Center)
       .responseRegion(readerActionTouchRegion('100%', '100%'))
-      .attributeModifier(new ReaderActionAccessibility(this.row.chapterTitle, this.selectable(), false))
+      .attributeModifier(new ReaderActionAccessibility(this.row.chapterTitle, this.selectable(), false, true,
+        new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.scheme), this.scheme, 12, 12, this.selectable(), this.pressed, false)))
       .onTouch((event: TouchEvent): void => { this.press.observe(event, this.row.bookmarkId, this.selectable()); })
       .onClick((): void => {
         if (this.selectable()) this.onSelectBookmark(this.row.bookmarkId, this.row.chapterIndex, this.row.chapterOffset, this.row.positionScope);

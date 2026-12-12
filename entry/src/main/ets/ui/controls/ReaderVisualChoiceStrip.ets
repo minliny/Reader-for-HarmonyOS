@@ -1,6 +1,8 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressScale, ReaderPressTarget, readerPressTarget }
+  from '../foundation/ReaderPressMotion';
 import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W, TOK_SPACE_SM, TOK_SPACE_XS } from '../foundation/ReaderTokens';
@@ -35,19 +37,22 @@ export class ReaderVisualChoiceOption {
 @Component
 export struct ReaderVisualChoiceStrip {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private press: ReaderPressTarget | undefined = undefined;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop label: string = '';
   @Prop summary: string = '';
-  @Prop options: ReaderVisualChoiceOption[] = [];
+  @Prop @Watch('resetPress') options: ReaderVisualChoiceOption[] = [];
   @Prop selectedId: string = '';
-  @Prop actionEnabled: boolean = true;
-  @Prop isBusy: boolean = false;
-  @Prop inputIdentity: string = '';
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') isBusy: boolean = false;
+  @Prop @Watch('resetPress') inputIdentity: string = '';
   onSelect: (index: number, id: string) => void = (_index: number, _id: string): void => {};
   private mounted: boolean = false;
 
   aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
+  private resetPress(): void { this.press = undefined; }
 
   build() {
     Column({ space: 10 }) {
@@ -120,6 +125,9 @@ export struct ReaderVisualChoiceStrip {
         .accessibilityLevel('no-hide-descendants')
         .hitTestBehavior(HitTestMode.None);
     }
+      .scale(readerPressScale(this.press?.key === option.id, this.reduceMotion))
+      .opacity(readerPressOpacity(this.press?.key === option.id, this.reduceMotion, this.canAct(identity, option.id) ? 1 : 0.45))
+      .animation(readerPressAnimation(this.reduceMotion))
       .width(this.systemFontScale >= 1.6 ? '100%' : undefined)
       .layoutWeight(this.systemFontScale >= 1.6 ? undefined : 1)
       .constraintSize({ minHeight: 78 })
@@ -132,11 +140,13 @@ export struct ReaderVisualChoiceStrip {
       .attributeModifier(new ReaderPressFeedback(
         option.id === this.selectedId ? readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme) : Color.Transparent,
         this.appThemeScheme, 12, 12, this.canAct(identity, option.id)))
-      .opacity(this.canAct(identity, option.id) ? 1 : 0.45)
       .enabled(this.canAct(identity, option.id))
       .accessibilityRole(AccessibilityRoleType.BUTTON)
       .accessibilitySelected(option.id === this.selectedId)
       .accessibilityText(option.label)
+      .onTouch((event: TouchEvent): void => {
+        this.press = readerPressTarget(event, this.press, option.id, this.canAct(identity, option.id));
+      })
       .onClick((): void => {
         if (this.canAct(identity, option.id)) {
           const liveIndex = this.options.findIndex((item: ReaderVisualChoiceOption): boolean => item.id === option.id);

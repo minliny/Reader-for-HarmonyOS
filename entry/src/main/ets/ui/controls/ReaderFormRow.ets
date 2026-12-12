@@ -14,8 +14,7 @@ export struct ReaderFormRow {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressed: boolean = false;
   private readonly delayedPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
-    if (key.length === 0) this.pressed = false;
-    else readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = true; });
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key.length > 0; });
   });
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @Prop @Watch('refreshContentLayout') symbol: Resource | undefined = undefined;

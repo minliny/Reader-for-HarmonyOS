@@ -25,7 +25,7 @@ import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame'
 import { ReaderStandardPage } from '../../../ui/layout/ReaderStandardPage';
 import { ReaderNativeAlertOwner, type ReaderNativeAlertOptions } from '../../../ui/platform/ReaderNativeAlertOwner';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
-import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
+import { DialogActionView, ReaderDialogSurface, readerDialogCardTransition, readerDialogScrimTransition } from '../../../ui/surfaces/ReaderDialogSurface';
 import { RulesManagementPresentation, type RulesManagementSnapshot } from '../presentation/RulesManagementPresentation';
 import { RULES_MANAGEMENT_SETTINGS_ACTION_ID } from '../presentation/SettingsNavigationItems';
 
@@ -169,8 +169,9 @@ struct RulesDraftToggleRow {
   onValueChange: (value: boolean) => void = (_value: boolean): void => {};
 
   build() {
-    ReaderFormRow({ label: this.label }) {
-      ReaderToggle({ value: this.value, accessibilityLabel: this.label, inputIdentity: `rules-draft:${this.draftTicket}:${this.label}`,
+    ReaderFormRow({ label: this.label, actionEnabled: this.canWrite(),
+      onLabelAction: (): void => { if (this.canWrite()) this.onValueChange(!this.value); } }) {
+      ReaderToggle({ value: this.value, actionEnabled: this.canWrite(), accessibilityLabel: this.label, inputIdentity: `rules-draft:${this.draftTicket}:${this.label}`,
         onToggle: (next: boolean): void => { if (this.canWrite()) this.onValueChange(next); } });
     };
   }
@@ -287,6 +288,7 @@ export struct RulesManagementSurface {
 
 @Component
 export struct RulesManagementPage {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop @Watch('onSnapshot') snapshot: RulesManagementSnapshot;
   @Prop @Watch('identityChanged') identity: string = '';
   @Prop embeddedWide: boolean = false;
@@ -415,6 +417,8 @@ export struct RulesManagementPage {
         .accessibilityLevel(this.editor || this.snapshot.preview !== undefined ? 'no-hide-descendants' : 'auto');
       if (this.editor || this.snapshot.preview !== undefined) {
         ReaderDialogHost({ scrimRole: 'modal', host: this.dialogBounds(), scroller: this.editorScroller,
+          scrimTransition: readerDialogScrimTransition(this.reduceMotion),
+          cardTransition: readerDialogCardTransition(this.reduceMotion),
           viewportNativeId: this.editorScroll.id, onDismiss: (): void => this.closeDialog(),
           onScrollAppeared: (): void => this.editorScroll.mount(this.getUIContext(), this.editing, this.editorScroller),
           onScrollDisappeared: (): void => this.editorScroll.unmount(), onScrollChanged: (): void => this.editing.refresh(),

@@ -24,6 +24,7 @@ const POPUP_GAP = 4;
 @Component
 export struct ReaderInlineSelect {
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
+  @StorageProp('readerReduceMotion') private appReduceMotion: boolean = false;
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences') private appearancePreferences: ReaderNavigationPreferences =
     defaultNavigationPreferences();
@@ -99,7 +100,8 @@ export struct ReaderInlineSelect {
       radius: this.popupRadius(),
       shadow: READER_NO_SHADOW,
       autoCancel: true, focusable: true,
-      transition: this.reduceMotion ? TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
+      transition: this.appReduceMotion || this.reduceMotion ?
+        TransitionEffect.OPACITY.animation(readerMotionReducedFadeParam()) : undefined,
       onStateChange: (event: PopupStateChangeParam): void => { if (!event.isVisible) this.dismiss(identity); },
     };
     applyReaderPopupMaterial(options, decision);
@@ -134,7 +136,7 @@ export struct ReaderInlineSelect {
       ReaderSelectPanel({ hostBottomVp: this.popupViewportHeight(),
         hostOwnsNativeMaterial,
         value: this.resolvedValue(), options: this.options, selectedIndex: this.selectedIndex,
-        variant: this.variant, controlWidth: this.controlWidth, reduceMotion: this.reduceMotion,
+        variant: this.variant, controlWidth: this.controlWidth, reduceMotion: this.appReduceMotion || this.reduceMotion,
         menuKind: this.menuKind, auditPopupAnchor: this.anchor,
         selectionId: identity, x: 0, y: 0,
         onCommit: (value: string, actorIdentity: string, index: number = -1): void => this.commit(value, actorIdentity, index),
@@ -151,7 +153,7 @@ export struct ReaderInlineSelect {
         variant: this.variant,
         controlWidth: this.controlWidth,
         maxTriggerWidthVp: this.maxTriggerWidthVp,
-        reduceMotion: this.reduceMotion,
+        reduceMotion: this.appReduceMotion || this.reduceMotion,
         // Disabled triggers remain visible and preserve the shared geometry.
         onToggle: (): void => this.toggle(),
       });

@@ -1,7 +1,7 @@
 import { PathShape } from '@ohos.arkui.shape';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
-import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { READER_SESSION_CAPSULE_RADIUS, READER_SESSION_CAPSULE_TOGGLE_ID, ReaderSessionCapsuleFrame, ReaderSessionCapsuleLeading,
   ReaderSessionCapsulePause, readerSessionCapsuleAccessibility, ReaderSessionCapsuleMetricsCache, type ReaderSessionCapsuleMetrics }
   from './ReaderSessionCapsule';
@@ -117,6 +117,7 @@ export struct ReaderSessionLaunchStage {
   @Prop shadowColor: string = '';
   @Prop sharpSource: ReaderSessionLaunchSharpSourceInput;
   onToggle: () => void = (): void => {};
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressPointer: number = -1;
   private readonly metricsCache: ReaderSessionCapsuleMetricsCache = new ReaderSessionCapsuleMetricsCache();
   private cachedCapsuleFrameKey: string = '';
@@ -218,6 +219,9 @@ export struct ReaderSessionLaunchStage {
         .position({ x: this.sample.pauseX, y: (this.sample.proxyHeight - 16) / 2 }).opacity(this.sample.pauseOpacity);
     }
     .id(READER_LAUNCH_PROXY)
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
     .width(this.sample.proxyWidth).height(this.sample.proxyHeight)
     .hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants');
     }

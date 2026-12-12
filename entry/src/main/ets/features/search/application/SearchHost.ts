@@ -323,14 +323,16 @@ export class SearchHost {
     }
   }
 
+  isRunning(): boolean { return (this.run?.pending ?? 0) > 0; }
+
   observeWriteLease(): SearchWriteLease {
-    return { generation: this.generation, session: this.session, active: this.opened && (this.run?.pending ?? 0) > 0 };
+    return { generation: this.generation, session: this.session, active: this.opened && this.isRunning() };
   }
 
   presentation(): SearchSnapshot {
     const run = this.run;
     const cursors = run?.cursors ?? [];
-    const running = (run?.pending ?? 0) > 0, results = run === undefined ? [] : Array.from(run.books.values());
+    const running = this.isRunning(), results = run === undefined ? [] : Array.from(run.books.values());
     const failedSourceCount = cursors.filter((cursor: SourceCursor): boolean => cursor.failed).length;
     const scanned = cursors.filter((cursor: SourceCursor): boolean => cursor.started).length;
     const skippedSourceCount = cursors.filter((cursor: SourceCursor): boolean => cursor.skipped).length;

@@ -4,7 +4,10 @@ import { ReaderBatchActionItem as ReaderBatchActionModel, readerBatchActionCanDi
   readerBatchActionRows, readerReadableFontScale, readerScaledControlHeight,
   type ReaderBatchActionItemState, type ReaderBatchActionRowBinding }
   from '../foundation/ReaderSurfaceResolvers';
-import { readerSurfaceLayerSpec } from '../surfaces/ReaderReadingPanelPaint';
+import { readerIslandCardPaint } from '../surfaces/ReaderReadingPanelPaint';
+import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../foundation/ReaderFontFamilies';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { TOK_BORDER_W, TOK_RADIUS_MD } from '../foundation/ReaderTokens';
 
 export type { ReaderBatchActionTone } from '../foundation/ReaderSurfaceResolvers';
@@ -27,7 +30,7 @@ export struct ReaderBatchActionBar {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
       ForEach(readerBatchActionRows(this.items), (row: ReaderBatchActionRowBinding<ReaderBatchActionItem>): void => {
         ReaderBatchActionCell({ item: row.item, scheme: this.appScheme,
-          fontScale: this.systemFontScale, onTap: (): void => this.dispatch(row.item.id) })
+          fontScale: this.systemFontScale, onTap: (): void => this.dispatch(row) })
           .flexBasis(this.systemFontScale >= 1.6 ? '100%' : 132)
           .flexGrow(1).flexShrink(1).constraintSize({ maxWidth: '100%' });
       }, (row: ReaderBatchActionRowBinding<ReaderBatchActionItem>): string => row.key);
@@ -35,22 +38,27 @@ export struct ReaderBatchActionBar {
     .width('100%')
     .padding({ left: 8, right: 8, top: 6, bottom: 6 })
     .backgroundColor(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme))
-    .border({ width: TOK_BORDER_W, color: readerSurfaceLayerSpec('innerCard', this.appScheme, 'solid').outline })
+    .border({ width: TOK_BORDER_W, color: readerIslandCardPaint(this.appScheme, false).border })
     .borderRadius(TOK_RADIUS_MD)
     .clip(true);
   }
 
-  private dispatch(id: string): void {
-    if (readerBatchActionCanDispatch(this.items, id)) this.onAction(id);
+  private dispatch(row: ReaderBatchActionRowBinding<ReaderBatchActionItem>): void {
+    if (readerBatchActionCanDispatch(this.items, row.item.id, row.key)) this.onAction(row.item.id);
   }
 }
 
 @Component
 struct ReaderBatchActionCell {
-  @ObjectLink item: ReaderBatchActionItem;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
+  @ObjectLink @Watch('resetPress') item: ReaderBatchActionItem;
   @Prop scheme: string = 'day';
   @Prop fontScale: number = 1;
   onTap: () => void = (): void => {};
+
+  private resetPress(): void { this.pressPointer = -1; }
+  aboutToDisappear(): void { this.resetPress(); }
 
   build() {
     Row({ space: 6 }) {
@@ -60,20 +68,26 @@ struct ReaderBatchActionCell {
         Image(this.item.icon).width(18).height(18).fillColor(this.foreground()).draggable(false);
       }
       Text(this.item.label)
-        .fontFamily('ReaderNotoSansSCUIMedium').fontSize(14).fontColor(this.foreground())
+        .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(14).fontColor(this.foreground())
         .wordBreak(WordBreak.BREAK_ALL).layoutWeight(1);
     }
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.item.enabled ? 1 : 0.45))
+    .animation(readerPressAnimation(this.reduceMotion))
     .constraintSize({ minHeight: readerScaledControlHeight(44, 20, readerReadableFontScale(this.fontScale)) })
     .padding({ left: 10, right: 10, top: 6, bottom: 6 })
-    .borderRadius(TOK_RADIUS_MD)
-    .backgroundColor(this.item.tone === 'danger'
-      ? readerAppColor('app.action.destructiveSoft', this.scheme) : readerSurfaceLayerSpec('innerCard', this.scheme, 'solid').fill)
     .border({ width: TOK_BORDER_W, color: this.item.tone === 'danger' ?
       readerAppColor('app.action.destructive', this.scheme) :
-      readerSurfaceLayerSpec('innerCard', this.scheme, 'solid').outline })
-    .opacity(this.item.enabled ? 1 : 0.45)
+      readerIslandCardPaint(this.scheme, false).border })
+    .attributeModifier(new ReaderPressFeedback(this.item.tone === 'danger' ?
+      readerAppColor('app.action.destructiveSoft', this.scheme) : readerIslandCardPaint(this.scheme, false).surface,
+      this.scheme, TOK_RADIUS_MD, TOK_RADIUS_MD, readerBatchActionEnabled(this.item)))
     .enabled(readerBatchActionEnabled(this.item))
+    .accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilityText(this.item.busy ? `${this.item.label}，处理中` : this.item.label)
+    .onTouch((event: TouchEvent): void => {
+      this.pressPointer = readerPressPointer(event, this.pressPointer, readerBatchActionEnabled(this.item));
+    })
     .onClick((): void => this.onTap());
   }
 

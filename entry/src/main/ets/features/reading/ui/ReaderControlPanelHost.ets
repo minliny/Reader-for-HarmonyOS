@@ -46,6 +46,7 @@ import {
   openReaderControlMoreSheet,
   readerControlContentLocation,
   readerMoreDismissTarget,
+  readerMoreSheetIntentHandler,
   type ReaderControlDocumentSnapshot,
   type ReaderControlFactWatch,
   type ReaderControlGeometrySnapshot,
@@ -95,6 +96,7 @@ export class ReaderControlPanelFrame implements ReaderControlPanelFacts {
   }
 }
 
+interface ReaderMoreSheetPresentation { generation: number; scene: ReaderControlPanelModuleScene; }
 interface ReaderPanelFrameProps { frame: ReaderControlMotionFrame; }
 interface ReaderPanelSurfaceProps extends ReaderPanelFrameProps { direct: boolean; }
 interface ReaderContentFillProps extends ReaderPanelFrameProps { full: boolean; }
@@ -136,6 +138,8 @@ export struct ReaderControlPanel {
   private moreEditorOpen: boolean = false;
   @State private moreEditorDismissRevision: number = 0;
   @State private moreSheetMode: ReaderControlMoreSheetMode = '';
+  @State private moreSheetVisible: boolean = false;
+  private moreSheetGeneration: number = 0;
   @State private editingOffsetY: number = 0;
   @StorageLink('readerControlAlignment') @Watch('refreshDockPlacement') private manualControlAlignment: string = 'center';
   @StorageLink('readerAppForeground') @Watch('refreshDockPlacement') private gripForeground: boolean = true;
@@ -246,9 +250,8 @@ export struct ReaderControlPanel {
 
   private readonly headerScene = this.createHeaderScene(false);
   private readonly directSheetHeaderScene = this.createHeaderScene(true);
-  private readonly moduleScene = this.createModuleScene(false, false);
-  private readonly directSheetModuleScene = this.createModuleScene(true, false);
-  private readonly moreSheetScene = this.createModuleScene(false, true);
+  private readonly moduleScene = this.createModuleScene(false);
+  private readonly directSheetModuleScene = this.createModuleScene(true);
 
   private createHeaderScene(direct: boolean): ReaderControlHeaderScene {
     return new ReaderControlHeaderScene(
@@ -262,6 +265,10 @@ export struct ReaderControlPanel {
         titleAccessible: (): boolean => this.currentFacts().geometry.temporary.layer === '',
         showActionTarget: (): boolean => direct || !this.geometry.directSheetVisible(),
         actionInputEnabled: (): boolean => this.motion.controlActionInputEnabled(),
+        pressed: (): boolean => this.quickOrModulePress === (direct ? 'collapse-sheet' : 'collapse'),
+        reduceMotion: (): boolean => this.currentFacts().geometry.reduceMotion,
+        observePress: (event: TouchEvent, enabled: boolean): void =>
+          this.observeQuickOrModulePress(event, direct ? 'collapse-sheet' : 'collapse', enabled),
       },
       {
         guard: (action: () => void): (() => void) => this.motion.controlActionHandler(action),
@@ -270,12 +277,16 @@ export struct ReaderControlPanel {
     );
   }
 
-  private createModuleScene(direct: boolean, isMoreSheet: boolean): ReaderControlPanelModuleScene {
+  private createModuleScene(direct: boolean, opening?: number): ReaderControlPanelModuleScene {
     const panelFrame = (): ReaderControlMotionFrame => this.surfaceFrame(direct);
-    const activeSurface = (): boolean => isMoreSheet ? this.moreSheetMode !== '' : this.geometry.directSheetVisible() === direct;
+    const isMoreSheet = opening !== undefined;
+    const activeOpening = (): number | undefined => this.moreSheetVisible ? this.moreSheetGeneration : undefined;
+    const activeSurface = (): boolean => isMoreSheet ? opening === activeOpening() : this.geometry.directSheetVisible() === direct;
+    const sheetHandler = opening === undefined ? undefined : readerMoreSheetIntentHandler(opening, activeOpening,
+      (intent: ReaderControlIntent): ReaderControlIntentResult => this.onIntent(intent));
     return new ReaderControlPanelModuleScene(
       (): ReaderControlPanelFacts => this.currentFacts(),
-      (): ReaderControlIntentHandler => this.onIntent,
+      (): ReaderControlIntentHandler => sheetHandler ?? this.onIntent,
       {
         location: (): ReaderControlLocation => isMoreSheet
           ? { level: 'secondary', module: (this.moreSheetMode === '' ? 'tts' : this.moreSheetMode) as ReaderControlModule,
@@ -294,7 +305,7 @@ export struct ReaderControlPanel {
         editorCurrent: (module: 'search' | 'directory' | 'tts'): boolean => activeSurface() && this.motion.secondaryModuleInputEnabled(module),
         temporaryLayer: (module: string): ((active: boolean, kind?: ReaderControlTemporaryInputKind, endEditing?: () => void | Promise<void>) => void) =>
           isMoreSheet ? (active: boolean): void => {
-            if (this.moreSheetMode !== module) return;
+            if (!activeSurface() || this.moreSheetMode !== module) return;
             this.moreEditorOpen = active;
             this.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'modal' });
           } : this.motion.moduleTemporaryLayerHandler(module),
@@ -302,7 +313,7 @@ export struct ReaderControlPanel {
         listSessionKey: (): string => this.listSessionKey(),
         canStepChapter: (delta: number): boolean => this.quickHome.canStepChapter(delta),
         requestHome: (): void => {
-          if (isMoreSheet) this.closeMoreSheet();
+          if (isMoreSheet) this.closeMoreSheet(opening);
           else this.motion.requestPage('home', 'module-back');
         },
         directoryTab: (tab: string): void => this.motion.requestDirectoryTab(tab),
@@ -323,16 +334,26 @@ export struct ReaderControlPanel {
   private openMoreSheet(module: 'autoPage' | 'tts' | 'appearance' | 'settings'): void {
     const mode = openReaderControlMoreSheet(this.controlSession, module);
     const resolved: ReaderControlMoreSheetMode = mode !== '' ? mode : module;
-    if (this.moreSheetMode === resolved) return;
+    // Retain the current presentation, including its input reservation, through onClosed.
+    if (this.moreSheetMode !== '') return;
+    this.moreSheetGeneration++;
+    this.moreSheetVisible = true;
     this.moreEditorOpen = false;
     this.moreSheetMode = resolved;
     this.onIntent({ kind: 'temporaryLayerChange', active: true, layer: 'modal' });
     if (resolved === 'tts') this.onIntent({ kind: 'ttsConfigurationOpen' });
   }
 
-  private closeMoreSheet(): void {
-    if (this.moreSheetMode === '') return;
+  private closeMoreSheet(generation: number = this.moreSheetGeneration): void {
+    if (generation !== this.moreSheetGeneration || !this.moreSheetVisible) return;
+    // Retiring content loses dispatch immediately, including the editor's later unmount callback.
+    if (this.moreSheetMode === 'tts' && this.moreEditorOpen) this.onIntent({ kind: 'ttsAuditionStop' });
+    this.moreSheetVisible = false;
     this.moreEditorOpen = false;
+  }
+
+  private finishMoreSheet(generation: number): void {
+    if (generation !== this.moreSheetGeneration || this.moreSheetVisible || this.moreSheetMode === '') return;
     this.moreSheetMode = '';
     this.onIntent({ kind: 'temporaryLayerChange', active: false, layer: '' });
   }
@@ -374,6 +395,8 @@ export struct ReaderControlPanel {
 
   aboutToDisappear(): void {
     this.closeMoreSheet();
+    this.finishMoreSheet(this.moreSheetGeneration);
+    this.topBarOwner.clearPress();
     this.motion.unmount();
   }
 
@@ -543,11 +566,16 @@ export struct ReaderControlPanel {
     });
   }
 
+  private moreSheetPresentation(): ReaderMoreSheetPresentation {
+    const generation = this.moreSheetGeneration;
+    return { generation, scene: this.createModuleScene(false, generation) };
+  }
+
   @Builder
-  private MoreDetailsModuleContent() {
+  private MoreDetailsModuleContent(scene: ReaderControlPanelModuleScene) {
     Column() {
       ReaderControlPanelModuleContent({
-        scene: this.moreSheetScene,
+        scene: scene,
         launch: this.panelFrame.launch,
         moreSheetMode: true,
         editorDismissRevision: this.moreEditorDismissRevision,
@@ -562,7 +590,7 @@ export struct ReaderControlPanel {
   }
 
   @Builder
-  private moreDetailsHeader() {
+  private moreDetailsHeader(generation: number) {
     ReaderBoundedSurfaceHeader({
       specId: 'bookshelf-book-action',
       scheme: this.appScheme === 'night' ? 'night' : 'day',
@@ -570,21 +598,23 @@ export struct ReaderControlPanel {
         this.moreSheetMode === 'appearance' ? '阅读样式' :
         this.moreSheetMode === 'settings' ? '阅读设置' : '朗读设置',
       showCloseButton: true,
-      onClose: (): void => this.closeMoreSheet(),
+      actionEnabled: this.moreSheetVisible,
+      onClose: (): void => this.closeMoreSheet(generation),
     });
   }
 
   @Builder
-  private MoreDetailsSheet() {
+  private MoreDetailsSheet(generation: number, scene: ReaderControlPanelModuleScene) {
     ReaderBottomSheet({
-      visible: this.moreSheetMode !== '', specId: 'bookshelf-book-action', scheme: this.appScheme,
+      visible: this.moreSheetVisible, drainPendingClose: true, specId: 'bookshelf-book-action', scheme: this.appScheme,
       reduceMotion: this.currentFacts().geometry.reduceMotion,
       nativeId: `reader-control-${this.moreSheetMode === 'autoPage' ? 'auto-page' : this.moreSheetMode || 'tts'}-more-sheet`,
       surfaceWidth: Math.min(this.currentFacts().geometry.layout.viewportWidth - 24, 380),
       maxSurfaceHeight: this.moreContentHeight() + 64, fillSurfaceHeight: true, hasHeader: true, scrollable: false,
-      header: (): void => { this.moreDetailsHeader(); },
-      content: (): void => { this.MoreDetailsModuleContent(); },
-      onRequestClose: (): void => this.closeMoreSheet(),
+      header: (): void => { this.moreDetailsHeader(generation); },
+      content: (): void => { this.MoreDetailsModuleContent(scene); },
+      onRequestClose: (): void => this.closeMoreSheet(generation),
+      onClosed: (): void => this.finishMoreSheet(generation),
     }).zIndex(5)
   }
 
@@ -738,9 +768,11 @@ export struct ReaderControlPanel {
           })
           this.Dock({ frame: this.geometry.directSheetLayoutFrame(), direct: true })
         }
-        if (this.moreSheetMode !== '') {
-          this.MoreDetailsSheet()
-        }
+      }
+      if (this.moreSheetMode !== '') {
+        ForEach([this.moreSheetPresentation()], (sheet: ReaderMoreSheetPresentation): void => {
+          this.MoreDetailsSheet(sheet.generation, sheet.scene)
+        }, (sheet: ReaderMoreSheetPresentation): string => String(sheet.generation))
       }
       if (this.topBarPaint.presentationId.length > 0) {
         ForEach([this.topBarPaint.presentationId], (id: string): void => {

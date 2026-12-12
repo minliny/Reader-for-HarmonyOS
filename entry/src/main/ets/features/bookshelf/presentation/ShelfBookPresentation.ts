@@ -1,5 +1,22 @@
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import { MangaBookPresentation } from '../../../common/MangaBookPresentation.ts';
+
+/** An outgoing filter card may still have queued actions during its exit transition. */
+export class ShelfFilterOpening {
+  readonly navigation: number;
+  readonly generation: number;
+
+  constructor(navigation: number, generation: number) {
+    this.navigation = navigation;
+    this.generation = generation;
+  }
+
+  accepts(current: ShelfFilterOpening | undefined, boundNavigation: number): boolean {
+    return current !== undefined && this.navigation === boundNavigation && current.navigation === this.navigation &&
+      current.generation === this.generation;
+  }
+}
+
 export class ShelfBookPresentation {
   static listSecondary(book: ShelfBook): string {
     const chapter = book.lastChapter?.trim() ?? '';

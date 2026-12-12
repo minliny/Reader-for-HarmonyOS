@@ -10,6 +10,8 @@ import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../foundation/ReaderSymbolIcon';
 import type { ReaderUiSymbolKind } from '../foundation/ReaderUiSymbolCatalog';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale, readerPressTarget,
+  ReaderPressTarget } from '../foundation/ReaderPressMotion';
 import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderActionAccessibility } from '../controls/ReaderActionAccessibility';
 import { consumeReaderControlKeyboardBack } from '../foundation/ReaderKeyboardBack';
@@ -32,17 +34,22 @@ export interface ArkWebInteractiveBounds {
 
 @Component
 struct ArkWebBrowserActionButton {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
   @Prop scheme: string = 'day';
   @Prop text: string = '';
-  @Prop actionEnabled: boolean = false;
+  @Prop @Watch('resetPress') actionEnabled: boolean = false;
   @Prop symbol: ReaderUiSymbolKind | undefined = undefined;
   @Prop danger: boolean = false;
   @Prop columns: number = 4;
   @Prop minHeight: number = 44;
   onAction: () => void = (): void => {};
 
+  aboutToDisappear(): void { this.resetPress(); }
+  private resetPress(): void { this.pressPointer = -1; }
+
   build() {
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
+    Button({ type: ButtonType.Capsule, stateEffect: false }) {
       Column({ space: 2 }) {
         if (this.symbol !== undefined) {
           ReaderSymbolIcon({
@@ -56,11 +63,17 @@ struct ArkWebBrowserActionButton {
           .textAlign(TextAlign.Center).accessibilityLevel('no');
       }.opacity(this.actionEnabled ? 1 : 0.45);
     }
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
     .width(this.columns === 4 ? '25%' : '50%')
     .constraintSize({ minWidth: 44, minHeight: this.minHeight }).padding({ left: 2, right: 2, top: 3, bottom: 3 })
     .enabled(this.actionEnabled)
-    .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 999, 999, this.actionEnabled))
-    .attributeModifier(new ReaderActionAccessibility(this.text, this.actionEnabled, false, true, undefined, 'nativeButton'))
+    .attributeModifier(new ReaderActionAccessibility(this.text, this.actionEnabled, false, true,
+      new ReaderPressFeedback(Color.Transparent, this.scheme, 'native', undefined, this.actionEnabled), 'nativeButton'))
+    .onTouch((event: TouchEvent): void => {
+      this.pressPointer = readerPressPointer(event, this.pressPointer, this.actionEnabled);
+    })
     .onClick(this.onAction);
   }
 }
@@ -88,7 +101,8 @@ export struct ArkWebExecutionHost {
   private hostArea: ArkWebInteractiveBounds | undefined = undefined;
   private mounted: boolean = false;
 
-  @State private interactive: boolean = false;
+  @State private toolbarPress: ReaderPressTarget | undefined = undefined;
+  @State @Watch('resetToolbarPress') private interactive: boolean = false;
   @State private title: string = '';
   @State private currentUrl: string = '';
   @State private currentHost: string = '';
@@ -97,7 +111,7 @@ export struct ArkWebExecutionHost {
   @State private pageLoading: boolean = false;
   @State private pageProgress: number = 0;
   @State private canClear: boolean = false;
-  @State private clearing: boolean = false;
+  @State @Watch('resetToolbarPress') private clearing: boolean = false;
   @State private requireCodeInput: boolean = false;
   @State private captchaCodeInput: string = '';
   @State private surfaceId: number = 0;
@@ -175,6 +189,7 @@ export struct ArkWebExecutionHost {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.resetToolbarPress();
     this.alertOwner.retire();
     this.hostArea = undefined;
     this.onBackBridge(undefined);
@@ -185,6 +200,12 @@ export struct ArkWebExecutionHost {
     this.diagnosticResourceProvider = undefined;
     requireArkWebExecutionHost().detachPresentation(this.presentationListener);
     requireArkWebExecutionHost().detachSurfaceHost(this.surfaceListener);
+  }
+
+  private resetToolbarPress(): void { this.toolbarPress = undefined; }
+
+  private observeToolbarPress(event: TouchEvent, key: string): void {
+    this.toolbarPress = readerPressTarget(event, this.toolbarPress, key, this.mounted && this.interactive && !this.clearing);
   }
 
   private consumeBack(): boolean {
@@ -493,7 +514,7 @@ export struct ArkWebExecutionHost {
         if (this.interactive) {
           Scroll() {
           Row({ space: 8 }) {
-            Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Button({ type: ButtonType.Capsule, stateEffect: false }) {
               Text('取消')
                 .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
                 .fontSize(13)
@@ -501,11 +522,15 @@ export struct ArkWebExecutionHost {
                 .opacity(this.clearing ? 0.45 : 1)
                 .accessibilityLevel('no');
             }
+              .scale(readerPressScale(this.toolbarPress?.key === 'cancel', this.reduceMotion))
+              .opacity(readerPressOpacity(this.toolbarPress?.key === 'cancel', this.reduceMotion))
+              .animation(readerPressAnimation(this.reduceMotion))
               .width(this.toolbarActionWidth()).constraintSize({ minWidth: 44, minHeight: 44 })
               .padding(0).enabled(!this.clearing)
-              .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 999, 999, !this.clearing))
-              .attributeModifier(new ReaderActionAccessibility('取消登录', !this.clearing, false, true, undefined, 'nativeButton'))
+              .attributeModifier(new ReaderActionAccessibility('取消登录', !this.clearing, false, true,
+                new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 'native', undefined, !this.clearing), 'nativeButton'))
               .defaultFocus(true)
+              .onTouch((event: TouchEvent): void => this.observeToolbarPress(event, 'cancel'))
               .onClick((): void => requireArkWebExecutionHost().cancelInteractive(surface));
             Column({ space: 2 }) {
               Text(this.title)
@@ -532,19 +557,24 @@ export struct ArkWebExecutionHost {
             }
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Center);
-            Button({ type: ButtonType.Normal, stateEffect: false }) {
+            Button({ type: ButtonType.Capsule, stateEffect: false }) {
               Text('完成')
                 .fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD).fontSize(13)
                 .fontColor(this.color('app.sourceUi.onPrimary')).textAlign(TextAlign.Center)
                 .accessibilityLevel('no');
             }
+              .scale(readerPressScale(this.toolbarPress?.key === 'finish', this.reduceMotion))
+              .opacity(readerPressOpacity(this.toolbarPress?.key === 'finish', this.reduceMotion, this.clearing ? 0.45 : 1))
+              .animation(readerPressAnimation(this.reduceMotion))
               .width(this.toolbarActionWidth()).constraintSize({ minWidth: 44, minHeight: 32 })
               .padding({ top: 4, bottom: 4 }).responseRegion([
                 { x: 0, y: 0, width: '100%', height: '100%' }, { x: 0, y: -6, width: '100%', height: 44 },
               ])
-              .enabled(!this.clearing).opacity(this.clearing ? 0.45 : 1)
-              .attributeModifier(new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 999, 999, !this.clearing))
-              .attributeModifier(new ReaderActionAccessibility('完成登录', !this.clearing, false, true, undefined, 'nativeButton'))
+              .enabled(!this.clearing)
+              .attributeModifier(new ReaderActionAccessibility('完成登录', !this.clearing, false, true,
+                new ReaderPressFeedback(this.color('app.sourceUi.primary'), this.appThemeScheme, 'native', undefined, !this.clearing),
+                'nativeButton'))
+              .onTouch((event: TouchEvent): void => this.observeToolbarPress(event, 'finish'))
               .onClick((): void => requireArkWebExecutionHost().finishInteractive(
                 surface,
                 this.requireCodeInput ? this.captchaCodeInput.trim() : undefined,

@@ -14,6 +14,8 @@ import {
   READER_CONTROL_MOTION_NAVIGATION_HORIZONTAL_INSET,
   READER_CONTROL_MOTION_NAVIGATION_LEFT,
   READER_CONTROL_REGULAR_DOCK_HEIGHT,
+  READER_ISLAND_PLAYBACK_TARGET,
+  readerPlaybackStripShowsBadge,
   ReaderControlGeometryHost,
   ReaderControlMotionFrameCache,
   ReaderControlPanelLayoutGeometry,
@@ -23,6 +25,7 @@ import {
   advanceReaderControlSession,
   backReaderControlPanel,
   readerMoreDismissTarget,
+  readerMoreSheetIntentHandler,
   createReaderControlSessionState,
   defaultReaderControlIntent,
   dismissReaderControlSession,
@@ -216,6 +219,35 @@ test('moreSheetMode opens only on matching playback island and pops before the i
   const popIsland = backReaderControlPanel(closeMore.state, timing, closeMore.moreSheetMode);
   assert.equal(popIsland.consumed, true);
   assert.equal(popIsland.state.transition?.toLocation.level, 'home');
+});
+
+test('a 320vp reader keeps four touch targets and status text before allocating the island badge', () => {
+  const strip = 320 - 52;
+  assert.equal(READER_ISLAND_PLAYBACK_TARGET, 44);
+  assert.equal(readerPlaybackStripShowsBadge(strip, 1), false);
+  assert.ok(strip - 4 * READER_ISLAND_PLAYBACK_TARGET - 2 - 10 - 4 - 11 >= 4 * 11);
+  assert.equal(readerPlaybackStripShowsBadge(313, 1), false);
+  assert.equal(readerPlaybackStripShowsBadge(314, 1), true);
+  assert.equal(readerPlaybackStripShowsBadge(320, 1.5), false);
+  assert.equal(readerPlaybackStripShowsBadge(380, 1.5), true);
+  assert.equal(readerPlaybackStripShowsBadge(Number.NaN, 1), false);
+});
+
+test('closing More rejects queued preference writes even after the same sheet opens again', () => {
+  let active: number | undefined = 1;
+  const accepted: string[] = [];
+  const dispatch = readerMoreSheetIntentHandler(1, () => active, intent => { accepted.push(intent.kind); });
+  dispatch({ kind: 'pageTurnStyleChange', style: 'cover' });
+  dispatch({ kind: 'ttsAuditionStop' });
+  active = undefined;
+  dispatch({ kind: 'pageTurnStyleChange', style: 'slide' });
+  active = 2;
+  dispatch({ kind: 'ttsAuditionStop' });
+  dispatch({ kind: 'appearanceAlignmentRequest', current: 'justify' });
+  let declined = false;
+  dispatch({ kind: 'ttsRateChange', rate: 1.5, onDeclined: () => { declined = true; } });
+  assert.deepEqual(accepted, ['pageTurnStyleChange', 'ttsAuditionStop']);
+  assert.equal(declined, true);
 });
 
 test('Back dismisses a nested More editor before its sheet and retirement clears both', () => {

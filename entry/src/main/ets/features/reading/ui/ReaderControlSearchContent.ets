@@ -1,5 +1,8 @@
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress, readerPressAnimation, readerPressTarget, ReaderPressTarget }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
@@ -36,6 +39,12 @@ function searchStatusText(state: ReaderQuickSearchState, onlineBook: boolean): s
 
 @Component
 struct ReaderControlSearchResultRow {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressedKey: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
+  });
+  aboutToDisappear(): void { this.rowPress.cancel(); }
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
   @Prop row: ReadingContentSearchResult;
   @Prop index: number = 0;
@@ -50,7 +59,7 @@ struct ReaderControlSearchResultRow {
 
   build() {
     ListItem() {
-      Button({ type: ButtonType.Normal, stateEffect: true }) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
         Column({ space: 4 }) {
           Text(searchResultTitle(this.row)).fontSize(14.5).lineHeight('20fp').fontWeight(FontWeight.Medium)
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
@@ -62,9 +71,12 @@ struct ReaderControlSearchResultRow {
           }.fontSize(12.5).lineHeight('17fp').maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
         }.width('100%').alignItems(HorizontalAlign.Start)
       }.id(`reader-control-search-result:${this.scope}:${this.index}`).width('100%').constraintSize({ minHeight: SEARCH_ROW_HEIGHT })
-        .borderRadius(12)
-        .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
         .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) })
+        .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.appScheme),
+          this.appScheme, 12, 12, this.actionable, this.pressedKey === 'result', false))
+        .scale(readerPressScale(this.pressedKey === 'result', this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressedKey === 'result', this.reduceMotion))
+        .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'result', this.actionable); })
         .padding({ left: 12, right: 12, top: 8, bottom: 8 }).margin({ bottom: 6 })
         .accessibilityText(`${searchResultTitle(this.row)}，搜索结果`).enabled(this.actionable)
         .onClick((): void => this.onSelect(this.row, this.index, this.scope))
@@ -99,6 +111,8 @@ export struct ReaderControlSearchContent {
   onNeedMore: () => void = (): void => {};
   onSelectResult: (row: ReadingContentSearchResult, scope: number, ordinal: number) => void =
     (_row: ReadingContentSearchResult, _scope: number, _ordinal: number): void => {};
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressTarget: ReaderPressTarget | undefined = undefined;
   @State private resultScope: number = 0;
   private visit: number = 0;
   private mounted: boolean = false;
@@ -120,6 +134,7 @@ export struct ReaderControlSearchContent {
   }
 
   aboutToDisappear(): void {
+    this.pressTarget = undefined;
     this.dismissEditor();
     this.recordAnchor();
     this.listMounted = false;
@@ -247,10 +262,15 @@ export struct ReaderControlSearchContent {
             iconColor: readerAppColor('TOK_READ_INK', this.appScheme),
           });
         }
-          .width(36).height(36).padding(0).borderRadius(18)
+          .width(36).height(36).padding(0)
           .responseRegion({ x: -4, y: -4, width: 44, height: 44 })
-          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.appScheme),
+            this.appScheme, 18, 18, this.actionable(), this.pressTarget?.key === 'back', false))
+          .scale(readerPressScale(this.pressTarget?.key === 'back', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressTarget?.key === 'back', this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'back', this.actionable()); })
           .enabled(this.actionable()).accessibilityText('返回')
           .onClick((): void => { if (this.actionable()) this.onBack(); })
       }
@@ -270,18 +290,28 @@ export struct ReaderControlSearchContent {
             iconColor: readerAppColor('TOK_READ_INK', this.appScheme),
           });
         }
-          .width(32).height(32).padding(0).borderRadius(16)
+          .width(32).height(32).padding(0)
           .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-          .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
+          .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.appScheme),
+            this.appScheme, 16, 16, this.editorCurrent(), this.pressTarget?.key === 'clear', false))
+          .scale(readerPressScale(this.pressTarget?.key === 'clear', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressTarget?.key === 'clear', this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'clear', this.editorCurrent()); })
           .accessibilityText('清空正文搜索').enabled(this.editorCurrent())
           .onClick((): void => { if (this.editorCurrent()) this.onQueryChange(''); })
       }
-      Button('搜索').id('reader-control-search-submit').accessibilityText('搜索正文')
-        .height(this.searchHeight()).padding({ left: 10, right: 10 }).borderRadius(18)
+      Button('搜索', { type: ButtonType.Normal, stateEffect: false }).id('reader-control-search-submit').accessibilityText('搜索正文')
+        .height(this.searchHeight()).padding({ left: 14, right: 14 }).borderRadius(18)
         .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM).fontSize(13).fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+        .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_PRIMARY', this.appScheme),
+          this.appScheme, 18, 18, this.canSubmit(), this.pressTarget?.key === 'submit', false))
+        .scale(readerPressScale(this.pressTarget?.key === 'submit', this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressTarget?.key === 'submit', this.reduceMotion))
+        .animation(readerPressAnimation(this.reduceMotion))
+        .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'submit', this.canSubmit()); })
         .responseRegion(readerActionTouchRegion('100%', this.searchHeight()))
         .enabled(this.canSubmit()).onClick((): void => this.submit())
     }.width('100%').padding(6).borderRadius(14)
@@ -316,9 +346,15 @@ export struct ReaderControlSearchContent {
                 Row({ space: 8 }) {
                   Text(this.results()?.paginationRetired === true ? '需重新搜索才能加载更多' : '后续结果加载失败')
                     .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).layoutWeight(1)
-                  Button(this.results()?.continuationRetryable === true ? '重试' : '重新搜索')
+                  Button(this.results()?.continuationRetryable === true ? '重试' : '重新搜索', { type: ButtonType.Normal, stateEffect: false })
+                    .height(44).constraintSize({ minWidth: 44 })
                     .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-                    .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
+                    .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme),
+                      this.appScheme, 22, 22, this.actionable() && this.results()?.loadingMore !== true, this.pressTarget?.key === 'retry', false))
+                    .scale(readerPressScale(this.pressTarget?.key === 'retry', this.reduceMotion))
+                    .opacity(readerPressOpacity(this.pressTarget?.key === 'retry', this.reduceMotion))
+                    .animation(readerPressAnimation(this.reduceMotion))
+                    .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'retry', this.actionable() && this.results()?.loadingMore !== true); })
                     .enabled(this.actionable() && this.results()?.loadingMore !== true)
                     .onClick((): void => this.actOnContinuation(this.resultScope, true))
                 }.width('100%')

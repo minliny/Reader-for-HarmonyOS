@@ -4,6 +4,8 @@ import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerAnimatePress, ReaderDelayedRowPress, readerPressOpacity, readerPressScale }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_APP_ROW_DETAIL, TYPE_APP_SEGMENT_LABEL, TYPE_CARD_SECTION_HEADING,
@@ -35,20 +37,34 @@ interface DetailLatestTag {
   accent: boolean;
 }
 
+// Scale the entire shortcut. Its ordinal and order hint retain their own theme contrast.
+@Extend(Button)
+function detailShortcutMotion(pressed: boolean, reduceMotion: boolean) {
+  .scale(readerPressScale(pressed, reduceMotion))
+  .opacity(readerPressOpacity(pressed, reduceMotion))
+}
+
 @Component
 export struct DetailDirectorySummary {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressedKey: string = '';
+  private readonly rowPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
+  });
+  private cancelPress(): void { this.rowPress.cancel(); }
+  aboutToDisappear(): void { this.cancelPress(); }
   @StorageProp('readerAppScheme') private scheme: string = 'day';
   @Prop @Watch('refreshSummary') book: ReadingBookDetail;
   @Prop @Watch('refreshSummary') toc: LocalReadingTocEntry[] = [];
   @Prop @Watch('refreshSummary') currentChapterIndex: number = -1;
-  @Prop catalogBusy: boolean = false;
+  @Prop @Watch('cancelPress') catalogBusy: boolean = false;
   @Prop loadingMessage: string = '';
   @Prop readingEnabled: boolean = true;
   @Prop readingBlockedReason: string = '';
-  @Prop directoryFocusId: string = '';
-  @Prop directoryEnabled: boolean = false;
-  @Prop chapterEnabled: boolean = false;
+  @Prop @Watch('cancelPress') directoryFocusId: string = '';
+  @Prop @Watch('cancelPress') directoryEnabled: boolean = false;
+  @Prop @Watch('cancelPress') chapterEnabled: boolean = false;
   canOpenDirectory: () => boolean = (): boolean => false;
   canSelectChapter: () => boolean = (): boolean => false;
   onOpenDirectory: () => void = (): void => {};
@@ -60,6 +76,7 @@ export struct DetailDirectorySummary {
   aboutToAppear(): void { this.refreshSummary(); }
 
   private refreshSummary(): void {
+    this.cancelPress();
     this.summary = resolveDetailDirectorySummary({ toc: this.toc, manga: this.book.contentKind === 'manga',
       currentChapterIndex: this.currentChapterIndex, mangaPosition: this.book.mangaPosition });
   }
@@ -115,16 +132,22 @@ export struct DetailDirectorySummary {
             .fontColor(readerAppColor('TOK_GREEN', this.scheme));
           ReaderSymbolIcon({ symbol: readerUiSymbol('chevronRight'), iconSize: 12,
             iconColor: readerAppColor('TOK_GREEN', this.scheme) });
-        }.constraintSize({ minHeight: 30 }).padding({ top: 7, right: 10, bottom: 7, left: 10 })
+        }.scale(readerPressScale(this.pressedKey === 'directory', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressedKey === 'directory', this.reduceMotion))
+          .hitTestBehavior(HitTestMode.None)
+          .constraintSize({ minHeight: 30 }).padding({ top: 7, right: 10, bottom: 7, left: 10 })
           .alignItems(VerticalAlign.Center)
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,
-            15, 15, this.directoryEnabled));
+            15, 15, this.directoryEnabled, this.pressedKey === 'directory', false));
       }
       .constraintSize({ minWidth: 44, minHeight: 44 }).padding(0)
       .backgroundColor(Color.Transparent).borderRadius(0)
       .id(this.directoryFocusId)
       .enabled(this.directoryEnabled)
       .accessibilityText('完整目录')
+      .onTouch((event: TouchEvent): void => {
+        this.rowPress.observe(event, 'directory', this.directoryEnabled && this.canOpenDirectory());
+      })
       .onClick((): void => { if (this.canOpenDirectory()) this.onOpenDirectory(); });
     }.width('100%').padding({ top: 8, right: 14, bottom: 6, left: 14 });
   }
@@ -169,11 +192,15 @@ export struct DetailDirectorySummary {
         }
       }.width('100%').padding({ top: 11, right: 12, bottom: 11, left: 12 }).alignItems(HorizontalAlign.Start);
     }
+    .detailShortcutMotion(this.pressedKey === 'reading', this.reduceMotion)
     .id(`${DETAIL_DIRECTORY_SHORTCUT_ID}reading`)
     .width('100%').constraintSize({ minHeight: 44 }).padding(0).clip(true)
     .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) })
     .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme),
-      this.scheme, 12, 12, this.shortcutEnabled($$.target)))
+      this.scheme, 12, 12, this.shortcutEnabled($$.target), this.pressedKey === 'reading', false))
+    .onTouch((event: TouchEvent): void => {
+      this.rowPress.observe(event, 'reading', !this.catalogBusy && this.shortcutEnabled($$.target));
+    })
     .enabled(this.shortcutEnabled($$.target))
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilityText(this.shortcutAccessibilityText('reading', $$.target))
@@ -216,10 +243,14 @@ export struct DetailDirectorySummary {
           iconColor: readerAppColor('TOK_MUTED', this.scheme), iconOpacity: 0.45 });
       }.width('100%').padding({ top: 9, right: 14, bottom: 9, left: 14 }).alignItems(VerticalAlign.Center);
     }
+    .detailShortcutMotion(this.pressedKey === `latest:${$$.target.chapterIndex}`, this.reduceMotion)
     .id(`${DETAIL_DIRECTORY_SHORTCUT_ID}latest:${$$.target.chapterIndex}`)
     .width('100%').constraintSize({ minHeight: 44 }).padding(0).borderRadius(0)
     .attributeModifier(new ReaderPressFeedback(readerAppColor(this.isCurrentChapter($$.target) ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme),
-      this.scheme, 0, 0, this.shortcutEnabled($$.target)))
+      this.scheme, 0, 0, this.shortcutEnabled($$.target), this.pressedKey === `latest:${$$.target.chapterIndex}`, false))
+    .onTouch((event: TouchEvent): void => {
+      this.rowPress.observe(event, `latest:${$$.target.chapterIndex}`, !this.catalogBusy && this.shortcutEnabled($$.target));
+    })
     .enabled(this.shortcutEnabled($$.target))
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilityText(this.shortcutAccessibilityText('latest', $$.target))

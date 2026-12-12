@@ -328,3 +328,99 @@ test('select and choice chevrons use matching square glyph and slot adapter dime
   assert.equal(defaultChoiceSize[0].operatorToken.kind, ts.SyntaxKind.EqualsToken);
   assert.equal(textOf(defaultChoiceSize[0].right), '12');
 });
+
+function assertGlyphTarget(button) {
+  const attrs = modifiers(button);
+  const region = attrs.get('responseRegion')[0];
+  assert.equal(callName(region), 'readerUnionTouchRegion', position(button));
+  for (const [index, side] of ['width', 'height'].entries()) {
+    assert.equal(Number(region.arguments[index].text), 32);
+    assert.equal(region.arguments[index].text, attrs.get(side)[0].text);
+  }
+}
+
+test('the source check glyph owns a separate target from the delayed catalog row and switch', () => {
+  const nodes = files.get('features/source/ui/SourceCatalogRow.ets');
+  const check = nodes.find(node => callName(node) === 'Button' && node.body &&
+    nodesIn(node.body).some(icon => callName(icon) === 'readerUiSymbol' && literal(icon.arguments[0]) === 'check'));
+  assert.ok(check);
+  assertGlyphTarget(check);
+  let surface = check.parent;
+  while (surface && callName(surface) !== 'Stack') surface = surface.parent;
+  assert.ok(surface);
+  const controls = nodesIn(surface.body).filter(node => ['Button', 'ReaderToggle'].includes(callName(node)));
+  assert.equal(controls.length, 3);
+  const main = controls.find(node => node !== check && callName(node) === 'Button');
+  const toggle = controls.find(node => callName(node) === 'ReaderToggle');
+  assert.ok(main && toggle);
+  assert.equal(literal(modifiers(main).get('width')[0]), '100%');
+  assert.equal(literal(modifiers(main).get('height')[0]), '100%');
+  const targets = new Set();
+  for (const button of [main, check]) {
+    assert.ok(!nodesIn(button.body).some(node => node !== button && controls.includes(node)));
+    const attrs = modifiers(button);
+    assert.ok(attrs.has('onClick') && attrs.has('accessibilityText'));
+    const feedback = attrs.get('attributeModifier')[0];
+    assert.ok(ts.isNewExpression(feedback) && nameOf(feedback.expression) === 'ReaderPressFeedback');
+    assert.equal(feedback.arguments[6].kind, ts.SyntaxKind.FalseKeyword);
+    const touch = nodesIn(attrs.get('onTouch')[0]).filter(ts.isCallExpression);
+    const observe = touch.find(call => propName(call.expression) === 'observe');
+    const key = literal(observe.arguments[1]);
+    assert.ok(key && !targets.has(key));
+    targets.add(key);
+    assert.ok(nodesIn(feedback.arguments[5]).some(node => literal(node) === key));
+    if (button === check) assert.ok(touch.some(call => propName(call.expression) === 'stopPropagation'));
+    assert.equal(textOf(attrs.get('scale')[0].arguments[0]), textOf(feedback.arguments[5]));
+  }
+  assert.ok(property(toggle.arguments[0], 'onToggle'));
+});
+
+test('wide settings keeps the fold chevron in a full touch target and suppresses reduced-motion rotation', () => {
+  const nodes = files.get('features/settings/ui/ReaderWideSettingsShell.ets');
+  const fold = nodes.find(button => callName(button) === 'Button' && button.body &&
+    nodesIn(button.body).some(node => callName(node) === 'readerUiSymbol' && literal(node.arguments[0]) === 'chevronRight'));
+  assert.ok(fold);
+  assertGlyphTarget(fold);
+  const glyph = nodesIn(fold.body).find(node => callName(node) === 'ReaderSymbolIcon');
+  const paint = modifiers(glyph);
+  const angle = property(paint.get('rotate')[0], 'angle');
+  assert.ok(ts.isConditionalExpression(angle));
+  assert.deepEqual([angle.whenTrue.text, angle.whenFalse.text], ['0', '180']);
+  assert.equal(textOf(angle.condition), textOf(modifiers(fold).get('accessibilityText')[0].condition));
+  const animation = paint.get('animation')[0];
+  assert.ok(ts.isConditionalExpression(animation));
+  assert.equal(textOf(animation.condition), textOf(modifiers(fold).get('scale')[0].arguments[1]));
+  assert.equal(animation.whenTrue.kind, ts.SyntaxKind.NullKeyword);
+  assert.equal(callName(animation.whenFalse), 'readerMotionAnimateParam');
+});
+
+test('WebDAV preview actions observe confirmation through cancellation of the current native dialog', () => {
+  const panel = files.get('features/sync/ui/ReaderWebDavLibraryPanel.ets');
+  const method = name => panel.find(node => ts.isMethodDeclaration(node) && propName(node) === name).body;
+  const buttons = nodesIn(method('body')).filter(node => callName(node) === 'ReaderButton');
+  const actions = buttons.map(button => property(button.arguments[0], 'onAction').body);
+  assert.deepEqual(actions.map(action => textOf(action.expression)), ['this.cancelPreview', 'this.confirm']);
+  assert.equal(literal(actions[1].arguments[0]), 'apply');
+  for (const button of buttons) {
+    const enabled = property(button.arguments[0], 'actionEnabled');
+    assert.ok(ts.isCallExpression(enabled) && textOf(enabled.expression) === 'this.canAct', position(button));
+  }
+  assert.ok(nodesIn(method('canAct')).some(node => ts.isPrefixUnaryExpression(node) &&
+    node.operator === ts.SyntaxKind.ExclamationToken && textOf(node.operand) === 'this.confirmation'));
+  const decorators = ts.getDecorators(panel.find(node => ts.isPropertyDeclaration(node) && propName(node) === 'confirmation'));
+  assert.ok(decorators?.some(item => nameOf(item.expression) === 'State'),
+    'Closing a dialog must invalidate both buttons even when the preview stays busy');
+  assert.ok(decorators.some(item => callName(item.expression) === 'Watch' && literal(item.expression.arguments[0]) === 'reportBusy'));
+
+  const confirmation = nodesIn(method('confirm'));
+  const setsPending = (scope, value) => scope.some(node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken && textOf(node.left) === 'this.confirmation' && node.right.kind === value);
+  assert.ok(setsPending(confirmation, ts.SyntaxKind.TrueKeyword));
+  const decision = confirmation.find(node => ts.isCallExpression(node) && textOf(node.expression) === 'dialog.decision.then');
+  const release = nodesIn(decision.arguments[0]).find(node => ts.isIfStatement(node) &&
+    ts.isCallExpression(node.expression) && textOf(node.expression.expression) === 'this.current');
+  assert.equal(nameOf(release.expression.arguments[0]), 'opening');
+  const close = confirmation.find(node => ts.isVariableDeclaration(node) &&
+    propName(node) === callName(release.thenStatement.expression));
+  assert.ok(setsPending(nodesIn(close.initializer), ts.SyntaxKind.FalseKeyword));
+});

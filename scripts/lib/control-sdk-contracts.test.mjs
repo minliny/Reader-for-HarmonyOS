@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { createHarmonyEtsParser } from './harmony-ets-source.mjs';
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const { ts, parse } = createHarmonyEtsParser();
 const source = path => parse(`entry/src/main/ets/${path}.ets`);
@@ -49,6 +54,25 @@ function nodeProperties(node) {
   }));
 }
 
+function callArgs(node, name) {
+  assert.ok(node && (ts.isCallExpression(node) || ts.isNewExpression(node)), name);
+  assert.equal(node.expression.getText(), name);
+  return node.arguments;
+}
+
+function pressMotion(paint, hit = paint) {
+  assert.ok(hit.has('onTouch') && hit.has('onClick'), 'touch supplies feedback while click owns dispatch');
+  const scale = callArgs(paint.get('scale'), 'readerPressScale');
+  const opacity = callArgs(paint.get('opacity'), 'readerPressOpacity');
+  const [clock] = callArgs(paint.get('animation'), 'readerPressAnimation');
+  assert.equal(opacity[0].getText(), scale[0].getText());
+  assert.equal(opacity[1].getText(), scale[1].getText());
+  assert.equal(clock.getText(), scale[1].getText());
+  assert.notEqual(clock.kind, ts.SyntaxKind.FalseKeyword);
+  assert.ok(paint.get('animation').getStart() > Math.max(paint.get('scale').getStart(), paint.get('opacity').getStart()));
+  return scale[0].getText();
+}
+
 // Inspect native declarations without executing ArkUI or inferring rendered geometry.
 test('circular actions bind their painted disc and expanded response region to shared geometry', () => {
   for (const name of ['ReaderFloatingGlassButton', 'ReaderSymbolStepButton']) {
@@ -60,17 +84,20 @@ test('circular actions bind their painted disc and expanded response region to s
     assert.equal(button.get('width')?.getText(), 'READER_CIRCULAR_ACTION_DISC_VP');
     assert.equal(button.get('height')?.getText(), 'READER_CIRCULAR_ACTION_DISC_VP');
     assert.equal(button.get('padding')?.getText(), '0');
-    assert.deepEqual(nodeProperties(button.get('responseRegion')), {
-      x: 'READER_CIRCULAR_ACTION_TARGET_OFFSET_VP', y: 'READER_CIRCULAR_ACTION_TARGET_OFFSET_VP',
-      width: 'READER_CIRCULAR_ACTION_TARGET_VP', height: 'READER_CIRCULAR_ACTION_TARGET_VP',
-    });
+    assert.equal(pressMotion(button), 'this.pressPointer >= 0');
     if (name === 'ReaderFloatingGlassButton') {
+      assert.deepEqual(nodeProperties(button.get('responseRegion')), {
+        x: 'READER_CIRCULAR_ACTION_TARGET_OFFSET_VP', y: 'READER_CIRCULAR_ACTION_TARGET_OFFSET_VP',
+        width: 'READER_CIRCULAR_ACTION_TARGET_VP', height: 'READER_CIRCULAR_ACTION_TARGET_VP',
+      });
       assert.equal(button.get('allowForceDark')?.getText(), 'false');
       assert.equal(button.get('margin')?.getText(), 'READER_FLOATING_ACTION_DISC_MARGIN_VP');
       assert.equal(button.get('clip')?.getText(), 'false');
       assert.equal(button.get('hitTestBehavior')?.getText(), 'HitTestMode.Block');
       assert.equal(button.get('attributeModifier')?.getText(), 'this.paint()');
     } else {
+      assert.deepEqual(callArgs(button.get('responseRegion'), 'readerUnionTouchRegion').map(arg => arg.getText()),
+        ['READER_CIRCULAR_ACTION_DISC_VP', 'READER_CIRCULAR_ACTION_DISC_VP']);
       assert.deepEqual(nodeProperties(button.get('border')), { width: 'TOK_BORDER_W', color: "readerAppColor('TOK_LINE', this.scheme)" });
       assert.equal(button.get('borderRadius')?.getText(), 'READER_CIRCULAR_ACTION_RADIUS_VP');
       const order = [...button.keys()];
@@ -79,15 +106,201 @@ test('circular actions bind their painted disc and expanded response region to s
   }
 });
 
+test('the union adds full bounds without losing the centered 44vp minimum', () => {
+  const tree = source('ui/controls/ReaderActionAccessibility');
+  const minimum = findNodes(tree, node => ts.isVariableDeclaration(node) && node.name.getText() === 'READER_ACTION_MIN_TARGET');
+  assert.equal(minimum[0].initializer.text, '44');
+  const returned = name => tree.statements.find(node => ts.isFunctionDeclaration(node) && node.name.text === name)
+    .body.statements.find(ts.isReturnStatement).expression;
+  const union = returned('readerUnionTouchRegion');
+  assert.ok(ts.isArrayLiteralExpression(union));
+  const [bounds, target] = union.elements;
+  assert.deepEqual(nodeProperties(bounds), { x: '0', y: '0', width: "'100%'", height: "'100%'" });
+  assert.deepEqual(callArgs(target, 'readerActionTouchRegion').map(arg => arg.getText()), ['width', 'height']);
+  const region = returned('readerActionTouchRegion');
+  for (const [offset, size] of [['x', 'width'], ['y', 'height']]) {
+    const numeric = key => {
+      const value = region.properties.find(prop => prop.name.getText() === key).initializer;
+      assert.ok(ts.isConditionalExpression(value));
+      assert.equal(value.condition.getText(), `typeof ${size} === 'number'`);
+      assert.equal(value.whenFalse.getText(), key === offset ? '0' : size);
+      return value.whenTrue;
+    };
+    assert.equal(numeric(offset).getText(), `Math.min(0, (${size} - READER_ACTION_MIN_TARGET) / 2)`);
+    assert.equal(numeric(size).getText(), `Math.max(READER_ACTION_MIN_TARGET, ${size})`);
+  }
+});
+
 test('floating glass applies one whole-node press opacity before choosing the material', () => {
   const paint = source('ui/controls/ReaderFloatingGlassButton');
-  const apply = method(paint, 'applyNormalAttribute');
+  const [{ attributes: button }] = componentAttributes(method(paint, 'build'), 'Button');
   const calls = findNodes(paint, node => attributeName(node) === 'opacity');
   assert.equal(calls.length, 1);
-  const [call] = calls;
-  assert.equal(apply.body.statements[0].expression, call);
-  assert.equal(call.expression.expression.getText(), 'instance');
-  assert.equal(call.arguments[0]?.getText(), 'this.pressed ? 0.86 : 1');
+  assert.ok(calls[0].arguments[0] === button.get('opacity'), 'the material cannot override the button opacity');
+  assert.deepEqual(callArgs(button.get('opacity'), 'readerPressOpacity').map(arg => arg.getText()),
+    ['this.pressPointer >= 0', 'this.reduceMotion']);
+  assert.ok(button.get('animation').getStart() < button.get('attributeModifier').getStart());
+});
+
+test('ArkWeb native buttons compose press feedback inside accessibility without replacing either modifier', () => {
+  const actions = componentAttributes(source('ui/platform/ArkWebExecutionHost'), 'Button');
+  assert.equal(actions.length, 3);
+  for (const { component, attributes } of actions) {
+    assert.equal(nodeProperties(component.arguments[0]).type, 'ButtonType.Capsule');
+    const [, enabled, , , feedback, target] = callArgs(attributes.get('attributeModifier'), 'ReaderActionAccessibility');
+    assert.equal(target.text, 'nativeButton');
+    const args = callArgs(feedback, 'ReaderPressFeedback');
+    assert.equal(args[2].text, 'native');
+    assert.equal(args[3].getText(), 'undefined');
+    assert.equal(args[4].getText(), enabled.getText());
+    pressMotion(attributes);
+  }
+});
+
+test('manga fold and download paint only their own delayed row key', () => {
+  const buttons = componentAttributes(source('ui/patterns/MangaDirectoryEntryRow'), 'Button')
+    .filter(({ component }) => nodeProperties(component.arguments[0]).type === 'ButtonType.Circle');
+  assert.equal(buttons.length, 2);
+  const keys = new Set();
+  for (const { attributes } of buttons) {
+    const press = pressMotion(attributes);
+    const feedback = callArgs(attributes.get('attributeModifier'), 'ReaderPressFeedback');
+    assert.equal(feedback[6].kind, ts.SyntaxKind.FalseKeyword);
+    assert.equal(feedback[5].getText(), press);
+    const observations = findNodes(attributes.get('onTouch'), node => attributeName(node) === 'observe');
+    assert.equal(observations.length, 1);
+    const key = observations[0].arguments[1].getText();
+    assert.equal(press, `this.pressed === ${key}`);
+    keys.add(key);
+  }
+  assert.equal(keys.size, 2);
+  const folds = buttons.flatMap(({ component }) => findNodes(component.body, node =>
+    attributeName(node) === 'animation' && attributeName(node.expression.expression) === 'rotate'));
+  assert.equal(folds.length, 1);
+  const fold = folds[0].arguments[0];
+  assert.ok(ts.isConditionalExpression(fold));
+  assert.equal(fold.condition.getText(), 'this.reduceMotion');
+  assert.equal(fold.whenTrue.kind, ts.SyntaxKind.NullKeyword);
+  assert.equal(callArgs(fold.whenFalse, 'readerMotionAnimateParam')[0].text, 'manga.directory.fold');
+});
+
+test('dropdown expansion and feedback exit use registered clocks with the live motion preference', () => {
+  for (const [file, id] of [['controls/ReaderSelectPanel', 'dropdown.menu.expand'], ['feedback/ReaderTransientToast', 'message.feedback.exit']]) {
+    const transitions = findNodes(source(`ui/${file}`), node => attributeName(node) === 'animateTo' &&
+      node.arguments[0]?.arguments?.[0]?.text === id);
+    assert.equal(transitions.length, 1, id);
+    assert.equal(callArgs(transitions[0].arguments[0], 'readerMotionAnimateParam')[1].getText(), 'this.reduceMotion');
+  }
+});
+
+test('discover apply and select bridge the native hit area to the inner visual row', () => {
+  const apply = source('ui/controls/ReaderLabeledIconAction');
+  const [{ component, attributes }] = componentAttributes(apply, 'Button');
+  const [{ attributes: row }] = componentAttributes(component.body, 'Row');
+  const painted = callArgs(row.get('attributeModifier'), 'ReaderLabeledIconRowModifier').at(-1);
+  assert.equal(pressMotion(row, attributes), 'this.pressPointer >= 0');
+  assert.equal(painted.getText(), 'this.pressPointer >= 0');
+  const gradients = findNodes(apply, node => attributeName(node) === 'gradient');
+  assert.ok(gradients.some(node => node.arguments[1].getText() === 'this.paintPressed'));
+
+  const select = source('ui/controls/ReaderSelect');
+  const [hit] = componentAttributes(method(select, 'phoneTrigger'), 'Button');
+  const [visual] = componentAttributes(method(select, 'standardTrigger'), 'Row');
+  assert.equal(pressMotion(visual.attributes, hit.attributes), 'this.pressPointer >= 0');
+});
+
+test('the rail passes its selected resting paint to the press modifier', () => {
+  const rail = source('app/navigation/MainTabBar');
+  const [{ attributes }] = componentAttributes(method(rail, 'tabItem'), 'Column');
+  const [surface] = callArgs(attributes.get('attributeModifier'), 'ReaderPressFeedback');
+  assert.equal(callArgs(surface, 'this.tabSurface')[0].getText(), 'tab.key');
+  assert.ok(!attributes.has('backgroundColor'));
+  assert.equal(pressMotion(attributes), 'this.press?.key === tab.key');
+});
+
+test('the back, recovery and choice controls each bind shared press motion to their native target', () => {
+  const back = source('ui/chrome/PageBackBar');
+  const buttons = componentAttributes(back, 'Button');
+  assert.equal(buttons.length, 3);
+  for (const { component, attributes } of buttons) {
+    assert.equal(nodeProperties(component.arguments[0]).stateEffect, 'false');
+    assert.equal(pressMotion(attributes), 'this.pressPointer >= 0');
+    const modifier = attributes.get('attributeModifier');
+    const feedback = modifier.expression.getText() === 'ReaderActionAccessibility' ? modifier.arguments[4] : modifier;
+    callArgs(feedback, 'ReaderPressFeedback');
+  }
+  const [recovery] = componentAttributes(source('ui/feedback/ReaderRecoveryAction'), 'Button');
+  assert.equal(pressMotion(recovery.attributes), 'this.pressPointer >= 0');
+  const choice = source('ui/controls/ReaderChoiceRow');
+  for (const [builder, node] of [['flowRow', 'Button'], ['normalRow', 'Row']]) {
+    const [option] = componentAttributes(method(choice, builder), node);
+    assert.equal(pressMotion(option.attributes), 'this.pressed');
+  }
+});
+
+test('toast, batch and directory actions expose a single press and click target', () => {
+  for (const [file, name] of [
+    ['feedback/ReaderTransientToast', 'Button'],
+    ['patterns/ReaderBatchActionBar', 'Row'],
+    ['patterns/ReaderDirectoryLocateBar', 'Text'],
+  ]) {
+    const actions = componentAttributes(source(`ui/${file}`), name).filter(({ attributes }) => attributes.has('onClick'));
+    assert.equal(actions.length, 1, file);
+    const [{ component, attributes }] = actions;
+    pressMotion(attributes);
+    const feedback = callArgs(attributes.get('attributeModifier'), 'ReaderPressFeedback');
+    if (name === 'Button') {
+      assert.equal(nodeProperties(component.arguments[1]).type, 'ButtonType.Capsule');
+      assert.equal(feedback[2].text, 'native');
+    } else {
+      assert.equal(attributes.get('accessibilityRole')?.getText(), 'AccessibilityRoleType.BUTTON');
+      assert.ok(attributes.has('accessibilityText') && attributes.has('enabled'));
+    }
+  }
+});
+
+test('toolbar-wide and chapter-step no longer opt out of shared icon feedback', () => {
+  const specs = source('ui/controls/ReaderControlSpecs');
+  for (const name of ['TOOLBAR_WIDE_ICON', 'READER_CHAPTER_STEP_ICON']) {
+    const [spec] = findNodes(specs, node => ts.isVariableDeclaration(node) && node.name.getText() === name);
+    assert.notEqual(nodeProperties(spec.initializer).pressFeedback, 'false', name);
+  }
+});
+
+test('shared controls animate individual targets and retain the native click path', () => {
+  for (const [file, count] of [
+    ['controls/ReaderOptionGroup', 2], ['controls/ReaderSearchField', 1], ['controls/ReaderVisualChoiceStrip', 1],
+    ['patterns/ReaderBottomTabBar', 1], ['surfaces/ReaderDialogSurface', 2], ['surfaces/ReaderActionMenuSurface', 2],
+  ]) {
+    const buttons = componentAttributes(source(`ui/${file}`), 'Button');
+    assert.equal(buttons.length, count, file);
+    for (const { attributes } of buttons) {
+      const pressed = pressMotion(attributes);
+      if (file === 'surfaces/ReaderActionMenuSurface') {
+        const feedback = callArgs(attributes.get('attributeModifier'), 'ReaderPressFeedback');
+        assert.equal(feedback[5].getText(), pressed);
+        assert.equal(feedback[6].kind, ts.SyntaxKind.FalseKeyword);
+      }
+    }
+  }
+  const header = source('ui/surfaces/ReaderBoundedSurfaceHeader');
+  const close = componentAttributes(header, 'Button');
+  assert.equal(close.length, 4);
+  assert.ok(close.every(({ attributes }) => attributes.has('closePress') && attributes.has('onClick')));
+  const style = method(header, 'closePress');
+  for (const name of ['readerPressScale', 'readerPressOpacity', 'readerPressAnimation', 'readerPressPointer']) {
+    assert.equal(findNodes(style, node => ts.isCallExpression(node) && node.expression.getText() === name).length, 1);
+  }
+});
+
+test('form row runs press and release through the same animation callback', () => {
+  const row = source('ui/controls/ReaderFormRow');
+  const writes = findNodes(row, node => ts.isBinaryExpression(node) && node.left.getText() === 'this.pressed' &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+  assert.equal(writes.length, 1);
+  const [animation] = findNodes(row, node => ts.isCallExpression(node) && node.expression.getText() === 'readerAnimatePress');
+  assert.equal(findNodes(animation.arguments[2], node => node === writes[0]).length, 1);
+  assert.equal(writes[0].right.getText(), 'key.length > 0');
 });
 
 test('full reading edge actions bind the shared square and use their native response region', () => {
@@ -174,4 +387,228 @@ test('shipping reader entry points bind a cancellable paid chapter decision befo
     assert.ok(findNodes(body, node => attributeName(node) === read).some(call =>
       call.arguments.some(arg => arg.getText() === 'this.confirmChapterPay')), entryPoint);
   }
+});
+
+function controlledFeedback(attributes) {
+  const modifier = attributes.get('attributeModifier');
+  const paint = modifier?.expression?.getText() === 'ReaderActionAccessibility' ? modifier.arguments[4] : modifier;
+  const args = callArgs(paint, 'ReaderPressFeedback');
+  assert.equal(args[6]?.kind, ts.SyntaxKind.FalseKeyword, 'the visual target must not observe native press');
+  assert.ok(args[5] && args[5].kind !== ts.SyntaxKind.FalseKeyword, 'paint must follow a controlled press');
+  return args;
+}
+
+test('search submit observes the outer hit area while its noninteractive inner row owns the controlled paint', () => {
+  const tree = source('features/search/ui/LibrarySearchSubmitButton');
+  const [{ component, attributes: button }] = componentAttributes(method(tree, 'build'), 'Button');
+  assert.equal(button.get('id')?.text, 'reader-bookshelf-search-submit');
+  assert.equal(nodeProperties(component.arguments[0]).stateEffect, 'false');
+  assert.equal(button.get('height')?.getText(), '44');
+  const [{ attributes: paint }] = componentAttributes(component.body, 'Row');
+  assert.equal(paint.get('hitTestBehavior')?.getText(), 'HitTestMode.None');
+  const feedback = controlledFeedback(paint);
+  assert.equal(feedback[5].getText(), pressMotion(paint, button));
+  assert.equal(feedback[4].getText(), button.get('enabled').getText());
+  const [pointer] = findNodes(button.get('onTouch'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'readerPressPointer');
+  assert.equal(pointer.arguments[2].getText(), feedback[4].getText());
+  const label = componentAttributes(component.body, 'Text');
+  assert.ok(label.some(({ attributes }) => attributes.has('transition')));
+});
+
+test('search tools, history chips and shelf actions keep hit and paint ownership aligned', () => {
+  for (const [page, builder] of [
+    ['search/ui/ReaderLibrarySearchSurface', 'librarySearchAction'],
+    ['search/ui/ReaderLibrarySearchSurface', 'libraryMoreAction'],
+    ['search/ui/ReaderLibrarySearchSurface', 'searchBarContent'],
+    ['search/ui/LibrarySearchResults', 'tools'],
+    ['search/ui/LibrarySearchResults', 'filterCard'],
+  ]) {
+    const buttons = componentAttributes(method(source('features/' + page), builder), 'Button');
+    assert.ok(buttons.length > 0, builder);
+    for (const { attributes } of buttons) {
+      assert.equal(controlledFeedback(attributes)[5].getText(), pressMotion(attributes));
+      // The result toolbar and inline filter now scroll with the full-height list.
+      const observer = page === 'search/ui/LibrarySearchResults' ? 'this.rowPress.observe' : 'readerPressTarget';
+      const touches = findNodes(attributes.get('onTouch'), node => ts.isCallExpression(node) &&
+        node.expression.getText() === observer);
+      assert.equal(touches.length, 1);
+      if (observer === 'this.rowPress.observe') {
+        assert.equal(pressMotion(attributes), 'this.pressedKey === ' + touches[0].arguments[1].getText());
+        assert.equal(touches[0].arguments[2].getText(), attributes.get('enabled').getText());
+      }
+    }
+  }
+  const history = componentAttributes(source('features/search/ui/ReaderLibrarySearchSurface'), 'Scroll');
+  const [scroll] = history;
+  assert.ok(scroll.attributes.has('onScrollStart'));
+  const chips = componentAttributes(scroll.component.body, 'Button');
+  assert.equal(chips.length, 2);
+  for (const [page, builder] of [
+    ['bookshelf/ui/BookshelfScene', 'continueButton'],
+    ['bookshelf/ui/BookshelfScene', 'filterCard'],
+    ['bookshelf/ui/BookshelfDialogs', 'choice'],
+    ['bookshelf/ui/BookshelfDialogs', 'message'],
+    ['search/ui/LibrarySearchResults', 'filterSheetActions'],
+    ['search/ui/LibrarySearchResults', 'resultAction'],
+  ]) {
+    const actions = componentAttributes(method(source('features/' + page), builder), 'Button');
+    assert.ok(actions.length > 0, builder);
+    chips.push(...actions);
+  }
+  for (const { attributes } of chips) {
+    const pressed = controlledFeedback(attributes)[5].getText();
+    assert.equal(callArgs(attributes.get('scale'), 'readerPressScale')[0].getText(), pressed);
+    assert.equal(callArgs(attributes.get('opacity'), 'readerPressOpacity')[0].getText(), pressed);
+    assert.ok(attributes.has('onClick'));
+    assert.ok(findNodes(attributes.get('onTouch'), node => attributeName(node) === 'observe').length > 0);
+  }
+});
+
+test('scroll press callbacks in the library and discover share the animation for both edges', () => {
+  for (const page of ['bookshelf/ui/BookshelfScene', 'bookshelf/ui/BookshelfSecondary', 'bookshelf/ui/BookshelfDialogs',
+    'search/ui/ReaderLibrarySearchSurface', 'search/ui/LibrarySearchResults', 'discover/ui/DiscoverPage']) {
+    const tree = source('features/' + page);
+    const machines = findNodes(tree, node => ts.isNewExpression(node) && node.expression.getText() === 'ReaderDelayedRowPress');
+    assert.ok(machines.length > 0, page);
+    for (const machine of machines) {
+      const [publish] = machine.arguments;
+      const [animation] = findNodes(publish, node => ts.isCallExpression(node) && node.expression.getText() === 'readerAnimatePress');
+      assert.equal(animation.arguments[1].getText(), 'this.reduceMotion');
+      const writes = findNodes(publish, node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken);
+      assert.equal(writes.length, 1, page);
+      assert.ok(findNodes(animation.arguments[2], node => node === writes[0]).length > 0, page);
+    }
+    const surfaces = findNodes(tree, node => ts.isNewExpression(node) && node.expression.getText() === 'ReaderPressFeedback');
+    assert.ok(surfaces.length > 0, page);
+    for (const paint of surfaces) assert.equal(paint.arguments[6]?.kind, ts.SyntaxKind.FalseKeyword, page);
+  }
+});
+
+test('selected shelf rows retain their resting surface beneath press, and Discover keeps only its toolbar refresh', () => {
+  const shelf = source('features/bookshelf/ui/BookshelfSecondary');
+  const [row] = componentAttributes(shelf, 'Row').filter(({ attributes }) => attributes.has('accessibilitySelected') &&
+    attributes.has('onTouch'));
+  const [surface, , , , , pressed] = controlledFeedback(row.attributes);
+  const [tone] = callArgs(surface, 'readerAppColor');
+  assert.ok(ts.isConditionalExpression(tone));
+  assert.equal(tone.condition.getText(), row.attributes.get('accessibilitySelected').getText());
+  assert.equal(tone.whenTrue.text, 'TOK_PRIMARY_SOFT');
+  assert.equal(pressed.getText(), 'this.isPressed');
+  const discover = source('features/discover/ui/DiscoverPage');
+  const actions = componentAttributes(discover, 'Row').filter(({ attributes }) => attributes.has('onClick'));
+  assert.equal(actions.length, 2);
+  for (const { attributes } of actions) {
+    assert.ok(attributes.has('onTouch'));
+    assert.equal(controlledFeedback(attributes)[5].getText(), callArgs(attributes.get('scale'), 'readerPressScale')[0].getText());
+  }
+  const refresh = findNodes(discover, node => ts.isCallExpression(node) && node.expression.getText() === 'this.onRefresh');
+  assert.equal(refresh.length, 2, 'one refresh owner per native and classic toolbar');
+  assert.ok(refresh.every(call => ['nativeRefreshOverlay', 'refreshAction'].some(name =>
+    findNodes(method(discover, name), node => node === call).length > 0)));
+});
+
+test('short search windows retain a scrollable retry action and an independent result list', () => {
+  const results = source('features/search/ui/LibrarySearchResults');
+  const hosts = componentAttributes(results, 'Scroll').filter(({ component }) =>
+    findNodes(component.body, node => ts.isStringLiteral(node) && node.text === 'reader-search-retry').length > 0);
+  assert.equal(hosts.length, 1);
+  assert.equal(hosts[0].attributes.get('layoutWeight')?.text, '1');
+  assert.ok(findNodes(hosts[0].attributes.get('onScrollStart'), node => attributeName(node) === 'cancel').length > 0);
+  const states = findNodes(hosts[0].component.body, node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'ReaderPageState');
+  assert.equal(states.length, 1);
+  assert.equal(nodeProperties(states[0].arguments[0]).customActions, 'true');
+  assert.equal(componentAttributes(hosts[0].component.body, 'List').length, 0);
+  assert.ok(componentAttributes(results, 'List').some(({ attributes }) => attributes.has('onScrollIndex')));
+});
+
+test('scrolling filter choices share the page press owner and drive motion and paint from the same key', () => {
+  for (const [page, expected, key] of [
+    ['bookshelf/ui/BookshelfScene', 1, 'this.pressed'],
+    ['search/ui/LibrarySearchResults', 2, 'this.pressedKey'],
+  ]) {
+    const groups = findNodes(source('features/' + page), node => ts.isCallExpression(node) &&
+      node.expression.getText() === 'ReaderOptionGroup').map(node => nodeProperties(node.arguments[0]))
+      .filter(group => group.idPrefix?.includes('filter'));
+    assert.equal(groups.length, expected, page);
+    for (const group of groups) {
+      assert.equal(group.scrollPress, 'this.rowPress');
+      assert.equal(group.scrollPressedKey, key);
+      assert.equal(group.actionEnabled, 'this.filterCurrent(opening)');
+    }
+  }
+  const choices = source('ui/controls/ReaderOptionGroup');
+  const observations = findNodes(choices, node => attributeName(node) === 'observe');
+  assert.equal(observations.length, 1);
+  const [observe] = observations;
+  assert.equal(observe.expression.expression.getText(), 'this.scrollPress');
+  assert.ok(findNodes(method(choices, 'choicePressed'), node => ts.isBinaryExpression(node) &&
+    node.left.getText() === 'this.scrollPressedKey' && node.right.getText() === observe.arguments[1].getText()).length > 0);
+  for (const { component, attributes } of componentAttributes(choices, 'Button')) {
+    assert.equal(nodeProperties(component.arguments[0]).stateEffect, 'false');
+    const modifier = attributes.get('attributeModifier');
+    const paint = modifier.expression.getText() === 'ReaderActionAccessibility' ? modifier.arguments[4] : modifier;
+    const feedback = callArgs(paint, 'ReaderPressFeedback');
+    assert.equal(feedback[5].getText(), pressMotion(attributes));
+    assert.equal(feedback[6].getText(), 'this.scrollPress === undefined');
+    assert.equal(feedback[4].getText(), attributes.get('enabled').getText());
+    callArgs(attributes.get('responseRegion'), 'readerUnionTouchRegion');
+  }
+});
+
+test('streaming filter counts refresh chip text and accessibility without replacing either layout’s buttons', () => {
+  const group = source('ui/controls/ReaderOptionGroup');
+  const loops = findNodes(method(group, 'chipsRow'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'ForEach');
+  assert.equal(loops.length, 2);
+  for (const { arguments: [items, , key] } of loops) {
+    assert.equal(items.getText(), 'this.choices');
+    assert.equal(key.body.getText(), 'choice.id');
+  }
+  const [lookup] = method(group, 'liveChoice').body.statements;
+  const [match] = callArgs(lookup.expression, 'this.choices.find');
+  assert.equal(match.body.getText(), 'item.id === id');
+  const [{ component, attributes }] = componentAttributes(method(group, 'chipButton'), 'Button');
+  const [label] = componentAttributes(component.body, 'Text');
+  assert.equal(label.component.arguments[0].getText(), "this.liveChoice(choice.id)?.label ?? ''");
+  const [spoken] = callArgs(attributes.get('attributeModifier'), 'ReaderActionAccessibility');
+  assert.equal(spoken.getText(), 'this.choiceAccessibility(this.liveChoice(choice.id) ?? choice)');
+});
+
+test('directory locate can be enabled without an ordinal while the edge actions stay available', () => {
+  const bar = source('ui/patterns/ReaderDirectoryLocateBar');
+  const [enabled] = method(bar, 'actionEnabled').body.statements;
+  assert.deepEqual(callArgs(enabled.expression, 'readerDirectoryActionEnabled').map(arg => arg.getText()), ['kind', 'this.canLocate']);
+  const [{ attributes }] = componentAttributes(bar, 'Text');
+  assert.equal(attributes.get('enabled').getText(), 'this.actionEnabled(kind)');
+  const [guard] = attributes.get('onClick').body.statements;
+  assert.ok(ts.isIfStatement(guard) && ts.isReturnStatement(guard.thenStatement));
+  assert.equal(guard.expression.getText(), '!this.actionEnabled(kind)');
+});
+
+test('no @Extend or @Styles declaration invokes attributeModifier without a component instance', () => {
+  function walkEts(relDir, out = []) {
+    for (const entry of readdirSync(join(REPO_ROOT, relDir), { withFileTypes: true })) {
+      const relPath = `${relDir}/${entry.name}`;
+      if (entry.isDirectory()) walkEts(relPath, out);
+      else if (entry.name.endsWith('.ets')) out.push(relPath);
+    }
+    return out;
+  }
+  const offenders = [];
+  for (const relPath of walkEts('entry/src/main/ets')) {
+    const tree = parse(relPath);
+    for (const fn of findNodes(tree, node => (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
+      (ts.getDecorators(node) ?? []).some(d => {
+        const expr = d.expression;
+        const name = ts.isCallExpression(expr) ? expr.expression?.getText() : expr?.getText();
+        return name === 'Extend' || name === 'Styles';
+      }))) {
+      if (!fn.body) continue;
+      const calls = findNodes(fn.body, node => attributeName(node) === 'attributeModifier');
+      if (calls.length > 0) offenders.push(`${relPath}:${fn.name?.getText() ?? '<anon>'}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
 });

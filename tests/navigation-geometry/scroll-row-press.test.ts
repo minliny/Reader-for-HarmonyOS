@@ -100,6 +100,23 @@ test('ReaderRowPressMachine paints a brief release flash for quick taps and clea
   assert.deepEqual(seen, ['row-tap', '']);
 });
 
+test('filter axes with an all choice share one delay without releasing the other axis', () => {
+  const content = 'reader-bookshelf-filter-content-all';
+  const source = 'reader-bookshelf-filter-source-all';
+  const seen: string[] = [];
+  const machine = new ReaderRowPressMachine((key: string): void => { seen.push(key); });
+  machine.observe('down', 1, 40, 100, 1, content, true);
+  machine.observe('up', 1, 40, 100, 0, source, true);
+  assert.deepEqual(seen, []);
+  machine.observe('up', 1, 40, 100, 0, content, true);
+  assert.deepEqual(seen, [content]);
+  machine.observe('down', 2, 40, 150, 1, source, true);
+  assert.deepEqual(seen, [content, '']);
+  machine.observe('up', 2, 40, 150, 0, source, false);
+  assert.deepEqual(seen, [content, '']);
+  assert.equal(machine.activePointer(), -1);
+});
+
 test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid immediate press regressions', () => {
   const delayedPressFiles = [
     'ui/controls/ReaderFormRow.ets',
@@ -110,6 +127,7 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
     'ui/patterns/MangaDirectoryEntryRow.ets',
     'features/source/ui/SourceSwitchPanel.ets',
     'features/source/ui/SourceJourneySurface.ets',
+    'features/source/ui/SourceCatalogRow.ets',
   ];
 
   for (const file of delayedPressFiles) {
@@ -141,7 +159,24 @@ test('all managed scrollable row surfaces use ReaderDelayedRowPress and avoid im
   for (const file of [
     'features/reading/ui/ReaderDirectoryChapterRow.ets',
     'ui/patterns/MangaDirectoryEntryRow.ets',
+    'features/source/ui/SourceCatalogRow.ets',
   ]) {
     assertEveryPressFeedbackDisablesNativePress(readEntrySource(file), file);
   }
+});
+
+test('closing a panel retires the held filter pointer and keeps a completed toolbar flash', async () => {
+  const seen: string[] = [];
+  const machine = new ReaderRowPressMachine(key => { seen.push(key); });
+  assert.ok(machine.observe('down', 7, 10, 30, 1, 'reset', true));
+  machine.cancelActive();
+  assert.equal(machine.activePointer(), -1);
+  await sleep(ROW_PRESS_DELAY_MS + 35);
+  assert.deepEqual(seen, []);
+  assert.ok(machine.observe('down', 8, 10, 30, 1, 'filter', true));
+  machine.observe('up', 8, 10, 30, 0, 'filter', true);
+  machine.cancelActive();
+  assert.deepEqual(seen, ['filter']);
+  await sleep(ROW_PRESS_RELEASE_MS + 35);
+  assert.deepEqual(seen, ['filter', '']);
 });

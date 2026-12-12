@@ -2,7 +2,7 @@ import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
-import { readerPressPointer } from '../../../ui/foundation/ReaderPressMotion';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { TYPE_READER_SESSION_COUNTDOWN, TYPE_READER_SESSION_LABEL,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
@@ -113,7 +113,7 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
     const border: BorderOptions = { width: paint.border.width, color: paint.border.color };
     if (frosted) {
       const press = new ReaderPressFeedback(Color.Transparent, this.scheme, READER_SESSION_CAPSULE_RADIUS,
-        READER_SESSION_CAPSULE_RADIUS, true, this.pressed);
+        READER_SESSION_CAPSULE_RADIUS, true, this.pressed, false);
       new ReaderFrostedSurfaceModifier(this.pressed ? press.pressedSurface() : Color.Transparent,
         readerSurfaceLayerEffect('innerCard', this.scheme),
         border, READER_SESSION_CAPSULE_RADIUS, paint.innerClip, readerSurfaceShadowOptions(paint.innerShadow)).applyNormalAttribute(instance);
@@ -122,7 +122,7 @@ export class ReaderSessionCapsuleFrame implements AttributeModifier<CommonAttrib
     const fill = readerSessionCapsuleColor('surface', this.scheme, this.surface);
     readerClearSurfaceEffect(instance);
     new ReaderPressFeedback(fill, this.scheme, READER_SESSION_CAPSULE_RADIUS,
-      READER_SESSION_CAPSULE_RADIUS, true, this.pressed).applyNormalAttribute(instance);
+      READER_SESSION_CAPSULE_RADIUS, true, this.pressed, false).applyNormalAttribute(instance);
     instance.border(border)
       .shadow(readerSurfaceShadowOptions(paint.innerShadow))
       .clip(paint.innerClip);
@@ -244,6 +244,7 @@ export struct ReaderSessionCapsule {
   @Prop capsuleWidth: number = 0;
   @Prop fontScale: number = 1;
   @Prop measurementIdentity: string = '';
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressPointer: number = -1;
   private readonly metricsCache: ReaderSessionCapsuleMetricsCache = new ReaderSessionCapsuleMetricsCache();
   onToggle: () => void = (): void => {};
@@ -286,6 +287,9 @@ export struct ReaderSessionCapsule {
           this.metricsRevision < 0 ? 1 : readerWindowMetrics().densityPixels, this.interactionEnabled && this.pressPointer >= 0,
           this.capsuleMaterial()));
       }
+      .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
       .width(this.finalWidth()).height(this.metrics().paintHeight)
       .borderRadius(READER_SESSION_CAPSULE_RADIUS)
       .shadow(readerSurfaceShadowOptions(this.capsuleLayers().outerShadow))

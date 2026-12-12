@@ -10,6 +10,8 @@ import type { ReaderCustomSurfacePaint, ReaderNavigationPreferences }
 import { readerPageAreaLength } from '../../ui/layout/ReaderPageShell';
 import { registerReaderShelfFonts } from '../../ui/foundation/ReaderFonts';
 import { ReaderPressFeedback } from '../../ui/foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressScale, readerPressTarget, ReaderPressTarget }
+  from '../../ui/foundation/ReaderPressMotion';
 import { ReaderWindowCoordinator } from '../ReaderWindowCoordinator';
 import { readerMainTabItemHeight } from '../../ui/layout/ReaderFloatingBarMetrics';
 import { resolveReaderRaisedShape } from '../../ui/layout/ReaderRaisedShape';
@@ -32,13 +34,15 @@ import {
 // 图标、字体、选中胶囊、按压语义和无障碍角色。
 @Component
 export struct MainTabBar {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerNavigationAppearancePreferences')
   private navigationPreferences: ReaderNavigationPreferences = defaultNavigationPreferences();
 
   @StorageProp('readerWindowMetricsRevision') readerWindowMetricsRevision: number = 0;
   @Prop current: string = 'bookshelf';
-  @Prop vertical: boolean = false;
+  @Prop @Watch('resetPress') vertical: boolean = false;
+  @State private press: ReaderPressTarget | undefined = undefined;
   @State private railSurfaceWidth: number = 0;
   @State private railSurfaceHeight: number = 0;
   onSelect: (key: string) => void = (_key: string): void => {};
@@ -47,6 +51,9 @@ export struct MainTabBar {
   aboutToAppear(): void {
     registerReaderShelfFonts(this.getUIContext().getFont());
   }
+
+  aboutToDisappear(): void { this.resetPress(); }
+  private resetPress(): void { this.press = undefined; }
 
   build() {
     if (this.vertical) {
@@ -107,6 +114,12 @@ export struct MainTabBar {
     }
   }
 
+  private tabSurface(key: string): ResourceColor {
+    if (this.current !== key) return Color.Transparent;
+    if (this.material().frosted) return this.appThemeScheme === 'night' ? '#387BB094' : '#261F3D31';
+    return readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme);
+  }
+
   @Builder
   private tabItem(tab: MainTabDef, vertical: boolean) {
     Column({ space: 2 }) {
@@ -129,25 +142,24 @@ export struct MainTabBar {
           readerAppColor(this.material().frosted ? 'TOK_GREEN' : 'TOK_ON_PRIMARY', this.appThemeScheme) :
           readerAppColor('TOK_MUTED', this.appThemeScheme));
     }
+    .scale(readerPressScale(this.press?.key === tab.key, this.reduceMotion))
+    .opacity(readerPressOpacity(this.press?.key === tab.key, this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
     .width(vertical ? 60 : undefined)
     .layoutWeight(vertical ? 0 : 1)
     .constraintSize({ minHeight: readerMainTabItemHeight(this.navigationFontScale(), vertical) })
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor(this.current === tab.key ?
-      (this.material().frosted ?
-        (this.appThemeScheme === 'night' ? '#387BB094' : '#261F3D31') :
-        readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme)) :
-      Color.Transparent)
-    .borderRadius(this.current === tab.key ? Math.min(60,
-      readerMainTabItemHeight(this.navigationFontScale(), vertical)) / 2 : 0)
-    .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme,
+    .attributeModifier(new ReaderPressFeedback(this.tabSurface(tab.key), this.appThemeScheme,
       Math.min(60, readerMainTabItemHeight(this.navigationFontScale(), vertical)) / 2))
     .id(`reader-main-tab-${tab.key}`)
     .accessibilityText(`${tab.label}${this.current === tab.key ? '，已选中' : ''}`)
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilitySelected(this.current === tab.key)
     .focusable(true)
+    .onTouch((event: TouchEvent): void => {
+      this.press = readerPressTarget(event, this.press, tab.key, this.vertical);
+    })
     .onClick((): void => {
       if (this.current !== tab.key) {
         this.onSelect(tab.key);

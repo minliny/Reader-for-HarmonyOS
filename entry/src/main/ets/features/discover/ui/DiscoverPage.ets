@@ -2,13 +2,14 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { indexedListRows, type IndexedListRow } from '../../../ui/foundation/ReaderKeyedListDiff';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
 import { ReaderTransientFeedback, READER_FEEDBACK_EXTENDED_MS } from '../../../ui/feedback/ReaderTransientFeedback';
-import { ReaderLabeledIconAction } from '../../../ui/controls/ReaderLabeledIconAction';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
 import { readerRecoveryView } from '../../../app/ReaderRecoveryProjection';
 import type { ReaderRecoveryView } from '../../../ui/feedback/ReaderRecoveryView';
 import { ReaderRecoveryAction } from '../../../ui/feedback/ReaderRecoveryAction';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
-import { TYPE_APP_SECTION_LABEL, TYPE_APP_SEGMENT_LABEL, TYPE_APP_SMALL_LABEL, TYPE_DISCOVER_AUTHOR, TYPE_DISCOVER_CATEGORY, TYPE_DISCOVER_FILTER_LABEL, TYPE_DISCOVER_FILTER_VALUE, TYPE_DISCOVER_INTRO, TYPE_DISCOVER_RANK_TITLE, TYPE_DISCOVER_SOURCE_META, TYPE_DISCOVER_STATE_TITLE, TYPE_DISCOVER_STATUS,
+import { TYPE_APP_SECTION_LABEL, TYPE_APP_SEGMENT_LABEL, TYPE_DISCOVER_AUTHOR, TYPE_DISCOVER_FILTER_VALUE, TYPE_DISCOVER_INTRO, TYPE_DISCOVER_RANK_TITLE, TYPE_DISCOVER_SOURCE_META,
   readerLineHeightFp,
 } from '../../../ui/foundation/ReaderTypography';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -77,6 +78,9 @@ interface DiscoverBookRowEntry {
 struct DiscoverBookRowCard {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
   @Prop entry: DiscoverBookRowEntry;
+  @Prop pressed: boolean = false;
+  @Prop reduceMotion: boolean = false;
+  onPress: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
   @Prop scheme: string = 'day';
   onCoverError: (url: string, generation: number) => void = (_url: string, _generation: number): void => {};
   onOpen: (book: DiscoverBook) => void = (_book: DiscoverBook): void => {};
@@ -150,7 +154,11 @@ struct DiscoverBookRowCard {
     .constraintSize({ minHeight: 98 })
     .padding({ left: TOK_SPACE_SM, right: TOK_SPACE_SM, top: TOK_SPACE_SM, bottom: TOK_SPACE_SM })
     .alignItems(VerticalAlign.Top)
-    .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+    .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_CARD_BG', this.scheme), this.scheme,
+      'native', 'native', true, this.pressed, false))
+    .scale(readerPressScale(this.pressed, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
+    .onTouch(this.onPress)
     .border({
       width: { left: TOK_BORDER_W, right: TOK_BORDER_W, top: TOK_BORDER_W },
       color: readerAppColor('TOK_LINE_STRONG', this.scheme),
@@ -164,6 +172,11 @@ struct DiscoverBookRowCard {
 @Component
 export struct DiscoverPage {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressed: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
+  });
   private readonly transientFeedback: ReaderTransientFeedback = new ReaderTransientFeedback();
   @StorageProp('readerAppScheme') @Watch('syncBookDataSource') private appThemeScheme: string = 'day';
   @StorageProp('readerSystemScheme') private systemScheme: string = 'day';
@@ -218,6 +231,7 @@ export struct DiscoverPage {
   }
 
   aboutToDisappear(): void {
+    this.rowPress.cancel();
     this.transientFeedback.reset();
     this.failedCoverGeneration = -1;
     this.failedCoverUrls = [];
@@ -249,6 +263,7 @@ export struct DiscoverPage {
   }
 
   private onPresentationChanged(): void {
+    this.rowPress.cancel();
     this.syncKindRows();
     this.syncBookDataSource();
     if (this.mounted && this.scrollResetGeneration !== this.presentation.scrollResetGeneration) {
@@ -383,7 +398,7 @@ export struct DiscoverPage {
       ListItem() { Column() { this.currentSourceCard(); }.width('100%').margin({ bottom: 7 }); }
       if (this.presentation.kinds.length > 0) {
         ListItem() { Column() { this.categoryChips(); }.width('100%').margin({ bottom: 7 }); }
-        ListItem() { Column() { this.filterRow(); }.width('100%').margin({ bottom: 7 }); }
+        ListItem() { Column() { this.categoryStatus(); }.width('100%').margin({ bottom: 7 }); }
       }
       ListItem() { Column() { this.rankingHeader(); }.width('100%').margin({ bottom: 7 }); }
       if (this.presentation.books.length === 0) {
@@ -403,6 +418,9 @@ export struct DiscoverPage {
           ListItem() {
             DiscoverBookRowCard({
               entry,
+              pressed: this.pressed === entry.key,
+              reduceMotion: this.reduceMotion,
+              onPress: (event: TouchEvent): void => { this.rowPress.observe(event, entry.key, this.mounted); },
               scheme: this.appThemeScheme,
               onCoverError: (url: string, generation: number): void => this.handleCoverError(url, generation),
               onOpen: (book: DiscoverBook): void => {
@@ -433,6 +451,7 @@ export struct DiscoverPage {
     .contentEndOffset(this.pageGeometry().content.endInset)
     .maintainVisibleContentPosition(this.nativeChrome())
     .scrollBar(BarState.Off)
+    .onScrollStart((): void => this.rowPress.cancel())
     .onWillStartDragging((): void => { this.scrollResetRequest += 1; })
     .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
       if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
@@ -477,6 +496,10 @@ export struct DiscoverPage {
     return resolveReaderPageGeometry(input);
   }
 
+  private canCycle(): boolean {
+    return this.mounted && !this.presentation.loading && this.presentation.sources.length > 1;
+  }
+
   @Builder
   private currentSourceCard() {
     Row({ space: TOK_SPACE_CONTROL_INLINE }) {
@@ -504,7 +527,7 @@ export struct DiscoverPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis });
 
         Text(this.presentation.sources.length > 0 ?
-          `${this.presentation.activeSourceIndex + 1}/${this.presentation.sources.length}${this.presentation.sources.length > 1 ? ' · 点击切换书源' : ''}` :
+          `${this.presentation.activeSourceIndex + 1}/${this.presentation.sources.length}${this.canCycle() ? ' · 点击切换书源' : ''}` :
           '没有已启用发现的书源')
           .width('100%')
           .fontFamily(TYPE_DISCOVER_SOURCE_META.fontFamily)
@@ -530,12 +553,13 @@ export struct DiscoverPage {
     .constraintSize({ minHeight: 58 })
     .padding({ left: TOK_SPACE_SM, right: 13.1 })
     .alignItems(VerticalAlign.Center)
-    .backgroundColor(readerAppColor('TOK_CARD_BG_HI', this.appThemeScheme))
+    .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_CARD_BG_HI', this.appThemeScheme),
+      this.appThemeScheme, 8, 8, this.canCycle(), this.pressed === 'source', false))
+    .scale(readerPressScale(this.pressed === 'source', this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressed === 'source', this.reduceMotion))
+    .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'source', this.canCycle()); })
     .border({ width: TOK_BORDER_W, color: readerAppColor('app.discover.sourceBorder', this.appThemeScheme) })
-    .borderRadius(8)
-    .onClick((): void => {
-      if (!this.presentation.loading && this.presentation.sources.length > 1) this.onCycleSource();
-    });
+    .onClick((): void => { if (this.canCycle()) this.onCycleSource(); });
   }
 
   private syncKindRows(): void {
@@ -561,51 +585,16 @@ export struct DiscoverPage {
   }
 
   @Builder
-  private filterRow() {
-    Flex({ direction: this.systemFontScale >= 1.6 ? FlexDirection.Column : FlexDirection.Row,
-      alignItems: this.systemFontScale >= 1.6 ? ItemAlign.End : ItemAlign.Center,
-      space: { main: LengthMetrics.vp(7) } }) {
-      Row() {
-        ReaderSymbolIcon({
-          symbol: readerUiSymbol('filter'),
-          iconSize: 14,
-          iconColor: readerAppColor('app.text.filter', this.appThemeScheme),
-        });
-        Text('筛选')
-          .fontFamily(TYPE_DISCOVER_FILTER_LABEL.fontFamily)
-          .fontWeight(TYPE_DISCOVER_FILTER_LABEL.fontWeight)
-          .fontSize(TYPE_DISCOVER_FILTER_LABEL.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_DISCOVER_FILTER_LABEL.lineHeightFp, TYPE_DISCOVER_FILTER_LABEL.fontSizeFp)).halfLeading(true)
-          .fontColor(readerAppColor('app.text.filter', this.appThemeScheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-          .margin({ left: 3 });
-        Text(this.currentFilterText())
-          .layoutWeight(1)
-          .fontFamily(TYPE_DISCOVER_FILTER_VALUE.fontFamily)
-          .fontWeight(TYPE_DISCOVER_FILTER_VALUE.fontWeight)
-          .fontSize(TYPE_DISCOVER_FILTER_VALUE.fontSizeFp)
-          .lineHeight(readerLineHeightFp(TYPE_DISCOVER_FILTER_VALUE.lineHeightFp, TYPE_DISCOVER_FILTER_VALUE.fontSizeFp)).halfLeading(true)
-          .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
-          .textAlign(TextAlign.RIGHT)
-          .maxLines(this.systemFontScale >= 1.6 ? 2 : 1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .padding({ left: 7 });
-      }
-      .width(this.systemFontScale >= 1.6 ? '100%' : undefined)
-      .layoutWeight(this.systemFontScale >= 1.6 ? undefined : 1)
-      .constraintSize({ minHeight: this.systemFontScale >= 1.6 ? 44 : 34 })
-      .padding({ left: TOK_SPACE_CONTROL_INLINE, right: 5 })
-      .alignItems(VerticalAlign.Center)
-      .backgroundColor(readerAppColor('TOK_CARD_BG', this.appThemeScheme))
-      .border({ width: TOK_BORDER_W, color: readerAppColor('app.border.filter', this.appThemeScheme) })
-      .borderRadius(8);
-
-      ReaderLabeledIconAction({ scheme: this.appThemeScheme, specId: 'discover-apply', label: '应用',
-        symbol: readerUiSymbol('apply'), actionEnabled: !this.presentation.loading,
-        onAction: (): void => this.onRefresh() });
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 34 });
+  private categoryStatus() {
+    Text(this.currentFilterText())
+      .width('100%')
+      .fontFamily(TYPE_DISCOVER_FILTER_VALUE.fontFamily)
+      .fontWeight(TYPE_DISCOVER_FILTER_VALUE.fontWeight)
+      .fontSize(TYPE_DISCOVER_FILTER_VALUE.fontSizeFp)
+      .lineHeight(readerLineHeightFp(TYPE_DISCOVER_FILTER_VALUE.lineHeightFp, TYPE_DISCOVER_FILTER_VALUE.fontSizeFp))
+      .fontColor(readerAppColor('TOK_MUTED', this.appThemeScheme))
+      .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+      .padding({ left: 2, right: 2 });
   }
 
   @Builder

@@ -34,6 +34,8 @@ import { DetailDirectorySummary } from './DetailDirectorySummary';
 import { DetailSynopsis } from './DetailSynopsis';
 import { DetailActionDock, detailActionDockHeight } from './DetailActionDock';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerAnimatePress, ReaderDelayedRowPress, readerPressOpacity, readerPressScale }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { TOK_BORDER_W, TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderTokens';
 import {
   TYPE_APP_ROW_DETAIL,
@@ -93,7 +95,7 @@ export struct LocalBookDetail {
   @Prop readingBlockedReason: string = '';
   @Prop inBookshelf: boolean = true;
   @Prop removalEnabled: boolean = true;
-  @Prop removing: boolean = false;
+  @Prop @Watch('cancelPress') removing: boolean = false;
   @Prop adding: boolean = false;
   @Prop cancellingAdd: boolean = false;
   @Prop @Watch('onShelfMessageChanged') shelfMessage: string = '';
@@ -145,6 +147,11 @@ export struct LocalBookDetail {
   private pendingDirectoryFocus: string = '';
   private directoryFocusGeneration: number = 0;
   private lastShelfFeedback: string = '';
+  @State private pressedKey: string = '';
+  private readonly rowPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.appReduceMotion, (): void => { this.pressedKey = key; });
+  });
+  private cancelPress(): void { this.rowPress.cancel(); }
 
   aboutToAppear(): void {
     this.mounted = true;
@@ -154,6 +161,7 @@ export struct LocalBookDetail {
   }
 
   aboutToDisappear(): void {
+    this.cancelPress();
     this.closeMore(false);
     this.mounted = false;
     this.syncDetailChrome();
@@ -319,17 +327,23 @@ export struct LocalBookDetail {
         Text('换源')
           .fontFamily(TYPE_APP_SEGMENT_LABEL.fontFamily).fontWeight(FontWeight.Medium)
           .fontSize(12).lineHeight('16fp').fontColor(readerAppColor('TOK_PRIMARY_DARK', this.appThemeScheme));
-      }.id('reader-detail-source-pill').constraintSize({ minHeight: 30 })
+      }.scale(readerPressScale(this.pressedKey === 'source', this.appReduceMotion))
+        .opacity(readerPressOpacity(this.pressedKey === 'source', this.appReduceMotion))
+        .hitTestBehavior(HitTestMode.None)
+        .id('reader-detail-source-pill').constraintSize({ minHeight: 30 })
         .padding({ top: 7, right: 12, bottom: 7, left: 10 })
         .alignItems(VerticalAlign.Center)
         .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.appThemeScheme), this.appThemeScheme,
-          15, 15, this.acceptsDetailInput() && !this.removing));
+          15, 15, this.acceptsDetailInput() && !this.removing, this.pressedKey === 'source', false));
     }
     .constraintSize({ minWidth: 44, minHeight: 44 }).padding(0)
     .backgroundColor(Color.Transparent).borderRadius(0)
     .id(sourceSwitchTriggerFocusId(this.book.sourceId, this.book.bookId, 'detail-source'))
     .enabled(this.acceptsDetailInput() && !this.removing)
     .accessibilityText('更换书源')
+    .onTouch((event: TouchEvent): void => {
+      this.rowPress.observe(event, 'source', this.acceptsDetailInput() && this.sourceSwitchEnabled && !this.removing);
+    })
     .onClick((): void => {
       if (this.acceptsDetailInput() && this.sourceSwitchEnabled && !this.removing) {
         this.onSwitchSource(sourceSwitchTriggerFocusId(this.book.sourceId, this.book.bookId, 'detail-source'));
@@ -352,12 +366,17 @@ export struct LocalBookDetail {
           iconColor: readerAppColor('TOK_MUTED', this.appThemeScheme) });
       }.width('100%').alignItems(VerticalAlign.Center);
     }
+    .scale(readerPressScale(this.pressedKey === $$.id, this.appReduceMotion))
+    .opacity(readerPressOpacity(this.pressedKey === $$.id, this.appReduceMotion))
     .id($$.id).flexGrow(1).width(this.systemFontScale >= 1.6 ? '100%' : 96)
     .constraintSize({ minHeight: 44 }).padding({ left: 12, right: 12 })
     .enabled(this.acceptsDetailInput() && !this.removing)
     .accessibilityText($$.label === $$.accessibilityLabel ? $$.label : `${$$.accessibilityLabel}，${$$.label}`)
     .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_CARD_BG', this.appThemeScheme), this.appThemeScheme,
-      0, 0, this.acceptsDetailInput() && !this.removing))
+      0, 0, this.acceptsDetailInput() && !this.removing, this.pressedKey === $$.id, false))
+    .onTouch((event: TouchEvent): void => {
+      this.rowPress.observe(event, $$.id, this.acceptsDetailInput() && !this.removing);
+    })
     .onClick((): void => { if (this.acceptsDetailInput() && !this.removing) $$.onAction(); });
   }
 
@@ -652,6 +671,7 @@ export struct LocalBookDetail {
   }
 
   private onDirectoryFocusIdentityChanged(): void {
+    this.cancelPress();
     const identity = this.detailScrollIdentity();
     if (this.savePresentationIdentity !== identity) {
       this.savePresentationIdentity = identity;

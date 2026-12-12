@@ -4,7 +4,8 @@ import type { MangaDirectoryLayoutRow } from './MangaDirectoryLayout';
 import { mangaDirectoryDisplay } from './MangaDirectoryDisplay';
 import { mangaDirectoryDownloadStatusText } from './MangaDirectoryState';
 import { MANGA_DIRECTORY_VISUAL, mangaDirectoryColor } from './MangaDirectoryVisual';
-import { ReaderDelayedRowPress } from '../foundation/ReaderPressMotion';
+import { ReaderDelayedRowPress, readerPressAnimation, readerPressOpacity, readerPressScale } from '../foundation/ReaderPressMotion';
+import { readerMotionAnimateParam } from '../foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { readerUiSymbol } from '../foundation/ReaderActionIconResources';
@@ -13,6 +14,7 @@ import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM, READER_FONT_NOTO_SANS_SC_UI_REGULAR
 
 @Component
 export struct MangaDirectoryEntryRow {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private pressed: string = '';
   private readonly press: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => { this.pressed = key; });
   @Prop @Watch('clearPress') row: MangaDirectoryLayoutRow = { kind: 'row', columns: 1, startIndex: 0, entries: [], labels: [] };
@@ -20,11 +22,11 @@ export struct MangaDirectoryEntryRow {
   @Prop scheme: string = 'day';
   @Prop currentChapterIndex: number = -1;
   @Prop collapsedBranches: number[] = [];
-  @Prop query: string = '';
+  @Prop @Watch('clearPress') query: string = '';
   @Prop showContext: boolean = false;
   @Prop @Watch('clearPress') interactionEnabled: boolean = true;
-  @Prop chapterDownloadEnabled: boolean = false;
-  @Prop branchControlsEnabled: boolean = true;
+  @Prop @Watch('clearPress') chapterDownloadEnabled: boolean = false;
+  @Prop @Watch('clearPress') branchControlsEnabled: boolean = true;
   onSelectEntry: (entry: LocalReadingTocEntry) => void = (_entry: LocalReadingTocEntry): void => {};
   onToggleBranch: (entry: LocalReadingTocEntry) => void = (_entry: LocalReadingTocEntry): void => {};
   onDownloadEntry: (entry: LocalReadingTocEntry) => void = (_entry: LocalReadingTocEntry): void => {};
@@ -132,12 +134,21 @@ export struct MangaDirectoryEntryRow {
           Button({ type: ButtonType.Circle, stateEffect: false }) {
             ReaderSymbolIcon({
               symbol: readerUiSymbol('chevronRight'), iconSize: 15, iconColor: this.color('muted'),
-              iconRotation: this.collapsedBranches.includes(index) ? 0 : 90,
-            });
+            })
+              .rotate({ angle: this.collapsedBranches.includes(index) ? 0 : 90 })
+              .animation(this.reduceMotion ? null : readerMotionAnimateParam('manga.directory.fold', false))
+              .hitTestBehavior(HitTestMode.None);
           }
+            .scale(readerPressScale(this.pressed === `branch-${index}`, this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressed === `branch-${index}`, this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
             .width(32).height(32).padding(0).borderRadius(16)
             .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-            .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.buttonScheme(), 16, 16, this.interactionEnabled, false, false))
+            .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.buttonScheme(), 16, 16,
+              this.interactionEnabled, this.pressed === `branch-${index}`, false))
+            .onTouch((event: TouchEvent): void => {
+              this.press.observe(event, `branch-${index}`, this.interactionEnabled && this.expandable(index));
+            })
             .accessibilityText(this.collapsedBranches.includes(index) ? '展开' : '收起')
             .onClick((): void => this.activate(index, true, false));
         }
@@ -149,9 +160,16 @@ export struct MangaDirectoryEntryRow {
               iconColor: this.color(this.live(index)?.downloadState === 'completed' ? 'green' : 'muted'),
             });
           }
+            .scale(readerPressScale(this.pressed === `download-${index}`, this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressed === `download-${index}`, this.reduceMotion))
+            .animation(readerPressAnimation(this.reduceMotion))
             .width(32).height(32).padding(0).borderRadius(16)
             .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
-            .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.buttonScheme(), 16, 16, this.interactionEnabled, false, false))
+            .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.buttonScheme(), 16, 16,
+              this.interactionEnabled, this.pressed === `download-${index}`, false))
+            .onTouch((event: TouchEvent): void => {
+              this.press.observe(event, `download-${index}`, this.interactionEnabled && this.downloadable(index));
+            })
             .accessibilityText(this.live(index)?.downloadState === 'completed' ? '已下载' : '下载')
             .onClick((): void => this.activate(index, false, true));
         }

@@ -1,3 +1,7 @@
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { type ReaderDirectoryDataPublication, sameReaderDirectoryData } from '../../../common/reading/ReaderDirectoryDataSnapshot';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
@@ -32,7 +36,7 @@ import {
   type ReaderDirectoryNavigationReady,
   type ReaderDirectoryViewportAnchor,
 } from '../application/ReaderDirectoryNavigation';
-import { resolveReaderDirectoryNavigationRowMetrics, type ReaderDirectoryNavigationRowMetrics } from '../presentation/ReaderDirectoryProjection';
+import { readerDirectoryNavigationRowKey, resolveReaderDirectoryNavigationRowMetrics, type ReaderDirectoryNavigationRowMetrics } from '../presentation/ReaderDirectoryProjection';
 import { readerDirectoryBookmarkMarkerState, type ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
 import {
   DIRECTORY_PAGE_SIZE,
@@ -46,7 +50,6 @@ import {
   createMangaNodeDisplayCache,
   formatMangaRowAccessibility,
   formatMangaStatusText,
-  formatNavigationRowKey,
   isDownloadStateVisualAllowed,
   isMangaGridRowPlacement,
   mangaGridPlacementForNode,
@@ -68,7 +71,6 @@ import {
   type ReaderDirectoryNavigationItem,
   type ReaderDirectoryNavigationPendingPage,
 } from './ReaderDirectoryNavigationDataSource';
-import { ReaderDelayedRowPress, readerAnimatePress } from '../../../ui/foundation/ReaderPressMotion';
 import { READER_FONT_NOTO_SANS_SC_UI_REGULAR } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { MANGA_DIRECTORY_VISUAL, mangaDirectoryColor, mangaDirectoryScale } from '../../../ui/patterns/MangaDirectoryVisual';
@@ -196,8 +198,7 @@ export struct ReaderDirectoryNavigationSurface {
 
   @State private chapterPressKey: string = '';
   private readonly chapterDelayedPress: ReaderDelayedRowPress = new ReaderDelayedRowPress((key: string): void => {
-    if (key.length === 0) this.chapterPressKey = '';
-    else readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.chapterPressKey = key; });
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.chapterPressKey = key; });
   });
 
   private treeGeneration: number = 0;
@@ -604,6 +605,12 @@ export struct ReaderDirectoryNavigationSurface {
     return this.dataSource.loadedItemById(node.nodeId)?.node ?? node;
   }
 
+  // Lazy rows keep their native identity across a fold. Re-read the admitted node
+  // on publication so both the arrow and its accessible label use the same state.
+  private expanded(node: ReaderDirectoryNavigationNode, _revision: number): boolean {
+    return this.currentPaintNode(node).expanded;
+  }
+
   private textEntry(node: ReaderDirectoryNavigationNode): LocalReadingTocEntry {
     const chapter = node.chapterIndex === undefined ? undefined : this.chapterEntry(node.chapterIndex);
     return { index: node.chapterIndex ?? -1, title: node.title, displayTitle: node.displayTitle, level: node.depth,
@@ -659,18 +666,22 @@ export struct ReaderDirectoryNavigationSurface {
               symbol: readerUiSymbol('chevronRight'),
               iconSize: 14,
               iconColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
-              iconRotation: node.expanded ? 90 : 0,
-            });
+            }).rotate({ angle: this.expanded(node, this.rowPresentationRevision) ? 90 : 0 })
+              .animation(this.reduceMotion ? null : readerMotionAnimateParam('manga.directory.fold', false));
           }
         }
         .layoutWeight(1)
-        .height(this.rowMetrics().rowHeight - 4)
+        .height(this.rowMetrics().rowHeight)
         .padding({ left: 10 + Math.min(20, Math.max(0, node.depth - 1) * 10), right: 10 })
-        .backgroundColor(node.hasChildren ? readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme) : Color.Transparent)
-        .borderRadius(node.hasChildren ? 10 : 0)
-        .opacity(node.hasChildren ? 1 : 0.6)
+        .attributeModifier(new ReaderPressFeedback(node.hasChildren ?
+          readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme) : Color.Transparent,
+          this.appThemeScheme, 10, 10, node.hasChildren && this.rowInput(), this.chapterPressKey === 'group:' + item.key, false))
+        .scale(readerPressScale(this.chapterPressKey === 'group:' + item.key, this.reduceMotion))
+        .opacity(readerPressOpacity(this.chapterPressKey === 'group:' + item.key, this.reduceMotion, node.hasChildren ? 1 : 0.6))
+        .onTouch((event: TouchEvent): void =>
+          this.observeChapterPress(event, 'group:' + item.key, node.hasChildren && this.rowInput()))
         .alignItems(VerticalAlign.Center)
-        .accessibilityText(node.hasChildren ? `${node.expanded ? '折叠' : '展开'} ${node.displayTitle ?? node.title}` :
+        .accessibilityText(node.hasChildren ? `${this.expanded(node, this.rowPresentationRevision) ? '折叠' : '展开'} ${node.displayTitle ?? node.title}` :
           `${node.displayTitle ?? node.title}，不可达`)
         .onClick((): void => { if (node.hasChildren && this.rowInput()) this.toggle(this.currentPaintNode(node)); });
       }
@@ -680,13 +691,17 @@ export struct ReaderDirectoryNavigationSurface {
             symbol: readerUiSymbol('chevronRight'),
             iconSize: 14,
             iconColor: readerAppColor('TOK_READ_MUTED', this.appThemeScheme),
-            iconRotation: node.expanded ? 90 : 0,
-          });
+          }).rotate({ angle: this.expanded(node, this.rowPresentationRevision) ? 90 : 0 })
+            .animation(this.reduceMotion ? null : readerMotionAnimateParam('manga.directory.fold', false));
         }
-        .width(32).height(32).padding(0).backgroundColor(Color.Transparent)
-        .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+        .width(44).height(44).padding(0)
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appThemeScheme, 22, 22,
+          this.rowInput(), this.chapterPressKey === 'fold:' + item.key, false))
+        .scale(readerPressScale(this.chapterPressKey === 'fold:' + item.key, this.reduceMotion))
+        .opacity(readerPressOpacity(this.chapterPressKey === 'fold:' + item.key, this.reduceMotion))
+        .onTouch((event: TouchEvent): void => this.observeChapterPress(event, 'fold:' + item.key, this.rowInput()))
         .enabled(this.rowInput())
-        .accessibilityText(node.expanded ? '折叠' : '展开')
+        .accessibilityText(this.expanded(node, this.rowPresentationRevision) ? '折叠' : '展开')
         .onClick((): void => { if (this.rowInput()) this.toggle(this.currentPaintNode(node)); });
       }
     }.width('100%').height(this.rowMetrics().rowHeight);
@@ -971,7 +986,7 @@ export struct ReaderDirectoryNavigationSurface {
   }
 
   private rowKey(item: ReaderDirectoryNavigationItem): string {
-    return formatNavigationRowKey(this.mangaDisplay, item);
+    return readerDirectoryNavigationRowKey(this.mangaDisplay, item.key, item.node);
   }
 
   private mangaTitle(node: ReaderDirectoryNavigationNode): string {
@@ -1135,6 +1150,8 @@ export struct ReaderDirectoryNavigationSurface {
       this.pageState();
     } else {
       ReaderDirectoryMangaEmptyState({
+        scheme: this.mangaScheme.length > 0 ? this.mangaScheme : this.appThemeScheme,
+        actionEnabled: this.treeInteractive() && this.mangaSearchActive(),
         viewId: this.view?.viewId ?? '',
         searchActive: this.mangaSearchActive(),
         fontScale: this.mangaFontScale(),
@@ -1190,7 +1207,11 @@ export struct ReaderDirectoryNavigationSurface {
       ReaderMangaDirectoryPaintRow({ paint: this.mangaPaint(item, item.node),
         scheme: this.mangaScheme.length > 0 ? this.mangaScheme : this.appThemeScheme,
         minimumHeight: this.mangaRowMinHeight, cellHeight: this.mangaCellHeight(),
-        pressed: this.chapterPressKey === item.key, foldEnabled: this.rowInput(),
+        pressed: this.chapterPressKey === 'title:' + item.key, foldEnabled: this.rowInput(),
+        foldPressed: this.chapterPressKey === 'fold:' + item.key,
+        downloadPressed: this.chapterPressKey === 'download:' + item.key,
+        onAccessoryPress: (event: TouchEvent, key: string, enabled: boolean): void =>
+          this.observeChapterPress(event, key, enabled && this.rowInput()),
         downloadEnabled: this.canDownloadTarget(item.node), manageDownloads: this.chapterDownloadActionsEnabled,
         onFold: (node: ReaderDirectoryNavigationNode): void => this.toggleMangaRow(node),
         onSelect: (node: ReaderDirectoryNavigationNode): void => this.selectMangaRow(node),
@@ -1308,7 +1329,11 @@ struct ReaderMangaDirectoryPaintRow {
   @Prop scheme: string = 'day';
   @Prop minimumHeight: number = 58;
   @Prop cellHeight: number = 44;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @Prop pressed: boolean = false;
+  @Prop foldPressed: boolean = false;
+  @Prop downloadPressed: boolean = false;
+  onAccessoryPress: (event: TouchEvent, key: string, enabled: boolean) => void = (): void => {};
   @Prop foldEnabled: boolean = false;
   @Prop downloadEnabled: boolean = false;
   @Prop manageDownloads: boolean = false;
@@ -1320,6 +1345,15 @@ struct ReaderMangaDirectoryPaintRow {
   private color(role: string): string { return mangaDirectoryColor(role, this.scheme); }
 
   private buttonScheme(): string { return this.scheme === 'theme-dark' ? 'night' : this.scheme; }
+
+  private surface(): ResourceColor {
+    if (this.paint.current) return this.color('active');
+    return this.paint.grid || this.paint.node.kind === 'group' ? this.color('soft') : Color.Transparent;
+  }
+
+  private radius(): number {
+    return this.paint.grid ? MANGA_DIRECTORY_VISUAL.gridRadius : this.paint.node.kind === 'group' ? 10 : 0;
+  }
 
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
@@ -1335,12 +1369,16 @@ struct ReaderMangaDirectoryPaintRow {
               symbol: readerUiSymbol('chevronRight'),
               iconSize: 14,
               iconColor: this.color('muted'),
-              iconRotation: this.paint.node.expanded ? 90 : 0,
-            });
+            }).rotate({ angle: this.paint.node.expanded ? 90 : 0 })
+              .animation(this.reduceMotion ? null : readerMotionAnimateParam('manga.directory.fold', false));
           }
-          .width(32).height(32).borderRadius(16)
-          .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+          .width(44).height(44).borderRadius(22)
           .enabled(this.foldEnabled)
+          .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.buttonScheme(), 22, 22,
+            this.foldEnabled, this.foldPressed, false))
+          .scale(readerPressScale(this.foldPressed, this.reduceMotion))
+          .opacity(readerPressOpacity(this.foldPressed, this.reduceMotion))
+          .onTouch((event: TouchEvent): void => this.onAccessoryPress(event, 'fold:' + this.paint.key, this.foldEnabled))
           .accessibilityRole(AccessibilityRoleType.BUTTON)
           .accessibilityText(this.paint.node.expanded ? '折叠' : '展开')
           .onClick((): void => this.onFold(this.paint.node));
@@ -1372,7 +1410,7 @@ struct ReaderMangaDirectoryPaintRow {
         }.layoutWeight(1).alignItems(this.paint.grid ? HorizontalAlign.Center : HorizontalAlign.Start)
           .constraintSize({ minHeight: this.paint.grid ? this.cellHeight : 44, minWidth: 0 })
           .accessibilityText(this.paint.accessibility)
-          .onTouch((event: TouchEvent): void => this.onPress(event, this.paint.key, this.paint.node))
+          .onTouch((event: TouchEvent): void => this.onPress(event, 'title:' + this.paint.key, this.paint.node))
           .onClick((): void => this.onSelect(this.paint.node));
         if (this.paint.downloadVisible) {
           Stack({ alignContent: Alignment.Center }) {
@@ -1382,9 +1420,13 @@ struct ReaderMangaDirectoryPaintRow {
               iconColor: this.color(this.paint.downloadLabel.includes('已') ? 'green' : 'muted'),
             });
           }
-            .width(32).height(32).borderRadius(16)
-            .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+            .width(MANGA_DIRECTORY_VISUAL.downloadGridWidth).height(44).borderRadius(22)
             .enabled(this.downloadEnabled)
+            .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.buttonScheme(), 22, 22,
+              this.downloadEnabled, this.downloadPressed, false))
+            .scale(readerPressScale(this.downloadPressed, this.reduceMotion))
+            .opacity(readerPressOpacity(this.downloadPressed, this.reduceMotion))
+            .onTouch((event: TouchEvent): void => this.onAccessoryPress(event, 'download:' + this.paint.key, this.downloadEnabled))
             .accessibilityRole(AccessibilityRoleType.BUTTON)
             .accessibilityText(this.manageDownloads ? '管理本章下载' : '下载本章')
             .onClick((): void => this.onDownload(this.paint.node));
@@ -1402,13 +1444,11 @@ struct ReaderMangaDirectoryPaintRow {
     }
       .width('100%')
       .margin({ top: this.paint.top, bottom: this.paint.bottom })
-      .opacity(this.paint.node.kind === 'disabled' ? MANGA_DIRECTORY_VISUAL.disabledOpacity : 1)
-      .backgroundColor(this.paint.grid ? this.color(this.paint.current ? 'active' : this.pressed ? 'lineSoft' : 'soft') :
-        this.paint.current ? this.color('active') :
-        this.paint.node.kind === 'group' ? this.color('soft') :
-        this.pressed ? this.color('soft') : Color.Transparent)
-      .borderRadius(this.paint.grid ? MANGA_DIRECTORY_VISUAL.gridRadius :
-        this.paint.node.kind === 'group' ? 10 : 0)
+      .attributeModifier(new ReaderPressFeedback(this.surface(), this.buttonScheme(), this.radius(), this.radius(),
+        this.paint.node.kind !== 'disabled', this.pressed, false))
+      .scale(readerPressScale(this.pressed, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed, this.reduceMotion,
+        this.paint.node.kind === 'disabled' ? MANGA_DIRECTORY_VISUAL.disabledOpacity : 1))
       .border(this.paint.grid ? {
         width: MANGA_DIRECTORY_VISUAL.gridBorder,
         color: this.color(this.paint.current ? 'green' : 'line'),

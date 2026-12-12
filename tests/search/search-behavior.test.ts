@@ -66,6 +66,32 @@ test('a new query cancels the old lease and rejects a late reply', async () => {
   host.close();
 });
 
+test('the stop action stays available with partial results and rejects late completions after stop', async () => {
+  const delayed = Promise.withResolvers<Reply>();
+  let waiting = false;
+  const core = fixtureCore(params => {
+    if (params.sourceId === primary.sourceId) return primary;
+    waiting = true;
+    return delayed.promise;
+  });
+  const host = new SearchHost(() => core, () => true, () => {});
+  host.open();
+  assert.equal(host.isRunning(), false);
+  host.search('Fixture novel');
+  assert.equal(host.isRunning(), true);
+  await waitFor(() => waiting && host.presentation().results.length === 1);
+  assert.equal(host.isRunning(), true);
+  assert.equal(host.presentation().running, true);
+  host.stop();
+  assert.equal(host.isRunning(), false);
+  assert.equal(host.presentation().stopped, true);
+  delayed.resolve(alternate);
+  await setImmediate();
+  assert.equal(host.isRunning(), false);
+  assert.deepEqual(host.presentation().results.map(book => book.sourceId), [primary.sourceId]);
+  host.close();
+});
+
 test('stop releases the retry lease and a late retry cannot overwrite the next attempt', async () => {
   const blocked = Promise.withResolvers<Reply>();
   let calls = 0;
@@ -81,6 +107,7 @@ test('stop releases the retry lease and a late retry cannot overwrite the next a
   await waitFor(() => host.presentation().kind === 'error');
   host.retry();
   await waitFor(() => calls === 2);
+  assert.equal(host.isRunning(), true);
   assert.equal(host.presentation().retrying, true);
   host.retry();
   await setImmediate();
@@ -90,6 +117,7 @@ test('stop releases the retry lease and a late retry cannot overwrite the next a
   assert.equal(host.observeWriteLease().active, false);
   host.retry();
   await waitFor(() => host.presentation().kind === 'results' && !host.observeWriteLease().active);
+  assert.equal(host.isRunning(), false);
   blocked.resolve({ ...primary, books: [] });
   await setImmediate();
   assert.equal(calls, 3);

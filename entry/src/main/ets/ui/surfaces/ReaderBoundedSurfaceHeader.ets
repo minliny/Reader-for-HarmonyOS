@@ -4,6 +4,7 @@ import { readerReadableFontScale, readerScaledControlHeight } from '../foundatio
 import { readerLineHeightFp, TYPE_SOURCE_SWITCH_HEADING, TYPE_READER_TTS_MANAGER_TITLE, TYPE_READER_TTS_CONFIGURATION_TITLE, TYPE_FILE_IMPORT_TITLE, TYPE_READER_REPLACE_RETAINED_TEMPORARY_OVERLAY_VALUE } from '../foundation/ReaderTypography';
 import { readerAppColor } from '../foundation/ReaderAppColors';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale } from '../foundation/ReaderPressMotion';
 import { SheetSurfaceSpec, DrawerSurfaceSpec, resolveSheetSpec, resolveDrawerSpec } from './ReaderSurfaceSpecs';
 import type { ReaderBoundedSurfaceId } from './ReaderBoundedSurface';
 import type { SheetSpecId } from './ReaderSurfaceSpecs';
@@ -54,15 +55,17 @@ export class ReaderBoundedTitleModifier implements AttributeModifier<TextAttribu
  * bounded surfaces. The optional source sort control is a business slot. */
 @Component
 export struct ReaderBoundedSurfaceHeader {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
   @StorageProp('readerAppScheme') private appThemeScheme: string = 'day';
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
-  @Prop specId: ReaderBoundedHeaderId = 'source-switch-window';
+  @Prop @Watch('resetPress') specId: ReaderBoundedHeaderId = 'source-switch-window';
   @Prop title: string = '';
   // Reading replacement and TTS overlays can provide a precomputed header budget.
   @Prop naturalHeaderHeightVp: number = 0;
   @Prop surfaceWidth: number = 300;
-  @Prop actionEnabled: boolean = true;
-  @Prop showCloseButton: boolean = false;
+  @Prop @Watch('resetPress') actionEnabled: boolean = true;
+  @Prop @Watch('resetPress') showCloseButton: boolean = false;
   @Prop closeFocusId: string = '';
   @Prop placement: 'bottom' | 'side' = 'bottom';
   @Prop scheme: 'auto' | 'day' | 'night' = 'auto';
@@ -73,6 +76,19 @@ export struct ReaderBoundedSurfaceHeader {
   onHandlePanStart: () => void = (): void => {};
   onHandlePanUpdate: (offset: number) => void = (_offset: number): void => {};
   onHandlePanEnd: (offset: number, velocity: number) => void = (_offset: number, _velocity: number): void => {};
+
+  aboutToDisappear(): void { this.resetPress(); }
+  private resetPress(): void { this.pressPointer = -1; }
+
+  @Styles
+  private closePress() {
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion))
+    .animation(readerPressAnimation(this.reduceMotion))
+    .onTouch((event: TouchEvent): void => {
+      this.pressPointer = readerPressPointer(event, this.pressPointer, this.actionEnabled);
+    })
+  }
 
   @Builder private emptySlot() {}
 
@@ -147,7 +163,7 @@ export struct ReaderBoundedSurfaceHeader {
         iconSize: this.drawerSpec().closeIcon,
         iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
       });
-    }.id(this.closeFocusId).width(this.drawerSpec().closeSize).height(this.drawerSpec().closeSize).padding(0)
+    }.closePress().id(this.closeFocusId).width(this.drawerSpec().closeSize).height(this.drawerSpec().closeSize).padding(0)
       .enabled(this.actionEnabled)
       .attributeModifier(new ReaderDrawerCloseFocusModifier(this.placement, this.actionEnabled, this.drawerScheme()))
       .accessibilityText(this.placement === 'side' ? '关闭宽屏面板' : '关闭面板')
@@ -214,7 +230,7 @@ export struct ReaderBoundedSurfaceHeader {
         iconSize: this.sheetSpec().closeIcon,
         iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
       });
-    }.width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
+    }.closePress().width(this.sheetSpec().closeSize).height(this.sheetSpec().closeSize).padding(0)
       .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
       .enabled(this.actionEnabled).accessibilityText('关闭面板')
       .onClick((): void => { if (this.actionEnabled) this.onClose(); });
@@ -269,7 +285,7 @@ export struct ReaderBoundedSurfaceHeader {
             iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
           });
         }.width(22).height(22).borderRadius(8).backgroundColor(readerAppColor('TOK_SS_CLOSE_BG', this.drawerScheme()));
-      }.width(44).height(44).padding(0).margin({ left: 1 })
+      }.closePress().width(44).height(44).padding(0).margin({ left: 1 })
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 8, 8, this.actionEnabled))
         .id(this.closeFocusId).enabled(this.actionEnabled).focusable(this.actionEnabled)
         .accessibilityText('关闭换源')
@@ -281,7 +297,7 @@ export struct ReaderBoundedSurfaceHeader {
           iconSize: 16,
           iconColor: readerAppColor('TOK_INK', this.drawerScheme()),
         });
-      }.width(44).height(44).padding(0)
+      }.closePress().width(44).height(44).padding(0)
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.drawerScheme(), 999, 999, this.actionEnabled))
         .id(this.closeFocusId)
         .enabled(this.actionEnabled)

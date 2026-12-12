@@ -23,6 +23,11 @@ export class ReaderRowPressMachine {
     return this.pointer;
   }
 
+  /** Retire a held pointer on a host change without clipping a completed tap. */
+  cancelActive(): void {
+    if (this.pointer >= 0) this.cancel();
+  }
+
   cancel(): void {
     if (this.timer >= 0) clearTimeout(this.timer);
     this.timer = -1;

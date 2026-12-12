@@ -1,3 +1,7 @@
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
+  from '../../../ui/foundation/ReaderPressMotion';
+import { readerDirectoryNodeNeedsRebuild } from '../presentation/ReaderDirectoryProjection';
 import { util } from '@kit.ArkTS';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
@@ -225,14 +229,6 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     return { keys, byKey };
   }
 
-  private directoryNodeChanged(prev: ReaderDirectoryNavigationNode, next: ReaderDirectoryNavigationNode): boolean {
-    return prev.expanded !== next.expanded || prev.title !== next.title || prev.displayTitle !== next.displayTitle ||
-      prev.isVip !== next.isVip || prev.isPay !== next.isPay || prev.contextTitle !== next.contextTitle ||
-      prev.parentTitle !== next.parentTitle || prev.readableDescendantCount !== next.readableDescendantCount ||
-      prev.depth !== next.depth || prev.kind !== next.kind || prev.hasChildren !== next.hasChildren ||
-      prev.chapterIndex !== next.chapterIndex;
-  }
-
   clear(): void {
     this.view = undefined;
     this.pages.clear();
@@ -274,7 +270,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
       for (const key of nextResident.keys) {
         const prevNode = previousResident.byKey.get(key);
         const nextNode = nextResident.byKey.get(key);
-        if (prevNode !== undefined && nextNode !== undefined && this.directoryNodeChanged(prevNode, nextNode)) {
+        if (prevNode !== undefined && nextNode !== undefined && readerDirectoryNodeNeedsRebuild(prevNode, nextNode)) {
           changedKeys.add(key);
         }
       }
@@ -312,7 +308,7 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
     const needsNotification = new Set<number>(changed);
     page.nodes.forEach((node: ReaderDirectoryNavigationNode, index: number): void => {
       const previous = previousPage?.[index];
-      if (previous !== undefined && previous.nodeId === node.nodeId && !this.directoryNodeChanged(previous, node)) return;
+      if (previous !== undefined && previous.nodeId === node.nodeId && !readerDirectoryNodeNeedsRebuild(previous, node)) return;
       needsNotification.add(offset + index);
     });
     if (this.inViewport(offset)) {
@@ -350,6 +346,14 @@ export class ReaderDirectoryNavigationDataSource extends ReaderBaseDataSource<Re
 
 @Component
 export struct ReaderDirectoryMangaEmptyState {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressedKey: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
+  });
+  @Prop scheme: string = 'day';
+  @Prop actionEnabled: boolean = true;
+  aboutToDisappear(): void { this.rowPress.cancel(); }
   @Prop viewId: string = '';
   @Prop searchActive: boolean = false;
   @Prop fontScale: number = 1;
@@ -367,7 +371,12 @@ export struct ReaderDirectoryMangaEmptyState {
           .minFontScale(Math.min(1, this.fontScale)).maxFontScale(Math.max(1, this.fontScale)).halfLeading(true)
           .constraintSize({ minHeight: Math.max(44, MANGA_DIRECTORY_VISUAL.quietEmptyClearHeight) })
           .fontColor(this.accentColor).textAlign(TextAlign.Center).accessibilityLevel('no');
-      }.padding(0).borderRadius(0).backgroundColor(Color.Transparent)
+      }.padding(0).enabled(this.actionEnabled)
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent,
+          this.scheme === 'theme-dark' ? 'night' : this.scheme, 10, 10, this.actionEnabled, this.pressedKey === 'clear', false))
+        .scale(readerPressScale(this.pressedKey === 'clear', this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressedKey === 'clear', this.reduceMotion))
+        .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'clear', this.actionEnabled); })
         .constraintSize({ minHeight: Math.max(44, MANGA_DIRECTORY_VISUAL.quietEmptyClearHeight) })
         .accessibilityText('清除搜索')
         .onClick((): void => { this.onClearSearch(); });
@@ -712,18 +721,6 @@ export function resolvePositionStartExtraOffset(
     return startOffset * planLeadingInsetProgress;
   }
   return startOffset + planRowFraction * rowHeight;
-}
-
-export function formatNavigationRowKey(mangaDisplay: boolean, item: ReaderDirectoryNavigationItem): string {
-  if (mangaDisplay && item.node?.kind === 'group') {
-    return `reader-navigation:${JSON.stringify([item.key, 'manga-group'])}`;
-  }
-  if (mangaDisplay) {
-    return `reader-navigation:${JSON.stringify([item.key, item.node?.kind,
-      item.node?.hasChildren === true ? item.node.expanded : null])}`;
-  }
-  return `reader-navigation:${JSON.stringify([item.key,
-    item.node?.hasChildren === true ? item.node.expanded : null])}`;
 }
 
 export interface ChapterEntriesDiffResult {

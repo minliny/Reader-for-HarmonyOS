@@ -1,6 +1,10 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { readerScaledControlHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressAnimation, readerPressOpacity, readerPressPointer,
+  readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { formatDownloadStorageBytes } from '../application/DownloadCore';
 import type { SharedDownloadAction } from '../application/SharedDownloadCoordinator';
 import type { DownloadStorageSummary } from '../application/SharedDownloadStorageGateway';
@@ -35,23 +39,57 @@ export struct SharedDownloadActionButton {
   @Prop destructive: boolean = false;
   @Prop neutral: boolean = false;
   @Prop selected: boolean = false;
-  @Prop emphasized: boolean = false;
-  @Prop actionEnabled: boolean = true;
+  @Prop variant: 'normal' | 'book' | 'read' | 'menu' = 'normal';
+  @Prop fixed: boolean = false;
+  @Prop @Watch('clearPress') actionEnabled: boolean = true;
+  @Prop @Watch('clearPress') scrollCancelSeq: number = 0;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
+  @State private rowPressed: boolean = false;
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.rowPressed = key.length > 0; });
+  });
   isCurrent: () => boolean = (): boolean => true;
   onAction: () => void = (): void => {};
 
+  aboutToDisappear(): void { this.clearPress(); }
+
+  private clearPress(): void {
+    this.rowPress.cancel();
+    this.pressPointer = -1;
+  }
+
+  private observePress(event: TouchEvent): void {
+    if (this.variant === 'book') event.stopPropagation();
+    const enabled = this.actionEnabled && this.isCurrent();
+    if (this.fixed) this.pressPointer = readerPressPointer(event, this.pressPointer, enabled);
+    else this.rowPress.observe(event, 'action', enabled);
+  }
+
+  private pressed(): boolean { return this.actionEnabled && (this.fixed ? this.pressPointer >= 0 : this.rowPressed); }
+
+  private surface(): ResourceColor {
+    return readerAppColor(this.destructive ? 'app.action.destructiveSoft' : this.selected ? 'TOK_PRIMARY_DARK' :
+      this.variant === 'menu' ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme);
+  }
+
   build() {
-    Button(this.label, { type: ButtonType.Capsule })
+    Button(this.label, { type: ButtonType.Capsule, stateEffect: false })
       .id(this.controlId)
-      .height(Math.max(44, readerScaledControlHeight(34, 18, this.systemFontScale)))
-      .padding({ left: 14, right: 14 })
-      .fontSize(12.5).fontWeight(FontWeight.Medium).maxFontScale(Math.max(1, this.systemFontScale))
+      .constraintSize({ minWidth: 44, minHeight: this.systemFontScale >= 1.6 ? readerScaledControlHeight(this.variant === 'normal' ? 34 : 32, 18, this.systemFontScale) : (this.variant === 'normal' ? 34 : 32) })
+      .padding(this.variant === 'read' || this.variant === 'menu' ? { left: 12, right: 12 } : { left: 14, right: 14 })
+      .responseRegion(readerUnionTouchRegion('100%', this.variant === 'normal' ? 34 : 32))
+      .fontSize(this.variant === 'normal' ? 12.5 : 12).fontWeight(FontWeight.Medium)
+      .maxFontScale(Math.max(1, this.systemFontScale))
       .enabled(this.actionEnabled)
-      .accessibilitySelected(this.selected)
+      .accessibilitySelected(this.variant === 'normal' && this.selected)
       .fontColor(readerAppColor(this.destructive ? 'app.action.destructive' :
-        (this.selected || this.emphasized) ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
-      .backgroundColor(readerAppColor(this.destructive ? 'app.action.destructiveSoft' :
-        (this.selected || this.emphasized) ? 'TOK_PRIMARY_DARK' : this.neutral ? 'TOK_SURFACE_FIELD' : 'TOK_PRIMARY_SOFT', this.scheme))
+        this.selected ? 'TOK_ON_PRIMARY' : 'TOK_PRIMARY_TEXT', this.scheme))
+      .attributeModifier(new ReaderPressFeedback(this.surface(), this.scheme, 'native', undefined, this.actionEnabled, this.pressed(), false))
+      .scale(readerPressScale(this.pressed(), this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed(), this.reduceMotion, this.actionEnabled ? 1 : 0.55))
+      .animation(this.fixed ? readerPressAnimation(this.reduceMotion) : null)
+      .onTouch((event: TouchEvent): void => this.observePress(event))
       .onClick((): void => { if (this.actionEnabled && this.isCurrent()) this.onAction(); });
   }
 }
@@ -90,7 +128,7 @@ export struct SharedDownloadSheetContent {
     Column({ space: 12 }) {
       if (this.sheet === 'filter') {
         Text('筛选').fontSize(20).fontColor(readerAppColor('app.text.heading', this.scheme));
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(10) } }) {
           SharedDownloadActionButton({ label: '全部状态', controlId: 'reader-download:filter-all',
             selected: this.filterState === 'all', isCurrent: this.isCurrent,
             onAction: (): void => this.onSelectState('all') });
@@ -134,7 +172,7 @@ export struct SharedDownloadSheetContent {
         SharedDownloadMetricLine({ label: '可用空间', value: formatDownloadStorageBytes(this.storage.availableBytes) });
         if (this.policy !== undefined) {
           SharedDownloadMetricLine({ label: '缓存上限', value: formatDownloadStorageBytes(this.policy?.capacityBytes) });
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(10) } }) {
             ForEach([256, 512, 1024], (size: number): void => {
               SharedDownloadActionButton({
                 label: size + ' MB',
@@ -150,7 +188,7 @@ export struct SharedDownloadSheetContent {
             }, (size: number): string => size.toString());
           }.width('100%');
           SharedDownloadMetricLine({ label: '自动清理', value: this.policy?.expiryDays + ' 天' });
-          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+          Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(10) } }) {
             ForEach([7, 30, 90], (days: number): void => {
               SharedDownloadActionButton({
                 label: days + ' 天',
@@ -179,7 +217,7 @@ export struct SharedDownloadSheetContent {
           this.selecting ? `书籍操作 · 已选 ${this.selectedBookCount}` : '书籍操作')
           .fontSize(20)
           .fontColor(readerAppColor('app.text.heading', this.scheme));
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
+        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(10) } }) {
           SharedDownloadActionButton({ label: '下载', controlId: 'reader-download:sheet-action:download',
             actionEnabled: this.capabilities.canDownload, isCurrent: this.isCurrent,
             onAction: (): void => this.onPerformAction('download') });

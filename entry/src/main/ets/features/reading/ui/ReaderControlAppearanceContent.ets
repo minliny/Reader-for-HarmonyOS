@@ -1,5 +1,8 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
@@ -19,8 +22,15 @@ import {
 } from '../application/ReaderAppearanceState';
 import { readerAppearanceFontSlotFamily, readerAppearanceFontSlotLabel } from './ReaderAppearanceRenderStyle';
 import type { ReaderControlFontOrderPresentation } from '../presentation/ReaderControlState';
-import { readerControlPageTurnOptionLabel } from './ReaderControlSettingsContent';
 import { ReaderPaperBackground } from './ReaderPaperBackground';
+
+export function readerControlPageTurnOptionLabel(style: ReaderPageTurnStyle): string {
+  if (style === 'slide') return '平移';
+  if (style === 'simulation') return '仿真';
+  if (style === 'scroll') return '滚动';
+  if (style === 'none') return '无动画';
+  return '覆盖';
+}
 
 function metricLabel(metric: ReaderAppearanceMetric): string {
   if (metric === 'fontSize') return '字号';
@@ -50,8 +60,14 @@ const CONVERSIONS: ReaderChineseConversionMode[] = ['none', 't2s', 's2t'];
 const TRANSITIONS: ReaderPageTurnStyle[] = ['cover', 'slide', 'simulation', 'scroll', 'none'];
 
 @Component
-struct ReaderAppearanceChoiceButton {
+export struct ReaderPanelChoiceButton {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressedKey: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
+  });
+  @Prop wrapped: boolean = false;
   @Prop scheme: string = 'day';
   @Prop label: string = '';
   @Prop icon: Resource | undefined = undefined;
@@ -59,43 +75,99 @@ struct ReaderAppearanceChoiceButton {
   @Prop available: boolean = true;
   @Prop actionEnabled: boolean = true;
   @Prop buttonId: string = '';
+  inputCurrent: () => boolean = (): boolean => false;
   onChoose: () => void = (): void => {};
+
+  aboutToDisappear(): void { this.rowPress.cancel(); }
 
   build() {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
-      if (this.icon !== undefined) {
-        ReaderSymbolIcon({
-          symbol: this.icon,
-          iconSize: 16,
-          iconColor: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme),
-        });
-      } else {
-        Text(this.label).fontSize(12.5).lineHeight('17fp')
-          .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-          .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
-          .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
-          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-      }
+      Row() {
+        if (this.icon !== undefined) {
+          ReaderSymbolIcon({
+            symbol: this.icon,
+            iconSize: 16,
+            iconColor: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme),
+          });
+        } else {
+          Text(this.label).fontSize(12.5).lineHeight('17fp')
+            .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
+            .fontWeight(this.selected ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor(readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.scheme))
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+        }
+      }.justifyContent(FlexAlign.Center).hitTestBehavior(HitTestMode.None)
+        .padding({ left: 10, right: 10 }).height(34).constraintSize({ minWidth: 44 })
+        .borderRadius(10)
+        .border({ width: TOK_BORDER_W, color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
+        .attributeModifier(new ReaderPressFeedback(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.scheme),
+          this.scheme, 10, 10, this.actionEnabled && this.available, this.pressedKey === 'choice', false))
+        .scale(readerPressScale(this.pressedKey === 'choice', this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressedKey === 'choice', this.reduceMotion, this.available ? 1 : 0.45))
     }
       .id(this.buttonId)
       .accessibilityText(this.label)
-      .padding({ left: 10, right: 10 }).height(readerScaledBarHeight(44, 17, this.systemFontScale, 5))
-      .constraintSize({ minWidth: 44 })
-      .borderRadius(10)
-      .border({ width: TOK_BORDER_W, color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
-      .backgroundColor(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.scheme))
+      .constraintSize({ minHeight: readerScaledBarHeight(44, 17, this.systemFontScale, 5) })
+      .padding(0).backgroundColor(Color.Transparent)
+      .margin({ right: this.wrapped ? 6 : 0 })
+      .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'choice', this.actionEnabled && this.available && this.inputCurrent()); })
       .focusable(true).accessibilitySelected(this.selected).enabled(this.actionEnabled && this.available)
-      .opacity(this.available ? 1 : .45)
-      .onClick((): void => { if (this.actionEnabled && this.available) this.onChoose(); })
+      .onClick((): void => { if (this.actionEnabled && this.available && this.inputCurrent()) this.onChoose(); })
+  }
+}
+
+@Component
+export struct ReaderPanelMoreButton {
+  @StorageProp('readerAppScheme') private appScheme: string = 'day';
+  @StorageProp('readerNavigationAppearancePreferences')
+  private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressedKey: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
+  });
+  @Prop buttonId: string = '';
+  @Prop label: string = '';
+  @Prop actionEnabled: boolean = true;
+  onOpen: () => void = (): void => {};
+
+  aboutToDisappear(): void { this.rowPress.cancel(); }
+
+  build() {
+    Button({ type: ButtonType.Normal, stateEffect: false }) {
+      Row({ space: 2 }) {
+        Text('更多设置').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
+          .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
+        ReaderSymbolIcon({
+          symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigation)), iconSize: 12,
+          iconColor: readerAppColor('TOK_READ_PRIMARY', this.appScheme),
+          presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigation)),
+        });
+      }.alignItems(VerticalAlign.Center).hitTestBehavior(HitTestMode.None)
+        .height(28).padding({ left: 10, right: 8 }).borderRadius(14)
+        .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme),
+          this.appScheme, 14, 14, this.actionEnabled, this.pressedKey === 'more', false))
+        .scale(readerPressScale(this.pressedKey === 'more', this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressedKey === 'more', this.reduceMotion))
+    }
+      .id(this.buttonId)
+      .height(44).padding(0).backgroundColor(Color.Transparent)
+      .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'more', this.actionEnabled); })
+      .enabled(this.actionEnabled)
+      .accessibilityText(this.label)
+      .onClick((): void => { if (this.actionEnabled) this.onOpen(); });
   }
 }
 
 @Component
 export struct ReaderControlAppearanceContent {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressedKey: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressedKey = key; });
+  });
   @StorageProp('readerAppScheme') private appScheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences')
-  private navigation: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop moreSheetMode: boolean = false;
   @Prop availableWidth: number = 286;
   @Prop availableHeight: number = 190;
@@ -136,6 +208,7 @@ export struct ReaderControlAppearanceContent {
   }
 
   aboutToDisappear(): void {
+    this.rowPress.cancel();
     this.mounted = false;
     this.fontRequest?.retire();
     this.fontRequest = undefined;
@@ -194,6 +267,7 @@ export struct ReaderControlAppearanceContent {
 
   private startFontDrag(font: ReaderAppearanceFontSlot): void {
     if (!this.actionable() || this.reorderPending || font === 'import') return;
+    this.rowPress.cancel();
     this.draggingFont = font;
     this.onFontReorderActivityChange(true);
   }
@@ -223,11 +297,18 @@ export struct ReaderControlAppearanceContent {
   private Paper(theme: ReaderThemeDefinition) {
     Stack({ alignContent: Alignment.Center }) {
       ReaderPaperBackground({ theme: theme.id, expanded: this.expandedLayout })
+      Stack().width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.appScheme, 10, 10,
+          this.actionable(), this.pressedKey === 'paper:' + theme.id, false))
       Text(theme.displayName).fontColor(theme.ink).fontSize(12.5).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .maxLines(this.systemFontScale >= 1.6 ? 2 : 1).textAlign(TextAlign.Center).textOverflow({ overflow: TextOverflow.Ellipsis })
     }.id('reader-control-theme-' + theme.id).width(this.systemFontScale >= 1.6 ? '46%' : '22%').constraintSize({ minWidth: 44 }).flexGrow(1)
       .height(readerScaledBarHeight(44, this.systemFontScale >= 1.6 ? 32 : 16, this.systemFontScale, 4))
       .clip(true).borderRadius(10)
+      .scale(readerPressScale(this.pressedKey === 'paper:' + theme.id, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressedKey === 'paper:' + theme.id, this.reduceMotion))
+      .accessibilityRole(AccessibilityRoleType.BUTTON)
+      .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'paper:' + theme.id, this.actionable()); })
       .border({ width: this.snapshot.activeTheme === theme.id ? 2 : TOK_BORDER_W,
         color: readerAppColor(this.snapshot.activeTheme === theme.id ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
       .focusable(true).accessibilityText(theme.displayName).accessibilitySelected(this.snapshot.activeTheme === theme.id)
@@ -236,14 +317,19 @@ export struct ReaderControlAppearanceContent {
 
   @Builder
   private Font(font: ReaderAppearanceFontSlot) {
-    Button(readerAppearanceFontSlotLabel(this.snapshot, font))
+    Button(readerAppearanceFontSlotLabel(this.snapshot, font), { type: ButtonType.Normal, stateEffect: false })
       .id('reader-control-font-' + font).width(this.fontWidth()).height(this.fontHeight()).margin({ right: 6, bottom: 6 })
       .fontFamily(this.fontFamily(font, this.fontRevision)).fontSize(13).padding({ left: 3, right: 3 })
       .borderRadius(10)
       .border({ width: this.snapshot.font === font ? 1.5 : TOK_BORDER_W,
         color: readerAppColor(this.snapshot.font === font ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
       .fontColor(readerAppColor(this.snapshot.font === font ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
-      .backgroundColor(readerAppColor(this.snapshot.font === font ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.appScheme))
+      .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
+      .attributeModifier(new ReaderPressFeedback(readerAppColor(this.snapshot.font === font ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.appScheme),
+        this.appScheme, 10, 10, this.actionable() && !this.reorderPending, this.pressedKey === 'font:' + font, false))
+      .scale(readerPressScale(this.pressedKey === 'font:' + font, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressedKey === 'font:' + font, this.reduceMotion))
+      .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'font:' + font, this.actionable() && !this.reorderPending); })
       .accessibilitySelected(this.snapshot.font === font).enabled(this.actionable() && !this.reorderPending)
       .onVisibleAreaChange([0, .25], (visible: boolean, ratio: number): void => { if (visible && ratio >= .25) this.prepareFont(font); })
       .onClick((): void => {
@@ -267,19 +353,21 @@ export struct ReaderControlAppearanceContent {
         Row({ space: 6 }) {
           Text(metricLabel(metric)).fontSize(13.5).lineHeight('18fp')
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1)
-          ReaderAppearanceChoiceButton({
+          ReaderPanelChoiceButton({
             scheme: this.appScheme, label: '减少' + metricLabel(metric), icon: readerUiSymbol('minus'), selected: false,
             available: readerAppearanceCanStep(this.snapshot, metric, -1), actionEnabled: this.actionable(),
             buttonId: 'reader-control-appearance-metric-step-' + metric + '-minus',
+            inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onMetricStep(metric, -1),
           })
           Text(this.metricValue(metric)).id('reader-control-appearance-metric-value-' + metric)
             .fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).constraintSize({ minWidth: 46 }).textAlign(TextAlign.Center)
-          ReaderAppearanceChoiceButton({
+          ReaderPanelChoiceButton({
             scheme: this.appScheme, label: '增加' + metricLabel(metric), icon: readerUiSymbol('plus'), selected: false,
             available: readerAppearanceCanStep(this.snapshot, metric, 1), actionEnabled: this.actionable(),
             buttonId: 'reader-control-appearance-metric-step-' + metric + '-plus',
+            inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onMetricStep(metric, 1),
           })
         }.width('100%').constraintSize({ minHeight: 44 })
@@ -293,24 +381,27 @@ export struct ReaderControlAppearanceContent {
       this.Label('段首缩进')
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
         ForEach(INDENTS, (indent: ReaderAppearanceIndent, index: number): void => {
-          ReaderAppearanceChoiceButton({
+          ReaderPanelChoiceButton({
             scheme: this.appScheme, label: ['无', '1字符', '2字符'][index],
             selected: this.snapshot.indent === indent, available: true, actionEnabled: this.actionable(),
+            inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onIndentRequest(indent),
           })
         }, (indent: ReaderAppearanceIndent): string => indent)
       }.width('100%')
-      ReaderAppearanceChoiceButton({
+      ReaderPanelChoiceButton({
         scheme: this.appScheme, label: '文字两端对齐', selected: this.snapshot.alignment === 'justify',
         available: true, actionEnabled: this.actionable(),
+        inputCurrent: (): boolean => this.actionable(),
         onChoose: (): void => this.onAlignmentRequest(this.snapshot.alignment),
       })
       this.Label('简繁转换')
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
         ForEach(CONVERSIONS, (mode: ReaderChineseConversionMode, index: number): void => {
-          ReaderAppearanceChoiceButton({
+          ReaderPanelChoiceButton({
             scheme: this.appScheme, label: ['原文', '繁转简', '简转繁'][index],
             selected: this.chineseConversionMode === mode, available: true, actionEnabled: this.actionable(),
+            inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onChineseConversionChange(mode, this.chineseConversionIdentity),
           })
         }, (mode: ReaderChineseConversionMode): string => mode)
@@ -318,11 +409,12 @@ export struct ReaderControlAppearanceContent {
       this.Label('翻页方式')
       Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
         ForEach(TRANSITIONS, (style: ReaderPageTurnStyle): void => {
-          ReaderAppearanceChoiceButton({
-            scheme: this.appScheme, label: readerControlPageTurnOptionLabel(style),
+          ReaderPanelChoiceButton({
+            scheme: this.appScheme, label: readerControlPageTurnOptionLabel(style), wrapped: true,
             selected: this.pageTurnStyle === style,
             available: isReaderPageTurnStyleAvailable(style) && (style !== 'simulation' || this.pageTurnSimulationAvailable),
             actionEnabled: this.actionable(),
+            inputCurrent: (): boolean => this.actionable(),
             onChoose: (): void => this.onPageTurnStyleChange(style),
           })
         }, (style: ReaderPageTurnStyle): string => style)
@@ -342,23 +434,10 @@ export struct ReaderControlAppearanceContent {
               .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
               .fontColor(readerAppColor('TOK_READ_INK', this.appScheme)).layoutWeight(1)
             if (!this.moreSheetMode) {
-              Button({ type: ButtonType.Normal, stateEffect: false }) {
-                Row({ space: 2 }) {
-                  Text('更多设置').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
-                    .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
-                  ReaderSymbolIcon({
-                    symbol: readerMoreSymbol(isReaderNativeChromeStyle(this.navigation)), iconSize: 12,
-                    iconColor: readerAppColor('TOK_READ_PRIMARY', this.appScheme),
-                    presentation: readerMorePresentation(isReaderNativeChromeStyle(this.navigation)),
-                  });
-                }.alignItems(VerticalAlign.Center);
-              }
-                .id('reader-control-appearance-more')
-                .height(readerScaledBarHeight(44, 16, this.systemFontScale, 5)).padding({ left: 10, right: 8 }).borderRadius(14)
-                .backgroundColor(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme))
-                .enabled(this.actionable())
-                .accessibilityText('更多外观设置')
-                .onClick((): void => { if (this.actionable()) this.onOpenMore(); });
+              ReaderPanelMoreButton({
+                buttonId: 'reader-control-appearance-more', label: '更多外观设置',
+                actionEnabled: this.actionable(), onOpen: (): void => { if (this.actionable()) this.onOpenMore(); },
+              });
             }
           }.width('100%').alignItems(VerticalAlign.Center);
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
@@ -368,16 +447,18 @@ export struct ReaderControlAppearanceContent {
           Text(themeSummaryText(this.snapshot)).fontSize(12).lineHeight('16fp')
             .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
           Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(8) } }) {
-            ReaderAppearanceChoiceButton({
+            ReaderPanelChoiceButton({
               scheme: this.appScheme, label: '设为日间主题',
               selected: this.snapshot.dayTheme === this.snapshot.activeTheme, available: true,
               actionEnabled: this.actionable(),
+              inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onSetDayTheme(this.snapshot.activeTheme),
             })
-            ReaderAppearanceChoiceButton({
+            ReaderPanelChoiceButton({
               scheme: this.appScheme, label: '设为夜间主题',
               selected: this.snapshot.nightTheme === this.snapshot.activeTheme, available: true,
               actionEnabled: this.actionable(),
+              inputCurrent: (): boolean => this.actionable(),
               onChoose: (): void => this.onSetNightTheme(this.snapshot.activeTheme),
             })
           }.width('100%')
@@ -404,5 +485,6 @@ export struct ReaderControlAppearanceContent {
       .height(this.moreSheetMode ? undefined : this.availableHeight)
       .constraintSize(this.moreSheetMode ? { maxHeight: Math.max(240, this.availableHeight) } : undefined)
       .scrollBar(BarState.Auto)
+      .onScrollStart((): void => this.rowPress.cancel())
   }
 }

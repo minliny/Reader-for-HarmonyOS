@@ -5,6 +5,7 @@ import { DIRECTORY_CATALOG_SORT_PILL_WIDTH, DIRECTORY_SHEET_FIELD_HEIGHT, DIRECT
   DIRECTORY_SHEET_TOOL_GAP, DIRECTORY_SHEET_TOOL_SIZE,
   DIRECTORY_TOOL_GAP, DIRECTORY_TOOL_OUTSET, DIRECTORY_TOOL_SIZE, DIRECTORY_TOOL_TARGET,
   readerDirectorySheetToolbarBudget, readerDirectoryToolbarBudget,
+  readerDirectoryNavigationRowKey, readerDirectoryNodeNeedsRebuild,
   resolveReaderDirectoryNavigationRowMetrics } from '../../entry/src/main/ets/features/reading/presentation/ReaderDirectoryProjection.ts';
 import { readerCompactSearchHeight } from '../../entry/src/main/ets/ui/foundation/ReaderSearchControlGeometry.ts';
 
@@ -40,6 +41,27 @@ test('288vp at 2× stacks compact directory sheet sort pill while preserving a f
   assert.equal(toolbar.fieldMinimumWidth, 197);
   assert.equal(toolbar.stacked, true);
   assert.equal(toolbar.height, 76);
+});
+
+test('folding retains the title and icon, while role, target and content changes refresh the directory row', () => {
+  const group = { nodeId: 'group:1', title: '卷一', kind: 'group' as const, depth: 1, hasChildren: true, expanded: false };
+  const target = { ...group, kind: 'target' as const, chapterIndex: 1 };
+  for (const manga of [true, false]) {
+    for (const node of [group, target]) {
+      const expanded = { ...node, expanded: true };
+      const key = readerDirectoryNavigationRowKey(manga, node.nodeId, node);
+      assert.equal(readerDirectoryNavigationRowKey(manga, node.nodeId, expanded), key);
+      assert.equal(readerDirectoryNodeNeedsRebuild(node, expanded), false);
+      assert.equal(readerDirectoryNodeNeedsRebuild(expanded, node), false);
+      assert.equal(readerDirectoryNodeNeedsRebuild(node, { ...expanded, title: '卷二' }), true);
+      assert.equal(readerDirectoryNodeNeedsRebuild(node, { ...expanded, hasChildren: false }), true);
+      assert.notEqual(readerDirectoryNavigationRowKey(manga, node.nodeId), key);
+    }
+    assert.notEqual(readerDirectoryNavigationRowKey(manga, group.nodeId, group),
+      readerDirectoryNavigationRowKey(manga, target.nodeId, target));
+    assert.equal(readerDirectoryNodeNeedsRebuild(group, target), true);
+    assert.equal(readerDirectoryNodeNeedsRebuild(target, { ...target, chapterIndex: 2 }), true);
+  }
 });
 
 test('directory tree handoff keeps single-line rhythm and owner rowHeight without API 24 jump', () => {

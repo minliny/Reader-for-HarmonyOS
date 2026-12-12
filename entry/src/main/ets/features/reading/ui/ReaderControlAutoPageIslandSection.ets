@@ -146,6 +146,7 @@ export struct ReaderControlAutoPageIslandSection {
         onSliderChange: (value: number, mode: SliderChangeMode): void => this.onSpeedSliderChange(value, mode),
       });
       ReaderIslandTimerMoreRow({
+        scrollable: this.shouldScrollIsland(),
         scheme: this.appScheme,
         frosted: this.isFrostedInner(),
         timerText: readerControlAutoPageTimerShortLabel(
@@ -199,6 +200,7 @@ export struct ReaderControlAutoPageIslandSection {
   @Builder
   private islandPlaybackContents() {
     ReaderIslandC1PlaybackStrip({
+      scrollable: this.shouldScrollIsland(),
       scheme: this.appScheme,
       frosted: this.isFrostedInner(),
       mode: 'autoPage',

@@ -8,6 +8,9 @@ import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironm
 import { readerInteractiveSafeBottom, readerInteractiveSafeLeft, readerInteractiveSafeRight, readerWideSettingsFoldSplitLayout,
   type ReaderWideSettingsSplitLayout } from '../../../ui/foundation/ReaderWindowMetrics';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
+import { readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_ROTATION_ENVELOPE } from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { readerSurfaceElevation } from '../../../ui/surfaces/ReaderSurfaceSpecs';
@@ -20,13 +23,21 @@ export struct ReaderWideSettingsShell {
   @StorageProp('readerWindowMetricsRevision') private revision: number = 0;
   @Prop pane: SettingsPane = 'general';
   @Prop collapsed: boolean = false;
-  @Prop interactive: boolean = false;
+  @Prop @Watch('clearPress') interactive: boolean = false;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressed: string = '';
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key; });
+  });
   @Prop sharedBottomNavigationHeight: number = -1;
   @Provide('readerWideSettingsPaneWidth') paneWidth: number = 0;
   onToggle: () => void = (): void => {};
   onPane: (pane: SettingsPane) => void = (_pane: SettingsPane): void => {};
   onPaneWidthChange: (width: number) => void = (_width: number): void => {};
   @BuilderParam content: (width: number) => void;
+
+  aboutToDisappear(): void { this.clearPress(); }
+  private clearPress(): void { this.rowPress.cancel(); }
 
   aboutToAppear(): void {
     const metrics = readerWindowMetrics();
@@ -55,14 +66,18 @@ export struct ReaderWideSettingsShell {
                   symbol: readerUiSymbol('chevronRight'),
                   iconSize: 14,
                   iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
-                  iconRotation: this.collapsed ? 0 : 180,
-                });
-              }.width(32).height(32).padding(0).borderRadius(9)
-                .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
+                }).rotate({ angle: this.collapsed ? 0 : 180 })
+                  .animation(this.reduceMotion ? null : readerMotionAnimateParam('app.navigation.tab', false));
+              }.width(32).height(32).padding(0)
                 .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) })
+                .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,
+                  9, 9, this.interactive, this.pressed === 'fold', false))
+                .scale(readerPressScale(this.pressed === 'fold', this.reduceMotion))
+                .opacity(readerPressOpacity(this.pressed === 'fold', this.reduceMotion))
+                .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'fold', this.interactive); })
                 .customProperty(READER_LAYOUT_ROTATION_ENVELOPE,
                   typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD ? true : undefined)
-                .responseRegion({ x: -6, y: -6, width: 44, height: 44 })
+                .responseRegion(readerUnionTouchRegion(32, 32))
                 .accessibilityText(this.collapsed ? '展开设置栏' : '收起设置栏')
                 .onClick((): void => { if (this.interactive) this.onToggle(); });
             }.padding({ left: 12, right: 10, top: 10, bottom: 8 }).width('100%')
@@ -84,7 +99,10 @@ export struct ReaderWideSettingsShell {
               }, (item: SettingsNavigationItem): string => item.id);
             }, (group: SettingsNavigationGroup): string => group.id);
           }.width('100%');
-        }.width(this.split(this.revision).railWidth).constraintSize({ maxHeight: '100%' }).borderRadius(14)
+        }.width(this.split(this.revision).railWidth)
+          .animation(this.reduceMotion ? null : readerMotionAnimateParam('app.navigation.tab', false))
+          .onScrollStart((): void => this.clearPress())
+          .constraintSize({ maxHeight: '100%' }).borderRadius(14)
           .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
           .shadow(readerSurfaceElevation('card', this.scheme)).clip(true);
@@ -115,7 +133,10 @@ export struct ReaderWideSettingsShell {
   @Builder private railRow(item: SettingsNavigationItem, divider: boolean) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       Row({ space: 0 }) {
-        Row().width(3).height(this.pane === item.id ? 26 : 0).borderRadius(1.5)
+        Row().width(3).height(this.pane === item.id || this.reduceMotion ? 26 : 0)
+          .opacity(this.pane === item.id || !this.reduceMotion ? 1 : 0)
+          .animation(readerMotionAnimateParam('app.navigation.pill', this.reduceMotion))
+          .borderRadius(1.5)
           .backgroundColor(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
           .accessibilityLevel('no');
         Row({ space: 10 }) {
@@ -142,7 +163,10 @@ export struct ReaderWideSettingsShell {
       .id(item.actionId ?? '').accessibilityText(item.label).accessibilitySelected(this.pane === item.id)
       .border(divider ? { width: { top: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) } : undefined)
       .attributeModifier(new ReaderPressFeedback(readerAppColor(this.pane === item.id ? 'TOK_PRIMARY_SOFT' : 'app.surface.transparent', this.scheme),
-        this.scheme, 0, 0, this.interactive))
+        this.scheme, 0, 0, this.interactive, this.pressed === item.id, false))
+      .scale(readerPressScale(this.pressed === item.id, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressed === item.id, this.reduceMotion))
+      .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, item.id, this.interactive); })
       .onClick((): void => { if (this.interactive) this.onPane(item.id); });
   }
   private left(_revision: number): number { return Math.max(14, readerInteractiveSafeLeft(readerWindowMetrics())); }

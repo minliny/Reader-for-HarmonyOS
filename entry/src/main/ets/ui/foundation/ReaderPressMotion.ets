@@ -35,6 +35,25 @@ export function readerPressPointer(event: TouchEvent, active: number, enabled: b
   return active;
 }
 
+/** A group has one visual owner. A second finger on a sibling cannot steal or release it. */
+export class ReaderPressTarget {
+  readonly key: string;
+  readonly pointer: number;
+
+  constructor(key: string, pointer: number) {
+    this.key = key;
+    this.pointer = pointer;
+  }
+}
+
+export function readerPressTarget(event: TouchEvent, current: ReaderPressTarget | undefined, key: string,
+  enabled: boolean): ReaderPressTarget | undefined {
+  if (current !== undefined && current.key !== key) return current;
+  const pointer = readerPressPointer(event, current?.pointer ?? -1, enabled);
+  if (pointer < 0) return undefined;
+  return current ?? new ReaderPressTarget(key, pointer);
+}
+
 /** Shared visual feedback for a row in a scrolling container. The native
  * click and the surrounding scroll owner keep their original input roles. */
 export class ReaderDelayedRowPress {
@@ -42,6 +61,11 @@ export class ReaderDelayedRowPress {
 
   constructor(publish: (key: string) => void) {
     this.machine = new ReaderRowPressMachine(publish);
+  }
+
+  /** Retire a held pointer on a host change without clipping a completed tap. */
+  cancelActive(): void {
+    this.machine.cancelActive();
   }
 
   cancel(): void {

@@ -1,11 +1,14 @@
 import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
+import { SharedDownloadActionButton } from './SharedDownloadSheetContent';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
 import type { DownloadBookView } from '../application/DownloadCore';
-import { SharedDownloadActionButton } from './SharedDownloadSheetContent';
 import type { SharedDownloadJob } from '../application/SharedDownloadCoordinator';
 
 @Component
@@ -48,6 +51,10 @@ export struct SharedDownloadBookCover {
   }
 }
 
+export function canSelectDownloadBook(book: DownloadBookView): boolean {
+  return book.book.sourceId !== 'local' && book.kind !== 'audio' && book.book.contentKind !== 'audio';
+}
+
 @Component
 export struct SharedDownloadBookRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
@@ -56,9 +63,20 @@ export struct SharedDownloadBookRow {
   @Prop job: SharedDownloadJob | undefined = undefined;
   @Prop selecting: boolean = false;
   @Prop selected: boolean = false;
+  @Prop reduceMotion: boolean = false;
+  @Prop @Watch('clearPress') scrollCancelSeq: number = 0;
+  @State private pressed: boolean = false;
+  private readonly rowPress = new ReaderDelayedRowPress((key: string): void => {
+    readerAnimatePress(this.getUIContext(), this.reduceMotion, (): void => { this.pressed = key.length > 0; });
+  });
   isCurrent: () => boolean = (): boolean => true;
   onOpen: () => void = (): void => {};
   onActions: () => void = (): void => {};
+
+  aboutToDisappear(): void { this.clearPress(); }
+  private clearPress(): void { this.rowPress.cancel(); }
+
+  private canOpen(): boolean { return !this.selecting || canSelectDownloadBook(this.book); }
 
   private bookCount(): string {
     if (this.book.error.length > 0) return this.book.error;
@@ -94,7 +112,9 @@ export struct SharedDownloadBookRow {
           .width(20).height(20).borderRadius(10).flexShrink(0)
           .backgroundColor(readerAppColor(this.selected ? 'TOK_PRIMARY_DARK' : 'app.surface.transparent', this.scheme))
           .border({ width: this.selected ? 0 : 1.5, color: readerAppColor('TOK_LINE_STRONG', this.scheme) })
-          .accessibilityLevel('no');
+          .accessibilityLevel('no')
+          .opacity(this.canOpen() ? 1 : 0.55)
+          .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.navigation.tab', this.reduceMotion)));
       }
       Stack() {
         SharedDownloadBookCover({
@@ -148,20 +168,27 @@ export struct SharedDownloadBookRow {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start);
       if (!this.selecting && this.book.book.sourceId !== 'local') {
-        SharedDownloadActionButton({
-          label: this.actionLabel(), controlId: 'reader-download:book-menu:' + this.book.key,
-          emphasized: this.job?.status === 'downloading', destructive: this.job?.status === 'failed',
-          isCurrent: this.isCurrent, onAction: this.onActions,
-        });
+        SharedDownloadActionButton({ label: this.actionLabel(), variant: 'book',
+          controlId: 'reader-download:book-menu:' + this.book.key,
+          selected: this.job?.status === 'downloading', destructive: this.job?.status === 'failed',
+          scrollCancelSeq: this.scrollCancelSeq, isCurrent: this.isCurrent, onAction: this.onActions });
       }
     }
     .id('reader-download:book-title:' + this.book.key)
-    .focusable(true)
+    .focusable(this.canOpen()).enabled(this.canOpen())
+    .accessibilityGroup(this.selecting)
+    .accessibilityRole(this.selecting ? AccessibilityRoleType.CHECKBOX : AccessibilityRoleType.BUTTON)
+    .accessibilityText(this.book.book.title)
+    .accessibilityDescription(this.bookCount())
+    .accessibilityChecked(this.selecting ? this.selected : undefined)
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-    .backgroundColor(readerAppColor(this.selecting && this.selected ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme))
+    .attributeModifier(new ReaderPressFeedback(readerAppColor(this.selecting && this.selected ? 'TOK_PRIMARY_SOFT' :
+      'TOK_CARD_BG', this.scheme), this.scheme, 14, 14, this.canOpen(), this.pressed, false))
+    .scale(readerPressScale(this.pressed, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressed, this.reduceMotion))
     .border({ width: TOK_BORDER_W, color: readerAppColor(this.selecting && this.selected ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
-    .borderRadius(14)
-    .onClick((): void => { if (this.isCurrent()) this.onOpen(); });
+    .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, this.book.key, this.canOpen() && this.isCurrent()); })
+    .onClick((): void => { if (this.canOpen() && this.isCurrent()) this.onOpen(); });
   }
 }

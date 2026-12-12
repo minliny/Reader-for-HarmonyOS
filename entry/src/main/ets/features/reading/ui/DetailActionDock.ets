@@ -8,6 +8,8 @@ import { READER_LAYOUT_DEBUG_BUILD, READER_LAYOUT_DECORATIVE_TABS, READER_LAYOUT
   from '../../../ui/foundation/ReaderLayoutInvariantSignals';
 import { TOK_SCREEN_INSET } from '../../../ui/foundation/ReaderLayoutTokens';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressAnimation, readerPressOpacity, readerPressPointer, readerPressScale }
+  from '../../../ui/foundation/ReaderPressMotion';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
 import { TYPE_APP_PRIMARY_ACTION, readerLineHeightFp } from '../../../ui/foundation/ReaderTypography';
@@ -123,8 +125,13 @@ struct DetailGlassTab {
 
 @Component
 struct DetailShelfButton {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
+  private resetPress(): void { this.pressPointer = -1; }
+  aboutToDisappear(): void { this.resetPress(); }
+
   @Prop scheme: string = 'day';
-  @Prop control: ReadingDetailShelfControl;
+  @Prop @Watch('resetPress') control: ReadingDetailShelfControl;
   @Prop busy: boolean = false;
   @Prop glass: boolean = false;
   @Prop solidFloating: boolean = false;
@@ -149,34 +156,42 @@ struct DetailShelfButton {
           iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme), iconWeight: DETAIL_SHELF_ICON_WEIGHT });
       }
     }
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.control.enabled || this.control.loading ? 1 : 0.45))
+    .animation(readerPressAnimation(this.reduceMotion))
     .id(this.control.id)
     .accessibilityText(this.control.accessibilityText)
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .width(this.buttonSize).height(this.buttonSize).padding(0)
     .allowForceDark(false)
     .enabled(this.control.enabled)
-    .opacity(this.control.enabled || this.control.loading ? 1 : 0.45)
     .border(this.solidFloating ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) } : undefined)
     .attributeModifier(new ReaderPressFeedback(this.restingSurface(), this.scheme,
-      this.buttonSize / 2, this.buttonSize / 2, this.control.enabled))
+      this.buttonSize / 2, this.buttonSize / 2, this.control.enabled, this.pressPointer >= 0, false))
     .shadow(this.solidFloating ? readerSurfaceElevation('floating', this.scheme) : undefined)
     .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
       ? { role: 'key-control', id: 'detail-shelf', busy: this.busy, unavailable: !this.control.enabled } as LayoutInvariantTag
       : undefined)
+    .onTouch((event: TouchEvent): void => {
+      this.pressPointer = readerPressPointer(event, this.pressPointer, this.control.enabled);
+    })
     .onClick((): void => { if (this.control.enabled) this.onShelfAction(); });
   }
 }
 
 @Component
 export struct DetailActionDock {
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressPointer: number = -1;
+  private resetPress(): void { this.pressPointer = -1; }
   @StorageProp('readerWindowMetricsRevision') private metricsRevision: number = 0;
   @State private glassFailed: boolean = false;
   private mounted: boolean = false;
   @Prop preferences: ReaderNavigationPreferences = defaultNavigationPreferences();
   @Prop scheme: string = 'day';
   @Prop readingLabel: string = '';
-  @Prop readingEnabled: boolean = false;
+  @Prop @Watch('resetPress') readingEnabled: boolean = false;
   @Prop removing: boolean = false;
   @Prop shelfAction: ReadingDetailShelfAction;
   @Prop adding: boolean = false;
@@ -203,7 +218,7 @@ export struct DetailActionDock {
   }
 
   aboutToAppear(): void { this.mounted = true; }
-  aboutToDisappear(): void { this.mounted = false; }
+  aboutToDisappear(): void { this.mounted = false; this.resetPress(); }
 
   private disableGlass(): void {
     // An attribute modifier runs during build. Defer changing the parent branch.
@@ -294,6 +309,9 @@ export struct DetailActionDock {
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center);
     }
+    .scale(readerPressScale(this.pressPointer >= 0, this.reduceMotion))
+    .opacity(readerPressOpacity(this.pressPointer >= 0, this.reduceMotion, this.readingEnabled ? 1 : 0.48))
+    .animation(readerPressAnimation(this.reduceMotion))
     .id('reader-detail-primary-action')
     .width(surface !== 'classic' ? this.nativePrimaryWidth() : '100%')
     .layoutWeight(surface !== 'classic' ? 0 : 1)
@@ -301,16 +319,18 @@ export struct DetailActionDock {
     .padding({ left: 16, right: 16 })
     .allowForceDark(false)
     .enabled(this.readingEnabled)
-    .opacity(this.readingEnabled ? 1 : 0.48)
     .border(surface === 'solidFloating' ? { width: 1, color: readerAppColor('TOK_PRIMARY_BORDER', this.scheme) } : undefined)
     .attributeModifier(new ReaderPressFeedback(surface === 'glass' ? Color.Transparent : readerAppColor('TOK_PRIMARY_DARK', this.scheme),
       this.scheme, surface !== 'classic' ? DETAIL_ACTION_RADIUS_VP : DETAIL_CLASSIC_INNER_RADIUS_VP,
-      surface !== 'classic' ? DETAIL_ACTION_RADIUS_VP : DETAIL_CLASSIC_INNER_RADIUS_VP, this.readingEnabled))
+      surface !== 'classic' ? DETAIL_ACTION_RADIUS_VP : DETAIL_CLASSIC_INNER_RADIUS_VP, this.readingEnabled, this.pressPointer >= 0, false))
     .shadow(surface === 'solidFloating' ? readerSurfaceElevation('floating', this.scheme) : undefined)
     .clip(false)
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, READER_LAYOUT_DEBUG_BUILD
       ? { role: 'key-control', id: 'detail-read', busy: this.removing, unavailable: !this.readingEnabled } as LayoutInvariantTag
       : undefined)
+    .onTouch((event: TouchEvent): void => {
+      this.pressPointer = readerPressPointer(event, this.pressPointer, this.mounted && this.readingEnabled);
+    })
     .onClick((): void => { if (this.readingEnabled) this.onContinue(); });
   }
 

@@ -22,6 +22,7 @@ import { AppTopBar } from '../../../ui/chrome/AppTopBar';
 import { PageBackBar } from '../../../ui/chrome/PageBackBar';
 import { ReaderSecondaryChrome } from '../../../ui/chrome/ReaderSecondaryChrome';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderFormRow } from '../../../ui/controls/ReaderFormRow';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSegmentedControl } from '../../../ui/controls/ReaderSegmentedControl';
@@ -328,7 +329,10 @@ export struct SettingsPage {
           embeddedWide: this.embeddedWide, headerTopSafeInset: this.headerTopSafeInset, secondaryChrome,
           scroller: this.licenseScroller, initialScrollY: 0, editingHost: this.editing,
           header: (): void => { this.header(route, secondaryChrome); }, content: (): void => { this.content(route); } }).layoutWeight(1);
-      }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+      }.width('100%').height('100%').backgroundColor(readerAppColor('TOK_PAPER', this.scheme))
+        .transition(TransitionEffect.asymmetric(
+          TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.navigation.push', this.reduceMotion)),
+          TransitionEffect.OPACITY.animation(readerMotionAnimateParam('app.navigation.pop', this.reduceMotion))));
     } else {
       Column() {
         ReaderStandardPage({ variant: route === 'settings-home' ? 'settingsHome' : 'settingsGeneral', floatingHeader: true,

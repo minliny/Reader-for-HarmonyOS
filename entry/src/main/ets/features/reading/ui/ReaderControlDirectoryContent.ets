@@ -1,5 +1,8 @@
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
+import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
+import { readerPressOpacity, readerPressScale, readerPressAnimation, readerPressTarget, ReaderPressTarget }
+  from '../../../ui/foundation/ReaderPressMotion';
 import inputMethod from '@ohos.inputMethod';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReaderDirectoryTargetProof } from '../../../common/reading/ReaderDirectoryTargetProof';
@@ -7,7 +10,7 @@ import type { RemoteReadingPositionScope } from '../../../common/reading/RemoteR
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
+import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerFloatingPlateShadow } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { ReaderDirectoryNavigationPortFactory } from '../application/ReaderDirectoryNavigation';
 import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from '../presentation/ReaderBookmarkProjection';
@@ -19,6 +22,8 @@ import type { ReaderControlTemporaryInputKind } from '../presentation/ReaderCont
 @Component
 export struct ReaderControlDirectoryContent {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
+  @State private pressTarget: ReaderPressTarget | undefined = undefined;
   @StorageLink('readerAppScheme') private appThemeScheme: string = 'day';
   entries: LocalReadingTocEntry[] = [];
   directoryPublication: ReaderDirectoryDataPublication | undefined = undefined;
@@ -79,6 +84,7 @@ export struct ReaderControlDirectoryContent {
   }
 
   aboutToDisappear(): void {
+    this.pressTarget = undefined;
     this.mounted = false;
     this.dismissDirectoryEditing();
   }
@@ -104,7 +110,6 @@ export struct ReaderControlDirectoryContent {
   private rowHeight(): number {
     return this.progress >= 1 ? 44 : 36;
   }
-
   private focus(focused: boolean): void {
     if (focused && !this.canAct(true)) return;
     if (this.editorFocused === focused) return;
@@ -141,8 +146,12 @@ export struct ReaderControlDirectoryContent {
       .height(this.tabHeight())
       .padding(0)
       .borderRadius(9)
-      .backgroundColor(this.tab === tab ? readerAppColor('TOK_SURFACE_PANEL', this.appThemeScheme) : Color.Transparent)
-      .shadow(this.tab === tab ? readerFloatingPlateShadow(this.appThemeScheme) : READER_NO_SHADOW)
+      .attributeModifier(new ReaderPressFeedback(Color.Transparent,
+        this.appThemeScheme, 9, 9, this.canAct(), this.pressTarget?.key === tab, false))
+      .scale(readerPressScale(this.pressTarget?.key === tab, this.reduceMotion))
+      .opacity(readerPressOpacity(this.pressTarget?.key === tab, this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
+      .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, tab, this.canAct()); })
       .id('reader-control-directory-tab-' + tab)
       .accessibilityText(title)
       .accessibilitySelected(this.tab === tab)
@@ -154,17 +163,36 @@ export struct ReaderControlDirectoryContent {
   @Builder
   private directoryBody() {
     Column({ space: 6 }) {
-      Row({ space: 4 }) {
-        this.tabSegment('directory', '目录');
-        this.tabSegment('bookmarks', '书签');
-      }
-        .width('100%')
-        .height(this.tabHeight() + 6)
-        .padding(3)
-        .borderRadius(11)
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
-        .alignItems(VerticalAlign.Center);
+      Stack({ alignContent: Alignment.Start }) {
+        Row().width('100%').height(this.tabHeight() + 6).borderRadius(11)
+          .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appThemeScheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appThemeScheme) })
+          .hitTestBehavior(HitTestMode.None);
+        Stack({ alignContent: Alignment.Start }) {
+          if (this.reduceMotion) {
+            Row() {
+              ForEach(['directory', 'bookmarks'], (tab: string): void => {
+                Row().layoutWeight(1).height(this.tabHeight()).borderRadius(9)
+                  .backgroundColor(readerAppColor('TOK_SURFACE_PANEL', this.appThemeScheme))
+                  .shadow(readerFloatingPlateShadow(this.appThemeScheme))
+                  .opacity(this.tab === tab ? 1 : 0)
+                  .animation(readerMotionAnimateParam('app.navigation.pill', true));
+              }, (tab: string): string => tab);
+            }.width('100%').hitTestBehavior(HitTestMode.None);
+          } else {
+            Row().width('50%').height(this.tabHeight()).borderRadius(9)
+              .backgroundColor(readerAppColor('TOK_SURFACE_PANEL', this.appThemeScheme))
+              .shadow(readerFloatingPlateShadow(this.appThemeScheme))
+              .translate({ x: this.tab === 'bookmarks' ? '100%' : '0%' })
+              .animation(readerMotionAnimateParam('app.navigation.pill', false))
+              .hitTestBehavior(HitTestMode.None);
+          }
+          Row() {
+            this.tabSegment('directory', '目录');
+            this.tabSegment('bookmarks', '书签');
+          }.width('100%').height(Math.max(44, this.tabHeight() + 12));
+        }.width('100%').height(Math.max(44, this.tabHeight() + 12)).padding({ left: 3, right: 3 });
+      }.width('100%').height(Math.max(44, this.tabHeight() + 12));
       ReaderCatalogContent({
         entries: this.directoryPublication === undefined ? this.entries : [],
         ownerPublication: this.directoryPublication,
@@ -174,7 +202,7 @@ export struct ReaderControlDirectoryContent {
         currentChapterIndex: this.currentChapterIndex,
         compact: true,
         compactViewportHeight: Math.max(0, this.availableHeight - this.tabHeight() - 12),
-        rowHeight: this.rowHeight(),
+        rowHeight: Math.max(44, this.rowHeight()),
         availableWidth: this.availableWidth,
         showTools: this.progress >= 1,
         showLocate: this.progress >= 1,

@@ -5,6 +5,37 @@ import { bookshelfMediaWorkKey } from '../../../common/BookshelfBookIdentity';
 import { readerMediaIdentity } from '../../../common/ReaderSourceCategory';
 import type { SearchBook } from '../../../common/SearchContracts';
 
+// A fast submit and edit can return to input before ArkUI rebinds the header owner.
+export class SearchInputOpening {
+  readonly key: string;
+
+  constructor(identity: number, owner: number, selection: number) {
+    this.key = JSON.stringify([identity, owner, selection]);
+  }
+
+  accepts(active: boolean, current: SearchInputOpening): boolean {
+    return active && this.key === current.key;
+  }
+}
+
+// The history gateway returns every keyword. Only mount the next chip group as it comes into view.
+const SEARCH_HISTORY_BATCH = 48;
+export class SearchHistoryWindow {
+  readonly words: string[];
+  readonly indices = new Map<string, number>();
+  readonly hasMore: boolean;
+
+  constructor(history: string[], visible: number = 0) {
+    this.words = history.slice(0, Math.max(SEARCH_HISTORY_BATCH, visible));
+    this.words.forEach((word: string, index: number): void => { this.indices.set(word, index); });
+    this.hasMore = history.length > this.words.length;
+  }
+
+  extend(history: string[]): SearchHistoryWindow {
+    return new SearchHistoryWindow(history, this.words.length + SEARCH_HISTORY_BATCH);
+  }
+}
+
 export interface SearchResultRow {
   key: string;
   book: SearchBook;
