@@ -508,6 +508,7 @@ export struct ReadingExperience {
     width: (): number => this.viewportAndPrefs.viewportWidth(),
     height: (): number => this.viewportAndPrefs.viewportHeight(),
     expanded: (): boolean => this.expandedLayout,
+    directSheet: (): boolean => true,
     controlInputEnabled: (): boolean => this.playbackAndControl.isControlInputEnabled(),
     motionSession: (): ReaderControlSessionState => this.playbackAndControl.controlMotionSession(),
     lifecycleToken: (): number => this.chapterSession.lifecycleGeneration(),

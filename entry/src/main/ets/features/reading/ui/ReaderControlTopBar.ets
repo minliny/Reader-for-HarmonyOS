@@ -102,7 +102,9 @@ export class ReaderControlTopBarOwner {
     const paint = this.view.paint();
     return paint.visible || paint.presentationId.length > 0;
   }
-  topBarRect(): ReaderControlBackdropRect { return this.backdropRect; }
+  topBarRect(): ReaderControlBackdropRect {
+    return this.layout().topBarVisible ? this.backdropRect : { x: 0, y: 0, width: 0, height: 0 };
+  }
 
   pressed(key: string): boolean { return this.view.paint().pressedKey === key; }
 
@@ -126,8 +128,10 @@ export class ReaderControlTopBarOwner {
   }
 
   measureTopBar(current: Area): void {
-    this.backdropRect = { x: Number(current.globalPosition.x), y: Number(current.globalPosition.y),
-      width: Number(current.width), height: Number(current.height) };
+    this.backdropRect = this.layout().topBarVisible
+      ? { x: Number(current.globalPosition.x), y: Number(current.globalPosition.y),
+          width: Number(current.width), height: Number(current.height) }
+      : { x: 0, y: 0, width: 0, height: 0 };
     this.view.reportBackdropRegions();
   }
 
@@ -426,7 +430,7 @@ export function ReaderControlTopBarActions($$: ReaderControlTopBarSlot) {
 @Builder
 export function ReaderControlShortWindowActions($$: ReaderControlTopBarSlot) {
   Scroll() {
-  Row({ space: 8 }) {
+  Row({ space: 0 }) {
     Button({ type: ButtonType.Normal, stateEffect: false }) {
       ReaderSymbolIcon({
         symbol: readerUiSymbol('back'), iconSize: 24,
@@ -442,36 +446,39 @@ export function ReaderControlShortWindowActions($$: ReaderControlTopBarSlot) {
       .onClick($$.owner.guardAction((): void => {
         if ($$.owner.shortWindowActionInput() && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible()) $$.owner.exitReading();
       }));
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      ReaderControlSourceActionLabel($$);
-    }.width(76).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 22, 22,
-        $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook(), $$.owner.pressed('short-source'), false))
-      .readerTopActionMotion($$.owner.pressed('short-source'), $$.owner.facts().geometry.reduceMotion)
-      .onTouch((event: TouchEvent): void => $$.owner.observePress(event, 'short-source', true))
-      .id($$.owner.sourceFocusId(true))
-      .enabled(!$$.owner.isLocalBook())
-      .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
-      .accessibilityText('换源')
-      .onClick($$.owner.guardAction((): void => {
-        if ($$.owner.shortWindowActionInput() && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible() && !$$.owner.isLocalBook())
-          $$.owner.switchSource(true);
-      }));
-    Button({ type: ButtonType.Normal, stateEffect: false }) {
-      ReaderControlTopBarMoreSymbol({ scheme: $$.owner.scheme(), iconSize: 20 });
-    }.width(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
-      .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 22, 22,
-        $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), $$.owner.pressed('short-more'), false))
-      .readerTopActionMotion($$.owner.pressed('short-more'), $$.owner.facts().geometry.reduceMotion)
-      .onTouch((event: TouchEvent): void => $$.owner.observePress(event, 'short-more', true))
-      .id('reader-control-more-short')
-      .accessibilityText('更多')
-      .onClick($$.owner.guardAction((): void => {
-        if ($$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible())) $$.owner.toggleMoreMenu();
-      }))
-  }.width(Math.max(180, $$.owner.frame().content.width)).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).justifyContent(FlexAlign.End);
+    Blank().layoutWeight(1);
+    Row({ space: 8 }) {
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        ReaderControlSourceActionLabel($$);
+      }.constraintSize({ minWidth: 48 }).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding({ left: 4, right: 4, top: 0, bottom: 0 })
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 22, 22,
+          $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.facts().geometry.temporary.layer === 'moreMenu') && !$$.owner.isLocalBook(), $$.owner.pressed('short-source'), false))
+        .readerTopActionMotion($$.owner.pressed('short-source'), $$.owner.facts().geometry.reduceMotion)
+        .onTouch((event: TouchEvent): void => $$.owner.observePress(event, 'short-source', true))
+        .id($$.owner.sourceFocusId(true))
+        .enabled(!$$.owner.isLocalBook())
+        .accessibilityLevel($$.owner.menuVisible() || $$.owner.facts().geometry.temporary.layer === 'moreMenu' ? 'no-hide-descendants' : 'auto')
+        .accessibilityText('换源')
+        .onClick($$.owner.guardAction((): void => {
+          if ($$.owner.shortWindowActionInput() && $$.owner.facts().geometry.temporary.layer === '' && !$$.owner.menuVisible() && !$$.owner.isLocalBook())
+            $$.owner.switchSource(true);
+        }));
+      Button({ type: ButtonType.Normal, stateEffect: false }) {
+        ReaderControlTopBarMoreSymbol({ scheme: $$.owner.scheme(), iconSize: 20 });
+      }.width(READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).padding(0)
+        .attributeModifier(new ReaderPressFeedback(Color.Transparent, $$.owner.scheme(), 22, 22,
+          $$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible()), $$.owner.pressed('short-more'), false))
+        .readerTopActionMotion($$.owner.pressed('short-more'), $$.owner.facts().geometry.reduceMotion)
+        .onTouch((event: TouchEvent): void => $$.owner.observePress(event, 'short-more', true))
+        .id('reader-control-more-short')
+        .accessibilityText('更多')
+        .onClick($$.owner.guardAction((): void => {
+          if ($$.owner.shortWindowActionInput() && ($$.owner.facts().geometry.temporary.layer === '' || $$.owner.menuVisible())) $$.owner.toggleMoreMenu();
+        }))
+    }.alignItems(VerticalAlign.Center).flexShrink(0);
+  }.constraintSize({ minWidth: $$.owner.frame().content.width }).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).alignItems(VerticalAlign.Center);
   }.width($$.owner.frame().content.width).height(READER_CONTROL_HOME_SHORT_ACTION_HEIGHT).scrollable(ScrollDirection.Horizontal)
     .onScrollStart((): void => $$.owner.clearPress())
     .onDisAppear((): void => $$.owner.clearPress())
-    .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None).enableScrollInteraction($$.owner.frame().content.width < 180).clip(true);
+    .scrollBar(BarState.Off).edgeEffect(EdgeEffect.None).enableScrollInteraction(true).clip(true);
 }

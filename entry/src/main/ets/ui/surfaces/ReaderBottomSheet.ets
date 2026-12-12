@@ -49,6 +49,7 @@ export struct ReaderBottomSheet {
   onOpening: () => void = (): void => {};
   onOpened: () => void = (): void => {};
   onClosed: () => void = (): void => {};
+  onContentBoundsChange?: (width: number, height: number) => void = undefined;
 
   @State private coverVisible: boolean = false;
   @State private nativeSheetVisible: boolean = false;
@@ -325,7 +326,8 @@ export struct ReaderBottomSheet {
         Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
           .constraintSize({ maxHeight: this.scrollableMaxHeight() });
       } else if (this.fillSurfaceHeight) {
-        Column() { this.content(); }.width('100%').layoutWeight(1);
+        Column() { this.content(); }.width('100%').layoutWeight(1)
+          .onAreaChange((_old: Area, next: Area): void => { this.reportContentBounds(next); });
       } else if ((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0) {
         Column() { this.content(); }.width('100%').constraintSize({ maxHeight: this.scrollableMaxHeight() }).clip(true);
       } else {
@@ -438,7 +440,8 @@ export struct ReaderBottomSheet {
           Scroll(this.contentScroller) { this.content(); }.width('100%').align(Alignment.TopStart).scrollBar(BarState.Auto)
             .constraintSize({ maxHeight: this.scrollableMaxHeight() });
         } else if (this.fillSurfaceHeight) {
-          Column() { this.content(); }.width('100%').layoutWeight(1);
+          Column() { this.content(); }.width('100%').layoutWeight(1)
+            .onAreaChange((_old: Area, next: Area): void => { this.reportContentBounds(next); });
         } else if ((this.hasHeader || this.hasFooter) && this.scrollableMaxHeight() > 0) {
           Column() { this.content(); }.width('100%').constraintSize({ maxHeight: this.scrollableMaxHeight() }).clip(true);
         } else {
@@ -560,6 +563,14 @@ export struct ReaderBottomSheet {
     const headerReserve = this.hasHeader ? this.measuredHeaderHeight : 0;
     const footerReserve = this.hasFooter ? this.measuredFooterHeight : 0;
     return Math.max(0, this.maxSurfaceCapHeight() - this.frameBottomPadding() - headerReserve - footerReserve);
+  }
+
+  private reportContentBounds(next: Area): void {
+    const width = Number(next.width);
+    const height = Number(next.height);
+    if (this.mounted && Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+      this.onContentBoundsChange?.(width, height);
+    }
   }
 
   private frameShadow(): ShadowOptions {

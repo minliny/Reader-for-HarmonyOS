@@ -39,12 +39,12 @@ export class ReaderFrostedSurfaceModifier implements AttributeModifier<CommonAtt
   private readonly fill: ResourceColor;
   private readonly effect: BackgroundEffectOptions | undefined;
   private readonly border: BorderOptions | undefined;
-  private readonly radius: number;
+  private readonly radius: number | BorderRadiuses;
   private readonly clip: boolean;
   private readonly shadow: ShadowOptions | undefined;
 
   constructor(fill: ResourceColor, effect: BackgroundEffectOptions | undefined,
-    border: BorderOptions | undefined, radius: number = 0, clip: boolean = true, shadow?: ShadowOptions) {
+    border: BorderOptions | undefined, radius: number | BorderRadiuses = 0, clip: boolean = true, shadow?: ShadowOptions) {
     this.fill = fill;
     this.effect = effect;
     this.border = border;
@@ -56,7 +56,7 @@ export class ReaderFrostedSurfaceModifier implements AttributeModifier<CommonAtt
   applyNormalAttribute(instance: CommonAttribute): void {
     new ReaderBackgroundEffectModifier(this.fill, this.effect).applyNormalAttribute(instance);
     instance.border(this.border);
-    if (this.radius > 0) instance.borderRadius(this.radius).clip(this.clip);
+    if (typeof this.radius !== 'number' || this.radius > 0) instance.borderRadius(this.radius).clip(this.clip);
     if (this.shadow !== undefined) instance.shadow(this.shadow);
   }
 }

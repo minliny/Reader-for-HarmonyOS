@@ -172,7 +172,8 @@ export class ReaderControlPanelRuntimeHost {
 
   private launchBounds(): ReaderControlMotionBounds {
     const layout = this.host.facts().geometry.layout;
-    return readerControlMotionBounds(layout.fullPanelWidth, this.layoutGeometry.controlPanelHeight(),
+    const dockWidth = layout.dockWidth > 0 ? layout.dockWidth : layout.fullPanelWidth;
+    return readerControlMotionBounds(dockWidth, this.layoutGeometry.controlPanelHeight(),
       layout.dockBottomGap, this.layoutGeometry.controlQuickHeight(), layout.contentBudget);
   }
 
@@ -471,12 +472,11 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   private publishDockBounds(translateY: number): void {
-    const direct = this.layoutGeometry.directSheetVisible();
-    const shell = direct ? this.layoutGeometry.directSheetLayoutFrame().shell : this.layoutGeometry.baseLayoutFrame().shell;
-    this.dockRect.x = this.rootScreenX + (direct ? this.layoutGeometry.directSheetLeft() : this.layoutGeometry.baseDockLeft());
-    this.dockRect.y = this.rootScreenY + (direct ? this.layoutGeometry.directSheetPresentedTop() : this.layoutGeometry.basePresentedDockTop()) + shell.y + translateY;
-    this.dockRect.width = shell.width;
-    this.dockRect.height = shell.height;
+    const bounds = this.layoutGeometry.dockBounds(translateY);
+    this.dockRect.x = bounds.x;
+    this.dockRect.y = bounds.y;
+    this.dockRect.width = bounds.width;
+    this.dockRect.height = bounds.height;
     this.reportBackdropRegions();
   }
 
@@ -492,8 +492,8 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   onLayoutChanged(): void {
-    this.publishDockBounds(this.host.paint().dockTranslateY);
     this.refreshDockPlacement();
+    this.publishDockBounds(this.host.paint().dockTranslateY);
   }
 
   onLaunchSampleChanged(): void {
@@ -600,7 +600,10 @@ export class ReaderControlPanelRuntimeHost {
   }
 
   onEditingWindowChanged(): void {
-    if (!readerControlKeyboardVisible(readerWindowMetrics())) this.host.setEditingOffset(0);
+    if (!readerControlKeyboardVisible(readerWindowMetrics()) && this.host.editingOffset() !== 0) {
+      this.host.setEditingOffset(0);
+      this.publishDockBounds(this.host.paint().dockTranslateY);
+    }
     this.editingHost.refresh();
   }
 
@@ -619,7 +622,7 @@ export class ReaderControlPanelRuntimeHost {
       revealRegion: (task: ReaderRectVp): ReaderRectVp => this.layoutGeometry.editingRevealRegion(task),
       translate: (delta: number): void => {
         this.host.setEditingOffset(this.layoutGeometry.computeEditingOffset(delta));
-        this.reportBackdropRegions();
+        this.publishDockBounds(this.host.paint().dockTranslateY);
       },
     });
   }
@@ -657,11 +660,18 @@ export class ReaderControlPanelRuntimeHost {
     this.refreshDockPlacement();
   }
 
+  private setDockAlignment(next: ReaderControlAlignment): void {
+    const paint = this.host.paint();
+    if (paint.dockAlignment === next) return;
+    paint.dockAlignment = next;
+    this.publishDockBounds(paint.dockTranslateY);
+  }
+
   refreshDockPlacement(): void {
     const preference = this.host.alignmentPreference();
     if (preference !== 'auto') {
       this.unbindHoldingGrip();
-      this.host.paint().dockAlignment = readerControlAlignment(preference);
+      this.setDockAlignment(readerControlAlignment(preference));
       return;
     }
     const wantGrip = this.runtimeMounted && this.host.foreground() && this.host.facts().geometry.layout.isExpanded() &&
@@ -671,13 +681,13 @@ export class ReaderControlPanelRuntimeHost {
       this.unbindHoldingHand = subscribeReaderHoldingHand((hand: ReaderHoldingHand): void => {
         if (!this.runtimeMounted || !this.gripRequested) return;
         this.holdingHand = hand;
-        this.host.paint().dockAlignment = readerControlAlignment(this.holdingHand);
+        this.setDockAlignment(readerControlAlignment(this.holdingHand));
       });
     } else if (!wantGrip && this.gripRequested) {
       this.unbindHoldingGrip();
     }
     if (!this.gripRequested && this.holdingHand === undefined) {
-      this.host.paint().dockAlignment = 'center';
+      this.setDockAlignment('center');
     }
   }
 
