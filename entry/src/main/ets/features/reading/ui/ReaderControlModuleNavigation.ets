@@ -86,7 +86,7 @@ export struct ReaderControlModuleNavigation {
 
         Text(label)
           .width('100%')
-          .height(this.labelHeight)
+          .height(Math.min(this.labelHeight, Math.max(0, this.navHeight - MODULE_CIRCLE_SIZE - 3)))
           .fontFamily(this.isActiveModule(module) ?
             TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL_ACTIVE.fontFamily :
             TYPE_READER_CONTROLS_RETAINED_MODULE_BUTTON_LABEL.fontFamily)
@@ -101,7 +101,7 @@ export struct ReaderControlModuleNavigation {
             readerAppColor('TOK_READ_PRIMARY', this.appScheme) :
             readerAppColor('TOK_READ_INK', this.appScheme))
           .textAlign(TextAlign.Center)
-          .maxLines(!this.hasMeasuredProfile ? 1 : undefined)
+          .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .accessibilityLevel('no');
       }

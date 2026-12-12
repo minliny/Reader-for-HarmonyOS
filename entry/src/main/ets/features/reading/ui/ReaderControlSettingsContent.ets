@@ -191,8 +191,7 @@ export struct ReaderControlSettingsContent {
       }.width('100%').padding({ left: 8, right: 8, top: 4, bottom: 12 })
     }.id(this.moreSheetMode ? 'reader-control-module-settings-details' : 'reader-control-module-settings')
       .width('100%')
-      .height(this.moreSheetMode ? undefined : this.availableHeight)
-      .constraintSize(this.moreSheetMode ? { maxHeight: Math.max(240, this.availableHeight) } : undefined)
+      .height(this.moreSheetMode ? '100%' : this.availableHeight)
       .scrollBar(BarState.Auto)
   }
 }

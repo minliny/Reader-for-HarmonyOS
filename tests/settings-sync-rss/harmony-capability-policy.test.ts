@@ -425,8 +425,8 @@ test('static audit: frosted backgroundEffect ordering, HdsTabs icons, and render
   }
 
   const panelShell = controlPanel.slice(controlPanel.indexOf('private PanelSurface('), controlPanel.indexOf('private PanelHeader('));
-  assert.ok(panelShell.includes('.attributeModifier(this.panelSurfacePaint().inner)'));
-  assert.ok(panelShell.includes('.attributeModifier(this.panelSurfacePaint().outer)'));
+  assert.match(panelShell, /\.attributeModifier\(this\.panelSurfacePaint\([^\n]*\)\.inner\)/);
+  assert.match(panelShell, /\.attributeModifier\(this\.panelSurfacePaint\([^\n]*\)\.outer\)/);
   assert.ok(controlPanel.includes('shadow(this.shadow).clip(this.clip)'));
   assert.ok(controlPanel.includes('layers.innerClip,\n          readerSurfaceShadowOptions(layers.innerShadow)'));
   assert.ok(controlPanel.includes('readerSurfaceShadowOptions(layers.outerShadow), layers.outerClip'));

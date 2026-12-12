@@ -12,12 +12,14 @@ import {
   readerVerticalFoldCrease,
 } from '../../../ui/foundation/ReaderWindowMetrics.ts';
 import { readerWidthClassWithHint, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
+import { readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers.ts';
 import type { ReaderWidePageLayout } from '../../../common/reading/ReaderSettingsState.ts';
-import {
-  READER_CONTROL_TOP_BAR_HEIGHT, READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
-  READER_CONTROL_MOTION_CONTENT_INSET_MAX, READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
-} from './ReaderControlLayout.ts';
 import { READER_PAGE_CHROME_FOOTER_HEIGHT, readerPageChromeBottomInset } from './ReaderPageChromeLayout.ts';
+
+export const READER_CONTROL_TOP_BAR_HEIGHT = 54;
+export const READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE = 140;
+export const READER_CONTROL_MOTION_CONTENT_INSET_MAX = 13;
+export const READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE = 48;
 
 export { READER_EXPANDED_MIN_WIDTH, type ReaderWidthClass } from '../../../ui/foundation/ReaderWidthClass.ts';
 export { createReaderWindowMetricsLayoutKey } from '../application/ReadingMeasurementPipeline.ts';
@@ -678,8 +680,9 @@ export function resolveReaderControlLayout(
     value.chrome.topBarHeightVp ?? 0).filter((value: number): boolean => Number.isFinite(value) && value > 0);
   // Before the current provider answers, reserve a conservative scaled shell.
   // It is replaced only by a real current candidate's native line receipt.
+  const scale = readerReadableFontScale(metrics.systemFontScale);
   const topBarHeight = measuredTopBars.length > 0 ? Math.max(READER_CONTROL_TOP_BAR_HEIGHT, ...measuredTopBars) :
-    Math.ceil(READER_CONTROL_TOP_BAR_HEIGHT * Math.max(1, Number.isFinite(metrics.systemFontScale) ? metrics.systemFontScale : 1));
+    Math.max(READER_CONTROL_TOP_BAR_HEIGHT, Math.ceil((19.2 + 14.4) * scale + 5 + 9));
   const topBarVisible = candidates !== undefined && candidates.some((value: ReaderControlCandidateMinimum): boolean => value.chrome.topBarVisible !== undefined) ?
     candidates.every((value: ReaderControlCandidateMinimum): boolean => value.chrome.topBarVisible !== false) :
     height - Math.max(READER_FULL_PANEL_TOP, topBarTop + topBarHeight + 8) - Math.max(READER_FULL_PANEL_BOTTOM_GAP, dockBottomGap) >= 184;
@@ -713,6 +716,7 @@ export function resolveReaderControlLayout(
     measured: otherCandidate, preferred: false,
   } : undefined;
   const selectedPanel = portraitPanel ?? otherPanel;
+  const quickPanelHeight = selectedPanel?.quickHeight ?? Math.min(READER_CONTROL_ISLAND_HEIGHT, availablePanelHeight);
   const snapshot = new ReaderControlLayoutSnapshot(
     widthClass,
     width,
@@ -726,7 +730,7 @@ export function resolveReaderControlLayout(
     fullPanelRightGap,
     selectedPanel?.width ?? defaultPanelWidth,
     selectedPanel?.fullHeight ?? availablePanelHeight,
-    selectedPanel?.quickHeight,
+    quickPanelHeight,
   );
   snapshot.topBarHeight = topBarHeight; snapshot.topBarVisible = topBarVisible; snapshot.minimumPanelTop = minimumPanelTop;
   snapshot.fullPanelLeftGap = fullPanelLeftGap;
@@ -749,6 +753,23 @@ export function resolveReaderControlLayout(
       headerHeightVp: measured.chrome.headerHeightVp,
       brightnessAutoHeightVp: measured.chrome.brightnessAutoHeightVp,
       brightnessAutoWidthVp: measured.chrome.brightnessAutoWidthVp };
+  } else {
+    const navigationHeightVp = scale <= 1 ? 64 : Math.max(64, Math.ceil(42 + 3 + 14 * scale + 6));
+    const headerHeightVp = Math.max(30, Math.ceil(22 * scale + 8));
+    const quickContentHeightVp = Math.max(0, quickPanelHeight - (26 + 13 + navigationHeightVp + 13));
+    const fullContentHeightVp = Math.max(0, availablePanelHeight - (19 + headerHeightVp + 8 + 13));
+    const brightnessAutoSize = Math.max(20, Math.ceil(14 * scale + 6));
+    snapshot.minimumKey = `${width}x${height}:${widthClass}:${scale}`;
+    snapshot.contentBudget = {
+      key: snapshot.minimumKey,
+      quickContentHeightVp,
+      fullContentHeightVp,
+      brightnessContentHeightVp: quickContentHeightVp,
+      navigationHeightVp,
+      headerHeightVp,
+      brightnessAutoHeightVp: brightnessAutoSize,
+      brightnessAutoWidthVp: brightnessAutoSize,
+    };
   }
   return snapshot;
 }

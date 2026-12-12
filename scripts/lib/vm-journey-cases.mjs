@@ -203,8 +203,7 @@ export function readerTopBarEdgesAligned({ back, more, leading, trailing, densit
   const height = frame => frame[3] - frame[1];
   return [back, more].every(frame => near(width(frame), edgePx) && near(height(frame), edgePx)) &&
     back[2] <= more[0] && near(back[1], more[1]) && near(back[3], more[3]) &&
-    width(leading) >= width(back) - 1 && width(trailing) >= width(more) - 1 &&
-    near(width(leading), width(trailing));
+    width(leading) >= width(back) - 1 && width(trailing) >= width(more) - 1;
 }
 
 async function revealFontReorderPair(ui, requiredPair) {

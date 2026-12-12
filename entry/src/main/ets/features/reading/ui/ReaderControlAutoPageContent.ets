@@ -381,8 +381,7 @@ export struct ReaderControlAutoPageContent {
     }
       .id(this.moreSheetMode ? 'reader-control-module-autoPage-details' : 'reader-control-module-autoPage')
       .width('100%')
-      .height(this.moreSheetMode ? undefined : this.availableHeight)
-      .constraintSize(this.moreSheetMode ? { maxHeight: Math.max(240, this.availableHeight) } : undefined)
+      .height(this.moreSheetMode ? '100%' : this.availableHeight)
       .onScrollStart((): void => this.rowPress.cancel())
       .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reducedMotion)))
       .scrollBar(BarState.Auto);

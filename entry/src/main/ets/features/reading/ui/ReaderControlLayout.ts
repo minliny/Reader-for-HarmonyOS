@@ -11,15 +11,13 @@ import {
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment.ts';
 import {
   ReaderRectVp,
-  readerContentSafeHorizontal,
-  readerContentSafeTop,
-  readerInteractiveSafeBottom,
+  type ReaderWindowMetricsSnapshot,
   readerVisualSafeBottom,
   readerVisualSafeRight,
   readerVisualSafeTop,
 } from '../../../ui/foundation/ReaderWindowMetrics.ts';
-import { readerWidthClassWithHint } from '../../../ui/foundation/ReaderWidthClass.ts';
 import { readerControlStructureKey, readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry.ts';
+import { readerBottomSheetBottomPadding, readerBottomSheetViewport } from '../../../ui/layout/ReaderOverlayGeometry.ts';
 import {
   readerControlHostVisible,
   type ReaderControlForm,
@@ -29,15 +27,26 @@ import {
   type ReaderControlTemporaryInputKind,
   type ReaderControlVisualFrame,
 } from '../presentation/ReaderControlState.ts';
-import type { ReaderControlContentBudget, ReaderControlLayoutSnapshot } from './ReaderLayoutGeometry.ts';
+import {
+  READER_CONTROL_MOTION_CONTENT_INSET_MAX,
+  READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
+  READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
+  READER_CONTROL_TOP_BAR_HEIGHT,
+  resolveReaderControlLayout,
+  type ReaderControlContentBudget,
+  type ReaderControlLayoutSnapshot,
+} from './ReaderLayoutGeometry.ts';
 import type { ReaderSessionMorphSourceKind } from './ReaderSessionMorphState.ts';
 
+export {
+  READER_CONTROL_MOTION_CONTENT_INSET_MAX,
+  READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE,
+  READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE,
+  READER_CONTROL_TOP_BAR_HEIGHT,
+};
 export const READER_CONTROL_MR1_DOCK_TRANSLATE_Y = 18;
 export const READER_CONTROL_MR1_TOP_BAR_TRANSLATE_Y = -8;
-export const READER_CONTROL_MOTION_QUICK_CONTENT_VERTICAL_RESERVE = 140;
 const READER_CONTROL_MOTION_FULL_CONTENT_VERTICAL_RESERVE = 70;
-export const READER_CONTROL_MOTION_CONTENT_INSET_MAX = 13;
-export const READER_CONTROL_MOTION_QUICK_CONTENT_HORIZONTAL_RESERVE = 48;
 const READER_CONTROL_MOTION_HEADER_TOP = 19;
 const READER_CONTROL_MOTION_HEADER_HEIGHT = 30;
 const READER_CONTROL_MOTION_CONTENT_SURFACE_TOP = 57;
@@ -62,7 +71,6 @@ export function readerPlaybackStripShowsBadge(width: number, fontScale: number):
 }
 
 export const READER_CONTROL_REGULAR_DOCK_HEIGHT = 330;
-export const READER_CONTROL_TOP_BAR_HEIGHT = 54;
 export const READER_CONTROL_TOP_BAR_EDGE_ACTION_SIZE = 44;
 const READER_CONTROL_HOME_TOP_ROW_HEIGHT = 198;
 const READER_CONTROL_CONTENT_PADDING_RIGHT = 13.56;
@@ -674,6 +682,7 @@ export interface ReaderControlGeometryScene {
   readonly width: () => number;
   readonly height: () => number;
   readonly expanded: () => boolean;
+  readonly directSheet?: () => boolean;
   readonly controlInputEnabled: () => boolean;
   readonly motionSession: () => ReaderControlSessionState;
   readonly lifecycleToken?: () => number;
@@ -693,51 +702,36 @@ export interface ReaderControlGeometryEffects {
   readonly dismissFromBackdrop: () => void;
 }
 
-function buildFallbackControlLayout(
-  viewportWidth: number,
-  viewportHeight: number,
-  expandedHint: boolean,
-): ReaderControlLayoutSnapshot {
-  const metrics = readerWindowMetrics();
-  const widthClass = readerWidthClassWithHint(viewportWidth, expandedHint);
-  const expanded = widthClass === 'expanded';
-  const width = viewportWidth > 0 ? viewportWidth : expanded ? 840 : 390;
-  const height = viewportHeight > 0 ? viewportHeight : expanded ? 900 : 844;
-  const safeHorizontal = readerContentSafeHorizontal(metrics);
-  const safeTop = Math.max(readerContentSafeTop(metrics), metrics.statusBarRect.top + metrics.statusBarHeight);
-  const safeBottom = readerInteractiveSafeBottom(metrics, false);
-  const topBarTop = Math.max(expanded ? 19 : 24, safeTop + 10);
-  const topBarWidth = Math.min(expanded ? 702 : 364, Math.max(0, width - Math.max(expanded ? 29 : 13, safeHorizontal) * 2));
-  const dockBottomGap = Math.max(expanded ? 20 : 19, safeBottom);
-  const fullPanelSideGap = Math.max(expanded ? 28 : 13, safeHorizontal);
-  const fullPanelWidth = Math.min(expanded ? 356 : 364, Math.max(0, width - fullPanelSideGap - fullPanelSideGap));
-  const fullPanelTop = Math.max(88, topBarTop + READER_CONTROL_TOP_BAR_HEIGHT + 8);
-  const fullPanelHeight = Math.max(0, height - fullPanelTop - Math.max(20, dockBottomGap));
-  const quickPanelHeight = Math.min(READER_CONTROL_REGULAR_DOCK_HEIGHT, fullPanelHeight);
+export interface ReaderControlMoreSheetBudget {
+  readonly surfaceWidth: number;
+  readonly maxSurfaceHeight: number;
+  readonly initialNetWidth: number;
+  readonly initialNetHeight: number;
+}
+
+/** Conservative frame-1 net dimensions inside MoreDetailsSheet + MoreDetailsModuleContent padding. */
+export function resolveReaderControlMoreSheetBudget(
+  layout: ReaderControlLayoutSnapshot,
+  metrics: ReaderWindowMetricsSnapshot,
+  headerHeight: number,
+  contentBottomInset: number,
+): ReaderControlMoreSheetBudget {
+  const surfaceWidth = Math.max(0, Math.min(layout.viewportWidth - 24, 380));
+  const maxSurfaceHeight = Math.max(1, Math.min(540, layout.fullPanelHeight - 84)) + 64;
+  const sheetViewport = readerBottomSheetViewport(metrics);
+  const clippedWidth = sheetViewport.viewport.width > 0
+    ? Math.min(surfaceWidth, sheetViewport.viewport.width)
+    : surfaceWidth;
+  const capHeight = sheetViewport.viewport.height > 0
+    ? Math.min(maxSurfaceHeight, sheetViewport.viewport.height)
+    : maxSurfaceHeight;
+  const bottomPadding = readerBottomSheetBottomPadding(sheetViewport.bottomSafeInset, contentBottomInset);
+  const slotHeight = Math.max(0, capHeight - Math.max(0, headerHeight) - bottomPadding);
   return {
-    widthClass,
-    viewportWidth: width,
-    viewportHeight: height,
-    topBarTop,
-    topBarHeight: READER_CONTROL_TOP_BAR_HEIGHT,
-    topBarVisible: true,
-    minimumPanelTop: 0,
-    topBarWidth,
-    dockBottomGap,
-    dockRightGap: fullPanelSideGap,
-    dockWidth: fullPanelWidth,
-    fullPanelTop,
-    fullPanelLeftGap: fullPanelSideGap,
-    fullPanelRightGap: fullPanelSideGap,
-    fullPanelWidth,
-    fullPanelHeight,
-    quickPanelHeight,
-    minimumKey: `${width}x${height}:${widthClass}`,
-    minimumStatus: 'legacy',
-    quickMinimumFits: true,
-    fullMinimumFits: true,
-    contentBudget: undefined,
-    isExpanded: (): boolean => widthClass === 'expanded',
+    surfaceWidth,
+    maxSurfaceHeight,
+    initialNetWidth: Math.max(1, clippedWidth - 32),
+    initialNetHeight: Math.max(1, slotHeight - 16),
   };
 }
 
@@ -745,11 +739,12 @@ export class ReaderControlGeometryHost {
   private readonly scene: ReaderControlGeometryScene;
   private readonly publication: ReaderControlGeometryPublication;
   private readonly effects: ReaderControlGeometryEffects;
-  private fallback?: ReaderControlLayoutSnapshot;
-  private fallbackWidth: number = -1;
-  private fallbackHeight: number = -1;
-  private fallbackExpanded: boolean = false;
-  private fallbackRevision: number = -1;
+  private cachedLayout?: ReaderControlLayoutSnapshot;
+  private cachedWidth: number = -1;
+  private cachedHeight: number = -1;
+  private cachedExpanded: boolean = false;
+  private cachedDirectSheet: boolean = true;
+  private cachedRevision: number = -1;
   private themeScheme: string = 'day';
   private themeSnapshot: ReaderControlThemeStyle = buildReaderControlThemeStyle('day');
   private structure: string = '';
@@ -789,13 +784,16 @@ export class ReaderControlGeometryHost {
     const width = this.scene.width();
     const height = this.scene.height();
     const expanded = this.scene.expanded();
-    if (this.fallback === undefined || width !== this.fallbackWidth || height !== this.fallbackHeight ||
-      expanded !== this.fallbackExpanded || windowMetricsRevision !== this.fallbackRevision) {
-      this.fallback = buildFallbackControlLayout(width, height, expanded);
-      this.fallbackWidth = width; this.fallbackHeight = height;
-      this.fallbackExpanded = expanded; this.fallbackRevision = windowMetricsRevision;
+    const directSheet = this.scene.directSheet !== undefined ? this.scene.directSheet() : true;
+    if (this.cachedLayout === undefined || width !== this.cachedWidth || height !== this.cachedHeight ||
+      expanded !== this.cachedExpanded || directSheet !== this.cachedDirectSheet ||
+      windowMetricsRevision !== this.cachedRevision) {
+      this.cachedLayout = resolveReaderControlLayout(width, height, expanded, readerWindowMetrics(), 0, undefined, directSheet);
+      this.cachedWidth = width; this.cachedHeight = height;
+      this.cachedExpanded = expanded; this.cachedDirectSheet = directSheet;
+      this.cachedRevision = windowMetricsRevision;
     }
-    return this.fallback;
+    return this.cachedLayout;
   }
 
   panelTheme(scheme: string): ReaderControlThemeStyle {
@@ -977,18 +975,23 @@ export class ReaderControlPanelLayoutGeometry {
     return Math.min(READER_CONTROL_REGULAR_DOCK_HEIGHT, Math.max(0, capacity));
   }
 
+  private baseDockWidth(layout: ReaderControlLayoutSnapshot): number {
+    return layout.dockWidth > 0 ? layout.dockWidth : layout.fullPanelWidth;
+  }
+
   basePanelHeight(): number {
     return this.islandHeight(this.env.layout().fullPanelHeight);
   }
 
   baseDockLeft(): number {
-    return this.alignedDockLeft(this.env.layout());
+    const layout = this.env.layout();
+    return this.alignedDockLeft(layout, this.baseDockWidth(layout));
   }
 
-  private alignedDockLeft(layout: ReaderControlLayoutSnapshot): number {
+  private alignedDockLeft(layout: ReaderControlLayoutSnapshot, panelWidth: number): number {
     return readerControlDockLeft(
       layout.viewportWidth,
-      layout.fullPanelWidth,
+      panelWidth,
       layout.fullPanelLeftGap,
       layout.fullPanelRightGap,
       this.env.dockAlignment(),
@@ -1024,7 +1027,7 @@ export class ReaderControlPanelLayoutGeometry {
     if (layout.isExpanded()) {
       return Math.max(0, layout.viewportWidth - layout.fullPanelWidth - Math.max(12, readerVisualSafeRight(readerWindowMetrics())));
     }
-    return this.alignedDockLeft(layout);
+    return this.alignedDockLeft(layout, layout.fullPanelWidth);
   }
 
   directSheetTop(): number {
@@ -1078,7 +1081,7 @@ export class ReaderControlPanelLayoutGeometry {
 
   private sampleIslandFrame(cache: ReaderControlMotionFrameCache, layout: ReaderControlLayoutSnapshot,
     location: ReaderControlLocation, visibility: number, expansion: number, quickHeight: number): ReaderControlMotionFrame {
-    return cache.sample(visibility, expansion, layout.fullPanelWidth, this.islandHeight(layout.fullPanelHeight),
+    return cache.sample(visibility, expansion, this.baseDockWidth(layout), this.islandHeight(layout.fullPanelHeight),
       layout.dockBottomGap, quickHeight, layout.contentBudget,
       location.level === 'secondary' ? 'module' : 'home', this.env.reduceMotion());
   }
@@ -1130,6 +1133,18 @@ export class ReaderControlPanelLayoutGeometry {
 
   directSheetPresentedTop(): number {
     return this.directSheetTop() + (this.directSheetVisible() ? this.env.editingOffset() : 0);
+  }
+
+  dockBounds(translateY: number = 0): ReaderControlBackdropRect {
+    const direct = this.directSheetVisible();
+    const shell = direct ? this.directSheetLayoutFrame().shell : this.baseLayoutFrame().shell;
+    return {
+      x: this.env.rootScreenX() + (direct ? this.directSheetLeft() : this.baseDockLeft()),
+      y: this.env.rootScreenY() + (direct ? this.directSheetPresentedTop() : this.basePresentedDockTop()) + shell.y + translateY,
+      width: shell.width,
+      height: shell.height,
+      borderRadius: 24,
+    };
   }
 
   baseContentEditingHeight(): number {

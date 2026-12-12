@@ -1474,7 +1474,7 @@ export struct ReaderControlTtsContent {
             .hitTestBehavior(this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None);
         }
       }.id(this.moreSheetMode ? 'reader-control-module-tts-details' : 'reader-control-module-tts')
-        .width('100%').height(this.contentHeight ?? '100%')
+        .width('100%').height(this.moreSheetMode ? '100%' : (this.contentHeight ?? '100%'))
         .bindContentCover(this.field !== '', this.config, {
           modalTransition: ModalTransition.NONE,
           backgroundColor: Color.Transparent,
