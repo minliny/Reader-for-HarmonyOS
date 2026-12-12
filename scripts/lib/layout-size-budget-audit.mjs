@@ -97,8 +97,8 @@ function findDescendants(node, predicate, out = []) {
   return out;
 }
 
-function isClippedAtBottom(node, viewportHeightVp) {
-  return Boolean(node.vp && node.vp.y2 >= viewportHeightVp - 2 && node.vp.y1 > viewportHeightVp - 80);
+function isClippedAtBottom(node, viewportBottomVp) {
+  return Boolean(node.vp && node.vp.y2 >= viewportBottomVp - 2 && node.vp.y1 > viewportBottomVp - 80);
 }
 
 function isScrollEdgeClipped(node) {
@@ -124,11 +124,11 @@ export function detectDumpLayoutScreen(tree, explicitDensity) {
   return 'unknown';
 }
 
-function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
+function selectRuleNodes(rule, nodes, windowWidthVp, viewportBottomVp) {
   const m = rule.match ?? {};
   if (m.id) return nodes.filter(n => n.id === m.id && n.vp);
   if (m.parentOfId) return nodes.filter(n => n.id === m.parentOfId && n.parent?.vp).map(n => n.parent);
-  if (m.idPrefix) return nodes.filter(n => n.id.startsWith(m.idPrefix) && n.vp && !isClippedAtBottom(n, windowHeightVp) && !isScrollEdgeClipped(n));
+  if (m.idPrefix) return nodes.filter(n => n.id.startsWith(m.idPrefix) && n.vp && !isClippedAtBottom(n, viewportBottomVp) && !isScrollEdgeClipped(n));
   if (m.idIn) return nodes.filter(n => m.idIn.includes(n.id) && n.vp);
   if (m.idSuffix) return nodes.filter(n => n.id.endsWith(m.idSuffix) && (!m.type || n.type === m.type) && n.vp);
   if (m.idSuffixIn) return nodes.filter(n => m.idSuffixIn.some(s => n.id.endsWith(s)) && n.vp);
@@ -142,7 +142,7 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
       .filter(n => n?.vp && !isScrollEdgeClipped(n));
   }
   if (m.type) {
-    return nodes.filter(n => n.type === m.type && n.vp && (m.minYVp === undefined || n.vp.y1 >= m.minYVp) && !isClippedAtBottom(n, windowHeightVp) && !isScrollEdgeClipped(n));
+    return nodes.filter(n => n.type === m.type && n.vp && (m.minYVp === undefined || n.vp.y1 >= m.minYVp) && !isClippedAtBottom(n, viewportBottomVp) && !isScrollEdgeClipped(n));
   }
   if (m.ruleKind === 'settingsHomeBadge') {
     const groups = nodes.filter(n => n.id.startsWith('reader-settings-home-group:'));
@@ -177,7 +177,7 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
   }
   if (m.ruleKind === 'generalSettingsSwitchButton') {
     const results = [];
-    for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, windowHeightVp))) {
+    for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, viewportBottomVp))) {
       const containerRow = toggle.ancestors.slice().reverse().find(a => a.type === 'Row' && a.vp && a.vp.width >= 280);
       if (!containerRow) continue;
       const labelBtn = findDescendants(containerRow, c => c.type === 'Button' && c.vp && c.vp.width >= 180)[0];
@@ -188,13 +188,13 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
   }
   if (m.ruleKind === 'sourceListRow') {
     const rows = [];
-    for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, windowHeightVp))) {
+    for (const toggle of nodes.filter(n => n.id.startsWith('reader-toggle:') && n.vp && !isClippedAtBottom(n, viewportBottomVp))) {
       const cardCol = toggle.ancestors.slice().reverse().find(a =>
         a.type === 'Column' &&
         a.vp &&
         a.vp.width >= windowWidthVp - 50 &&
         !a.id.startsWith('reader-source-') &&
-        a.vp.y2 < windowHeightVp - 2,
+        a.vp.y2 < viewportBottomVp - 2,
       );
       if (!cardCol) continue;
       if (isScrollEdgeClipped(cardCol)) continue;
@@ -204,7 +204,7 @@ function selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp) {
   }
   if (m.ruleKind === 'downloadBookCover') {
     const covers = [];
-    for (const row of nodes.filter(n => n.id.startsWith('reader-download:book-title:') && n.vp && n.vp.y2 < windowHeightVp - 2 && n.vp.height >= 50)) {
+    for (const row of nodes.filter(n => n.id.startsWith('reader-download:book-title:') && n.vp && n.vp.y2 < viewportBottomVp - 2 && n.vp.height >= 50)) {
       const firstStack = row.children.find(c => c.type === 'Stack' && c.vp);
       if (firstStack) covers.push(firstStack);
     }
@@ -221,7 +221,7 @@ function formatRange(range) {
   return `[${range[0]}, ${range[1]}]vp`;
 }
 
-function auditGenericStructuralInvariants(nodes, checks, violations, windowHeightVp) {
+function auditGenericStructuralInvariants(nodes, checks, violations, viewportBottomVp) {
   const controlHosts = nodes.filter(
     n => (n.id === 'reader-control-content-host' || n.id === 'reader-control-direct-sheet-content-host') &&
       n.vp && n.vp.width > 1 && n.vp.height > 1,
@@ -297,12 +297,12 @@ function auditGenericStructuralInvariants(nodes, checks, violations, windowHeigh
   ]);
   const dockNodes = nodes.filter(n => footerDockIds.has(n.id) && n.vp);
   if (dockNodes.length > 0) {
-    const outOfBounds = dockNodes.filter(n => n.vp.y2 > windowHeightVp + 2 || n.vp.height < 24);
+    const outOfBounds = dockNodes.filter(n => n.vp.y2 > viewportBottomVp + 2 || n.vp.height < 24);
     const passed = outOfBounds.length === 0;
     checks.push({
       id: 'structural.footerDockInBounds',
       label: '底栏/主操作区处于视口内且高度未塌陷',
-      expected: `y2 <= ${round1(windowHeightVp + 2)} & h >= 24vp`,
+      expected: `y2 <= ${round1(viewportBottomVp + 2)} & h >= 24vp`,
       actual: passed ? `ok (${dockNodes.length})` : outOfBounds.map(n => `${n.id}(y2=${round1(n.vp.y2)},h=${round1(n.vp.height)})`).join('; '),
       passed,
       severity: 'BLOCK',
@@ -312,7 +312,7 @@ function auditGenericStructuralInvariants(nodes, checks, violations, windowHeigh
         ruleId: 'structural.footerDockInBounds',
         label: '底栏/主操作区处于视口内且高度未塌陷',
         severity: 'BLOCK',
-        expected: `y2 <= ${round1(windowHeightVp + 2)} & h >= 24vp`,
+        expected: `y2 <= ${round1(viewportBottomVp + 2)} & h >= 24vp`,
         actual: outOfBounds.map(n => `${n.id}(y2=${round1(n.vp.y2)},h=${round1(n.vp.height)})`).join('; '),
       });
     }
@@ -574,9 +574,9 @@ export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
 
 // The compact source budget belongs to the painted Row. The enclosing Button
 // and the two-line reading card have their own geometry in the detail tree.
-function bookDetailRules(rules, nodes, width, height) {
+function bookDetailRules(rules, nodes, width, viewportBottomVp) {
   return rules.flatMap(rule => {
-    const targets = selectRuleNodes(rule, nodes, width, height);
+    const targets = selectRuleNodes(rule, nodes, width, viewportBottomVp);
     if (rule.id === 'bookDetail.inlineSourceButton') {
       const pills = targets.map(button => nodes.find(n => n.id === 'reader-detail-source-pill' &&
         n.type === 'Row' && n.vp && n.ancestors.includes(button)));
@@ -609,6 +609,7 @@ export function auditDumpLayout(tree, options = {}) {
   const viewport = boundsInVp(tree?.attributes?.bounds, density);
   const windowWidthVp = viewport?.width ?? contract.narrowViewportWidthVp;
   const windowHeightVp = viewport?.height ?? 809.1;
+  const viewportBottomVp = viewport?.y2 ?? windowHeightVp;
   const screen = options.screen && options.screen !== 'auto' ? options.screen : detectDumpLayoutScreen(tree, density);
   const rules = contract.dumpLayoutBudgets[screen];
   const responsiveNonDefault = fontScale > 1.05 || windowWidthVp >= 600;
@@ -621,7 +622,7 @@ export function auditDumpLayout(tree, options = {}) {
     !nodes.some(n => n.id === 'reader-control-chapter-progress-card') &&
     (nodes.some(n => n.id === 'reader-control-quick-content-surface') ||
       nodes.some(n => /^reader-control-module-(?:tts|autoPage|appearance|settings|directory|search|replace)$/.test(n.id)));
-  auditGenericStructuralInvariants(nodes, checks, violations, windowHeightVp);
+  auditGenericStructuralInvariants(nodes, checks, violations, viewportBottomVp);
   const structuralCheckCount = checks.length;
   const pendingControlRule = auditControlLayers(nodes, fontScale, largeType, checks, violations);
   const pendingRules = pendingControlRule ? [pendingControlRule] : [];
@@ -648,7 +649,7 @@ export function auditDumpLayout(tree, options = {}) {
     };
   }
 
-  const activeRules = screen === 'bookDetail' ? bookDetailRules(rules, nodes, windowWidthVp, windowHeightVp) : rules;
+  const activeRules = screen === 'bookDetail' ? bookDetailRules(rules, nodes, windowWidthVp, viewportBottomVp) : rules;
   for (const rule of activeRules) {
     const severity = rule.severity ?? 'BLOCK';
     if (rule.match?.verticalGapFromId) {
@@ -698,7 +699,7 @@ export function auditDumpLayout(tree, options = {}) {
       continue;
     }
 
-    const targets = rule.targets ?? selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp);
+    const targets = rule.targets ?? selectRuleNodes(rule, nodes, windowWidthVp, viewportBottomVp);
     if (targets.length === 0) {
       const ruleRequired = Boolean(rule.required) &&
         !(inQuickSecondary && (rule.id === 'readerControl.chapterProgressCard' || rule.id === 'readerControl.chapterBookmarkLane'));

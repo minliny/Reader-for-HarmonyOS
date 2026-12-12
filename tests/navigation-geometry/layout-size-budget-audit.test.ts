@@ -690,6 +690,32 @@ test('source catalog footer protects the list budget and batch actions occupy a 
   auditRule(flat, 'source.batchFooterGeometry', false);
 });
 
+test('source footer bounds use the bottom of a viewport starting below the status bar', () => {
+  const catalog = sourceCatalogFooter();
+  const audit = bottom => auditDumpLayout(node('Stack', 'root', [0, 39.1, 365.7, bottom], catalog.children));
+  const inBounds = audit(809.1);
+  assert.equal(inBounds.windowHeightVp, 770);
+  auditRule(inBounds, 'structural.footerDockInBounds', true);
+  auditRule(inBounds, 'source.footerGeometry', true);
+  assert.equal(inBounds.status, 'PASS');
+
+  const outOfBounds = audit(768);
+  auditRule(outOfBounds, 'structural.footerDockInBounds', false);
+  auditRule(outOfBounds, 'source.footerGeometry', false);
+  assert.equal(outOfBounds.status, 'FAIL');
+});
+
+test('a visible download row near an inset viewport bottom still has its cover measured', () => {
+  const downloads = node('Stack', 'root', [0, 39.1, 365.7, 809.1], [
+    node('Row', 'reader-download:book-title:at-bottom', [16, 688, 349.7, 784], [
+      node('Stack', '', [16, 699, 64, 765]),
+    ]),
+  ]);
+  const result = auditDumpLayout(downloads);
+  auditRule(result, 'downloads.bookCover', true);
+  assert.match(result.checks.find(check => check.id === 'downloads.bookCover').actual, /48×66vp/);
+});
+
 test('batch budgets require working selection and task lanes even when footer actions scroll horizontally', () => {
   const audit = changeActions => auditDumpLayout(sourceCatalogFooter({ batch: true, changeActions }));
   const groupPane = audit(([all, cancel, group]) => [
