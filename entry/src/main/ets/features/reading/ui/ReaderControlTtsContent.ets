@@ -16,6 +16,9 @@ import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccess
 import { readerScaledBarHeight, readerReadableFontScale } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { ReaderToggle } from '../../../ui/controls/ReaderToggle';
 import { ReaderSymbolStepButton } from '../../../ui/controls/ReaderSymbolStepButton';
+import { ReaderFormField } from '../../../ui/controls/ReaderFormField';
+import { ReaderEditingScrollBinding } from '../../../ui/layout/ReaderEditingScrollBinding';
+import { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderRecoveryNotice } from '../../../ui/feedback/ReaderRecoveryNotice';
 import { readerAppColor } from '../../../ui/foundation/ReaderAppColors';
@@ -23,6 +26,7 @@ import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDif
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
+import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -45,8 +49,17 @@ import {
   type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlLayout';
 import {
+  admitTtsDeleteConfirm,
+  cancelTtsDeleteConfirmation,
   normalizeTtsRatePreview,
+  readerTtsControlAccessibilityDescription,
+  readerTtsControlEnabledOpacity,
+  readerTtsTimerControlAccessibilityText,
+  readerTtsVoiceAuditionAccessibilityText,
+  requestTtsDeleteConfirmation,
   shouldClearTtsRatePreview,
+  syncTtsDeleteCandidate,
+  validateTtsHttpEngineDraft,
   type ReaderControlForm,
   type ReaderControlIntent,
   type ReaderControlIntentHandler,
@@ -62,6 +75,15 @@ import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 
 type ReaderTtsPanelField = '' | 'voice' | 'engine' | 'language' | 'session' | 'failure' | 'manage';
+
+interface ReaderTtsDialogWidth {
+  width: number;
+}
+
+interface ReaderTtsDialogSize {
+  width: number;
+  height: number;
+}
 
 /** Format TTS playback status for the quick island strip. */
 function readerControlTtsStatusLabel(state: ReaderTtsState): string {
@@ -117,6 +139,7 @@ const EMPTY_PANEL: ReaderControlSpeechSnapshot = {
   configurationRecovery: { message: '', visible: false, canRetry: false, generation: 0 },
   configurationLoading: false,
   configurationLoadFailed: false,
+  configurationNotice: '',
 };
 
 let nextTtsPanelId = 0;
@@ -160,7 +183,7 @@ interface ReaderTtsConfigurationCardSize {
 @Extend(Button)
 function ttsRowMotion(enabled: boolean, pressed: boolean, reduceMotion: boolean) {
   .scale(readerPressScale(enabled && pressed, reduceMotion))
-  .opacity(readerPressOpacity(enabled && pressed, reduceMotion, enabled ? 1 : 0.45))
+  .opacity(readerPressOpacity(enabled && pressed, reduceMotion, readerTtsControlEnabledOpacity(enabled)))
 }
 
 @Component
@@ -205,6 +228,8 @@ struct ReaderTtsFieldButton {
         this.scheme, 12, 12, this.actionEnabled, this.pressedKey === 'field', false))
       .ttsRowMotion(this.actionEnabled, this.pressedKey === 'field', this.reduceMotion)
       .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'field', this.actionEnabled); })
+      .accessibilityText(this.summary.length > 0 ? `${this.label}，当前 ${this.summary}` : this.label)
+      .accessibilityDescription(readerTtsControlAccessibilityDescription(this.actionEnabled))
       .enabled(this.actionEnabled)
       .onClick(this.onSelect);
   }
@@ -238,6 +263,7 @@ struct ReaderTtsChoiceButton {
       .border({ width: this.selected ? 1.5 : TOK_BORDER_W,
         color: readerAppColor(this.selected ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.scheme) })
       .accessibilitySelected(this.selected).enabled(this.actionEnabled)
+      .accessibilityDescription(readerTtsControlAccessibilityDescription(this.actionEnabled))
       .attributeModifier(new ReaderPressFeedback(readerAppColor(this.selected ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_STRIP', this.scheme),
         this.scheme, 12, 12, this.actionEnabled, this.pressedKey === 'choice', false))
       .ttsRowMotion(this.actionEnabled, this.pressedKey === 'choice', this.reduceMotion)
@@ -296,6 +322,8 @@ struct ReaderTtsVoiceRow {
           this.scheme, 12, 12, this.actionEnabled, this.pressedKey === 'voice', false))
         .ttsRowMotion(this.actionEnabled, this.pressedKey === 'voice', this.reduceMotion)
         .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'voice', this.actionEnabled); })
+        .accessibilityText(this.languageLabel.length > 0 ? `${this.label}，${this.languageLabel}` : this.label)
+        .accessibilityDescription(readerTtsControlAccessibilityDescription(this.actionEnabled))
         .accessibilitySelected(this.selected).enabled(this.actionEnabled)
         .onClick(this.onChoose);
       Button(this.previewing ? '停止试听' : '试听', { type: ButtonType.Normal, stateEffect: false })
@@ -307,6 +335,8 @@ struct ReaderTtsVoiceRow {
           this.scheme, 12, 12, this.actionEnabled, this.pressedKey === 'audition', false))
         .ttsRowMotion(this.actionEnabled, this.pressedKey === 'audition', this.reduceMotion)
         .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'audition', this.actionEnabled); })
+        .accessibilityText(readerTtsVoiceAuditionAccessibilityText(this.label, this.previewing))
+        .accessibilityDescription(readerTtsControlAccessibilityDescription(this.actionEnabled))
         .enabled(this.actionEnabled)
         .onClick(this.onAudition);
     }.width('100%');
@@ -361,15 +391,24 @@ export struct ReaderControlTtsContent {
   private rateIntent = 0;
   @State private message: string = '';
   @State private preview: string = '';
+  @StorageProp('readerWindowAvoidanceRevision') @Watch('onEditingWindowChanged') private avoidanceRevision: number = 0;
   @State private draftId: number = -1;
+  @State private draftRevision: number = 0;
+  @State private editingEngineName: string = '';
   @State private name: string = '';
   @State private url: string = '';
   @State private apiKey: string = '';
   @State private voice: string = '';
   @State private format: ReaderTtsAudioFormat = 'mp3';
   @State private clearKey: boolean = false;
+  @State private deleteCandidate: ReaderHttpTtsConfig | undefined = undefined;
+  private readonly editingHost: ReaderEditingVisibility = new ReaderEditingVisibility();
+  private readonly managerScroll: ReaderEditingScrollBinding =
+    new ReaderEditingScrollBinding('reader-tts-manager-content');
+  private readonly managerScroller: Scroller = new Scroller();
   private operation = 0;
   private previewIntent = 0;
+  private awaitingServerNotice = false;
   private editorOrigin: ReaderTtsPanelField = '';
   private closeButtonMounts: number = 0;
   private closeButtonMountGen: number = 0;
@@ -384,6 +423,8 @@ export struct ReaderControlTtsContent {
   aboutToDisappear(): void {
     this.rowPress.cancel();
     this.pressTarget = undefined;
+    this.managerScroll.unmount();
+    this.editingHost.unmount();
     if (!this.mounted) return;
     this.closeEditor();
     this.pendingRestoreOrigin = '';
@@ -391,6 +432,11 @@ export struct ReaderControlTtsContent {
     this.closeButtonMountGen++;
     this.mounted = false;
     ++this.rateIntent;
+  }
+
+  private onEditingWindowChanged(): void {
+    void this.avoidanceRevision;
+    if (this.field === 'manage') this.editingHost.refresh();
   }
 
   private showFull(): boolean {
@@ -421,6 +467,8 @@ export struct ReaderControlTtsContent {
   private closeEditor(): void {
     if (this.field === '') return;
     const origin = this.editorOrigin;
+    this.managerScroll.unmount();
+    this.editingHost.unmount();
     this.field = '';
     this.editorOrigin = '';
     this.retireEditor();
@@ -494,7 +542,7 @@ export struct ReaderControlTtsContent {
 
   private rateSelected(preset: number): boolean {
     const rate = this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview;
-    return Math.abs(rate - preset) < 0.03;
+    return Math.abs(rate - preset) < 0.025;
   }
 
   private changeRate(rate: number, mode: SliderChangeMode): void {
@@ -514,6 +562,11 @@ export struct ReaderControlTtsContent {
   private stateChanged(): void {
     this.syncChoices();
     if (shouldClearTtsRatePreview(this.ratePreview, this.speech.state.rate)) this.ratePreview = -1;
+    const notice = (this.speech.configurationNotice ?? '').trim();
+    if (this.awaitingServerNotice && this.field === 'manage' && !this.busy && notice.length > 0) {
+      this.message = notice;
+      this.awaitingServerNotice = false;
+    }
   }
 
   private timerPreset(preset: TimerPreset): void {
@@ -618,7 +671,8 @@ export struct ReaderControlTtsContent {
           .id('reader-control-tts-seek-slider').accessibilityText('跳转朗读段落')
           .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.appScheme))
           .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-          .enabled(this.canControl())
+          .enabled(true)
+          .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
           .onChange((value: number, mode: SliderChangeMode): void => {
             if (this.canControl() && this.sliderCommit(mode)) this.dispatch({ kind: 'ttsSeek', sliceIndex: Math.round(value) });
           });
@@ -638,7 +692,8 @@ export struct ReaderControlTtsContent {
         step: READER_TTS_RATE_STEP,
       })
         .id('reader-control-tts-rate-slider').accessibilityText('朗读语速')
-        .enabled(this.canControl())
+        .enabled(true)
+        .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
         .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.appScheme))
         .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
         .onChange((rate: number, mode: SliderChangeMode): void => this.changeRate(rate, mode));
@@ -655,13 +710,15 @@ export struct ReaderControlTtsContent {
                 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
             .attributeModifier(new ReaderPressFeedback(readerAppColor(this.rateSelected(preset) ?
               'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.appScheme),
-              this.appScheme, 10, 10, this.canControl(), this.pressedKey === 'rate:' + preset, false))
-            .ttsRowMotion(this.canControl(), this.pressedKey === 'rate:' + preset, this.reduceMotion)
+              this.appScheme, 10, 10, true, this.pressedKey === 'rate:' + preset, false))
+            .ttsRowMotion(true, this.pressedKey === 'rate:' + preset, this.reduceMotion)
             .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'rate:' + preset, this.canControl()); })
             .responseRegion(readerActionTouchRegion('100%', this.presetHeight(32)))
+            .accessibilityText(`${preset} 倍速`)
             .accessibilitySelected(this.rateSelected(preset))
-            .enabled(this.canControl())
-            .onClick((): void => this.changeRate(preset, SliderChangeMode.Click));
+            .enabled(true)
+            .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
+            .onClick((): void => { if (this.canControl()) this.changeRate(preset, SliderChangeMode.Click); });
         }, (preset: number): string => String(preset));
       }.width('100%');
     }
@@ -675,7 +732,8 @@ export struct ReaderControlTtsContent {
     Row({ space: 6 }) {
       ReaderSymbolStepButton({
         symbol: readerUiSymbol('minus'), scheme: this.appScheme, accessibilityLabel: minutes ? '减少五分钟' : '减少一秒',
-        actionEnabled: this.canControl() && (minutes ? this.speech.timerMinutes : this.speech.timerSeconds) > 0,
+        disabledReason: minutes ? '已达最短分钟数' : '已为 0 秒',
+        actionEnabled: (minutes ? this.speech.timerMinutes : this.speech.timerSeconds) > 0,
         onAction: (): void => this.stepTimer(minutes, -1),
       });
       Text(minutes ? String(this.speech.timerMinutes) + ' 分' : String(this.speech.timerSeconds) + ' 秒')
@@ -683,8 +741,9 @@ export struct ReaderControlTtsContent {
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
       ReaderSymbolStepButton({
         symbol: readerUiSymbol('plus'), scheme: this.appScheme, accessibilityLabel: minutes ? '增加五分钟' : '增加一秒',
-        actionEnabled: this.canControl() && (minutes ? this.speech.timerMinutes < READER_TTS_TIMER_MAX_MINUTES :
-          this.speech.timerSeconds < READER_TTS_TIMER_MAX_SECONDS),
+        disabledReason: '已达最长定时',
+        actionEnabled: minutes ? this.speech.timerMinutes < READER_TTS_TIMER_MAX_MINUTES :
+          this.speech.timerSeconds < READER_TTS_TIMER_MAX_SECONDS,
         onAction: (): void => this.stepTimer(minutes, 1),
       });
     }.constraintSize({ minHeight: 44 }).flexGrow(1).justifyContent(FlexAlign.Center);
@@ -722,15 +781,17 @@ export struct ReaderControlTtsContent {
                 ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED',
               this.appScheme,
             ),
-              this.appScheme, 10, 10, this.canControl(), this.pressedKey === 'timer:' + minutes, false))
-            .ttsRowMotion(this.canControl(), this.pressedKey === 'timer:' + minutes, this.reduceMotion)
+              this.appScheme, 10, 10, true, this.pressedKey === 'timer:' + minutes, false))
+            .ttsRowMotion(true, this.pressedKey === 'timer:' + minutes, this.reduceMotion)
             .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'timer:' + minutes, this.canControl()); })
             .responseRegion(readerActionTouchRegion('100%', this.presetHeight(34)))
-            .enabled(this.canControl())
+            .accessibilityText(minutes === 0 ? '关闭定时停止' : String(minutes) + ' 分钟后停止')
+            .enabled(true)
+            .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
             .accessibilitySelected(minutes === 0
               ? this.speech.timerMode === 'off'
               : this.speech.timerMode === 'duration' && this.speech.timerMinutes === minutes && this.speech.timerSeconds === 0)
-            .onClick((): void => this.timerPreset(minutes));
+            .onClick((): void => { if (this.canControl()) this.timerPreset(minutes); });
         }, (minutes: number): string => String(minutes));
         Button('本章结束', { type: ButtonType.Normal, stateEffect: false })
           .height(this.presetHeight(34)).padding({ left: 10, right: 10 }).borderRadius(10)
@@ -740,13 +801,15 @@ export struct ReaderControlTtsContent {
             color: readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
           .attributeModifier(new ReaderPressFeedback(
             readerAppColor(this.speech.timerMode === 'chapterEnd' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_ELEVATED', this.appScheme),
-            this.appScheme, 10, 10, this.canControl(), this.pressedKey === 'chapter', false))
-          .ttsRowMotion(this.canControl(), this.pressedKey === 'chapter', this.reduceMotion)
+            this.appScheme, 10, 10, true, this.pressedKey === 'chapter', false))
+          .ttsRowMotion(true, this.pressedKey === 'chapter', this.reduceMotion)
           .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'chapter', this.canControl()); })
           .responseRegion(readerActionTouchRegion('100%', this.presetHeight(34)))
-          .enabled(this.canControl())
+          .accessibilityText('本章结束后停止')
+          .enabled(true)
+          .hitTestBehavior(this.canControl() ? HitTestMode.Default : HitTestMode.None)
           .accessibilitySelected(this.speech.timerMode === 'chapterEnd')
-          .onClick((): void => this.timerPreset('chapterEnd'));
+          .onClick((): void => { if (this.canControl()) this.timerPreset('chapterEnd'); });
       }.width('100%');
       if (this.showFull()) {
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
@@ -770,29 +833,29 @@ export struct ReaderControlTtsContent {
       if (!this.speech.engine.startsWith('http-tts:')) {
         ReaderTtsFieldButton({
           scheme: this.appScheme, buttonId: this.focusPrefix + ':voice',
-          label: '音色选项', summary: this.voiceSummary(), actionEnabled: this.canControl(),
+          label: '音色选项', summary: this.voiceSummary(), actionEnabled: true,
           onSelect: (): void => this.setEditor('voice'),
         });
         ReaderTtsFieldButton({
           scheme: this.appScheme, buttonId: this.focusPrefix + ':language',
-          label: '朗读语言', summary: readerTtsLanguageLabel(this.speech.language), actionEnabled: this.canControl(),
+          label: '朗读语言', summary: readerTtsLanguageLabel(this.speech.language), actionEnabled: true,
           onSelect: (): void => this.setEditor('language'),
         });
       }
       ReaderTtsFieldButton({
         scheme: this.appScheme, buttonId: this.focusPrefix + ':engine',
-        label: '语音引擎', summary: this.engineSummary(), actionEnabled: this.canControl(),
+        label: '语音引擎', summary: this.engineSummary(), actionEnabled: true,
         onSelect: (): void => this.setEditor('engine'),
       });
       ReaderTtsFieldButton({
         scheme: this.appScheme, buttonId: this.focusPrefix + ':session',
-        label: '音频会话', summary: this.speech.allowMixing ? '混音播放' : '语音播放', actionEnabled: this.canControl(),
+        label: '音频会话', summary: this.speech.allowMixing ? '混音播放' : '语音播放', actionEnabled: true,
         onSelect: (): void => this.setEditor('session'),
       });
       ReaderTtsFieldButton({
         scheme: this.appScheme, buttonId: this.focusPrefix + ':failure',
         label: '不可用处理', summary: this.speech.failurePolicy === 'skip' ? '跳过不可用内容' : '停止并提示',
-        actionEnabled: this.canControl(), onSelect: (): void => this.setEditor('failure'),
+        actionEnabled: true, onSelect: (): void => this.setEditor('failure'),
       });
       ReaderTtsToggleRow({
         scheme: this.appScheme, label: '跟随高亮', value: this.speech.followHighlight,
@@ -823,9 +886,11 @@ export struct ReaderControlTtsContent {
   private retireEditor(): void {
     ++this.operation;
     ++this.previewIntent;
+    this.awaitingServerNotice = false;
     this.dispatch({ kind: 'ttsAuditionStop' });
     this.preview = '';
     this.busy = false;
+    this.deleteCandidate = undefined;
     this.clearDraft();
   }
 
@@ -867,6 +932,14 @@ export struct ReaderControlTtsContent {
   }
 
   private syncChoices(): void {
+    const nextDelete = syncTtsDeleteCandidate(
+      { candidate: this.deleteCandidate, busy: this.busy, message: this.message },
+      this.speech.httpEngines,
+    );
+    if (nextDelete.candidate !== this.deleteCandidate) {
+      this.deleteCandidate = nextDelete.candidate;
+      this.message = nextDelete.message;
+    }
     if (this.field === 'engine' || this.field === 'manage') {
       this.engineRows.syncRows(this.speech.httpEngines, (engine: ReaderHttpTtsConfig): string => String(engine.id),
         (prev: ReaderHttpTtsConfig, next: ReaderHttpTtsConfig): boolean =>
@@ -935,6 +1008,7 @@ export struct ReaderControlTtsContent {
 
   private clearDraft(): void {
     this.draftId = -1;
+    this.editingEngineName = '';
     this.name = '';
     this.url = '';
     this.apiKey = '';
@@ -942,11 +1016,25 @@ export struct ReaderControlTtsContent {
     this.format = 'mp3';
     this.clearKey = false;
     this.message = '';
+    this.awaitingServerNotice = false;
+    this.draftRevision += 1;
+  }
+
+  private scrollManagerFormIntoView(): void {
+    if (this.field !== 'manage') return;
+    try {
+      const context = this.getUIContext();
+      context.postFrameCallback(new ReaderPostLayoutFrame(context, (): void => {
+        if (!this.mounted || this.field !== 'manage') return;
+        try { this.managerScroller.scrollEdge(Edge.Bottom); } catch (_) { /* Scroller may detach before layout settles. */ }
+      }));
+    } catch (_) { /* Detached test hosts have no UIContext frame callback. */ }
   }
 
   private edit(engine: ReaderHttpTtsConfig): void {
     this.clearDraft();
     this.draftId = engine.id;
+    this.editingEngineName = engine.name;
     this.name = engine.name;
     this.url = engine.url;
     try {
@@ -957,17 +1045,26 @@ export struct ReaderControlTtsContent {
       // Surface validation error without mutating saved credential fields.
       this.message = error instanceof Error ? error.message : '在线 TTS 配置格式无效';
     }
+    this.draftRevision += 1;
+    this.scrollManagerFormIntoView();
   }
 
-  private canSave(): boolean { return this.name.trim().length > 0 && this.url.trim().length > 0; }
-
   private save(): void {
-    if (!this.accepts() || !this.canSave()) return;
+    if (!this.accepts()) return;
+    const validationError = validateTtsHttpEngineDraft(this.name, this.url);
+    if (validationError.length > 0) {
+      this.awaitingServerNotice = false;
+      this.message = validationError;
+      this.scrollManagerFormIntoView();
+      return;
+    }
     const now = Date.now();
+    const wasEdit = this.draftId >= 0;
     const targetId = this.draftId < 0 ? now : this.draftId;
+    const savedName = this.name.trim();
     const draft: ReaderTtsConfigurationDraft = {
       id: targetId,
-      name: this.name.trim(),
+      name: savedName,
       url: this.url.trim(),
       apiKey: this.apiKey,
       voice: this.voice.trim(),
@@ -975,7 +1072,14 @@ export struct ReaderControlTtsContent {
       clearApiKey: this.clearKey,
       lastUpdateTime: now,
     };
-    this.run({ kind: 'ttsHttpEnginePut', config: draft }, (): void => this.closeEditor());
+    this.awaitingServerNotice = true;
+    this.run({ kind: 'ttsHttpEnginePut', config: draft }, (): void => {
+      const notice = (this.speech.configurationNotice ?? '').trim();
+      this.clearDraft();
+      this.awaitingServerNotice = notice.length === 0;
+      this.message = notice.length > 0 ? notice :
+        (wasEdit ? `已保存并启用「${savedName}」` : `已添加并启用「${savedName}」`);
+    });
   }
 
   private chooseEngine(engine: string): void {
@@ -1089,6 +1193,8 @@ export struct ReaderControlTtsContent {
             .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis });
           Button('编辑', { type: ButtonType.Normal, stateEffect: false }).enabled(!this.busy).height(this.presetHeight(44)).fontSize(13)
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
+            .accessibilityText(`${engine.name} 编辑`)
+            .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在处理配置'))
             .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme),
               this.appScheme, 22, 22, !this.busy, this.pressedKey === 'edit:' + engine.id, false))
             .ttsRowMotion(!this.busy, this.pressedKey === 'edit:' + engine.id, this.reduceMotion)
@@ -1096,14 +1202,19 @@ export struct ReaderControlTtsContent {
             .onClick((): void => { if (this.accepts()) this.edit(engine); });
           Button('删除', { type: ButtonType.Normal, stateEffect: false }).enabled(!this.busy).height(this.presetHeight(44)).fontSize(13)
             .fontColor(readerAppColor('TOK_DANGER', this.appScheme))
+            .accessibilityText(`${engine.name} 删除`)
+            .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在处理配置'))
             .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_PANEL_SOFT', this.appScheme),
               this.appScheme, 22, 22, !this.busy, this.pressedKey === 'delete:' + engine.id, false))
             .ttsRowMotion(!this.busy, this.pressedKey === 'delete:' + engine.id, this.reduceMotion)
             .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'delete:' + engine.id, !this.busy); })
-            .onClick((): void =>
-              this.run({ kind: 'ttsHttpEngineDelete', id: engine.id }, (): void => {
-                if (this.draftId === engine.id) this.clearDraft();
-              }));
+            .onClick((): void => {
+              const next = requestTtsDeleteConfirmation(this.busy, this.accepts(), engine);
+              if (next !== undefined) {
+                this.message = next.message;
+                this.deleteCandidate = next.candidate;
+              }
+            });
         }.width('100%');
       }
     }, (engine: ReaderHttpTtsConfig): string => this.engineRows.renderKey(engine));
@@ -1113,51 +1224,94 @@ export struct ReaderControlTtsContent {
   @Builder
   private managerForm() {
     Column({ space: 8 }) {
+      Text(this.draftId >= 0 ? `正在编辑：${this.editingEngineName || this.name || '在线 TTS'}` : '新增在线 TTS 服务')
+        .fontSize(12.5).lineHeight('17fp').fontWeight(FontWeight.Medium)
+        .fontColor(readerAppColor(this.draftId >= 0 ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
+        .width('100%');
       Text('服务名称').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
-      TextInput({ text: this.name, placeholder: '服务名称' }).enabled(!this.busy)
-        .constraintSize({ minHeight: readerScaledBarHeight(44, 22, this.systemFontScale, 8) })
-        .fontColor(readerAppColor('TOK_INK', this.appScheme))
-        .placeholderColor(readerAppColor('TOK_MUTED', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-        .borderRadius(10)
-        .onChange((value: string): void => { if (this.accepts()) this.name = value; });
+      ReaderFormField({
+        scheme: this.appScheme,
+        specId: 'tts-manager-name',
+        text: this.name,
+        placeholder: '服务名称',
+        isEditable: !this.busy,
+        inputIdentity: `tts-manager-name:${this.draftRevision}`,
+        fieldAccessibilityLabel: '服务名称',
+        editingHost: this.editingHost,
+        onTextChange: (value: string): void => {
+          if (this.accepts()) {
+            this.name = value;
+            this.message = '';
+            this.awaitingServerNotice = false;
+          }
+        },
+      });
       Text('HTTPS 请求地址').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
-      TextInput({ text: this.url, placeholder: 'HTTPS 请求地址' }).enabled(!this.busy)
-        .constraintSize({ minHeight: readerScaledBarHeight(44, 22, this.systemFontScale, 8) })
-        .fontColor(readerAppColor('TOK_INK', this.appScheme))
-        .placeholderColor(readerAppColor('TOK_MUTED', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-        .borderRadius(10)
-        .onChange((value: string): void => { if (this.accepts()) this.url = value; });
+      ReaderFormField({
+        scheme: this.appScheme,
+        specId: 'tts-manager-value',
+        text: this.url,
+        placeholder: 'HTTPS 请求地址',
+        isEditable: !this.busy,
+        inputIdentity: `tts-manager-url:${this.draftRevision}`,
+        fieldAccessibilityLabel: 'HTTPS 请求地址',
+        editingHost: this.editingHost,
+        onTextChange: (value: string): void => {
+          if (this.accepts()) {
+            this.url = value;
+            this.message = '';
+            this.awaitingServerNotice = false;
+          }
+        },
+      });
       Text('服务音色').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
-      TextInput({ text: this.voice, placeholder: '服务音色' }).enabled(!this.busy)
-        .constraintSize({ minHeight: readerScaledBarHeight(44, 22, this.systemFontScale, 8) })
-        .fontColor(readerAppColor('TOK_INK', this.appScheme))
-        .placeholderColor(readerAppColor('TOK_MUTED', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-        .borderRadius(10)
-        .onChange((value: string): void => { if (this.accepts()) this.voice = value; });
+      ReaderFormField({
+        scheme: this.appScheme,
+        specId: 'tts-manager-value',
+        text: this.voice,
+        placeholder: '服务音色',
+        isEditable: !this.busy,
+        inputIdentity: `tts-manager-voice:${this.draftRevision}`,
+        fieldAccessibilityLabel: '服务音色',
+        editingHost: this.editingHost,
+        onTextChange: (value: string): void => {
+          if (this.accepts()) {
+            this.voice = value;
+            this.message = '';
+            this.awaitingServerNotice = false;
+          }
+        },
+      });
       Text('API 密钥（可选）').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
-      TextInput({ text: this.apiKey, placeholder: 'API 密钥（可选）' }).type(InputType.Password).enabled(!this.busy)
-        .constraintSize({ minHeight: readerScaledBarHeight(44, 22, this.systemFontScale, 8) })
-        .fontColor(readerAppColor('TOK_INK', this.appScheme))
-        .placeholderColor(readerAppColor('TOK_MUTED', this.appScheme))
-        .backgroundColor(readerAppColor('TOK_SURFACE_FIELD', this.appScheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
-        .borderRadius(10)
-        .onChange((value: string): void => { if (this.accepts()) { this.apiKey = value; this.clearKey = false; } });
+      ReaderFormField({
+        scheme: this.appScheme,
+        specId: 'tts-manager-value',
+        text: this.apiKey,
+        placeholder: 'API 密钥（可选）',
+        isEditable: !this.busy,
+        password: true,
+        inputIdentity: `tts-manager-key:${this.draftRevision}`,
+        fieldAccessibilityLabel: 'API 密钥',
+        editingHost: this.editingHost,
+        onTextChange: (value: string): void => {
+          if (this.accepts()) {
+            this.apiKey = value;
+            this.clearKey = false;
+            this.message = '';
+            this.awaitingServerNotice = false;
+          }
+        },
+      });
       Text('音频格式').fontSize(12).lineHeight('16fp').fontWeight(FontWeight.Medium)
         .fontColor(readerAppColor('TOK_MUTED', this.appScheme)).width('100%');
       Row({ space: 6 }) {
         Button('MP3', { type: ButtonType.Normal, stateEffect: false }).layoutWeight(1).height(this.presetHeight(36))
           .fontSize(13).borderRadius(10).enabled(!this.busy).accessibilitySelected(this.format === 'mp3')
+          .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在处理配置'))
           .fontColor(readerAppColor(this.format === 'mp3' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.format === 'mp3' ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
           .attributeModifier(new ReaderPressFeedback(readerAppColor(this.format === 'mp3' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_STRIP', this.appScheme),
@@ -1168,6 +1322,7 @@ export struct ReaderControlTtsContent {
           .onClick((): void => { if (this.accepts()) this.format = 'mp3'; });
         Button('WAV', { type: ButtonType.Normal, stateEffect: false }).layoutWeight(1).height(this.presetHeight(36))
           .fontSize(13).borderRadius(10).enabled(!this.busy).accessibilitySelected(this.format === 'wav')
+          .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在处理配置'))
           .fontColor(readerAppColor(this.format === 'wav' ? 'TOK_READ_PRIMARY' : 'TOK_READ_INK', this.appScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor(this.format === 'wav' ? 'TOK_READ_PRIMARY' : 'TOK_LINE', this.appScheme) })
           .attributeModifier(new ReaderPressFeedback(readerAppColor(this.format === 'wav' ? 'TOK_READ_ACTIVE_SOFT' : 'TOK_READ_STRIP', this.appScheme),
@@ -1188,6 +1343,7 @@ export struct ReaderControlTtsContent {
           Button('新增', { type: ButtonType.Normal, stateEffect: false })
             .height(this.presetHeight(44)).fontSize(13).borderRadius(19).padding({ left: 16, right: 16 })
             .enabled(!this.busy).responseRegion(readerActionTouchRegion('100%', this.presetHeight(44)))
+            .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在处理配置'))
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
             .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
             .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_STRIP', this.appScheme),
@@ -1196,15 +1352,16 @@ export struct ReaderControlTtsContent {
             .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'new', !this.busy); })
             .onClick((): void => { if (this.accepts()) this.clearDraft(); });
         }
-        Button('保存', { type: ButtonType.Normal, stateEffect: false }).enabled(this.canSave() && !this.busy)
+        Button('保存', { type: ButtonType.Normal, stateEffect: false }).enabled(!this.busy)
           .height(this.presetHeight(44)).fontSize(13).borderRadius(19).padding({ left: 20, right: 20 })
           .responseRegion(readerActionTouchRegion('100%', this.presetHeight(44)))
+          .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在保存配置'))
           .fontWeight(FontWeight.Medium)
           .fontColor(readerAppColor('TOK_ON_PRIMARY', this.appScheme))
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_PRIMARY', this.appScheme),
-            this.appScheme, 19, 19, this.canSave() && !this.busy, this.pressedKey === 'save', false))
-          .ttsRowMotion(this.canSave() && !this.busy, this.pressedKey === 'save', this.reduceMotion)
-          .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'save', this.canSave() && !this.busy); })
+            this.appScheme, 19, 19, !this.busy, this.pressedKey === 'save', false))
+          .ttsRowMotion(!this.busy, this.pressedKey === 'save', this.reduceMotion)
+          .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'save', !this.busy); })
           .onClick((): void => this.save());
       }.width('100%').constraintSize({ minHeight: 44 });
     }.id('reader-tts-manager-form').width('100%');
@@ -1230,11 +1387,13 @@ export struct ReaderControlTtsContent {
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_SURFACE_FIELD', this.appScheme),
             this.appScheme, 16, 16, !this.busy, this.pressTarget?.key === 'close', false))
           .scale(readerPressScale(this.pressTarget?.key === 'close', this.reduceMotion))
-          .opacity(readerPressOpacity(this.pressTarget?.key === 'close', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressTarget?.key === 'close', this.reduceMotion,
+            readerTtsControlEnabledOpacity(!this.busy)))
           .animation(readerPressAnimation(this.reduceMotion))
           .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'close', !this.busy); })
           .enabled(!this.busy)
           .accessibilityText('关闭')
+          .accessibilityDescription(readerTtsControlAccessibilityDescription(!this.busy, '正在处理配置'))
           .onAppear((): void => {
             this.closeButtonMounts += 1;
             const gen = ++this.closeButtonMountGen;
@@ -1256,17 +1415,106 @@ export struct ReaderControlTtsContent {
           message: this.message || (this.speech.configurationLoadFailed ? '无法读取在线 TTS 配置' : ''),
         });
       }
-      List({ space: 8 }) {
-        if (this.field === 'manage') this.manager();
-        else this.choices();
-      }.width('100%').constraintSize({ maxHeight: Math.max(180, $$.height - 140) }).scrollBar(BarState.Off)
-        .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
-        .onScrollStart((): void => this.rowPress.cancel())
-        .id(this.field === 'manage' ? 'reader-tts-manager-content' : 'reader-tts-choice-content');
+      if (this.field === 'manage') {
+        List({ space: 8, scroller: this.managerScroller }) {
+          this.manager();
+        }.width('100%').constraintSize({ maxHeight: Math.max(96, $$.height - 140) }).scrollBar(BarState.Off)
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+          .onScrollStart((): void => this.rowPress.cancel())
+          .onAppear((): void => {
+            this.managerScroll.mount(this.getUIContext(), this.editingHost, this.managerScroller);
+          })
+          .onDisAppear((): void => {
+            this.managerScroll.unmount();
+          })
+          .id('reader-tts-manager-content');
+      } else {
+        List({ space: 8 }) {
+          this.choices();
+        }.width('100%').constraintSize({ maxHeight: Math.max(120, $$.height - 140) }).scrollBar(BarState.Off)
+          .nestedScroll({ scrollForward: NestedScrollMode.SELF_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+          .onScrollStart((): void => this.rowPress.cancel())
+          .id('reader-tts-choice-content');
+      }
     }.id(this.surfaceId()).width(Math.max(1, Math.min($$.width - 24, 364))).padding(16).borderRadius(18)
       .backgroundColor(readerAppColor('TOK_PAPER', this.appScheme))
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.appScheme) })
       .hitTestBehavior(HitTestMode.Default);
+  }
+
+  private cancelDeleteConfirmation(): void {
+    const next = cancelTtsDeleteConfirmation({
+      candidate: this.deleteCandidate,
+      busy: this.busy,
+      message: this.message,
+    });
+    this.deleteCandidate = next.candidate;
+    this.message = next.message;
+  }
+
+  private confirmDeleteEngine(): void {
+    const candidate = admitTtsDeleteConfirm(
+      { candidate: this.deleteCandidate, busy: this.busy, message: this.message },
+      this.accepts(),
+    );
+    if (candidate === undefined) return;
+    const deletedName = candidate.name;
+    this.awaitingServerNotice = true;
+    this.run({ kind: 'ttsHttpEngineDelete', id: candidate.id }, (): void => {
+      const notice = (this.speech.configurationNotice ?? '').trim();
+      if (this.draftId === candidate.id) this.clearDraft();
+      this.deleteCandidate = undefined;
+      this.awaitingServerNotice = notice.length === 0;
+      this.message = notice.length > 0 ? notice : `已删除「${deletedName}」`;
+    });
+  }
+
+  @Builder
+  private deleteConfirmationBody() {
+    Column({ space: 10 }) {
+      Text(`确定删除在线 TTS“${this.deleteCandidate?.name ?? ''}”吗？删除后将不再显示在引擎列表中。`)
+        .fontSize(14).lineHeight('20fp')
+        .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appScheme));
+      if (this.message.length > 0 || this.busy) {
+        ReaderPageState({
+          variant: 'inline',
+          padded: false,
+          loading: this.busy,
+          message: this.message,
+        });
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start);
+  }
+
+  @Builder
+  private deleteConfirmationDialog($$: ReaderTtsDialogWidth) {
+    ReaderDialogSurface({
+      specId: 'book-removal',
+      containerWidthVp: $$.width,
+      title: '确认删除在线 TTS',
+      showCloseButton: true,
+      closeEnabled: !this.busy,
+      nativeId: 'reader-tts-delete-confirmation',
+      actions: [
+        new DialogActionView('cancel', '取消', 'default', !this.busy, true, 'reader-tts-delete-cancel'),
+        new DialogActionView('confirm', '确认删除', 'danger', !this.busy, false, 'reader-tts-delete-confirm'),
+      ],
+      onAction: (action: string): void => {
+        if (action === 'confirm') this.confirmDeleteEngine();
+        else this.cancelDeleteConfirmation();
+      },
+      onClose: (): void => this.cancelDeleteConfirmation(),
+      body: (): void => { this.deleteConfirmationBody(); },
+    });
+  }
+
+  @Builder
+  private dialogContent($$: ReaderTtsDialogSize) {
+    if (this.field === 'manage' && this.deleteCandidate !== undefined) {
+      this.deleteConfirmationDialog({ width: $$.width });
+    } else {
+      this.configurationCard({ width: $$.width, height: $$.height });
+    }
   }
 
   @Builder
@@ -1277,8 +1525,15 @@ export struct ReaderControlTtsContent {
       overlayChromeToken: this.focusPrefix,
       overlayChromeOwner: 'tts-config',
       transitionSubject: this.surfaceId(),
-      onDismiss: (): void => { if (this.accepts()) this.closeEditor(); },
-      content: (width: number, height: number): void => { this.configurationCard({ width, height }); },
+      onDismiss: (): void => {
+        if (!this.accepts()) return;
+        if (this.field === 'manage' && this.deleteCandidate !== undefined) this.cancelDeleteConfirmation();
+        else this.closeEditor();
+      },
+      onViewportChange: (_widthVp: number, _heightVp: number): void => {
+        if (this.field === 'manage') this.editingHost.refresh();
+      },
+      content: (width: number, height: number): void => { this.dialogContent({ width, height }); },
     });
   }
 
@@ -1361,6 +1616,11 @@ export struct ReaderControlTtsContent {
                 nativeChrome: isReaderNativeChromeStyle(this.navigationPreferences),
                 enabledInput: this.canControl(),
                 timerEnabledInput: this.canControl(),
+                timerDomainEnabled: true,
+                timerAccessibilityLabel: readerTtsTimerControlAccessibilityText(
+                  readerControlTtsTimerCaption(this.speech.timerMode, this.speech.timerMinutes, this.speech.timerSeconds),
+                  true,
+                ),
                 reduceMotion: this.reduceMotion,
                 timerButtonId: 'reader-control-tts-timer-cycle',
                 moreButtonId: 'reader-control-tts-more-button',
@@ -1373,18 +1633,23 @@ export struct ReaderControlTtsContent {
             .hitTestBehavior(this.interactionEnabled && !this.sourceDetached ? HitTestMode.Default : HitTestMode.None);
         }
       }.id(this.moreSheetMode ? 'reader-control-module-tts-details' : 'reader-control-module-tts')
-        .width('100%').height(this.contentHeight ?? '100%')
+        .width('100%').height(this.moreSheetMode ? '100%' : (this.contentHeight ?? '100%'))
         .bindContentCover(this.field !== '', this.config, {
           modalTransition: ModalTransition.NONE,
           backgroundColor: Color.Transparent,
           enableSafeArea: false,
           onDisappear: (): void => { this.restoreEditorFocus(); },
           onWillDismiss: (action: DismissContentCoverAction): void => {
-            if (this.field === 'manage' && action.reason === DismissReason.PRESS_BACK &&
-              consumeReaderControlKeyboardBack(readerWindowMetrics(), {
+            if (this.field === 'manage' && action.reason === DismissReason.PRESS_BACK) {
+              if (consumeReaderControlKeyboardBack(readerWindowMetrics(), {
                 hideTextInput: (): Promise<void> => inputMethod.getController().hideTextInput(),
                 onFailure: (): void => { hilog.warn(0x5244, 'Reader', 'TTS manager keyboard dismissal failed'); },
               })) return;
+              if (this.deleteCandidate !== undefined) {
+                this.cancelDeleteConfirmation();
+                return;
+              }
+            }
             if (!this.busy) { this.closeEditor(); action.dismiss(); }
           },
         });

@@ -318,7 +318,7 @@ test('full reading edge actions bind the shared square and use their native resp
   }
 });
 
-test('reading chrome reserves the leading width from the measured trailing slot', () => {
+test('reading chrome keeps leading and trailing slots free of symmetric minWidth padding', () => {
   const chrome = source('ui/chrome/ReaderReadingTopBar');
   const slots = componentAttributes(method(chrome, 'topBarSurface'), 'Row');
   const slot = edge => {
@@ -337,16 +337,8 @@ test('reading chrome reserves the leading width from the measured trailing slot'
     assert.equal(branch.parent.expression.getText(), "this.variant === 'reading'");
     return attributes;
   };
-  assert.deepEqual(nodeProperties(slot('leading').get('constraintSize')), { minWidth: 'this.trailingSlotWidthVp' });
-  const onAreaChange = slot('trailing').get('onAreaChange');
-  assert.ok(onAreaChange && ts.isArrowFunction(onAreaChange));
-  const [width] = findNodes(onAreaChange, node => ts.isVariableDeclaration(node) && node.name.getText() === 'width');
-  const measured = onAreaChange.parameters[1].name.getText();
-  assert.equal(width?.initializer?.getText(), `Number(${measured}.width)`);
-  const writes = findNodes(onAreaChange, node => ts.isBinaryExpression(node) &&
-    node.operatorToken.kind === ts.SyntaxKind.EqualsToken && node.left.getText() === 'this.trailingSlotWidthVp');
-  assert.equal(writes.length, 1);
-  assert.equal(writes[0].right.getText(), 'width');
+  assert.equal(slot('leading').has('constraintSize'), false);
+  assert.equal(slot('trailing').has('onAreaChange'), false);
 });
 
 test('bookshelf audit only demands action identities the surface can publish', () => {
@@ -627,4 +619,215 @@ test('no ArkUI @Component struct declares get/set accessors stripped by ets-load
     }
   }
   assert.deepEqual(offenders, []);
+});
+
+test('ReaderControlTopBar clears hidden backdropRect and places short-window Back at start and source+more at end', () => {
+  const tree = source('features/reading/ui/ReaderControlTopBar');
+  const topBarRectFn = method(tree, 'topBarRect');
+  assert.ok(findNodes(topBarRectFn, node => ts.isPropertyAccessExpression(node) && node.name.getText() === 'topBarVisible').length > 0);
+  const measureFn = method(tree, 'measureTopBar');
+  assert.ok(findNodes(measureFn, node => ts.isPropertyAccessExpression(node) && node.name.getText() === 'topBarVisible').length > 0);
+  const sourceHeightFn = method(tree, 'sourceActionHeight');
+  assert.ok(findNodes(sourceHeightFn, node => ts.isPropertyAccessExpression(node) && node.name.getText() === 'topBarHeight').length > 0);
+
+  const shortBuilder = findNodes(tree, node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlShortWindowActions')[0];
+  assert.ok(shortBuilder);
+  const blanks = componentAttributes(shortBuilder, 'Blank');
+  assert.equal(blanks.length, 1);
+  assert.equal(blanks[0].attributes.get('layoutWeight')?.getText(), '1');
+  const buttons = componentAttributes(shortBuilder, 'Button');
+  assert.equal(buttons.length, 3);
+  assert.ok(buttons[0].component.getStart() < blanks[0].component.getStart());
+  assert.ok(blanks[0].component.getStart() < buttons[1].component.getStart());
+  assert.ok(buttons[1].component.getStart() < buttons[2].component.getStart());
+  assert.equal(buttons[1].attributes.has('width'), false);
+  assert.deepEqual(nodeProperties(buttons[1].attributes.get('constraintSize')), { minWidth: '48' });
+});
+
+test('ReaderControlPanelHost uses reader-control-details compact spec, caches moreSheetPresentation, binds net bounds, and rounds only top corners on flush directSheet', () => {
+  const host = source('features/reading/ui/ReaderControlPanelHost');
+  const [sheetComp] = findNodes(method(host, 'MoreDetailsSheet'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderBottomSheet');
+  const sheetProps = nodeProperties(sheetComp.arguments[0]);
+  assert.equal(sheetProps.specId, "'reader-control-details'");
+  assert.ok('onContentBoundsChange' in sheetProps);
+  const [headerComp] = findNodes(method(host, 'moreDetailsHeader'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderBoundedSurfaceHeader');
+  const headerProps = nodeProperties(headerComp.arguments[0]);
+  assert.equal(headerProps.specId, "'reader-control-details'");
+  const moduleContentCol = componentAttributes(method(host, 'MoreDetailsModuleContent'), 'Column')[0].attributes;
+  assert.equal(moduleContentCol.get('height')?.text, '100%');
+  const pres = method(host, 'moreSheetPresentation');
+  assert.ok(findNodes(pres, node => ts.isPropertyAccessExpression(node) && node.name.getText() === 'cachedMoreSheetPresentation').length >= 2);
+  const panelSurface = method(host, 'PanelSurface');
+  const shellStack = componentAttributes(panelSurface, 'Stack')[0].attributes;
+  assert.ok(ts.isConditionalExpression(shellStack.get('borderRadius')));
+  assert.match(shellStack.get('borderRadius').getText(), /directSheetBottom\(\)\s*===\s*0/);
+  assert.match(shellStack.get('borderRadius').getText(), /bottomLeft:\s*0,\s*bottomRight:\s*0/);
+
+  const nav = source('features/reading/ui/ReaderControlModuleNavigation');
+  const navText = componentAttributes(method(nav, 'moduleButton'), 'Text')[0].attributes;
+  assert.equal(navText.get('maxLines')?.getText(), '1');
+  assert.match(navText.get('height')?.getText() ?? '', /navHeight/);
+
+  for (const [rel, structName, methodName] of [
+    ['features/reading/ui/ReaderControlAppearanceContent', 'ReaderControlAppearanceContent', 'build'],
+    ['features/reading/ui/ReaderControlSettingsContent', 'ReaderControlSettingsContent', 'build'],
+    ['features/reading/ui/ReaderControlAutoPageContent', 'ReaderControlAutoPageContent', 'Details'],
+  ]) {
+    const mod = findNodes(source(rel), node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === structName)[0];
+    const scrollAttrs = componentAttributes(method(mod, methodName), 'Scroll')[0].attributes;
+    assert.equal(scrollAttrs.get('height')?.getText(), "this.moreSheetMode ? '100%' : this.availableHeight", rel);
+    assert.equal(scrollAttrs.has('constraintSize'), false, rel);
+  }
+  const tts = findNodes(source('features/reading/ui/ReaderControlTtsContent'),
+    node => node.kind === ts.SyntaxKind.StructDeclaration && node.name?.text === 'ReaderControlTtsContent')[0];
+  const ttsStack = componentAttributes(method(tts, 'build'), 'Stack').find(({ attributes }) => attributes.has('id'))?.attributes;
+  assert.ok(ttsStack);
+  assert.equal(ttsStack.get('height')?.getText(), "this.moreSheetMode ? '100%' : (this.contentHeight ?? '100%')");
+});
+
+test('ReaderControlPanelSurface keeps dockRect synchronized on alignment, editingOffset, and layout updates', () => {
+  const surface = source('features/reading/ui/ReaderControlPanelSurface');
+  const onLayout = method(surface, 'onLayoutChanged');
+  const refreshCall = findNodes(onLayout, node => ts.isCallExpression(node) && node.expression.getText() === 'this.refreshDockPlacement')[0];
+  const publishCall = findNodes(onLayout, node => ts.isCallExpression(node) && node.expression.getText() === 'this.publishDockBounds')[0];
+  assert.ok(refreshCall && publishCall && refreshCall.getStart() < publishCall.getStart());
+
+  const setAlign = method(surface, 'setDockAlignment');
+  assert.ok(findNodes(setAlign, node => ts.isCallExpression(node) && node.expression.getText() === 'this.publishDockBounds').length === 1);
+  const refresh = method(surface, 'refreshDockPlacement');
+  assert.ok(findNodes(refresh, node => ts.isCallExpression(node) && node.expression.getText() === 'this.setDockAlignment').length >= 3);
+
+  const mountEdit = method(surface, 'mountEditingHost');
+  const translateProp = findNodes(mountEdit, node => ts.isPropertyAssignment(node) && node.name.getText() === 'translate')[0];
+  assert.ok(translateProp);
+  const setOffset = findNodes(translateProp, node => ts.isCallExpression(node) && node.expression.getText() === 'this.host.setEditingOffset')[0];
+  const publishAfterOffset = findNodes(translateProp, node => ts.isCallExpression(node) && node.expression.getText() === 'this.publishDockBounds')[0];
+  assert.ok(setOffset && publishAfterOffset && setOffset.getStart() < publishAfterOffset.getStart());
+});
+
+test('QuickHome wires accessible brightness actions, bounded chapter-step and bookmark targets, and domain slider gating', () => {
+  const quickHome = source('features/reading/ui/ReaderControlQuickHome');
+  const railBuilder = findNodes(quickHome, node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlBrightnessRail')[0];
+  assert.ok(railBuilder);
+  const a11yMods = findNodes(railBuilder, node => ts.isNewExpression(node) && node.expression.getText() === 'ReaderAccessibilityActions');
+  assert.equal(a11yMods.length, 1);
+  const accessibleCalls = findNodes(railBuilder, node => ts.isCallExpression(node) && node.expression.getText() === 'ReaderControlAccessibleBrightnessActions');
+  assert.equal(accessibleCalls.length, 1);
+
+  const card = source('features/reading/ui/ReaderControlChapterProgressCard');
+  const chapterStepButtons = findNodes(method(card, 'chapterRow'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderIconButton');
+  assert.equal(chapterStepButtons.length, 2);
+  for (const btn of chapterStepButtons) {
+    const props = nodeProperties(btn.arguments[0]);
+    assert.equal(props.verticalTargetLimit, 'this.titleLaneHeight');
+  }
+
+  const bookmarkButtons = componentAttributes(method(card, 'chapterBookmarkRow'), 'Button');
+  assert.equal(bookmarkButtons.length, 1);
+  const bookmarkRegion = nodeProperties(bookmarkButtons[0].attributes.get('responseRegion'));
+  assert.match(bookmarkRegion.y, /readerControlBookmarkPillHitBounds/);
+  assert.match(bookmarkRegion.height, /readerControlBookmarkPillHitBounds/);
+
+  const [slider] = componentAttributes(method(card, 'progressRow'), 'Slider');
+  assert.ok(slider);
+  assert.equal(slider.attributes.get('enabled')?.getText(), 'this.sliderEnabled');
+  assert.equal(slider.attributes.get('hitTestBehavior')?.getText(),
+    'this.sliderEnabled && !this.menuOccludesActions ? HitTestMode.Default : HitTestMode.None');
+});
+
+test('Directory wires editingHost, 6vp-deducted catalog height, tab/back editor dismissal, and preserves locate behavior', () => {
+  const moduleContent = source('features/reading/ui/ReaderControlPanelModuleContent');
+  const dirBuilder = findNodes(moduleContent, node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlModuleDirectory')[0];
+  assert.ok(dirBuilder);
+  const [dirComp] = findNodes(dirBuilder,
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderControlDirectoryContent');
+  assert.equal(nodeProperties(dirComp.arguments[0]).editingHost, '$$.scene.input.editingHost()');
+
+  const dirContent = source('features/reading/ui/ReaderControlDirectoryContent');
+  const [catalogComp] = findNodes(method(dirContent, 'directoryBody'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderCatalogContent');
+  const catalogProps = nodeProperties(catalogComp.arguments[0]);
+  assert.equal(catalogProps.compactViewportHeight,
+    'readerControlDirectoryCatalogViewportHeight(this.availableHeight, this.tabHeight())');
+  assert.equal(catalogProps.editingHost, 'this.editingHost');
+  assert.equal(catalogProps.editorDismissRevision, 'this.editorDismissRevision');
+
+  const catalog = source('features/reading/ui/ReaderCatalogContent');
+  const [searchField] = findNodes(method(catalog, 'catalogTools'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderSearchField');
+  assert.equal(nodeProperties(searchField.arguments[0]).directoryDismissRevision, 'this.searchDismissRevision');
+  const [navSurface] = findNodes(method(catalog, 'chapterList'),
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderDirectoryNavigationSurface');
+  assert.equal(nodeProperties(navSurface.arguments[0]).locateCurrentRevision, 'this.locateRevision');
+  assert.ok(method(catalog, 'placeFlatList'));
+});
+
+test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness uses A indicator, module nav uses ReaderPanelFrame, and control UI uses tokens, non-empty IDs, and StorageProp', () => {
+  const host = source('features/reading/ui/ReaderControlPanelHost');
+  const grip = method(host, 'Grip');
+  const grabberRows = componentAttributes(grip, 'Row')
+    .filter(({ attributes }) => attributes.get('id')?.text === 'reader-control-island-grabber');
+  assert.equal(grabberRows.length, 2);
+  for (const { attributes } of grabberRows) {
+    assert.equal(attributes.get('width')?.getText(), '36');
+    assert.equal(attributes.get('height')?.getText(), '4');
+  }
+  const gripButtons = componentAttributes(grip, 'Button');
+  assert.equal(gripButtons.length, 1);
+  assert.equal(gripButtons[0].attributes.has('enabled'), false);
+  assert.ok(gripButtons[0].attributes.has('onClick'));
+
+  const quickHome = source('features/reading/ui/ReaderControlQuickHome');
+  const railBuilder = findNodes(quickHome, node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlBrightnessRail')[0];
+  const autoTexts = componentAttributes(railBuilder, 'Text')
+    .filter(({ component }) => component.arguments?.[0]?.text === 'A');
+  assert.equal(autoTexts.length, 1);
+
+  const nav = source('features/reading/ui/ReaderControlModuleNavigation');
+  const [navRow] = componentAttributes(method(nav, 'build'), 'Row');
+  const navFrame = callArgs(navRow.attributes.get('attributeModifier'), 'ReaderPanelFrame');
+  assert.equal(navFrame[0].text, 'reader-card');
+
+  const refined = source('features/reading/ui/ReaderIslandRefinedControls');
+  const playbackBtns = componentAttributes(refined, 'Button')
+    .filter(({ attributes }) => attributes.get('width')?.getText() === 'READER_ISLAND_PLAYBACK_TARGET');
+  assert.equal(playbackBtns.length, 1);
+  const toggleRimColors = findNodes(playbackBtns[0].component.body, node => attributeName(node) === 'border')
+    .map(node => node.arguments[0].getText());
+  assert.ok(toggleRimColors.some(text => text.includes("readerAppColor('app.tts.transportHighlight'")));
+
+  for (const rel of [
+    'features/reading/ui/ReaderControlAppearanceContent',
+    'features/reading/ui/ReaderControlSettingsContent',
+  ]) {
+    const choiceCalls = findNodes(source(rel),
+      node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+        node.expression.getText() === 'ReaderPanelChoiceButton');
+    assert.ok(choiceCalls.length > 0, rel);
+    for (const call of choiceCalls) {
+      const props = nodeProperties(call.arguments[0]);
+      assert.ok('buttonId' in props && props.buttonId !== "''", `${rel} missing buttonId`);
+    }
+  }
+
+  for (const rel of [
+    'features/reading/ui/ReaderControlPanelHost',
+    'features/reading/ui/ReaderControlDirectoryContent',
+    'features/reading/ui/ReaderControlReplaceContent',
+    'features/reading/ui/ReaderDirectoryRules',
+  ]) {
+    const storageLinks = findNodes(source(rel), node => ts.isDecorator(node) &&
+      (ts.isCallExpression(node.expression) ? node.expression.expression.getText() : node.expression.getText()) === 'StorageLink');
+    assert.equal(storageLinks.length, 0, `${rel} must not retain read-only @StorageLink`);
+  }
 });

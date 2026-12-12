@@ -27,9 +27,12 @@ import type {
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
-import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
+import { READER_TTS_RATE_STEP_SCALE, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from './ReaderBookmarkProjection';
+import type {
+  ReaderBookIdentity,
+  ReaderDirectoryChapterStartBookmarkRequest,
+} from './ReaderBookmarkProjection';
 import type { ReaderContentSearchPublication } from './ReaderContentSearchPublication';
 import type { ReaderControlReplaceState } from './ReaderControlReplaceState';
 import type { ReadingDirectoryRecovery } from './ReadingDirectoryRecovery';
@@ -259,6 +262,7 @@ export interface ReaderControlSpeechSnapshot {
   readonly configurationRecovery: ReaderRecoveryView;
   readonly configurationLoading: boolean;
   readonly configurationLoadFailed: boolean;
+  readonly configurationNotice?: string;
   readonly voiceOptions: ReaderTtsVoiceOption[];
   readonly language: string;
   readonly person: number;
@@ -268,6 +272,8 @@ export interface ReaderControlPlaybackSnapshot {
   readonly automatic: {
     readonly status: ReaderAutoPageStatus;
     readonly speedSeconds: number;
+    readonly remainingSeconds?: number;
+    readonly awaitingPageCommit?: boolean;
     readonly timerMinutes: number;
     readonly timerSeconds: number;
     readonly timerSummary: string;
@@ -298,6 +304,7 @@ export type ReaderControlIntent =
   | { readonly kind: 'requireCompleteCatalog' }
   | { readonly kind: 'retryBookmarkLoad' }
   | { readonly kind: 'togglePageBookmark' }
+  | { readonly kind: 'createCurrentPageBookmark' }
   | { readonly kind: 'exitReading' }
   | { readonly kind: 'dismiss' }
   | { readonly kind: 'sourceSwitch'; readonly focusId?: string }
@@ -973,10 +980,10 @@ export function backReaderControlPanel(
   return { state: back.state, moreSheetMode: '', consumed: back.consumed };
 }
 
-/** Quantize slider float rate to tenths so IEEE-754 drift never sticks ratePreview. */
+/** Quantize slider float rate to 0.05 steps so IEEE-754 drift never sticks ratePreview. */
 export function normalizeTtsRatePreview(rate: number): number {
   if (!Number.isFinite(rate)) return -1;
-  return Math.round(rate * 10) / 10;
+  return Math.round(rate * READER_TTS_RATE_STEP_SCALE) / READER_TTS_RATE_STEP_SCALE;
 }
 
 /** Clear ratePreview once committed state catches up within floating-point tolerance. */
@@ -1001,4 +1008,120 @@ export function parseReaderReplaceDraftInt(
   if (min !== undefined && parsed < min) return { valid: false, value: parsed };
   if (max !== undefined && parsed > max) return { valid: false, value: parsed };
   return { valid: true, value: parsed };
+}
+
+/** Decide whether previous/next chapter stepping is admitted from readable catalog bounds or loaded window entries. */
+export function readerControlCanStepChapter(
+  document: Pick<ReaderControlDocumentSnapshot, 'chapterIndex' | 'readableChapterPosition' | 'totalChapters'>,
+  entries: readonly Pick<LocalReadingTocEntry, 'index' | 'navigable'>[],
+  delta: number,
+): boolean {
+  if (delta === 0 || !Number.isInteger(delta)) return false;
+  if (document.readableChapterPosition >= 0) {
+    const target = document.readableChapterPosition + delta;
+    return target >= 0 && target < document.totalChapters;
+  }
+  for (let position = 0; position < entries.length; position += 1) {
+    if (entries[position].index !== document.chapterIndex) continue;
+    for (let target = position + delta; target >= 0 && target < entries.length; target += delta) {
+      if (entries[target].navigable !== false) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+/** Decide whether whole-book progress seeking is available from catalog bounds or navigable entries. */
+export function readerControlCanSeekProgress(
+  document: Pick<ReaderControlDocumentSnapshot, 'totalChapters'>,
+  entries: readonly Pick<LocalReadingTocEntry, 'navigable'>[],
+): boolean {
+  if (Number.isFinite(document.totalChapters) && document.totalChapters > 0) return true;
+  return entries.some((entry: Pick<LocalReadingTocEntry, 'navigable'>): boolean => entry.navigable !== false);
+}
+
+export interface ReaderTtsDeleteConfirmationSnapshot {
+  readonly candidate: ReaderHttpTtsConfig | undefined;
+  readonly busy: boolean;
+  readonly message: string;
+}
+
+export interface ReaderTtsDeleteConfirmationUpdate {
+  readonly candidate: ReaderHttpTtsConfig | undefined;
+  readonly message: string;
+}
+
+/** Begin inline-overlay delete confirmation for an online TTS engine, clearing prior transient error text. */
+export function requestTtsDeleteConfirmation(
+  busy: boolean,
+  accepts: boolean,
+  engine: ReaderHttpTtsConfig,
+): ReaderTtsDeleteConfirmationUpdate | undefined {
+  if (!accepts || busy) return undefined;
+  return { candidate: engine, message: '' };
+}
+
+/** Cancel TTS engine delete confirmation unless an async delete RPC is currently in flight, clearing stale error text. */
+export function cancelTtsDeleteConfirmation(
+  state: ReaderTtsDeleteConfirmationSnapshot,
+): ReaderTtsDeleteConfirmationUpdate {
+  if (state.busy) {
+    return { candidate: state.candidate, message: state.message };
+  }
+  return { candidate: undefined, message: '' };
+}
+
+/** Clear delete confirmation if the target engine disappeared from refreshed config while idle. */
+export function syncTtsDeleteCandidate(
+  state: ReaderTtsDeleteConfirmationSnapshot,
+  engines: readonly Pick<ReaderHttpTtsConfig, 'id'>[],
+): ReaderTtsDeleteConfirmationUpdate {
+  if (!state.busy && state.candidate !== undefined &&
+    !engines.some((engine: Pick<ReaderHttpTtsConfig, 'id'>): boolean => engine.id === state.candidate?.id)) {
+    return { candidate: undefined, message: '' };
+  }
+  return { candidate: state.candidate, message: state.message };
+}
+
+/** Admit confirming the current TTS delete candidate only while mounted/editable, idle, and targeted. */
+export function admitTtsDeleteConfirm(
+  state: ReaderTtsDeleteConfirmationSnapshot,
+  accepts: boolean,
+): ReaderHttpTtsConfig | undefined {
+  if (!accepts || state.busy || state.candidate === undefined) return undefined;
+  return state.candidate;
+}
+
+export const READER_TTS_DISABLED_OPACITY = 0.45;
+
+/** Unified resting opacity for domain-disabled TTS controls; transient input gating must never dim controls. */
+export function readerTtsControlEnabledOpacity(domainEnabled: boolean): number {
+  return domainEnabled ? 1 : READER_TTS_DISABLED_OPACITY;
+}
+
+/** Unified accessibility description explaining domain disablement without hiding disabled controls. */
+export function readerTtsControlAccessibilityDescription(
+  domainEnabled: boolean,
+  disabledReason: string = '当前不可用',
+): string {
+  return domainEnabled ? '' : disabledReason;
+}
+
+export function readerTtsTimerControlAccessibilityText(timerText: string, editable: boolean): string {
+  return editable ? `定时停止，当前${timerText}，点击切换` : `定时停止，当前${timerText}，停止后可调整`;
+}
+
+export function readerTtsVoiceAuditionAccessibilityText(voiceLabel: string, previewing: boolean): string {
+  const label = voiceLabel.trim();
+  if (label.length === 0) return previewing ? '停止试听' : '试听';
+  return previewing ? `停止试听 ${label}` : `试听 ${label}`;
+}
+
+/** Client-side validation for online HTTP TTS engine draft fields before dispatching Core put. */
+export function validateTtsHttpEngineDraft(name: string, url: string): string {
+  if (name.trim().length === 0) return '请输入服务名称';
+  const trimmedUrl = url.trim();
+  if (trimmedUrl.length === 0) return '请输入 HTTPS 请求地址';
+  if (!/^https:\/\/[^\s]+$/i.test(trimmedUrl)) return '请求地址需以 https:// 开头';
+  return '';
 }

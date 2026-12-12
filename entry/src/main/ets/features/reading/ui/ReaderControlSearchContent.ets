@@ -10,14 +10,20 @@ import { registerReaderFonts } from '../../../ui/foundation/ReaderFonts';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
+import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderRectVp } from '../../../ui/foundation/ReaderWindowMetrics';
 import type { ReaderEditingVisibility } from '../../../ui/layout/ReaderEditingVisibility';
+import { readerKeyboardViewport } from '../../../ui/layout/ReaderKeyboardGeometry';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
 import {
   ReaderContentSearchPublication,
+  projectReaderControlSearchContinuation,
+  readerControlSearchCacheScopeText,
+  type ReaderControlSearchContinuationPresentation,
   type ReaderQuickSearchResultsState,
   type ReaderQuickSearchState,
 } from '../presentation/ReaderContentSearchPublication';
+import { resolveReaderControlSearchEditingContext } from './ReaderControlDirectoryGeometry';
 import { splitReaderSearchSnippet, type ReaderSearchSnippetParts } from '../presentation/ReaderSearchHighlight';
 import { ReaderContentSearchDataSource, readerContentSearchResultKey } from './ReaderContentSearchDataSource';
 import type { ReaderControlTemporaryInputKind } from '../presentation/ReaderControlState';
@@ -118,7 +124,6 @@ export struct ReaderControlSearchContent {
   private mounted: boolean = false;
   private editing: boolean = false;
   private listMounted: boolean = false;
-  private retainedFailure: boolean = false;
   private visibleStart: number = -1;
   private visibleEnd: number = -1;
   private readonly source: ReaderContentSearchDataSource = new ReaderContentSearchDataSource();
@@ -189,8 +194,6 @@ export struct ReaderControlSearchContent {
     }
     this.resultScope = scope;
     if (state.kind === 'results') {
-      if (state.loadMoreError !== undefined || state.paginationRetired === true) this.retainedFailure = true;
-      else if (state.loadingMore !== true) this.retainedFailure = false;
       this.source.publish(state.keyword, state.results);
       if (resetScroll && this.listMounted) {
         const anchor = Math.floor(this.searchPublication.resultScrollAnchor(this.visit, scope));
@@ -201,7 +204,6 @@ export struct ReaderControlSearchContent {
         }
       }
     } else {
-      this.retainedFailure = false;
       this.source.publish('', []);
     }
   }
@@ -226,12 +228,57 @@ export struct ReaderControlSearchContent {
     const state = this.results();
     if (!this.actionable() || scope <= 0 || scope !== this.resultScope || state === undefined || state.loadingMore === true) return;
     if (retry) {
-      if (state.continuationRetryable === true) this.onLoadMore();
-      else this.submit();
+      const presentation = projectReaderControlSearchContinuation(state);
+      if (presentation.actionKind === 'retry' || presentation.actionKind === 'loadMore') {
+        this.onLoadMore();
+      } else if (presentation.actionKind === 'reSearch') {
+        this.reSearchKeyword(state.keyword);
+      }
       return;
     }
     if (state.hasMore === true && state.loadMoreError === undefined && state.paginationRetired !== true &&
       this.visibleEnd >= 0 && this.visibleEnd + 5 >= state.results.length) this.onNeedMore();
+  }
+
+  private reSearchKeyword(fallbackKeyword: string): void {
+    if (!this.actionable() || this.state().kind === 'loading') return;
+    const effective = this.query.trim().length > 0 ? this.query : fallbackKeyword.trim();
+    if (effective.length === 0) return;
+    if (this.query.trim().length === 0) {
+      this.onQueryChange(effective);
+    }
+    this.dismissEditor();
+    this.onSearch();
+  }
+
+  private continuationPresentation(): ReaderControlSearchContinuationPresentation | undefined {
+    const state = this.results();
+    return state === undefined ? undefined : projectReaderControlSearchContinuation(state);
+  }
+
+  private cacheScopeText(): string {
+    const state = this.state();
+    if (state.kind === 'results' || state.kind === 'empty') {
+      return readerControlSearchCacheScopeText(state.cacheScope, this.onlineBook);
+    }
+    return '';
+  }
+
+  private searchEditingContext(field: ReaderRectVp): ReaderRectVp {
+    const metrics = readerWindowMetrics();
+    const laneHeight = metrics.ready
+      ? readerKeyboardViewport(
+          metrics,
+          new ReaderRectVp(0, 0, metrics.windowRect.width, metrics.windowRect.height),
+        ).rect.height
+      : 0;
+    return resolveReaderControlSearchEditingContext(
+      field,
+      this.availableWidth,
+      (this.results()?.results.length ?? 0) > 0,
+      this.systemFontScale,
+      laneHeight,
+    );
   }
 
   private observeVisibleRows(first: number, last: number): void {
@@ -276,8 +323,7 @@ export struct ReaderControlSearchContent {
       }
       ReaderFormField({
         editingHost: this.editingHost, specId: 'reader-content-search', scheme: this.appScheme,
-        editingContext: (field: ReaderRectVp): ReaderRectVp => new ReaderRectVp(field.left - 6, field.top - 6,
-          Math.max(field.width, this.availableWidth - 12), Math.max(field.height + 12, this.availableHeight)),
+        editingContext: (field: ReaderRectVp): ReaderRectVp => this.searchEditingContext(field),
         naturalInputHeightVp: this.searchHeight(), text: this.query, placeholder: '搜索正文内容', inputController: this.controller,
         inputIdentity: this.inputId, fieldAccessibilityLabel: '搜索正文内容',
         onTextChange: (text: string): void => { if (this.editorCurrent()) this.onQueryChange(text); },
@@ -339,28 +385,40 @@ export struct ReaderControlSearchContent {
           .onDisAppear((): void => { this.listMounted = false; })
           .onScrollIndex((start: number, end: number): void => this.observeVisibleRows(start, end))
           .onScrollStop((): void => this.recordAnchor())
-        if (this.retainedFailure || this.results()?.cacheScope !== undefined) {
+        if (this.continuationPresentation()?.visible === true || this.cacheScopeText().length > 0) {
           Scroll() {
             Column({ space: 6 }) {
-              if (this.retainedFailure) {
+              if (this.continuationPresentation()?.visible === true) {
                 Row({ space: 8 }) {
-                  Text(this.results()?.paginationRetired === true ? '需重新搜索才能加载更多' : '后续结果加载失败')
-                    .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).layoutWeight(1)
-                  Button(this.results()?.continuationRetryable === true ? '重试' : '重新搜索', { type: ButtonType.Normal, stateEffect: false })
-                    .height(44).constraintSize({ minWidth: 44 })
-                    .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-                    .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme),
-                      this.appScheme, 22, 22, this.actionable() && this.results()?.loadingMore !== true, this.pressTarget?.key === 'retry', false))
-                    .scale(readerPressScale(this.pressTarget?.key === 'retry', this.reduceMotion))
-                    .opacity(readerPressOpacity(this.pressTarget?.key === 'retry', this.reduceMotion))
-                    .animation(readerPressAnimation(this.reduceMotion))
-                    .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'retry', this.actionable() && this.results()?.loadingMore !== true); })
-                    .enabled(this.actionable() && this.results()?.loadingMore !== true)
-                    .onClick((): void => this.actOnContinuation(this.resultScope, true))
-                }.width('100%')
+                  Text(this.continuationPresentation()?.statusText ?? '')
+                    .fontSize(12.5)
+                    .fontColor(readerAppColor(
+                      this.continuationPresentation()?.isError === true ? 'TOK_DANGER' : 'TOK_READ_MUTED',
+                      this.appScheme,
+                    ))
+                    .layoutWeight(1)
+                  if ((this.continuationPresentation()?.actionKind ?? 'none') !== 'none') {
+                    Button(this.continuationPresentation()?.actionLabel ?? '', { type: ButtonType.Normal, stateEffect: false })
+                      .height(44).constraintSize({ minWidth: 44 }).padding({ left: 12, right: 12 }).borderRadius(14)
+                      .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+                      .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme),
+                        this.appScheme, 14, 14, this.actionable() && this.results()?.loadingMore !== true, this.pressTarget?.key === 'retry', false))
+                      .scale(readerPressScale(this.pressTarget?.key === 'retry', this.reduceMotion))
+                      .opacity(readerPressOpacity(this.pressTarget?.key === 'retry', this.reduceMotion))
+                      .animation(readerPressAnimation(this.reduceMotion))
+                      .onTouch((event: TouchEvent): void => {
+                        this.pressTarget = readerPressTarget(event, this.pressTarget, 'retry',
+                          this.actionable() && this.results()?.loadingMore !== true);
+                      })
+                      .enabled(this.results()?.loadingMore !== true)
+                      .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
+                      .accessibilityText(this.continuationPresentation()?.actionLabel ?? '')
+                      .onClick((): void => this.actOnContinuation(this.resultScope, true))
+                  }
+                }.width('100%').alignItems(VerticalAlign.Center)
               }
-              if (this.results()?.cacheScope !== undefined) {
-                Text(`已缓存 ${this.results()?.cacheScope?.cachedChapters ?? 0} / ${this.results()?.cacheScope?.totalChapters ?? 0} 章`)
+              if (this.cacheScopeText().length > 0) {
+                Text(this.cacheScopeText())
                   .fontSize(12).fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
               }
             }.width('100%');
@@ -369,8 +427,36 @@ export struct ReaderControlSearchContent {
         }
       } else {
         Scroll() {
-          Text(searchStatusText(this.state(), this.onlineBook)).fontSize(14)
-            .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
+          Column({ space: 8 }) {
+            Text(searchStatusText(this.state(), this.onlineBook)).fontSize(14)
+              .fontColor(readerAppColor(this.state().kind === 'error' ? 'TOK_DANGER' : 'TOK_READ_MUTED', this.appScheme))
+              .width('100%')
+            if (this.state().kind === 'empty' && this.cacheScopeText().length > 0) {
+              Text(this.cacheScopeText()).fontSize(12)
+                .fontColor(readerAppColor('TOK_READ_MUTED', this.appScheme)).width('100%')
+            }
+            if (this.state().kind === 'error') {
+              Row() {
+                Button('重试', { type: ButtonType.Normal, stateEffect: false })
+                  .height(44).constraintSize({ minWidth: 64 }).padding({ left: 14, right: 14 }).borderRadius(16)
+                  .fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
+                  .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.appScheme),
+                    this.appScheme, 16, 16, this.actionable(), this.pressTarget?.key === 'retry-initial', false))
+                  .scale(readerPressScale(this.pressTarget?.key === 'retry-initial', this.reduceMotion))
+                  .opacity(readerPressOpacity(this.pressTarget?.key === 'retry-initial', this.reduceMotion))
+                  .animation(readerPressAnimation(this.reduceMotion))
+                  .onTouch((event: TouchEvent): void => {
+                    this.pressTarget = readerPressTarget(event, this.pressTarget, 'retry-initial', this.actionable());
+                  })
+                  .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
+                  .accessibilityText('重试搜索')
+                  .onClick((): void => {
+                    const current = this.state();
+                    if (current.kind === 'error') this.reSearchKeyword(current.keyword ?? '');
+                  })
+              }.width('100%')
+            }
+          }.width('100%').alignItems(HorizontalAlign.Start)
         }.align(Alignment.TopStart).width('100%').layoutWeight(1)
       }
     }.id('reader-control-module-search').width('100%').height(this.availableHeight).padding(6).clip(true)

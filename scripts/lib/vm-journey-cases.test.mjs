@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyVmJourneyProfile, checkPublicSourceReport, journeys, readerTopBarEdgesAligned } from './vm-journey-cases.mjs';
 
-test('reader top bar evidence requires two visible 44vp actions with balanced slots', () => {
+test('reader top bar evidence requires two visible 44vp actions contained by their edge slots', () => {
   const frames = { density: 3.5, back: [112, 164, 266, 318], more: [1014, 164, 1168, 318],
-    leading: [112, 164, 410, 318], trailing: [870, 164, 1168, 318] };
+    leading: [112, 164, 266, 318], trailing: [870, 164, 1168, 318] };
   assert.equal(readerTopBarEdgesAligned(frames), true);
   assert.equal(readerTopBarEdgesAligned({ ...frames, more: [1014, 165, 1168, 319] }), true);
   assert.equal(readerTopBarEdgesAligned({ ...frames, more: [1014, 164, 1168, 284] }), false);
   assert.equal(readerTopBarEdgesAligned({ ...frames, more: [1014, 169, 1168, 323] }), false);
-  assert.equal(readerTopBarEdgesAligned({ ...frames, leading: [112, 164, 266, 318] }), false);
+  assert.equal(readerTopBarEdgesAligned({ ...frames, leading: [112, 164, 200, 318] }), false);
+  assert.equal(readerTopBarEdgesAligned({ ...frames, trailing: [1080, 164, 1168, 318] }), false);
   assert.equal(readerTopBarEdgesAligned({ ...frames, back: [112, 164, 238, 290], more: [1042, 164, 1168, 290] }), false);
   assert.equal(readerTopBarEdgesAligned({ ...frames, more: undefined }), false);
   assert.equal(readerTopBarEdgesAligned({ ...frames, density: undefined }), false);

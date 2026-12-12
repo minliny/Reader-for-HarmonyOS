@@ -1,3 +1,9 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import {
+  readerTtsControlAccessibilityDescription,
+  readerTtsControlEnabledOpacity,
+  readerTtsTimerControlAccessibilityText,
+} from '../presentation/ReaderControlState';
 import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerScaledBarHeight } from '../../../ui/foundation/ReaderSurfaceResolvers';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
@@ -52,7 +58,7 @@ struct ReaderIslandPlaybackControlButton {
   }
 
   private controlOpacity(): number {
-    return 1;
+    return readerTtsControlEnabledOpacity(this.available);
   }
 
   build() {
@@ -76,15 +82,17 @@ struct ReaderIslandPlaybackControlButton {
           this.controlSize() / 2, this.controlSize() / 2, this.actionEnabled && this.available, this.pressed, false))
         .linearGradient(this.kind === 'toggle' ? { angle: 155,
           colors: [[this.playColor('TOK_READ_PLAY_START'), 0], [this.playColor('TOK_READ_PLAY_END'), 1]] } : undefined)
-        .border({ width: this.kind === 'toggle' ? 0.5 : 0, color: this.scheme === 'night' ? '#3DFFFFFF' : '#3DFFFDF6' })
+        .border({ width: this.kind === 'toggle' ? 0.5 : 0, color: readerAppColor('app.tts.transportHighlight', this.scheme) })
         .shadow(this.kind === 'toggle' ? readerSurfaceElevation('popover', this.scheme) : undefined)
         .scale(readerPressScale(this.pressed, this.reduceMotion))
         .opacity(this.controlOpacity() * readerPressOpacity(this.pressed, this.reduceMotion))
         .animation(readerPressAnimation(this.reduceMotion));
-    }.id(this.controlId).width(READER_ISLAND_PLAYBACK_TARGET).height(READER_ISLAND_PLAYBACK_TARGET)
+    }.id(this.controlId.length > 0 ? this.controlId : undefined).width(READER_ISLAND_PLAYBACK_TARGET).height(READER_ISLAND_PLAYBACK_TARGET)
       .padding(0).backgroundColor(Color.Transparent)
-      .enabled(this.actionEnabled && this.available).accessibilityText(this.label)
+      .enabled(this.available).accessibilityText(this.label)
+      .accessibilityDescription(readerTtsControlAccessibilityDescription(this.available))
       .accessibilitySelected(this.kind === 'toggle' ? this.playing : false)
+      .hitTestBehavior(this.actionEnabled ? HitTestMode.Default : HitTestMode.None)
       .onTouch(this.onControlTouch)
       .onClick((): void => { if (this.actionEnabled && this.available) this.onAction(); });
   }
@@ -283,14 +291,14 @@ export struct ReaderIslandC1PlaybackStrip {
       .padding({ left: this.showsBadge() ? 10 : 6, right: this.showsBadge() ? 10 : 4 })
       .alignItems(VerticalAlign.Center);
 
-      if (!this.idle) {
+      if (!this.idle && this.progressPercent >= 0) {
         Stack({ alignContent: Alignment.Start }) {
           Row()
             .width('100%')
             .height(2.5)
             .backgroundColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.scheme));
           Row()
-            .width(`${Math.max(4, Math.min(100, Math.round(this.progressPercent)))}%`)
+            .width(`${Math.max(this.mode === 'tts' ? 4 : 0, Math.min(100, Math.round(this.progressPercent)))}%`)
             .height(2.5)
             .backgroundColor(readerAppColor('TOK_READ_PRIMARY', this.scheme));
         }
@@ -321,6 +329,7 @@ export struct ReaderIslandC1PlaybackStrip {
 @Component
 export struct ReaderIslandTealSliderRow {
   @StorageProp('readerSystemFontScale') private systemFontScale: number = 1;
+  @State private rowWidth: number = 0;
   @Prop scheme: string = 'day';
   @Prop frosted: boolean = false;
   @Prop label: string = '';
@@ -337,6 +346,10 @@ export struct ReaderIslandTealSliderRow {
   onSliderChange: (value: number, mode: SliderChangeMode) => void = (_value: number, _mode: SliderChangeMode): void => {};
 
   private readonly paperMaterial: ReaderPaperMaterial = new ReaderPaperMaterial();
+
+  private stackedLayout(): boolean {
+    return this.systemFontScale >= 1.3 || (this.rowWidth > 0 && this.rowWidth < 290);
+  }
 
   @Builder
   private caption() {
@@ -362,9 +375,9 @@ export struct ReaderIslandTealSliderRow {
       direction: Axis.Horizontal,
       reverse: false,
     })
-      .id(this.sliderId)
-      .layoutWeight(this.systemFontScale >= 1.6 ? 0 : 1)
-      .width(this.systemFontScale >= 1.6 ? '100%' : undefined)
+      .id(this.sliderId.length > 0 ? this.sliderId : undefined)
+      .layoutWeight(this.stackedLayout() ? 0 : 1)
+      .width(this.stackedLayout() ? '100%' : undefined)
       .height(34)
       .trackThickness(5)
       .blockSize({ width: 17, height: 17 })
@@ -378,15 +391,17 @@ export struct ReaderIslandTealSliderRow {
       .enableHapticFeedback(false)
       .attributeModifier(this.paperMaterial)
       .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
-      .enabled(this.enabledInput)
+      .hitTestBehavior(this.enabledInput ? HitTestMode.Default : HitTestMode.None)
       .accessibilityText(this.accessibleLabel || this.label)
-      .onChange((value: number, mode: SliderChangeMode): void => this.onSliderChange(value, mode));
+      .onChange((value: number, mode: SliderChangeMode): void => {
+        if (this.enabledInput) this.onSliderChange(value, mode);
+      });
   }
 
   @Builder
   private valueLabel() {
     Text(this.readout)
-      .id(this.readoutId)
+      .id(this.readoutId.length > 0 ? this.readoutId : undefined)
       .constraintSize({ minWidth: this.readoutWidth })
       .textAlign(TextAlign.End)
       .fontFamily(READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
@@ -401,12 +416,17 @@ export struct ReaderIslandTealSliderRow {
   }
 
   build() {
-    Column() {
-      if (this.systemFontScale >= 1.6) {
-        Row({ space: 6 }) {
+    Column({ space: this.stackedLayout() ? 4 : 0 }) {
+      if (this.stackedLayout()) {
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.SpaceBetween,
+          alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) },
+        }) {
           this.caption();
           this.valueLabel();
-        }.width('100%').justifyContent(FlexAlign.SpaceBetween);
+        }.width('100%');
         this.slider();
       } else {
         Row({ space: 10 }) {
@@ -433,6 +453,10 @@ export struct ReaderIslandTealSliderRow {
     .justifyContent(FlexAlign.Center)
     .padding({ left: 12, right: 12, top: 6, bottom: 6 })
     .borderRadius(14)
+    .onAreaChange((_old: Area, area: Area): void => {
+      const width = readerPageAreaLength(area.width);
+      this.rowWidth = Number.isFinite(width) ? width : 0;
+    })
     .backgroundColor(this.frosted ?
       readerFrostedInnerSurfaceColor('emphasis', this.scheme) :
       readerAppColor('TOK_READ_STRIP', this.scheme))
@@ -453,6 +477,8 @@ export struct ReaderIslandTimerMoreRow {
   @Prop nativeChrome: boolean = false;
   @Prop enabledInput: boolean = true;
   @Prop timerEnabledInput: boolean = true;
+  @Prop timerDomainEnabled: boolean = true;
+  @Prop timerAccessibilityLabel: string = '';
   @Prop reduceMotion: boolean = false;
   @Prop timerButtonId: string = '';
   @Prop moreButtonId: string = '';
@@ -506,7 +532,7 @@ export struct ReaderIslandTimerMoreRow {
             .fontWeight(timer ? FontWeight.Medium : FontWeight.Bold)
             .fontSize(11.5).lineHeight('16fp').fontFeature('"tnum" 1')
             .fontColor(readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).flexShrink(1);
           ReaderSymbolIcon({
             symbol: timer ? readerUiSymbol('chevronDown') : readerMoreSymbol(this.nativeChrome), iconSize: 12,
             iconColor: readerAppColor(timer ? 'TOK_READ_INK' : 'TOK_READ_PRIMARY', this.scheme),
@@ -514,29 +540,43 @@ export struct ReaderIslandTimerMoreRow {
           });
         }.height(this.actionHeight()).padding({ left: timer ? 10 : 12, right: 10 }).borderRadius(15)
           .attributeModifier(new ReaderPressFeedback(readerAppColor(timer ? 'TOK_READ_PILL' : 'TOK_READ_CIRCLE', this.scheme),
-            this.scheme, 15, 15, timer ? this.timerEnabledInput : this.enabledInput, this.pressedKey === (timer ? 'timer' : 'more'), false))
+            this.scheme, 15, 15, timer ? (this.timerEnabledInput && this.timerDomainEnabled) : this.enabledInput, this.pressedKey === (timer ? 'timer' : 'more'), false))
           .animation(readerPressAnimation(this.reduceMotion))
           .alignItems(VerticalAlign.Center);
       }.alignItems(VerticalAlign.Center)
         .scale(readerPressScale(this.pressedKey === (timer ? 'timer' : 'more'), this.reduceMotion))
-        .opacity(readerPressOpacity(this.pressedKey === (timer ? 'timer' : 'more'), this.reduceMotion))
+        .opacity(readerPressOpacity(
+          this.pressedKey === (timer ? 'timer' : 'more'),
+          this.reduceMotion,
+          timer ? readerTtsControlEnabledOpacity(this.timerDomainEnabled) : 1,
+        ))
         .animation(readerPressAnimation(this.reduceMotion));
-    }.id(timer ? this.timerButtonId : this.moreButtonId).height(this.actionHeight()).padding(0)
+    }.id((timer ? this.timerButtonId : this.moreButtonId).length > 0 ? (timer ? this.timerButtonId : this.moreButtonId) : undefined).height(this.actionHeight()).padding(0)
+      .constraintSize({ maxWidth: '100%' })
       .margin({ top: 7, bottom: 7 }).backgroundColor(Color.Transparent)
       .responseRegion(readerActionTouchRegion('100%', this.actionHeight()))
-      .enabled(timer ? this.timerEnabledInput : this.enabledInput)
-      .accessibilityText(timer ? `定时停止，当前${this.timerText}，点击切换` : this.moreText)
+      .enabled(timer ? this.timerDomainEnabled : true)
+      .hitTestBehavior((timer ? this.timerEnabledInput : this.enabledInput) ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityText(timer
+        ? (this.timerAccessibilityLabel || readerTtsTimerControlAccessibilityText(this.timerText, this.timerDomainEnabled))
+        : this.moreText)
+      .accessibilityDescription(timer ? readerTtsControlAccessibilityDescription(this.timerDomainEnabled, '停止后可调整') : '')
       .onTouch((event: TouchEvent): void => this.observeTouch(event, timer ? 'timer' : 'more',
-        timer ? this.timerEnabledInput : this.enabledInput))
+        timer ? (this.timerEnabledInput && this.timerDomainEnabled) : this.enabledInput))
       .onClick((): void => {
         if (timer) {
-          if (this.timerEnabledInput) this.onCycleTimer();
+          if (this.timerEnabledInput && this.timerDomainEnabled) this.onCycleTimer();
         } else if (this.enabledInput) this.onOpenMore();
       });
   }
 
   build() {
-    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween, alignItems: ItemAlign.Center }) {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      justifyContent: FlexAlign.SpaceBetween,
+      alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) },
+    }) {
       this.action(true);
       this.action(false);
     }.width('100%').constraintSize({ minHeight: READER_ISLAND_REFINED_ROW_HEIGHT })

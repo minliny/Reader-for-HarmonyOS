@@ -1410,6 +1410,28 @@
       "effectiveHost": "当前启用 hostTransientToast 且 frameVisible 为真的 bindContentCover 底部弹层内，优先级 20，按底栏偏移避让。",
       "retireRule": "弹层关闭或覆盖层退场后卸载释放公共呈现注册；短反馈事实与失效规则仍由原业务 owner 持有。",
       "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.deleteConfirmationDialog::shared.dialog-surface",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
+      "owner": "ReaderControlTtsContent",
+      "member": "deleteConfirmationDialog",
+      "family": "shared.dialog-surface",
+      "category": "在线 TTS 删除确认的自绘有限弹框外框",
+      "effectiveHost": "当前阅读会话 TTS 管理弹层内，由 deleteCandidate、busy 与 accepts() 控制显示与按钮派发。",
+      "retireRule": "取消、关闭、退场或引擎从刷新列表消失且空闲时清除 deleteCandidate 与旧错误提示；删除进行中（busy）拦截取消、关闭与重复派发。",
+      "status": "registered-source-entry"
+    },
+    {
+      "id": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets#ReaderControlTtsContent.deleteConfirmationBody::shared.page-state",
+      "file": "entry/src/main/ets/features/reading/ui/ReaderControlTtsContent.ets",
+      "owner": "ReaderControlTtsContent",
+      "member": "deleteConfirmationBody",
+      "family": "shared.page-state",
+      "category": "在线 TTS 删除确认弹窗内的操作状态与失败提示",
+      "effectiveHost": "当前删除确认弹框 deleteConfirmationDialog 的正文槽位内，仅展示当前删除 RPC 的 busy 加载态或失败错误 message。",
+      "retireRule": "确认删除成功退出弹窗或取消确认（非 busy）时一并清除 deleteCandidate 与 message；busy 期间不丢失状态提示。",
+      "status": "registered-source-entry"
     }
   ],
   "dedicatedExceptions": [

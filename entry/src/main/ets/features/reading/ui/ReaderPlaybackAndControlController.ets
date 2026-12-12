@@ -178,9 +178,12 @@ export class ReaderPlaybackAndControlController {
         next.transition.intent = 'forward';
       }
     }
-    this.prepareControlPage(readerControlHostPage(next));
+    const previousVisit = this.ctx.shared.controlDirectory.visitRevision();
     this.ctx.renderState.chrome.controlOpenRevision += 1;
     this.ctx.shared.controlDirectory.request(next);
+    if (this.ctx.shared.controlDirectory.visitRevision() === previousVisit) {
+      this.prepareControlPage(readerControlHostPage(next));
+    }
     this.syncControlWindowChrome(false);
   }
 
@@ -250,7 +253,6 @@ export class ReaderPlaybackAndControlController {
     const timing = this.controlTiming();
     const next = setReaderControlHostPage(this.ctx.shared.controlDirectory.visualSession(), page, timing);
     this.requestControlSession(next);
-    this.prepareControlPage(page);
   }
 
   requestControlSession(next: ReaderControlSessionState): void {
@@ -711,6 +713,7 @@ export class ReaderPlaybackAndControlController {
       (snapshot.metadata.fact === 'loading' || snapshot.metadata.fact === 'refreshing');
     overlay.ttsConfigurationLoadFailed = !snapshot.metadata.hasValue &&
       (snapshot.metadata.fact === 'failed' || snapshot.metadata.fact === 'refreshFailed');
+    overlay.ttsConfigurationNotice = snapshot.notice ?? '';
     const pending = snapshot.durable.receipt.fact === 'pendingReconciliation' || snapshot.selection.receipt.fact === 'pendingReconciliation';
     if (pending !== overlay.ttsConfigurationRecovery.visible) {
       overlay.ttsConfigurationRecovery = { message: pending ? '朗读配置结果尚未确认，请核对当前配置。' : '',

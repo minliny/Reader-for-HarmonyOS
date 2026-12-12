@@ -1,3 +1,5 @@
+import { LengthMetrics } from '@kit.ArkUI';
+import { readerActionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerPressOpacity, readerPressScale, readerAnimatePress, ReaderDelayedRowPress }
@@ -20,8 +22,13 @@ import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
   READER_AUTO_PAGE_FULL_MAX_SPEED_SECONDS,
   READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS,
+  beginReaderAutoPageSpeedPreview,
+  clearReaderAutoPageSpeedPreview,
+  createReaderAutoPageSpeedPreviewState,
+  effectiveReaderAutoPageSpeed,
   normalizeReaderAutoPageSpeedSeconds,
   normalizeReaderAutoPageTimerValue,
+  type ReaderAutoPageSpeedPreviewState,
   type ReaderAutoPageStatus,
 } from './ReaderAutoPageState';
 import { ReaderControlAutoPageIslandSection } from './ReaderControlAutoPageIslandSection';
@@ -57,13 +64,15 @@ export struct ReaderControlAutoPageContent {
   @Prop availableHeight: number = 190;
   @Prop fullViewportHeight: number = 666;
   @Prop expandedLayout: boolean = false;
-  @Prop @Watch('syncPulse') interactionEnabled: boolean = true;
+  @Prop @Watch('onInteractionChanged') interactionEnabled: boolean = true;
   @Prop @Watch('sourceChanged') form: ReaderControlForm = 'quick';
   @Prop @Watch('syncPulse') status: ReaderAutoPageStatus = 'stopped';
   @Prop timerSummaryText: string = '15:00';
   @Prop timerMinutes: number = 15;
   @Prop timerSeconds: number = 0;
   @Prop @Watch('acceptSpeed') speedSeconds: number = 8;
+  @Prop remainingSeconds: number = -1;
+  @Prop awaitingPageCommit: boolean = false;
   @Prop followHighlight: boolean = false;
   @Prop canPreviousChapter: boolean = false;
   @Prop canNextChapter: boolean = false;
@@ -86,10 +95,8 @@ export struct ReaderControlAutoPageContent {
     readerAnimatePress(this.getUIContext(), this.reducedMotion, (): void => { this.pressedKey = key; });
   });
   @State private detailsOpen: boolean = false;
-  @State private previewSpeed: number = -1;
-  @State private pendingSpeed: number = -1;
+  @State private speedPreview: ReaderAutoPageSpeedPreviewState = createReaderAutoPageSpeedPreviewState();
   @State private pulse: boolean = false;
-  private speedGeneration: number = 0;
   private mounting: number = 0;
   private mounted: boolean = false;
   private pulsingVisible: boolean = false;
@@ -117,12 +124,21 @@ export struct ReaderControlAutoPageContent {
     this.rowPress.cancel();
     this.mounted = false;
     this.mounting++;
-    this.acceptSpeed();
+    this.clearSpeedPreview();
     this.syncPulse();
   }
 
   private actionable(): boolean {
     return this.sourceOnly === 'none' && this.interactionEnabled && (this.inputCurrent?.() ?? true);
+  }
+
+  private onInteractionChanged(): void {
+    if (!this.actionable()) {
+      this.rowPress.cancel();
+      this.pressedKey = '';
+      this.clearSpeedPreview();
+    }
+    this.syncPulse();
   }
 
   private syncPulse(): void {
@@ -142,6 +158,7 @@ export struct ReaderControlAutoPageContent {
 
   private sourceChanged(): void {
     this.measured = undefined;
+    if (this.sourceDetached) this.clearSpeedPreview();
     this.syncPulse();
   }
 
@@ -182,41 +199,54 @@ export struct ReaderControlAutoPageContent {
   }
 
   private effectiveSpeed(): number {
-    if (this.previewSpeed >= READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS) return this.previewSpeed;
-    if (this.pendingSpeed >= READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS) return this.pendingSpeed;
-    return normalizeReaderAutoPageSpeedSeconds(this.speedSeconds);
+    return effectiveReaderAutoPageSpeed(this.speedSeconds, this.speedPreview);
+  }
+
+  private clearSpeedPreview(): void {
+    this.speedPreview = clearReaderAutoPageSpeedPreview(this.speedPreview);
   }
 
   private acceptSpeed(): void {
-    this.speedGeneration++;
-    this.pendingSpeed = -1;
+    this.clearSpeedPreview();
   }
 
   private editSpeed(value: number, mode: SliderChangeMode): void {
     if (!this.actionable() || !Number.isFinite(value)) {
-      this.previewSpeed = -1;
+      this.clearSpeedPreview();
       return;
     }
     const speed = normalizeReaderAutoPageSpeedSeconds(value);
     if (mode !== SliderChangeMode.End && mode !== SliderChangeMode.Click) {
-      this.previewSpeed = speed;
+      this.speedPreview = beginReaderAutoPageSpeedPreview(this.speedPreview, speed);
       return;
     }
-    this.previewSpeed = -1;
-    if (speed === this.effectiveSpeed()) return;
-    const generation = ++this.speedGeneration;
-    this.pendingSpeed = speed;
-    this.onSpeedChange(speed, (): void => { if (generation === this.speedGeneration) this.acceptSpeed(); });
+    const committed = normalizeReaderAutoPageSpeedSeconds(this.speedSeconds);
+    const activeTarget = this.speedPreview.pendingSpeed >= READER_AUTO_PAGE_FULL_MIN_SPEED_SECONDS
+      ? this.speedPreview.pendingSpeed
+      : committed;
+    if (speed === activeTarget) {
+      this.speedPreview = { previewSpeed: -1, pendingSpeed: this.speedPreview.pendingSpeed, generation: this.speedPreview.generation };
+      return;
+    }
+    const nextGeneration = this.speedPreview.generation >= Number.MAX_SAFE_INTEGER ? 1 : this.speedPreview.generation + 1;
+    this.speedPreview = { previewSpeed: -1, pendingSpeed: speed, generation: nextGeneration };
+    this.onSpeedChange(speed, (): void => {
+      if (nextGeneration === this.speedPreview.generation) this.clearSpeedPreview();
+    });
   }
 
   private timerValue(minutes: boolean): number {
     return normalizeReaderAutoPageTimerValue(minutes ? this.timerMinutes : this.timerSeconds, minutes);
   }
 
-  private timerReady(minutes: boolean, delta: number): boolean {
-    if (!readerControlAutoPageTimerEditable(this.status, this.actionable())) return false;
+  private timerDomainReady(minutes: boolean, delta: number): boolean {
+    if (this.status !== 'stopped') return false;
     const next = this.timerValue(minutes) + delta;
     return normalizeReaderAutoPageTimerValue(next, minutes) === next;
+  }
+
+  private timerReady(minutes: boolean, delta: number): boolean {
+    return readerControlAutoPageTimerEditable(this.status, this.actionable()) && this.timerDomainReady(minutes, delta);
   }
 
   private editTimer(minutes: boolean, delta: number): void {
@@ -239,7 +269,10 @@ export struct ReaderControlAutoPageContent {
       form: this.form,
       chapterTitle: this.chapterTitle,
       status: this.status,
+      speedSeconds: this.speedSeconds,
       effectiveSpeed: this.effectiveSpeed(),
+      remainingSeconds: this.remainingSeconds,
+      awaitingPageCommit: this.awaitingPageCommit,
       timerMinutes: this.timerMinutes,
       timerSeconds: this.timerSeconds,
       timerSummaryText: this.timerSummaryText,
@@ -266,6 +299,7 @@ export struct ReaderControlAutoPageContent {
       onSpeedSliderChange: (value: number, mode: SliderChangeMode): void => this.editSpeed(value, mode),
       onTimerChange: this.onTimerChange,
       onOpenMore: (): void => {
+        this.clearSpeedPreview();
         if (this.fixedIsland) this.onOpenMore();
         else this.detailsOpen = true;
       },
@@ -274,27 +308,34 @@ export struct ReaderControlAutoPageContent {
 
   @Builder
   private Timer(minutes: boolean) {
-    Row({ space: 10 }) {
+    Flex({
+      wrap: FlexWrap.Wrap,
+      justifyContent: FlexAlign.SpaceBetween,
+      alignItems: ItemAlign.Center,
+      space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(6) },
+    }) {
       Text(minutes ? '分钟' : '秒')
         .fontSize(13.5).lineHeight('18fp')
         .fontColor(readerAppColor('TOK_READ_INK', this.appScheme))
-        .layoutWeight(1);
-      ReaderSymbolStepButton({
-        symbol: readerUiSymbol('minus'), scheme: this.appScheme,
-        accessibilityLabel: minutes ? '减少一分钟' : '减少一秒',
-        actionEnabled: this.timerReady(minutes, -1),
-        onAction: (): void => this.editTimer(minutes, -1),
-      });
-      Text(String(this.timerValue(minutes)))
-        .constraintSize({ minWidth: 44 }).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
-        .textAlign(TextAlign.Center)
-        .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-      ReaderSymbolStepButton({
-        symbol: readerUiSymbol('plus'), scheme: this.appScheme,
-        accessibilityLabel: minutes ? '增加一分钟' : '增加一秒',
-        actionEnabled: this.timerReady(minutes, 1),
-        onAction: (): void => this.editTimer(minutes, 1),
-      });
+        .flexGrow(1);
+      Row({ space: 10 }) {
+        ReaderSymbolStepButton({
+          symbol: readerUiSymbol('minus'), scheme: this.appScheme,
+          accessibilityLabel: minutes ? '减少一分钟' : '减少一秒',
+          actionEnabled: this.timerDomainReady(minutes, -1),
+          onAction: (): void => this.editTimer(minutes, -1),
+        });
+        Text(String(this.timerValue(minutes)))
+          .constraintSize({ minWidth: 44 }).fontSize(13.5).lineHeight('18fp').fontFeature('"tnum" 1')
+          .textAlign(TextAlign.Center)
+          .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
+        ReaderSymbolStepButton({
+          symbol: readerUiSymbol('plus'), scheme: this.appScheme,
+          accessibilityLabel: minutes ? '增加一分钟' : '增加一秒',
+          actionEnabled: this.timerDomainReady(minutes, 1),
+          onAction: (): void => this.editTimer(minutes, 1),
+        });
+      }.alignItems(VerticalAlign.Center).flexShrink(0);
     }.width('100%').constraintSize({ minHeight: 44 });
   }
 
@@ -312,15 +353,25 @@ export struct ReaderControlAutoPageContent {
             .scale(readerPressScale(this.pressedKey === 'back', this.reducedMotion))
             .opacity(readerPressOpacity(this.pressedKey === 'back', this.reducedMotion))
             .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'back', this.actionable()); })
-            .responseRegion({ x: 0, y: -5, width: '100%', height: 44 })
-            .enabled(this.actionable())
-            .onClick((): void => { if (this.actionable()) this.detailsOpen = false; });
+            .responseRegion(readerActionTouchRegion('100%', this.fontScale >= 1.6 ? 44 : 34))
+            .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
+            .onClick((): void => {
+              if (this.actionable()) {
+                this.clearSpeedPreview();
+                this.detailsOpen = false;
+              }
+            });
         }
         Column({ space: 8 }) {
-          Row({ space: 8 }) {
+          Flex({
+            wrap: FlexWrap.Wrap,
+            justifyContent: FlexAlign.SpaceBetween,
+            alignItems: ItemAlign.Center,
+            space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(4) },
+          }) {
             Text('翻页间隔').fontFamily(READER_FONT_NOTO_SANS_SC_UI_BOLD)
               .fontSize(13).lineHeight('18fp').fontWeight(FontWeight.Bold)
-              .layoutWeight(1).fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
+              .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
             Text(`${this.effectiveSpeed()} 秒`).fontSize(13).lineHeight('18fp').fontFeature('"tnum" 1')
               .fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme));
           }.width('100%');
@@ -338,7 +389,7 @@ export struct ReaderControlAutoPageContent {
             .accessibilityText('自动翻页间隔')
             .trackColor(readerAppColor('TOK_READ_SLIDER_TRACK', this.appScheme))
             .selectedColor(readerAppColor('TOK_READ_PRIMARY', this.appScheme))
-            .enabled(this.actionable())
+            .hitTestBehavior(this.actionable() ? HitTestMode.Default : HitTestMode.None)
             .onChange((value: number, mode: SliderChangeMode): void => this.editSpeed(value, mode));
         }
           .width('100%').padding(12).borderRadius(14)
@@ -358,16 +409,29 @@ export struct ReaderControlAutoPageContent {
           .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
 
-        Row({ space: 8 }) {
-          Text('翻页时高亮').fontSize(14).lineHeight('19fp').layoutWeight(1)
+        Flex({
+          wrap: FlexWrap.Wrap,
+          justifyContent: FlexAlign.SpaceBetween,
+          alignItems: ItemAlign.Center,
+          space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) },
+        }) {
+          Text(this.status === 'stopped' ? '翻页时高亮' : '翻页时高亮（停止后可调整）')
+            .fontSize(14).lineHeight('19fp').flexGrow(1)
+            .width(this.fontScale >= 1.6 ? '100%' : 120)
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
-          ReaderToggle({
-            value: this.followHighlight,
-            actionEnabled: this.actionable(),
-            inputIdentity: 'reader-auto-page:followHighlight',
-            accessibilityLabel: '翻页时高亮',
-            onToggle: (enabled: boolean): void => { if (this.actionable()) this.onFollowHighlightChange(enabled); },
-          });
+          Stack({ alignContent: Alignment.Center }) {
+            ReaderToggle({
+              value: this.followHighlight,
+              actionEnabled: this.status === 'stopped',
+              inputIdentity: 'reader-auto-page:followHighlight',
+              accessibilityLabel: this.status === 'stopped' ? '翻页时高亮' : '翻页时高亮（停止后可调整）',
+              onToggle: (enabled: boolean): void => {
+                if (readerControlAutoPageTimerEditable(this.status, this.actionable())) {
+                  this.onFollowHighlightChange(enabled);
+                }
+              },
+            });
+          }.width(44).height(44).flexShrink(0);
         }
           .width('100%').padding(12).borderRadius(14)
           .backgroundColor(readerAppColor('TOK_READ_STRIP', this.appScheme))
@@ -376,9 +440,11 @@ export struct ReaderControlAutoPageContent {
     }
       .id(this.moreSheetMode ? 'reader-control-module-autoPage-details' : 'reader-control-module-autoPage')
       .width('100%')
-      .height(this.moreSheetMode ? undefined : this.availableHeight)
-      .constraintSize(this.moreSheetMode ? { maxHeight: Math.max(240, this.availableHeight) } : undefined)
-      .onScrollStart((): void => this.rowPress.cancel())
+      .height(this.moreSheetMode ? '100%' : this.availableHeight)
+      .onScrollStart((): void => {
+        this.rowPress.cancel();
+        if (!this.actionable()) this.clearSpeedPreview();
+      })
       .transition(TransitionEffect.OPACITY.animation(readerMotionAnimateParam('reader.module.layer', this.reducedMotion)))
       .scrollBar(BarState.Auto);
   }

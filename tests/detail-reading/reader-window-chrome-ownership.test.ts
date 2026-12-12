@@ -205,6 +205,7 @@ function makeControllerContext(flags: {
     session: { ttsState: { status: 'idle' }, ttsKeepScreenOn: false },
     overlay: {
       launchRenderWorkBlocked: () => false,
+      launchControlsBlocking: () => false,
       appearanceSaveRecovery: { message: '', visible: false, canRetry: false, generation: 0 },
       appearanceSaveRecoveryBusy: false,
       readerSettingsRecovery: { message: '', visible: false, canRetry: false, generation: 0 },

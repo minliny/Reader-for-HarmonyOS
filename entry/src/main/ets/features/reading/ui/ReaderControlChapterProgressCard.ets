@@ -15,6 +15,7 @@ import { READER_NO_SHADOW } from '../../../ui/surfaces/ReaderSurfaceMaterial';
 import { readerFloatingPlateShadow, readerFrostedInnerSurfaceColor } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import {
   READER_CONTROL_PROGRESS_MAX, READER_CONTROL_PROGRESS_MIN, READER_CONTROL_PROGRESS_STEP,
+  readerControlBookmarkPillHitBounds,
 } from './ReaderControlLayout';
 
 /** The existing Home card surface. The panel provides measured extents, owns
@@ -33,9 +34,10 @@ export struct ReaderControlChapterProgressCard {
   @Prop nextEnabled: boolean = false;
   @Prop menuOccludesActions: boolean = false;
   @Prop actionScope: string = '';
-  @Prop bookmarkLaneHeight: number = 44;
+  @Prop bookmarkLaneHeight: number = 34;
   @Prop bookmarkWidth: number = 86;
   @Prop bookmarkHeight: number = 28;
+  @Prop sliderEnabled: boolean = true;
   @Prop pageBookmarkStatus: 'unknown' | 'empty' | 'bookmarked' = 'unknown';
   @Prop pageBookmarkEnabled: boolean = false;
   @Prop bookmarkInputEnabled: boolean = false;
@@ -89,7 +91,8 @@ export struct ReaderControlChapterProgressCard {
     Row({ space: 8 }) {
       ReaderIconButton({ specId: 'reader-chapter-step', scheme: this.appScheme,
         symbol: readerUiSymbol('chevronLeft'),
-        accessibilityLabel: '上一章', actionEnabled: this.previousEnabled,
+        verticalTargetLimit: this.titleLaneHeight,
+        focusId: this.previousChapterFocusId(), accessibilityLabel: '上一章', actionEnabled: this.previousEnabled,
         actionScope: this.actionScope,
         onTap: this.onPreviousChapter,
       });
@@ -111,6 +114,7 @@ export struct ReaderControlChapterProgressCard {
 
       ReaderIconButton({ specId: 'reader-chapter-step', scheme: this.appScheme,
         symbol: readerUiSymbol('chevronRight'),
+        verticalTargetLimit: this.titleLaneHeight,
         focusId: this.nextChapterFocusId(), accessibilityLabel: '下一章', actionEnabled: this.nextEnabled,
         actionScope: this.actionScope,
         onTap: this.onNextChapter,
@@ -123,6 +127,8 @@ export struct ReaderControlChapterProgressCard {
     .alignItems(VerticalAlign.Center)
     .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto');
   }
+
+  private previousChapterFocusId(): string { return `reader-control-previous-chapter:${this.actionScope}`; }
 
   private nextChapterFocusId(): string { return `reader-control-next-chapter:${this.actionScope}`; }
 
@@ -186,8 +192,12 @@ export struct ReaderControlChapterProgressCard {
           .shadow(this.frosted && this.pageBookmarkStatus !== 'bookmarked' ?
             readerFloatingPlateShadow(this.appScheme) : READER_NO_SHADOW);
       }.id('novel-bookmark-pill').width(this.bookmarkWidth).height(this.bookmarkHeight)
-        .responseRegion({ x: 0, y: -(Math.max(0, 44 - this.bookmarkHeight) / 2),
-          width: '100%', height: Math.max(44, this.bookmarkHeight) })
+        .responseRegion({
+          x: 0,
+          y: readerControlBookmarkPillHitBounds(this.bookmarkHeight, this.bookmarkLaneHeight).y,
+          width: '100%',
+          height: readerControlBookmarkPillHitBounds(this.bookmarkHeight, this.bookmarkLaneHeight).height,
+        })
         .padding(0).backgroundColor(Color.Transparent)
         .accessibilityText(this.pageBookmarkStatus === 'bookmarked' ? '已加书签，点击移除' : '加书签')
         .enabled(this.pageBookmarkEnabled)
@@ -225,15 +235,20 @@ export struct ReaderControlChapterProgressCard {
       })
       .trackThickness(5)
       .blockSize({ width: 18, height: 18 })
-      .blockColor(readerAppColor('TOK_SURFACE_SOLID_OPAQUE', this.appScheme))
-      .blockBorderColor(readerAppColor('TOK_ACCENT', this.appScheme))
+      .blockColor(readerAppColor(this.sliderEnabled ? 'TOK_SURFACE_SOLID_OPAQUE' : 'TOK_READ_DISABLED_BG', this.appScheme))
+      .blockBorderColor(readerAppColor(this.sliderEnabled ? 'TOK_ACCENT' : 'TOK_READ_MUTED', this.appScheme))
       .blockBorderWidth(2.778)
-      .selectedColor(readerAppColor('TOK_ACCENT', this.appScheme))
-      .trackColor(readerAppColor('TOK_BORDER', this.appScheme))
+      .selectedColor(readerAppColor(this.sliderEnabled ? 'TOK_ACCENT' : 'TOK_READ_MUTED', this.appScheme))
+      .trackColor(readerAppColor(this.sliderEnabled ? 'TOK_BORDER' : 'TOK_READ_SLIDER_TRACK', this.appScheme))
       .showSteps(false)
       .showTips(false)
       .enableHapticFeedback(false)
+      .opacity(this.sliderEnabled ? 1 : 0.45)
+      .enabled(this.sliderEnabled)
+      .hitTestBehavior(this.sliderEnabled && !this.menuOccludesActions ? HitTestMode.Default : HitTestMode.None)
+      .accessibilityLevel(this.menuOccludesActions ? 'no-hide-descendants' : 'auto')
       .accessibilityText('阅读进度')
+      .accessibilityDescription(this.sliderEnabled ? `当前${Math.round(this.progressPercent)}%` : '当前不可调节')
       .attributeModifier(this.paperMaterial)
       .onChange(this.boundProgressChangeHandler())
       .layoutWeight(1)

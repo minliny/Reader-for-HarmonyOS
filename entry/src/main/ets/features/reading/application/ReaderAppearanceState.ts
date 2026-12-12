@@ -284,6 +284,19 @@ export function moveReaderAppearanceFontSlot(
   return next;
 }
 
+/** Top 4 selectable font slots shown in the compact quick-island grid (excluding 'import'). */
+export function quickReaderAppearanceFontSlots(
+  fontOrder: readonly ReaderAppearanceFontSlot[],
+): ReaderAppearanceFontSlot[] {
+  const result: ReaderAppearanceFontSlot[] = [];
+  for (const slot of fontOrder) {
+    if (slot === 'import') continue;
+    result.push(slot);
+    if (result.length >= 4) break;
+  }
+  return result;
+}
+
 export function setReaderAppearanceCustomFont(
   snapshot: ReaderAppearanceSnapshot,
   descriptor: ReaderCustomFontDescriptor,
@@ -344,6 +357,17 @@ export function setReaderAppearanceMetric(
     case 'pageMarginOffset': next.pageMarginOffset = boundedValue; break;
   }
   return normalizeReaderAppearanceSnapshot(next);
+}
+
+export function formatReaderAppearanceMetricValue(
+  snapshot: ReaderAppearanceSnapshot,
+  metric: ReaderAppearanceMetric,
+): string {
+  if (metric === 'fontSize') return `${snapshot.fontSize}`;
+  if (metric === 'lineHeightMultiplier') return snapshot.lineHeightMultiplier.toFixed(2);
+  if (metric === 'paragraphSpacing') return `${snapshot.paragraphSpacing}`;
+  if (metric === 'letterSpacing') return snapshot.letterSpacing.toFixed(1);
+  return `${snapshot.pageMarginOffset ?? 0}`;
 }
 
 export function readerAppearanceMetricRange(metric: ReaderAppearanceMetric): ReaderAppearanceMetricRange {

@@ -88,6 +88,7 @@ export interface ReaderViewportEffects {
   readonly awaitOrdinaryFirstPagePersistence: () => Promise<void>;
   readonly deferReplaceReload: () => void;
   readonly reloadCurrentChapter: (reason: string) => void;
+  readonly reconcileLaunchLayout?: () => void;
 }
 
 /** Owns viewport layout geometry, reader appearance/settings/window policy/brightness and Chinese conversion/replace reloads. */
@@ -176,6 +177,7 @@ export class ReaderViewportAndPrefsController {
       (): void => this.requestReaderWindowChrome(),
       this.visibleScalar(),
     );
+    this.effects.reconcileLaunchLayout?.();
   }
 
   private visibleScalar(): number {
@@ -837,7 +839,7 @@ export class ReaderViewportAndPrefsController {
   syncVolumeKeyPolicy(snapshot: ReaderSettingsSnapshot = this.settingsSnapshot()): void {
     const available = snapshot.volumeKeysTurnPage && this.ctx.renderState.published.ready && !this.ctx.renderState.published.screenLocked &&
       this.ctx.renderState.pageInteractionEnabled(this.ctx.route) && !this.ctx.route.windowChromeOverlayActive() &&
-      this.ctx.renderState.overlay.sessionLaunch === undefined && !ReaderNativeAlertWindow.isPresented();
+      !this.ctx.renderState.overlay.launchControlsBlocking() && !ReaderNativeAlertWindow.isPresented();
     this.systemEvents?.setVolumeKeyHandler(available ? (direction: ReaderPageTurnDirection): void => this.onVolumeKeyPageTurn(direction) : undefined);
   }
 
@@ -860,7 +862,7 @@ export class ReaderViewportAndPrefsController {
     const controls = readerControlContentLocation(this.ctx.shared.controlDirectory.visualSession());
     return readerSmartGestureAction(gesture, route.smartGestureSettings(), {
       foreground: renderState.controlInputEnabled(route) && !this.ctx.renderState.published.screenLocked,
-      controlsOpen: readerControlHostVisible(renderState.chrome.controlSession) || this.ctx.renderState.overlay.sessionLaunch !== undefined,
+      controlsOpen: readerControlHostVisible(renderState.chrome.controlSession) || this.ctx.renderState.overlay.launchControlsBlocking(),
       directoryOpen: controls.level === 'secondary' && controls.module === 'directory',
       sourceSwitchOpen: route.sourceSwitchPresentationVisible() || route.windowChromeOverlayActive(),
       settingsOpen: controls.level === 'secondary' && (controls.module === 'settings' || controls.module === 'appearance'),
