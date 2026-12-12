@@ -119,22 +119,57 @@ export interface ReaderTopGradientBlur {
   options: ReaderLinearGradientBlurOptions;
 }
 
+export const READER_BOTTOM_FEATHER_VP: number = 24;
+
+function roundFraction(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 export function readerTopGradientBlurOptions(viewportHeight: number, safeTop: number, progress: number,
-  barHeight: number = READER_TOP_BAR_HEIGHT_VP, featherVp: number = READER_TOP_FEATHER_VP):
+  barHeight: number = READER_TOP_BAR_HEIGHT_VP, featherVp: number = READER_TOP_FEATHER_VP,
+  bottomBandHeight: number = 0, bottomFeatherVp: number = READER_BOTTOM_FEATHER_VP):
   ReaderTopGradientBlur | undefined {
-  const radius = Math.round(READER_TOP_FEATHER_VP * readerUnitProgress(progress));
+  const topRamp = readerUnitProgress(progress);
+  const topRadius = Math.round(READER_TOP_FEATHER_VP * topRamp);
   const topBand = safeTop + barHeight;
   const fadeEnd = topBand + featherVp;
-  if (radius === 0 || !Number.isFinite(viewportHeight) || !Number.isFinite(fadeEnd) ||
-    safeTop < 0 || viewportHeight <= fadeEnd) return undefined;
-  const safeStop = safeTop / viewportHeight;
-  const bandStop = topBand / viewportHeight;
-  const endStop = fadeEnd / viewportHeight;
-  if (safeStop >= bandStop || bandStop >= endStop) return undefined;
-  const fractionStops: ReaderFractionStop[] = [[1, 0]];
-  if (safeStop > 0) fractionStops.push([0.72, safeStop]);
-  fractionStops.push([0.28, bandStop], [0, endStop]);
-  return { radius, options: { fractionStops, direction: READER_TOP_GRADIENT_DIRECTION } };
+  const safeStop = Number.isFinite(viewportHeight) && viewportHeight > 0 ? safeTop / viewportHeight : 0;
+  const bandStop = Number.isFinite(viewportHeight) && viewportHeight > 0 ? topBand / viewportHeight : 0;
+  const endStop = Number.isFinite(viewportHeight) && viewportHeight > 0 ? fadeEnd / viewportHeight : 0;
+  const topValid = topRadius > 0 && Number.isFinite(viewportHeight) && Number.isFinite(fadeEnd) &&
+    safeTop >= 0 && viewportHeight > fadeEnd && safeStop < bandStop && bandStop < endStop;
+
+  const hasBottom = Number.isFinite(bottomBandHeight) && bottomBandHeight > 0 &&
+    Number.isFinite(bottomFeatherVp) && bottomFeatherVp > 0 && Number.isFinite(viewportHeight) && viewportHeight > 0;
+  const bottomStart = hasBottom ? viewportHeight - bottomBandHeight - bottomFeatherVp : -1;
+  const bottomDockTop = hasBottom ? viewportHeight - bottomBandHeight : -1;
+  const bottomDockMid = hasBottom ? viewportHeight - bottomBandHeight * 0.65 : -1;
+  const bottomMinStart = topValid ? fadeEnd : 0;
+  const bottomValid = hasBottom && bottomStart > bottomMinStart &&
+    bottomDockTop > bottomStart && bottomDockMid > bottomDockTop && viewportHeight > bottomDockMid;
+
+  if (!topValid && !bottomValid) return undefined;
+  const fractionStops: ReaderFractionStop[] = [];
+  if (topValid) {
+    const scale = bottomValid ? topRamp : 1;
+    fractionStops.push([roundFraction(scale), 0]);
+    if (safeStop > 0) fractionStops.push([roundFraction(0.72 * scale), safeStop]);
+    fractionStops.push([roundFraction(0.28 * scale), bandStop], [0, endStop]);
+  } else {
+    fractionStops.push([0, 0]);
+  }
+  if (bottomValid) {
+    fractionStops.push(
+      [0, bottomStart / viewportHeight],
+      [0.32, bottomDockTop / viewportHeight],
+      [0.78, bottomDockMid / viewportHeight],
+      [1, 1],
+    );
+  }
+  return {
+    radius: bottomValid ? READER_TOP_FEATHER_VP : topRadius,
+    options: { fractionStops, direction: READER_TOP_GRADIENT_DIRECTION },
+  };
 }
 
 export function readerTopPaperVeilStops(scheme: string, safeTop: number, fadeEnd: number,
@@ -156,7 +191,7 @@ function readerPaperVeilColor(rgb: string, alpha: number): ReaderGradientColor {
   return '#' + Math.round(alpha * 255).toString(16).padStart(2, '0').toUpperCase() + rgb;
 }
 
-const READER_FOOTER_VEIL_FEATHER_VP = 56;
+const READER_FOOTER_VEIL_FEATHER_VP = 24;
 
 export interface ReaderFloatingFooterVeilPaint {
   height: number;
@@ -172,14 +207,12 @@ export function readerFloatingFooterVeilPaint(footer: ReaderPageFooterGeometry, 
   const feather = READER_FOOTER_VEIL_FEATHER_VP;
   const height = feather + footer.height + footer.bottom;
   const rgb = readerAppColor('TOK_PAPER', scheme).slice(-6);
-  const paper = readerPaperVeilColor(rgb, 1);
+  const night = scheme === 'night';
   return { height, colors: [
     [readerPaperVeilColor(rgb, 0), 0],
-    [readerPaperVeilColor(rgb, 0.25), feather * 0.35 / height],
-    [readerPaperVeilColor(rgb, 0.65), feather * 0.70 / height],
-    [readerPaperVeilColor(rgb, 0.90), feather / height],
-    [readerPaperVeilColor(rgb, 0.98), (feather + footer.height / 2) / height],
-    [paper, (feather + footer.height) / height],
-    [paper, 1],
+    [readerPaperVeilColor(rgb, night ? 0.34 : 0.28), feather / height],
+    [readerPaperVeilColor(rgb, night ? 0.66 : 0.58), (feather + footer.height / 2) / height],
+    [readerPaperVeilColor(rgb, night ? 0.82 : 0.76), (feather + footer.height) / height],
+    [readerPaperVeilColor(rgb, night ? 0.92 : 0.88), 1],
   ] };
 }

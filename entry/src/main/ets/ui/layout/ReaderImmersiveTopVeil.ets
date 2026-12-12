@@ -14,6 +14,7 @@ export struct ReaderImmersiveTopContent {
   @Prop scheme: string = 'day';
   @Prop effects: boolean = false;
   @Prop translucentVeil: boolean = false;
+  @Prop bottomBlurBand: number = 0;
   @State private viewportHeight: number = 0;
   private readonly blurAttachment: ReaderTopBlurAttachment = new ReaderTopBlurAttachment();
   @BuilderParam content: () => void = this.emptyContent;
@@ -22,7 +23,8 @@ export struct ReaderImmersiveTopContent {
 
   private gradientBlurSpec(): ReaderTopGradientBlur | undefined {
     return this.immersiveEnabled && this.effects
-      ? readerTopGradientBlurOptions(this.viewportHeight, this.safeTop, this.progress) : undefined;
+      ? readerTopGradientBlurOptions(this.viewportHeight, this.safeTop, this.progress,
+        READER_TOP_BAR_HEIGHT_VP, READER_TOP_FEATHER_VP, this.bottomBlurBand) : undefined;
   }
 
   private fadeEnd(): number {
