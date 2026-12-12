@@ -396,8 +396,15 @@ test('search tools, history chips and shelf actions keep hit and paint ownership
     assert.ok(buttons.length > 0, builder);
     for (const { attributes } of buttons) {
       assert.equal(controlledFeedback(attributes)[5].getText(), pressMotion(attributes));
-      assert.ok(findNodes(attributes.get('onTouch'), node => ts.isCallExpression(node) &&
-        node.expression.getText() === 'readerPressTarget').length > 0);
+      // The result toolbar and inline filter now scroll with the full-height list.
+      const observer = page === 'search/ui/LibrarySearchResults' ? 'this.rowPress.observe' : 'readerPressTarget';
+      const touches = findNodes(attributes.get('onTouch'), node => ts.isCallExpression(node) &&
+        node.expression.getText() === observer);
+      assert.equal(touches.length, 1);
+      if (observer === 'this.rowPress.observe') {
+        assert.equal(pressMotion(attributes), 'this.pressedKey === ' + touches[0].arguments[1].getText());
+        assert.equal(touches[0].arguments[2].getText(), attributes.get('enabled').getText());
+      }
     }
   }
   const history = componentAttributes(source('features/search/ui/ReaderLibrarySearchSurface'), 'Scroll');
@@ -482,4 +489,68 @@ test('short search windows retain a scrollable retry action and an independent r
   assert.equal(nodeProperties(states[0].arguments[0]).customActions, 'true');
   assert.equal(componentAttributes(hosts[0].component.body, 'List').length, 0);
   assert.ok(componentAttributes(results, 'List').some(({ attributes }) => attributes.has('onScrollIndex')));
+});
+
+test('scrolling filter choices share the page press owner and drive motion and paint from the same key', () => {
+  for (const [page, expected, key] of [
+    ['bookshelf/ui/BookshelfScene', 1, 'this.pressed'],
+    ['search/ui/LibrarySearchResults', 2, 'this.pressedKey'],
+  ]) {
+    const groups = findNodes(source('features/' + page), node => ts.isCallExpression(node) &&
+      node.expression.getText() === 'ReaderOptionGroup').map(node => nodeProperties(node.arguments[0]))
+      .filter(group => group.idPrefix?.includes('filter'));
+    assert.equal(groups.length, expected, page);
+    for (const group of groups) {
+      assert.equal(group.scrollPress, 'this.rowPress');
+      assert.equal(group.scrollPressedKey, key);
+      assert.equal(group.actionEnabled, 'this.filterCurrent(opening)');
+    }
+  }
+  const choices = source('ui/controls/ReaderOptionGroup');
+  const observations = findNodes(choices, node => attributeName(node) === 'observe');
+  assert.equal(observations.length, 1);
+  const [observe] = observations;
+  assert.equal(observe.expression.expression.getText(), 'this.scrollPress');
+  assert.ok(findNodes(method(choices, 'choicePressed'), node => ts.isBinaryExpression(node) &&
+    node.left.getText() === 'this.scrollPressedKey' && node.right.getText() === observe.arguments[1].getText()).length > 0);
+  for (const { component, attributes } of componentAttributes(choices, 'Button')) {
+    assert.equal(nodeProperties(component.arguments[0]).stateEffect, 'false');
+    const modifier = attributes.get('attributeModifier');
+    const paint = modifier.expression.getText() === 'ReaderActionAccessibility' ? modifier.arguments[4] : modifier;
+    const feedback = callArgs(paint, 'ReaderPressFeedback');
+    assert.equal(feedback[5].getText(), pressMotion(attributes));
+    assert.equal(feedback[6].getText(), 'this.scrollPress === undefined');
+    assert.equal(feedback[4].getText(), attributes.get('enabled').getText());
+    callArgs(attributes.get('responseRegion'), 'readerUnionTouchRegion');
+  }
+});
+
+test('streaming filter counts refresh chip text and accessibility without replacing either layout’s buttons', () => {
+  const group = source('ui/controls/ReaderOptionGroup');
+  const loops = findNodes(method(group, 'chipsRow'), node => ts.isCallExpression(node) &&
+    node.expression.getText() === 'ForEach');
+  assert.equal(loops.length, 2);
+  for (const { arguments: [items, , key] } of loops) {
+    assert.equal(items.getText(), 'this.choices');
+    assert.equal(key.body.getText(), 'choice.id');
+  }
+  const [lookup] = method(group, 'liveChoice').body.statements;
+  const [match] = callArgs(lookup.expression, 'this.choices.find');
+  assert.equal(match.body.getText(), 'item.id === id');
+  const [{ component, attributes }] = componentAttributes(method(group, 'chipButton'), 'Button');
+  const [label] = componentAttributes(component.body, 'Text');
+  assert.equal(label.component.arguments[0].getText(), "this.liveChoice(choice.id)?.label ?? ''");
+  const [spoken] = callArgs(attributes.get('attributeModifier'), 'ReaderActionAccessibility');
+  assert.equal(spoken.getText(), 'this.choiceAccessibility(this.liveChoice(choice.id) ?? choice)');
+});
+
+test('directory locate can be enabled without an ordinal while the edge actions stay available', () => {
+  const bar = source('ui/patterns/ReaderDirectoryLocateBar');
+  const [enabled] = method(bar, 'actionEnabled').body.statements;
+  assert.deepEqual(callArgs(enabled.expression, 'readerDirectoryActionEnabled').map(arg => arg.getText()), ['kind', 'this.canLocate']);
+  const [{ attributes }] = componentAttributes(bar, 'Text');
+  assert.equal(attributes.get('enabled').getText(), 'this.actionEnabled(kind)');
+  const [guard] = attributes.get('onClick').body.statements;
+  assert.ok(ts.isIfStatement(guard) && ts.isReturnStatement(guard.thenStatement));
+  assert.equal(guard.expression.getText(), '!this.actionEnabled(kind)');
 });

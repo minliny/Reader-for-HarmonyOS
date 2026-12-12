@@ -1,6 +1,5 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { bookCoverDisplayUrl, bookCoverKindLabel } from '../../../app/library/BookCoverDisplay';
-import { isReaderNativeChromeStyle, type ReaderNavigationPreferences } from '../../../common/HarmonyCapabilityPolicy';
 import type { BookAcquisitionCoordinator } from '../../reading/application/BookAcquisitionCoordinator';
 import { ReaderActionAccessibility, readerUnionTouchRegion } from '../../../ui/controls/ReaderActionAccessibility';
 import { ReaderButton } from '../../../ui/controls/ReaderButton';
@@ -9,11 +8,10 @@ import { MESSAGE_ACTION } from '../../../ui/foundation/ReaderMessageStyle';
 import { ReaderPageState } from '../../../ui/feedback/ReaderPageState';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDiffArkUI';
-import { ReaderDelayedRowPress, ReaderPressTarget, readerAnimatePress, readerPressAnimation, readerPressOpacity,
-  readerPressScale, readerPressTarget } from '../../../ui/foundation/ReaderPressMotion';
+import { ReaderDelayedRowPress, readerAnimatePress, readerPressAnimation, readerPressOpacity, readerPressScale } from '../../../ui/foundation/ReaderPressMotion';
 import { readerMotionAnimateParam } from '../../../ui/foundation/ReaderMotionPolicy';
 import { readerPageAreaLength } from '../../../ui/layout/ReaderPageShell';
-import { SEARCH_FILTER_CARD_GAP, SEARCH_FILTER_CARD_PADDING, SearchFilterOpening,
+import { SEARCH_FILTER_CARD_GAP, SEARCH_FILTER_CARD_PADDING, SearchFilterCounts, SearchFilterOpening, SearchResultListLayout,
   searchFilterContentWidth, searchFilterInset, searchFiltersFitInline, searchFilterSummary } from '../presentation/SearchFilterLayout';
 import { ReaderPressFeedback } from '../../../ui/foundation/ReaderPressFeedback';
 import { readerAppColor } from '../../../ui/foundation/ReaderThemeRegistry';
@@ -21,6 +19,8 @@ import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import {
+  TYPE_CARD_SECTION_HEADING,
+  TYPE_SHELF_FILTER_LABEL,
   TYPE_SEARCH_RESULT_AUTHOR,
   TYPE_SEARCH_RESULT_CHAPTER,
   TYPE_SEARCH_RESULT_INTRO,
@@ -32,8 +32,7 @@ import { NoCoverCover, noCoverGlyph } from '../../../ui/patterns/NoCoverCover';
 import { ReaderBottomSheet } from '../../../ui/surfaces/ReaderBottomSheet';
 import { ReaderBoundedSurface } from '../../../ui/surfaces/ReaderBoundedSurface';
 import { ReaderBoundedSurfaceHeader } from '../../../ui/surfaces/ReaderBoundedSurfaceHeader';
-import { defaultNavigationPreferences } from '../../../ui/surfaces/ReaderSurfaceMaterial';
-import { readerNativeScrolledHeaderSolid, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
+import { readerSurfaceElevation, resolveSheetSpec } from '../../../ui/surfaces/ReaderSurfaceSpecs';
 import type { SearchSnapshot } from '../application/SearchHost';
 import type { SearchBook } from '../application/SearchGateway';
 import { LibrarySearchPresentation } from '../presentation/LibrarySearchPresentation';
@@ -43,6 +42,8 @@ type SearchResultAction = 'reset' | 'retry' | 'sources' | 'more';
 
 interface PaintedResult {
   row: SearchResultRow;
+  sourceCount: number;
+  intro: string;
   renderKey: string;
   cover: string | undefined;
 }
@@ -56,17 +57,14 @@ interface FilterEvidence {
   rowCount: number;
 }
 
-const SOURCE_CHOICES: ReaderOptionChoice[] = [
-  { id: '全部', label: '全部' }, { id: '本地', label: '本地' },
-  { id: '在线', label: '在线', controlId: 'reader-search-filter-online' },
-];
-const TYPE_CHOICES: ReaderOptionChoice[] = [
-  { id: '全部类型', label: '全部' }, { id: '小说', label: '小说' }, { id: '漫画', label: '漫画' },
-];
+interface ResultLine {
+  items: PaintedResult[];
+  key: string;
+}
 
-interface SearchTagChipParams {
-  text: string;
-  accent: boolean;
+interface SearchViewport {
+  width: number;
+  height: number;
 }
 
 @Component
@@ -83,32 +81,19 @@ struct LibrarySearchResultCard {
   onRowFocus: () => void = (): void => {};
   observeTouch: (event: TouchEvent) => void = (_event: TouchEvent): void => {};
 
-  @Builder
-  private tagChip($$: SearchTagChipParams) {
-    Text($$.text)
-      .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily)
-      .fontWeight(FontWeight.Medium)
-      .fontSize(11).lineHeight('14fp')
-      .fontColor(readerAppColor($$.accent ? 'TOK_GREEN' : 'TOK_MUTED', this.scheme))
-      .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-      .backgroundColor(readerAppColor($$.accent ? 'TOK_PRIMARY_SOFT' : 'TOK_FIELD_SURFACE', this.scheme))
-      .borderRadius(6)
-      .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-  }
-
   build() {
     Row({ space: 12 }) {
       Stack() {
         if (this.item.cover !== undefined && !this.coverFailed) {
-          Image(this.item.cover).width(60).height(90).borderRadius(6).objectFit(ImageFit.Cover)
+          Image(this.item.cover).width(60).height(84).borderRadius(6).objectFit(ImageFit.Cover)
             .accessibilityLevel('no').onError((): void => { this.coverFailed = true; });
         } else {
-          NoCoverCover({ coverWidth: 60, coverHeight: 90, glyph: noCoverGlyph(this.item.row.book.title),
+          NoCoverCover({ coverWidth: 60, coverHeight: 84, glyph: noCoverGlyph(this.item.row.book.title),
             author: this.item.row.book.author, kindLabel: bookCoverKindLabel(this.item.row.book.sourceId,
               this.item.row.book.category === 'comic' ? 'manga' : 'text', this.item.row.book.kind), cornerRadius: 6 });
         }
       }
-      .width(60).height(90).borderRadius(6).clip(true)
+      .width(60).height(84).borderRadius(6).clip(true)
       .border(this.item.cover !== undefined && !this.coverFailed ?
         { width: 0.7, color: readerAppColor('TOK_LINE_STRONG', this.scheme) } : undefined);
 
@@ -127,45 +112,54 @@ struct LibrarySearchResultCard {
               .flexShrink(0)
               .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily)
               .fontWeight(FontWeight.Medium)
-              .fontSize(11).lineHeight('14fp')
+              .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp)
+              .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_TAG.lineHeightFp, TYPE_SEARCH_RESULT_TAG.fontSizeFp))
               .fontColor(readerAppColor('TOK_GREEN', this.scheme))
               .backgroundColor(readerAppColor('TOK_PRIMARY_SOFT', this.scheme))
               .borderRadius(6).padding({ left: 6, right: 6, top: 2, bottom: 2 });
           }
         }.width('100%').alignItems(VerticalAlign.Top);
 
-        if (this.item.row.book.author.length > 0) {
-          Text(this.item.row.book.author)
-            .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
-            .fontSize(TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_AUTHOR.lineHeightFp, TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp))
+        Text(this.authorLine())
+          .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
+          .fontSize(TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_AUTHOR.lineHeightFp, TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp))
+          .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
+
+        if (this.excerptText().length > 0) {
+          Text(this.excerptText())
+            .fontFamily(this.item.intro.length > 0 ? TYPE_SEARCH_RESULT_INTRO.fontFamily : TYPE_SEARCH_RESULT_CHAPTER.fontFamily)
+            .fontSize(this.item.intro.length > 0 ? TYPE_SEARCH_RESULT_INTRO.fontSizeFp : TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp)
+            .lineHeight(this.item.intro.length > 0
+              ? readerLineHeightFp(TYPE_SEARCH_RESULT_INTRO.lineHeightFp, TYPE_SEARCH_RESULT_INTRO.fontSizeFp)
+              : readerLineHeightFp(TYPE_SEARCH_RESULT_CHAPTER.lineHeightFp, TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp))
+            .maxLines(this.item.intro.length > 0 ? 2 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
+            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
+        }
+
+        Row({ space: 6 }) {
+          Text(this.item.row.book.sourceName)
+            .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily)
+            .fontWeight(TYPE_SEARCH_RESULT_TAG.fontWeight)
+            .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp)
+            .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_TAG.lineHeightFp, TYPE_SEARCH_RESULT_TAG.fontSizeFp))
             .fontColor(readerAppColor('TOK_MUTED', this.scheme))
-            .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
-        }
-        if (this.item.row.book.latestChapterTitle !== undefined && this.item.row.book.latestChapterTitle.trim().length > 0) {
-          Text(this.item.row.book.category === 'comic' ?
-            `最新 · ${this.item.row.book.latestChapterTitle}` : this.item.row.book.latestChapterTitle)
-            .fontFamily(TYPE_SEARCH_RESULT_CHAPTER.fontFamily)
-            .fontSize(TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_CHAPTER.lineHeightFp, TYPE_SEARCH_RESULT_CHAPTER.fontSizeFp))
+            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+            .backgroundColor(readerAppColor(this.scheme === 'night' ? 'TOK_SURFACE_ELEVATED' : 'TOK_FIELD_SURFACE', this.scheme))
+            .borderRadius(6)
             .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        }
-        if ((this.item.row.book.intro ?? '').trim().length > 0) {
-          Text((this.item.row.book.intro ?? '').trim())
-            .fontFamily(TYPE_SEARCH_RESULT_INTRO.fontFamily)
-            .fontSize(TYPE_SEARCH_RESULT_INTRO.fontSizeFp)
-            .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_INTRO.lineHeightFp, TYPE_SEARCH_RESULT_INTRO.fontSizeFp))
-            .maxLines(2).textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor(readerAppColor('TOK_MUTED', this.scheme));
-        }
-        Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
-          this.tagChip({ text: this.item.row.book.category === 'comic' ? '漫画' : '小说', accent: false });
-          this.tagChip({ text: this.item.row.book.sourceName, accent: this.item.row.book.sourceId !== 'local' });
-          if (this.sourceCount() > 1) {
-            this.tagChip({ text: `等 ${this.sourceCount()} 个书源`, accent: true });
+            .constraintSize({ maxWidth: '68%' });
+          if (this.item.sourceCount > 1) {
+            Text(`等 ${this.item.sourceCount} 个书源`)
+              .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily)
+              .fontWeight(FontWeight.Regular)
+              .fontSize(TYPE_SEARCH_RESULT_TAG.fontSizeFp)
+              .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_TAG.lineHeightFp, TYPE_SEARCH_RESULT_TAG.fontSizeFp))
+              .fontColor(readerAppColor('TOK_MUTED', this.scheme))
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
           }
-        }.width('100%').margin({ top: 2 });
+        }.width('100%').alignItems(VerticalAlign.Center).margin({ top: 2 });
       }.layoutWeight(1).alignItems(HorizontalAlign.Start);
     }.width('100%').padding(12).borderRadius(14)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
@@ -180,25 +174,33 @@ struct LibrarySearchResultCard {
       .onClick((): void => { if (this.interactive) this.onSelect(this.item); });
   }
 
-  private sourceCount(): number {
-    return new Set<string>(this.item.row.variants.map((book: SearchBook): string => book.sourceId)).size;
+  private authorLine(): string {
+    const media = this.item.row.book.category === 'comic' ? '漫画' : '小说';
+    const author = this.item.row.book.author.trim();
+    return author.length > 0 ? `${author} · ${media}` : media;
+  }
+
+  private excerptText(): string {
+    const intro = this.item.intro;
+    if (intro.length > 0) return intro;
+    const chapter = (this.item.row.book.latestChapterTitle ?? '').trim();
+    return chapter.length > 0 ? `最新 · ${chapter}` : '';
   }
 }
 
 @Component
 export struct LibrarySearchResults {
   @StorageProp('readerAppScheme') private scheme: string = 'day';
-  @StorageProp('readerNavigationAppearancePreferences') private appearance: ReaderNavigationPreferences = defaultNavigationPreferences();
+  @StorageProp('readerAppForeground') private appForeground: boolean = true;
   @ObjectLink presentation: LibrarySearchPresentation;
   @Prop @Watch('visibilityChanged') presented: boolean = true;
   @Prop @Watch('syncRows') publicationRevision: number = 0;
   @Prop @Watch('filterLayoutChanged') headerBottom: number = 56;
   @Prop reduceMotion: boolean = false;
-  @Prop @Watch('filterLayoutChanged') expandedLayout: boolean = false;
+  @Prop @Watch('layoutChanged') expandedLayout: boolean = false;
   @StorageProp('readerSystemFontScale') @Watch('filterLayoutChanged') private fontScale: number = 1;
-  @State @Watch('filterLayoutChanged') private viewportWidth: number = 0;
-  @State @Watch('filterLayoutChanged') private viewportHeight: number = 0;
-  @State private toolPress: ReaderPressTarget | undefined = undefined;
+  @State @Watch('filterLayoutChanged') private viewport: SearchViewport = { width: 0, height: 0 };
+  @State @Watch('filterLayoutChanged') private counts: SearchFilterCounts = new SearchFilterCounts();
   @State private view: SearchSnapshot = { kind: 'idle', keyword: '', results: [], running: false,
     retrying: false, stopped: false, scanned: 0, total: 0, failedSourceCount: 0, skippedSourceCount: 0,
     hasMore: false, localFailed: false };
@@ -207,7 +209,10 @@ export struct LibrarySearchResults {
   @State private mediaFilter: SearchContentType = '全部类型';
   @State private filterOpening: SearchFilterOpening = new SearchFilterOpening(0, false);
   @State @Watch('panelChanged') private panel: 'none' | 'filter' | 'tasks' = 'none';
-  private readonly data: ReaderArrayDataSource<PaintedResult> = new ReaderArrayDataSource<PaintedResult>();
+  private readonly data: ReaderArrayDataSource<ResultLine> = new ReaderArrayDataSource<ResultLine>();
+  private layout = new SearchResultListLayout(false);
+  private restoreRequest = 0;
+  private queryRevision = -1;
   private readonly latestRows: Map<string, PaintedResult> = new Map<string, PaintedResult>();
   private readonly scroller: Scroller = new Scroller();
   @State private pressedKey: string = '';
@@ -230,6 +235,7 @@ export struct LibrarySearchResults {
     const view = this.presentation.host.viewState;
     this.sourceFilter = view.category;
     this.mediaFilter = view.contentType;
+    this.layout = new SearchResultListLayout(this.expandedLayout);
     this.mounted = true;
     this.presentation.model.temporaryBack = this.temporaryBack;
     this.syncRows();
@@ -237,7 +243,7 @@ export struct LibrarySearchResults {
   }
   aboutToDisappear(): void {
     this.mounted = false;
-    this.toolPress = undefined;
+    this.cancelRestore();
     this.rowPress.cancel();
     if (this.presentation.model.temporaryBack === this.temporaryBack) this.presentation.model.temporaryBack = undefined;
     this.coordinator?.setPreparationVisible(false);
@@ -248,7 +254,7 @@ export struct LibrarySearchResults {
     if (this.presented) { this.syncRows(); this.restorePosition(); }
     else {
       this.rowPress.cancel();
-      this.toolPress = undefined;
+      this.cancelRestore();
       this.panel = 'none';
       this.coordinator?.setPreparationVisible(false);
     }
@@ -259,10 +265,19 @@ export struct LibrarySearchResults {
     return true;
   }
 
+  private layoutChanged(): void {
+    const own = this.presentation.host.viewState;
+    const anchor = own.anchorIndex > 0 ? own.shownKeys[own.anchorIndex] : undefined;
+    this.layout = new SearchResultListLayout(this.expandedLayout);
+    this.syncRows();
+    this.restorePosition(anchor);
+    this.filterLayoutChanged();
+  }
+
   private inlineFilters(): boolean {
-    const width = searchFilterContentWidth(this.viewportWidth, this.expandedLayout, TOK_BORDER_W);
-    return searchFiltersFitInline(width, this.viewportHeight - this.headerBottom, this.fontScale,
-      TYPE_CHOICES, SOURCE_CHOICES, TOK_BORDER_W);
+    const width = searchFilterContentWidth(this.viewport.width, this.expandedLayout, TOK_BORDER_W);
+    return searchFiltersFitInline(width, this.viewport.height - this.headerBottom, this.fontScale,
+      this.typeChoices(), this.sourceChoices(), TOK_BORDER_W);
   }
 
   private panelChanged(): void {
@@ -271,10 +286,12 @@ export struct LibrarySearchResults {
   }
 
   private filterLayoutChanged(): void {
-    if (this.panel !== 'filter' || this.inlineFilters() === this.filterOpening.inline) return;
+    if (this.panel !== 'filter') return;
+    const opening = this.filterOpening.fit(this.inlineFilters());
+    if (opening === this.filterOpening) return;
     this.rowPress.cancel();
-    this.toolPress = undefined;
-    this.panelChanged();
+    this.filterOpening = opening;
+    this.prepareVisible();
   }
 
   private filterCurrent(opening: SearchFilterOpening): boolean {
@@ -291,8 +308,7 @@ export struct LibrarySearchResults {
 
   private setPanel(next: 'none' | 'filter' | 'tasks'): void {
     if (!this.accepting() || next === this.panel) return;
-    this.rowPress.cancel();
-    this.toolPress = undefined;
+    this.rowPress.cancelActive();
     if (this.reduceMotion || !this.inlineFilters() || (next !== 'filter' && this.panel !== 'filter')) {
       this.panel = next;
       return;
@@ -312,33 +328,48 @@ export struct LibrarySearchResults {
   private syncRows(): void {
     if (!this.mounted || !this.isCurrent()) return;
     const host = this.presentation.host, own = host.viewState;
+    if (this.queryRevision !== own.revision) {
+      this.cancelRestore();
+      this.queryRevision = own.revision;
+    }
     this.view = host.presentation();
-    const filtered = this.view.results.filter((book: SearchBook): boolean =>
-      (this.sourceFilter === '全部' || (this.sourceFilter === '本地') === (book.sourceId === 'local')) &&
-      (this.mediaFilter === '全部类型' || (this.mediaFilter === '漫画') === (book.category === 'comic')));
-    const rows = groupedSearchResults(filtered, host.shelfMembership() ?? [], this.view.keyword, own.shownKeys);
+    const counts = new SearchFilterCounts();
+    const rows = groupedSearchResults(this.view.results, host.shelfMembership() ?? [], this.view.keyword, own.shownKeys)
+      .filter((row: SearchResultRow): boolean =>
+        counts.include(row.book.sourceId, row.book.category === 'comic', this.sourceFilter, this.mediaFilter));
     own.shownKeys = rows.map((row: SearchResultRow): string => row.key);
     this.latestRows.clear();
-    this.data.replaceRows(rows.map((row: SearchResultRow): PaintedResult => {
+    const items = rows.map((row: SearchResultRow): PaintedResult => {
       const cover = bookCoverDisplayUrl(row.book.coverUrl) ?? row.variants.map((book: SearchBook): string | undefined =>
         bookCoverDisplayUrl(book.coverUrl)).find((url: string | undefined): boolean => url !== undefined);
       const sourceCount = new Set<string>(row.variants.map((book: SearchBook): string => book.sourceId)).size;
       const painted: PaintedResult = {
         row,
         cover,
-        renderKey: JSON.stringify([row.key, row.inBookshelf, row.book.sourceId, row.book.sourceName,
+        sourceCount,
+        intro: (row.book.intro ?? '').trim(),
+        renderKey: JSON.stringify([row.key, row.inBookshelf, row.book.category, row.book.kind, row.book.intro,
+          row.book.sourceId, row.book.sourceName,
           sourceCount, row.book.latestChapterTitle, row.book.title, row.book.author, cover]),
       };
       this.latestRows.set(row.key, painted);
       return painted;
-    }));
+    });
+    const lines: ResultLine[] = [];
+    for (let at = 0; at < items.length; at += this.layout.columns) {
+      const cells = items.slice(at, at + this.layout.columns);
+      lines.push({ items: cells, key: JSON.stringify(cells.map((cell: PaintedResult): string => cell.renderKey)) });
+    }
+    this.data.replaceRows(lines);
     this.count = rows.length;
+    this.counts = counts;
     this.prepareVisible();
   }
 
   private applyFilter(source: string, media: SearchContentType): void {
     if (!this.accepting()) return;
-    this.toolPress = undefined;
+    this.rowPress.cancelActive();
+    this.cancelRestore();
     this.sourceFilter = source;
     this.mediaFilter = media;
     const own = this.presentation.host.viewState;
@@ -349,7 +380,7 @@ export struct LibrarySearchResults {
     this.visibleStart = 0;
     this.visibleEnd = 0;
     this.syncRows();
-    if (this.count > 0) this.scroller.scrollToIndex(0);
+    if (this.count > 0) this.restorePosition();
     const probe = this.presentation.model.verification;
     if (probe?.enabled() === true) {
       const payload: FilterEvidence = { owner: this.presentation.model.currentOwner(), page: own.pageRevision,
@@ -357,30 +388,46 @@ export struct LibrarySearchResults {
       probe.emit('search-filter-applied', 'business', payload);
     }
   }
-  private restorePosition(): void {
+  private cancelRestore(): void {
+    this.restoreRequest += 1;
+    this.pendingKey = '';
+  }
+  private restoreCurrent(request: number, key: string): boolean {
+    return this.accepting() && this.queryRevision === this.presentation.host.viewState.revision &&
+      request === this.restoreRequest && this.pendingKey === key;
+  }
+  private restorePosition(layoutAnchor?: string): void {
     if (!this.accepting()) return;
     const own = this.presentation.host.viewState;
     const returning = own.takeReturningResult();
     if (returning.length > 0) this.pendingKey = returning;
     const key = this.pendingKey;
-    const at = key.length > 0 ? own.shownKeys.indexOf(key) : own.anchorIndex;
-    if (this.count <= 0 || at < 0) return;
-    const index = Math.min(at, this.count - 1);
+    const request = ++this.restoreRequest;
+    const anchor = key.length > 0 ? key : layoutAnchor ?? (own.anchorIndex > 0 ? own.shownKeys[own.anchorIndex] : undefined);
+    if (this.count <= 0) return;
     try {
       const ui = this.getUIContext();
       ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
-        if (!this.accepting() || index >= this.count) return;
-        try { this.scroller.scrollToIndex(index, false); } catch (_) { /* Scroller may be retired before post-layout delivery. */ }
+        if (!this.restoreCurrent(request, key)) return;
+        if (anchor === undefined) {
+          try { this.scroller.scrollToIndex(0, false); } catch (_) { /* Scroller may be retired before post-layout delivery. */ }
+          return;
+        }
+        const itemIndex = own.shownKeys.indexOf(anchor);
+        if (itemIndex < 0 || itemIndex >= this.count) return;
+        const listIndex = this.layout.listIndex(itemIndex);
+        try { this.scroller.scrollToIndex(listIndex, false); } catch (_) { /* Scroller may be retired before post-layout delivery. */ }
         if (key.length > 0) this.focusReturned(key);
       }));
     } catch (_) { /* A detached search list has no active native scroller. */ }
   }
   private focusReturned(key: string): void {
     if (this.pendingKey !== key) return;
+    const request = this.restoreRequest;
     try {
       const ui = this.getUIContext();
       ui.postFrameCallback(new ReaderPostLayoutFrame(ui, (): void => {
-        if (!this.accepting() || this.pendingKey !== key) return;
+        if (!this.restoreCurrent(request, key)) return;
         try {
           ui.getFocusController().requestFocus(this.rowId(key));
         } catch (_) { /* Focus target may wait for List virtualization. */ }
@@ -391,7 +438,9 @@ export struct LibrarySearchResults {
     return `reader-search-result:${this.presentation.host.viewState.revision}:${key}`;
   }
   private onViewport(start: number, end: number): void {
-    if (!this.accepting() || start < 0) return;
+    if (!this.accepting() || start < 0 || this.count === 0 || end < 1) return;
+    start = Math.min(this.count - 1, this.layout.firstItem(start));
+    end = this.layout.lastItem(end, this.count);
     this.visibleStart = start;
     this.visibleEnd = end;
     this.presentation.host.viewState.anchorIndex = start;
@@ -405,7 +454,8 @@ export struct LibrarySearchResults {
     const groups: SearchBook[][] = [];
     for (let index = this.visibleStart; index < Math.min(this.count, Math.max(this.visibleEnd + 1, this.visibleStart + 3)); index += 1) {
       if (groups.length === 6) break;
-      groups.push(this.data.getData(index).row.variants);
+      const line = this.data.getData(Math.floor(index / this.layout.columns));
+      groups.push(line.items[index % this.layout.columns].row.variants);
     }
     this.presentation.prepareGroups(coordinator, groups,
       this.panel === 'none' || (this.panel === 'filter' && this.inlineFilters()));
@@ -414,6 +464,29 @@ export struct LibrarySearchResults {
     if (!this.accepting()) return;
     this.coordinator?.beginSearch();
     this.presentation.host.retry();
+  }
+
+  private typeChoices(): ReaderOptionChoice[] {
+    return [
+      { id: '全部类型', label: `全部 (${this.counts.novels + this.counts.comics})` },
+      { id: '小说', label: `小说 (${this.counts.novels})` },
+      { id: '漫画', label: `漫画 (${this.counts.comics})` },
+    ];
+  }
+  private sourceChoices(): ReaderOptionChoice[] {
+    return [
+      { id: '全部', label: `全部 (${this.counts.local + this.counts.online})` },
+      { id: '本地', label: `本地 (${this.counts.local})` },
+      { id: '在线', label: `在线 (${this.counts.online})`, controlId: 'reader-search-filter-online' },
+    ];
+  }
+  private statusSummaryText(): string {
+    if (this.view.running) {
+      return this.count > 0
+        ? `已找到 ${this.count} 本 · 搜索中 ${this.view.scanned}/${this.view.total}`
+        : `正在并发检索 · ${this.view.scanned}/${this.view.total} 个书源`;
+    }
+    return `找到 ${this.count} 本 · 已搜索 ${this.view.scanned}/${this.view.total} 个书源`;
   }
 
   @Builder
@@ -431,7 +504,8 @@ export struct LibrarySearchResults {
     Column({ space: SEARCH_FILTER_CARD_GAP }) {
       Column({ space: 6 }) {
         this.filterLabel('类型');
-        ReaderOptionGroup({ variant: 'chips', choices: TYPE_CHOICES, selectedId: this.mediaFilter,
+        ReaderOptionGroup({ variant: 'chips', surfaceContext: 'card', scrollPress: this.rowPress,
+          scrollPressedKey: this.pressedKey, choices: this.typeChoices(), selectedId: this.mediaFilter,
           idPrefix: 'reader-search-filter-type', groupAccessibilityLabel: '类型',
           actionEnabled: this.filterCurrent(opening),
           onSelect: (id: string): void => {
@@ -439,9 +513,10 @@ export struct LibrarySearchResults {
           } });
       }.width('100%').alignItems(HorizontalAlign.Start);
       Column({ space: 6 }) {
-        this.filterLabel('书源');
-        ReaderOptionGroup({ variant: 'chips', choices: SOURCE_CHOICES, selectedId: this.sourceFilter,
-          idPrefix: 'reader-search-filter-source', groupAccessibilityLabel: '书源',
+        this.filterLabel('来源');
+        ReaderOptionGroup({ variant: 'chips', surfaceContext: 'card', scrollPress: this.rowPress,
+          scrollPressedKey: this.pressedKey, choices: this.sourceChoices(), selectedId: this.sourceFilter,
+          idPrefix: 'reader-search-filter-source', groupAccessibilityLabel: '来源',
           actionEnabled: this.filterCurrent(opening),
           onSelect: (id: string): void => {
             if (this.filterCurrent(opening)) this.applyFilter(id, this.mediaFilter);
@@ -452,16 +527,21 @@ export struct LibrarySearchResults {
 
   @Builder
   private filterLabel(label: string) {
-    Text(label).fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
-      .fontSize(13).lineHeight('18fp').fontColor(readerAppColor('TOK_MUTED', this.scheme));
+    Text(label).fontFamily(TYPE_SHELF_FILTER_LABEL.fontFamily).fontWeight(FontWeight.Medium)
+      .fontSize(TYPE_SHELF_FILTER_LABEL.fontSizeFp).lineHeight('18fp').fontColor(readerAppColor('TOK_MUTED', this.scheme));
   }
 
   @Builder
   private filterCard(opening: SearchFilterOpening) {
     Column({ space: SEARCH_FILTER_CARD_GAP }) {
       Row() {
-        Text('筛选条件').fontFamily(TYPE_SEARCH_RESULT_TITLE.fontFamily)
-          .fontSize(14).fontWeight(FontWeight.Medium).fontColor(readerAppColor('TOK_INK', this.scheme));
+        Text('筛选条件')
+          .fontFamily(TYPE_CARD_SECTION_HEADING.fontFamily)
+          .fontWeight(TYPE_CARD_SECTION_HEADING.fontWeight)
+          .fontSize(TYPE_CARD_SECTION_HEADING.fontSizeFp)
+          .lineHeight(readerLineHeightFp(TYPE_CARD_SECTION_HEADING.lineHeightFp, TYPE_CARD_SECTION_HEADING.fontSizeFp))
+          .fontColor(readerAppColor('TOK_INK', this.scheme))
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
         Blank();
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Text('重置').fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
@@ -470,18 +550,18 @@ export struct LibrarySearchResults {
           .responseRegion(readerUnionTouchRegion('100%', 32))
           .enabled(this.canReset(opening))
           .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 16, 16,
-            this.canReset(opening), this.toolPress?.key === 'reset', false))
-          .scale(readerPressScale(this.toolPress?.key === 'reset', this.reduceMotion))
-          .opacity(readerPressOpacity(this.toolPress?.key === 'reset', this.reduceMotion, this.filtered() ? 1 : 0.45))
+            this.canReset(opening), this.pressedKey === 'reset', false))
+          .scale(readerPressScale(this.pressedKey === 'reset', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressedKey === 'reset', this.reduceMotion, this.filtered() ? 1 : 0.45))
           .animation(readerPressAnimation(this.reduceMotion))
           .onTouch((event: TouchEvent): void => {
             if (!this.filterCurrent(opening)) return;
-            this.toolPress = readerPressTarget(event, this.toolPress, 'reset', this.canReset(opening));
+            this.rowPress.observe(event, 'reset', this.canReset(opening));
           })
           .onClick((): void => this.resetFilters(opening));
-      }.width('100%').alignItems(VerticalAlign.Center);
+      }.width('100%').constraintSize({ minHeight: 44 }).alignItems(VerticalAlign.Center);
       this.filters(opening);
-    }.width('100%').padding(SEARCH_FILTER_CARD_PADDING).margin({ top: 8 }).borderRadius(14)
+    }.width('100%').padding(SEARCH_FILTER_CARD_PADDING).borderRadius(14)
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
       .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
       .id('reader-search-filter-card')
@@ -588,15 +668,23 @@ export struct LibrarySearchResults {
 
   @Builder
   private tools() {
-    Column() {
+    Column({ space: 8 }) {
       Row({ space: 8 }) {
         Button({ type: ButtonType.Normal, stateEffect: false }) {
           Row({ space: 4 }) {
-            Text(this.view.running ?
-              `正在搜索 · ${this.view.scanned}/${this.view.total} 个书源` :
-              `找到 ${this.count} 本 · 已搜索 ${this.view.scanned}/${this.view.total} 个书源`)
-              .fontFamily(TYPE_SEARCH_RESULT_TAG.fontFamily)
-              .fontSize(12).lineHeight('16fp')
+            if (this.view.running) {
+              LoadingProgress()
+                .width(14).height(14)
+                .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+                .enableLoading(this.appForeground && !this.reduceMotion)
+                .accessibilityLevel('no')
+                .hitTestBehavior(HitTestMode.None);
+            }
+            Text(this.statusSummaryText())
+              .flexShrink(1)
+              .fontFamily(TYPE_SEARCH_RESULT_AUTHOR.fontFamily)
+              .fontSize(TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp)
+              .lineHeight(readerLineHeightFp(TYPE_SEARCH_RESULT_AUTHOR.lineHeightFp, TYPE_SEARCH_RESULT_AUTHOR.fontSizeFp))
               .fontColor(readerAppColor('TOK_MUTED', this.scheme))
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis });
             ReaderSymbolIcon({
@@ -604,7 +692,7 @@ export struct LibrarySearchResults {
               iconSize: 10,
               iconColor: readerAppColor('TOK_MUTED', this.scheme),
             });
-          }.alignItems(VerticalAlign.Center);
+          }.width('100%').justifyContent(FlexAlign.Start).alignItems(VerticalAlign.Center);
         }
         .layoutWeight(1)
         .constraintSize({ minWidth: 44, minHeight: 34 })
@@ -612,12 +700,12 @@ export struct LibrarySearchResults {
         .responseRegion(readerUnionTouchRegion('100%', 34))
         .enabled(this.accepting())
         .attributeModifier(new ReaderPressFeedback(Color.Transparent, this.scheme, 17, 17,
-          this.accepting(), this.toolPress?.key === 'task', false))
-        .scale(readerPressScale(this.toolPress?.key === 'task', this.reduceMotion))
-        .opacity(readerPressOpacity(this.toolPress?.key === 'task', this.reduceMotion))
+          this.accepting(), this.pressedKey === 'task', false))
+        .scale(readerPressScale(this.pressedKey === 'task', this.reduceMotion))
+        .opacity(readerPressOpacity(this.pressedKey === 'task', this.reduceMotion))
         .animation(readerPressAnimation(this.reduceMotion))
         .onTouch((event: TouchEvent): void => {
-          this.toolPress = readerPressTarget(event, this.toolPress, 'task', this.accepting());
+          this.rowPress.observe(event, 'task', this.accepting());
         })
         .id('reader-search-task')
         .accessibilityText('查看搜索任务详情')
@@ -635,53 +723,64 @@ export struct LibrarySearchResults {
             .padding({ left: 10, right: 10, top: 4, bottom: 4 })
             .responseRegion(readerUnionTouchRegion('100%', 28))
             .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,
-              14, 14, this.accepting(), this.toolPress?.key === 'quickReset', false))
-            .scale(readerPressScale(this.toolPress?.key === 'quickReset', this.reduceMotion))
-            .opacity(readerPressOpacity(this.toolPress?.key === 'quickReset', this.reduceMotion))
+              14, 14, this.accepting(), this.pressedKey === 'quickReset', false))
+            .scale(readerPressScale(this.pressedKey === 'quickReset', this.reduceMotion))
+            .opacity(readerPressOpacity(this.pressedKey === 'quickReset', this.reduceMotion))
             .animation(readerPressAnimation(this.reduceMotion))
             .enabled(this.accepting()).accessibilityText('重置筛选')
             .onTouch((event: TouchEvent): void => {
-              this.toolPress = readerPressTarget(event, this.toolPress, 'quickReset', this.accepting());
+              this.rowPress.observe(event, 'quickReset', this.accepting());
             })
             .onClick((): void => this.applyFilter('全部', '全部类型'));
         }
 
-        Button({ type: ButtonType.Circle, stateEffect: false }) {
-          ReaderSymbolIcon({
-            symbol: readerUiSymbol('filter'),
-            iconSize: 16,
-            iconColor: readerAppColor(this.panel === 'filter' || this.filtered() ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme),
-          });
-        }
-        .width(34).height(34).padding(0).borderRadius(17)
-        .responseRegion(readerUnionTouchRegion(34, 34))
-        .enabled(this.accepting())
-        .border({ width: TOK_BORDER_W, color: readerAppColor(this.panel === 'filter' || this.filtered() ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
-        .attributeModifier(new ReaderPressFeedback(
-          readerAppColor(this.panel === 'filter' || this.filtered() ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme),
-          this.scheme, 17, 17, this.accepting(), this.toolPress?.key === 'filter', false))
-        .scale(readerPressScale(this.toolPress?.key === 'filter', this.reduceMotion))
-        .opacity(readerPressOpacity(this.toolPress?.key === 'filter', this.reduceMotion))
-        .animation(readerPressAnimation(this.reduceMotion))
-        .onTouch((event: TouchEvent): void => {
-          this.toolPress = readerPressTarget(event, this.toolPress, 'filter', this.accepting());
-        })
-        .id('reader-search-filter')
-        .accessibilityText('筛选结果')
-        .accessibilitySelected(this.panel === 'filter')
-        .onClick((): void => this.setPanel(this.panel === 'filter' ? 'none' : 'filter'));
+        Stack({ alignContent: Alignment.Center }) {
+          Button({ type: ButtonType.Circle, stateEffect: false }) {
+            ReaderSymbolIcon({
+              symbol: readerUiSymbol('filter'),
+              iconSize: 16,
+              iconColor: readerAppColor(this.panel === 'filter' || this.filtered() ? 'TOK_PRIMARY_DARK' : 'TOK_INK', this.scheme),
+            });
+          }
+          .width(34).height(34).padding(0).borderRadius(17)
+          .responseRegion(readerUnionTouchRegion(34, 34))
+          .enabled(this.accepting())
+          .border({ width: TOK_BORDER_W, color: readerAppColor(this.panel === 'filter' || this.filtered() ? 'TOK_PRIMARY_BORDER' : 'TOK_LINE', this.scheme) })
+          .attributeModifier(new ReaderPressFeedback(
+            readerAppColor(this.panel === 'filter' || this.filtered() ? 'TOK_PRIMARY_SOFT' : 'TOK_CARD_BG', this.scheme),
+            this.scheme, 17, 17, this.accepting(), this.pressedKey === 'filter', false))
+          .scale(readerPressScale(this.pressedKey === 'filter', this.reduceMotion))
+          .opacity(readerPressOpacity(this.pressedKey === 'filter', this.reduceMotion))
+          .animation(readerPressAnimation(this.reduceMotion))
+          .onTouch((event: TouchEvent): void => {
+            this.rowPress.observe(event, 'filter', this.accepting());
+          })
+          .id('reader-search-filter')
+          .accessibilityText('筛选结果')
+          .accessibilitySelected(this.panel === 'filter')
+          .onClick((): void => this.setPanel(this.panel === 'filter' ? 'none' : 'filter'));
+          Row().width(6).height(6).borderRadius(3)
+            .translate({ x: 11, y: -11 })
+            .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))
+            .opacity(this.filtered() ? 1 : 0)
+            .accessibilityLevel('no').hitTestBehavior(HitTestMode.None);
+        }.width(44).height(44).hitTestBehavior(HitTestMode.Transparent);
       }.width('100%').alignItems(VerticalAlign.Center);
+      if (this.view.running && this.view.total > 0) {
+        Progress({ value: this.view.scanned, total: Math.max(1, this.view.total), type: ProgressType.Linear })
+          .width('100%')
+          .height(2.5)
+          .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+          .backgroundColor(readerAppColor('TOK_LINE', this.scheme))
+          .accessibilityLevel('no')
+          .hitTestBehavior(HitTestMode.None);
+      }
       if (this.panel === 'filter' && this.inlineFilters()) {
         ForEach([this.filterOpening], (opening: SearchFilterOpening): void => {
           this.filterCard(opening);
         }, (opening: SearchFilterOpening): string => String(opening.generation));
       }
-    }.width('100%')
-      .padding({ left: searchFilterInset(this.expandedLayout), right: searchFilterInset(this.expandedLayout), top: 8, bottom: 10 })
-      .margin({ bottom: 8 })
-      .border({ width: { bottom: TOK_BORDER_W }, color: readerAppColor('TOK_LINE', this.scheme) })
-      .backgroundColor(isReaderNativeChromeStyle(this.appearance)
-        ? readerNativeScrolledHeaderSolid(this.scheme) : readerAppColor('TOK_PAPER', this.scheme));
+    }.width('100%');
   }
 
   private resultActionEnabled(action: SearchResultAction): boolean {
@@ -732,54 +831,80 @@ export struct LibrarySearchResults {
 
   @Builder
   private content() {
-    if (this.count > 0) {
+    if (this.count > 0 || this.view.running) {
       List({ scroller: this.scroller, space: 10 }) {
-        LazyForEach(this.data, (item: PaintedResult): void => {
-          ListItem() {
-            Column() {
-              LibrarySearchResultCard({ item, focusId: this.rowId(item.row.key),
-                interactive: this.presented, pressed: this.pressedKey === item.row.key, reduceMotion: this.reduceMotion,
-                onRowAppear: (): void => this.focusReturned(item.row.key),
-                onRowFocus: (): void => { if (this.pendingKey === item.row.key) this.pendingKey = ''; },
-                observeTouch: (event: TouchEvent): void => { this.rowPress.observe(event, item.row.key, this.accepting()); },
-                onSelect: (selected: PaintedResult): void => {
-                  if (!this.accepting()) return;
-                  const latest = this.latestRows.get(selected.row.key) ?? selected;
-                  this.onResult(latest.row.book, latest.row.variants, latest.cover, latest.row.key);
-                },
-              });
-            }.padding({ left: this.expandedLayout ? 5 : 0, right: this.expandedLayout ? 5 : 0 });
+        ListItem() { this.tools(); }
+        if (this.count > 0) {
+          LazyForEach(this.data, (line: ResultLine): void => {
+            ListItem() {
+              Row({ space: 10 }) {
+                ForEach(line.items, (item: PaintedResult): void => {
+                  Column() {
+                    LibrarySearchResultCard({ item, focusId: this.rowId(item.row.key),
+                      interactive: this.presented, pressed: this.pressedKey === item.row.key, reduceMotion: this.reduceMotion,
+                      onRowAppear: (): void => this.focusReturned(item.row.key),
+                      onRowFocus: (): void => { if (this.pendingKey === item.row.key) this.pendingKey = ''; },
+                      observeTouch: (event: TouchEvent): void => { this.rowPress.observe(event, item.row.key, this.accepting()); },
+                      onSelect: (selected: PaintedResult): void => {
+                        if (!this.accepting()) return;
+                        const latest = this.latestRows.get(selected.row.key) ?? selected;
+                        this.onResult(latest.row.book, latest.row.variants, latest.cover, latest.row.key);
+                      },
+                    });
+                  }.layoutWeight(1);
+                }, (item: PaintedResult): string => item.renderKey);
+                if (this.expandedLayout && line.items.length === 1) {
+                  Blank().layoutWeight(1);
+                }
+              }.width('100%').alignItems(VerticalAlign.Top);
+            }
+          }, (line: ResultLine): string => line.key);
+          if (this.view.hasMore && !this.view.running && !this.view.stopped) {
+            ListItem() { this.resultAction('more', '加载更多', ''); }
           }
-        }, (item: PaintedResult): string => item.renderKey);
-        if (this.view.hasMore && !this.view.running && !this.view.stopped) {
+        } else {
           ListItem() {
-            this.resultAction('more', '加载更多', '');
+            ReaderPageState({ title: '正在并发检索书源…', message: '已响应结果会实时呈现在此处，也可随时点击右上角「停止」' })
+              .padding(16).backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+              .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) }).borderRadius(14);
           }
         }
-      }.lanes(this.expandedLayout ? 2 : 1).width('100%').layoutWeight(1)
-        .padding({ left: this.expandedLayout ? 19 : 16, right: this.expandedLayout ? 19 : 16, bottom: 16 })
-        .onScrollStart((): void => this.rowPress.cancel())
-        .onScrollIndex((start: number, end: number): void => this.onViewport(start, end))
-        .id(`reader-search-result-list:${this.presentation.host.viewState.revision}`);
+      }
+      .width('100%').height('100%')
+      .contentStartOffset(this.headerBottom + 6)
+      .contentEndOffset(this.view.running ? 92 : 20)
+      .padding({ left: searchFilterInset(this.expandedLayout), right: searchFilterInset(this.expandedLayout) })
+      .scrollBar(BarState.Off)
+      .maintainVisibleContentPosition(true)
+      .onScrollStart((): void => this.rowPress.cancel())
+      .onWillStartDragging((): void => this.cancelRestore())
+      .onWillScroll((_offset: number, _state: ScrollState, source: ScrollSource): void => {
+        if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
+          source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) this.cancelRestore();
+      })
+      .onScrollIndex((start: number, end: number): void => this.onViewport(start, end))
+      .id(`reader-search-result-list:${this.presentation.host.viewState.revision}`);
     } else {
       Scroll() {
-        Column() {
-          ReaderPageState({
-            loading: this.view.running, loadingActive: !this.reduceMotion,
-            title: this.view.running ? '搜索中' : this.emptyTitle(),
-            message: !this.view.running && this.view.kind === 'empty' && !this.filtered() && !this.view.stopped ?
-              `已搜索 ${this.view.scanned} 个书源，未找到「${this.view.keyword}」的相关结果` : '',
-            customActions: true, actionContent: (): void => this.emptyActions('reader-search-retry'),
-          });
-        }
-        .width('100%')
-        .padding(16)
-        .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
-        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
-        .borderRadius(14);
+        Column({ space: 10 }) {
+          this.tools();
+          Column() {
+            ReaderPageState({
+              title: this.emptyTitle(),
+              message: this.view.kind === 'empty' && !this.filtered() && !this.view.stopped ?
+                `已搜索 ${this.view.scanned} 个书源，未找到「${this.view.keyword}」的相关结果` : '',
+              customActions: true, actionContent: (): void => this.emptyActions('reader-search-retry'),
+            });
+          }
+          .width('100%')
+          .padding(16)
+          .backgroundColor(readerAppColor('TOK_CARD_BG', this.scheme))
+          .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+          .borderRadius(14);
+        }.width('100%').padding({ top: this.headerBottom + 6, bottom: 20 });
       }.width('100%').layoutWeight(1).align(Alignment.Top)
         .onScrollStart((): void => this.rowPress.cancel())
-        .padding({ left: this.expandedLayout ? 24 : 16, right: this.expandedLayout ? 24 : 16, top: 12, bottom: 16 });
+        .padding({ left: searchFilterInset(this.expandedLayout), right: searchFilterInset(this.expandedLayout) });
     }
   }
 
@@ -791,10 +916,32 @@ export struct LibrarySearchResults {
   }
 
   build() {
-    Stack() {
-      Column() { this.tools(); this.content(); }
-        .width('100%').height('100%').padding({ top: this.headerBottom })
-        .backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        this.content();
+      }
+      .width('100%').height('100%')
+      .backgroundColor(readerAppColor('TOK_PAPER', this.scheme));
+
+      if (this.presented && this.view.running) {
+        Column() {
+          LoadingProgress()
+            .width(28).height(28)
+            .color(readerAppColor('TOK_PRIMARY_DARK', this.scheme))
+            .enableLoading(this.appForeground && !this.reduceMotion)
+            .accessibilityLevel('no');
+        }
+        .width(46).height(46).borderRadius(23)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor(readerAppColor('TOK_SURFACE_ELEVATED', this.scheme))
+        .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_LINE', this.scheme) })
+        .shadow(readerSurfaceElevation('raised', this.scheme))
+        .margin({ bottom: 40 })
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no');
+      }
+
       ReaderBottomSheet({
         visible: this.presented && this.panel === 'filter' && !this.inlineFilters(),
         specId: 'search-result-filter',
@@ -817,8 +964,10 @@ export struct LibrarySearchResults {
       });
     }.width('100%').height('100%')
       .onAreaChange((_old: Area, area: Area): void => {
-        this.viewportWidth = readerPageAreaLength(area.width);
-        this.viewportHeight = readerPageAreaLength(area.height);
+        const width = readerPageAreaLength(area.width), height = readerPageAreaLength(area.height);
+        if (width !== this.viewport.width || height !== this.viewport.height) {
+          this.viewport = { width, height };
+        }
       })
       .hitTestBehavior(this.presented ? HitTestMode.Default : HitTestMode.None)
       .accessibilityLevel(this.presented ? 'auto' : 'no-hide-descendants');

@@ -158,7 +158,7 @@ export struct ReaderSearchField {
   bookPanelFrameId: string = '';
   observeBookEditor: ((event: ReaderSearchEditorEvent, facts: ReaderSearchEditorObservation) => void) | undefined;
   private observedBookLength: number = -1;
-  private bookInputFocused: boolean = false;
+  @State private bookInputFocused: boolean = false;
   private bookInputScrollPending: boolean = false;
   private bookInputScrollGeneration: number = 0;
   onTextChange: (value: string) => void = (_value: string): void => {};
@@ -557,6 +557,7 @@ export struct ReaderSearchField {
   @Builder
   private bookEditorLane() {
     Row() {
+      this.magnifier();
       TextInput({ placeholder: this.placeholder, text: this.boundText(), controller: this.bookInputController })
         .id('reader-book-search-input')
         // This gates programmatic focus. Native TextInput taps still open the keyboard.
@@ -798,7 +799,8 @@ export struct ReaderSearchField {
 
   private fieldBackgroundColor(): string {
     if (this.surfaceRole === 'card') return readerAppColor('TOK_CARD_BG', this.effectiveScheme());
-    return readerAppColor(this.readingPalette ? 'app.surface.readerInput' : 'TOK_SURFACE_FIELD', this.effectiveScheme());
+    return readerAppColor(!this.isBookField() && this.readingPalette ? 'app.surface.readerInput' : 'TOK_SURFACE_FIELD',
+      this.effectiveScheme());
   }
 
   private fieldBorderWidth(): number {
@@ -806,6 +808,11 @@ export struct ReaderSearchField {
   }
 
   private fieldBorderColor(): string {
+    if (this.isBookField()) {
+      if (this.bookInputFocused) return readerAppColor('TOK_PRIMARY_BORDER', this.effectiveScheme());
+      return readerAppColor(this.surfaceRole === 'card' ? 'TOK_LINE_STRONG' : 'app.surface.transparent',
+        this.effectiveScheme());
+    }
     if (this.surfaceRole === 'card') return readerAppColor('app.border.control', this.effectiveScheme());
     return readerAppColor(this.readingPalette ? 'app.border.readerConfig' : 'TOK_LINE', this.effectiveScheme());
   }

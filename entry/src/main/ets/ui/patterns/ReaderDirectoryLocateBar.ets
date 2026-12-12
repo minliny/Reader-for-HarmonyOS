@@ -1,6 +1,7 @@
 import { LengthMetrics } from '@kit.ArkUI';
 import { readerAppColor } from '../foundation/ReaderThemeRegistry';
-import { readerDirectoryLocateLabel, readerReadableFontScale, readerScaledControlHeight } from '../foundation/ReaderSurfaceResolvers';
+import { readerDirectoryActionEnabled, readerDirectoryLocateLabel, readerReadableFontScale, readerScaledControlHeight,
+  type ReaderDirectoryAction } from '../foundation/ReaderSurfaceResolvers';
 import { readerIslandCardPaint } from '../surfaces/ReaderReadingPanelPaint';
 import { ReaderPressFeedback } from '../foundation/ReaderPressFeedback';
 import { READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../foundation/ReaderFontFamilies';
@@ -17,7 +18,7 @@ export struct ReaderDirectoryLocateBar {
   @StorageProp('readerReduceMotion') private reduceMotion: boolean = false;
   @State private press: ReaderPressTarget | undefined = undefined;
   @Prop @Watch('resetLocatePress') canLocate: boolean = false;
-  @Prop @Watch('resetLocatePress') currentOrdinal: number = -1;
+  @Prop currentOrdinal: number = -1;
   @Prop totalCount: number = 0;
   onTop: () => void = (): void => {};
   onLocate: () => void = (): void => {};
@@ -43,7 +44,7 @@ export struct ReaderDirectoryLocateBar {
   }
 
   @Builder
-  private action(id: string, label: string, kind: 'top' | 'locate' | 'bottom') {
+  private action(id: string, label: string, kind: ReaderDirectoryAction) {
     Text(kind === 'locate' ? this.locateLabel() : label)
       .scale(readerPressScale(this.press?.key === kind, this.reduceMotion))
       .opacity(readerPressOpacity(this.press?.key === kind, this.reduceMotion, this.actionEnabled(kind) ? 1 : 0.45))
@@ -78,8 +79,8 @@ export struct ReaderDirectoryLocateBar {
       });
   }
 
-  private actionEnabled(kind: 'top' | 'locate' | 'bottom'): boolean {
-    return kind !== 'locate' || (this.canLocate && this.currentOrdinal >= 0);
+  private actionEnabled(kind: ReaderDirectoryAction): boolean {
+    return readerDirectoryActionEnabled(kind, this.canLocate);
   }
 
   private actionHeight(): number {

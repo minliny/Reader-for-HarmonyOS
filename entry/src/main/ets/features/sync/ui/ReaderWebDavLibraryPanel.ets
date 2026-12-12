@@ -67,9 +67,9 @@ export struct ReaderWebDavLibraryPanel {
   @State @Watch('reportBusy') private editing: boolean = false;
   @State @Watch('reportBusy') private action: LibraryAction | 'configure' | 'preferences' | undefined = undefined;
   @State @Watch('reportBusy') private preview: SyncLibraryBackupResult | undefined = undefined;
+  @State @Watch('reportBusy') private confirmation: boolean = false;
   @State private previewTime: string = '';
   private mounted: boolean = false;
-  private confirmation: boolean = false;
   private reportedBusy: boolean = false;
   private opening: number = 0;
   private readonly gateway: SyncGateway = new SyncGateway();
@@ -287,8 +287,7 @@ export struct ReaderWebDavLibraryPanel {
         candidate.fileName === row?.fileName && candidate.providerIdentity === row?.providerIdentity));
     if (!current()) return;
     this.confirmation = true;
-    this.reportBusy();
-    const close = (): void => { this.confirmation = false; this.reportBusy(); };
+    const close = (): void => { this.confirmation = false; };
     const recover = (): void => {
       if (!this.current(opening)) return;
       close();

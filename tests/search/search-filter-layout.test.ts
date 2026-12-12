@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SearchHistoryWindow, SearchInputOpening } from '../../entry/src/main/ets/features/search/presentation/SearchResults.ts';
-import { SearchFilterOpening, searchFilterContentWidth, searchFilterSummary, searchFiltersFitInline } from '../../entry/src/main/ets/features/search/presentation/SearchFilterLayout.ts';
+import { SearchFilterCounts, SearchFilterOpening, SearchResultListLayout, searchFilterContentWidth, searchFilterSummary, searchFiltersFitInline } from '../../entry/src/main/ets/features/search/presentation/SearchFilterLayout.ts';
 
 const types = [{ id: '全部类型', label: '全部' }, { id: '小说', label: '小说' }, { id: '漫画', label: '漫画' }];
 const sources = [{ id: '全部', label: '全部' }, { id: '本地', label: '本地' }, { id: '在线', label: '在线' }];
@@ -83,4 +83,62 @@ test('queued history actions cannot cross submit, fast edit, remount or a new se
     assert.equal(first.accepts(true, current), false);
     assert.equal(current.accepts(true, current), true);
   }
+});
+
+test('changing both dimensions never routes a sheet through a transient inline layout', () => {
+  const fits = (width: number, height: number) =>
+    searchFiltersFitInline(width, height, 1, types, sources, 1);
+  const sheet = new SearchFilterOpening(4, fits(150, 700));
+  assert.equal(sheet.inline, false);
+  assert.equal(fits(640, 700), true, 'the intermediate width would incorrectly retire the opening');
+  const landscape = sheet.fit(fits(640, 270));
+  assert.equal(landscape, sheet);
+  const card = landscape.fit(fits(640, 700));
+  assert.equal(card.generation, sheet.generation + 1);
+  assert.equal(sheet.accepts(true, card, true), false);
+});
+
+test('full-height results account for the tools row in narrow and wide windows', () => {
+  for (const columns of [1, 2]) {
+    const list = new SearchResultListLayout(columns === 2);
+    assert.equal(list.listIndex(0), 1);
+    assert.equal(list.listIndex(4), 1 + 4 / columns);
+    assert.equal(list.firstItem(0), 0);
+    assert.equal(list.firstItem(1), 0);
+    assert.equal(list.firstItem(2), columns);
+    assert.equal(list.lastItem(1, 5), columns - 1);
+    assert.equal(list.lastItem(list.listIndex(4) + 1, 5), 4);
+    for (let index = 0; index < 5; index++) {
+      const position = list.listIndex(index);
+      assert.ok(list.firstItem(position) <= index && list.lastItem(position, 5) >= index);
+    }
+  }
+});
+
+test('search filter counts follow the other dimension and count grouped titles once', () => {
+  const counts = new SearchFilterCounts();
+  assert.equal(counts.include('local', false, '在线', '漫画'), false);
+  assert.equal(counts.include('local', true, '在线', '漫画'), false);
+  assert.equal(counts.include('web1', false, '在线', '漫画'), false);
+  assert.equal(counts.include('web2', true, '在线', '漫画'), true);
+  assert.equal(counts.include('web3', true, '在线', '漫画'), true);
+  assert.deepEqual([counts.novels, counts.comics, counts.local, counts.online], [1, 2, 1, 2]);
+});
+
+test('column changes keep the anchored book in view across regrouping and live inserts', () => {
+  const keys = Array.from({ length: 43 }, (_, index) => 'book-' + index);
+  const next = ['incoming', ...keys];
+  for (const wide of [false, true]) {
+    const before = new SearchResultListLayout(wide);
+    const after = new SearchResultListLayout(!wide);
+    const anchor = keys[before.firstItem(11)];
+    const index = next.indexOf(anchor);
+    const line = after.listIndex(index);
+    assert.notEqual(line, 11);
+    assert.ok(next.slice(after.firstItem(line), after.lastItem(line, next.length) + 1).includes(anchor));
+  }
+});
+
+test('inline filters budget for the toolbar, reset targets and streaming progress', () => {
+  assert.equal(searchFiltersFitInline(334, 390, 1, types, sources, 1), false);
 });

@@ -63,6 +63,11 @@ export class ReaderDelayedRowPress {
     this.machine = new ReaderRowPressMachine(publish);
   }
 
+  /** Retire a held pointer on a host change without clipping a completed tap. */
+  cancelActive(): void {
+    this.machine.cancelActive();
+  }
+
   cancel(): void {
     this.machine.cancel();
   }

@@ -376,8 +376,7 @@ export struct ReaderLibrarySearchSurface {
   }
   private submit(keyword: string, origin: 'ime' | 'button' | 'history'): void {
     if (!this.eligible()) return;
-    const current = this.presentation.host.presentation();
-    const stop = origin === 'button' && this.mode === 'results' && current.running;
+    const stop = origin === 'button' && this.mode === 'results' && this.presentation.host.isRunning();
     const probe = this.presentation.model.verification;
     const query = keyword.trim();
     if (probe?.enabled() === true) {
@@ -443,7 +442,8 @@ export struct ReaderLibrarySearchSurface {
   private horizontal(left: boolean): number {
     const metrics = ReaderWindowCoordinator.metrics();
     const safe = left ? readerInteractiveSafeLeft(metrics) : readerInteractiveSafeRight(metrics);
-    return Math.max(this.expandedLayout ? 24 : 16, safe);
+    const inset = this.expandedLayout ? 24 : 16;
+    return Math.max(left ? inset - 3 : inset, safe);
   }
   private measure(height: number, measurement: number): void {
     if (!this.mounted || measurement !== this.measurement) return;
@@ -544,31 +544,43 @@ export struct ReaderLibrarySearchSurface {
 
   @Builder
   private searchBarContent() {
-    Button({ type: ButtonType.Circle, stateEffect: false }) {
-      ReaderSymbolIcon({
-        symbol: readerUiSymbol('back'),
-        iconSize: 20,
-        iconColor: readerAppColor('TOK_INK', this.scheme),
+    if (this.nativeChrome()) {
+      ReaderFloatingGlassButton({
+        symbol: readerUiSymbol('back'), identity: 'reader-library-search-back', label: '返回',
+        actionEnabled: this.interactive, scheme: this.scheme, systemScheme: this.systemScheme,
+        navigationPreferences: this.appearance,
+        onAction: (): void => {
+          if (this.eligible()) this.onBack(this.identity, this.navigationGeneration, this.mounting);
+        },
       });
+    } else {
+      Button({ type: ButtonType.Circle, stateEffect: false }) {
+        ReaderSymbolIcon({
+          symbol: readerUiSymbol('back'),
+          iconSize: 18,
+          iconColor: readerAppColor('TOK_INK', this.scheme),
+        });
+      }
+      .width(38).height(38).padding(0).borderRadius(19)
+      .responseRegion(readerUnionTouchRegion(38, 38))
+      .id('reader-library-search-back')
+      .attributeModifier(new ReaderActionAccessibility('返回', this.interactive, false, true,
+        new ReaderPressFeedback(Color.Transparent, this.scheme, 19, 19, this.interactive,
+          this.press?.key === 'back', false), 'nativeButton'))
+      .scale(readerPressScale(this.press?.key === 'back', this.reduceMotion))
+      .opacity(readerPressOpacity(this.press?.key === 'back', this.reduceMotion))
+      .animation(readerPressAnimation(this.reduceMotion))
+      .onTouch((event: TouchEvent): void => {
+        this.press = readerPressTarget(event, this.press, 'back', this.interactive);
+      })
+      .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
+        ? { role: 'key-control', id: 'library-search-back', hitTargetVp: 44 } as LayoutInvariantTag : undefined)
+      .onClick((): void => { if (this.eligible()) this.onBack(this.identity, this.navigationGeneration, this.mounting); });
     }
-    .width(44).height(44).padding(0).borderRadius(22)
-    .id('reader-library-search-back')
-    .attributeModifier(new ReaderActionAccessibility('返回', this.interactive, false, true,
-      new ReaderPressFeedback(Color.Transparent, this.scheme, 22, 22, this.interactive,
-        this.press?.key === 'back', false), 'nativeButton'))
-    .scale(readerPressScale(this.press?.key === 'back', this.reduceMotion))
-    .opacity(readerPressOpacity(this.press?.key === 'back', this.reduceMotion))
-    .animation(readerPressAnimation(this.reduceMotion))
-    .onTouch((event: TouchEvent): void => {
-      this.press = readerPressTarget(event, this.press, 'back', this.interactive);
-    })
-    .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
-      ? { role: 'key-control', id: 'library-search-back' } as LayoutInvariantTag : undefined)
-    .onClick((): void => { if (this.eligible()) this.onBack(this.identity, this.navigationGeneration, this.mounting); });
     Row() {
       ForEach([this.scopeKey], (key: string): void => {
         ReaderSearchField({
-          variant: 'bookPanel', mode: 'submit',
+          variant: 'bookPanel', mode: 'submit', surfaceRole: this.nativeChrome() ? 'card' : '',
           text: this.draft, placeholder: '搜索书名或作者', colorScheme: this.scheme,
           clearable: true, bookPanelFrameId: 'reader-bookshelf-search-field',
           focusOnAppear: false, bookKeyboardOnFocus: this.mode === 'input',
@@ -604,17 +616,18 @@ export struct ReaderLibrarySearchSurface {
       this.searchBarContent();
     }
     .width('100%')
-    .constraintSize({ minHeight: 56, maxWidth: this.nativeChrome() ? undefined : 580 })
-    .padding({ left: this.nativeChrome() ? this.horizontal(true) : 8, right: this.nativeChrome() ? this.horizontal(false) : 8 })
+    .constraintSize({ minHeight: this.nativeChrome() ? 56 : 52, maxWidth: this.nativeChrome() ? undefined : 580 })
+    .padding({ left: this.nativeChrome() ? this.horizontal(true) : 6, right: this.nativeChrome() ? this.horizontal(false) : 8 })
     .alignItems(VerticalAlign.Center)
-    .attributeModifier(new ReaderClassicFloatingPillModifier(this.scheme, 28, !this.nativeChrome()))
+    .attributeModifier(new ReaderClassicFloatingPillModifier(this.scheme, this.nativeChrome() ? 28 : 26, !this.nativeChrome()))
     .hitTestBehavior(HitTestMode.Default)
     .onTouch((): void => {})
     .id('reader-bookshelf-search-bar')
     .customProperty(READER_LAYOUT_INVARIANT_PROPERTY, typeof READER_LAYOUT_DEBUG_BUILD === 'boolean' && READER_LAYOUT_DEBUG_BUILD
       ? { role: this.nativeChrome() ? 'fixed-header' : 'floating-header', id: 'bookshelf-search-header',
         scope: this.nativeChrome() ? undefined : 'bookshelf',
-        expectedHeightVp: 56, expectedTopGapVp: this.nativeChrome() ? 0 : APP_FLOATING_HEADER_TOP_GAP } as LayoutInvariantTag : undefined);
+        expectedHeightVp: this.nativeChrome() ? 56 : 52,
+        expectedTopGapVp: this.nativeChrome() ? 0 : APP_FLOATING_HEADER_TOP_GAP } as LayoutInvariantTag : undefined);
   }
 
   @Builder

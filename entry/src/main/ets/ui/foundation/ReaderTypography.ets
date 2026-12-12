@@ -149,18 +149,17 @@ export const TYPE_SEARCH_READER_QUICK_INPUT = new ReaderTextStyle(
 export const TYPE_SEARCH_RSS_HINT = new ReaderTextStyle(
   READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 14, 20, undefined, 'system', 'figmaNode');
 
-// Approved 2026-10-28 static search hierarchy. These App metadata roles use
-// the same registered static UI family as the input; reader body roles stay separate.
+// Paper & Pine 2.0 search cards share the input's registered static UI family.
 export const TYPE_SEARCH_RESULT_TITLE = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 16, 24, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_BOLD, 700, 15, 21, undefined, 'system', 'appBaseline');
 export const TYPE_SEARCH_RESULT_AUTHOR = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 10.5, 16.3, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 17, undefined, 'system', 'appBaseline');
 export const TYPE_SEARCH_RESULT_CHAPTER = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 10, 16, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 17, undefined, 'system', 'appBaseline');
 export const TYPE_SEARCH_RESULT_INTRO = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 11, 18.7, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 12, 18, undefined, 'system', 'appBaseline');
 export const TYPE_SEARCH_RESULT_TAG = new ReaderTextStyle(
-  READER_FONT_NOTO_SANS_SC_UI_REGULAR, 400, 9.5, 15.2, undefined, 'system', 'appBaseline');
+  READER_FONT_NOTO_SANS_SC_UI_MEDIUM, 500, 10.5, 14, undefined, 'system', 'appBaseline');
 
 // The chapter title is a reading-surface role, but it is not user body text.
 // Its line height remains owned by the responsive ReadingSurface layout map.

@@ -329,6 +329,60 @@ test('root and fallback chrome apply the shared placement budget to the action r
   assert.equal(modifier(bar, 'margin')[0].getText(), 'READER_FLOATING_ACTION_DISC_MARGIN_VP');
 });
 
+test('native book search pairs the standalone glass back action with a card editor', () => {
+  const bar = privateBuilder('features/search/ui/ReaderLibrarySearchSurface.ets', 'searchBarContent');
+  const back = one(bar.statements.filter(ts.isIfStatement), 'native and classic search actions');
+  expectCall(back.expression, 'nativeChrome', 'this');
+  const options = component(back.thenStatement, 'ReaderFloatingGlassButton').arguments[0];
+  assert.equal(property(options, 'identity').text, 'reader-library-search-back');
+  assert.equal(options.properties.some(node => node.name?.text === 'inNativeTitleBar'), false);
+  assert.equal(modifier(component(back.elseStatement, 'Button'), 'id')[0].text, property(options, 'identity').text);
+  const field = component(bar, 'ReaderSearchField').arguments[0];
+  assert.equal(property(field, 'variant').text, 'bookPanel');
+  const role = property(field, 'surfaceRole');
+  assert.ok(ts.isConditionalExpression(role));
+  expectCall(role.condition, 'nativeChrome', 'this');
+  assert.deepEqual([role.whenTrue.text, role.whenFalse.text], ['card', '']);
+
+  const file = 'ui/controls/ReaderSearchField.ets';
+  const editor = component(privateBuilder(file, 'bookEditorLane'), 'Row');
+  const [leading, input] = editor.body.statements;
+  expectCall(leading.expression, 'magnifier', 'this');
+  component(input, 'TextInput');
+  const owner = ownerDeclaration(parse(`entry/src/main/ets/${file}`), 'ReaderSearchField');
+  const focus = one(owner.members.filter(node => node.name?.text === 'bookInputFocused'), 'focus state');
+  assert.ok(ts.getDecorators(focus)?.some(node => node.expression.getText() === 'State'));
+});
+
+test('the search stop capsule leads with a decorative native spinner that respects reduced motion and backgrounding', () => {
+  const file = 'features/search/ui/LibrarySearchSubmitButton.ets';
+  const button = component(method(file, 'build'), 'Button');
+  const row = component(button.body, 'Row');
+  const [running] = row.body.statements;
+  assert.ok(ts.isIfStatement(running));
+  expectCall(running.expression, 'isRunning', 'this');
+  const spinner = component(running.thenStatement, 'LoadingProgress');
+  for (const size of ['width', 'height']) assert.equal(modifier(spinner, size)[0].text, '14');
+  assert.equal(modifier(spinner, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
+  assert.equal(modifier(spinner, 'accessibilityLevel')[0].text, 'no');
+  const [active] = modifier(spinner, 'enableLoading');
+  assert.ok(ts.isBinaryExpression(active) && active.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken);
+  assert.equal(active.left.getText(), 'this.foreground');
+  assert.ok(ts.isPrefixUnaryExpression(active.right) && active.right.operator === ts.SyntaxKind.ExclamationToken);
+  assert.equal(active.right.operand.getText(), 'this.reduceMotion');
+});
+
+test('the search submit touch handler skips pointer moves before reading action state', () => {
+  const button = component(method('features/search/ui/LibrarySearchSubmitButton.ets', 'build'), 'Button');
+  const [touch] = modifier(button, 'onTouch');
+  const [move] = touch.body.statements;
+  assert.ok(ts.isIfStatement(move) && ts.isReturnStatement(move.thenStatement));
+  assert.equal(move.thenStatement.expression, undefined);
+  assert.ok(ts.isBinaryExpression(move.expression) && move.expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken);
+  assert.equal(move.expression.left.getText(), touch.parameters[0].name.getText() + '.type');
+  assert.equal(move.expression.right.getText(), 'TouchType.Move');
+});
+
 test('Settings passes the shared footer reservation to the actual scroll content', () => {
   const file = 'features/settings/ui/SettingsPage.ets';
   const footer = method(file, 'homeContentEndInset');
@@ -1632,4 +1686,75 @@ test('reader more sheet keeps the backing mode until the matching close and revo
     node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken &&
     node.left.getText() === generation.getText() && node.right.getText() === 'this.moreSheetGeneration').length > 0);
   assert.ok(assignments(finish).some(expr => expr.left.getText() === 'this.moreSheetMode' && expr.right.text === ''));
+});
+
+test('search measures a whole viewport in one update and the status row travels with the results', () => {
+  const file = 'features/search/ui/LibrarySearchResults.ets';
+  const build = method(file, 'build');
+  const [resize] = modifier(component(build, 'Stack'), 'onAreaChange');
+  const updates = descendants(resize.body, node => ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken && node.left.getText().startsWith('this.'));
+  const update = one(updates, 'one geometry publication');
+  assert.equal(update.left.getText(), 'this.viewport');
+  assert.deepEqual(update.right.properties.map(node => node.name.getText()), ['width', 'height']);
+  const list = component(method(file, 'content'), 'List');
+  assert.equal(modifier(list, 'height')[0].text, '100%');
+  assert.equal(modifier(list, 'contentStartOffset')[0].getText(), 'this.headerBottom + 6');
+  assert.equal(modifier(list, 'contentEndOffset')[0].getText(), 'this.view.running ? 92 : 20');
+  const [header] = components(list.body, 'ListItem');
+  expectCall(header.body.statements[0].expression, 'tools', 'this');
+  assert.equal(components(list.body, 'LazyForEach').length, 1);
+  const card = method(file, 'build', 'LibrarySearchResultCard');
+  const cover = component(card, 'Stack');
+  for (const part of [cover, component(cover.body, 'Image')]) {
+    assert.equal(modifier(part, 'width')[0].text, '60');
+    assert.equal(modifier(part, 'height')[0].text, '84');
+  }
+  const fallback = component(cover.body, 'NoCoverCover');
+  assert.equal(property(fallback.arguments[0], 'coverWidth').text, '60');
+  assert.equal(property(fallback.arguments[0], 'coverHeight').text, '84');
+});
+
+test('streaming search uses native indicators and the raised footer cannot capture a tap', () => {
+  const file = 'features/search/ui/LibrarySearchResults.ets';
+  const tools = method(file, 'tools');
+  const build = method(file, 'build');
+  const footer = component(build, 'LoadingProgress');
+  const inline = component(tools, 'LoadingProgress');
+  for (const [spinner, size] of [[inline, '14'], [footer, '28']]) {
+    assert.equal(modifier(spinner, 'width')[0].text, size);
+    assert.equal(modifier(spinner, 'height')[0].text, size);
+    assert.equal(modifier(spinner, 'accessibilityLevel')[0].text, 'no');
+    assert.equal(modifier(spinner, 'enableLoading')[0].getText(), 'this.appForeground && !this.reduceMotion');
+  }
+  const linear = component(tools, 'Progress');
+  assert.equal(property(linear.arguments[0], 'type').getText(), 'ProgressType.Linear');
+  assert.equal(modifier(linear, 'height')[0].getText(), '2.5');
+  const holder = one(components(build, 'Column').filter(node =>
+    components(node.body, 'LoadingProgress').includes(footer)), 'raised ring');
+  assert.equal(modifier(holder, 'width')[0].text, '46');
+  assert.equal(modifier(holder, 'height')[0].text, '46');
+  assert.equal(modifier(holder, 'hitTestBehavior')[0].getText(), 'HitTestMode.None');
+  assert.equal(expectCall(modifier(holder, 'shadow')[0], 'readerSurfaceElevation')[0].text, 'raised');
+});
+
+test('search retires held pointers before panel transitions and reanchors after column changes', () => {
+  const file = 'features/search/ui/LibrarySearchResults.ets';
+  const [, release] = method(file, 'setPanel').statements;
+  expectCall(release.expression, 'cancelActive', 'this.rowPress');
+  const holder = component(method(file, 'tools'), 'Stack');
+  assert.equal(modifier(holder, 'width')[0].text, '44');
+  assert.equal(modifier(holder, 'height')[0].text, '44');
+  const button = component(holder.body, 'Button');
+  assert.equal(modifier(button, 'width')[0].text, '34');
+  assert.equal(modifier(button, 'height')[0].text, '34');
+  const change = method(file, 'layoutChanged');
+  const anchor = one(descendants(change, node => ts.isVariableDeclaration(node) &&
+    node.name.getText() === 'anchor'), 'captured book');
+  assert.equal(anchor.initializer.getText(), 'own.anchorIndex > 0 ? own.shownKeys[own.anchorIndex] : undefined');
+  const calls = descendants(change, ts.isCallExpression);
+  const reload = one(calls.filter(node => node.expression.getText() === 'this.syncRows'), 'regroup');
+  const restore = one(calls.filter(node => node.expression.getText() === 'this.restorePosition'), 'reanchor');
+  assert.ok(anchor.end < reload.pos && reload.end < restore.pos);
+  assert.equal(restore.arguments[0].getText(), 'anchor');
 });

@@ -30,7 +30,7 @@ export struct ReaderBatchActionBar {
     Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(8) } }) {
       ForEach(readerBatchActionRows(this.items), (row: ReaderBatchActionRowBinding<ReaderBatchActionItem>): void => {
         ReaderBatchActionCell({ item: row.item, scheme: this.appScheme,
-          fontScale: this.systemFontScale, onTap: (): void => this.dispatch(row.item.id) })
+          fontScale: this.systemFontScale, onTap: (): void => this.dispatch(row) })
           .flexBasis(this.systemFontScale >= 1.6 ? '100%' : 132)
           .flexGrow(1).flexShrink(1).constraintSize({ maxWidth: '100%' });
       }, (row: ReaderBatchActionRowBinding<ReaderBatchActionItem>): string => row.key);
@@ -43,8 +43,8 @@ export struct ReaderBatchActionBar {
     .clip(true);
   }
 
-  private dispatch(id: string): void {
-    if (readerBatchActionCanDispatch(this.items, id)) this.onAction(id);
+  private dispatch(row: ReaderBatchActionRowBinding<ReaderBatchActionItem>): void {
+    if (readerBatchActionCanDispatch(this.items, row.item.id, row.key)) this.onAction(row.item.id);
   }
 }
 

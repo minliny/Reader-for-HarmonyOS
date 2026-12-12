@@ -1231,6 +1231,8 @@ export struct BookshelfScene {
   private filter(axis: 'source' | 'content', opening: ShelfFilterOpening) {
     ReaderOptionGroup({
       actionEnabled: this.filterCurrent(opening),
+      scrollPress: this.rowPress,
+      scrollPressedKey: this.pressed,
       choices: axis === 'source' ? SOURCE_FILTERS : CONTENT_FILTERS,
       selectedId: axis === 'source' ? this.sourceFilter : this.contentFilter,
       idPrefix: `reader-bookshelf-filter-${axis}`,
