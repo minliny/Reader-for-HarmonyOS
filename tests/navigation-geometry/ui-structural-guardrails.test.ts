@@ -770,7 +770,7 @@ test('primary native shelves replace their fixed chrome without adding classic e
   assert.match(shelf, /content: \(\): void => \{ this\.shelfBody\(\); \}/);
   assert.match(shelf, /ReaderImmersiveTopContent\(\{ immersiveEnabled: this\.immersiveTop\(\)/);
   assert.match(shelf, /if \(this\.immersiveTop\(\)\) \{\s*ListItem\(\) \{\s*ReaderTabLargeTitle\(/);
-  assert.match(search, /if \(this\.nativeChrome\(\) && this\.mode === 'idle'\) \{\s*if \(!this\.rootTitleBarActionsActive\) \{\s*this\.floatingIdleActions\(\);\s*\}\s*\} else \{[\s\S]*?ReaderFixedHeaderHost\(/);
+  assert.match(search, /if \(this\.nativeChrome\(\) && this\.mode === 'idle'\) \{\s*if \(this\.floatingActionsHost === 'floatingFallback'\) \{\s*this\.floatingIdleActions\(\);\s*\}\s*\} else \{[\s\S]*?ReaderFixedHeaderHost\(/);
   assert.match(search, /else \{\s*Column\(\) \{\s*if \(this\.mode === 'idle'\) this\.classicLibraryBar\(\)/);
   assert.match(veil, /this\.immersiveEnabled && this\.effects\s*\? readerTopGradientBlurOptions/);
   assert.match(action, /const material = inNativeTitleBar\s*\? readerNativeHostMaterial\('navigationBar',[^;]*: undefined/);

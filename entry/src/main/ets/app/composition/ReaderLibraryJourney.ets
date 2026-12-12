@@ -60,7 +60,7 @@ export interface ReaderLibraryJourneyPorts {
   sourceName: (sourceId: string) => string;
   failure: (title: string, message: string) => void;
   feedback: (message: string, current: () => boolean) => void;
-  advance: () => number;
+  advance: (publish?: boolean) => number;
   publish: (snapshot: ReaderNavigationSnapshot) => void;
   refreshMembership: () => void;
   refreshShelf: () => void;
@@ -159,16 +159,15 @@ export class ReaderLibraryJourney {
         else if (this.isCurrentBookshelf(generation, owner, mounting) && search.mode === 'idle') this.ports.read().headerBottom = bottom;
       },
       onSettled: (mode: LibrarySearchMode, identity: number, generation: number, mounting: number): void => {
-        if (!this.isCurrentSearch(generation, owner, mounting, host)) return;
+        if (mode === 'idle' || !this.isCurrentSearch(generation, owner, mounting, host)) return;
         const search = this.ports.search(), verification = search.model.verification;
-        if (mode !== 'idle' && verification !== undefined && verification.enabled()) {
+        if (verification !== undefined && verification.enabled()) {
           if (mode === search.mode && identity === search.identity) {
             const facts: LibrarySearchEvidence = { identity: identity, navigation: generation, mounting: mounting,
               owner: search.model.currentOwner(), queryRevision: host.viewState.revision, mode: mode };
             verification.emit('search-surface-settled', 'business', facts);
           }
         }
-        this.settled(mode, identity);
       },
     };
   }
@@ -286,13 +285,6 @@ export class ReaderLibraryJourney {
     if (search.back(observe)) this.returnToBookshelf();
   }
 
-  settled(mode: LibrarySearchMode, identity: number): void {
-    const search = this.ports.search();
-    if (this.navigation.snapshot().route === 'search' && mode === 'idle' && mode === search.mode && identity === search.identity) {
-      this.returnToBookshelf();
-    }
-  }
-
   selectResult(book: SearchBook, variants: SearchBook[], cover?: string, focusKey?: string): void {
     if (!this.ports.scope().inputAllowed) return;
     const search = this.ports.search();
@@ -361,13 +353,18 @@ export class ReaderLibraryJourney {
     const opening = this.navigation.snapshot(), search = this.ports.search(), verification = search.model.verification;
     const observe = opening.route === 'search' && verification?.enabled() === true;
     const previousOwner = observe ? search.model.currentOwner() : undefined;
+    let advanced = false;
     const next = this.navigation.returnToBookshelf(focus, (): void => {
       this.ports.search().close();
-      this.ports.advance();
+      this.ports.advance(false);
+      advanced = true;
       this.ports.reading().leaveDetail(this.ports.runtime());
       this.ports.acquisition().endSearch();
     }, motion);
-    if (next === undefined) return;
+    if (next === undefined) {
+      if (advanced) this.ports.publish(this.navigation.snapshot());
+      return;
+    }
     this.ports.publish(next);
     if (observe && verification !== undefined) {
       const facts: LibrarySearchEvidence = { identity: search.identity, navigation: next.generation,

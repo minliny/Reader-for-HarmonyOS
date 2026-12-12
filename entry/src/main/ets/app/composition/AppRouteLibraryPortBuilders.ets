@@ -86,7 +86,7 @@ export interface AppRouteLibraryPortHost {
   readonly jsonImportPresentation: () => JsonImportPresentation;
   readonly sourceSwitchPresentation: () => SourceSwitchPresentation;
   readonly mangaSourceSwitch: () => MangaSourceSwitchPresentation;
-  readonly advanceNavigation: () => number;
+  readonly advanceNavigation: (publish?: boolean) => number;
   readonly publishNavigation: (snapshot: ReaderNavigationSnapshot) => void;
   readonly navigateTo: (route: ReaderRoute, motion?: ReaderRouteMotionKind) => void;
   readonly refreshBookshelf: () => void;
@@ -204,7 +204,7 @@ export function buildLibraryJourneyPorts(host: AppRouteLibraryPortHost): ReaderL
     shelfBooks: (): ShelfBook[] => host.shelfRead().snapshot.books,
     sourceName: (sourceId: string): string => host.sourceDisplayName(sourceId),
     failure: (title: string, message: string): void => host.showReadingFailure(title, message),
-    advance: (): number => host.advanceNavigation(),
+    advance: (publish?: boolean): number => host.advanceNavigation(publish),
     publish: (snapshot: ReaderNavigationSnapshot): void => host.publishNavigation(snapshot),
     refreshMembership: (): void => host.refreshSearchShelfMembership(),
     refreshShelf: (): void => host.refreshBookshelf(),

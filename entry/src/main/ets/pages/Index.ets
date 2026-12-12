@@ -63,8 +63,12 @@ import { motionAnimateParam } from '../ui/foundation/MotionSpec';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey, type ReaderRootFooterState } from '../app/navigation/ReaderRouteStackSurface';
 import type { ReaderSecondaryChrome } from '../ui/chrome/ReaderSecondaryChrome';
 import { resolveReaderRouteChromePolicy, type ReaderRouteChromeDecision } from '../app/navigation/ReaderRouteChromePolicy';
-import { readerRootTitleBarActionKind,
-  type ReaderRootTitleBarActionKind } from '../app/navigation/ReaderRootTitleBarActionPolicy';
+import {
+  resolveReaderRootTitleBarActionOwnership,
+  type ReaderRootTitleBarActionHost,
+  type ReaderRootTitleBarActionKind,
+  type ReaderRootTitleBarActionOwnership,
+} from '../app/navigation/ReaderRootTitleBarActionPolicy';
 import { ReaderBottomNavigation } from '../app/navigation/ReaderBottomNavigation';
 import { readerDiscoverPageGeometryInput, readerMainNavigationMode, readerMainRailLeading } from '../app/navigation/MainNavigationSpec';
 import { resolveReaderPageGeometry } from '../ui/layout/ReaderPageGeometry';
@@ -554,7 +558,7 @@ struct Index {
           navigationOwner: this.navigationOwner, libraryJourney: this.journeys.libraryJourney,
           acquisition: this.journeys.libraryAcquisition, directory: this.journeys.directoryJourney,
           bottomNavigationHeight: this.primaryTabFooterHeight, tapBottomScrollTop: this.settingsPresentation.snapshot.tapBottomScrollTop,
-          rootTitleBarActionsActive: this.rootTitleBarActionKind() !== 'none',
+          floatingActionsHost: this.bookshelfFloatingActionsHost(),
           renderSearchResults: (): void => this.renderSearchResults(),
         });
       } else if (route === 'settings' && this.expandedLayout()) {
@@ -610,7 +614,7 @@ struct Index {
       directory: this.journeys.directoryJourney,
       bottomNavigationHeight: this.primaryTabFooterHeight,
       tapBottomScrollTop: this.settingsPresentation.snapshot.tapBottomScrollTop,
-      rootTitleBarActionsActive: this.rootTitleBarActionKind() !== 'none',
+      floatingActionsHost: this.bookshelfFloatingActionsHost(),
       renderSearchResults: (): void => this.renderSearchResults(),
     });
   }
@@ -667,9 +671,9 @@ struct Index {
       ReaderNativeAlertWindow.isPresented();
   }
 
-  private rootTitleBarActionKind(): ReaderRootTitleBarActionKind {
+  private rootTitleBarOwnership(): ReaderRootTitleBarActionOwnership {
     const capabilities = readerHarmonyCapabilities();
-    return readerRootTitleBarActionKind({
+    return resolveReaderRootTitleBarActionOwnership({
       route: this.route,
       bookshelfSearchMode: this.librarySearch.mode,
       preferences: this.navigationPreferences,
@@ -680,6 +684,21 @@ struct Index {
       covered: this.arkWebCapturesInput,
       modalPresented: this.rootTitleBarOverlayPresented(),
     });
+  }
+
+  private rootTitleBarActionKind(): ReaderRootTitleBarActionKind {
+    const ownership = this.rootTitleBarOwnership();
+    return ownership.host === 'nativeTitleBar' ? ownership.action : 'none';
+  }
+
+  private bookshelfFloatingActionsHost(): ReaderRootTitleBarActionHost {
+    const ownership = this.rootTitleBarOwnership();
+    return ownership.action === 'bookshelf' ? ownership.host : 'none';
+  }
+
+  private discoverFloatingActionsHost(): ReaderRootTitleBarActionHost {
+    const ownership = this.rootTitleBarOwnership();
+    return ownership.action === 'discover' ? ownership.host : 'none';
   }
 
   private rootTitleBarInteractive(): boolean {
@@ -904,7 +923,7 @@ struct Index {
           this.settingsChildDestinationIdentity = '';
         }
       },
-      rootTitleBarActionsActive: this.rootTitleBarActionKind() !== 'none',
+      floatingActionsHost: this.discoverFloatingActionsHost(),
     });
   }
 

@@ -1,6 +1,7 @@
 import { DiscoverPage } from './DiscoverPage';
 import { DiscoverScenePresentation } from '../presentation/DiscoverScenePresentation';
 import type { DiscoverBook } from '../application/DiscoverContracts';
+import type { ReaderRootTitleBarActionHost } from '../../../app/navigation/ReaderRootTitleBarActionPolicy';
 
 @Component
 export struct DiscoverSurface {
@@ -8,7 +9,7 @@ export struct DiscoverSurface {
   @Prop expandedLayout: boolean = false;
   @Prop headerTopSafeInset: number = 0;
   @Prop sharedBottomNavigationHeight: number = -1;
-  @Prop rootTitleBarActionsActive: boolean = false;
+  @Prop floatingActionsHost: ReaderRootTitleBarActionHost = 'none';
   @Prop identity: string = '';
   onBack: () => void = (): void => {};
   onSettings: () => void = (): void => {};
@@ -20,7 +21,7 @@ export struct DiscoverSurface {
       sharedBottomNavigationHeight: this.sharedBottomNavigationHeight,
       presentation: this.presentation.snapshot,
       expandedLayout: this.expandedLayout,
-      rootTitleBarActionsActive: this.rootTitleBarActionsActive,
+      floatingActionsHost: this.floatingActionsHost,
       onBack: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onBack(); },
       onSettingsRequested: (): void => { if (this.presentation.operations(this.identity) !== undefined) this.onSettings(); },
       onRetryRead: (expected: number): void => this.presentation.operations(this.identity)?.retryRead(expected),

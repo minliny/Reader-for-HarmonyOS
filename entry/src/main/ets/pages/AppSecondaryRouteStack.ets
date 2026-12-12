@@ -10,6 +10,7 @@ import { BookshelfMultiSelectSurface, BookshelfManagementSurface } from '../feat
 import { SyncSurface } from '../features/sync/ui/SyncSurface';
 import { ReaderRouteStackSurface, type ReaderRouteSurfaceKey } from '../app/navigation/ReaderRouteStackSurface';
 import type { ReaderRoute, ReaderRouteMotionKind, SettingsSection, TemporaryBackScope } from '../app/navigation/ReaderNavigation';
+import type { ReaderRootTitleBarActionHost } from '../app/navigation/ReaderRootTitleBarActionPolicy';
 import type { ReaderRouteHeaderMode } from '../app/navigation/ReaderRouteChromePolicy';
 import type { ReaderSecondaryChrome } from '../ui/chrome/ReaderSecondaryChrome';
 import type { AppRouteCoordinator } from '../app/AppRouteCoordinator';
@@ -104,7 +105,7 @@ export interface AppSecondaryRouteInput {
   readonly actions: AppSecondaryActions;
   readonly coordinator: AppRouteCoordinator;
   readonly settingsDestinationPresenceChange: (identity: string, present: boolean) => void;
-  readonly rootTitleBarActionsActive: boolean;
+  readonly floatingActionsHost: ReaderRootTitleBarActionHost;
   readonly isActiveRootLane?: () => boolean;
 }
 
@@ -212,7 +213,7 @@ export function AppSecondaryRouteStack($$: AppSecondaryRouteInput) {
       identity: $$.coordinator.extensionIdentity($$.scope.instance, $$.scope.mounting, $$.scope.discoverOpening, 'discover'),
       expandedLayout: $$.scope.expandedLayout, headerTopSafeInset: $$.headerTopSafeInset,
       sharedBottomNavigationHeight: $$.scope.footerHeight,
-      rootTitleBarActionsActive: $$.rootTitleBarActionsActive,
+      floatingActionsHost: $$.floatingActionsHost,
       onBack: $$.actions.showBookshelf,
       onSettings: $$.actions.showSettings,
       onOpenBook: (book: DiscoverBook): void => $$.actions.openDiscoverBook($$.actions.current().generation, book),

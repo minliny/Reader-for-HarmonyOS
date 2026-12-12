@@ -1,5 +1,6 @@
 import type { ReaderRuntimeOwner } from '../app/ReaderRuntimeOwner';
 import type { ReaderNavigation, ReaderRoute } from '../app/navigation/ReaderNavigation';
+import type { ReaderRootTitleBarActionHost } from '../app/navigation/ReaderRootTitleBarActionPolicy';
 import type { ReaderLibraryAcquisitionBinding } from '../app/composition/ReaderLibraryAcquisitionBinding';
 import type { ReaderLibraryJourney } from '../app/composition/ReaderLibraryJourney';
 import {
@@ -70,7 +71,7 @@ export interface AppPrimaryRouteInput {
   readonly directory: ReaderDirectoryJourney;
   readonly bottomNavigationHeight: number;
   readonly tapBottomScrollTop: boolean;
-  readonly rootTitleBarActionsActive: boolean;
+  readonly floatingActionsHost: ReaderRootTitleBarActionHost;
   readonly renderSearchResults: () => void;
 }
 
@@ -159,8 +160,9 @@ function AppPrimarySearchHeader($$: AppPrimaryRouteInput) {
     navigationGeneration: $$.scope.navigation, mounting: $$.scope.mounting,
     moreIdentity: $$.presentations.search.shelfMoreIdentity($$.scope.navigation, $$.scope.mounting),
     animateOnAppear: $$.presentations.search.animateOnAppear, expandedLayout: $$.scope.expanded,
-    rootTitleBarActionsActive: $$.rootTitleBarActionsActive,
+    floatingActionsHost: $$.floatingActionsHost,
     interactive: $$.scope.foreground && !$$.scope.covered,
+    idleActionsInteractive: $$.scope.foreground && !$$.scope.covered && $$.actions.bookshelfAcceptsInput,
     headerTopSafeInset: $$.headerTopSafeInset ?? -1,
     continueReading: $$.presentations.read.snapshot.continueReading,
     onHistoryCoverageChanged: (suppressed: boolean, identity: number, generation: number, mounting: number): void =>
@@ -235,7 +237,7 @@ export function AppPrimaryRouteSurface($$: AppPrimaryRouteInput) {
       directory: $$.directory,
       bottomNavigationHeight: $$.bottomNavigationHeight,
       tapBottomScrollTop: $$.tapBottomScrollTop,
-      rootTitleBarActionsActive: $$.rootTitleBarActionsActive,
+      floatingActionsHost: $$.floatingActionsHost,
       renderSearchResults: $$.renderSearchResults,
     });
   } else if ($$.paint === 'detail') {
