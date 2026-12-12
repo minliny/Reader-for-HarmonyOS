@@ -13,11 +13,12 @@ import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
 import { TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL } from '../../../ui/foundation/ReaderTypography';
-import type {
-  ReaderControlDocumentSnapshot,
-  ReaderControlIntentHandler,
-  ReaderControlLocation,
-  ReaderControlTemporaryInputKind,
+import {
+  readerControlCanStepChapter,
+  type ReaderControlDocumentSnapshot,
+  type ReaderControlIntentHandler,
+  type ReaderControlLocation,
+  type ReaderControlTemporaryInputKind,
 } from '../presentation/ReaderControlState';
 import {
   READER_CONTROL_BRIGHTNESS_AUTO_HIT_HEIGHT,
@@ -561,18 +562,11 @@ export class ReaderControlQuickHomeOwner {
   }
 
   canStepChapter(delta: number): boolean {
-    if (this.host.reading.document().readableChapterPosition >= 0) {
-      const target = this.host.reading.document().readableChapterPosition + delta;
-      return target >= 0 && target < this.host.reading.document().totalChapters;
-    }
-    for (let position = 0; position < this.host.reading.directoryEntries().length; position += 1) {
-      if (this.host.reading.directoryEntries()[position].index !== this.host.reading.document().chapterIndex) continue;
-      for (let target = position + delta; target >= 0 && target < this.host.reading.directoryEntries().length; target += delta) {
-        if (this.host.reading.directoryEntries()[target].navigable !== false) return true;
-      }
-      return false;
-    }
-    return false;
+    return readerControlCanStepChapter(
+      this.host.reading.document(),
+      this.host.reading.directoryEntries(),
+      delta,
+    );
   }
 
   homeMetric(name: 'chapterTitleHeight' | 'chapterRowHeight' | 'progressHeight' | 'percentWidth' |

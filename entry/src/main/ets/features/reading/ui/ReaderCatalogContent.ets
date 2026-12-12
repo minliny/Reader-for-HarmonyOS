@@ -30,6 +30,7 @@ import {
   readerDirectoryEntryRanks,
   readerDirectorySheetToolbarBudget,
   readerDirectoryToolbarBudget,
+  resolveReaderDirectoryLocateOrdinal,
 } from '../presentation/ReaderDirectoryProjection';
 import {
   readerBookmarkEmptyCopy,
@@ -85,6 +86,10 @@ export struct ReaderCatalogContent {
   @Prop @Watch('onRowsChanged') catalogComplete: boolean = true;
   @Prop catalogBusy: boolean = false;
   @Prop catalogMessage: string = '';
+  @Prop catalogChapterCount: number = 0;
+  @Prop catalogCurrentPosition: number = -1;
+  @Prop catalogReadableChapterCount: number = 0;
+  @Prop catalogReadablePosition: number = -1;
   @Prop bookmarkLoadFailed: boolean = false;
   @Prop bookmarkLoadMessage: string = '';
   @Prop mangaSearch: boolean = false;
@@ -108,6 +113,7 @@ export struct ReaderCatalogContent {
   @Prop downloadEnabled: boolean = false;
   @Prop bookmarkWriteEnabled: boolean = false;
   @Prop bookmarkCreationEnabled: boolean = false;
+  @Prop currentPageBookmarkEnabled: boolean = true;
   @Prop verificationActions: boolean = false;
   navigationPortFactory?: ReaderDirectoryNavigationPortFactory;
   inputCurrent?: () => boolean;
@@ -123,6 +129,7 @@ export struct ReaderCatalogContent {
   onDownloadChapter: (index: number) => void = (_index: number): void => {};
   onDeleteBookmarks: (times: number[]) => void = (_times: number[]): void => {};
   onCreateBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void = (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+  onCreateCurrentPageBookmark?: () => void;
   onScrollOffset: (offset: number) => void = (_offset: number): void => {};
   @State private query: string = '';
   @State private ascending: boolean = true;
@@ -484,9 +491,14 @@ export struct ReaderCatalogContent {
   }
 
   private currentLocateOrdinal(): string {
-    const count = this.publication().entriesAt(this.directoryEntriesRevision).length;
-    if (this.currentChapterIndex < 0 || count === 0) return '';
-    return `${this.currentChapterIndex + 1}/${count}`;
+    void this.catalogCurrentPosition;
+    return resolveReaderDirectoryLocateOrdinal({
+      currentChapterIndex: this.currentChapterIndex,
+      entries: this.publication().entriesAt(this.directoryEntriesRevision),
+      catalogReadablePosition: this.catalogReadablePosition,
+      catalogReadableChapterCount: this.catalogReadableChapterCount,
+      catalogChapterCount: this.catalogChapterCount,
+    });
   }
 
   @Builder
@@ -643,14 +655,18 @@ export struct ReaderCatalogContent {
       .responseRegion({ x: 0, y: -3, width: '100%', height: 44 })
       .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.scheme) })
       .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_READ_ACTIVE_SOFT', this.scheme), this.scheme, 19, 19,
-        this.current() && this.currentChapterIndex >= 0, this.pressTarget?.key === 'add', false))
+        this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined,
+        this.pressTarget?.key === 'add', false))
       .readerCatalogMotion(this.pressTarget?.key === 'add', this.reduceMotion)
-      .onTouch((event: TouchEvent): void => { this.pressTarget = readerPressTarget(event, this.pressTarget, 'add', this.current() && this.currentChapterIndex >= 0); })
-      .enabled(this.current() && this.currentChapterIndex >= 0)
+      .onTouch((event: TouchEvent): void => {
+        this.pressTarget = readerPressTarget(event, this.pressTarget, 'add',
+          this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined);
+      })
+      .enabled(this.current() && this.currentChapterIndex >= 0 && this.currentPageBookmarkEnabled && this.onCreateCurrentPageBookmark !== undefined)
       .accessibilityText('添加当前页书签')
       .onClick((): void => {
-        if (!this.current() || this.currentChapterIndex < 0) return;
-        this.onCreateBookmark({ chapterIndex: this.currentChapterIndex, chapterTitle: this.currentLocateLabel() });
+        if (!this.current() || this.currentChapterIndex < 0 || !this.currentPageBookmarkEnabled) return;
+        this.onCreateCurrentPageBookmark?.();
       });
     }
     .width('100%');
@@ -694,7 +710,8 @@ export struct ReaderCatalogContent {
   }
 
   private showsBookmarkDock(): boolean {
-    return this.tab === 'bookmarks' && this.bookmarkCreationEnabled && this.bookmarkWriteEnabled;
+    return this.tab === 'bookmarks' && this.bookmarkCreationEnabled && this.bookmarkWriteEnabled &&
+      this.onCreateCurrentPageBookmark !== undefined;
   }
 
   private slotKey(slot: CatalogSlot): string {
@@ -702,7 +719,8 @@ export struct ReaderCatalogContent {
     const content: (string | number | boolean)[] = slot === 'tools'
       ? [this.showTools, this.ascending, this.query, this.onOpenCacheManagement !== undefined] :
       slot === 'notice' ? [this.showsNotice(), this.catalogBusy, this.catalogMessage] :
-        [this.showsLocateDock(), this.showsBookmarkDock(), this.ownerRevision, this.directoryEntriesRevision, this.currentChapterIndex];
+        [this.showsLocateDock(), this.showsBookmarkDock(), this.ownerRevision, this.directoryEntriesRevision,
+          this.currentChapterIndex, this.catalogReadablePosition, this.catalogReadableChapterCount, this.currentPageBookmarkEnabled];
     return JSON.stringify([this.layoutEpoch, this.opening, this.sourceId, this.bookId, this.tab, this.availableWidth,
       this.systemFontScale, readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_REGULAR),
       readerFontFamilyReady(READER_FONT_NOTO_SANS_SC_UI_MEDIUM), slot, content]);

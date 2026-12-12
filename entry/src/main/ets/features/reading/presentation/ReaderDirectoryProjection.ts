@@ -88,6 +88,50 @@ export function readableReaderDirectoryEntries(entries: LocalReadingTocEntry[]):
   return entries.filter((entry: LocalReadingTocEntry): boolean => entry.navigable !== false);
 }
 
+export function readableTocCount(entries: LocalReadingTocEntry[]): number {
+  let count = 0;
+  for (const entry of entries) {
+    if (entry.navigable !== false) count += 1;
+  }
+  return count;
+}
+
+export function readableTocPosition(entries: LocalReadingTocEntry[], chapterIndex: number): number {
+  let position = 0;
+  for (const entry of entries) {
+    if (entry.navigable === false) continue;
+    if (entry.index === chapterIndex) return position;
+    position += 1;
+  }
+  return -1;
+}
+
+export interface ReaderDirectoryLocateOrdinalInput {
+  readonly currentChapterIndex: number;
+  readonly entries: LocalReadingTocEntry[];
+  readonly catalogReadablePosition?: number;
+  readonly catalogReadableChapterCount?: number;
+  readonly catalogChapterCount?: number;
+}
+
+/** Resolve 1-based readable chapter ordinal against full catalog totals when available. */
+export function resolveReaderDirectoryLocateOrdinal(input: ReaderDirectoryLocateOrdinalInput): string {
+  if (input.currentChapterIndex < 0) return '';
+  const readableTotal = input.catalogReadableChapterCount ?? 0;
+  const readablePos = input.catalogReadablePosition ?? -1;
+  if (readableTotal > 0) {
+    if (readablePos >= 0 && readablePos < readableTotal) {
+      return `${readablePos + 1}/${readableTotal}`;
+    }
+    return '';
+  }
+  if ((input.catalogChapterCount ?? 0) > 0) return '';
+  const localCount = readableTocCount(input.entries);
+  if (localCount === 0) return '';
+  const localPos = readableTocPosition(input.entries, input.currentChapterIndex);
+  return localPos >= 0 ? `${localPos + 1}/${localCount}` : '';
+}
+
 export function readerDirectoryEntryRanks(entries: LocalReadingTocEntry[]): Map<number, number> {
   const ranks = new Map<number, number>();
   entries.forEach((entry: LocalReadingTocEntry, position: number): void => { ranks.set(entry.index, position); });

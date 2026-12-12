@@ -359,14 +359,19 @@ export struct ReaderControlAutoPageContent {
           .border({ width: TOK_BORDER_W, color: readerAppColor('TOK_READ_STRIP_LINE', this.appScheme) });
 
         Row({ space: 8 }) {
-          Text('翻页时高亮').fontSize(14).lineHeight('19fp').layoutWeight(1)
+          Text(this.status === 'stopped' ? '翻页时高亮' : '翻页时高亮（停止后可调整）')
+            .fontSize(14).lineHeight('19fp').layoutWeight(1)
             .fontColor(readerAppColor('TOK_READ_INK', this.appScheme));
           ReaderToggle({
             value: this.followHighlight,
-            actionEnabled: this.actionable(),
+            actionEnabled: readerControlAutoPageTimerEditable(this.status, this.actionable()),
             inputIdentity: 'reader-auto-page:followHighlight',
-            accessibilityLabel: '翻页时高亮',
-            onToggle: (enabled: boolean): void => { if (this.actionable()) this.onFollowHighlightChange(enabled); },
+            accessibilityLabel: this.status === 'stopped' ? '翻页时高亮' : '翻页时高亮（停止后可调整）',
+            onToggle: (enabled: boolean): void => {
+              if (readerControlAutoPageTimerEditable(this.status, this.actionable())) {
+                this.onFollowHighlightChange(enabled);
+              }
+            },
           });
         }
           .width('100%').padding(12).borderRadius(14)

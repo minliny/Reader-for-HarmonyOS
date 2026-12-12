@@ -23,6 +23,7 @@ import { ReaderArrayDataSource } from '../../../ui/foundation/ReaderKeyedListDif
 import { consumeReaderControlKeyboardBack } from '../../../ui/foundation/ReaderKeyboardBack';
 import { readerWindowMetrics } from '../../../ui/foundation/ReaderWindowEnvironment';
 import { ReaderDialogHost } from '../../../ui/surfaces/ReaderDialogHost';
+import { DialogActionView, ReaderDialogSurface } from '../../../ui/surfaces/ReaderDialogSurface';
 import { READER_FONT_NOTO_SANS_SC_UI_BOLD, READER_FONT_NOTO_SANS_SC_UI_MEDIUM } from '../../../ui/foundation/ReaderFontFamilies';
 import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources';
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
@@ -45,8 +46,12 @@ import {
   type ReaderControlPlaybackMeasuredRect,
 } from './ReaderControlLayout';
 import {
+  admitTtsDeleteConfirm,
+  cancelTtsDeleteConfirmation,
   normalizeTtsRatePreview,
+  requestTtsDeleteConfirmation,
   shouldClearTtsRatePreview,
+  syncTtsDeleteCandidate,
   type ReaderControlForm,
   type ReaderControlIntent,
   type ReaderControlIntentHandler,
@@ -62,6 +67,15 @@ import { readerSessionMorphActorId, type ReaderSessionMorphSourceKind } from './
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 
 type ReaderTtsPanelField = '' | 'voice' | 'engine' | 'language' | 'session' | 'failure' | 'manage';
+
+interface ReaderTtsDialogWidth {
+  width: number;
+}
+
+interface ReaderTtsDialogSize {
+  width: number;
+  height: number;
+}
 
 /** Format TTS playback status for the quick island strip. */
 function readerControlTtsStatusLabel(state: ReaderTtsState): string {
@@ -368,6 +382,7 @@ export struct ReaderControlTtsContent {
   @State private voice: string = '';
   @State private format: ReaderTtsAudioFormat = 'mp3';
   @State private clearKey: boolean = false;
+  @State private deleteCandidate: ReaderHttpTtsConfig | undefined = undefined;
   private operation = 0;
   private previewIntent = 0;
   private editorOrigin: ReaderTtsPanelField = '';
@@ -494,7 +509,7 @@ export struct ReaderControlTtsContent {
 
   private rateSelected(preset: number): boolean {
     const rate = this.ratePreview < 0 ? this.speech.state.rate : this.ratePreview;
-    return Math.abs(rate - preset) < 0.03;
+    return Math.abs(rate - preset) < 0.025;
   }
 
   private changeRate(rate: number, mode: SliderChangeMode): void {
@@ -826,6 +841,7 @@ export struct ReaderControlTtsContent {
     this.dispatch({ kind: 'ttsAuditionStop' });
     this.preview = '';
     this.busy = false;
+    this.deleteCandidate = undefined;
     this.clearDraft();
   }
 
@@ -867,6 +883,14 @@ export struct ReaderControlTtsContent {
   }
 
   private syncChoices(): void {
+    const nextDelete = syncTtsDeleteCandidate(
+      { candidate: this.deleteCandidate, busy: this.busy, message: this.message },
+      this.speech.httpEngines,
+    );
+    if (nextDelete.candidate !== this.deleteCandidate) {
+      this.deleteCandidate = nextDelete.candidate;
+      this.message = nextDelete.message;
+    }
     if (this.field === 'engine' || this.field === 'manage') {
       this.engineRows.syncRows(this.speech.httpEngines, (engine: ReaderHttpTtsConfig): string => String(engine.id),
         (prev: ReaderHttpTtsConfig, next: ReaderHttpTtsConfig): boolean =>
@@ -1100,10 +1124,13 @@ export struct ReaderControlTtsContent {
               this.appScheme, 22, 22, !this.busy, this.pressedKey === 'delete:' + engine.id, false))
             .ttsRowMotion(!this.busy, this.pressedKey === 'delete:' + engine.id, this.reduceMotion)
             .onTouch((event: TouchEvent): void => { this.rowPress.observe(event, 'delete:' + engine.id, !this.busy); })
-            .onClick((): void =>
-              this.run({ kind: 'ttsHttpEngineDelete', id: engine.id }, (): void => {
-                if (this.draftId === engine.id) this.clearDraft();
-              }));
+            .onClick((): void => {
+              const next = requestTtsDeleteConfirmation(this.busy, this.accepts(), engine);
+              if (next !== undefined) {
+                this.message = next.message;
+                this.deleteCandidate = next.candidate;
+              }
+            });
         }.width('100%');
       }
     }, (engine: ReaderHttpTtsConfig): string => this.engineRows.renderKey(engine));
@@ -1269,6 +1296,76 @@ export struct ReaderControlTtsContent {
       .hitTestBehavior(HitTestMode.Default);
   }
 
+  private cancelDeleteConfirmation(): void {
+    const next = cancelTtsDeleteConfirmation({
+      candidate: this.deleteCandidate,
+      busy: this.busy,
+      message: this.message,
+    });
+    this.deleteCandidate = next.candidate;
+    this.message = next.message;
+  }
+
+  private confirmDeleteEngine(): void {
+    const candidate = admitTtsDeleteConfirm(
+      { candidate: this.deleteCandidate, busy: this.busy, message: this.message },
+      this.accepts(),
+    );
+    if (candidate === undefined) return;
+    this.run({ kind: 'ttsHttpEngineDelete', id: candidate.id }, (): void => {
+      if (this.draftId === candidate.id) this.clearDraft();
+      this.deleteCandidate = undefined;
+    });
+  }
+
+  @Builder
+  private deleteConfirmationBody() {
+    Column({ space: 10 }) {
+      Text(`确定删除在线 TTS“${this.deleteCandidate?.name ?? ''}”吗？删除后将不再显示在引擎列表中。`)
+        .fontSize(14).lineHeight('20fp')
+        .fontColor(readerAppColor('TOK_MESSAGE_MUTED', this.appScheme));
+      if (this.message.length > 0 || this.busy) {
+        ReaderPageState({
+          variant: 'inline',
+          padded: false,
+          loading: this.busy,
+          message: this.message,
+        });
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start);
+  }
+
+  @Builder
+  private deleteConfirmationDialog($$: ReaderTtsDialogWidth) {
+    ReaderDialogSurface({
+      specId: 'book-removal',
+      containerWidthVp: $$.width,
+      title: '确认删除在线 TTS',
+      showCloseButton: true,
+      closeEnabled: !this.busy,
+      nativeId: 'reader-tts-delete-confirmation',
+      actions: [
+        new DialogActionView('cancel', '取消', 'default', !this.busy, true, 'reader-tts-delete-cancel'),
+        new DialogActionView('confirm', '确认删除', 'danger', !this.busy, false, 'reader-tts-delete-confirm'),
+      ],
+      onAction: (action: string): void => {
+        if (action === 'confirm') this.confirmDeleteEngine();
+        else this.cancelDeleteConfirmation();
+      },
+      onClose: (): void => this.cancelDeleteConfirmation(),
+      body: (): void => { this.deleteConfirmationBody(); },
+    });
+  }
+
+  @Builder
+  private dialogContent($$: ReaderTtsDialogSize) {
+    if (this.field === 'manage' && this.deleteCandidate !== undefined) {
+      this.deleteConfirmationDialog({ width: $$.width });
+    } else {
+      this.configurationCard({ width: $$.width, height: $$.height });
+    }
+  }
+
   @Builder
   private config() {
     ReaderDialogHost({
@@ -1277,8 +1374,12 @@ export struct ReaderControlTtsContent {
       overlayChromeToken: this.focusPrefix,
       overlayChromeOwner: 'tts-config',
       transitionSubject: this.surfaceId(),
-      onDismiss: (): void => { if (this.accepts()) this.closeEditor(); },
-      content: (width: number, height: number): void => { this.configurationCard({ width, height }); },
+      onDismiss: (): void => {
+        if (!this.accepts()) return;
+        if (this.field === 'manage' && this.deleteCandidate !== undefined) this.cancelDeleteConfirmation();
+        else this.closeEditor();
+      },
+      content: (width: number, height: number): void => { this.dialogContent({ width, height }); },
     });
   }
 
@@ -1380,11 +1481,16 @@ export struct ReaderControlTtsContent {
           enableSafeArea: false,
           onDisappear: (): void => { this.restoreEditorFocus(); },
           onWillDismiss: (action: DismissContentCoverAction): void => {
-            if (this.field === 'manage' && action.reason === DismissReason.PRESS_BACK &&
-              consumeReaderControlKeyboardBack(readerWindowMetrics(), {
+            if (this.field === 'manage' && action.reason === DismissReason.PRESS_BACK) {
+              if (consumeReaderControlKeyboardBack(readerWindowMetrics(), {
                 hideTextInput: (): Promise<void> => inputMethod.getController().hideTextInput(),
                 onFailure: (): void => { hilog.warn(0x5244, 'Reader', 'TTS manager keyboard dismissal failed'); },
               })) return;
+              if (this.deleteCandidate !== undefined) {
+                this.cancelDeleteConfirmation();
+                return;
+              }
+            }
             if (!this.busy) { this.closeEditor(); action.dismiss(); }
           },
         });

@@ -1,21 +1,19 @@
 import vibrator from '@ohos.vibrator';
 import { ReaderWindowCoordinator } from '../../../app/ReaderWindowCoordinator';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
-import type { ReaderControlReplacePanel } from '../presentation/ReaderControlReplacePanel';
-import { createReaderTtsState, type ReaderTtsState } from '../application/ReaderTtsState';
-import type { ReaderContentSearchPublication } from '../presentation/ReaderContentSearchPublication';
+import type { ReaderTtsState } from '../application/ReaderTtsState';
 import { formatReaderAutoPageFullTimerSummary } from './ReaderAutoPageState';
 import type { ReadingSessionResources } from './ReadingSessionContext';
-import type { ReaderControlGeometryHost } from './ReaderControlLayout';
 import { ReaderControlPanel, ReaderControlPanelFrame } from './ReaderControlPanelHost';
 import {
-  copyReaderControlSessionState,
+  ReaderControlDirectorySession,
+  resolveReaderControlCatalogDocumentFacts,
+  type ReaderControlDirectoryLifecycle,
+  type ReaderControlDirectoryPreparationPort,
+} from '../presentation/ReaderControlDirectorySession';
+import {
   createReaderControlSessionState,
   defaultReaderControlIntent,
-  readerControlContentLocation,
-  readerControlHostCloseCommitted,
-  readerControlHostClosing,
-  readerControlHostPage,
   readerControlHostVisible,
   type ReaderControlDocumentSnapshot,
   type ReaderControlGeometrySnapshot,
@@ -23,159 +21,16 @@ import {
   type ReaderControlIntentHandler,
   type ReaderControlIntentResult,
   type ReaderControlLaunchSnapshot,
-  type ReaderControlPage,
   type ReaderControlPlaybackSnapshot,
   type ReaderControlPreferencesSnapshot,
   type ReaderControlSessionState,
 } from '../presentation/ReaderControlState';
 
-export interface ReaderControlDirectoryPreparationPort {
-  readonly suspend: () => void;
-  readonly drain: () => void;
-}
-
-export interface ReaderControlDirectoryLifecycle {
-  readonly publish: (session: ReaderControlSessionState) => void;
-  readonly applyWindowPolicy: () => void;
-  readonly geometry: () => ReaderControlGeometryHost;
-  readonly cancelAutomaticStart: () => void;
-  readonly scheduleSpeechFollow: () => void;
-  readonly publishClosing: (closing: boolean) => void;
-  readonly windowOwnedByControl: () => boolean;
-  readonly preparation: () => ReaderControlDirectoryPreparationPort;
-  readonly search: () => ReaderContentSearchPublication;
-  readonly bumpSearchRevision: () => void;
-  readonly replace: () => ReaderControlReplacePanel;
-  readonly preparePage: (page: ReaderControlPage) => void;
-  readonly resetSearch: () => void;
-  readonly canResumeReading: () => boolean;
-  readonly resumeAutomatic: () => void;
-}
-
-export class ReaderControlDirectorySession {
-  private session: ReaderControlSessionState;
-  private visual: ReaderControlSessionState = createReaderControlSessionState();
-  private nativeWrite: ((session: ReaderControlSessionState) => void) | undefined = undefined;
-  private observedPage: ReaderControlPage = 'home';
-  private observedModule: string = 'home';
-  private closeRevision: number = 0;
-  private visit: number = 0;
-  private hasAdmitted: boolean = false;
-  private admitting: boolean = false;
-  private readonly lifecycle: ReaderControlDirectoryLifecycle;
-  private controlPanelFrame: ReaderControlPanelFrame | undefined = undefined;
-  private controlPanelFrameEpoch: number = 0;
-  private readonly hiddenTtsState: ReaderTtsState = createReaderTtsState(false);
-
-  constructor(initial: ReaderControlSessionState, lifecycle: ReaderControlDirectoryLifecycle) {
-    this.session = initial;
-    this.lifecycle = lifecycle;
-  }
-
-  read(): ReaderControlSessionState { return this.session; }
-  visualSession(): ReaderControlSessionState { return this.visual; }
-  visitRevision(): number { return this.visit; }
-
-  panelFrame(resources: ReadingSessionResources): ReaderControlPanelFrame {
-    const frame = readerControlFrame(resources, this.controlPanelFrame, this.hiddenTtsState);
-    if (frame !== this.controlPanelFrame) this.controlPanelFrameEpoch += 1;
-    this.controlPanelFrame = frame;
-    return frame;
-  }
-
-  syncPanelFrame(resources: ReadingSessionResources): number {
-    this.panelFrame(resources);
-    return this.controlPanelFrameEpoch;
-  }
-
-  currentPanelFrame(): ReaderControlPanelFrame | undefined { return this.controlPanelFrame; }
-
-  beginMount(): void {
-    this.controlPanelFrame = undefined;
-    this.copyVisual(this.session);
-    this.closeRevision = 0;
-    this.observedPage = 'home';
-    this.observedModule = 'home';
-  }
-
-  copyVisual(session: ReaderControlSessionState): void {
-    this.visual = copyReaderControlSessionState(session);
-  }
-
-  admitVisual(session: ReaderControlSessionState): void {
-    const wasPresented = this.lifecycle.windowOwnedByControl();
-    this.copyVisual(session);
-    this.lifecycle.publishClosing(readerControlHostClosing(session));
-    if (wasPresented !== this.lifecycle.windowOwnedByControl()) {
-      this.lifecycle.applyWindowPolicy();
-    }
-  }
-
-  connect(write: (session: ReaderControlSessionState) => void): () => void {
-    this.nativeWrite = write;
-    return (): void => {
-      if (this.nativeWrite === write) this.nativeWrite = undefined;
-    };
-  }
-
-  request(session: ReaderControlSessionState): void {
-    if (this.nativeWrite !== undefined) this.nativeWrite(session);
-    else if (this.session !== session) this.admit(session);
-  }
-
-  admit(session: ReaderControlSessionState): void {
-    if ((this.hasAdmitted && this.session === session) || this.admitting) return;
-    this.admitting = true;
-    try {
-      this.hasAdmitted = true;
-      this.session = session;
-      this.lifecycle.publish(session);
-      this.applySession();
-    } finally {
-      this.admitting = false;
-    }
-  }
-
-  private applySession(): void {
-    const host = this.lifecycle;
-    const geometry = host.geometry();
-    if (readerControlHostVisible(this.session)) host.cancelAutomaticStart();
-    else host.scheduleSpeechFollow();
-    this.copyVisual(this.session);
-    host.publishClosing(readerControlHostClosing(this.session));
-    host.applyWindowPolicy();
-    if (readerControlHostVisible(this.session)) host.preparation().suspend();
-    const page = readerControlHostPage(this.session);
-    const previous = this.observedPage;
-    if (page !== previous) {
-      this.observedPage = page;
-      if ((previous === 'quickSearch' || previous === 'fullSearch') &&
-        page !== 'quickSearch' && page !== 'fullSearch' && host.search().retirePresentation()) {
-        host.bumpSearchRevision();
-      }
-      if (previous === 'quickReplace' && page !== 'quickReplace') host.replace().advancePanel();
-    }
-    const location = readerControlContentLocation(this.session);
-    const module = location.level === 'secondary' ? location.module : 'home';
-    if (module !== this.observedModule) {
-      this.visit += 1;
-      this.observedModule = module;
-      host.preparePage(page);
-    }
-    if (!readerControlHostCloseCommitted(this.session, this.closeRevision)) return;
-    this.closeRevision = this.session.closeRevision;
-    geometry.invalidateBackdrop();
-    geometry.hideKeyboardIfVisible();
-    geometry.dismissTemporaryLayers();
-    host.search().cancel();
-    host.replace().advancePanel();
-    host.resetSearch();
-    if (host.canResumeReading()) {
-      host.preparation().drain();
-      host.resumeAutomatic();
-    }
-  }
-}
+export {
+  ReaderControlDirectorySession,
+  type ReaderControlDirectoryLifecycle,
+  type ReaderControlDirectoryPreparationPort,
+};
 
 @Component
 export struct ReaderControlDirectoryHost {
@@ -320,7 +175,7 @@ export function readerControlIntent(
 
 const EMPTY_CONTROL_DIRECTORY: LocalReadingTocEntry[] = [];
 
-function readerControlFrame(
+export function readerControlFrame(
   resources: ReadingSessionResources,
   previous: ReaderControlPanelFrame | undefined,
   hiddenTtsState: ReaderTtsState,
@@ -370,7 +225,13 @@ function readerControlFrame(
     owner?.sourceId === previousBook?.sourceId && owner?.bookId === previousBook?.bookId;
   const bookmarkRecovery = route.bookmarkRecovery();
   const catalog = published.catalogNavigation;
-  const catalogPosition = shared.directoryOps.catalogPosition();
+  const catalogFacts = resolveReaderControlCatalogDocumentFacts(
+    catalog,
+    chrome.tocEntries,
+    published.activeChapterIndex,
+    shared.directoryOps.catalogPosition(),
+    shared.directoryOps.catalogReadablePosition(),
+  );
   const chapterIndex = published.activeChapterIndex;
   const sourceId = route.sourceId();
   const bookId = route.bookId();
@@ -388,8 +249,8 @@ function readerControlFrame(
     },
     progressPercent: renderState.controlProgress(),
     chapterSelectionPending: selectionPending,
-    totalChapters: catalog?.readableChapterCount ?? chrome.tocEntries.length,
-    readableChapterPosition: catalogPosition >= 0 ? catalogPosition : readableTocPosition(chrome.tocEntries, chapterIndex),
+    totalChapters: catalogFacts.totalChapters,
+    readableChapterPosition: catalogFacts.readableChapterPosition,
     chapterIndex,
     bookmarks: {
       allowChapterStart: route.chapterStartBookmarkCreationEnabled(),
@@ -412,8 +273,8 @@ function readerControlFrame(
       complete: !published.catalogPending,
       loading: session.entryCatalogLoading,
       loadFailed: session.entryCatalogLoadFailed,
-      chapterCount: catalog?.chapterCount ?? chrome.tocEntries.length,
-      position: catalogPosition,
+      chapterCount: catalogFacts.catalogChapterCount,
+      position: catalogFacts.catalogPosition,
       defaultEntries: EMPTY_CONTROL_DIRECTORY,
       contentMetrics: session.contentMetrics,
     },
@@ -498,16 +359,6 @@ function readerControlFrame(
     preferences: samePreferencesFacts ? previous.preferences : preferences,
     playback: samePlaybackFacts ? previous.playback : playback,
   });
-}
-
-function readableTocPosition(entries: LocalReadingTocEntry[], chapter: number): number {
-  let position = 0;
-  for (const entry of entries) {
-    if (entry.navigable === false) continue;
-    if (entry.index === chapter) return position;
-    position += 1;
-  }
-  return -1;
 }
 
 function sameGeometry(first: ReaderControlGeometrySnapshot, second: ReaderControlGeometrySnapshot): boolean {

@@ -178,6 +178,7 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     chapterDownloadEnabled: $$.scene.facts().document.download.chapterEnabled,
     mangaSearch: $$.scene.facts().document.search.manga,
     chapterStartBookmarkCreationEnabled: $$.scene.facts().document.bookmarks.allowChapterStart,
+    currentPageBookmarkEnabled: $$.scene.facts().document.bookmarks.pageEnabled,
     progress: $$.scene.geometry.progress(),
     interactionEnabled: $$.scene.input.active('directory'),
     inputCurrent: (): boolean => $$.scene.input.active('directory'),
@@ -204,6 +205,9 @@ function ReaderControlModuleDirectory($$: ReaderControlPanelModuleProps) {
     onDeleteBookmarks: (times: number[]): void => { $$.scene.dispatch({ kind: 'deleteBookmarks', bookmarkTimes: times }); },
     onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest): void => {
       $$.scene.dispatch({ kind: 'createChapterStartBookmark', request });
+    },
+    onCreateCurrentPageBookmark: (): void => {
+      $$.scene.dispatch({ kind: 'createCurrentPageBookmark' });
     },
   });
 }

@@ -57,6 +57,7 @@ import type { RemoteReadingFailureKind } from '../../../common/reading/RemoteCon
 import type {
   ReaderBookIdentity,
   ReaderBookmarkAnchorRequest,
+  ReaderCurrentPageBookmarkRequest,
   ReaderDirectoryChapterStartBookmarkRequest,
   ReaderPageBookmarkSnapshot,
   ReaderPageBookmarkToggleRequest,
@@ -84,6 +85,7 @@ import { ReaderBrightnessSession } from './ReaderBrightnessSession';
 import { ReaderChapterSessionController } from './ReaderChapterSessionController';
 import {
   ReaderControlDirectorySession,
+  readerControlFrame,
   readerControlIntent,
   type ReaderControlDirectoryLifecycle,
   type ReaderControlDirectoryPreparationPort,
@@ -260,6 +262,8 @@ export struct ReadingExperience {
   @Prop chapterStartBookmarkCreationEnabled: boolean = false;
   onCreateChapterStartBookmark: (request: ReaderDirectoryChapterStartBookmarkRequest) => void =
     (_request: ReaderDirectoryChapterStartBookmarkRequest): void => {};
+  onCreateCurrentPageBookmark: (request: ReaderCurrentPageBookmarkRequest) => void =
+    (_request: ReaderCurrentPageBookmarkRequest): void => {};
   onTogglePageBookmark: (request: ReaderPageBookmarkToggleRequest) => void =
     (_request: ReaderPageBookmarkToggleRequest): void => {};
   @Prop bookTitle: string = '';
@@ -387,6 +391,7 @@ export struct ReadingExperience {
     onOpenBookInfo: () => this.onOpenBookInfo(),
     onDeleteBookmarks: (times) => this.onDeleteBookmarks(times),
     onCreateChapterStartBookmark: (req) => this.onCreateChapterStartBookmark(req),
+    onCreateCurrentPageBookmark: (req) => this.onCreateCurrentPageBookmark(req),
     onTogglePageBookmark: (req) => this.onTogglePageBookmark(req),
     onDownloadBook: () => this.onDownloadBook(),
     onDownloadChapter: (ch) => this.onDownloadChapter(ch),
@@ -498,7 +503,7 @@ export struct ReadingExperience {
   };
 
   private readonly controlDirectory: ReaderControlDirectorySession =
-    new ReaderControlDirectorySession(this.chromeState.controlSession, this.controlDirectoryLifecycle);
+    new ReaderControlDirectorySession(this.chromeState.controlSession, this.controlDirectoryLifecycle, readerControlFrame);
 
   private readonly controlGeometryScene: ReaderControlGeometryScene = {
     mountedToken: (lifecycle: number): boolean =>
@@ -1139,6 +1144,9 @@ export struct ReadingExperience {
         return this.playbackAndControl.openRecovery(intent.identity);
       case 'togglePageBookmark':
         if (this.renderState.pageBookmarkEnabled(this.route)) this.pageTurn.toggleBookmark();
+        return;
+      case 'createCurrentPageBookmark':
+        if (this.renderState.pageBookmarkEnabled(this.route)) this.pageTurn.createCurrentPageBookmark();
         return;
       case 'sessionRequest':
         return this.playbackAndControl.requestControlSession(intent.next);

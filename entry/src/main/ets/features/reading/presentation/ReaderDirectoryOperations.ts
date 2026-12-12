@@ -3,7 +3,11 @@ import type { ReadingGatewayRuntime } from '../application/ReadingGatewayRuntime
 import type { ReadingBookDetail } from '../../../common/reading/ReadingBookDetail';
 import type { LocalReadingTocEntry } from '../../../common/reading/LocalReadingFlowTypes';
 import type { ReadingDownloadExpectedChapter, RemoteReadingSession } from '../../../common/reading/ReadingFlowTypes';
-import type { ReaderDirectoryChapterStartBookmarkRequest, ReaderPageBookmarkToggleRequest } from './ReaderBookmarkProjection';
+import type {
+  ReaderCurrentPageBookmarkRequest,
+  ReaderDirectoryChapterStartBookmarkRequest,
+  ReaderPageBookmarkToggleRequest,
+} from './ReaderBookmarkProjection';
 import { ReaderDirectoryHost, type ReaderDirectoryBinding, type ReaderDirectoryOperation } from '../application/ReaderDirectoryHost';
 import { ReadingOfflineHost, type ReadingOfflineBinding, type ReadingOfflineOperation } from '../application/ReadingOfflineHost';
 import { BookmarkOperationIntentStore, CacheClearOperationIntentStore } from '../application/ReadingLegacyOperationDrain';
@@ -317,6 +321,25 @@ export class ReaderDirectoryOperations {
       entry.index === request.chapterIndex && entry.title === request.chapterTitle)) return;
     const host = this.bookmarkHost(owner);
     if (host !== undefined) void host.createChapterStart(request.chapterIndex, this.bookmarkBinding(owner, book));
+  }
+
+  createCurrentPageBookmark(request: ReaderCurrentPageBookmarkRequest): void {
+    const { owner, book } = this.ports.scene();
+    const entry = this.ports.currentEntries().find(candidate => candidate.index === request.chapterIndex && candidate.title === request.chapterTitle);
+    if (owner === undefined || book === undefined || entry?.bookmarks === undefined ||
+      !Number.isSafeInteger(request.chapterOffset) || request.chapterOffset < 0) {
+      request.onSettled?.(false);
+      return;
+    }
+    const host = this.bookmarkHost(owner);
+    if (host === undefined) {
+      request.onSettled?.(false);
+      return;
+    }
+    const binding = this.bookmarkBinding(owner, book, undefined, request.onSettled);
+    void host.createPosition({ bookName: book.title, bookAuthor: book.author, chapterIndex: request.chapterIndex,
+      chapterOffset: request.chapterOffset, chapterTitle: request.chapterTitle, bookText: request.bookText,
+      positionScope: request.positionScope }, binding);
   }
 
   togglePageBookmark(request: ReaderPageBookmarkToggleRequest): void {

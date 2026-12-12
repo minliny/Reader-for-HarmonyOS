@@ -27,9 +27,12 @@ import type {
 import type { ReaderReplacePreview } from '../application/ReaderReplaceContracts';
 import type { ReaderControlReplaceDraft, ReaderReplaceRule } from '../application/ReaderReplaceQuickState';
 import type { ReaderTtsConfigurationDraft } from '../application/ReaderTtsConfigurationHost';
-import type { ReaderTtsState, ReaderTtsTimerMode } from '../application/ReaderTtsState';
+import { READER_TTS_RATE_STEP_SCALE, type ReaderTtsState, type ReaderTtsTimerMode } from '../application/ReaderTtsState';
 import type { ReadingContentSearchResult } from '../application/ReadingSessionContracts';
-import type { ReaderBookIdentity, ReaderDirectoryChapterStartBookmarkRequest } from './ReaderBookmarkProjection';
+import type {
+  ReaderBookIdentity,
+  ReaderDirectoryChapterStartBookmarkRequest,
+} from './ReaderBookmarkProjection';
 import type { ReaderContentSearchPublication } from './ReaderContentSearchPublication';
 import type { ReaderControlReplaceState } from './ReaderControlReplaceState';
 import type { ReadingDirectoryRecovery } from './ReadingDirectoryRecovery';
@@ -298,6 +301,7 @@ export type ReaderControlIntent =
   | { readonly kind: 'requireCompleteCatalog' }
   | { readonly kind: 'retryBookmarkLoad' }
   | { readonly kind: 'togglePageBookmark' }
+  | { readonly kind: 'createCurrentPageBookmark' }
   | { readonly kind: 'exitReading' }
   | { readonly kind: 'dismiss' }
   | { readonly kind: 'sourceSwitch'; readonly focusId?: string }
@@ -973,10 +977,10 @@ export function backReaderControlPanel(
   return { state: back.state, moreSheetMode: '', consumed: back.consumed };
 }
 
-/** Quantize slider float rate to tenths so IEEE-754 drift never sticks ratePreview. */
+/** Quantize slider float rate to 0.05 steps so IEEE-754 drift never sticks ratePreview. */
 export function normalizeTtsRatePreview(rate: number): number {
   if (!Number.isFinite(rate)) return -1;
-  return Math.round(rate * 10) / 10;
+  return Math.round(rate * READER_TTS_RATE_STEP_SCALE) / READER_TTS_RATE_STEP_SCALE;
 }
 
 /** Clear ratePreview once committed state catches up within floating-point tolerance. */
@@ -1001,4 +1005,77 @@ export function parseReaderReplaceDraftInt(
   if (min !== undefined && parsed < min) return { valid: false, value: parsed };
   if (max !== undefined && parsed > max) return { valid: false, value: parsed };
   return { valid: true, value: parsed };
+}
+
+/** Decide whether previous/next chapter stepping is admitted from readable catalog bounds or loaded window entries. */
+export function readerControlCanStepChapter(
+  document: Pick<ReaderControlDocumentSnapshot, 'chapterIndex' | 'readableChapterPosition' | 'totalChapters'>,
+  entries: readonly Pick<LocalReadingTocEntry, 'index' | 'navigable'>[],
+  delta: number,
+): boolean {
+  if (delta === 0 || !Number.isInteger(delta)) return false;
+  if (document.readableChapterPosition >= 0) {
+    const target = document.readableChapterPosition + delta;
+    return target >= 0 && target < document.totalChapters;
+  }
+  for (let position = 0; position < entries.length; position += 1) {
+    if (entries[position].index !== document.chapterIndex) continue;
+    for (let target = position + delta; target >= 0 && target < entries.length; target += delta) {
+      if (entries[target].navigable !== false) return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+export interface ReaderTtsDeleteConfirmationSnapshot {
+  readonly candidate: ReaderHttpTtsConfig | undefined;
+  readonly busy: boolean;
+  readonly message: string;
+}
+
+export interface ReaderTtsDeleteConfirmationUpdate {
+  readonly candidate: ReaderHttpTtsConfig | undefined;
+  readonly message: string;
+}
+
+/** Begin inline-overlay delete confirmation for an online TTS engine, clearing prior transient error text. */
+export function requestTtsDeleteConfirmation(
+  busy: boolean,
+  accepts: boolean,
+  engine: ReaderHttpTtsConfig,
+): ReaderTtsDeleteConfirmationUpdate | undefined {
+  if (!accepts || busy) return undefined;
+  return { candidate: engine, message: '' };
+}
+
+/** Cancel TTS engine delete confirmation unless an async delete RPC is currently in flight, clearing stale error text. */
+export function cancelTtsDeleteConfirmation(
+  state: ReaderTtsDeleteConfirmationSnapshot,
+): ReaderTtsDeleteConfirmationUpdate {
+  if (state.busy) {
+    return { candidate: state.candidate, message: state.message };
+  }
+  return { candidate: undefined, message: '' };
+}
+
+/** Clear delete confirmation if the target engine disappeared from refreshed config while idle. */
+export function syncTtsDeleteCandidate(
+  state: ReaderTtsDeleteConfirmationSnapshot,
+  engines: readonly Pick<ReaderHttpTtsConfig, 'id'>[],
+): ReaderTtsDeleteConfirmationUpdate {
+  if (!state.busy && state.candidate !== undefined &&
+    !engines.some((engine: Pick<ReaderHttpTtsConfig, 'id'>): boolean => engine.id === state.candidate?.id)) {
+    return { candidate: undefined, message: '' };
+  }
+  return { candidate: state.candidate, message: state.message };
+}
+
+/** Admit confirming the current TTS delete candidate only while mounted/editable, idle, and targeted. */
+export function admitTtsDeleteConfirm(
+  state: ReaderTtsDeleteConfirmationSnapshot,
+  accepts: boolean,
+): ReaderHttpTtsConfig | undefined {
+  if (!accepts || state.busy || state.candidate === undefined) return undefined;
+  return state.candidate;
 }

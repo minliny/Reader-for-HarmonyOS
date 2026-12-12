@@ -346,6 +346,17 @@ export function setReaderAppearanceMetric(
   return normalizeReaderAppearanceSnapshot(next);
 }
 
+export function formatReaderAppearanceMetricValue(
+  snapshot: ReaderAppearanceSnapshot,
+  metric: ReaderAppearanceMetric,
+): string {
+  if (metric === 'fontSize') return `${snapshot.fontSize}`;
+  if (metric === 'lineHeightMultiplier') return snapshot.lineHeightMultiplier.toFixed(2);
+  if (metric === 'paragraphSpacing') return `${snapshot.paragraphSpacing}`;
+  if (metric === 'letterSpacing') return snapshot.letterSpacing.toFixed(1);
+  return `${snapshot.pageMarginOffset ?? 0}`;
+}
+
 export function readerAppearanceMetricRange(metric: ReaderAppearanceMetric): ReaderAppearanceMetricRange {
   if (metric === 'fontSize') {
     return READER_APPEARANCE_FONT_SIZE_RANGE;
