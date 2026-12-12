@@ -13,10 +13,6 @@ import { readerUiSymbol } from '../../../ui/foundation/ReaderActionIconResources
 import { ReaderSymbolIcon } from '../../../ui/foundation/ReaderSymbolIcon';
 import { ReaderPostLayoutFrame } from '../../../ui/layout/ReaderPostLayoutFrame';
 import { TOK_BORDER_W } from '../../../ui/foundation/ReaderTokens';
-import {
-  READER_FONT_NOTO_SANS_SC_UI_BOLD,
-  READER_FONT_NOTO_SANS_SC_UI_MEDIUM,
-} from '../../../ui/foundation/ReaderFontFamilies';
 import { TYPE_READER_CONTROLS_RETAINED_QUICK_ACTION_LABEL } from '../../../ui/foundation/ReaderTypography';
 import {
   readerControlCanSeekProgress,
@@ -745,17 +741,11 @@ export function ReaderControlBrightnessRail($$: ReaderQuickHomeProps) {
           .hitTestBehavior(HitTestMode.None)
           .accessibilityLevel('no');
         Stack({ alignContent: Alignment.Center }) {
-          Text('A')
-            .fontFamily($$.quick.host.reading.brightness().automatic ?
-              READER_FONT_NOTO_SANS_SC_UI_BOLD : READER_FONT_NOTO_SANS_SC_UI_MEDIUM)
-            .fontWeight($$.quick.host.reading.brightness().automatic ? FontWeight.Bold : FontWeight.Medium)
-            .fontSize(11)
-            .lineHeight('14fp')
-            .halfLeading(true)
-            .textAlign(TextAlign.Center)
-            .fontColor($$.quick.brightnessAutoInkColor())
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis });
+          ReaderSymbolIcon({
+            symbol: readerUiSymbol('brightness'),
+            iconSize: 15,
+            iconColor: $$.quick.brightnessAutoInkColor(),
+          });
         }
           .width($$.quick.brightnessAutoVisualSize())
           .height($$.quick.brightnessAutoVisualSize())

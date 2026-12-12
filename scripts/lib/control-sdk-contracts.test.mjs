@@ -772,7 +772,7 @@ test('Directory wires editingHost, 6vp-deducted catalog height, tab/back editor 
   assert.ok(method(catalog, 'placeFlatList'));
 });
 
-test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness uses A indicator, module nav uses ReaderPanelFrame, and control UI uses tokens, non-empty IDs, and StorageProp', () => {
+test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness pairs brightness symbol with ink token, module nav uses ReaderPanelFrame, and control UI uses tokens, non-empty IDs, and StorageProp', () => {
   const host = source('features/reading/ui/ReaderControlPanelHost');
   const grip = method(host, 'Grip');
   const grabberRows = componentAttributes(grip, 'Row')
@@ -789,9 +789,13 @@ test('Batch 6: grabber stays 36x4 with sub-module tap-to-More, auto-brightness u
 
   const quickHome = source('features/reading/ui/ReaderControlQuickHome');
   const railBuilder = findNodes(quickHome, node => ts.isFunctionDeclaration(node) && node.name?.text === 'ReaderControlBrightnessRail')[0];
-  const autoTexts = componentAttributes(railBuilder, 'Text')
-    .filter(({ component }) => component.arguments?.[0]?.text === 'A');
-  assert.equal(autoTexts.length, 1);
+  const autoIcons = findNodes(railBuilder,
+    node => (node.kind === ts.SyntaxKind.EtsComponentExpression || ts.isCallExpression(node)) &&
+      node.expression.getText() === 'ReaderSymbolIcon');
+  assert.equal(autoIcons.length, 1);
+  const autoIconProps = nodeProperties(autoIcons[0].arguments[0]);
+  assert.equal(autoIconProps.symbol, "readerUiSymbol('brightness')");
+  assert.equal(autoIconProps.iconColor, '$$.quick.brightnessAutoInkColor()');
 
   const nav = source('features/reading/ui/ReaderControlModuleNavigation');
   const [navRow] = componentAttributes(method(nav, 'build'), 'Row');
