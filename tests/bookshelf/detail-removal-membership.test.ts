@@ -73,7 +73,7 @@ test('both bookshelf return-to-top entry points clear the anchor, scrolled heade
   assert.match(source, /onCurrentTabTap:[\s\S]*?this\.resetScrollTop\(currentNavigation\)/);
   assert.match(source, /private resetScrollTop\([^\n]*\n\s*this\.alignTopAfterLayout\(navigation\);[\s\S]*?this\.topFadeProgress = 0;\s*this\.read\.resetScrollPosition\(\)/);
   assert.match(source, /private alignTopAfterLayout\([^\n]*\n[\s\S]*?this\.scroller\.scrollEdge\(Edge\.Top\)/);
-  assert.match(source, /private preambleCount\([^\n]*\n\s*return this\.read\.preambleCount\(this\.immersiveTop\(\), this\.filters\)/);
+  assert.match(source, /private preambleCount\([^\n]*\n\s*return this\.read\.preambleCount\(this\.immersiveTop\(\), this\.filtersOpen\(\)\)/);
   assert.match(source, /scrollToIndex\(this\.preambleCount\(\) \+ Math\.floor\(index \/ this\.columnsCount\(\)\)\)/);
   assert.match(source, /const preamble = this\.preambleCount\(\);[\s\S]*?if \(first >= preamble && book !== undefined\) this\.read\.anchorKey = bookIdentity\(book\)/);
 });

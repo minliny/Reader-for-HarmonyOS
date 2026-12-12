@@ -172,6 +172,7 @@ export struct SourceCatalogRow {
             iconColor: readerAppColor('TOK_PRIMARY_DARK', this.scheme),
           });
         }
+          .id('reader-source-check:' + this.source.sourceId)
           .width(32).height(32).padding(0).margin({ right: SOURCE_CHECK_INSET }).zIndex(1)
           .responseRegion(readerUnionTouchRegion(32, 32))
           .attributeModifier(new ReaderPressFeedback(readerAppColor('TOK_PRIMARY_SOFT', this.scheme), this.scheme,

@@ -1219,7 +1219,8 @@ export const journeys = {
     const switchSource = { type: 'Toggle', enabled: 'true',
       id: /^reader-toggle:source-back:\d+:https:\/\/v9-import\.reader-journeys\.invalid:\d+$/u };
     const check = { type: 'Button', enabled: 'true', clickable: 'true',
-      within: { type: 'Row', nearestContaining: switchSource } };
+      id: 'reader-source-check:https://v9-import.reader-journeys.invalid',
+      within: { type: 'ListItem', nearestContaining: switchSource } };
     await ui.tap('打开新导入书源的检测', check, {
       route: 'source', all: [text('书源检测报告'), text(importedSource)], requiredRules: ['R9', 'R10'],
     });

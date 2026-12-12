@@ -564,15 +564,15 @@ export struct BookshelfScene {
     } catch (_) { this.viewOpacity = 1; }
   }
 
-  private get filters(): boolean { return this.filterOpening !== undefined; }
+  private filtersOpen(): boolean { return this.filterOpening !== undefined; }
 
   private renewFilterOpening(): void {
     this.rowPress.cancel();
-    if (this.filters) this.filterOpening = new ShelfFilterOpening(this.navigation, ++this.filterGeneration);
+    if (this.filtersOpen()) this.filterOpening = new ShelfFilterOpening(this.navigation, ++this.filterGeneration);
   }
 
   private setFilters(open: boolean): void {
-    if (open === this.filters) return;
+    if (open === this.filtersOpen()) return;
     this.rowPress.cancel();
     const next = open ? new ShelfFilterOpening(this.navigation, ++this.filterGeneration) : undefined;
     if (this.reduceMotion) { this.filterOpening = next; return; }
@@ -624,7 +624,7 @@ export struct BookshelfScene {
 
   private updateRows(): void {
     if (!this.mounted) return;
-    if (!this.read.snapshot.visualAdmitted && this.filters) this.setFilters(false);
+    if (!this.read.snapshot.visualAdmitted && this.filtersOpen()) this.setFilters(false);
     const books = this.read.snapshot.books, navigation = this.navigation;
     if (this.rows !== books) { this.rows = books; this.syncBuckets(); }
     if (!this.current(navigation)) return;
@@ -652,7 +652,7 @@ export struct BookshelfScene {
   }
 
   private preambleCount(): number {
-    return this.read.preambleCount(this.immersiveTop(), this.filters);
+    return this.read.preambleCount(this.immersiveTop(), this.filtersOpen());
   }
 
   private restoreScroll(anchor: string, navigation: number, focus?: BookshelfDetailReturnFocus): void {
@@ -1037,7 +1037,7 @@ export struct BookshelfScene {
                   actionEnabled: this.interactive(this.navigation),
                   scheme: this.scheme,
                   selectionState: this.filterOpening !== undefined ? 'selected' : 'none',
-                  onTap: (): void => { if (this.interactive(this.navigation)) this.setFilters(!this.filters); } });
+                  onTap: (): void => { if (this.interactive(this.navigation)) this.setFilters(!this.filtersOpen()); } });
                 Row().width(6).height(6).borderRadius(3)
                   .margin({ top: 5, right: 5 })
                   .backgroundColor(readerAppColor('TOK_ACCENT', this.scheme))

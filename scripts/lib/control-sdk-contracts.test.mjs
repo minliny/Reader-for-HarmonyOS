@@ -587,17 +587,18 @@ test('directory locate can be enabled without an ordinal while the edge actions 
   assert.equal(guard.expression.getText(), '!this.actionEnabled(kind)');
 });
 
-test('no @Extend or @Styles declaration invokes attributeModifier without a component instance', () => {
-  function walkEts(relDir, out = []) {
-    for (const entry of readdirSync(join(REPO_ROOT, relDir), { withFileTypes: true })) {
-      const relPath = `${relDir}/${entry.name}`;
-      if (entry.isDirectory()) walkEts(relPath, out);
-      else if (entry.name.endsWith('.ets')) out.push(relPath);
-    }
-    return out;
+function walkEtsFiles(relDir, out = []) {
+  for (const entry of readdirSync(join(REPO_ROOT, relDir), { withFileTypes: true })) {
+    const relPath = `${relDir}/${entry.name}`;
+    if (entry.isDirectory()) walkEtsFiles(relPath, out);
+    else if (entry.name.endsWith('.ets')) out.push(relPath);
   }
+  return out;
+}
+
+test('no @Extend or @Styles declaration invokes attributeModifier without a component instance', () => {
   const offenders = [];
-  for (const relPath of walkEts('entry/src/main/ets')) {
+  for (const relPath of walkEtsFiles('entry/src/main/ets')) {
     const tree = parse(relPath);
     for (const fn of findNodes(tree, node => (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) &&
       (ts.getDecorators(node) ?? []).some(d => {
@@ -608,6 +609,21 @@ test('no @Extend or @Styles declaration invokes attributeModifier without a comp
       if (!fn.body) continue;
       const calls = findNodes(fn.body, node => attributeName(node) === 'attributeModifier');
       if (calls.length > 0) offenders.push(`${relPath}:${fn.name?.getText() ?? '<anon>'}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+test('no ArkUI @Component struct declares get/set accessors stripped by ets-loader', () => {
+  const offenders = [];
+  for (const relPath of walkEtsFiles('entry/src/main/ets')) {
+    const tree = parse(relPath);
+    for (const structNode of findNodes(tree, node => node.kind === ts.SyntaxKind.StructDeclaration)) {
+      const accessors = (structNode.members ?? []).filter(
+        member => ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member));
+      for (const acc of accessors) {
+        offenders.push(`${relPath}:${structNode.name?.getText() ?? '<struct>'}.${acc.name?.getText() ?? '<acc>'}`);
+      }
     }
   }
   assert.deepEqual(offenders, []);
