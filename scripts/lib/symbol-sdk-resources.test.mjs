@@ -105,6 +105,8 @@ test('the live ArkTS symbol mapping matches the closed production catalog', () =
     mapping.set(kind, literal(statement.expression.arguments[0]));
   }
   assert.deepEqual(mapping, new Map(READER_UI_SYMBOL_KINDS.map(kind => [kind, 'sys.symbol.' + readerUiSymbolName(kind)])));
+  assert.equal(mapping.get('bookshelfAdd'), 'sys.symbol.bookshelf_badge_plus');
+  assert.equal(mapping.get('bookshelfAdded'), 'sys.symbol.bookshelf_badge_checkmark_fill');
 });
 
 test('the shared native icon adapter alone owns the system glyph and classic More SVG', () => {

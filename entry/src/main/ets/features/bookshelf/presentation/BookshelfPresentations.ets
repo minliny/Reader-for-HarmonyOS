@@ -1,7 +1,7 @@
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import { BookshelfHost } from '../application/BookshelfHost';
 import { EMPTY_BOOKSHELF_MANAGEMENT_SNAPSHOT, type BookshelfManagementSnapshot, type BookshelfBatchGroupResult,
-  type BookshelfManagementOrchestrator, uniqueBooksByIdentity } from '../application/BookshelfManagementOrchestrator';
+  type BookshelfManagementOrchestrator, recoveredShelfGroup, uniqueBooksByIdentity } from '../application/BookshelfManagementOrchestrator';
 import type { BookGroup } from '../application/BookshelfManagementGateway';
 import type { ShelfBook, BookshelfState } from '../../../app/ReaderCoreGatewayTypes';
 import type { PersistedReceiptProjection } from '../../../app/ReaderPersistedReceiptProjection';
@@ -62,7 +62,8 @@ export class BookRemovalDialogPresentation {
 
 interface GroupOpening {
   books: ShelfBook[];
-  applied: () => void;
+  applied: (group: string) => void;
+  recovered?: (group: string) => void;
   notice: (message: string, current: () => boolean) => void;
   focus: BookshelfGroupFocusReturn;
 }
@@ -85,17 +86,18 @@ export class BookshelfManagementPresentation {
     this.bind(host.management(owner), identity, current);
   }
 
-  openGroup(owner: ReaderRuntimeOwner, book: ShelfBook, route: string, current: () => boolean, applied: () => void,
+  openGroup(owner: ReaderRuntimeOwner, book: ShelfBook, route: string, current: () => boolean, applied: (group: string) => void,
     notice: (message: string, current: () => boolean) => void, target?: string, canRestore?: () => boolean): void {
-    this.openMany(owner, [book], route, current, applied, notice, target, canRestore);
+    // A single-book opening refreshes its projection on recovery. Multi-select's submit callback navigates.
+    this.openMany(owner, [book], route, current, applied, notice, target, canRestore, applied);
   }
 
   openMany(owner: ReaderRuntimeOwner, books: ShelfBook[], route: string, current: () => boolean,
-    applied: () => void, notice: (message: string, current: () => boolean) => void, target?: string,
-    canRestore: () => boolean = (): boolean => true): void {
+    applied: (group: string) => void, notice: (message: string, current: () => boolean) => void, target?: string,
+    canRestore: () => boolean = (): boolean => true, recovered?: (group: string) => void): void {
     if (!current() || this.assigning || books.length === 0) return;
     const sequence = ++this.sequence;
-    const group: GroupOpening = { books: uniqueBooksByIdentity(books), applied, notice,
+    const group: GroupOpening = { books: uniqueBooksByIdentity(books), applied, recovered, notice,
       focus: { target, isCurrent: (): boolean => this.sequence === sequence && this.group === undefined && current() && canRestore() } };
     this.bind(new BookshelfHost().management(owner), JSON.stringify([route, sequence]), current, group);
   }
@@ -105,6 +107,8 @@ export class BookshelfManagementPresentation {
     if (lane === undefined) return;
     this.lane = lane;
     this.group = group;
+    // The shared lane synchronously replays its last snapshot on attach. It predates this opening.
+    this.snapshot = lane.currentSnapshot();
     this.opening = identity;
     if (lane.attachPresentation(identity, (snapshot: BookshelfManagementSnapshot): void => this.accept(snapshot),
       (): boolean => this.opening === identity && this.lane === lane && current())) lane.open(identity);
@@ -116,7 +120,12 @@ export class BookshelfManagementPresentation {
   }
 
   accept(snapshot: BookshelfManagementSnapshot): void {
-    if (this.host(this.opening) !== undefined) this.snapshot = snapshot;
+    if (this.host(this.opening) === undefined) return;
+    const opening = this.group;
+    const recovered = !this.assigning && opening?.recovered !== undefined && opening.books.length === 1 ?
+      recoveredShelfGroup(opening.books[0], this.snapshot.managementMutation, snapshot.managementMutation) : undefined;
+    this.snapshot = snapshot;
+    if (recovered !== undefined) opening?.recovered?.(recovered);
   }
 
   retire(): void {
@@ -187,7 +196,7 @@ export class BookshelfManagementPresentation {
       if (books.length > 1 && (result.batchGroupResults.length !== books.length ||
         result.batchGroupResults.some((row: BookshelfBatchGroupResult): boolean => row.confirmation !== 'confirmed'))) return;
       if (result.receipt.receipt.fact === 'confirmedRefreshFailed') opening.notice('分组已保存，列表刷新失败', current);
-      opening.applied();
+      opening.applied(group.trim());
       this.retire();
     } catch (_) {
       if (current()) opening.notice('分组操作暂不可用，请重新打开核对', current);

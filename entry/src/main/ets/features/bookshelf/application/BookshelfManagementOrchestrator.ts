@@ -37,6 +37,19 @@ export interface BookshelfBatchGroupResult {
 
 interface BookshelfChange { method: BookshelfManagementMethod; params: JsonObject; book?: ShelfBook; }
 
+// A recovered assignment can publish several receipts while the shelf reloads.
+// Only the first confirmed transition for the original book changes its group.
+export function recoveredShelfGroup(book: ShelfBook, previous: BookshelfManagementMutationState | undefined,
+  next: BookshelfManagementMutationState | undefined): string | undefined {
+  if (next?.method !== 'bookshelf.group.assign' || !next.operationId || next.blocked ||
+    next.confirmation !== 'confirmed' || next.sourceId !== book.sourceId || next.bookId !== book.bookId) return undefined;
+  if (previous?.blocked) {
+    if (previous.operationId !== next.operationId || previous.sequence !== next.sequence || previous.method !== next.method ||
+      previous.sourceId !== next.sourceId || previous.bookId !== next.bookId || previous.group !== next.group) return undefined;
+  } else if (previous?.operationId === next.operationId) return undefined;
+  return next.group;
+}
+
 export function uniqueBooksByIdentity(books: readonly ShelfBook[]): ShelfBook[] {
   const keys = new Set<string>();
   return books.filter((book: ShelfBook): boolean => {

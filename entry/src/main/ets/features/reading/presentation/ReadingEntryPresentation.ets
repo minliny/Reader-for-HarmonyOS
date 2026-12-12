@@ -1,4 +1,5 @@
 import hilog from '@ohos.hilog';
+import { ReaderCoreGateway } from '../../../app/ReaderCoreGateway';
 import type { ShelfBook } from '../../../app/ReaderCoreGatewayTypes';
 import type { ReaderRuntimeOwner } from '../../../app/ReaderRuntimeOwner';
 import type { ReaderExitLease } from '../../../app/navigation/ReaderNavigation';
@@ -128,6 +129,7 @@ export class ReadingEntryPresentation {
   book: ReadingBookDetail | undefined;
   toc: LocalReadingTocEntry[] = [];
   inBookshelf: boolean = true;
+  detailGroupName: string | undefined = undefined;
   loadingMessage: string = '';
   catalogBusy: boolean = false;
   contentKind: 'text' | 'manga' = 'text';
@@ -149,6 +151,7 @@ export class ReadingEntryPresentation {
   offlineOperationActive: boolean = false;
   host: ReadingEntryHost | undefined;
   private presentedScopeId: number = -1;
+  private groupReadGeneration: number = 0;
   private pendingDirectory: PendingDirectoryProjection | undefined;
   requestedChapterIndex: number | undefined;
   requestedMangaOfflineChapterId: string | undefined;
@@ -490,6 +493,8 @@ export class ReadingEntryPresentation {
     this.bookmarkWriteEnabled = false;
     this.clearExitRequest();
     this.beginReaderPresentation();
+    this.groupReadGeneration += 1;
+    this.detailGroupName = book.group ?? '';
     this.book = this.detailForShelf(book, opening.sourceName);
     this.seed = undefined;
     this.session = undefined;
@@ -631,6 +636,27 @@ export class ReadingEntryPresentation {
     const host = this.currentHost(owner);
     if (host.snapshot().scopeId !== this.scopeId) this.bindReader(owner, ports);
     await host.refreshProjection();
+  }
+
+  acceptConfirmedDetailGroup(book: ReadingBookDetail, group: string): void {
+    if (!this.inBookshelf || this.book?.sourceId !== book.sourceId || this.book?.bookId !== book.bookId) return;
+    // Core already matched the assignment receipt to this book and group. Invalidate any older read before returning.
+    this.groupReadGeneration += 1;
+    this.detailGroupName = group;
+  }
+
+  projectDetailGroup(owner: ReaderRuntimeOwner, ownerCurrent: () => boolean): void {
+    const book = this.book;
+    const scope = this.scopeId;
+    if (book === undefined || scope < 0 || !this.inBookshelf || !ownerCurrent()) return;
+    const generation = ++this.groupReadGeneration;
+    const current = (): boolean => ownerCurrent() && scope === this.scopeId && generation === this.groupReadGeneration &&
+      this.inBookshelf && this.book?.sourceId === book.sourceId && this.book?.bookId === book.bookId;
+    void new ReaderCoreGateway(owner).loadShelfBook(book.sourceId, book.bookId, current)
+      .then((shelf: ShelfBook | undefined): void => {
+        if (current() && shelf?.sourceId === book.sourceId && shelf.bookId === book.bookId)
+          this.detailGroupName = shelf.group ?? '';
+      }).catch((): void => { /* Retain the current group if readback is unavailable. */ });
   }
 
   projectDetailDirectoryPosition(owner: ReaderRuntimeOwner | undefined, books: ShelfBook[] | undefined,
@@ -950,6 +976,11 @@ export class ReadingEntryPresentation {
     const changedScope = previous?.scopeId !== snapshot.scopeId;
     if (changedScope || this.book?.sourceId !== snapshot.book?.sourceId || this.book?.bookId !== snapshot.book?.bookId ||
       this.book?.title !== snapshot.book?.title || this.book?.author !== snapshot.book?.author) this.bookmarkWriteEnabled = false;
+    if (this.inBookshelf !== snapshot.inBookshelf || this.book?.sourceId !== snapshot.book?.sourceId ||
+      this.book?.bookId !== snapshot.book?.bookId) {
+      this.groupReadGeneration += 1;
+      this.detailGroupName = undefined;
+    }
     this.published = snapshot;
     this.scopeId = snapshot.scopeId;
     if (changedScope || previous?.book !== snapshot.book) this.book = snapshot.book;

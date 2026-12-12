@@ -1543,8 +1543,7 @@ export struct SourceJourneySurface {
       if (this.host() !== host) return;
       this.focused = source;
       this.editorDraft = draft;
-      this.pane = 'editor';
-      this.publishBack();
+      this.setPane('editor');
     });
   }
 

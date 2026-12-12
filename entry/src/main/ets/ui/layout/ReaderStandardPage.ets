@@ -1,5 +1,6 @@
 import type { ReaderSecondaryChrome } from '../chrome/ReaderSecondaryChrome';
 import { ReaderPageScaffold } from './ReaderPageScaffold';
+import { readerFloatingTabBottomInset } from './ReaderFloatingBarMetrics';
 import { readerWindowMetrics } from '../foundation/ReaderWindowEnvironment';
 import { APP_FLOATING_HEADER_BAR_HEIGHT, APP_HEADER_BAR_HEIGHT } from '../foundation/ReaderHeaderMetrics';
 import { ReaderMeasurementStore } from './ReaderMeasurements';
@@ -12,6 +13,7 @@ import { ReaderFrameStyle } from './ReaderFrameStyle';
 import { applyReaderPageChromeFooter, applyReaderPageChromeHeader, isReaderPageNativeChromeActive,
   resolveReaderPageChromeFrameStyle, type ReaderFooterMode, type ReaderPageChromeMode } from './ReaderPageChromeFrame';
 import { ReaderPageScrollHost } from './ReaderPageScrollHost';
+import { ReaderPostLayoutFrame } from './ReaderPostLayoutFrame';
 import { ReaderScrollLayout, readerNativeSecondaryContentStartInset, readerScrollDistanceFromTop, readerScrollHeaderScrolled,
   readerScrollLayout, readerTopFadeProgress } from './ReaderScrollLayout';
 import { ReaderImmersiveTopContent, ReaderTabLargeTitle } from './ReaderImmersiveTopVeil';
@@ -40,8 +42,10 @@ export struct ReaderStandardPage {
   @Prop @Watch('onLayoutInputsChanged') contentEndInset: number = -1;
   @Prop @Watch('onLayoutInputsChanged') initialFooterHeight: number = 0;
   @Prop @Watch('onLayoutInputsChanged') footerMode: ReaderFooterMode = 'floating';
+  @Prop @Watch('onLayoutInputsChanged') reserveFloatingFooter: boolean = false;
   @Prop auditFooterDock: boolean = true;
-  @Prop scrollOwner: 'page' | 'native-list' = 'page';
+  @Prop floatingFooterVeil: boolean = false;
+  @Prop @Watch('onLayoutInputsChanged') scrollOwner: 'page' | 'native-list' | 'custom' = 'page';
   @Prop @Watch('onScrollResetKeyChanged') scrollResetKey: string = '';
   @Prop initialScrollY: number = 0;
   secondaryChrome: ReaderSecondaryChrome | undefined = undefined;
@@ -60,6 +64,7 @@ export struct ReaderStandardPage {
   private viewportOriginX: number = 0;
   private reportedContentWidth: number = 0;
   private mounted: boolean = false;
+  private customScrollLayoutFrame: ReaderPostLayoutFrame | undefined = undefined;
   private nativeListFirstIndex: number = 0;
   private lastImmersiveTop: boolean = false;
   onViewportChange: (width: number, height: number) => void = (_width: number, _height: number): void => {};
@@ -71,6 +76,8 @@ export struct ReaderStandardPage {
   editingHost: ReaderEditingVisibility | undefined = undefined;
   private readonly editingScroll: ReaderEditingScrollBinding = new ReaderEditingScrollBinding();
   @BuilderParam content: () => void = this.emptySlot;
+  @BuilderParam customScrollBody: () => void = this.emptySlot;
+  onCustomScrollLayout: ((layout: ReaderScrollLayout) => void) | undefined = undefined;
   @BuilderParam nativeListItems: () => void = this.emptySlot;
   @BuilderParam header: () => void = this.emptySlot;
   @BuilderParam footer: () => void = this.emptySlot;
@@ -92,6 +99,7 @@ export struct ReaderStandardPage {
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.customScrollLayoutFrame = undefined;
     this.headerScrolled = false;
     this.topFadeProgress = 0;
     this.nativeListFirstIndex = 0;
@@ -182,7 +190,7 @@ export struct ReaderStandardPage {
       this.variant, this.effectiveFloatingHeader(), this.routeHeaderTopInset(), this.usesImmersiveTop()]);
     const footerInputs = JSON.stringify([headerInputs, this.contentLeadingRail > 0,
       this.initialFooterHeight, this.footerMode,
-      readerStandardPageFooterBottom(this.variant, metrics, this.footerMode)]);
+      this.footerSafeBottom()]);
     if (headerInputs !== this.headerInputs) {
       this.headerInputs = headerInputs;
       this.measurementKey += 1;
@@ -208,6 +216,12 @@ export struct ReaderStandardPage {
   private footerHeight(): number {
     return this.contentLeadingRail > 0 ? 0 :
       this.measurements.readForGeneration('standard:footer', this.footerMeasurementKey, this.initialFooterHeight);
+  }
+
+  private footerSafeBottom(): number {
+    const metrics = readerWindowMetrics();
+    return this.reserveFloatingFooter ? readerFloatingTabBottomInset(metrics) :
+      readerStandardPageFooterBottom(this.variant, metrics, this.footerMode);
   }
 
   private refreshGeometry(): void {
@@ -238,16 +252,19 @@ export struct ReaderStandardPage {
         input.headerInsetRight = Math.max(TOK_SCREEN_INSET, input.headerInsetRight);
       }
     }
-    input.footerSafeBottom = readerStandardPageFooterBottom(this.variant, metrics, this.footerMode);
+    input.footerSafeBottom = this.footerSafeBottom();
     applyReaderPageChromeFooter(input, this.footerMode, this.footerHeight(), 0);
     input.contentLeadingRail = this.contentLeadingRail;
     if (this.footerMode !== 'solid') {
-      input.contentEndInset = this.contentEndInset >= 0 ? this.contentEndInset :
-        readerStandardPageContentEndInset(this.variant, metrics, input.footerHeight);
+      if (this.contentEndInset >= 0) input.contentEndInset = this.contentEndInset;
+      else if (!this.reserveFloatingFooter) {
+        input.contentEndInset = readerStandardPageContentEndInset(this.variant, metrics, input.footerHeight);
+      }
     }
     input.contentMaxWidth = readerStandardPageSpec(this.variant).maxWidth;
     input.contentHorizontalPadding = TOK_SCREEN_INSET;
     this.geometry = resolveReaderPageGeometry(input);
+    this.requestCustomScrollLayout();
     const nextStartInset = this.geometry.content.startInset;
     const contentWidth = this.viewportWidth > 0 ? this.geometry.content.frame.width : 0;
     const insetChanged = Math.abs(nextStartInset - this.contentStartInset) > 0.1;
@@ -311,6 +328,7 @@ export struct ReaderStandardPage {
       headerMeasurementKey: this.measurementKey,
       footerMeasurementKey: this.footerMeasurementKey,
       auditFooterDock: this.auditFooterDock,
+      floatingFooterVeil: this.floatingFooterVeil,
       content: (): void => { this.pageBody(); },
       header: (): void => { this.header(); }, footer: (): void => { this.footer(); },
       overlayContent: (): void => { this.pageOverlay(); },
@@ -336,8 +354,28 @@ export struct ReaderStandardPage {
     return readerScrollLayout(this.geometry);
   }
 
+  private requestCustomScrollLayout(): void {
+    if (this.scrollOwner !== 'custom' || this.onCustomScrollLayout === undefined ||
+      this.customScrollLayoutFrame !== undefined) return;
+    try {
+      const context = this.getUIContext();
+      // Publish the current geometry after layout, outside parent Prop delivery.
+      const frame = new ReaderPostLayoutFrame(context, (): void => {
+        if (this.customScrollLayoutFrame !== frame) return;
+        this.customScrollLayoutFrame = undefined;
+        if (this.mounted && this.scrollOwner === 'custom') this.onCustomScrollLayout?.(this.scrollLayout());
+      });
+      this.customScrollLayoutFrame = frame;
+      context.postFrameCallback(frame);
+    } catch (_detached) {
+      this.customScrollLayoutFrame = undefined;
+    }
+  }
+
   @Builder private pageBody() {
-    if (this.secondaryChrome !== undefined || (this.scrollOwner !== 'native-list' && this.immersiveTitle.length > 0)) {
+    if (this.scrollOwner === 'custom') {
+      this.customScrollBody();
+    } else if (this.secondaryChrome !== undefined || (this.scrollOwner !== 'native-list' && this.immersiveTitle.length > 0)) {
       ReaderImmersiveTopContent({ immersiveEnabled: this.usesImmersiveTop() || this.nativeSecondary(),
         safeTop: this.resolvedHeaderTopSafeInset(), progress: this.topFadeProgress, scheme: this.appThemeScheme,
         effects: isReaderRealtimeBlurEnabled(this.navigationPreferences),

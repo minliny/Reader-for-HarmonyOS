@@ -42,7 +42,8 @@ import { captureDownloadScroll, downloadScrollLayoutKey, downloadScrollRestoreDe
   from '../../entry/src/main/ets/features/downloads/presentation/SharedDownloadUiContract.ts';
 import { readerScrollBottomPadding, readerScrollDistanceFromTop, readerScrollEndOffset, readerScrollHeaderScrolled,
   readerScrollLayout, readerScrollRawOffsetForDistance, readerScrollStartOffset, readerScrollTopPadding,
-  readerHomeScrollRestore, readerTopFadeProgress, readerTopGradientBlurOptions, readerTopPaperVeilStops }
+  readerFloatingFooterVeilPaint, readerHomeScrollRestore, readerTopFadeProgress,
+  readerTopGradientBlurOptions, readerTopPaperVeilStops }
   from '../../entry/src/main/ets/ui/layout/ReaderScrollLayout.ts';
 import { resolveReaderCustomSurfacePaint, type ReaderSurfaceMaterialRole } from '../../entry/src/main/ets/common/HarmonyCapabilityPolicy.ts';
 
@@ -80,6 +81,51 @@ test('ordinary footer coordinates and scroll tail agree on the first frame and a
     assert.equal(readerStandardPageContentEndInset('settingsHome', metrics), 106);
     assert.equal(readerStandardPageContentEndInset('settingsHome', metrics, measuredTabs), 106);
   }
+});
+
+test('the floating footer veil is opt-in and needs a valid floating footer height', () => {
+  const input = new ReaderPageGeometryInput(windowMetrics(390));
+  input.footerSafeBottom = 20;
+  const disabled = { height: 0, colors: [] };
+  for (const mode of ['floating', 'floatingActionBar', 'solid'] as const) {
+    applyReaderPageChromeFooter(input, mode, 44);
+    const footer = resolveReaderPageGeometry(input).footer;
+    assert.deepEqual(readerFloatingFooterVeilPaint(footer, 'day'), disabled);
+    assert.deepEqual(readerFloatingFooterVeilPaint(footer, 'day', false), disabled);
+    assert.equal(readerFloatingFooterVeilPaint(footer, 'day', true).height, mode === 'solid' ? 0 : 120);
+  }
+  applyReaderPageChromeFooter(input, 'floating', 44);
+  const footer = resolveReaderPageGeometry(input).footer;
+  for (const invalidHeight of [0, -1, NaN, Infinity]) {
+    footer.height = invalidHeight;
+    assert.deepEqual(readerFloatingFooterVeilPaint(footer, 'day', true), disabled);
+  }
+});
+
+test('the paper veil fades across the dock and safe area without taking any scroll clearance', () => {
+  const input = new ReaderPageGeometryInput(windowMetrics(390));
+  input.footerSafeBottom = 20;
+  applyReaderPageChromeFooter(input, 'floating', 44);
+  const geometry = resolveReaderPageGeometry(input);
+  for (const scheme of ['day', 'night']) {
+    const paint = readerFloatingFooterVeilPaint(geometry.footer, scheme, true);
+    const paper = readerAppColor('TOK_PAPER', scheme).slice(-6);
+    assert.equal(paint.height, 120);
+    assert.deepEqual(paint.colors, [
+      ['#00' + paper, 0],
+      ['#40' + paper, 56 * 0.35 / 120],
+      ['#A6' + paper, 56 * 0.70 / 120],
+      ['#E6' + paper, 56 / 120],
+      ['#FA' + paper, 78 / 120],
+      ['#FF' + paper, 100 / 120],
+      ['#FF' + paper, 1],
+    ]);
+  }
+  assert.equal(geometry.footer.height, 44);
+  assert.equal(geometry.footer.top, 780);
+  assert.equal(geometry.content.endInset, 64);
+  assert.equal(geometry.content.nativeEndInset, 0);
+  assert.equal(readerScrollBottomPadding(readerScrollLayout(geometry)), 64);
 });
 
 test('ordinary top coordinates and available height agree on the first frame from reading and after the status bar returns', () => {
@@ -606,6 +652,10 @@ test('primary veil maintains the real paper RGB at each day and night ramp stop'
   assert.deepEqual(readerTopPaperVeilStops('day', 28, 112, 0),
     [['#00ECE5D8', 0], ['#00ECE5D8', 0.25], ['#00ECE5D8', 1]]);
   assert.deepEqual(readerTopPaperVeilStops('night', 0, 84, 1), [['#D10F1110', 0], ['#000F1110', 1]]);
+  assert.deepEqual(readerTopPaperVeilStops('day', 28, 112, 1, true),
+    [['#57ECE5D8', 0], ['#2BECE5D8', 0.25], ['#00ECE5D8', 1]]);
+  assert.deepEqual(readerTopPaperVeilStops('night', 28, 112, 1, true),
+    [['#7A0F1110', 0], ['#400F1110', 0.25], ['#000F1110', 1]]);
 });
 
 test('Settings Home restores its offset only when returning to the same title layout', () => {

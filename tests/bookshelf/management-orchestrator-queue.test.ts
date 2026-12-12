@@ -19,7 +19,7 @@ const hooks = registerStrictHarmonyHooks({
       'export function sha256Hex() { throw new Error("Queue test uses its injected port"); }',
   },
 });
-const { BookshelfManagementOrchestrator } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts');
+const { BookshelfManagementOrchestrator, recoveredShelfGroup } = await import('../../entry/src/main/ets/features/bookshelf/application/BookshelfManagementOrchestrator.ts');
 hooks.deregister();
 
 const NONE: BookshelfManagementMutationState = { confirmation: 'undispatched', blocked: false, canContinueOriginal: false, message: '' };
@@ -129,3 +129,62 @@ test('the batch leaves the remaining selections undispatched after an unknown or
   assert.equal(result.receipt?.receipt.confirmation, 'unknown');
   assert.equal(result.mutationBlocked, true);
 });
+
+test('group recovery publishes only a newly settled assignment for the exact shelf book', () => {
+  const pending: BookshelfManagementMutationState = { ...NONE, operationId: 'group-1', sequence: 1,
+    method: 'bookshelf.group.assign', sourceId: FIRST.sourceId, bookId: FIRST.bookId,
+    blocked: true, confirmation: 'unknown', group: '待读' };
+  const settled: BookshelfManagementMutationState = { ...pending, blocked: false, confirmation: 'confirmed' };
+  assert.equal(recoveredShelfGroup(FIRST, pending, settled), '待读');
+  assert.equal(recoveredShelfGroup(FIRST, undefined, settled), '待读');
+  assert.equal(recoveredShelfGroup(FIRST, settled, settled), undefined);
+  assert.equal(recoveredShelfGroup(FIRST, pending, pending), undefined);
+  assert.equal(recoveredShelfGroup(FIRST, pending, { ...settled, blocked: true }), undefined);
+  assert.equal(recoveredShelfGroup(FIRST, pending, { ...settled, confirmation: 'undispatched' }), undefined);
+  assert.equal(recoveredShelfGroup(FIRST, pending, { ...settled, operationId: 'other' }), undefined);
+  assert.equal(recoveredShelfGroup(FIRST, pending, { ...settled, method: 'book-group.create' }), undefined);
+  assert.equal(recoveredShelfGroup(FIRST, pending, { ...settled, bookId: 'other' }), undefined);
+  assert.equal(recoveredShelfGroup(SECOND, pending, settled), undefined);
+  assert.equal(recoveredShelfGroup(FIRST, { ...pending, group: '' }, { ...settled, group: '' }), '');
+});
+
+for (const continuing of [false, true]) {
+  test('recovered group reaches the open book once through ' + (continuing ? 'continueOriginal' : 'reconcile'), async () => {
+    const port = new ManagementPort(), owner = build(port);
+    const original: BookshelfManagementMutationState = { ...NONE, operationId: 'group-1', sequence: 1,
+      method: 'bookshelf.group.assign', sourceId: FIRST.sourceId, bookId: FIRST.bookId, group: '待读',
+      blocked: true, canContinueOriginal: true, confirmation: 'unknown' };
+    let previous = owner.currentSnapshot().managementMutation;
+    const groups: string[] = [];
+    let finished = Promise.withResolvers<void>();
+    port.recover = async () => original;
+    const observe = (snapshot: BookshelfManagementSnapshot): void => {
+      const group = recoveredShelfGroup(FIRST, previous, snapshot.managementMutation);
+      previous = snapshot.managementMutation;
+      if (group !== undefined) groups.push(group);
+      if (!snapshot.busy && snapshot.receipt !== undefined) finished.resolve();
+    };
+    owner.attachPresentation('detail', observe, () => true);
+    owner.open('detail');
+    await finished.promise;
+    assert.deepEqual(groups, []);
+    finished = Promise.withResolvers<void>();
+    port.recover = async () => ({ ...original, confirmation: 'confirmed', blocked: false, canContinueOriginal: false });
+    const generation = owner.currentSnapshot().receipt!.facts.generation;
+    if (continuing) owner.continueOriginal(generation, 'detail');
+    else owner.reconcile(generation, 'detail');
+    await finished.promise;
+    assert.deepEqual(groups, ['待读']);
+    owner.detachPresentation('detail');
+    // Reopening on the same lane replays the receipt, without a new write or recovery.
+    previous = owner.currentSnapshot().managementMutation;
+    assert.equal(previous?.confirmation, 'confirmed');
+    port.recover = async () => NONE;
+    owner.attachPresentation('reopened', observe, () => true);
+    finished = Promise.withResolvers<void>();
+    owner.open('reopened');
+    await finished.promise;
+    assert.deepEqual(groups, ['待读']);
+    assert.deepEqual(port.dispatched, []);
+  });
+}

@@ -509,7 +509,16 @@ export class ReaderNativeLayoutAudit {
       } else if (item.id.endsWith(':tools:footer') || item.id.endsWith(':import:footer')) {
         this.pushBoxDensity(result, 'source-footer-action', item, viewport);
       } else if (item.id.endsWith('"detail-source"]')) {
-        this.pushBoxDensity(result, 'detail-inline-source-action', item, viewport);
+        const before = result.length;
+        this.pushBoxDensity(result, 'detail-inline-source-target', item, viewport);
+        if (result.length === before) continue;
+        const pill = this.descendants(item.key).find((child: LayoutInvariantNativeNode): boolean =>
+          child.id === 'reader-detail-source-pill' && child.type === 'Row' && child.opacity >= .1);
+        result.push({ specId: 'detail-inline-source-action', id: 'reader-detail-source-pill', bounds: pill?.bounds });
+      } else if (item.id === 'reader-detail-preview-reading') {
+        const withProgress = this.descendants(item.key).some((child: LayoutInvariantNativeNode): boolean =>
+          child.id === 'reader-detail-reading-progress' && child.opacity >= .1);
+        this.pushBoxDensity(result, withProgress ? 'detail-reading-card-progress' : 'detail-reading-card', item, viewport);
       } else if (item.id.startsWith('reader-detail-preview-') && detailPreviewCount < 4) {
         const before = result.length;
         this.pushBoxDensity(result, 'detail-preview-row', item, viewport);

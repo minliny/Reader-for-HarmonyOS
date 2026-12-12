@@ -370,6 +370,35 @@ export function treesStructurallyStable(treeA, treeB, tolerancePx = 2) {
   return { stable: drifts.length === 0, drifts };
 }
 
+// The compact source budget belongs to the painted Row. The enclosing Button
+// and the two-line reading card have their own geometry in the detail tree.
+function bookDetailRules(rules, nodes, width, height) {
+  return rules.flatMap(rule => {
+    const targets = selectRuleNodes(rule, nodes, width, height);
+    if (rule.id === 'bookDetail.inlineSourceButton') {
+      const pills = targets.map(button => nodes.find(n => n.id === 'reader-detail-source-pill' &&
+        n.type === 'Row' && n.vp && n.ancestors.includes(button)));
+      return [
+        { ...rule, id: 'bookDetail.inlineSourceTarget', label: '书籍详情换源点击区域',
+          height: [44, 48], width: [44, width], targets },
+        { ...rule, label: '书籍详情换源胶囊高度', required: targets.length > 0,
+          targets: pills.every(Boolean) ? pills : [] },
+      ];
+    }
+    if (rule.id === 'bookDetail.chapterPreviewRows') {
+      const reading = targets.filter(n => n.id === 'reader-detail-preview-reading');
+      const withProgress = nodes.some(n => n.id === 'reader-detail-reading-progress' &&
+        n.ancestors.some(parent => reading.includes(parent)));
+      return [
+        { ...rule, targets: targets.filter(n => n.id !== 'reader-detail-preview-reading') },
+        { ...rule, id: 'bookDetail.readingCard', label: '书籍详情当前阅读卡高度与边距',
+          height: withProgress ? [75, 79] : [64, 68], insetX: rule.insetX + 12, targets: reading },
+      ];
+    }
+    return [rule];
+  });
+}
+
 export function auditDumpLayout(tree, options = {}) {
   const contract = loadDesignSizeContract();
   const density = resolveDensity(tree, options.density, contract);
@@ -408,7 +437,8 @@ export function auditDumpLayout(tree, options = {}) {
     };
   }
 
-  for (const rule of rules) {
+  const activeRules = screen === 'bookDetail' ? bookDetailRules(rules, nodes, windowWidthVp, windowHeightVp) : rules;
+  for (const rule of activeRules) {
     const severity = rule.severity ?? 'BLOCK';
     if (rule.match?.verticalGapFromId) {
       const topNode = nodes.find(n => n.id === rule.match.verticalGapFromId && n.vp);
@@ -457,7 +487,7 @@ export function auditDumpLayout(tree, options = {}) {
       continue;
     }
 
-    const targets = selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp);
+    const targets = rule.targets ?? selectRuleNodes(rule, nodes, windowWidthVp, windowHeightVp);
     if (targets.length === 0) {
       const ruleRequired = Boolean(rule.required) &&
         !(inQuickSecondary && (rule.id === 'readerControl.chapterProgressCard' || rule.id === 'readerControl.chapterBookmarkLane'));
@@ -553,12 +583,12 @@ export function auditDumpLayout(tree, options = {}) {
     }
   }
 
-  if (rules.length > 0 && matchedRuleCount === 0) {
+  if (activeRules.length > 0 && matchedRuleCount === 0) {
     violations.push({
       ruleId: 'structural.noMatchedBudgetRules',
       label: '预算页面未命中任何契约规则',
       severity: 'BLOCK',
-      expected: `matchedRuleCount > 0 (0/${rules.length})`,
+      expected: `matchedRuleCount > 0 (0/${activeRules.length})`,
       actual: '0 matched rules',
     });
   }
